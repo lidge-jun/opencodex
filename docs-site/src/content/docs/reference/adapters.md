@@ -1176,9 +1176,8 @@ Ultrafast row.
 Protocol v1 (newline-delimited JSON-RPC on stdio).
 **Auth:** none in OpenCodex; the CLI owns its Google sign-in.
 
-- When the desktop app starts its bundled proxy, it enables delegation only if the app inherited
-  `OCX_AGY_ACP_DELEGATION=1` at launch. A project `.env` cannot enable it. Connecting to an existing
-  proxy leaves that proxy's setting unchanged.
+- When the desktop app starts its bundled proxy, the proxy inherits `OCX_AGY_ACP_DELEGATION` from the app's own
+  environment. Connecting to an existing proxy leaves that proxy's setting unchanged.
 - `runTurn` only: drives an ACP child process (`initialize`, `session/new` or `session/resume`, `session/set_config_option`, `session/prompt`).
   When the CLI advertises `sessionCapabilities.resume`, an initialized child can stay alive for up to 15 minutes (up to 8 live processes) to serve a matched follow-up directly via `session/prompt` without re-spawning.
   The model and thinking level are selected through the options the CLI advertises; the selected Gemini model must be
@@ -1216,7 +1215,7 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   can be far below the history Codex holds and later replays in full to another model. Usage therefore reports the larger
   of the CLI's checkpoint and an estimate of the whole request (system text, history, tool results and tool schemas) as
   the context in use (`total_tokens`). Request logs and cost keep the CLI's own input and cache counts. When that
-  history nears the window, this preset refuses Codex's automatic compaction by default. The refusal asks the user to run
+  history nears the window, Codex's automatic compaction runs on this provider unless the row is restricted. The refusal then asks the user to run
   `/compact` or to route automatic compaction to another model with `compactionRouting` (its `triggers` must include `"auto"`).
 - For replay troubleshooting, enable provider debug with `ocx debug provider on`. Every translated `session/prompt`
   emits `agy-acp:prompt-delivery` with `mode` (`"full-replay"` or `"resume-delta"`), ingress/prompt byte counts, the
@@ -1229,9 +1228,9 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   request is kept as a priority block too, even when it looks like client metadata. `agy-acp:failure` reports a fixed
   failure code. None of these diagnostics includes prompt or child text or content hashes.
 - Permission requests are answered `cancelled`, file system and terminal requests from the CLI are not executed, and
-  errors carry fixed text: the CLI's stderr and its error messages are never returned. When client tools are staged via
-  the `opencodex` MCP server, `session/new` and `session/resume` disable `agy`'s built-in local file, command, and
-  subagent tools (while keeping `search_web` enabled) and order staged tools canonically for prompt-cache stability. If
+  errors carry fixed text: the CLI's stderr and its error messages are never returned. Every
+  `session/new` and `session/resume` disables `agy`'s built-in local file, command, and subagent tools (while keeping
+  `search_web` enabled), with or without client tools. Client tools staged via the `opencodex` MCP server are ordered canonically for prompt-cache stability. If
   a refused built-in tool permission ends with `end_turn` and empty output, OpenCodex returns `502 agy_acp_cancelled`
   instead of an empty `200` (`max_tokens` still returns a truncated result). Mid-turn RPC quota errors map to fixed
   `agy_acp_quota_exhausted` (`rate_limit_error`, with any strictly validated RFC 3339 reset timestamp), returned as HTTP
@@ -1256,17 +1255,16 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   failure so the catalog records `provider` and falls back to the stale or configured catalog.
 - `end_turn` completes; `max_tokens` truncates the answer. A `refusal` ends a Responses stream with `response.failed` and `invalid_prompt` so Codex stops retrying.
   `max_turn_requests`, an unrequested `cancelled` and an unknown stop reason fail the turn.
-- By default, refuses subagent, spawned-thread, Codex memory and automatic compaction turns, combo members and combo decision calls, and
-  subagent-fallback routing. Chat Completions, Responses and Responses Compact return `403 agy_acp_interactive_only`
-  for labeled unattended turns. Gemini and Ollama generation routes apply the same policy and
-  return HTTP 403 in their native error format. Responses WebSocket applies the automatic compaction check to each frame. Manual
-  compaction remains available. OpenCodex determines locality from the observed connection and refuses requests carrying
-  recognized forwarding headers. A loopback relay or SSH port forward that adds none can still appear local.
-  On the public listener, declare the reverse proxy in `dashboardTrustedProxy` or keep this port out of the relay.
-  For the standalone executable, direct Bun runs and the npm or pnpm launcher, set the variable in the parent process environment before starting the proxy. A project `.env` file cannot enable delegation. Delegation stays off if the runtime cannot confirm the inherited value. Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts these refusals and the local-connection refusal for a
-  single user's own clients and disables the built-in `agy` local tools on every session. Config validation still
-  refuses this provider as a direct combo target or other automatic selector, though an existing redirect can resolve
-  to it.
+- Every request the proxy admits can use the provider by default. With `restrictToLocalInteractive: true` on the row, or
+  `OCX_AGY_ACP_DELEGATION=0` in the environment that starts the proxy, it refuses subagent, spawned-thread, Codex memory
+  and automatic compaction turns, combo members and combo decision calls, subagent-fallback routing, and requests that are
+  not local. Chat Completions, Responses and Responses Compact then return `403 agy_acp_interactive_only` or
+  `403 agy_acp_local_only`. Gemini and Ollama generation routes apply the same policy and return HTTP 403 in their native
+  error format. Responses WebSocket applies the automatic compaction check to each frame. Manual compaction remains
+  available. OpenCodex determines locality from the observed connection and refuses requests carrying recognized
+  forwarding headers. A loopback relay or SSH port forward that adds none can still appear local, so declare the reverse
+  proxy in `dashboardTrustedProxy` or keep this port out of the relay. `OCX_AGY_ACP_DELEGATION=1` allows requests even on a
+  restricted row, and a `1` in a project `.env` file is ignored.
   See the [API-key catalog](/guides/api-key-catalog/#antigravity-cli-acp-local).
 
 ## `azure-openai` (alias: `azure`)

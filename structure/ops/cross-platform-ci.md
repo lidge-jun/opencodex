@@ -34,7 +34,9 @@ full dispatch on `dev` rather than one per PR.
 The Windows shards of `lane=all` and `ci:windows` run the set in `scripts/ci/windows-test-set.ts`: tests that
 name a Windows tool, permission helper or real path, the directories with Windows code, and core paths. The
 release evidence policy pins that script and the count of eight shards. `gates` warns about each test that
-leaves the set, and `tests/ci-workflows/ci-windows-test-set.test.ts` holds a floor for its size.
+leaves the set. `tests/ci-workflows/ci-windows-test-set.test.ts` requires the listed folders, the tests that
+found real Windows failures and every test that selects Windows. It sets no minimum number of files, so
+merging test files does not fail it, but a merged file that no rule matches leaves the set with a warning only.
 `.github/workflows/windows-full.yml` runs the complete suite on Windows by hand. It is not release evidence
 and blocks nothing. `.github/workflows/windows-files.yml` runs up to 20 named test files on one hosted
 Windows runner, for any branch of this repository. It answers a narrow question before `ci:windows` and
@@ -65,6 +67,20 @@ control` runs only on a `lane=macos-control` dispatch: on `lane=all` it repeated
 four shards had already passed on the same commit, on one worker, for 50 to 60 minutes, and
 every release waited for it. Release evidence (`.github/scripts/release-evidence.cjs`) therefore
 does not require it.
+
+`.github/scripts/release-evidence-policy.json` has one approved entry per line. A `ci` entry pins the blob
+IDs of the workflow and its helpers and states the job shape they produce with `linuxShards`,
+`macosShards`, `windowsShards` and `jobSet`, the number of a job list in `release-evidence.cjs`. A run
+qualifies only with exactly the shards and at least the jobs of the first entry its commit matches. An
+older entry without a field means 5 Linux, 4 macOS and 11 Windows shards and job set 1. An invalid value
+stops the lookup. After a reviewed change to a pinned file,
+`node .github/scripts/append-release-evidence-policy.cjs ci` appends an entry. Arguments such as
+`linuxShards=4`, `jobSet=2` or `+scripts/ci/new-helper.sh` change its shape or pins. Existing entries
+stay, because published commits are verified against them. `policy-check` and the evidence tests reject
+another format, a partly stated shape, an entry that an earlier one hides and a pin dropped while its file
+exists. `tests/ci-workflows/ci-scope-reduction.test.ts` requires every job in `ci.yml` to be evidence or a
+named exception.
+
 Widget/bundle waits for `gates`, so the requests need not overlap and a queue is possible rather
 than guaranteed. The fourth shard adds setup overhead while dividing the same suite.
 

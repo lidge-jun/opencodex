@@ -13,6 +13,7 @@ import {
 import { hostDocumentHidden, onHostVisibilityChange } from "../host-visibility";
 import { hideRedundantChatGptForwardProviders } from "../provider-workspace/catalog";
 import { readSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";
+import { RetryNotice } from "../components/shared/FeedbackBanner";
 import { Notice } from "../ui";
 import { useT } from "../i18n/shared";
 import { useDataSurface } from "../data-surface";
@@ -455,12 +456,7 @@ export default function Combos({
    */
   if (state.kind === "failed-cold" && !data) {
     const reason = state.error instanceof Error ? state.error.message : t("cws.loadFailed");
-    return (
-      <>
-        <Notice tone="err">{reason}</Notice>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => resource.refresh()}>{t("common.retry")}</button>
-      </>
-    );
+    return <RetryNotice message={reason} onRetry={() => resource.refresh()} inline={false} />;
   }
 
   return (

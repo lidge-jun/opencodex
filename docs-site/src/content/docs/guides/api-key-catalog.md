@@ -1208,7 +1208,7 @@ turns on the same live WebSocket can reuse the retained CLI process:
 
 In an interactive Codex chat, Gemini can request tools advertised by that chat, including project tools and connected apps. Codex executes the call with its usual approvals and returns the result in the same chat. Inline attachments and images returned by tools such as `view_image` require image input in both the selected Codex model entry and the ACP session.
 
-The quota dashboard can show the selected Antigravity CLI account’s usage windows. This requires `agy` 1.5.20 or later; update an older CLI with `agy update`.
+The quota dashboard shows the 5-hour and weekly quota left on the selected Antigravity CLI account, and **Accounts** shows it for each account. OpenCodex reads it with the CLI's own `agy usage --json` command, which sends no model turn. This requires `agy` 1.5.20 or later; update an older CLI with `agy update`. A reading is renewed at most once a minute while the dashboard needs it. To read it only when you choose **Refresh**, turn off **Check account quota automatically** in the provider settings, or set `"quotaPolling": false` on the provider row.
 
 Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep and 10,000 JSON values. A call that exceeds a limit ends the current turn with `agy_acp_protocol`.
 
@@ -1233,50 +1233,70 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
 - **Manual account selection (macOS and Linux, agy 1.5.18+):** On the machine that runs the proxy, use
   `ocx account agy add personal` and `ocx account agy add work`. Complete Google's terminal sign-in
   for each label. In the local dashboard, open **Providers → Antigravity ACP → Accounts** to select a login.
-  On macOS, enter a label and choose **Add account** to start Google sign-in in Terminal. Return to the list and select the new account.
+  On macOS, choose **Add account** to start Google sign-in in Terminal, then return to the list and select the new account.
+  The nickname is optional there and in `ocx account agy add`. Without one, OpenCodex uses the next free name, such as `account-2`.
   Choose **Delete** beside a named account and confirm to remove its local login and CLI data, or run
   `ocx account agy remove work`. Removing the selected account restores the default CLI account for new requests.
   List them with `ocx account agy list` and select one with `ocx account agy use work`.
-  Selection applies to subsequent ACP turns, including turns in an existing chat. An in-flight turn
-  keeps its original login. Use `ocx account agy use default` to return to the host CLI sign-in.
+  An in-flight turn keeps its original login. Use `ocx account agy use default` to return to the host CLI sign-in.
   Each named login has a private, separate agy settings and file-token directory under
   `~/.gemini/opencodex-acp-profiles/`. OpenCodex stores only the selected label in its own home.
-  Switching is local and manual. Quota and request failures never change the selection.
+- **Several accounts:** with more than one signed-in account, `accountPoolStrategy` on the provider row, or **Account
+  strategy** under **Accounts**, decides which one serves a turn:
+  - `sticky-cache` (default) starts on the selected account and stays there until its quota runs out, which keeps the
+    prompt cache.
+  - `round-robin` gives each new conversation the next account.
+  - `least-used` gives each new conversation the account with the most quota left.
+  - `pinned` uses the selected account only.
+
+  Accounts without quota for the requested model, signed out or not eligible are skipped. Gemini models and Claude and GPT
+  models have separate quotas. If an account runs out before any output reached you, OpenCodex repeats the turn on the next
+  account. Once output has started, the turn ends with the quota error. The saved selection never changes by itself.
+  To keep every turn on one account, choose `pinned`. Use only accounts that belong to you: Google's terms prohibit
+  sharing, pooling or reselling an individual entitlement across users.
 - **Google account use:** Google's terms permit running the unmodified Antigravity CLI through its supported interfaces, including wrapping it in an ACP client, calling it as a tool or subagent from another harness, and headless mode. They prohibit using Antigravity entitlements or credentials outside the official Antigravity runtime, modifying or bypassing that runtime, repurposing the harness as a raw model proxy for an external agent loop or inference backend, and sharing, pooling or reselling an individual entitlement across users. To connect a third-party coding agent directly to Gemini models outside Antigravity, Google's FAQ points to a Gemini API key from Google AI Studio or Gemini Enterprise Agent Platform. [Antigravity terms, section 6](https://antigravity.google/terms/) · [Google FAQ](https://antigravity.google/docs/faq/).
-- **OpenCodex preset:** OpenCodex limits this provider to interactive, user-directed turns. It refuses a Codex subagent turn
-  (`x-codex-parent-thread-id`), a turn Codex labels as a spawned thread or as its memory pipeline, a combo member, a
-  combo's internal decision call and a route chosen by subagent fallback with HTTP 403 `agy_acp_interactive_only`, and
-  configuration refuses this provider as a combo target, a combo's `decisionModel`, a subagent fallback, a
+- **Who can use it:** by default, every request that the proxy's authentication and admission accept can use this
+  provider. That includes Codex subagent and spawned-thread turns, memory turns, automatic compaction, combo members
+  and a combo's `decisionModel`, subagent fallback, the `shadowCallIntercept` target, and requests from a hub link or
+  another remote connection. Authentication, admission and quotas are unchanged.
+  **Warning:** every client the proxy admits, including hub links and holders of a proxy API key, can spend the quota on
+  your Google account. This setting does not change Google's terms. Keep the provider to one person's own clients, and do
+  not use it to share, pool or resell an entitlement across users.
+- **Restrict it to local, interactive turns:** turn on **Allow only local, interactive requests** in the provider settings, or
+  set `restrictToLocalInteractive` on the provider row:
+
+  ```json
+  {
+    "providers": {
+      "antigravity-acp": {
+        "adapter": "agy-acp",
+        "baseUrl": "https://antigravity.google/docs/cli/acp",
+        "restrictToLocalInteractive": true
+      }
+    }
+  }
+  ```
+
+  A restricted provider refuses a subagent turn (`x-codex-parent-thread-id`), a turn Codex labels as a spawned thread,
+  its memory pipeline or automatic compaction, a combo member, a combo's internal decision call and a route chosen by
+  subagent fallback with HTTP 403 `agy_acp_interactive_only`. Manual compaction still runs. It refuses LAN connections,
+  hub links and the hub management listener with HTTP 403 `agy_acp_local_only`. Recognized forwarding headers such as
+  `Forwarded`, `X-Forwarded-For`, `X-Real-IP`, `Via`, `CF-Connecting-IP` and `Tailscale-User-Login` also cause refusal,
+  and so do connections to the public listener from addresses in `dashboardTrustedProxy.proxyAddresses`. An undeclared
+  loopback relay or SSH port forward that passes no recognized header can still appear local, so declare the reverse
+  proxy or keep the port out of the relay.
+  Configuration then also refuses the provider as a combo target, a combo's `decisionModel`, a subagent fallback, a
   managed subagent default, an automatic compaction target, a `memoryModels` phase or the `shadowCallIntercept` target.
-  Manual compaction can still use ACP.
-- **Local connections on the proxy host:** OpenCodex uses the observed peer and listener to determine locality.
-  LAN connections, hub links and the hub management listener are refused with HTTP 403 `agy_acp_local_only`.
-  Recognized forwarding headers such as `Forwarded`, `X-Forwarded-For`, `X-Real-IP`, `Via`,
-  `CF-Connecting-IP` and `Tailscale-User-Login` also cause refusal. On the public listener only,
-  OpenCodex also refuses connections from addresses listed in `dashboardTrustedProxy.proxyAddresses`.
-  An undeclared loopback relay or SSH port forward can appear local when it passes no recognized forwarding headers.
-  Declare the reverse proxy for the public listener or keep this port out of the relay. Keep the other local listeners
-  out of relays, since the declared-proxy setting applies only to the public listener.
-- For the standalone executable, direct Bun runs and the npm or pnpm launcher, set the variable in the parent process environment before starting the proxy. A project `.env` file cannot enable delegation. Delegation stays off if the runtime cannot confirm the inherited value. Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts both request refusals above (`agy_acp_interactive_only`
-  and `agy_acp_local_only`), for a single user's own authorized clients. Every request that the proxy's
-  authentication and admission accept and whose route resolves to this provider then runs, including Codex subagent
-  and spawned-thread turns, memory and automatic compaction turns and requests from a hub link or another remote
-  connection. A direct or hub-linked Codex subagent that names this provider can therefore reach it. The opt-in adds
-  no selector or route of its own, but an unqualified model ID that routing already maps to this provider reaches it
-  too. Config validation still refuses this provider in each configuration role listed above, including a direct
-  combo target or `decisionModel`, and config loads still ignore those selectors. An existing redirect, such as an
-  alias or route that resolves to this provider, can still reach it. A hand-edited combo that targets this provider
-  or names it as `decisionModel` is dropped whole with a warning when the config loads, and a routing profile that
-  references that combo can be dropped with it. With the opt-in, every new and resumed session also disables the
-  built-in `agy` file, command and subagent tools, even when no client tools are staged. Authentication, admission
-  and quotas are unchanged. The proxy reads the variable once at startup, and any other value keeps the default
-  behavior.
-  **Warning:** with this set, every client the proxy admits, including hub links and holders of a proxy API key, can
-  use the quota on the selected Google account. The setting does not change Google's terms. Keep it to one person's
-  own clients, and do not use it to share or pool the account or to serve another agent loop or inference backend.
-  To opt back out, stop the proxy and start it again from an environment without the variable. `ocx restart` can
-  carry the earlier environment forward, so it is not enough on its own. The two refusals return, and saved
-  configuration needs no change.
+  The dashboard refuses to turn the restriction on while one of these still names the provider. If you edit the file by
+  hand instead, the next load ignores those selectors and drops a combo that names the provider, with a warning.
+- **Environment override:** `OCX_AGY_ACP_DELEGATION=0` at proxy startup restricts requests the same way without changing
+  saved configuration, and `OCX_AGY_ACP_DELEGATION=1` allows them even when the row is restricted. Any other value leaves
+  the decision to the row. Set the variable in the environment of the process that starts the proxy. A project `.env` file
+  can restrict the provider, but a `1` there is ignored. The proxy reads the variable once at startup, and `ocx restart`
+  can carry the earlier environment forward, so stop and start the proxy to change it. An OpenCodex version that
+  predates this default set the variable to `0` for itself, so stop and start the proxy once after updating.
+- **Built-in CLI tools:** every new and resumed session disables the built-in `agy` file, command and subagent tools, even
+  when the request carries no client tools. No setting turns them back on for model routing.
 - **Outbound proxy and CA trust:** Offline `agy --version` probes run on the minimal scoped environment allowlist.
   Networked `agy acp --sandbox` subprocesses (inference turns and live model discovery) always inherit custom CA trust
   variables (`SSL_CERT_FILE`, `SSL_CERT_DIR`, `AGY_CA_CERT`, `NODE_EXTRA_CA_CERTS`) while excluding OpenCodex credentials and unrelated host
@@ -1313,7 +1333,8 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   process and that stop fails, the follow-up returns an error. Repeated failures can leave multiple workspaces.
 - **Quota errors and CLI conversation history:** When Antigravity CLI reports an upstream quota-exhausted error as a
   standalone `⚠` warning banner on `end_turn`, OpenCodex returns HTTP 429 `agy_acp_quota_exhausted` (`rate_limit_error`)
-  with fixed text rather than streaming the warning as a normal assistant reply, and never switches accounts automatically.
+  with fixed text rather than streaming the warning as a normal assistant reply. With several accounts it first tries another
+  one, as described above.
   A follow-up can reuse a CLI session while the same WebSocket connection and conversation remain active, or, over HTTP,
   when the request carries the same current OpenCodex API key and nonblank `thread-id` header as the earlier turn.
   Keyless HTTP requests, reconnects, and explicit branches start a fresh session with the history supplied in the request,

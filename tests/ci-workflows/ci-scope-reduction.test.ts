@@ -491,28 +491,51 @@ describe("the packaged desktop selection", () => {
   });
 });
 
+/** The jobs of a full dispatch that release evidence requires, by how their names are built. */
+const EVIDENCE_JOBS = {
+  scalar: ["changes", "select-windows-runner", "storage-policy", "api-usage", "gates", "docker-smoke", "docs-site-build", "structure-gate", "widget", "desktop-shell", "ci"],
+  shards: ["test", "platform-macos", "platform-windows"],
+  emitted: ["keyring-smoke", "npm-global-smoke"],
+  perSystem: ["setup-action", "remote-helper"],
+};
+/** Jobs that a full dispatch does not need: pull request jobs, and lanes that are started alone. */
+const NOT_EVIDENCE = ["test-changed", "privacy-gate", "macos-control", "windows-native-claim"];
+
+test("every job is required release evidence or a named exception", () => {
+  // A new job that is in neither list could fail to run without a release noticing.
+  expect(Object.keys(jobs).sort()).toEqual([...Object.values(EVIDENCE_JOBS).flat(), ...NOT_EVIDENCE].sort());
+});
+
+test("the newest evidence entry states the shard counts of the workflow", () => {
+  const { ciShapeOf } = require(repoPath(".github", "scripts", "release-evidence.cjs")) as { ciShapeOf: (policy: unknown) => Record<string, number> };
+  const policies = JSON.parse(readFileSync(repoPath(".github", "scripts", "release-evidence-policy.json"), "utf8")) as Array<{ kind: string }>;
+  const shape = ciShapeOf(policies.filter(policy => policy.kind === "ci").at(-1));
+  for (const [id, field] of [["test", "linuxShards"], ["platform-macos", "macosShards"], ["platform-windows", "windowsShards"]] as const) {
+    expect(jobs[id]?.strategy?.matrix?.shard).toEqual(Array.from({ length: shape[field]! }, (_, index) => index + 1));
+  }
+});
+
 describe("the smoke matrices", () => {
   test.skipIf(cannotRunEmitters)("release evidence names match the full-dispatch workflow graph", () => {
     const { CI_JOBS } = require(repoPath(".github", "scripts", "release-evidence.cjs")) as { CI_JOBS: string[] };
-    const scalar = ["changes", "select-windows-runner", "storage-policy", "api-usage", "gates", "docker-smoke", "docs-site-build", "structure-gate", "widget", "desktop-shell", "ci"];
-    const expected = scalar.map(id => {
+    const expected = EVIDENCE_JOBS.scalar.map(id => {
       const name = jobs[id]?.name;
       if (!name) throw new Error(`missing job name: ${id}`);
       return name;
     });
-    for (const id of ["test", "platform-macos", "platform-windows"]) {
+    for (const id of EVIDENCE_JOBS.shards) {
       const job = jobs[id]!;
       const shards = job.strategy?.matrix?.shard as number[];
       for (const shard of shards) expected.push(job.name!.replace("${{ matrix.shard }}", String(shard)));
     }
-    for (const id of ["keyring-smoke", "npm-global-smoke"]) {
+    for (const id of EVIDENCE_JOBS.emitted) {
       const job = jobs[id]!;
       const output = emittedOutputs(id, "false", "false", "workflow_dispatch").values[matrixOutputName(id)];
       for (const entry of JSON.parse(output!) as Array<Record<string, string>>) {
         expected.push(job.name!.replace(/\$\{\{ matrix\.(name|os) \}\}/, (_, key: string) => entry[key]!));
       }
     }
-    for (const id of ["setup-action", "remote-helper"]) {
+    for (const id of EVIDENCE_JOBS.perSystem) {
       const job = jobs[id]!;
       const expression = String(job.strategy?.matrix?.os);
       const arrays = [...expression.matchAll(/'\[([^']+)\]'/g)];

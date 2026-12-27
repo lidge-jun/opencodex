@@ -199,11 +199,10 @@ test("the Antigravity ACP row is a subscription CLI with its own warning, never 
   const note = warning();
   expect(note?.textContent).toContain("Subscription CLI, not an API key");
   expect(note?.textContent).toContain("agy acp");
-  // It names only the fallback the code refuses: subagent fallback, not every fallback route.
-  expect(note?.textContent).toContain("subagent fallback routing");
+  // Every admitted client can spend this account's quota by default, so the warning says that and how to limit it.
   expect(note?.textContent).toContain("proxy host");
-  expect(note?.textContent).toContain("An undeclared loopback relay");
-  expect(note?.textContent).toContain("dashboardTrustedProxy");
+  expect(note?.textContent).toContain("every client the proxy admits can use it");
+  expect(note?.textContent).toContain("OCX_AGY_ACP_DELEGATION=0");
   expect(note?.textContent).toContain("google");
   expect(note?.textContent).not.toContain("Claude");
   expect(win.document.body.textContent).not.toContain("Free tier");

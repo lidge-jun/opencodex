@@ -1,3 +1,4 @@
+import { StatusPill, type StatusPillTone } from "../../components/shared/StatusPill";
 import { useT, type TKey } from "../../i18n/shared";
 import type { IntegrationState } from "./integration-api";
 
@@ -19,14 +20,14 @@ const LABEL_KEYS: Record<VisualIntegrationState, TKey> = {
   unsafe: "integrations.state.unsafe",
 };
 
-const CLASSES: Record<VisualIntegrationState, string> = {
-  "not-installed": "badge badge-muted",
-  unknown: "badge badge-muted",
-  absent: "badge badge-muted",
-  current: "badge badge-green",
-  stale: "badge badge-amber",
-  conflict: "badge integration-badge--danger",
-  unsafe: "badge integration-badge--danger-outline",
+const TONES: Record<VisualIntegrationState, StatusPillTone> = {
+  "not-installed": "muted",
+  unknown: "muted",
+  absent: "muted",
+  current: "ok",
+  stale: "warn",
+  conflict: "err",
+  unsafe: "err-outline",
 };
 
 export default function IntegrationStateBadge({
@@ -35,6 +36,7 @@ export default function IntegrationStateBadge({
   id,
   onActivate,
   activateLabel,
+  clientLabel,
   busy,
 }: {
   state: IntegrationState | VisualIntegrationState;
@@ -47,6 +49,8 @@ export default function IntegrationStateBadge({
   onActivate?: () => void;
   /** Tooltip naming what the click does; the visible text stays the state itself. */
   activateLabel?: string;
+  /** Client display name for disambiguating interactive pills across overview cards. */
+  clientLabel?: string;
   busy?: boolean;
 }) {
   const t = useT();
@@ -55,24 +59,23 @@ export default function IntegrationStateBadge({
   const visual: VisualIntegrationState = state === "unknown" || state === "not-installed"
     ? state
     : installed ? state : "not-installed";
-  if (onActivate) {
-    return (
-      <button
-        type="button"
-        id={id}
-        className={`${CLASSES[visual]} integration-badge-action`}
-        data-integration-state={visual}
-        title={activateLabel}
-        onClick={onActivate}
-        disabled={busy}
-      >
-        {t(LABEL_KEYS[visual])}
-      </button>
-    );
-  }
+  const text = t(LABEL_KEYS[visual]);
+  const ariaLabel = onActivate && (activateLabel || clientLabel)
+    ? [clientLabel, text, activateLabel].filter(Boolean).join(" — ")
+    : undefined;
+
   return (
-    <span id={id} className={CLASSES[visual]} data-integration-state={visual}>
-      {t(LABEL_KEYS[visual])}
-    </span>
+    <StatusPill
+      surface="legacy"
+      tone={TONES[visual]}
+      id={id}
+      dataState={visual}
+      onActivate={onActivate}
+      title={onActivate ? activateLabel : undefined}
+      ariaLabel={ariaLabel}
+      busy={busy}
+    >
+      {text}
+    </StatusPill>
   );
 }

@@ -4,10 +4,11 @@ import { useMemo, useRef, useState } from "react";
 import { useKeyedClientResource } from "../client-resource";
 import { useT } from "../i18n/shared";
 import type { Page } from "../app-routing";
-import { IconCheck, IconKey, IconMonitor } from "../icons";
+import { IconKey, IconMonitor } from "../icons";
 import { HubCard, type HubBadge } from "@/components/ui-v2/hub-card";
 import { Button } from "@/components/ui-v2/button";
-import { frame, sectionTitle } from "@/components/v2-connect/classes";
+import { frame, sectionTitle } from "@/components/shared/classes";
+import { ChecklistProgressBar, ChecklistStepRow, type ChecklistStepItem } from "@/components/shared/ChecklistStepRow";
 import { cn } from "@/lib/utils";
 import { startupChecklistStep } from "../startup-health-ui";
 import { useStartupChecklist } from "../hooks/useStartupChecklist";
@@ -38,15 +39,6 @@ interface SetupHubProps {
 }
 
 interface UsageBody { summary?: { requests?: number } }
-
-interface Step {
-  key: string;
-  title: string;
-  hint: string;
-  /** undefined while the source has not answered: neither done nor to do yet. */
-  done: boolean | undefined;
-  open: () => void;
-}
 
 export default function SetupHub({ apiBase, navigate }: SetupHubProps) {
   const t = useT();
@@ -88,16 +80,16 @@ export default function SetupHub({ apiBase, navigate }: SetupHubProps) {
   const requested = usage.data ? usage.data.summary.requests > 0 : undefined;
   const autostart = startupChecklistStep(desktopShell ? undefined : startup.data);
 
-  const steps: Step[] = [
+  const steps: ChecklistStepItem[] = [
     { key: "provider", title: t("shellV2.stepProvider"), hint: t("shellV2.stepProviderHint"),
-      done: providers, open: () => navigate("providers") },
+      done: providers, onOpen: () => navigate("providers") },
     { key: "apps", title: t("shellV2.setupApps"), hint: t("shellV2.setupAppsHint"),
-      done: requested, open: () => navigate("integrations") },
+      done: requested, onOpen: () => navigate("integrations") },
     { key: "request", title: t("shellV2.stepFirstRequest"), hint: t("shellV2.stepFirstRequestHint"),
-      done: requested, open: () => navigate("providers") },
+      done: requested, onOpen: () => navigate("providers") },
     // The desktop app turns Start at Login on itself, so only the browser dashboard asks for it.
     ...(desktopShell ? [] : [{ key: "autostart", title: t(autostart.titleKey), hint: t(autostart.hintKey),
-      done: autostart.done, open: () => autostart.subPath ? navigate("startup", autostart.subPath) : navigate("startup") }]),
+      done: autostart.done, onOpen: () => autostart.subPath ? navigate("startup", autostart.subPath) : navigate("startup") }]),
   ];
   const checklistPending = isResourceColdPending(config)
     || isResourceColdPending(usage)
@@ -126,19 +118,26 @@ export default function SetupHub({ apiBase, navigate }: SetupHubProps) {
             </span>
           )}
         </div>
-        <div className="h-1 overflow-hidden rounded-full bg-surface-2" role="progressbar"
-          aria-labelledby="setup-essentials" aria-valuemin={0} aria-valuemax={steps.length}
-          {...(checklistPending ? {} : { "aria-valuenow": doneCount })}>
-          {!checklistPending && (
-            <div className="h-full origin-left rounded-full bg-accent transition-transform duration-[600ms] ease-soft"
-              style={{ transform: `scaleX(${doneCount / steps.length})` }} />
-          )}
-        </div>
+        <ChecklistProgressBar
+          labelledBy="setup-essentials"
+          doneCount={doneCount}
+          total={steps.length}
+          pending={checklistPending}
+          heightClass="h-1"
+        />
         {allDone && <p className="m-0 text-[14px] text-fg-muted">{t("shellV2.checklistAllDone")}</p>}
         <ol className={cn(frame, "m-0 mt-1 list-none divide-y divide-line p-0")}>
           {steps.map((step, index) => (
-            <SetupRow key={step.key} step={step} index={index} current={index === currentIndex} openLabel={open}
-              doneLabel={t("shellV2.badgeDone")} todoLabel={t("shellV2.badgeTodo")} />
+            <ChecklistStepRow
+              key={step.key}
+              step={step}
+              index={index}
+              current={index === currentIndex}
+              variant="detailed"
+              openLabel={open}
+              doneLabel={t("shellV2.badgeDone")}
+              todoLabel={t("shellV2.badgeTodo")}
+            />
           ))}
         </ol>
         {gettingStarted.hidden ? (
@@ -164,40 +163,5 @@ export default function SetupHub({ apiBase, navigate }: SetupHubProps) {
         </div>
       </section>
     </div>
-  );
-}
-
-function SetupRow({ step, index, current, openLabel, doneLabel, todoLabel }: {
-  step: Step; index: number; current: boolean; openLabel: string; doneLabel: string; todoLabel: string;
-}) {
-  const done = step.done === true;
-  return (
-    <li data-step={step.key} className={cn("flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5", current && "bg-surface")}>
-      <span
-        className={cn(
-          "grid size-7 shrink-0 place-items-center rounded-full text-[12px] font-semibold tabular-nums [&_svg]:size-3.5",
-          done ? "bg-success-soft text-success" : current ? "bg-accent text-on-accent" : "bg-surface-2 text-fg-muted",
-        )}
-        aria-hidden
-      >
-        {done ? <IconCheck strokeWidth={2.5} /> : index + 1}
-      </span>
-      <span className="flex min-w-0 flex-1 basis-[16rem] flex-col gap-0.5">
-        <span className="flex min-w-0 items-center gap-2">
-          <span className={cn("text-[14px] leading-5 font-medium", done && "text-fg-muted")}>{step.title}</span>
-          {step.done !== undefined && (
-            <span className={cn(
-              "rounded-full px-1.5 text-[11px] leading-[18px] font-medium",
-              done ? "bg-success-soft text-success" : "bg-surface-2 text-fg-muted",
-            )}>{done ? doneLabel : todoLabel}</span>
-          )}
-        </span>
-        <span className="text-[13px] leading-5 text-fg-muted">{step.hint}</span>
-      </span>
-      <Button size="sm" variant={current ? "primary" : "outline"} onClick={step.open}
-        aria-label={`${step.title} — ${openLabel}`} className="max-sm:ml-11">
-        {openLabel}
-      </Button>
-    </li>
   );
 }

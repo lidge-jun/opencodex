@@ -42,6 +42,7 @@ import {
   upsertOAuthProvider,
 } from "../../oauth";
 import { commitProviderPatch } from "./provider-patch-transaction";
+import { agyAcpProviderFields } from "./provider-agy-acp-fields";
 import { applyProviderPatchFields } from "./provider-patch-fields";
 import { applyProviderPinFields } from "./provider-pin-fields";
 import { releaseRemovedProviderCredentials } from "./provider-credential-release";
@@ -87,6 +88,7 @@ import { routedSlug, slugEquals } from "../../providers/slug-codec";
 import { isXaiGrokOAuth, readXaiLegacyPrivacyError, XAI_LEGACY_PRIVACY_MESSAGE } from "../../providers/xai-privacy-mode";
 import { clearAccountQuotaCache, clearProviderQuotaCache, fetchProviderQuotaReports } from "../../providers/quota";
 import { clearPassiveKeyLimits, listPassiveKeyLimits, passiveProviderOwnership } from "../../providers/passive-key-observation";
+import { deriveServerMuseLimitObservation, MUSE_PROVIDER_ID } from "../../providers/quota-unified/muse-observation";
 import { providerRoutingQuota } from "./provider-routing-quota";
 import { probeJevDecisionProvider } from "../../combos/jev";
 import { comboDependsOnProviderRoute } from "./decision-model-validation";
@@ -369,10 +371,16 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     const forceRefresh = url.searchParams.get("refresh") === "1" || url.searchParams.get("refresh") === "true";
     const snapshot = await fetchProviderQuotaReports(config, forceRefresh);
     const now = Date.now();
+    const reports = snapshot.reports.some(report => report.provider === MUSE_PROVIDER_ID)
+      ? snapshot.reports
+      : (() => {
+          const muse = deriveServerMuseLimitObservation(config, getRequestLogEntries(), now);
+          return muse ? [...snapshot.reports, muse.report] : snapshot.reports;
+        })();
     return jsonResponse({
       ...snapshot,
       passiveKeyLimits: listPassiveKeyLimits(config),
-      reports: snapshot.reports.map(report => ({
+      reports: reports.map(report => ({
         ...report,
         routingQuota: providerRoutingQuota(config, report.provider, now),
       })),
@@ -420,6 +428,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
         ? { nativeOnlyCompaction: true }
         : {}),
       ...codexDaybreakProviderSummary(name, p),
+      ...agyAcpProviderFields(name, p),
       ...(name === "xai" ? { xaiResponsesOptInState: xaiResponsesOptInState(p) } : {}),
       // Only opt-in Fast lanes (Anthropic fast mode bills usage credits) get a dashboard switch.
       ...(providerFastOptInEntry(name, p) ? { fastOptIn: { enabled: p.fastEnabled === true } } : {}),

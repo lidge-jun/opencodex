@@ -1,5 +1,5 @@
 import ClaudeInterceptStart from "../components/ClaudeInterceptStart";
-import { useCallback, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { LANE_PAGE, defaultCollapsedFamilies, laneView, rowStartsOpen } from "./claude-desktop-lane";
 import { makeCollapseStore, toggleInSet } from "./collapse-store";
 import { IconChevron } from "../icons";
@@ -9,6 +9,10 @@ import { readJsonIfOk, readJsonOrThrow } from "../fetch-json";
 import { readSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";
 import { useDataSurface } from "../data-surface";
 import { DataSurfaceSkeleton } from "../components/data-surface";
+import { RetryNotice } from "../components/shared/FeedbackBanner";
+import { withStaleSelectOption } from "../components/shared/model-picker-options";
+import { SettingRow } from "../components/shared/SettingRow";
+import { StatusPill } from "../components/shared/StatusPill";
 import ClaudeFirstPartyBindings from "../components/ClaudeFirstPartyBindings";
 import ClaudeDesktopPicker, { type DesktopPickerStatus } from "../components/ClaudeDesktopPicker";
 import { isDesktopPickerStatus } from "../components/claude-desktop-picker-status";
@@ -536,10 +540,13 @@ export default function ClaudeDesktop({
   if (loadState.kind === "failed-cold") {
     const reason = loadState.error instanceof Error ? loadState.error.message : t("claudeDesktop.loadFail");
     return (
-      <div className="claude-desktop-error">
-        <Notice tone="err">{reason}</Notice>
-        <button type="button" className="btn btn-ghost" onClick={() => desktopResource.refresh()}>{t("claudeDesktop.retry")}</button>
-      </div>
+      <RetryNotice
+        className="claude-desktop-error"
+        message={reason}
+        onRetry={() => desktopResource.refresh()}
+        retryLabel={t("claudeDesktop.retry")}
+        inline={false}
+      />
     );
   }
   if (!data || !profile) return null;
@@ -549,18 +556,20 @@ export default function ClaudeDesktop({
   const modelByRoute = new Map(models.map(model => [model.route, model]));
   /** Options for one role: available models minus the other role's route, plus a stored choice that went unavailable. */
   const roleSelectOptions = (value: string, exclude: string, allowUnset: boolean) => {
-    const options: { value: string; label: ReactNode }[] = roleOptions(models, exclude || null)
-      .map(model => ({ value: model.route, label: model.label }));
-    if (value && !options.some(option => option.value === value)) {
-      const stale = modelByRoute.get(value);
-      options.unshift({
-        value,
-        label: stale?.available === false || !stale ? <UnavailableRouteLabel route={value} t={t} /> : value,
-      });
-    }
-    if (allowUnset) options.unshift({ value: "", label: t("claudeDesktop.roles.unset") });
-    else if (!value) options.unshift({ value: "", label: t("claudeDesktop.roles.pick") });
-    return options;
+    const baseOptions = withStaleSelectOption(
+      roleOptions(models, exclude || null).map(model => ({ value: model.route, label: model.label })),
+      value,
+      {
+        placement: "prepend",
+        formatLabel: route => {
+          const stale = modelByRoute.get(route);
+          return stale?.available === false || !stale ? <UnavailableRouteLabel route={route} t={t} /> : route;
+        },
+      },
+    );
+    if (allowUnset) return [{ value: "", label: t("claudeDesktop.roles.unset") }, ...baseOptions];
+    if (!value) return [{ value: "", label: t("claudeDesktop.roles.pick") }, ...baseOptions];
+    return baseOptions;
   };
   /** The full text of a role's current choice, for the trigger's tooltip when it is truncated. */
   const roleTitle = (value: string): string | undefined => {
@@ -627,7 +636,7 @@ export default function ClaudeDesktop({
         }`}
         aria-busy={(!status && !statusFailed) || undefined}
       >
-        <span className="claude-status-dot" />
+        <span className="claude-status-dot" aria-hidden="true" />
         {/* Desktop serving another profile outranks content drift: stale config that is
             read still works, a config that is never read does not. First-party never
             writes a Desktop profile, so that check only applies in gateway mode. */}
@@ -721,12 +730,11 @@ export default function ClaudeDesktop({
         <section className="card claude-desktop-roles" aria-labelledby="claude-desktop-roles-title">
           <h3 className="claude-desktop-section-title" id="claude-desktop-roles-title">{t("claudeDesktop.roles.title")}</h3>
           {effectiveMode === "first-party" && <p className="claude-desktop-roles-scope">{t("claudeDesktop.roles.gatewayScope")}</p>}
-          <div className="setting-row">
-            <div className="setting-label">
-              <span className="title">{t("claudeDesktop.roles.default")}</span>
-              <span className="desc">{t("claudeDesktop.roles.defaultDesc")}</span>
-            </div>
-            <div className="setting-controls">
+          <SettingRow
+            variant="legacy"
+            label={t("claudeDesktop.roles.default")}
+            hint={t("claudeDesktop.roles.defaultDesc")}
+            control={
               <Select
                 value={defaultRoute}
                 options={roleSelectOptions(defaultRoute, quickRoute, false)}
@@ -738,14 +746,13 @@ export default function ClaudeDesktop({
                 align="right"
                 portal
               />
-            </div>
-          </div>
-          <div className="setting-row">
-            <div className="setting-label">
-              <span className="title">{t("claudeDesktop.roles.quick")}</span>
-              <span className="desc">{t("claudeDesktop.roles.quickDesc")}</span>
-            </div>
-            <div className="setting-controls">
+            }
+          />
+          <SettingRow
+            variant="legacy"
+            label={t("claudeDesktop.roles.quick")}
+            hint={t("claudeDesktop.roles.quickDesc")}
+            control={
               <Select
                 value={quickRoute}
                 options={roleSelectOptions(quickRoute, defaultRoute, haikuEmpty)}
@@ -757,8 +764,8 @@ export default function ClaudeDesktop({
                 align="right"
                 portal
               />
-            </div>
-          </div>
+            }
+          />
         </section>
       )}
 
@@ -802,7 +809,7 @@ export default function ClaudeDesktop({
                     {model.route === quickRoute && <span className="claude-row-default claude-row-quick">{t("claudeDesktop.roles.quickBadge")}</span>}
                     {context && <span className="claude-model-context">{context}</span>}
                     {model.supports1m === true && <span className="claude-1m-chip">{t("claudeDesktop.supports1m")}</span>}
-                    {!model.available && <span className="badge badge-muted">{t("claudeDesktop.unavailable")}</span>}
+                    {!model.available && <StatusPill surface="legacy" tone="muted">{t("claudeDesktop.unavailable")}</StatusPill>}
                   </>
                 );
               }}
@@ -865,7 +872,7 @@ export default function ClaudeDesktop({
                   type="button"
                   className="ocx-group-toggle"
                   aria-expanded={!isCollapsed}
-                  aria-controls={`claude-lane-body-${family}`}
+                  aria-controls={!isCollapsed ? `claude-lane-body-${family}` : undefined}
                   onClick={() => toggleFamily(family)}
                 >
                   <IconChevron
@@ -898,7 +905,7 @@ export default function ClaudeDesktop({
                 className="input claude-lane-search"
                 type="search"
                 placeholder={t("models.search")}
-                aria-label={t("models.search")}
+                aria-label={`${t("models.search")} — ${t(FAMILY_KEYS[family])}`}
                 value={laneSearch[family] ?? ""}
                 onChange={event => {
                   const next = event.target.value;
@@ -934,7 +941,7 @@ export default function ClaudeDesktop({
                       type="button"
                       className="claude-model-summary"
                       aria-expanded={rowOpen}
-                      aria-controls={`claude-model-body-${model.route}`}
+                      aria-controls={rowOpen ? `claude-model-body-${model.route}` : undefined}
                       onClick={() => setOpenRows(current => ({ ...current, [model.route]: !rowOpen }))}
                     >
                       <IconChevron
@@ -961,9 +968,9 @@ export default function ClaudeDesktop({
                       {profile.defaults[family] === model.route && (
                         <span className="claude-row-default">{t("claudeDesktop.defaultBadge")}</span>
                       )}
-                      <span className={`badge ${model.available ? "badge-green" : "badge-muted"}`}>
+                      <StatusPill surface="legacy" tone={model.available ? "ok" : "muted"}>
                         {model.available ? t("claudeDesktop.available") : t("claudeDesktop.unavailable")}
-                      </span>
+                      </StatusPill>
                     </button>
 
                     {rowOpen && (

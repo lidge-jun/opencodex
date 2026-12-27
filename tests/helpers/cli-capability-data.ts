@@ -5,6 +5,8 @@ import { tokenize, type Token } from "./warmup-tokens";
 
 export const CAPABILITY_DATA_FILES = [
   "capabilities.ts", "capabilities-base.ts", "capability-types.ts",
+  "capabilities-account-profiles.ts",
+  "capabilities-settings.ts",
   "capabilities-provider-models.ts",
   "capabilities-accounts.ts",
   "capabilities-agents-routing.ts",
@@ -21,6 +23,8 @@ const ROLES: Readonly<Record<string, readonly string[]>> = {
   "capabilities.ts": [
     "import:value:capabilities-base.ts", "export:value:capabilities-base.ts",
     "import:type:capability-types.ts", "export:type:capability-types.ts",
+    "import:value:capabilities-account-profiles.ts",
+    "import:value:capabilities-settings.ts",
     "import:value:capabilities-provider-models.ts",
     "import:value:capabilities-accounts.ts",
     "import:value:capabilities-agents-routing.ts",
@@ -33,6 +37,8 @@ const ROLES: Readonly<Record<string, readonly string[]>> = {
   ],
   "capabilities-base.ts": ["import:type:capability-types.ts"],
   "capability-types.ts": [],
+  "capabilities-account-profiles.ts": ["import:type:capability-types.ts"],
+  "capabilities-settings.ts": ["import:type:capability-types.ts"],
   "capabilities-provider-models.ts": ["import:type:capability-types.ts"],
   "capabilities-accounts.ts": ["import:type:capability-types.ts"],
   "capabilities-agents-routing.ts": ["import:type:capability-types.ts"],

@@ -1,13 +1,12 @@
 import { accountQuotaFromReport, type ProviderQuotaReportView } from "./provider-workspace/report";
+import { formatCountdownHms } from "./quota/unified-model";
 
 const PROVIDER = "meta-muse";
 const OBSERVATION_SOURCE = "meta-muse:rate-limit-observation";
 const MAX_RESET_DELAY_MS = 8 * 24 * 60 * 60_000;
 
 export function formatMuseResetCountdown(resetAt: number, now = Date.now()): string {
-  const seconds = Math.max(0, Math.ceil((resetAt - now) / 1000));
-  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-    .map(value => String(value).padStart(2, "0")).join(":");
+  return formatCountdownHms(resetAt, now);
 }
 
 /** A quota refusal names a reset clock but does not identify its window as 5h or weekly. */

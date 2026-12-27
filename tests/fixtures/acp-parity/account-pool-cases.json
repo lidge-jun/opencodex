@@ -1,0 +1,1003 @@
+{
+ "description": "Account choice for one request. Times are epoch milliseconds.",
+ "selections": [
+  {
+   "name": "sticky stays on the current account even when another has more quota",
+   "request": {
+    "strategy": "sticky-cache",
+    "accounts": [
+     {
+      "id": "a",
+      "remainingFraction": 0.5
+     },
+     {
+      "id": "b",
+      "remainingFraction": 0.9
+     },
+     {
+      "id": "c",
+      "remainingFraction": 0.9
+     }
+    ],
+    "now": 1800000000000,
+    "current": "a"
+   },
+   "expected": {
+    "ok": true,
+    "id": "a"
+   }
+  },
+  {
+   "name": "sticky moves to the next account in list order when the current one is empty",
+   "request": {
+    "strategy": "sticky-cache",
+    "accounts": [
+     {
+      "id": "a"
+     },
+     {
+      "id": "b",
+      "remainingFraction": 0,
+      "resetAt": 1800003600000
+     },
+     {
+      "id": "c"
+     }
+    ],
+    "now": 1800000000000,
+    "current": "b"
+   },
+   "expected": {
+    "ok": true,
+    "id": "c"
+   }
+  },
+  {
+   "name": "sticky wraps to the start of the list",
+   "request": {
+    "strategy": "sticky-cache",
+    "accounts": [
+     {
+      "id": "a"
+     },
+     {
+      "id": "b"
+     },
+     {
+      "id": "c",
+      "cooldownUntil": 1800000060000
+     }
+    ],
+    "now": 1800000000000,
+    "current": "c"
+   },
+   "expected": {
+    "ok": true,
+    "id": "a"
+   }
+  },
+  {
+   "name": "sticky starts at the first account when the current one is gone",
+   "request": {
+    "strategy": "sticky-cache",
+    "accounts": [
+     {
+      "id": "a",
+      "remainingFraction": 0.5
+     },
+     {
+      "id": "b",
+      "remainingFraction": 0.9
+     },
+     {
+      "id": "c",
+      "remainingFraction": 0.9
+     }
+    ],
+    "now": 1800000000000,
+    "current": "deleted"
+   },
+   "expected": {
+    "ok": true,
+    "id": "a"
+   }
+  },
+  {
+   "name": "sticky ignores where the conversation started",
+   "request": {
+    "strategy": "sticky-cache",
+    "accounts": [
+     {
+      "id": "a",
+      "remainingFraction": 0.5
+     },
+     {
+      "id": "b",
+      "remainingFraction": 0.9
+     },
+     {
+      "id": "c",
+      "remainingFraction": 0.9
+     }
+    ],
+    "now": 1800000000000,
+    "current": "a",
+    "conversation": "b"
+   },
+   "expected": {
+    "ok": true,
+    "id": "a"
+   }
+  },
+  {
+   "name": "sticky comes back to an account whose window has reset",
+   "request": {
+    "strategy": "sticky-cache",
+    "accounts": [
+     {
+      "id": "a",
+      "remainingFraction": 0,
+      "resetAt": 1800000000000
+     },
+     {
+      "id": "b"
+     }
+    ],
+    "now": 1800000000000,
+    "current": "a"
+   },
+   "expected": {
+    "ok": true,
+    "id": "a"
+   }
+  },
+  {
+   "name": "a cooldown that has just ended no longer counts",
+   "request": {
+    "strategy": "sticky-cache",
+    "accounts": [
+     {
+      "id": "a",
+      "cooldownUntil": 1800000000000
+     },
+     {
+      "id": "b"
+     }
+    ],
+    "now": 1800000000000,
+    "current": "a"
+   },
+   "expected": {
+    "ok": true,
+    "id": "a"
+   }
+  },
+  {
+   "name": "signed-out and ineligible accounts are skipped",
+   "request": {
+    "strategy": "sticky-cache",
+    "accounts": [
+     {
+      "id": "a",
+      "blocked": "needs_login"
+     },
+     {
+      "id": "b",
+      "blocked": "not_eligible"
+     },
+     {
+      "id": "c"
+     }
+    ],
+    "now": 1800000000000,
+    "current": "a"
+   },
+   "expected": {
+    "ok": true,
+    "id": "c"
+   }
+  },
+  {
+   "name": "an account that already refused this request is not tried again",
+   "request": {
+    "strategy": "sticky-cache",
+    "accounts": [
+     {
+      "id": "a",
+      "remainingFraction": 0.5
+     },
+     {
+      "id": "b",
+      "remainingFraction": 0.9
+     },
+     {
+      "id": "c",
+      "remainingFraction": 0.9
+     }
+    ],
+    "now": 1800000000000,
+    "current": "a",
+    "tried": [
+     "a"
+    ]
+   },
+   "expected": {
+    "ok": true,
+    "id": "b"
+   }
+  },
+  {
+   "name": "round-robin takes the account after the previous one",
+   "request": {
+    "strategy": "round-robin",
+    "accounts": [
+     {
+      "id": "a",
+      "remainingFraction": 0.5
+     },
+     {
+      "id": "b",
+      "remainingFraction": 0.9
+     },
+     {
+      "id": "c",
+      "remainingFraction": 0.9
+     }
+    ],
+    "now": 1800000000000,
+    "previous": "b"
+   },
+   "expected": {
+    "ok": true,
+    "id": "c"
+   }
+  },
+  {
+   "name": "round-robin starts at the first account",
+   "request": {
+    "strategy": "round-robin",
+    "accounts": [
+     {
+      "id": "a",
+      "remainingFraction": 0.5
+     },
+     {
+      "id": "b",
+      "remainingFraction": 0.9
+     },
+     {
+      "id": "c",
+      "remainingFraction": 0.9
+     }
+    ],
+    "now": 1800000000000
+   },
+   "expected": {
+    "ok": true,
+    "id": "a"
+   }
+  },
+  {
+   "name": "round-robin wraps and skips an empty account",
+   "request": {
+    "strategy": "round-robin",
+    "accounts": [
+     {
+      "id": "a",
+      "remainingFraction": 0,
+      "resetAt": 1800003600000
+     },
+     {
+      "id": "b"
+     },
+     {
+      "id": "c"
+     }
+    ],
+    "now": 1800000000000,
+    "previous": "c"
+   },
+   "expected": {
+    "ok": true,
+    "id": "b"
+   }
+  },
+  {
+   "name": "round-robin keeps a conversation on its account",
+   "request": {
+    "strategy": "round-robin",
+    "accounts": [
+     {
+      "id": "a",
+      "remainingFraction": 0.5
+     },
+     {
+      "id": "b",
+      "remainingFraction": 0.9
+     },
+     {
+      "id": "c",
+      "remainingFraction": 0.9
+     }
+    ],
+    "now": 1800000000000,
+    "previous": "a",
+    "conversation": "a"
+   },
+   "expected": {
+    "ok": true,
+    "id": "a"
+   }
+  },
+  {
+   "name": "round-robin moves a conversation whose account is cooling down",
+   "request": {
+    "strategy": "round-robin",
+    "accounts": [
+     {
+      "id": "a",
+      "cooldownUntil": 1800000060000
+     },
+     {
+      "id": "b"
+     },
+     {
+      "id": "c"
+     }
+    ],
+    "now": 1800000000000,
+    "previous": "a",
+    "conversation": "a"
+   },
+   "expected": {
+    "ok": true,
+    "id": "b"
+   }
+  },
+  {
+   "name": "least-used takes the most quota left and breaks a tie by list order",
+   "request": {
+    "strategy": "least-used",
+    "accounts": [
+     {
+      "id": "a",
+      "remainingFraction": 0.5
+     },
+     {
+      "id": "b",
+      "remainingFraction": 0.9
+     },
+     {
+      "id": "c",
+      "remainingFraction": 0.9
+     }
+    ],
+    "now": 1800000000000
+   },
+   "expected": {
+    "ok": true,
+    "id": "b"
+   }
+  },
+  {
+   "name": "least-used ranks an unread account after every read one",
+   "request": {
+    "strategy": "least-used",
+    "accounts": [
+     {
+      "id": "a"
+     },
+     {
+      "id": "b",
+      "remainingFraction": 0.1
+     }
+    ],
+    "now": 1800000000000
+   },
+   "expected": {
+    "ok": true,
+    "id": "b"
+   }
+  },
+  {
+   "name": "least-used falls back to an unread account",
+   "request": {
+    "strategy": "least-used",
+    "accounts": [
+     {
+      "id": "a",
+      "remainingFraction": 0,
+      "resetAt": 1800003600000
+     },
+     {
+      "id": "b"
+     }
+    ],
+    "now": 1800000000000
+   },
+   "expected": {
+    "ok": true,
+    "id": "b"
+   }
+  },
+  {
+   "name": "least-used keeps a conversation on its account",
+   "request": {
+    "strategy": "least-used",
+    "accounts": [
+     {
+      "id": "a",
+      "remainingFraction": 0.5
+     },
+     {
+      "id": "b",
+      "remainingFraction": 0.9
+     },
+     {
+      "id": "c",
+      "remainingFraction": 0.9
+     }
+    ],
+    "now": 1800000000000,
+    "conversation": "a"
+   },
+   "expected": {
+    "ok": true,
+    "id": "a"
+   }
+  },
+  {
+   "name": "pinned uses the selected account whatever its reading says",
+   "request": {
+    "strategy": "pinned",
+    "accounts": [
+     {
+      "id": "a",
+      "remainingFraction": 0,
+      "resetAt": 1800003600000
+     },
+     {
+      "id": "b"
+     }
+    ],
+    "now": 1800000000000,
+    "current": "a"
+   },
+   "expected": {
+    "ok": true,
+    "id": "a"
+   }
+  },
+  {
+   "name": "pinned never moves to another account",
+   "request": {
+    "strategy": "pinned",
+    "accounts": [
+     {
+      "id": "a",
+      "cooldownUntil": 1800000060000
+     },
+     {
+      "id": "b"
+     }
+    ],
+    "now": 1800000000000,
+    "current": "a",
+    "tried": [
+     "a"
+    ]
+   },
+   "expected": {
+    "ok": false,
+    "reason": "exhausted",
+    "retryAt": 1800000060000
+   }
+  },
+  {
+   "name": "pinned without its account does not pick another",
+   "request": {
+    "strategy": "pinned",
+    "accounts": [
+     {
+      "id": "a"
+     }
+    ],
+    "now": 1800000000000,
+    "current": "deleted"
+   },
+   "expected": {
+    "ok": false,
+    "reason": "none"
+   }
+  },
+  {
+   "name": "a single account is used whatever its reading says",
+   "request": {
+    "strategy": "sticky-cache",
+    "accounts": [
+     {
+      "id": "a",
+      "remainingFraction": 0,
+      "resetAt": 1800003600000
+     }
+    ],
+    "now": 1800000000000,
+    "current": "a"
+   },
+   "expected": {
+    "ok": true,
+    "id": "a"
+   }
+  },
+  {
+   "name": "a single account is not tried twice",
+   "request": {
+    "strategy": "least-used",
+    "accounts": [
+     {
+      "id": "a",
+      "cooldownUntil": 1800000060000
+     }
+    ],
+    "now": 1800000000000,
+    "tried": [
+     "a"
+    ]
+   },
+   "expected": {
+    "ok": false,
+    "reason": "exhausted",
+    "retryAt": 1800000060000
+   }
+  },
+  {
+   "name": "every account empty reports the earliest return",
+   "request": {
+    "strategy": "sticky-cache",
+    "accounts": [
+     {
+      "id": "a",
+      "remainingFraction": 0,
+      "resetAt": 1800007200000,
+      "cooldownUntil": 1800000060000
+     },
+     {
+      "id": "b",
+      "cooldownUntil": 1800003600000
+     }
+    ],
+    "now": 1800000000000,
+    "current": "a"
+   },
+   "expected": {
+    "ok": false,
+    "reason": "exhausted",
+    "retryAt": 1800003600000
+   }
+  },
+  {
+   "name": "an empty account without a reset time gives no return time",
+   "request": {
+    "strategy": "least-used",
+    "accounts": [
+     {
+      "id": "a",
+      "remainingFraction": 0
+     },
+     {
+      "id": "b",
+      "blocked": "needs_login"
+     }
+    ],
+    "now": 1800000000000
+   },
+   "expected": {
+    "ok": false,
+    "reason": "exhausted"
+   }
+  },
+  {
+   "name": "every account signed out",
+   "request": {
+    "strategy": "round-robin",
+    "accounts": [
+     {
+      "id": "a",
+      "blocked": "needs_login"
+     },
+     {
+      "id": "b",
+      "blocked": "not_eligible"
+     }
+    ],
+    "now": 1800000000000
+   },
+   "expected": {
+    "ok": false,
+    "reason": "needs_login"
+   }
+  },
+  {
+   "name": "no eligible account",
+   "request": {
+    "strategy": "round-robin",
+    "accounts": [
+     {
+      "id": "a",
+      "blocked": "not_eligible"
+     },
+     {
+      "id": "b",
+      "blocked": "not_eligible"
+     }
+    ],
+    "now": 1800000000000
+   },
+   "expected": {
+    "ok": false,
+    "reason": "not_eligible"
+   }
+  },
+  {
+   "name": "no accounts",
+   "request": {
+    "strategy": "sticky-cache",
+    "accounts": [],
+    "now": 1800000000000
+   },
+   "expected": {
+    "ok": false,
+    "reason": "none"
+   }
+  },
+  {
+   "name": "a request stops after six accounts",
+   "request": {
+    "strategy": "round-robin",
+    "accounts": [
+     {
+      "id": "a"
+     },
+     {
+      "id": "b"
+     },
+     {
+      "id": "c"
+     },
+     {
+      "id": "d"
+     },
+     {
+      "id": "e"
+     },
+     {
+      "id": "f"
+     },
+     {
+      "id": "g"
+     },
+     {
+      "id": "h"
+     }
+    ],
+    "now": 1800000000000,
+    "previous": "f",
+    "tried": [
+     "a",
+     "b",
+     "c",
+     "d",
+     "e",
+     "f"
+    ]
+   },
+   "expected": {
+    "ok": false,
+    "reason": "exhausted"
+   }
+  }
+ ],
+ "cooldowns": [
+  {
+   "name": "the reported reset time",
+   "now": 1800000000000,
+   "resetAt": 1800003600000,
+   "expected": 1800003600000
+  },
+  {
+   "name": "no reset time",
+   "now": 1800000000000,
+   "expected": 1800000300000
+  },
+  {
+   "name": "a past reset time",
+   "now": 1800000000000,
+   "resetAt": 1799999999999,
+   "expected": 1800000300000
+  },
+  {
+   "name": "a reset time beyond any window",
+   "now": 1800000000000,
+   "resetAt": 1802592000000,
+   "expected": 1800000300000
+  }
+ ],
+ "readings": [
+  {
+   "group": "gemini",
+   "now": 1800000000000,
+   "name": "the tightest window counts",
+   "quota": {
+    "provider": "p",
+    "accountId": "a",
+    "source": "agy-cli",
+    "status": "ok",
+    "groups": [
+     {
+      "id": "gemini",
+      "name": "Gemini Models",
+      "buckets": [
+       {
+        "id": "gemini-5h",
+        "window": "5h",
+        "remainingFraction": 0.4,
+        "resetAt": 1800003600000
+       },
+       {
+        "id": "gemini-weekly",
+        "window": "weekly",
+        "remainingFraction": 0.2,
+        "resetAt": 1800032400000
+       }
+      ]
+     },
+     {
+      "id": "3p",
+      "name": "Claude and GPT models",
+      "buckets": [
+       {
+        "id": "3p-5h",
+        "window": "5h",
+        "remainingFraction": 0,
+        "resetAt": 1800003600000
+       }
+      ]
+     }
+    ],
+    "updatedAt": 1799999940000,
+    "checkedAt": 1799999940000,
+    "stale": false
+   },
+   "expected": {
+    "id": "a",
+    "remainingFraction": 0.2
+   }
+  },
+  {
+   "group": "gemini",
+   "now": 1800000000000,
+   "name": "an account is back when its last empty window refills",
+   "quota": {
+    "provider": "p",
+    "accountId": "a",
+    "source": "agy-cli",
+    "status": "ok",
+    "groups": [
+     {
+      "id": "gemini",
+      "name": "Gemini Models",
+      "buckets": [
+       {
+        "id": "gemini-5h",
+        "window": "5h",
+        "remainingFraction": 0,
+        "resetAt": 1800003600000
+       },
+       {
+        "id": "gemini-weekly",
+        "window": "weekly",
+        "remainingFraction": 0,
+        "resetAt": 1800032400000
+       }
+      ]
+     },
+     {
+      "id": "3p",
+      "name": "Claude and GPT models",
+      "buckets": [
+       {
+        "id": "3p-5h",
+        "window": "5h",
+        "remainingFraction": 0,
+        "resetAt": 1800003600000
+       }
+      ]
+     }
+    ],
+    "updatedAt": 1799999940000,
+    "checkedAt": 1799999940000,
+    "stale": false
+   },
+   "expected": {
+    "id": "a",
+    "remainingFraction": 0,
+    "resetAt": 1800032400000
+   }
+  },
+  {
+   "group": "gemini",
+   "now": 1800000000000,
+   "name": "a window past its reset no longer counts",
+   "quota": {
+    "provider": "p",
+    "accountId": "a",
+    "source": "agy-cli",
+    "status": "ok",
+    "groups": [
+     {
+      "id": "gemini",
+      "name": "Gemini Models",
+      "buckets": [
+       {
+        "id": "gemini-5h",
+        "window": "5h",
+        "remainingFraction": 0,
+        "resetAt": 1799999999999
+       },
+       {
+        "id": "gemini-weekly",
+        "window": "weekly",
+        "remainingFraction": 0.7,
+        "resetAt": 1800003600000
+       }
+      ]
+     },
+     {
+      "id": "3p",
+      "name": "Claude and GPT models",
+      "buckets": [
+       {
+        "id": "3p-5h",
+        "window": "5h",
+        "remainingFraction": 0,
+        "resetAt": 1800003600000
+       }
+      ]
+     }
+    ],
+    "updatedAt": 1799999940000,
+    "checkedAt": 1799999940000,
+    "stale": true
+   },
+   "expected": {
+    "id": "a",
+    "remainingFraction": 0.7
+   }
+  },
+  {
+   "group": "gemini",
+   "now": 1800000000000,
+   "name": "an old reading without a reset time is unknown",
+   "quota": {
+    "provider": "p",
+    "accountId": "a",
+    "source": "agy-cli",
+    "status": "ok",
+    "groups": [
+     {
+      "id": "gemini",
+      "name": "Gemini Models",
+      "buckets": [
+       {
+        "id": "gemini-5h",
+        "window": "5h",
+        "remainingFraction": 0
+       }
+      ]
+     },
+     {
+      "id": "3p",
+      "name": "Claude and GPT models",
+      "buckets": [
+       {
+        "id": "3p-5h",
+        "window": "5h",
+        "remainingFraction": 0,
+        "resetAt": 1800003600000
+       }
+      ]
+     }
+    ],
+    "updatedAt": 1799999940000,
+    "checkedAt": 1799999940000,
+    "stale": true
+   },
+   "expected": {
+    "id": "a"
+   }
+  },
+  {
+   "group": "gemini",
+   "now": 1800000000000,
+   "name": "another model group is unknown",
+   "quota": {
+    "provider": "p",
+    "accountId": "a",
+    "source": "agy-cli",
+    "status": "ok",
+    "groups": [],
+    "updatedAt": 1799999940000,
+    "checkedAt": 1799999940000,
+    "stale": false
+   },
+   "expected": {
+    "id": "a"
+   }
+  },
+  {
+   "group": "gemini",
+   "now": 1800000000000,
+   "name": "signed out",
+   "quota": {
+    "provider": "p",
+    "accountId": "a",
+    "source": "agy-cli",
+    "status": "needs_login",
+    "groups": [],
+    "updatedAt": null,
+    "checkedAt": 1799999940000,
+    "stale": false
+   },
+   "expected": {
+    "id": "a",
+    "blocked": "needs_login"
+   }
+  },
+  {
+   "group": "gemini",
+   "now": 1800000000000,
+   "name": "an old signed-out answer is not trusted",
+   "quota": {
+    "provider": "p",
+    "accountId": "a",
+    "source": "agy-cli",
+    "status": "needs_login",
+    "groups": [],
+    "updatedAt": null,
+    "checkedAt": 1799999700000,
+    "stale": false
+   },
+   "expected": {
+    "id": "a"
+   }
+  },
+  {
+   "group": "gemini",
+   "now": 1800000000000,
+   "name": "a failed probe is unknown",
+   "quota": {
+    "provider": "p",
+    "accountId": "a",
+    "source": "agy-cli",
+    "status": "error",
+    "groups": [],
+    "updatedAt": null,
+    "checkedAt": 1799999940000,
+    "stale": false
+   },
+   "expected": {
+    "id": "a"
+   }
+  },
+  {
+   "group": "gemini",
+   "now": 1800000000000,
+   "name": "no reading keeps the cooldown",
+   "cooldownUntil": 1800000060000,
+   "expected": {
+    "id": "a",
+    "cooldownUntil": 1800000060000
+   }
+  }
+ ]
+}

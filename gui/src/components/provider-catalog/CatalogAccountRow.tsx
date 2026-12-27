@@ -59,7 +59,10 @@ export default function CatalogAccountRow({
         </div>
         <div className="provider-catalog-badges">
           {row.kind === "agy" ? (
-            <button type="button" className="btn btn-ghost" onClick={() => onManage?.(row.id)}>{t("modal.accountManage")}</button>
+            <>
+              {onManage && <button type="button" className="btn btn-ghost" onClick={() => onManage(row.id)}>{t("modal.accountManage")}</button>}
+              {onLogin && <button type="button" className="btn btn-ghost" onClick={() => onLogin(row.id, true)}>{t("modal.accountAdd")}</button>}
+            </>
           ) : row.kind === "key" ? null : row.kind === "codex" ? (
             <>
               {loggedIn && (

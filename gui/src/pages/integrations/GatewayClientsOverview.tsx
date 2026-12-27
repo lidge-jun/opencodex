@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import ClientMark from "../../components/ClientMark";
 import { INTEGRATION_MARKS } from "../../components/integration-marks";
+import { StatusPill, type StatusPillTone } from "../../components/shared/StatusPill";
 import { useDataSurface } from "../../data-surface";
 import { navigateHash } from "../../hash-routing";
 import { useT, type TKey } from "../../i18n/shared";
@@ -10,10 +11,10 @@ const clients: readonly { id: GatewayClientId; label: TKey }[] = [
   { id: "antigravity", label: "gatewayClients.overviewDesktop" },
   { id: "agy", label: "gatewayClients.overviewCli" },
 ];
-const badges: Record<GatewayClientState, { key: TKey; visual: "current" | "absent" | "stale"; className: string }> = {
-  connected: { key: "gatewayClients.connected", visual: "current", className: "badge badge-green" },
-  disconnected: { key: "gatewayClients.notConnected", visual: "absent", className: "badge badge-muted" },
-  drifted: { key: "integrations.state.stale", visual: "stale", className: "badge badge-amber" },
+const GATEWAY_BADGE_TONE: Record<GatewayClientState, { key: TKey; visual: "current" | "absent" | "stale"; tone: StatusPillTone }> = {
+  connected: { key: "gatewayClients.connected", visual: "current", tone: "ok" },
+  disconnected: { key: "gatewayClients.notConnected", visual: "absent", tone: "muted" },
+  drifted: { key: "integrations.state.stale", visual: "stale", tone: "warn" },
 };
 const openAntigravitySetup = () => { navigateHash("integrations/antigravity"); };
 
@@ -37,12 +38,12 @@ export default function GatewayClientsOverview({ apiBase, active }: { apiBase: s
           const status = !view.showError ? view.data?.[id] : undefined;
           const badge = status
             ? status.overridden
-              ? { key: "gatewayClients.overviewOverride" as const, visual: "stale", className: "badge badge-amber" }
-              : badges[status.state]
+              ? { key: "gatewayClients.overviewOverride" as const, visual: "stale", tone: "warn" as StatusPillTone }
+              : GATEWAY_BADGE_TONE[status.state]
             : {
               key: view.showSkeleton ? "common.loading" as const : "gatewayClients.overviewUnknown" as const,
               visual: "unknown",
-              className: "badge badge-muted",
+              tone: "muted" as StatusPillTone,
             };
           return (
             <li className="integration-card" key={id} data-tone={badge.visual === "stale" ? "attention" : undefined}>
@@ -53,7 +54,7 @@ export default function GatewayClientsOverview({ apiBase, active }: { apiBase: s
                     {t(label)}
                   </button>
                 </h4>
-                <span className={badge.className} data-integration-state={badge.visual}>{t(badge.key)}</span>
+                <StatusPill surface="legacy" tone={badge.tone} dataState={badge.visual}>{t(badge.key)}</StatusPill>
               </div>
               {id === "antigravity" && <p className="integration-meta">{t("gatewayClients.noteAgyFollowsApp")}</p>}
               <div className="integration-card-actions">

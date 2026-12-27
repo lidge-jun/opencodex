@@ -676,7 +676,7 @@ test("order conflict blocks save and saved values resolve the target order", asy
   try {
     await act(async () => { render(loaded); });
     await act(async () => { railButton(container, "combo/alpha").click(); });
-    await act(async () => { container.querySelectorAll<HTMLButtonElement>('[aria-label="Move down"]')[0]!.click(); });
+    await act(async () => { container.querySelectorAll<HTMLButtonElement>('[aria-label^="Move down"]')[0]!.click(); });
     await act(async () => { render({ ...loaded, targets: [a!, c!, b!] }); });
     await flushTimers();
     expect(container.textContent).toContain("Target order");
@@ -734,7 +734,7 @@ test("using the saved order after a conflict keeps a local target edit", async (
   try {
     await act(async () => { render(loaded); });
     await act(async () => { railButton(container, "combo/alpha").click(); });
-    await act(async () => { container.querySelectorAll<HTMLButtonElement>('[aria-label="Move down"]')[0]!.click(); });
+    await act(async () => { container.querySelectorAll<HTMLButtonElement>('[aria-label^="Move down"]')[0]!.click(); });
     await act(async () => { paidSwitches()[2]!.click(); });
     await act(async () => { render({ ...loaded, targets: [a!, c!, b!] }); });
     await flushTimers();

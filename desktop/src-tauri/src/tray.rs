@@ -508,12 +508,12 @@ fn quota_percent(value: &Value, settings: &Value) -> Option<f64> {
             );
         }
         // Like MenuBarCore's `normalized()`: a provider's most-used window is the one that
-        // stops work, so the title takes that per provider before choosing the lowest.
+        // stops work, so the title takes that per provider and then the highest across providers.
         if let Some(pressure) = windows.into_iter().reduce(f64::max) {
             values.push(pressure);
         }
     }
-    values.into_iter().reduce(f64::min)
+    values.into_iter().reduce(f64::max)
 }
 
 fn format_percent(value: Option<f64>) -> String {
@@ -611,7 +611,7 @@ mod tests {
             Some("2".into())
         );
         let settings = json!({"settings":{"menuBarMetric":"quota","hiddenProviders":["hidden"]}});
-        let quotas = json!({"reports":[{"provider":"hidden","quota":{"weeklyPercent":1}}, {"provider":"visible","quota":{"weeklyPercent":75}}]});
+        let quotas = json!({"reports":[{"provider":"hidden","quota":{"weeklyPercent":99}}, {"provider":"visible","quota":{"weeklyPercent":75}}]});
         assert_eq!(render_title(&settings, &usage, &quotas), Some("75%".into()));
     }
 
@@ -625,7 +625,7 @@ mod tests {
         ]});
         assert_eq!(
             render_title(&settings, &json!({}), &quotas),
-            Some("83%".into())
+            Some("95%".into())
         );
     }
 

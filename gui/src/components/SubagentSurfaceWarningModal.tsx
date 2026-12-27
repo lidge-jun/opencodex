@@ -5,10 +5,11 @@
  * an install that predates the v1 default raises after an update. They say different things
  * and offer the same two answers, so keeping them apart would only let the wording drift.
  */
-import { useCallback, useEffect, useId, useRef } from "react";
+import { useCallback, useId, useRef } from "react";
 import { useT } from "../i18n/shared";
 import { IconAlert } from "../icons";
 import { type SubagentSurfaceMode, subagentSurfaceLabel } from "../subagent-surface";
+import { useManagedDialog } from "./shared/use-managed-dialog";
 
 export default function SubagentSurfaceWarningModal({
   reason,
@@ -35,12 +36,9 @@ export default function SubagentSurfaceWarningModal({
   const titleId = useId();
   const bodyId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const primaryButtonRef = useRef<HTMLButtonElement>(null);
 
-  // Open as a native modal dialog — focus trapping and the backdrop come from the platform.
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
+  useManagedDialog(dialogRef, primaryButtonRef);
 
   const handleCancel = useCallback((e: React.SyntheticEvent) => {
     e.preventDefault();
@@ -84,7 +82,7 @@ export default function SubagentSurfaceWarningModal({
           <button type="button" className="btn btn-ghost" disabled={busy} onClick={onContinue}>
             {t("subagentSurface.continue")}
           </button>
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={onChooseV1}>
+          <button ref={primaryButtonRef} type="button" className="btn btn-primary" disabled={busy} onClick={onChooseV1}>
             {t("subagentSurface.switchToV1")}
           </button>
         </div>

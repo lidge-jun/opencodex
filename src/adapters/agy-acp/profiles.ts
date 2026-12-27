@@ -44,6 +44,15 @@ export function profileNames(root: string): string[] {
   return readdirSync(root).filter(name => validProfileName(name) && signedInProfile(join(root, name))).sort();
 }
 
+/** First free `account-N` label. The CLI's default login is the first account, so numbering starts at 2. */
+export function nextProfileName(root: string, taken: (name: string) => boolean = () => false): string {
+  for (let number = 2; ; number++) {
+    const name = "account-" + number;
+    // A signed-out directory is not listed, but it still holds its label.
+    if (!taken(name) && !lstatSync(join(root, name), { throwIfNoEntry: false })) return name;
+  }
+}
+
 const selectedFile = "agy-acp-selected-account";
 export function selectedName(config = getConfigDir()): string {
   try {
@@ -56,9 +65,15 @@ export function selectedName(config = getConfigDir()): string {
   }
 }
 
-export function agyCatalogSelection(config = getConfigDir(), root = profileRoot()) {
+/** Changes every time an account is selected, including when the same one is selected again. */
+export function selectionRevision(config = getConfigDir()): string {
+  const file = lstatSync(join(config, selectedFile), { bigint: true, throwIfNoEntry: false });
+  return file ? [file.ino, file.mtimeNs, file.ctimeNs].join(":") : "none";
+}
+
+/** Identity of one account's login. A label that is deleted and registered again gets a new one; undefined when signed out. */
+export function agyAccountAuthority(name: string, config = getConfigDir(), root = profileRoot()): string | undefined {
   try {
-    const name = selectedName(config);
     const scope = ["agy-acp", config, name];
     if (name !== "default") {
       const dir = join(root, name);
@@ -66,7 +81,15 @@ export function agyCatalogSelection(config = getConfigDir(), root = profileRoot(
       const stat = lstatSync(dir, { bigint: true });
       scope.push(String(stat.dev), String(stat.ino), String(stat.birthtimeNs));
     }
-    return { name, authority: JSON.stringify(scope) };
+    return JSON.stringify(scope);
+  }
+  catch { return undefined; }
+}
+
+export function agyCatalogSelection(config = getConfigDir(), root = profileRoot()) {
+  try {
+    const name = selectedName(config), authority = agyAccountAuthority(name, config, root);
+    return authority === undefined ? undefined : { name, authority };
   }
   catch { return undefined; }
 }
@@ -114,6 +137,7 @@ function writeSelected(name: string, config: string): void {
   }
 }
 
+/** Launch options of the selected account, for discovery. Turns choose their account in ./pool.ts. */
 export function selectedLaunch(version: string, config = getConfigDir(), root = profileRoot()) {
   return launchForProfile(selectedName(config), version, root);
 }
@@ -122,7 +146,12 @@ export function launchForProfile(name: string, version: string, root = profileRo
   if (name === "default") return { args: [], env: {} };
   if (!validProfileName(name)) throw new Error("Invalid Antigravity account label.");
   requireProfileVersion(version);
+  return profileLaunch(namedProfileDir(name, root));
+}
+
+/** The private directory of a signed-in named account. */
+export function namedProfileDir(name: string, root = profileRoot()): string {
   const dir = join(root, name);
-  if (!privateDirectory(root) || !signedInProfile(dir)) throw new Error("Selected Antigravity account is unavailable.");
-  return profileLaunch(dir);
+  if (!validProfileName(name) || !privateDirectory(root) || !signedInProfile(dir)) throw new Error("Selected Antigravity account is unavailable.");
+  return dir;
 }

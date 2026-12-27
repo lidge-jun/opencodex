@@ -25,7 +25,7 @@ import { computeSelectMenuStyle } from "./select-position";
  * `aria-describedby` is absent, so every untouched bare `Switch` would have been
  * announced twice with a description that repeats its own name.
  */
-export function Switch({ on, mixed = false, onClick, disabled, label, showLabel = false, title }: { on: boolean; mixed?: boolean; onClick: () => void; disabled?: boolean; label?: string; showLabel?: boolean; title?: string }) {
+export function Switch({ on, mixed = false, onClick, disabled, label, showLabel = false, title, describedBy }: { on: boolean; mixed?: boolean; onClick: () => void; disabled?: boolean; label?: string; showLabel?: boolean; title?: string; /** Id of visible text that explains the control. */ describedBy?: string }) {
   const labeled = showLabel && !!label;
   return (
     <button type="button"
@@ -33,6 +33,7 @@ export function Switch({ on, mixed = false, onClick, disabled, label, showLabel 
       onClick={onClick} disabled={disabled}
       aria-pressed={mixed ? "mixed" : on}
       aria-label={labeled ? undefined : (label ?? (on ? "enabled" : "disabled"))}
+      aria-describedby={describedBy}
       title={title}>
       <span className="knob" />
       {labeled ? <span className="switch-labeled-text text-label muted">{label}</span> : null}

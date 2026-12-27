@@ -8,7 +8,7 @@ inceler ve desteklenen istemcileri opencodex'e bağlar.
 
 ## Ajan politikası
 
-### `ocx agent <status|injection|effort|subagents|fallback|sidecar> ...`
+### `ocx agent <status|injection|effort|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...`
 
 Başsız (headless) çoklu ajan kadrosunu, çaba sınırlarını, istem enjeksiyonunu,
 geri dönüşü ve sidecar ayarlarını yönetin. Geçerli politika için `status`
@@ -81,7 +81,7 @@ kontrol paneli kapısını karşılamaz.
 
 ## Kombo yönlendirme
 
-### `ocx combo <list|show|set|remove> ...` · `ocx route combo ...`
+### `ocx combo <list|show|set|remove|test|discover|stats> ...` · `ocx route combo ...`
 
 Kombo yük devretme ve round-robin sanal modellerini yönetin. `ocx route combo`
 hiyerarşik takma addır; combo şu anda desteklenen yönlendirme kaynağıdır.

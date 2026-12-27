@@ -142,6 +142,13 @@ async function handleQuotaPoolRoutesOnDemand(ctx: ManagementContext): Promise<Re
   return handleQuotaPoolRoutes(ctx);
 }
 
+/** Lazy for the same reason: unified quota projection aggregates all quota caches on demand. */
+async function handleUnifiedQuotaRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/unified-quotas", false)) return null;
+  const { handleUnifiedQuotaRoutes } = await import("./management/unified-quota-routes");
+  return handleUnifiedQuotaRoutes(ctx);
+}
+
 /** Lazy: the OCX-11 fallback state view and its write live off the dashboard's common path. */
 async function handleFallbackRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
   if (!pathInManagementNamespace(ctx.url.pathname, "/api/fallback", false)) return null;
@@ -392,6 +399,7 @@ export async function handleManagementAPI(
     ??     (await handleQuotaResetRoutesOnDemand(ctx))
     ??     (await handleLowQuotaRoutesOnDemand(ctx))
     ??     (await handleQuotaPoolRoutesOnDemand(ctx))
+    ??     (await handleUnifiedQuotaRoutesOnDemand(ctx))
     ??     (await handleFallbackRoutesOnDemand(ctx))
     ??     (await handleAccountDiagnosticsRoutesOnDemand(ctx))
     ??     (await handleRouteToRoutesOnDemand(ctx))
