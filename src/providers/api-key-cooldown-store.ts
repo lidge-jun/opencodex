@@ -62,6 +62,14 @@ const MAX_FLUSH_DELAY_MS = 4_000;
 const SHUTDOWN_ATTEMPTS = 5;
 const SHUTDOWN_RETRY_MS = 200;
 
+export const API_KEY_COOLDOWN_RETRY_TIMING = { maxFlushDelayMs: MAX_FLUSH_DELAY_MS, shutdownRetryMs: SHUTDOWN_RETRY_MS };
+let retryTiming = API_KEY_COOLDOWN_RETRY_TIMING;
+
+/** Shortens the waits after a blocked write only for tests; null restores them. */
+export function setApiKeyCooldownRetryTimingForTests(value: typeof API_KEY_COOLDOWN_RETRY_TIMING | null): void {
+  retryTiming = value ?? API_KEY_COOLDOWN_RETRY_TIMING;
+}
+
 const holdKey = (row: ApiKeyCooldownHold) => `${row.provider}\0${row.keyId}\0${row.generation}`;
 const taggedKey = (row: ApiKeyCooldownRow) => `${holdKey(row)}\0${row.epoch}\0${row.allEpoch}`;
 const isTime = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -278,7 +286,7 @@ export class ApiKeyCooldownStore implements ApiKeyCooldownPersistence {
       }, this.dir);
     } catch {
       // Lock held by another process or an I/O error: keep everything and retry later.
-      this.delayMs = Math.min(this.delayMs * 2, MAX_FLUSH_DELAY_MS);
+      this.delayMs = Math.min(this.delayMs * 2, retryTiming.maxFlushDelayMs);
       this.schedule();
       return false;
     }
@@ -302,7 +310,7 @@ export class ApiKeyCooldownStore implements ApiKeyCooldownPersistence {
     for (let attempt = 0; attempt < SHUTDOWN_ATTEMPTS; attempt += 1) {
       if (this.timer) { clearTimeout(this.timer); this.timer = undefined; }
       if (this.flush()) { flushed = true; break; }
-      if (attempt < SHUTDOWN_ATTEMPTS - 1) Bun.sleepSync(SHUTDOWN_RETRY_MS);
+      if (attempt < SHUTDOWN_ATTEMPTS - 1) Bun.sleepSync(retryTiming.shutdownRetryMs);
     }
     if (this.timer) { clearTimeout(this.timer); this.timer = undefined; }
     return flushed;

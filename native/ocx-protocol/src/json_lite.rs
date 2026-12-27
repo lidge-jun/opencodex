@@ -64,11 +64,7 @@ impl JsonValue {
 
     pub(crate) fn get(&self, key: &str) -> Option<&JsonValue> {
         let entries = self.as_object()?;
-        entries
-            .iter()
-            .rev()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v)
+        entries.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v)
     }
 }
 

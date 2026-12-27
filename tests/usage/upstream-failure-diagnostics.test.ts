@@ -19,6 +19,11 @@ import { setProviderKeychainEntryFactoryForTests } from "../../src/providers/api
 import { classifyCodexUpstreamOutcome } from "../../src/codex/routing/cooldown-math";
 import { httpStatusFromTerminalError } from "../../src/lib/errors";
 import { addFinalRequestLog, httpStatusForRequestLogTerminal, inspectResponseLogJson, inspectResponseLogSsePayload, noteUpstreamRequestId, type RequestLogContext, type RequestLogEntry } from "../../src/server/request-log";
+import { setTransientRetryBaseDelayMsForTests } from "../../src/lib/upstream-retry";
+
+// Several cases exhaust the retries on purpose; what they record is the subject, not the backoff length.
+beforeEach(() => setTransientRetryBaseDelayMsForTests(10));
+afterEach(() => setTransientRetryBaseDelayMsForTests(null));
 
 function context(): RequestLogContext {
   return { model: "fixture-model", provider: "openai" };

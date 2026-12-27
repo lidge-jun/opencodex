@@ -1,0 +1,179 @@
+# The native Rust crates that ci.yml does not check: ocx-protocol, ocx-acp, ocx-host, ocx-core-wasm and
+# every crate under native/goat2. ci.yml checks ocx-child and the remote-workspace helper.
+#
+# The workflow starts on every pull request and picks the crates in its first job. A paths: filter on the
+# trigger would leave a required check pending on the pull requests it skips.
+#
+# Pull requests run Linux. A manual run from dev checks every crate on Linux, macOS and Windows:
+#   gh workflow run rust-crates.yml --ref dev
+# The CI policy in AGENTS.md allows no push trigger. This workflow is not release evidence.
+name: Rust crates
+run-name: Rust crates sha=${{ github.sha }}
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-crates-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The version the crates shared with goat2 are built with. Raise it together with them.
+  RUST_VERSION: "1.95"
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  changes:
+    name: select rust crates
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      crates: ${{ steps.select.outputs.crates }}
+      bun: ${{ steps.select.outputs.bun }}
+      wasm: ${{ steps.select.outputs.wasm }}
+      package: ${{ steps.select.outputs.package }}
+    steps:
+      - name: Validate dispatch source
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$EVENT_NAME" = workflow_dispatch ] && [ "$REF" != refs/heads/dev ]; then
+            echo '::error::manual Rust crate checks must run from dev'
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+          # The pull request merge commit and its first parent, the base tip.
+          fetch-depth: 2
+
+      - name: Setup project Bun
+        uses: ./.github/actions/setup-project-bun
+
+      - name: Select crates
+        id: select
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            bun scripts/ci/rust-crates.ts --base 'HEAD^1'
+          else
+            bun scripts/ci/rust-crates.ts --all
+          fi
+
+  check:
+    name: rust crates ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.crates != ''
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pull requests run the ubuntu leg only; macos and windows run on manual dispatch.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+
+      # The ocx-acp tests start a fake agy CLI, a TypeScript file, with Bun.
+      - name: Setup project Bun
+        if: needs.changes.outputs.bun == 'true'
+        uses: ./.github/actions/setup-project-bun
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown, wasm32-wasip1
+
+      - name: Format, lint and test
+        shell: bash
+        env:
+          RUST_CRATES: ${{ needs.changes.outputs.crates }}
+          # A rust-toolchain.toml beside a crate would otherwise replace the version above.
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
+        run: bash scripts/ci/check-rust-crates.sh
+
+      # The library must build without an operating system, and the WASI program is what
+      # src/lib/ocx-wasm-bridge.ts loads. Neither output depends on the build platform.
+      - name: Build ocx-core-wasm for WebAssembly
+        if: runner.os == 'Linux' && needs.changes.outputs.wasm == 'true'
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
+        run: |
+          cargo check --locked --manifest-path native/ocx-core-wasm/Cargo.toml --target wasm32-unknown-unknown --lib
+          cargo build --locked --manifest-path native/ocx-core-wasm/Cargo.toml --target wasm32-wasip1 --release --bin ocx-core-wasm-wasi
+
+  # ocx-child ships as source in the npm package. ci.yml runs no test for a change under native/ alone, and
+  # such a change can add a path dependency that the package does not contain.
+  package:
+    name: packaged rust sources
+    needs: changes
+    if: needs.changes.outputs.package == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup project Bun
+        uses: ./.github/actions/setup-project-bun
+        with:
+          role: test-runner
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Resolve and compile the packaged crates
+        env:
+          OCX_PACKAGED_RUST_CHECK: "1"
+        run: bun test ./tests/ci-workflows/package-native-sources.test.ts
+
+  # One result for every pull request, including those that change no crate.
+  rust-crates:
+    name: rust crates
+    needs: [changes, check, package]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require the selected checks
+        shell: bash
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CRATES: ${{ needs.changes.outputs.crates }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          PACKAGE: ${{ needs.changes.outputs.package }}
+          PACKAGE_RESULT: ${{ needs.package.result }}
+        run: |
+          check=success
+          if [ -z "$CRATES" ]; then check=skipped; fi
+          package=skipped
+          if [ "$PACKAGE" = true ]; then package=success; fi
+          echo "selection: $CHANGES_RESULT, crates: ${CRATES:-none}"
+          echo "checks: $CHECK_RESULT (expected $check), package: $PACKAGE_RESULT (expected $package)"
+          if [ "$CHANGES_RESULT" != success ] || [ "$CHECK_RESULT" != "$check" ] || [ "$PACKAGE_RESULT" != "$package" ]; then
+            echo '::error::the Rust crate checks did not finish as selected'
+            exit 1
+          fi

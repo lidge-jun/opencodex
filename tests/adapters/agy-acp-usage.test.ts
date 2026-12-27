@@ -8,7 +8,8 @@ import parity from "../fixtures/acp-parity/agy-usage-cases.json";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
 import { AgyAcpTreeCleanupError } from "../../src/adapters/agy-acp/process";
 import {
-  agyQuotaFamily, agyUsageArgs, classifyAgyUsage, clearAgyUsageCacheForTests, peekAgyAccountQuota, probeAgyUsage,
+  agyLoginStatusArgs, agyQuotaFamily, agyUsageArgs, classifyAgyUsage, clearAgyUsageCacheForTests,
+  parseAgyLoginStatus, peekAgyAccountQuota, probeAgyUsage,
   readAgyAccountQuota, runAgyCommand, type AgyQuotaRequest, type AgyUsageDeps,
 } from "../../src/adapters/agy-acp/usage";
 
@@ -213,5 +214,176 @@ describe("cache", () => {
     const { deps, calls } = stub(() => ({ stdout: reply }));
     expect(await readAgyAccountQuota({ ...request(deps), account: "work" })).toMatchObject({ accountId: "work", status: "needs_login" });
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe("login --status email and plan display (D18)", () => {
+  const HELP_WITH_LOGIN = "Available subcommands:\n  login           Sign in to your account\n  usage           Show account quota usage\n";
+  const request = (deps: AgyUsageDeps, maskEmails?: boolean): AgyQuotaRequest => ({
+    providerName: "antigravity-acp",
+    account: "default",
+    provider: {},
+    ...(maskEmails !== undefined ? { maskEmails } : {}),
+    configDir: join(dir, "home"),
+    deps,
+  });
+
+  test("parseAgyLoginStatus extracts email and plan (including nested parentheses), omits Google OAuth and any plan containing @, and handles Pay-as-you-go", () => {
+    expect(parseAgyLoginStatus({ code: 0, stdout: "Signed in as user@example.com (Google AI Pro).\n", stderr: "" }))
+      .toEqual({ email: "user@example.com", planLabel: "Google AI Pro" });
+    expect(parseAgyLoginStatus({ code: 0, stdout: "Signed in as user@example.com (Google AI Pro (Trial)).\n", stderr: "" }))
+      .toEqual({ email: "user@example.com", planLabel: "Google AI Pro (Trial)" });
+    expect(parseAgyLoginStatus({ code: 0, stdout: "Signed in as user@example.com (Google OAuth).\n", stderr: "" }))
+      .toEqual({ email: "user@example.com" });
+    expect(parseAgyLoginStatus({ code: 0, stdout: "Signed in as user@example.com (user@example.com).\n", stderr: "" }))
+      .toEqual({ email: "user@example.com" });
+    expect(parseAgyLoginStatus({ code: 0, stdout: "Signed in as user@example.com (Team team@example.com).\n", stderr: "" }))
+      .toEqual({ email: "user@example.com" });
+    expect(parseAgyLoginStatus({ code: 0, stdout: "Signed in as Pay-as-you-go.\n", stderr: "" }))
+      .toEqual({ planLabel: "Pay-as-you-go" });
+    expect(parseAgyLoginStatus({ code: 1, stdout: "Not signed in.\n", stderr: "" })).toBeUndefined();
+    expect(parseAgyLoginStatus({ code: 0, stdout: "Unexpected text\n", stderr: "" })).toBeUndefined();
+  });
+
+  test("agyLoginStatusArgs builds default and named-profile underscore flags", () => {
+    expect(agyLoginStatusArgs(undefined)).toEqual(["login", "--status"]);
+    expect(agyLoginStatusArgs("/profiles/work")).toEqual([
+      "--gemini_dir", "/profiles/work", "--app_data_dir", "antigravity-cli", "login", "--status",
+    ]);
+  });
+
+  test("probeAgyUsage attaches email and plan when help lists login, and projects maskEmails live from cache", async () => {
+    const { deps, calls } = stub(
+      args => args.includes("login")
+        ? { stdout: "Signed in as alice@example.com (Google AI Pro).\n" }
+        : { stdout: reply },
+      "1.6.4",
+      HELP_WITH_LOGIN,
+    );
+    const masked = await readAgyAccountQuota(request(deps));
+    expect(masked.accountLabel).toBe("a***e@example.com");
+    expect(masked.planLabel).toBe("Google AI Pro");
+    expect(calls.map(c => c.args)).toEqual([["usage", "--json"], ["login", "--status"]]);
+
+    // Switching privacy.maskEmails to false immediately reveals the unmasked email without re-probing.
+    const unmasked = await readAgyAccountQuota(request(deps, false));
+    expect(unmasked.accountLabel).toBe("alice@example.com");
+    expect(unmasked.planLabel).toBe("Google AI Pro");
+    expect(calls).toHaveLength(2);
+    expect(peekAgyAccountQuota(request(deps, true))?.accountLabel).toBe("a***e@example.com");
+    expect(peekAgyAccountQuota(request(deps, false))?.accountLabel).toBe("alice@example.com");
+  });
+
+  test("login --status is gated on CLI >= 1.5.28 while usage still works on 1.5.20..1.5.27", async () => {
+    const older = stub(
+      args => args.includes("login")
+        ? { stdout: "Signed in as oldcli@example.com (Google AI Pro).\n" }
+        : { stdout: reply },
+      "1.5.27",
+      HELP_WITH_LOGIN,
+    );
+    const below = await readAgyAccountQuota(request(older.deps, false));
+    expect(below.status).toBe("ok");
+    expect(below.accountLabel).toBeUndefined();
+    expect(below.planLabel).toBeUndefined();
+    expect(older.calls.map(c => c.args)).toEqual([["usage", "--json"]]);
+
+    clearAgyUsageCacheForTests();
+    clearAgyVersionCacheForTests();
+
+    const exact = stub(
+      args => args.includes("login")
+        ? { stdout: "Signed in as ready@example.com (Google AI Pro).\n" }
+        : { stdout: reply },
+      "1.5.28",
+      HELP_WITH_LOGIN,
+    );
+    const atGate = await readAgyAccountQuota(request(exact.deps, false));
+    expect(atGate.status).toBe("ok");
+    expect(atGate.accountLabel).toBe("ready@example.com");
+    expect(atGate.planLabel).toBe("Google AI Pro");
+    expect(exact.calls.map(c => c.args)).toEqual([["usage", "--json"], ["login", "--status"]]);
+  });
+
+  test("privacy.maskEmails never leaks a raw email echoed inside the planLabel parentheses", async () => {
+    const { deps } = stub(
+      args => args.includes("login")
+        ? { stdout: "Signed in as user@example.com (user@example.com).\n" }
+        : { stdout: reply },
+      "1.6.4",
+      HELP_WITH_LOGIN,
+    );
+    const masked = await readAgyAccountQuota(request(deps, true));
+    expect(masked.accountLabel).toBe("u***r@example.com");
+    expect(masked.planLabel).toBeUndefined();
+  });
+
+  test("a failing login --status probe never downgrades a valid quota reading and does not carry stale email/plan across refresh", async () => {
+    let failLogin = false;
+    const { deps } = stub(
+      args => args.includes("login")
+        ? (failLogin ? { code: 1, stderr: "timeout" } : { stdout: "Signed in as persist@example.com (Google AI Pro).\n" })
+        : { stdout: reply },
+      "1.6.4",
+      HELP_WITH_LOGIN,
+    );
+    const first = await readAgyAccountQuota(request(deps, false));
+    expect(first.status).toBe("ok");
+    expect(first.accountLabel).toBe("persist@example.com");
+    expect(first.planLabel).toBe("Google AI Pro");
+
+    failLogin = true;
+    const refreshed = await readAgyAccountQuota(request(deps, false), true);
+    expect(refreshed.status).toBe("ok");
+    expect(refreshed.accountLabel).toBeUndefined();
+    expect(refreshed.planLabel).toBeUndefined();
+  });
+
+  test("an explicit Not signed in login --status clears previously retained email/plan", async () => {
+    let statusResp: { code: number; stdout: string; stderr: string } = {
+      code: 0,
+      stdout: "Signed in as old@example.com (Google AI Pro).\n",
+      stderr: "",
+    };
+    const { deps } = stub(
+      args => args.includes("login") ? statusResp : { stdout: reply },
+      "1.6.4",
+      HELP_WITH_LOGIN,
+    );
+    const first = await readAgyAccountQuota(request(deps, false));
+    expect(first.accountLabel).toBe("old@example.com");
+    expect(first.planLabel).toBe("Google AI Pro");
+
+    statusResp = { code: 1, stdout: "Not signed in.\n", stderr: "" };
+    const next = await readAgyAccountQuota(request(deps, false), true);
+    expect(next.status).toBe("ok");
+    expect(next.accountLabel).toBeUndefined();
+    expect(next.planLabel).toBeUndefined();
+  });
+
+  test("stale retention keeps email/plan on transient error and clears them on sign-out", async () => {
+    let usageResp: { code: number; stdout?: string; stderr?: string } = { code: 0, stdout: reply };
+    const { deps } = stub(
+      args => args.includes("login")
+        ? { stdout: "Signed in as dev@example.com (Google AI Pro).\n" }
+        : usageResp,
+      "1.6.4",
+      HELP_WITH_LOGIN,
+    );
+    const initial = await readAgyAccountQuota(request(deps, false));
+    expect(initial.accountLabel).toBe("dev@example.com");
+    expect(initial.planLabel).toBe("Google AI Pro");
+
+    usageResp = { code: 2, stderr: "network" };
+    const stale = await readAgyAccountQuota(request(deps, false), true);
+    expect(stale.stale).toBe(true);
+    expect(stale.accountLabel).toBe("dev@example.com");
+    expect(stale.planLabel).toBe("Google AI Pro");
+
+    usageResp = { code: 1, stderr: "Error: Please sign in to view account usage." };
+    const signedOut = await readAgyAccountQuota(request(deps, false), true);
+    expect(signedOut.status).toBe("needs_login");
+    expect(signedOut.accountLabel).toBeUndefined();
+    expect(signedOut.planLabel).toBeUndefined();
   });
 });

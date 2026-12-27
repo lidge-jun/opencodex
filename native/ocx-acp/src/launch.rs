@@ -10,6 +10,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+/// The Claude module from goat2 looks for its helper here.
+pub(crate) use crate::port_seams::launch_parse as parse;
+
 const TEXT_BUSY_PAUSES: [Duration; 2] = [Duration::ZERO, Duration::from_millis(5)];
 
 static SPAWN_LOCK: Mutex<()> = Mutex::new(());

@@ -67,9 +67,10 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
 
     // Aside X1: a combo turn skips targets still cooling from an earlier pre-output failure.
     if let Some(combo_id) = plan.combo_id.clone()
-        && let Err(refusal) = state
-            .combo_cooldowns()
-            .filter_plan(&combo_id, &mut plan, Instant::now())
+        && let Err(refusal) =
+            state
+                .combo_cooldowns()
+                .filter_plan(&combo_id, &mut plan, Instant::now())
     {
         return refuse_cooling_combo(&state, &plan, &refusal, &request_id);
     }
@@ -337,7 +338,13 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
 
                 if is_retryable_http_status(http_status) {
                     let status = Some(http_status);
-                    cool_failed_target(&state, &plan, target, cooldown_retry_after.as_ref(), status);
+                    cool_failed_target(
+                        &state,
+                        &plan,
+                        target,
+                        cooldown_retry_after.as_ref(),
+                        status,
+                    );
                 }
                 let (_turn_guard, attempts) = guard.disarm();
                 record_non_stream_final(
@@ -571,8 +578,9 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         }
     }
 
-    let (status, content_type, headers, body, err_code) = last_error_response.unwrap_or_else(|| {
-        (
+    let (status, content_type, headers, body, err_code) =
+        last_error_response.unwrap_or_else(|| {
+            (
             StatusCode::BAD_GATEWAY,
             "application/json".to_owned(),
             None,
@@ -582,7 +590,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
             ),
             Some("all_targets_failed".to_owned()),
         )
-    });
+        });
     let (_turn_guard, attempts) = guard.disarm();
     record_non_stream_final(
         &state,

@@ -50,10 +50,11 @@ export function removeTreeWithRetry(
  * Teardown for a case that started work it did not await (a lazy quota prime, a startup
  * reconcile): settle that work, wait for any icacls child under the tree to be reaped, then
  * remove with waits that yield, so an in-process handle holder can still close its files.
+ * A case that proves the refusal itself may pass a short settle budget.
  */
-export async function removeTreeAfterBackgroundWork(path: string): Promise<void> {
+export async function removeTreeAfterBackgroundWork(path: string, settleTimeoutMs = REMOVE_RETRY_BUDGET_MS): Promise<void> {
   assertRemovalOutsideProtectedTrees(path);
-  const { settled, pending } = await settleBackgroundWork({ timeoutMs: REMOVE_RETRY_BUDGET_MS });
+  const { settled, pending } = await settleBackgroundWork({ timeoutMs: settleTimeoutMs });
   // Removing under a live writer either fails with a sharing violation or lets the writer
   // recreate files after removal. Keep the tree and name the work instead.
   if (!settled) {

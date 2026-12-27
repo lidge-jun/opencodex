@@ -44,6 +44,7 @@ import { handleManagementAPI } from "../../src/server/management-api";
 import { setLiveStateStoreConfig } from "../../src/lib/state-store-registrations";
 import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
 import { ManagementRequest } from "../helpers/management-auth";
+import { setTransientRetryBaseDelayMsForTests } from "../../src/lib/upstream-retry";
 
 type Item = Record<string, unknown>;
 
@@ -65,6 +66,7 @@ function resetState(): void {
 }
 
 beforeEach(() => {
+  setTransientRetryBaseDelayMsForTests(10); // retry counts and order are the subject, not the backoff length
   previousHome = process.env.OPENCODEX_HOME;
   isolatedCodexHome = installIsolatedCodexHome("ocx-combo-tool-loop-codex-");
   testDir = mkdtempSync(join(tmpdir(), "ocx-combo-tool-loop-"));
@@ -75,6 +77,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  setTransientRetryBaseDelayMsForTests(null);
   releaseHeldPacing?.();
   releaseHeldPacing = undefined;
   mock.restore();

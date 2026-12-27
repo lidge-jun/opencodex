@@ -111,9 +111,19 @@ impl LogStore {
         let file = match File::open(path) {
             Ok(file) => file,
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                return LoadedHistory { store, skipped: 0, read_error: None };
+                return LoadedHistory {
+                    store,
+                    skipped: 0,
+                    read_error: None,
+                };
             }
-            Err(err) => return LoadedHistory { store, skipped: 0, read_error: Some(err) },
+            Err(err) => {
+                return LoadedHistory {
+                    store,
+                    skipped: 0,
+                    read_error: Some(err),
+                };
+            }
         };
         let mut skipped = 0u64;
         let mut read_error = None;
@@ -151,7 +161,11 @@ impl LogStore {
                 Err(_) => skipped += 1,
             }
         }
-        LoadedHistory { store, skipped, read_error }
+        LoadedHistory {
+            store,
+            skipped,
+            read_error,
+        }
     }
 }
 

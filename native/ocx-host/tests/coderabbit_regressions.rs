@@ -216,10 +216,10 @@ fn cr10_cr11_admin_token_rejects_header_unsafe_chars_and_broad_unix_mode() {
         "good-token"
     );
 
-    let tok_path = home.dir.join("admin-api-token");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        let tok_path = home.dir.join("admin-api-token");
         fs::write(&tok_path, "valid-token\n").unwrap();
         fs::set_permissions(&tok_path, fs::Permissions::from_mode(0o644)).unwrap();
         assert_eq!(
@@ -251,17 +251,24 @@ fn cr10_cr11_admin_token_rejects_header_unsafe_chars_and_broad_unix_mode() {
 async fn cr12_options_preflight_on_v1_responses_returns_204_with_cors_headers() {
     let home = TestHome::new("cr12");
     let server = spawn_host(&home, HostConfig::default()).await;
-    let (st, hdrs, body) = send_http(server.port(), Method::OPTIONS, "/v1/responses", None, None).await;
+    let (st, hdrs, body) =
+        send_http(server.port(), Method::OPTIONS, "/v1/responses", None, None).await;
     assert_eq!(st, StatusCode::NO_CONTENT);
     assert!(body.is_empty());
     assert_eq!(
-        hdrs.get(ACCESS_CONTROL_ALLOW_ORIGIN).unwrap().to_str().unwrap(),
+        hdrs.get(ACCESS_CONTROL_ALLOW_ORIGIN)
+            .unwrap()
+            .to_str()
+            .unwrap(),
         format!("http://localhost:{}", server.port())
     );
     assert!(hdrs.get(ACCESS_CONTROL_ALLOW_METHODS).is_some());
     assert!(hdrs.get(ACCESS_CONTROL_ALLOW_HEADERS).is_some());
     assert_eq!(
-        hdrs.get(ACCESS_CONTROL_EXPOSE_HEADERS).unwrap().to_str().unwrap(),
+        hdrs.get(ACCESS_CONTROL_EXPOSE_HEADERS)
+            .unwrap()
+            .to_str()
+            .unwrap(),
         "x-opencodex-request-id"
     );
     assert!(hdrs.get(VARY).is_some());
@@ -271,8 +278,12 @@ async fn cr12_options_preflight_on_v1_responses_returns_204_with_cors_headers() 
 #[tokio::test]
 async fn cr14_cr15_usage_write_failure_counted_and_default_home_isolated() {
     let isolated = resolve_opencodex_home_from(None, Some("/tmp/mock-user-home"));
-    assert_eq!(isolated, std::path::PathBuf::from("/tmp/mock-user-home/.opencodex-rust-m1"));
-    let explicit = resolve_opencodex_home_from(Some("/tmp/custom-ocx"), Some("/tmp/mock-user-home"));
+    assert_eq!(
+        isolated,
+        std::path::PathBuf::from("/tmp/mock-user-home/.opencodex-rust-m1")
+    );
+    let explicit =
+        resolve_opencodex_home_from(Some("/tmp/custom-ocx"), Some("/tmp/mock-user-home"));
     assert_eq!(explicit, std::path::PathBuf::from("/tmp/custom-ocx"));
 
     let home = TestHome::new("cr14");
@@ -294,13 +305,17 @@ async fn cr14_cr15_usage_write_failure_counted_and_default_home_isolated() {
         "test-admin-token".to_owned(),
         0,
     );
-    let server = start_server(Arc::clone(&state), "127.0.0.1", 0).await.unwrap();
+    let server = start_server(Arc::clone(&state), "127.0.0.1", 0)
+        .await
+        .unwrap();
     let (st, _, _) = send_http(
         server.port(),
         Method::POST,
         "/v1/responses",
         None,
-        Some(Bytes::from(json!({"model":"p1/m1","input":"ok"}).to_string())),
+        Some(Bytes::from(
+            json!({"model":"p1/m1","input":"ok"}).to_string(),
+        )),
     )
     .await;
     assert_eq!(st, StatusCode::OK);
@@ -321,7 +336,9 @@ async fn cr16_policy_rejection_does_not_count_as_upstream_send() {
         Method::POST,
         "/v1/responses",
         None,
-        Some(Bytes::from(json!({"model":"p1/m1","input":"blocked"}).to_string())),
+        Some(Bytes::from(
+            json!({"model":"p1/m1","input":"blocked"}).to_string(),
+        )),
     )
     .await;
     assert_eq!(st, StatusCode::BAD_GATEWAY);
@@ -376,7 +393,9 @@ async fn cr17_ambiguous_send_seals_turn_and_never_fails_over_to_p2() {
         Method::POST,
         "/v1/responses",
         None,
-        Some(Bytes::from(json!({"model":"combo/fast","input":"ambiguous"}).to_string())),
+        Some(Bytes::from(
+            json!({"model":"combo/fast","input":"ambiguous"}).to_string(),
+        )),
     )
     .await;
     assert_eq!(st, StatusCode::BAD_GATEWAY);
@@ -421,7 +440,9 @@ async fn cr18_retry_exhaustion_preserves_upstream_content_type() {
         Method::POST,
         "/v1/responses",
         None,
-        Some(Bytes::from(json!({"model":"p1/m1","input":"retry"}).to_string())),
+        Some(Bytes::from(
+            json!({"model":"p1/m1","input":"retry"}).to_string(),
+        )),
     )
     .await;
     assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
@@ -492,7 +513,9 @@ async fn cr21_cr22_cr23_url_query_media_type_and_cleartext_credential_guard() {
         Method::POST,
         "/v1/responses",
         None,
-        Some(Bytes::from(json!({"model":"p1/m1","input":"json-not-sse"}).to_string())),
+        Some(Bytes::from(
+            json!({"model":"p1/m1","input":"json-not-sse"}).to_string(),
+        )),
     )
     .await;
     assert_eq!(st, StatusCode::OK);

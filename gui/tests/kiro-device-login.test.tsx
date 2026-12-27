@@ -12,6 +12,7 @@ import type { ProviderAuthHandlers } from "../src/components/provider-workspace/
 import { en } from "../src/i18n/en";
 import { chooseOption, selectTrigger } from "./helpers/custom-select";
 import { interpolate, type TFn } from "../src/i18n/shared";
+import { oauthLabel } from "../src/pages/providers-shared";
 import { useProvidersOAuth } from "../src/pages/use-providers-oauth";
 import {
   finalizeKiroDeviceFlow, readKiroDeviceStatus, subscribeKiroDeviceFinal,
@@ -617,7 +618,7 @@ test("native outcomes remain visible when roster reload rejects", async () => {
   await act(async () => { await handler?.("kiro", "added"); });
   await flush();
   expect(notices.at(-1)).toMatchObject({ ok: true });
-  expect(notices.at(-1)?.text).toContain("Logged in to kiro");
+  expect(notices.at(-1)?.text).toContain(`Logged in to ${oauthLabel("kiro")}`);
   expect(reveals).toBe(1);
   await act(async () => { await handler?.("kiro", "failed"); });
   await flush();
