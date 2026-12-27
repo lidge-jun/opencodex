@@ -16,12 +16,13 @@ const usage = "Usage: bun scripts/release.ts latest|preview [full-source-sha] [-
 const fullSha = /^[0-9a-f]{40}$/;
 const releaseRepository = "lidge-jun/opencodex";
 
-async function command(args: string[], label: string, env?: Record<string, string | undefined>): Promise<string> {
+async function command(args: string[], label: string, env?: Record<string, string | undefined>, cwd?: string): Promise<string> {
   const [binary, ...rest] = args;
   const invocation = commandInvocation(binary ?? "", rest);
   const child = Bun.spawn([invocation.file, ...invocation.args], {
     stdout: "pipe", stderr: "pipe",
     ...(env ? { env: { ...process.env, ...env } } : {}),
+    ...(cwd ? { cwd } : {}),
     ...(invocation.options.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
   const [exitCode, stdout] = await Promise.all([
@@ -126,8 +127,8 @@ async function watchLatest(): Promise<void> {
 async function refuseStalePatches(sourceSha: string): Promise<void> {
   const root = join(import.meta.dir, "..");
   const thisCheckout = Object.fromEntries(gitRepositoryEnvNames(process.env).map(name => [name, undefined]));
-  await command(["git", "-C", root, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", releaseRemote, sourceSha],
-    "Release source fetch", { ...thisCheckout, GIT_TERMINAL_PROMPT: "0" });
+  await command(["git", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", releaseRemote, sourceSha],
+    "Release source fetch", { ...thisCheckout, GIT_TERMINAL_PROMPT: "0" }, root);
   const listed = await command(["gh", "api", `repos/${releaseRepository}/git/matching-refs/tags/v?per_page=100`, "--hostname", "github.com",
     "--paginate", "--jq", ".[].ref"], "Release tag lookup");
   const tags = listed.split("\n").filter(Boolean).map(line => {

@@ -2,8 +2,9 @@
  * The release gate for native/goat2: a release must not carry a patch that was pending when the previous
  * stable release came out. Real repositories, and the place of the check in release.yml.
  */
-import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { readFileSync, rmSync, symlinkSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportPatch } from "../../scripts/family/export";
 import { Git } from "../../scripts/family/git";
@@ -91,6 +92,23 @@ describe("the gate", () => {
     for (const name of ["tree", blob, "HEAD:native", "HEAD..HEAD", "--all", "0".repeat(40), "missing", ""]) expect(() => git.commit(name), name).toThrow("no commit");
     // The gate itself wants the commit, so the ID of a tag object is refused.
     expect(() => gate(null, fixture.git("rev-parse", "annotated").trim())).toThrow("is not a commit");
+  });
+
+  test("the path of the repository is no argument for git", async () => {
+    await pending();
+    const source = head(), parent = mkdtempSync(join(tmpdir(), "ocx-family-path-"));
+    const spawned = spyOn(Bun, "spawnSync");
+    try {
+      // Legal in a Windows path. Bun refuses these in an argument when git is a .cmd file.
+      const root = join(parent, "a^b&c%d%");
+      cpSync(fixture.root, root, { recursive: true });
+      expect(requireFreshPatches(Git.checkout(root), source, "1.0.0")).toContain("1 pending patch(es)");
+      expect(Git.cache(join(root, ".git")).commit(source)).toBe(source);
+      const args = spawned.mock.calls.flatMap(call => call[0] as unknown as string[]);
+      expect(args).toContain("ls-tree");
+      expect(args).toContain("--git-dir");
+      expect(args.filter(arg => /[\^&|<>"%!\r\n]/.test(arg))).toEqual([]);
+    } finally { spawned.mockRestore(); rmSync(parent, { recursive: true, force: true }); }
   });
 
   test("what cannot be read is a refusal", async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { commandInvocation } from "../../src/lib/win-exec";
@@ -11,8 +11,8 @@ setDefaultTimeout(30_000);
 
 const source = "a".repeat(40);
 const other = "b".repeat(40);
-type Call = { name: string; args: string[]; tokenMatches?: boolean; tokenPresent?: boolean; repository?: string };
-type Scenario = { token?: string | null; repository?: string | null; authExit?: number; authToken?: string; resolverStderr?: string; dispatchStderr?: string; dispatchExit?: number; dispatchOutput?: string; runMode?: string; watchExit?: number; watchStdout?: string; tags?: string; family?: { lock: string; patch: string }; gitFails?: string };
+type Call = { name: string; args: string[]; cwd?: string; tokenMatches?: boolean; tokenPresent?: boolean; repository?: string };
+type Scenario = { token?: string | null; repository?: string | null; authExit?: number; authToken?: string; resolverStderr?: string; dispatchStderr?: string; dispatchExit?: number; dispatchOutput?: string; runMode?: string; watchExit?: number; watchStdout?: string; tags?: string; family?: { lock: string; patch: string }; gitFails?: string; cwd?: string };
 
 async function invoke(args: string[], evidence = JSON.stringify({ sourceSha: source, ciRunId: 42 }), evidenceExit = 0, scenario: Scenario = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ocx-release-helper-"));
@@ -25,7 +25,7 @@ async function invoke(args: string[], evidence = JSON.stringify({ sourceSha: sou
 const name = ${JSON.stringify(name)};
 const args = process.argv.slice(2);
 const details = name === "node" ? { tokenMatches: process.env.GH_TOKEN === process.env.RELEASE_TEST_EXPECTED_TOKEN, repository: process.env.GITHUB_REPOSITORY ?? "" }
-  : name === "gh" && args[0] === "workflow" ? { tokenPresent: Boolean(process.env.GH_TOKEN) } : {};
+  : name === "gh" && args[0] === "workflow" ? { tokenPresent: Boolean(process.env.GH_TOKEN) } : name === "git" ? { cwd: process.cwd() } : {};
 appendFileSync(process.env.RELEASE_TEST_LOG, JSON.stringify({ name, args, ...details }) + "\\n");
 if (name === "git") {
   // Only what the check of the imported crates asks: the source commit, its native/goat2 folder and the tags.
@@ -62,7 +62,7 @@ if (name === "gh" && args[0] === "run" && args[1] === "watch") { process.stdout.
       writeFileSync(join(dir, `${name}.cmd`), `@echo off\r\n"${process.execPath}" "%~dp0\\${name}.js" %*\r\n`);
     }
     const child = Bun.spawn([process.execPath, repoPath("scripts", "release.ts"), ...args], {
-      cwd: repoPath(), stdout: "pipe", stderr: "pipe", stdin: "ignore",
+      cwd: scenario.cwd ?? repoPath(), stdout: "pipe", stderr: "pipe", stdin: "ignore",
       env: { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH ?? ""}`,
         GH_TOKEN: scenario.token === null ? undefined : (scenario.token ?? "fixture-existing-token"),
         GITHUB_REPOSITORY: scenario.repository === null ? undefined : (scenario.repository ?? "lidge-jun/opencodex"),
@@ -100,8 +100,10 @@ describe("dev release helper: patches of imported crates", () => {
   });
 
   test("it asks the release repository about the selected source and changes no ref here", async () => {
-    const { calls } = await invoke(["latest"]);
-    const git = calls.filter(call => call.name === "git").map(call => call.args.slice(2));
+    const { calls } = await invoke(["latest"], undefined, 0, { cwd: tmpdir() });
+    const git = calls.filter(call => call.name === "git").map(call => call.args);
+    // git works on the checkout of the script, wherever the script was started.
+    expect(new Set(calls.filter(call => call.name === "git").map(call => realpathSync.native(call.cwd!)))).toEqual(new Set([realpathSync.native(repoPath())]));
     expect(git[0]).toEqual(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "https://github.com/lidge-jun/opencodex.git", source]);
     // A url.<base>.insteadOf setting can send git to an outdated mirror. The source is safe, because its SHA
     // names it. The tags are not, so git must not be the one that lists them.
@@ -112,9 +114,12 @@ describe("dev release helper: patches of imported crates", () => {
 
   test("no argument for git or gh needs quoting by cmd.exe", async () => {
     // On Windows either can be a .cmd file, and Bun refuses to start one with such an argument.
-    const { calls } = await invoke(["latest"], undefined, 0, { family: pendingFamily("1.0.0"), tags: tagList("1.0.0") });
+    const { status, output, calls } = await invoke(["latest"], undefined, 0, { family: pendingFamily("1.0.0"), tags: tagList("1.0.0") });
+    // Everything ran, up to the dispatch and with a pending patch to read.
+    expect(status, output).toBe(0);
+    expect(output).toContain("1 pending patch(es)");
+    expect(dispatched(calls)).toBe(true);
     const args = calls.filter(call => call.name === "git" || call.name === "gh").flatMap(call => call.args);
-    expect(args).toContain("cat-file");
     expect(args.filter(arg => /[\^&|<>"%!\r\n]/.test(arg))).toEqual([]);
   });
 

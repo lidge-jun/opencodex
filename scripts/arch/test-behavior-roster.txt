@@ -60947,6 +60947,7 @@
 1	a replacement object does not stand in for the source
 1	a source without imported crates or without patches passes, whatever the tags say
 1	an environment variable does not change the answer
+1	the path of the repository is no argument for git
 1	what cannot be read is a refusal
 # the gate fails for the reason it names
 14	%s

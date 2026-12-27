@@ -12,7 +12,7 @@ import { withoutGitRepositoryEnv } from "../git-repository-env";
 import { FAMILY_DIR, FamilyError } from "./lock";
 
 export interface Entry { path: string; mode: string; type: string; sha: string }
-interface RunOptions { input?: Uint8Array | string; index?: string; allowFailure?: boolean; cwd?: string }
+interface RunOptions { input?: Uint8Array | string; index?: string; allowFailure?: boolean }
 interface RunResult { ok: boolean; stdout: Buffer; stderr: string }
 
 /** Settings of the person who runs the script must not change bytes or the patch format. */
@@ -26,17 +26,21 @@ export const DIFF_OPTIONS = [
 ];
 
 export class Git {
-  /** args select the repository: -C <checkout> or --git-dir <bare clone>. */
-  private constructor(private readonly select: string[], readonly label: string) {}
-  static checkout(root: string): Git { return new Git(["-C", resolve(root)], "this repository"); }
+  /**
+   * git starts in the folder of the repository. The path is no argument, because it can contain characters
+   * that Bun refuses for a git that is a .cmd file on Windows.
+   */
+  private constructor(private readonly folder: string, private readonly select: string[], readonly label: string) {}
+  static checkout(root: string): Git { return new Git(resolve(root), [], "this repository"); }
   static cache(dir: string): Git {
     if (!existsSync(join(dir, "objects"))) throw new FamilyError("--cache must name a bare clone of the upstream repository");
-    return new Git(["--git-dir", resolve(dir)], "the upstream clone");
+    return new Git(resolve(dir), ["--git-dir", "."], "the upstream clone");
   }
 
   run(args: string[], options: RunOptions = {}): RunResult {
     // An object ID has to mean that object. git replace could put another commit or file in its place.
     const result = Bun.spawnSync(["git", ...this.select, "--no-replace-objects", ...FIXED_CONFIG, "--literal-pathspecs", ...args], {
+      cwd: this.folder,
       env: { ...withoutGitRepositoryEnv(process.env), LC_ALL: "C", ...(options.index ? { GIT_INDEX_FILE: options.index } : {}) },
       stdin: options.input === undefined ? "ignore" : Buffer.from(options.input as Uint8Array),
       stdout: "pipe", stderr: "pipe",
