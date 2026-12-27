@@ -26957,6 +26957,22 @@
 1	round-robin histogram: 99 unbound picks at stickyLimit 1 split 33/33/33
 1	round-robin strategy rotates unbound new sessions
 1	scoped reset 429s retain strategy while excluding only the affected native quota
+# accounts joined to a contended refresh
+1	a WHAM plan survives a refresh that rotated only the grant
+1	a caller that still finds the refresh is always served by it
+1	a joined account is stored in the same commit even when its caller gave up first
+1	a joined account leaves the spent grant even when its rejected bearer comes back
+1	a joined record replaced during the wait is not overwritten
+1	a late forced caller reports the shared refresh as its own lineage
+1	a late joiner is stored even when its caller reached the deadline first
+1	a late joiner keeps the refreshed credential when its owner logs in again meanwhile
+1	a second forced caller for one account sees the owner's commit, not a conflict
+1	an account that joins after an overdue commit landed still leaves the spent grant
+1	an account that joins in the same turn as an overdue commit is not refused
+1	copying a sibling's fresh credential waits out a busy fence without blocking
+1	late joiners wait out a busy publication fence without blocking or resending
+1	one caller deadline covers a second refresh
+1	two callers for one joined account share a single generation
 # achieved provenance — historyHasAdvisorResult
 1	a developer message is NEVER authoritative, even with the preflight wrapper
 1	a genuine manual advisor tool result IS an advisor result
@@ -55822,6 +55838,18 @@
 1	keeps Kimi prompt-cache forwarding after rotating a stale pre-upgrade config
 1	preserves OpenCode Go session affinity across key rotation
 1	re-applies xAI cache affinity without OAuth CLI headers after key rotation
+# rotated Codex credential under config lock contention
+1	a busy publication fence is retried without blocking the event loop
+1	a cancelled caller stops waiting while the commit lands
+1	a conflict after every caller has left is handled and frees the grant
+1	a failed COMMIT after the credential was written is not reported as a failed refresh
+1	a lock held by another process does not cost the rotated token
+1	a lock held for 20 seconds is waited out inside the normal budget
+1	a login that lands during the wait is not overwritten
+1	a rotated refresh token is stored once the busy lock is released
+1	accounts refreshing behind one held lock all keep their successors
+1	callers time out, the spent token is never resent, and the commit still lands
+1	the request and save budgets fit into the life of the grant lock
 # rotated-JWT plan reconciliation across propagated aliases (#2892 gap 3)
 1	a plan-changing rotated JWT reconciles the alias, not just the refresh owner
 # round-4 identity bindings
@@ -64144,6 +64172,13 @@
 1	the picker route rejects unknown fields and non-boolean values
 # without the setting
 1	a proxied request still cannot remember the device
+# work that outlives a contended refresh
+1	a claim taken while another refresh is overdue settles on that commit
+1	a quota claim stays held until the late commit settles it
+1	a refresh that starts after the shutdown sweep keeps its token unspent
+1	shutdown reports a commit its deadline cut off
+1	shutdown waits for a commit that lands inside its deadline
+1	shutdown wakes an overdue commit instead of waiting out its slow retry
 # worker notice and external MCP detection
 1	detects external consult_advisor MCP tool names cleanly
 1	hasAdvisorWorkerNotice detects marker inside content part arrays
