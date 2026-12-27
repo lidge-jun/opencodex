@@ -510,7 +510,7 @@ GitHub Release; tags are intended to point to the selected source SHA. Reconcili
 floor window in [History reconciliation](#history-reconciliation); do not infer that older npm
 publications or legacy tag ancestry have been reconciled. An npm version is published once.
 Recovery goes through the [attested resume](#resuming-after-npm-publication), never a republish,
-and public version tags are never force-moved.
+and public version tags are never force-moved. `verify-release` requires an [update contract](../state-formats.md#update-contract) with the same version and SHA in the npm tarball.
 
 Cross-platform CI test lanes and release proof live in [Cross-platform CI](cross-platform-ci.md).
 

@@ -1254,6 +1254,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
           targetVersion: latest || undefined,
           tag,
           cachePath: npmCachePath,
+          stateHome: configDir(),
           // After the swap this same probe authorizes every restart and the rollback. A version that
           // cannot answer it here would be refused there for good, with the proxy already stopped.
           checkStagedPackage: staged => {
@@ -1318,7 +1319,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
         if (!tx.ok) npmFailure = tx;
         if (tx.ok) {
           res = { status: 0 };
-        } else if (tx.phase === "stage" || tx.phase === "verify" || tx.phase === "authorize") {
+        } else if (["stage", "verify", "compatibility", "authorize"].includes(tx.phase)) {
           // Live tree untouched: report and stop. Nothing to roll back.
           console.error(`opencodex: update aborted before touching the live install (${tx.phase}): ${tx.error}`);
           res = { status: 1 };
