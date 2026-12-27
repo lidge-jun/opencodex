@@ -59,6 +59,15 @@
     ]
   },
   {
+    "path": "providers/codex-app-server.md",
+    "tier": 4,
+    "title": "Codex (App Server)",
+    "scope": "Separate codex app-server stdio adapter, multi-CODEX_HOME profile isolation, D8 SIWC no-rotation guard, and 0-turn account/rateLimits quota probe.",
+    "documents": [
+      "src/adapters/codex-app-server/"
+    ]
+  },
+  {
     "path": "codex-reserve-capability.md",
     "tier": 4,
     "title": "Luna Reserve Capability",
