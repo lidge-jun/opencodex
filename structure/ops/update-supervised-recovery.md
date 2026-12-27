@@ -61,12 +61,15 @@ proxy decides whether that backup is still needed.
 - **Retention.** `bootRestoreProbe` runs in the launcher before Bun starts, so it never deletes the
   backup of a complete live tree. The launcher skips it while an updater holds the update mutex.
 - **Swap state.** Each backup container records the version that replaced it in `.ocx-swap.json`,
-  written before the first rename, so a full disk moves no folder. The swap is open until
+  written and synced before the first rename, so a full disk moves no folder and a power loss cannot
+  separate the two. The swap is open until
   `.ocx-swap-closed` exists. A broken or missing tree is restored only while the newest swap is open,
   by renames that can be undone. If the version on disk is neither side of the swap, someone installed
-  it by hand: the swap is cancelled and the package folder is not touched. A container without a record
-  comes from an older updater and stays restorable. A record this version cannot read is neither
-  restored nor deleted.
+  it by hand: the swap is cancelled and the package folder is not touched. A container without a record,
+  or with an empty one, stays restorable: an older updater made it. A record this version cannot read is neither
+  restored nor deleted, and the launcher names the backup when the live tree is broken. A proxy that
+  may not write the package folder cannot settle the swap; it warns that the owner has to delete the
+  backup.
 - **Removal.** `src/update/backup-confirmation.ts` runs in every npm-installed proxy, connected
   clients included. After three consecutive `/healthz` answers with its own PID and version, five
   seconds apart, it closes and removes the backups that existed when it started, provided the package on disk

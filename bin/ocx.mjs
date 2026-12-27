@@ -1769,6 +1769,8 @@ if (process.argv[2] !== "sync" && !orchestratedUpdate && !passiveDiscovery && !c
       console.warn(`opencodex: previous update left a broken install — restored the backup from ${probe.from}.`);
     } else if (probe.action === "failed") {
       console.warn(`opencodex: a backup from a failed update exists but could not be restored automatically: ${probe.error}`);
+    } else if (probe.unreadable) {
+      console.warn(`opencodex: the installed package is incomplete, and this version cannot read the record of its last update. The previous version is kept in ${probe.unreadable}.`);
     }
   } catch { /* the probe must never block launch */ }
 }

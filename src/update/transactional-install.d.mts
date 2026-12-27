@@ -6,13 +6,14 @@ export function pnpmPackageUsesGlobalStoreLinks(packageDir: string): boolean;
 export function bootRestoreProbe(
   packageDir: string,
   deps?: { rename?: (from: string, to: string) => void },
-): { action: "none" | "retained" | "restored" | "failed"; count?: number; from?: string; error?: string };
+): { action: "none" | "retained" | "restored" | "failed"; count?: number; from?: string; error?: string; /** A backup whose record this version cannot read, kept beside a broken tree. */ unreadable?: string };
 /** Backup container names next to the package, oldest first. */
 export function listUpdateBackups(packageDir: string): string[];
 export function installedPackageVersion(packageDir: string): string | undefined;
 export type SwapState = { kind: "open"; installed: string } | { kind: "closed" | "legacy" | "unknown" };
 export function readSwapState(container: string): SwapState;
-export function closeSwap(container: string, reason: "committed" | "cancelled"): void;
+/** False when the settlement could not be recorded. */
+export function closeSwap(container: string, reason: "committed" | "cancelled"): boolean;
 export function recoveryMarkerPath(scopeDir: string): string;
 export function writeRecoveryMarker(fault: { packageDir: string; backup: string; error: string; rollbackError: unknown }): string;
 export function renameWithRetry(rename: ((from: string, to: string) => void) | undefined, from: string, to: string,

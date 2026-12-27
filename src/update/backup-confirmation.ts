@@ -24,6 +24,7 @@ export interface BackupConfirmationDeps {
   pid: number;
   runtime: (pid: number) => { port: number; hostname?: string } | null;
   identity: (port: number, opts: { hostname?: string; expectedPid?: number }) => Promise<{ pid: number | null; version?: string } | null>;
+  close: typeof closeSwap;
   remove: (path: string, options: { recursive?: boolean; force: true }) => Promise<void>;
   warn: (line: string) => void;
 }
@@ -35,6 +36,7 @@ const defaults: BackupConfirmationDeps = {
   pid: process.pid,
   runtime: readRuntimePort,
   identity: proxyIdentityAt,
+  close: closeSwap,
   remove: ownedArtifactRmAsync,
   warn: line => console.warn(line),
 };
@@ -44,7 +46,7 @@ const defaults: BackupConfirmationDeps = {
  * Only backups that existed when this process started are ever removed: a later update's backup
  * holds the tree this very process came from.
  */
-export function createBackupConfirmation(deps: BackupConfirmationDeps = defaults): (() => Promise<"pending" | "confirmed" | "superseded">) | null {
+export function createBackupConfirmation(deps: BackupConfirmationDeps = defaults): (() => Promise<"pending" | "confirmed" | "unsettled" | "superseded">) | null {
   if (deps.installer() !== "npm") return null;
   const names = listUpdateBackups(deps.packageDir);
   if (names.length === 0) return null;
@@ -60,13 +62,13 @@ export function createBackupConfirmation(deps: BackupConfirmationDeps = defaults
     if (streak < CONFIRMATION_STREAK) return "pending";
     // The package was replaced under this process, so its health says nothing about those files.
     if (installedPackageVersion(deps.packageDir) !== version) return "superseded";
-    let kept = 0;
+    let kept = 0, unsettled = false;
     for (const name of names) {
       const container = join(scopeDir, name);
       if (readSwapState(container).kind === "unknown") continue; // a newer format: not ours to judge
       // Closed first. A backup that cannot be deleted below must not come back later, for example
       // when Bun goes missing from a version that was confirmed long ago.
-      closeSwap(container, "committed");
+      const closed = deps.close(container, "committed");
       try {
         // The manifest first: every restore path requires it, so a removal that stops halfway
         // leaves a remnant that can never be put back. Asynchronous, because this process serves.
@@ -75,11 +77,14 @@ export function createBackupConfirmation(deps: BackupConfirmationDeps = defaults
       } catch (error) {
         kept += 1;
         const code = (error as NodeJS.ErrnoException | null)?.code ?? "unknown error";
-        deps.warn(`Could not remove the previous version's backup ${name} (${code}); the next healthy start retries.`);
+        unsettled ||= !closed;
+        deps.warn(closed
+          ? `Could not remove the previous version's backup ${name} (${code}); the next healthy start retries.`
+          : `Could not settle the previous version's backup ${name} (${code}). It could be restored if this version's files break; delete it by hand as the owner of the package folder.`);
       }
     }
     if (kept === 0) await deps.remove(recoveryMarkerPath(scopeDir), { force: true }).catch(() => {});
-    return "confirmed";
+    return unsettled ? "unsettled" : "confirmed";
   };
 }
 

@@ -6,10 +6,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { CONFIRMATION_STREAK, createBackupConfirmation, type BackupConfirmationDeps } from "../../src/update/backup-confirmation";
 import { ownedArtifactRmAsync } from "../../src/update/mutation-guard.mjs";
-import { bootRestoreProbe, transactionalNpmUpdate } from "../../src/update/transactional-install.mjs";
+import { bootRestoreProbe, closeSwap, transactionalNpmUpdate } from "../../src/update/transactional-install.mjs";
 import { rollbackUnhealthyUpdate, settleFailedStart } from "../../src/update/update-rollback.mjs";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
@@ -109,20 +109,24 @@ describe("the previous version outlives an unproven update", () => {
   test.each(["not json", JSON.stringify({ schema: 2, installed: "2.0.0" }), JSON.stringify({ schema: 1 })])("a record this version cannot read is neither restored nor deleted: %s", async record => {
     const backup = update("2.0.0");
     writeFileSync(join(dirname(backup), ".ocx-swap.json"), record);
+    // Not even a closed marker makes an unread record safe to delete.
+    writeFileSync(join(dirname(backup), ".ocx-swap-closed"), "committed");
     breakTree();
-    expect(bootRestoreProbe(packageDir).action).toBe("retained");
+    expect(bootRestoreProbe(packageDir)).toEqual({ action: "retained", count: 1, unreadable: backup });
     expect(versionOf(packageDir)).toBe("2.0.0");
     for (const version of ["3.0.0", "4.0.0", "5.0.0"]) { Bun.sleepSync(2); update(version); }
     const check = createBackupConfirmation({ installer: () => "npm", packageDir, version: () => "5.0.0", pid: 1, runtime: () => ({ port: 1 }),
-      identity: async () => ({ pid: 1, version: "5.0.0" }), remove: ownedArtifactRmAsync, warn: () => {} })!;
+      identity: async () => ({ pid: 1, version: "5.0.0" }), close: closeSwap, remove: ownedArtifactRmAsync, warn: () => {} })!;
     for (let i = 0; i < CONFIRMATION_STREAK; i++) await check();
     expect(versionOf(backup)).toBe("1.0.0");
     expect(backupsIn(scopeDir)).toHaveLength(1);
   });
 
-  test("a backup from an updater that wrote no record is still restored", () => {
+  // A power loss can keep the renames and lose the bytes of a file written just before them.
+  test.each([["no", null], ["an empty", ""], ["a zeroed", "\0".repeat(32)]] as const)("a backup with %s record is still restored", (_name, record) => {
     const backup = update("2.0.0");
-    rmSync(join(dirname(backup), ".ocx-swap.json"));
+    if (record === null) rmSync(join(dirname(backup), ".ocx-swap.json"));
+    else writeFileSync(join(dirname(backup), ".ocx-swap.json"), record);
     breakTree();
     expect(bootRestoreProbe(packageDir)).toEqual({ action: "restored", from: backup });
     expect(versionOf(packageDir)).toBe("1.0.0");
@@ -185,7 +189,7 @@ describe("the previous version outlives an unproven update", () => {
       installer: () => "npm", packageDir, version: () => "2.0.0", pid,
       runtime: () => ({ port: 10100, hostname: "127.0.0.1" }),
       identity: async () => ({ pid, version: "2.0.0" }),
-      remove: ownedArtifactRmAsync, warn: () => {}, ...over,
+      close: closeSwap, remove: ownedArtifactRmAsync, warn: () => {}, ...over,
     });
     const settle = async (check: (() => Promise<string>) | null, times = CONFIRMATION_STREAK) => {
       let outcome = "none";
@@ -247,6 +251,21 @@ describe("the previous version outlives an unproven update", () => {
       rmSync(packageDir, { recursive: true });
       expect(bootRestoreProbe(packageDir).action).toBe("retained");
       expect(existsSync(packageDir)).toBe(false);
+    });
+
+    test("a confirmation that cannot be recorded says so and names the backup", async () => {
+      const backup = update("2.0.0"), warnings: string[] = [];
+      // Stands in for a package folder this user may not write: the marker cannot be created.
+      mkdirSync(join(dirname(backup), ".ocx-swap-closed"));
+      expect(closeSwap(dirname(backup), "committed")).toBe(false);
+      rmSync(join(dirname(backup), ".ocx-swap-closed"), { recursive: true });
+      const denied = Object.assign(new Error("denied"), { code: "EACCES" });
+      const check = confirmation({ warn: line => { warnings.push(line); }, close: () => false, remove: async () => { throw denied; } });
+      expect(await settle(check)).toBe("unsettled");
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("delete it by hand");
+      expect(warnings[0]).toContain(basename(dirname(backup)));
+      expect(warnings[0]).not.toContain(scopeDir);
     });
 
     test("an install that npm does not own, or one without backups, starts no checks", () => {

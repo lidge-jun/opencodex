@@ -24,7 +24,7 @@ import { guardedRenameSync, ownedArtifactRm } from "./mutation-guard.mjs";
  */
 import { probeSpawnSync } from "./mutation-guard.mjs";
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { isInMarkedPnpmCustomStore } from "./pnpm-store-layout.mjs";
 
@@ -931,25 +931,44 @@ export function installedPackageVersion(packageDir) {
  * - "unknown": a record this version cannot read. Neither restored nor deleted.
  */
 export function readSwapState(container) {
-  if (existsSync(join(container, SWAP_CLOSED))) return { kind: "closed" };
+  const settled = open => existsSync(join(container, SWAP_CLOSED)) ? { kind: "closed" } : open;
   let raw;
   try {
     raw = readFileSync(join(container, SWAP_RECORD), "utf8");
   } catch (error) {
-    return { kind: error?.code === "ENOENT" ? "legacy" : "unknown" };
+    return error?.code === "ENOENT" ? settled({ kind: "legacy" }) : { kind: "unknown" };
   }
+  // A power loss can keep the renames and lose the bytes written before them. No format is empty.
+  if (/^\0*$/.test(raw)) return settled({ kind: "legacy" });
   try {
     const record = JSON.parse(raw);
-    if (record?.schema === 1 && typeof record.installed === "string") return { kind: "open", installed: record.installed };
+    if (record?.schema === 1 && typeof record.installed === "string") return settled({ kind: "open", installed: record.installed });
   } catch { /* unknown below */ }
   return { kind: "unknown" };
 }
 
-/** Settle a swap for good. A separate file, so that closing never rewrites the record. */
+/**
+ * Settle a swap for good. A separate file, so that closing never rewrites the record. False when
+ * it could not be recorded, for example because another user owns the package folder.
+ */
 export function closeSwap(container, reason) {
   try {
     writeFileSync(join(container, SWAP_CLOSED), reason);
-  } catch { /* read-only package folder: the version checks still protect a manual install */ }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The record must be on disk before the renames it explains, or a power loss could separate them. */
+function writeRecordDurably(path, text) {
+  const fd = openSync(path, "wx");
+  try {
+    writeFileSync(fd, text);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 const hasPreviousPackage = container => existsSync(join(container, "opencodex", "package.json"));
@@ -997,6 +1016,7 @@ export function bootRestoreProbe(packageDir, deps = {}) {
   if (cancelled && liveVersion !== installedPackageVersion(join(container, "opencodex"))) closeSwap(container, "cancelled");
   if (existsSync(join(packageDir, "package.json")) && verifyInstallTree(packageDir).ok) return retained;
   if (!container) return { action: "none" };
+  if (swap.kind === "unknown") return { ...retained, unreadable: join(container, "opencodex") };
   if (cancelled || !mayRestore(container)) return retained;
   const backup = join(container, "opencodex");
   // Move the broken tree aside instead of deleting it: if another process restored the package
@@ -1034,7 +1054,7 @@ function* npmUpdateTransaction({
   deps = {},
 }) {
   const rename = deps.rename;
-  const writeRecord = deps.writeRecord ?? writeFileSync;
+  const writeRecord = deps.writeRecord ?? writeRecordDurably;
   const sleep = deps.sleep ?? sleepSyncMs;
   const scopeDir = dirname(packageDir);
   // Leftovers from earlier attempts are only reported; fresh unique stages step around them. This never fails.

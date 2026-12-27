@@ -170,6 +170,8 @@ esac
   }, 120_000);
 });
 
+const stopThroughPrevious = join("/scope/.ocx-backup-1/opencodex", "bin", "ocx.mjs") + " stop";
+
 /** The launcher's own rollback body for a managed service; only process, service and file effects are injected. */
 async function rollBackManaged(over: Record<string, unknown> = {}) {
   const source = readFileSync(repoPath("bin/ocx.mjs"), "utf8");
@@ -204,7 +206,7 @@ async function rollBackManaged(over: Record<string, unknown> = {}) {
 
 test("a managed service is stopped through the previous version before the swap and repaired after it", async () => {
   const { state, events, output } = await rollBackManaged();
-  expect(events).toEqual(["lease", "/scope/.ocx-backup-1/opencodex/bin/ocx.mjs stop", "swap", "shim", "release", "service", "release"]);
+  expect(events).toEqual(["lease", stopThroughPrevious, "swap", "shim", "release", "service", "release"]);
   expect(state).toEqual({ childOutcome: { phase: "failed", rollbackPerformed: true }, failedStart: null, npmBackup: null });
   expect(output).toContain("v1.0.0 is running again");
 });
@@ -250,7 +252,7 @@ test("a refusal after the service was stopped starts it again on the installed v
   // The endpoint is dead when the rollback begins, and taken when the swap is authorized.
   const endpoints = ["dead", "foreign"], refusedTray: string[] = [];
   const taken = await rollBackManaged({ probeProxyEndpoint: () => endpoints.shift() ?? "foreign" });
-  expect(taken.events).toEqual(["lease", "/scope/.ocx-backup-1/opencodex/bin/ocx.mjs stop", "release", "service", "release"]);
+  expect(taken.events).toEqual(["lease", stopThroughPrevious, "release", "service", "release"]);
   expect(taken.output).toContain("not authorized");
   const locked = await rollBackManaged({ rollbackUnhealthyUpdate: () => ({ ok: false, phase: "swap", error: "locked" }) });
   expect(locked.events).toContain("service");
