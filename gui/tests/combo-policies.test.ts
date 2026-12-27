@@ -80,3 +80,61 @@ test("returning switches and selectors to default does not overwrite a later CLI
   expect(result.conflicts).toEqual([]);
   expect(result.merged).toMatchObject(policies);
 });
+
+test("an unsaved quota opt-in stays with its decision recipient until the conflict is resolved", () => {
+  for (const [before, after] of [
+    [{ decisionModel: "a/small" }, { decisionModel: "b/large" }],
+    [{ decisionProvider: "private" }, {}],
+    [{}, { decisionProvider: "private" }],
+    [{ decisionProvider: "private" }, { decisionModel: "b/large" }],
+  ]) {
+    const saved = parse(before);
+    const draft = { ...saved, decisionQuotaSignals: true };
+    const remote = parse({ ...after, revision: "next", displayName: "updated" });
+    const { merged, conflicts } = mergeComboDraft(saved, draft, remote);
+    expect(conflicts).toContain("decisionQuotaSignals");
+    expect(merged.decisionModel).toBe(draft.decisionModel);
+    expect(merged.decisionProvider).toBe(draft.decisionProvider);
+    expect(merged.displayName).toBe("updated");
+    expect(merged.revision).toBe("next");
+    expect(merged.decisionQuotaSignals).toBe(true);
+    expect(draftEquals(merged, remote)).toBe(false);
+    const useSaved = { ...merged };
+    for (const key of conflicts) Object.assign(useSaved, { [key]: remote[key as keyof typeof remote] });
+    expect(draftEquals(useSaved, remote)).toBe(true);
+  }
+});
+
+test("a remote switch out of JEV keeps local policy edits visible and dirty until resolved", () => {
+  const saved = parse({ decisionModel: "a/small", decisionTimeoutMs: 2500 });
+  const remote = parse({ strategy: "failover", revision: "next" });
+  for (const key of ["decisionQuotaSignals", "decisionQuotaTiers", "jevSubscriptionFallback", "jevEffortMode"] as const) {
+    const draft = { ...saved, [key]: policies[key] };
+    const { merged, conflicts } = mergeComboDraft(saved, draft, remote);
+    expect(conflicts).toContain("strategy");
+    expect(conflicts).toContain(key);
+    expect(merged.strategy).toBe("jev");
+    expect(merged.decisionModel).toBe(saved.decisionModel);
+    expect(merged.decisionTimeoutMs).toBe(2500);
+    expect(merged[key]).toEqual(draft[key]);
+    expect(draftEquals(merged, remote)).toBe(false);
+    expect(toPutBody(merged, { stored: remote }).combo[key]).toEqual(draft[key]);
+    const useSaved = { ...merged };
+    for (const field of conflicts) Object.assign(useSaved, { [field]: remote[field as keyof typeof remote] });
+    expect(draftEquals(useSaved, remote)).toBe(true);
+    expect(useSaved[key]).toBeUndefined();
+  }
+  expect(mergeComboDraft(saved, saved, remote).conflicts).toEqual([]);
+  expect(mergeComboDraft(saved, { ...saved, strategy: "failover", decisionQuotaSignals: true }, remote).conflicts).toEqual([]);
+});
+
+test("a remote quota opt-in cannot silently move to a locally chosen decision model", () => {
+  const local = parse({ decisionModel: "a/small" });
+  const remote = parse({ decisionQuotaSignals: true });
+  const { merged, conflicts } = mergeComboDraft(parse(), local, remote);
+  expect(conflicts).toContain("decisionQuotaSignals");
+  expect(merged.decisionQuotaSignals).toBeUndefined();
+  expect(merged.decisionModel).toBe("a/small");
+  expect(toPutBody(merged, { stored: remote }).combo.decisionQuotaSignals).toBeNull();
+  expect(mergeComboDraft(parse(), local, { ...remote, decisionModel: "a/small" }).conflicts).toEqual([]);
+});

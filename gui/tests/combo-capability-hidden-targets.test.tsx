@@ -464,3 +464,25 @@ test("adaptive union offers the combined ladder and lets one image target enable
   expectImages(false);
   expect(await effortValues()).toEqual([""]);
 });
+
+test("a saved combo with a busy catalog shows a refresh warning and stays saved", async () => {
+  const targets = [target(hiddenImage)];
+  const settings = { capabilityPolicy: "union", contextWindowPolicy: "min", revision: "before" };
+  mockCatalog([hiddenImage], targets, settings);
+  const fetchCatalog = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== "PUT") return fetchCatalog(input, init);
+    const { combo: patch } = JSON.parse(String(init.body));
+    Object.assign(settings, patch, { revision: "after" });
+    return Response.json({ success: true, id: "hidden-test", combo: combo(targets, settings),
+      catalogRefresh: { status: "skipped", reason: "busy", retryable: true } });
+  }) as typeof fetch;
+  await mount();
+  await openDetail();
+  await chooseOption(selectTrigger(container, "#cwi-edit-window"), "max");
+  const save = container.querySelector<HTMLButtonElement>("#cwi-edit-save")!;
+  await act(async () => { save.click(); });
+  expect(container.querySelector(".combos-workspace-shell-banner .notice-warn")?.textContent).toContain("ocx sync");
+  expect(selectValue(selectTrigger(container, "#cwi-edit-window"))).toBe("max");
+  expect(save.disabled).toBe(true);
+});

@@ -14,7 +14,8 @@ import { hostDocumentHidden, onHostVisibilityChange } from "../host-visibility";
 import { hideRedundantChatGptForwardProviders } from "../provider-workspace/catalog";
 import { readSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";
 import { RetryNotice } from "../components/shared/FeedbackBanner";
-import { Notice } from "../ui";
+import { Notice, type NoticeTone } from "../ui";
+import { catalogRefreshPending } from "../provider-workspace/model-inventory";
 import { useT } from "../i18n/shared";
 import { useDataSurface } from "../data-surface";
 import { DataSurfaceSkeleton } from "../components/data-surface";
@@ -123,8 +124,7 @@ export default function Combos({
    */
   const [retainedData, setRetainedData] = useState<CachedCombosPage | null>(cached ?? null);
   const routingGeneration = useRef(Number(cached?.routingRevision) || 0);
-  const [status, setStatus] = useState("");
-  const [statusOk, setStatusOk] = useState(false);
+  const [status, setStatus] = useState<{ message: string; tone: NoticeTone } | null>(null);
   const [addIntent, setAddIntent] = useState<ComboAddIntent | null>(() => (
     jevAutoCreateDecisionProvider(window.location.hash) !== undefined ? "jev-auto" : null
   ));
@@ -141,20 +141,14 @@ export default function Combos({
     }
   }, []);
 
-  const notify = (msg: string, ok: boolean) => {
-    setStatus(msg);
-    setStatusOk(ok);
-  };
+  const notify = (message: string, tone: NoticeTone) => setStatus({ message, tone });
 
-  // Success banners are transient; errors stay until the next notify.
+  // Keep warnings and errors visible until the next action.
   useEffect(() => {
-    if (!status || !statusOk) return;
-    const timer = window.setTimeout(() => {
-      setStatus("");
-      setStatusOk(false);
-    }, 5000);
+    if (status?.tone !== "ok") return;
+    const timer = window.setTimeout(() => setStatus(null), 5000);
     return () => window.clearTimeout(timer);
-  }, [status, statusOk]);
+  }, [status]);
 
   const loadCombos = useCallback(async (signal?: AbortSignal): Promise<CachedCombosPage> => {
     // Keep all three requests parallel: this workspace is only coherent once every input arrives.
@@ -393,7 +387,7 @@ export default function Combos({
       }
       if (!res.ok || serverError || !responseSucceeded(data)) {
         const err = serverError || t("cws.saveFailed");
-        notify(err, false);
+        notify(err, "err");
         return { ok: false as const, error: err };
       }
       const savedResponse = data as { id?: unknown; model?: unknown; combo?: unknown };
@@ -402,20 +396,21 @@ export default function Combos({
         : undefined;
       if (!saved) {
         const err = t("cws.saveFailed");
-        notify(err, false);
+        notify(err, "err");
         return { ok: false as const, error: err };
       }
       resource.refresh();
-      notify(
-        renameFrom
+      if ("catalogRefresh" in savedResponse && catalogRefreshPending(savedResponse)) {
+        notify(t("codexAuth.catalogRefreshPending"), "warn");
+      } else {
+        notify(renameFrom
           ? t("cws.renamed", { from: comboModelId(renameFrom), to: item.model })
-          : isCreate ? t("cws.created", { model: item.model }) : t("cws.saved"),
-        true,
-      );
+          : isCreate ? t("cws.created", { model: item.model }) : t("cws.saved"), "ok");
+      }
       return { ok: true as const, item: saved };
     } catch {
       const err = t("cws.saveFailed");
-      notify(err, false);
+      notify(err, "err");
       return { ok: false as const, error: err };
     }
   };
@@ -429,15 +424,15 @@ export default function Combos({
       const serverError = responseError(data);
       if (!res.ok || serverError || !responseSucceeded(data)) {
         const err = serverError || t("cws.removeFailed");
-        notify(err, false);
+        notify(err, "err");
         return { ok: false as const, error: err };
       }
       resource.refresh();
-      notify(t("cws.removed", { id }), true);
+      notify(t("cws.removed", { id }), "ok");
       return { ok: true as const };
     } catch {
       const err = t("cws.removeFailed");
-      notify(err, false);
+      notify(err, "err");
       return { ok: false as const, error: err };
     }
   };
@@ -463,7 +458,7 @@ export default function Combos({
     <div className="combos-workspace-shell">
       {status && (
         <div className="combos-workspace-shell-banner">
-          <Notice tone={statusOk ? "ok" : "err"}>{status}</Notice>
+          <Notice tone={status.tone}>{status.message}</Notice>
         </div>
       )}
       {state.showError && (
