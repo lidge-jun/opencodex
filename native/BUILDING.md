@@ -102,5 +102,13 @@ request reaches, on Linux with Rust 1.95. To run the same checks here:
 
     RUSTUP_TOOLCHAIN=1.95 RUST_CRATES="native/ocx-acp native/ocx-host" bash scripts/ci/check-rust-crates.sh
 
+It also compares ocx-host with the TypeScript proxy when the host, a crate it depends on or
+`native/ocx-e2e` changes. Commit first, because the harness refuses a host built from uncommitted
+sources or another commit:
+
+    bun install --frozen-lockfile
+    RUSTUP_TOOLCHAIN=1.95 cargo build --locked --manifest-path native/ocx-host/Cargo.toml --bin ocx-host
+    bun scripts/ci/native-parity.ts --rust-bin native/ocx-host/target/debug/ocx-host
+
 `ci.yml` checks ocx-child and the remote-workspace helper. See
 [Cross-platform CI](../structure/ops/cross-platform-ci.md).
