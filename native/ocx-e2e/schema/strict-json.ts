@@ -28,6 +28,23 @@ function endOfString(text: string, start: number): number {
   return index;
 }
 
+/**
+ * Whether TypeScript and serde_json read this JSON number as the same value.
+ * - 1.0, 1e3 and -0 are floats in Rust and integers here, so a number must be spelled as JSON.stringify writes it.
+ * - serde_json reads an integer that fits i64 or u64 exactly, and here it becomes a double. The spelling does not
+ *   show the difference: 1000000000000000100 keeps it, but the double is 1000000000000000128.
+ * - serde_json reads any other number as a double too. Its float_roundtrip feature is needed for that, because
+ *   some fractions come out one bit off without it.
+ */
+function isPortableNumber(literal: string): boolean {
+  const value = Number(literal);
+  if (String(value) !== literal) return false;
+  if (!/^-?\d+$/.test(literal)) return true;
+  const exact = BigInt(literal);
+  const isExactInRust = exact >= -(2n ** 63n) && exact < 2n ** 64n;
+  return !isExactInRust || exact === BigInt(value);
+}
+
 /** serde_json stops at 128 levels. */
 const MAX_DEPTH = 100;
 
@@ -35,10 +52,7 @@ const MAX_DEPTH = 100;
  * Valid JSON that would lose something on the way in, or that serde_json reads differently.
  * - JSON.parse keeps only the last of two equal keys, which could hide a field from the schema.
  * - Zod drops a "__proto__" key from a map.
- * - Large integers are rounded here and not in Rust. 1.0, 1e3 and -0 are floats in Rust and integers here.
- *   So a number must be spelled the way JSON.stringify writes it, which no rounded integer is.
- *   A Rust reader of these files needs serde_json's float_roundtrip feature: without it, some fractions
- *   come out one bit off.
+ * - Numbers, see isPortableNumber.
  * - Rust strings cannot hold half of a surrogate pair, and serde_json refuses deep nesting.
  */
 function findUnportableJson(text: string): FieldIssue[] {
@@ -82,7 +96,7 @@ function findUnportableJson(text: string): FieldIssue[] {
     } else if (char === "-" || (char >= "0" && char <= "9")) {
       numberPattern.lastIndex = index;
       const match = numberPattern.exec(text)!;
-      if (String(Number(match[0])) !== match[0]) {
+      if (!isPortableNumber(match[0])) {
         issues.push({ path: path(), message: "number " + match[0].slice(0, 40) + " is not read the same way in TypeScript and Rust, write it as JSON.stringify does or as a string" });
       }
       index += match[0].length - 1;

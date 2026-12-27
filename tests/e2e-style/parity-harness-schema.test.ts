@@ -345,14 +345,14 @@ describe("parity harness: unknown and missing fields", () => {
 
   test("JSON that serde_json reads differently is rejected", () => {
     const withData = (json: string) => JSON.stringify(vectorFile({ input: { x: 1 } })).replace('"x":1', '"n":' + json);
-    for (const number of ["9007199254740993", "9007199254740993.0", "1e30", "1e999", "1.0", "1e3", "-0", "0.10"]) {
+    for (const number of ["9007199254740993", "1000000000000000100", "1152921504606847000", "-1000000000000000100", "18446744073709550000", "9007199254740993.0", "1e30", "1e999", "1.0", "1e3", "-0", "0.10"]) {
       expectIssues(loadOneVector(withData("[0," + number + "]")), [
         "v.json: input.n[1]: number " + number + " is not read the same way in TypeScript and Rust, write it as JSON.stringify does or as a string",
       ]);
     }
     expectIssues(loadOneVector(withData('"\\ud800"')), ["v.json: input.n: contains half of a surrogate pair"]);
     expectIssues(loadOneVector(withData("[".repeat(200) + "]".repeat(200))), ["v.json: input.n[0][0][0][0]: is nested deeper than 100 levels"]);
-    const portable = withData('[-9007199254740991,9007199254740992,18446744073709552000,1.5e+21,0.1,1e-7,"\\ud83d\\ude00",' + "[".repeat(80) + "]".repeat(80) + "]");
+    const portable = withData('[-9007199254740991,9007199254740992,1000000000000000000,18446744073709552000,-9223372036854776000,1.5e+21,0.1,1e-7,"\\ud83d\\ude00",' + "[".repeat(80) + "]".repeat(80) + "]");
     expect(loadOneVector(portable)()).toHaveLength(1);
   });
 
