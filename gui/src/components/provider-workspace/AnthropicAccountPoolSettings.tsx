@@ -7,7 +7,14 @@ import type { AnthropicInstanceId } from "../../../../src/providers/anthropic-in
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../../i18n/shared";
-import { getPoolSettings, putPoolSettings, PoolSettingsSaveStateUnknownError } from "../../pool-settings";
+import { useUnifiedPoolCopy } from "../../i18n/unified-pool-copy";
+import {
+  getPoolSettings,
+  putPoolSettings,
+  PoolSettingsSaveStateUnknownError,
+  type AnthropicModelRouteSummary,
+  type PoolCircuitState,
+} from "../../pool-settings";
 import { isApiTargetCaptureCurrent, targetFetch } from "../../api";
 import { useRenderTargetCapture } from "../../use-render-target-capture";
 import "../../styles/anthropic-native-messages.css";
@@ -25,6 +32,7 @@ import {
 } from "../../account-pool-strategy";
 import AccountPoolStrategyControls from "../AccountPoolStrategyControls";
 import PoolSettingsDisclosure from "../PoolSettingsDisclosure";
+import CircuitBreakerPill from "../pool/CircuitBreakerPill";
 import { Select } from "../../ui";
 
 /** The public guide section that explains pool selection, failover and its limits. */
@@ -43,6 +51,9 @@ type PoolState = {
   stickyLimit: number;
   quotaWindow: AccountPoolQuotaWindow;
   nativeMessages: boolean;
+  routes: AnthropicModelRouteSummary[] | null;
+  routesError?: string;
+  circuitState: PoolCircuitState;
 };
 
 /**
@@ -77,15 +88,18 @@ export default function AnthropicAccountPoolSettings({
   targetKey,
   provider = "anthropic",
   accountCount,
+  refreshVersion = 0,
   onThresholdChange,
 }: {
   apiBase: string;
   targetKey?: string;
   provider?: AnthropicInstanceId;
   accountCount: number;
+  refreshVersion?: number;
   onThresholdChange?: (threshold: number) => void;
 }) {
   const t = useT();
+  const tp = useUnifiedPoolCopy();
   // The card's render owns the target for its save.
   const renderCapture = useRenderTargetCapture(apiBase, targetKey);
   const [state, setState] = useState<PoolState | null>(null);
@@ -148,6 +162,9 @@ export default function AnthropicAccountPoolSettings({
           stickyLimit: nextSticky,
           quotaWindow: normalizeAccountPoolQuotaWindow(json.quotaWindow),
           nativeMessages: json.nativeMessages === true,
+          routes: json.routes ?? null,
+          routesError: json.routesError,
+          circuitState: json.circuitState ?? "closed",
         });
         setDraft(String(nextThreshold));
         onThresholdChangeRef.current?.(nextThreshold);
@@ -167,7 +184,7 @@ export default function AnthropicAccountPoolSettings({
       cancelled = true;
       ac.abort();
     };
-  }, [apiBase, provider, reloadVersion]);
+  }, [apiBase, provider, reloadVersion, refreshVersion]);
 
   const save = useCallback(async (next: {
     enabled: boolean;
@@ -176,6 +193,7 @@ export default function AnthropicAccountPoolSettings({
     stickyLimit: number;
     quotaWindow: AccountPoolQuotaWindow;
     nativeMessages: boolean;
+    routes?: AnthropicModelRouteSummary[] | null;
   }) => {
     const requestApiBase = apiBase;
     const requestProvider = provider;
@@ -199,6 +217,7 @@ export default function AnthropicAccountPoolSettings({
         stickyLimit: next.stickyLimit,
         quotaWindow: next.quotaWindow,
         nativeMessages: next.nativeMessages,
+        ...(next.routes !== undefined ? { routes: next.routes } : {}),
       }, (input, init) => targetFetch(capture, input, init), { signal: controller.signal });
       if (!currentRequest() || !isApiTargetCaptureCurrent(capture)) return;
       if (!json) throw new Error("save");
@@ -213,6 +232,9 @@ export default function AnthropicAccountPoolSettings({
         stickyLimit: savedSticky,
         quotaWindow: savedWindow,
         nativeMessages: json.nativeMessages === true,
+        routes: next.routes === null ? null : (json.routes ?? previousState?.routes ?? null),
+        routesError: next.routes === null ? undefined : json.routesError,
+        circuitState: json.circuitState ?? previousState?.circuitState ?? "closed",
       });
       setDraft(String(savedThreshold));
       onThresholdChangeRef.current?.(savedThreshold);
@@ -274,26 +296,31 @@ export default function AnthropicAccountPoolSettings({
           </div>
         )}
         control={
-          <button
-            type="button"
-            className={`toggle ${enabled ? "on" : ""}`}
-            disabled={toggleDisabled}
-            aria-pressed={reloadRequired ? undefined : enabled}
-            aria-label={t("anthropicPool.title")}
-            title={enabled ? t("anthropicPool.on") : t("anthropicPool.off")}
-            onClick={() => {
-              void save({
-                enabled: !enabled,
-                threshold,
-                strategy,
-                stickyLimit,
-                quotaWindow,
-                nativeMessages,
-              });
-            }}
-          >
-            <span className="toggle-knob" />
-          </button>
+          <span className="unified-pool-bar__head-controls">
+            {state && state.circuitState !== "closed" && (
+              <CircuitBreakerPill state={state.circuitState} showClosed={false} />
+            )}
+            <button
+              type="button"
+              className={`toggle ${enabled ? "on" : ""}`}
+              disabled={toggleDisabled}
+              aria-pressed={reloadRequired ? undefined : enabled}
+              aria-label={t("anthropicPool.title")}
+              title={enabled ? t("anthropicPool.on") : t("anthropicPool.off")}
+              onClick={() => {
+                void save({
+                  enabled: !enabled,
+                  threshold,
+                  strategy,
+                  stickyLimit,
+                  quotaWindow,
+                  nativeMessages,
+                });
+              }}
+            >
+              <span className="toggle-knob" />
+            </button>
+          </span>
         }
       >
         {!switchBlockedByLoad && (
@@ -447,6 +474,58 @@ export default function AnthropicAccountPoolSettings({
                 {quotaWindowInert ? t("accountPool.quotaWindowInert") : t("accountPool.quotaWindowHint")}
               </div>
             </div>}
+
+            <div className="anthropic-routes-box" data-testid="anthropic-pool-routes">
+              <div className="anthropic-routes-box__head">
+                <span className="field-label">{tp("anthropicRoutesTitle")}</span>
+                {(Boolean(state.routes && state.routes.length > 0) || Boolean(state.routesError)) && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={controlsDisabled}
+                    onClick={() => {
+                      void save({
+                        enabled: true,
+                        threshold,
+                        strategy,
+                        stickyLimit,
+                        quotaWindow,
+                        nativeMessages,
+                        routes: null,
+                      });
+                    }}
+                  >
+                    {tp("anthropicRoutesClear")}
+                  </button>
+                )}
+              </div>
+              {state.routesError && (
+                <p role="alert" className="card-sub anthropic-routes-box__error">{tp("anthropicRoutesError")}</p>
+              )}
+              {state.routes && state.routes.length > 0 ? (
+                <ul className="anthropic-routes-box__list">
+                  {state.routes.map((route, index) => {
+                    const ruleLabel = route.name || `#${index + 1}`;
+                    return (
+                      <li key={`${ruleLabel}-${index}`} className="anthropic-routes-box__item">
+                        <span className="mono">
+                          {tp("anthropicRoutesRuleSummary", {
+                            label: ruleLabel,
+                            models: route.models.join(", "),
+                            accounts: route.accounts.join(", "),
+                          })}
+                        </span>
+                        {route.fallback && (
+                          <span className="badge badge-muted">{tp("anthropicRoutesFallbackTag")}</span>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : !state.routesError ? (
+                <div className="card-sub">{tp("anthropicRoutesEmpty")}</div>
+              ) : null}
+            </div>
           </>
         )}
       </PoolSettingsDisclosure>

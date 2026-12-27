@@ -1,0 +1,264 @@
+/**
+ * Unified multi-account pool contract across Codex, Anthropic OAuth, Generic OAuth,
+ * and API-key pools.
+ *
+ * Each provider keeps its own distinct identity, storage, and provider-specific hooks
+ * (SIWC no-rotation, Anthropic digest affinity / reset-grant ledger / anthropic2 ban,
+ * Codex direct/hard-lock/credits, inbound ocx_data_* key budgets). This module exposes
+ * shared circuit-breaker state derivation, API-key pool strategy/affinity validation,
+ * and cross-provider live cooldown evidence for routing health.
+ */
+import type { CacheAffinityMode, OcxConfig, OcxProviderConfig } from "../../types";
+import {
+  getCodexAccountCooldownUntil,
+  getCodexAccountSoftAvoidUntil,
+  getEffectiveActiveCodexAccountId,
+  listLiveCodexAccountIds,
+} from "../../codex/routing";
+import { runPassiveReadSync } from "../../lib/passive-read";
+import { anthropicRoutingFor } from "../../oauth/anthropic-routing";
+import {
+  genericAccountEffectiveCooldownSnapshot,
+  isGenericFailoverProvider,
+} from "../../oauth/generic-account-failover";
+import { isPoolKernelActive } from "../../oauth/pool-kernel";
+import { getAccountSet } from "../../oauth/store";
+import type { RouteHealthEvidence } from "../../routing/trace";
+import { configuredAnthropicInstance, isAnthropicOAuthInstance, type AnthropicInstanceId } from "../anthropic-instance";
+import { getKeyCooldownUntil } from "../api-key-cooldowns";
+import { apiKeyPoolEntryId, isKeyAuthProvider } from "../api-keys";
+
+export { isPoolKernelActive };
+
+export type PoolCircuitState = "closed" | "open" | "half-open";
+
+export const API_KEY_POOL_STRATEGIES = ["round-robin", "fill-first", "quota"] as const;
+export type ApiKeyPoolStrategy = typeof API_KEY_POOL_STRATEGIES[number];
+
+export const API_KEY_CACHE_AFFINITY_MODES = ["auto", "session", "turn", "off"] as const;
+export type ApiKeyCacheAffinityMode = CacheAffinityMode;
+
+export type UnifiedPoolKind = "codex" | "anthropic" | "generic" | "api-key";
+
+export function parseApiKeyPoolStrategy(value: unknown): ApiKeyPoolStrategy | null {
+  return value === "round-robin" || value === "fill-first" || value === "quota" ? value : null;
+}
+
+export function parseApiKeyCacheAffinity(value: unknown): ApiKeyCacheAffinityMode | null {
+  return value === "auto" || value === "session" || value === "turn" || value === "off" ? value : null;
+}
+
+export function isApiKeyPoolProvider(name: string, provider: OcxProviderConfig | undefined): boolean {
+  if (!provider || provider.disabled === true) return false;
+  if (name === "openai") return false;
+  if (provider.authMode === "local") return false;
+  return isKeyAuthProvider(provider);
+}
+
+/**
+ * Derive circuit-breaker state for a single account or API key entry.
+ *
+ * - `open`: live hard cooldown active (`cooldownUntilMs > now`).
+ * - `half-open`: live soft-avoid / degraded recovery hold (`softAvoidUntilMs > now`).
+ * - `closed`: no active cooldown hold.
+ */
+export function deriveAccountCircuitState(input: {
+  cooldownUntilMs?: number | null;
+  softAvoidUntilMs?: number | null;
+  now?: number;
+}): PoolCircuitState {
+  const now = input.now ?? Date.now();
+  if (typeof input.cooldownUntilMs === "number" && Number.isFinite(input.cooldownUntilMs) && input.cooldownUntilMs > now) {
+    return "open";
+  }
+  if (typeof input.softAvoidUntilMs === "number" && Number.isFinite(input.softAvoidUntilMs) && input.softAvoidUntilMs > now) {
+    return "half-open";
+  }
+  return "closed";
+}
+
+/**
+ * Roll up per-account circuit states into one provider-level circuit state.
+ *
+ * - All accounts open -> `open`
+ * - Mix of open/half-open and closed, or any half-open -> `half-open`
+ * - Empty or all closed -> `closed`
+ */
+export function aggregateProviderCircuitState(states: readonly PoolCircuitState[]): PoolCircuitState {
+  if (states.length === 0) return "closed";
+  let openCount = 0;
+  let halfOpenCount = 0;
+  for (const state of states) {
+    if (state === "open") openCount += 1;
+    else if (state === "half-open") halfOpenCount += 1;
+  }
+  if (openCount === states.length) return "open";
+  if (openCount > 0 || halfOpenCount > 0) return "half-open";
+  return "closed";
+}
+
+function apiKeyIdsForProvider(provider: OcxProviderConfig | undefined): string[] {
+  if (!provider) return [];
+  if (provider.apiKeyPool && provider.apiKeyPool.length > 0) {
+    return provider.apiKeyPool.filter(entry => !entry.disabled).map(entry => entry.id);
+  }
+  return provider.apiKey ? [apiKeyPoolEntryId(provider.apiKey)] : [];
+}
+
+/**
+ * Read live per-account and provider-aggregate circuit states across every pool kind.
+ * Uses passive store reads so management GETs never rewrite credentials or permissions.
+ */
+export function collectProviderCircuitStates(
+  config: OcxConfig,
+  provider: string,
+  kind: UnifiedPoolKind,
+  now = Date.now(),
+): { circuitState: PoolCircuitState; accountCircuitStates: Record<string, PoolCircuitState> } {
+  const accountCircuitStates: Record<string, PoolCircuitState> = {};
+
+  if (kind === "codex") {
+    const ids = new Set(listLiveCodexAccountIds(config));
+    const activeId = getEffectiveActiveCodexAccountId(config);
+    if (activeId) ids.add(activeId);
+    for (const id of ids) {
+      accountCircuitStates[id] = deriveAccountCircuitState({
+        cooldownUntilMs: getCodexAccountCooldownUntil(id, now),
+        softAvoidUntilMs: getCodexAccountSoftAvoidUntil(id, now),
+        now,
+      });
+    }
+    return {
+      circuitState: aggregateProviderCircuitState(Object.values(accountCircuitStates)),
+      accountCircuitStates,
+    };
+  }
+
+  if (kind === "anthropic") {
+    if (isAnthropicOAuthInstance(provider)) {
+      const routing = anthropicRoutingFor(provider as AnthropicInstanceId);
+      const set = runPassiveReadSync(() => getAccountSet(provider));
+      for (const account of set?.accounts ?? []) {
+        if (account.paused === true || account.needsReauth === true) continue;
+        const snap = routing.getAnthropicAccountHealthSnapshot(account.id, now);
+        accountCircuitStates[account.id] = deriveAccountCircuitState({
+          cooldownUntilMs: snap?.cooldownUntil ?? null,
+          now,
+        });
+      }
+    }
+    return {
+      circuitState: aggregateProviderCircuitState(Object.values(accountCircuitStates)),
+      accountCircuitStates,
+    };
+  }
+
+  if (kind === "generic") {
+    runPassiveReadSync(() => {
+      const set = getAccountSet(provider);
+      for (const account of set?.accounts ?? []) {
+        if (account.paused === true || account.needsReauth === true) continue;
+        const snap = genericAccountEffectiveCooldownSnapshot(provider, account.id, now);
+        accountCircuitStates[account.id] = deriveAccountCircuitState({
+          cooldownUntilMs: snap?.scope === "account" ? snap.cooldownUntil : null,
+          softAvoidUntilMs: snap?.scope === "family" ? snap.cooldownUntil : null,
+          now,
+        });
+      }
+    });
+    return {
+      circuitState: aggregateProviderCircuitState(Object.values(accountCircuitStates)),
+      accountCircuitStates,
+    };
+  }
+
+  const row = config.providers?.[provider];
+  for (const keyId of apiKeyIdsForProvider(row)) {
+    accountCircuitStates[keyId] = deriveAccountCircuitState({
+      cooldownUntilMs: getKeyCooldownUntil(provider, keyId, now),
+      now,
+    });
+  }
+  return {
+    circuitState: aggregateProviderCircuitState(Object.values(accountCircuitStates)),
+    accountCircuitStates,
+  };
+}
+
+/**
+ * Live cooldown evidence for non-Codex providers consumed by `src/routing/health.ts`.
+ *
+ * Mirrors Codex pool semantics conservatively:
+ * - A provider target is hard-cooled (`cooldownUntilMs`) only when every usable
+ *   (non-paused, non-reauth / enabled) account or API key currently has an active
+ *   account-wide cooldown.
+ * - For Generic OAuth providers with family-scoped holds (e.g. Antigravity), when
+ *   every usable account carries an active hold and at least one is family-scoped,
+ *   the target degrades to `softAvoidUntilMs` so policy scoring penalizes it without
+ *   blocking healthy sibling families.
+ */
+export function nonCodexLivePoolHealthEvidence(
+  config: Partial<OcxConfig> | undefined,
+  provider: string,
+  now = Date.now(),
+): Pick<RouteHealthEvidence, "cooldownUntilMs" | "softAvoidUntilMs"> | undefined {
+  const row = config?.providers?.[provider];
+  if (!row || row.disabled === true) return undefined;
+
+  // Anthropic OAuth instances (primary and Pool 2)
+  if (isAnthropicOAuthInstance(provider) && row.authMode === "oauth") {
+    if (provider === "anthropic2" && !configuredAnthropicInstance(config as OcxConfig, provider)) return undefined;
+    return runPassiveReadSync(() => {
+      const set = getAccountSet(provider);
+      if (!set || set.accounts.length === 0) return undefined;
+      const routing = anthropicRoutingFor(provider as AnthropicInstanceId);
+      const usable = set.accounts.filter(account => account.paused !== true && account.needsReauth !== true);
+      if (usable.length === 0) return undefined;
+      const cooldowns: number[] = [];
+      for (const account of usable) {
+        const until = routing.getAnthropicAccountHealthSnapshot(account.id, now)?.cooldownUntil;
+        if (typeof until === "number" && until > now) cooldowns.push(until);
+      }
+      if (cooldowns.length === usable.length) return { cooldownUntilMs: Math.max(...cooldowns) };
+      return undefined;
+    });
+  }
+
+  // Generic OAuth pools
+  if (isGenericFailoverProvider(provider, row)) {
+    return runPassiveReadSync(() => {
+      const set = getAccountSet(provider);
+      if (!set || set.accounts.length === 0) return undefined;
+      const usable = set.accounts.filter(account => account.paused !== true && account.needsReauth !== true);
+      if (usable.length === 0) return undefined;
+      const accountCooldowns: number[] = [];
+      const familyCooldowns: number[] = [];
+      for (const account of usable) {
+        const snap = genericAccountEffectiveCooldownSnapshot(provider, account.id, now);
+        if (!snap || snap.cooldownUntil <= now) continue;
+        if (snap.scope === "account") accountCooldowns.push(snap.cooldownUntil);
+        else familyCooldowns.push(snap.cooldownUntil);
+      }
+      if (accountCooldowns.length === usable.length) return { cooldownUntilMs: Math.max(...accountCooldowns) };
+      if (accountCooldowns.length + familyCooldowns.length === usable.length && familyCooldowns.length > 0) {
+        return { softAvoidUntilMs: Math.max(...accountCooldowns, ...familyCooldowns) };
+      }
+      return undefined;
+    });
+  }
+
+  // API-key pools (single key or multi-key)
+  if (isApiKeyPoolProvider(provider, row)) {
+    const keyIds = apiKeyIdsForProvider(row);
+    if (keyIds.length === 0) return undefined;
+    const cooldowns: number[] = [];
+    for (const keyId of keyIds) {
+      const until = getKeyCooldownUntil(provider, keyId, now);
+      if (until !== null && until > now) cooldowns.push(until);
+    }
+    if (cooldowns.length === keyIds.length) return { cooldownUntilMs: Math.max(...cooldowns) };
+    return undefined;
+  }
+
+  return undefined;
+}

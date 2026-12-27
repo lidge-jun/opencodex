@@ -90,6 +90,7 @@ export type OAuthAccountRow = AccountQuotaReading & {
   healthLabel?: string;
   healthSummary?: string;
   healthAction?: string;
+  circuitState?: "closed" | "open" | "half-open";
 };
 
 export type ApiKeyRow = AccountQuotaReading & {
@@ -99,6 +100,8 @@ export type ApiKeyRow = AccountQuotaReading & {
   label?: string;
   masked: string;
   active: boolean;
+  cooldownUntil?: number;
+  circuitState?: "closed" | "open" | "half-open";
 };
 
 export type LoginHint = {

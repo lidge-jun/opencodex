@@ -13,11 +13,14 @@
     "path": "providers/generic-account-pool.md",
     "tier": 4,
     "title": "Generic OAuth Account Pool",
-    "scope": "Opt-in conversation ownership, request-local selection receipts and bounded release for generic OAuth pools.",
+    "scope": "Unified multi-account pool contract, active-by-default pool.kernel strategies, circuit-breaker states, cross-provider routing health, and opt-in conversation ownership for generic OAuth and API-key pools.",
     "documents": [
       "src/oauth/",
+      "src/providers/account-pool/",
+      "src/routing/health.ts",
       "src/server/",
-      "src/types/"
+      "src/types/",
+      "gui/src/components/pool/"
     ]
   },
   {

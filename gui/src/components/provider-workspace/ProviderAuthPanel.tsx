@@ -23,6 +23,9 @@ import {
   oauthHealthShowsReauth,
 } from "../../oauth-health-display";
 import CodexAccountPool from "../CodexAccountPool";
+import AccountPoolBar from "../pool/AccountPoolBar";
+import AccountRowActions from "../pool/AccountRowActions";
+import CircuitBreakerPill from "../pool/CircuitBreakerPill";
 import AnthropicAccountPoolSettings from "./AnthropicAccountPoolSettings";
 import NativePassthroughSetting from "./NativePassthroughSetting";
 import { LoginHint as LoginHintView } from "../login-url-block";
@@ -249,6 +252,7 @@ export default function ProviderAuthPanel({
   const [manualCodeBusy, setManualCodeBusy] = useState(false);
   const [manualCodeMsg, setManualCodeMsg] = useState("");
   const [manualCodeOk, setManualCodeOk] = useState(true);
+  const [poolRefreshVersion, setPoolRefreshVersion] = useState(0);
   const connectionIdentity = JSON.stringify([apiBase, item.name, accounts.find(account => account.active)?.id, keys.find(key => key.active)?.id]);
   const [quotaRefreshState, setQuotaRefreshState] = useState<{
     identity: string; refreshing: boolean; result: { ok: boolean; text: string } | null;
@@ -317,23 +321,7 @@ export default function ProviderAuthPanel({
       <section className="pwi-section pwi-auth-section" aria-label={t("pws.availableAccounts")}>
         <h3 className="pwi-section-title">{t("pws.availableAccounts")}</h3>
         <div className="pwi-auth-body">
-          {codexController && codexController.accounts.length > 1 && (
-            <AccountQuotaTable
-              strategy={(codexController.readLastActive() as { accountPoolStrategy?: string } | undefined)?.accountPoolStrategy}
-              accounts={codexController.accounts.map(account => ({
-                id: account.id, label: account.alias ?? (account.email || t("codexAuth.mainAccount")), plan: account.plan ?? null,
-                active: account.id === codexController.activeId, paused: account.paused, needsReauth: account.needsReauth, health: account.health,
-                isCodex: true,
-                creditsAfterLimit: account.creditsAfterLimit,
-                credits: account.credits,
-                quota: account.quota && {
-                  ...account.quota,
-                  fiveHourPercent: account.quota.fiveHourPercent ?? account.quota.shortPercent,
-                  fiveHourResetAt: account.quota.fiveHourResetAt ?? account.quota.shortResetAt,
-                },
-              }))}
-            />
-          )}
+          {/* Canonical Codex pool surface shared with #codex-set; avoids duplicating account rows above CodexAccountPool. */}
           <CodexAccountPool
             apiBase={apiBase}
             targetKey={targetKey}
@@ -527,12 +515,24 @@ export default function ProviderAuthPanel({
           <>
             {isAnthropicPool && (
               <AnthropicAccountPoolSettings
-                key={`${apiBase}:${item.name}`}
+                key={`${targetKey ?? apiBase}:${item.name}`}
                 apiBase={apiBase}
                 targetKey={targetKey}
                 provider={isAnthropicInstanceId(item.name) ? item.name : "anthropic"}
                 accountCount={accounts.length}
+                refreshVersion={poolRefreshVersion}
                 onThresholdChange={threshold => { void authHandlers?.onAccountPoolThreshold?.(item.name, threshold); }}
+              />
+            )}
+            {!isAnthropicPool && !isAnthropicInstanceId(item.name) && accounts.length > 0 && (
+              <AccountPoolBar
+                key={`${targetKey ?? apiBase}:${item.name}:generic`}
+                apiBase={apiBase}
+                targetKey={targetKey}
+                provider={item.name}
+                kind="generic"
+                accountCount={accounts.length}
+                refreshVersion={poolRefreshVersion}
               />
             )}
             {/* Global Claude Code setting; it decides whether Claude Code's own traffic reaches the pool above. */}
@@ -721,7 +721,23 @@ export default function ProviderAuthPanel({
                       {switchingAccountId === account.id && <span className="badge badge-muted">{t("pws.accountSwitching")}</span>}
                     </button>
                   );
+                  const rowCircuitState = account.circuitState ?? (inCooldown ? "open" : "closed");
                   const actions = <>
+                    <AccountRowActions
+                      apiBase={apiBase}
+                      targetKey={targetKey}
+                      provider={item.name}
+                      accountId={account.id}
+                      accountLabel={row.account.label}
+                      circuitState={rowCircuitState}
+                      cooldownUntil={account.health?.until}
+                      canClearCooldown={!isAnthropicInstanceId(item.name) || isAnthropicPool}
+                      disabled={busy || controlsLocked}
+                      onCleared={() => {
+                        setPoolRefreshVersion(v => v + 1);
+                        return authHandlers.onRetryAccounts?.(item.name);
+                      }}
+                    />
                     {claudeGrantsEnabled && accountCanReadResets(account) && (
                       <AnthropicGrantBadge entry={claudeGrants.entries[account.id]} t={t} onClick={() => setGrantAccount(account)} />
                     )}
@@ -873,6 +889,17 @@ export default function ProviderAuthPanel({
 
         {isKeyAuth && (
           <>
+            {keys.length >= 2 && !isAnthropicInstanceId(item.name) && (
+              <AccountPoolBar
+                key={`${targetKey ?? apiBase}:${item.name}:api-key`}
+                apiBase={apiBase}
+                targetKey={targetKey}
+                provider={item.name}
+                kind="api-key"
+                accountCount={keys.length}
+                refreshVersion={poolRefreshVersion}
+              />
+            )}
             {keys.length > 0 && (
               <ul className="pwi-auth-list">
                 {keys.map(entry => {
@@ -895,6 +922,9 @@ export default function ProviderAuthPanel({
                       </span>
                       {entry.disabled && <span className="badge badge-muted" title={entry.pauseDetails ? formatAccountPauseTooltip(t, locale, entry.pauseDetails) : undefined}>{t("codexAuth.paused")} · {t("codexAuth.resume")}</span>}
                       {entry.active && !entry.disabled && <span className="badge badge-primary">{t("prov.accountActive")}</span>}
+                      {entry.circuitState && entry.circuitState !== "closed" && (
+                        <CircuitBreakerPill state={entry.circuitState} until={entry.cooldownUntil} showClosed={false} />
+                      )}
                       {switching && <span className="badge badge-muted">{t("pws.accountSwitching")}</span>}
                     </button>
                     {authHandlers.onPauseApiKey && (

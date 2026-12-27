@@ -34,6 +34,7 @@ import {
 } from "./account-quota-rank";
 import {
   genericPoolKey,
+  isPoolKernelActive,
   normalizeAccountPoolStickyLimit,
   notePoolRotationSuccess,
   peekRoundRobinAccount,
@@ -158,6 +159,57 @@ export type KiroSkipReason = "paused" | "needs_reauth" | "suspended" | "cooldown
 export function genericAccountCooldownUntil(provider: string, accountId: string, now = Date.now()): number | null {
   if (!isCooled(provider, accountId, now)) return null;
   return health.get(healthKey(provider, accountId))?.cooldownUntil ?? null;
+}
+
+/** Account-wide cooldown snapshot for health/circuit projection, or null when not cooled. */
+export function genericAccountCooldownSnapshot(
+  provider: string,
+  accountId: string,
+  now = Date.now(),
+): { cooldownUntil: number; cooldownSource: AccountHealth["cooldownSource"] } | null {
+  if (!isCooled(provider, accountId, now)) return null;
+  const entry = health.get(healthKey(provider, accountId));
+  return entry ? { cooldownUntil: entry.cooldownUntil, cooldownSource: entry.cooldownSource } : null;
+}
+
+/**
+ * Effective cooldown snapshot including family-scoped holds (e.g. Antigravity `gem`/`cla`).
+ * Returns `scope: "account"` for an account-wide hold, or `scope: "family"` when only
+ * one or more quota families are cooled, or `null` when no live cooldown exists.
+ */
+export function genericAccountEffectiveCooldownSnapshot(
+  provider: string,
+  accountId: string,
+  now = Date.now(),
+): { cooldownUntil: number; cooldownSource: AccountHealth["cooldownSource"]; scope: "account" | "family" } | null {
+  const accountWide = genericAccountCooldownSnapshot(provider, accountId, now);
+  if (accountWide) return { ...accountWide, scope: "account" };
+  const barePrefix = `${healthKey(provider, accountId)}\u0000`;
+  let latest: { cooldownUntil: number; cooldownSource: AccountHealth["cooldownSource"] } | null = null;
+  for (const key of [...health.keys()]) {
+    if (!key.startsWith(barePrefix)) continue;
+    const family = key.slice(barePrefix.length) as QuotaModelFamily;
+    if (!isCooled(provider, accountId, now, family)) continue;
+    const entry = health.get(key);
+    if (!entry) continue;
+    if (!latest || entry.cooldownUntil > latest.cooldownUntil) {
+      latest = { cooldownUntil: entry.cooldownUntil, cooldownSource: entry.cooldownSource };
+    }
+  }
+  return latest ? { ...latest, scope: "family" } : null;
+}
+
+/** Manually clear all cooldown holds (account-wide and family-scoped) for one generic OAuth account. */
+export function clearGenericAccountCooldown(providerName: string, accountId: string): boolean {
+  const bare = healthKey(providerName, accountId);
+  let cleared = false;
+  for (const key of [...health.keys()]) {
+    if (key !== bare && !key.startsWith(`${bare}\u0000`)) continue;
+    health.delete(key);
+    cleared = true;
+  }
+  if (cleared) presence.delete(presenceKey(providerName));
+  return cleared;
 }
 
 /** Eligibility for automatic alternatives; an active singleton can still send. */
@@ -554,7 +606,7 @@ export function rotateAntigravityAccountOnUpstreamFault(
 }
 
 /** Generic pool strategies the kernel can actually run. `quota` IS the pre-kernel path. */
-type ActiveGenericStrategy = "round-robin" | "fill-first" | "reset-first" | "least-loaded";
+type ActiveGenericStrategy = "round-robin" | "fill-first" | "reset-first" | "least-loaded" | "sticky-cache";
 
 /** Matches the Codex and Anthropic pools; the DTO still reports `null` for "not stored". */
 const DEFAULT_GENERIC_AUTO_SWITCH_THRESHOLD = 80;
@@ -563,18 +615,14 @@ const DEFAULT_GENERIC_AUTO_SWITCH_THRESHOLD = 80;
  * The strategy this provider's pool actually runs, or null for today's behaviour.
  *
  * Three different inputs answer null and they all mean the same thing to a caller: the flag is
- * off, no strategy is stored, or the stored strategy is `quota` — which is precisely what the
- * unflagged code already does. Collapsing them here is what keeps every call site a two-way
- * branch instead of a four-way one.
+ * explicitly off (`pool.kernel === false`), no strategy is stored, or the stored strategy is
+ * `quota` — which is precisely what the quota-ranked path already does.
  */
 function activeGenericStrategy(config: OcxConfig, providerName: string): ActiveGenericStrategy | null {
-  // All pool strategies run behind the kernel flag; `quota` is the pre-kernel path.
-  // Letting `reset-first` bypass it would change 429 selection for pools that never
-  // opted into kernel-gated strategies.
-  if (config.pool?.kernel !== true) return null;
+  if (!isPoolKernelActive(config)) return null;
   const raw = config.providers?.[providerName]?.oauthAccountFailover?.strategy;
   if (providerName === "kiro" && raw === "least-loaded") return raw;
-  return raw === "round-robin" || raw === "fill-first" || raw === "reset-first" ? raw : null;
+  return raw === "round-robin" || raw === "fill-first" || raw === "reset-first" || raw === "sticky-cache" ? raw : null;
 }
 
 function genericStickyLimit(config: OcxConfig, providerName: string): number {
@@ -798,9 +846,9 @@ export function rotateGenericOAuthAccountOnRefusal(
       genericStickyLimit(config, providerName),
     );
   }
-  if (strategy === "fill-first") {
-    // Not "keep the active account": the one that just 429'd is cooled, so fill-first takes
-    // the next eligible account in the stable ring rather than its usual hold.
+  if (strategy === "fill-first" || strategy === "sticky-cache") {
+    // Not "keep the active account": the one that just 429'd is cooled, so fill-first / sticky-cache
+    // takes the next eligible account in the stable ring rather than its usual hold.
     const stableAll = stableGenericRoster(providerName);
     const from = stableAll.indexOf(failedAccountId);
     const walk = from >= 0 ? [...stableAll.slice(from + 1), ...stableAll.slice(0, from)] : stableAll;
@@ -938,6 +986,26 @@ export function preferredInitialAccount(
   }
   if (strategy === "fill-first") {
     const picked = pickFillFirstGenericAccount(config, providerName, active, now, requestedModelId, accountRows, activeAccountOverride !== undefined);
+    return picked && picked !== active ? picked : null;
+  }
+  if (strategy === "sticky-cache") {
+    // Sticky-cache keeps the active account pinned for upstream prompt-cache reuse until it is
+    // ineligible (cooled, paused, reauth) or provably exhausted; then it steps to the next live
+    // sibling in stable ring order.
+    const family = classifyModelFamilyForQuota(providerName, requestedModelId);
+    const eligibleNow = preferKiroModelSupport(providerName,
+      eligibleFailoverAccounts(providerName, now, family), requestedModelId, config);
+    const eligibleSet = new Set(eligibleNow);
+    const activeRow = active ? accountRows.get(active) : undefined;
+    if (active && eligibleSet.has(active) && !isAccountQuotaExhausted(providerName, active, requestedModelId, activeRow)) {
+      return null;
+    }
+    const stableAll = stableGenericRoster(providerName);
+    const start = active ? stableAll.indexOf(active) : -1;
+    const walk = start >= 0 ? [...stableAll.slice(start + 1), ...stableAll.slice(0, start)] : stableAll;
+    const live = new Set(withoutSpentAccounts(providerName, walk, requestedModelId, now));
+    const ring = [...walk.filter(id => live.has(id)), ...walk.filter(id => !live.has(id))];
+    const picked = ring.find(id => id !== active && eligibleSet.has(id)) ?? null;
     return picked && picked !== active ? picked : null;
   }
   if (strategy === "reset-first") {
