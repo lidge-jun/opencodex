@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import * as fs from "node:fs";
 import { join } from "node:path";
 import { setFeaturesDisabled } from "../../src/features/feature-safety-store";
 import * as reader from "../../src/lib/bounded-file-read";
@@ -207,11 +208,27 @@ describe("a file that cannot be used as it is", () => {
   test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("losing access keeps the last known switches", () => {
     disableInFile("grok-acp");
     expect(off()).toEqual(["grok-acp"]);
+    const beforeChmod = fs.lstatSync(file(), { bigint: true });
     chmodSync(file(), 0o000);
-    expect(off()).toEqual(["grok-acp"]);
-    expect(featureSafetyStatus().file.status).toBe("unreadable");
-    expect(() => setFeaturesDisabled(["link-ws"], true)).toThrow("cannot be read");
-    chmodSync(file(), 0o600);
+    const realLstatSync = fs.lstatSync;
+    const sameTickStats = spyOn(fs, "lstatSync").mockImplementation((path, options) => {
+      const stat = realLstatSync(path, options);
+      if (path === file() && typeof options === "object" && options?.bigint) {
+        Object.defineProperties(stat, {
+          mtimeNs: { value: beforeChmod.mtimeNs },
+          ctimeNs: { value: beforeChmod.ctimeNs },
+        });
+      }
+      return stat;
+    });
+    try {
+      expect(off()).toEqual(["grok-acp"]);
+      expect(featureSafetyStatus().file.status).toBe("unreadable");
+      expect(() => setFeaturesDisabled(["link-ws"], true)).toThrow("cannot be read");
+    } finally {
+      sameTickStats.mockRestore();
+      chmodSync(file(), 0o600);
+    }
   });
 });
 
