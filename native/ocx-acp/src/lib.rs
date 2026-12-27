@@ -28,6 +28,7 @@ mod registry;
 pub mod session;
 mod session_prep;
 pub mod stderr;
+mod stderr_markers;
 #[cfg(test)]
 mod test_http;
 mod turn;

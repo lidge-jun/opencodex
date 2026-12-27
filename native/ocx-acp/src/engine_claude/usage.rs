@@ -1,3 +1,4 @@
+// Copy of goat-si/goat@9f94716d7c13f57d13e60858cac709c9449e944a crates/goat2-engine-claude/src/usage.rs (MIT).
 //! Context usage for the live meter (v1 `ClaudeContextUsage.ts`, `ClaudeCompactSettings.ts`,
 //! `ClaudeReportedContext.ts` and `emitContextUsage` in `ClaudeAdapterV2.ts:2779-2830` at
 //! `916b5ccc1b2`).

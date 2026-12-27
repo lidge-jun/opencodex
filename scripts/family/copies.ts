@@ -45,6 +45,9 @@ export function copyProblems(files: ReadonlyMap<string, string>, blobIds: Readon
   const problems: string[] = [];
   const copies = new Map(list.copies.map(item => [item.path, item]));
   const mentions = new Set(list.mentions.map(item => item.path));
+  // Using an imported crate is what a wrapper is for, so its name alone says nothing about copied code.
+  const imported = lock.trees.map(tree => tree.path.split("/").at(-1)!).flatMap(name => [name, name.replaceAll("-", "_")]);
+  const namesProject = (text: string): boolean => /goat/i.test(imported.reduce((rest, name) => rest.replaceAll(name, ""), text));
   const familyRuns = new Map<string, string>();
   for (const [path, text] of family) for (const run of runs(text)) if (!familyRuns.has(run)) familyRuns.set(run, path);
   for (const [path, text] of files) {
@@ -60,7 +63,7 @@ export function copyProblems(files: ReadonlyMap<string, string>, blobIds: Readon
       if (open) problems.push(path + " " + open + ". A copy must stay inside its crate (pub(crate) or a private module)");
       continue;
     }
-    if (/goat/i.test(text) && !mentions.has(path)) {
+    if (namesProject(text) && !mentions.has(path)) {
       problems.push(path + " names goat2 without a copy header on line 1. Mark it (// Trimmed copy of goat-si/goat@<commit> <file>.), or list it under mentions in " + COPIES_FILE + " when it holds no goat2 code");
     }
     const shared = runs(text).find(run => familyRuns.has(run));
@@ -68,7 +71,7 @@ export function copyProblems(files: ReadonlyMap<string, string>, blobIds: Readon
   }
   for (const { path } of list.copies) if (!COPY_HEADER.test((files.get(path) ?? "").split(/\r?\n/, 1)[0]!)) problems.push(COPIES_FILE + " lists " + path + ", which has no copy header on line 1");
   for (const { path, sha } of list.data) if (blobIds.get(path) !== sha) problems.push(COPIES_FILE + " lists " + path + " with another content");
-  for (const { path } of list.mentions) if (!/goat/i.test(files.get(path) ?? "")) problems.push(COPIES_FILE + " lists " + path + " under mentions, but it does not name goat2");
+  for (const { path } of list.mentions) if (!namesProject(files.get(path) ?? "")) problems.push(COPIES_FILE + " lists " + path + " under mentions, but it does not name goat2");
   return problems;
 }
 
