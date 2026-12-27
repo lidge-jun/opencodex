@@ -655,8 +655,8 @@ test("multi-family exhausted badge includes the reset date when the blocking res
   await act(async () => {
     chip.dispatchEvent(new testWindow.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }) as unknown as Event);
   });
-  const popover = view.container.querySelector(".quota-summary-popover")!;
+  const badge = view.container.querySelector(".quota-summary-popover .quota-summary-badge");
   // 95h past Dec 11 12:00 UTC lands on Dec 15 (includes date + clock, not bare HH:MM).
-  expect(popover.textContent).toMatch(/Cla full, resets .*Dec.*, \d{2}:\d{2}/);
+  expect(badge?.textContent?.trim()).toMatch(/^Cla full, resets .*Dec.*, \d{2}:\d{2}$/);
   await view.unmount();
 });
