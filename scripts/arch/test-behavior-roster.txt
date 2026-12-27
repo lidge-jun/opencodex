@@ -177,7 +177,7 @@
 3	%s verified install remains applied when recovery fails
 4	%s waits for the config ACL flight before creating intercept secrets
 2	%s writes account-specific access programs into the serialized catalog
-8	%s-only PUT triggers system-env reconciliation
+9	%s-only PUT triggers system-env reconciliation
 2	%s-owned refresh keeps the 401 when the replacement stops before dispatch
 1	%s: %s after the paid decision
 2	%s: a second trigger starts no second termination
@@ -5490,6 +5490,7 @@
 2	both parent stop states require a stopping sync fence (%s)
 1	both pnpm environment prefixes override every case variant without mutating the parent
 1	both runtime records must name the runtime; missing processes are not proven absence
+1	both tier-default methods are declared on the command and carry no exemption
 6	both wrappers preserve thrown value %s and invalidate the lease
 1	both writers refuse an irreplaceable combo shadow when no pristine backup exists
 1	both writers restore pristine native priorities after featured-model transitions
@@ -10775,6 +10776,7 @@
 1	the rotator prefers a sibling with room when a cap is configured
 1	the route answers GET for a known OAuth provider and refuses an unknown one
 1	the route endpoints are reachable neither over the Child-readable relay nor on the local control socket
+1	the route has a command and no exemption, and both spellings reach it
 1	the route inventory retains every convergence path after separating subagent routes
 1	the route never calls syncGrokConfig, and the inspector never re-implements the parser
 1	the route probe is pinned and strict: it never trusts a key on first use
@@ -46816,12 +46818,14 @@
 1	omits features when none are given and --json prints the plan
 1	posts model, inbound and deduplicated features, and prints the plan
 # ocx api policy
-7	%s is usage (exit 2) and sends nothing
+9	%s is usage (exit 2) and sends nothing
 1	--forced-tool-choice sends each accepted value
+2	--gemini %s sends only the field the dashboard switch sends
 1	--json prints the server's answer
 1	a bare invocation reads and never writes
 1	an unknown or missing api subcommand is usage
 1	setting flags send exactly one PATCH with the matching body
+1	the Gemini surface is shown, and an older proxy without it prints no line
 # ocx api protocols
 1	--provider adds the encoded query and --json prints the payload unchanged
 1	an unexpected argument is usage (exit 2) and sends nothing
@@ -46847,6 +46851,25 @@
 1	POSIX launch is byte-identical to the pre-launcher behavior
 1	exit-9009 hint fires only for win32 non-signal not-found exits
 1	win32 .cmd shim launches through cmd.exe with preserved arg boundaries
+# ocx claude config set --tier-model
+7	%s is usage (exit 2) and sends nothing
+1	--yes saves the named tiers, clears with - and keeps the others
+1	a proxy that does not report tier models gets no write
+1	a server warning is shown
+1	a value that is already saved sends no write, even with --yes
+2	an unconfirmed write is an error that says it was sent: %s
+1	clearing the last tier removes the setting
+6	the route refuses edits it cannot apply: %s
+1	two commands that name different tiers at the same time both keep their change
+1	without --yes it shows the change and sends no write
+# ocx claude config tier-defaults against the real route
+3	%s is usage (exit 2) and sends nothing
+1	--yes alone applies what it prints, and a second run has nothing to do
+1	a corrupt settings file is refused with what to check
+1	a failed automatic restore names the backup, and other refusals keep their own message
+1	a preview writes nothing, and its fingerprint then applies it with a backup
+1	a reviewed preview that is out of date exits 5 before any write
+1	an edit between the preview and the write is refused by the route and kept
 # ocx claude env assembly
 1	a connected target keeps its admission token even when the local env reads as subscription
 1	a stale admission token is replaced by THIS proxy's key, never carried over
@@ -46963,6 +46986,13 @@
 1	config export carries the real config and stays validate-clean
 1	config get on the blob is omitted too, not printed through a side door
 1	leads with _remoteHub and omits the priorCatalog blob
+# ocx connections
+5	%s is usage (exit 2) and sends nothing
+1	--json prints the payload unchanged, and --client keeps only that client's rows
+1	a failed or unrecognized answer is an error, never an empty success
+1	a word from a newer proxy is printed as sent
+1	every state, owner and drift reason has the dashboard's words
+1	prints every row with its state, owner, reasons and what switching back would change
 # ocx connect|disconnect antigravity|agy
 1	a running proxy gets the POST, and a 409 refusal exits 5 with the message
 1	agy disconnect identifies the profile and repair after manual block removal

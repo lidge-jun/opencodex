@@ -989,7 +989,7 @@ Inspect and set how requests travel between the client APIs and provider wires. 
 | `ocx api protocols [--provider <name>] [--json]` | `GET /api/protocols` | No |
 | `ocx api explain --model <id> --inbound <responses\|chat\|messages> [--feature <key>]... [--json]` | `POST /api/protocols/plan` | No |
 | `ocx api policy [--json]` | `GET /api/protocols` | No |
-| `ocx api policy [--messages <on\|off>] [--unrepresentable <legacy\|reject>] [--forced-tool-choice <default\|refuse\|auto>] [--rollout <switch>=<on\|off>]... [--json]` | `PATCH /api/protocols/settings` | Yes |
+| `ocx api policy [--messages <on\|off>] [--gemini <on\|off>] [--unrepresentable <legacy\|reject>] [--forced-tool-choice <default\|refuse\|auto>] [--rollout <switch>=<on\|off>]... [--json]` | `PATCH /api/protocols/settings` | Yes |
 
 - `protocols` prints the contract version, whether each client API is served and why, the
   unrepresentable policy, every rollout switch, and the policy revision. `--provider` adds the
@@ -1000,7 +1000,8 @@ Inspect and set how requests travel between the client APIs and provider wires. 
   the input is not logged.
 - `policy` without a setting flag only reads. With one it sends a single change to the running
   proxy, which validates it, saves the configuration, and answers with the new policy.
-  `--messages off` also turns the Claude integration off, as the dashboard toggle does. Switch
+  `--messages off` also turns the Claude integration off, as the dashboard toggle does.
+  `--gemini` opens or closes the Gemini API and changes nothing else. Switch
   names and combinations are validated by the proxy; for example
   `--rollout managedMessagesNativeOAuth=on` is refused unless `managedMessagesNative` is
   already on or turned on in the same command.
@@ -1023,6 +1024,7 @@ Usage errors exit 2 before any request is sent. `--json` prints the management A
 | `ocx integration client enable --client <id> [--profile <id>] [--overwrite-conflict] [--json]` | Apply the managed file integration. Overwriting a conflicting block requires the explicit flag. |
 | `ocx integration client disable --client <id> [--profile <id>] [--json]` | Remove the selected managed integration through its runtime owner. |
 | `ocx integration client restore --op <opId> [--client aside --profile <id>] [--confirm-drift] [--json]` | Restore a recorded operation; replacing later edits requires explicit drift confirmation. |
+| `ocx connections [--client <codex\|claude-code\|claude-desktop>] [--json]` | Show where each client is wanted to go, where its files point now, who owns them, why the two differ, and which keys switching it back would change. Reads only. `ocx integration connections` is the same command. |
 | `ocx integration native [list] [--json]` | Read native integration state. |
 | `ocx integration native <claude\|claude-desktop\|codex\|grok> <on\|off> [--json]` | Write the selected native client's configuration through its runtime owner. |
 
@@ -1106,6 +1108,25 @@ ocx claude desktop import <path> [--apply]         Validate and import JSON
 The families are `opus`, `fable`, `sonnet`, and `haiku`; new routes start in `opus`. `none` is valid
 only when that family is empty. Imported files may start with a UTF-8 BOM. Legacy apply flags `--static`, `--hybrid`, and `--discovery-only`
 remain supported. Use `ocx claude config <status|set> ...` for Claude Code settings.
+
+#### Set the Claude Code tier defaults
+
+```bash
+ocx claude config set --tier-model opus=gemini/gemini-3-pro --tier-model haiku=-        # show the change
+ocx claude config set --tier-model opus=gemini/gemini-3-pro --tier-model haiku=- --yes  # save it
+ocx claude config tier-defaults                                   # preview Claude's settings.json
+ocx claude config tier-defaults --yes --plan-fingerprint <token>  # apply that preview
+```
+
+`set --tier-model` takes `opus`, `sonnet`, `haiku` or `fable`, and `-` clears a tier. Tiers you do not
+name keep their value. It must be the only setting in the command. Its JSON is
+`{ saved, changes: [{ tier, before, after }], warnings }`.
+
+`tier-defaults` writes the saved models to the Claude settings of the machine that runs the proxy, for
+programs that start `claude` without `ocx`. Neither command writes without `--yes`. With
+`--plan-fingerprint` only the preview you reviewed is applied. If the settings or the saved tiers
+changed since, the command exits 5 and applies nothing. See
+[Tier defaults](/guides/claude-code/#tier-defaults-for-cli-and-external-launchers) for labels and backups.
 
 #### Read or save the selected runtime's Desktop profile
 

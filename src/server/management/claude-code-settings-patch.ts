@@ -168,6 +168,25 @@ export function prepareClaudeCodePatch(config: OcxConfig, body: Record<string, u
       else delete next.tierModels;
     }
   }
+  if (body.tierModelEdits !== undefined) {
+    // Changes only the named tiers. The merge happens here, so two callers that name different
+    // tiers at the same time both keep their change, which sending the whole object cannot promise.
+    if (body.tierModels !== undefined) return jsonResponse({ error: "send tierModels or tierModelEdits, not both" }, 400);
+    if (!isPlainObject(body.tierModelEdits) || Object.keys(body.tierModelEdits).length === 0) {
+      return jsonResponse({ error: "tierModelEdits must be a non-empty object" }, 400);
+    }
+    const tiers: Record<string, string> = isPlainObject(next.tierModels) ? { ...next.tierModels } : {};
+    for (const [tier, value] of Object.entries(body.tierModelEdits)) {
+      if (tier !== "opus" && tier !== "sonnet" && tier !== "haiku" && tier !== "fable") {
+        return jsonResponse({ error: "tierModelEdits accepts only opus, sonnet, haiku and fable" }, 400);
+      }
+      if (value === null) delete tiers[tier];
+      else if (typeof value === "string" && value.trim() !== "") tiers[tier] = value.trim();
+      else return jsonResponse({ error: `tierModelEdits.${tier} must be a non-empty string, or null to clear` }, 400);
+    }
+    if (Object.keys(tiers).length > 0) next.tierModels = tiers;
+    else delete next.tierModels;
+  }
   let nextFastMode = config.fastMode;
   if (body.fastMode !== undefined) {
     if (body.fastMode !== true && body.fastMode !== false && body.fastMode !== null) {

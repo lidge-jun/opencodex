@@ -55,6 +55,10 @@ settings, not a remote browser's computer. Start a new Claude process to use the
 the operation does not stop or restart existing sessions. It does not configure routing or
 authentication, so the direct caller must already be connected to OpenCodex.
 
+In a terminal, `ocx claude config set --tier-model <tier>=<model> --yes` saves a default and
+`ocx claude config tier-defaults` shows the same preview. Add `--yes` to apply it
+([reference](/reference/cli/agents/#set-the-claude-code-tier-defaults)).
+
 Selected routing aliases are paired with `ANTHROPIC_DEFAULT_*_MODEL_NAME` labels, using the
 same readable names as the model picker. Preview includes both IDs and label changes; the
 alias remains the submitted model ID. An existing label is managed only if it exactly matches
@@ -596,7 +600,7 @@ When you turn the dashboard switch on, OpenCodex first lists the keys it would a
 
 The switch only ever writes the default Claude home (`CLAUDE_CONFIG_DIR`, else `~/.claude`). If you keep other Claude homes, list them under `claudeCode.extraConfigDirs` (for example `ocx config set claudeCode.extraConfigDirs '["~/.claude-work"]' --json`) and the Claude Code page and **Connect → Client connections** show where each one routes. OpenCodex only reads those homes and never searches the disk for others.
 
-**Client connections** on the Connect overview shows, for Codex, Claude Code (per home) and Claude Desktop, where the client is wanted to go, where its files point now, who owns them, why the two differ, and which keys switching it back would change.
+**Client connections** on the Connect overview shows, for Codex, Claude Code (per home) and Claude Desktop, where the client is wanted to go, where its files point now, who owns them, why the two differ, and which keys switching it back would change. `ocx connections` prints the same view in a terminal.
 
 #### Model picker in the CLI
 
