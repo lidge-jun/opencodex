@@ -135,6 +135,25 @@
   .quota-row--credits .quota-val { grid-column: 4; grid-row: 3; white-space: nowrap; }
 }
 
+/* Remaining-share rows print a longer value ("10% left"). Each row is its own grid, so without a
+   shared template the bars would differ in length and equal fills would not compare. The slot
+   carries the row template and every meter row adopts it. */
+.quota-compact--remaining {
+  grid-template-columns: minmax(34px, max-content) max-content minmax(34px, max-content) minmax(38px, max-content) minmax(58px, 1fr) minmax(30px, max-content);
+  column-gap: 8px;
+}
+.quota-compact--remaining > * { grid-column: 1 / -1; }
+.quota-compact--remaining > .quota-row:not(.quota-row--credits, .quota-row--codex-credits) { grid-template-columns: subgrid; }
+.quota-compact--remaining .quota-val--warn { justify-content: flex-end; }
+/* Narrow cards put the bar on its own full-width line under the label, reset and value. */
+@container quota-compact (max-width: 440px) {
+  .quota-compact.quota-compact--remaining > .quota-row:not(.quota-row--credits):not(.quota-row--codex-credits) {
+    grid-template-columns: max-content max-content max-content max-content minmax(0, 1fr);
+    row-gap: 4px;
+  }
+  .quota-compact.quota-compact--remaining > .quota-row:not(.quota-row--credits):not(.quota-row--codex-credits) .bar { grid-column: 1 / -1; grid-row: 2; }
+}
+
 /* Keep the existing meter and percentage; wrap the credit pair on narrow cards. */
 .quota-stacked-bar-row:has(.kiro-credit-pair) { flex-wrap: wrap; }
 .quota-stacked-bar-row:has(.kiro-credit-pair) .quota-stacked-bar { min-width: 64px; }

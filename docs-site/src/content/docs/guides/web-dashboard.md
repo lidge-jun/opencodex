@@ -587,6 +587,11 @@ catalog entry.
 
 The **Codex Auth** page manages the native ChatGPT/Codex route:
 
+Each account's 5-hour and weekly rows show what is left of the quota, as Codex does. A bar is full at
+`100% left` after a reset and shrinks with use, so 90% used reads `10% left` on a one-tenth bar in the
+warning color. The reset time is listed separately. The provider's **Overview** and **Usage** tabs and
+the quota summary bar show the used percentage.
+
 Pool mode selects across the main and added Codex accounts; Direct uses only the caller/main login.
 In-flight requests keep their captured credentials, and a 401/403 reauthentication or 429 cooldown
 may clear affinity and rotate to another eligible Pool account. This is separate from `openai-apikey`

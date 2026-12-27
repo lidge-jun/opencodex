@@ -224,13 +224,23 @@ export function formatQuotaSharePercent(
 }
 
 /**
+ * Which share a provider's quota surfaces display. OpenAI (Codex login) shows what is left, as
+ * Codex itself does (#10204); every other provider shows the consumed share. Severity always
+ * follows the consumed share, so the mode never moves a warning.
+ */
+export function quotaDisplayModeForProvider(provider: string): UnifiedQuotaDisplayMode {
+  return provider === "openai" ? "remaining" : "used";
+}
+
+/**
  * Visible bar width (0 stays 0; tiny positive usage gets a 4% floor so 1–2% stays legible).
- * In `"remaining"` mode, an exhausted quota (>= 99.5% used) always returns 0% width so an
- * exhausted meter never paints a 4% filled bar.
+ * `"remaining"` mode fills to the displayed integer, so bar and label always agree, and an
+ * exhausted quota (>= 99.5% used) or a missing reading never paints a filled bar.
  */
 export function unifiedBarWidthPercent(usedPercent: number, mode: UnifiedQuotaDisplayMode = "used"): number {
-  if (mode === "remaining" && isQuotaPercentExhausted(usedPercent)) return 0;
-  const share = mode === "remaining" ? remainingPercentFromUsed(usedPercent) : clampQuotaPercent(usedPercent);
+  const share = mode === "remaining"
+    ? formatQuotaSharePercent(usedPercent, { mode }) ?? 0
+    : clampQuotaPercent(usedPercent);
   if (share <= 0) return 0;
   return Math.max(4, Math.round(share));
 }

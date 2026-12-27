@@ -6,9 +6,12 @@ import { formatRemainingTime } from "../intl-formatters";
 import { type AccountQuota, normalizeQuotaForPlan } from "../codex-quota-utils";
 import {
   bcp47ForLocale,
+  classifyQuotaTier,
+  formatQuotaSharePercent,
   isQuotaPercentExhausted,
   normalizeResetEpochMs,
   unifiedBarWidthPercent,
+  type UnifiedQuotaDisplayMode,
 } from "../quota/unified-model";
 
 /* Helpers are co-located with QuotaBars for overview sorting / stacked layout. */
@@ -235,8 +238,18 @@ export function barWidth(percent: number): number {
   return unifiedBarWidthPercent(percent, "used");
 }
 
-function barFillStyle(percent: number): CSSProperties {
-  return { ["--bar-scale" as string]: String(barWidth(percent) / 100) };
+function barFillStyle(percent: number, displayMode: UnifiedQuotaDisplayMode): CSSProperties {
+  return { ["--bar-scale" as string]: String(unifiedBarWidthPercent(percent, displayMode) / 100) };
+}
+
+/**
+ * Warn state of one bar, always judged on the consumed share. The account's threshold can be
+ * switched off or set near 100%, which would leave a nearly empty remaining bar green, so that
+ * display also warns from the shared critical cutoff on.
+ */
+function isRowWarn(percent: number, threshold: number, displayMode: UnifiedQuotaDisplayMode): boolean {
+  if (displayMode === "used") return isQuotaWarn(percent, threshold);
+  return classifyQuotaTier(percent, { warnThreshold: threshold }) !== "normal";
 }
 
 /**
@@ -268,6 +281,7 @@ export default function QuotaBars({
   incompleteCustomWindowLabels,
   observedAt,
   afterWeekly,
+  displayMode = "used",
 }: {
   quota: AccountQuota | null;
   plan?: string | null;
@@ -295,6 +309,8 @@ export default function QuotaBars({
   observedAt?: number;
   /** Compact-only slot after Week, or after the last row when Week is absent. */
   afterWeekly?: ReactNode;
+  /** Label and fill show the consumed share (default) or what is left; severity never changes. */
+  displayMode?: UnifiedQuotaDisplayMode;
 }) {
   const { locale } = useI18n();
   const rows = buildQuotaRows(quota, plan, t);
@@ -373,6 +389,7 @@ export default function QuotaBars({
             key={row.id}
             row={row}
             threshold={threshold}
+            displayMode={displayMode}
             t={t}
             locale={locale}
             incomplete={row.windowKey
@@ -385,7 +402,7 @@ export default function QuotaBars({
     );
   }
   return (
-    <div className={`codex-account-quota-slot quota-compact${className ? ` ${className}` : ""}`}>
+    <div className={`codex-account-quota-slot quota-compact${displayMode === "remaining" ? " quota-compact--remaining" : ""}${className ? ` ${className}` : ""}`}>
       {observedLine}
       {rows.map(row => (
         <Fragment key={row.id}>
@@ -396,6 +413,7 @@ export default function QuotaBars({
             percent={row.percent}
             resetAt={row.resetAt}
             threshold={threshold}
+            displayMode={displayMode}
             t={t}
             locale={locale}
           />
@@ -420,7 +438,7 @@ function weeklyShareText(allowance: number, t: TFn): string {
   return t("quota.weeklyShare", { pct: Math.round(allowance) });
 }
 
-function QuotaRow({ credits, hint, label, percent, resetAt, threshold, t, locale }: {
+function QuotaRow({ credits, hint, label, percent, resetAt, threshold, displayMode, t, locale }: {
   credits?: boolean;
   /** Extra context for the label tooltip, such as a model family's weekly share. */
   hint?: string;
@@ -428,47 +446,52 @@ function QuotaRow({ credits, hint, label, percent, resetAt, threshold, t, locale
   percent: number;
   resetAt?: number;
   threshold: number;
+  displayMode: UnifiedQuotaDisplayMode;
   t: TFn;
   locale: Locale;
 }) {
   const exhausted = isQuotaExhausted(percent);
-  const warn = isQuotaWarn(percent, threshold);
-  const color = quotaBarTone(percent, threshold);
+  const warn = isRowWarn(percent, threshold, displayMode);
+  const color = warn ? "bar-warn" : quotaBarTone(percent, threshold);
   const reset = formatResetAt(resetAt, t, locale);
   const resetTitle = reset.day || reset.time
     ? `${t("codexAuth.resets")} ${reset.day} ${reset.time}`.replace(/\s+/g, " ").trim()
     : undefined;
   const hasReset = reset.day !== "" || reset.time !== "";
+  const remainingText = displayMode === "remaining"
+    ? t("quota.remainingPercent", { pct: formatQuotaSharePercent(percent, { mode: "remaining" }) ?? 0 })
+    : null;
   return (
     <div className={`quota-row${credits ? " quota-row--credits" : ""}${warn ? " quota-row--warn" : ""}${exhausted ? " quota-row--exhausted" : ""}`}>
       <span className="quota-label" title={[hint, resetTitle].filter(Boolean).join(" · ") || undefined}>{label}</span>
       <span className="quota-reset-label">{hasReset ? t("codexAuth.resets") : ""}</span>
       <span className="quota-reset-day">{reset.day}</span>
       <span className="quota-reset-time">{reset.time}</span>
-      <div className="bar" title={resetTitle}><div className={`bar-fill ${color}`} style={barFillStyle(percent)} /></div>
+      <div className="bar" title={resetTitle}><div className={`bar-fill ${color}`} style={barFillStyle(percent, displayMode)} /></div>
       <span
         className={`quota-val${warn ? " quota-val--warn" : ""}`}
         title={exhausted ? t("quota.limitReached") : resetTitle}
-        aria-label={resetTitle}
+        aria-label={remainingText === null ? resetTitle : undefined}
       >
         {warn && <IconAlert width={12} height={12} aria-hidden="true" />}
-        {Math.round(percent)}%
+        {remainingText ?? `${Math.round(percent)}%`}
         {exhausted ? ` · ${t("quota.limitReached")}` : ""}
       </span>
     </div>
   );
 }
 
-function StackedQuotaRow({ row, threshold, t, locale, incomplete }: {
+function StackedQuotaRow({ row, threshold, displayMode, t, locale, incomplete }: {
   row: QuotaBarRow;
   threshold: number;
+  displayMode: UnifiedQuotaDisplayMode;
   t: TFn;
   locale: Locale;
   incomplete: boolean;
 }) {
   const exhausted = isQuotaExhausted(row.percent);
-  const warn = isQuotaWarn(row.percent, threshold);
-  const color = quotaBarTone(row.percent, threshold);
+  const warn = isRowWarn(row.percent, threshold, displayMode);
+  const color = warn ? "bar-warn" : quotaBarTone(row.percent, threshold);
   const resetText = formatResetFuture(row.resetAt, t, locale);
   return (
     <div className={`quota-stacked-row${warn ? " quota-stacked-row--warn" : ""}${exhausted ? " quota-stacked-row--exhausted" : ""}`}>
@@ -498,10 +521,12 @@ function StackedQuotaRow({ row, threshold, t, locale, incomplete }: {
       )}
       <div className="quota-stacked-bar-row">
         <div className="bar quota-stacked-bar">
-          <div className={`bar-fill ${color}`} style={barFillStyle(row.percent)} />
+          <div className={`bar-fill ${color}`} style={barFillStyle(row.percent, displayMode)} />
         </div>
         <span className={`quota-stacked-used${warn ? " quota-stacked-used--warn" : ""}`}>
-          {t("quota.usedPercent", { pct: Math.round(row.percent) })}
+          {displayMode === "remaining"
+            ? t("quota.remainingPercent", { pct: formatQuotaSharePercent(row.percent, { mode: "remaining" }) ?? 0 })
+            : t("quota.usedPercent", { pct: Math.round(row.percent) })}
           {row.creditPair && <span className="kiro-credit-pair">
             {" · "}{row.creditPair.used.toLocaleString(locale, { maximumFractionDigits: 4 })}
             {" / "}{row.creditPair.limit.toLocaleString(locale, { maximumFractionDigits: 4 })}
