@@ -131,6 +131,13 @@ prevents another sequential writer from adding a clone while the entry is visibl
 It is not a cross-process lock. Already active writers, moved files or changed targets
 can leave more copies. Neither later saves nor a quota clear delete unverified entries.
 
+When the writer reports a possible private residual, Codex emits a local
+`[codex-quota]` warning once per writer, including when a full-write fallback succeeds.
+The warning omits paths, account data and error details. It does not describe whether
+the named snapshot was saved. Investigate the resolved cache directory locally and
+verify ownership independently before any removal. A filename match alone is insufficient.
+A process that exits before reporting cannot issue this warning.
+
 A reader always opens the last published snapshot. An exit before rename leaves the prior
 revision authoritative and a later exit leaves the new one. A private unpublished temp may
 remain after abrupt exit and is never replayed. There is no companion journal or migration.

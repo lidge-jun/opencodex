@@ -13,7 +13,7 @@ let stagedBytes = 0;
 let interruptStage = false;
 let probeFailure: "once" | "persist" | "replaced" | null = null;
 let failedStage = "";
-let cloneProbe: "path" | "fd" | "replaced" | null = null;
+let cloneProbe: "path" | "fd" | "both" | "replaced" | null = null;
 let failedClone = "";
 let verifyOpen: ((path: string) => void) | undefined;
 let denyStagingRead = false;
@@ -29,15 +29,15 @@ mock.module("node:fs", () => ({
   },
   fstatSync: (fd: number, options?: fs.StatOptions) => {
     const path = descriptors.get(fd);
-    if (cloneProbe === "fd" && path?.startsWith(target + ".ocx.") && path.endsWith(".tmp") && native.fstatSync(fd).size > 0) {
+    if ((cloneProbe === "fd" || cloneProbe === "both") && path?.startsWith(target + ".ocx.") && path.endsWith(".tmp") && native.fstatSync(fd).size > 0) {
       failedClone = path;
-      cloneProbe = null;
+      cloneProbe = cloneProbe === "both" ? "fd" : null;
       throw new Error("clone descriptor probe failed");
     }
     return native.fstatSync(fd, options);
   },
   lstatSync: (path: fs.PathLike, options?: fs.StatOptions) => {
-    if (cloneProbe && cloneProbe !== "fd" && String(path).startsWith(target + ".ocx.") && String(path).endsWith(".tmp") && native.lstatSync(path).size > 0) {
+    if ((cloneProbe === "path" || cloneProbe === "replaced") && String(path).startsWith(target + ".ocx.") && String(path).endsWith(".tmp") && native.lstatSync(path).size > 0) {
       failedClone = String(path);
       if (cloneProbe === "replaced") {
         native.unlinkSync(path);
@@ -322,6 +322,49 @@ test.skipIf(process.platform !== "darwin")("a first clone probe failure cleans o
     writer.write(target, content);
     expect(native.readFileSync(target, "utf8")).toBe(content);
   } finally { cloneProbe = null; writer.reset(); }
+});
+
+test.skipIf(process.platform !== "darwin")("unverified clones signal residue independently of the save outcome", () => {
+  if (!volumeClones()) return;
+  const content = "x".repeat(160 * 1024);
+  for (const denied of [true, false]) {
+    const reports: unknown[][] = [];
+    const writer = createAtomicSnapshotWriter((...args: unknown[]) => {
+      reports.push(args);
+      throw new Error("unavailable diagnostic sink");
+    });
+    target = home.path(denied ? "denied" : "unidentified");
+    try {
+      native.writeFileSync(target, "previous");
+      writer.write(target, content);
+      expect(reports).toHaveLength(0);
+      if (denied) {
+        verifyOpen = path => {
+          failedClone = path;
+          throw Object.assign(new Error("private details"), { code: "EACCES" });
+        };
+        writer.write(target, content + "next");
+        expect(native.readFileSync(target, "utf8")).toBe(content + "next");
+      } else {
+        cloneProbe = "both";
+        expect(() => writer.write(target, content + "next")).toThrow(/secret-bearing/);
+        expect(cloneProbe).toBeNull();
+        expect(native.readFileSync(target, "utf8")).toBe(content);
+      }
+      expect(reports).toEqual([[]]);
+      expect(native.readFileSync(failedClone, "utf8")).toBe(content + "next");
+      writer.reset();
+      writer.write(target, content + "after reset");
+      expect(reports).toHaveLength(1);
+      expect(native.readFileSync(target, "utf8")).toBe(content + "after reset");
+      if (denied) {
+        target = home.path("second-denial");
+        writer.write(target, content);
+        expect(native.readFileSync(target, "utf8")).toBe(content);
+        expect(reports).toHaveLength(1);
+      }
+    } finally { cloneProbe = null; verifyOpen = undefined; writer.reset(); }
+  }
 });
 
 test.skipIf(process.platform !== "darwin")("one free descriptor suffices for consecutive large saves", () => {

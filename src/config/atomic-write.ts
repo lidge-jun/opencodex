@@ -539,10 +539,12 @@ function atomicWriteFileToTarget(
 }
 
 /** Single-writer snapshots retain the same private, atomic publication on every platform. */
-export function createAtomicSnapshotWriter() {
+export function createAtomicSnapshotWriter(onPossibleResidue?: () => void) {
   const snapshot = new SnapshotClone();
   let cloneBlocked = false;
+  let reported = false;
   function write(path: string, content: string, hooks: AtomicWriteHooks = {}): void {
+    let possibleResidue = false;
     try {
       const target = resolveWriteTarget(path);
       const reuse = !cloneBlocked && process.platform === "darwin" && !windowsHardeningApplies() && !hooks.syncBeforeRename
@@ -551,6 +553,7 @@ export function createAtomicSnapshotWriter() {
       try {
         atomicWriteFileToTarget(path, content, target, undefined, hooks, true, false, reuse ? snapshot : undefined);
       } catch (error) {
+        possibleResidue = error instanceof AtomicWriteSecretResidualError;
         if (!reuse || !(error instanceof CloneOpenUnavailable)) throw error;
         // Never touch the unverified name. Bound residue even if full writes fail.
         cloneBlocked = true;
@@ -561,6 +564,13 @@ export function createAtomicSnapshotWriter() {
     } catch (error) {
       snapshot.reset();
       throw error;
+    } finally {
+      // A successful fallback can still leave a private copy. Report separately
+      // after publication, without forwarding the path, cause or snapshot.
+      if (possibleResidue && !reported) {
+        reported = true;
+        try { onPossibleResidue?.(); } catch { /* diagnostics never change the save result */ }
+      }
     }
   }
   return { write, reset: () => { snapshot.reset(); cloneBlocked = false; } };

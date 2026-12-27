@@ -119,7 +119,9 @@ const mainShortWindowEvidence = new WeakMap<StoredAccountQuota, { generation: nu
 /** When a pool WHAM read last left the topology unknown. Header usage updates must not hide that a read is due. */
 const poolTopologyUnknownAt = new WeakMap<StoredAccountQuota, number>();
 const quotaHistory = new CodexQuotaHistory();
-const quotaSnapshot = createAtomicSnapshotWriter();
+const quotaSnapshot = createAtomicSnapshotWriter(() => {
+  console.warn("[codex-quota] A private temporary snapshot may remain beside the quota cache. Verify ownership before removal.");
+});
 let lastReconciledGeneration = 0;
 let liveAccountIds = new Set<string>();
 
