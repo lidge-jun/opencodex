@@ -1,6 +1,6 @@
 /**
  * Unified multi-account pool contract across Codex, Anthropic OAuth, Generic OAuth,
- * and API-key pools.
+ * API-key pools, and Mistral Vibe ACP profiles.
  *
  * Each provider keeps its own distinct identity, storage, and provider-specific hooks
  * (SIWC no-rotation, Anthropic digest affinity / reset-grant ledger / anthropic2 ban,
@@ -10,13 +10,10 @@
  */
 import type { CacheAffinityMode, OcxConfig, OcxProviderConfig } from "../../types";
 import {
-  getCodexAccountCooldownUntil,
-  getCodexAccountSoftAvoidUntil,
   getEffectiveActiveCodexAccountId,
   listLiveCodexAccountIds,
 } from "../../codex/routing";
 import { runPassiveReadSync } from "../../lib/passive-read";
-import { deriveAccountCircuitStateWithBrain, isOcxWasmBrainEnabled } from "../../lib/ocx-core-brain";
 import { anthropicRoutingFor } from "../../oauth/anthropic-routing";
 import { isGenericFailoverProvider } from "../../oauth/generic-account-failover";
 import { genericAccountEffectiveCooldownSnapshot } from "../../oauth/generic-account-health-store";
@@ -26,6 +23,7 @@ import type { RouteHealthEvidence } from "../../routing/trace";
 import { configuredAnthropicInstance, isAnthropicOAuthInstance, type AnthropicInstanceId } from "../anthropic-instance";
 import { getKeyCooldownUntil } from "../api-key-cooldowns";
 import { apiKeyPoolEntryId, isKeyAuthProvider } from "../api-keys";
+import { codexAccountCircuitState, deriveAccountCircuitState, type PoolCircuitState } from "./circuit-state";
 import { getRequestLogEntries } from "../../server/request-log";
 import {
   deriveServerMuseLimitObservationsByAccount,
@@ -33,9 +31,8 @@ import {
 } from "../quota-unified/muse-observation";
 import { getVibeProfileCooldownUntil, listEligibleVibePoolProfiles } from "../../adapters/vibe-acp/pool";
 
-export { isPoolKernelActive };
-
-export type PoolCircuitState = "closed" | "open" | "half-open";
+export { isPoolKernelActive, codexAccountCircuitState, deriveAccountCircuitState };
+export type { PoolCircuitState };
 
 export const API_KEY_POOL_STRATEGIES = ["round-robin", "fill-first", "quota"] as const;
 export type ApiKeyPoolStrategy = typeof API_KEY_POOL_STRATEGIES[number];
@@ -117,31 +114,6 @@ export function isApiKeyPoolProvider(name: string, provider: OcxProviderConfig |
 }
 
 /**
- * Derive circuit-breaker state for a single account or API key entry.
- *
- * - `open`: live hard cooldown active (`cooldownUntilMs > now`).
- * - `half-open`: live soft-avoid / degraded recovery hold (`softAvoidUntilMs > now`).
- * - `closed`: no active cooldown hold.
- */
-export function deriveAccountCircuitState(input: {
-  cooldownUntilMs?: number | null;
-  softAvoidUntilMs?: number | null;
-  now?: number;
-}): PoolCircuitState {
-  if (isOcxWasmBrainEnabled()) {
-    return deriveAccountCircuitStateWithBrain(input);
-  }
-  const now = input.now ?? Date.now();
-  if (typeof input.cooldownUntilMs === "number" && Number.isFinite(input.cooldownUntilMs) && input.cooldownUntilMs > now) {
-    return "open";
-  }
-  if (typeof input.softAvoidUntilMs === "number" && Number.isFinite(input.softAvoidUntilMs) && input.softAvoidUntilMs > now) {
-    return "half-open";
-  }
-  return "closed";
-}
-
-/**
  * Roll up per-account circuit states into one provider-level circuit state.
  *
  * - All accounts open -> `open`
@@ -169,6 +141,41 @@ function apiKeyIdsForProvider(provider: OcxProviderConfig | undefined): string[]
   return provider.apiKey ? [apiKeyPoolEntryId(provider.apiKey)] : [];
 }
 
+/** One snapshot supplies both the inline OAuth health and the eligible pool's circuit map. */
+export function genericPoolSnapshot(
+  config: OcxConfig, provider: string, now: number, set: ReturnType<typeof getAccountSet>,
+) {
+  // Muse's roster needs the retained 429 even when the row is outside the eligible pool.
+  const cooldowns = genericPoolCooldowns(config, provider, now, set, provider === MUSE_PROVIDER_ID);
+  const accountCircuitStates: Record<string, PoolCircuitState> = {};
+  for (const { id, paused, needsReauth } of set?.accounts ?? []) {
+    if (paused || needsReauth) continue;
+    const snap = cooldowns.get(id);
+    accountCircuitStates[id] = deriveAccountCircuitState({
+      cooldownUntilMs: snap?.scope === "account" ? snap.cooldownUntil : null,
+      softAvoidUntilMs: snap?.scope === "family" ? snap.cooldownUntil : null,
+      now,
+    });
+  }
+  const circuitState = aggregateProviderCircuitState(Object.values(accountCircuitStates));
+  return { cooldowns, circuits: { circuitState, accountCircuitStates } };
+}
+
+function genericPoolCooldowns(
+  config: Partial<OcxConfig>, provider: string, now: number, set: ReturnType<typeof getAccountSet>,
+  includeUnavailable = false,
+) {
+  const observed = provider === MUSE_PROVIDER_ID
+    ? deriveServerMuseLimitObservationsByAccount(config, getRequestLogEntries(), now, set, { includeUnavailable })
+    : undefined;
+  const cooldowns = new Map<string, ReturnType<typeof genericAccountEffectiveCooldownSnapshot>>();
+  for (const account of set?.accounts ?? []) {
+    if (!includeUnavailable && (account.paused || account.needsReauth)) continue;
+    cooldowns.set(account.id, genericAccountEffectiveCooldownSnapshot(provider, account.id, now, observed?.get(account.id)?.resetAt));
+  }
+  return cooldowns;
+}
+
 /**
  * Read live per-account and provider-aggregate circuit states across every pool kind.
  * Uses passive store reads so management GETs never rewrite credentials or permissions.
@@ -187,11 +194,7 @@ export function collectProviderCircuitStates(
     const activeId = getEffectiveActiveCodexAccountId(config);
     if (activeId) ids.add(activeId);
     for (const id of ids) {
-      accountCircuitStates[id] = deriveAccountCircuitState({
-        cooldownUntilMs: getCodexAccountCooldownUntil(id, now),
-        softAvoidUntilMs: getCodexAccountSoftAvoidUntil(id, now),
-        now,
-      });
+      accountCircuitStates[id] = codexAccountCircuitState(id, now);
     }
     return {
       circuitState: aggregateProviderCircuitState(Object.values(accountCircuitStates)),
@@ -233,31 +236,7 @@ export function collectProviderCircuitStates(
   }
 
   if (kind === "generic") {
-    runPassiveReadSync(() => {
-      const set = getAccountSet(provider);
-      const logs = provider === MUSE_PROVIDER_ID ? getRequestLogEntries() : undefined;
-      const museObs = provider === MUSE_PROVIDER_ID
-        ? deriveServerMuseLimitObservationsByAccount(config, logs!, now, set)
-        : undefined;
-      for (const account of set?.accounts ?? []) {
-        if (account.paused === true || account.needsReauth === true) continue;
-        const snap = genericAccountEffectiveCooldownSnapshot(provider, account.id, now);
-        const obs = museObs?.get(account.id);
-        const observedCooldown = obs && obs.resetAt > now ? obs.resetAt : null;
-        const accountCooldown = snap?.scope === "account"
-          ? Math.max(snap.cooldownUntil, observedCooldown ?? 0)
-          : observedCooldown;
-        accountCircuitStates[account.id] = deriveAccountCircuitState({
-          cooldownUntilMs: accountCooldown,
-          softAvoidUntilMs: snap?.scope === "family" ? snap.cooldownUntil : null,
-          now,
-        });
-      }
-    });
-    return {
-      circuitState: aggregateProviderCircuitState(Object.values(accountCircuitStates)),
-      accountCircuitStates,
-    };
+    return runPassiveReadSync(() => genericPoolSnapshot(config, provider, now, getAccountSet(provider)).circuits);
   }
 
   const row = config.providers?.[provider];
@@ -328,34 +307,16 @@ export function nonCodexLivePoolHealthEvidence(
   // Generic OAuth pools
   if (isGenericFailoverProvider(provider, row)) {
     return runPassiveReadSync(() => {
-      const set = getAccountSet(provider);
-      if (!set || set.accounts.length === 0) return undefined;
-      const usable = set.accounts.filter(account => account.paused !== true && account.needsReauth !== true);
-      if (usable.length === 0) return undefined;
-      const logs = provider === MUSE_PROVIDER_ID ? getRequestLogEntries() : undefined;
-      const museObs = provider === MUSE_PROVIDER_ID
-        ? deriveServerMuseLimitObservationsByAccount(config, logs!, now, set)
-        : undefined;
-      const accountCooldowns: number[] = [];
-      const familyCooldowns: number[] = [];
-      for (const account of usable) {
-        const snap = genericAccountEffectiveCooldownSnapshot(provider, account.id, now);
-        const obs = museObs?.get(account.id);
-        const observedReset = obs && obs.resetAt > now ? obs.resetAt : undefined;
-        const hasLiveSnap = Boolean(snap && snap.cooldownUntil > now);
-        if (hasLiveSnap && snap!.scope === "account") {
-          accountCooldowns.push(Math.max(snap!.cooldownUntil, observedReset ?? 0));
-        } else if (observedReset !== undefined && observedReset > now) {
-          accountCooldowns.push(observedReset);
-        } else if (hasLiveSnap && snap!.scope === "family") {
-          familyCooldowns.push(snap!.cooldownUntil);
-        }
+      const cooldowns = genericPoolCooldowns(config, provider, now, getAccountSet(provider));
+      if (!cooldowns.size) return undefined;
+      let until = 0;
+      let family = false;
+      for (const snap of cooldowns.values()) {
+        if (!snap || snap.cooldownUntil <= now) return undefined;
+        until = Math.max(until, snap.cooldownUntil);
+        if (snap.scope === "family") family = true;
       }
-      if (accountCooldowns.length === usable.length) return { cooldownUntilMs: Math.max(...accountCooldowns) };
-      if (accountCooldowns.length + familyCooldowns.length === usable.length && familyCooldowns.length > 0) {
-        return { softAvoidUntilMs: Math.max(...accountCooldowns, ...familyCooldowns) };
-      }
-      return undefined;
+      return family ? { softAvoidUntilMs: until } : { cooldownUntilMs: until };
     });
   }
 

@@ -149,13 +149,6 @@ async function mountHarness(): Promise<Harness> {
       if (response) return await response;
       return Response.json(defaultActivePayload);
     }
-    if (url.endsWith("/api/codex-auth/pool-strategy") && (method === "PUT" || method === "PATCH")) {
-      return Response.json({
-        ok: true,
-        accountPoolStrategy: "quota",
-        accountPoolStickyLimit: 1,
-      });
-    }
     if (url.endsWith("/api/pool/settings") && method === "PUT") {
       // The unified contract field, not the GUI one: the client maps it, and a harness
       // still reading `threshold` would record undefined for every save.
@@ -312,13 +305,6 @@ describe("Codex auto-switch controller interactions", () => {
         return Response.json({
           activeCodexAccountId: null,
           autoSwitchThreshold: 55,
-          accountPoolStrategy: "quota",
-          accountPoolStickyLimit: 1,
-        });
-      }
-      if (url.endsWith("/api/codex-auth/pool-strategy") && (method === "PUT" || method === "PATCH")) {
-        return Response.json({
-          ok: true,
           accountPoolStrategy: "quota",
           accountPoolStickyLimit: 1,
         });

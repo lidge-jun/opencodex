@@ -1340,14 +1340,14 @@ while still recovering from a rate limit:
 
 That setting survives logging in, adding an account, and reauthenticating.
 
-Generic OAuth providers (Google Antigravity, xAI, Cursor, Kimi, GitHub Copilot, Nous, and any
-other OAuth provider outside the Codex and Anthropic pools) also accept `strategy` and
-`autoSwitchThreshold` on the same key, through `GET`/`PUT /api/oauth/accounts/pool?provider=<name>`
-and the `ocx account strategy` / `ocx account auto-switch` / `ocx account sticky` verbs. The response carries
-`"inert"` for those three fields only — `true` while they are stored but not consumed,
-`false` once `pool.kernel` is on and they actually select an account — `enabled` is live and governs the pre-dispatch
-preference. `quotaWindow` is not part of the generic contract. Codex (`/api/codex-auth`) and Anthropic
-(`anthropicAccountPool`) keep their own contracts unchanged.
+Read policy with `GET /api/pool/settings?provider=<id>`. Send the provider and changed fields in the JSON body of `PUT /api/pool/settings`.
+For example, `{"provider":"openai","strategy":"round-robin","upstreamFailoverThreshold":3}` sets the Codex strategy and transient failure threshold.
+The threshold accepts 0–20 consecutive failures and defaults to 3. Setting it to 0 disables only this threshold.
+The sliding failure window can still steer new threads unless `codexFailureWindow` is `false`. HTTP 429 quota rotation is independent of this threshold.
+
+For generic OAuth, use `ocx account pool <provider> --strategy <name> --sticky <n>` or `ocx account auto-switch <provider> threshold <n>`.
+A JSON `null` clears `strategy`, `stickyLimit` or `autoSwitchThreshold` independently. When `inert` is true, the kernel stores these fields without applying them.
+The `enabled` preference still controls pre-dispatch selection. Only Anthropic pools support `quotaWindow`.
 
 Set `providers.<name>.oauthAccountFailover.sessionAffinity` to `"conversation"` together with
 `enabled: true` to keep a conversation on its admitted account. Session identity uses the client

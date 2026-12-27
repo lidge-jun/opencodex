@@ -911,7 +911,18 @@ Para rechazar la dirección proactiva de la cuenta para un proveedor cuyos térm
 
 Esa configuración sobrevive al inicio de sesión, la adición de una cuenta y la reautenticación.
 
-Los proveedores genéricos OAuth (Google Antigravity, xAI, Cursor, Kimi, GitHub Copilot, Nous y cualquier otro proveedor OAuth fuera de los grupos Codex y Anthropic) también aceptan `strategy` y `autoSwitchThreshold` en la misma clave, a través de `GET` / `PUT /api/oauth/accounts/pool?provider=<name>` y los verbos `ocx account strategy` / `ocx account auto-switch` / `ocx account sticky`. La respuesta transporta `"inert"` para esos tres campos solamente - `true` mientras están almacenados pero no consumidos, `false` una vez que `pool.kernel` está encendido y realmente seleccionan una cuenta - `enabled` está activa y gobierna la preferencia de pre-despacho. `quotaWindow` no forma parte del contrato genérico. Codex ( `/api/codex-auth` ) y Anthropic ( `anthropicAccountPool` ) mantienen sus propios contratos sin cambios.
+Consulte la política del grupo con `GET /api/pool/settings?provider=<id>`. Para modificarla, envíe
+`PUT /api/pool/settings` con el identificador del proveedor y solo los campos que quiera cambiar en el cuerpo JSON.
+Por ejemplo, `{"provider":"openai","strategy":"round-robin","upstreamFailoverThreshold":3}` configura la estrategia
+de Codex y el número de fallos transitorios consecutivos que provocan un cambio de cuenta (0–20, valor predeterminado 3).
+El valor 0 solo desactiva este umbral. La ventana móvil de fallos sigue influyendo en la asignación de hilos nuevos salvo que `codexFailureWindow` sea `false`.
+La rotación de cuentas por errores de cuota HTTP 429 es independiente de este umbral.
+
+Para los grupos OAuth genéricos, use `ocx account pool <provider> --strategy <name> --sticky <n>` y
+`ocx account auto-switch <provider> threshold <n>`. La API acepta `null` para borrar por separado
+`strategy`, `stickyLimit` y `autoSwitchThreshold`. Cuando `inert` es verdadero, el sistema guarda esos campos
+sin aplicarlos. La preferencia `enabled` sigue controlando la selección previa al envío.
+Solo los grupos de Anthropic admiten `quotaWindow`.
 
 Establecer `providers.<name>.oauthAccountFailover.sessionAffinity` a `"conversation"` junto con `enabled: true` para mantener una conversación en su cuenta admitida. La identidad de sesión usa el marcador de subproceso cliente, encabezados de sesión, encabezado de subproceso, luego `prompt_cache_key`; se excluye una cohorte de caché de escritorio compartida. Los enlaces son aislados por el proveedor, el hogar de configuración y el principal de llamada autenticado. Las llamadas locales no autenticadas comparten el alcance local. Sin marcador de sesión significa que no hay unión.
 

@@ -10,7 +10,7 @@ export const QUOTA_BUDGET_CAPABILITIES: readonly Capability[] = [
     routes: [{ method: "GET", path: "/api/unified-quotas" }],
     flags: [
       { name: "--provider", value: "string", summary: "Show one configured provider id." },
-      { name: "--refresh", value: "boolean", summary: "Ask the providers for new readings first; without it only held readings are shown." },
+      { name: "--refresh", value: "boolean", summary: "Refresh provider reports globally before filtering the output. Otherwise show only held readings." },
       { name: "--json", value: "boolean", summary: "Emit the ocx.unified-quotas/1 payload unchanged." },
     ],
     mutates: false, json: "payload",

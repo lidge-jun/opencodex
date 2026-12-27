@@ -6,7 +6,7 @@
  * - Circuit-breaker state reporting via `unified-pool-contract.ts` (single-account & multi-account, cooldowns + 429 observations)
  * - D0-1 OAuth path preservation (`provider-table.ts` untouched).
  */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,7 +23,7 @@ import {
 } from "../../src/oauth/generic-account-failover";
 import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { OAUTH_PROVIDERS } from "../../src/oauth/provider-table";
-import { getAccountSet, saveCredential, setActiveAccount } from "../../src/oauth/store";
+import { getAccountSet, markAccountNeedsReauth, saveCredential, setAccountPaused, setActiveAccount } from "../../src/oauth/store";
 import {
   collectProviderCircuitStates,
   nonCodexLivePoolHealthEvidence,
@@ -121,6 +121,74 @@ afterEach(() => {
 });
 
 describe("Meta Muse MSP 1.4 multi-account observation & unified projection", () => {
+  async function loggedMuseLimit() {
+    const config = { ...museConfig(), port: 17391 };
+    await saveCredential(MUSE_PROVIDER_ID, { access: "LLM|1|a", refresh: "LLM|1|a", expires: Date.now() + 3_600_000,
+      accountId: "muse-a" } as never, { addAccount: true });
+    const id = getAccountSet(MUSE_PROVIDER_ID)!.accounts[0]!.id;
+    const timestamp = Date.now();
+    const resetAt = timestamp + 120_000;
+    addRequestLog({
+      id: "muse-roster", timestamp, method: "POST", path: "/v1/responses", model: "meta-muse/muse-spark",
+      provider: MUSE_PROVIDER_ID, accountLogLabel: oauthAccountLogLabel(id, MUSE_PROVIDER_ID),
+      status: 429, errorCode: "rate_limit_exceeded", rateLimitResetAt: resetAt, durationMs: 1, stream: true,
+    } as never);
+    const baseUrl = "http://127.0.0.1:17391";
+    const request = async (req: Request) => {
+      const url = new URL(req.url);
+      req.headers.set("host", url.host);
+      return (await handleManagementAPI(req, url, config, {}, "admin-token", undefined, { trustedLoopback: true }))!;
+    };
+    const read = async (query = "") => {
+      const req = new Request(baseUrl + "/api/oauth/accounts?provider=meta-muse" + query,
+        { headers: { "X-OpenCodex-Pool-Circuits": "1" } });
+      const res = await request(req);
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+    return { id, config, resetAt, read, request, baseUrl };
+  }
+
+  test.each(["paused", "reauth"])("log-only Muse cooldown stays inline for a %s account outside the pool", async state => {
+    const { id, config, resetAt, read } = await loggedMuseLimit();
+    if (state === "paused") await setAccountPaused(MUSE_PROVIDER_ID, id, true);
+    else await markAccountNeedsReauth(MUSE_PROVIDER_ID, id, true);
+    const roster = await read();
+    expect(roster.accounts[0]).toMatchObject({ id, circuitState: "open", ...(state === "paused"
+      ? { paused: true, healthLabel: "Rate limited", health: { status: "cooldown", until: new Date(resetAt).toISOString() } }
+      : { health: { status: "reauth_required" } }) });
+    expect(roster.pool.circuitState).toBe("closed");
+    expect(roster.pool.accountCircuitStates).toEqual({});
+    expect(collectProviderCircuitStates(config, MUSE_PROVIDER_ID, "generic").accountCircuitStates).toEqual({});
+    expect(nonCodexLivePoolHealthEvidence(config, MUSE_PROVIDER_ID)).toBeUndefined();
+    expect(clearGenericAccountCooldown(MUSE_PROVIDER_ID, id)).toBe(true);
+    expect((await read()).accounts[0].circuitState).toBe("closed");
+  });
+
+  test("a log-only Muse 429 agrees across OAuth health, roster circuits and account list until cleared", async () => {
+    const { id, config, resetAt, read, request, baseUrl } = await loggedMuseLimit();
+    for (const query of ["", "&quota=1"]) {
+      const roster = await read(query);
+      expect(roster.pool).toMatchObject({ circuitState: "open", accountCircuitStates: { [id]: "open" } });
+      expect(roster.accounts[0]).toMatchObject({ id, circuitState: "open", healthLabel: "Rate limited",
+        health: { status: "cooldown", scope: "account", until: new Date(resetAt).toISOString() } });
+    }
+    const { cmdAccount } = await import("../../src/cli/account");
+    const stdout = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      expect(await cmdAccount(["list", MUSE_PROVIDER_ID, "--json"], { baseUrl, loadConfigImpl: () => config,
+        fetchImpl: ((input, init) => request(new Request(input, init))) as typeof fetch })).toBe(0);
+      const cli = JSON.parse(String(stdout.mock.calls.at(-1)?.[0]));
+      expect(cli.accounts[0]).toMatchObject({ id, circuitState: "open", health: "Rate limited" });
+      expect(cli.accounts[0].healthAction).toContain("cooldown");
+      expect(cli.pools[0].accountCircuitStates[id]).toBe("open");
+    } finally { stdout.mockRestore(); }
+    expect(clearGenericAccountCooldown(MUSE_PROVIDER_ID, id)).toBe(true);
+    const cleared = await read();
+    expect(cleared.accounts[0]).toMatchObject({ id, circuitState: "closed", healthLabel: "Healthy" });
+    expect(cleared.pool.accountCircuitStates[id]).toBe("closed");
+  });
+
   test("manual Muse cooldown clear supersedes retained 429s until another request is limited", async () => {
     const config = museConfig();
     const now = Date.now();

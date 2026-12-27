@@ -192,14 +192,15 @@ async function mockManagementApi(req: Request): Promise<Response> {
     }
   }
 
-  if (req.method === "PUT" && url.pathname === "/api/codex-auth/auto-switch") {
-    if (autoSwitchUpdateFailure) {
-      return json({ error: autoSwitchUpdateFailure.error }, autoSwitchUpdateFailure.status);
+  if (url.pathname === "/api/pool/settings") {
+    if (req.method === "GET" && activeReadFailure) return json({ error: activeReadFailure.error }, activeReadFailure.status);
+    if (req.method === "PUT") {
+      if (autoSwitchUpdateFailure) return json({ error: autoSwitchUpdateFailure.error }, autoSwitchUpdateFailure.status);
+      autoSwitchThreshold = (body as { autoSwitchThreshold: number }).autoSwitchThreshold;
     }
-    autoSwitchThreshold = (body as { threshold: number }).threshold;
-    return json({ ok: true });
+    return json({ provider: "openai", kind: "codex", supported: ["autoSwitchThreshold"], enabled: null, enabledEffective: true,
+      strategy: "quota", stickyLimit: 1, autoSwitchThreshold, quotaWindow: null, maxConcurrentPerAccount: null, routes: null });
   }
-
   if (req.method === "GET" && url.pathname === "/api/oauth/providers") {
     return json({ providers: ["anthropic", "kiro", "xai"] });
   }
@@ -1073,15 +1074,15 @@ describe("ocx account CLI (issue #180 matrix)", () => {
     const off = await run(["auto-switch", "openai", "off"]);
     const threshold = await run(["auto-switch", "openai", "threshold", "55"]);
     const status = await run(["auto-switch", "openai", "status", "--json"]);
-    const puts = requests.filter(request => request.path === "/api/codex-auth/auto-switch");
+    const puts = requests.filter(request => request.path === "/api/pool/settings" && request.method === "PUT");
 
     expect(on.code).toBe(0);
     expect(off.code).toBe(0);
     expect(threshold.code).toBe(0);
     expect(puts.map(request => request.body)).toEqual([
-      { threshold: 80 },
-      { threshold: 0 },
-      { threshold: 55 },
+      { provider: "openai", autoSwitchThreshold: 80 },
+      { provider: "openai", autoSwitchThreshold: 0 },
+      { provider: "openai", autoSwitchThreshold: 55 },
     ]);
     expect(JSON.parse(status.stdout)).toEqual({
       provider: "openai",
@@ -1274,9 +1275,9 @@ describe("ocx account CLI (issue #180 matrix)", () => {
     expect(refresh.code).toBe(1);
     expect(refresh.stderr).toContain("quota refresh failed");
     expect(status.code).toBe(1);
-    expect(status.stderr).toContain("status read failed");
+    expect(status.stderr).toContain("management request failed");
     expect(update.code).toBe(1);
-    expect(update.stderr).toContain("threshold rejected");
+    expect(update.stderr).toContain("management request failed");
   });
 
   test("33: add-key redacts label containment and help lists the full family", async () => {

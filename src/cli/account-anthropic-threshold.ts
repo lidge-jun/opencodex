@@ -1,6 +1,6 @@
 import type { AnthropicInstanceId } from "../providers/anthropic-instance-id";
 import { apiError, apiJson, proxyUnreachable, resolveBaseUrl, type AccountDeps } from "./account-api";
-import { accountUsage, reportAccountSelectorError } from "./account-usage";
+import { accountJsonFailure, accountUsage, reportAccountSelectorError } from "./account-usage";
 
 const THRESHOLD_USAGE = "Usage: ocx account auto-switch <anthropic|anthropic2> <status|inherit|on|off|threshold <0-100>> --account <id> [--json]";
 
@@ -23,24 +23,24 @@ export async function cmdAnthropicAccountThreshold(args: string[], action: strin
   else if (action !== "status" || args.length !== 0) return usage();
   if (!accountId?.trim() || accountId.startsWith("--") || (threshold !== undefined && threshold !== null && threshold > 100)) return usage();
   const base = await resolveBaseUrl(deps);
-  if (!base) return proxyUnreachable();
+  if (!base) return wantsJson ? accountJsonFailure(null) : proxyUnreachable();
   const response = action === "status"
     ? await apiJson(deps, base, "GET", `/api/oauth/accounts?provider=${provider}`)
     : await apiJson(deps, base, "PUT", "/api/oauth/accounts/auto-switch", { provider, accountId, threshold });
-  if (response.status === 0) return proxyUnreachable(response.transportError);
-  if (response.status !== 200) return apiError(response.json, "failed to update account threshold", response.status);
-  if (!response.json || typeof response.json !== "object" || Array.isArray(response.json)) return apiError({}, "invalid account threshold response", 400);
+  if (response.status === 0) return wantsJson ? accountJsonFailure(null) : proxyUnreachable(response.transportError);
+  if (response.status !== 200) return wantsJson ? accountJsonFailure(response.status) : apiError(response.json, "failed to update account threshold", response.status);
+  if (!response.json || typeof response.json !== "object" || Array.isArray(response.json)) return wantsJson ? accountJsonFailure(null) : apiError({}, "invalid account threshold response", 400);
   const result = action === "status"
     ? (Array.isArray(response.json.accounts) ? response.json.accounts : []).find((row: { id?: string } | null) => row?.id === accountId)
     : response.json;
   if (!result || typeof result !== "object") return reportAccountSelectorError("not_found", "account not found", wantsJson);
-  if (!Object.hasOwn(result, "autoSwitchThresholdOverride")) return apiError({}, "proxy does not support Anthropic account thresholds; upgrade and restart it", 400);
+  if (!Object.hasOwn(result, "autoSwitchThresholdOverride")) return wantsJson ? accountJsonFailure(null) : apiError({}, "proxy does not support Anthropic account thresholds; upgrade and restart it", 400);
   const validPercent = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 100;
   if ((result.autoSwitchThresholdOverride !== null && !validPercent(result.autoSwitchThresholdOverride))
-    || !validPercent(result.effectiveAutoSwitchThreshold)) return apiError({}, "invalid account threshold response", 400);
+    || !validPercent(result.effectiveAutoSwitchThreshold)) return wantsJson ? accountJsonFailure(null) : apiError({}, "invalid account threshold response", 400);
   const responseProvider = action === "status" ? response.json.provider : result.provider;
-  if ((provider === "anthropic2" || responseProvider !== undefined) && responseProvider !== provider) return apiError({}, "invalid account threshold identity", 400);
-  if (action !== "status" && (provider === "anthropic2" || result.accountId !== undefined) && result.accountId !== accountId) return apiError({}, "invalid account threshold identity", 400);
+  if ((provider === "anthropic2" || responseProvider !== undefined) && responseProvider !== provider) return wantsJson ? accountJsonFailure(null) : apiError({}, "invalid account threshold identity", 400);
+  if (action !== "status" && (provider === "anthropic2" || result.accountId !== undefined) && result.accountId !== accountId) return wantsJson ? accountJsonFailure(null) : apiError({}, "invalid account threshold identity", 400);
   const payload = { provider, accountId, autoSwitchThresholdOverride: result.autoSwitchThresholdOverride,
     effectiveAutoSwitchThreshold: result.effectiveAutoSwitchThreshold };
   if (wantsJson) console.log(JSON.stringify(payload, null, 2));

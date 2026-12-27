@@ -335,6 +335,10 @@ Original invocation order. These headings preserve links to the previous single-
 
 [State-changing task](01_surface_accounts.md#ocx-account-login)
 
+### `ocx account low-quota-events`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-low-quota-events)
+
 ### `ocx account history`
 
 [Read-oriented task](01_surface_accounts.md#ocx-account-history)
@@ -363,6 +367,10 @@ Original invocation order. These headings preserve links to the previous single-
 
 [Read-oriented task](01_surface_accounts.md#ocx-account-quota)
 
+### `ocx account diagnostics`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-diagnostics)
+
 ### `ocx account failover`
 
 [State-changing task](01_surface_accounts.md#ocx-account-failover)
@@ -390,14 +398,6 @@ Original invocation order. These headings preserve links to the previous single-
 ### `ocx account pause-exhausted`
 
 [State-changing task](01_surface_accounts.md#ocx-account-pause-exhausted)
-
-### `ocx account strategy`
-
-[State-changing task](01_surface_accounts.md#ocx-account-strategy)
-
-### `ocx account sticky`
-
-[State-changing task](01_surface_accounts.md#ocx-account-sticky)
 
 ### `ocx account routes`
 
@@ -1850,5 +1850,5 @@ Original invocation order. These headings preserve links to the previous single-
 ## Counts
 
 - declared capabilities: 450
-- of those, state-changing: 278
+- of those, state-changing: 276
 - head-resolved invocations: 2
