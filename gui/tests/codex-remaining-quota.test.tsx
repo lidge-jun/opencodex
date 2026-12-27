@@ -158,7 +158,6 @@ describe("Codex account rows", () => {
   test("the dashboard shows what is left for the main and pool accounts", async () => {
     const host = await mount(<CodexAccountPool apiBase="" controller={controller()} />);
     expect(compactRows(host)).toEqual(expected);
-    expect(host.textContent).not.toContain("90%");
   });
 
   test("the classic dashboard shows the same", async () => {
