@@ -28,7 +28,6 @@ pub(crate) struct TurnRunInput<'a> {
     pub thought_wanted: Option<&'static [&'static str]>,
     pub client_version: &'a str,
     pub workspace_dir: &'a Path,
-    pub delegation_opt_in: bool,
     pub child_pid: u32,
     pub reused_live: bool,
     pub resume_session_id: Option<String>,

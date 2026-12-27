@@ -1,10 +1,11 @@
 #![forbid(unsafe_code)]
 
-//! Isolated Antigravity CLI ACP (`agy acp`) zero-trust runtime for OpenCodex.
+//! Isolated Antigravity CLI ACP (`agy acp`) runtime for OpenCodex.
 //!
-//! Preserves OpenCodex's local-only, interactive-only, zero-approval security
-//! boundary over pure newline-delimited JSON-RPC 2.0 on stdio without external
-//! ACP protocol crates or `serde_json/preserve_order`.
+//! Speaks pure newline-delimited JSON-RPC 2.0 on stdio without external ACP protocol
+//! crates or `serde_json/preserve_order`. Delegated turns are admitted by default and a
+//! host can restrict the provider to local, interactive turns. In every mode the runtime
+//! approves no permission request and disables the CLI's local built-in tools.
 
 pub mod binary;
 mod codec;
@@ -37,9 +38,10 @@ pub use options::{
     effort_labels, find_selector, match_value, parse_config_options, prove_model,
 };
 pub use policy::{
-    AGY_ACP_INTERACTIVE_ONLY, AGY_ACP_LOCAL_ONLY, InboundTransport, PolicyRefusal, PolicySignals,
-    RequestPeerSnapshot, agy_acp_policy_refusal, classify_request_peer,
-    is_unattended_agy_acp_http_turn, local_interactive_acp_refusal,
+    AGY_ACP_DELEGATION_ENV, AGY_ACP_INTERACTIVE_ONLY, AGY_ACP_LOCAL_ONLY, InboundTransport,
+    PolicyRefusal, PolicySignals, RESTRICT_LOCAL_BUILTINS, RequestPeerSnapshot,
+    agy_acp_policy_refusal, classify_request_peer, is_unattended_agy_acp_http_turn,
+    local_interactive_acp_refusal, restricted_from_env_value, restricted_from_process_env,
 };
 pub use pool::{
     AGY_IDLE_RESUME_CLARIFICATION, ChatMessage, IdleReclaimedSessions, PoolLimits, RetiredSessions,
@@ -59,7 +61,6 @@ pub use protocol::{
 pub use session::AcpRuntime;
 pub use stderr::{STDERR_LINE_LIMIT, StderrFailureAction, StderrScanner, StderrStats};
 pub use types::{
-    AGY_ACP_ARGS, AGY_ACP_CANCEL_GRACE, AGY_ACP_DELEGATION_ENV, AGY_ACP_IDENTITY_URL,
-    AcpClientConfig, AcpError, CleanupStatus, TurnOutcome, TurnRequest, TurnStopReason,
-    delegation_opt_in_from_process_env, delegation_opt_in_from_value,
+    AGY_ACP_ARGS, AGY_ACP_CANCEL_GRACE, AGY_ACP_IDENTITY_URL, AcpClientConfig, AcpError,
+    CleanupStatus, TurnOutcome, TurnRequest, TurnStopReason,
 };

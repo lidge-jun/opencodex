@@ -156,7 +156,7 @@ async fn r2_unit_proxy_idna_safe_int_workspace_mode_and_generation_guard() {
         model: "gemini-4-argon".to_string(),
         system_key: ocx_acp::pool::system_key_of(None),
         profile_key: "prof".to_string(),
-        delegation_opt_in: false,
+        restrict_to_local_interactive: false,
         kept_at: Instant::now(),
         state: SessionLiveState::Live(Box::new(LiveProcess {
             child: child1,
@@ -164,7 +164,7 @@ async fn r2_unit_proxy_idna_safe_int_workspace_mode_and_generation_guard() {
             next_id: 2,
             executable_identity: "fp".to_string(),
             profile_key: "prof".to_string(),
-            delegation_opt_in: false,
+            restrict_to_local_interactive: false,
             last_used: Instant::now(),
         })),
     };
@@ -174,7 +174,7 @@ async fn r2_unit_proxy_idna_safe_int_workspace_mode_and_generation_guard() {
         model: "gemini-4-argon".to_string(),
         system_key: ocx_acp::pool::system_key_of(None),
         profile_key: "prof".to_string(),
-        delegation_opt_in: false,
+        restrict_to_local_interactive: false,
         kept_at: Instant::now(),
         state: SessionLiveState::Live(Box::new(LiveProcess {
             child: child2,
@@ -182,7 +182,7 @@ async fn r2_unit_proxy_idna_safe_int_workspace_mode_and_generation_guard() {
             next_id: 2,
             executable_identity: "fp".to_string(),
             profile_key: "prof".to_string(),
-            delegation_opt_in: false,
+            restrict_to_local_interactive: false,
             last_used: Instant::now(),
         })),
     };

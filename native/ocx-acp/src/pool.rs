@@ -25,7 +25,7 @@ pub struct LiveProcess {
     pub next_id: i64,
     pub executable_identity: String,
     pub profile_key: String,
-    pub delegation_opt_in: bool,
+    pub restrict_to_local_interactive: bool,
     pub last_used: Instant,
 }
 
@@ -44,7 +44,7 @@ pub struct KeptSession {
     pub model: String,
     pub system_key: String,
     pub profile_key: String,
-    pub delegation_opt_in: bool,
+    pub restrict_to_local_interactive: bool,
     pub kept_at: Instant,
     pub state: SessionLiveState,
 }
@@ -97,7 +97,7 @@ impl Default for PoolLimits {
     }
 }
 
-/// In-memory keyed session pool enforcing strict owner and delegation-mode isolation.
+/// In-memory keyed session pool enforcing strict owner and admission-mode isolation.
 pub struct SessionPool {
     limits: PoolLimits,
     next_generation: u64,
@@ -143,18 +143,27 @@ impl SessionPool {
 
     fn composite_key(
         owner: &SessionOwnerKey,
-        delegation_opt_in: bool,
+        restrict_to_local_interactive: bool,
         continuation: &str,
     ) -> String {
-        serde_json::to_string(&json!([owner.as_str(), delegation_opt_in, continuation]))
-            .unwrap_or_else(|_| format!("{}:{delegation_opt_in}:{continuation}", owner.as_str()))
+        serde_json::to_string(&json!([
+            owner.as_str(),
+            restrict_to_local_interactive,
+            continuation
+        ]))
+        .unwrap_or_else(|_| {
+            format!(
+                "{}:{restrict_to_local_interactive}:{continuation}",
+                owner.as_str()
+            )
+        })
     }
 
-    /// Take a matching kept session for a **keyed** caller matching `delegation_opt_in`.
+    /// Take a matching kept session for a **keyed** caller matching `restrict_to_local_interactive`.
     pub fn take_for_turn(
         &mut self,
         owner: &SessionOwnerKey,
-        delegation_opt_in: bool,
+        restrict_to_local_interactive: bool,
         model: &str,
         system_prompt: Option<&str>,
         messages: &[ChatMessage],
@@ -170,7 +179,7 @@ impl SessionPool {
         let Some(end_key) = end_turn_session_key(model, &messages[..=last_assistant_idx]) else {
             return (TakeOutcome::Miss, evicted);
         };
-        let key = Self::composite_key(owner, delegation_opt_in, &end_key);
+        let key = Self::composite_key(owner, restrict_to_local_interactive, &end_key);
 
         // If a reclaim is in progress, leave the entry in the pool and let caller wait.
         if let Some(existing) = self.entries.get(&key)
@@ -189,7 +198,7 @@ impl SessionPool {
         if expired
             || kept.model != model
             || kept.system_key != sys_key
-            || kept.delegation_opt_in != delegation_opt_in
+            || kept.restrict_to_local_interactive != restrict_to_local_interactive
             || self.retired.is_retired(&kept.session_id)
         {
             self.idle_reclaimed
@@ -265,7 +274,7 @@ impl SessionPool {
             return (retired_entries, tickets);
         }
 
-        let key = Self::composite_key(owner, entry.delegation_opt_in, continuation);
+        let key = Self::composite_key(owner, entry.restrict_to_local_interactive, continuation);
         if let Some(existing) = self.entries.remove(&key) {
             self.order.retain(|k| k != &key);
             retired_entries.push(existing);

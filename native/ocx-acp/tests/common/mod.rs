@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ocx_acp::{AcpClientConfig, ChatMessage, PolicySignals, SessionOwnerKey, TurnRequest};
+use ocx_acp::{
+    AGY_ACP_DELEGATION_ENV, AcpClientConfig, ChatMessage, PolicySignals, SessionOwnerKey,
+    TurnRequest, current_host_env,
+};
 use serde_json::Value;
 
 static DIR_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -161,6 +164,10 @@ impl TestEnv {
 
     pub fn config_with_binary(&self, binary: &Path) -> AcpClientConfig {
         let mut cfg = AcpClientConfig::new(binary, &self.opencodex_home);
+        // A developer shell may carry the opt-out; tests set the admission mode themselves.
+        let mut host_env = current_host_env();
+        host_env.remove(AGY_ACP_DELEGATION_ENV);
+        cfg.host_env_override = Some(host_env);
         cfg.temp_root = Some(self.temp_root.clone());
         cfg.turn_timeout = Duration::from_secs(20);
         cfg.version_timeout = Duration::from_secs(10);

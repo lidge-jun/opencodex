@@ -7,6 +7,7 @@ use super::{PendingKind, TurnState};
 use crate::options::{
     ModelPhase, current_selection, find_selector, match_value, parse_config_options, prove_model,
 };
+use crate::policy::RESTRICT_LOCAL_BUILTINS;
 use crate::protocol::{
     AcpFailureCode, AcpTerminal, acp_terminal, detect_acp_system_prompt_mode, map_acp_usage,
     session_new_frame, session_resume_frame,
@@ -59,7 +60,7 @@ impl TurnState<'_> {
         {
             let req_id = self.alloc_id();
             let cwd = self.input.workspace_dir.to_string_lossy();
-            let frame = session_resume_frame(&req_id, &sid, &cwd, self.input.delegation_opt_in);
+            let frame = session_resume_frame(&req_id, &sid, &cwd, RESTRICT_LOCAL_BUILTINS);
             writer.write_frame(&frame).await?;
             self.pending = Some((req_id, PendingKind::SessionResume));
             Ok(())
@@ -206,13 +207,7 @@ impl TurnState<'_> {
             None
         };
         let cwd = self.input.workspace_dir.to_string_lossy();
-        let frame = session_new_frame(
-            &id,
-            &cwd,
-            sys,
-            self.system_mode,
-            self.input.delegation_opt_in,
-        );
+        let frame = session_new_frame(&id, &cwd, sys, self.system_mode, RESTRICT_LOCAL_BUILTINS);
         writer.write_frame(&frame).await?;
         self.pending = Some((id, PendingKind::SessionNew));
         Ok(())
