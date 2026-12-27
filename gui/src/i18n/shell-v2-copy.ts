@@ -1,3 +1,4 @@
+import { addProvider5TabCopy, type AddProvider5TabKey } from "./add-provider-5tab-copy";
 import { gettingStartedCopy, type GettingStartedKey } from "./getting-started-copy";
 import { uiShellFixesCopy, type UiShellFixesKey } from "./ui-shell-fixes-copy";
 
@@ -110,11 +111,11 @@ const rows = {
 
 export type ShellV2Key = `shellV2.${keyof typeof rows}`;
 
-export function shellV2Copy(locale: Locale): Record<ShellV2Key | GettingStartedKey | UiShellFixesKey, string> {
+export function shellV2Copy(locale: Locale): Record<ShellV2Key | GettingStartedKey | UiShellFixesKey | AddProvider5TabKey, string> {
   const index = locales.indexOf(locale);
   const own = Object.fromEntries(
     Object.entries(rows).map(([key, row]) => [`shellV2.${key}`, row[index]!]),
   ) as Record<ShellV2Key, string>;
-  // Home's hide/restore copy and UI shell fixes copy ride along, so the per-locale catalogs stay untouched.
-  return { ...own, ...gettingStartedCopy(locale), ...uiShellFixesCopy(locale) };
+  // Home's hide/restore copy, UI shell fixes copy, and AddProviderModal 5-tab copy ride along, so the 12 catalogs stay untouched.
+  return { ...own, ...gettingStartedCopy(locale), ...uiShellFixesCopy(locale), ...addProvider5TabCopy(locale) };
 }

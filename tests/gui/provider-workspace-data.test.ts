@@ -38,7 +38,6 @@ import {
   noteNeedsReveal,
   matchesCatalogQuery,
   sortCatalogMatches,
-  filterAccountRows,
   dropPresetsCoveredByAccounts,
   type CatalogPreset,
 } from "../../gui/src/components/provider-catalog/provider-presets";
@@ -553,23 +552,28 @@ describe("add-provider catalog presets (WP050a)", () => {
     expect(presetTier(preset({ id: "xai", auth: "oauth" }))).toBe("paid");
   });
 
-  test("bucketPresets partitions all four catalog tabs preserving input order", () => {
+  test("bucketPresets partitions all five catalog tabs preserving input order and keeps OAuth out of Paid API", () => {
     const rows = [
       preset({ id: "venice" }),
+      preset({ id: "claude-cli", adapter: "claude-cli", keyOptional: true }),
+      preset({ id: "cursor-acp", adapter: "cursor-acp", keyOptional: true }),
       preset({ id: "openai", adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", auth: "forward" }),
+      preset({ id: "xai", auth: "oauth", oauthProvider: "xai" }),
+      preset({ id: "kimi-responses", adapter: "openai-responses", auth: "oauth", oauthProvider: "kimi" }),
       preset({ id: "nvidia", freeTier: true }),
       preset({ id: "groq" }),
       preset({ id: "ollama", auth: "local", baseUrl: "http://localhost:11434/v1" }),
       preset({ id: "vllm", baseUrl: "http://127.0.0.1:8000/v1" }),
     ];
     const buckets = bucketPresets(rows);
-    expect(buckets.accounts.map(p => p.id)).toEqual(["openai"]);
+    expect(buckets.acp.map(p => p.id)).toEqual(["claude-cli", "cursor-acp"]);
+    expect(buckets.accounts.map(p => p.id)).toEqual(["openai", "xai", "kimi-responses"]);
     expect(buckets.free.map(p => p.id)).toEqual(["nvidia"]);
     expect(buckets.paid.map(p => p.id)).toEqual(["venice", "groq"]);
     // The Local tab is a catalog-only split: a loopback base URL alone is enough, and a
     // local row must not also appear under Free even though `presetTier` still calls it free.
     expect(buckets.local.map(p => p.id)).toEqual(["ollama", "vllm"]);
-    expect(presetTier(rows[4]!)).toBe("free");
+    expect(presetTier(rows[8]!)).toBe("free");
   });
 
   // A forward guard, not a live case: `isAccountProvider` requires the exact ChatGPT base
@@ -642,18 +646,6 @@ describe("add-provider catalog presets (WP050a)", () => {
     expect(sortCatalogMatches(rows, "groq").map(p => p.id)).toEqual(["groq", "groq-cloud", "xyz"]);
     // An empty query is browse mode: the caller's order is returned untouched.
     expect(sortCatalogMatches(rows, "").map(p => p.id)).toEqual(["groq-cloud", "xyz", "groq"]);
-  });
-
-  test("a login in flight survives a query that does not match it", () => {
-    const rows = [
-      { id: "cursor", label: "Cursor" },
-      { id: "anthropic", label: "Anthropic (Claude)" },
-    ];
-    expect(filterAccountRows(rows, "claude").map(r => r.id)).toEqual(["anthropic"]);
-    // The busy row owns the authorization URL and the paste field; unmounting it
-    // mid-login throws away what the user is in the middle of doing.
-    expect(filterAccountRows(rows, "claude", "cursor").map(r => r.id)).toEqual(["cursor", "anthropic"]);
-    expect(filterAccountRows(rows, "").map(r => r.id)).toEqual(["cursor", "anthropic"]);
   });
 
   test("a provider that already has a login row is not also listed as a preset", () => {
