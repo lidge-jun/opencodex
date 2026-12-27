@@ -138,6 +138,13 @@ describe("reset session notice", () => {
     expect(host.querySelector("form")).toBeNull();
   });
 
+  test("a dashboard hosted apart from its proxy tunnels to the proxy, not to the dashboard host", async () => {
+    open("http://dashboard.example.test/");
+    configureApiTargets(standaloneApiTargets("http://proxy.example.test:10100"));
+    await render(<Notice pairing={{ state: "open", origin: ORIGIN }} />);
+    expect(commands()[0]).toBe("ssh -L 10100:127.0.0.1:10100 proxy.example.test");
+  });
+
   test("a proxy on ::1 gets a tunnel to ::1, quoted for zsh", async () => {
     open("http://192.0.2.10:10100/");
     await render(<Notice pairing={{ state: "open", origin: "http://[::1]:10100" }} />);

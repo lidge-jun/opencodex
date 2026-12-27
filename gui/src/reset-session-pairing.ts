@@ -51,8 +51,9 @@ export function sshForwardCommand(origin: string): string | null {
   const url = new URL(origin);
   if (!LOOPBACK_HOSTS.has(url.hostname)) return null;
   const port = url.port || (url.protocol === "https:" ? "443" : "80");
-  const page = window.location.hostname;
-  const server = LOOPBACK_HOSTS.has(page) || !PLAIN_HOST.test(page) ? "<server>" : page.replace(/^\[|\]$/g, "");
+  // The proxy may run on another host than the one that serves this page.
+  const host = new URL(captureApiTarget("shared").origin).hostname;
+  const server = LOOPBACK_HOSTS.has(host) || !PLAIN_HOST.test(host) ? "<server>" : host.replace(/^\[|\]$/g, "");
   // A proxy on ::1 does not answer on 127.0.0.1. The quotes keep zsh from reading [::1] as a file pattern.
   const forward = url.hostname === "[::1]" ? '"' + port + ":[::1]:" + port + '"' : port + ":127.0.0.1:" + port;
   return "ssh -L " + forward + " " + server;
