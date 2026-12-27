@@ -3,13 +3,14 @@ import { Window } from "happy-dom";
 import { act, useEffect } from "react";
 import type { Root } from "react-dom/client";
 import { useJsonConfigEditor, type Config } from "../src/hooks/useJsonConfigEditor";
-import { configureApiTargets } from "../src/api";
+import { configureApiTargets, resetApiAuthFetchForTests } from "../src/api";
 import { standaloneApiTargets } from "../src/api-targets";
 
 const originalFetch = globalThis.fetch;
 const originalDocument = globalThis.document;
 const originalWindow = globalThis.window;
 const originalNavigator = globalThis.navigator;
+const originalAct = Object.getOwnPropertyDescriptor(globalThis, "IS_REACT_ACT_ENVIRONMENT");
 
 const config: Config = {
   port: 10100,
@@ -111,6 +112,10 @@ beforeEach(() => {
 
 afterEach(async () => {
   if (root) await act(async () => { root?.unmount(); });
+  // A bare GUI suite shares the target registry with subsequent modal tests.
+  resetApiAuthFetchForTests();
+  if (originalAct) Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", originalAct);
+  else Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
   await testWindow.happyDOM?.close?.();
   Object.defineProperties(globalThis, {
     document: { configurable: true, value: originalDocument },

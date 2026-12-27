@@ -39,7 +39,7 @@ const ACCOUNTS = [
 ];
 
 async function mountPanel(onRefreshQuota?: (name: string) => Promise<boolean>,
-  retryReset?: (name: string) => Promise<void>, accounts = ACCOUNTS, resetOnly = false, onPauseAccount?: (...args: unknown[]) => void): Promise<HTMLElement> {
+  retryReset?: (name: string) => Promise<void>, accounts = ACCOUNTS, retryKind: "reset" | "active" | "pause" = "pause", onPauseAccount?: (...args: unknown[]) => void): Promise<HTMLElement> {
   const host = testWindow.document.createElement("div");
   testWindow.document.body.appendChild(host as never);
   const { createRoot } = await import("react-dom/client");
@@ -55,7 +55,7 @@ async function mountPanel(onRefreshQuota?: (name: string) => Promise<boolean>,
     onAddApiKey: async () => {},
     onEditAlias: async () => {},
     ...(onRefreshQuota ? { onRefreshQuota } : {}),
-    ...(retryReset ? { pendingAffinityResets: { anthropic: { accountId: "account-2", kind: resetOnly ? "reset" : "pause" } }, onRetryAffinityReset: retryReset } : {}),
+    ...(retryReset ? { pendingAffinityResets: { anthropic: { accountId: "account-2", kind: retryKind, ...(retryKind === "pause" ? { paused: true } : {}) } }, onRetryAffinityReset: retryReset } : {}),
   } as unknown as Parameters<typeof ProviderAuthPanel>[0]["authHandlers"];
   await act(async () => {
     const root = createRoot(host);
@@ -122,13 +122,15 @@ test("the refresh control renders above the account quota table", async () => {
 
 test("an affinity-reset retry remains actionable when the account is already active", async () => {
   const calls: string[] = [];
-  const host = await mountPanel(undefined, async provider => { calls.push(provider); });
+  const host = await mountPanel(undefined, async provider => { calls.push(provider); }, ACCOUNTS, "active");
   const alert = host.querySelector('[role="alert"]');
   expect(alert?.textContent).toContain("The account change was saved");
   const retry = alert?.querySelector<HTMLButtonElement>("button");
-  expect(retry?.textContent).toBe("Retry");
+  expect(retry?.textContent).toBe("Reset all session bindings");
   expect(retry?.disabled).toBe(false);
   await act(async () => { retry!.click(); await flush(); });
+  expect(calls).toEqual([]);
+  await act(async () => acceptActionDialog(document));
   expect(calls).toEqual(["anthropic"]);
 });
 
@@ -136,9 +138,11 @@ test("a provider-wide reset retry remains actionable after the last account is d
   const calls: string[] = [];
   const host = await mountPanel(undefined, async provider => { calls.push(provider); }, []);
   const retry = host.querySelector<HTMLButtonElement>('[role="alert"] button');
-  expect(retry?.textContent).toBe("Retry");
+  expect(retry?.textContent).toBe("Reset all session bindings");
   expect(retry?.disabled).toBe(false);
   await act(async () => { retry!.click(); await flush(); });
+  expect(calls).toEqual([]);
+  await act(async () => acceptActionDialog(document));
   expect(calls).toEqual(["anthropic"]);
 });
 
@@ -178,7 +182,7 @@ test("a failed refresh is reported, not swallowed", async () => {
 
 test("each provider-wide retry discloses newly formed bindings and requires fresh consent", async () => {
   const calls: string[] = [];
-  const host = await mountPanel(undefined, async provider => { calls.push(provider); }, ACCOUNTS, true);
+  const host = await mountPanel(undefined, async provider => { calls.push(provider); }, ACCOUNTS, "reset");
   const retry = host.querySelector<HTMLButtonElement>('[role="alert"] button')!;
   expect(retry.textContent).toBe("Reset all session bindings");
   for (const consent of [false, true, false]) {
@@ -192,11 +196,40 @@ test("each provider-wide retry discloses newly formed bindings and requires fres
 test("the Anthropic row exposes guarded and manual resume separately only while paused", async () => {
   const calls: unknown[][] = [];
   const accounts = ACCOUNTS.map((a, i) => ({ ...a, paused: i === 0 }));
-  const host = await mountPanel(undefined, undefined, accounts, false, (...args) => calls.push(args));
+  const host = await mountPanel(undefined, undefined, accounts, "pause", (...args) => calls.push(args));
   const buttons = [...host.querySelectorAll("button")];
   const guarded = buttons.filter(b => b.textContent === "Resume if healthy");
   expect(guarded).toHaveLength(1);
   await act(async () => guarded[0]!.click());
   await act(async () => buttons.find(b => b.textContent === "Resume")!.click());
   expect(calls).toEqual([["anthropic", accounts[0], false, "ifHealthy"], ["anthropic", accounts[0], false]]);
+});
+
+test.each(["active", "pause"] as const)("a missing %s retry target requires fresh provider reset consent", async kind => {
+  const calls: string[] = [];
+  const host = await mountPanel(undefined, async provider => { calls.push(provider); }, ACCOUNTS.slice(0, 1), kind);
+  const retry = host.querySelector<HTMLButtonElement>('[role="alert"] button')!;
+  await act(async () => retry.click());
+  expect(calls).toEqual([]);
+  expect(document.querySelector("dialog")?.textContent).toContain("including any created since the last attempt");
+  await act(async () => dismissActionDialog(document));
+  await act(async () => retry.click());
+  expect(calls).toEqual([]);
+  await act(async () => acceptActionDialog(document));
+  expect(calls).toEqual(["anthropic"]);
+});
+
+test("a pause replay discloses both the account operation and provider reset before dispatch", async () => {
+  const calls: string[] = [];
+  const host = await mountPanel(undefined, async provider => { calls.push(provider); }, ACCOUNTS, "pause");
+  const retry = host.querySelector<HTMLButtonElement>('[role="alert"] button')!;
+  await act(async () => retry.click());
+  const warning = document.querySelector("dialog")?.textContent;
+  expect(warning).toContain("Pause");
+  expect(warning).toContain("including any created since the last attempt");
+  await act(async () => dismissActionDialog(document));
+  expect(calls).toEqual([]);
+  await act(async () => retry.click());
+  await act(async () => acceptActionDialog(document));
+  expect(calls).toEqual(["anthropic"]);
 });

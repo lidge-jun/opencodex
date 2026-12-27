@@ -231,15 +231,26 @@ export default function ProviderAuthPanel({
   // The panel's render owns the target for its own import action.
   const renderCapture = useRenderTargetCapture(apiBase, targetKey);
   const pendingReset = authHandlers?.pendingAffinityResets?.[item.name];
-  const resetOnly = pendingReset?.kind === "reset";
+  // A missing account in a ready roster falls back to /affinity-reset.
+  // Replaying a pause or manual selection also resets provider-wide affinity.
+  const retryAccount = pendingReset && accounts.find(row => row.id === pendingReset.accountId);
+  const resetOnly = pendingReset?.kind === "reset" || (!retryAccount && accountLoadState === "ready");
+  const replayAction = pendingReset?.kind === "pause"
+    ? t(pendingReset.paused ? "codexAuth.pause" : "codexAuth.resume")
+    : pendingReset?.kind === "active" && !retryAccount?.paused && !retryAccount?.needsReauth
+      ? t("prov.accountSwitchTitle") : null;
+  const replay = retryAccount && replayAction
+    ? `${replayAction} — ${oauthAccountDisplayLabel(accounts, retryAccount, t)}` : null;
+  const requiresReset = resetOnly || replay !== null;
   const resetDialog = useRef<AbortController | null>(null);
-  useLayoutEffect(() => () => { resetDialog.current?.abort(); }, [pendingReset, item.name, renderCapture]);
+  useLayoutEffect(() => () => { resetDialog.current?.abort(); }, [pendingReset, item.name, renderCapture, resetOnly, replay]);
   const retryReset = async () => {
-    if (resetOnly) {
+    if (requiresReset) {
       const dialog = new AbortController();
       resetDialog.current?.abort();
       resetDialog.current = dialog;
-      const consent = await confirmAction({ message: t("accountsV2.resetAsk", { provider: item.name }),
+      const warning = t("accountsV2.resetAsk", { provider: item.name });
+      const consent = await confirmAction({ message: replay ? replay + "\n\n" + warning : warning,
         confirmLabel: t("accountsV2.resetAll"), signal: dialog.signal, tone: "danger" });
       if (!consent || dialog.signal.aborted || !isApiTargetCaptureCurrent(renderCapture)) return;
     }
@@ -668,7 +679,7 @@ export default function ProviderAuthPanel({
                 <span>{t("prov.affinityResetPending")}</span>
                 {authHandlers.onRetryAffinityReset && <button type="button" className="btn btn-ghost btn-sm"
                   disabled={Boolean(switchingAccountId || pausingAccountId)}
-                  onClick={() => void retryReset()}>{t(resetOnly ? "accountsV2.resetAll" : "common.retry")}</button>}
+                  onClick={() => void retryReset()}>{t(requiresReset ? "accountsV2.resetAll" : "common.retry")}</button>}
               </div>
             )}
             {accountLoadState === "loading" && accounts.length === 0 && (

@@ -13,6 +13,7 @@ let root: Root;
 let host: HTMLElement;
 let calls: { path: string; body?: Record<string, unknown> }[];
 let reply: (path: string, body?: Record<string, unknown>) => Response | Promise<Response>;
+let identity: { upstreamAccountKey: string; email: string };
 let paused: boolean;
 let reloadFails: boolean;
 
@@ -49,6 +50,7 @@ beforeEach(async () => {
   win = new Window({ url: "http://localhost/" });
   win.localStorage.setItem("ocx-lang", "en");
   calls = [];
+  identity = { upstreamAccountKey: "one", email: "Team" };
   paused = true;
   reloadFails = false;
   reply = () => Response.json({}, { status: 404 });
@@ -58,7 +60,7 @@ beforeEach(async () => {
     if (path === "/accounts" || path === "/accounts/refresh") {
       if (reloadFails) return new Response(null, { status: 503 });
       return Response.json({ accounts: ["__main__", stored].map((id, index) => ({
-        id, isMain: !index, email: index ? "Team" : "Desktop", paused, hasCredential: true, quota: null,
+        id, isMain: !index, ...(index ? identity : { email: "Desktop" }), paused, hasCredential: true, quota: null,
       })) });
     }
     if (path === "/active") return Response.json({ activeCodexAccountId: null, autoSwitchThreshold: 85 });
@@ -121,6 +123,7 @@ test.each([stored, "__main__"])("remaining quota for %s is read on demand, confi
   expect(actionDialogOpen(document)).toBe(true);
   if (id === "__main__") {
     expect(document.querySelector("dialog")?.textContent).toContain("quota lock");
+    expect(document.querySelector("dialog")?.textContent).toContain("sign-in slot");
     expect(details.textContent).not.toContain("Quota history");
   }
   await answer(false);
@@ -157,6 +160,7 @@ test("preservation keeps bindings by default and never replays an uncertain rele
   await click(button("Preserve signed-in quota"));
   expect(calls[1]).toEqual({ path: preserve, body: { enabled: true, applyToBound: false } });
   await click(button("Release existing bindings"));
+  expect(document.querySelector("dialog")?.textContent).toContain("when you confirm");
   await answer(true);
   expect(host.textContent).toContain("release could not be confirmed");
   await click(button("Retry", host.querySelector(".codex-auth-advanced")!));
@@ -272,4 +276,53 @@ test("a roster update during save feedback reconciles the live policy and pin", 
   expect(button("Preserve signed-in quota").getAttribute("aria-checked")).toBe("false");
   expect(host.textContent).toContain("Pin: Team");
   expect(host.textContent).not.toContain("Release existing bindings");
+});
+
+test.each(["Preserve signed-in quota", "Release existing bindings"])("%s retains focus through write and background reconciliation", async label => {
+  let enabled = true;
+  reply = () => Response.json(policy(enabled));
+  await click(host.querySelector(".codex-auth-advanced__toggle")!);
+  const control = button(label);
+  control.focus();
+  let settle!: (r: Response) => void;
+  reply = (_path, body) => {
+    if (!body) return new Promise(resolve => { settle = resolve; });
+    enabled = body.enabled === true;
+    return Response.json({ ...policy(enabled), bindings: body.applyToBound ? "released-for-next-request" : "retained" });
+  };
+  await click(control);
+  if (actionDialogOpen(document)) await answer(true);
+  expect(document.activeElement === control).toBe(true);
+  expect(control.getAttribute("aria-busy")).toBe("true");
+  await click(control);
+  expect(actionDialogOpen(document)).toBe(false);
+  expect(calls.filter(c => c.body)).toHaveLength(1);
+  await act(async () => settle(Response.json(policy(enabled))));
+  expect(document.activeElement === control).toBe(true);
+  await click(host.querySelector(".codex-auth-actions-row button:last-child")!);
+  expect(document.activeElement === control).toBe(true);
+  const outside = host.querySelector<HTMLButtonElement>(".codex-auth-advanced__toggle")!;
+  outside.focus();
+  await act(async () => settle(Response.json(policy(enabled))));
+  expect(document.activeElement === outside).toBe(true);
+});
+
+test.each(["email", "upstreamAccountKey"] as const)("guarded resume feedback expires when the slot changes %s", async field => {
+  reply = () => Response.json({ code: "resume_refused", reason: "usage_read_failed" }, { status: 409 });
+  await click(button("Resume if healthy"));
+  const refresh = () => click(host.querySelector<HTMLButtonElement>(".codex-auth-actions-row button:last-child")!);
+  await refresh();
+  expect(host.textContent).toContain("Usage could not be verified");
+  identity = { ...identity, [field]: "two" };
+  await refresh();
+  expect(host.textContent).not.toContain("Usage could not be verified");
+});
+
+test("a delayed guarded resume cannot publish a notice against a replacement in the same slot", async () => {
+  let settle!: (response: Response) => void;
+  reply = () => new Promise(resolve => { settle = resolve; });
+  await click(button("Resume if healthy"));
+  identity = { ...identity, upstreamAccountKey: "two" };
+  await act(async () => settle(Response.json({ ok: true, id: stored, paused: false })));
+  expect(host.textContent).not.toContain("Team is available to the pool again");
 });

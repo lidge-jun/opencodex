@@ -64,6 +64,7 @@ export function QuotaPolicy({ capture, reload, account, accounts }: Props) {
   const [error, setError] = useState<TKey>();
   const [saved, setSaved] = useState<{ refreshed: boolean; release: boolean; releasedPin: boolean }>();
   const [busy, setBusy] = useState(false);
+  const [reading, setReading] = useState(true);
   const [revision, setRevision] = useState(0);
   const source = account ?? accounts;
   const [snapshot, setSnapshot] = useState(source);
@@ -73,7 +74,7 @@ export function QuotaPolicy({ capture, reload, account, accounts }: Props) {
     setSnapshot(source);
     if (!error && (!account || account.useRemainingQuota !== undefined && account.useRemainingQuota !== policy?.enabled)) {
       setRevision(value => value + 1);
-      setPolicy(undefined);
+      setReading(true);
     }
   }
   useEffect(() => {
@@ -92,20 +93,26 @@ export function QuotaPolicy({ capture, reload, account, accounts }: Props) {
     const signal = scope.current!.signal;
     const current = () => !signal.aborted && isApiTargetCaptureCurrent(capture);
     void quotaRequest(capture, id ? path + "?id=" + encodeURIComponent(id) : path, signal).then(data => {
-      if (current()) setPolicy(id ? parseRemaining(data, id) : parsePreservation(data, false));
+      if (!current()) return;
+      setPolicy(id ? parseRemaining(data, id) : parsePreservation(data, false));
+      setReading(false);
     }).catch(reason => {
-      if (current()) setError(reason instanceof QuotaConflict ? "accountsV2.conflict" : "accountsV2.loadError");
+      if (!current()) return;
+      setPolicy(undefined);
+      setReading(false);
+      setError(reason instanceof QuotaConflict ? "accountsV2.conflict" : "accountsV2.loadError");
     });
   }, [capture, path, id, revision]);
 
   const update = async (enabled: boolean, release = false) => {
     const signal = scope.current!.signal;
     const current = () => !signal.aborted && isApiTargetCaptureCurrent(capture);
-    if (!policy || writing.current || !current()) return;
+    if (!policy || reading || busy || writing.current || !current()) return;
     writing.current = true;
     try {
       if (release || (account && enabled)) {
-        const message = account ? t("accountsV2.remainingAsk", { name: account.alias ?? account.email }) + "\n\n" + hint
+        const message = account ? (account.isMain ? t("accountsV2.remainingSlotAsk")
+          : t("accountsV2.remainingAsk", { name: account.alias ?? account.email })) + "\n\n" + hint
           : t("accountsV2.releaseAsk");
         if (!await confirmAction({ message, signal, confirmLabel: release ? t("accountsV2.release") : label,
           tone: release ? "danger" : "default" }) || !current()) return;
@@ -141,7 +148,7 @@ export function QuotaPolicy({ capture, reload, account, accounts }: Props) {
       <div className="flex w-full min-w-0 flex-col gap-1 text-[13px] leading-5 [overflow-wrap:anywhere]">
         <div className="flex items-center justify-between gap-3">
           <strong className="font-medium">{label}</strong>
-          {policy && <Switch on={policy.enabled} busy={busy} label={account ? `${label} — ${account.alias ?? account.email}` : label}
+          {policy && <Switch on={policy.enabled} busy={busy || reading} label={account ? `${label} — ${account.alias ?? account.email}` : label}
             describedBy={hintId} onClick={() => void update(!policy.enabled)} />}
         </div>
         <div className="text-fg-muted" id={hintId}>{hint}</div>
@@ -151,21 +158,22 @@ export function QuotaPolicy({ capture, reload, account, accounts }: Props) {
             accounts: preview.affectedAccountIds.map(name).join(", "), next: name(preview.nextAccountId), pin: name(preview.pinnedAccountId),
           })}</div>
           {preview.priorityFailbackEnabled && <div className="text-fg-muted">{t("accountsV2.failback")}</div>}
-          {preview.enabled && <button type="button" className="btn btn-ghost btn-sm self-start" disabled={busy}
+          {preview.enabled && <button type="button" className="btn btn-ghost btn-sm self-start" aria-disabled={busy || reading} aria-busy={busy || reading}
             onClick={() => void update(true, true)}>{t("accountsV2.release")}</button>}
         </>}
         {saved && <span role="status" className={saved.refreshed ? "text-success" : "text-warning"}>
-          {t("pws.orRouting.savedShort")} {!account && t(saved.release ? "accountsV2.released" : "accountsV2.retained")}
+          {t("pws.orRouting.savedShort")}{!account && <> · {t(saved.release ? "accountsV2.released" : "accountsV2.retained")}</>}
           {saved.releasedPin && <> {t("accountsV2.unpinDone")}</>}
           {!saved.refreshed && <> {t("pws.accountsLoadFailed")}</>}
         </span>}
         {error ? <div role="alert" className="flex flex-wrap items-center gap-2 text-danger">
           {t(error)}
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => {
+            setReading(true);
             setError(undefined);
             setRevision(value => value + 1);
           }}>{t("common.retry")}</button>
-        </div> : (!policy || busy) && <span role="status">{t(busy ? "common.saving" : "common.loading")}</span>}
+        </div> : (reading || busy) && <span role="status">{t(busy ? "common.saving" : "common.loading")}</span>}
       </div>
     </div>
   );

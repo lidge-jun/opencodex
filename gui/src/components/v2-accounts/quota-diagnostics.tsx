@@ -38,9 +38,15 @@ function windowUsage(data: Record<string, unknown>) {
 
 function history(data: Record<string, unknown>, id: string) {
   check(data.accountId === id && Array.isArray(data.observations) && data.observations.length <= 200);
+  // Two observations from the same source can land in one millisecond.
+  const occurrences = new Map<string, number>();
   const samples = data.observations.map((item: unknown) => {
     check(record(item) && Array.isArray(item.windows) && item.windows.length);
-    return { ...reading(item), windows: item.windows.map((entry: unknown) => {
+    const sample = reading(item);
+    const stamp = `${sample.source}:${sample.at}`;
+    const occurrence = occurrences.get(stamp) ?? 0;
+    occurrences.set(stamp, occurrence + 1);
+    return { ...sample, key: `${stamp}:${occurrence}`, windows: item.windows.map((entry: unknown) => {
       check(record(entry) && (entry.family === "account" || entry.family === "spark"));
       return { ...windowUsage(entry), spark: entry.family === "spark", label: period(entry.window) };
     }) };
@@ -115,9 +121,9 @@ function Readings({ capture, account, accounts }: Props) {
         })}</div>)}
         {value.samples.length > 0 && <ol className="m-0 max-h-64 list-none divide-y divide-line overflow-y-auto p-0 tabular-nums"
           tabIndex={0} aria-label={t("accountsV2.history")}>
-          {value.samples.map((sample, index) => <li className="py-2" key={index}>
+          {value.samples.map(sample => <li className="py-2" key={sample.key}>
             <div className="font-medium text-fg">{format.format(sample.at)} · <code>{sample.source}</code></div>
-            {sample.windows.map((window, i) => <div key={i} className="flex flex-wrap justify-between gap-x-3">
+            {sample.windows.map(window => <div key={`${window.spark}:${window.label}`} className="flex flex-wrap justify-between gap-x-3">
               <span>{window.spark && <><code>spark</code> · </>}{t(window.label)}</span>{usage(window)}
             </div>)}
           </li>)}
@@ -152,7 +158,7 @@ export function QuotaDiagnostics(props: Props) {
   return (
     <div className={props.account ? "acc-setting" : "px-4 py-2"}>
       <div className="w-full min-w-0 text-[13px] leading-5">
-        <button type="button" className="ui-v2 flex min-h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-md font-medium text-fg hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-highlight"
+        <button type="button" className="ui-v2 flex min-h-[var(--ocx-control-h)] w-full cursor-pointer items-center justify-between gap-2 rounded-md font-medium text-fg hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-highlight"
           aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
           {t(props.account ? "accountsV2.history" : "accountsV2.windows")}
           <IconChevron width={14} className={open ? "rotate-90" : ""} aria-hidden="true" />
