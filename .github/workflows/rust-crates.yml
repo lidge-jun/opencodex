@@ -240,6 +240,11 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # The harness runs both engines in a network namespace without a way out and refuses to start without
+      # one. Ubuntu's AppArmor keeps ordinary users from using one. The machine is discarded after the job.
+      - name: Allow network namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       # The host records the commit it was built from, and the harness refuses any other build.
       - name: Build ocx-host
         env:

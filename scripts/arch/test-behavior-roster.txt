@@ -2955,6 +2955,7 @@
 1	a connected client with its own home starts beside an attested owner on an explicit port
 1	a connected tunnel stops relaying when another PID takes its port
 1	a connection generation whose proof does not bind it to this nonce and key is ignored
+2	a connection probe whose guard is lost to %s has ended before its folder is removed
 1	a connection replaced during model fetch stops route writes and withdraws the old receipt digest
 1	a consistently absent login item is disabled only for a verified live Desktop
 1	a consumed manual choice stays consumed across successive policy edits
@@ -3367,6 +3368,7 @@
 1	a late UUID-only replacement cannot receive the sender's refusal attribution
 1	a late continuation cannot rescue an expired tool wait
 1	a late desktop claim stops a supervised connected-client start before publication
+1	a late exit, a crash and a process that survives SIGKILL fail
 1	a late local refusal keeps its provenance through the retained-compaction lease wrapper
 1	a late orphan surfaced by the WRITER still maps to 409, never to absent
 1	a late package failure uses the child's exit and dashboard stop reason
@@ -4359,6 +4361,7 @@
 1	a startup split with one failed child leaves no unowned parent copy
 1	a state change during the unattended inspection is unknown
 1	a steering failure cannot close an already submitted explicit continuation
+1	a stop failure does not hide the failure before it
 1	a stop that leaves the client alive refuses a replacement
 1	a stop triggered by failure diagnostics leaves admission closed
 1	a stopped candidate whose exit never arrives blocks the round instead of starting another tunnel
@@ -30776,6 +30779,8 @@
 1	the command exits non-zero and writes nothing for the real home or port 10100
 1	the output directory cannot be real state, reached directly or through a link
 1	unclear arguments are refused
+# captured responses
+1	the bytes are kept as they arrived, also where they are not valid UTF-8
 # captured static catalog policy reuse
 1	a captured static catalog resolves provider policy once, not once per model row
 # carried assignments keep their original bytes
@@ -37519,6 +37524,8 @@
 # engine
 1	a manual request carries ignoreActivity onto the job and its runner
 1	an automatic request drops it, and a request without it leaves the job document unchanged
+# engine environment
+1	secrets in the harness's environment do not reach the engine or its parent
 # ensure desired-state races
 1	Grok disabled during catalog fetch cannot be reinjected by ensure
 1	live-proxy OFF→ON uses the current ON snapshot instead of stripping
@@ -49996,6 +50003,7 @@
 6	%s is refused as a form and as a path
 16	%s is reported
 1	an engine import behind another harness file is reported
+1	the runner reaches nothing outside the harness
 1	the schemas and the loader reach nothing outside the harness
 # parity harness: a suite
 1	a ledger entry must fit its cases
@@ -51859,6 +51867,31 @@
 # process control helpers
 1	reports a clearly invalid pid as exited
 1	reports the current process as alive
+# process identity
+1	a recycled PID is told apart by its start time
+1	descendants are found through ended parents, and only below the root
+1	no signal reaches the process that took over a PID
+1	ps and /proc describe this process alike
+# process tree teardown
+1	a child that ignores SIGTERM fails even when it ends by itself in time
+1	a clean engine is reported with its exit status
+1	a crash during startup is reported at once with the exit status and the log
+1	a folder that cannot be removed does not hide the shutdown failure
+1	a folder that took the place of the removed one stays when the harness is killed
+1	a grandchild that ignores SIGTERM in its own session and environment fails and is gone afterwards
+1	a grandchild that outlives the engine but obeys SIGTERM is recorded
+1	a missing program is reported as a start failure
+1	a process that lives on after its first thread has ended is killed and fails
+1	a stop that arrives while the supervisor is ending still ends the tree
+2	a supervisor lost to %s fails and also its escaped processes are ended
+1	an engine may signal its own process group
+1	an engine that crashes while it shuts down fails and keeps its report
+1	an engine that ends before it is stopped fails and leaves no files
+1	an engine that ignores SIGTERM fails and is gone afterwards
+1	an engine without a SIGTERM handler is reported with the signal
+1	the harness process does not adopt orphans itself
+1	the supervisor ends the tree when its guard is lost, and the stop fails
+2	the tree and its folders are gone when the harness is killed %s
 # process utility invocation source guards
 1	pins every Darwin ps invocation to the system binary
 # process-wide selection commit gate and cancellation fence
@@ -53074,6 +53107,23 @@
 1	nonexistent dir → logs warn, no throw
 # pruneOldArtifacts > count
 1	maxFiles → oldest deleted until under limit
+# public network
+1	a certificate check that loses its probe fails the run and keeps the comparison
+1	a computer that is only offline is not taken for a namespace
+1	a results file that cannot be written does not hide the result
+1	an engine in the namespace serves loopback and cannot reach a public address
+1	an engine is refused where a public address answers in spite of the namespace
+1	an engine is refused where the public network is reachable
+1	only a refusal by the kernel counts as blocked
+1	only a refused certificate shows that the authority made the difference
+1	the TypeScript engine starts there without touching a Codex home
+1	the custom certificate authority check gives a definite answer
+1	the device of every route is read
+# public network > a run with an unclean shutdown
+1	keeps the comparison and turns a pass into a failure
+1	of an engine that never became ready is recorded
+1	of an upstream that never became ready is recorded
+1	still reports a stale binary as stale
 # public port selection avoids the loopback port
 1	an explicit preference for the reserved port is refused rather than taken
 1	an unreserved preference is still honored
@@ -61297,6 +61347,9 @@
 1	the default-home authority wins over an older active-home mirror
 # the OAuth dispatch boundary
 1	a provider-scoped transport selected at dispatch receives the fresh-connection policy
+# the R07A gate
+2	%s keeps the connection open until the gate is released
+1	the client releases it when the whole text has arrived
 # the Responses WebSocket handshake
 1	opens for a configured key
 1	the upgrade payload carries the resolved admission
@@ -62279,6 +62332,7 @@
 1	a process the harness leaves behind cannot write to the log
 1	each failure fails the script and still leaves the whole report
 1	neither the script nor the harness follows a GIT_DIR to another repository
+1	only the flag lets the harness run with the public network in reach
 1	the runner reads no workflow command from what the harness prints
 1	wrong arguments run nothing
 # the seam (src/server/link-turn.ts)
@@ -62474,6 +62528,20 @@
 5	accepts %s
 1	another command's synopsis does not count
 7	rejects %s
+# the user's own OpenCodex
+1	a process cannot be started with a real home
+1	an upstream on port 10100 is refused without a request
+1	port 10100 is not used when the kernel offers it as a free port
+1	port 10100 is refused before anything is created
+1	the user's own homes are refused, also through a link
+# the user's own OpenCodex > a home behind a link
+1	is not created inside the user's state
+1	is refused when '..' after the link leads into the user's state
+1	is refused when a link of the user leads to it, even if it does not exist yet
+1	is refused when it ends in a space that the engine would cut off
+1	is refused when the user's state cannot be located
+1	is refused when this run did not create it
+1	is started with the path that was checked
 # the version on record is cleared before a check or an update
 1	a check clears it before it asks, and asks nothing when that fails
 1	a check that gets no answer leaves no version on record, also for a link never marked as an ocx-child
