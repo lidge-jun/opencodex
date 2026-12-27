@@ -78,4 +78,3 @@ describe("spend journal records from a newer build", () => {
     expect(replay.snapshot("pool", "P")).toMatchObject({ settled: 60, unresolved: 10 });
   });
 });
-

@@ -3,6 +3,7 @@ import { sanitizeReasoningInputContent } from "../../src/adapters/openai-respons
 import { scrubOcxCompactionItems } from "../../src/adapters/openai-responses/request-strips";
 import { devinAssistantReasoning } from "../../src/adapters/devin/reasoning-signature";
 import { anthropicToResponsesBody, nativeAnthropicProjection } from "../../src/claude/inbound";
+import { responsesJsonToAnthropicMessage, responsesSseToAnthropicSse } from "../../src/claude/outbound";
 import { rewriteOcxCompactionsForNativeReplay } from "../../src/codex/ocx-compaction-history";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import { messagesConversationToIr } from "../../src/protocols/codecs/messages-ir";
@@ -77,6 +78,30 @@ describe("reasoning envelopes from a newer build", () => {
     }
   });
 
+  describe.each([["tagged", () => "f".repeat(64)], ["untagged", undefined]] as const)("Messages output, %s", (_name, tagFor) => {
+    test.each(["visible", ""])("hands the envelope to the client byte-identical: summary %j", async (text) => {
+      for (const signature of futureReasoning) {
+        const summary = text ? [{ type: "summary_text", text }] : [];
+        const item = { type: "reasoning", id: "rs_1", summary, encrypted_content: signature };
+        const json = responsesJsonToAnthropicMessage({ output: [item] }, "m", createTranslatorBudget(), tagFor);
+        expect(json.content).toEqual([{ type: "thinking", thinking: text, signature }]);
+
+        const frames = [
+          { type: "response.output_item.added", output_index: 0, item: { ...item, summary: [], encrypted_content: undefined } },
+          ...(text ? [{ type: "response.reasoning_summary_text.delta", item_id: "rs_1", output_index: 0, summary_index: 0, delta: text }] : []),
+          { type: "response.output_item.done", output_index: 0, item },
+          { type: "response.completed", response: { id: "resp_1", status: "completed", output: [item] } },
+        ].map(data => `event: ${data.type}\ndata: ${JSON.stringify(data)}\n\n`).join("");
+        const stream = await new Response(responsesSseToAnthropicSse(new Response(frames).body!, "m", {
+          translatorBudget: createTranslatorBudget(), nativeReasoningTagFor: tagFor,
+        })).text();
+        const deltas = [...stream.matchAll(/"type":"signature_delta","signature":"([^"]*)"/g)].map(match => match[1]);
+        expect(deltas).toEqual([signature]);
+        expect(stream).not.toContain("ocxr1:");
+      }
+    });
+  });
+
   test("malformed v1 is still rejected", () => {
     expect(() => anthropicToResponsesBody({
       model: "m", messages: [{ role: "assistant", content: [{ type: "thinking", thinking: "x", signature: "ocxr1:not-base64!!!" }] }],
@@ -135,4 +160,3 @@ describe("compaction envelopes from a newer build", () => {
     expect(() => parseRequest({ model: "m", input: [item(value)] })).toThrow("Invalid OpenCodex retained compaction envelope");
   });
 });
-

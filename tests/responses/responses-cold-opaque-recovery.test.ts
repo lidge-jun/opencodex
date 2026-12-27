@@ -94,6 +94,7 @@ test("envelopes from a newer build are relayed verbatim and one rejection does n
     { type: "message", role: "user", content: [{ type: "input_text", text: "continue" }] },
   ];
   const sent: string[] = [];
+  const stored = structuredClone(history);
   globalThis.fetch = (async (_url, init) => { sent.push(String(init?.body)); return sent.length === 1 ? rejected() : success(); }) as typeof fetch;
   expect(await send(history)).toContain("response.completed");
   expect(sent).toHaveLength(2);
@@ -102,6 +103,8 @@ test("envelopes from a newer build are relayed verbatim and one rejection does n
     expect(sent[1]).not.toContain(value);
   }
   expect(sent.join("")).not.toContain("future summary");
+  // Recovery shapes one send. The history the client replays next turn keeps every byte.
+  expect(history).toEqual(stored);
 });
 
 test("repeated explicit rejection is terminal after one rebuild", async () => {

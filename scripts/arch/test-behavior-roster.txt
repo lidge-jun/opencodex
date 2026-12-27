@@ -53194,6 +53194,8 @@
 1	malformed v1 is still rejected
 3	the direct Messages decoder keeps it too: %s
 1	the native Messages projection and the Responses sanitizer leave it in place
+# reasoning envelopes from a newer build > Messages output, %s
+4	hands the envelope to the client byte-identical: summary %j
 # reasoning input content channel
 1	drops a null content channel while keeping the replayable blob
 1	keeps a null content channel on OpenAI-operated destinations
