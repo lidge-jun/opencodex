@@ -15,7 +15,15 @@ export function recognizedUpstreamError(error: { type?: unknown; code?: unknown 
     return { type: clientClass, code: clientClass, httpStatus: CLIENT_ERROR_STATUS[clientClass] };
   }
   // An explicit unknown code must not gain a recognized class from its type or copy.
-  if (code !== undefined && !["rate_limit_exceeded", "rate_limit_error", "server_is_overloaded", "overloaded_error"].includes(code)) return undefined;
+  if (code !== undefined && ![
+    "rate_limit_exceeded", "rate_limit_error",
+    "usage_limit_reached", "usage_limit_exceeded",
+    "server_is_overloaded", "overloaded_error",
+  ].includes(code)) return undefined;
+  if (code === "usage_limit_reached" || code === "usage_limit_exceeded"
+    || (code === undefined && (error.type === "usage_limit_reached" || error.type === "usage_limit_exceeded"))) {
+    return { type: "rate_limit_error", code: code ?? (error.type as string), httpStatus: 429 };
+  }
   if (code === "rate_limit_exceeded" || code === "rate_limit_error"
     || (code === undefined && error.type === "rate_limit_error")) {
     return { type: "rate_limit_error", code: code ?? "rate_limit_exceeded", httpStatus: 429 };
