@@ -408,7 +408,8 @@ ocx provider import-cc-switch --restore
 
 Shows what each provider and account that reports quota has left, one row per account. A provider with no reading
 and no listed account has no row. Where each account has its own quota, an account whose reading is missing or
-failed keeps its row. A `claude-cli` login appears after its first reading.
+failed keeps its row. A `claude-cli` login appears after its first reading, and each named
+profile has its own row. `--refresh` does not read named profiles. Use `POST /api/claude-cli/accounts/refresh-quota` for those.
 
 ```bash
 ocx quota

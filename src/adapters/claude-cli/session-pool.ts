@@ -23,6 +23,7 @@ export interface ClaudeSessionFingerprint {
   systemKey: string;
   toolsKey: string;
   envKey: string;
+  profileName?: string;
 }
 
 export interface ClaudeSessionWorkspace {
@@ -130,7 +131,8 @@ function fingerprintsEqual(a: ClaudeSessionFingerprint, b: ClaudeSessionFingerpr
     && a.thinkingKey === b.thinkingKey
     && a.systemKey === b.systemKey
     && a.toolsKey === b.toolsKey
-    && a.envKey === b.envKey;
+    && a.envKey === b.envKey
+    && (a.profileName ?? "") === (b.profileName ?? "");
 }
 
 function dropLive(entry: KeptClaudeSession): { reaping: Promise<void>; live?: LiveClaudeHandle } {
@@ -177,6 +179,11 @@ function retireKept(entry: KeptClaudeSession, removeWorkspace = true): Promise<v
 export function getClaudeSessionHistory(owner: ClaudeResumeOwner): ClaudeSessionHistory | undefined {
   const session = keptSessions.get(owner.key);
   return !owner.signal.aborted && session?.lifetime === owner.signal ? session.history : undefined;
+}
+
+/** Return the owning profile name of the newest continuity history for tool-result pinning. */
+export function getClaudeSessionProfileName(owner: ClaudeResumeOwner): string | undefined {
+  return getClaudeContinuityHistory(owner)?.fingerprint.profileName;
 }
 
 /** Only the middle entry belongs to a resumable session. The others protect replay. */
@@ -453,6 +460,24 @@ export function keepClaudeSession<TLive extends LiveClaudeHandle>(
     keptSessions.delete(owner.key);
     void retireKept(entry);
   }
+}
+
+/** Retire every kept persistent session of one profile and end its CLI processes. */
+export async function retireClaudeSessionsForProfile(profileName: string): Promise<void> {
+  const retirements: Promise<void>[] = [];
+  for (const pool of [fallbackHistories, detachedHistories]) {
+    for (const [key, entry] of pool) {
+      if (entry.history.fingerprint.profileName === profileName) {
+        forgetCheckpoint(pool, key);
+      }
+    }
+  }
+  for (const [key, entry] of keptSessions) {
+    if (entry.history.fingerprint.profileName !== profileName) continue;
+    keptSessions.delete(key);
+    retirements.push(retireKept(entry));
+  }
+  await Promise.all(retirements);
 }
 
 /** Retire every kept persistent session and await all in-flight retirements. */

@@ -120,6 +120,10 @@ export interface CodingAgentTurnInput {
   emit: (event: AdapterEvent) => void;
   /** Observes accepted CLI result/stderr failures, before client-side error decoration. */
   onCliOutputError?: (message: string, rateLimitResetAt?: number) => void;
+  /** Observes in-band `rate_limit_event` frames emitted by the CLI during a stateless turn. */
+  onRateLimitEvent?: (frame: Record<string, unknown>) => void;
+  /** Observes the started CLI process, which can outlive the turn when it is slow to close. */
+  onChildSpawned?: (child: ChildProcess) => void;
   /** Family-specific headless argument builder (tools disabled, model, reasoning, system prompt). */
   buildArgs: (profile: CodingAgentProviderProfile, parsed: OcxParsedRequest, provider: OcxProviderConfig) => string[];
   /** Family-specific scoped env builder (credential + region switch on top of baseScopedEnv). */
@@ -373,6 +377,8 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
     return;
   }
 
+  input.onChildSpawned?.(child);
+
   // `spawn()` reports launch failures such as ENOENT asynchronously through `error`; they are not
   // reliably thrown by the call above. Subscribe immediately and create the lifecycle promise now,
   // before stdout can end, so neither a fast close nor a launch failure can be missed by the reap step.
@@ -531,6 +537,9 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
       let initValidated = false;
       for await (const message of readJsonLines(stdout)) {
         if (incoming.abortSignal?.aborted) break;
+        if (message.type === "rate_limit_event") {
+          try { input.onRateLimitEvent?.(message); } catch { /* observer errors must not break the stream */ }
+        }
         if (toolBridge) {
           const initError = toolBridgeInitError(message, toolBridge.serverName);
           if (initError) {

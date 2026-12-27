@@ -2634,6 +2634,7 @@
 1	a Child without dd falls through without reading the census (#8359)
 1	a Child's /readyz reports an unusable link as 503 pending with a reason, and /healthz stays live
 1	a Child-initiated link is ready only while its tunnel is connected and the Home answers the key
+1	a Claude folder that cannot be read does not break listing the accounts
 1	a Claude model with a token budget logs what a new level became
 1	a Cloud Code Assist account behind a custom baseUrl pauses on a ban only with the explicit opt-in
 1	a Cloud Code Assist account with no policy is paused by its first Terms of Service ban
@@ -2679,6 +2680,7 @@
 1	a Home-only native write applies through the switch and keeps no Home entry
 1	a Hub Bearer without validated bearer admission retains the forwarding guard
 1	a JEV combo whose only allowlist is unsupported names that target in its 503
+1	a Keychain deletion that is still running blocks another attempt
 1	a Kiro account at its concurrency cap is reported at capacity and not eligible
 1	a Link stop keeps a file integration that was owned before connection
 1	a Linux host without systemd admits a detached runtime restart and never runs a manager
@@ -3407,6 +3409,9 @@
 1	a legacy split sheds duplicate raw input before dropping a child at the turn limit
 1	a legacy tunnel pidfile without start identity never authorizes a signal
 1	a level that is new to OpenCodex can be steered to, as on any other ChatGPT request
+1	a limit of an unknown account is not saved over a known account's reading
+2	a limit reported after the %s profile changed accounts is dropped
+1	a limit seen while the sign-in was unreadable does not block the account read later
 1	a link on a later route stays there until ocx link reconnect starts a round from the first rested route
 1	a link removed by another writer during the probe is not recreated
 1	a link removed by something else while this revoke had marked nothing is not credited as this revoke's commit
@@ -3576,6 +3581,7 @@
 1	a model file recreated after the absence proof keeps its ownership
 2	a model refusal on %s does not mask another account's temporary hold
 1	a model with no native field keeps its emulated path, so a pinned ultra is dropped silently
+2	a model's reset in the error text does not block the account after two rejections (%i accounts)
 1	a models-endpoint fallback naming a family never becomes or restamps family evidence
 1	a modified owned block refuses all writes
 1	a module that does not load by its path is found by name, and a later error says so
@@ -3948,6 +3954,7 @@
 1	a reduced destination never retires the source's saved raw input
 1	a referenced rollout with native first and latest metadata is clean
 1	a refresh failure is reduced to a fixed reason and status, never its message
+1	a refresh for one account keeps the cooldown of another
 1	a refresh settles the budget even when the caller cancels first
 1	a refresh that finishes after its login was replaced does not report on the new login
 1	a refresh whose explicit proxy the process NO_PROXY exempts is refused before any send
@@ -3957,9 +3964,11 @@
 1	a refusal cannot hide a measured attempt with no matching price
 1	a refusal cleared during the refresh is rechecked before fallback
 1	a refusal hold keeps the upgrade header frozen before late metadata
+1	a refusal is not saved for an account that signed in after the turn started
 5	a refusal on Main and a %s streak on another account aged %i ms return %i
 1	a refusal on a writable destination stays the ordinary rename error
 1	a refusal recorded once the claim was journaled survives the reset
+2	a refusal saved late does not bring back a removed profile (%s limit)
 7	a refusal that marked no window rejected takes it from the claim %p
 1	a refused Codex injection fails enrollment and rolls back its temporary enable
 1	a refused Codex-config write is reported as pending, whatever the reason
@@ -4082,6 +4091,7 @@
 1	a reset never lifts an entitlement refusal
 1	a reset rebuild keeps its region's gateway fallback inside the request budget
 1	a reset reread sends its own usage request instead of joining an older one
+1	a reset time inside the requested model id does not become an account cooldown
 1	a resolve during a plain --force takeover is refused, and a failed force leaves the owner unresolved and suspended
 1	a resolve during a resumed cleanup is refused, and an uncertain result leaves the owner unresolved and suspended
 1	a resolve that changes nothing does not rewrite the journal
@@ -4189,6 +4199,7 @@
 1	a save that did not move the switch cannot clear an outstanding failure
 1	a save that published before failing keeps the new value, so a later On is a real transition
 1	a saved deferred move requires successful source cleanup before deletion
+1	a saved reading with malformed model refusals counts as never checked
 1	a scheduled disconnect waits for a busy config transaction without tearing down twice
 1	a scheduled recycle cannot skip restoration or spawn after signal shutdown
 1	a scheduler restart stops the surviving tracked proxy instead of aborting on its own respawn refusal
@@ -4446,6 +4457,7 @@
 1	a toggle to the current value changes nothing and persists nothing
 1	a toggle under a quoted table header with decoy prose refuses instead of writing invalid TOML
 1	a toggle-only client's choice survives strength policy and is restored on fallback
+1	a token renewed during a turn costs one more refused launch, then the limit holds
 1	a token symlink never reads or chmods its external target
 1	a token-only first Vertex page is an empty page whose token is followed
 1	a tool call with 3,000 streamed argument fragments drains without overflowing the real queue
@@ -6622,6 +6634,7 @@
 1	every mutator refuses a live permit bound to a different home before temp creation
 1	every mutator refuses a missing or forged permit before temp creation
 1	every mutator refuses leaked and revoked permits before temp creation
+1	every named Claude CLI profile has a row, while its reading is of the signed-in account
 1	every native-capable passthrough executor routes continuations through admission
 1	every non-string TOML type for model_catalog_json is indeterminate
 1	every non-zero orchestrated apply exit has one stderr line naming its code
@@ -7529,6 +7542,7 @@
 1	least-loaded is inert when proactive preference is off
 1	least-loaded selects the less busy Kiro account on the first physical send
 1	least-loaded skips an account at its cap and picks the fewest in flight
+1	least-used counts a window that has reset since it was read as empty
 1	leaves foreign prefixes and unrelated providers alone
 1	legacy A wrappers retain their names and resolve only A
 1	legacy API cannot read bound entries
@@ -8394,6 +8408,7 @@
 1	one shared deadline bounds every candidate probe
 1	one uncontended fresh authority publishes its certificate and owner exactly once
 1	one unreadable adopted identity denies only this admission and recovers
+1	one unreadable profile directory does not hide the other accounts
 1	one waiter per link and global cap refuse without evicting another caller
 1	one-byte fragments are coalesced instead of retaining one slot per byte
 1	one-operation force never claims an unrecorded routing key by URL resemblance
@@ -10467,6 +10482,9 @@
 1	the Windows scripts keep a kept binary and require the planted binary to be absent
 1	the Windows supervisor seam refuses outside a test process
 1	the Windows update plan probe plans through the served bun.exe entry pair (#8359)
+1	the account list hides a reading of the account signed in before
+1	the account list reads a sign-in that the profile's files do not name
+1	the account list shows a missing sign-in, and no usage of an unknown account
 1	the actual Bun updater leases stop through replacement and strips package capabilities
 1	the actual Bun updater refuses changed post-replacement authority before shim, tray or service commands
 1	the actual bound listener and companion port are accepted, not a stale configured port
@@ -10501,6 +10519,7 @@
 1	the census reader prints only the first record's command (#8359)
 12	the census reader rejects %s (#8359)
 1	the check above recognizes each kind of direct read
+1	the check before a tool result looks at the account that issued the call
 1	the check runs under Node, as the launcher needs
 1	the check starts the installed Node in its own folder
 1	the checked path agrees with the kernel's resolution of links and dot-dot
@@ -14424,6 +14443,30 @@
 1	invalid final JSON ends with structured_output_not_conforming and never leaks text
 1	schema cancellation terminates the CLI and drops buffered text
 1	terminal provider failure before schema validation discards buffered text
+# Claude Code (SDK) 0-turn quota probe & rate_limit_event observation
+1	autoQuotaProbe defaults ON and honors explicit opt-out toggle in usage-admission
+1	healthy rate_limit_event with status=allowed and overageStatus=rejected does NOT reject or cool down
+1	multi-profile quota isolation: saving profile B never overwrites profile A cooldown
+1	named profile macOS Keychain lookup queries ONLY exact suffixed service name
+1	parseClaudeRateLimitEvent normalizes 5h/7d windows, model windows, extra usage, and rejected status
+1	parseClaudeUsageStatusOutput classifies ok, needs_login, not_eligible, and quota_exhausted
+1	probeClaudeProfileQuota runs 0-turn probe, isolates named profile credentials, and extracts real displayLabel
+1	probing default account without CLAUDE_CONFIG_DIR resolves ~/.claude.json accountUuid and preserves live refusal
+1	rate_limit_event without canonical key never clobbers default claude-usage-admission.json
+1	rejected seven_day_opus rate_limit_event sets model-scoped Opus window, NOT account weekly=100%
+1	seven_day_overage_included (Fable) allowed and rejected events stay Fable model-scoped without mutating account weekly or cooling Opus/Sonnet
+1	signing a profile in as a different account clears the previous account's refusal and cooldown
+1	usage/status outputs treat 1 and 1% as 1%, never scaling to 100%
+# Claude Code (SDK) multi-account profile store + zero-friction labels
+1	CLAUDE_CLI_PROFILE exposes 1st-class Claude Code (SDK) displayName
+1	allocateClaudeCliProfileSlug validates explicit slugs and rejects default
+1	creating profiles with omitted/empty label auto-assigns account-2, account-3
+1	free-form optional label derives a clean slug and persists label separately
+1	real email, org, and subscription tier become primary displayLabel without storing tokens
+1	security: POSIX mode checks reject world-readable credentials file
+1	security: enforces non-overlap with ~/.claude and inherited CLAUDE_CONFIG_DIR
+1	security: refuses symlinks on profile root, profile dir, credentials, and settings
+1	select, remove resets active selection to default, and default cannot be deleted
 # Claude Code Anthropic inbound reasoning-replay scope
 1	a real per-session prompt_cache_key creates a call_id replay scope
 1	a whitespace-only prompt_cache_key does not create a scope
@@ -21291,6 +21334,10 @@
 # M365 stored credential boundary
 1	pins model wires even when a persisted row selects a foreign adapter
 2	rejects a retargeted OAuth row: $adapter
+# Management API routes: /api/claude-cli/accounts*
+1	enforces local_only auth boundary
+1	full lifecycle: list, add-with-optional-label, select, refresh-quota, settings, delete
+1	live wiring: handleManagementAPI dispatches /api/claude-cli/accounts lazily
 # Messages -> IR direct decode parity with the Responses bridge
 1	a model the core settled differently is decoded again for that model
 18	name
@@ -26472,6 +26519,9 @@
 1	a model without any list, and a configured list before discovery has run
 1	a provider without a live list is judged by its configured list
 1	none still reaches the provider unchanged
+# a limit reported for one model
+2	outlives a later usage reading (extra usage %s)
+1	outlives a manual quota refresh when it came from a rate limit event
 # a link Child's local admin token reads only the Home's quota pool (#8999)
 1	GET and HEAD /api/quota-pool reach the Home with the admin token, as Bearer or x-opencodex-api-key
 1	every other path, method and refresh query stays closed to the admin token
@@ -26527,6 +26577,11 @@
 1	a teardown that never finishes still throws, within the bound
 1	repair brings the proxy back on the first call
 1	restart brings the proxy back on the first call
+# a measured full window
+1	does not block for longer than a minute when automatic checks are off
+1	does not outlast paid extra usage
+1	excludes the profile only until it can be measured again
+1	found before launch is not saved as a refusal
 # a metadata endpoint survives config load and is refused at plan time
 1	configSchema accepts the block and the planner still disarms
 # a missing manifest without uninstall evidence (#8093)
@@ -26619,6 +26674,10 @@
 # a prototype-shaped model id resolves to no override
 4	%s yields null rather than an inherited function
 1	so the behavior fingerprint stays computable
+# a quota probe that finishes late
+1	does not clear the cooldown of the replacement
+1	saves nothing after the profile signed in to another account
+1	saves nothing for a profile that was replaced meanwhile
 # a racing uninstall's outcomes, each forced (#8379)
 1	a registration after an uninstall refused by a busy lock is kept and removed by the rerun
 1	a registration after an uninstall refused by unreadable metadata is kept and removed by the rerun
@@ -26864,6 +26923,14 @@
 1	the response carries the ceiling and never the scope id
 1	the sentence names the scope, the ceiling and what the send would have taken it to
 1	without a denial in hand the sentence is the one it always was
+# a tool result stays with the account that issued the call
+1	a call from another provider is answered, without failover
+1	a record outlives a long-running tool and ends with its lifetime
+1	a successful quota refresh does not release an outstanding call
+1	the issuing account is still known after a proxy restart
+1	the pinned strategy never falls back to the default sign-in
+1	the record on disk holds neither the call id nor the profile path
+2	the turn is refused when the issuing profile was %s
 # a turn-state handle obtained from an upstream response is redeemed on the next request
 1	HTTP: the handle in the response header maps back to the upstream token
 1	WebSocket: the handle in the relayed metadata frame maps back to the upstream token
@@ -27844,6 +27911,9 @@
 1	a file-only body is refused when the serving account is not the issuer
 1	an in-request move is refused on the prior account alone, with no remembered issuer
 1	the same body is served without complaint by its own issuer
+# an account that only its credentials identify
+1	leaves its cooldown behind when a named profile switches accounts
+1	leaves its cooldown behind when the default sign-in switches accounts
 # an admission bearer never reaches a canonical ChatGPT transport, whatever the row is named
 1	stored-main substitution holds ownership until the upstream request settles
 1	stored-main substitution respects a native-main drain
@@ -34992,6 +35062,9 @@
 1	message names the account, deadline, source, and escape command
 1	native-main maintenance identifies OpenCodex instead of upstream capacity
 1	the main login renders as the alias users actually type
+# cooldowns follow the signed-in account
+1	a cooldown stays in force while the sign-in cannot be read
+1	a profile signed in to another account is eligible again
 # cooled targets are not selectable
 1	a "none" scope records no cooldown, so the target stays selectable
 1	a target inside its cooldown window is skipped by pickComboTarget
@@ -35217,6 +35290,10 @@
 1	sanitizes a non-conforming id rather than dropping it
 1	skips a suffix the reserved set already occupies
 1	thousands of repeats use a bounded number of occupied-set probes
+# creating a profile
+1	deletes an old Keychain item before the directory exists
+1	leaves nothing behind when the settings cannot be saved
+1	two at once get different names
 # credential domains
 1	a domain is host plus credential class
 1	only HTTPS api.anthropic.com on the default port is first-party
@@ -36015,6 +36092,10 @@
 1	a dotted suffix that matches no declared tool is refused, not renamed
 1	every emitted name is one the upstream schema accepts
 1	the guard already admitted these names, which is why they reached the client
+# default-open delegation + 3-state env semantics + tool lockdown
+1	3-state env: 0 restricts even when config is open; inherited 1 allows even when config opts out; unset defers to config
+1	built-in tool, MCP, and filesystem lockdown stays enforced when delegation is open
+1	default-open allows local, subagents, combos, Hub, and Child turns
 # deferServiceChildToNewerRuntime
 1	a claim omitting home keys only authorizes a default-home process
 1	a generated WinSW service child delegates to a newer recorded install
@@ -42563,6 +42644,9 @@
 8	skips %s
 4	skips option %s
 2	unknown CLI %s stays quiet
+# limits with different resets
+1	a full account window does not take over a model's longer refusal
+1	two rejected buckets in one turn keep their own resets
 # linear canonical notice extraction
 1	CRLF separators and horizontal padding still peel the canonical footer
 5	`noncanonical inner separator ${JSON.stringify(separator)} is preserved`
@@ -44926,6 +45010,23 @@
 1	setActiveAccount switches what getCredential returns
 1	unchanged selection admission neither joins a busy writer nor persists
 1	uninstall removes a legacy recovery backup from an owned home
+# multi-account selection strategies & zero-output same-turn failover
+1	5-hour exhaustion cools only until 5h reset, not an unexhausted weekly reset
+1	NEVER switches accounts on a tool-result continuation turn
+1	NEVER switches mid-stream after text_delta has been emitted
+1	Opus-only exhaustion skips Account A for Opus while leaving Sonnet available on Account A
+1	allowed rate_limit_event with overageStatus=rejected followed by upstream 500 stays 502 and does NOT cool or fail over
+1	classifyClaudeFailoverError never treats send_budget_exhausted as provider 429
+1	failover across 3 profiles uses auth-recovery within guarded sendBudget and surfaces provider 429 on budget exhaustion
+1	fails over to next profile on zero-output 429 and passes isolated CLAUDE_CONFIG_DIR
+1	live Opus seven_day_opus rejection fails over for Opus without cooling Sonnet on Account A
+1	persistent session pin prefers newer stateless checkpoint over older kept session
+1	pool strategies: sticky-cache, round-robin, least-used, and pinned
+1	session-pool isolates persistent sessions by profileName and retires one profile cleanly
+1	stateless rate_limit_event is recorded and least-used ranks measured accounts ahead of unknown
+1	stateless round-robin pins tool-result turn to the profile that emitted tool_call_start
+1	structured output uses a fresh emitter per attempt so Account B output is never swallowed
+1	tool_result followed by trailing user text stays pinned under round-robin
 # multi-agent mode provenance (#5636)
 1	a historical row without a recorded origin keeps its live pin
 1	a pristine baseline entry, including an explicit null, still wins over the recorded origin
@@ -54916,6 +55017,15 @@
 2	retire an automatic %s choice on a refresh with no additions
 2	return of evicted user-disabled id is absorbed under %s
 1	the marker survives config validation
+# removing a profile
+1	a turn that already chose the profile keeps its directory until the CLI is done
+1	clears its settings when the whole profiles folder is gone
+1	does not hand a pinned pool to the default sign-in
+1	is refused while a process will not close, and leaves the profile usable
+1	keeps a profile that CLAUDE_CONFIG_DIR names, also as a relative path
+1	refuses to pin the pool to a profile whose Keychain item is being deleted
+1	waits for a CLI process that outlives its release
+1	waits for the killed process of a turn that has already ended
 # removing a published socket name keeps the lease unless the name is proven gone
 1	a socket is unlinked and must then read absent
 1	an absent name or a readable non-socket is left alone and does not block the release
@@ -61773,6 +61883,10 @@
 # the loopback-only set is one fact, read through one seam
 1	identifies exactly the registered loopback-only clients
 1	the registry restates nothing — it reads the export spec
+# the macOS Keychain item of a named profile
+1	is deleted with the profile, by its exact service name
+1	keeps the profile in place when it cannot be deleted
+1	left by a hand-deleted directory is cleared before the name is used again
 # the managed file size bound
 1	a config past the read bound classifies unsafe, never absent
 1	a serialized write past the read bound refuses and leaves the file alone
@@ -62214,6 +62328,9 @@
 1	handleManagementAPI answers 409 sibling_instance before any route runs, and only while marked
 1	marked, shared-state writers are refused and own-home control stays open
 1	unmarked, nothing is refused; marked, reads never are
+# the sign-in command
+2	appears in the not-signed-in error on %s
+1	quotes the profile directory for the shell it is meant for
 # the smoke matrices
 1	consume their matrices from validated changes outputs
 1	keep the keyring legs shaped as name/runner pairs

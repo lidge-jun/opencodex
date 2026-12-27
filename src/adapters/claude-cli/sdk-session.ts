@@ -102,6 +102,10 @@ export interface PersistentClaudeTurnInput {
   structuredOutput?: boolean;
   effort?: string;
   autoCompactWindow?: number;
+  /** Resolved multi-account profile identity so sessions never cross `CLAUDE_CONFIG_DIR` boundaries. */
+  profileName?: string;
+  profileConfigDir?: string;
+  profileAuthority?: string;
   buildArgs: (
     profile: ClaudeCliProfile,
     parsed: OcxParsedRequest,
@@ -112,6 +116,8 @@ export interface PersistentClaudeTurnInput {
   buildEnv: (profile: ClaudeCliProfile, apiKey: string, options?: { resume?: boolean }) => Record<string, string>;
   classifyFailure: (failure: CodingAgentFailure) => Extract<AdapterEvent, { type: "error" }>;
   onCliOutputError?: (message: string, rateLimitResetAt?: number) => void;
+  onRateLimitEvent?: (frame: StreamMessage) => void;
+  onChildSpawned?: (child: ChildProcess) => void;
   deps: ClaudePersistentDeps;
 }
 
@@ -781,9 +787,12 @@ function sessionFingerprint(input: PersistentClaudeTurnInput, binary: string): C
     })),
     envKey: sha256Hex(JSON.stringify({
       binary,
-      configDir: process.env.CLAUDE_CONFIG_DIR?.trim() ?? "",
+      profileName: input.profileName ?? "default",
+      configDir: input.profileConfigDir ?? process.env.CLAUDE_CONFIG_DIR?.trim() ?? "",
+      profileAuthority: input.profileAuthority ?? "",
       autoCompactWindow: input.autoCompactWindow ?? null,
     })),
+    ...(input.profileName ? { profileName: input.profileName } : {}),
   };
 }
 
@@ -1025,6 +1034,8 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
           return {};
         }
 
+        input.onChildSpawned?.(child);
+
         liveProc = new LiveClaudeProcess({
           child,
           detached,
@@ -1120,6 +1131,7 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
         structuredOutput: input.structuredOutput,
         classifyFailure: input.classifyFailure,
         onCliOutputError: input.onCliOutputError,
+        onRateLimitEvent: input.onRateLimitEvent,
         allowLiveFallback: mode.kind === "live" && allowLiveFallback,
         allowResumeFallback: mode.kind === "resume" && allowResumeFallback,
         poolOptions: deps,
@@ -1258,6 +1270,7 @@ async function executeTurnOnProcess(ctx: {
   clearTimeoutFn: typeof clearTimeout;
   classifyFailure: (failure: CodingAgentFailure) => Extract<AdapterEvent, { type: "error" }>;
   onCliOutputError?: (message: string, rateLimitResetAt?: number) => void;
+  onRateLimitEvent?: (frame: StreamMessage) => void;
   allowLiveFallback: boolean;
   allowResumeFallback: boolean;
   poolOptions: ClaudeSessionPoolOptions;
@@ -1404,6 +1417,9 @@ async function executeTurnOnProcess(ctx: {
         const message = frame.message;
 
         try {
+          if (message.type === "rate_limit_event") {
+            ctx.onRateLimitEvent?.(message);
+          }
           const obs = observeClaudeDiagnosticsFrame(message, diagnostics);
           if (obs.sessionId) {
             sessionId = obs.sessionId;
