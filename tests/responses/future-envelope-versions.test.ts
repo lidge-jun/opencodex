@@ -59,6 +59,15 @@ describe("reasoning envelopes from a newer build", () => {
     expect(JSON.parse(part!.signature)).toMatchObject({ type: "reasoning", encrypted_content: signature });
   });
 
+  test.each(["ocxr:provider", "ocxr02:provider", "ocxr2provider", "ocxrs2:provider", "sig-ocxr2:provider"])(
+    "a provider signature outside the reserved prefix still reaches its provider: %s", (signature) => {
+      const bridged = parseRequest({ ...anthropicToResponsesBody(history(signature)), model: "m" }).context;
+      const direct = messagesConversationToIr(history(signature), undefined, createTranslatorBudget(), "m").context;
+      for (const context of [bridged, direct]) {
+        expect(devinAssistantReasoning(context.messages[0] as OcxAssistantMessage)).toEqual({ thinking: "visible", signature });
+      }
+    });
+
   test("the native Messages projection and the Responses sanitizer leave it in place", () => {
     for (const signature of futureReasoning) {
       const messages = { messages: [{ role: "assistant", content: [{ type: "thinking", thinking: "t", signature }] }] };

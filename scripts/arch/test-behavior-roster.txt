@@ -53189,6 +53189,7 @@
 7	validated effort %s enables raw visibility
 # reasoning envelopes from a newer build
 3	a Messages thinking signature stays byte-identical: %s
+5	a provider signature outside the reserved prefix still reaches its provider: %s
 1	are recognized by version and never decoded as v1
 1	malformed v1 is still rejected
 3	the direct Messages decoder keeps it too: %s
