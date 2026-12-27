@@ -121,6 +121,50 @@ describe("append-release-evidence-policy", () => {
     refuses("one-line-per-entry", "ci");
   }, SPAWN_BUDGET_MS);
 
+  test("a file that both kinds pin takes one entry of each, in either order", () => {
+    const action = ".github/actions/setup-project-bun/action.yml";
+    write(action, "runs: one\n");
+    git("add", "-A");
+    const start = text();
+    for (const [first, second] of [["ci", "service"], ["service", "ci"]] as const) {
+      write(POLICY, start);
+      write(action, "runs: one\n");
+      write(CI, "jobs: two\n");
+      write(SERVICE, "jobs: service two\n");
+      for (const kind of ["ci", "service"]) expect(append(kind, "+" + action).status).toBe(0);
+      write(action, "runs: two\n");
+      const result = append(first);
+      expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: "" });
+      expect(result.stdout).toContain("Run this command again with " + second);
+      const last = append(second);
+      expect(last.status).toBe(0);
+      expect(last.stdout).not.toContain("again");
+      write(CI, "jobs: one\n");
+      write(SERVICE, "jobs: service\n");
+    }
+  }, SPAWN_BUDGET_MS);
+
+  test("says when an earlier entry leaves a new pin without effect, and still allows a revert", () => {
+    write("scripts/ci/new.sh", "echo new\n");
+    git("add", "-A");
+    const start = text();
+    const unused = "WARNING: scripts/ci/new.sh is not checked for this commit, because entry ";
+    for (const kind of ["ci", "service"]) {
+      write(POLICY, start);
+      // The first ci entry has 8 Windows shards and the legacy shape, as the new one does.
+      const result = append(kind, "+scripts/ci/new.sh");
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain(unused + (kind === "ci" ? 1 : 2));
+    }
+    write(POLICY, start);
+    write(CI, "jobs: two\n");
+    expect(append("ci").stdout).not.toContain(unused);
+    write(CI, "jobs: one\n");
+    const revert = append("ci");
+    expect(revert.status).toBe(0);
+    expect(revert.stdout).not.toContain("is not checked");
+  }, SPAWN_BUDGET_MS);
+
   test.skipIf(process.platform === "win32")("refuses to pin a symbolic link", () => {
     write(CI, "jobs: two\n");
     symlinkSync("helper.sh", join(directory, "scripts/ci/link.sh"));

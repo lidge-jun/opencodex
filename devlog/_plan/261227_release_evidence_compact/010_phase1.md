@@ -17,12 +17,13 @@ MODIFY `.github/scripts/release-evidence.cjs`
 NEW `.github/scripts/append-release-evidence-policy.cjs <ci|service> [field=integer] [+path] [-path]`
 
 - Copies the newest entry of the kind, recomputes every blob ID, states all four shape fields for `ci` and appends one line. Prints each changed pin with its old and new blob ID and each added or dropped path. A dropped path gets a warning, because older revisions are then matched without it. It also prints the required job shape, and warns when `ci.yml` changed without the shape or when a count or set number went down.
-- Refuses an unknown field, a value that is not a plain decimal integer such as `0x4` or `4.0`, an unchanged entry, a `+path` that is not a tracked regular file, and a `-path` for a file that still exists. The result must pass `checkPolicyText`.
+- Refuses an unknown field, a value that is not a plain decimal integer such as `0x4` or `4.0`, an unchanged entry, a `+path` that is not a tracked regular file, and a `-path` for a file that still exists. The result must pass `checkPolicyText` and the pin check before anything is written.
+- Warns when an earlier entry with fewer pins and the same shape matches the commit, because the added pin then has no effect. It does not refuse, since a revert needs a new newest entry. When the other kind is out of date too, it says so.
 - It is not pinned because no workflow runs it and a reviewer reads its output.
 
 MODIFY `.github/scripts/release-evidence-policy.json`: 52 entries, one line each, then entry 53 for this change.
 
-MODIFY `.github/scripts/release-evidence.test.cjs` (shape, format and entry checks, and the digest of the first 52 entries), NEW `tests/ci-workflows/release-evidence-policy-append.test.ts` with its two layout entries, MODIFY `tests/ci-workflows/ci-scope-reduction.test.ts` (every job in `ci.yml` is required evidence or a named exclusion), MODIFY `tests/ci-workflows/ci-windows-test-set.test.ts` (D8). The scan for tests that select Windows matches the start of a condition, which finds 54 files, and must find some. New rule cases cover `pwsh`, `taskkill`, `cmd.exe`, `windows-secret-acl` and `AclHarden`.
+MODIFY `.github/scripts/release-evidence.test.cjs` (shape, format and entry checks, and the digest of the first 52 entries), NEW `tests/ci-workflows/release-evidence-policy-append.test.ts` with its two layout entries, MODIFY `tests/ci-workflows/ci-scope-reduction.test.ts` (every job in `ci.yml` is required evidence or a named exclusion), MODIFY `tests/ci-workflows/ci-windows-test-set.test.ts` (D8). The scan for tests that select Windows matches the start of a condition, including `test.if`, and must find some. New rule cases cover `pwsh`, `taskkill`, `cmd.exe`, `windows-secret-acl` and `AclHarden`.
 
 Merging test files keeps one risk. 95 members qualify only by file name. Merging one into a file with a plain name takes it out of the set, and only the warning in `gates` says so. The later merging work has to read that list.
 
