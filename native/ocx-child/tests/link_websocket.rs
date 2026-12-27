@@ -6,7 +6,7 @@ mod common;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -269,7 +269,7 @@ fn relay(scratch: &Scratch, home_port: u16, parity: &mpsc::Receiver<()>, gate: b
     );
     assert_eq!(rc, 0, "connect: {err}");
     while parity.try_recv().is_ok() {}
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ocx-child"));
+    let mut cmd = common::process::command(env!("CARGO_BIN_EXE_ocx-child"));
     cmd.args(["serve", "--foreground", "--listen-port", &port.to_string()])
         .env("OPENCODEX_HOME", &ocx_home)
         .env("CODEX_HOME", &codex_home)

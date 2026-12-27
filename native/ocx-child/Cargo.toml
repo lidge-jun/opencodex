@@ -46,3 +46,6 @@ strip = "symbols"
 
 [profile.release.build-override]
 strip = false
+
+[lints.clippy]
+disallowed_methods = "deny"

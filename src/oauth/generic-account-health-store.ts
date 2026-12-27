@@ -22,6 +22,13 @@ export interface GenericAccountHealthEntry {
 
 /** Process-local, like the Anthropic pool's: a restart is allowed to forget a cooldown. */
 const health = new Map<string, GenericAccountHealthEntry>();
+// A manual clear also retires retained Muse request-log evidence, even for a singleton
+// with no generic rotation entry. A later request can establish a fresh hold.
+const museClearedAt = new Map<string, number>();
+
+export function museCooldownClearedAt(accountId: string): number | undefined {
+  return museClearedAt.get(accountId);
+}
 
 /** Pure credential identity hash used to fence persisted/in-memory Kiro account evidence. */
 export function kiroEvidenceIdentity(account: ProviderAccount): string {
@@ -115,8 +122,13 @@ export function genericAccountEffectiveCooldownSnapshot(
   provider: string,
   accountId: string,
   now = Date.now(),
-): { cooldownUntil: number; cooldownSource: GenericAccountCooldownSource; scope: "account" | "family" } | null {
+  observedResetAt?: number,
+): { cooldownUntil: number; cooldownSource: GenericAccountCooldownSource | "observed-rate-limit"; scope: "account" | "family" } | null {
   const accountWide = genericAccountCooldownSnapshot(provider, accountId, now);
+  // A retained Muse 429 is account-wide. Never persist it or shorten a longer live hold.
+  if (observedResetAt !== undefined && Number.isFinite(observedResetAt) && observedResetAt > (accountWide?.cooldownUntil ?? now)) {
+    return { cooldownUntil: observedResetAt, cooldownSource: "observed-rate-limit", scope: "account" };
+  }
   if (accountWide) return { ...accountWide, scope: "account" };
   const barePrefix = `${genericHealthKey(provider, accountId)}\u0000`;
   let latest: { cooldownUntil: number; cooldownSource: GenericAccountCooldownSource } | null = null;
@@ -136,6 +148,11 @@ export function genericAccountEffectiveCooldownSnapshot(
 /** Remove all cooldown holds (account-wide and family-scoped) for one generic OAuth account. */
 export function deleteGenericAccountCooldownEntries(providerName: string, accountId: string): boolean {
   const bare = genericHealthKey(providerName, accountId);
+  if (providerName === "meta-muse") {
+    const ids = new Set(getAccountSet(providerName)?.accounts.map(account => account.id));
+    for (const id of museClearedAt.keys()) if (!ids.has(id)) museClearedAt.delete(id);
+    if (ids.has(accountId)) museClearedAt.set(accountId, Date.now());
+  }
   let cleared = false;
   for (const key of [...health.keys()]) {
     if (key !== bare && !key.startsWith(`${bare}\u0000`)) continue;
@@ -158,6 +175,7 @@ export function earliestGenericCooldownUntil(providerName: string, now = Date.no
 
 /** Clear all health entries globally or for one provider slot. */
 export function clearGenericAccountHealthEntries(providerName?: string): void {
+  if (!providerName || providerName === "meta-muse") museClearedAt.clear();
   if (!providerName) {
     health.clear();
     return;

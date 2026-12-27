@@ -230,13 +230,18 @@ export function assertIsolatedFromDefaultClaudeHome(
   }
 }
 
+// A simulated Keychain can run on Windows, where stat mode bits do not describe access.
+function usesPosixPermissions(platform: NodeJS.Platform): boolean {
+  return platform !== "win32" && !windowsSecretAclApplies();
+}
+
 function assertPrivateDirectory(dir: string, platform: NodeJS.Platform = process.platform): void {
   const stat = lstatSync(dir, { throwIfNoEntry: false });
   if (!stat) throw new Error("Claude Code (SDK) profile directory does not exist.");
   if (stat.isSymbolicLink() || !stat.isDirectory()) {
     throw new Error("Claude Code (SDK) profile directory must be a private directory, not a symlink.");
   }
-  if (platform !== "win32") {
+  if (usesPosixPermissions(platform)) {
     const uid = process.getuid?.();
     if (uid !== undefined && stat.uid !== uid) {
       throw new Error("Claude Code (SDK) profile directory must be owned by the current user.");
@@ -272,7 +277,7 @@ function readBoundedRegularJson(filePath: string, platform: NodeJS.Platform = pr
     if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.size === 0 || stat.size > MAX_JSON_FILE_BYTES) {
       return undefined;
     }
-    if (platform !== "win32") {
+    if (usesPosixPermissions(platform)) {
       const uid = process.getuid?.();
       if (uid !== undefined && stat.uid !== uid) return undefined;
     }
@@ -482,7 +487,7 @@ export function readNamedProfileCredentialsFile(
     if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.size === 0 || stat.size > MAX_JSON_FILE_BYTES) {
       return null;
     }
-    if (platform !== "win32") {
+    if (usesPosixPermissions(platform)) {
       const uid = process.getuid?.();
       if (uid !== undefined && stat.uid !== uid) return null;
       if ((stat.mode & 0o077) !== 0) return null;
@@ -790,9 +795,8 @@ async function ensurePrivateDir(dir: string, platform: NodeJS.Platform): Promise
   } else {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
-  if (platform !== "win32") {
-    chmodSync(dir, 0o700);
-  } else if (windowsSecretAclApplies()) {
+  if (usesPosixPermissions(platform)) chmodSync(dir, 0o700);
+  if (windowsSecretAclApplies()) {
     await hardenSecretDirAsync(dir, { required: true });
   }
   assertPrivateDirectory(dir, platform);
@@ -838,7 +842,7 @@ export async function createClaudeCliProfile(
     withConfigMutationLockSync(() => {
       mkdirSync(profileDir, { mode: 0o700 });
       try {
-        if (platform !== "win32") chmodSync(profileDir, 0o700);
+        if (usesPosixPermissions(platform)) chmodSync(profileDir, 0o700);
         const settings = readClaudeCliSettings(configDir);
         writeClaudeCliSettingsAtomic({
           ...settings,
@@ -856,7 +860,7 @@ export async function createClaudeCliProfile(
       }
     }, configDir);
     try {
-      if (platform === "win32" && windowsSecretAclApplies()) {
+      if (windowsSecretAclApplies()) {
         await hardenSecretDirAsync(profileDir, { required: true });
       }
       assertPrivateDirectory(profileDir, platform);

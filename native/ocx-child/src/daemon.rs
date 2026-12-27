@@ -544,6 +544,10 @@ mod shutdown_target_tests {
             ("exec 0<&-; printf ready", false),
             ("exec 0<&-; printf ready; exec sleep 2", true),
         ] {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "Daemon process test runs a shell child"
+            )]
             let mut child = Command::new("sh")
                 .args(["-c", script])
                 .stdin(Stdio::piped())

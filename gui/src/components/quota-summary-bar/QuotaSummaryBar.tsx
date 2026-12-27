@@ -28,7 +28,7 @@ import {
   type QuotaSummarySeverity,
   type QuotaSummaryWindow,
 } from "../../quota-summary";
-import { bcp47ForLocale, formatResetClockTime, isQuotaPercentExhausted } from "../../quota/unified-model";
+import { bcp47ForLocale, formatResetClockTime, isModelQuotaWindow, isQuotaPercentExhausted } from "../../quota/unified-model";
 import { useQuotaClock, useQuotaPollingCadence } from "../../quota/use-quota-clock";
 import { QuotaStatusPill } from "../quota/QuotaStatusPill";
 import { formatObservedAge, formatResetFuture } from "../QuotaBars";
@@ -50,7 +50,8 @@ const PAGE_FRACTION = 0.8;
 
 function windowLabel(window: QuotaSummaryWindow, t: TFn): string {
   if (window.labelKey) return t(window.labelKey);
-  return window.displayLabel ?? window.label ?? window.id;
+  const label = window.displayLabel ?? window.label ?? window.id;
+  return isModelQuotaWindow(window) ? `${t("pws.col.model")} · ${label}` : label;
 }
 
 function shortWindowChipLabel(window: QuotaSummaryWindow, t: TFn): string {
@@ -378,7 +379,7 @@ function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSumm
                   </td>
                 </tr>
               )) : row.windows.map(window => (
-                <tr key={window.id} className={`quota-summary-row--${window.severity}`}>
+                <tr key={window.id} className={`quota-summary-row--${window.severity}`} data-quota-tier={window.tier}>
                   <th scope="row">{windowLabel(window, t)}</th>
                   <td className="quota-summary-row-pct">
                     {window.unknownBudget === true ? t("cws.quota.unknown") : formatQuotaPercent(window.percent)}

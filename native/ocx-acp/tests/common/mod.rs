@@ -247,3 +247,33 @@ pub async fn wait_until_gone(pid: u32) {
     }
     panic!("process {pid} is still running");
 }
+
+/// The per-test Tokio runtime tears down outstanding loopback and cancellation fixtures.
+#[expect(clippy::disallowed_methods, reason = "Test runtime owns fixture tasks")]
+pub fn spawn_fixture<F>(future: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    tokio::spawn(future)
+}
+
+pub mod process {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Launch integration test subprocesses"
+    )]
+    pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+        std::process::Command::new(program)
+    }
+}
+
+pub mod config {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Read the process fixture configuration"
+    )]
+    pub fn var(key: &str) -> Result<String, std::env::VarError> {
+        std::env::var(key)
+    }
+}

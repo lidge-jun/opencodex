@@ -210,7 +210,7 @@ fn record_refusal(why: &str) -> Report {
 
 #[cfg(debug_assertions)]
 fn test_fail_verify() -> bool {
-    std::env::var("OCX_CHILD_TEST_REPLANT_FAIL_VERIFY").as_deref() == Ok("1")
+    crate::config::var("OCX_CHILD_TEST_REPLANT_FAIL_VERIFY").as_deref() == Ok("1")
 }
 #[cfg(not(debug_assertions))]
 fn test_fail_verify() -> bool {
@@ -220,7 +220,7 @@ fn test_fail_verify() -> bool {
 /// Restart this home's relay from the plant (the caller holds the lifecycle lock).
 fn restart_relay(paths: &ChildPaths, exe: &Path) -> Result<(u32, u16), RestartError> {
     #[cfg(debug_assertions)]
-    if std::env::var("OCX_CHILD_TEST_REPLANT_FAIL_RESTART").as_deref() == Ok("1") {
+    if crate::config::var("OCX_CHILD_TEST_REPLANT_FAIL_RESTART").as_deref() == Ok("1") {
         return Err("test hook: restart refused".to_owned().into());
     }
     restart_locked(paths, Some(exe))
@@ -368,7 +368,7 @@ fn hold_vacant(paths: &ChildPaths) -> Result<FileLock, StopError> {
 /// the file open; the tests raise that error on every platform.
 fn activate(build: &Path, plant: &Path, step: &str) -> std::io::Result<()> {
     #[cfg(debug_assertions)]
-    if std::env::var("OCX_CHILD_TEST_REPLANT_LOCKED_PLANT").as_deref() == Ok(step) {
+    if crate::config::var("OCX_CHILD_TEST_REPLANT_LOCKED_PLANT").as_deref() == Ok(step) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
             "test hook: the plant is open in another process",

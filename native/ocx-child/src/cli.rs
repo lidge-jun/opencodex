@@ -59,7 +59,7 @@ struct StdinLinkCredential {
 }
 
 fn default_listen_port() -> u16 {
-    std::env::var("OCX_CHILD_LISTEN_PORT")
+    crate::config::var("OCX_CHILD_LISTEN_PORT")
         .ok()
         .and_then(|v| v.parse::<u16>().ok())
         .filter(|&p| p >= 1024)

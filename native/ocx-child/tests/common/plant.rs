@@ -6,7 +6,7 @@ use std::io::Write;
 use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::common::{self, MockHomeServer, Scratch, raw_http_exchange};
 use ocx_child::platform::random_hex;
@@ -54,7 +54,7 @@ pub fn run_in(
     stdin: Option<&[u8]>,
     extra_env: Option<(&str, &str)>,
 ) -> (i32, String, String) {
-    let mut cmd = Command::new(exe);
+    let mut cmd = common::process::command(exe);
     cmd.args(args)
         .env("HOME", home)
         .env("OPENCODEX_HOME", ocx)

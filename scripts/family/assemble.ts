@@ -9,7 +9,7 @@ import {
   PROVENANCE_SOURCE, serializeLock, sha256, type FamilyLock, type Pending,
 } from "./lock";
 import { filterProvenance, isLicenseText, requiredLicenses } from "./provenance";
-import { LOCAL_FILES, crateManifests, isVerbatim, missingReferences, patchPath, pinnedProblems, upstreamPaths } from "./tree";
+import { FAMILY_CLIPPY, FAMILY_CLIPPY_TEXT, LOCAL_FILES, crateManifests, isVerbatim, missingReferences, patchPath, pinnedProblems, upstreamPaths } from "./tree";
 import { parseManifest, renderWorkspace, selectWorkspace, workspaceProblems } from "./workspace";
 
 /** Makes Cargo.lock for a tree. seed is a lockfile whose versions are kept where they still apply. */
@@ -192,6 +192,7 @@ export async function assemble(input: AssembleInput): Promise<Assembled> {
     if (unresolved.length) throw new FamilyError(unresolved.join("\n"));
 
     index.put(CARGO_TOML, renderWorkspace(lock, manifests));
+    index.put(FAMILY_CLIPPY, FAMILY_CLIPPY_TEXT);
     index.put(CARGO_LOCK, input.lockfile(git, index.tree(), cache.blob(commit + ":" + CARGO_LOCK)));
     index.put(PROVENANCE, provenance);
     index.put(PATCH_KEEP, "");

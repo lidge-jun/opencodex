@@ -193,6 +193,8 @@ export async function handleResponsesInner(
     if (response.ok) compactionProtection.accepted();
     const delivered = retention ? retention.deliver(response) : response;
     const wrapped = wrapSessionInspectorResponse(logCtx, delivered, "openai-responses");
+    // Vibe owns same-turn recovery within its profile pool. Never hand a failed turn to a paid combo or policy target.
+    if (!wrapped.ok && transportState.runTurnAdapter.name === "vibe-acp") markResponseNonReplayable(wrapped);
     if (wrapped !== delivered && runTurnAdapterSseResponses.has(delivered)) runTurnAdapterSseResponses.add(wrapped);
     return wrapped;
   } catch (error) {

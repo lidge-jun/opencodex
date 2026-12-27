@@ -388,7 +388,7 @@ async fn the_claude_command_of_opencodex_is_passed_over() {
         &format!("#!/bin/sh\n# OpenCodex Claude command shim v1\n: > {started}\n"),
     );
     std::fs::copy(&cli.binary, native.join("claude")).unwrap();
-    let system = std::env::var("PATH").unwrap();
+    let system = common::config::var("PATH").unwrap();
     let run = async |binary: std::path::PathBuf, path: String| {
         let mut probe = ClaudeUsageProbe::new(&binary, &cli.env.opencodex_home);
         probe.settings = cli.settings(&[("PATH", &path)]);

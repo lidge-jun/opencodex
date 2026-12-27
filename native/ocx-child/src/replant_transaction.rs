@@ -195,7 +195,7 @@ pub(crate) fn write_transaction(dir: &Path, txn: &Transaction) -> Result<(), Str
 /// Remove the record. Succeeds only when that is on disk.
 pub(crate) fn clear_transaction(dir: &Path) -> Result<(), String> {
     #[cfg(debug_assertions)]
-    if std::env::var("OCX_CHILD_TEST_REPLANT_KEEP_RECORD").as_deref() == Ok("1") {
+    if crate::config::var("OCX_CHILD_TEST_REPLANT_KEEP_RECORD").as_deref() == Ok("1") {
         return Err("test hook: the replant record cannot be removed".to_owned());
     }
     match fs::remove_file(dir.join(TRANSACTION_RECORD)) {

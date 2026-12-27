@@ -22,7 +22,7 @@ pub fn barrier(name: &str) {
     let Some(dir) = std::env::var_os(BARRIER_DIR_ENV).filter(|v| !v.is_empty()) else {
         return;
     };
-    let Ok(list) = std::env::var(BARRIERS_ENV) else {
+    let Ok(list) = crate::config::var(BARRIERS_ENV) else {
         return;
     };
     if !list.split(',').any(|entry| entry.trim() == name) {
@@ -66,7 +66,7 @@ pub(crate) fn sync_fault() -> Option<crate::journal::JournalWriteFault> {
     #[cfg(debug_assertions)]
     {
         use crate::journal::JournalWriteFault::*;
-        let name = std::env::var("OCX_CHILD_TEST_SYNC_FAULT").ok()?;
+        let name = crate::config::var("OCX_CHILD_TEST_SYNC_FAULT").ok()?;
         [
             AfterJournalWrite,
             AfterCatalogWrite,

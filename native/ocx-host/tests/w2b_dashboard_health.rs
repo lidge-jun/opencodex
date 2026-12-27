@@ -29,7 +29,7 @@ async fn request(
     let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
         .await
         .unwrap();
-    tokio::spawn(conn);
+    common::spawn_fixture(conn);
     let mut builder = Request::builder()
         .method(method)
         .uri(path)

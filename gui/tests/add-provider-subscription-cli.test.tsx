@@ -205,7 +205,8 @@ test("ACP / SDK shows an accurate 1-time dismissible notice banner and restores 
   expect(notice).not.toBeNull();
   expect(notice?.textContent).toContain("Antigravity delegation is open by default");
   expect(notice?.textContent).toContain("Terms of Service risk");
-  expect(notice?.textContent).toContain("Mistral Vibe is always limited to local interactive turns");
+  expect(notice?.textContent).toContain("Mistral Vibe also allows delegation by default");
+  expect(notice?.textContent).toContain("OCX_VIBE_ACP_DELEGATION=0");
 
   const dismiss = notice!.querySelector("button") as unknown as HTMLButtonElement;
   dismiss.focus();

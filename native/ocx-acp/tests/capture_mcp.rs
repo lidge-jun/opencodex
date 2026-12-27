@@ -283,7 +283,7 @@ struct Parent {
 }
 
 fn program() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ocx-acp-capture-mcp"));
+    let mut command = common::process::command(env!("CARGO_BIN_EXE_ocx-acp-capture-mcp"));
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

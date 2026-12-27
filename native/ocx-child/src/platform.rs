@@ -779,6 +779,10 @@ mod windows_private_acl {
             ));
             fs::create_dir(&root).unwrap();
             let _scratch = Scratch(root.clone());
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "Windows ACL test grants access with the system utility"
+            )]
             let grant = Command::new("icacls")
                 .arg(&root)
                 .args(["/grant", "*S-1-1-0:(OI)(CI)F"])
@@ -1172,6 +1176,10 @@ pub fn spawn_detached_serve(
     listen_port: u16,
     start_line: &[u8],
 ) -> Result<std::process::Child, String> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Platform launcher owns the detached serve process"
+    )]
     let mut cmd = Command::new(exe);
     cmd.arg("serve")
         .arg("--foreground")
@@ -1190,6 +1198,10 @@ pub fn spawn_detached_serve(
         use std::os::unix::process::CommandExt;
         // SAFETY: `setsid()` is async-signal-safe in the forked child before exec.
         unsafe {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "PH-14 expires 2027-06-30: detach with setsid before exec"
+            )]
             cmd.pre_exec(|| {
                 let _ = setsid();
                 Ok(())
@@ -1431,6 +1443,10 @@ pub fn purge_managed_executable(
         let _ = fs::remove_file(&trashed);
         fs::rename(exe_path, &trashed)
             .map_err(|e| format!("failed renaming planted ocx-child for purge: {e}"))?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Windows platform cleanup must run after this executable exits"
+        )]
         let _ = Command::new("cmd.exe")
             .args([
                 "/d",

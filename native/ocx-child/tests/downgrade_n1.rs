@@ -181,7 +181,7 @@ impl Homes {
     fn command(&self, exe: Option<&Path>, args: &[&str]) -> Command {
         let mut cmd = child_command(&self.ocx, &self.codex, self.port, args);
         if let Some(exe) = exe {
-            let mut other = Command::new(exe);
+            let mut other = common::process::command(exe);
             other
                 .args(args)
                 .stdout(Stdio::piped())
@@ -673,7 +673,7 @@ fn v2_100_38_starts_on_what_this_build_left_when_it_crashed() {
     let home = homes.attach(true);
     let pid = serving_pid(homes.port).unwrap();
     assert!(
-        Command::new("kill")
+        common::process::command("kill")
             .args(["-9", &pid.to_string()])
             .status()
             .unwrap()

@@ -8,6 +8,7 @@ import {
   bcp47ForLocale,
   classifyQuotaTier,
   formatQuotaSharePercent,
+  isModelQuotaWindow,
   isQuotaPercentExhausted,
   normalizeResetEpochMs,
   unifiedBarWidthPercent,
@@ -23,6 +24,7 @@ export type QuotaBarRow = {
   windowKey?: QuotaWindowKey;
   creditPair?: { used: number; limit: number };
   customLabel?: string;
+  modelScoped?: boolean;
   label: string;
   /** Presentation-only text; identity stays in customLabel. */
   displayLabel?: string;
@@ -126,15 +128,18 @@ export function buildQuotaRows(quota: AccountQuota | null, plan: string | null |
     });
   }
   for (const w of displayQuota.customWindows ?? []) {
-    const customLabel = canonicalCustomWindowLabel(w.label);
-    const localized = localizeCustomQuotaLabel(customLabel, t);
-    const creditPair = customLabel === "Bonus credits" ? displayQuota.kiroCreditPools?.bonus
+    const modelScoped = isModelQuotaWindow(w);
+    const customLabel = modelScoped ? w.label : canonicalCustomWindowLabel(w.label);
+    const localized = modelScoped ? w.label : localizeCustomQuotaLabel(customLabel, t);
+    const creditPair = modelScoped ? undefined
+      : customLabel === "Bonus credits" ? displayQuota.kiroCreditPools?.bonus
       : customLabel === "Free trial" ? displayQuota.kiroCreditPools?.trial : undefined;
     ranked.push({
       rank: rawCustomWindowRank(customLabel),
       row: {
         id: JSON.stringify([w.modelId ?? null, w.label, w.resetAt ?? null]),
         customLabel,
+        ...(modelScoped ? { modelScoped: true } : {}),
         label: localized,
         ...(creditPair ? { creditPair } : {}),
         ...(typeof w.displayLabel === "string" && w.displayLabel.trim() ? { displayLabel: w.displayLabel } : {}),
@@ -147,7 +152,8 @@ export function buildQuotaRows(quota: AccountQuota | null, plan: string | null |
   }
   // Display-only limits (not in effect upstream) follow the routed rows they sit beside.
   for (const w of displayQuota.displayWindows ?? []) {
-    const session = w.label === "5h";
+    const modelScoped = isModelQuotaWindow(w);
+    const session = !modelScoped && w.label === "5h";
     // A measured 5h reading from response headers supersedes the display-only one.
     if (session && typeof displayQuota.fiveHourPercent === "number") continue;
     ranked.push({
@@ -155,6 +161,7 @@ export function buildQuotaRows(quota: AccountQuota | null, plan: string | null |
       row: {
         id: JSON.stringify(["display", w.label, w.resetAt ?? null]),
         customLabel: w.label,
+        ...(modelScoped ? { modelScoped: true } : {}),
         label: session ? t("codexAuth.fiveHour") : w.label,
         limitLabel: session ? t("quota.fiveHourLimit") : w.label,
         percent: w.percent,
@@ -166,7 +173,7 @@ export function buildQuotaRows(quota: AccountQuota | null, plan: string | null |
   }
   if (displayQuota.creditsUsd && typeof displayQuota.creditsUsd.percent === "number") {
     const hasSubscriptionCreditsCustom = displayQuota.customWindows?.some(
-      w => w.modelId === undefined && canonicalCustomWindowLabel(w.label) === SUBSCRIPTION_CREDITS_LABEL,
+      w => !isModelQuotaWindow(w) && canonicalCustomWindowLabel(w.label) === SUBSCRIPTION_CREDITS_LABEL,
     );
     if (!hasSubscriptionCreditsCustom) {
       const localized = localizeCustomQuotaLabel(SUBSCRIPTION_CREDITS_LABEL, t);
@@ -197,11 +204,11 @@ export function maxQuotaUtilisation(quota: AccountQuota | null): number {
   const vals = [quota.fiveHourPercent, quota.weeklyPercent, quota.monthlyPercent]
     .filter((n): n is number => typeof n === "number");
   for (const w of quota.customWindows ?? []) {
-    if (w.modelId !== undefined) continue;
+    if (isModelQuotaWindow(w)) continue;
     if (typeof w.percent === "number") vals.push(w.percent);
   }
   const hasSubscriptionCreditsCustom = quota.customWindows?.some(
-    w => w.modelId === undefined && canonicalCustomWindowLabel(w.label) === SUBSCRIPTION_CREDITS_LABEL,
+    w => !isModelQuotaWindow(w) && canonicalCustomWindowLabel(w.label) === SUBSCRIPTION_CREDITS_LABEL,
   );
   if (!hasSubscriptionCreditsCustom && typeof quota.creditsUsd?.percent === "number") {
     vals.push(quota.creditsUsd.percent);
@@ -407,9 +414,11 @@ export default function QuotaBars({
       {rows.map(row => (
         <Fragment key={row.id}>
           <QuotaRow
-            credits={row.customLabel === SUBSCRIPTION_CREDITS_LABEL}
+            credits={!row.modelScoped && row.customLabel === SUBSCRIPTION_CREDITS_LABEL}
             hint={quotaRowNotes(row, t).join(" · ")}
-            label={row.displayLabel ?? row.label}
+            label={row.modelScoped && !row.notInEffect
+              ? `${t("pws.col.model")} · ${row.displayLabel ?? row.label}`
+              : row.displayLabel ?? row.label}
             percent={row.percent}
             resetAt={row.resetAt}
             threshold={threshold}
@@ -429,6 +438,7 @@ export default function QuotaBars({
 /** The weekly share and the not-in-effect state, in display order; empty for an ordinary window. */
 function quotaRowNotes(row: QuotaBarRow, t: TFn): string[] {
   return [
+    ...(row.modelScoped && row.notInEffect ? [t("pws.col.model")] : []),
     ...(row.weeklyAllowancePercent !== undefined ? [weeklyShareText(row.weeklyAllowancePercent, t)] : []),
     ...(row.notInEffect ? [t("quota.notInEffect")] : []),
   ];
@@ -497,6 +507,7 @@ function StackedQuotaRow({ row, threshold, displayMode, t, locale, incomplete }:
     <div className={`quota-stacked-row${warn ? " quota-stacked-row--warn" : ""}${exhausted ? " quota-stacked-row--exhausted" : ""}`}>
       <div className="quota-stacked-head">
         <span className="quota-stacked-limit-group">
+          {row.modelScoped && <span className="muted">{t("pws.col.model")}</span>}
           <span className="quota-stacked-limit">{row.displayLabel ?? row.limitLabel}</span>
           {incomplete && (
             <span

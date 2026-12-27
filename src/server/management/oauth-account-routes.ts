@@ -1,5 +1,7 @@
 import { ConfigMutationLockError } from "../../config/mutation-lock";
 import { commitPoolPatch } from "./provider-patch-transaction";
+import { genericPoolSnapshot } from "../../providers/account-pool/unified-pool-contract";
+import { MUSE_PROVIDER_ID } from "../../providers/quota-unified/muse-observation";
 import { rosterCircuits } from "./roster-circuits";
 import { handleProviderKeyRoutes } from "./provider-key-routes";
 export {
@@ -495,29 +497,35 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       const set = getAccountSet(provider);
       const maskEmails = emailMaskingEnabled(config);
       const current = getLoginStatus(provider, maskEmails);
+      const now = Date.now();
+      const snapshot = provider === MUSE_PROVIDER_ID
+        ? runPassiveReadSync(() => genericPoolSnapshot(config, provider, now, set)) : undefined;
+      const accounts = (current.accounts ?? []).map(({ organizationName, ...summary }) => {
+        const full = set?.accounts.find(account => account.id === summary.id);
+        const status = full ? projectStoredOAuthAccountStatus(provider, full, now, {
+          genericCooldown: snapshot?.cooldowns.get(full.id),
+        }) : undefined;
+        const health = status?.health ?? projectOAuthAccountHealth({
+          needsReauth: summary.needsReauth === true,
+          reauthReason: summary.needsReauth === true ? "refresh_failed" : undefined,
+        });
+        const maskedLabel = maskedAccountLabel(full?.credential.email);
+        // `maskedLabel` stays masked for tray surfaces; `accountLabel` follows privacy.maskEmails.
+        const accountLabel = accountDisplayLabel(full?.credential.email, maskEmails);
+        return { ...summary, ...(maskedLabel ? { maskedLabel } : {}), ...(accountLabel ? { accountLabel } : {}),
+          ...(showOrganizationName && organizationName ? { organizationName } : {}),
+          ...oauthAccountHealthFields(provider, summary.id, health), circuitState: status?.circuitState, quotaMode,
+          ...(supportsPause ? { paused: full?.paused === true, ...(full?.pauseDetails ? { pauseDetails: full.pauseDetails,
+            ...(full.pauseEvidence ? { pauseEvidence: full.pauseEvidence } : {}) } : {}) } : {}),
+          ...(isAnthropicOAuthInstance(provider) && supportsPause ? { autoSwitchThresholdOverride: full?.autoSwitchThresholdOverride ?? null,
+            effectiveAutoSwitchThreshold: effectiveAnthropicAccountThresholdForInstance(provider as AnthropicInstanceId, config, full),
+            autoSwitchThreshold: effectiveAnthropicAccountThresholdForInstance(provider as AnthropicInstanceId, config),
+            priority: normalizeAccountPriority(full?.priority) } : {}),
+          ...(provider === "kiro" && full ? kiroAutoSelection(full) : {}) };
+      });
       return {
         ...(provider === "anthropic2" ? { provider } : {}), activeAccountId: current.activeAccountId ?? null,
-        accounts: (current.accounts ?? []).map(({ organizationName, ...summary }) => {
-          const full = set?.accounts.find(account => account.id === summary.id);
-          const status = full ? projectStoredOAuthAccountStatus(provider, full) : undefined;
-          const health = status?.health ?? projectOAuthAccountHealth({
-            needsReauth: summary.needsReauth === true,
-            reauthReason: summary.needsReauth === true ? "refresh_failed" : undefined,
-          });
-          const maskedLabel = maskedAccountLabel(full?.credential.email);
-          // `maskedLabel` stays masked for tray surfaces; `accountLabel` follows privacy.maskEmails.
-          const accountLabel = accountDisplayLabel(full?.credential.email, maskEmails);
-          return { ...summary, ...(maskedLabel ? { maskedLabel } : {}), ...(accountLabel ? { accountLabel } : {}),
-            ...(showOrganizationName && organizationName ? { organizationName } : {}),
-            ...oauthAccountHealthFields(provider, summary.id, health), circuitState: status?.circuitState, quotaMode,
-            ...(supportsPause ? { paused: full?.paused === true, ...(full?.pauseDetails ? { pauseDetails: full.pauseDetails,
-              ...(full.pauseEvidence ? { pauseEvidence: full.pauseEvidence } : {}) } : {}) } : {}),
-            ...(isAnthropicOAuthInstance(provider) && supportsPause ? { autoSwitchThresholdOverride: full?.autoSwitchThresholdOverride ?? null,
-              effectiveAutoSwitchThreshold: effectiveAnthropicAccountThresholdForInstance(provider as AnthropicInstanceId, config, full),
-              autoSwitchThreshold: effectiveAnthropicAccountThresholdForInstance(provider as AnthropicInstanceId, config),
-              priority: normalizeAccountPriority(full?.priority) } : {}),
-            ...(provider === "kiro" && full ? kiroAutoSelection(full) : {}) };
-        }),
+        accounts, ...rosterCircuits(req, config, provider, accounts, snapshot?.circuits),
       };
     };
     // Per-account rate limits: Anthropic reports usage per credential, so every logged-in
@@ -532,7 +540,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     if (!wantQuota && !passiveQuota) {
       // The Antigravity CLI probe resolves its target through this GET before posting the probe.
       const projected = provider === "google-antigravity" ? runPassiveReadSync(projectAccounts) : projectAccounts();
-      return jsonResponse({ ...projected, ...rosterCircuits(req, config, provider, projected.accounts) });
+      return jsonResponse(projected);
     }
     const forceRefresh = url.searchParams.get("refresh") === "1";
     // Probing may refresh the active credential and mark needsReauth — project health
@@ -543,8 +551,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     const byId = new Map(rows.map(row => [row.accountId, row]));
     const projected = projectAccounts();
     return jsonResponse({
-      ...(provider === "anthropic2" ? { provider } : {}), activeAccountId: projected.activeAccountId,
-      ...rosterCircuits(req, config, provider, projected.accounts),
+      ...projected,
       accounts: projected.accounts.map(account => {
         const row = byId.get(account.id);
         // #8397: a passive provider with no observation for this account yet says so.

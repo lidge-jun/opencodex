@@ -226,16 +226,17 @@ export function projectStoredOAuthAccountStatus(
   provider: string,
   account: ProviderAccount,
   now = Date.now(),
-  opts: { observeOnly?: boolean } = {},
+  opts: { observeOnly?: boolean; genericCooldown?: ReturnType<typeof genericAccountEffectiveCooldownSnapshot> } = {},
 ): { health: OAuthAccountHealth; circuitState: "open" | "half-open" | "closed" } {
   const anthropicSnap = isAnthropicInstanceId(provider)
     ? anthropicRoutingFor(provider).getAnthropicAccountHealthSnapshot(account.id, now)
     : null;
-  const genericSnap = !anthropicSnap
-    ? (opts.observeOnly === true
-      ? runPassiveReadSync(() => genericAccountEffectiveCooldownSnapshot(provider, account.id, now))
-      : genericAccountEffectiveCooldownSnapshot(provider, account.id, now))
-    : null;
+  // An explicit null is a healthy snapshot. Only an absent snapshot needs a store read.
+  let genericSnap = opts.genericCooldown;
+  if (!anthropicSnap && genericSnap === undefined) {
+    const read = () => genericAccountEffectiveCooldownSnapshot(provider, account.id, now);
+    genericSnap = opts.observeOnly ? runPassiveReadSync(read) : read();
+  }
   const needsReauth = accountNeedsReauthForStatus(provider, account, now);
   const cooldownUntilMs = anthropicSnap?.cooldownUntil ?? genericSnap?.cooldownUntil;
   const circuitState = typeof cooldownUntilMs === "number" && Number.isFinite(cooldownUntilMs) && cooldownUntilMs > now
@@ -246,13 +247,12 @@ export function projectStoredOAuthAccountStatus(
       ? (account.needsReauthCause === "tos_violation" ? "tos_violation" : account.needsReauthReason ?? "refresh_failed")
       : undefined,
     cooldownUntilMs,
-    // Same mapping as the Codex pool's `cooldownReasonFromSource`: only a Retry-After is
-    // request-rate throttling. A reset-derived cooldown means a usage window is spent, which
-    // is quota, and reporting it as a rate limit would tell the operator to retry shortly.
+    // Generic holds include explicit Muse rate-limit responses. Anthropic maps only
+    // Retry-After to throttling and usage-window resets to spent quota.
     cooldownReason: anthropicSnap
       ? (anthropicSnap.cooldownSource === "retry-after" ? "rate_limit" : "quota")
       : genericSnap
-        ? (genericSnap.cooldownSource === "retry-after" || genericSnap.cooldownSource === "default" ? "rate_limit" : "quota")
+        ? (["retry-after", "default", "observed-rate-limit"].includes(genericSnap.cooldownSource) ? "rate_limit" : "quota")
         : undefined,
     cooldownScope: genericSnap?.scope,
     warningReason: detectOAuthWarning(provider, account, opts.observeOnly === true, now),

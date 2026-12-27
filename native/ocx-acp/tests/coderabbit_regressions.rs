@@ -384,7 +384,7 @@ process.stdin.on("data", (c: string) => {
     let (cancel_tx, cancel_rx) = watch::channel(false);
     let rt_cancel = Arc::clone(&rt_blk);
     let huge_clone = huge_prompt.clone();
-    let handle = tokio::spawn(async move {
+    let handle = common::spawn_fixture(async move {
         rt_cancel
             .run_turn(
                 interactive_request(&huge_clone, None),
