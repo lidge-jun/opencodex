@@ -219,7 +219,10 @@ test("connected CLI apply with client-writers off saves no intent and never reac
     writeFileSync(switches, JSON.stringify({ version: 1, disabled: ["client-writers"] }));
     return { version: 1, models: remoteModels };
   } });
-  expect(late).toMatchObject({ ok: false, applied: false, reason: "desktop_lifecycle_client_writers_disabled" });
+  // The setting was saved before the download and stays saved, and the answer says both.
+  expect(late).toMatchObject({ ok: false, applied: false, desiredEnabled: true, reason: expect.stringContaining("stays marked as enabled") });
+  expect(late.reason).toContain("ocx safety enable client-writers");
+  expect(claudeDesktopIntegrationEnabledNow()).toBe(true);
   expect(readdirSync(join(dir, "desktop"))).toEqual(["existing.json"]);
   expect(readFileSync(oldPath, "utf8")).toBe("existing Desktop bytes");
 });
@@ -234,6 +237,22 @@ test.each(["--gateway", "--first-party"])("local CLI apply %s with client-writer
     expect(error.mock.calls.flat().join(" ")).toContain("ocx safety enable client-writers");
   } finally { error.mockRestore(); }
   expect(readFileSync(getConfigPath(), "utf8")).toBe(configBefore);
+  expect(existsSync(join(dir, "desktop"))).toBe(false);
+});
+
+test.each(["--gateway", "--first-party"])("local CLI apply %s stopped by client-writers part way says what was kept", async flag => {
+  setIntegrationEnabled("claude-desktop", false);
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(await handleClaudeDesktopCommand(["apply", flag], { findLiveProxyImpl: async () => {
+      writeFileSync(join(getConfigDir(), "feature-safety.json"), JSON.stringify({ version: 1, disabled: ["client-writers"] }));
+      return null;
+    } })).toBe(1);
+    const output = error.mock.calls.flat().join(" ");
+    expect(output).toContain("Claude Desktop stays marked as enabled");
+    expect(output).toContain("ocx safety enable client-writers");
+  } finally { error.mockRestore(); }
+  expect(claudeDesktopIntegrationEnabledNow()).toBe(true);
   expect(existsSync(join(dir, "desktop"))).toBe(false);
 });
 

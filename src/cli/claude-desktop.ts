@@ -12,7 +12,7 @@ import { readClientConnectionState, assertClientConnectionUnchanged, assertNoCli
 import { downloadDesktop3pModels, HubClientError, normalizeHubOrigin } from "../client/hub-client";
 import { readServiceApiTokenState } from "../lib/service-secrets";
 import { applyRemoteDesktopStore, type DesktopStoreResult } from "../claude/desktop-remote-store";
-import { clientWriteRefusal } from "../features/kill-switches";
+import { clientWriteRefusal, desktopApplyStoppedMessage } from "../features/kill-switches";
 import { assertClientLifecycleHeld, withClientLifecycle, withClientLifecycleSync, type ClientLifecycleHeld, type ClientLifecycleLockDeps } from "../client/lifecycle-lock";
 import {
   DESKTOP_FAMILIES,
@@ -287,6 +287,9 @@ async function applyConnectedDesktopProfile(
         baseUrl, apiKey: currentToken.token, mode, models: snapshot.models,
       });
     }), deps.lifecycleLockDeps));
+    if (!result.ok && result.reason === "client_writers_disabled") {
+      return { ok: false, path: "", reason: desktopApplyStoppedMessage(), desiredEnabled: true, applied: false };
+    }
     if (!result.ok) return { ok: false, path: "", reason: `desktop_lifecycle_${result.reason}`,
       desiredEnabled: true, applied: false, warning: "Desktop enable intent was saved; the remote gateway was not applied." };
     gatewayApplied = true;
@@ -465,7 +468,7 @@ async function applyFirstPartyDesktopOffline(deps: ApplyProfileDeps, held: Clien
   const applied = await withFirstPartySecretsSettled(getConfigDir(), () => {
     const fresh = readConfigForAdmittedMutation(); rollback = captureDesktopFirstPartyRollback(fresh); return applyDesktopFirstParty(fresh);
   }).catch(() => ({ ok: false, path: "", reason: "unreadable" } as const));
-  if (!applied.ok) return { ok: false, path: applied.path, reason: applied.reason, desiredEnabled: true, applied: false,
+  if (!applied.ok) return { ok: false, path: applied.path, reason: applied.reason === "client_writers_disabled" ? desktopApplyStoppedMessage() : applied.reason, desiredEnabled: true, applied: false,
     ...("diagnostic" in applied && applied.diagnostic ? { diagnostic: applied.diagnostic } : {}) };
   let gatewayRemoved = false, modeCommitted = false;
   try {
@@ -603,6 +606,9 @@ export async function applyProfile(
         fresh.apiKeys?.[0]?.key, mode, fresh.claudeCode?.desktopProfile, nativeContextLimits(fresh), deps.lifecycleLockDeps);
     });
     if (result === null) return { ok: false, path: "", reason: "desktop_config_changed" };
+    if (result.reason === "client_writers_disabled") {
+      return { ok: false, path: result.path, reason: desktopApplyStoppedMessage(), desiredEnabled: true, saved: true, applied: false };
+    }
     gatewayApplied = result.written;
     let stateWarning: string | undefined;
     if (result.written) {

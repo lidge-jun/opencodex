@@ -213,6 +213,16 @@ export function clientWriteRefusal(): string | null {
     : null;
 }
 
+/**
+ * For a Claude Desktop write that client-writers stopped after the enable setting was saved. The setting is
+ * kept: ON is stored as an absent key, so taking it back could undo an enable another process made meanwhile.
+ * A route receipt carries this text, and it rejects a message over 256 characters.
+ */
+export function desktopApplyStoppedMessage(): string {
+  return "Writing client configs is turned off (client-writers), so the Claude Desktop config was not written. "
+    + `Claude Desktop stays marked as enabled. ${featureDisabledHint("client-writers")}`;
+}
+
 export class ClientWritersDisabledError extends Error {
   readonly code = "client_writers_disabled";
 }

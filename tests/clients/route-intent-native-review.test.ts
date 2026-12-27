@@ -299,3 +299,25 @@ test('connected Child keeps the first-party conflict for a device-specific Deskt
   expect(loadConfig().claudeCode.desktopMode).toBe('first-party');
 `), SPAWN_BUDGET_MS);
 
+test("client-writers turned on during a route sync: Desktop stays unwritten and the receipt says why", () => scenario(`
+  const switches=join(getConfigDir(),'feature-safety.json');
+  const before=readdirSync(library);
+  const generate=desktop.generateDesktop3pModels;
+  connect();
+  const spy=spyOn(desktop,'generateDesktop3pModels').mockImplementation((...args)=>{
+    writeFileSync(switches,JSON.stringify({version:1,disabled:['client-writers']}));return generate(...args);});
+  const linked=await reconcile();
+  expect(spy).toHaveBeenCalled();spy.mockRestore();
+  const c=loadConfig();delete c.client;c.runtimeRole='standalone';saveConfig(c);
+  const unlinked=await reconcile();
+  for(const row of [linked,unlinked]) {
+    expect(row.outcome).toBe('failed');
+    expect(row.message).toContain('ocx safety enable client-writers');
+    expect(row.message).toContain('Claude Desktop config was not written');
+  }
+  const {desktopApplyStoppedMessage}=await import('./src/features/kill-switches');
+  process.env.OCX_DISABLE_FEATURES='client-writers';
+  expect(desktopApplyStoppedMessage()).toContain('OCX_DISABLE_FEATURES');
+  expect(desktopApplyStoppedMessage().length).toBeLessThanOrEqual(256);
+  expect(readdirSync(library)).toEqual(before);
+`), SPAWN_BUDGET_MS);

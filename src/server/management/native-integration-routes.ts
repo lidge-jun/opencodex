@@ -65,7 +65,7 @@ import { getConfigDir } from "../../config/paths";
 import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge, readManagementJsonObject } from "./body";
 import { managementInferencePort, type ManagementContext } from "./context";
-import { clientWriteRefusal } from "../../features/kill-switches";
+import { clientWriteRefusal, desktopApplyStoppedMessage } from "../../features/kill-switches";
 
 export type NativeIntegrationClientId = "claude" | "grok" | "codex" | "claude-desktop";
 
@@ -739,7 +739,7 @@ export function firstPartyRefusalMessage(
     case "intercept_disabled":
       return "First-party mode needs the Claude intercept proxy, which is off in this configuration (claudeCode.intercept.enabled / client role). Use gateway mode instead.";
     case "client_writers_disabled":
-      return clientWriteRefusal() ?? "Writing client configs was turned off (client-writers), so nothing was changed.";
+      return desktopApplyStoppedMessage();
     case "ca_unavailable":
       return `The local intercept certificate could not be created (${path}).`;
     case "unreadable":
@@ -950,6 +950,7 @@ async function handleClaudeDesktopToggle(ctx: NativeDecisionContext): Promise<Re
             [...desktopVisibleNativeSlugs(latest)], routed, latest.apiKeys?.[0]?.key, "static", writtenProfile, nativeContextLimits(latest));
         });
         if (result === null) return postCommitRefusal(409, "claude-desktop", "desired_state_changed", "Desktop enable was cancelled because desired state changed to off.", { desiredEnabled: false });
+        if (result.reason === "client_writers_disabled") return postCommitRefusal(409, "claude-desktop", "write_failed", desktopApplyStoppedMessage(), { desiredEnabled: latestDesiredEnabled });
         if (!result.written) return postCommitRefusal(500, "claude-desktop", "write_failed", "Claude Desktop apply failed.", { desiredEnabled: latestDesiredEnabled });
         const committed = await settleConfigRoot(configRoot(), () => persistCommittedDesktopGateway(ctx.config, writtenProfile, result.fingerprint)).catch(() => {
           return { ok: false, reason: "unavailable" } as const;

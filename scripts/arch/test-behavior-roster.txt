@@ -5887,6 +5887,8 @@
 1	client-filtered hub usage retains the authenticated key and safe echo
 1	client-owned sidecar distinguishes normal Child initiation; unreadable/mismatched evidence stays unknown
 1	client-role discovery refusal does not imply an uncertain write
+4	client-writers turned on during a dashboard %s in %s mode refuses and says the setting was kept
+1	client-writers turned on during a route sync: Desktop stays unwritten and the receipt says why
 1	close before gate acquisition prevents that worker's later commit
 1	close tears down an h2 SSE stream, HTTP/1.1 upgrade and incomplete ClientHello
 1	close that wins before OS-join settle does not throw a late timeout
@@ -7657,6 +7659,7 @@
 1	local CA rejects a descriptor for a different inode before key bytes are read
 1	local CA rejects a key substituted between inspection and pinned read
 1	local CA rejects a symlink directory without modifying its external target
+2	local CLI apply %s stopped by client-writers part way says what was kept
 2	local CLI apply %s with client-writers off leaves the saved Desktop settings alone
 1	local Codex off remains disabled when Home turns Codex on
 1	local account switch reaches the real management handler

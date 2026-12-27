@@ -8,7 +8,7 @@ import { mirrorDesiredEnabledOntoSnapshot, persistDesktopModeField, persistDeskt
 import { getConfigDir as configRoot, withConfigDirHardeningSettled as settleConfigRoot } from "../../config/paths";
 import { WindowsSecretAclSettleTimeoutError } from "../../lib/windows-secret-acl";
 import { ensureManagementClaudeIntercept, interceptStartRefusal, interceptStatus } from "./claude-intercept-routes";
-import { clientWriteRefusal } from "../../features/kill-switches";
+import { clientWriteRefusal, desktopApplyStoppedMessage } from "../../features/kill-switches";
 import { persistCommittedDesktopGateway } from "../../claude/desktop-gateway-state";
 import { captureDesktopAppliedMarker, commitDesktopAppliedMarker } from "../../claude/desktop-applied-marker";
 import { isPassiveRead } from "../../lib/passive-read";
@@ -968,6 +968,8 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
           nativeContextLimits(latest),
         ); });
         if (result === null) return { response: jsonResponse({ error: "Desktop configuration changed during apply", code: "config_changed", saved: true, applied: false }, 409) };
+        if (result.reason === "client_writers_disabled") return { response: jsonResponse({ error: desktopApplyStoppedMessage(), code: result.reason,
+          retryable: false, desiredEnabled: true, saved: true, applied: false, path: result.path }, 409) };
         if (!result.written) return { response: jsonResponse({ error: result.reason ?? "Claude Desktop apply failed", saved: true, path: result.path }, 500) };
         appliedMode = "gateway"; appliedPath = result.path;
         const committed = await settleConfigRoot(configRoot(), () => persistCommittedDesktopGateway(config, state.profile, result.fingerprint)).catch(() => {

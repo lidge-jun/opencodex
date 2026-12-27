@@ -56,7 +56,9 @@ prompts, agent roles and launcher shim, Grok, Claude Code, Claude Desktop, the i
 Advisor registrations, the shell and system environment, and connecting this machine to a hub. Writers
 that wait for a lock check it again under the lock, right before the first write. A write that has started is
 completed or rolled back as a whole. Applying a Claude Desktop profile, from the CLI or the dashboard, is
-refused before the integration is marked as enabled, so clearing the switch later writes nothing by itself.
+refused before the integration is marked as enabled when the switch is already on. If the switch turns on while
+an apply runs, the config is still not written, but the enabled setting that was saved first stays saved and the
+answer says so. It is not taken back, because that could undo an enable another process made in the meantime.
 
 Disconnect, restore, uninstall, removing a single setting and restoring a recorded agent role do not ask the
 guard. Replacing the credential in an existing hub profile does not either, because a switch must not keep a
