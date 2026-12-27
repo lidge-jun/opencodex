@@ -69,8 +69,10 @@ export function disconnectRecordedGatewayClients(ctx: GatewayClientContext, held
 export function connectGatewayClient(id: GatewayClientId, ctx: GatewayClientContext, config: Pick<OcxConfig, "hostname" | "unauthenticatedLoopbackListener">, port: number, model?: string): GatewayActionOutcome {
   const resolved = resolveGatewayTarget(config, port, model);
   if (!resolved.ok) return { ok: false, id, action: "connect", code: resolved.code, message: resolved.message };
-  const off = clientWriteRefusal();
-  const result = off ? clientRefusal(off) : withGatewayLifecycle(ctx, () => GATEWAY_CLIENTS[id].connect(ctx, resolved.target));
+  const result = withGatewayLifecycle(ctx, () => {
+    const off = clientWriteRefusal();
+    return off ? clientRefusal(off) : GATEWAY_CLIENTS[id].connect(ctx, resolved.target);
+  });
   return { ...result, id, action: "connect", status: GATEWAY_CLIENTS[id].status(ctx, resolved.target) };
 }
 

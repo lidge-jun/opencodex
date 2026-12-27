@@ -10,7 +10,7 @@
  */
 import { codexAppServerTurnPolicyRefusal } from "../../adapters/codex-app-server/policy";
 import { vibeAcpPolicyRefusal } from "../../adapters/vibe-acp/policy";
-import { disabledProviderRefusal } from "../../features/provider-kill-switch";
+import { disabledProviderRefusal, type DisabledProviderRefusal } from "../../features/provider-kill-switch";
 import { markProxyError, rememberProxyErrorMessage } from "../../lib/client-error-body";
 import { markLocalRefusalNonReplayable } from "../../lib/upstream-retry";
 import { agyAcpPreflightResponse } from "./agy-acp-preflight";
@@ -75,10 +75,13 @@ export function codexAppServerPreflightResponse(input: PreflightInput): Response
 /** A provider whose kill switch is on. Like Vibe, the refusal ends the request: no other route may take the turn. */
 export function disabledProviderPreflightResponse(input: Pick<PreflightInput, "adapterName" | "logCtx">): Response | undefined {
   const refusal = disabledProviderRefusal(input.adapterName);
-  if (!refusal) return undefined;
+  return refusal && disabledProviderResponse(refusal, input.logCtx);
+}
+
+export function disabledProviderResponse(refusal: DisabledProviderRefusal, logCtx: PreflightInput["logCtx"]): Response {
   const { status, errorType: type, code, message } = refusal;
   const response = Response.json({ error: { type, code, param: null, message, retryable: false } }, { status });
-  rememberProxyErrorMessage(input.logCtx, message, { status, type, code });
+  rememberProxyErrorMessage(logCtx, message, { status, type, code });
   markProxyError(response);
   markLocalRefusalNonReplayable(response);
   return response;

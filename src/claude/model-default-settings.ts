@@ -131,6 +131,8 @@ export function applyClaudeModelDefaults(
       if (snapshotFingerprint(readSettings(backupPath), models) !== fingerprint) throw new Error("settings_changed");
     }
     hooks.beforePublish?.();
+    // Again, because the switch can change while the file is staged. The catch below puts the captured file back.
+    assertClientWritesAllowed();
     // A hard-link publish is exclusive on POSIX and Windows: never replace a
     // document created by another writer during the brief move-aside interval.
     try { linkSync(staged, preview.path); } catch (error) {

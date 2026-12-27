@@ -456,6 +456,10 @@ function isProxyFormattedFailure(text: string): boolean {
     return false;
   }
 }
+/** The target was turned off by its kill switch. The marker is checked because an upstream could send the same code. */
+export const isDisabledProviderFailure = (failure: Pick<ConsumedComboFailure, "response" | "upstreamCode">): boolean =>
+  failure.upstreamCode === FEATURE_DISABLED_CODE && isProxyError(failure.response);
+
 export async function consumeComboFailure(
   response: Response,
   signal?: AbortSignal,

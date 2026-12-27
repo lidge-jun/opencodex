@@ -770,6 +770,7 @@ async function connectClientUnlocked(
       (body, change) => { catalog.body = body; adjustment = change; });
     writtenCatalogFingerprint = withClientLifecycleSync(() => withConfigMutationLockSync(() => {
       assertActiveConnectingState(persisted.fingerprint);
+      assertClientWritesAllowed();
       mkdirSync(dirname(DEFAULT_CATALOG_PATH), { recursive: true });
       const notice = catalogAdjustmentNotice(adjustment);
       atomicWriteFile(DEFAULT_CATALOG_PATH, catalog.body);
@@ -1107,6 +1108,7 @@ async function syncConnectedClientUnlocked(
       if (token.kind !== "present" || token.fingerprint !== initial.token.fingerprint) throw new Error("client_token_changed");
       if (!downloaded) validLocalCatalog();
       else {
+        assertClientWritesAllowed();
         const notice = catalogAdjustmentNotice(adjustment);
         atomicWriteFile(DEFAULT_CATALOG_PATH, downloaded.body);
         if (notice) console.warn(notice);

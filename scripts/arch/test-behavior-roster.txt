@@ -29009,6 +29009,9 @@
 # artifact markdown never leaks OPENCODEX_HOME paths
 1	non-streaming: no home/username path segments in markdown
 1	streaming: no home/username path segments in markdown
+# as the decision model
+3	$feature off: the turn is refused and no target is paid for
+1	control: a decision model that fails for another reason still falls back to the first target
 # assert-mergeable-review
 57	name
 # assertion_only admission
@@ -62601,6 +62604,10 @@
 1	keeps the second name of the replaced file when the disk does not confirm it
 1	says how large the restored file is, late rows included
 2	the first row of a new usage.jsonl does not run into a row that was cut off before it (%s)
+# the switch is turned on while a write is under way
+1	Claude model defaults: the captured file goes back
+1	Codex settings: an edit that waited for the lock writes nothing
+1	Grok: a refresh that already holds the lock writes nothing
 # the synchronous post-failure hop honors the policy
 1	a last-resort target is not dispatched while a normal target is briefly cooling
 1	a normal target cooling past the wait budget releases the last resort without waiting
@@ -65294,6 +65301,10 @@
 5	the %s wire refuses a caller-restricted declaration
 1	the Anthropic wire is the one that carries it
 1	the unrestricted ["direct"] default is not treated as a restriction
+# with a session pin
+1	a refusal keeps the pin, so later turns neither ask again nor move to another target
+1	per-turn effort: a disabled decision model keeps the pinned target and effort, and a new session is refused
+1	the same code from an upstream is a real failure and ends the pin
 # with real proxies
 1	a new version that crashes on startup is replaced by the previous one, which serves again
 1	a new version that serves keeps the backup until it proved healthy, then removes it

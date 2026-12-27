@@ -41,6 +41,10 @@ non-replayable, which stops combos and routing profiles from trying their next c
 on the [fallback policy](fallback-policy.md): a hop that the policy allows is still not made. The models
 stay in the catalog, so a client that saved one gets the refusal and not a different model.
 
+A JEV combo whose decision model belongs to a disabled provider refuses the turn, because its usual fallback to the
+first target would spend on a target nobody chose. A session that is already pinned keeps its target and effort. A
+refusal from a pinned target keeps the pin, so turning the provider on again continues the session where it was.
+
 `OCX_AGY_ACP_DELEGATION` is a separate user setting for the [Antigravity bridge](providers/antigravity-acp.md)
 and no switch reads or replaces it.
 
@@ -48,8 +52,9 @@ and no switch reads or replaces it.
 
 The guard sits in each writer that adds or refreshes OpenCodex settings in another app: Codex config, catalog,
 prompts, agent roles and launcher shim, Grok, Claude Code, Claude Desktop, the integration and gateway clients,
-Advisor registrations, the shell and system environment, and connecting this machine to a hub. Routes that take
-the Codex config lock themselves check it before the first write.
+Advisor registrations, the shell and system environment, and connecting this machine to a hub. Writers
+that wait for a lock check it again under the lock, right before the first write. A write that has started is
+completed or rolled back as a whole.
 
 Disconnect, restore, uninstall, removing a single setting and restoring a recorded agent role do not ask the
 guard. Replacing the credential in an existing hub profile does not either, because a switch must not keep a

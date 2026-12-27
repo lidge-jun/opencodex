@@ -41,6 +41,30 @@ export function disabledProviderRefusal(adapterId: string): DisabledProviderRefu
   };
 }
 
+/**
+ * The refusal in an error body the proxy wrote itself, or undefined. The caller has to know that the proxy wrote it.
+ * Matching the fixed sentence keeps any other text out of the refusal built from it.
+ */
+export function disabledProviderRefusalInBody(text: string): DisabledProviderRefusal | undefined {
+  try {
+    const { error } = JSON.parse(text) as { error?: { code?: unknown; message?: unknown } };
+    if (error?.code !== FEATURE_DISABLED_CODE) return undefined;
+    const message = DISABLED_PROVIDER_MESSAGES.find(known => known === error.message);
+    return message === undefined ? undefined
+      : { status: 403, errorType: "permission_error", code: FEATURE_DISABLED_CODE, retryable: false, message };
+  } catch {
+    return undefined;
+  }
+}
+
+/** A decision the proxy asked a disabled provider for. The turn ends here: without the decision, any target is a guess. */
+export class DisabledProviderError extends Error {
+  constructor(readonly refusal: DisabledProviderRefusal) {
+    super(refusal.message);
+    this.name = "DisabledProviderError";
+  }
+}
+
 /** Refuse at the adapter too, so a caller that skips the pipeline preflight cannot start the provider. */
 export function withProviderKillSwitch<T extends ProviderAdapter>(adapter: T, adapterId: string): T {
   const runTurn = isSwitched(adapterId) ? adapter.runTurn?.bind(adapter) : undefined;

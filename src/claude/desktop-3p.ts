@@ -926,6 +926,8 @@ function writeDesktop3pConfigWithGenerator(
     const previous = readDesktopProfileSnapshot(configPath);
     const configJson = serializeDesktopLibraryJson({ ...previous.foreign, ...generated });
     const fingerprint = createHash("sha256").update(configJson).digest("hex").slice(0, 16);
+    // Again under the locks, right before the first write.
+    if (clientWriteRefusal() !== null) return { written: false, path: configPath, reason: "client_writers_disabled" };
     if (refreshOnly) {
       atomicWriteFileNoFollow(configPath, configJson, undefined, {
         validateBeforeRename: () => {

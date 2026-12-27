@@ -135,9 +135,6 @@ function editCodexConfigToml(
   heldConfigWriteLock?: LockHandle,
   removing = false,
 ): ConfigEditResult {
-  // Taking a setting back is always allowed.
-  const off = removing ? null : clientWriteRefusal();
-  if (off) return { ok: false, error: off, retryable: false };
   if (codexHomeIsAbsent(dirname(path))) return { ok: false, error: `config.toml not readable at ${path}` };
   const locked = withConfigWriteLockHeld(path, heldConfigWriteLock, (held): ConfigEditResult => {
     const content = readConfigText(path);
@@ -145,6 +142,9 @@ function editCodexConfigToml(
     const outcome = edit(content);
     if ("error" in outcome) return { ok: false, error: outcome.error };
     if (outcome.next === content) return { ok: true, changed: false };
+    // Checked under the lock, which can take a while to get. Taking a setting back is always allowed.
+    const off = removing ? null : clientWriteRefusal();
+    if (off) return { ok: false, error: off, retryable: false };
     publishConfigWrite(path, held, (destination, hooks) => atomicWriteFile(destination, outcome.next, undefined, hooks));
     return { ok: true, changed: true };
   });
@@ -1327,8 +1327,6 @@ export function transitionMultiAgentV2(
   if (options.threadLimit !== undefined && (!Number.isSafeInteger(options.threadLimit) || options.threadLimit < 1)) {
     return { ok: false, error: "thread limit must be a safe integer >= 1" };
   }
-  const off = clientWriteRefusal();
-  if (off) return { ok: false, error: off, retryable: false };
   const path = options.configPath ?? activeCodexConfigPath();
   if (codexHomeIsAbsent(dirname(path))) return { ok: false, error: `config.toml not readable at ${path}` };
   const runTransition = (held: LockHandle): MultiAgentV2TransitionResult => {
@@ -1361,6 +1359,8 @@ export function transitionMultiAgentV2(
     return { ok: false, error: "stored thread limit cannot be written safely; supply an explicit safe integer limit" };
   }
   const migratedComment = activeThreadComment(original, beforeEnabled);
+  const off = clientWriteRefusal();
+  if (off) return { ok: false, error: off, retryable: false };
   try {
     return withConfigWriteRecovery(path, held, () => {
       if (beforeEnabled !== enabled) assertNativeConfigWriteDestination(path, held);

@@ -13,6 +13,7 @@ import { ensureGrokFenceMatchesDesired } from "../../src/cli/ensure-desired-inte
 import type { ExportModel } from "../../src/clients/config-export";
 import { codexSyncConfigured, localClientSkipReason, shouldSyncCodexOnStart } from "../../src/codex/desired-state";
 import { setAgentsEnabled, transitionMultiAgentV2 } from "../../src/codex/features";
+import { acquireConfigWriteLock, releaseConfigWriteLock } from "../../src/codex/config-write-lock";
 import { installCodexShim } from "../../src/codex/shim";
 import { injectGrokConfig, stripGrokConfig } from "../../src/grok/inject";
 import { refreshOwnedCatalogIntegrations } from "../../src/integrations/catalog-refresh";
@@ -164,6 +165,39 @@ test("the remaining writers refuse before they touch a file", () => {
   expect(applyDesktopFirstParty(config)).toMatchObject({ ok: false, reason: "client_writers_disabled" });
   expect(applyDesktopPickerProfile({ proxyPort: 1 })).toEqual({ ok: false, reason: "client_writers_disabled" });
   expect(installCodexShim()).toMatchObject({ installed: false, refused: true });
+});
+
+describe("the switch is turned on while a write is under way", () => {
+  test("Claude model defaults: the captured file goes back", () => {
+    const claude = dir("claude");
+    const path = join(claude, "settings.json");
+    const original = "{\"theme\":\"dark\"}\n";
+    writeFileSync(path, original);
+    const preview = previewClaudeModelDefaults({ opus: "mock/a" }, claude);
+    expect(() => applyClaudeModelDefaults({ opus: "mock/a" }, preview.fingerprint, claude, dir("backups"), { beforePublish: off })).toThrow("client-writers");
+    expect(read(path)).toBe(original);
+  });
+
+  test("Grok: a refresh that already holds the lock writes nothing", () => {
+    const grokHome = dir("grok");
+    const path = join(grokHome, "config.toml");
+    writeFileSync(path, "");
+    injectGrokConfig(10_100, [{ id: "mock/a" }], { grokHome, hostname: "127.0.0.1" });
+    const before = read(path);
+    const refreshOnly = { admit: () => { off(); return true; } };
+    expect(injectGrokConfig(10_199, [{ id: "mock/a" }], { grokHome, hostname: "127.0.0.1", refreshOnly })).toMatchObject({ changed: false, skippedReason: "client-writers" });
+    expect(read(path)).toBe(before);
+  });
+
+  test("Codex settings: an edit that waited for the lock writes nothing", async () => {
+    const path = join(dir("codex"), "config.toml");
+    writeFileSync(path, "[agents]\nenabled = true\n");
+    const held = await acquireConfigWriteLock(path);
+    if (!held.ok) throw new Error("setup");
+    off();
+    try { expect(setAgentsEnabled(false, path, held.handle)).toMatchObject({ ok: false, retryable: false }); } finally { releaseConfigWriteLock(held.handle); }
+    expect(read(path)).toContain("enabled = true");
+  });
 });
 
 test("the switch is its own skip reason and does not take the ownership fence away", () => {

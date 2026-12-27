@@ -142,7 +142,6 @@ type RemovePickerProfileResult = { ok: true; changed: boolean } | { ok: false; r
  * interleave a gateway or catalog write with the selection.
  */
 export function applyDesktopPickerProfile(options: { proxyPort: number } & DesktopPickerProfileOptions): ApplyPickerProfileResult {
-  if (clientWriteRefusal() !== null) return { ok: false, reason: "client_writers_disabled" };
   try {
     return withClientLifecycleSync(() => withConfigMutationLockSync(() => applyDesktopPickerProfileLocked(options)));
   } catch {
@@ -194,6 +193,7 @@ function applyDesktopPickerProfileLocked(options: { proxyPort: number } & Deskto
     const oldState = readFileSnapshot(previousStatePath);
     const changed = !alreadySelected || !oldProfile.exists || oldProfile.content !== target;
     if (!changed) return { ok: true, changed: false, path: profile };
+    if (clientWriteRefusal() !== null) return { ok: false, reason: "client_writers_disabled" };
 
     const entries = existing
       ? metadata.entries.map(entry => entry.id === entryId ? { ...entry, name: DESKTOP_PICKER_ENTRY_NAME } : entry)

@@ -692,9 +692,10 @@ function commit(
   revision: string,
   build: (snapshot: PromptLayerSnapshot, configBytes: string | null, storeBytes: string | null)
     => Mutation | { error: WriteError; detail?: string },
+  removing = false,
 ): WriteResult {
   for (const path of [activeConfigPath(opts), activeStorePath(opts)]) prepareCodexHome(dirname(path), 0o700);
-  return commitPrepared(opts, revision, build);
+  return commitPrepared(opts, revision, build, removing);
 }
 
 function commitPrepared(
@@ -702,6 +703,7 @@ function commitPrepared(
   revision: string,
   build: (snapshot: PromptLayerSnapshot, configBytes: string | null, storeBytes: string | null)
     => Mutation | { error: WriteError; detail?: string },
+  removing: boolean,
 ): WriteResult {
   const configPath = activeConfigPath(opts);
   const storePath = activeStorePath(opts);
@@ -752,6 +754,10 @@ function commitPrepared(
     if (!configChanged && !storeChanged) {
       return { ok: true, changed: false, snapshot };
     }
+
+    // The switch can change while the locks are awaited, and nothing is written yet.
+    const off = removing ? null : writesOff();
+    if (off) return off;
 
     // 3. journal the intent. Its existence is NOT a commit.
     const record: JournalRecord = {
@@ -875,7 +881,7 @@ export function setToggle(id: string, enabled: boolean | null, revision: string,
       ? setTableBool(configBytes ?? "", spec.table, spec.key, enabled)
       : setRootBool(configBytes ?? "", spec.key, enabled),
     nextStore: storeBytes,
-  }));
+  }), enabled === null);
 }
 
 /**
@@ -906,7 +912,7 @@ export function selectBaseVariant(selection: BaseSelection, revision: string, op
       nextConfig: setRootString(configBytes ?? "", "model_instructions_file", next),
       nextStore: storeBytes,
     };
-  });
+  }, selection.kind === "default");
 }
 
 /** How many authored variants a user may keep. Two plus the default is the ask. */
@@ -986,7 +992,7 @@ export function writeBaseVariant(
       ? setRootString(configBytes ?? "", "model_instructions_file", null)
       : configBytes,
     nextStore: storeBytes,
-  }));
+  }), deleting);
 
   if (!result.ok) {
     // Undo the file half rather than leaving a variant the caller was told was not
@@ -1335,7 +1341,7 @@ export function writeCustomLayers(layers: readonly CustomLayer[], revision: stri
       nextConfig: setProjection(configBytes, projection.length > 0 ? projection : null),
       nextStore: serializeStore(normalizedLayers),
     };
-  });
+  }, layers.length === 0);
 }
 
 // ---------------------------------------------------------------------------

@@ -284,6 +284,8 @@ export function applyDesktopFirstParty(
     console.warn(`[claude-intercept] secret preparation failed: stage=${diagnostic.stage} cause=${diagnostic.cause}`);
     return { ok: false, reason: "ca_unavailable", path: claudeInterceptCaCertPath(opencodexConfigDir), diagnostic };
   }
+  // Again, because creating the certificate can take a while.
+  if (clientWriteRefusal() !== null) return { ok: false, reason: "client_writers_disabled", path: "" };
   const written = applyClaudeInterceptSettings(target.env, options.claudeConfigDir);
   if (!written.ok) return { ok: false, reason: written.reason, path: written.path };
   return { ok: true, changed: written.changed, path: written.path, env: target.env, proxyPort: target.proxyPort };
