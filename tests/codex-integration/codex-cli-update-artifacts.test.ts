@@ -1,5 +1,5 @@
 import { createCodexCliTestRoot } from "../helpers/codex-cli-fixture-root";
-import { describe, expect, spyOn, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { codexCliArtifactSet, codexCliArtifactSetDigest, MAX_CODEX_ARCHIVE_BYTES, MAX_CODEX_MEMBER_BYTES, verifyCodexCliArchive, verifiedCodexCliContent } from "../../src/codex/cli-update-artifacts";
 import { codexCliUpdatePlanId } from "../../src/codex/cli-update-plan";
@@ -10,9 +10,11 @@ import { parseCodexCliUpdateArgs, handleCodexCliUpdateCommand } from "../../src/
 import { chmodSync, closeSync, ftruncateSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { join } from "node:path";
-import { createCodexCliApplyFixture, waitForApplyAdmission } from "../helpers/codex-cli-apply-fixture";
+import { createCodexCliApplyFixture, removeCodexCliApplyTemplates, waitForApplyAdmission } from "../helpers/codex-cli-apply-fixture";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { observeCodexCliPreimage, sameCodexCliPreimage, sameCodexCliFiles, type CodexCliFileSet } from "../../src/codex/cli-update-files";
+
+afterAll(removeCodexCliApplyTemplates);
 
 describe("Codex CLI apply artifacts", () => {
   test("real npm installs main and platform aliases from local tarballs into a private prefix offline", () => {

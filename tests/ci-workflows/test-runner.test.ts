@@ -277,7 +277,7 @@ describe("test runner captured output", () => {
       try {
         const runId = process.env[TEST_RUN_ID_ENV]!;
         const result = await runTestLane(
-          { label: "capture fixture", args: [fixture], timeoutMs: INTERNAL_DEADLINE_MS },
+          { label: "capture fixture", args: [fixture], timeoutMs: outcome === "timeout" && process.platform !== "win32" ? 10_000 : INTERNAL_DEADLINE_MS },
           runId,
           resolveInheritedTestRunLock({ wrappedRunId: runId, env: process.env }),
           true,

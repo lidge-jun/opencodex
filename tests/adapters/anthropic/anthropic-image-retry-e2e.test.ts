@@ -30,7 +30,7 @@ beforeEach(() => {
 });
 
 /** Restore process state even when shutdown rejects; retain trees until drain succeeds. */
-async function cleanupFixture(): Promise<void> {
+async function cleanupFixture(settleTimeoutMs?: number): Promise<void> {
   const codexHome = isolatedCodexHome;
   const directory = testDir;
   isolatedCodexHome = null;
@@ -42,7 +42,7 @@ async function cleanupFixture(): Promise<void> {
       try { await upstream?.stop(true); }
       finally { upstream = null; }
     }
-    if (directory) await removeTreeAfterBackgroundWork(directory);
+    if (directory) await removeTreeAfterBackgroundWork(directory, settleTimeoutMs);
   } finally {
     if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
     else process.env.OPENCODEX_HOME = previousHome;
@@ -53,7 +53,7 @@ async function cleanupFixture(): Promise<void> {
   codexHome?.removeAfterDrain();
 }
 
-afterEach(cleanupFixture, BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS);
+afterEach(() => cleanupFixture(), BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS);
 
 for (const rejecting of ["proxy", "upstream"] as const) {
   test(`fixture cleanup restores environment after ${rejecting} shutdown rejects`, async () => {
@@ -92,7 +92,7 @@ test("fixture cleanup restores environment and retains trees when drain fails", 
   let release!: () => void;
   const work = trackBackgroundWork("image-retry fixture drain rejection", new Promise<void>(resolve => { release = resolve; }));
   try {
-    await expect(cleanupFixture()).rejects.toThrow("in-process background work still running: image-retry fixture drain rejection");
+    await expect(cleanupFixture(200)).rejects.toThrow("in-process background work still running: image-retry fixture drain rejection");
     expect(proxy).toBeUndefined();
     expect(upstream).toBeNull();
     expect(isolatedCodexHome).toBeNull();

@@ -241,7 +241,10 @@ test("a crash between recovery publication and URL publication preserves both re
     if (!busy) throw new Error("fresh crashed lock was not respected");
     if (readFileSync(path, "utf8") !== beforeRefusal) throw new Error("refused restore wrote config");
     const { STALE_AFTER_MS } = await import("./src/codex/prompt-lock");
-    await Bun.sleep(STALE_AFTER_MS + 100);
+    // Age the crashed owner's record instead of waiting; every other field stays as the crash left it.
+    const lockPath = path + ".ocx-write.lock";
+    const crashed = JSON.parse(readFileSync(lockPath, "utf8"));
+    writeFileSync(lockPath, JSON.stringify({ ...crashed, acquiredAt: crashed.acquiredAt - STALE_AFTER_MS - 100 }));
     const result = restoreNativeCodex();
     if (!result.success) throw new Error(result.message);
   `);
