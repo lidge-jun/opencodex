@@ -1,4 +1,5 @@
 import { gettingStartedCopy, type GettingStartedKey } from "./getting-started-copy";
+import { uiShellFixesCopy, type UiShellFixesKey } from "./ui-shell-fixes-copy";
 
 /*
  * Copy for the v2 shell: the three-tier sidebar, Home, the Set up hub and the Advanced hub.
@@ -109,11 +110,11 @@ const rows = {
 
 export type ShellV2Key = `shellV2.${keyof typeof rows}`;
 
-export function shellV2Copy(locale: Locale): Record<ShellV2Key | GettingStartedKey, string> {
+export function shellV2Copy(locale: Locale): Record<ShellV2Key | GettingStartedKey | UiShellFixesKey, string> {
   const index = locales.indexOf(locale);
   const own = Object.fromEntries(
     Object.entries(rows).map(([key, row]) => [`shellV2.${key}`, row[index]!]),
   ) as Record<ShellV2Key, string>;
-  // Home's hide and restore copy rides along, so the eleven catalogs stay untouched.
-  return { ...own, ...gettingStartedCopy(locale) };
+  // Home's hide/restore copy and UI shell fixes copy ride along, so the per-locale catalogs stay untouched.
+  return { ...own, ...gettingStartedCopy(locale), ...uiShellFixesCopy(locale) };
 }

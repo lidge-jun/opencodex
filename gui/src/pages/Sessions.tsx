@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/shared";
-import { useUiShellFixesCopy } from "../i18n/ui-shell-fixes-copy";
 import { confirmAction } from "../action-dialogs";
 import { IconChevron, IconFilter, IconRefresh } from "../icons";
 import { Notice, Switch } from "../ui";
@@ -89,7 +88,6 @@ function defaultCollapsedForTurn(turn: CapturedTurn): Set<string> {
 
 export default function Sessions({ apiBase }: { apiBase: string }) {
   const { t, locale } = useI18n();
-  const copy = useUiShellFixesCopy();
   const [formatting, updateFormatting] = useSessionFormatting();
   const [sessionsRailCollapsed, setSessionsRailCollapsed] = useState<boolean>(() => loadSessionsRailCollapsed());
   const [settingsState, setSettingsState] = useState<SessionInspectorSettingsState | null>(null);
@@ -477,9 +475,9 @@ export default function Sessions({ apiBase }: { apiBase: string }) {
   };
 
   const handleDeleteSession = async (sessionId: string) => {
-    const title = sessions.find(s => s.id === sessionId)?.title ?? sessionId.slice(0, 12);
+    const title = sessions.find(s => s.id === sessionId)?.title?.trim() || sessionId.slice(0, 12);
     const consented = await confirmDestructive(
-      copy("sessionsDeleteConfirm", { title }),
+      t("sessions.deleteConfirm", { title }),
       t("sessions.deleteSession"),
     );
     if (!consented) return;
@@ -499,7 +497,7 @@ export default function Sessions({ apiBase }: { apiBase: string }) {
 
   const handleClearAll = async () => {
     const consented = await confirmDestructive(
-      copy("sessionsClearAllConfirm"),
+      t("sessions.clearAllConfirm"),
       t("sessions.clearAll"),
     );
     if (!consented) return;

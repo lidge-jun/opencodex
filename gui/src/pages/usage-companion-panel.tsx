@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { confirmAction } from "../action-dialogs";
 import { useI18n } from "../i18n/shared";
-import { useUiShellFixesCopy } from "../i18n/ui-shell-fixes-copy";
 import { hostOs } from "../lib/desktop-shell";
 import { Button } from "@/components/ui-v2/button";
 import { cn } from "@/lib/utils";
@@ -64,7 +63,6 @@ export default function UsageCompanionPanel({
   onSettingsLoaded?: (metric: CompanionSettings["menuBarMetric"]) => void;
 }) {
   const { t, locale } = useI18n();
-  const copy = useUiShellFixesCopy();
   const rootRef = useRef<HTMLElement>(null);
   const visible = useVisible(rootRef);
   const [response, setResponse] = useState<CompanionSettingsResponse | null>(null);
@@ -251,7 +249,7 @@ export default function UsageCompanionPanel({
     let consented = false;
     try {
       consented = await confirmAction({
-        message: copy("companionResetConfirm"),
+        message: t("usage.companion.resetConfirm"),
         confirmLabel: t(response?.corrupt ? "usage.companion.corruptReset" : "usage.companion.reset"),
         tone: "danger",
         signal: controller.signal,
@@ -335,7 +333,7 @@ export default function UsageCompanionPanel({
         onOpenInBrowser={() => void openInBrowser()} t={t} />
       {openBrowserError && (
         <div className="usage-companion-save-status is-error flex flex-wrap items-center justify-between gap-3 rounded-[12px] bg-danger-soft px-4 py-3 text-[13px] text-danger" role="alert">
-          <span>{copy("companionOpenBrowserFailed", { error: openBrowserError })}</span>
+          <span>{t("usage.companion.openBrowserFailed", { error: openBrowserError })}</span>
           <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" onClick={() => void openInBrowser()}>{t("common.retry")}</Button>
             <Button variant="ghost" size="sm" onClick={() => setOpenBrowserFailure(null)}>{t("common.close")}</Button>

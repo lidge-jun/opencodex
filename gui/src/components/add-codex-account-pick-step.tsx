@@ -1,7 +1,6 @@
 import { useId, useState } from "react";
 import { IconChevron, IconGlobe, IconLink } from "../icons";
 import { useT } from "../i18n/shared";
-import { useUiShellFixesCopy } from "../i18n/ui-shell-fixes-copy";
 
 export function AddCodexAccountPickStep({
   id,
@@ -19,9 +18,9 @@ export function AddCodexAccountPickStep({
   onClose: () => void;
 }) {
   const t = useT();
-  const copy = useUiShellFixesCopy();
   const [customIdOpen, setCustomIdOpen] = useState(() => id.length > 0);
   const customIdPanelId = useId();
+  const trimmedId = id.trim();
 
   return (
     <>
@@ -77,7 +76,21 @@ export function AddCodexAccountPickStep({
               transform: customIdOpen ? "rotate(90deg)" : undefined,
             }}
           />
-          <span>{copy("codexCustomNicknameToggle")}</span>
+          <span>{t("codexAuth.customNicknameToggle")}</span>
+          {!customIdOpen && trimmedId.length > 0 && (
+            <code
+              data-testid="codex-custom-nickname-badge"
+              style={{
+                padding: "1px 6px",
+                borderRadius: 6,
+                fontSize: 11.5,
+                background: "var(--ocx-surface, var(--raised))",
+                color: "var(--ocx-fg, var(--text))",
+              }}
+            >
+              {trimmedId}
+            </code>
+          )}
         </button>
 
         {customIdOpen && (
@@ -99,7 +112,7 @@ export function AddCodexAccountPickStep({
                 color: "var(--ocx-fg-subtle, var(--faint))",
               }}
             >
-              {copy("codexCustomNicknameHint")}
+              {t("codexAuth.customNicknameHint")}
             </p>
           </div>
         )}

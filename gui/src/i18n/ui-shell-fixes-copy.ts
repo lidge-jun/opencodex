@@ -1,23 +1,16 @@
-/**
- * Self-contained 12-locale copy for Phase 100 UI Wave 1 fixes
- * (Session Inspector confirmations, Companion reset & browser errors,
- * Debug honest error notices, and optional Codex account nickname disclosure).
- *
- * Kept separate from the per-locale catalog files (`en.ts`, `ko.ts`, ...) so
- * parallel lanes do not collide on the giant dictionaries while every supported
- * locale still gets complete, idiomatic copy.
+/*
+ * Copy for Phase 100 UI Wave 1 fixes (Session Inspector confirmations, Companion
+ * reset & browser errors, Debug honest error notices, and optional Codex account
+ * nickname disclosure). One row per key, columns in the order of `locales`; spread
+ * into the catalogs through `shellV2Copy(locale)` so all 12 locales stay in sync
+ * and `check:i18n` validates every key without editing the per-locale files.
  */
-import { useCallback } from "react";
-import { interpolate, useI18n, type Locale, type Vars } from "./shared";
-
-const LOCALES_ORDER: readonly Locale[] = [
-  "en", "ko", "de", "fr", "zh", "zh-TW", "ru", "ja", "tr", "vi", "pt", "es",
-];
-
+type Locale = "en" | "ko" | "de" | "fr" | "zh" | "zh-TW" | "ru" | "ja" | "tr" | "vi" | "pt" | "es";
+const locales: readonly Locale[] = ["en", "ko", "de", "fr", "zh", "zh-TW", "ru", "ja", "tr", "vi", "pt", "es"];
 type Row = readonly [string, string, string, string, string, string, string, string, string, string, string, string];
 
-const ROWS = {
-  sessionsDeleteConfirm: [
+const rows = {
+  "sessions.deleteConfirm": [
     "Delete captured session \"{title}\"? This cannot be undone.",
     "캡처된 세션 \"{title}\"을(를) 삭제할까요? 이 작업은 되돌릴 수 없어요.",
     "Aufgezeichnete Sitzung „{title}“ löschen? Dies kann nicht rückgängig gemacht werden.",
@@ -31,7 +24,7 @@ const ROWS = {
     "Excluir a sessão capturada \"{title}\"? Esta ação não pode ser desfeita.",
     "¿Eliminar la sesión capturada \"{title}\"? Esta acción no se puede deshacer.",
   ],
-  sessionsClearAllConfirm: [
+  "sessions.clearAllConfirm": [
     "Clear all captured sessions? Saved prompts and timelines will be permanently removed.",
     "캡처된 세션을 모두 삭제할까요? 저장된 프롬프트와 타임라인이 영구적으로 제거돼요.",
     "Alle aufgezeichneten Sitzungen löschen? Gespeicherte Prompts und Zeitachsen werden dauerhaft entfernt.",
@@ -45,7 +38,7 @@ const ROWS = {
     "Limpar todas as sessões capturadas? Os prompts salvos e as linhas do tempo serão removidos permanentemente.",
     "¿Borrar todas las sesiones capturadas? Los prompts guardados y las líneas de tiempo se eliminarán de forma permanente.",
   ],
-  companionResetConfirm: [
+  "usage.companion.resetConfirm": [
     "Reset all menu bar and widget companion settings to their defaults?",
     "메뉴 막대 및 위젯 컴패니언 설정을 모두 기본값으로 되돌릴까요?",
     "Alle Menüleisten- und Widget-Companion-Einstellungen auf die Standardwerte zurücksetzen?",
@@ -59,7 +52,7 @@ const ROWS = {
     "Restaurar todas as configurações do app da barra de menus e do widget para os padrões?",
     "¿Restablecer todos los ajustes de la barra de menús y del widget a los valores predeterminados?",
   ],
-  companionOpenBrowserFailed: [
+  "usage.companion.openBrowserFailed": [
     "Couldn’t open the dashboard in your browser: {error}",
     "브라우저에서 대시보드를 열지 못했어요: {error}",
     "Das Dashboard konnte nicht im Browser geöffnet werden: {error}",
@@ -73,7 +66,7 @@ const ROWS = {
     "Não foi possível abrir o painel no navegador: {error}",
     "No se pudo abrir el panel en el navegador: {error}",
   ],
-  debugLogsFailed: [
+  "debug.logsFailed": [
     "Couldn’t load debug logs: {error}",
     "디버그 로그를 불러오지 못했어요: {error}",
     "Debug-Protokolle konnten nicht geladen werden: {error}",
@@ -87,7 +80,7 @@ const ROWS = {
     "Não foi possível carregar os logs de depuração: {error}",
     "No se pudieron cargar los registros de depuración: {error}",
   ],
-  debugMutationFailed: [
+  "debug.mutationFailed": [
     "Couldn’t update debug settings: {error}",
     "디버그 설정을 업데이트하지 못했어요: {error}",
     "Debug-Einstellungen konnten nicht aktualisiert werden: {error}",
@@ -101,7 +94,7 @@ const ROWS = {
     "Não foi possível atualizar as configurações de depuração: {error}",
     "No se pudieron actualizar los ajustes de depuración: {error}",
   ],
-  codexCustomNicknameToggle: [
+  "codexAuth.customNicknameToggle": [
     "Custom account nickname (optional)",
     "사용자 지정 계정 별칭 (선택 사항)",
     "Benutzerdefinierter Kontoname (optional)",
@@ -115,7 +108,7 @@ const ROWS = {
     "Apelido personalizado da conta (opcional)",
     "Apodo personalizado de la cuenta (opcional)",
   ],
-  codexCustomNicknameHint: [
+  "codexAuth.customNicknameHint": [
     "Leave blank to name the account automatically from your ChatGPT sign-in.",
     "비워 두면 ChatGPT 로그인 정보로 계정 이름이 자동으로 생성돼요.",
     "Leer lassen, um das Konto automatisch anhand Ihrer ChatGPT-Anmeldung zu benennen.",
@@ -129,23 +122,13 @@ const ROWS = {
     "Deixe em branco para nomear a conta automaticamente a partir do seu login no ChatGPT.",
     "Déjalo vacío para nombrar la cuenta automáticamente a partir de tu inicio de sesión de ChatGPT.",
   ],
-} as const satisfies Record<string, Row>;
+} satisfies Record<string, Row>;
 
-export type UiShellFixesCopyKey = keyof typeof ROWS;
+export type UiShellFixesKey = keyof typeof rows;
 
-export const UI_SHELL_FIXES_COPY_KEYS = Object.keys(ROWS) as UiShellFixesCopyKey[];
-
-export function uiShellFixesCopy(locale: Locale, key: UiShellFixesCopyKey, vars?: Vars): string {
-  const index = LOCALES_ORDER.indexOf(locale);
-  const row = ROWS[key];
-  const raw = row[index >= 0 ? index : 0]!;
-  return interpolate(raw, vars);
-}
-
-export function useUiShellFixesCopy(): (key: UiShellFixesCopyKey, vars?: Vars) => string {
-  const { locale } = useI18n();
-  return useCallback(
-    (key: UiShellFixesCopyKey, vars?: Vars) => uiShellFixesCopy(locale, key, vars),
-    [locale],
-  );
+export function uiShellFixesCopy(locale: Locale): Record<UiShellFixesKey, string> {
+  const index = locales.indexOf(locale);
+  return Object.fromEntries(
+    Object.entries(rows).map(([key, row]) => [key, row[index >= 0 ? index : 0]!]),
+  ) as Record<UiShellFixesKey, string>;
 }

@@ -4,8 +4,8 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import { LanguageProvider } from "../src/i18n/provider";
-import { LOCALES } from "../src/i18n/shared";
-import { UI_SHELL_FIXES_COPY_KEYS, uiShellFixesCopy } from "../src/i18n/ui-shell-fixes-copy";
+import { DICTS, LOCALES } from "../src/i18n/shared";
+import { uiShellFixesCopy, type UiShellFixesKey } from "../src/i18n/ui-shell-fixes-copy";
 import { SessionList } from "../src/components/session-inspector/SessionList";
 import type { SessionSummary } from "../src/components/session-inspector/api";
 import { ChildRowActions } from "../src/pages/RemoteLinkChildActions";
@@ -347,7 +347,7 @@ describe("Phase 100 UI Wave 1 fixes", () => {
       effectiveEnabled: true, envForced: false, sessionCount: 1, activeSessionCount: 1, storageBytes: 256, hasStoredSnapshots: true,
     };
     const summary: SessionSummary = {
-      id: "sess-del-1", title: "Important session", client: "codex", providers: ["openai"], models: ["gpt-5"],
+      id: "sess-del-123456", title: "   ", client: "codex", providers: ["openai"], models: ["gpt-5"],
       wireFormats: ["openai-responses"], startedAt: Date.now() - 5000, lastActivityAt: Date.now(), active: true,
       inFlightCount: 0, turnCount: 1, branchCount: 1, cacheBreakCount: 0, totalInputTokens: 100,
       totalCacheReadTokens: 0, totalCacheWriteTokens: 0,
@@ -356,7 +356,7 @@ describe("Phase 100 UI Wave 1 fixes", () => {
     let clears = 0;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (init?.method === "DELETE" && url.includes("/sessions/sess-del-1")) {
+      if (init?.method === "DELETE" && url.includes("/sessions/sess-del-123456")) {
         deletes++;
         return Response.json({ ok: true, settings: { ...settings, sessionCount: 0 } });
       }
@@ -379,7 +379,9 @@ describe("Phase 100 UI Wave 1 fixes", () => {
     await act(async () => { deleteBtn!.click(); });
     const dialog1 = win.document.querySelector("dialog");
     expect(dialog1).not.toBeNull();
-    expect(dialog1!.textContent).toContain("Important session");
+    // Whitespace-only title falls back to session ID prefix instead of empty quotes
+    expect(dialog1!.textContent).toContain("sess-del-123");
+    expect(dialog1!.textContent).not.toContain('""');
     await act(async () => {
       [...dialog1!.querySelectorAll("button")].find(b => b.textContent?.trim() === "Cancel")!.click();
       await Promise.resolve();
@@ -537,6 +539,68 @@ describe("Phase 100 UI Wave 1 fixes", () => {
     expect(host.textContent).not.toContain("debug write refused");
   });
 
+  test("Debug switching apiBase mid-PUT leaves controls enabled on the new target and avoids wedged busy state", async () => {
+    const baseSettings: DebugSettings = {
+      enabled: true, usage: false, injection: false, claude: false,
+      runtimeOverride: {}, env: { debug: false, usage: false, injection: false, claude: false },
+    };
+    let resolvePutA!: () => void;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/api/debug/logs")) {
+        if (url.startsWith("http://target-a")) return Response.json({ error: "target-a log err" }, { status: 500 });
+        return Response.json([]);
+      }
+      if (url.endsWith("/api/debug") && method === "GET") {
+        return Response.json(baseSettings);
+      }
+      if (url.endsWith("/api/debug") && method === "PUT") {
+        if (url.startsWith("http://target-a")) {
+          await new Promise<void>(resolve => { resolvePutA = resolve; });
+        }
+        return Response.json({ ...baseSettings, usage: true });
+      }
+      return new Response(null, { status: 404 });
+    }) as typeof fetch;
+
+    const host = makeHost();
+    await mountRoot(host);
+    await act(async () => {
+      root!.render(<LanguageProvider><Debug apiBase="http://target-a" /></LanguageProvider>);
+    });
+    await act(async () => { await new Promise(r => setTimeout(r, 40)); });
+    expect(host.textContent).toContain("target-a log err");
+
+    // Start a PUT on target-a so debugBusy becomes true there
+    const usageSwitch = () => host.querySelector<HTMLButtonElement>('button.switch[aria-label="Usage extraction"]');
+    await act(async () => { usageSwitch()!.click(); });
+    expect(usageSwitch()!.disabled).toBe(true);
+
+    // Switch to target-b while target-a's PUT is still in flight
+    await act(async () => {
+      root!.render(<LanguageProvider><Debug apiBase="http://target-b" /></LanguageProvider>);
+    });
+    // Immediately enabled on target-b and target-a's log error is not flashed
+    expect(host.textContent).not.toContain("target-a log err");
+    await act(async () => { await new Promise(r => setTimeout(r, 30)); });
+    expect(usageSwitch()!.disabled).toBe(false);
+
+    // Resolving target-a's stale PUT never wedges target-b or target-a
+    await act(async () => {
+      resolvePutA();
+      await Promise.resolve();
+    });
+    expect(usageSwitch()!.disabled).toBe(false);
+
+    // Even switching back to target-a after stale PUT settled keeps controls enabled
+    await act(async () => {
+      root!.render(<LanguageProvider><Debug apiBase="http://target-a" /></LanguageProvider>);
+    });
+    await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+    expect(usageSwitch()!.disabled).toBe(false);
+  });
+
   test("AddCodexAccountModal hides optional slug behind disclosure for 1-click sign-in", async () => {
     const loginBodies: Array<Record<string, unknown>> = [];
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -572,23 +636,46 @@ describe("Phase 100 UI Wave 1 fixes", () => {
     await act(async () => { toggle!.click(); });
     expect(toggle!.getAttribute("aria-expanded")).toBe("true");
     expect(chevron?.style.transform).toBe("rotate(90deg)");
-    expect(host.querySelector("#codex-account-id-input")).not.toBeNull();
+    const input = host.querySelector<HTMLInputElement>("#codex-account-id-input");
+    expect(input).not.toBeNull();
 
-    // Clicking OAuth without typing an ID omits id so backend auto-generates it
+    // Typing a custom nickname and collapsing shows a visible badge so it is never submitted invisibly
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input!, "work-acct");
+      input!.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+    });
+    await act(async () => { toggle!.click(); });
+    expect(toggle!.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector('[data-testid="codex-custom-nickname-badge"]')?.textContent).toBe("work-acct");
+
+    // Clearing the custom nickname and clicking OAuth omits id so backend auto-generates it
+    await act(async () => { toggle!.click(); });
+    const reopenedInput = host.querySelector<HTMLInputElement>("#codex-account-id-input")!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!;
+      setter.call(reopenedInput, "");
+      reopenedInput.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+    });
     const oauthBtn = [...host.querySelectorAll("button.list-row")].find(b => b.textContent?.includes("OAuth Login"))!;
     await act(async () => { oauthBtn.click(); await Promise.resolve(); });
     expect(loginBodies[0]?.id).toBeUndefined();
   });
 
-  test("ui-shell-fixes-copy sidecar provides non-English translations and matching placeholders across all 12 locales", () => {
+  test("ui-shell-fixes-copy sidecar exports a single-arg locale table wired into all 12 DICTS catalogs", () => {
     const placeholderRe = /\{([a-zA-Z0-9_]+)\}/g;
-    for (const key of UI_SHELL_FIXES_COPY_KEYS) {
-      const enVal = uiShellFixesCopy("en", key);
+    const enTable = uiShellFixesCopy("en");
+    const keys = Object.keys(enTable) as UiShellFixesKey[];
+    expect(keys).toHaveLength(8);
+    for (const key of keys) {
+      const enVal = enTable[key];
       expect(enVal.trim().length).toBeGreaterThan(0);
       const enPlaceholders = [...enVal.matchAll(placeholderRe)].map(m => m[1]).sort();
       for (const { code } of LOCALES) {
-        const val = uiShellFixesCopy(code, key);
+        const localeTable = uiShellFixesCopy(code);
+        const val = localeTable[key];
         expect(val.trim().length).toBeGreaterThan(0);
+        expect(DICTS[code][key]).toBe(val);
         const placeholders = [...val.matchAll(placeholderRe)].map(m => m[1]).sort();
         expect(placeholders).toEqual(enPlaceholders);
         if (code !== "en") {
