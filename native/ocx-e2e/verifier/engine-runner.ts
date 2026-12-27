@@ -237,8 +237,7 @@ async function stopIsolated(label: string, proc: IsolatedProcess, root: string):
 async function abandonIsolated(label: string, proc: IsolatedProcess, root: string, failure: unknown): Promise<void> {
   await stopAfter(async () => {
     try {
-      const report = await proc.stop();
-      assertCleanTeardown(label, report.exitedBeforeStop ? { ...report, exitedBeforeStop: false, exit: { code: 0, signal: null } } : report);
+      assertCleanTeardown(label, await proc.stop(), true);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

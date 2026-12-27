@@ -23,7 +23,7 @@ export async function runProbe(targets: ProbeTarget[], env: Record<string, strin
     const report = await probe.stop();
     const [stdout, stderr] = await output;
     // A probe ends by itself, so only its remaining processes matter here.
-    assertCleanTeardown("The connection probe", { ...report, exitedBeforeStop: false, exit: { code: 0, signal: null } });
+    assertCleanTeardown("The connection probe", report, true);
     if (exit.code !== 0) throw new Error("The connection probe failed: " + stderr.trim());
     return JSON.parse(stdout) as string[];
   } finally {

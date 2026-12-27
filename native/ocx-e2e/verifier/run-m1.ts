@@ -16,6 +16,7 @@ import {
   startUpstream,
   TS_CONFIG_ADDITIONS,
   validateLoopbackUpstreamUrl,
+  type EngineHandle,
   type EngineLaunchOptions,
   type UpstreamHandle,
   type UpstreamLaunchOptions,
@@ -361,19 +362,35 @@ function buildIsolatedSessions(cases: ScenarioId[]): ScenarioId[][] {
   return sessions;
 }
 
-/** Stops a process and records how it ended, also when that fails the run. */
+/** How the processes of a run ended. */
+interface ShutdownLog {
+  teardowns: RunIsolation["teardowns"];
+  /** Failed shutdowns. The processes have ended by then, so the comparison goes on and the run fails at the end. */
+  problems: string[];
+}
+
+async function startRecorded(options: EngineLaunchOptions, log: ShutdownLog): Promise<EngineHandle> {
+  try {
+    return await startEngine(options);
+  } catch (err) {
+    if (err instanceof TeardownError) log.teardowns.push({ process: options.kind, ...err.report });
+    throw err;
+  }
+}
+
 async function stopRecorded(
   name: RunIsolation["teardowns"][number]["process"],
   stop: () => Promise<TeardownReport | undefined>,
   failure: unknown,
-  teardowns: RunIsolation["teardowns"],
+  log: ShutdownLog,
 ): Promise<void> {
   try {
     const report = await stopAfter(stop, failure);
-    if (report) teardowns.push({ process: name, ...report });
+    if (report) log.teardowns.push({ process: name, ...report });
   } catch (err) {
-    if (err instanceof TeardownError) teardowns.push({ process: name, ...err.report });
-    throw err;
+    if (err instanceof TeardownError) log.teardowns.push({ process: name, ...err.report });
+    if (failure !== undefined) throw err;
+    log.problems.push(err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -381,7 +398,7 @@ async function runEngineSuite(
   engineOptions: Omit<EngineLaunchOptions, "upstreamBaseUrl">,
   upstreamBaseUrl: string,
   cases: ScenarioId[],
-  teardowns: RunIsolation["teardowns"],
+  log: ShutdownLog,
   provenanceCheck?: { candidateSha: string | null; allowStale: boolean },
 ): Promise<{
   traces: Map<ScenarioId, ScenarioTrace>;
@@ -395,12 +412,12 @@ async function runEngineSuite(
   let buildDirty: boolean | null = null;
 
   for (const sessionCases of sessions) {
-    const engine = await startEngine({
+    const engine = await startRecorded({
       ...engineOptions,
       upstreamBaseUrl,
       // R10 runs alone and reads back the secret-bearing p3 it adds.
       ...(sessionCases.includes("R10") ? { configVariant: "r10-dashboard" as const } : {}),
-    });
+    }, log);
     let failure: unknown;
     try {
       if (engineOptions.kind === "rust") {
@@ -426,7 +443,7 @@ async function runEngineSuite(
       failure = err;
       throw err;
     } finally {
-      await stopRecorded(engineOptions.kind, engine.stop, failure, teardowns);
+      await stopRecorded(engineOptions.kind, engine.stop, failure, log);
     }
   }
 
@@ -594,6 +611,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
     }
 
     const isolation: RunIsolation = { egress: await checkEgress(), customCa: await checkCustomCa(), tsConfigAdditions: TS_CONFIG_ADDITIONS, teardowns: [] };
+    const log: ShutdownLog = { teardowns: isolation.teardowns, problems: [] };
     printIsolation(isolation);
     const { allowOpenEgress } = args;
 
@@ -604,15 +622,15 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
       // Fast E1 provenance preflight when Rust is requested: fail immediately with STALE (exit 3)
       // before burning a full TS run if the binary's /healthz buildSha/buildDirty fails provenance.
       if (needsRust && stagedRustBin) {
-        const probeEngine = await startEngine({
+        const probeEngine = await startRecorded({
           kind: "rust",
           upstreamBaseUrl: upstream.baseUrl,
           rustBin: stagedRustBin,
           allowOpenEgress,
-        });
+        }, log);
         rustBuildSha = probeEngine.buildSha;
         rustBuildDirty = probeEngine.buildDirty;
-        await stopRecorded("rust", probeEngine.stop, undefined, isolation.teardowns);
+        await stopRecorded("rust", probeEngine.stop, undefined, log);
         const prov = evaluateRustProvenance({
           buildSha: rustBuildSha,
           buildDirty: rustBuildDirty,
@@ -651,7 +669,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
         { kind: args.engineA, rustBin: stagedRustBin ?? undefined, allowOpenEgress },
         upstream.baseUrl,
         args.cases,
-        isolation.teardowns,
+        log,
         { candidateSha: headSha, allowStale: args.allowStaleRustBin },
       );
       if (suiteA.staleReason) {
@@ -684,7 +702,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
         { kind: args.engineB, rustBin: stagedRustBin ?? undefined, allowOpenEgress },
         upstream.baseUrl,
         args.cases,
-        isolation.teardowns,
+        log,
         { candidateSha: headSha, allowStale: args.allowStaleRustBin },
       );
       if (suiteB.staleReason) {
@@ -774,11 +792,18 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
       return { exitCode: anyFail ? 1 : 0, rows };
     };
 
-    // Written only after everything has stopped, so a failed shutdown cannot follow a passing result.
-    const finish = (rows: RunsJsonlRow[]): void => {
+    // Called only after everything has stopped, so a failed shutdown cannot follow a passing result.
+    const finish = (exitCode: number, compared: RunsJsonlRow[]): { exitCode: number; rows: RunsJsonlRow[] } => {
+      const failed = log.problems.length > 0;
+      const rows = !failed ? compared : compared.map((row): RunsJsonlRow => ({
+        ...row,
+        verdict: row.verdict === "PASS" ? "FAIL" : row.verdict,
+        evidence: [row.evidence, ...log.problems].join(" | "),
+      }));
       if (args.outJsonl) writeJsonlRows(args.outJsonl, rows, isolation);
       printSummaryTable(args, rows);
       printTeardowns(isolation);
+      return { exitCode: failed && exitCode === 0 ? 1 : exitCode, rows };
     };
     try {
       const upstream = await startUpstream({ ...upstreamOpts, allowOpenEgress });
@@ -790,13 +815,14 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
         failure = err;
         throw err;
       } finally {
-        await stopRecorded("upstream", upstream.stop, failure, isolation.teardowns);
+        await stopRecorded("upstream", upstream.stop, failure, log);
       }
-      finish(result.rows);
-      return result;
+      return finish(result.exitCode, result.rows);
     } catch (err) {
-      if (!(err instanceof TeardownError)) throw err;
-      const rows: RunsJsonlRow[] = args.cases.map((id) => ({
+      // The run broke off before there was anything to compare.
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(message);
+      return finish(1, args.cases.map((id): RunsJsonlRow => ({
         run: args.runId,
         scope: "M1-v1",
         id,
@@ -817,10 +843,8 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
         diff: "NOT_RUN",
         verdict: "FAIL",
         command: args.rawCommand,
-        evidence: err.message,
-      }));
-      finish(rows);
-      return { exitCode: 1, rows };
+        evidence: message,
+      })));
     }
   } finally {
     if (stagedRustDir) {

@@ -10,8 +10,6 @@ export interface ProcessIdentity {
 export interface ProcessEntry extends ProcessIdentity {
   parentPid: number;
   groupId: number;
-  /** null where ps cannot tell. */
-  sessionId: number | null;
   state: string;
   /** null where ps cannot tell. */
   threads: number | null;
@@ -28,16 +26,15 @@ export function parseProcStat(stat: string): ProcessEntry | null {
   if (open < 0 || close < open) return null;
   const rest = stat.slice(close + 1).trim().split(/\s+/);
   // proc(5) counts from 1, and rest[0] is field 3.
-  const [state, parentPid, groupId, sessionId] = rest;
+  const [state, parentPid, groupId] = rest;
   const threads = rest[17];
   const startTime = rest[19];
   const pid = Number(stat.slice(0, open));
-  if (!state || !parentPid || !groupId || !sessionId || !threads || !startTime || !Number.isInteger(pid)) return null;
+  if (!state || !parentPid || !groupId || !threads || !startTime || !Number.isInteger(pid)) return null;
   return {
     pid,
     parentPid: Number(parentPid),
     groupId: Number(groupId),
-    sessionId: Number(sessionId),
     state,
     threads: Number(threads),
     startTime,
@@ -55,7 +52,6 @@ export function parsePsLine(line: string): ProcessEntry | null {
     pid: Number(pid),
     parentPid: Number(parentPid),
     groupId: Number(groupId),
-    sessionId: null,
     state: state!,
     threads: null,
     startTime: startTime!.replace(/\s+/g, " "),

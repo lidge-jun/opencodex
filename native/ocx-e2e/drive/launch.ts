@@ -1,14 +1,23 @@
 import { dirname, join } from "node:path";
 import { assertSafePort, assertTemporaryHomes, buildIsolatedEnv, type IsolatedHomes } from "./guards";
-import { adoptOrphans } from "./linux";
 import { hasOnlyLoopback } from "./loopback";
-import { descendantsOf, readProcessTable, signalProcess, type ProcessEntry, type ProcessIdentity } from "./process-table";
-import { KILL_WAIT_MS, LEFTOVER_LIMIT_MS, SETTLE_MS, teardownProblems, type ProcessExit, type SupervisorCommand, type SupervisorEvent, type TeardownReport } from "./protocol";
+import { presenceOf, readProcess, signalProcess } from "./process-table";
+import {
+  KILL_WAIT_MS,
+  teardownLimitMs,
+  teardownProblems,
+  type GuardCommand,
+  type GuardEvent,
+  type ProcessExit,
+  type ProcessNote,
+  type TeardownReport,
+} from "./protocol";
+import { waitUntil } from "./tree";
 
 const HERE = dirname(import.meta.path);
-const SUPERVISOR = join(HERE, "supervisor.ts");
-const SUPERVISOR_START_MS = 10_000;
-const SUPERVISOR_EXIT_MS = 2_000;
+const GUARD = join(HERE, "guard.ts");
+const START_LIMIT_MS = 10_000;
+const EXIT_LIMIT_MS = 5_000;
 
 /** The TypeScript engine drains for up to 5 seconds after SIGTERM, so a shorter limit would fail a correct shutdown. */
 export const DEFAULT_GRACE_MS = 8_000;
@@ -35,7 +44,7 @@ export interface IsolatedProcess {
   stderr: ReadableStream<Uint8Array>;
   exited: Promise<ProcessExit>;
   /**
-   * Ends the whole process tree and reports how that went. It rejects only when the supervisor is lost.
+   * Ends the whole process tree and reports how that went. It rejects only when the supervisor or its guard is lost.
    * Pass the report to assertCleanTeardown() to fail on processes that ignored SIGTERM.
    */
   stop: () => Promise<TeardownReport>;
@@ -43,40 +52,6 @@ export interface IsolatedProcess {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/** Supervisors that are running or being started by this harness process. */
-const supervisors = new Set<number>();
-
-/**
- * What a lost supervisor left behind. On Linux the kernel hands its orphans to this process. They are
- * told apart from this process's other children by their session, because every supervisor has its own.
- */
-function strayProcesses(supervisorPid: number, main: ProcessIdentity | null): ProcessEntry[] {
-  const table = readProcessTable();
-  const ownSession = table.get(process.pid)?.sessionId;
-  const roots = [...table.values()].filter((entry) =>
-    entry.groupId === supervisorPid
-    || entry.sessionId === supervisorPid
-    || (main !== null && entry.pid === main.pid && entry.startTime === main.startTime)
-    || (entry.sessionId !== null && entry.parentPid === process.pid && entry.sessionId !== ownSession && !supervisors.has(entry.pid)));
-  const found = new Map(roots.flatMap((root) => [root, ...descendantsOf(root.pid, table)]).map((entry) => [entry.pid, entry]));
-  return [...found.values()];
-}
-
-async function killWithoutSupervisor(supervisorPid: number, main: ProcessIdentity | null): Promise<string> {
-  const deadline = performance.now() + KILL_WAIT_MS;
-  let emptyReads = 0;
-  let running: ProcessEntry[] = [];
-  // A process can fork while the table is read, so one empty result is not enough.
-  while (emptyReads < 3 && performance.now() < deadline) {
-    running = strayProcesses(supervisorPid, main).filter((entry) => signalProcess(entry, "SIGKILL") === "running");
-    emptyReads = running.length === 0 ? emptyReads + 1 : 0;
-    await Bun.sleep(20);
-  }
-  if (running.length > 0) return "Still running after SIGKILL: " + running.map((entry) => entry.command + " (pid " + entry.pid + ")").join(", ");
-  if (process.platform === "linux") return "Its processes were killed";
-  return "Its processes were killed, except for any that had left its process group, which cannot be found on this system";
 }
 
 export async function launchIsolated(options: IsolatedProcessOptions): Promise<IsolatedProcess> {
@@ -87,17 +62,21 @@ export async function launchIsolated(options: IsolatedProcessOptions): Promise<I
   }
   const env = buildIsolatedEnv(options.homes, options.env);
   const cwd = options.cwd ?? options.homes.root;
-  if (process.platform === "linux") adoptOrphans();
   const graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
 
-  const ready = Promise.withResolvers<void>();
-  const started = Promise.withResolvers<Extract<SupervisorEvent, { type: "started" }>>();
+  const ready = Promise.withResolvers<ProcessNote>();
+  const started = Promise.withResolvers<ProcessNote>();
   const exited = Promise.withResolvers<ProcessExit>();
   const stopped = Promise.withResolvers<TeardownReport>();
+  const lost = Promise.withResolvers<{ treeGone: boolean }>();
   // Each is awaited later or not at all, so an early rejection must not count as unhandled.
-  for (const pending of [ready, started, exited, stopped]) pending.promise.catch(() => undefined);
+  for (const pending of [ready, started, exited, stopped, lost]) pending.promise.catch(() => undefined);
+  const [program] = options.argv;
+  const rejectAll = (message: string) => {
+    for (const pending of [ready, started, exited, stopped]) pending.reject(new Error(message));
+  };
 
-  const supervisor = Bun.spawn([process.execPath, SUPERVISOR], {
+  const guard = Bun.spawn([process.execPath, GUARD], {
     cwd: options.homes.root,
     env: buildIsolatedEnv(options.homes),
     stdin: "ignore",
@@ -106,21 +85,26 @@ export async function launchIsolated(options: IsolatedProcessOptions): Promise<I
     serialization: "json",
     // A terminal's Ctrl-C must reach only the harness, so that the tree still gets one orderly SIGTERM.
     detached: true,
-    ipc(event: SupervisorEvent) {
-      if (event.type === "ready") ready.resolve();
-      else if (event.type === "started") started.resolve(event);
-      else if (event.type === "start_failed") started.reject(new Error("Could not start " + options.argv[0] + ": " + event.message));
+    ipc(event: GuardEvent) {
+      if (event.type === "ready") ready.resolve(event.supervisor);
+      else if (event.type === "started") started.resolve(event.process);
+      else if (event.type === "start_failed") started.reject(new Error("Could not start " + program + ": " + event.message));
       else if (event.type === "exited") exited.resolve(event.exit);
       else if (event.type === "stopped") stopped.resolve(event.report);
-      else stopped.reject(new Error("The supervisor could not stop the process tree: " + event.message));
+      else if (event.type === "stop_failed") stopped.reject(new Error("The supervisor could not stop the process tree: " + event.message));
+      else {
+        rejectAll("The supervisor of " + program + " ended unexpectedly");
+        lost.resolve(event);
+      }
     },
   });
-  supervisors.add(supervisor.pid);
-  void supervisor.exited.then((code) => {
-    supervisors.delete(supervisor.pid);
-    const lost = new Error("The supervisor of " + options.argv[0] + " ended unexpectedly (code " + code + ")");
-    for (const pending of [ready, started, exited, stopped]) pending.reject(lost);
+  void guard.exited.then(() => {
+    rejectAll("The guard of " + program + " ended unexpectedly");
+    lost.reject(new Error("The guard is gone"));
   });
+  const send = (command: GuardCommand) => {
+    if (guard.exitCode === null && guard.signalCode === null) guard.send(command);
+  };
 
   const within = async <T>(promise: Promise<T>, timeoutMs: number, what: string): Promise<T> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -135,20 +119,38 @@ export async function launchIsolated(options: IsolatedProcessOptions): Promise<I
   };
 
   const release = async () => {
-    supervisor.disconnect();
-    await within(supervisor.exited, SUPERVISOR_EXIT_MS, "Ending the supervisor");
-  };
-  const abandon = async (): Promise<string> => {
-    supervisor.kill("SIGKILL");
-    await supervisor.exited;
-    return await killWithoutSupervisor(supervisor.pid, main);
+    guard.disconnect();
+    await within(guard.exited, EXIT_LIMIT_MS, "Ending the guard");
   };
 
-  let main: ProcessIdentity | null = null;
+  let supervisor: ProcessNote | null = null;
+  /** Ends everything without the supervisor's help and tells how certain that is. */
+  const abandon = async (): Promise<string> => {
+    try {
+      send({ type: "abandon" });
+      const { treeGone } = await within(lost.promise, KILL_WAIT_MS + EXIT_LIMIT_MS, "Killing the process tree");
+      await release();
+      if (!treeGone) return "Some of its processes are still running";
+      if (process.platform === "linux") return "Its processes were killed";
+      return "Its processes were killed, except for any that had left the process group, which cannot be found on this system";
+    } catch {
+      // Without its guard the supervisor ends the tree by itself.
+      guard.kill("SIGKILL");
+      await guard.exited;
+    }
+    const watched = supervisor;
+    if (watched === null) return "Whether any of its processes are still running is not known";
+    const ended = await waitUntil(() => presenceOf(watched, readProcess(watched.pid)) !== "running", teardownLimitMs(graceMs) + EXIT_LIMIT_MS);
+    if (ended) return "Its supervisor ended the processes, but the result is not known";
+    signalProcess(watched, "SIGKILL");
+    return "Its supervisor did not finish, so some of its processes may still be running";
+  };
+
+  let main: ProcessNote;
   try {
-    await within(ready.promise, SUPERVISOR_START_MS, "Starting the supervisor");
-    supervisor.send({ type: "start", argv: options.argv, cwd, env, graceMs, root: options.homes.root } satisfies SupervisorCommand);
-    main = (await within(started.promise, SUPERVISOR_START_MS, "Starting " + options.argv[0])).process;
+    supervisor = await within(ready.promise, START_LIMIT_MS, "Starting the supervisor");
+    send({ type: "start", argv: options.argv, cwd, env, graceMs, root: options.homes.root });
+    main = await within(started.promise, START_LIMIT_MS, "Starting " + program);
   } catch (error) {
     await abandon();
     throw error;
@@ -157,8 +159,8 @@ export async function launchIsolated(options: IsolatedProcessOptions): Promise<I
   let stopping: Promise<TeardownReport> | null = null;
   const stop = async (): Promise<TeardownReport> => {
     try {
-      if (supervisor.exitCode === null && supervisor.signalCode === null) supervisor.send({ type: "stop" } satisfies SupervisorCommand);
-      const limitMs = graceMs + LEFTOVER_LIMIT_MS + SETTLE_MS + KILL_WAIT_MS + (options.supervisorMarginMs ?? 5_000);
+      send({ type: "stop" });
+      const limitMs = teardownLimitMs(graceMs) + (options.supervisorMarginMs ?? 5_000);
       const report = await within(stopped.promise, limitMs, "Stopping the process tree");
       await release();
       return report;
@@ -169,8 +171,8 @@ export async function launchIsolated(options: IsolatedProcessOptions): Promise<I
 
   return {
     pid: main.pid,
-    stdout: supervisor.stdout,
-    stderr: supervisor.stderr,
+    stdout: guard.stdout,
+    stderr: guard.stderr,
     exited: exited.promise,
     stop: () => (stopping ??= stop()),
   };
@@ -184,8 +186,8 @@ export class TeardownError extends Error {
   }
 }
 
-export function assertCleanTeardown(label: string, report: TeardownReport): void {
-  const problems = teardownProblems(report);
+export function assertCleanTeardown(label: string, report: TeardownReport, anyExit = false): void {
+  const problems = teardownProblems(report, anyExit);
   if (problems.length > 0) throw new TeardownError(label + " did not shut down cleanly: " + problems.join(". ") + ".", report);
 }
 

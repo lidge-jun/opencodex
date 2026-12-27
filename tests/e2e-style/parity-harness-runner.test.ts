@@ -306,7 +306,10 @@ describe.skipIf(!LINUX)("process tree teardown", () => {
 
   test("a crash during startup is reported at once with the exit status and the log", async () => {
     const startedAt = Date.now();
-    expect(await failureOf(start(writeProgram('console.error("no config"); process.exit(4);')))).toMatch(/exited early \(code=4, signal=null\)[\s\S]*no config/);
+    const crash = await failureOf(start(writeProgram('console.error("no config"); process.exit(4);')));
+    expect(crash).toMatch(/exited early \(code=4, signal=null\)[\s\S]*no config/);
+    // The exit is the failure itself, so it is not reported a second time as an unclean shutdown.
+    expect(crash).not.toContain("Stopping failed as well");
     // The command line also shows that this is not a login shell, which would read the user's profile files.
     const upstreamCmd = "tr '\\0' ' ' < /proc/$$/cmdline >&2; exit 5";
     expect(await failureOf(startUpstream({ allowOpenEgress: true, upstreamCmd }))).toMatch(/exited before READY line[\s\S]*stderr=sh -c tr /);
@@ -325,7 +328,8 @@ describe.skipIf(!LINUX)("process tree teardown", () => {
   // Killed: the supervisor is gone when stop() is called. Frozen: it never answers, so stop() gives up on it.
   test.each(["SIGKILL", "SIGSTOP"] as const)("a supervisor lost to %s fails and also its escaped processes are ended", async (signal) => {
     const marker = newMarker();
-    const bystander = Bun.spawn(["sleep", "60"]);
+    // Another child of this process, with a session of its own like the tree that has to end.
+    const bystander = Bun.spawn(["sleep", "60"], { detached: true });
     // The inner shell ends at once, so the process it leaves behind is an orphan in its own session.
     const escape = "(setsid env -i sh -c 'trap : TERM; while :; do sleep 0.2; done' " + marker + " >/dev/null 2>&1 &); exec sh -c 'sleep 60; :' " + marker;
     const proc = await launch(["sh", "-c", escape], { graceMs: 100, supervisorMarginMs: 100 });
@@ -337,22 +341,42 @@ describe.skipIf(!LINUX)("process tree teardown", () => {
     bystander.kill();
   }, 30_000);
 
-  test("the tree ends when the harness itself is killed", async () => {
+  test("the supervisor ends the tree when its guard is lost, and the stop fails", async () => {
     const marker = newMarker();
-    const engine = fakeEngine({ setup: escapedGrandchild(marker, true) });
+    const proc = await launch(["sh", "-c", "(setsid sh -c 'sleep 60; :' " + marker + " &); exec sh -c 'sleep 60; :' " + marker]);
+    await waitFor(() => processesWith(marker).length === 2);
+    process.kill(readProcess(readProcess(proc.pid)!.parentPid)!.parentPid, "SIGKILL");
+    expect(await failureOf(proc.stop())).toMatch(/guard of sh ended unexpectedly\. Its supervisor ended the processes, but the result is not known$/);
+    expect(processesWith(marker)).toEqual([]);
+  }, 30_000);
+
+  test("the harness process does not adopt orphans itself", async () => {
+    await (await launch(["sleep", "60"])).stop();
+    const marker = newMarker();
+    Bun.spawnSync(["sh", "-c", "(sh -c 'sleep 60; :' " + marker + " >/dev/null 2>&1 &)"]);
+    const [pid] = processesWith(marker);
+    expect(readProcess(pid!)!.parentPid).not.toBe(process.pid);
+    // The shell's own sleep does not carry the marker.
+    for (const entry of [...descendantsOf(pid!, readProcessTable()), readProcess(pid!)!]) signalProcess(entry, "SIGKILL");
+  }, 30_000);
+
+  test.each(["while it runs", "during a stop"])("the tree and its folders are gone when the harness is killed %s", async (moment) => {
+    const marker = newMarker();
+    const engine = fakeEngine({ setup: escapedGrandchild(marker, true), onTerm: "" });
+    const folder = mkdtempSync(join(scratch, "harness-"));
     const harness = writeProgram([
       "import { startEngine } from " + JSON.stringify(repoPath("native/ocx-e2e/verifier/engine-runner.ts")) + ";",
-      "await startEngine({ kind: 'rust', rustBin: " + JSON.stringify(engine) + ", upstreamBaseUrl: 'http://127.0.0.1:9', allowOpenEgress: true, graceMs: 300 });",
-      "console.log('started');",
+      "const engine = await startEngine({ kind: 'rust', rustBin: " + JSON.stringify(engine) + ", upstreamBaseUrl: 'http://127.0.0.1:9', allowOpenEgress: true, graceMs: 1_000 });",
+      moment === "during a stop" ? "engine.stop(); await Bun.sleep(200);" : "",
+      "console.log('ready');",
       "await Bun.sleep(60_000);",
     ].join("\n"));
-    const proc = Bun.spawn([process.execPath, harness], { env: { ...process.env, TMPDIR: scratch }, stdout: "pipe", stderr: "inherit" });
-    expect(new TextDecoder().decode((await proc.stdout.getReader().read()).value)).toContain("started");
+    const proc = Bun.spawn([process.execPath, harness], { env: { ...process.env, TMPDIR: folder }, stdout: "pipe", stderr: "inherit" });
+    expect(new TextDecoder().decode((await proc.stdout.getReader().read()).value)).toContain("ready");
     await waitFor(() => processesWith(marker).length === 1);
-    const homes = () => readdirSync(scratch).filter((name) => name.startsWith("ocx-e2e-rust-"));
-    expect(homes()).toHaveLength(1);
+    expect(readdirSync(folder)).toHaveLength(1);
     proc.kill("SIGKILL");
-    await waitFor(() => processesWith(marker).length === 0 && processesWith(engine).length === 0 && homes().length === 0);
+    await waitFor(() => processesWith(marker).length === 0 && processesWith(engine).length === 0 && readdirSync(folder).length === 0);
   }, 30_000);
 });
 
@@ -378,11 +402,11 @@ test("a late exit, a crash and a process that survives SIGKILL fail", () => {
 
 describe("process identity", () => {
   const stat = (pid: number, parent: number, startTime: number, name = "a) b (c", state = "S", threads = 1) =>
-    parseProcStat(pid + " (" + name + ") " + state + " " + parent + " 7 6 0 -1 0 0 0 0 0 0 0 0 0 20 0 " + threads + " 0 " + startTime + " 0 0")!;
+    parseProcStat(pid + " (" + name + ") " + state + " " + parent + " 7 7 0 -1 0 0 0 0 0 0 0 0 0 20 0 " + threads + " 0 " + startTime + " 0 0")!;
 
   test("a recycled PID is told apart by its start time", () => {
     const original = stat(50, 1, 1_000);
-    expect(original).toEqual({ pid: 50, parentPid: 1, groupId: 7, sessionId: 6, state: "S", threads: 1, startTime: "1000", command: "a) b (c" });
+    expect(original).toEqual({ pid: 50, parentPid: 1, groupId: 7, state: "S", threads: 1, startTime: "1000", command: "a) b (c" });
     expect(presenceOf(original, stat(50, 1, 1_000))).toBe("running");
     expect(presenceOf(original, stat(50, 1, 2_000))).toBe("pid_reused");
     expect(presenceOf(original, stat(50, 1, 1_000, "a", "Z"))).toBe("ended");
@@ -400,7 +424,7 @@ describe("process identity", () => {
     expect(readPsTable().get(pid)).toMatchObject({ pid, parentPid: readProcess(pid)!.parentPid, groupId: readProcess(pid)!.groupId });
     expect(readProcessTable().has(pid)).toBe(true);
     expect(parsePsLine("  501     1   501 Ss   Sun Dec  7 09:05:01 2026     /usr/lib/some app"))
-      .toEqual({ pid: 501, parentPid: 1, groupId: 501, sessionId: null, state: "Ss", threads: null, startTime: "Sun Dec 7 09:05:01 2026", command: "some app" });
+      .toEqual({ pid: 501, parentPid: 1, groupId: 501, state: "Ss", threads: null, startTime: "Sun Dec 7 09:05:01 2026", command: "some app" });
   });
 
   // The next PID is chosen in a PID namespace, so the reuse here is real.
@@ -514,21 +538,40 @@ describe.skipIf(!LINUX)("public network", () => {
     });
   }, 60_000);
 
-  test.skipIf(NAMESPACE !== null)("a run with an unclean shutdown records it and does not report a pass", () => {
-    const out = join(scratch, "unclean.jsonl");
+  describe.skipIf(NAMESPACE !== null)("a run with an unclean shutdown", () => {
     const orphan = "(trap '' TERM; exec setsid sleep 60 >/dev/null 2>&1) &";
-    const engine = fakeEngine({ setup: 'Bun.spawnSync(["sh", "-c", ' + JSON.stringify(orphan) + "]);" });
-    const args = ["--engine-a", "rust", "--engine-b", "rust", "--rust-bin", engine, "--cases", "R01", "--out-jsonl", out, "--run-id", "unclean"];
-    const result = Bun.spawnSync([process.execPath, repoPath("native/ocx-e2e/verifier/run-m1.ts"), ...args]);
-    expect(result.exitCode).toBe(1);
-    const row = JSON.parse(readFileSync(out, "utf8"));
-    expect(row).toMatchObject({ verdict: "FAIL", rust: "NOT_RUN", isolation: { egress: { blocked: true }, tsConfigAdditions: { clientIntegrations: { codex: false } } } });
-    expect(row.evidence).toContain("were killed: sleep (pid ");
-    expect(row.isolation.teardowns).toMatchObject([
-      { process: "rust", exit: { code: 0, signal: null }, ignored: [{ command: "sleep" }], killed: [{ command: "sleep" }], treeGone: true },
-      { process: "upstream", killed: [] },
-    ]);
-  }, 60_000);
+    const run = (name: string, args: string[]) => {
+      const out = join(scratch, name + ".jsonl");
+      const result = Bun.spawnSync([process.execPath, repoPath("native/ocx-e2e/verifier/run-m1.ts"), "--out-jsonl", out, "--run-id", name, ...args]);
+      return { exitCode: result.exitCode, rows: readFileSync(out, "utf8").trim().split("\n").map((line) => JSON.parse(line)) };
+    };
+
+    test("keeps the comparison and turns a pass into a failure", () => {
+      const { exitCode, rows } = run("kept", ["--engine-a", "ts", "--engine-b", "ts", "--cases", "R02", "--upstream-cmd", orphan + " exec bun native/ocx-e2e/upstream/server.ts"]);
+      expect(exitCode).toBe(1);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ ts: "PASS", diff: "PASS", verdict: "FAIL", isolation: { egress: { blocked: true }, tsConfigAdditions: { clientIntegrations: { codex: false } } } });
+      expect(rows[0].evidence).toMatch(/dispatches=.* \| The upstream fixture did not shut down cleanly: .*were killed: sleep \(pid /);
+      expect(rows[0].isolation.teardowns.map((teardown: { process: string }) => teardown.process)).toEqual(["ts", "ts", "upstream"]);
+      expect(rows[0].isolation.teardowns[2]).toMatchObject({ ignored: [{ command: "sleep" }], killed: [{ command: "sleep" }], treeGone: true });
+    }, 60_000);
+
+    test("still reports a stale binary as stale", () => {
+      const engine = fakeEngine({ setup: 'Bun.spawnSync(["sh", "-c", ' + JSON.stringify(orphan) + "]);" });
+      const { exitCode, rows } = run("stale", ["--engine-a", "rust", "--engine-b", "rust", "--cases", "R01", "--rust-bin", engine]);
+      expect(exitCode).toBe(3);
+      expect(rows[0]).toMatchObject({ verdict: "STALE", isolation: { teardowns: [{ process: "rust", killed: [{ command: "sleep" }] }, { process: "upstream", killed: [] }] } });
+      expect(rows[0].evidence).toContain("The rust engine did not shut down cleanly");
+    }, 60_000);
+
+    test("of an engine that never became ready is recorded", () => {
+      const engine = writeProgram('Bun.spawnSync(["sh", "-c", ' + JSON.stringify(orphan) + "]); process.exit(4);");
+      const { exitCode, rows } = run("early", ["--engine-a", "rust", "--engine-b", "rust", "--cases", "R01", "--rust-bin", engine]);
+      expect(exitCode).toBe(1);
+      expect(rows[0]).toMatchObject({ rust: "NOT_RUN", verdict: "FAIL", isolation: { teardowns: [{ process: "rust", exit: { code: 4 }, killed: [{ command: "sleep" }] }, { process: "upstream" }] } });
+      expect(rows[0].evidence).toMatch(/exited early \(code=4[\s\S]*Stopping failed as well/);
+    }, 60_000);
+  });
 
   test("the custom certificate authority check gives a definite answer", async () => {
     const report = await checkCustomCa();

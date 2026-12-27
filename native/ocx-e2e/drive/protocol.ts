@@ -40,16 +40,23 @@ export type TeardownReport = {
 };
 
 export type SupervisorCommand =
-  | { type: "start"; argv: string[]; cwd: string; env: Record<string, string>; graceMs: number; root: string }
+  | { type: "start"; argv: string[]; cwd: string; env: Record<string, string>; graceMs: number }
   | { type: "stop" };
 
 export type SupervisorEvent =
-  | { type: "ready" }
+  /** Names the supervisor, so that the harness can watch it when the guard is lost. */
+  | { type: "ready"; supervisor: ProcessNote }
   | { type: "started"; process: ProcessNote }
   | { type: "start_failed"; message: string }
   | { type: "exited"; exit: ProcessExit }
   | { type: "stopped"; report: TeardownReport }
   | { type: "stop_failed"; message: string };
+
+/** The guard passes everything on except "abandon", which makes it kill the supervisor and the tree. */
+export type GuardCommand = (Extract<SupervisorCommand, { type: "start" }> & { root: string }) | { type: "stop" } | { type: "abandon" };
+
+/** "lost": the supervisor is gone and the guard has killed what was left. treeGone is false when that did not work. */
+export type GuardEvent = SupervisorEvent | { type: "lost"; treeGone: boolean };
 
 /** After the main process ends, its children get this long to end by themselves before they count as left over. */
 export const SETTLE_MS = 250;
@@ -58,15 +65,23 @@ export const LEFTOVER_LIMIT_MS = 2_000;
 /** How long the kernel may take to remove killed processes. */
 export const KILL_WAIT_MS = 5_000;
 
+/** The longest time in which a working supervisor finishes a teardown. */
+export function teardownLimitMs(graceMs: number): number {
+  return graceMs + SETTLE_MS + LEFTOVER_LIMIT_MS + KILL_WAIT_MS;
+}
+
 function names(notes: readonly ProcessNote[]): string {
   return notes.map((note) => note.command + " (pid " + note.pid + ")").join(", ");
 }
 
-/** Everything in the report that makes the run fail. Leftovers that ended on their own SIGTERM are only recorded. */
-export function teardownProblems(report: TeardownReport): string[] {
+/**
+ * Everything in the report that makes the run fail. Leftovers that ended on their own SIGTERM are only
+ * recorded. With `anyExit` an exit before the stop is no problem, for a caller that already knows of it.
+ */
+export function teardownProblems(report: TeardownReport, anyExit = false): string[] {
   const problems: string[] = [];
   if (report.exitedBeforeStop) {
-    problems.push("it ended before it was stopped (code " + report.exit.code + ", signal " + report.exit.signal + ")");
+    if (!anyExit) problems.push("it ended before it was stopped (code " + report.exit.code + ", signal " + report.exit.signal + ")");
   } else if (report.exit.code !== 0 && report.exit.signal !== "SIGTERM" && report.exit.signal !== "SIGKILL") {
     problems.push("it ended with code " + report.exit.code + " and signal " + report.exit.signal + " after SIGTERM");
   } else if (report.exit.signal === "SIGKILL" && report.killed.length === 0) {

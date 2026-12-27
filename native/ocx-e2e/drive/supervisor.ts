@@ -1,14 +1,11 @@
 /**
- * Starts one process, watches everything it spawns and ends all of it. launch.ts runs this file as a
- * separate process for each engine or fixture, for two reasons. On Linux it can adopt orphans, so a
- * grandchild stays visible after it changes its group, session or environment. And when the harness
- * itself dies, the closed channel makes the supervisor end the tree.
+ * Starts one process, watches everything it spawns and ends all of it. launch.ts runs one for each engine
+ * or fixture, below a guard. On Linux it adopts orphans, so a grandchild stays visible after it changes
+ * its group, session or environment.
  */
-import { rmSync } from "node:fs";
-import { adoptOrphans, collectEndedChildren } from "./linux";
-import { descendantsOf, hasEnded, ignoresSigterm, presenceOf, readProcess, readProcessTable, signalProcess, type ProcessEntry } from "./process-table";
+import { adoptOrphans } from "./linux";
+import { ignoresSigterm, presenceOf, readProcess, signalProcess } from "./process-table";
 import {
-  KILL_WAIT_MS,
   LEFTOVER_LIMIT_MS,
   SETTLE_MS,
   type ProcessExit,
@@ -17,51 +14,21 @@ import {
   type SupervisorEvent,
   type TeardownReport,
 } from "./protocol";
+import { killTree, LINUX, noteOf, processKey, runningTree, treeIsGone, waitUntil } from "./tree";
 
-const LINUX = process.platform === "linux";
 if (LINUX) adoptOrphans();
 
-let main: { proc: Bun.Subprocess; note: ProcessNote; graceMs: number; root: string } | null = null;
+let main: { proc: Bun.Subprocess; note: ProcessNote; graceMs: number } | null = null;
 let exit: ProcessExit | null = null;
 let stopping: Promise<TeardownReport> | null = null;
 
 function send(event: SupervisorEvent): void {
-  // The harness may be gone. Its channel closing already started the teardown.
+  // The guard may be gone. Its channel closing already started the teardown.
   if (process.connected) process.send!(event);
 }
 
-function noteOf(entry: ProcessEntry): ProcessNote {
-  return { pid: entry.pid, startTime: entry.startTime, command: entry.command };
-}
-
-function runningTree(): ProcessEntry[] {
-  const table = readProcessTable();
-  const found = descendantsOf(process.pid, table);
-  if (LINUX) return found;
-  // Without a subreaper an orphan leaves the tree, but it usually keeps the supervisor's process group.
-  const known = new Set(found.map((entry) => entry.pid));
-  const group = [...table.values()].filter((entry) => entry.groupId === process.pid && entry.pid !== process.pid && !known.has(entry.pid));
-  return [...found, ...group.filter((entry) => !hasEnded(entry))];
-}
-
-/**
- * True once no process is left. On Linux the kernel answers this: every descendant ends up as a child of
- * the supervisor, so waitpid finds none only when all are gone. Reading /proc could miss a process that
- * forks during the read. Bun has to collect the main process first, or its exit status would be lost.
- */
-function treeIsGone(): boolean {
-  if (exit === null) return false;
-  return LINUX ? !collectEndedChildren() : runningTree().length === 0;
-}
-
-async function waitUntil(done: () => boolean, timeoutMs: number): Promise<boolean> {
-  const deadline = performance.now() + timeoutMs;
-  while (!done()) {
-    if (performance.now() >= deadline) return false;
-    await Bun.sleep(20);
-  }
-  return true;
-}
+/** Bun has to collect the main process first, or its exit status would be lost. */
+const allGone = () => exit !== null && treeIsGone();
 
 async function tearDown({ proc, note, graceMs }: NonNullable<typeof main>): Promise<TeardownReport> {
   // The exit may be too recent for Bun to have reported it.
@@ -77,15 +44,15 @@ async function tearDown({ proc, note, graceMs }: NonNullable<typeof main>): Prom
     proc.kill("SIGTERM");
   }
   await waitUntil(() => exit !== null, graceMs);
-  await waitUntil(treeIsGone, SETTLE_MS);
+  await waitUntil(allGone, SETTLE_MS);
 
   const leftovers = new Map<string, ProcessNote>();
   const others = () => runningTree().filter((entry) => entry.pid !== note.pid);
   await waitUntil(() => {
-    if (treeIsGone()) return true;
+    if (allGone()) return true;
     const running = others();
     for (const entry of running) {
-      const key = entry.pid + "@" + entry.startTime;
+      const key = processKey(entry);
       if (leftovers.has(key)) continue;
       leftovers.set(key, noteOf(entry));
       if (ignoresSigterm(entry.pid)) ignored.push(noteOf(entry));
@@ -94,16 +61,8 @@ async function tearDown({ proc, note, graceMs }: NonNullable<typeof main>): Prom
     return exit === null && running.length === 0;
   }, Math.min(graceMs, LEFTOVER_LIMIT_MS));
 
-  const killed = new Map<string, ProcessNote>();
-  await waitUntil(() => {
-    if (treeIsGone()) return true;
-    for (const entry of runningTree()) {
-      if (signalProcess(entry, "SIGKILL") === "running") killed.set(entry.pid + "@" + entry.startTime, noteOf(entry));
-    }
-    return false;
-  }, KILL_WAIT_MS);
-
-  const treeGone = treeIsGone();
+  const killed = await killTree(allGone);
+  const treeGone = allGone();
   return {
     exit: exit ?? { code: null, signal: null },
     exitedBeforeStop,
@@ -113,7 +72,7 @@ async function tearDown({ proc, note, graceMs }: NonNullable<typeof main>): Prom
     orphanTracking: LINUX ? "subreaper" : "parent_links",
     ignored,
     leftovers: [...leftovers.values()],
-    killed: [...killed.values()],
+    killed,
     survivors: treeGone ? [] : runningTree().map(noteOf),
     treeGone,
   };
@@ -125,7 +84,7 @@ function start(command: Extract<SupervisorCommand, { type: "start" }>): void {
     const proc = Bun.spawn(command.argv, { cwd: command.cwd, env: command.env, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
     const entry = readProcess(proc.pid);
     const note = entry ? noteOf(entry) : { pid: proc.pid, startTime: "", command: "" };
-    main = { proc, note, graceMs: command.graceMs, root: command.root };
+    main = { proc, note, graceMs: command.graceMs };
     void proc.exited.then(() => {
       const signal = proc.signalCode === null ? null : String(proc.signalCode);
       const ended = { code: signal === null ? proc.exitCode : null, signal };
@@ -143,12 +102,9 @@ function stop(): Promise<TeardownReport> | null {
   return stopping;
 }
 
-/** The harness is gone or has its report. Without a report nobody else removes the temporary homes. */
 async function stopAndExit(): Promise<never> {
   try {
-    const reported = stopping !== null;
     await stop();
-    if (main && !reported) rmSync(main.root, { recursive: true, force: true });
   } finally {
     process.exit(0);
   }
@@ -163,4 +119,5 @@ process.on("message", (command: SupervisorCommand) => {
 });
 process.on("disconnect", () => void stopAndExit());
 for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(signal, () => void stopAndExit());
-send({ type: "ready" });
+const self = readProcess(process.pid);
+send({ type: "ready", supervisor: self ? noteOf(self) : { pid: process.pid, startTime: "", command: "" } });
