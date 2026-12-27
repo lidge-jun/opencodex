@@ -1,0 +1,85 @@
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { handleModelsRuntimeCommand } from "../../src/cli/models-runtime";
+import type { CatalogDisposition } from "../../src/codex/convergence-types";
+import { getDefaultConfig } from "../../src/config";
+import { handleModelRoutes } from "../../src/server/management/model-routes";
+import type { ManagementContext } from "../../src/server/management/context";
+import { createTempHome, type TempHome } from "../helpers/temp-home";
+
+let home: TempHome, output: ReturnType<typeof spyOn>, errors: ReturnType<typeof spyOn>;
+beforeEach(() => {
+  home = createTempHome("ocx-acknowledge-");
+  output = spyOn(console, "log").mockImplementation(() => {}); errors = spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => { output.mockRestore(); errors.mockRestore(); home.remove(); });
+
+const committed: CatalogDisposition = { status: "committed", changed: false, degraded: false, notices: [] };
+
+/** The real model routes behind the CLI's transport, with persistence and catalog work stubbed. */
+function proxy(catalog: CatalogDisposition = committed, dropWrites = false) {
+  const config = getDefaultConfig();
+  const at = "2026-12-27T00:00:00.000Z";
+  config.modelDiscovery = { recentArrivals: { vendor: [{ id: "new", at }, { id: "group/newer", at }], other: [{ id: "new", at }] } };
+  const calls: Array<{ method: string; path: string; body: unknown }> = [];
+  const deps = {
+    baseUrl: "http://127.0.0.1:1",
+    fetchImpl: async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const call = { method: init?.method ?? "GET", path: url.pathname, body: init?.body ? JSON.parse(String(init.body)) : null };
+      calls.push(call);
+      if (dropWrites && call.method === "POST") return Response.json({ ok: true, provider: "vendor", acknowledged: ["new"], catalogRefresh: catalog });
+      const response = await handleModelRoutes({ url, req: new Request(url, init), config, version: "test",
+        deps: { saveConfig: () => {} }, convergeCodexCatalog: async () => catalog } as unknown as ManagementContext);
+      return response!;
+    },
+  };
+  const left = (provider: string) => config.modelDiscovery?.recentArrivals?.[provider]?.map(row => row.id);
+  return { calls, left, run: (...args: string[]) => handleModelsRuntimeCommand("acknowledge", args, deps) };
+}
+const json = () => JSON.parse(output.mock.calls.flat().join("\n"));
+
+describe("ocx models acknowledge", () => {
+  test("clears only the named arrivals, including ids that contain a slash", async () => {
+    const p = proxy();
+    expect(await p.run("vendor/group/newer", "--json")).toBe(0);
+    expect(p.calls.map(call => `${call.method} ${call.path}`)).toEqual(["GET /api/model-discovery", "POST /api/model-discovery/acknowledge", "GET /api/model-discovery"]);
+    expect(p.calls[1]?.body).toEqual({ provider: "vendor", ids: ["group/newer"] });
+    expect(p.left("vendor")).toEqual(["new"]); expect(p.left("other")).toEqual(["new"]);
+    expect(json()).toEqual({ ok: true, provider: "vendor", acknowledged: ["group/newer"], remaining: 1, catalogRefresh: committed });
+  });
+
+  test("--provider clears that provider and then has nothing left to send", async () => {
+    const p = proxy();
+    expect(await p.run("--provider", "vendor")).toBe(0);
+    expect(p.left("vendor")).toEqual([]); expect(p.left("other")).toEqual(["new"]);
+    p.calls.length = 0; output.mockClear();
+    expect(await p.run("--provider", "vendor", "--json")).toBe(0);
+    expect(p.calls.map(call => call.method)).toEqual(["GET"]);
+    expect(json()).toEqual({ ok: true, provider: "vendor", acknowledged: [], remaining: 0 });
+  });
+
+  test("a model outside the recent arrivals is refused without a write", async () => {
+    const p = proxy();
+    expect(await p.run("vendor/new", "vendor/typo", "--json")).toBe(4);
+    expect(p.calls.map(call => call.method)).toEqual(["GET"]); expect(p.left("vendor")).toEqual(["new", "group/newer"]);
+    expect(errors.mock.calls.flat().join(" ")).toContain("typo");
+  });
+
+  test("an accepted write the list does not confirm exits 1", async () => {
+    const p = proxy(committed, true);
+    expect(await p.run("vendor/new", "--json")).toBe(1);
+    expect(json()).toMatchObject({ acknowledged: [], verification: "unverified" });
+  });
+
+  test("a failed catalog refresh exits 1, and a machine without a catalog exits 0", async () => {
+    const failed = proxy({ status: "failed", reason: "internal", retryable: false } as unknown as CatalogDisposition);
+    expect(await failed.run("vendor/new")).toBe(1); expect(failed.left("vendor")).toEqual(["group/newer"]);
+    expect(await proxy({ status: "skipped", reason: "catalog-unavailable", retryable: false }).run("vendor/new")).toBe(0);
+  });
+
+  test.each([[], ["new"], ["/new"], ["vendor/"], ["vendor/new", "other/new"], ["vendor/new", "--provider", "vendor"], ["--provider", ""], ["vendor/new", "--all"]].map(args => [args]))(
+    "%j is a usage error before any request", async args => {
+      const p = proxy();
+      expect(await p.run(...args, "--json")).toBe(2); expect(p.calls).toEqual([]);
+    });
+});

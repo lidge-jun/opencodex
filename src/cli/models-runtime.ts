@@ -46,6 +46,7 @@ const USAGE = `Usage:
   ocx models preset apply <provider> [--all] [--json]
   ocx models new-policy [on|off|admit] [--provider <name>] [--json]
   ocx models new-arrivals [--json]
+  ocx models acknowledge (<provider/model>... | --provider <name>) [--json]
   ocx models discover <provider> [--json]
 ${MODELS_CONTEXT_USAGE}
   ocx models shadow <status|set> [model|-] [--enabled <on|off>] [--follow-conversation <provider=model,...|off>] [--json]
@@ -692,6 +693,7 @@ export async function handleModelsRuntimeCommand(sub: string, argv: string[], de
     const { handleModelsOrderCommand, handleModelsDisplayNameCommand } = await import("./models-order");
     return sub === "order" ? handleModelsOrderCommand(argv, deps) : handleModelsDisplayNameCommand(argv, deps);
   }
+  if (sub === "acknowledge") return (await import("./models-acknowledge")).handleModelsAcknowledgeCommand(argv, deps);
   // The dispatch below and MODELS_RUNTIME_SUBCOMMANDS must name the same set;
   // tests/cli/cli-models-runtime-dispatch.test.ts fails if they drift (#3094).
   if (!isModelsRuntimeSubcommand(sub)) return null;

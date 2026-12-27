@@ -713,7 +713,7 @@ enough context for the failed input.
 Enabling recovery permits that model's provider to receive the compaction history and charge
 for the extra attempt when recovery runs; ordinary successful compactions incur no extra call.
 The option is off when absent or disabled. The existing authenticated management API accepts
-this block through `PUT /api/settings`; send `compactionRecovery: null` to remove it. A direct
+this block through `PUT /api/settings`; send `compactionRecovery: null` to remove it. From a terminal, use `ocx system settings --compaction-recovery on --compaction-recovery-model <model>`. A direct
 file edit should follow the normal stopped-proxy configuration workflow. This setting does not
 change sign-in, the conversation's ordinary model, Codex's provider ID, or the desktop composer.
 

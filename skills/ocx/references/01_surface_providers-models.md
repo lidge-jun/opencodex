@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 61.
+Declared capabilities: 62.
 
 ### `ocx models price`
 
@@ -791,6 +791,27 @@ State-changing: no. JSON mode: `payload`.
 | Flag | Value | Meaning |
 |---|---|---|
 | `--json` | boolean | Emit recentArrivals grouped by provider. |
+
+### `ocx models acknowledge`
+
+Usage: `ocx models acknowledge (<provider/model>... | --provider <name>) [--json]`
+
+Clear chosen models, or all of one provider's models, from the recent arrivals.
+
+State-changing: yes. JSON mode: `envelope`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/model-discovery` |
+| POST | `/api/model-discovery/acknowledge` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--provider` | string | Acknowledge every recent arrival of this provider; exclusive with named models. |
+| `--json` | boolean | Emit acknowledged ids, the remaining count and the catalog outcome. |
+
+- Names are the provider/model form printed by models new-arrivals, from one provider per command. A model that is not a recent arrival is refused with exit 4 and nothing is changed.
+- Acknowledging does not enable, disable or select a model. The list is read back, and an unconfirmed write exits 1.
 
 ### `ocx models discover`
 
