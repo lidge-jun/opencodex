@@ -285,18 +285,6 @@ async function injectCodexConfigImpl(
   }
 
   /*
-   * The v1-surface reconcile mutates config.toml through the native
-   * `codex features` transition, so it runs INSIDE the coordinated write
-   * boundary below — under the same lock and preimage as the artifact commit.
-   * Run here, a later ambiguous-baseline, journal, or lock refusal left
-   * config.toml changed while the rest of the injection failed, and a
-   * competing writer could land between the transition and the commit.
-   * Its dependencies are resolved now because the commit callback is
-   * synchronous and cannot await them there.
-   */
-  const v1Reconcile = await prepareInjectedV1SurfaceReconcile(config, options);
-
-  /*
    * The plan against the admitted input. When the reconcile transitions the
    * file under the lock, the committed bytes are re-derived from the
    * post-transition input by reconcileAndDerivePlan. Admission compares the
@@ -310,6 +298,18 @@ async function injectCodexConfigImpl(
     journalReadOnly: !!options.beforeClientWrite,
   });
   const admittedPlan = requirePlan(prepared.plan);
+
+  /*
+   * The v1-surface reconcile mutates config.toml through the native
+   * `codex features` transition, so it runs INSIDE the coordinated write
+   * boundary below — under the same lock and preimage as the artifact commit.
+   * Run here, a later ambiguous-baseline, journal, or lock refusal left
+   * config.toml changed while the rest of the injection failed, and a
+   * competing writer could land between the transition and the commit.
+   * Its dependencies are resolved now because the commit callback is
+   * synchronous and cannot await them there.
+   */
+  const v1Reconcile = await prepareInjectedV1SurfaceReconcile(config, options, prepared.runtime?.command);
 
   /*
    * The admission witness hashes the planned bytes before the native toggle.
@@ -416,7 +416,7 @@ async function injectCodexConfigImpl(
   };
 
   const verifyHistoryVersion = (): void => {
-    if (prepared.versionIsCurrent && !prepared.versionIsCurrent()) throw new CodexInjectRefusal({
+    if (prepared.runtime && !prepared.runtime.isCurrent()) throw new CodexInjectRefusal({
       success: false, retryable: true, historyPreflightFailureReason: HISTORY_VERSION_UNVERIFIED,
       message: "Codex CLI selection changed or expired before the routing change. Retry with the current CLI.",
     });

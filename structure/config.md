@@ -215,7 +215,7 @@ Snapshot restore rechecks default ownership after hash matches; root `model_cont
 An injection whose OpenCodex config explicitly selects the v1 multi-agent surface also
 reconciles Codex's higher-precedence global `features.multi_agent_v2` override to disabled before
 taking the journal baseline. It uses the same format-preserving feature transition as explicit
-mode selection with [CLI selection admission](codex-cli-update.md#worker-realm-and-the-selection-commit-window). Inside the coordinated write boundary, the transition and
+mode selection with [CLI selection admission](codex-cli-update.md#worker-realm-and-the-selection-commit-window). If history preflight confirmed a CLI, the feature toggle validates that command again without persisting the selection and invalidating its own observation. The transition and
 the artifact commit share one preimage. A publication conflict after the toggle, or final
 coordinator validation or commit failure after the artifact writes, restores the flag, config,
 profile and journal while the native and config locks are held. No competing writer can land
@@ -365,18 +365,17 @@ A present-but-unreadable `config.toml` reports `ownership_undetermined` with `nu
 sign-in answer, since a foreign provider may still control them; both apply gates and injector-error
 observation keep that record, and recovery advice asks for a later settings read, not sync.
 
-Effective values come from `isEffectiveCodexDesktopAuthless` and
-`isEffectiveCodexClientCompaction` in `src/codex/loopback-target.ts` rather than a second copy
-of the predicate, because the reporting answer and the injection answer diverging is the defect
-being fixed: a non-loopback bind without the unauthenticated loopback listener drops the
-authless flag while the API read back the configured `true`.
+For an eligible enabled switch, the bounded ownership read also checks the active provider
+and the provider table's `requires_openai_auth`. A retained table alone is insufficient.
+A mismatch reports `native_config_pending`. An unverified history version reports
+`history_version_unverified` even when the injector marks the failure retryable.
+Both withhold effective values and sign-in claims. An explicit PUT of the saved switch value
+can reattempt a pending write through the same ownership and history checks. A settings
+read or unrelated save never retries the native write.
 
-The report also states the auth-source consequence. The flag decides `requires_openai_auth` in
-the injected provider table, which is what Codex reads to decide whether to ask the user to
-sign in at all, so flipping it changes whose identity is in use and the user is told at the
-moment they change it. The pre-existing top-level `codexDesktopAuthless` and
-`codexClientCompaction` booleans keep reporting the configured value for compatibility; the
-report is additive.
+`isEffectiveCodexDesktopAuthless` and `isEffectiveCodexClientCompaction` in
+`src/codex/loopback-target.ts` own bind and role eligibility. The existing top-level
+booleans always report the configured preferences for compatibility.
 
 ## Profile and fast tier
 

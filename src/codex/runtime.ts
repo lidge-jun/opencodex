@@ -1310,7 +1310,7 @@ export async function observeCodexRuntimeForHistory() {
   const isCurrent = () => resolveCache?.epoch === epoch
     && Date.now() - resolveCache.at < RESOLVE_CACHE_MS
     && codexRuntimeSelectionIdentity() === inputs;
-  return isCurrent() ? { version, isCurrent } : null;
+  return isCurrent() ? { version, command: result.runtime.command, isCurrent } : null;
 }
 
 /**

@@ -305,6 +305,21 @@ When Desktop Authless or Client Compaction would affect existing paginated OpenA
 OpenCodex checks the selected CLI separately. If it cannot verify the version, it defers the
 change to preserve conversation access. Check the selected CLI and retry.
 
+### Desktop settings saved but not applied
+
+A successful `PUT /api/settings` can save a preference before Codex applies it. Check
+`codexDesktopSwitches.apply` in the response. The top-level switches report saved preferences.
+
+- `history_version_unverified` means OpenCodex could not confirm the selected CLI version
+  throughout the write. The existing configuration and conversation history are preserved.
+- `native_config_pending` means the active provider or its sign-in setting does not match
+  the enabled preference. A settings read checks this without rewriting Codex configuration.
+
+In either case, `effective` and `authSource.presentsCodexAccount` are `null`. Once the
+selected CLI is available, resubmit the switch with the same value or run `ocx sync`.
+The retry still checks conversation compatibility. A confirmed incompatible version can
+refuse the change. Saving an unrelated setting does not retry the switch.
+
 ### Logs, usage, and storage
 
 In `GET /api/request-history` and `ocx logs history --json`, compare `index.indexedOffset`

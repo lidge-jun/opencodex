@@ -95,13 +95,22 @@ export function hasOcxProviderTable(content: string): boolean {
 
 /** Preserve value bytes, including multiline newlines and separated child tables. */
 export function extractOcxProviderTableBlock(content: string): string | null {
+  return captureProviderTable(content)?.text ?? null;
+}
+
+/** Parse just the provider, without decoding unrelated user settings or oversized integers. */
+export function matchesDesktopAuth(content: string, authless: boolean): boolean {
+  const provider = captureProviderTable(content)?.value;
+  return provider?.requires_openai_auth === !authless;
+}
+
+function captureProviderTable(content: string) {
   const { lines, owned } = providerLines(content);
   if (owned.size === 0) return null;
   const captured = lines.filter((_, index) => owned.has(index));
   while (captured.length && captured.at(-1)!.structural && !captured.at(-1)!.text.trim()) captured.pop();
   const text = captured.map(line => line.text + line.eol).join("");
-  providerValue(text); // Ambiguous or incomplete owned spans never become a retained block.
-  return text.endsWith("\n") ? text : text + "\n";
+  return { value: providerValue(text), text: text.endsWith("\n") ? text : text + "\n" };
 }
 
 export function removeOcxSection(content: string): string {

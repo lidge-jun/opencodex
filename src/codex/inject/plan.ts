@@ -141,10 +141,10 @@ export async function prepareCodexInjectionPlan(source: string, context: Omit<Co
     const observed = await observeCodexRuntimeForHistory().catch(() => null);
     if (observed) {
       const confirmed = { ...context, codexVersion: observed.version };
-      return { plan: deriveCodexInjectionPlan(source, confirmed), context: confirmed, versionIsCurrent: observed.isCurrent };
+      return { plan: deriveCodexInjectionPlan(source, confirmed), context: confirmed, runtime: observed };
     }
   }
-  return { plan, context, versionIsCurrent: undefined };
+  return { plan, context, runtime: undefined };
 }
 
 export function deriveCodexInjectionPlan(

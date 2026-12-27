@@ -280,6 +280,99 @@ describe("paginated transition destinations (#5321)", () => {
     });
   }
 
+  for (const [mode, enabled] of [
+    ["codexDesktopAuthless", true], ["codexClientCompaction", true], ["codexDesktopAuthless", false],
+  ] as const) {
+    test(`${mode}=${enabled} reports a deferred write and retries only an explicit save`, () => {
+      const original = 'model = "gpt-5.5"\n';
+      const rollouts = seedHome(codexHome, original, [{ id: "kept", provider: "openai" }]);
+      const before = readThreads(codexHome);
+      const result = runJson(codexHome, ocxHome, `
+        const { handleManagementAPI } = await import("./src/server/management-api");
+        const { writeRuntimePort } = await import("./src/config/process-state");
+        const { startupHealthFixture } = await import("./tests/helpers/startup-health");
+        const { catalogConvergenceFactory } = await import("./tests/helpers/catalog-convergence");
+        const rt = await import("./src/codex/runtime");
+        const { readFileSync } = await import("node:fs");
+        const config = { port: 10100, defaultProvider: "openai", providers: {} };
+        writeRuntimePort({ pid: process.pid, port: config.port });
+        const seed = version => rt.setCodexRuntimeResolveCacheForTests({
+          runtime: { command: "codex", source: "installed", version }, failures: [],
+        });
+        async function request(body) {
+          const req = new Request("http://127.0.0.1:10100/api/settings", {
+            method: body ? "PUT" : "GET", headers: { host: "127.0.0.1:10100", "content-type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          const res = await handleManagementAPI(req, new URL(req.url), config, {
+            saveConfigPreservingClaudeCode: () => {},
+            getCachedStartupHealth: async () => startupHealthFixture(),
+            createManagementConvergeCodex: catalogConvergenceFactory(() => {}),
+          });
+          if (res.status !== 200) throw Error("Settings failed " + res.status);
+          return (await res.json()).codexDesktopSwitches;
+        }
+        const intent = { ${mode}: ${enabled} };
+        if (!${enabled}) {
+          // Turning off Authless still needs the provider table while Compaction is enabled.
+          seed("0.165.0");
+          await request({ codexDesktopAuthless: true, codexClientCompaction: true });
+        }
+        const readConfig = () => readFileSync(process.env.CODEX_HOME + "/config.toml", "utf8");
+        const initial = readConfig();
+        seed(null);
+        const deferred = await request(intent);
+        seed("0.165.0");
+        const read = await request();
+        const unrelated = await request({ streamMode: "auto" });
+        const unchanged = readConfig() === initial;
+        const { setBeforeHistoryArtifactCommitForTests } = await import("./src/codex/inject");
+        setBeforeHistoryArtifactCommitForTests(() => rt.clearCodexRuntimeResolveCache());
+        const invalidated = await request(intent);
+        setBeforeHistoryArtifactCommitForTests(undefined);
+        seed("0.180.0");
+        const locked = await request(intent);
+        seed("0.165.0");
+        const retry = await request(intent);
+        const settled = await request(intent);
+        console.log(JSON.stringify({ deferred, read, unrelated, unchanged, invalidated, locked, retry, settled }));
+      `);
+      const pending = { [mode]: { stored: enabled, effective: null }, authSource: { presentsCodexAccount: null } };
+      expect(result).toMatchObject({
+        deferred: { ...pending, apply: { applied: false, reason: "history_version_unverified", retryable: true } },
+        read: { ...pending, apply: { applied: false, reason: "native_config_pending" } },
+        unrelated: { ...pending, apply: { applied: false, reason: "native_config_pending" } },
+        unchanged: true,
+        invalidated: { ...pending, apply: { applied: false, reason: "history_version_unverified", retryable: true } },
+        locked: { ...pending, apply: { applied: false, reason: "injection_refused", retryable: false } },
+        retry: { [mode]: { effective: enabled }, apply: { applied: true } },
+        settled: { apply: { applied: false, reason: "not_requested" } },
+      });
+      expect(readConfig(codexHome).model_provider).toBe("opencodex");
+      expect(readThreads(codexHome)).toEqual(before);
+      for (const [path, bytes] of rollouts) expect(readFileSync(path, "utf8")).toBe(bytes);
+    });
+  }
+
+  test("v1 reconciliation uses the confirmed CLI without invalidating its own history evidence", () => {
+    const rollouts = seedHome(codexHome, 'model = "gpt-5.5"\n[features]\nmulti_agent_v2 = true\n',
+      [{ id: "kept", provider: "openai" }]);
+    const before = readThreads(codexHome);
+    const command = join(ocxHome, process.platform === "win32" ? "codex.cmd" : "codex");
+    writeFileSync(command, process.platform === "win32"
+      ? '@echo off\r\nif "%1"=="--version" (echo codex-cli 0.165.0 & exit /b 0)\r\nif not "%1 %2 %3"=="features disable multi_agent_v2" exit /b 1\r\n(echo model = "gpt-5.5"& echo [features]& echo multi_agent_v2 = false) > "%CODEX_HOME%\\config.toml"\r\n'
+      : '#!/bin/sh\nif [ "$1" = "--version" ]; then echo codex-cli 0.165.0; exit 0; fi\n[ "$*" = "features disable multi_agent_v2" ] || exit 1\nprintf \'model = "gpt-5.5"\\n[features]\\nmulti_agent_v2 = false\\n\' > "$CODEX_HOME/config.toml"\n',
+    { mode: 0o755 });
+    const result = runJson(codexHome, ocxHome, INJECT_SCRIPT, {
+      CODEX_CLI_PATH: command, TEST_OCX_CONFIG: JSON.stringify({ multiAgentMode: "v1", codexDesktopAuthless: true }),
+    });
+    expect(result.success).toBe(true);
+    expect(readConfig(codexHome)).toMatchObject({ model_provider: "opencodex", features: { multi_agent_v2: false } });
+    expect(existsSync(join(ocxHome, "codex-runtime.json"))).toBe(false);
+    expect(readThreads(codexHome)).toEqual(before);
+    for (const [path, bytes] of rollouts) expect(readFileSync(path, "utf8")).toBe(bytes);
+  });
+
   test("#8191: on Codex 0.166 or later the same home is refused and nothing changes", () => {
     const catalogPath = join(codexHome, "opencodex-catalog.json");
     writeFileSync(catalogPath, JSON.stringify({ models: [{ slug: "vendor/routed-model" }] }));
