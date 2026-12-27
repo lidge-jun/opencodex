@@ -4748,6 +4748,7 @@
 1	all full-fingerprint fields rotate policy epochs and wall-clock rollback cannot restore one
 1	all issueGuiSession bootstrap shapes require proof before remembered issuance
 1	all model-denied accounts cause zero generation
+1	all restore entry points refuse the retired operation flag before discovery
 1	all routed reference sites and whitespace aliases are pruned while healthy references remain
 1	all stores propagate hardening failures before decoding or publishing secret bytes
 1	all target surfaces share one expansion budget and refusal is atomic
@@ -6176,6 +6177,7 @@
 1	convergence removes a deleted pre-marker custom row while discovery is degraded
 1	convergence renders account-qualified rows and preserves only non-generated foreign rows
 1	conversation digest and preimage use the existing owner, including alias spelling
+1	conversation digest and preimage use the existing owner, including inline and split values
 1	conversation initialization restrictions remain untouched even during a usage trial
 1	conversations bound to different accounts do not cost each other a turn
 1	conversations that start in the same instant are spread over the pool
@@ -27243,11 +27245,14 @@
 1	under reset-first the scarce pool's next account resets soonest among usable accounts with headroom; Gemini gets no marker
 1	windows a pool column shows stay out of the detail line; the rest keep their order
 # account reset-credits --credit-id
+1	a complete selected credit request fails before dispatch
 1	a credit id without a confirmed consume is a usage error and sends nothing
 1	a credit id without an operation id is rejected before dispatch
 1	a malformed, missing, inline or repeated credit id fails locally with zero POST
 1	a missing receipt or confirmed route on an old server never falls back to a spend
+1	an old server missing the receipt fails confirmed inspection after one GET
 1	an older server's 404 on consume-selected fails without a generic consume
+1	confirmed inspection requires a receipt and never authorizes a spend
 1	inspection can require a receipt and both confirmed spend modes use its dedicated route
 1	misplaced confirmation arguments and malformed receipts fail before the request
 1	omitting the flag keeps the legacy route and payload with no creditId key
@@ -30816,10 +30821,12 @@
 # capability table is a checked data graph
 1	a capability declaring routes marks mutation consistently
 1	capability discovery has only the allowed transitive data/type edges
+1	discovery lists canonical effort, conversation and restore options only
 1	every capability renders a non-empty invocation and summary
 1	head-handled surfaces are NOT registry commands
 1	logs follow does not claim to imply JSONL output
 1	native toggle APIs are the routes ocx integrations native drives, with no exemption
+1	reset inventories are read-only and dashboard redemption has no CLI driver
 1	stop discovery covers preservation preflight and shutdown with its JSON envelope
 1	the capabilities verb itself is a registered command
 1	the check-only Codex CLI updater is declared as a local read capability
@@ -36133,6 +36140,8 @@
 1	combo set reads the collection and sends independent target/rename fields
 1	effort clear preserves injection effort in an isolated offline home
 1	effort set writes and reads back both live fields without changing local config
+1	effort set writes the main cap and clears the subagent cap in one request
+1	retired agent effort actions cannot request or change caps
 2	route policy %s preserves exact evidence and marks possible Lab activation
 1	v2 invalid thread/mode operands refuse without invoking tools or synchronization
 1	v2 mode-hint retains local default while advertising explicit live JSON
@@ -46998,6 +47007,7 @@
 1	R7-c: the id without --consume is a usage error, not a silent read
 1	R7-d: a malformed id is refused locally, before any server round trip
 1	R7-e: a missing value is refused by the option parser
+1	reset credit spending is refused with or without a retry identity
 # ocx account CLI verify status
 1	30-day-only weekly exclusion stays scoped to Codex plans and vendor custom windows stay out of CLI unavailability
 1	CLI display status does not alter Codex routing eligibility predicates
@@ -47034,7 +47044,9 @@
 1	a lost response retains its client-minted operation id without another POST
 1	a read GETs the coupon list for the account and prints the tokens
 1	a replayed refusal is reported as a failure, not a redemption
+1	an omitted account requests the selected account inventory
 1	an uncertain response prints the same operation id instead of encouraging a new spend
+1	complete coupon spend requests are rejected before choosing an account or sending
 1	consume mints a stable operation id before sending
 # ocx account list: slot identity
 1	official --json output carries the upstream join contract
@@ -47131,6 +47143,7 @@
 2	account %j without a known subcommand exits 2 in both forms
 1	every declared subcommand has a row
 1	remove keeps the proxy's not-found and conflict codes
+1	reset inspection errors never repeat obsolete selector values
 # ocx account: alias and auto as account arguments
 2	$family aliases keep accepting auto as a display name
 5	%s cannot shadow a reserved selector by case
@@ -47692,6 +47705,7 @@
 1	a row with no conversation id does not print an empty conv= marker
 1	both spellings build the same conversationId query
 1	no filter sends no conversationId
+1	the conversation flag builds the conversationId query
 1	the human line names the conversation it claims to have filtered
 # ocx logs --follow output contract
 1	--follow --json names the conflict without implying that follow enables JSONL
@@ -49348,6 +49362,7 @@
 2	%s refuses without confirmation before transport
 5	%s snapshot forwards its limit
 4	Log Guard %s rejects an invalid mode before mutation
+1	all log views reject the retired conversation spelling before a request
 1	companion family requires show when JSON is requested
 1	companion leaves never claim or request timeline data
 1	index inspection is conservatively local and mutating

@@ -159,7 +159,7 @@ ocx agent status
 ocx agent injection set --model anthropic/claude-sonnet-5 --effort xhigh
 ocx agent subagents set gpt-5.6-sol,anthropic/claude-sonnet-5
 ocx agent fallback set gpt-5.6-luna,xai/grok-4.5 --poll-ms 60000
-ocx agent effort set --subagent max
+ocx effort set --subagent max
 ```
 
 `-` を渡して null 許容の `ocx agent injection` 値をクリアするか、ロスターまたはフォールバック リストに関連する `clear` アクションを使用します。すべてのコマンド ファミリについては、[CLI リファレンス](/reference/cli/) を参照してください。

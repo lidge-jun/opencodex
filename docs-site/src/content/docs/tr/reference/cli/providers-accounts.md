@@ -404,7 +404,7 @@ anahtarı içermez.
 
 ### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-Codex sıfırlama kredilerini inceleyin. Yönetici belirteciyle envanteri sorgulayabilirsiniz. Uyumluluk için korunan `--consume --yes` seçenekleri kullanım yetkisi vermez.
+Codex sıfırlama kredilerini inceleyin. Yönetici belirteciyle envanteri sorgulayabilirsiniz.
 
 ```bash
 ocx account reset-credits main --confirm-account --json
@@ -414,7 +414,7 @@ Kredi kullanmak için OCX panosunda ilgili hesabın **Reset Credits** iletişim 
 
 ### `ocx account grok-reset-coupons [<account-id>] [--json]`
 
-Grok sıfırlama kuponlarını inceleyin. Yönetici belirteciyle envanteri sorgulayabilirsiniz. Uyumluluk için korunan `--consume --yes` seçenekleri kullanım yetkisi vermez.
+Grok sıfırlama kuponlarını inceleyin. Yönetici belirteciyle envanteri sorgulayabilirsiniz.
 
 ```bash
 ocx account grok-reset-coupons

@@ -58,6 +58,18 @@ function transport(payload: unknown = {}) {
 }
 
 describe("operation capability workflows use existing handlers", () => {
+  test("all log views reject the retired conversation spelling before a request", async () => {
+    const io = transport();
+    for (const view of [[], ["list"], ["filter"], ["history"]]) {
+      for (const flags of [["--conversationId", "old"], ["--conversationId=old"], ["--conversation", "new", "--conversationId", "old"]]) {
+        expect(await handleObserveCommand(["logs", ...view, ...flags, "--json"], io.deps)).toBe(2);
+      }
+    }
+    expect(io.requests).toEqual([]);
+    expect(output).not.toHaveBeenCalled();
+    expect(errors).toHaveBeenCalled();
+  });
+
   test.each([
     ["observe memory", "memory", "/api/system/memory"],
     ["observe debug", "debug", "/api/debug"],
@@ -76,7 +88,7 @@ describe("operation capability workflows use existing handlers", () => {
   test("logs retains exact filters and explain encodes one request ID", async () => {
     const io = transport({ logs: [] });
     expect(capability("observe logs").routes).toEqual([{ method: "GET", path: "/api/logs" }]);
-    expect(await handleObserveCommand(["logs", "--provider", "fixture", "--conversationId", "c/1", "--account", "main", "--limit", "3", "--json"], io.deps)).toBe(0);
+    expect(await handleObserveCommand(["logs", "--provider", "fixture", "--conversation", "c/1", "--account", "main", "--limit", "3", "--json"], io.deps)).toBe(0);
     expect(io.requests).toEqual([{ method: "GET", path: "/api/logs?provider=fixture&conversationId=c%2F1&account=main&limit=3", body: null }]);
     const explain = transport();
     expect(capability("logs explain").usage).toBe("ocx logs explain <request-id> [--json]");

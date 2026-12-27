@@ -486,7 +486,7 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 ### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-Codex 재설정 크레딧을 조회합니다. 관리자 토큰으로 조회할 수 있습니다. 호환성을 위해 유지되는 `--consume --yes` 옵션으로는 사용할 수 없습니다.
+Codex 재설정 크레딧을 조회합니다. 관리자 토큰으로 조회할 수 있습니다.
 
 ```bash
 ocx account reset-credits main --confirm-account --json
@@ -496,7 +496,7 @@ ocx account reset-credits main --confirm-account --json
 
 ### `ocx account grok-reset-coupons [<account-id>] [--json]`
 
-Grok 재설정 쿠폰을 조회합니다. 관리자 토큰으로 조회할 수 있습니다. 호환성을 위해 유지되는 `--consume --yes` 옵션으로는 사용할 수 없습니다.
+Grok 재설정 쿠폰을 조회합니다. 관리자 토큰으로 조회할 수 있습니다.
 
 ```bash
 ocx account grok-reset-coupons

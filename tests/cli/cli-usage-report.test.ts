@@ -484,12 +484,7 @@ describe("ocx usage command", () => {
 describe("ocx logs --conversation", () => {
   const rows = [{ timestamp: "t0", status: 200, provider: "xai", model: "grok-4.6", durationMs: 12, conversationId: "conv-7" }];
 
-  test("both spellings build the same conversationId query", async () => {
-    const long = await run(["logs", "--conversationId", "conv-7"], rows);
-    expect(new URL(long.urls[0]!).searchParams.get("conversationId")).toBe("conv-7");
-
-    // The server accepts `conversation` too (`request-log.ts:1032`), so the CLI should not
-    // make an operator remember which spelling this surface wanted.
+  test("the conversation flag builds the conversationId query", async () => {
     const short = await run(["logs", "--conversation", "conv-7"], rows);
     expect(new URL(short.urls[0]!).searchParams.get("conversationId")).toBe("conv-7");
   });

@@ -83,7 +83,7 @@ Usage:
   ocx models <sub>            Live/custom models, visibility, context, and shadow calls
   ocx alias <sub>             Short names for providers and models (list, set, rm, defaults)
   ocx combo <sub>             Combo routing strategies and failover
-  ocx agent <sub>             Subagents, injection, effort caps, and sidecars
+  ocx agent <sub>             Subagents, injection, fallback, and sidecars
   ocx batch <sub>             Submit and retrieve asynchronous OpenAI Batch jobs
   ocx media mcp              Serve image tools over stdio for explicitly allowed models
   ocx message <sub>           Codex queued messages, explicit SSH peers and foreground ownership

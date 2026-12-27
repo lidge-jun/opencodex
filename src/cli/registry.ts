@@ -427,8 +427,8 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
       "anthropic-reset-grants   Read grant status only; consumption remains in the dashboard.",
       "login supports explicit browser/add-account options only for applicable flows; human verification remains required.",
       "login/reauth/code/cancel  Run browser or manual-code auth from a headless shell.",
-      "reset-credits <id|main> [--confirm-account]  Inspect Codex reset credits. Redeem in the dashboard, not with --consume --yes.",
-      "grok-reset-coupons [<id>]  Inspect Grok reset coupons. Redeem in the dashboard, not with --consume --yes.",
+      "reset-credits <id|main> [--confirm-account]  Inspect Codex reset credits. Redeem in the dashboard.",
+      "grok-reset-coupons [<id>]  Inspect Grok reset coupons. Redeem in the dashboard.",
       "main <subcommand>     Manage the physical native Codex login separately from Pool routing.",
       "Switching the active account takes effect immediately; running threads move on their next request, and in-flight requests keep the account they captured.",
       "A selection-order change applies from the next unbound request and never moves a bound thread.",
@@ -527,8 +527,8 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   },
   {
     name: "agent",
-    usage: "ocx agent <status|injection|effort|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...",
-    summary: "Manage headless multi-agent, roster, effort, injection, and sidecar settings.",
+    usage: "ocx agent <status|injection|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...",
+    summary: "Manage the subagent roster, delegation, fallback, and sidecar settings. Use ocx effort for effort caps.",
   },
   {
     name: "quota",

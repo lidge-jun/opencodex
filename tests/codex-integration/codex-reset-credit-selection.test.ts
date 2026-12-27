@@ -186,11 +186,16 @@ describe("POST reset-credit consume routes", () => {
       const confirmed = ["--account-receipt", inventory.accountReceipt];
       for (const flags of [[], selected, confirmed, [...confirmed, ...selected]]) {
         stderr.mockClear();
-        expect(await handleAccountAuthCommand("reset-credits", ["main", "--consume", "--yes", ...flags], deps)).toBe(1);
-        expect(stderr).toHaveBeenCalledWith(expect.stringContaining("Open Reset Credits for this account in the OCX dashboard"));
+        expect(await handleAccountAuthCommand("reset-credits", ["main", "--consume", "--yes", ...flags], deps)).toBe(2);
+        expect(stderr).toHaveBeenCalledWith(expect.stringContaining("Redeem credits in the OCX dashboard"));
       }
-      expect(calls).toEqual(["http://localhost/api/codex-auth/reset-credits?accountId=__main__&confirmAccount=1",
-        CONSUME, CONSUME_SELECTED, CONSUME_CONFIRMED, CONSUME_CONFIRMED]);
+      expect(calls).toEqual(["http://localhost/api/codex-auth/reset-credits?accountId=__main__&confirmAccount=1"]);
+      for (const path of [CONSUME, CONSUME_SELECTED, CONSUME_CONFIRMED]) {
+        const req = new Request(path, { method: "POST", body: JSON.stringify({ accountId: "__main__" }) });
+        const denied = (await handleCodexAuthAPI(req, new URL(req.url), config, undefined, "admin-token"))!;
+        expect(denied.status).toBe(403);
+        expect((await denied.json()).error.code).toBe("session_required");
+      }
       expect(upstream).toHaveBeenCalledTimes(1);
       expect(stdout).toHaveBeenCalledTimes(1);
     } finally { stdout.mockRestore(); stderr.mockRestore(); upstream.mockRestore(); }
