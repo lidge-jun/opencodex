@@ -110,22 +110,30 @@ const jevFields = [
 // Keep dependent fields together so both conflict actions restore a coherent choice.
 function jevConflicts(previous: ComboItem, draft: ComboItem, remote: ComboItem): Set<keyof ComboItem> {
   const conflicts = new Set<keyof ComboItem>();
-  if (draft.strategy !== "jev") return conflicts;
   const differs = (a: ComboItem, b: ComboItem, key: keyof ComboItem) =>
     comparable(a[key], key) !== comparable(b[key], key);
-  if (previous.strategy === "jev" && remote.strategy !== "jev" && jevFields.some(key => differs(previous, draft, key))) {
-    // Otherwise the remote strategy hides the edit and makes the draft look clean.
+  const localJev = draft.strategy === "jev";
+  const remoteJev = remote.strategy === "jev";
+  if (previous.strategy === "jev" && localJev !== remoteJev) {
+    // Leaving JEV drops its settings. Require a choice if the other side edited them.
+    const active = localJev ? draft : remote;
+    if (!jevFields.some(key => differs(previous, active, key))) return conflicts;
     conflicts.add("strategy");
     for (const key of jevFields) {
-      if (differs(previous, draft, key) || differs(draft, remote, key)) conflicts.add(key);
+      if (differs(previous, active, key) || differs(draft, remote, key)) conflicts.add(key);
     }
-  } else if (remote.strategy === "jev" && !previous.decisionQuotaSignals) {
+  } else if (localJev && remoteJev) {
+    // Provider and model are mutually exclusive selectors for one recipient.
+    const different = recipientFields.filter(key => differs(draft, remote, key));
+    if (!different.length) return conflicts;
+    const localChanged = recipientFields.some(key => differs(previous, draft, key));
+    const remoteChanged = recipientFields.some(key => differs(previous, remote, key));
     // A new opt-in on either side belongs to the recipient chosen on that side.
-    const changedRecipient = (item: ComboItem) => recipientFields.some(key => differs(previous, item, key));
-    if (recipientFields.some(key => differs(draft, remote, key))
-      && ((draft.decisionQuotaSignals && changedRecipient(remote)) || (remote.decisionQuotaSignals && changedRecipient(draft)))) {
-      conflicts.add("decisionQuotaSignals");
-      for (const key of recipientFields) if (differs(draft, remote, key)) conflicts.add(key);
+    const consentConflict = !previous.decisionQuotaSignals
+      && ((draft.decisionQuotaSignals && remoteChanged) || (remote.decisionQuotaSignals && localChanged));
+    if (consentConflict || (localChanged && remoteChanged)) {
+      if (consentConflict) conflicts.add("decisionQuotaSignals");
+      for (const key of different) conflicts.add(key);
     }
   }
   return conflicts;

@@ -138,3 +138,38 @@ test("a remote quota opt-in cannot silently move to a locally chosen decision mo
   expect(toPutBody(merged, { stored: remote }).combo.decisionQuotaSignals).toBeNull();
   expect(mergeComboDraft(parse(), local, { ...remote, decisionModel: "a/small" }).conflicts).toEqual([]);
 });
+
+test("a local switch to failover must resolve concurrent saved JEV policy edits", () => {
+  const previous = parse();
+  const draft = { ...previous, strategy: "failover" as const };
+  const remote = parse({ revision: "next", decisionQuotaSignals: true, decisionQuotaTiers: { moderate: 30 } });
+  const { merged, conflicts } = mergeComboDraft(previous, draft, remote);
+  expect(conflicts).toEqual(["strategy", "decisionQuotaSignals", "decisionQuotaTiers"]);
+  expect(merged.strategy).toBe("failover");
+  expect(draftEquals(merged, remote)).toBe(false);
+  expect(toPutBody(merged, { stored: remote }).combo).not.toHaveProperty("decisionQuotaSignals");
+  const useSaved = { ...merged };
+  for (const key of conflicts) Object.assign(useSaved, { [key]: remote[key as keyof typeof remote] });
+  expect(draftEquals(useSaved, remote)).toBe(true);
+  expect(useSaved.decisionQuotaTiers?.moderate).toBe(30);
+  expect(mergeComboDraft(previous, draft, parse({ displayName: "Updated" })).conflicts).toEqual([]);
+});
+
+test("competing provider and model choices from TypeSafe stay atomic with or without quota sharing", () => {
+  for (const decisionQuotaSignals of [false, true]) {
+    const previous = parse({ decisionQuotaSignals });
+    const provider = { ...previous, decisionProvider: "private", decisionModel: null };
+    const model = { ...previous, decisionProvider: null, decisionModel: "local/large" };
+    for (const [draft, remote] of [[provider, model], [model, provider]] as const) {
+      const { merged, conflicts } = mergeComboDraft(previous, draft, remote);
+      expect(conflicts).toEqual(["decisionProvider", "decisionModel"]);
+      expect(merged.decisionProvider).toBe(draft.decisionProvider);
+      expect(merged.decisionModel).toBe(draft.decisionModel);
+      const useSaved = { ...merged };
+      for (const key of conflicts) Object.assign(useSaved, { [key]: remote[key as keyof typeof remote] });
+      expect(draftEquals(useSaved, remote)).toBe(true);
+      expect(mergeComboDraft(previous, previous, remote)).toEqual({ merged: remote, conflicts: [] });
+      expect(mergeComboDraft(previous, draft, draft).conflicts).toEqual([]);
+    }
+  }
+});
