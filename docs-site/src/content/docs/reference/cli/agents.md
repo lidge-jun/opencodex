@@ -773,7 +773,7 @@ ocx budget clear --root <id>
 `status`, also the bare `ocx budget`, lists running turns, sends and subagents per root conversation, then recent
 refusals with the limit that fired. `--limit` takes 1 to 64. `clear` resets the send and subagent counts of that one
 workflow. Running turns, token spend and the lifetime send count stay as they are. The counts live in the running
-proxy, so both commands need it. Exit codes are 2 for a usage error and 4 when `clear` names a root that is not tracked.
+proxy, so both commands need it. On a Remote Link Child they are refused. Run them on the Home. Exit codes are 2 for a usage error and 4 when `clear` names a root that is not tracked.
 
 ## API access
 

@@ -444,7 +444,8 @@ its own report. On a Remote Link Child, run `--refresh` on the Home. An unknown 
 Explains why automatic selection can or cannot pick each account of one OAuth login: how many known models it is
 eligible for, pause or sign-in state, cooldown, requests in flight and the last token refresh of the running proxy. The command only reads,
 and rows carry the account id without an email or label. An account that automatic selection may not pick can still
-serve requests as the active account when there is no alternative, unless it is paused or needs a new sign-in. `--json` adds the eligible model ids.
+serve requests as the active account when there is no alternative, unless it is paused or needs a new sign-in. `--json` adds the eligible model ids. On a Remote Link Child the command is
+refused. Run it on the Home.
 
 ```bash
 ocx inspect accounts --provider kiro
