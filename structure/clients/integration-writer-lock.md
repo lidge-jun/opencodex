@@ -21,11 +21,13 @@ The lock of `<file>` is its sibling `<file>.lock`. A mutation locks, in this ord
 2. the recorded file, or the journaled file for an undo, when it is another file this client may still write (Kilo, ZCode);
 3. the client's current store. ZCode locks the store file itself. DSH locks the profile's `package.json`, as DSH does.
 
-The list is computed again synchronously inside the transaction. A file that appeared meanwhile is locked first and the
-confirmation is validated again. A file whose directory is missing, or accepts no new file, has no lock: a commit there
-fails for the same reason. An apply into an installed client, and an undo, create a missing config directory before
-locking and remove it again when it stays empty. DSH, MCode, Command Code and Cline declare `restoreRequiresHome`, so an
-undo never creates their home.
+Two spellings of one file, for example through a linked home, count as one lock. The list is computed again synchronously
+inside the transaction. A file that appeared meanwhile is locked first and the confirmation is validated again.
+
+A directory that accepts no new file has no lock, because a commit there fails for the same reason. When the config
+directory is missing, an apply into an installed client, and an undo, create it before locking and remove it again when it
+stays empty. Without an installed client there is nothing to lock: an apply is refused and a disable finds no document.
+DSH, MCode, Command Code and Cline declare `restoreRequiresHome`, so an undo never creates their home.
 
 Before each lock file is created or removed, the caller's guarded IO and store are asked again. An Aside account or a
 Hermes profile directory that was replaced by a link therefore gets no lock file.
@@ -64,7 +66,8 @@ A contender retries for two seconds and then reports `integration_mutation_busy`
 | Empty, truncated or unknown | The file is at least 10 minutes old, the bound after which the in-process flight also gives up. |
 
 A lock that is not a regular file, cannot be read, or belongs to another user is never removed. A process may also remove
-a lock it created itself and failed to release.
+a lock it created itself and failed to release, and treats a lock carrying its own token as its own even when the create
+reported an error.
 
 The last two rows rest on age because those forms prove nothing. A foreign writer that is paused for longer than that
 while it holds such a lock can be overtaken.

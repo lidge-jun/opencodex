@@ -8,7 +8,7 @@ import {
   utimesSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import "../../src/lib/process-holder-native";
 import { ownerScope, selfStartIdentity } from "../../src/lib/process-holder.mjs";
 import { fileIO } from "../../src/integrations/config-io";
@@ -237,6 +237,22 @@ describe("taking over an abandoned lock", () => {
   });
 });
 
+describe("a create that fails after it made the lock", () => {
+  for (const code of ["EEXIST", "EIO"]) {
+    test(`${code} is not contention when the lock carries our token`, async () => {
+      const seams = fastSeams({
+        writeFile: async (path, payload, options) => {
+          await defaultIntegrationWriterLockSeams.writeFile(path, payload, options);
+          throw Object.assign(new Error("reported late"), { code });
+        },
+        delay: async () => { throw new Error("our own lock must not be waited for"); },
+      });
+      expect(await enter(seams)).toBe("entered");
+      expect(readdirSync(root)).toEqual([]);
+    });
+  }
+});
+
 const CONFIG = {
   port: 10100, hostname: "127.0.0.1", defaultProvider: "mock",
   providers: { mock: { adapter: "openai-chat", baseUrl: "http://127.0.0.1/v1" } },
@@ -306,6 +322,33 @@ describe("the files a mutation locks", () => {
     expect(locks).toEqual([`${storePath}.lock`]);
   });
 
+  test("ZCode locks its config file too when an empty relocated store sends the write there", async () => {
+    mkdirSync(join(home, ".zcode"));
+    const storePath = join(root, "shared", "provider_config.json");
+    mkdirSync(dirname(storePath));
+    const { locks, seams } = recording();
+    const env = { ZCODE_PERSONAL_PROVIDER_CONFIG_FILE: storePath };
+    const path = join(home, ".zcode", "v2", "config.json");
+    expect(await applyIntegrationCoordinated(input("zcode", { env }), { lockSeams: seams })).toMatchObject({ ok: true, changed: true });
+    expect(existsSync(path)).toBe(true);
+    expect(locks).toEqual([`${path}.lock`, `${storePath}.lock`]);
+  });
+
+  test("two spellings of one ZCode config are one lock", async () => {
+    const linked = join(root, "linked-home");
+    symlinkSync(home, linked, "junction");
+    mkdirSync(join(home, ".zcode"));
+    expect((await applyIntegrationCoordinated(input("zcode", { home: linked }))).ok).toBe(true);
+    expect(store.readRecords().zcode?.configPath).toBe(join(linked, ".zcode", "v2", "config.json"));
+    // ZCode's own setting now names the real directory, while the record keeps the linked spelling.
+    writeFileSync(join(home, ".zcode", "v2", "setting.json"), JSON.stringify({ dataBaseDir: home }));
+    const { locks, seams } = recording();
+    expect(await disableIntegrationCoordinated(input("zcode", { home: linked }), { lockSeams: seams }))
+      .toMatchObject({ ok: true, changed: true });
+    expect(locks.map(path => basename(path))).toEqual(["config.json.lock", "provider_config.json.lock"]);
+    expect(store.readRecords().zcode).toBeUndefined();
+  });
+
   test("an undo locks the file it writes when the client now resolves another one", async () => {
     const directory = dirname(install("kilo"));
     const original = join(directory, "config.json");
@@ -353,6 +396,37 @@ describe("the files a mutation locks", () => {
     expect(existsSync(dirname(path))).toBe(false);
     expect((await applyIntegrationCoordinated(input("pi"))).ok).toBe(true);
     expect(existsSync(path)).toBe(true);
+  });
+
+  test("a client installed while its apply is validated is still written under the lock", async () => {
+    const path = INTEGRATION_CLIENTS.pi.configPath({}, home);
+    const { locks, seams } = recording();
+    let validations = 0;
+    const applied = await applyIntegrationCoordinated(input("pi"), {
+      lockSeams: seams,
+      revalidate: async () => {
+        if (++validations === 1) mkdirSync(INTEGRATION_CLIENTS.pi.detectDir({}, home), { recursive: true });
+        return null;
+      },
+    });
+    expect(applied).toMatchObject({ ok: true, changed: true });
+    expect(validations).toBe(2);
+    expect(locks).toEqual([`${path}.lock`]);
+  });
+
+  test("a directory another writer cleans up while this one waits is created again", async () => {
+    mkdirSync(INTEGRATION_CLIENTS.pi.detectDir({}, home), { recursive: true });
+    const path = INTEGRATION_CLIENTS.pi.configPath({}, home);
+    let attempts = 0;
+    const seams = fastSeams({
+      writeFile: async (target, payload, options) => {
+        if (++attempts === 1) rmSync(dirname(path), { recursive: true });
+        await defaultIntegrationWriterLockSeams.writeFile(target, payload, options);
+      },
+    });
+    expect(await applyIntegrationCoordinated(input("pi"), { lockSeams: seams })).toMatchObject({ ok: true, changed: true });
+    expect(attempts).toBe(2);
+    expect(readdirSync(dirname(path)).filter(name => name.includes(".lock"))).toEqual([]);
   });
 
   test.skipIf(process.platform === "win32" || process.geteuid?.() === 0)(

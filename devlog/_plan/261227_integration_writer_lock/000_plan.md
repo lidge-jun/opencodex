@@ -61,6 +61,13 @@ read-only directories, boundary checks, busy diagnostic. Accepted and documented
 `structure/clients/integration-writer-lock.md`: the age-based verdicts for locks that prove nothing, the cases that stay
 held, the advisor's separate MCP writes, and the shared `records.json`.
 
+## Diff audit
+
+First round found one regression: a ZCode home reached through a link named one config by two paths, and the mutation
+waited for its own lock. Locks are now compared by directory identity. The same round closed three smaller gaps: a config
+directory that appears or disappears while a mutation waits, a config file written while only the store was locked, and a
+create that reports an error after it made the lock.
+
 ## Verification
 
 Unit tests for each verdict, a takeover race between processes, and two processes toggling the same config for each

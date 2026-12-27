@@ -9,12 +9,12 @@
  *
  * Design of record: devlog/_fin/260802_client_toggle_api/030 and 031.
  */
-import { accessSync, constants, existsSync, rmdirSync } from "node:fs";
+import { accessSync, constants, existsSync, rmdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { createClineIO, ClineTransactionError } from "./cline-io";
 import { createGithubCopilotAppIO } from "./github-copilot-app-io";
 import { serializeClineDocument, preserveClineSelection } from "./cline-document";
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 import type { ExportModel, ManagedContribution } from "../clients/config-export";
 import { shouldInjectApiAuthHeader } from "../codex/inject";
 import { detachedConfigSnapshot } from "../config/admitted-identity";
@@ -82,6 +82,7 @@ function yamlRefusalReason(
 import {
   defaultIntegrationWriterLockSeams, IntegrationWriterLockIOError, withIntegrationWriterLock, type IntegrationWriterLockSeams,
 } from "./writer-lock";
+import { isMissingPathError } from "../config/atomic-write";
 import { withConfigDirHardeningSettled } from "../config/paths";
 import { WindowsSecretAclSettleTimeoutError } from "../lib/windows-secret-acl";
 
@@ -990,10 +991,12 @@ function isDeclaredTarget(frozen: FrozenIntegrationInput, path: string): boolean
  * The resolved config file comes first. The recorded file follows when it is another one this client may still write
  * (Kilo, ZCode), or the journaled file for an undo. The client's current store comes last, under the lock its own
  * writer uses where the registry declares one. A file whose directory does not exist, or accepts no new file, has
- * no lock. The client's writer only ever holds one of these, and a contender gives up after the lock deadline, so
- * waiting cannot become a deadlock.
+ * no lock. The client's writer only ever holds one of these.
+ *
+ * Keyed by the directory's identity and the file name: two spellings of one file, for example through a linked home,
+ * are one lock, and a mutation that took both would wait for itself.
  */
-function lockFiles(frozen: FrozenIntegrationInput, journaledPath?: string): string[] {
+function lockFiles(frozen: FrozenIntegrationInput, journaledPath?: string): Map<string, string> {
   const { configPath } = frozen.resolvedPaths;
   const declared = INTEGRATION_CLIENTS[frozen.clientId].currentStore;
   let storePath: string | undefined;
@@ -1007,8 +1010,26 @@ function lockFiles(frozen: FrozenIntegrationInput, journaledPath?: string): stri
   const files = [configPath];
   if (named !== undefined && named !== configPath && named !== storePath && isDeclaredTarget(frozen, named)) files.push(named);
   if (storePath !== undefined) files.push(declared?.lockFile?.(storePath) ?? storePath);
-  return [...new Set(files)].filter(file => canHoldLock(frozen.io, dirname(file)));
+  const locks = new Map<string, string>();
+  for (const file of files) {
+    if (!canHoldLock(frozen.io, dirname(file))) continue;
+    const key = lockKey(file);
+    if (!locks.has(key)) locks.set(key, file);
+  }
+  return locks;
 }
+
+function lockKey(file: string): string {
+  try {
+    const { dev, ino } = statSync(dirname(file), { bigint: true });
+    return `${dev}:${ino}:${basename(file)}`;
+  } catch {
+    return file;
+  }
+}
+
+/** How often one mutation starts over because the directory it was about to lock in came or went. */
+const MAX_DIRECTORY_RETRIES = 3;
 
 /** Run one transaction while holding every lock in {@link lockFiles}. */
 function withClientLocks(
@@ -1018,9 +1039,10 @@ function withClientLocks(
   journaledPath?: string,
 ): Promise<WriteOutcome> {
   const seams = options?.lockSeams ?? defaultIntegrationWriterLockSeams;
+  let vanishedDirectories = 0;
   const hold = async (held: readonly string[]): Promise<WriteOutcome> => {
-    const missing = () => lockFiles(frozen, journaledPath).find(file => !held.includes(file));
-    const acquire = async (file: string): Promise<WriteOutcome> => {
+    const missing = () => [...lockFiles(frozen, journaledPath)].find(([key]) => !held.includes(key));
+    const acquire = async ([key, file]: readonly [string, string]): Promise<WriteOutcome> => {
       let crossed: { error: unknown } | undefined;
       // An Aside IO and a Hermes profile store refuse once their directory was replaced, for example by a link.
       // Ask both before every lock file change, so no lock is created or removed in another directory.
@@ -1034,14 +1056,18 @@ function withClientLocks(
         }
       };
       try {
-        return await withIntegrationWriterLock(file, `integration:${frozen.clientId}`, () => hold([...held, file]), {
+        return await withIntegrationWriterLock(file, `integration:${frozen.clientId}`, () => hold([...held, key]), {
           ...seams,
           writeFile: async (...args) => { checkBoundary(); await seams.writeFile(...args); },
           removeFile: async path => { checkBoundary(); await seams.removeFile(path); },
         });
       } catch (error) {
+        if (!(error instanceof IntegrationWriterLockIOError)) throw error;
         // The refusal keeps its own type and status instead of reading as a lock IO failure.
-        if (crossed && error instanceof IntegrationWriterLockIOError) throw crossed.error;
+        if (crossed) throw crossed.error;
+        // Another mutation removed the empty directory it had created here. Look again at what there is to lock.
+        if (error.operation === "acquire" && error.lockPath === `${file}.lock` && isMissingPathError(error.cause)
+          && vanishedDirectories++ < MAX_DIRECTORY_RETRIES) return hold(held);
         throw error;
       }
     };
@@ -1049,7 +1075,7 @@ function withClientLocks(
     if (next !== undefined) return acquire(next);
     const refused = await options?.revalidate?.(frozen);
     if (refused) return refused;
-    let appeared: string | undefined;
+    let appeared: [string, string] | undefined;
     const outcome = await settledTransaction(frozen, () => {
       // A profile can appear while revalidation or ACL admission awaits. Acquire its lock and
       // repeat the validation before observing or mutating its document. The probe sits inside
@@ -1079,31 +1105,39 @@ async function withClientLocksCreatingDirectory(
   const { io, resolvedPaths: { configPath, detectDir } } = frozen;
   const target = journaledPath ?? configPath;
   const directory = dirname(target);
-  const installed = io.statKind(detectDir) === "dir";
+  const installed = () => io.statKind(detectDir) === "dir";
   // Only an undo may bring back an absent client home, and only for a file this client may still write.
-  const creates = journaledPath === undefined ? installed
-    : isDeclaredTarget(frozen, target) && restoreStoreDirectoryRefusal(frozen, target, io) === null;
-  if (lockFiles(frozen, journaledPath).length > 0 || !creates || io.statKind(directory) !== "missing") {
-    return withClientLocks(frozen, operation, options, journaledPath);
-  }
-  let lockedOptions = options;
-  if (!installed && options?.revalidate) {
-    // The confirmation described an absent home, so it is answered before the home exists. Under the lock an
-    // absent document is that same state; anything else is validated again.
-    const refused = await options.revalidate(frozen);
-    if (refused) return refused;
-    const { revalidate } = options;
-    lockedOptions = { ...options, revalidate: async bound => io.statKind(target) === "missing" ? null : revalidate(bound) };
-  }
-  const created: string[] = [];
-  for (let path = directory; !existsSync(path) && dirname(path) !== path; path = dirname(path)) created.push(path);
+  const needsDirectory = () => (journaledPath === undefined ? installed()
+    : isDeclaredTarget(frozen, target) && restoreStoreDirectoryRefusal(frozen, target, io) === null)
+    && io.statKind(directory) === "missing";
+  const created = new Set<string>();
   try {
-    io.mkdirp(directory);
-  } catch (error) {
-    return refuse(frozen.clientId, "write_failed", "unsafe", messageOf(error));
-  }
-  try {
-    return await withClientLocks(frozen, operation, lockedOptions, journaledPath);
+    for (let attempt = 0; ; attempt += 1) {
+      let lockedOptions = options;
+      if (needsDirectory()) {
+        if (!installed() && options?.revalidate) {
+          // The confirmation described an absent home, so it is answered before the home exists. Under the lock an
+          // absent document is that same state; anything else is validated again.
+          const refused = await options.revalidate(frozen);
+          if (refused) return refused;
+          const { revalidate } = options;
+          lockedOptions = { ...options, revalidate: async bound => io.statKind(target) === "missing" ? null : revalidate(bound) };
+        }
+        for (let path = directory; !existsSync(path) && dirname(path) !== path; path = dirname(path)) created.add(path);
+        try {
+          io.mkdirp(directory);
+        } catch (error) {
+          return refuse(frozen.clientId, "write_failed", "unsafe", messageOf(error));
+        }
+      }
+      let startOver = false;
+      const outcome = await withClientLocks(frozen, () => {
+        // While this mutation waited, the client was installed, or another one removed the empty directory.
+        startOver = attempt < MAX_DIRECTORY_RETRIES && needsDirectory();
+        return startOver ? refuse(frozen.clientId, "not_installed", "absent", "the config directory is missing") : operation();
+      }, lockedOptions, journaledPath);
+      if (!startOver) return outcome;
+    }
   } finally {
     for (const path of created) {
       // Not empty means the document, or another process, is in there.

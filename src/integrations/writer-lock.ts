@@ -90,10 +90,6 @@ function isWindowsTransient(error: unknown): boolean {
   return process.platform === "win32" && WINDOWS_TRANSIENT_CODES.has(errorCode(error) ?? "");
 }
 
-async function holdsPayload(path: string, payload: string): Promise<boolean> {
-  return await readFile(path, "utf8").catch(() => null) === payload;
-}
-
 /**
  * Create the lock so that it is never visible half written: a finished private file is hard-linked into place, and
  * a link refuses an existing name just as "wx" does. A file system without hard links gets a direct "wx" create.
@@ -106,22 +102,11 @@ async function publishLockFile(path: string, payload: string, options: { flag: "
     return;
   } catch (error) {
     const code = errorCode(error);
-    if (code === "ENOENT") throw error;
-    if (code === "EEXIST") {
-      // Some network file systems report a link they did make as failed.
-      if (await holdsPayload(path, payload)) return;
-      throw error;
-    }
+    if (code === "ENOENT" || code === "EEXIST") throw error;
   } finally {
     await rm(staged, { force: true }).catch(() => { /* a private leftover that no reader treats as a lock */ });
   }
-  let file: Awaited<ReturnType<typeof open>>;
-  try {
-    file = await open(path, options.flag, options.mode);
-  } catch (error) {
-    if (errorCode(error) === "EEXIST" && await holdsPayload(path, payload)) return;
-    throw error;
-  }
+  const file = await open(path, options.flag, options.mode);
   try {
     await file.writeFile(payload);
     await file.close();
@@ -131,7 +116,7 @@ async function publishLockFile(path: string, payload: string, options: { flag: "
     throw error;
   }
   // This create was briefly empty. A process suspended there long enough can lose the lock before it writes.
-  if (!await holdsPayload(path, payload)) {
+  if (await readFile(path, "utf8") !== payload) {
     throw Object.assign(new Error("integration writer lock was replaced while it was created"), { code: "EEXIST" });
   }
 }
@@ -240,6 +225,28 @@ function newRecord(ownerScope: string, seams: IntegrationWriterLockSeams): { tok
   return { token: record.token, payload: `${JSON.stringify(record)}\n` };
 }
 
+/**
+ * Create a lock. False when another holder has it.
+ *
+ * A create can report a failure after it made the lock: a network file system answers EEXIST for its own link, or a
+ * scanner refuses the read-back. The lock then carries our token and nobody else can take it, so it is ours.
+ */
+async function createLock(
+  lockPath: string,
+  record: { token: string; payload: string },
+  seams: IntegrationWriterLockSeams,
+): Promise<boolean> {
+  try {
+    await seams.writeFile(lockPath, record.payload, { flag: "wx", mode: 0o600 });
+    return true;
+  } catch (error) {
+    const lock = readLock(lockPath);
+    if (lock && parseLock(lock.text)?.token === record.token) return true;
+    if (errorCode(error) === "EEXIST") return false;
+    throw error;
+  }
+}
+
 /** Remove a lock this process created, unless someone removed it by hand and another holder took its place. */
 async function releaseLock(lockPath: string, token: string, seams: IntegrationWriterLockSeams): Promise<void> {
   const current = readLock(lockPath);
@@ -270,10 +277,15 @@ async function removeAbandonedLock(
   if (!observed) return false;
   const claimPath = `${lockPath}.takeover`;
   const claim = newRecord(ownerScope, seams);
+  let claimed = false;
   try {
-    await seams.writeFile(claimPath, claim.payload, { flag: "wx", mode: 0o600 });
+    claimed = await createLock(claimPath, claim, seams);
   } catch (error) {
-    if (errorCode(error) !== "EEXIST" && !isWindowsTransient(error)) throw error;
+    if (!isWindowsTransient(error)) throw error;
+  } finally {
+    if (!claimed) unreleasedTokens.add(claim.token);
+  }
+  if (!claimed) {
     await removeAbandonedLock(claimPath, ownerScope, seams);
     return false;
   }
@@ -295,28 +307,28 @@ function describeHolder(lockPath: string): string {
 
 async function acquireLock(lockPath: string, ownerScope: string, seams: IntegrationWriterLockSeams): Promise<string> {
   const startedAt = seams.now();
+  // One token for every attempt, so a lock an earlier attempt did make is recognized by the next one.
+  const record = newRecord(ownerScope, seams);
   let delayIndex = 0;
   let transientFailures = 0;
   for (;;) {
-    const { token, payload } = newRecord(ownerScope, seams);
     try {
-      await seams.writeFile(lockPath, payload, { flag: "wx", mode: 0o600 });
-      return token;
+      if (await createLock(lockPath, record, seams)) return record.token;
     } catch (error) {
-      const contended = errorCode(error) === "EEXIST"
-        || (isWindowsTransient(error) && transientFailures++ < WINDOWS_TRANSIENT_RETRIES);
-      if (!contended) {
-        unreleasedTokens.add(token);
+      if (!isWindowsTransient(error) || transientFailures++ >= WINDOWS_TRANSIENT_RETRIES) {
+        unreleasedTokens.add(record.token);
         throw new IntegrationWriterLockIOError(lockPath, "acquire", error);
       }
     }
     try {
       if (await removeAbandonedLock(lockPath, ownerScope, seams)) continue;
     } catch (error) {
+      unreleasedTokens.add(record.token);
       throw new IntegrationWriterLockIOError(lockPath, "acquire", error);
     }
     const elapsedMs = seams.now() - startedAt;
     if (elapsedMs >= LOCK_DEADLINE_MS) {
+      unreleasedTokens.add(record.token);
       // The typed error carries no path to the client. A person clearing a lock by hand needs one.
       console.warn(`[integrations] ${lockPath} is still held by ${describeHolder(lockPath)}. If no opencodex or client process is writing, delete that file.`);
       throw new IntegrationWriterLockBusyError(lockPath);
