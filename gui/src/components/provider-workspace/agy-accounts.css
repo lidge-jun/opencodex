@@ -17,6 +17,9 @@
 .agy-card-current { font-size: var(--text-caption); font-weight: 500; color: var(--muted); }
 .agy-card-label { flex-basis: 100%; font-size: var(--text-label); color: var(--muted); overflow-wrap: anywhere; }
 .agy-card-note { margin: 0; font-size: var(--text-label); line-height: 1.45; color: var(--muted); }
+.agy-card-note p { margin: 0 0 var(--space-1); }
+.agy-card-error { margin: 0; font-size: var(--text-label); line-height: 1.45; color: var(--red); }
+.agy-card-head .btn[aria-disabled="true"] { opacity: 0.55; cursor: default; }
 
 .agy-card-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4) var(--space-6); }
 .agy-card-groups section { display: grid; align-content: start; gap: var(--space-2); min-width: 0; }

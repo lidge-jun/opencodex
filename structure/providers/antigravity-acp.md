@@ -129,6 +129,33 @@ quota row keep using the selected account.
 
 `GET /api/antigravity-acp/accounts` adds `strategy`, the accounts in `current` use and each account's `cooldownUntil`.
 
+## Signing in again
+
+An existing account signs in again under its own label, so its place in the pool, its selection and its CLI data stay.
+`src/adapters/agy-acp/relogin.ts` owns the steps, `ocx account agy login <name|default>` runs them and the dashboard opens that
+command in Terminal:
+
+- A named account signs in to a new private directory with `agy acp --login`. Only a complete sign-in moves its credential
+  file over the old one, so a sign-in that is closed, cancelled or fails changes nothing. OpenCodex never reads the file. The
+  default account signs in to the CLI's own storage.
+- One private ticket per label, `.relogin-<name>` in the profile directory, admits a single sign-in. The dashboard reserves it
+  for one minute before the Terminal opens, and the command then records its own process in it. A ticket whose process is gone
+  no longer counts. One whose process cannot be inspected counts for an hour. Deleting the ticket cancels the sign-in, and
+  removing the account deletes it. The ticket's id names the temporary directory, so clearing the ticket of a killed sign-in
+  also removes the credential it left (`src/adapters/agy-acp/relogin-ticket.ts`).
+- Every completed sign-in rewrites a marker file that is part of the account's login identity. Readings, cooldowns and
+  signed-out marks of the old login no longer apply, model discovery runs again, and a kept CLI process is not continued.
+  A turn that started on the old login and is refused after the change records nothing about the new one.
+
+`POST /api/antigravity-acp/accounts` with `action: "relogin"` answers 202 and the list, 409 `relogin_running` while one is open,
+404 for a label that does not exist, and 403 or 503 `terminal_unavailable` when no Terminal can open. `action: "cancel_relogin"`
+stops waiting. Each listed account carries `relogin` as `running` or, after a sign-in the dashboard started did not finish,
+`failed` for ten minutes or until the next one. When a listed account gets a new login, from the dashboard or the command line,
+the next list reads its quota, email and plan once, also with `quotaPolling: false`.
+
+The CLI can delete a credential it finds revoked. Such an account stays listed as signed out, because the list holds every
+private profile with CLI data. The pool uses signed-in accounts only.
+
 ## Dashboard
 
 `gui/src/components/provider-workspace/AgyAccounts.tsx` is the provider's Accounts tab, in the current and the classic
@@ -138,11 +165,18 @@ that cannot serve, and while the strategy lets each conversation choose. **Refre
 switches in `AgyProviderSettings.tsx` (`restrictToLocalInteractive`, `quotaPolling`) are saved by `PATCH /api/providers` as
 one field each, outside the settings draft.
 
+`AcpAccountCard.tsx` is the card for any provider that signs in through its own local CLI. A provider passes `onRelogin(label)`
+to give every account a **Re-login** button, which leads on a signed-out account. The card keeps the button busy until the
+callback settles and while the account reports `relogin: "running"`, offers **Cancel** when `onCancelRelogin` is set, keeps
+keyboard focus, and shows a sign-in that did not finish on the card itself. Where the dashboard cannot open Terminal,
+`reloginHelp` shows the command instead.
+
 A nickname is optional when an account is added. `nextProfileName` in `src/adapters/agy-acp/profiles.ts` picks the first free
 `account-N` from 2, and the route holds a generated name for ten minutes so two open sign-ins cannot claim the same one. A card
 shows `accountLabel` (the email reported by `agy login --status`, following `privacy.maskEmails`) first with its optional `planLabel` badge, falling back to the nickname when unavailable; OpenCodex never reads the CLI's token files.
 
-Tests: `gui/tests/agy-accounts-panel.test.tsx`, `tests/providers/provider-account-pool-selector.test.ts` with `tests/fixtures/acp-parity/account-pool-cases.json`,
+Tests: `gui/tests/agy-accounts-panel.test.tsx`, `gui/tests/acp-account-relogin.test.tsx`, `tests/adapters/agy-acp-relogin.test.ts`,
+`tests/server/agy-account-relogin-route.test.ts`, `tests/providers/provider-account-pool-selector.test.ts` with `tests/fixtures/acp-parity/account-pool-cases.json`,
 `tests/adapters/agy-acp-account-pool.test.ts`, `tests/adapters/agy-acp-usage.test.ts` with `tests/fixtures/acp-parity/agy-usage-cases.json`,
 `tests/providers/provider-agy-acp-quota.test.ts`, `tests/adapters/agy-acp-policy.test.ts`, `tests/config/agy-acp-config.test.ts`,
 `tests/routing/agy-acp-routing-policy.test.ts`, `tests/server/agy-account-quota-route.test.ts`,

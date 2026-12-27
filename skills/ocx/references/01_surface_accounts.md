@@ -122,7 +122,7 @@ State-changing: no. JSON mode: `envelope`.
 
 ### `ocx account agy`
 
-Usage: `ocx account agy list | add [name] | use <name|default> | remove <name>`
+Usage: `ocx account agy list | add [name] | login <name|default> | use <name|default> | remove <name>`
 
 Register and select a host-local Antigravity ACP sign-in.
 
@@ -130,7 +130,7 @@ State-changing: yes. JSON mode: `none`.
 
 Drives no management route.
 
-- Runs on this machine and sends no management request. List is read-only and prints names only. Add opens agy's interactive login. Use sets the starting account for new ACP turns; accountPoolStrategy on the provider decides when another account serves. Remove deletes a named local profile. Removing the selected profile restores the default.
+- Runs on this machine and sends no management request. List is read-only and prints names, marking the selected and signed-out ones. Add opens agy's interactive login. Login signs in again to an existing account and keeps its CLI data and pool place. The old login stays until the new one completes. Use sets the starting account for new ACP turns; accountPoolStrategy on the provider decides when another account serves. Remove deletes a named local profile. Removing the selected profile restores the default.
 
 ### `ocx account import-orca`
 

@@ -7,6 +7,7 @@ import { getConfigDir } from "../../config/paths";
 export { validProfileName } from "./profile-name";
 import { validProfileName } from "./profile-name";
 import { parseAgyVersion, versionAtLeast } from "./binary";
+import { dropTicket } from "./relogin-ticket";
 
 export function profileRoot(): string {
   return join(homedir(), ".gemini", "opencodex-acp-profiles");
@@ -39,16 +40,26 @@ export function signedInProfile(dir: string): boolean {
 }
 
 export function profileNames(root: string): string[] {
+  return registeredProfileNames(root).filter(name => signedInProfile(join(root, name)));
+}
+
+/** A private profile the CLI has used. It keeps its label when the CLI signs out and drops the credential. */
+export function registeredProfile(dir: string): boolean {
+  return privateDirectory(dir) && !!lstatSync(join(dir, "antigravity-cli"), { throwIfNoEntry: false })?.isDirectory();
+}
+
+/** Every named account, signed in or not. */
+export function registeredProfileNames(root: string): string[] {
   if (!lstatSync(root, { throwIfNoEntry: false })) return [];
   if (!privateDirectory(root)) throw new Error("The Antigravity account directory must be private.");
-  return readdirSync(root).filter(name => validProfileName(name) && signedInProfile(join(root, name))).sort();
+  return readdirSync(root).filter(name => validProfileName(name) && registeredProfile(join(root, name))).sort();
 }
 
 /** First free `account-N` label. The CLI's default login is the first account, so numbering starts at 2. */
 export function nextProfileName(root: string, taken: (name: string) => boolean = () => false): string {
   for (let number = 2; ; number++) {
     const name = "account-" + number;
-    // A signed-out directory is not listed, but it still holds its label.
+    // A directory without CLI data is not listed, but it still holds its label.
     if (!taken(name) && !lstatSync(join(root, name), { throwIfNoEntry: false })) return name;
   }
 }
@@ -71,7 +82,20 @@ export function selectionRevision(config = getConfigDir()): string {
   return file ? [file.ino, file.mtimeNs, file.ctimeNs].join(":") : "none";
 }
 
-/** Identity of one account's login. A label that is deleted and registered again gets a new one; undefined when signed out. */
+/** Rewritten after every completed sign-in to an existing label. A named label keeps it with its data. */
+export const loginMarkerFile = (name: string, root: string): string =>
+  name === "default" ? join(root, ".default-login") : join(root, name, ".opencodex-login");
+
+/** Changes when someone signs in to an existing label again; undefined when that never happened. */
+export function loginRevision(name: string, root = profileRoot()): string | undefined {
+  const file = lstatSync(loginMarkerFile(name, root), { bigint: true, throwIfNoEntry: false });
+  return file && [file.ino, file.mtimeNs].join(":");
+}
+
+/**
+ * Identity of one account's login; undefined when signed out. Deleting a label and registering it again, or signing
+ * in to it again, gives a new one, so readings, cooldowns and signed-out marks of the old login no longer apply.
+ */
 export function agyAccountAuthority(name: string, config = getConfigDir(), root = profileRoot()): string | undefined {
   try {
     const scope = ["agy-acp", config, name];
@@ -81,6 +105,8 @@ export function agyAccountAuthority(name: string, config = getConfigDir(), root 
       const stat = lstatSync(dir, { bigint: true });
       scope.push(String(stat.dev), String(stat.ino), String(stat.birthtimeNs));
     }
+    const revision = loginRevision(name, root);
+    if (revision) scope.push(revision);
     return JSON.stringify(scope);
   }
   catch { return undefined; }
@@ -109,16 +135,18 @@ export function removeProfile(name: string, config: string, root: string): void 
     if (!privateDirectory(root)) throw new Error("The Antigravity account directory must be private.");
     const dir = join(root, name);
     const retired = join(root, ".removing-" + name);
+    // Without its ticket, a sign-in still open for this label is discarded when it finishes.
+    dropTicket(name, root);
     if (lstatSync(retired, { throwIfNoEntry: false })) {
       rmSync(retired, { recursive: true, force: true });
     }
     if (!lstatSync(dir, { throwIfNoEntry: false })) return;
-    if (!signedInProfile(dir)) throw new Error("Unknown Antigravity account.");
+    if (!registeredProfile(dir)) throw new Error("Unknown Antigravity account.");
     const active = selectedName(config) === name;
     if (active) writeSelected("default", config);
     try { renameSync(dir, retired); }
     catch (error) {
-      if (active && signedInProfile(dir)) writeSelected(name, config);
+      if (active && registeredProfile(dir)) writeSelected(name, config);
       throw error;
     }
     rmSync(retired, { recursive: true, force: true });

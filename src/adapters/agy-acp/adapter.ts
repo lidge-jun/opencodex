@@ -50,8 +50,8 @@ import { AGY_ACP_MIN_VERSION, AGY_INSTALL_HINT, MAX_AGY_VERSION_OUTPUT_LENGTH, p
 import { AgyAcpCleanupError, AgyAcpTreeCleanupError, agySpawnCreatedNoProcess, createTurnWorkspace, defaultAgyAcpSpawn, reapProcessTree, type AgyAcpChild, type AgyAcpSpawn, type TurnWorkspace } from "./process";
 import type { AttemptRecoveryKind } from "../../usage/telemetry-contract";
 import { rememberQuotaReset, runAcrossAccounts, type PoolRefusal } from "./failover";
-import { chooseAgyAccount, noteAgyAccountServed, noteAgyQuotaRefusal, noteAgySignedOut, type AgyPoolContext } from "./pool";
-import { launchForProfile } from "./profiles";
+import { agyPoolLogin, chooseAgyAccount, noteAgyAccountServed, noteAgyQuotaRefusal, noteAgySignedOut, type AgyPoolContext } from "./pool";
+import { launchForProfile, loginRevision } from "./profiles";
 import { AcpTurnOutput } from "./output-redaction";
 import { AcpInvalidArgumentGate } from "./error-envelope";
 import { AGY_ACP_QUOTA_EXHAUSTED_CODE, AGY_ACP_QUOTA_EXHAUSTED_MESSAGE, AcpQuotaBannerGate } from "./quota-banner";
@@ -613,14 +613,19 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         }
       };
       const sent = { count: 0 };
+      const logins = new Map<string, string | undefined>();
+      const sameLogin = (account: string) => logins.get(account) === agyPoolLogin(pool, account);
       await runAcrossAccounts({
         emit, signal: incoming.abortSignal, choose,
-        attempt: (account, recovery, emitAttempt) => runOnAccount({
-          account, recovery, sent, binary, initial, version: version.version, parsed, incoming, requested, thoughtWanted, emit: emitAttempt,
-        }),
-        refused: (account, resetAt) => noteAgyQuotaRefusal(pool, account, requested, resetAt),
-        signedOut: account => noteAgySignedOut(pool, account, requested),
-        served: account => noteAgyAccountServed(pool, account, requested),
+        attempt: (account, recovery, emitAttempt) => {
+          logins.set(account, agyPoolLogin(pool, account));
+          return runOnAccount({
+            account, recovery, sent, binary, initial, version: version.version, parsed, incoming, requested, thoughtWanted, emit: emitAttempt,
+          });
+        },
+        refused: (account, resetAt) => { if (sameLogin(account)) noteAgyQuotaRefusal(pool, account, requested, resetAt); },
+        signedOut: account => { if (sameLogin(account)) noteAgySignedOut(pool, account, requested); },
+        served: account => { if (sameLogin(account)) noteAgyAccountServed(pool, account, requested); },
         unavailable: refusal => unusable ? failure("agy_acp_unavailable", ACCOUNT_HINT) : poolUnavailable(refusal),
         withheld: () => incoming.onRecoveryWithheld?.({ reason: "rotation-send-budget" }),
       });
@@ -747,7 +752,8 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       }
       throw error;
     }
-    const profileKey = JSON.stringify([profile.args, profile.env, baseEnv]);
+    // A kept process still holds the login it started with, so a new sign-in to the label must not continue on it.
+    const profileKey = JSON.stringify([profile.args, profile.env, baseEnv, loginRevision(turn.account, deps.pool?.profiles) ?? null]);
     const systemKey = systemKeyOf(parsed);
     if (resumeFrom && (resumeFrom.profileKey !== profileKey || (resumeFrom.live && resumeFrom.live.profileKey !== profileKey))) {
       // The new child reuses this workspace, so the old one must be gone first; a failed reap retains it via the caller.

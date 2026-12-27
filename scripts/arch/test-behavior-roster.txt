@@ -4775,6 +4775,7 @@
 2	an account paused during 401 refresh returns 403 (stream=%s)
 1	an account proxy outranks the provider's, and an account without one inherits it
 1	an account switch while discovery is pending cannot publish the old B roster
+1	an account whose credential the CLI removed stays listed as signed out
 1	an account's token refresh leaves through that account's route
 1	an account-bound native row is priced as its underlying model
 1	an account-qualified search model uses that exact account and sends the bare model upstream
@@ -9120,6 +9121,7 @@
 1	raw no-baseUrl B row blocks onboarding even when typed config loading falls back
 1	raw pool DTOs resolve absent to true, malformed to false and unsupported to null
 1	raw provider editor normalizes reviewer clears before live adoption
+1	re-login checks the label and the caller before anything opens
 1	re-points API-key budgets so a ceiling keeps covering the renamed provider
 1	re-points a JEV combo decisionProvider so the migrated config still validates
 1	re-points combo targets so the migrated config still validates
@@ -47916,6 +47918,17 @@
 1	a retry that reports nothing clears the context while the earlier attempt keeps its provider
 # one-UAC create/run/rollback elevated script
 1	embeds create, run, and delete rollback without a second RunAs or temp file writes
+# one-click re-login
+1	a Terminal that cannot open leaves nothing behind
+1	a Terminal that fails late does not hide how the next sign-in ended
+1	a click survives a short config lock, and a cancel that cannot be done is not reported as done
+1	a second click is refused, while other labels, cancelling and deleting still answer
+1	a sign-in from the command line is read once too
+1	a sign-in that was closed is reported until the next one
+1	a signed-out account signs in again under the same label, and its new email, plan and quota follow
+1	the default login can sign in again too
+1	the new login is read once even with automatic checks off
+1	the reading after a re-login masks the email in both labels
 # one-line usage lists the declared subcommands
 1	a command without declared subcommands lists exactly the recorded names
 1	every command with declared subcommands is registered and complete
@@ -52799,6 +52812,27 @@
 1	a persisted legacy selector keeps its comma-and-equals value
 1	a providers map instead of a sequence is unsafe for status and writer alike
 1	apply appends beside the user's provider, disable removes only ours
+# re-login of an existing agy label
+1	a cancel that breaks the sign-in before it is noticed is still reported as a cancel
+1	a kept CLI process does not serve the next turn with the login it started with
+1	a label admits one sign-in at a time and other labels stay free
+1	a label whose credential the CLI removed is still an account and can sign in again or be deleted
+2	a late %s refusal of the old login says nothing about the new one
+1	a late answer from the old login does not end a cooldown of the new one
+1	a named label takes the new credential and keeps its data, selection and order
+1	a new identity that cannot be written leaves the old login in place
+1	a reservation admits only the Terminal it was made for, and expires
+1	a running sign-in is not cleared, and a short config lock does not lose a finished one
+1	a sign-in that is not finished changes nothing
+1	a sign-in whose process is gone does not hold the label
+1	an account deleted and added again during a sign-in keeps its new login
+1	cancelling aborts the open sign-in and discards what it produced
+1	deleting the account while its sign-in is open does not bring it back
+1	ocx account agy login signs in through the official CLI in a terminal
+1	only the default login and existing labels are accepted
+1	the credential of a killed sign-in is removed by whoever looks next
+1	the default login has no private directory and only gets a new identity
+1	the pool drops the cooldown and the signed-out mark of the old login
 # reachability
 1	a file loaded by path is reachable only while its loader is
 1	a module nothing loads fails, and so does the module only it loads

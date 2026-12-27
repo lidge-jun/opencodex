@@ -12,6 +12,8 @@ export type AgyAccount = {
   /** The server is still reading a newer quota. */
   checking?: boolean;
   cooldownUntil?: number;
+  /** A new sign-in for this label is open, or the last one did not finish. */
+  relogin?: "running" | "failed";
 };
 export type AgyAccountList = {
   names: string[];
@@ -51,8 +53,8 @@ export function agyAccountHealth({ quota, checking, cooldownUntil }: AgyAccount,
 }
 
 /** The one line that explains a state the pill cannot. The caller fills in the cooldown time. */
-export function agyAccountNote({ name, quota }: AgyAccount, health: AgyHealth): TKey | null {
-  if (health === "needs_login") return name === "default" ? "agyAccounts.noteDefaultNeedsLogin" : "agyAccounts.noteNeedsLogin";
+export function agyAccountNote({ quota }: AgyAccount, health: AgyHealth): TKey | null {
+  if (health === "needs_login") return "agyAccounts.noteNeedsLogin";
   if (health === "not_eligible") return "agyAccounts.noteNotEligible";
   if (health === "cooldown") return "agyAccounts.noteCooldown";
   if (health !== "stale" && health !== "unread") return null;
