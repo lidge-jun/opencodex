@@ -25,7 +25,7 @@
     "desktop/src-tauri/src/login_registration.rs": 1091,
     "desktop/src-tauri/src/startup.rs": 2921,
     "desktop/src-tauri/src/updater.rs": 1162,
-    "gui/src/pages/Models.tsx": 2792,
+    "gui/src/pages/Models.tsx": 2124,
     "gui/src/styles.css": 2958,
     "native/ocx-child/src/cli.rs": 2527,
     "native/ocx-child/src/journal.rs": 1207,
