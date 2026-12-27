@@ -45,6 +45,7 @@ import {
 import { jsonResponse } from "../auth-cors";
 import { getInspectionCounters } from "../relay";
 import { spendLedgerDiagnosticsSnapshot } from "../../lib/spend-reservation-ledger";
+import { getOcxCoreBrainDiagnostics } from "../../lib/ocx-core-brain";
 import type {
   performCodexRestart,
   readCodexAppServerState,
@@ -80,6 +81,7 @@ export async function handleSystemRoutes(ctx: ManagementContext): Promise<Respon
       uptime: process.uptime(),
       pid: process.pid,
       spendLedger: spendLedgerDiagnosticsSnapshot(),
+      coreBrain: getOcxCoreBrainDiagnostics(),
     });
   }
   if (url.pathname === "/api/system/memory" && req.method === "GET") {

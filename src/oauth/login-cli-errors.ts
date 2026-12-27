@@ -1,6 +1,7 @@
 import { AnthropicTokenError } from "./anthropic";
 import { OAuthProviderNamespaceCollisionError, OAuthProviderPublicationError, publicOAuthAuthenticationErrorMessage } from "./index";
 import { XaiRedirectRefusedError, XaiTokenRequestError } from "./xai";
+import { GrokLegacyOAuthError, GrokLegacyOAuthRedirectError } from "../providers/grok-legacy-oauth";
 import { AnthropicInstanceCollisionError, AnthropicInstanceConfigReadError } from "./store-anthropic-instance";
 import { DshProfileUnavailableError } from "./dsh";
 
@@ -22,15 +23,15 @@ export function oauthLoginFailureDiagnostic(error: unknown): string {
   // A refused redirect is a definitive server answer, not a transport fault: the request was
   // not delivered anywhere it was allowed to go. Reporting it as `network_error` would invite a
   // retry that can only be refused again.
-  if (error instanceof XaiRedirectRefusedError) return "oauth_authentication_failed";
+  if (error instanceof XaiRedirectRefusedError || error instanceof GrokLegacyOAuthRedirectError) return "oauth_authentication_failed";
   // An answer without a profile is reported by its status alone (#9372); never headers or body.
   if (error instanceof DshProfileUnavailableError) {
     const status = error.status;
     return Number.isInteger(status) && status >= 100 && status <= 599 ? `HTTP ${status}` : "oauth_authentication_failed";
   }
   const status = error instanceof AnthropicTokenError ? error.httpStatus
-    : error instanceof XaiTokenRequestError ? error.status : undefined;
-  const oauthError = error instanceof AnthropicTokenError || error instanceof XaiTokenRequestError
+    : error instanceof XaiTokenRequestError || error instanceof GrokLegacyOAuthError ? error.status : undefined;
+  const oauthError = error instanceof AnthropicTokenError || error instanceof XaiTokenRequestError || error instanceof GrokLegacyOAuthError
     ? error.oauthError : undefined;
   const parts: string[] = [];
   if (typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599) parts.push(`HTTP ${status}`);
@@ -43,6 +44,7 @@ export function oauthLoginFailureDiagnostic(error: unknown): string {
   const code = error instanceof TypeError ? (error as { code?: unknown }).code : undefined;
   if ((error instanceof AnthropicTokenError && error.requestNotSent)
     || (error instanceof XaiTokenRequestError && error.status === undefined)
+    || (error instanceof GrokLegacyOAuthError && error.reason === "provider_unreachable")
     || (typeof code === "string" && code !== "")) return "network_error";
   return "oauth_authentication_failed";
 }

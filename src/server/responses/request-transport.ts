@@ -235,6 +235,7 @@ export async function prepareResponsesTransport(
   // existing openai-chat / anthropic adapters authenticate with no change.
   const isOAuth401ReplayProvider = (
     route.providerName === "xai"
+    || route.providerName === "grok-legacy-oauth"
     || route.providerName === "github-copilot"
     || route.providerName === "kiro"
     || route.providerName === "google-antigravity"

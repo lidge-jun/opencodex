@@ -16,6 +16,7 @@ import {
   listLiveCodexAccountIds,
 } from "../../codex/routing";
 import { runPassiveReadSync } from "../../lib/passive-read";
+import { deriveAccountCircuitStateWithBrain, isOcxWasmBrainEnabled } from "../../lib/ocx-core-brain";
 import { anthropicRoutingFor } from "../../oauth/anthropic-routing";
 import { isGenericFailoverProvider } from "../../oauth/generic-account-failover";
 import { genericAccountEffectiveCooldownSnapshot } from "../../oauth/generic-account-health-store";
@@ -54,7 +55,9 @@ export function parseApiKeyCacheAffinity(value: unknown): ApiKeyCacheAffinityMod
  */
 const NON_KEY_POOL_ADAPTERS = new Set([
   "agy-acp",
+  "codex-app-server",
   "cursor-acp",
+  "grok-acp",
   "vibe-acp",
   "claude-cli",
   "step-cli",
@@ -65,7 +68,9 @@ const NON_KEY_POOL_PROVIDER_IDS = new Set([
   "openai",
   "antigravity-acp",
   "agy-acp",
+  "codex-app-server",
   "cursor-acp",
+  "grok-acp",
   "mistral-vibe-acp",
   "vibe-acp",
   "claude-cli",
@@ -117,6 +122,9 @@ export function deriveAccountCircuitState(input: {
   softAvoidUntilMs?: number | null;
   now?: number;
 }): PoolCircuitState {
+  if (isOcxWasmBrainEnabled()) {
+    return deriveAccountCircuitStateWithBrain(input);
+  }
   const now = input.now ?? Date.now();
   if (typeof input.cooldownUntilMs === "number" && Number.isFinite(input.cooldownUntilMs) && input.cooldownUntilMs > now) {
     return "open";

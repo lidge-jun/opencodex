@@ -8,6 +8,7 @@
  * hop from Vibe to the Mistral API (or any other paid route). A route chosen by a routing profile
  * is refused too, since that selection was not the user's own choice of Vibe.
  */
+import { codexAppServerTurnPolicyRefusal } from "../../adapters/codex-app-server/policy";
 import { vibeAcpPolicyRefusal } from "../../adapters/vibe-acp/policy";
 import { markProxyError, rememberProxyErrorMessage } from "../../lib/client-error-body";
 import { markLocalRefusalNonReplayable } from "../../lib/upstream-retry";
@@ -31,13 +32,46 @@ export function vibeAcpPreflightResponse(input: PreflightInput): Response | unde
   const response = new Response(JSON.stringify({ error: {
     type: refusal.errorType, code: refusal.code, param: null, message: refusal.message,
   } }), { status: refusal.status, headers: { "Content-Type": "application/json" } });
-  rememberProxyErrorMessage(input.logCtx, refusal.message, { status: refusal.status, type: refusal.errorType, code: refusal.code });
+  if (input.logCtx) {
+    rememberProxyErrorMessage(input.logCtx, refusal.message, { status: refusal.status, type: refusal.errorType, code: refusal.code });
+  }
   markProxyError(response);
   markLocalRefusalNonReplayable(response);
   return response;
 }
 
-/** The Antigravity or Mistral Vibe preflight refusal for this adapter, if any. */
+export function codexAppServerPreflightResponse(input: PreflightInput): Response | undefined {
+  if (input.adapterName !== "codex-app-server") return undefined;
+  const automated = input.comboAttempt === true
+    || input.subagentFallback === true
+    || input.policyRoute === true
+    || input.internalDecisionCall === true;
+  if (!automated) return undefined;
+  const refusal = codexAppServerTurnPolicyRefusal({
+    authKind: "siwc",
+    selectionMode: "pool_failover",
+    triggeredBy: "error_failover",
+    allowOpenAiCodexPoolFallback: input.comboAttempt === true,
+  });
+  if (!refusal) return undefined;
+  const response = new Response(JSON.stringify({
+    error: {
+      type: refusal.errorType,
+      code: refusal.code,
+      param: null,
+      message: refusal.message,
+      retryable: false,
+    },
+  }), { status: refusal.status, headers: { "Content-Type": "application/json" } });
+  if (input.logCtx) {
+    rememberProxyErrorMessage(input.logCtx, refusal.message, { status: refusal.status, type: refusal.errorType, code: refusal.code });
+  }
+  markProxyError(response);
+  markLocalRefusalNonReplayable(response);
+  return response;
+}
+
+/** The Antigravity, Mistral Vibe, or Codex App Server preflight refusal for this adapter, if any. */
 export function localAcpPreflightResponse(input: PreflightInput): Response | undefined {
-  return agyAcpPreflightResponse(input) ?? vibeAcpPreflightResponse(input);
+  return agyAcpPreflightResponse(input) ?? vibeAcpPreflightResponse(input) ?? codexAppServerPreflightResponse(input);
 }

@@ -11,6 +11,10 @@ import type { OcxConfig, OcxProviderConfig, RefreshPolicy } from "../types";
 import type { LoginOpts } from "./index";
 import { loginKiro, refreshKiroToken } from "./kiro";
 import { loginXai, refreshXaiToken } from "./xai";
+import {
+  acquireGrokLegacyOAuthToken,
+  refreshGrokLegacyOAuthToken,
+} from "../providers/grok-legacy-oauth";
 import { anthropicOAuthDefinition } from "./anthropic-oauth-definitions";
 import { loginKimi, refreshKimiToken } from "./kimi";
 import { loginNous, refreshNousToken } from "./nous";
@@ -118,6 +122,17 @@ export const OAUTH_PROVIDERS: Record<string, OAuthProviderDef> = {
     refresh: refreshXaiToken,
     providerConfig: oauthConfig("xai"),
     defaultModel: oauthDefaultModel("xai"),
+  },
+  "grok-legacy-oauth": {
+    // Standalone legacy xAI Grok OAuth provider (RFC 8628 device flow against auth.x.ai).
+    // Owns its own isolated `grok-legacy-oauth` credential slot; never imports ~/.grok/auth.json
+    // and never shares credentials with `xai`, `grok-acp`, or `cursor`.
+    login: ctrl => acquireGrokLegacyOAuthToken(ctrl),
+    deviceLogin: true,
+    refresh: (rt, signal) => refreshGrokLegacyOAuthToken(rt, { signal }),
+    providerConfig: oauthConfig("grok-legacy-oauth"),
+    defaultModel: oauthDefaultModel("grok-legacy-oauth"),
+    defaultRefreshPolicy: "lazy-only",
   },
   anthropic: anthropicOAuthDefinition("anthropic"),
   anthropic2: anthropicOAuthDefinition("anthropic2"),

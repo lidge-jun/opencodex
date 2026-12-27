@@ -1144,6 +1144,26 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       }
       return jsonResponse(await probeJevDecisionProvider(config, name, { signal: req.signal }));
     }
+    if (prov.adapter === "codex-app-server") {
+      const { resolveCodexAppServerBinary, readCodexAppServerExecutable, getSelectedCodexAppServerProfile, listCodexAppServerProfiles, CODEX_APP_SERVER_INSTALL_HINT } = await import("../../adapters/codex-app-server/index");
+      const binary = resolveCodexAppServerBinary();
+      const executable = binary ? readCodexAppServerExecutable(binary) : undefined;
+      if (!executable) return jsonResponse({ ok: false, latencyMs: 0, error: CODEX_APP_SERVER_INSTALL_HINT });
+      const selected = getSelectedCodexAppServerProfile();
+      const profiles = listCodexAppServerProfiles();
+      if (!selected) {
+        return jsonResponse({ ok: false, latencyMs: 0, error: "Select a named isolated Codex (App Server) profile before sending turns.", profiles: profiles.length });
+      }
+      return jsonResponse({ ok: true, latencyMs: 0, selectedProfile: selected, profiles: profiles.length });
+    }
+    if (prov.adapter === "grok-acp") {
+      const { resolveGrokBinary, readGrokExecutable, grokProfileStore, GROK_ACP_INSTALL_HINT } = await import("../../adapters/grok-acp/index");
+      const binary = resolveGrokBinary();
+      const executable = binary ? readGrokExecutable(binary) : undefined;
+      if (!executable) return jsonResponse({ ok: false, latencyMs: 0, error: GROK_ACP_INSTALL_HINT });
+      const selected = grokProfileStore.selectedName();
+      return jsonResponse({ ok: true, latencyMs: 0, selectedProfile: selected, profiles: grokProfileStore.listProfiles().length + 1 });
+    }
     if (prov.liveModels === false || prov.adapter === "vibe-acp") {
       // No live discovery endpoint. Only Vertex ADC still has a credential to verify; every other
       // static catalog must stay before credential resolution/network access (e.g. Antigravity).

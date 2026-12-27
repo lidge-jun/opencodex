@@ -281,7 +281,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       const persistedBaseline = readConfigDiagnostics().config;
       // addAccount / reauth forces a fresh browser identity (skips local-CLI token import).
       // The xAI device caller also needs its own flow identity for polling.
-      const flowId = codeMode || provider === "m365-copilot" || (provider === "xai" && device) ? randomUUID() : undefined;
+      const flowId = codeMode || provider === "m365-copilot" || provider === "grok-legacy-oauth" || (provider === "xai" && device) ? randomUUID() : undefined;
       const { url: authUrl, instructions, deviceCode, expiresAt } = await startLoginFlow(provider, {
         forceLogin: body.addAccount === true || reauth,
         ...(accountId ? { reauthAccountId: accountId } : {}),
@@ -346,7 +346,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       const result = cancelKiroDeviceLogin(body.flowId, principal ?? "admin-token");
       return result ? jsonResponse(result) : jsonResponse({ error: "unknown login flow" }, 404);
     }
-    if ((provider === "m365-copilot" || (provider === "xai" && body.flowId !== undefined))
+    if ((provider === "m365-copilot" || ((provider === "xai" || provider === "grok-legacy-oauth") && body.flowId !== undefined))
       && (typeof body.flowId !== "string" || !body.flowId.trim() || body.flowId.length > 128)) return jsonResponse({ error: "unknown login flow" }, 404);
     const { cancelLoginFlow } = await import("../../oauth");
     // Without a flow id this cancels the provider's newest in-flight login, which is what the
@@ -443,7 +443,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       const status = getLoginStatus(provider, maskEmails, flowId);
       return status.flowId === flowId ? jsonResponse(status) : jsonResponse({ error: "unknown login flow" }, 404);
     }
-    const status = getLoginStatus(provider, emailMaskingEnabled(config), provider === "xai" ? flowId : undefined);
+    const status = getLoginStatus(provider, emailMaskingEnabled(config), provider === "xai" || provider === "grok-legacy-oauth" ? flowId : undefined);
     return jsonResponse(status);
   }
 

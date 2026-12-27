@@ -39,13 +39,21 @@ multi-account pool selection, and a sans-IO circuit breaker.
 - `src/lib/ocx-wasm-bridge.ts` has no dependency on `src/lab/` and mirrors Rust serde field
   validation, UTF-8 byte-order sorting (`compareUtf8Bytes`), strict UTC parsing,
   `ocx-protocol` commit-gate/replay-veto classification, and circuit-breaker transitions.
+- `src/lib/ocx-core-brain.ts` wires `src/lib/ocx-wasm-bridge.ts` into live production entrypoints
+  with zero-I/O default-off behavior (`OCX_WASM_BRAIN=1` opt-in, instant fallback to
+  `ts-fallback` when `.wasm` is absent): server background lifecycle warmup
+  (`src/server/background-lifecycle.ts`), scalar-only `coreBrain` health diagnostics on
+  `GET /api/system/health` (`src/server/management/system-routes.ts`), account circuit-breaker
+  evaluation (`src/providers/account-pool/unified-pool-contract.ts`), and hinted upstream error
+  body replay-veto inspection (`src/lib/turn-replay-receipt.ts`).
 
 ## Verification
 
 - `native/ocx-core-wasm/tests/` covers circuit-breaker lifecycles, pool preflight and quota
   parsing, protocol JSON ABI, the `ocx-core-wasm-wasi` stdin/stdout binary, and the shared
   golden corpus in `native/ocx-core-wasm/tests/fixtures/golden_parity_vectors.json`.
-- `tests/lib/ocx-wasm-bridge.test.ts` covers WASM loading, fail-closed `requireWasm`,
-  in-process WASI `WebAssembly.Module` execution (`fd_read`, `random_get`, `fd_write`, OOB
-  `EFAULT`, nonzero exit, post-load `wasm_trap`), and structured JSON parity against the same
-  shared golden vectors (plus cross-checking against compiled `ocx-core-wasm-wasi` when present).
+- `tests/lib/ocx-wasm-bridge.test.ts` and `tests/lib/ocx-wasm-core-brain.test.ts` cover WASM loading,
+  fail-closed `requireWasm`, in-process WASI `WebAssembly.Module` execution (`fd_read`,
+  `random_get`, `fd_write`, OOB `EFAULT`, nonzero exit, post-load `wasm_trap`), structured JSON
+  parity against the shared golden vectors, live runtime fallback/health/circuit/replay-veto
+  wiring, and production entrypoint reachability.
