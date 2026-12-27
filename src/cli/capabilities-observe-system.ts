@@ -574,6 +574,24 @@ export const OBSERVE_SYSTEM_CAPABILITIES: readonly Capability[] = [
     details: ["Local config/file operation; no management API request or automatic live convergence.", "Replaces local configuration after schema validation; requires --yes. Restart or explicitly sync if needed.", "A saved engine name is restored even if this version cannot run it. With --json, engineSelection reports that preference and its blockers."],
   },
   {
+    command: ["config", "repair-unowned"], summary: "Repair an old OpenCodex home that has no ownership metadata.",
+    usage: "ocx config repair-unowned [--json] | ocx config repair-unowned --yes --expect-snapshot <token> [--json]",
+    routes: [],
+    flags: [
+      {"name": "--yes", "value": "boolean", "summary": "Confirm the exact reviewed preview; requires --expect-snapshot."},
+      {"name": "--json", "value": "boolean", "summary": "Emit the repair result as JSON."},
+      {"name": "--expect-snapshot", "value": "string", "summary": "Bind --yes to the full-directory snapshot returned by a prior preview."},
+    ],
+    mutates: true, json: "envelope",
+    details: [
+      "Lists only known OpenCodex regular files, binds confirmation to the full directory snapshot, then records exactly those names.",
+      "Additions, removals, and type changes invalidate the preview; existing unknown or ignored entries stay untouched; content-only changes are out of scope.",
+      "Never claims unknown, changed, directory, or symlink entries, never replaces existing ownership metadata, and never runs automatically.",
+      "Old OpenCodex 2.100.30-and-earlier homes can be unowned because their first command put a lock there before ownership could be claimed.",
+      "A person must confirm; agent-driven runs are refused.",
+    ],
+  },
+  {
     command: ["companion", "show"], summary: "Read companion settings, defaults and presence.",
     usage: "ocx companion show [--json]",
     routes: [{"method": "GET", "path": "/api/companion/settings"}],

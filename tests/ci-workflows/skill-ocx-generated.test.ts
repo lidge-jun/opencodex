@@ -264,6 +264,49 @@ describe("generated operating-skill chapter contract", () => {
     });
   });
 
+  test("an over-limit chapter compacts without losing commands, flags, or details", () => {
+    withGenerator(root => {
+      const result = renderFixture(root, `
+        const target = CAPABILITIES.find(cap => cap.command.join(" ") === "config show");
+        if (!target) throw new Error("missing config show fixture");
+        target.details = Array(200).fill("fixture detail retained in compact mode");
+      `);
+      expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: "" });
+      const files = JSON.parse(result.stdout) as Record<string, string>;
+      const chapter = files["01_surface_observe-system.md"]!;
+      expect(chapter.split("\n").length - 1).toBeLessThan(2000);
+      expect(chapter).toContain("### `ocx config repair-unowned`");
+      expect(chapter).toContain("Usage: `ocx config repair-unowned [--json] | ocx config repair-unowned --yes --expect-snapshot <token> [--json]`");
+      expect(chapter).toContain("| `--expect-snapshot` | string | Bind --yes to the full-directory snapshot returned by a prior preview. |");
+      expect(chapter).toContain("### `ocx config show`");
+      expect(chapter).toContain("- fixture detail retained in compact mode");
+      expect(chapter.endsWith("\n")).toBe(true);
+      // Compact mode keeps every detail and does not reformat unaffected route tables.
+      expect(chapter).toContain("| GET | `/api/usage` |");
+      // Route and flag tables must remain separate rendered tables, or flag meanings disappear.
+      const usage = chapter.split("### `ocx usage`\n")[1]!.split("\n### ")[0]!;
+      const html = Bun.markdown.html(usage);
+      expect(html).toContain("today | 1d | 7d | 30d | all; default 30d.");
+      expect(html).toContain("Whole-report totals stay unchanged.");
+    });
+  });
+
+  test("compaction preserves a terminal newline even when the final capability is compacted", () => {
+    withGenerator(root => {
+      const result = renderFixture(root, `
+        const target = CAPABILITIES.find(cap => cap.command.join(" ") === "config show");
+        if (!target) throw new Error("missing config show fixture");
+        target.details = Array(200).fill("fixture detail to force final-capability compaction");
+      `);
+      expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: "" });
+      const files = JSON.parse(result.stdout) as Record<string, string>;
+      const chapter = files["01_surface_observe-system.md"]!;
+      expect(chapter.endsWith("\n")).toBe(true);
+      expect(chapter.split("\n").length - 1).toBeLessThan(2000);
+      expect(chapter).toContain("### `ocx config repair-unowned`");
+    });
+  });
+
   test("unknown roots, duplicate invocations, anchor collisions and oversize chapters fail closed", () => {
     withGenerator((root) => {
       for (const [mutation, message] of [

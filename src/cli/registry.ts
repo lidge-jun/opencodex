@@ -687,13 +687,14 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   },
   {
     name: "config",
-    usage: "ocx config [show|get|set|unset|validate|export|import] ...",
+    usage: "ocx config [show|get|set|unset|validate|export|import] ...\n  ocx config repair-unowned [--json]\n  ocx config repair-unowned --yes --expect-snapshot <token> [--json]",
     summary: "Inspect and safely modify validated OpenCodex configuration.",
     details: [
       "show is the default: ocx config [show] [--json] [--source]. Flags alone also display the local configuration without a running proxy.",
       "--json may precede an explicit action without changing which action runs.",
       "--source is only supported for show and includes diagnostic source, error, and warning fields.",
       "Secrets are masked by show/get. Import requires --yes and validates before writing.",
+      "repair-unowned previews the exact recognized files and a snapshot token, then records only those names after confirmation or a matching --yes --expect-snapshot. Unknown files and directories are never adopted.",
     ],
   },
   {

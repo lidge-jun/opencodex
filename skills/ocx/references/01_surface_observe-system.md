@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 103.
+Declared capabilities: 104.
 
 ### `ocx update`
 
@@ -206,25 +206,18 @@ State-changing: yes. JSON mode: `payload`.
 - Mixed family: show/default reads; set persists submitted fields; run requires --yes and starts immediate cleanup. At least one setting is required by set.
 
 ### `ocx storage ledger`
-
 Usage: `ocx storage ledger [status] [--json] | ocx storage ledger print | ocx storage ledger restore [--yes] [--ignore-running] [--json]`
-
 Show, print or restore the compressed request history.
-
 State-changing: yes. JSON mode: `payload`.
-
 Drives no management route.
-
 | Flag | Value | Meaning |
 |---|---|---|
 | `--yes` | boolean | Required for restore, which rewrites usage.jsonl. |
 | `--ignore-running` | boolean | Restore although another OpenCodex command may be writing to the history. |
 | `--json` | boolean | Emit the status or restore result as JSON. |
-
 - Works on the files in the OpenCodex home; no management HTTP. Status and print also work while the proxy runs.
 - Restore puts all rows back into one plain usage.jsonl. It refuses while the proxy or an `ocx batch` runs, and without --yes it only says what it would do. Run it before going back to a version that cannot read compressed history.
 - Print writes the whole history to standard output, one JSON row per line, whether or not it is compressed.
-
 ### `ocx inspect config`
 
 The effective merged configuration the proxy is running.
@@ -380,24 +373,17 @@ State-changing: no. JSON mode: `payload`.
 - The GUI reads this state directly; without a verb an agent could not tell whether the Codex app-server was reachable at all.
 
 ### `ocx system codex-cli-update check`
-
 Usage: `ocx system codex-cli-update check [--json]`
-
 Inspect a configured Codex CLI candidate and its ownership provenance.
-
 State-changing: no. JSON mode: `envelope`.
-
 Drives no management route.
-
 | Flag | Value | Meaning |
 |---|---|---|
 | `--json` | boolean | Emit the redacted provenance report as JSON. |
-
 - Proof-bound published-launcher context authenticates the configured candidate snapshot, not successful Codex execution; the selection is attested only when the runtime resolver picks the same canonical path, and even then this check reports rather than admits a runtime.
 - On Windows this first slice performs no candidate or configuration filesystem I/O: only a proof-captured absolute environment candidate can receive lexical app-bundle or version-manager labels; every other Windows candidate fails closed.
 - Makes no package-registry request.
 - Does not execute Codex or npm, install or repair software, control a process, or write configuration or cache state.
-
 ### `ocx system codex-cli-update attest`
 
 Usage: `ocx system codex-cli-update attest [--candidate <absolute-path> --npm-prefix <absolute-path> --npm-cli <absolute-path> --node <absolute-path>] [--json]`
@@ -1754,6 +1740,28 @@ Drives no management route.
 - Local config/file operation; no management API request or automatic live convergence.
 - Replaces local configuration after schema validation; requires --yes. Restart or explicitly sync if needed.
 - A saved engine name is restored even if this version cannot run it. With --json, engineSelection reports that preference and its blockers.
+
+### `ocx config repair-unowned`
+
+Usage: `ocx config repair-unowned [--json] | ocx config repair-unowned --yes --expect-snapshot <token> [--json]`
+
+Repair an old OpenCodex home that has no ownership metadata.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--yes` | boolean | Confirm the exact reviewed preview; requires --expect-snapshot. |
+| `--json` | boolean | Emit the repair result as JSON. |
+| `--expect-snapshot` | string | Bind --yes to the full-directory snapshot returned by a prior preview. |
+
+- Lists only known OpenCodex regular files, binds confirmation to the full directory snapshot, then records exactly those names.
+- Additions, removals, and type changes invalidate the preview; existing unknown or ignored entries stay untouched; content-only changes are out of scope.
+- Never claims unknown, changed, directory, or symlink entries, never replaces existing ownership metadata, and never runs automatically.
+- Old OpenCodex 2.100.30-and-earlier homes can be unowned because their first command put a lock there before ownership could be claimed.
+- A person must confirm; agent-driven runs are refused.
 
 ### `ocx companion show`
 

@@ -1583,6 +1583,10 @@ Original invocation order. These headings preserve links to the previous single-
 
 [State-changing task](01_surface_observe-system.md#ocx-config-import)
 
+### `ocx config repair-unowned`
+
+[State-changing task](01_surface_observe-system.md#ocx-config-repair-unowned)
+
 ### `ocx companion show`
 
 [Read-oriented task](01_surface_observe-system.md#ocx-companion-show)

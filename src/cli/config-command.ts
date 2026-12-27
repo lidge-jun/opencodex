@@ -31,6 +31,8 @@ const USAGE = `Usage:
   ocx config validate [path|-] [--json]
   ocx config export <path|-> [--json]
   ocx config import <path|-> --yes [--json]
+  ocx config repair-unowned [--json]
+  ocx config repair-unowned --yes --expect-snapshot <token> [--json]
 Entering v2-plaintext requires: ocx v2 mode v2-plaintext --acknowledge-plaintext-agent-messages`;
 
 /**
@@ -340,6 +342,10 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
     if (args.includes("--json") || args.includes("--source")) throw new CliUsageError("config flags may only be specified once", USAGE);
     const action = (args.shift() ?? "show").toLowerCase();
     if (source && action !== "show") throw new CliUsageError("--source is only supported for config show", USAGE);
+    if (action === "repair-unowned") {
+      const { runConfigUnownedRepair } = await import("./config-unowned-repair");
+      return await runConfigUnownedRepair(wantsJson ? ["--json", ...args] : args, { configDir: getConfigDir() });
+    }
     if (action === "show") {
       rejectArgs(args, USAGE);
       const diagnostics = readReadableConfigDiagnostics();
