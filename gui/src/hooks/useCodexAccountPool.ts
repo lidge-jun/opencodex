@@ -3,6 +3,7 @@ import { readUsageResponseJson, usageSummary30dResourceKey } from "../usage-summ
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createBoundedFetch } from "../bounded-fetch";
 import { startVisibilityPoll } from "../visibility-poll";
+import { useQuotaPollingCadence } from "../quota/use-quota-clock";
 import { normalizeAccountPriority } from "../account-priority";
 import { useKeyedClientResource } from "../client-resource";
 import { isApiTargetCaptureCurrent, targetFetch, type ApiTargetCapture } from "../api";
@@ -581,12 +582,14 @@ export function useCodexAccountPool(apiBase: string, enabled = true, targetKey?:
     };
   }, [enabled, needsQuotaFill, pauseCount, load]);
 
-  // Background refresh, suspended while any pause lease is held — and fully paused
-  // (no timer, no traffic) while the tab is hidden.
+  // Background refresh, suspended while any pause lease is held, honoring `QuotaLiveRefreshSetting`
+  // with a 30s safety floor, and fully paused (no timer, no traffic) while the tab is hidden.
+  const pollIntervalMs = useQuotaPollingCadence({ floorSeconds: Math.round(REFRESH_INTERVAL_MS / 1000) });
   useEffect(() => {
     if (!enabled || pauseCount > 0) return;
-    return startVisibilityPoll(() => { if (pauseTokensRef.current!.size === 0) void load(); }, REFRESH_INTERVAL_MS);
-  }, [enabled, load, pauseCount]);
+    if (pollIntervalMs === undefined) return;
+    return startVisibilityPoll(() => { if (pauseTokensRef.current!.size === 0) void load(); }, pollIntervalMs);
+  }, [enabled, load, pauseCount, pollIntervalMs]);
 
   const pauseRefresh = useCallback((): PauseToken => {
     const token = {} as PauseToken;

@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n, type TFn, type TKey } from "../../i18n/shared";
 import { IconAlert, IconTicket } from "../../icons";
+import { ResetTicketBadge } from "../quota/ResetTicketBadge";
 import { CreditExpiry } from "../codex-account-pool-helpers";
 import { formatCreditDate, formatCreditDateTime } from "../codex-account-pool-utils";
 import { ResetSessionNotice } from "../reset-session-notice";
@@ -71,11 +72,7 @@ export function AnthropicGrantBadge({ entry, onClick, t }: {
   t: TFn;
 }) {
   if (entry === undefined || entry.status === "loading") {
-    return (
-      <span className="badge badge-muted codex-ticket-badge-slot" aria-hidden="true">
-        <IconTicket width={12} />0
-      </span>
-    );
+    return <ResetTicketBadge status="loading" />;
   }
   const count = entry.status === "ready" ? unspentResets(entry.snapshot) : null;
   const spendable = entry.status === "ready" && spendableGrant(entry.snapshot) !== undefined;
@@ -83,17 +80,14 @@ export function AnthropicGrantBadge({ entry, onClick, t }: {
     ? t("anthropicGrant.badgeErrorAria")
     : t("anthropicGrant.badgeAria", { count: String(count) });
   return (
-    <button
-      type="button"
-      className={`badge ${spendable ? "badge-amber" : "badge-muted"} badge-clickable`}
-      data-anthropic-grant-badge={count === null ? "error" : String(count)}
-      onClick={event => { event.stopPropagation(); onClick(); }}
-      aria-label={label}
-      title={label}
-    >
-      <IconTicket width={12} />
-      {count === null ? <IconAlert width={11} /> : count}
-    </button>
+    <ResetTicketBadge
+      status={count === null ? "error" : "ready"}
+      count={count ?? 0}
+      spendable={spendable}
+      ariaLabel={label}
+      dataAttributes={{ "data-anthropic-grant-badge": count === null ? "error" : String(count) }}
+      onClick={onClick}
+    />
   );
 }
 

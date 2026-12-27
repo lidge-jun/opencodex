@@ -140,5 +140,6 @@
   "provider-quota-synthetic-aliases.test.ts": "providers",
   "grok-legacy-oauth.test.ts": "providers",
   "unified-pool-contract.test.ts": "providers",
+  "unified-quota-projection.test.ts": "providers",
   "codex-catalog-openai-reasoning.test.ts": "codex-integration"
 }

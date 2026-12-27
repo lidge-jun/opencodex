@@ -166,6 +166,19 @@
     ]
   },
   {
+    "path": "unified-quota.md",
+    "tier": 5,
+    "title": "Unified Quota Projection And Shared UI",
+    "scope": "The GET /api/unified-quotas projection (ocx.unified-quotas/1), server-side Meta Muse 429 observation, shared frontend quota model/clock/cadence, and unified component family.",
+    "documents": [
+      "src/providers/quota-unified/",
+      "src/server/management/unified-quota-routes.ts",
+      "gui/src/quota/",
+      "gui/src/components/quota/",
+      "gui/src/i18n/unified-quota-copy.ts"
+    ]
+  },
+  {
     "path": "pricing.md",
     "tier": 5,
     "title": "Model Price Overrides",

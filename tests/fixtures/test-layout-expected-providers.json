@@ -478,5 +478,6 @@
   "subq-provider.test.ts": "providers",
   "claude-5-6-metadata.test.ts": "providers",
   "grok-legacy-oauth.test.ts": "providers",
-  "unified-pool-contract.test.ts": "providers"
+  "unified-pool-contract.test.ts": "providers",
+  "unified-quota-projection.test.ts": "providers"
 }

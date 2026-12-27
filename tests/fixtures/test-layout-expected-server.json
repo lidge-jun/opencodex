@@ -403,5 +403,6 @@
   "v1-hub-state.test.ts": "server",
   "v2-agent-message-failfast.test.ts": "server",
   "video-handle.test.ts": "server",
-  "api-key-usage-projection.test.ts": "server"
+  "api-key-usage-projection.test.ts": "server",
+  "unified-quota-routes.test.ts": "server"
 }
