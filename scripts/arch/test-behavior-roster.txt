@@ -8305,6 +8305,7 @@
 1	ocx start recovers records an earlier run of its PID left in the same place
 1	ocx start reports an ownership refusal and, only as a service, waits before exiting 1
 1	ocx start settles a change whose process was killed
+1	ocx start settles it on a machine connected to a hub as well
 1	ocx start still refuses a same-PID record written somewhere else
 1	ocx status --json and the proxy line name the refusal a start would meet
 1	ocx stop rechecks Link ownership before forced fallback after an unanswered stop
@@ -26428,6 +26429,7 @@
 1	a stored backup without its path is no row
 1	a torn row proves its own operation was not committed
 1	an unknown field named like a tombstone neither hides a row nor retires another
+1	not even when another client tears its row while this one is being written
 1	only a complete row counts as the commit, and a damaged line does not hold recovery up
 1	the next row is not swallowed by it
 # a hop is recorded as taken only after its dispatch is admitted
@@ -54010,7 +54012,10 @@
 1	partially applied: roll back to the pre-image
 1	rollback deletes a file the pre-image says should not exist
 # recovery at start
+1	Cline is not rolled back without its lock when the directory disappears during recovery
 1	Cline's own two-file marker is settled as well
+1	a Cline marker of an earlier CLINE_DIR is reported until that directory is configured again
+1	a Cline path that cannot be used stops only a change to Cline
 1	a change another process is still making is left to it
 1	a client directory that is away keeps its change until it is back
 1	a file this configuration does not name is reported and not touched
@@ -61806,6 +61811,7 @@
 1	after a cleanup of the backups nothing is claimed, and the change leaves no file behind
 1	an unreadable ownership file stops recovery and the change that asked for it
 1	is on disk before the client file is touched, private, and gone after the row
+1	the backup is flushed before it, so an undo survives what the change survives
 1	the marker of a change goes with a pending file that could not be written, and is no backup
 # the pinned Codex binary of the release gate: what is hashed is what runs
 1	a bare name runs the file that was hashed, not another codex on PATH
@@ -63203,6 +63209,7 @@
 1	reset-near-weighted round-trips for Anthropic and Codex
 # uninstall after a crash
 1	a block the crash left without ownership is removed too
+1	a client directory that disappears while its change is being settled stops the uninstall too
 1	a client directory that is away stops the uninstall, because the block comes back with it
 1	an interrupted change that cannot be settled keeps the recovery state
 # uninstall after a full fill

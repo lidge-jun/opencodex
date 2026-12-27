@@ -3,6 +3,7 @@
  * The kill matrix is integration-crash-recovery.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -61,6 +62,30 @@ async function interrupted(change: (pending: Record<string, unknown> & PendingOp
 }
 
 describe("the pending file of a change", () => {
+  test("the backup is flushed before it, so an undo survives what the change survives", async () => {
+    const flushed: bigint[] = [];
+    const sync = fs.fsyncSync;
+    const spy = spyOn(fs, "fsyncSync").mockImplementation(descriptor => {
+      flushed.push(fs.fstatSync(descriptor, { bigint: true }).ino);
+      sync(descriptor);
+    });
+    let pending = 0n;
+    const io = store.io();
+    try {
+      expect((await applyIntegrationCoordinated(input({ io: {
+        ...io,
+        writeText: (path, next, expected) => { pending = statSync(pendingPath(), { bigint: true }).ino; io.writeText(path, next, expected); },
+      } }))).ok).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+    const snapshot = store.readSnapshot(store.listOperations("opencode")[0]!);
+    if (snapshot.kind !== "stored") throw new Error("the change has no backup");
+    const backup = flushed.indexOf(statSync(snapshot.path, { bigint: true }).ino);
+    expect(backup).toBeGreaterThanOrEqual(0);
+    expect(backup).toBeLessThan(flushed.indexOf(pending));
+  });
+
   test("is on disk before the client file is touched, private, and gone after the row", async () => {
     const seen: Array<{ step: string; pending: number; client: string }> = [];
     const io = store.io();
@@ -273,6 +298,27 @@ describe("a history file that ends in a torn row", () => {
     expect(store.listOperations("opencode").map(row => row.kind)).toEqual(["disable", "apply"]);
     expect(store.findCommittedOperation(disabled.opId!)?.kind).toBe("disable");
     expect(readFileSync(join(store.root, "journal.jsonl"), "utf8")).toContain(`${torn}\n{"opId":"${disabled.opId}"`);
+  });
+
+  test("not even when another client tears its row while this one is being written", async () => {
+    const journal = join(store.root, "journal.jsonl");
+    await applied();
+    const write = fs.writeFileSync;
+    let raced = false;
+    const spy = spyOn(fs, "writeFileSync").mockImplementation(((target: unknown, data: unknown, ...rest: unknown[]) => {
+      if (!raced && typeof target === "number" && typeof data === "string" && data.includes('"kind":"disable"') && data.endsWith("}\n")) {
+        raced = true;
+        appendFileSync(journal, torn);
+      }
+      return (write as (...args: unknown[]) => void)(target, data, ...rest);
+    }) as typeof fs.writeFileSync);
+    try {
+      expect((await disableIntegrationCoordinated(input())).ok).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(raced).toBe(true);
+    expect(store.listOperations("opencode").map(row => row.kind)).toEqual(["disable", "apply"]);
   });
 
   test("a torn row proves its own operation was not committed", () => {

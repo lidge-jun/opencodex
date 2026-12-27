@@ -266,6 +266,23 @@ Desactivar elimina únicamente las entradas que opencodex registró como propias
 
 Esa cerradura ya no es un callejón sin salida. Un cliente en conflicto muestra **Sustituir** al lado de su interruptor, tanto en la tarjeta de visión general como en la propia página del cliente. Reemplaza lo que contiene nuestra configuración con el bloque opencodex que escribiría, y pregunta primero: el diálogo nombra el archivo, dice lo que se pierde y señala la instantánea que permite deshacer el reemplazo. El switch en sí permanece bloqueado, porque el switch no puede saber qué ediciones pretende mantener, solo usted puede decirlo. Nada más está relajado: un archivo que no podemos analizar, o uno cuya estructura no podemos razonar, todavía se niega.
 
+<a id="interrupted-changes"></a>
+
+## Cambios interrumpidos
+
+Si opencodex se cierra a la fuerza o el equipo se queda sin corriente mientras modifica la configuración de un cliente, queda un registro de ese cambio en la carpeta `integrations` del directorio de configuración de opencodex. El siguiente `ocx start`, el siguiente cambio en ese cliente o `ocx uninstall` lo usa para completar o deshacer el cambio. Se conservan las ediciones que hayas hecho en el archivo entretanto.
+
+`ocx uninstall` se detiene antes de borrar el directorio de configuración de opencodex cuando no puede resolver ese cambio, porque el registro puede ser la única prueba de que un bloque del archivo del cliente procede de opencodex. En ese momento el servicio y el proxy pueden estar ya detenidos y eliminados. El mensaje indica el cliente, el motivo y, cuando hace falta, el registro.
+
+| Motivo en el mensaje | Qué hacer |
+| --- | --- |
+| Falta el directorio del cliente (**is missing**) | Vuelve a conectar la unidad o restaura el directorio y ejecuta `ocx uninstall` otra vez. Si el cliente ya no existe, borra el registro que indica el mensaje y repite el comando. Si el directorio reaparece después, tendrás que quitar tú mismo el bloque de opencodex. |
+| Lo escribió una versión más reciente (**a newer opencodex version wrote it**) | Instala esa versión o una posterior y ejecuta `ocx uninstall` con ella. No borres el registro: una versión anterior no puede saber qué hizo el cambio. |
+| La configuración actual no nombra ese archivo (**is not a file this configuration names**) | Vuelve a definir la variable que se usó para el cambio, por ejemplo `CLINE_DIR` u `OPENCODE_CONFIG`, o permite escribir en el directorio. Después ejecuta `ocx uninstall` otra vez. |
+| `integration_mutation_busy` | Otro proceso está modificando el cliente. Espera a que termine y ejecuta `ocx uninstall` otra vez. |
+
+Un registro contiene copias de la configuración del cliente y puede incluir credenciales, así que no lo compartas. Un registro dañado se conserva junto a los demás con `.corrupt` al final del nombre y no detiene nada. Cline es la excepción, porque su cambio abarca dos archivos: un registro dañado, o una edición de uno de los archivos después de la interrupción, detiene la desinstalación. Cierra Cline y sigue el mensaje.
+
 <a id="hermes-session-affinity"></a>
 
 ## Afinidad de sesión Hermes

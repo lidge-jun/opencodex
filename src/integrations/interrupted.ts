@@ -11,10 +11,10 @@ import { basename, dirname, join } from "node:path";
 import { guardAsideProfileIO, listAsideProfiles } from "../clients/aside-profiles";
 import type { OcxConfig } from "../types";
 import { asideRootStore, listAsideProfileStores } from "./aside-profile-context";
-import { clinePendingPath } from "./cline-io";
+import { listClineMarkers } from "./cline-io";
 import { hermesProfileBoundary, hermesRootDir, listHermesProfileStores } from "./hermes-profiles";
 import { pendingOperationKey } from "./journal";
-import { INTEGRATION_CLIENTS, type IntegrationClientId } from "./registry";
+import type { IntegrationClientId } from "./registry";
 import { createIntegrationStateStore, type IntegrationStateStore } from "./store";
 import { recoverIntegrationCoordinated, type CoordinatedIntegrationOptions } from "./writer";
 
@@ -59,21 +59,16 @@ function messageOf(error: unknown): string {
 /** Every interrupted change. A profile storage that cannot be read is a failure of its own client only. */
 function interruptedChanges(
   root: IntegrationStateStore,
-  input: InterruptedRecoveryInput,
   failures: Map<IntegrationClientId, string>,
 ): InterruptedChange[] {
   const changes = changesIn(root);
-  const profileStores: Array<[IntegrationClientId, () => InterruptedChange[]]> = [
+  const others: Array<[IntegrationClientId, () => InterruptedChange[]]> = [
     ["aside", () => listAsideProfileStores(root).flatMap(child => changesIn(child.store))],
     ["hermes", () => listHermesProfileStores(root).flatMap(child => changesIn(child.store, child.name))],
+    ["cline", () => listClineMarkers(root).map(({ path, key, configPath }) => ({ clientId: "cline", store: root, file: path, key, configPath }))],
   ];
-  for (const [clientId, list] of profileStores) {
+  for (const [clientId, list] of others) {
     try { changes.push(...list()); } catch (error) { failures.set(clientId, messageOf(error)); }
-  }
-  const cline = INTEGRATION_CLIENTS.cline.configPath(input.env, input.home);
-  const marker = clinePendingPath(root, cline);
-  if (existsSync(marker)) {
-    changes.push({ clientId: "cline", store: root, configPath: cline, key: pendingOperationKey(cline), file: marker });
   }
   return changes;
 }
@@ -125,14 +120,10 @@ export async function recoverInterruptedIntegrations(input: InterruptedRecoveryI
   const root = input.store ?? createIntegrationStateStore();
   const failures = new Map<IntegrationClientId, string>();
   const seen = new Set<string>();
-  const away: UnsettledIntegration[] = [];
   const isAway = ({ configPath }: InterruptedChange) => configPath !== null && !existsSync(dirname(configPath));
-  for (const change of interruptedChanges(root, input, failures)) {
-    if (isAway(change)) {
-      const directory = dirname(change.configPath!);
-      away.push({ client: change.clientId, away: true, reason: `${directory} is missing. If it is gone for good, delete ${change.file}` });
-      continue;
-    }
+  const found = interruptedChanges(root, failures);
+  for (const change of found) {
+    if (isAway(change)) continue;
     // One call settles every pending file of a client in its store.
     const key = `${change.store.root}\0${change.clientId}`;
     if (seen.has(key) && change.clientId !== "aside") continue;
@@ -144,9 +135,15 @@ export async function recoverInterruptedIntegrations(input: InterruptedRecoveryI
       failures.set(change.clientId, messageOf(error));
     }
   }
-  for (const change of seen.size === 0 ? [] : interruptedChanges(root, input, failures)) {
-    if (failures.has(change.clientId) || isAway(change)) continue;
-    failures.set(change.clientId, "its client file is not one this configuration names, or its directory accepts no new file");
+  // Judged by what is left at the end: a directory can disappear while its change is being settled.
+  const away: UnsettledIntegration[] = [];
+  for (const change of found.length === 0 ? [] : interruptedChanges(root, failures)) {
+    if (isAway(change)) {
+      const directory = dirname(change.configPath!);
+      away.push({ client: change.clientId, away: true, reason: `${directory} is missing. If it is gone for good, delete ${change.file}` });
+    } else if (!failures.has(change.clientId)) {
+      failures.set(change.clientId, `${change.configPath ?? "its client file"} is not a file this configuration names, or its directory accepts no new file. Its record is ${change.file}`);
+    }
   }
   return [...[...failures].map(([client, reason]) => ({ client, reason })), ...away];
 }

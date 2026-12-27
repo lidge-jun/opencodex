@@ -80,7 +80,7 @@ beginning of one of the two texts.
 | Entry | Scope |
 | --- | --- |
 | Every coordinated change, with all locks held and before the confirmation is validated again | This client |
-| `ocx start` (`src/cli/index.ts`) | Every store: the root, Aside profiles, named Hermes profiles, and the Cline marker |
+| `ocx start` (`src/cli/start-interrupted-integrations.ts`), also on a machine connected to a hub, there under the start lease and before its runtime | Every store: the root, Aside profiles, named Hermes profiles, and every Cline marker |
 | `ocx uninstall` (`src/cli/uninstall-integrations.ts`), before it reads ownership | Every store. A change that cannot be settled stops the uninstall |
 
 The file of a pending change is one of the files the change locks, and a pending change is only settled while the lock of
@@ -88,17 +88,21 @@ its own file is held. When ZCode's data root changes in between, the lock is tak
 `src/integrations/interrupted.ts` goes through the same
 locks and profile guards as an ordinary change, and reports what it could not settle without stopping the other clients. A
 client whose directory is missing keeps its pending file: a start waits for it silently, and an uninstall refuses and names
-the pending file, because the block would come back with the directory. Reading a status never settles anything, because it
-holds no lock.
+the pending file, because the block would come back with the directory. That is judged by what is left at the end, so a
+directory that disappears during the recovery counts as missing too. Reading a status never settles anything, because it
+holds no lock. What a person does about a refusal is in the [public guide](../../docs-site/src/content/docs/guides/integrations.md).
 
 ## Cline
 
 Cline replaces two files, so its change can stop between them. `src/integrations/cline-io.ts` keeps its own marker and rolls
-the pair back. It has no pending file. `ocx start` and `ocx uninstall` run that recovery too.
+the pair back. It has no pending file. `ocx start` and `ocx uninstall` run that recovery too, and only while the directory can
+hold the lock of the settings file. They look at every marker in the store, because `CLINE_DIR` and its relatives can have changed
+since. A marker of another path stays and is reported. Without a marker, a Cline path that cannot be used matters to nobody.
 
 ## History file
 
-A process killed during an append leaves a torn row. The next row starts on a line of its own. A line is a history row when
+A process killed during an append leaves a torn row. Clients that hold different locks share the file, so every row brings the
+newline before it along instead of looking for a torn one. Readers skip the blank lines. A line is a history row when
 it holds the fields every reader uses: `opId`, `clientId`, `configPath`, `at`, `snapshot.kind`, and `snapshot.relPath` for a stored
 backup. History shows exactly these lines, and recovery counts exactly these as committed, so it never adds a second row and
 never leaves none. A row with a kind only a newer version knows is one of them, and its backup is kept. A line with these

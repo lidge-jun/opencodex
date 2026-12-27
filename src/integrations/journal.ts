@@ -18,7 +18,7 @@
  */
 import { randomUUID } from "node:crypto";
 import {
-  closeSync, existsSync, fstatSync, fsyncSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, writeFileSync,
+  closeSync, existsSync, fsyncSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync,
 } from "node:fs";
 import { basename, join, resolve, sep } from "node:path";
 import { atomicWriteFile, getConfigDir } from "../config";
@@ -116,17 +116,15 @@ export function appendTombstone(
 /**
  * Append one line and flush it.
  *
- * A process killed during an append leaves the beginning of a row without a newline. The next row starts on a line of
- * its own, or it would be lost together with the torn one.
+ * A process killed during an append leaves the beginning of a row without a newline, and the next row must not be lost
+ * together with it. Clients that hold different locks share this file, so a look at its last byte proves nothing by the
+ * time of the write: every row brings the newline before it along. Every reader skips blank lines.
  */
 function appendJournalLine(value: JournalEntry | JournalTombstone, dir: string): void {
   ensureDir(journalPath(dir));
-  const descriptor = openSync(journalPath(dir), "a+", 0o600);
+  const descriptor = openSync(journalPath(dir), "a", 0o600);
   try {
-    const { size } = fstatSync(descriptor);
-    const last = Buffer.alloc(1);
-    const torn = size > 0 && readSync(descriptor, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a;
-    writeFileSync(descriptor, `${torn ? "\n" : ""}${JSON.stringify(value)}\n`);
+    writeFileSync(descriptor, `\n${JSON.stringify(value)}\n`);
     // The row is written at this point. Reporting a file system that cannot flush as a failed append would make the
     // writer roll back a change its own history already lists.
     try { fsyncSync(descriptor); } catch { /* durability is what the file system offers */ }
@@ -205,7 +203,8 @@ export function captureSnapshot(
   if (text === null) return { kind: "none" };
   const target = containedPath(dir, "snapshots", assertSafeComponent(clientId, "clientId"), assertSafeComponent(opId, "opId"));
   ensureDir(target);
-  atomicWriteFile(target, text);
+  // Flushed like everything after it: a change that survives a power loss has to keep its undo.
+  atomicWriteFile(target, text, undefined, { syncBeforeRename: true });
   return { kind: "stored", relPath: join("snapshots", clientId, opId) };
 }
 
@@ -372,7 +371,7 @@ export function hasOperationRow(opId: string, dir: string = integrationsDir()): 
 export const PENDING_OPERATION_VERSION = 1;
 const PENDING_MARKER_SUFFIX = ".pending";
 /** Two documents of the largest size a client file may have, as escaped JSON. */
-const MAX_PENDING_BYTES = 64 * 1024 * 1024;
+export const MAX_PENDING_BYTES = 64 * 1024 * 1024;
 const PENDING_NAME = /^pending-([a-z0-9-]+)-([a-f0-9]{16})\.json$/;
 
 /**

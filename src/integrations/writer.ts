@@ -1375,7 +1375,8 @@ export async function recoverIntegrationCoordinated(
   if (!prepared.ok) return prepared.refusal;
   const frozen = prepared.value;
   const outcome = await withClientLocks(frozen, () => {
-    if (frozen.clientId === "cline") {
+    // Without its directory there is no lock, and the rollback would create the directory again.
+    if (frozen.clientId === "cline" && canHoldLock(frozen.io, dirname(frozen.resolvedPaths.configPath))) {
       try { createClineIO(frozen.io, frozen.resolvedPaths.configPath, frozen.store, true); }
       catch (error) {
         if (!(error instanceof ClineTransactionError)) throw error;

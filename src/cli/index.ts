@@ -176,6 +176,7 @@ import { initializeNodeLauncherContext } from "./launcher-context";
 import { abandonedTeardownProbeOncePerEndpoint, assertConnectedClientStopSupported, classifyStopRole, clearRestoredStopReceipts, configuredStopEndpoint, connectedClientStopSkipLine, inheritedTeardownProbeCount, isRegisteredServiceStopTarget, notOwnedTeardownIsAcceptable, preflightConnectedClientStop, preserveConnectedClientRoutingOnExit, proveStandaloneStopRecord, pruneRedundantStopReceipts, restoreBoundaryOwnership, restoreSharedClientStateAfterStop, settleUnrestoredStopBoundary, stopOwnershipRefused, unclassifiedStopTarget, unsupportedConnectedStop, verifyConnectedStopTarget, type LinkStopPreflight, type StopTargetProof } from "./stop-restore";
 import { stopRestoreWriteGuard } from "./stop-restore-guard";
 import { startConnectedClientWithOwnershipFence } from "./client-start-fence";
+import { settleInterruptedIntegrations } from "./start-interrupted-integrations";
 import { recoverStartJournalAfterOwnerRecheck, recoverStartStateUnderOwnershipLease } from "./start-owner-fence";
 import { handledSignalExitCode } from "../lib/handled-signal-exit";
 import { createLocalAttestationSecret } from "../lib/local-management-attestation";
@@ -198,17 +199,6 @@ function reportRetainedCodexProviderTable(retained: RetainedCodexProviderTable):
   console.log(`   ${describeRetainedCodexProviderTable(retained)}`);
   console.log("   Retained config lines:");
   for (const line of retained.lines) console.log(`      ${line}`);
-}
-
-async function settleInterruptedIntegrations(): Promise<void> {
-  try {
-    const { recoverInterruptedIntegrations } = await import("../integrations/interrupted");
-    for (const { client, reason, away } of await recoverInterruptedIntegrations({ config: loadConfig })) {
-      if (!away) console.error(`⚠️  An interrupted change to the ${client} integration is not settled: ${reason}`);
-    }
-  } catch (error) {
-    console.error(`⚠️  Interrupted integration changes were not checked: ${error instanceof Error ? error.message : String(error)}`);
-  }
 }
 
 async function refreshOwnedRaycastCatalog(

@@ -107,6 +107,23 @@ Disable 只移除 opencodex 记录为自己管理的条目。如果文件在写�
 
 Hermes 的会话标识升级是上述冲突规则的特例：已有受管配置仅新增 `session_affinity_header: session-id` 时，可通过 **Apply** 接纳；其他受管字段的修改仍会冲突。升级前，后台刷新会同时暂停该集成的模型列表更新。此设置适用于该 provider 的所有模型，需要支持该能力的 Hermes 版本，且不保证缓存命中率。详见[英文升级说明](/guides/integrations/#hermes-session-affinity)。
 
+<a id="interrupted-changes"></a>
+
+## 中断的变更
+
+如果 opencodex 在修改客户端配置时被强制终止，或机器断电，该变更的记录会保留在 opencodex 配置目录的 `integrations` 文件夹中。下一次 `ocx start`、对同一客户端的下一次变更，或 `ocx uninstall` 会据此完成或撤销该变更。你在此期间对文件所做的编辑会保留。
+
+如果无法处理该变更，`ocx uninstall` 会在删除 opencodex 配置目录之前停止，因为这份记录可能是客户端文件中某个配置块来自 opencodex 的唯一证据。此时服务和代理可能已经停止并移除。消息会给出客户端和原因，必要时还会给出记录文件。
+
+| 消息中的原因 | 处理方法 |
+| --- | --- |
+| 客户端目录不存在（**is missing**） | 重新连接磁盘或恢复该目录，然后再次运行 `ocx uninstall`。如果客户端已永久移除，请删除消息中指出的记录，再重新运行。如果该目录之后又出现，你需要自行删除其中的 opencodex 配置块。 |
+| 由更新的版本写入（**a newer opencodex version wrote it**） | 安装该版本或更高版本，并用它运行 `ocx uninstall`。不要删除记录：旧版本无法判断该变更做了什么。 |
+| 当前配置未指向该文件（**is not a file this configuration names**） | 重新设置变更时使用的变量，例如 `CLINE_DIR` 或 `OPENCODE_CONFIG`，或将目录设为可写，然后再次运行 `ocx uninstall`。 |
+| `integration_mutation_busy` | 另一个进程正在修改该客户端。等待其完成后再次运行 `ocx uninstall`。 |
+
+记录包含客户端配置的副本，可能含有凭据，请勿分享。损坏的记录会以 `.corrupt` 结尾的名称保留在原处，不会阻止任何操作。Cline 是例外，因为它的变更涉及两个文件：记录损坏，或中断后编辑过其中一个文件，都会使卸载停止。请先关闭 Cline，再按消息提示操作。
+
 ## 预览并确认变更
 
 Apply、Replace、Disable 和 Restore 都先显示预览。对话框准确列出会变化的托管设置，包括有界的变更路径及每项变更是添加、更新还是移除。确认前请检查计划。

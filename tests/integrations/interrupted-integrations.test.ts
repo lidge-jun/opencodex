@@ -16,7 +16,7 @@ import { hermesProfileStore } from "../../src/integrations/hermes-profiles";
 import { recoverInterruptedIntegrations } from "../../src/integrations/interrupted";
 import { INTEGRATION_CLIENTS, type IntegrationClientId } from "../../src/integrations/registry";
 import { createIntegrationStateStore, type IntegrationStateStore } from "../../src/integrations/store";
-import { applyIntegrationCoordinated } from "../../src/integrations/writer";
+import { applyIntegrationCoordinated, restoreIntegrationCoordinated } from "../../src/integrations/writer";
 import { defaultIntegrationWriterLockSeams, withIntegrationWriterLock } from "../../src/integrations/writer-lock";
 import { watchdogMs } from "../helpers/ci-watchdog";
 import { CRASH_CONFIG, CRASH_MODEL, type IntegrationCrashChildInput } from "../helpers/integration-crash-child";
@@ -131,14 +131,16 @@ describe("recovery at start", () => {
       .toEqual({ pending: [], owned: applied.opId, rows: 1 });
   });
 
-  test("Cline's own two-file marker is settled as well", async () => {
-    const settings = install("cline", '{"version":1,"providers":{}}\n');
+  const CLINE_BEFORE = '{"version":1,"providers":{}}\n';
+  /** Killed between the two files: the settings are new, the catalog was never written, and no rollback ran. */
+  async function interruptCline(env: NodeJS.ProcessEnv = {}): Promise<string> {
+    const settings = INTEGRATION_CLIENTS.cline.configPath(env, home);
     const catalog = join(dirname(settings), "models.json");
-    const before = readFileSync(settings, "utf8");
+    mkdirSync(dirname(settings), { recursive: true });
+    writeFileSync(settings, CLINE_BEFORE);
     const io = store.io();
     const catalogWrites: string[] = [];
-    // Killed between the two files: the settings are new, the catalog was never written, and no rollback ran.
-    const refused = await applyIntegrationCoordinated({ ...input("cline"), io: {
+    const refused = await applyIntegrationCoordinated({ ...input("cline"), env, io: {
       ...io,
       writeText: (path, text, expected) => {
         if (path === catalog || catalogWrites.length > 0) { catalogWrites.push(path); throw new Error("killed"); }
@@ -146,11 +148,73 @@ describe("recovery at start", () => {
       },
     } });
     expect(refused).toMatchObject({ ok: false, residual: true });
-    expect(readFileSync(settings, "utf8")).not.toBe(before);
+    expect(readFileSync(settings, "utf8")).not.toBe(CLINE_BEFORE);
     expect(existsSync(clinePendingPath(store, settings))).toBe(true);
+    return settings;
+  }
+
+  test("Cline's own two-file marker is settled as well", async () => {
+    const before = CLINE_BEFORE;
+    const settings = await interruptCline();
+    const catalog = join(dirname(settings), "models.json");
     expect(await recover()).toEqual([]);
     expect({ settings: readFileSync(settings, "utf8"), catalog: existsSync(catalog), marker: existsSync(clinePendingPath(store, settings)) })
       .toEqual({ settings: before, catalog: false, marker: false });
+  });
+
+  test("a Cline marker of an earlier CLINE_DIR is reported until that directory is configured again", async () => {
+    const env = { CLINE_DIR: join(root, "earlier-cline") };
+    const settings = await interruptCline(env);
+    const mixed = readFileSync(settings, "utf8");
+    const marker = clinePendingPath(store, settings);
+    expect(await recover()).toMatchObject([{ client: "cline", reason: expect.stringContaining(settings) }]);
+    await expect(cleanupOwnedIntegrationsBeforeUninstall({
+      createStore: () => store, loadConfig: () => CRASH_CONFIG, loadModels: async () => [CRASH_MODEL], env: {}, home,
+      disable: async () => { throw new Error("nothing is owned"); },
+    })).rejects.toThrow(marker);
+    expect({ settings: readFileSync(settings, "utf8"), marker: existsSync(marker) }).toEqual({ settings: mixed, marker: true });
+    expect(await recoverInterruptedIntegrations({ config: () => CRASH_CONFIG, env, home, store })).toEqual([]);
+    expect({ settings: readFileSync(settings, "utf8"), marker: existsSync(marker) }).toEqual({ settings: CLINE_BEFORE, marker: false });
+  });
+
+  test("a Cline path that cannot be used stops only a change to Cline", async () => {
+    const env = { CLINE_PROVIDER_SETTINGS_PATH: join(root, "models.json") };
+    const recoverHere = () => recoverInterruptedIntegrations({ config: () => CRASH_CONFIG, env, home, store });
+    await interruptApply("pi");
+    expect(await recoverHere()).toEqual([]);
+    expect(Object.keys(store.readRecordsStrict())).toEqual(["pi"]);
+    const settings = await interruptCline();
+    expect(await recoverHere()).toMatchObject([{ client: "cline" }]);
+    expect(existsSync(clinePendingPath(store, settings))).toBe(true);
+  });
+
+  test("Cline is not rolled back without its lock when the directory disappears during recovery", async () => {
+    const settings = INTEGRATION_CLIENTS.cline.configPath({}, home);
+    const directory = dirname(settings);
+    mkdirSync(directory, { recursive: true });
+    const applied = await applyIntegrationCoordinated(input("cline"));
+    if (!applied.ok) throw new Error(applied.message);
+    // Undone back to no files, and killed before the row: what the rollback writes would need the directory.
+    const io = store.io();
+    const undone = await restoreIntegrationCoordinated({ ...input("cline"), opId: applied.opId!, io: {
+      ...io,
+      writeText: (path, text, expected) => {
+        if (dirname(path) === directory) throw new Error("killed");
+        io.writeText(path, text, expected);
+      },
+      appendJournal: () => { throw new Error("killed"); },
+    } });
+    expect(undone).toMatchObject({ ok: false, residual: true });
+    expect(readdirSync(directory)).toEqual([]);
+    const marker = clinePendingPath(store, settings);
+    const failures = await recoverInterruptedIntegrations({
+      config: () => { rmSync(directory, { recursive: true, force: true }); return CRASH_CONFIG; }, env: {}, home, store,
+    });
+    expect(failures).toMatchObject([{ client: "cline", away: true, reason: expect.stringContaining(marker) }]);
+    expect({ directory: existsSync(directory), marker: existsSync(marker) }).toEqual({ directory: false, marker: true });
+    mkdirSync(directory);
+    expect(await recover()).toEqual([]);
+    expect({ files: readdirSync(directory).sort(), marker: existsSync(marker) }).toEqual({ files: ["models.json", "providers.json"], marker: false });
   });
 });
 
@@ -300,8 +364,17 @@ describe("recovery of profile stores", () => {
   });
 });
 
+/** A connected machine prints no line when it is ready. It publishes its runtime record after it settled everything. */
+async function publishedRuntime(proxy: Pick<Bun.Subprocess, "exitCode" | "signalCode">, ocxHome: string): Promise<void> {
+  while (!existsSync(join(ocxHome, "runtime-port.json"))) {
+    const ended = proxy.exitCode ?? proxy.signalCode;
+    if (ended !== null) throw new Error(`the client runtime ended with ${ended} before it was published`);
+    await Bun.sleep(20);
+  }
+}
+
 /** The real command after a real kill. The configuration keeps every machine-wide integration switched off. */
-test("ocx start settles a change whose process was killed", async () => {
+async function expectStartSettles(extraConfig: Record<string, unknown>): Promise<void> {
   const ocxHome = join(root, "ocx");
   const codexHome = join(root, "codex");
   const cwd = join(root, "cwd");
@@ -312,6 +385,7 @@ test("ocx start settles a change whose process was killed", async () => {
   writeFileSync(join(ocxHome, "config.json"), JSON.stringify({
     port: 0, hostname: "127.0.0.1", providers: {}, defaultProvider: "openai", codexAutoStart: false, syncResumeHistory: false,
     clientIntegrations: { codex: false, grok: false, "claude-desktop": false }, claudeCode: { enabled: false, systemEnv: false },
+    ...extraConfig,
   }));
   const change: IntegrationCrashChildInput = { clientId: "pi", operation: "apply", home, storeRoot: started.root, step: "client-file-replaced" };
   const killed = Bun.spawn([process.execPath, helperPath("integration-crash-child.ts"), JSON.stringify(change)], { cwd: repoRoot(), env, stdout: "ignore", stderr: "ignore" });
@@ -327,7 +401,7 @@ test("ocx start settles a change whose process was killed", async () => {
   const output = captureStartupChildOutput(proxy.stdout, proxy.stderr);
   const deadline = setTimeout(() => proxy.kill("SIGKILL"), watchdogMs(20_000));
   try {
-    await output.waitForStartup(proxy);
+    await (extraConfig.runtimeRole === "client" ? publishedRuntime(proxy, ocxHome) : output.waitForStartup(proxy));
     expect(output.snapshot().stderr.tail).not.toMatch(/interrupted (change|integration)/i);
     expect({ text: readFileSync(path, "utf8"), owned: started.readRecordsStrict().pi?.configPath, rows: started.listOperations().map(row => row.kind), pending: pendingIn(started.root) })
       .toEqual({ text, owned: path, rows: ["apply"], pending: [] });
@@ -337,7 +411,18 @@ test("ocx start settles a change whose process was killed", async () => {
     await proxy.exited;
     await output.finish();
   }
-}, watchdogMs(20_000) + SPAWN_BUDGET_MS);
+}
+
+test("ocx start settles a change whose process was killed", () => expectStartSettles({}), watchdogMs(20_000) + SPAWN_BUDGET_MS);
+
+test("ocx start settles it on a machine connected to a hub as well", () => expectStartSettles({
+  runtimeRole: "client",
+  client: {
+    serverUrl: "https://hub.example.test", managementUrl: "https://hub.example.test", managementTransport: "direct",
+    selectedClients: ["codex"], tokenEnv: "OPENCODEX_API_AUTH_TOKEN", apiKeyId: "client-key-1", tokenFingerprint: "a".repeat(64),
+    protocolVersion: 1, connectedAt: "2026-08-28T00:00:00.000Z",
+  },
+}), watchdogMs(20_000) + SPAWN_BUDGET_MS);
 
 describe("uninstall after a crash", () => {
   const uninstall = () => cleanupOwnedIntegrationsBeforeUninstall({
@@ -372,5 +457,16 @@ describe("uninstall after a crash", () => {
     renameSync(away, dirname(path));
     expect(await uninstall()).toEqual({ attempted: 1, changed: 1 });
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ user_note: "keep" });
+  });
+
+  test("a client directory that disappears while its change is being settled stops the uninstall too", async () => {
+    const path = await interruptApply("opencode");
+    const away = join(root, "away");
+    await expect(cleanupOwnedIntegrationsBeforeUninstall({
+      createStore: () => store, loadModels: async () => [CRASH_MODEL], env: {}, home,
+      loadConfig: () => { if (!existsSync(away)) renameSync(dirname(path), away); return CRASH_CONFIG; },
+      disable: async () => { throw new Error("nothing is owned"); },
+    })).rejects.toThrow(`${dirname(path)} is missing`);
+    expect(pendingIn(store.root)).toHaveLength(1);
   });
 });
