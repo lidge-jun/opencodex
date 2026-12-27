@@ -75,7 +75,6 @@ import {
   resolveMuseCliBinary,
 } from "../muse-msp-runtime";
 import {
-  deriveServerMuseLimitObservation,
   deriveServerMuseLimitObservationsByAccount,
   MUSE_OBSERVATION_SOURCE,
   MUSE_PROVIDER_ID,
@@ -561,7 +560,7 @@ function projectOAuthAccounts(
         paused: false,
         needsReauth: cliState?.status === "needs_login",
         quotaMode: "probe",
-        ...(cliState && cliState.status !== "ok" && !cliQuota ? { quotaUnavailable: true } : {}),
+        ...(cliState && cliState.status !== "ok" ? { quotaUnavailable: true } : {}),
         ...(cliState ? { quotaReadAt: cliState.checkedAtMs } : {}),
         ...(cliQuota && finite(cliQuota.updatedAt) ? { updatedAt: cliQuota.updatedAt } : {}),
         windows: cliQuota ? normalizeProviderQuotaWindows(cliQuota) : [],
@@ -669,17 +668,6 @@ async function assembleUnifiedQuotas(
     reportByProvider.set(report.provider, report);
   }
 
-  const requestLogs = options.requestLogs ?? getRequestLogEntries();
-  const museAccountObservations = deriveServerMuseLimitObservationsByAccount(config, requestLogs, now);
-
-  // Server-side Meta Muse 429 observation: fills in when no native Muse report exists, or when
-  // a live 429 observation is strictly newer than a stale cached native report.
-  const activeMuseObs = deriveServerMuseLimitObservation(config, requestLogs, now);
-  const existingMuseReport = reportByProvider.get(MUSE_PROVIDER_ID);
-  if (activeMuseObs && (!existingMuseReport || activeMuseObs.observedAt > existingMuseReport.updatedAt)) {
-    reportByProvider.set(MUSE_PROVIDER_ID, activeMuseObs.report);
-  }
-
   const codexPool = hasCodexPoolProvider(config);
   const codexAccountsSnapshot = codexPool && (!providerFilter || providerFilter === OPENAI_CODEX_PROVIDER_ID)
     ? (await (options.codexSnapshot ?? listCodexAuthAccountsSnapshot)(config, !passive)).accounts
@@ -707,7 +695,7 @@ async function assembleUnifiedQuotas(
 
   for (const name of configuredNames) {
     const cfg = config.providers[name]!;
-    const report = reportByProvider.get(name);
+    let report = reportByProvider.get(name);
     const passiveRows = passiveByProvider.get(name) ?? [];
     const openaiPrepaidBalance = prepaidBalance?.provider === name ? prepaidBalance : undefined;
     let accounts: UnifiedAccountQuota[] = [];
@@ -732,24 +720,31 @@ async function assembleUnifiedQuotas(
       vibeProjection = projectVibeAcpUnifiedQuota({ now, maskEmails: emailMaskingEnabled(config) });
       accounts = vibeProjection.accounts;
     } else if (supportsPerAccountQuota(name) || hasPassiveAccountQuota(name)) {
-      accounts = projectOAuthAccounts(
-        name,
-        cfg,
-        now,
-        name === MUSE_PROVIDER_ID ? museAccountObservations : undefined,
-      );
+      const limits = name === MUSE_PROVIDER_ID
+        ? deriveServerMuseLimitObservationsByAccount(config, options.requestLogs ?? getRequestLogEntries(), now)
+        : undefined;
+      accounts = projectOAuthAccounts(name, cfg, now, limits);
+      const active = limits && accounts.find(account => account.active);
+      if (limits && active) {
+        // Take the newest reading for the active OAuth account. A retained
+        // refusal must be strictly newer than both the account and held report.
+        const quota = getCachedProviderAccountQuota(name, active.accountId);
+        if (quota && finite(quota.updatedAt) && (!report || quota.updatedAt > report.updatedAt)) {
+          report = {
+            provider: name, label: "Muse Code", source: "meta-muse:subscription-observation",
+            observed: true, updatedAt: quota.updatedAt, quota,
+          };
+        }
+        const limit = limits.get(active.accountId);
+        if (limit && (!report || limit.observedAt > report.updatedAt)) report = limit.report;
+      }
     }
 
     if (!report && accounts.length === 0 && passiveRows.length === 0 && !openaiPrepaidBalance) continue;
 
-    const activeAccountWindows = name === MUSE_PROVIDER_ID && !report
-      ? (accounts.find(account => account.active)?.windows ?? [])
-      : [];
     const effectiveWindows = report
       ? normalizeProviderQuotaWindows(report.quota, { antigravity: isAntigravityProvider(name, cfg) })
-      : vibeProjection
-        ? vibeProjection.windows
-        : activeAccountWindows;
+      : vibeProjection?.windows ?? [];
 
     const routingQuota = providerRoutingQuota(config, name, now);
     const poolKind = circuitPoolKind(name, cfg, codexPool);
@@ -758,32 +753,19 @@ async function assembleUnifiedQuotas(
     accounts = accounts.map(account => Object.hasOwn(accountCircuits, account.accountId)
       ? { ...account, circuitState: accountCircuits[account.accountId]! }
       : account);
-    const activeMuseAccount = name === MUSE_PROVIDER_ID ? accounts.find(account => account.active) : undefined;
-    const effectiveReport = report ?? (
-      name === MUSE_PROVIDER_ID && activeMuseAccount?.updatedAt !== undefined && effectiveWindows.length > 0
-        ? {
-            provider: MUSE_PROVIDER_ID,
-            label: "Muse Code",
-            source: "meta-muse:subscription-observation",
-            observed: true,
-            updatedAt: activeMuseAccount.updatedAt,
-            quota: { updatedAt: activeMuseAccount.updatedAt },
-          }
-        : undefined
-    );
-    const extensions = buildProviderExtensions(name, cfg, effectiveWindows, effectiveReport, openaiPrepaidBalance);
+    const extensions = buildProviderExtensions(name, cfg, effectiveWindows, report, openaiPrepaidBalance);
 
     providers.push({
       provider: name,
-      label: effectiveReport?.label?.trim()
+      label: report?.label?.trim()
         || (openaiPrepaidBalance && getProviderRegistryEntry(name)?.label)
         || (cfg.adapter === "vibe-acp" ? "Mistral Vibe (ACP)" : name),
       adapter: cfg.adapter,
       ...(cfg.authMode ? { authMode: cfg.authMode } : {}),
-      ...(effectiveReport?.source ? { source: effectiveReport.source } : vibeProjection?.source ? { source: vibeProjection.source } : {}),
-      observed: effectiveReport?.observed === true || vibeProjection?.observed === true,
-      ...(effectiveReport && finite(effectiveReport.updatedAt)
-        ? { updatedAt: effectiveReport.updatedAt }
+      ...(report?.source ? { source: report.source } : vibeProjection?.source ? { source: vibeProjection.source } : {}),
+      observed: report?.observed === true || vibeProjection?.observed === true,
+      ...(report && finite(report.updatedAt)
+        ? { updatedAt: report.updatedAt }
         : vibeProjection?.updatedAt !== undefined
           ? { updatedAt: vibeProjection.updatedAt }
           : {}),

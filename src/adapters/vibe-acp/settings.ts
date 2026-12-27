@@ -36,12 +36,12 @@ export function isValidVibePinnedProfile(value: unknown): value is string {
   return typeof value === "string" && (value === "default" || validAcpProfileName(value));
 }
 
-export function readVibeAcpSettings(configDir = getConfigDir()): VibeAcpSettings {
+export function readVibeAcpSettings(configDir = getConfigDir(), mode: "display" | "mutation" = "display"): VibeAcpSettings {
   try {
     const raw = readFileSync(join(configDir, VIBE_ACP_SETTINGS_FILE), "utf8");
     const parsed = JSON.parse(raw) as Record<string, unknown> | null;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return { ...DEFAULT_VIBE_ACP_SETTINGS };
+      throw new Error("Invalid Vibe settings.");
     }
     const restrictToLocalInteractive = parsed.restrictToLocalInteractive === true;
     const poolStrategy = isAccountPoolStrategy(parsed.poolStrategy) ? parsed.poolStrategy : DEFAULT_ACCOUNT_POOL_STRATEGY;
@@ -51,7 +51,8 @@ export function readVibeAcpSettings(configDir = getConfigDir()): VibeAcpSettings
       poolStrategy,
       ...(pinnedProfile ? { pinnedProfile } : {}),
     };
-  } catch {
+  } catch (error) {
+    if (mode === "mutation" && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     return { ...DEFAULT_VIBE_ACP_SETTINGS };
   }
 }
@@ -65,7 +66,7 @@ export function writeVibeAcpSettings(
   configDir = getConfigDir(),
 ): VibeAcpSettings {
   return withConfigMutationLockSync(() => {
-    const current = readVibeAcpSettings(configDir);
+    const current = readVibeAcpSettings(configDir, "mutation");
     const next: VibeAcpSettings = {
       restrictToLocalInteractive: typeof patch.restrictToLocalInteractive === "boolean"
         ? patch.restrictToLocalInteractive

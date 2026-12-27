@@ -9,6 +9,7 @@
  *   `least-used` | `pinned`), and `pinnedProfile`.
  */
 import { join } from "node:path";
+import { withConfigMutationLockSync } from "../../config/mutation-lock";
 import { getConfigDir } from "../../config/paths";
 import { desktopGuiOrigin, hasDesktopForwardingHeaders } from "../../lib/desktop-gui-origin";
 import {
@@ -224,8 +225,13 @@ export async function handleVibeAcpManagement(
     if (name !== "default" && (!validVibeProfileName(name) || !names.includes(name))) {
       return noStoreJson({ error: "unknown_profile" }, 404, ctx);
     }
-    vibeProfileStore.selectProfile(name, configDir, root, false);
-    noteVibePoolSelection(name, configDir);
+    const conflict = withConfigMutationLockSync(() => {
+      const { poolStrategy, pinnedProfile } = readVibeAcpSettings(configDir, "mutation");
+      if (poolStrategy === "pinned" && pinnedProfile && pinnedProfile !== name) return pinnedProfile;
+      vibeProfileStore.selectProfile(name, configDir, root, false);
+      noteVibePoolSelection(name, configDir);
+    }, configDir);
+    if (conflict) return noStoreJson({ error: "profile_pinned", selected: conflict }, 409, ctx);
     return noStoreJson(buildAccountsSnapshot(ctx.config, configDir, root, now), 200, ctx);
   }
 
@@ -234,12 +240,7 @@ export async function handleVibeAcpManagement(
       return noStoreJson({ error: "invalid_request" }, 400, ctx);
     }
     try {
-      removeVibeProfile(name, configDir, root, () => {
-        forgetVibeProfileRuntimeState(name, configDir);
-        if (readVibeAcpSettings(configDir).pinnedProfile === name) {
-          writeVibeAcpSettings({ poolStrategy: "sticky-cache", pinnedProfile: null }, configDir);
-        }
-      });
+      removeVibeProfile(name, configDir, root, () => forgetVibeProfileRuntimeState(name, configDir));
     } catch {
       return noStoreJson({
         error: "profile_remove_failed",

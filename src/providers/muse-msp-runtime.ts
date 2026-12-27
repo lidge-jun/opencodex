@@ -228,7 +228,7 @@ const cliProbeStateByConfigDir = new Map<string, StoredMuseMspCliProbeState>();
 // Only the newest probe for this home may publish. In particular, an old route
 // finishing after a proxy edit or an explicit reset cannot replace the new reading.
 const latestProbe = new Map<string, symbol>();
-const inFlightProbeByKey = new Map<string, Promise<MuseMspProbeResult>>();
+const inFlightProbeByKey = new Map<string, { ticket: symbol; promise: Promise<MuseMspProbeResult> }>();
 
 export function recordMuseMspUsageObservation(
   accountKey: string,
@@ -349,11 +349,17 @@ export function probeMuseMspModels(deps: MuseMspProbeDeps = {}): Promise<MuseMsp
   const canShare = !deps.spawn && !deps.runCli && !deps.createWorkspace && !deps.signal && !deps.reap && !deps.hostEnv;
   if (canShare) {
     const existing = inFlightProbeByKey.get(key);
-    if (existing) return existing;
+    if (existing) {
+      // A route may become current again before its original probe settles.
+      latestProbe.set(configDir, existing.ticket);
+      return existing.promise;
+    }
   }
   const ticket = Symbol();
   latestProbe.set(configDir, ticket);
   const promise = runMuseMspProbe(deps, configDir, binary).then(result => {
+    // Stop accepting joiners before deciding whether to publish this result.
+    if (inFlightProbeByKey.get(key)?.ticket === ticket) inFlightProbeByKey.delete(key);
     if (latestProbe.get(configDir) !== ticket) return result;
     latestProbe.delete(configDir);
     const now = Date.now();
@@ -369,13 +375,12 @@ export function probeMuseMspModels(deps: MuseMspProbeDeps = {}): Promise<MuseMsp
       recordMuseMspUsageObservation(MUSE_CLI_ACCOUNT_KEY, result.quota, result.quota.updatedAt, configDir, now);
     }
     return result;
+  }, error => {
+    if (inFlightProbeByKey.get(key)?.ticket === ticket) inFlightProbeByKey.delete(key);
+    if (latestProbe.get(configDir) === ticket) latestProbe.delete(configDir);
+    throw error;
   });
-  if (canShare) {
-    inFlightProbeByKey.set(key, promise);
-    void promise.finally(() => {
-      if (inFlightProbeByKey.get(key) === promise) inFlightProbeByKey.delete(key);
-    });
-  }
+  if (canShare) inFlightProbeByKey.set(key, { ticket, promise });
   return promise;
 }
 

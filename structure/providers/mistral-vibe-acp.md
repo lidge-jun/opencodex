@@ -28,9 +28,10 @@ the Mistral API or any other route. The row is keyless (`authKind: "key"`, `keyO
   `vibeProfileSignInCommand(profileDir)` (`VIBE_HOME="<profileDir>" VIBE_TOKEN_STORE=file VIBE_TEST_DISABLE_KEYRING=1 vibe`),
   which `POST /api/vibe-acp/accounts` (`action: "add"`) returns. Profile removal recursively restores owner-write
   permissions without following symlinks (recovering read-only plugin/log subtrees and stale `.removing-<name>`
-  directories left by prior failures). Only a successful directory detach clears metadata, runtime state and
-  pinning. Creation reserves a new leaf exclusively. Late results are checked against directory identity
-  before updating health or account labels. The PowerShell sign-in command restores the caller’s environment.
+  directories left by prior failures). A failed detach preserves metadata, runtime state and
+  pinning. Retrying removal after detachment reconciles those fields even if the directory is already gone.
+  Creation reserves a new leaf exclusively and clears any leftover metadata or pin before reusing its name. The adapter checks directory identity before spawning,
+  dispatching a prompt and updating health or account labels. The PowerShell sign-in command restores the caller’s environment.
   D18 optional labels: blank labels auto-assign `account-2`, `account-3`, ... (`default` is slot 1), and optional
   display labels plus safe email/short-handle CLI-reported identities (rejecting opaque key-shaped strings) are
   stored in `vibe-acp-profiles-meta.json` (`identity -> displayLabel -> slug`). Management and unified quota
@@ -79,14 +80,18 @@ the Mistral API or any other route. The row is keyless (`authKind: "key"`, `keyO
 
 ## Unified Pool, D12 Zero-Output 429 Failover and Unified Quota
 
-- `pool.ts` supplies live account observations to the shared selector in `src/providers/account-pool/selector.ts` (`sticky-cache` default, `round-robin`, `least-used`, `pinned`)
-  with pre-flight skipping of cooled, exhausted, and `needs_login` profiles, plus one shared eligibility helper
-  (`listEligibleVibePoolProfiles` + `isVibeProfileNeedsLogin`, expiring `needs_login` after 5 minutes) used
-  consistently across `adapter.ts`, `quota.ts`, `unified-pool-contract.ts`, and `vibe-acp-routes.ts`. Signed-out
+- `pool.ts` supplies live account observations to the shared selector in `src/providers/account-pool/selector.ts`.
+  Automatic selection across multiple accounts skips cooled, exhausted and signed-out candidates.
+  Singleton and pinned selections let the provider answer even during cooldown, exhaustion or a
+  `needs_login` hold. An open circuit can exclude a routing candidate without blocking a direct turn.
+  The selector never retries an already attempted account. The shared eligibility helper
+  (`listEligibleVibePoolProfiles` + `isVibeProfileNeedsLogin`, expiring `needs_login` after 5 minutes) is
+  used by `adapter.ts`, `quota.ts`, `unified-pool-contract.ts` and `vibe-acp-routes.ts`. Signed-out
   named profiles never enter automatic rotation (`round-robin`, `least-used`, or 429 failover) and never mask an
   all-cooled pool. Only the pinned account contributes to routing health and the aggregate circuit in
   pinned mode. Missing pinned profiles fail closed with `vibe_acp_unavailable`. Manual selection takes
-  precedence over in-flight turns. Dispatch advances the automatic cursors and completion leaves them alone.
+  precedence over in-flight turns. A `use` request that conflicts with an explicit pin returns HTTP 409
+  (`profile_pinned`) without changing the selection. Dispatch advances the automatic cursors and completion leaves them alone.
 - D12 strict zero-output same-turn 429 failover in `adapter.ts`: when a profile returns `vibe_acp_allowance_exhausted`
   (including JSON-RPC `-31001` or `_session/retrying` with `category: "rate_limited"` ONLY after confirming both a
   usable sibling and reserving an `account-failover` dispatch permit from `sendBudget` before cancelling) before
@@ -97,7 +102,8 @@ the Mistral API or any other route. The row is keyless (`authKind: "key"`, `keyO
   profile. Once any output or tool activity is observed, during tool-result wait, or when no usable profile or
   budget remains, the turn stops with non-retryable `vibe_acp_allowance_exhausted` (never falling back to the
   Mistral API). Cleanup always attempts workspace removal and preserves the original turn result.
-  Unconfirmed cleanup blocks any backup launch. On Windows an exited leader cannot be used to identify
+  Cancellation during workspace setup releases any reservation and skips launch. Unconfirmed cleanup
+  blocks any backup launch. On Windows an exited leader cannot be used to identify
   the process tree, so the adapter skips `taskkill` and does not retry that attempt.
 - `quota.ts` projects Vibe profiles, D18 display labels/identities, live 429 cooldown windows, and `needs_login`
   state into `src/providers/quota-unified/unified-projection.ts` (`GET /api/unified-quotas`), and

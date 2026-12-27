@@ -19,6 +19,7 @@ import { quotePowerShell } from "../../lib/powershell-quote.mjs";
 import { accountDisplayLabel } from "../../lib/privacy";
 import { hardenSecretDir, windowsSecretAclApplies } from "../../lib/windows-secret-acl";
 import { getConfigDir } from "../../config/paths";
+import { readVibeAcpSettings, writeVibeAcpSettings } from "./settings";
 import {
   AcpProfileError,
   createAcpProfileStore,
@@ -107,11 +108,11 @@ export function sanitizeVibeIdentity(value: unknown): string | undefined {
   return undefined;
 }
 
-export function readVibeProfilesMeta(configDir = getConfigDir()): VibeProfileMetadataMap {
+export function readVibeProfilesMeta(configDir = getConfigDir(), mode: "display" | "mutation" = "display"): VibeProfileMetadataMap {
   try {
     const raw = readFileSync(join(configDir, VIBE_ACP_PROFILES_META_FILE), "utf8");
     const parsed = JSON.parse(raw) as Record<string, unknown> | null;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid Vibe profile metadata.");
     const out: VibeProfileMetadataMap = {};
     for (const [key, value] of Object.entries(parsed)) {
       if (key !== "default" && !validAcpProfileName(key)) continue;
@@ -129,7 +130,8 @@ export function readVibeProfilesMeta(configDir = getConfigDir()): VibeProfileMet
       }
     }
     return out;
-  } catch {
+  } catch (error) {
+    if (mode === "mutation" && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     return {};
   }
 }
@@ -156,7 +158,7 @@ export function updateVibeProfileMeta(
     throw new AcpProfileError(`Invalid ${VIBE_ACP_DISPLAY_NAME} account label.`);
   }
   return withConfigMutationLockSync(() => {
-    const meta = readVibeProfilesMeta(configDir);
+    const meta = readVibeProfilesMeta(configDir, "mutation");
     const current = meta[name];
     const displayLabel = patch.displayLabel === null
       ? undefined
@@ -186,7 +188,7 @@ export function updateVibeProfileMeta(
 
 export function deleteVibeProfileMeta(name: string, configDir = getConfigDir()): void {
   withConfigMutationLockSync(() => {
-    const meta = readVibeProfilesMeta(configDir);
+    const meta = readVibeProfilesMeta(configDir, "mutation");
     if (!(name in meta)) return;
     delete meta[name];
     writeVibeProfilesMetaUnlocked(meta, configDir);
@@ -321,6 +323,9 @@ export async function createVibeProfile(options: {
     try {
       if (windowsSecretAclApplies()) hardenSecretDir(profileDir, { required: true });
       if (!isPrivateDirectory(profileDir)) throw new AcpProfileError("Could not secure the Vibe account directory.");
+      // A previous removal may have detached the directory but failed to save
+      // its cleanup. Never give that identity or pin to the new generation.
+      clearDetachedVibeProfile(allocated.name, configDir);
       if (allocated.displayLabel) {
         updateVibeProfileMeta(allocated.name, { displayLabel: allocated.displayLabel }, configDir);
       }
@@ -377,6 +382,21 @@ function makeDirsOwnerWritableNoFollow(rootPath: string): void {
   }
 }
 
+/** Called under the mutation lock only after the old directory is known to be absent. */
+function clearDetachedVibeProfile(name: string, configDir: string): void {
+  try {
+    deleteVibeProfileMeta(name, configDir);
+  } finally {
+    const settings = readVibeAcpSettings(configDir, "mutation");
+    if (settings.pinnedProfile === name) {
+      writeVibeAcpSettings({
+        pinnedProfile: null,
+        ...(settings.poolStrategy === "pinned" ? { poolStrategy: "sticky-cache" } : {}),
+      }, configDir);
+    }
+  }
+}
+
 /** Remove a named profile (handling read-only Vibe subtrees and stale `.removing-*` dirs) and its metadata. */
 export function removeVibeProfile(
   name: string,
@@ -394,7 +414,7 @@ export function removeVibeProfile(
   }
   vibeProfileStore.removeProfile(name, configDir, root, () => {
     try {
-      deleteVibeProfileMeta(name, configDir);
+      clearDetachedVibeProfile(name, configDir);
     } finally {
       onDetached?.();
     }

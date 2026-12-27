@@ -290,7 +290,7 @@ export function createVibeAcpAdapter(provider: OcxProviderConfig, deps: VibeAcpD
         } catch {
           preReservedFailoverPermit?.release();
           preReservedFailoverPermit = undefined;
-          emit(vibeAcpFailure("vibe_acp_unavailable", "no private workspace could be created"));
+          if (!incoming.abortSignal?.aborted) emit(vibeAcpFailure("vibe_acp_unavailable", "no private workspace could be created"));
           return;
         }
 
@@ -492,6 +492,20 @@ export function createVibeAcpAdapter(provider: OcxProviderConfig, deps: VibeAcpD
         cancelled: false,
       };
     }
+    // Workspace creation yielded. A named home can now belong to another login.
+    const cancelled = incoming.abortSignal?.aborted === true;
+    if (cancelled || !isCurrentVibeProfile(launchSpec)) {
+      releaseUnusedPreReserved();
+      return {
+        cleanupConfirmed: await cleanupAttempt(workspace),
+        terminalEvent: cancelled ? undefined : vibeAcpFailure("vibe_acp_unavailable", "selected profile changed"),
+        emittedOutput: false,
+        sawPermissionRequest: false,
+        sawToolActivity: false,
+        allowanceExhausted: false,
+        cancelled,
+      };
+    }
     let child: VibeAcpChild;
     try {
       if (!deps.spawn) ensureVibeExitHook();
@@ -588,12 +602,26 @@ export function createVibeAcpAdapter(provider: OcxProviderConfig, deps: VibeAcpD
         }
         permit = decision?.permit;
       }
+      // Budget execution can yield, and send hooks can synchronously cancel
+      // or replace a profile. Guard both the charge and the actual prompt write.
+      const canDispatch = (): boolean => {
+        if (settled || cancelling) return false;
+        if (incoming.abortSignal?.aborted) {
+          onAbort();
+          return false;
+        }
+        if (isCurrentVibeProfile(launchSpec)) return true;
+        fail("vibe_acp_unavailable", "selected profile changed");
+        return false;
+      };
       const dispatch = async (): Promise<void> => {
         try {
           await Promise.resolve();
-          if (settled) return;
-          if (incoming.abortSignal?.aborted) return onAbort();
-          incoming.beforePhysicalSend?.();
+          if (!canDispatch()) return;
+          if (incoming.beforePhysicalSend) {
+            incoming.beforePhysicalSend();
+            if (!canDispatch()) return;
+          }
           if (permit && !permit.use()) {
             if (isFailoverAttempt) {
               incoming.onRecoveryWithheld?.({ reason: "rotation-send-budget" });
@@ -601,11 +629,12 @@ export function createVibeAcpAdapter(provider: OcxProviderConfig, deps: VibeAcpD
             }
             return refuse(new SendBudgetExhaustedError());
           }
-          if (isCurrentVibeProfile(launchSpec)) noteVibePoolSelection(launchSpec.name, configDir, ctx.manualSelection);
           incoming.onPhysicalSend?.({
             ordinal: nextPhysicalOrdinal(),
             ...(isFailoverAttempt ? { recovery: "rate-limit-429" as const } : {}),
           });
+          if (!canDispatch()) return;
+          noteVibePoolSelection(launchSpec.name, configDir, ctx.manualSelection);
           outstanding.set(promptId, "prompt");
           const stdin = child.stdin;
           if (!stdin || stdin.destroyed || stdin.writableEnded) return fail("vibe_acp_protocol", "prompt pipe closed");
@@ -755,9 +784,12 @@ export function createVibeAcpAdapter(provider: OcxProviderConfig, deps: VibeAcpD
       );
     });
     incoming.abortSignal?.addEventListener("abort", onAbort, { once: true });
-    timers.push(setTimeout(() => fail("vibe_acp_timeout"), turnTimeoutMs));
-
-    request("initialize", id => initializeFrame(id, deps.clientVersion ?? process.env.OPENCODEX_VERSION ?? "0.0.0"));
+    // A synchronous spawn hook can abort before the listener is installed.
+    if (incoming.abortSignal?.aborted) onAbort();
+    else {
+      timers.push(setTimeout(() => fail("vibe_acp_timeout"), turnTimeoutMs));
+      request("initialize", id => initializeFrame(id, deps.clientVersion ?? process.env.OPENCODEX_VERSION ?? "0.0.0"));
+    }
     await finished;
 
     releaseUnusedPreReserved();

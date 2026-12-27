@@ -67,6 +67,7 @@ import {
   MUSE_PROVIDER_ID,
 } from "../../src/providers/quota-unified/muse-observation";
 import { projectUnifiedQuotas } from "../../src/providers/quota-unified/unified-projection";
+import { handleManagementAPI } from "../../src/server/management-api";
 import { addRequestLog, clearRequestLogsForTests } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -135,7 +136,14 @@ describe("Meta Muse MSP 1.4 multi-account observation & unified projection", () 
     limit(started);
     const state = (time: number) => collectProviderCircuitStates(config, MUSE_PROVIDER_ID, "generic", time).circuitState;
     expect(state(started)).toBe("open");
-    clearGenericAccountCooldown(MUSE_PROVIDER_ID, id);
+    expect(clearGenericAccountCooldown(MUSE_PROVIDER_ID, "unknown")).toBe(false);
+    const url = new URL("http://127.0.0.1:17391/api/oauth/accounts/clear-cooldown");
+    const req = new Request(url, { method: "POST", headers: { host: url.host, "content-type": "application/json" },
+      body: JSON.stringify({ provider: MUSE_PROVIDER_ID, accountId: id }) });
+    const response = await handleManagementAPI(req, url, { ...config, port: 17391 }, {}, "admin-token", undefined, { trustedLoopback: true });
+    expect(response?.status).toBe(200);
+    expect(await response!.json()).toEqual({ ok: true, cleared: true });
+    expect(clearGenericAccountCooldown(MUSE_PROVIDER_ID, id)).toBe(false);
     expect(state(started)).toBe("closed");
     expect(nonCodexLivePoolHealthEvidence(config, MUSE_PROVIDER_ID, started)).toBeUndefined();
     const next = Date.now() + 1;
@@ -190,6 +198,20 @@ describe("Meta Muse MSP 1.4 multi-account observation & unified projection", () 
     await Promise.all([inherited, shared, direct]);
     expect(inherited).toBe(shared);
     expect(inherited).not.toBe(direct);
+  });
+
+  test("a failed Muse CLI refresh marks the retained last-good windows unavailable", async () => {
+    recordMuseMspUsageObservation(MUSE_CLI_ACCOUNT_KEY, { updatedAt: Date.now(), fiveHourPercent: 37 });
+    const probe = await probeMuseMspModels({
+      binary: process.execPath,
+      runCli: async () => ({ ok: false, exitCode: 1, stdout: "", stderr: "subscription required",
+        timedOut: false, aborted: false, overflowed: false, spawnFailed: false }),
+    });
+    expect(probe.status).toBe("not_eligible");
+    const snapshot = await projectUnifiedQuotas(museConfig(), { requestLogs: [] });
+    expect(snapshot.providers[0]?.accounts[0]).toMatchObject({
+      accountId: MUSE_CLI_ACCOUNT_KEY, quotaUnavailable: true, windows: [{ usedPercent: 37 }],
+    });
   });
 
   test("deriveServerMuseLimitObservationsByAccount tracks every non-paused/non-reauth account independently", () => {
@@ -298,6 +320,18 @@ describe("Meta Muse MSP 1.4 multi-account observation & unified projection", () 
     const rowB = muse?.accounts.find(a => a.accountId === acctB);
     expect(rowA?.windows.some(w => w.rejected === true && w.resetAt === resetA)).toBe(true);
     expect(rowB?.windows.some(w => w.rejected === true && w.resetAt === resetB)).toBe(true);
+
+    // New passive usage can arrive on an earlier stream without refreshing the held report.
+    for (const updatedAt of [now - 10_000, now - 1_000]) {
+      recordPassiveAccountQuota(MUSE_PROVIDER_ID, acctA, { ...sseQuota, updatedAt, fiveHourPercent: 21 }, captureConfigGeneration());
+      const current = (await projectUnifiedQuotas(config, { now: () => now, requestLogs: logs as never })).providers[0]!;
+      expect(deriveServerMuseLimitObservation(config, logs, now)).toBeNull();
+      expect(current.accounts.find(a => a.accountId === acctA)?.windows.some(w => w.rejected)).toBe(false);
+      expect(current.source).not.toBe(MUSE_OBSERVATION_SOURCE);
+      expect(current.updatedAt).toBe(updatedAt);
+      expect(current.windows.find(w => w.kind === "five_hour")?.usedPercent).toBe(21);
+      expect(current.windows.some(w => w.rejected)).toBe(false);
+    }
   });
 });
 
@@ -421,6 +455,37 @@ describe("Meta Muse unified pool (sticky-cache, pre-flight 0% skip, D12 429, cir
 
 describe("Meta Muse MSP 1.4 wire, env hygiene, isolated CLI probe & newest-observation circuit states", () => {
   const shellLiteral = (value: string): string => "'" + value.replaceAll("'", "'\"'\"'") + "'";
+
+  test.skipIf(process.platform === "win32")("rejoining an inherited Muse probe restores its right to publish after direct egress", async () => {
+    const binary = join(testDir, "muse");
+    const release = join(testDir, "release");
+    writeFileSync(binary, `#!/bin/sh
+if [ -n "$HTTPS_PROXY" ]; then
+  while [ ! -f ${shellLiteral(release)} ]; do sleep 0.01; done
+  echo 'subscription required' >&2
+else
+  echo 'authentication required' >&2
+fi
+exit 1
+`, { mode: 0o700 });
+    const previous = process.env.HTTPS_PROXY;
+    process.env.HTTPS_PROXY = "http://proxy.example:3128";
+    try {
+      const inherited = probeMuseMspModels({ binary });
+      const direct = probeMuseMspModels({ binary, provider: { proxy: null } });
+      const joined = probeMuseMspModels({ binary });
+      const earlier = await direct;
+      writeFileSync(release, "");
+      const result = await joined;
+      expect(joined).toBe(inherited);
+      expect(earlier.status).toBe("needs_login");
+      expect(result.status).toBe("not_eligible");
+      expect(getMuseMspCliProbeState()?.status).toBe("not_eligible");
+    } finally {
+      if (previous === undefined) delete process.env.HTTPS_PROXY;
+      else process.env.HTTPS_PROXY = previous;
+    }
+  });
 
   test("read-only probe args, case-insensitive META_API_KEY stripping, and MUSE_NO_AUTO_UPDATE=1", () => {
     expect(museServeProbeArgs()).toEqual(["serve", "--disable-shell", "--disable-write", "--no-session-log"]);
@@ -620,6 +685,11 @@ process.stdin.on("end", () => process.exit(0));
     expect(failedCleanup.detail).toContain("cleanup");
     expect(failedCleanup.detail).not.toContain("sensitive detail");
     expect(getMuseMspCliProbeState()?.status).toBe("error");
+    const cliRow = async () => (await projectUnifiedQuotas(config, { requestLogs: [] })).providers
+      .find(row => row.provider === MUSE_PROVIDER_ID)?.accounts.find(row => row.accountId === MUSE_CLI_ACCOUNT_KEY);
+    expect((await cliRow())?.quotaUnavailable).toBe(true);
+    expect((await probeMuseMspModels({ binary: wrapper, configDir: testDir })).status).toBe("ok");
+    expect((await cliRow())?.quotaUnavailable).toBeUndefined();
 
     // Invalid proxy on meta-muse is rejected cleanly without spawning the CLI
     const badProxyRes = await probeMuseMspModels({

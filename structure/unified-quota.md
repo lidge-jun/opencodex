@@ -21,7 +21,8 @@ and `agy-acp` stays distinct from `google-antigravity`).
   which read the in-memory request log by request start time (`timestamp`) across every enabled,
   non-paused, non-reauth `meta-muse` OAuth account (`deriveServerMuseLimitObservationsByAccount`)
   without browser `/api/logs` scraping, attaching per-account 429 windows and superseding stale held
-  reports when a live 429 is strictly newer. A manual clear suppresses older observations for that account.
+  reports only when a live 429 is strictly newer than both the held report and the active account reading.
+  A newer passive reading takes precedence over the held report. A manual clear suppresses older observations for that account.
   Active refresh can also list models and usage via the local Muse CLI. Its separate `muse-cli` row does
   not require an OAuth login or contribute to OAuth routing health.
 - the OpenAI API prepaid balance state for `openai-apikey` (see below).

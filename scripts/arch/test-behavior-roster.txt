@@ -1106,13 +1106,18 @@
 1	Venice falls back when billing rejects
 1	Venice rejects noncanonical and lookalike hosts without sending credentials
 9	Vibe D12 dispatch after %s
+1	Vibe documents and dispatches singleton and pinned accounts during cooldown
 2	Vibe email label %s never becomes an account identifier
+1	Vibe handles cancellation inside spawn before sending initialize
 2	Vibe preserves a completed answer when %s cleanup fails
 1	Vibe preserves the startup error and removes the workspace after an early Windows exit
 1	Vibe rechecks backup health after reaping the primary
 1	Vibe rechecks the sibling before cancelling a recoverable retry
+2	Vibe refuses a profile replaced during %s setup
 1	Vibe rejects malformed output before the prompt response in one chunk
+1	Vibe releases the reserved alternate without spawning when backup setup is cancelled
 1	Vibe retry diagnostics retain only the normalized category
+1	Vibe use refuses a conflicting explicit pin without changing either cursor or selection
 1	W1/W3 envelope writers are covered by explicit dispositions
 1	W2 local fail calls each retain a producer disposition
 2	WHAM included-plan refusal respects the main spending control (%j)
@@ -1748,6 +1753,7 @@
 2	`Scheduler stop refuses a foreign logon scope in the ${oldShape ? "legacy" : "recovery"} shape`
 1	`Startup safety login credit: ${c.name}`
 5	`TCP deletion authorizes each prepared native row after ${phase}`
+2	`Vibe removal retries the ${field} write after detachment`
 4	`WS ${external ? "key" : "native"} ${queued ? "queued" : "immediate"} identity failure refuses frame`
 6	`WS ${kind} ${queued ? "queued" : "immediate"} does not fabricate absent session metadata`
 6	`WS ${kind} ${queued ? "queued" : "immediate"} preserves unaffected bytes with corrupt identity storage`
@@ -5251,6 +5257,7 @@
 1	an unqualified search model cannot reach a provider outside the scope
 1	an unqualified search model is checked as the destination it becomes
 1	an unreachable upstream logs the fetch failure as the reason
+2	an unreadable %s cannot silently complete removal or contaminate a new profile
 1	an unreadable Windows Claude policy stays unknown and degrades health
 2	an unreadable asset snapshot refuses %s before anything is stopped
 1	an unreadable budget probes as not exhausted while reserve stays authoritative
@@ -21425,6 +21432,7 @@
 1	Muse probes share identical egress but keep inherited and direct requests separate
 1	a Muse CLI reset invalidates even an outstanding probe
 1	a Muse observation cannot predate the current account or override a newer reading
+1	a failed Muse CLI refresh marks the retained last-good windows unavailable
 1	a superseded Muse CLI probe cannot replace newer results
 1	deriveServerMuseLimitObservationsByAccount tracks every non-paused/non-reauth account independently
 1	manual Muse cooldown clear supersedes retained 429s until another request is limited
@@ -21434,6 +21442,7 @@
 1	0-turn probeMuseMspModels keeps CLI identity isolated from OAuth accounts, captures post-model/list usage, honors provider proxy on refresh, and maps admission/overload RPC errors
 1	MSP 1.4 schema validation, error/admission classification, usage projection, clock-skew guard & 2000-unit failure scan
 1	read-only probe args, case-insensitive META_API_KEY stripping, and MUSE_NO_AUTO_UPDATE=1
+1	rejoining an inherited Muse probe restores its right to publish after direct egress
 # Meta Muse Responses include compatibility
 1	does not infer Meta from a model name, path or lookalike hostname
 1	drops output encryption while preserving supported reasoning, other includes and caller input

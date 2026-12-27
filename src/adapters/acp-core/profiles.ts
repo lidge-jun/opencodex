@@ -129,7 +129,7 @@ export interface AcpProfileStore {
   selectedName(configDir?: string): string;
   selectProfile(name: string, configDir?: string, root?: string, requireSignedIn?: boolean): void;
   ensureProfile(name: string, root?: string): Promise<string>;
-  /** Runs onDetached under the mutation lock after rename, even if deletion later fails. */
+  /** Runs idempotent cleanup under the mutation lock after rename or when already absent. */
   removeProfile(name: string, configDir?: string, root?: string, onDetached?: () => void): void;
   catalogSelection(configDir?: string, root?: string, requireSignedIn?: boolean): AcpCatalogSelection | undefined;
 }
@@ -206,14 +206,14 @@ export function createAcpProfileStore(options: AcpProfileStoreOptions): AcpProfi
         throw new AcpProfileError(`Choose a named ${options.label} account to remove.`);
       }
       withConfigMutationLockSync(() => {
-        if (!lstatSafe(root)) return;
+        if (!lstatSafe(root)) return onDetached?.();
         if (!isPrivateDirectory(root)) {
           throw new AcpProfileError(`The ${options.label} account directory must be private.`);
         }
         const dir = join(root, name);
         const retired = join(root, `.removing-${name}`);
         if (lstatSafe(retired)) rmSync(retired, { recursive: true, force: true });
-        if (!lstatSafe(dir)) return;
+        if (!lstatSafe(dir)) return onDetached?.();
         if (!isPrivateDirectory(dir)) {
           throw new AcpProfileError(`Unknown ${options.label} account.`);
         }

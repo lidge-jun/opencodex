@@ -1,17 +1,18 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
+import type { IncomingMeta } from "../../src/adapters/base";
 import { createVibeAcpAdapter, type VibeAcpDeps } from "../../src/adapters/vibe-acp/adapter";
 import { handleVibeAcpManagement } from "../../src/server/management/vibe-acp-routes";
 import type { ManagementContext } from "../../src/server/management/context";
 import { nonCodexLivePoolHealthEvidence } from "../../src/providers/account-pool/unified-pool-contract";
 import { projectUnifiedQuotas } from "../../src/providers/quota-unified/unified-projection";
-import { writeVibeAcpSettings } from "../../src/adapters/vibe-acp/settings";
+import { VIBE_ACP_SETTINGS_FILE, readVibeAcpSettings, writeVibeAcpSettings } from "../../src/adapters/vibe-acp/settings";
 import { getVibePoolCursors, getVibeProfileRuntimeState, recordVibeProfile429, resetVibePoolRuntimeState } from "../../src/adapters/vibe-acp/pool";
-import { createVibeProfile, readVibeProfilesMeta, removeVibeProfile, vibeProfileSignInCommand } from "../../src/adapters/vibe-acp/profiles";
+import { VIBE_ACP_PROFILES_META_FILE, createVibeProfile, readVibeProfilesMeta, recordVibeProfileIdentity, removeVibeProfile, vibeProfileSignInCommand, vibeProfileStore } from "../../src/adapters/vibe-acp/profiles";
 import { VibeAcpCleanupError, type VibeAcpChild } from "../../src/adapters/vibe-acp/process";
 import { getDebugLogEntries } from "../../src/lib/debug-log-buffer";
 import { clearDebugSetting, getDebugSettings, setDebugSettings } from "../../src/lib/debug-settings";
@@ -69,7 +70,7 @@ const done = (id: number) => json({ id, result: { stopReason: "end_turn", email:
 const limit = (id: number) => json({ id, error: { code: -31001, message: "rate limit" } });
 
 /** Supply a single deterministic stdout chunk per response through the adapter's process seam. */
-async function turn(reply: (id: number) => string, overrides: Partial<VibeAcpDeps> & { onPrompt?: () => Promise<void> } = {}) {
+async function turn(reply: (id: number) => string, overrides: Partial<VibeAcpDeps> & { onPrompt?: () => Promise<void> } = {}, incoming: Partial<IncomingMeta> = {}) {
   const launches: string[] = [];
   const events: AdapterEvent[] = [];
   const adapter = createVibeAcpAdapter({ adapter: "vibe-acp", baseUrl: "" }, {
@@ -92,7 +93,7 @@ async function turn(reply: (id: number) => string, overrides: Partial<VibeAcpDep
     ...overrides,
   });
   await adapter.runTurn!({ context: { messages: [{ role: "user", content: "hello" }] } } as OcxParsedRequest,
-    { headers: new Headers(), translatorBudget: createTestTranslatorBudget() }, event => events.push(event));
+    { headers: new Headers(), translatorBudget: createTestTranslatorBudget(), ...incoming }, event => events.push(event));
   return { launches, events };
 }
 
@@ -241,14 +242,8 @@ test.each(["alice@example.test", "Work <alice@example.test>"])("Vibe email label
 
 test.each(["before dispatch", "before completion"])("a manual Vibe switch %s wins over an older turn", async when => {
   const profile = await signedIn();
-  const url = new URL("http://127.0.0.1:17391/api/vibe-acp/accounts");
   const use = async () => {
-    const req = new Request(url, { method: "POST", headers: { Host: url.host, "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "use", name: profile.name }) });
-    const response = await handleVibeAcpManagement({
-      req, url, config: { port: 17391, hostname: "127.0.0.1" }, principal: "admin-token", trustedLoopbackIngress: true,
-    } as ManagementContext, { configDir, root });
-    expect(response?.status).toBe(200);
+    expect((await manage("use", profile.name)).status).toBe(200);
   };
   const result = await turn(done, {
     createWorkspace: async () => {
@@ -285,4 +280,155 @@ test("a cooled pinned Vibe profile alone determines routing health and the quota
       else process.env[key] = value;
     }
   }
+});
+
+async function manage(action: string, name: string) {
+  const url = new URL("http://127.0.0.1:17391/api/vibe-acp/accounts");
+  const req = new Request(url, { method: "POST", headers: { Host: url.host, "Content-Type": "application/json" },
+    body: JSON.stringify({ action, name }) });
+  return (await handleVibeAcpManagement({
+    req, url, config: { port: 17391, hostname: "127.0.0.1" }, principal: "admin-token", trustedLoopbackIngress: true,
+  } as ManagementContext, { configDir, root }))!;
+}
+
+test.each(["workspace", "dispatch"])("Vibe refuses a profile replaced during %s setup", async phase => {
+  const { name, profileDir } = await signedIn();
+  const replace = () => {
+    removeVibeProfile(name, configDir, root);
+    mkdirSync(profileDir, { mode: 0o700 });
+    writeFileSync(join(profileDir, "oidc_tokens.json"), "{}", { mode: 0o600 });
+  };
+  let prompts = 0;
+  let sends = 0;
+  let removals = 0;
+  const result = await turn(done, {
+    poolStrategy: "pinned", pinnedProfile: name,
+    createWorkspace: async () => {
+      if (phase === "workspace") replace();
+      return { dir, tmp: dir, remove: async () => { removals++; } };
+    },
+    onPrompt: async () => { prompts++; },
+  }, { beforePhysicalSend: () => { if (phase === "dispatch") replace(); }, onPhysicalSend: () => { sends++; } });
+  expect(result.launches).toEqual(phase === "workspace" ? [] : [profileDir]);
+  expect({ prompts, sends, removals }).toEqual({ prompts: 0, sends: 0, removals: 1 });
+  expect(result.events).toMatchObject([{ code: "vibe_acp_unavailable", retryable: false }]);
+  expect(getVibePoolCursors(configDir).stickyAccountId).toBeUndefined();
+});
+
+test("Vibe releases the reserved alternate without spawning when backup setup is cancelled", async () => {
+  await signedIn();
+  const abort = new AbortController();
+  let setups = 0;
+  let removals = 0;
+  let released = 0;
+  let used = 0;
+  const result = await turn(limit, {
+    createWorkspace: async () => {
+      if (++setups === 2) abort.abort();
+      return { dir, tmp: dir, remove: async () => { removals++; } };
+    },
+  }, {
+    abortSignal: abort.signal,
+    sendBudget: { reserveDispatch: ({ sendClass }) => ({
+      allowed: true, permit: { sendClass, use: () => { used++; return true; },
+        release: () => { if (sendClass === "account-failover") released++; } },
+    }) } as IncomingMeta["sendBudget"],
+  });
+  expect(result.launches).toEqual(["default"]);
+  expect({ setups, removals, released, used }).toEqual({ setups: 2, removals: 2, released: 1, used: 1 });
+  expect(result.events).toEqual([]);
+});
+
+test("Vibe handles cancellation inside spawn before sending initialize", async () => {
+  const abort = new AbortController();
+  let writes = 0;
+  let reaped = false;
+  const result = await turn(done, {
+    turnTimeoutMs: 100,
+    spawn: () => {
+      const stdin = new PassThrough();
+      stdin.on("data", () => { writes++; });
+      abort.abort();
+      return Object.assign(new EventEmitter(), { stdin, stdout: new PassThrough(), stderr: null, pid: 1 }) as unknown as VibeAcpChild;
+    },
+    reap: async () => { reaped = true; },
+  }, { abortSignal: abort.signal });
+  expect(writes).toBe(0);
+  expect(reaped).toBe(true);
+  expect(result.events).toEqual([]);
+});
+
+for (const field of ["metadata", "pin"] as const) {
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(`Vibe removal retries the ${field} write after detachment`, async () => {
+    const { name, profileDir } = await signedIn();
+    if (field === "metadata") recordVibeProfileIdentity(name, "old@example.test", configDir);
+    else writeVibeAcpSettings({ poolStrategy: "pinned", pinnedProfile: name }, configDir);
+    recordVibeProfile429(name, { configDir });
+    const remove = vibeProfileStore.removeProfile.bind(vibeProfileStore);
+    // Make writes fail only after the config lock has been acquired and the profile renamed.
+    const failure = spyOn(vibeProfileStore, "removeProfile").mockImplementationOnce((slug, config, profiles, detached) =>
+      remove(slug, config, profiles, () => {
+        chmodSync(configDir, 0o500);
+        try { detached!(); } finally { chmodSync(configDir, 0o700); }
+      }));
+    try {
+      expect((await manage("remove", name)).status).toBe(500);
+      expect(existsSync(profileDir)).toBe(false);
+    } finally {
+      failure.mockRestore();
+    }
+    if (field === "metadata") expect(readVibeProfilesMeta(configDir)[name]?.identity).toBe("old@example.test");
+    else expect(readVibeAcpSettings(configDir).pinnedProfile).toBe(name);
+    expect((await manage("remove", name)).status).toBe(200);
+    expect(readVibeProfilesMeta(configDir)[name]).toBeUndefined();
+    expect(readVibeAcpSettings(configDir)).toEqual({ poolStrategy: "sticky-cache", restrictToLocalInteractive: false });
+    expect(getVibeProfileRuntimeState(name, configDir)).toBeUndefined();
+    expect((await signedIn()).name).toBe(name);
+    expect(readVibeProfilesMeta(configDir)[name]).toBeUndefined();
+  });
+}
+
+test.each([VIBE_ACP_PROFILES_META_FILE, VIBE_ACP_SETTINGS_FILE])("an unreadable %s cannot silently complete removal or contaminate a new profile", async file => {
+  const { name, profileDir } = await signedIn();
+  recordVibeProfileIdentity(name, "old@example.test", configDir);
+  writeVibeAcpSettings({ poolStrategy: "pinned", pinnedProfile: name }, configDir);
+  const path = join(configDir, file);
+  renameSync(path, path + ".saved");
+  mkdirSync(path);
+  try {
+    expect((await manage("remove", name)).status).toBe(500);
+    expect(existsSync(profileDir)).toBe(false);
+  } finally {
+    rmSync(path, { recursive: true });
+    renameSync(path + ".saved", path);
+  }
+  expect((await signedIn()).name).toBe(name);
+  expect(readVibeProfilesMeta(configDir)[name]).toBeUndefined();
+  expect(readVibeAcpSettings(configDir).pinnedProfile).toBeUndefined();
+});
+
+test("Vibe use refuses a conflicting explicit pin without changing either cursor or selection", async () => {
+  const { name } = await signedIn();
+  writeVibeAcpSettings({ poolStrategy: "pinned", pinnedProfile: "default" }, configDir);
+  const before = getVibePoolCursors(configDir);
+  const response = await manage("use", name);
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({ error: "profile_pinned", selected: "default" });
+  expect(getVibePoolCursors(configDir)).toEqual(before);
+  expect(vibeProfileStore.selectedName(configDir)).toBe("default");
+  writeVibeAcpSettings({ pinnedProfile: null }, configDir);
+  expect((await manage("use", name)).status).toBe(200);
+  expect(vibeProfileStore.selectedName(configDir)).toBe(name);
+});
+
+test("Vibe documents and dispatches singleton and pinned accounts during cooldown", async () => {
+  recordVibeProfile429("default", { configDir });
+  expect((await turn(done)).launches).toEqual(["default"]);
+  const { name, profileDir } = await signedIn();
+  recordVibeProfile429("default", { configDir });
+  recordVibeProfile429(name, { configDir });
+  expect((await turn(done)).launches).toEqual([]);
+  expect((await turn(done, { poolStrategy: "pinned", pinnedProfile: name })).launches).toEqual([profileDir]);
+  const guide = readFileSync(repoPath("structure/providers/mistral-vibe-acp.md"), "utf8");
+  expect(guide).toMatch(/singleton and pinned/i);
 });

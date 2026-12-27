@@ -8,6 +8,7 @@
  */
 import type { OcxConfig } from "../../types";
 import type { ProviderQuotaReport } from "../quota/report-cache";
+import { getCachedProviderAccountQuota, hydrateAccountQuotaCache } from "../quota/account-cache";
 import { museCooldownClearedAt } from "../../oauth/generic-account-health-store";
 import { getAccountSet } from "../../oauth/store";
 import { oauthAccountLogLabel } from "../../codex/account-label";
@@ -96,10 +97,18 @@ export function deriveServerMuseLimitObservationsByAccount(
   now = Date.now(),
   accountSet = getAccountSet(MUSE_PROVIDER_ID),
 ): Map<string, MuseLimitObservation> {
+  if (!isCanonicalMuseOAuthConfig(config)) return new Map();
+  return retainedMuseLimitsByAccount(logs, now, accountSet);
+}
+
+/** Also used when an operator clears a hold, independently of the current provider row. */
+export function retainedMuseLimitsByAccount(
+  logs: readonly (RequestLogEntry | MuseObservationLogRow)[],
+  now: number,
+  accountSet = getAccountSet(MUSE_PROVIDER_ID),
+): Map<string, MuseLimitObservation> {
   const result = new Map<string, MuseLimitObservation>();
-  if (!isCanonicalMuseOAuthConfig(config) || !accountSet || accountSet.accounts.length === 0) {
-    return result;
-  }
+  if (!accountSet || accountSet.accounts.length === 0) return result;
 
   const byLabel = new Map<string, (typeof accountSet.accounts)[number] | null>();
   for (const account of accountSet.accounts) {
@@ -128,7 +137,12 @@ export function deriveServerMuseLimitObservationsByAccount(
     const account = byLabel.get(label);
     if (!account) continue;
     const obs = buildMuseLimitObservation(account.id, row, now);
-    if (obs) result.set(account.id, obs);
+    if (!obs) continue;
+    // Usage may arrive on a still-open stream before it appears in the request log.
+    hydrateAccountQuotaCache();
+    const reading = getCachedProviderAccountQuota(MUSE_PROVIDER_ID, account.id);
+    if (reading && reading.updatedAt >= obs.observedAt) continue;
+    result.set(account.id, obs);
   }
 
   return result;
