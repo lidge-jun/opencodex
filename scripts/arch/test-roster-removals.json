@@ -91,6 +91,11 @@
       "replacedBy": "one-use local CLI pairing intent > client roles, and a wildcard bind without a recorded loopback peer, are refused before the intent is spent"
     },
     {
+      "name": "ocx-wasm-bridge: quota, pool, protocol, and shared golden vectors > pool selector respects UTF-8 byte order, circuit_open skips, and 429 failover limits",
+      "reason": "the core keeps stored account order like the live selector, and the byte-order helper is gone",
+      "replacedBy": "ocx-wasm-bridge: quota, pool, protocol, and shared golden vectors > pool selector respects stored order, circuit_open skips, and 429 failover limits"
+    },
+    {
       "name": "pull-request test lane > the generated maps of a new test file keep the fast lane, alone and beside its source",
       "reason": "renamed, because the layout maps it mentioned are gone",
       "replacedBy": "pull-request test lane > the size baseline keeps the fast lane, alone and beside a source file"

@@ -181,6 +181,17 @@ fn wasi_cli_binary_dispatches_stdin_and_rejects_invalid_utf8() {
 }
 
 #[test]
+fn raw_requests_are_read_as_in_typescript() {
+    // Text, because a JSON file cannot hold documents that serde_json refuses.
+    for line in include_str!("fixtures/raw_abi_requests.tsv").lines() {
+        let (expected, request) = line.split_once('\t').unwrap();
+        let actual: Value = serde_json::from_str(&dispatch_json(request)).unwrap();
+        let outcome = actual["error"]["code"].as_str().unwrap_or("ok");
+        assert_eq!(outcome, expected, "{request}");
+    }
+}
+
+#[test]
 fn shared_golden_parity_vectors_match_rust_dispatch() {
     let raw = include_str!("fixtures/golden_parity_vectors.json");
     let vectors: Vec<Value> = serde_json::from_str(raw).unwrap();

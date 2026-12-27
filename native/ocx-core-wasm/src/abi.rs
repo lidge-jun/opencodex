@@ -11,6 +11,7 @@ use crate::circuit_breaker::{
     CircuitBreakerConfig, CircuitBreakerSnapshot, CircuitOutcome, evaluate_admission,
     peek_availability, record_outcome,
 };
+use crate::input::from_javascript_value;
 use crate::pool::{PoolSelectionRequest, fail_over_after_429, select_account};
 use crate::protocol::{
     ProtocolDecodeSseRequest, ProtocolEvaluateTurnRequest, decode_sse_chunks,
@@ -71,13 +72,14 @@ fn encode_envelope<T: Serialize>(value: &T) -> String {
 }
 
 fn parse_input<T: for<'de> Deserialize<'de>>(input: &str) -> Result<T, String> {
-    serde_json::from_str(input).map_err(|err| {
+    let value: Value = serde_json::from_str(input).map_err(|err| {
         format!(
             "invalid JSON input at line {} column {}",
             err.line(),
             err.column()
         )
-    })
+    })?;
+    from_javascript_value(value).map_err(|_| "JSON input has the wrong shape".to_string())
 }
 
 #[derive(Debug, Deserialize)]

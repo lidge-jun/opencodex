@@ -1,0 +1,52 @@
+{
+  "v": 1,
+  "id": "pool.select.pinned_open_circuit_retry_ignores_cooldown",
+  "kernel": "pool.select_account",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/providers/account-pool/selector.ts#selectPoolAccount"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "target": {
+      "family": "gemini"
+    },
+    "strategy": "pinned",
+    "pinnedAccountId": "a",
+    "accounts": [
+      {
+        "id": "a",
+        "cooldownUntilMs": 1798329660000,
+        "circuit": {
+          "state": "open",
+          "generation": 2,
+          "consecutiveFailures": 5,
+          "openedAtMs": 1798329599000,
+          "openUntilMs": 1798329615000
+        }
+      },
+      {
+        "id": "b"
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "accountId": null,
+      "reason": "no_usable_account",
+      "skipped": [
+        {
+          "accountId": "a",
+          "reason": "circuit_open",
+          "retryAtMs": 1798329615000
+        }
+      ],
+      "retryAtMs": 1798329615000
+    }
+  }
+}

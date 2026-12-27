@@ -1,0 +1,48 @@
+{
+  "v": 1,
+  "id": "pool.select.pinned_never_moves_after_attempt",
+  "kernel": "pool.select_account",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/providers/account-pool/selector.ts#selectPoolAccount"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "target": {
+      "family": "gemini"
+    },
+    "strategy": "pinned",
+    "pinnedAccountId": "a",
+    "attemptedAccountIds": [
+      "a"
+    ],
+    "accounts": [
+      {
+        "id": "a",
+        "cooldownUntilMs": 1798329660000
+      },
+      {
+        "id": "b"
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "accountId": null,
+      "reason": "no_usable_account",
+      "skipped": [
+        {
+          "accountId": "a",
+          "reason": "attempted",
+          "retryAtMs": 1798329660000
+        }
+      ],
+      "retryAtMs": 1798329660000
+    }
+  }
+}

@@ -26,8 +26,15 @@ multi-account pool selection, and a sans-IO circuit breaker.
   `toPersistedCircuitSnapshot` and `restoreCircuitSnapshot` in TypeScript. Restoring starts at zero
   even when the file carries a count. No production caller stores a snapshot yet.
 - `native/ocx-core-wasm/src/pool.rs` implements `sticky_cache`, `round_robin`, `least_used`,
-  and `pinned` selection ordered by UTF-8 bytes on `account.id`, integrating `circuit_open`
-  preflight skips and bounded HTTP 429 failover.
+  and `pinned` selection with the answers of the live selector in
+  `src/providers/account-pool/selector.ts`, which is authoritative. Accounts keep their stored order,
+  a turn uses at most six of them, and readings never block a pinned or only account. `circuit_open`
+  preflight skips are an addition of the core.
+- `native/ocx-core-wasm/src/credential.rs` computes the same digest as `credentialGeneration` in
+  `src/oauth/store.ts`. It is a library function and has no ABI operation, so credentials do not
+  cross the WASM boundary.
+- `native/ocx-core-wasm/src/input.rs` reads ABI requests as the TypeScript mirror does: every number is
+  a double, and objects and enum strings are not accepted in any other form.
 - `native/ocx-core-wasm/src/abi.rs` exposes versioned JSON-in / JSON-out operations
   (`abiVersion: 1`), and `native/ocx-core-wasm/src/bin/ocx_core_wasm_wasi.rs` exposes a
   bounded 4 MiB stdin/stdout WASI (`wasm32-wasip1`) dispatcher without `unsafe`. Building
@@ -81,7 +88,7 @@ multi-account pool selection, and a sans-IO circuit breaker.
   deterministically to TypeScript parity (`backend: "ts-fallback"`) when `.wasm` is absent
   or fails load probes unless `requireWasm: true` is set.
 - `src/lib/ocx-wasm-bridge.ts` has no dependency on `src/lab/` and mirrors Rust serde field
-  validation, UTF-8 byte-order sorting (`compareUtf8Bytes`), strict UTC parsing,
+  validation, stored-order account selection, strict UTC parsing,
   `ocx-protocol` commit-gate/replay-veto classification, and circuit-breaker transitions.
 - `src/lib/ocx-core-brain.ts` wires `src/lib/ocx-wasm-bridge.ts` into live production entrypoints
   with zero-I/O default-off behavior (`OCX_WASM_BRAIN=1` opt-in, instant fallback to
@@ -99,6 +106,12 @@ multi-account pool selection, and a sans-IO circuit breaker.
 - `native/ocx-core-wasm/tests/` covers circuit-breaker lifecycles, pool preflight and quota
   parsing, protocol JSON ABI, the `ocx-core-wasm-wasi` stdin/stdout binary, and the shared
   golden corpus in `native/ocx-core-wasm/tests/fixtures/golden_parity_vectors.json`.
+- `native/ocx-e2e/vectors/` holds the answers both languages must give for account selection, 429
+  failover, quota parsing, the circuit breaker and credential generations.
+  `native/ocx-core-wasm/tests/shared_vectors.rs` and `tests/lib/ocx-core-shared-vectors.test.ts` read
+  the same files, and a change to a vector alone runs both suites in CI. The Bun test also compares
+  the account vectors with the live selector, and the quota vectors with the live parser in
+  `src/adapters/agy-acp/usage.ts`. It lists the quota answers that still differ.
 - `tests/lib/ocx-wasm-bridge.test.ts` and `tests/lib/ocx-wasm-core-brain.test.ts` cover WASM loading,
   fail-closed `requireWasm`, in-process WASI `WebAssembly.Module` execution (`fd_read`,
   `random_get`, `fd_write`, OOB `EFAULT`, nonzero exit, post-load `wasm_trap`), structured JSON

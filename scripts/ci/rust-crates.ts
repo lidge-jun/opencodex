@@ -31,6 +31,8 @@ export const CHECKED_WITH_FAMILY: readonly string[] = ["native/ocx-child", "nati
 export const EXTRA_INPUTS: Readonly<Record<string, readonly string[]>> = {
   // native/ocx-acp/tests/common/mod.rs starts tests/fixtures/agy-acp/fake-agy.ts with Bun.
   "native/ocx-acp": ["tests/fixtures/agy-acp/", ".github/actions/setup-project-bun/"],
+  // native/ocx-core-wasm/tests/shared_vectors.rs reads the answers it shares with the Bun suite.
+  "native/ocx-core-wasm": ["native/ocx-e2e/vectors/"],
 };
 /** A change to the check itself selects every crate. */
 export const CHECK_INPUTS: readonly string[] = [
