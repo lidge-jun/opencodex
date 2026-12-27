@@ -255,6 +255,7 @@ describe("a connected client whose hub session cannot spend", () => {
 });
 
 test("every locale says to replace the SSH placeholder", () => {
+  open();
   for (const locale of ["en", "ko", "de", "fr", "zh", "zh-TW", "ru", "ja", "tr", "vi", "pt", "es"] as const) {
     expect(resetSessionCopy(locale)["resetSession.tunnel"], locale).toContain("<server>");
   }
