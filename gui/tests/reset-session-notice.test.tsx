@@ -131,6 +131,12 @@ describe("reset session notice", () => {
     expect(host.querySelector("form")).toBeNull();
   });
 
+  test("a page address that is not a plain host name stays out of the printed SSH command", async () => {
+    open("http://a$(id).test:10100/");
+    await render(<Notice pairing={{ state: "open", origin: ORIGIN }} />);
+    expect(commands()[0]).toBe("ssh -L 10100:127.0.0.1:10100 <server>");
+  });
+
   test("a hub page that cannot be paired in place names its public origin without a tunnel", async () => {
     open("http://192.0.2.10:10100/");
     await render(<Notice pairing={{ state: "open", origin: "https://hub.example.test" }} />);
@@ -157,7 +163,7 @@ describe("reset session notice", () => {
 
   test("only an exact http origin reaches the printed command", () => {
     open();
-    for (const origin of [ORIGIN, "http://[::1]:10100", "https://hub-1.example.test"]) {
+    for (const origin of [ORIGIN, "http://[::1]:10100", "https://hub-1.example.test", "https://my_hub.example.test"]) {
       expect(parseResetSessionPairing({ sessionPairing: { state: "here", origin } })).toEqual({ state: "here", origin });
     }
     for (const sessionPairing of [undefined, null, "here", { state: "later", origin: ORIGIN }, { state: "open" },

@@ -126,7 +126,7 @@ const sessionHeaders = (session: Session): Record<string, string> => ({ "X-OpenC
 
 /** The gate and the dispatcher exactly as the listener runs them, with the Claude upstream injected. */
 async function call(config: OcxConfig, state: Available, wire: Wire, method: string, path: string,
-  credentials: Record<string, string>, body?: unknown, origin = ORIGIN): Promise<{ status: number; json: any }> {
+  credentials: Record<string, string>, body?: unknown, origin = ORIGIN, deps: ManagementContext["deps"] = {}): Promise<{ status: number; json: any }> {
   const url = new URL(path, origin);
   const req = new ManagementRequest(url, { method, headers: { Host: url.host, Origin: origin, "content-type": "application/json",
     ...credentials, ...wire.headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -136,12 +136,12 @@ async function call(config: OcxConfig, state: Available, wire: Wire, method: str
     const principal = managementPrincipal(req, state, config)!;
     const guiSessionIssuance = managementSessionIssuance(req, state);
     if (url.pathname.startsWith("/api/anthropic/reset-grants")) {
-      return (await handleAnthropicResetGrantRoutes({ req, url, config, deps: {}, version: "test", principal, guiSessionIssuance } as unknown as ManagementContext, {
+      return (await handleAnthropicResetGrantRoutes({ req, url, config, deps, version: "test", principal, guiSessionIssuance } as unknown as ManagementContext, {
         listAccountIds: () => ["acct-1"], activeAccountId: () => "acct-1", accessTokenFor: async () => "fixture-access",
         journalPath: join(home, "anthropic-ledger.json"), fetchFn: anthropicUpstream,
       }))!;
     }
-    return (await handleManagementAPI(req, url, config, {}, principal, createManagementSessionControl(state),
+    return (await handleManagementAPI(req, url, config, deps, principal, createManagementSessionControl(state),
       { trustedLoopback: false, guiSessionIssuance }))!;
   });
   return { status: response.status, json: await response.json() };
@@ -293,6 +293,8 @@ describe("other sign-ins on a wildcard bind", () => {
     expect(await read({ peer: "172.17.0.1" })).toMatchObject({ sessionCanSpend: false, sessionPairing: { state: "not-local", origin: ORIGIN } });
     expect(await read(LOCAL, "http://192.0.2.10:" + PORT, wildcard({ hostname: "192.0.2.10" })))
       .toMatchObject({ sessionCanSpend: false, sessionPairing: { state: "unavailable", origin: null } });
+    const moved = await call(config, state, LOCAL, "GET", path, admin, undefined, ORIGIN, { liveListenPort: () => 10200 });
+    expect(moved.json, "ocx gui pair refuses a proxy off its configured port").toMatchObject({ sessionPairing: { state: "unavailable" } });
     const paired = await read(LOCAL, ORIGIN, config, sessionHeaders(pair(config, state)));
     expect(paired.sessionCanSpend).toBe(true);
     expect(paired).not.toHaveProperty("sessionPairing");

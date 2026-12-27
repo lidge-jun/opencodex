@@ -6,6 +6,12 @@ export type ResetSessionPairing =
   | { state: "here" | "open" | "not-local"; origin: string }
   | { state: "unavailable" };
 
+/**
+ * A host name or address that can stand in a shell command. URL parsing keeps characters such as $
+ * and backticks, so a printed host is checked here instead of trusting the parser.
+ */
+const PLAIN_HOST = /^(?:[a-z0-9._-]+|\[[0-9a-f:.]+\])$/;
+
 /** Undefined for a proxy that does not report it, or for a value this build does not know. */
 export function parseResetSessionPairing(body: unknown): ResetSessionPairing | undefined {
   const value = (body as { sessionPairing?: { state?: unknown; origin?: unknown } | null } | null)?.sessionPairing;
@@ -15,10 +21,8 @@ export function parseResetSessionPairing(body: unknown): ResetSessionPairing | u
   if (typeof value.origin !== "string") return undefined;
   try {
     const url = new URL(value.origin);
-    // The origin is printed inside a shell command. URL parsing keeps characters such as $ and ` in a
-    // host name, so the host is limited to names and addresses.
     if ((url.protocol !== "http:" && url.protocol !== "https:") || url.origin !== value.origin
-      || !/^(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])$/.test(url.hostname)) return undefined;
+      || !PLAIN_HOST.test(url.hostname)) return undefined;
   } catch {
     return undefined;
   }
@@ -41,6 +45,6 @@ export function sshForwardCommand(origin: string): string | null {
   if (!LOOPBACK_HOSTS.has(url.hostname)) return null;
   const port = url.port || "80";
   const page = window.location.hostname;
-  const server = LOOPBACK_HOSTS.has(page) ? "<server>" : page.replace(/^\[|\]$/g, "");
+  const server = LOOPBACK_HOSTS.has(page) || !PLAIN_HOST.test(page) ? "<server>" : page.replace(/^\[|\]$/g, "");
   return "ssh -L " + port + ":127.0.0.1:" + port + " " + server;
 }
