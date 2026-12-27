@@ -527,7 +527,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   {
     name: "quota",
     usage: "ocx quota [--provider <id>] [--refresh] [--json]",
-    summary: "Show remaining quota, reset times and status for every provider and account.",
+    summary: "Show remaining quota, reset times and status for each provider and account that reports quota.",
     details: [
       "Shows held readings and their age. --refresh asks the providers first.",
       "On a Remote Link Child the Home answers and the MACHINE column names it. Run --refresh on the Home.",

@@ -968,7 +968,7 @@ State-changing: no. JSON mode: `envelope`.
 
 Usage: `ocx quota [--provider <id>] [--refresh] [--json]`
 
-Show remaining quota, reset times and status for every provider and account.
+Show remaining quota, reset times and status for each provider and account that reports quota.
 
 State-changing: no. JSON mode: `payload`.
 

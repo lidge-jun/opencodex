@@ -87,7 +87,7 @@ describe("ocx quota request", () => {
     expect(await handleQuotaCommand([], runtime({ error: "boom" }, 500).deps)).toBe(1);
     expect(failed()).toContain("boom");
     expect(await handleQuotaCommand(["--provider", "nope"], runtime(snapshot()).deps)).toBe(0);
-    expect(printed()).toContain("No quota reading for provider nope");
+    expect(printed()).toBe("No quota reading for provider nope. Not every provider reports quota here. Configured ids: ocx provider list");
   });
 });
 

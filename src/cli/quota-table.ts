@@ -240,8 +240,8 @@ export function quotaLines(snapshot: UnifiedQuotaSnapshot, options: { now: numbe
   });
   if (rows.length === 0) {
     return [options.provider
-      ? `No quota reading for provider ${options.provider}. Check the id with: ocx provider list`
-      : "No quota readings yet. Ask the providers for one with: ocx quota --refresh"];
+      ? `No quota reading for provider ${options.provider}. Not every provider reports quota here. Configured ids: ocx provider list`
+      : "No quota readings yet. Ask the providers that report quota with: ocx quota --refresh"];
   }
   const withOther = rows.some(row => row.other !== "");
   const lines = tableLines(

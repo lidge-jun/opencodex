@@ -6,7 +6,7 @@ export const QUOTA_BUDGET_CAPABILITIES: readonly Capability[] = [
     command: ["quota"],
     bannerLines: ["ocx quota [--provider <id>] Quota left per provider and account, resets, and status"],
     usage: "ocx quota [--provider <id>] [--refresh] [--json]",
-    summary: "Show remaining quota, reset times and status for every provider and account.",
+    summary: "Show remaining quota, reset times and status for each provider and account that reports quota.",
     routes: [{ method: "GET", path: "/api/unified-quotas" }],
     flags: [
       { name: "--provider", value: "string", summary: "Show one configured provider id." },
