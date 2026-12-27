@@ -14,7 +14,7 @@
  */
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
@@ -139,6 +139,33 @@ function runChild(
     status: result.status ?? 1,
   };
 }
+
+const SETTINGS_SCRIPT = `
+const { handleManagementAPI } = await import("./src/server/management-api");
+const { writeRuntimePort } = await import("./src/config/process-state");
+const { startupHealthFixture } = await import("./tests/helpers/startup-health");
+const { catalogConvergenceFactory } = await import("./tests/helpers/catalog-convergence");
+const rt = await import("./src/codex/runtime");
+const { readFileSync } = await import("node:fs");
+const config = { port: 10100, defaultProvider: "openai", providers: {} };
+writeRuntimePort({ pid: process.pid, port: config.port });
+const seed = version => rt.setCodexRuntimeResolveCacheForTests({
+  runtime: { command: "codex", source: "installed", version }, failures: [],
+});
+async function request(body) {
+  const req = new Request("http://127.0.0.1:10100/api/settings", {
+    method: body ? "PUT" : "GET", headers: { host: "127.0.0.1:10100", "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const res = await handleManagementAPI(req, new URL(req.url), config, {
+    saveConfigPreservingClaudeCode: () => {},
+    getCachedStartupHealth: async () => startupHealthFixture(),
+    createManagementConvergeCodex: catalogConvergenceFactory(() => {}),
+  });
+  if (res.status !== 200) throw Error("Settings failed " + res.status);
+  return (await res.json()).codexDesktopSwitches;
+}
+`;
 
 const INJECT_SCRIPT = [
   'const { injectCodexConfig } = require("./src/codex/inject");',
@@ -288,30 +315,7 @@ describe("paginated transition destinations (#5321)", () => {
       const rollouts = seedHome(codexHome, original, [{ id: "kept", provider: "openai" }]);
       const before = readThreads(codexHome);
       const result = runJson(codexHome, ocxHome, `
-        const { handleManagementAPI } = await import("./src/server/management-api");
-        const { writeRuntimePort } = await import("./src/config/process-state");
-        const { startupHealthFixture } = await import("./tests/helpers/startup-health");
-        const { catalogConvergenceFactory } = await import("./tests/helpers/catalog-convergence");
-        const rt = await import("./src/codex/runtime");
-        const { readFileSync } = await import("node:fs");
-        const config = { port: 10100, defaultProvider: "openai", providers: {} };
-        writeRuntimePort({ pid: process.pid, port: config.port });
-        const seed = version => rt.setCodexRuntimeResolveCacheForTests({
-          runtime: { command: "codex", source: "installed", version }, failures: [],
-        });
-        async function request(body) {
-          const req = new Request("http://127.0.0.1:10100/api/settings", {
-            method: body ? "PUT" : "GET", headers: { host: "127.0.0.1:10100", "content-type": "application/json" },
-            body: JSON.stringify(body),
-          });
-          const res = await handleManagementAPI(req, new URL(req.url), config, {
-            saveConfigPreservingClaudeCode: () => {},
-            getCachedStartupHealth: async () => startupHealthFixture(),
-            createManagementConvergeCodex: catalogConvergenceFactory(() => {}),
-          });
-          if (res.status !== 200) throw Error("Settings failed " + res.status);
-          return (await res.json()).codexDesktopSwitches;
-        }
+        ${SETTINGS_SCRIPT}
         const intent = { ${mode}: ${enabled} };
         if (!${enabled}) {
           // Turning off Authless still needs the provider table while Compaction is enabled.
@@ -353,6 +357,151 @@ describe("paginated transition destinations (#5321)", () => {
       for (const [path, bytes] of rollouts) expect(readFileSync(path, "utf8")).toBe(bytes);
     });
   }
+
+  for (const [driver, delay] of [["sync", 16_000], ["async", 16_000], ["async", 14_999]] as const) {
+    test(`${driver} preserves selected probe age after ${delay}ms of alternatives and warm reads`, () => {
+      const fixture = (name: string) => {
+        const directory = join(ocxHome, name);
+        mkdirSync(directory);
+        const path = join(directory, process.platform === "win32" ? "codex.cmd" : "codex");
+        writeFileSync(path, process.platform === "win32"
+          ? '@echo off\r\necho probe > "%~f0.seen"\r\necho codex-cli 0.165.0\r\n'
+          : '#!/bin/sh\necho probe > "$0.seen"\necho codex-cli 0.165.0\n', { mode: 0o755 });
+        return path;
+      };
+      const chosen = fixture("chosen");
+      const saved = fixture("saved");
+      const other = fixture("other");
+      writeFileSync(join(ocxHome, "codex-runtime.json"), JSON.stringify({
+        version: 1, command: saved, source: "installed", selectedVersion: "0.165.0",
+        updatedAt: "2026-11-10T00:00:00.000Z",
+      }));
+      const result = runJson(codexHome, ocxHome, `
+        const rt = await import("./src/codex/runtime");
+        const { existsSync } = await import("node:fs");
+        const elapsed = () => (existsSync(${JSON.stringify(saved + ".seen")}) ? 8000 : 0)
+          + (existsSync(${JSON.stringify(other + ".seen")}) ? ${delay - 8000} : 0);
+        // Advance a fake clock at each later probe, without waiting or changing system time.
+        const start = Date.now();
+        let tick = 0;
+        Date.now = () => start + elapsed() + tick;
+        if ("${driver}" === "sync") rt.resolveCodexRuntime();
+        const cold = await rt.observeCodexRuntimeForHistory();
+        const warm = await rt.observeCodexRuntimeForHistory();
+        tick = 1;
+        const expired = await rt.observeCodexRuntimeForHistory();
+        const display = rt.getCodexRuntimeSnapshot("settings").runtime;
+        console.log(JSON.stringify({
+          elapsed: elapsed(), selected: display.command === process.env.CODEX_CLI_PATH,
+          version: display.version, cold: cold !== null, warm: warm !== null,
+          expired: expired === null, stillCurrent: warm?.isCurrent() ?? false,
+          catalog: rt.peekCodexRuntimeProcessCache().kind,
+        }));
+      `, { CODEX_CLI_PATH: chosen, PATH: join(ocxHome, "other") });
+      expect(result).toEqual({
+        elapsed: delay, selected: true, version: "0.165.0", cold: delay < 15_000, warm: delay < 15_000,
+        expired: true, stillCurrent: false, catalog: "available",
+      });
+    });
+  }
+
+  test("the last switch off does not retire an admission-token route", () => {
+    const original = 'model_provider = "opencodex"\n[model_providers.opencodex]\n'
+      + 'base_url = "http://127.0.0.1:10100/v1"\nrequires_openai_auth = true\n';
+    writeFileSync(join(codexHome, "config.toml"), original);
+    const result = runJson(codexHome, ocxHome, `
+      ${SETTINGS_SCRIPT}
+      config.hostname = "192.168.1.20";
+      seed("0.165.0");
+      const read = await request();
+      const repeat = await request({ codexDesktopAuthless: false });
+      console.log(JSON.stringify({ read, repeat }));
+    `);
+    const unchanged = { apply: { reason: "not_requested" } };
+    expect(result).toMatchObject({ read: unchanged, repeat: unchanged });
+    expect(readFileSync(join(codexHome, "config.toml"), "utf8")).toBe(original);
+  });
+
+  for (const key of ["codexDesktopAuthless", "codexClientCompaction"]) {
+    test(key + " retries turning the last switch off after lock contention", () => {
+      const rollouts = seedHome(codexHome, 'model = "gpt-5.5"\n', [{ id: "kept", provider: "openai" }]);
+      const before = readThreads(codexHome);
+      const result = runJson(codexHome, ocxHome, `
+        ${SETTINGS_SCRIPT}
+        const { acquireConfigWriteLock, releaseConfigWriteLock } = await import("./src/codex/config-write-lock");
+        seed("0.165.0");
+        const enabled = await request({ ${key}: true });
+        const path = process.env.CODEX_HOME + "/config.toml";
+        const active = readFileSync(path, "utf8");
+        const lock = await acquireConfigWriteLock(path, { timeoutMs: 0 });
+        if (!lock.ok) throw Error("fixture lock unavailable");
+        const off = { ${key}: false };
+        let busy;
+        try { busy = await request(off); } finally { releaseConfigWriteLock(lock.handle); }
+        const read = await request();
+        const unrelated = await request({ streamMode: "auto" });
+        const unchanged = readFileSync(path, "utf8") === active;
+        const retry = await request(off);
+        const settled = await request(off);
+        console.log(JSON.stringify({ enabled, busy, read, unrelated, unchanged, retry, settled }));
+      `);
+      const pending = { [key]: { stored: false, effective: null }, authSource: { presentsCodexAccount: null } };
+      expect(result).toMatchObject({
+        enabled: { apply: { applied: true } },
+        busy: { ...pending, apply: { reason: "write_lock_busy", retryable: true } },
+        read: { ...pending, apply: { reason: "native_config_pending" } },
+        unrelated: { ...pending, apply: { reason: "native_config_pending" } },
+        unchanged: true,
+        retry: { [key]: { effective: false }, apply: { applied: true } },
+        settled: { apply: { reason: "not_requested" } },
+      });
+      expect(readConfig(codexHome).model_provider).not.toBe("opencodex");
+      expect(readConfig(codexHome).model_providers).toHaveProperty("opencodex");
+      expect(readThreads(codexHome)).toEqual(before);
+      for (const [path, bytes] of rollouts) expect(readFileSync(path, "utf8")).toBe(bytes);
+    });
+  }
+
+  test.each(["before-commit", "after-artifacts"])("late pagination at %s defers Compaction until a fresh version check", stage => {
+    const original = 'model = "gpt-5.5"\n';
+    const rollouts = seedHome(codexHome, original, [{ id: "kept", provider: "openai" }]);
+    const before = readThreads(codexHome);
+    const result = runJson(codexHome, ocxHome, `
+      ${SETTINGS_SCRIPT}
+      const { Database } = await import("bun:sqlite");
+      const { setBeforeHistoryArtifactCommitForTests, setHistoryArtifactStageForTests } = await import("./src/codex/inject");
+      const setMode = mode => {
+        const db = new Database(process.env.CODEX_HOME + "/state_5.sqlite");
+        db.run("UPDATE threads SET history_mode = ?", [mode]);
+        db.close();
+      };
+      const intent = { codexClientCompaction: true };
+      setMode("legacy");
+      seed("0.165.0");
+      if ("${stage}" === "before-commit") setBeforeHistoryArtifactCommitForTests(() => setMode("paginated"));
+      else setHistoryArtifactStageForTests(at => { if (at === "after-artifacts") setMode("paginated"); });
+      const deferred = await request(intent);
+      setBeforeHistoryArtifactCommitForTests(undefined);
+      setHistoryArtifactStageForTests(undefined);
+      const unchanged = readFileSync(process.env.CODEX_HOME + "/config.toml", "utf8") === ${JSON.stringify(original)};
+      seed("0.180.0");
+      const refused = await request(intent);
+      seed("0.165.0");
+      const retry = await request(intent);
+      console.log(JSON.stringify({ deferred, unchanged, refused, retry }));
+    `);
+    expect(result).toMatchObject({
+      deferred: {
+        apply: { applied: false, reason: "history_version_unverified", retryable: true },
+        codexClientCompaction: { stored: true, effective: null },
+      },
+      unchanged: true,
+      refused: { apply: { reason: "injection_refused", retryable: false } },
+      retry: { apply: { applied: true } },
+    });
+    expect(readThreads(codexHome)).toEqual(before);
+    for (const [path, bytes] of rollouts) expect(readFileSync(path, "utf8")).toBe(bytes);
+  });
 
   test("v1 reconciliation uses the confirmed CLI without invalidating its own history evidence", () => {
     const rollouts = seedHome(codexHome, 'model = "gpt-5.5"\n[features]\nmulti_agent_v2 = true\n',

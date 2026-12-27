@@ -72,13 +72,14 @@ export function observedExternalCodexModelProvider(): string | null {
 
 /** Check the saved provider-table intent against the same bounded ownership snapshot.
  * An old retained table alone does not mean Codex is using that provider. */
-export function observeDesktopRouting(authless?: boolean): { external: string | null; pending: boolean } {
+export function observeDesktopRouting(expected?: "root" | "authless" | "compaction"): { external: string | null; pending: boolean } {
   const content = readBoundedCodexConfig(CODEX_CONFIG_PATH);
   const provider = content === null ? null : resolveEffectiveProjectModelProvider(content).provider;
   const external = content === null ? null : externalProvider(content, provider);
-  if (external || authless === undefined) return { external, pending: false };
+  if (external || !expected) return { external, pending: false };
+  if (expected === "root") return { external, pending: provider === "opencodex" };
   if (!content || provider !== "opencodex") return { external, pending: true };
-  return { external, pending: !matchesDesktopAuth(content, authless) };
+  return { external, pending: !matchesDesktopAuth(content, expected === "authless") };
 }
 
 /**

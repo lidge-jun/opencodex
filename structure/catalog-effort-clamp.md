@@ -5,9 +5,10 @@ efforts. This projection runs on each sync; its diagnostic is an observation, no
 
 For display only, `GET /api/settings` reuses a known version for five minutes while selection
 inputs match. The next active read starts an asynchronous refresh. A changed selection or cleared
-memo uses cold discovery immediately. Unknown versions, catalog reads and process authority
-retain the 15-second freshness window. Passive reads start no probe. The display window never
-authorizes execution. See `tests/config/settings-stream-mode.test.ts`.
+memo uses cold discovery immediately. Unknown versions and catalog reads keep their 15-second
+window from publication. History checks count 15 seconds from the selected candidate’s own
+probe. Later probes and warm reads never extend that deadline. Passive reads start no probe.
+The display window never authorizes execution. See `tests/config/settings-stream-mode.test.ts`.
 
 The CLI probe, retained sync and convergence pair each bundled catalog with its runtime version.
 For downloaded catalogs, Codex 0.138.0 and newer accept nonempty custom effort names; earlier

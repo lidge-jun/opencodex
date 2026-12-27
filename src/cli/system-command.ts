@@ -127,6 +127,7 @@ function settingsUpdateLines(
     if (refused) return true;
     if (state.effective === null) {
       const withheld = apply?.reason === "history_version_unverified" || apply?.reason === "native_config_pending"
+        || apply?.reason === "write_lock_busy"
         ? "waiting for Codex configuration to be applied"
         : apply?.reason === "ownership_undetermined"
           ? "effective state could not be determined"

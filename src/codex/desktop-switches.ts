@@ -3,6 +3,7 @@ import { shouldSyncCodexOnStart } from "./desired-state";
 import { tomlString } from "./paths";
 import {
   isEffectiveCodexClientCompaction,
+  shouldInjectApiAuthHeader,
   isEffectiveCodexDesktopAuthless,
 } from "./loopback-target";
 
@@ -78,7 +79,8 @@ export function describeCodexDesktopSwitches(
   const ownershipUndetermined = !apply.applied && apply.reason === "ownership_undetermined";
   // Stored intent cannot establish how Codex signs in while a write is pending,
   // refused, or outside our control.
-  const pending = !apply.applied && (apply.reason === "history_version_unverified" || apply.reason === "native_config_pending");
+  const pending = !apply.applied && (apply.reason === "history_version_unverified"
+    || apply.reason === "native_config_pending" || apply.reason === "write_lock_busy");
   const refused = !apply.applied && apply.reason === "injection_refused";
   const effectiveWithheld = externallyOwned || ownershipUndetermined || pending || refused;
   const authlessEffective = effectiveWithheld ? null : isEffectiveCodexDesktopAuthless(config);
@@ -97,7 +99,7 @@ export function describeCodexDesktopSwitches(
       : pending
       ? {
           presentsCodexAccount: null,
-          summary: "The saved Desktop settings have not been applied. Check the selected CLI and retry the switch.",
+          summary: "The saved Desktop settings have not been applied. Retry the switch when the blocking condition clears.",
         }
       : externallyOwned
       ? {
@@ -135,9 +137,12 @@ export async function observedCodexDesktopSwitchApply(config?: OcxConfig): Promi
   const { observeDesktopRouting } = await import("./inject/config-toml");
   let provider: string | null;
   try {
-    const authless = isEffectiveCodexDesktopAuthless(config);
-    const expectsTable = config && shouldSyncCodexOnStart(config) && (authless || isEffectiveCodexClientCompaction(config));
-    const observed = observeDesktopRouting(expectsTable ? authless : undefined);
+    // Admission-token routing needs its own provider table even with both switches off.
+    const managed = config && shouldSyncCodexOnStart(config)
+      && config.runtimeRole !== "client" && !shouldInjectApiAuthHeader(config);
+    const observed = observeDesktopRouting(!managed ? undefined
+      : isEffectiveCodexDesktopAuthless(config) ? "authless"
+      : isEffectiveCodexClientCompaction(config) ? "compaction" : "root");
     if (observed.pending) return { applied: false, reason: "native_config_pending", retryable: true };
     provider = observed.external;
   } catch (error) {

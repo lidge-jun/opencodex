@@ -403,23 +403,23 @@ async function injectCodexConfigImpl(
     };
   }
 
-  /*
-   * Re-observed inside the artifact transaction. A store that migrates to
-   * paginated history mid-write can retire the relabel unit while its
-   * already-admitted candidate leaves existing provider references resolvable.
-   */
+  const deferHistoryVersion = (): never => {
+    throw new CodexInjectRefusal({
+      success: false, retryable: true, historyPreflightFailureReason: HISTORY_VERSION_UNVERIFIED,
+      message: "Codex history or CLI evidence changed or expired. Retry to check conversation compatibility.",
+    });
+  };
+  const verifyHistoryVersion = (): void => {
+    if (prepared.runtime && !prepared.runtime.isCurrent()) deferHistoryVersion();
+  };
+
+  // Recheck migrations under the artifact transaction without probing a CLI under lock.
   const observeHistoryRefusalOrThrow = (plan: CodexInjectionPlanOk): string | null => {
     if (plan.historyRelabelRefusal) return plan.historyRelabelRefusal;
     const observed = plan.historyPreflight();
+    if (observed === HISTORY_VERSION_UNVERIFIED) deferHistoryVersion();
     if (observed && observed !== HISTORY_RELABEL_STANDS_DOWN) throw new CodexHistoryPreflightRefusal(observed);
     return observed;
-  };
-
-  const verifyHistoryVersion = (): void => {
-    if (prepared.runtime && !prepared.runtime.isCurrent()) throw new CodexInjectRefusal({
-      success: false, retryable: true, historyPreflightFailureReason: HISTORY_VERSION_UNVERIFIED,
-      message: "Codex CLI selection changed or expired before the routing change. Retry with the current CLI.",
-    });
   };
 
   /*

@@ -365,13 +365,12 @@ A present-but-unreadable `config.toml` reports `ownership_undetermined` with `nu
 sign-in answer, since a foreign provider may still control them; both apply gates and injector-error
 observation keep that record, and recovery advice asks for a later settings read, not sync.
 
-For an eligible enabled switch, the bounded ownership read also checks the active provider
-and the provider table's `requires_openai_auth`. A retained table alone is insufficient.
-A mismatch reports `native_config_pending`. An unverified history version reports
-`history_version_unverified` even when the injector marks the failure retryable.
-Both withhold effective values and sign-in claims. An explicit PUT of the saved switch value
-can reattempt a pending write through the same ownership and history checks. A settings
-read or unrelated save never retries the native write.
+The bounded read compares the active provider and `requires_openai_auth` with the saved intent.
+When both switches are off, an active `opencodex` provider on a managed loopback home still
+needs a rewrite. A retained inactive table and an admission-token route do not. A mismatch
+reports `native_config_pending`. A busy write lock or deferred switch withholds effective and
+sign-in claims. Explicitly resaving the same value, including off, can retry the write through
+the normal ownership and history checks. GET and unrelated saves never retry it.
 
 `isEffectiveCodexDesktopAuthless` and `isEffectiveCodexClientCompaction` in
 `src/codex/loopback-target.ts` own bind and role eligibility. The existing top-level

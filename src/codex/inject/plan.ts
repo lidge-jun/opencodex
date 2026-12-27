@@ -456,7 +456,13 @@ export function deriveCodexInjectionPlan(
     nativeSubagentDefaultsWarning,
     managedDefaultsMessage,
     historyRelabelRefusal: observedHistoryRefusal,
-    historyPreflight,
+    historyPreflight() {
+      const observed = historyPreflight();
+      // Compaction may first encounter paginated rows under the write lock.
+      // A new admission must obtain the version outside that lock.
+      return compactionOnly && !ctx.codexVersion && observed === HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE
+        ? HISTORY_VERSION_UNVERIFIED : observed;
+    },
     candidate: {
       configBytes: content,
       profileBytes: profileContent,

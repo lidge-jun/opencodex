@@ -302,8 +302,9 @@ cached version. If you replace the executable externally at the same path, the n
 may appear only after the next refresh completes.
 
 When Desktop Authless or Client Compaction would affect existing paginated OpenAI conversations,
-OpenCodex checks the selected CLI separately. If it cannot verify the version, it defers the
-change to preserve conversation access. Check the selected CLI and retry.
+OpenCodex checks the selected CLI separately. Its version must be less than 15 seconds old,
+measured from the selected CLI’s own probe. Time spent checking other installations counts
+toward that limit. A cached version on the settings page cannot extend it.
 
 ### Desktop settings saved but not applied
 
@@ -311,12 +312,15 @@ A successful `PUT /api/settings` can save a preference before Codex applies it. 
 `codexDesktopSwitches.apply` in the response. The top-level switches report saved preferences.
 
 - `history_version_unverified` means OpenCodex could not confirm the selected CLI version
-  throughout the write. The existing configuration and conversation history are preserved.
+  throughout the write. This can also happen if a conversation becomes paginated while
+  Client Compaction is being applied. The existing configuration and history are preserved.
+- `write_lock_busy` means another writer blocked the change. Wait for it to finish.
 - `native_config_pending` means the active provider or its sign-in setting does not match
-  the enabled preference. A settings read checks this without rewriting Codex configuration.
+  the saved preference. This includes turning the last switch off if native routing is still
+  active. An inactive provider table retained for existing conversations is safe to keep.
 
-In either case, `effective` and `authSource.presentsCodexAccount` are `null`. Once the
-selected CLI is available, resubmit the switch with the same value or run `ocx sync`.
+While the change is pending, `effective` and `authSource.presentsCodexAccount` are `null`.
+Once the blocker clears, resubmit the same value (including `false`) or run `ocx sync`.
 The retry still checks conversation compatibility. A confirmed incompatible version can
 refuse the change. Saving an unrelated setting does not retry the switch.
 
