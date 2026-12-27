@@ -10,6 +10,7 @@
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { getConfigDir } from "../../config/paths";
+import { accountDisplayLabel } from "../../lib/privacy";
 import type {
   QuotaBucket, QuotaDetail, QuotaGroup, QuotaStatus, QuotaWindowKind, UnifiedAccountQuota,
 } from "../../providers/quota-unified/types";
@@ -20,6 +21,7 @@ import { AgyAcpCleanupError, createTurnWorkspace, defaultAgyAcpSpawn, reapProces
 import { agyAccountAuthority, namedProfileDir, profileRoot } from "./profiles";
 
 export const MIN_USAGE_VERSION = [1, 5, 20] as const;
+export const MIN_LOGIN_STATUS_VERSION = [1, 5, 28] as const;
 export const AGY_USAGE_TTL_MS = 60_000;
 /** A failed attempt keeps showing the last reading, marked stale, up to this age. */
 const LAST_GOOD_MAX_AGE_MS = 30 * 60_000;
@@ -75,7 +77,59 @@ export function parseAgyUsageGroups(value: unknown): QuotaGroup[] | undefined {
 }
 
 export interface AgyCommandResult { code: number | null; stdout: string; stderr: string }
-type Reading = { status: "ok"; groups: QuotaGroup[] } | { status: Exclude<QuotaStatus, "ok">; detail?: QuotaDetail };
+type Reading =
+  | { status: "ok"; groups: QuotaGroup[]; email?: string; planLabel?: string }
+  | { status: Exclude<QuotaStatus, "ok">; detail?: QuotaDetail };
+
+export interface AgyLoginStatusInfo {
+  email?: string;
+  planLabel?: string;
+}
+
+const MAX_PLAN_LABEL_LEN = 80;
+const CONTROL_OR_FORMAT_RE = /[\p{Cc}\p{Cf}]/u;
+
+/**
+ * Parse the official 0-turn `agy login --status` stdout (never reads token files):
+ * - `Signed in as user@example.com (Google AI Pro).` -> `{ email: "user@example.com", planLabel: "Google AI Pro" }`
+ * - `Signed in as user@example.com (Google OAuth).` -> `{ email: "user@example.com" }` (sign-in method omitted)
+ * - `Signed in as Pay-as-you-go.` -> `{ planLabel: "Pay-as-you-go" }`
+ */
+export function parseAgyLoginStatus(result: AgyCommandResult): AgyLoginStatusInfo | undefined {
+  if (result.code !== 0) return undefined;
+  for (const rawLine of result.stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    const match = /^Signed in as\s+(.+?)\.?$/i.exec(line);
+    if (!match) continue;
+    const body = match[1]!.trim();
+    if (/^pay-as-you-go$/i.test(body)) {
+      return { planLabel: "Pay-as-you-go" };
+    }
+    const emailMatch = /^([^\s()]+@[^\s()]+?)(?:\s*\((.+)\))?$/.exec(body);
+    if (!emailMatch) continue;
+    const email = emailMatch[1]!.trim();
+    if (!email || email.length > 254 || CONTROL_OR_FORMAT_RE.test(email)) continue;
+    const rawPlan = emailMatch[2]?.trim();
+    const planLabel = rawPlan
+      && !/^google\s+oauth$/i.test(rawPlan)
+      && !rawPlan.includes("@")
+      && rawPlan.length <= MAX_PLAN_LABEL_LEN
+      && !CONTROL_OR_FORMAT_RE.test(rawPlan)
+      ? rawPlan
+      : undefined;
+    return { email, ...(planLabel ? { planLabel } : {}) };
+  }
+  return undefined;
+}
+
+/** Top-level `agy` ignores GEMINI_HOME and takes these flags, with underscores, before the subcommand. */
+export function agyLoginStatusArgs(profileDir: string | undefined): string[] {
+  return [
+    ...(profileDir ? ["--gemini_dir", profileDir, "--app_data_dir", "antigravity-cli"] : []),
+    "login",
+    "--status",
+  ];
+}
 
 /** Turn one finished usage command into a reading. */
 export function classifyAgyUsage(result: AgyCommandResult): Reading {
@@ -150,8 +204,8 @@ export async function runAgyCommand(
   }
 }
 
-/** Whether this CLI lists a `usage` subcommand. `agy help` is offline, and an older CLI never receives the unknown word as a prompt. */
-const usageSubcommand = new Map<string, { identity: string; supported: boolean }>();
+/** Whether this CLI lists `usage` and `login` subcommands. `agy help` is offline, and an older CLI never receives an unknown word as a prompt. */
+const usageSubcommand = new Map<string, { identity: string; supported: boolean; loginStatus: boolean }>();
 
 export interface AgyUsageDeps {
   binary?: string;
@@ -209,12 +263,34 @@ export async function probeAgyUsage(
     if (support?.identity !== executable.identity) {
       const help = await command(["help"], offline, 5_000);
       if (!help) return failed;
-      support = { identity: executable.identity, supported: /^[ \t]+usage\b/m.test(`${help.stdout}\n${help.stderr}`) };
+      const helpText = `${help.stdout}\n${help.stderr}`;
+      support = {
+        identity: executable.identity,
+        supported: /^[ \t]+usage\b/m.test(helpText),
+        loginStatus: /^[ \t]+login\b/m.test(helpText),
+      };
       usageSubcommand.set(executable.path, support);
     }
     const network = agyAcpNetworkEnv(workspace, provider, deps.hostEnv);
-    const result = await command(agyUsageArgs(profileDir, support.supported), { ...network, ...storageEnv(name) }, PROBE_BUDGET_MS);
-    return result ? classifyAgyUsage(result) : failed;
+    const scopedEnv = { ...network, ...storageEnv(name) };
+    const result = await command(agyUsageArgs(profileDir, support.supported), scopedEnv, PROBE_BUDGET_MS);
+    const reading = result ? classifyAgyUsage(result) : failed;
+    if (reading.status !== "ok" || !support.loginStatus || !versionAtLeast(version, MIN_LOGIN_STATUS_VERSION)) return reading;
+    // Best-effort 0-turn account email/plan probe: never downgrades a valid quota reading.
+    try {
+      const statusResult = await command(agyLoginStatusArgs(profileDir), scopedEnv, 5_000);
+      const identity = statusResult ? parseAgyLoginStatus(statusResult) : undefined;
+      if (identity) {
+        return {
+          ...reading,
+          ...(identity.email ? { email: identity.email } : {}),
+          ...(identity.planLabel ? { planLabel: identity.planLabel } : {}),
+        };
+      }
+    } catch {
+      // `command()` already records `retainWorkspace = true` on AgyAcpCleanupError.
+    }
+    return reading;
   } catch {
     return failed;
   } finally {
@@ -222,10 +298,10 @@ export async function probeAgyUsage(
   }
 }
 
-interface CacheEntry { identity: string; quota: UnifiedAccountQuota }
+interface CacheEntry { identity: string; quota: UnifiedAccountQuota; rawEmail?: string }
 /** Latest result per OpenCodex home and account. */
 const cache = new Map<string, CacheEntry>();
-const flights = new Map<string, Promise<UnifiedAccountQuota>>();
+const flights = new Map<string, Promise<CacheEntry>>();
 /** The last probe queued per account and binary: one CLI process at a time for the same login. */
 const queues = new Map<string, Promise<unknown>>();
 
@@ -234,6 +310,8 @@ export interface AgyQuotaRequest {
   providerName: string;
   account: string;
   provider: Pick<OcxProviderConfig, "proxy" | "noProxy" | "quotaPolling">;
+  /** Whether to mask email addresses in `accountLabel`. Defaults to `true` (fail-closed). */
+  maskEmails?: boolean;
   configDir?: string;
   deps?: AgyUsageDeps;
 }
@@ -248,10 +326,25 @@ function quotaKeys({ account, provider, configDir = getConfigDir(), deps }: AgyQ
 }
 
 function shape(request: AgyQuotaRequest, reading: Reading, checkedAt: number | null): UnifiedAccountQuota {
+  const safePlanLabel = reading.status === "ok" && reading.planLabel && !reading.planLabel.includes("@")
+    ? reading.planLabel
+    : undefined;
   return {
     provider: request.providerName, accountId: request.account, source: "agy-cli", status: reading.status,
     ...("detail" in reading && reading.detail ? { detail: reading.detail } : {}),
+    ...(safePlanLabel ? { planLabel: safePlanLabel } : {}),
     groups: reading.status === "ok" ? reading.groups : [], updatedAt: reading.status === "ok" ? checkedAt : null, checkedAt, stale: false,
+  };
+}
+
+function projectEntry(entry: CacheEntry, request: AgyQuotaRequest, stale: boolean): UnifiedAccountQuota {
+  const accountLabel = accountDisplayLabel(entry.rawEmail, request.maskEmails !== false);
+  const { accountLabel: _omitted, ...rest } = entry.quota;
+  return {
+    ...rest,
+    provider: request.providerName,
+    stale,
+    ...(accountLabel ? { accountLabel } : {}),
   };
 }
 
@@ -261,7 +354,7 @@ export function peekAgyAccountQuota(request: AgyQuotaRequest, now = Date.now()):
   const entry = cache.get(slot);
   if (entry?.identity !== identity) return undefined;
   const aged = entry.quota.updatedAt !== null && now - entry.quota.updatedAt >= AGY_USAGE_TTL_MS;
-  return { ...entry.quota, provider: request.providerName, stale: entry.quota.stale || aged };
+  return projectEntry(entry, request, entry.quota.stale || aged);
 }
 
 /**
@@ -272,7 +365,10 @@ export async function readAgyAccountQuota(request: AgyQuotaRequest, refresh = fa
   const { authority, slot, owner, identity } = quotaKeys(request);
   if (!authority) return shape(request, { status: "needs_login" }, null);
   const running = flights.get(identity);
-  if (running) return { ...await running, provider: request.providerName };
+  if (running) {
+    const resolved = await running;
+    return projectEntry(resolved, request, resolved.quota.stale);
+  }
   if (!refresh) {
     const entry = cache.get(slot);
     const fresh = entry?.identity === identity && Date.now() - (entry.quota.checkedAt ?? 0) < AGY_USAGE_TTL_MS;
@@ -281,18 +377,24 @@ export async function readAgyAccountQuota(request: AgyQuotaRequest, refresh = fa
     }
   }
   const previous = queues.get(owner) ?? Promise.resolve();
-  const pending: Promise<UnifiedAccountQuota> = previous.catch(() => undefined)
+  const pending: Promise<CacheEntry> = previous.catch(() => undefined)
     .then(() => probeAgyUsage(request.account, request.provider, request.configDir, request.deps))
     .then(reading => {
       const now = Date.now();
       const last = cache.get(slot);
+      const sameGood = last?.identity === identity && last.quota.status === "ok";
       // A failed attempt says nothing about the account, so the last reading stays, marked stale.
-      const keep = (reading.status === "error" || reading.status === "unavailable") && last?.identity === identity
-        && last.quota.status === "ok" && now - (last.quota.updatedAt ?? 0) < LAST_GOOD_MAX_AGE_MS;
+      const keep = (reading.status === "error" || reading.status === "unavailable") && sameGood
+        && now - (last.quota.updatedAt ?? 0) < LAST_GOOD_MAX_AGE_MS;
+      // When a fresh `usage` probe succeeds without confirming `login --status` identity, do not
+      // carry previous email/plan forward — the underlying CLI login (especially `default`) may
+      // have switched accounts outside OpenCodex.
       const quota = keep ? { ...last.quota, checkedAt: now, stale: true } : shape(request, reading, now);
+      const rawEmail = keep ? last.rawEmail : (reading.status === "ok" ? reading.email : undefined);
+      const entry: CacheEntry = { identity, quota, ...(rawEmail ? { rawEmail } : {}) };
       // A login replaced while the probe ran keeps nothing from it.
-      if (quotaKeys(request).identity === identity) cache.set(slot, { identity, quota });
-      return quota;
+      if (quotaKeys(request).identity === identity) cache.set(slot, entry);
+      return entry;
     })
     .finally(() => {
       flights.delete(identity);
@@ -300,7 +402,8 @@ export async function readAgyAccountQuota(request: AgyQuotaRequest, refresh = fa
     });
   flights.set(identity, pending);
   queues.set(owner, pending);
-  return pending;
+  const resolved = await pending;
+  return projectEntry(resolved, request, resolved.quota.stale);
 }
 
 export function clearAgyUsageCacheForTests(): void {

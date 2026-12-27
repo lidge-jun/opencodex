@@ -21,13 +21,15 @@ export async function queueMcpThreads(options: QueueMcpOptions, cursor?: string,
     threads: (data as Record<string, unknown>[]).map(row => ({ threadId: row.id, name: row.name ?? null })), nextCursor: nextCursor ?? null };
 }
 
-export async function queueMcpSend(options: QueueMcpOptions, input: { threadId: string; message: string }, signal?: AbortSignal) {
+/** Queue one message. Only tests pass `rpcTimeoutMs`; it is not part of the tool input. */
+export async function queueMcpSend(options: QueueMcpOptions, input: { threadId: string; message: string }, signal?: AbortSignal,
+  rpcTimeoutMs?: number) {
   const parsed = z.object(queueMessageInput).safeParse(input);
   if (!parsed.success) return { status: "not_sent", error: { code: "queue_mcp_invalid_input" }, processed: false };
   const clientMessageId = crypto.randomUUID();
   const text = PEER_PREFIX + parsed.data.message;
   const r = await queueMcpRpc(options, "thread/queue/add", { threadId: parsed.data.threadId, clientUserMessageId: clientMessageId,
-    input: [{ type: "text", text, text_elements: [] }] }, signal);
+    input: [{ type: "text", text, text_elements: [] }] }, signal, undefined, rpcTimeoutMs);
   if (r.status !== "response") return { ...r, clientMessageId, processed: false };
   const item = r.result.queuedSubmission;
   if (!isRecord(item) || typeof item.id !== "string" || !item.id || item.id.length > 256 || item.clientUserMessageId !== clientMessageId

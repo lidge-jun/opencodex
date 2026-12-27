@@ -58,9 +58,11 @@ export interface UnifiedAccountQuota {
   accountId: string;
   /**
    * The account's own email or name, when the provider reports one. An email follows `privacy.maskEmails`
-   * (src/lib/privacy.ts). Antigravity CLI 1.6.4 reports none, so its accounts show their nickname.
+   * (src/lib/privacy.ts). For Antigravity CLI, this is read from `agy login --status` without touching token files.
    */
   accountLabel?: string;
+  /** Optional subscription plan tier reported by the provider (e.g. `Google AI Pro`), omitting sign-in methods like `Google OAuth`. */
+  planLabel?: string;
   source: QuotaSource;
   status: QuotaStatus;
   detail?: QuotaDetail;

@@ -1,7 +1,7 @@
 import { markInternalRequestBody } from "../request-decompress";
 import { advisorPlanRootConfig } from "./advisor-plan-slot";
 import { admitsHostedAdvisor, scopedAnthropicServerTools } from "../messages-native-scope";
-import { selectResponseReplayOwner } from "./replay-owner";
+import { expandRequestHistory, selectResponseReplayOwner } from "./replay-owner";
 import { isPlaintextV2AgentMessagesEnabled, isPlaintextV2AgentMessagesEnabledForModel } from "../../config/multi-agent-surface";
 import { comboLogLabel, comboTargetLogLabel } from "../../combos/resolve";
 import { targetSpeedTiersForCombo } from "../../combos/speed";
@@ -70,7 +70,6 @@ import {
 import { formatErrorResponse } from "../../bridge";
 import { SEND_BUDGET_EXHAUSTED_CODE } from "../../lib/errors";
 import {
-  expandPreviousResponseInput,
   previousResponseRestoredPrefixLength,
   previousResponseReplayFailure,
   previousResponseProviderState,
@@ -270,7 +269,7 @@ export async function executeComboResponses(
   const inboundOwnThreadId = req.headers.get("thread-id")?.trim() || undefined;
   const strictReplay = options.plaintextV2Decision ?? isPlaintextV2AgentMessagesEnabled(config);
   const { replayOwnerKey, replayConnectionScope } = selectResponseReplayOwner(strictReplay, replayPrincipal.clientPrincipalId, inboundOwnThreadId, options);
-  const body = expandPreviousResponseInput(rawBody, strictReplay ? inboundOwnThreadId : inboundClientThreadId, replayOwnerKey);
+  const body = expandRequestHistory(req, rawBody, strictReplay ? inboundOwnThreadId : inboundClientThreadId, replayOwnerKey);
   const replayFailure = previousResponseReplayFailure(body);
   if (replayFailure?.reason === "scope_mismatch") {
     console.warn("[opencodex] refusing continuation because the client task scope does not match replay state");

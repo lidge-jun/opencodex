@@ -74,6 +74,11 @@ const RUST_PLACEHOLDER_HOME_USERNAMES = new Set([
 const RUST_HOME_PATH = /(?:\/Users\/|(?:(?<![\w.-])|(?<=\\[nrt])|(?<=-[IL]))(?:\/var)?\/home\/|(?:(?<!\w)|(?<=\\[nrt]))[A-Za-z]:(?:\\{1,4}|\/)[Uu]sers(?:\\{1,4}|\/))([\p{L}\p{N}_](?:[\p{L}\p{N}_.-]*[\p{L}\p{N}_-])?)/gu;
 /** Names RFC 2606 reserves for examples, including their subdomains. */
 const RESERVED_EXAMPLE_DOMAIN = /(?:^|\.)(?:example|example\.(?:com|net|org))$/;
+/**
+ * Made-up credentials of a URL in Rust sources, up to the at-sign: https://user:pw or https://a. They
+ * read as an address when a real host follows, as in a test that such a URL is refused.
+ */
+const RUST_PLACEHOLDER_URL_USERINFO = /:\/\/(?:(?:a|u|user):)?(?:a|p|pass|pw|u|user)$/;
 
 function gitLsFiles(): string[] {
   const result = Bun.spawnSync(["git", "ls-files"], { stdout: "pipe", stderr: "pipe" });
@@ -307,6 +312,7 @@ export function scanText(file: string, text: string): Finding[] {
     /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,
     match =>
       isAllowedEmail(file, match[0])
+      || (file.endsWith(".rs") && RUST_PLACEHOLDER_URL_USERINFO.test(text.slice(0, (match.index ?? 0) + match[0].indexOf("@")).slice(-40)))
       || (file.startsWith("devlog/") && isGitAttributionContext(lineAt(text, match.index ?? 0))),
   );
   addFindingsForPattern(

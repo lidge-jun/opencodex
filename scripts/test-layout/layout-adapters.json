@@ -91,6 +91,8 @@
   "codex-app-server-profiles.test.ts": "adapters",
   "codex-app-server-usage.test.ts": "adapters",
   "codex-app-server-adapter.test.ts": "adapters",
+  "acp-parked-mcp.test.ts": "adapters",
+  "acp-parked-mcp-edges.test.ts": "adapters",
   "grok-acp-core.test.ts": "adapters",
   "grok-acp-adapter.test.ts": "adapters",
   "vibe-acp-adapter.test.ts": "adapters",

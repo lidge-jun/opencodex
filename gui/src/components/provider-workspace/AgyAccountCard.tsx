@@ -29,6 +29,7 @@ export default function AgyAccountCard({ account, current, now, actions }: {
         <div className="agy-card-identity">
           <span className="agy-card-name">{quota.accountLabel ?? nickname}</span>
           <span className={`badge badge-${tone}`} data-health={health}>{t(label)}</span>
+          {quota.planLabel && <span className="badge badge-muted agy-card-plan">{quota.planLabel}</span>}
           {current && <strong className="agy-card-current">{t("pws.accountCurrent")}</strong>}
           {quota.accountLabel && <span className="agy-card-label">{nickname}</span>}
         </div>

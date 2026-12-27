@@ -7,7 +7,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileS
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import {
-  CHECKED_BY_CI_YML, CHECK_INPUTS, REQUIRED_CRATES, discoverCrates, pathDependencies, selectCrates, selectsPackageCheck,
+  CHECKED_BY_CI_YML, CHECK_INPUTS, PACKAGE_INPUTS, REQUIRED_CRATES, discoverCrates, pathDependencies, selectCrates, selectsPackageCheck,
 } from "../../scripts/ci/rust-crates";
 import { withoutGitRepositoryEnv } from "../../scripts/git-repository-env";
 import { fixtureGitEnv } from "../helpers/git-fixture";
@@ -55,7 +55,7 @@ describe("crate discovery", () => {
 
   test("reads path dependencies from every dependency table", () => {
     expect(pathDependencies("native/x", Bun.TOML.parse([
-      "[dependencies]", "a = { path = \"../a\" }", "serde = \"1\"",
+      "[dependencies]", "a = { path = \"../a/\" }", "serde = \"1\"",
       "[dev-dependencies]", "b = { path = \"../b\", version = \"1\" }",
       "[build-dependencies.c]", "path = \"../../native/c\"",
       "[target.'cfg(unix)'.dependencies]", "d = { path = \"d\" }",
@@ -86,7 +86,10 @@ describe("crate selection", () => {
   });
 
   test("the package check follows native/, which ci.yml's own filter leaves out", () => {
-    for (const path of ["native/ocx-child/Cargo.toml", "native/goat2/core/src/lib.rs", CHECK_INPUTS[0]!]) expect(selectsPackageCheck([path]), path).toBe(true);
+    for (const path of ["native/ocx-child/Cargo.toml", "native/goat2/core/src/lib.rs", CHECK_INPUTS[0]!, ...PACKAGE_INPUTS]) {
+      expect(selectsPackageCheck([path]), path).toBe(true);
+    }
+    for (const path of PACKAGE_INPUTS) expect(readRepo(path).length).toBeGreaterThan(0);
     expect(selectsPackageCheck(["src/router.ts", "docs/native/x.md"])).toBe(false);
     expect(selectsPackageCheck(null)).toBe(true);
   });

@@ -474,7 +474,7 @@ describe("link Responses WebSocket switched on", () => {
 });
 
 describe("a link create reaches the pipeline once (#8600)", () => {
-  test("the pipeline takes the frame the socket parsed instead of reading it back from a request body; a local socket still reads one", async () => {
+  test("the pipeline takes the frame the socket parsed instead of reading it back from a request body, on a link and on a local socket (#10279)", async () => {
     const port = await startHome();
     const read = spyOn(requestDecompress, "readJsonRequestBody");
     try {
@@ -486,7 +486,7 @@ describe("a link create reaches the pipeline once (#8600)", () => {
       const done = new Promise<void>(resolve => { local.onmessage = event => { if (String(event.data).includes("response.completed")) resolve(); }; });
       local.send(JSON.stringify(create("from the local socket")));
       await done;
-      expect(read).toHaveBeenCalledTimes(1);
+      expect(read).not.toHaveBeenCalled();
       local.close();
     } finally { read.mockRestore(); }
     // Both turns reached the upstream with their own input.
