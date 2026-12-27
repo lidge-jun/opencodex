@@ -168,7 +168,7 @@ struct OpenCodexWidgetView: View {
 
     private func quotaView(_ snapshot: WidgetSnapshot) -> some View {
         Group {
-            if let quota = snapshot.quotas.compactMap({ $0.percent == nil ? nil : $0 }).min(by: { ($0.percent ?? 100) < ($1.percent ?? 100) }) {
+            if let quota = snapshot.quotas.compactMap({ $0.percent == nil ? nil : $0 }).max(by: { ($0.percent ?? 0) < ($1.percent ?? 0) }) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(quota.providerLabel).font(.caption).lineLimit(1)
                     ProgressView(value: (quota.percent ?? 0) / 100)

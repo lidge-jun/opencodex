@@ -11,9 +11,15 @@ import type { PassiveQuotaRow } from "./passive-quota-summary";
 import { quotaWindows, resetTimestamp } from "./pages/tray-data";
 import { accountQuotaFromReport, type ProviderQuotaReportView } from "./provider-workspace/report";
 import { workBuddyExactRatio, type WorkBuddyCreditBalance } from "../../src/providers/workbuddy-credit-balance";
+import {
+  classifyQuotaTier,
+  floorQuotaPercent,
+  UNIFIED_QUOTA_CRITICAL_PERCENT,
+  UNIFIED_QUOTA_WARN_PERCENT,
+} from "./quota/unified-model";
 
-export const QUOTA_SUMMARY_WARN_PERCENT = 70;
-export const QUOTA_SUMMARY_CRITICAL_PERCENT = 90;
+export const QUOTA_SUMMARY_WARN_PERCENT = UNIFIED_QUOTA_WARN_PERCENT;
+export const QUOTA_SUMMARY_CRITICAL_PERCENT = UNIFIED_QUOTA_CRITICAL_PERCENT;
 
 export type QuotaSummarySeverity = "normal" | "warn" | "critical";
 
@@ -50,15 +56,15 @@ export interface QuotaSummaryRow {
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 
 export function quotaSeverity(percent: number | undefined): QuotaSummarySeverity {
-  if (!finite(percent)) return "normal";
-  if (percent >= QUOTA_SUMMARY_CRITICAL_PERCENT) return "critical";
-  if (percent >= QUOTA_SUMMARY_WARN_PERCENT) return "warn";
+  const tier = classifyQuotaTier(percent);
+  if (tier === "critical" || tier === "exhausted") return "critical";
+  if (tier === "warn") return "warn";
   return "normal";
 }
 
 // Flooring keeps the displayed number on the same side of the 70/90 thresholds as the color.
 export function formatQuotaPercent(percent: number | undefined): string {
-  return finite(percent) ? `${Math.floor(percent)}%` : "-";
+  return finite(percent) ? `${floorQuotaPercent(percent)}%` : "-";
 }
 
 /** Interpret the reported decimal numbers exactly when rounding an informational balance. */

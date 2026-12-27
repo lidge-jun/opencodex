@@ -1,0 +1,50 @@
+# Unified Quota Projection And Shared UI
+
+`GET /api/unified-quotas` serves `ocx.unified-quotas/1`: one read-only projection across the
+proxy's existing quota stores while keeping every configured provider strictly separate (for
+example `claude-cli` stays distinct from `anthropic`, `openai` stays distinct from `openai-apikey`,
+and `agy-acp` stays distinct from `google-antigravity`).
+
+## Backend projection
+
+`src/providers/quota-unified/unified-projection.ts` (`projectUnifiedQuotas`) projects:
+
+- Codex OAuth accounts and windows (`listCodexAuthAccountsSnapshot` / `StoredAccountQuota`);
+- held provider quota reports (`heldProviderQuotaReports` + `refreshHeldClaudeCliReports`, or
+  explicit active refresh only when `refresh=1` is requested outside a passive read);
+- cached per-account OAuth quotas and Claude CLI usage admission state;
+- passive API-key response-header limits (`listPassiveKeyLimits`);
+- server-side Meta Muse 429 rate-limit observations (`src/providers/quota-unified/muse-observation.ts`),
+  which read the in-memory request log by request start time (`timestamp`) for the active enabled
+  `meta-muse` OAuth account without browser `/api/logs` scraping. A native Muse report always wins.
+
+`src/server/management/unified-quota-routes.ts` exposes `GET /api/unified-quotas` with optional
+`?provider=<name>` and `?refresh=1` query parameters and `Cache-Control: no-store`.
+`src/server/management-api.ts` loads the handler lazily per namespace so startup stays cold and
+`src/lab/` remains unreachable from the core request path. `src/providers/quota.ts` is not grown.
+`GET /api/provider-quotas` in `src/server/management/provider-routes.ts` also attaches the
+server-side Meta Muse 429 observation when no native report exists, keeping legacy consumers and
+`gui/src/muse-limit-observation.ts` backwards compatible.
+
+## Shared frontend core and component family
+
+- `gui/src/quota/unified-model.ts` owns canonical 3-tier severity thresholds (normal < 70%,
+  warn 70–89%, critical >= 90%, exhausted >= 99.5%), consistent used/remaining formatting and
+  rounding, seconds/milliseconds timestamp normalization, countdown formatting, and runtime parsing
+  of `ocx.unified-quotas/1`.
+- `gui/src/quota/use-quota-clock.ts` owns one shared visibility-aware countdown clock bucket per
+  granularity (`useQuotaClock`) and unified polling cadence (`useQuotaPollingCadence`) honoring
+  `QuotaLiveRefreshSetting` (`gui/src/quota-live-refresh-pref.ts`).
+- `gui/src/components/quota/` provides the shared component family (`UnifiedQuotaCard.tsx`,
+  `QuotaBarRow.tsx`, `QuotaStatusPill.tsx`, `QuotaRefreshControl.tsx`, `ResetTicketBadge.tsx`, and
+  `unified-quota.css`) with typed provider-specific extension slots (Antigravity 2 model-family
+  groups, Claude extra-usage/reset-grant, Codex 5h/7d, OpenAI prepaid balance, Grok credits, and
+  Muse MSP).
+- `gui/src/i18n/unified-quota-copy.ts` carries all 12 locales in one self-contained module without
+  modifying the per-locale catalog files.
+- `gui/src/components/QuotaBars.tsx` stays a classic-compatible wrapper delegating core formatting,
+  thresholds, and timestamp normalization to `gui/src/quota/unified-model.ts`.
+
+Coverage lives in `tests/providers/unified-quota-projection.test.ts`,
+`tests/server/unified-quota-routes.test.ts`, `gui/tests/unified-quota-ui.test.tsx`, and
+`gui/tests/unified-quota-copy.test.ts`.

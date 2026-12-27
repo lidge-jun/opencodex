@@ -1,6 +1,7 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useI18n, useT, type Locale, type TFn, type TKey } from "../../i18n/shared";
 import { QUOTA_WARN_THRESHOLD, quotaBarTone } from "../QuotaBars";
+import { useQuotaClock } from "../../quota/use-quota-clock";
 import {
   buildQuotaTable, formatCountdown,
   type AccountFlag, type PoolCell, type PoolKey, type QuotaTableAccount, type QuotaTableRow,
@@ -44,12 +45,7 @@ function formatQuotaFlagTitle(row: QuotaTableRow, t: TFn, locale: Locale, now: n
 }
 
 function useMinuteClock(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(id);
-  }, []);
-  return now;
+  return useQuotaClock({ tickMs: 30_000 });
 }
 
 function PoolBar({ label, cell, now }: { label: string; cell: PoolCell; now: number }) {

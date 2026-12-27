@@ -19,6 +19,7 @@ import { parsePassiveQuotaRows, passiveDimensionKeys, type PassiveQuotaRow, type
 import { freshQuotaReportsFromResponse, type ProviderQuotaReportView } from "../../provider-workspace/report";
 import { openProviderAccounts, providerAccountsHash } from "../../protocol-deep-links";
 import { buildQuotaSummary, formatQuotaPercent, isActiveFullStandardWindow, type QuotaSummaryRow, type QuotaSummarySeverity, type QuotaSummaryWindow } from "../../quota-summary";
+import { useQuotaClock, useQuotaPollingCadence } from "../../quota/use-quota-clock";
 import { formatObservedAge, formatResetFuture } from "../QuotaBars";
 import { publishStickyTop } from "./sticky-top";
 import "./quota-summary-bar.css";
@@ -29,7 +30,7 @@ interface QuotaSummaryData {
   passive: PassiveQuotaRow[];
 }
 
-const POLL_MS = 60_000;
+const POLL_FLOOR_SECONDS = 60;
 /** Gap between the chip and its fixed-position popover, and the popover's viewport margin. */
 const POPOVER_GAP = 7;
 const VIEWPORT_MARGIN = 8;
@@ -148,43 +149,22 @@ function usePopoverPlacement(open: boolean, anchorRef: RefObject<HTMLElement | n
 }
 
 function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSummaryRow; t: TFn; locale: Locale; now?: number; parentClock?: number }) {
-  const [clock, setClock] = useState(Date.now);
+  const hasMuseCountdown = !row.passive && row.provider === "meta-muse" && row.headline.resetAt !== undefined;
+  const resetAtCandidates = [
+    ...(row.passive?.windows.flatMap(item => item.resetAt !== undefined ? [item.resetAt] : []) ?? []),
+    ...row.windows.flatMap(window =>
+      window.modelId === undefined && window.percent !== undefined && window.percent >= 100 && window.resetAt !== undefined
+        ? [window.resetAt]
+        : []),
+  ];
+  const clock = useQuotaClock({
+    tickMs: hasMuseCountdown ? 1000 : 60_000,
+    enabled: now === undefined && (Boolean(row.passive) || hasMuseCountdown || resetAtCandidates.length > 0),
+    resetAtCandidates,
+    overrideNow: now,
+  });
   const effectiveNow = now ?? Math.max(clock, parentClock ?? 0);
   const currentTime = Math.max(effectiveNow, row.passive ? row.updatedAt ?? 0 : 0);
-  // The bar rebuilds row objects on every render (each poll included), so the effect keys on
-  // this number rather than `row.windows`; keying on the array restarted the passive
-  // 60-second interval on every parent render and froze its "Observed Xm ago" age.
-  const fullWindowResets = row.windows.flatMap(window =>
-    isActiveFullStandardWindow(window, currentTime) && window.resetAt !== undefined && window.resetAt > currentTime ? [window.resetAt] : []);
-  const nextFullWindowResetAt = fullWindowResets.length > 0 ? Math.min(...fullWindowResets) : undefined;
-  useEffect(() => {
-    if (now !== undefined) return;
-    const resets = [
-      ...(row.passive?.windows.flatMap(item => item.resetAt !== undefined && item.resetAt > Date.now() ? [item.resetAt] : []) ?? []),
-      ...(nextFullWindowResetAt !== undefined && nextFullWindowResetAt > Date.now() ? [nextFullWindowResetAt] : []),
-    ];
-    const hasMuseCountdown = !row.passive && row.provider === "meta-muse" && row.headline.resetAt !== undefined;
-    if (!row.passive && !hasMuseCountdown && resets.length === 0) return;
-    const interval = row.passive || hasMuseCountdown
-      ? window.setInterval(() => setClock(Date.now()), row.passive ? 60_000 : 1000)
-      : undefined;
-    const next = resets.length ? Math.min(...resets) : undefined;
-    let timeout: number | undefined;
-    const arm = () => {
-      if (next === undefined) return;
-      const remaining = next - Date.now();
-      if (remaining <= 0) {
-        setClock(Date.now());
-        return;
-      }
-      timeout = window.setTimeout(arm, Math.min(2_147_483_647, remaining));
-    };
-    arm();
-    return () => {
-      if (interval !== undefined) window.clearInterval(interval);
-      if (timeout !== undefined) window.clearTimeout(timeout);
-    };
-  }, [row.provider, row.headline.resetAt, row.passive, nextFullWindowResetAt, clock, now]);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   /** Touch has no hover: the first tap opens the detail here, the second one navigates. */
@@ -470,6 +450,7 @@ export function QuotaSummaryChips({ rows, t, locale, now, clock }: { rows: Quota
 
 export default function QuotaSummaryBar({ apiBase }: { apiBase: string }) {
   const { t, locale } = useI18n();
+  const pollMs = useQuotaPollingCadence({ floorSeconds: POLL_FLOOR_SECONDS });
   const load = useCallback(async (signal: AbortSignal): Promise<QuotaSummaryData> => {
     const response = await fetch(`${apiBase}/api/provider-quotas`, { signal });
     if (!response.ok) throw new Error("quota summary load failed");
@@ -481,7 +462,7 @@ export default function QuotaSummaryBar({ apiBase }: { apiBase: string }) {
     `ocx.quota-summary.provider-quotas.v1:${apiBase}`,
     [apiBase],
     load,
-    { isEmpty: data => Object.keys(data.reports).length === 0 && (data.passive?.length ?? 0) === 0, pollMs: POLL_MS, pauseWhenHidden: true },
+    { isEmpty: data => Object.keys(data.reports).length === 0 && (data.passive?.length ?? 0) === 0, pollMs, pauseWhenHidden: true },
   );
 
   const data = resource.data;
