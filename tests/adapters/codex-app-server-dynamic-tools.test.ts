@@ -6,7 +6,9 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
+import { defaultAgyAcpSpawn } from "../../src/adapters/agy-acp/process";
 import type { IncomingMeta } from "../../src/adapters/base";
 import { createCodexAppServerAdapter } from "../../src/adapters/codex-app-server/adapter";
 import { type CodexAppServerChild, createCodexAppServerWorkspace } from "../../src/adapters/codex-app-server/client";
@@ -130,6 +132,14 @@ function request(lifetime: AbortController, ids: string[] = []): OcxParsedReques
       ],
     },
   };
+}
+
+function imageReply(ids: string[]): OcxParsedRequest {
+  const parsed = request(lifetime, ids);
+  const result = parsed.context.messages.at(-1)!;
+  if (result.role !== "toolResult") throw new Error("missing result");
+  result.content = [{ type: "image", imageUrl: png }];
+  return parsed;
 }
 
 function responses(input: unknown[]): OcxParsedRequest {
@@ -409,18 +419,108 @@ describe("codex-app-server dynamic tools", () => {
     expect(await pending).toEqual([{ type: "text_delta", text: "ok" }, { type: "done" }]);
   });
 
+  for (const mode of ["timeout", "malformed", "disconnect"] as const) {
+    test(`image preflight ${mode} reaps the process, workspace and last slot before settling`, async () => {
+      await Promise.all(Array.from({ length: 15 }, () => peer().run()));
+      const controller = new AbortController();
+      const fixture = join(root, "catalog-child.ts");
+      const interrupted = join(root, "interrupted");
+      const lookup = join(root, "lookup");
+      writeFileSync(fixture, `
+        import { createInterface } from "node:readline";
+        import { writeFileSync } from "node:fs";
+        const send = value => console.log(JSON.stringify(value));
+        createInterface({ input: process.stdin }).on("line", line => {
+          const { method, id, params } = JSON.parse(line);
+          if (method === "initialize") send({ id, result: {} });
+          if (method === "config/read") send({ id, result: { config: {} } });
+          if (method === "skills/list") send({ id, result: { data: [] } });
+          if (method === "thread/start") send({ id, result: { thread: { id: "thread" }, isolatedDynamicTools: true } });
+          if (method === "turn/start") {
+            send({ id, result: { turn: { id: "turn" } } });
+            send(${JSON.stringify(call(1))});
+          }
+          if (method === "model/list") {
+            writeFileSync(${JSON.stringify(lookup)}, "started");
+            if (${mode === "disconnect"}) console.error("lookup");
+            if (${mode === "malformed"}) send({ id, result: { data: [{}] } });
+          }
+          if (method === "turn/interrupt") {
+            writeFileSync(${JSON.stringify(interrupted)}, JSON.stringify(params));
+            send({ id, result: {} });
+          }
+        });
+      `);
+      let pid!: number;
+      let cwd!: string;
+      const adapter = createCodexAppServerAdapter(provider, {
+        configDir, resolveBinary: () => process.execPath, turnTimeoutMs: 2_000,
+        createWorkspace: () => createCodexAppServerWorkspace(configDir, spaces),
+        spawn: (bin, _args, options) => {
+          const child = defaultAgyAcpSpawn(bin, [fixture], options);
+          pid = child.pid!;
+          cwd = options.cwd;
+          if (mode === "disconnect") {
+            createInterface({ input: child.stderr! }).on("line", line => {
+              if (line === "lookup") controller.abort();
+            });
+          }
+          return child;
+        },
+      });
+      const run = async (parsed: OcxParsedRequest, abortSignal?: AbortSignal) => {
+        const events: AdapterEvent[] = [];
+        await adapter.runTurn!(parsed, { headers: new Headers(), translatorBudget: createTranslatorBudget(), abortSignal },
+          event => { if (event.type !== "heartbeat") events.push(event); });
+        return events;
+      };
+      const ids = idsOf(await run(request(lifetime)));
+      expect(ids).toHaveLength(1);
+      expect(existsSync(cwd)).toBe(true);
+      const result = await run(imageReply(ids), controller.signal);
+      expect(existsSync(lookup)).toBe(true);
+      expect(existsSync(cwd)).toBe(false);
+      expect(() => process.kill(pid, 0)).toThrow();
+      expect(JSON.parse(readFileSync(interrupted, "utf8"))).toEqual({ threadId: "thread", turnId: "turn" });
+      if (mode === "disconnect") expect(result).toEqual([]);
+      else expect(result).toMatchObject([{ type: "error", status: 502, code: "codex_app_server_protocol" }]);
+      refused(await run(request(lifetime, ids)));
+      expect(idsOf(await peer().run())).toHaveLength(1);
+    }, 10_000);
+  }
+
+  test("disconnecting a stale image lookup leaves a promoted batch claimable", async () => {
+    const child = peer();
+    const ids = idsOf(await child.run());
+    const controller = new AbortController();
+    let lookup: number | undefined;
+    child.catalog(id => { lookup = id; });
+    child.send(call(2), terminal());
+    const stale = child.run(imageReply(ids), { abortSignal: controller.signal });
+    expect(lookup).toBeDefined();
+    const promoted = idsOf(await child.run(request(lifetime, ids)));
+    expect(promoted).toHaveLength(1);
+    controller.abort();
+    expect(await stale).toEqual([]);
+    child.send({ id: lookup, result: { data: [{}] } });
+    expect(child.interrupts()).toHaveLength(0);
+    expect(await child.run(request(lifetime, promoted))).toEqual([{ type: "done" }]);
+    expect(child.results().map(frame => frame.id)).toEqual([1, 2]);
+  });
+
   test("a text-only model refuses a result image before claim and accepts a corrected batch", async () => {
     const child = peer([call(1), call(2)]);
     const ids = idsOf(await child.run());
     child.catalog(id => child.send({ id, result: {
       data: [{ id: "gpt-5.4", model: "gpt-5.4", inputModalities: ["text"] }],
     } }));
-    const parsed = request(lifetime, ids);
-    const result = parsed.context.messages.at(-1)!;
-    if (result.role !== "toolResult") throw new Error("missing result");
-    result.content = [{ type: "image", imageUrl: png }];
+    const parsed = imageReply(ids);
     child.send(terminal());
-    expect(await child.run(parsed)).toMatchObject([{ type: "error", code: "unsupported_input_modality", status: 400 }]);
+    const controller = new AbortController();
+    expect(await child.run(parsed, { abortSignal: controller.signal }))
+      .toMatchObject([{ type: "error", code: "unsupported_input_modality", status: 400 }]);
+    controller.abort();
+    expect(readdirSync(spaces)).toHaveLength(1);
     expect(child.results()).toHaveLength(0);
     expect(child.interrupts()).toHaveLength(0);
     expect(await child.run(request(lifetime, ids))).toEqual([{ type: "done" }]);
@@ -431,19 +531,18 @@ describe("codex-app-server dynamic tools", () => {
   test("a delayed image preflight cannot claim a promoted batch after a racing text resume", async () => {
     const child = peer();
     const ids = idsOf(await child.run());
-    const parsed = request(lifetime, ids);
-    const result = parsed.context.messages.at(-1)!;
-    if (result.role !== "toolResult") throw new Error("missing result");
-    result.content = [{ type: "image", imageUrl: png }];
-    let lookup: number | undefined;
-    child.catalog(id => { lookup = id; });
+    const lookups: number[] = [];
+    child.catalog(id => { lookups.push(id); });
     child.send(call(2), terminal());
-    const slow = child.run(parsed);
-    expect(lookup).toBeDefined();
+    const slow = child.run(imageReply(ids));
+    const malformed = child.run(imageReply(ids));
+    expect(lookups).toHaveLength(2);
     const promoted = idsOf(await child.run(request(lifetime, ids)));
     expect(promoted).toHaveLength(1);
-    child.send({ id: lookup, result: { data: [] } });
+    child.send({ id: lookups[0], result: { data: [] } }, { id: lookups[1], result: { data: [{}] } });
     refused(await slow);
+    refused(await malformed);
+    expect(child.interrupts()).toHaveLength(0);
     expect(child.results().map(frame => frame.id)).toEqual([1]);
     expect(await child.run(request(lifetime, promoted))).toEqual([{ type: "done" }]);
     expect(child.results().map(frame => frame.id)).toEqual([1, 2]);

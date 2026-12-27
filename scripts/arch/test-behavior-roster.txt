@@ -32687,6 +32687,7 @@
 # codex-app-server client disconnects while the response is held
 4	`an abort during ${method} leaves no child and no workspace`
 # codex-app-server dynamic tools
+3	`image preflight ${mode} reaps the process, workspace and last slot before settling`
 1	a changed conversation prefix cannot masquerade as replayed history without an echoed call
 1	a consumed image result is native image history on the next user turn
 1	a consumed result immediately followed by a new user message starts a fresh turn
@@ -32710,6 +32711,7 @@
 1	concurrent deliveries reserve the last slot before either client can see a call
 1	conversation input between the echoed call and its result cannot consume the batch
 1	disconnect during initial emission or after claim interrupts and closes custody
+1	disconnecting a stale image lookup leaves a promoted batch claimable
 1	early, mismatched, undeclared and duplicate calls receive failed contentItems replies
 1	exact batch and D8 binding survive mismatches and allow just one racing claim
 1	global cap refuses a seventeenth park without eviction and shutdown awaits all reaps

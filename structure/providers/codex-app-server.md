@@ -134,8 +134,10 @@ identifies outstanding results by call ID. A fresh turn validates replayed Codex
 as native image input under the usual type, size, count and model limits. A resume sends only
 the current results to the child. For an image result the parked child reads `model/list`
 before claim, using the same modality rules as initial input. The park deadline stays active and the
-dispatcher checks ownership and the batch again after lookup. An unsupported image returns 400
-`unsupported_input_modality` without consuming the batch.
+dispatcher checks ownership and the batch again after lookup or cancellation. An unsupported image
+returns 400 `unsupported_input_modality` without consuming the batch. A lookup timeout, protocol
+failure or client disconnect interrupts the matching turn and releases its slot. The request settles
+after process and workspace cleanup. A stale lookup cannot retire a promoted batch.
 
 The original RPCs receive `inputText` and validated inline `inputImage` parts. Each write must
 finish before the resume commits. Up to 32 late calls wait separately and take

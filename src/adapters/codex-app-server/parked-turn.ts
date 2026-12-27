@@ -33,7 +33,7 @@ type ResumeAttempt = {
   tools: DynamicTools;
   key: string;
   response: Sink;
-  imageCheck?: "supported" | Extract<AdapterEvent, { type: "error" }>;
+  imageCheck?: "supported" | "failed" | "aborted" | { unsupported: string };
 };
 type TurnEvent =
   | { type: "StdoutToolCall"; rpcId: RpcId; params: unknown }
@@ -274,17 +274,23 @@ export class CodexTurn {
   /** Keep the park and its deadline live while the child answers. A concurrent resume,
    * cancellation or expiry can win, so re-enter the FIFO and validate the exact batch again. */
   private async checkImageSupport(attempt: ResumeAttempt): Promise<void> {
+    const signal = attempt.response.signal;
+    const abort = () => this.dispatch({ ...attempt, imageCheck: "aborted" });
+    signal?.addEventListener("abort", abort, { once: true });
     let imageCheck: ResumeAttempt["imageCheck"];
     try {
       const modalities = await this.client.readModelInputModalities(attempt.tools.model, {
-        timeoutMs: Math.min(30_000, this.timeoutMs), signal: attempt.response.signal,
+        timeoutMs: Math.min(30_000, this.timeoutMs), signal,
       });
       const reason = modelModalityRefusal("image", modalities);
-      imageCheck = reason ? invalidRequest("unsupported_input_modality", reason) : "supported";
+      imageCheck = reason ? { unsupported: reason } : "supported";
     } catch {
-      imageCheck = protocolFailure();
+      imageCheck = "failed";
+    } finally {
+      signal?.removeEventListener("abort", abort);
     }
-    this.dispatch({ ...attempt, imageCheck });
+    // The abort listener already dispatched cancellation, including when it rejected the RPC.
+    if (!signal?.aborted) this.dispatch({ ...attempt, imageCheck });
   }
 
   private claim(attempt: ResumeAttempt): void {
@@ -292,14 +298,20 @@ export class CodexTurn {
     const results = tools.results;
     if (this.state !== "parked" || key !== this.key || this.ownerSignal.aborted || tools.owner.signal.aborted
       || (tools.conversationHash !== undefined && tools.conversationHash !== this.conversationHash)
-      || response.signal?.aborted || results.size !== this.surfacedCalls.size
-      || [...this.surfacedCalls.keys()].some(id => !results.has(id))) {
-      response.emit(mismatch());
+      || (response.signal?.aborted && imageCheck !== "aborted")
+      || results.size !== this.surfacedCalls.size || [...this.surfacedCalls.keys()].some(id => !results.has(id))) {
+      if (!response.signal?.aborted) response.emit(mismatch());
       response.resolve();
       return;
     }
-    if (imageCheck && imageCheck !== "supported") {
-      response.emit(imageCheck);
+    if (imageCheck === "failed" || imageCheck === "aborted") {
+      // Only the still-current batch can be retired. Give close() the waiting response
+      // so it settles after the child and workspace have been reaped.
+      this.active = response;
+      return this.close(true, imageCheck === "failed" ? protocolFailure() : undefined);
+    }
+    if (typeof imageCheck === "object") {
+      response.emit(invalidRequest("unsupported_input_modality", imageCheck.unsupported));
       response.resolve();
       return;
     }
