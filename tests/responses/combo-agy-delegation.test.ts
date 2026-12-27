@@ -15,6 +15,7 @@ import {
 } from "../../src/server/responses/gpt-compaction-routing";
 import { sessionLaneIdFromRequest } from "../../src/server/request-log-conversation";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
+import { createRequestExecutionBudget } from "../../src/lib/request-execution-budget";
 import {
   authorizeComboAgyWorkspaceAndSession,
   checkToolLoopQuotaSwitchToAgy,
@@ -341,6 +342,30 @@ describe("AGY tool handoff confirmation", () => {
 });
 
 describe("Phase 2: AGY inside standard Responses Combos", () => {
+  test("a delegated prompt consumes exactly one budget reservation and a denied prompt refunds it", async () => {
+    const root = makeTempDir("ocx-agy-budget-");
+    const ws = join(root, "workspace"), configDir = join(root, "config");
+    mkdirSync(ws); mkdirSync(configDir);
+    const { pool, calls } = makeFakePool();
+    const budget = createRequestExecutionBudget({ maxTotalModelSends: 1, baseSendAllowance: 1, finalRecoveryAllowance: 0, maxAlternateTargetSends: 0, maxTargetTransitions: 0 });
+    let refused = true;
+    const dispatch = () => executeComboAgyDelegation({
+      req: new Request("http://localhost/v1/responses", { method: "POST" }), body: { metadata: { cwd: ws }, input: [{ role: "user", content: "do task" }] },
+      comboId: "mix", config: makeConfig(ws), pool, configDir, ownerPrincipal: "owner", lane: undefined,
+      target: { provider: "antigravity-acp", model: "gemini-3.8-flash" }, targetRoute: { providerName: "antigravity-acp", modelId: "gemini-3.8-flash" },
+      responseModel: "combo/mix", sendBudget: budget, sendRefusal: () => refused ? new Response(null, { status: 403 }) : undefined,
+    });
+    expect(await dispatch()).toMatchObject({ ok: false, status: 403, retryable: false });
+    expect(budget.used).toBe(0);
+    expect(calls).toHaveLength(0);
+    refused = false;
+    expect(await dispatch()).toMatchObject({ ok: true });
+    expect(budget.used).toBe(1);
+    expect(calls).toHaveLength(1);
+    expect(await dispatch()).toMatchObject({ ok: false, status: 429, retryable: false });
+    expect(calls).toHaveLength(1);
+  });
+
   test.each([false, true])("live key removal refuses AGY before prompting (active follow-up: %s)", async reuse => {
     const ws = makeTempDir("ocx-agy-admission-");
     const cfg = makeConfig(ws, {
