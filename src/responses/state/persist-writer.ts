@@ -2,7 +2,9 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { atomicWriteFileAsync, chmodIfDrifted, resolveWriteTarget } from "../../config";
 import type { StoredResponseState } from "../state";
-import { snapshotOnDiskMatches, type SnapshotLoadResult } from "./snapshot-codec";
+import { noteWrittenStoreFile, StateStoreForwardFormatError } from "../../state/format-guard";
+import { refuseResponseStatePersistence } from "./persistence-mode";
+import { assertSnapshotFormatSupported, snapshotOnDiskMatches, type SnapshotLoadResult } from "./snapshot-codec";
 import { selectSnapshotEntriesWithIds, snapshotPayload } from "./snapshot-select";
 import {
   appendDeltaJournalAsync,
@@ -26,6 +28,8 @@ export interface PersistWriteParams {
   forceCompact: boolean;
   states: ReadonlyMap<string, StoredResponseState>;
   snapshotTotalBytes: number;
+  /** Largest snapshot the loader accepts. */
+  snapshotFileMaxBytes: number;
   residentEntryMaxBytes: number;
   nowMs: () => number;
   readRevision: () => number;
@@ -128,6 +132,7 @@ export class ResponseStatePersistWriter {
       forceCompact,
       states,
       snapshotTotalBytes,
+      snapshotFileMaxBytes,
       residentEntryMaxBytes,
       nowMs,
       readRevision,
@@ -136,6 +141,8 @@ export class ResponseStatePersistWriter {
     } = params;
     try {
       for (let attempt = 0; attempt < attemptLimit; attempt += 1) {
+        // A newer build sharing this home may have written these files since they were loaded.
+        assertSnapshotFormatSupported(path, snapshotFileMaxBytes);
         const revision = readRevision();
         const batchDirty = new Set(this.dirtyIds);
         const batchDeleted = new Set(this.deletedIds);
@@ -229,6 +236,7 @@ export class ResponseStatePersistWriter {
             mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
             try { chmodIfDrifted(dirname(path), 0o700); } catch { /* best-effort (e.g. Windows) */ }
             await atomicWriteFileAsync(path, payload);
+            noteWrittenStoreFile(path, payload);
             unlinkDeltaJournal(path);
             this.lastSnapshotDigest = payloadDigest;
             this.lastSnapshotBytes = payloadBytes;
@@ -253,7 +261,8 @@ export class ResponseStatePersistWriter {
         }
       }
       return "unstable";
-    } catch {
+    } catch (error) {
+      if (error instanceof StateStoreForwardFormatError) refuseResponseStatePersistence(error);
       return "failed";
     }
   }

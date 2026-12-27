@@ -38,6 +38,9 @@ import {
 import { dirname } from "node:path";
 import { chmodIfDrifted, resolveWriteTarget } from "../../config";
 import { hardenSecretPathAsync } from "../../lib/windows-secret-acl";
+import {
+  assertLeadingJsonSupported, assertStoreFormatSupported, checkOncePerFileState, parseJsonStore, readLeadingText, StateStoreForwardFormatError,
+} from "../../state/format-guard";
 import type { StoredResponseState } from "../state";
 import { serializeSnapshotEntryState } from "./snapshot-select";
 
@@ -96,6 +99,29 @@ export function deltaJournalPathForSnapshot(snapshotPath: string): string {
     return deltaJournalPathForTarget(resolveWriteTarget(snapshotPath));
   } catch {
     return `${snapshotPath}.delta.jsonl`;
+  }
+}
+
+/**
+ * Throws `StateStoreForwardFormatError` when any record of the journal is in a newer format. A newer
+ * build can add such records to a journal this build started, and replay skips what it does not know.
+ * A journal above the size replay accepts is judged by its first record. One that cannot be read counts
+ * as absent, as it does for replay.
+ */
+export function assertDeltaJournalSupported(snapshotPath: string): void {
+  const journalPath = deltaJournalPathForSnapshot(snapshotPath);
+  const id = "responses-state-delta";
+  try {
+    checkOncePerFileState(journalPath, size => {
+      const text = size > DELTA_JOURNAL_FILE_MAX_BYTES ? readLeadingText(journalPath) : readFileSync(journalPath, "utf8");
+      for (const line of text.split("\n")) {
+        if (!line) continue;
+        assertLeadingJsonSupported(id, line, "v");
+        assertStoreFormatSupported(id, (parseJsonStore(id, line) as { v?: unknown } | null | undefined)?.v);
+      }
+    });
+  } catch (error) {
+    if (error instanceof StateStoreForwardFormatError) throw error;
   }
 }
 

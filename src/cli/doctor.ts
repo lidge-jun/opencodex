@@ -1013,6 +1013,12 @@ export function formatResponseTempLines(
  * so a file a restart would re-own is never reported as garbage.
  */
 export function formatResponseSpillLines(result: ResponseSpillDirInspection): string[] {
+  if (result.formatRefusal !== undefined) {
+    return [
+      `  !!  ${result.formatRefusal}`,
+      `      Its ${result.files} spill file(s), ${mb(result.bytes)}, are kept and were not checked for orphans.`,
+    ];
+  }
   // A truncated scan saw only a prefix of the directory, so zero orphans there is
   // not a clean bill of health: the unscanned tail may still hold them.
   if (result.orphanFiles === 0 && result.truncated) {

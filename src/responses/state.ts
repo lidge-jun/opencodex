@@ -40,8 +40,8 @@ export type { ResponseSpillWriteFailureCode, ResponseSpillWriteStatus, ResponseS
 import type { ResponseSpillWriteFailureCode, ResponseSpillWriteStatus, ResponseSpillWriteFailureOrigin } from "./state/spill-failure";
 export { responseAdmissionCountersForTests } from "./state/spill-failure";
 import { admissionCounters, noteSpillWriteFailure, noteSpillWriteSuccess, resetSpillCountersForTests, spillCounters, spillWriteHealth } from "./state/spill-failure";
-import { loadSnapshotEntries, snapshotFileFingerprint, stageSnapshotEntries, type SnapshotLoadStore } from "./state/snapshot-codec";
-import { isResponseStateMemoryOnly } from "./state/persistence-mode";
+import { loadSnapshotEntries, snapshotFileFingerprint, snapshotFormatRefusal, stageSnapshotEntries, type SnapshotLoadStore } from "./state/snapshot-codec";
+import { clearResponseStateFormatRefusalForTests, isResponseStateMemoryOnly, refuseResponseStatePersistence } from "./state/persistence-mode";
 export { configureResponseStatePersistence, isResponseStateMemoryOnly, resolveResponseStatePersistence, responseStatePersistenceMode, type ResponseStatePersistenceMode } from "./state/persistence-mode";
 import { isBodyNonPersistable } from "./state/body-policy";
 export { isBodyNonPersistable, markBodyNonPersistable } from "./state/body-policy";
@@ -151,7 +151,7 @@ function deferSupersededSpill(ref: ResponseSpillRef | undefined): void {
   pendingSpillUnlinks.push(ref);
   noteDurableMutation();
   while (pendingSpillUnlinks.length > PENDING_SPILL_UNLINKS_MAX) {
-    deleteResponseSpill(pendingSpillUnlinks.shift()!);
+    releaseSpill(pendingSpillUnlinks.shift()!);
   }
 }
 
@@ -315,7 +315,7 @@ function tombstone(id: string, createdAt: number): SpillFailedResponseState {
 }
 
 function deleteOwnedSpills(entry: StoredResponseState): void {
-  if (entry.kind === "spill") deleteResponseSpill(entry.spill);
+  if (entry.kind === "spill") releaseSpill(entry.spill);
 }
 
 /** The ONLY deletion point: TTL, count, byte, and explicit deletes all route here. */
@@ -339,7 +339,7 @@ function deleteEntry(id: string, options: { deleteSpill?: boolean } = {}): void 
   }
   if (options.deleteSpill !== false && !isResponseStateMemoryOnly()) {
     deleteOwnedSpills(existing);
-    if (supersededSpill) deleteResponseSpill(supersededSpill);
+    if (supersededSpill) releaseSpill(supersededSpill);
   }
 }
 
@@ -463,6 +463,10 @@ function setResidentEntry(id: string, entry: ResidentInput): void {
     }
     // Live cold rows protect durable response IDs and count against both byte budgets.
     const staged = path ? stageSnapshotEntries(path, SNAPSHOT_FILE_MAX_BYTES, snapshotLoadStore, cutoff) : undefined;
+    if (staged?.refusal) {
+      refuseResponseStatePersistence(staged.refusal);
+      return setResidentEntry(id, entry);
+    }
     if (staged?.failed) return;
     if (staged?.fingerprint !== undefined) coldSnapshotAdmission = {
       path: staged.path, fingerprint: staged.fingerprint, bytes: staged.bytes, count: staged.entries.size,
@@ -682,6 +686,11 @@ function ensureLoaded(): boolean {
   }
   const path = snapshotPath();
   const result = loadSnapshotEntries(path, SNAPSHOT_FILE_MAX_BYTES, snapshotLoadStore);
+  if (result.refusal) {
+    // Skips the orphan sweep below: the newer snapshot may name those spill files.
+    refuseResponseStatePersistence(result.refusal);
+    return ensureLoaded();
+  }
   if (result.failed) return false;
   recoverSnapshotTemps(path);
   persistWriter.noteLoaded(
@@ -703,7 +712,7 @@ function ownedSpillFileNames(): Set<string> {
 
 /** Liveness-tick counterpart of the orphan GC in ensureLoaded; a no-op until first load. */
 export function sweepOrphanedResponseSpills(): number {
-  if (isResponseStateMemoryOnly() || !loaded) return 0;
+  if (!loaded || !diskStateWritable()) return 0;
   try {
     return sweepOrphanedResponseSpillsPeriodically(ownedSpillFileNames()).removed;
   } catch {
@@ -718,6 +727,7 @@ function writeBoundedSnapshot(path: string, attemptLimit: number, forceCompact: 
     forceCompact,
     states,
     snapshotTotalBytes: snapshotTotalBytes(),
+    snapshotFileMaxBytes: SNAPSHOT_FILE_MAX_BYTES,
     residentEntryMaxBytes: SNAPSHOT_ENTRY_MAX_BYTES,
     nowMs: now,
     readRevision: () => durableRevision,
@@ -735,9 +745,21 @@ function writeBoundedSnapshot(path: string, attemptLimit: number, forceCompact: 
 
 function drainPendingSpillUnlinks(): void {
   while (pendingSpillUnlinks.length > 0) {
-    const ref = pendingSpillUnlinks.shift()!;
-    deleteResponseSpill(ref);
+    releaseSpill(pendingSpillUnlinks.shift()!);
   }
+}
+
+/** Whether files on disk may still be changed. A snapshot a newer build has written since ends that. */
+function diskStateWritable(): boolean {
+  if (isResponseStateMemoryOnly()) return false;
+  const refusal = snapshotFormatRefusal(snapshotPath(), SNAPSHOT_FILE_MAX_BYTES);
+  if (refusal) refuseResponseStatePersistence(refusal);
+  return !refusal;
+}
+
+/** Delete a spill file that was part of the durable state, unless a newer snapshot may name it. */
+function releaseSpill(ref: ResponseSpillRef): void {
+  if (diskStateWritable()) deleteResponseSpill(ref);
 }
 
 function snapshotDebounceMs(): number {
@@ -863,7 +885,7 @@ function enforceSpilledResponseBudget(requiredHeadroomBytes?: number): number {
   while (spilledBytes > spillByteCap() - headroom && pendingSpillUnlinks.length > 0) {
     const ref = pendingSpillUnlinks.shift()!;
     spilledBytes -= ref.payloadBytes;
-    deleteResponseSpill(ref);
+    releaseSpill(ref);
     if (admission) spillCounters.headroomEvictions += 1;
     if (!feasible()) return before - spilledBytes;
   }
@@ -1206,7 +1228,8 @@ export function inspectResponseSpillStorage(): ResponseSpillDirInspection {
   for (const name of snapshotReferencedSpillFileNames(snapshotPath(), SNAPSHOT_FILE_MAX_BYTES)) {
     referenced.add(name);
   }
-  return inspectResponseSpillDir(referenced);
+  const refusal = snapshotFormatRefusal(snapshotPath(), SNAPSHOT_FILE_MAX_BYTES);
+  return { ...inspectResponseSpillDir(referenced), ...(refusal ? { formatRefusal: refusal.message } : {}) };
 }
 
 /**
@@ -1326,6 +1349,7 @@ export function clearResponseStateMemoryForTests(): void {
   persistWriter.reset();
   loaded = false;
   coldSnapshotAdmission = undefined;
+  clearResponseStateFormatRefusalForTests();
 }
 
 export function clearResponseStateForTests(): void {

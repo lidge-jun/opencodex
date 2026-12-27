@@ -4245,6 +4245,8 @@
 1	a served row without capability metadata gains none
 1	a served vision/reasoning row keeps its capabilities through Pi and OpenCode exports
 1	a server for another home started after the last one stopped inherits no holds
+1	a server started by the launcher serves, is inspected and stops without changing newer stores
+1	a server started the way a service starts it does not change newer stores
 1	a server that started on an unreadable config refuses pool sends, and its binding ends with the lifecycle
 1	a service start refused for invalid client state is paced too
 1	a session revoked by a plan change needs sign-in, names the code and keeps the last plan
@@ -10199,6 +10201,7 @@
 1	status reports the Child runtime's ready connection generation and omits it whenever it is unknown
 1	status reports the refusal ocx start would meet now, with the start error's own text
 1	status validates stored plans for every provider without exposing private proof
+1	status, tray, service and doctor leave newer stores byte for byte alone
 1	stay-out exit code is opt-in for new wrappers, preserving legacy services
 1	stays silent for a non-string baseUrl (control: unchanged pre-existing behavior)
 5	stderr %j is a %s route outcome
@@ -28404,6 +28407,15 @@
 # anySignal
 1	aborts as soon as any input aborts
 1	cleanup detaches from a parent signal that never aborts
+# api-key-budgets
+1	a newer store is neither read as empty nor written
+1	a newer version that exists only in the WAL is refused, and the WAL is not checkpointed
+1	a store upgraded while it is being opened keeps the tables this build would rebuild
+1	a store upgraded while it is open is not written, read or checkpointed from then on
+# api-key-cooldowns
+1	a file that turned newer after it was loaded is kept, and pending holds land once it is current again
+1	a newer file is neither read nor replaced, and shutdown does not wait for it
+1	a newer file that is not one JSON value is kept as well
 # apiKeys config compatibility
 1	a credential salvaged from bad metadata survives a later save
 1	a dropped key is never described as still working
@@ -32501,6 +32513,13 @@
 1	uses official JSON contract for pool and main refresh
 1	uses same auth.openai.com endpoint as chatgpt.ts
 1	uses same client_id as chatgpt.ts
+# codex-affinity
+1	a database upgraded during a lease is not checkpointed when the lease ends
+1	a database upgraded while a lease opens it is refused, and the WAL is not checkpointed
+1	a database upgraded while the lease holds it open is not read from then on
+1	a database upgraded while the lease holds it open is not written from then on
+1	a newer database is neither cleared nor written by a lease
+1	a newer version that exists only in the WAL is refused, and the WAL is not checkpointed
 # codex-app-server 0-turn live stdio usage probe
 1	executes 0-turn initialize -> account/read -> account/rateLimits/read and merges update notification
 1	returns needs_login when account/read reports requiresOpenaiAuth with null account
@@ -32749,6 +32768,13 @@
 1	needsReauth mark/check/clear lifecycle
 # codex-catalog golden (pure buildCatalogEntries oracle)
 1	native + routed build is stable for a fixed input set
+# codex-coordinator
+1	a WAL left without its index is read as well
+1	a database upgraded after a commit is not checkpointed by the close that follows
+1	a database upgraded while it is being opened is refused, and the WAL is not checkpointed
+1	a newer database is refused before anything opens it for writing
+1	a newer version that exists only in the WAL is refused, and the WAL is not checkpointed
+1	reading the version keeps the lock of a write this process has open
 # codex-home-sandbox in this process
 1	this file's own Codex home is proven owned on the branch in effect
 # codex-home-sandbox without the preload
@@ -32811,6 +32837,10 @@
 1	nested removal retains the outer preimage after an owned publication
 1	profile removal refusal rolls back published config
 1	recovery: store retry refuses newer in-place peer bytes and keeps the journal
+# codex-reset-credit-journal
+1	a journal that turned newer while the request ran is not replaced by the settlement
+1	a newer journal is not replaced and no credit is spent
+1	a newer journal that is not one JSON value is refused as well
 # codex-rs compat surface (260707)
 14	`${outputType}: $name`
 2	`${outputType}: mixed image output preserves order, caller input and raw body`
@@ -55412,6 +55442,15 @@
 1	tool_search_call gets the prefix the request serializer accepts
 1	two items with an unusable output_index do not collide on one id
 1	uses output_index when backfilling output_item.done id
+# responses-state
+4	"a delta journal with a newer " + name + " is kept, although a save would remove it"
+1	a connection-owned response admitted before the first load refuses it too
+1	a newer snapshot is neither read nor replaced, and its spill files stay
+1	a snapshot that turned newer after it was loaded is not replaced by the next save
+1	a snapshot that turned newer after it was loaded keeps its spill files through the sweep
+1	doctor reports the newer snapshot instead of calling its spill files reclaimable
+1	eviction keeps the spill files of a snapshot that turned newer after it was loaded
+1	the save check finds a newer minimum reader however the file spells it
 # responses-state incremental delta journal and bounded compaction (#10282)
 1	a stale delta journal whose base digest does not match responses-state.json is ignored
 1	active mutations over a large snapshot append small deltas without rewriting responses-state.json
@@ -61703,6 +61742,13 @@
 5	accepts %s
 1	another command's synopsis does not count
 7	rejects %s
+# the version in the store decides
+1	a database on a Windows network share gets an address SQLite accepts
+1	a file is judged by its leading version, a later version field, or its minimum reader
+1	a file that replaces the one just read or written is not taken for it, even at the same length
+1	a file that was accepted once is checked again after it changed
+1	a manifest that names a later format or an unknown store does not stop a current store
+1	a manifest that names the current format does not let a newer store through
 # the warm-up budget is derived, not chosen
 1	the hook gets the spawn budget and the child gets what teardown and reap leave
 # the warmed graph is read from the child, not named by hand
@@ -61756,6 +61802,10 @@
 1	a valid NESTED signature counts as signed and gets no competing sentinel
 1	the FIRST functionCall gets the sentinel even when a later sibling is signed
 1	the Vertex transport-prefixed model id is recognised as Gemini
+# thought-signature-replay
+1	a newer store is neither read nor replaced, and signatures still replay from memory
+1	a newer store that is not one JSON value is kept as well
+1	a store that turned newer after it was loaded is not replaced by the next save
 # thread-limit-preserving v1/v2 transition
 1	ambiguous duplicate definitions are rejected before mutation
 1	explicit logical limit overrides both stored values
