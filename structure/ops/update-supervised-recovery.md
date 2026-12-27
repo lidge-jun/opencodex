@@ -80,7 +80,8 @@ proxy decides whether that backup is still needed.
   unproven update, and the new one.
 - **State formats.** The staged version must be able to read the data of the active home. The check is
   in `src/update/state-compatibility.mjs` and follows the
-  [update contract](../state-formats.md#update-contract). It runs before any code of the staged version
+  [update contract](../state-formats.md#update-contract). A data store added after the contract
+  that the staged version does not know stops the swap only past format 1. The check runs before any code of the staged version
   and before a rename. A refusal is the `compatibility` phase: the stage is removed, the live package
   and the home are unchanged, the stopped proxy is recovered, and the output names the stores and
   formats without offering an install command.
