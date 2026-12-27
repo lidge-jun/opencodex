@@ -1414,6 +1414,16 @@ describe("audit hardening guards", () => {
     expect(first.sessionId).toBeTruthy();
 
     // Live follow-up narrowing to plan must call set_config_option(mode="plan") before prompting.
+    const wrongModel = await pool.runTurn(
+      { task: "Must not switch retained model", workspace: ws, sessionId: first.sessionId, model: "gemini-4-neon" },
+      { config: cfg, configDir },
+    );
+    expect(wrongModel.diagnostics).toMatchObject({ code: "agy_session_model_mismatch", doNotRetry: true });
+    const unknownSession = await pool.runTurn(
+      { task: "Must not start a different session", workspace: ws, sessionId: "missing-session" },
+      { config: cfg, configDir },
+    );
+    expect(unknownSession.diagnostics).toMatchObject({ code: "session_not_found", doNotRetry: true });
     const follow = await pool.runTurn(
       { task: "Followup plan", workspace: ws, sessionId: first.sessionId, mode: "plan", keepSession: true },
       { config: cfg, configDir },

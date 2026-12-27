@@ -1248,6 +1248,9 @@ export function createAgyDelegationSessionPool(poolOptions: {
     }
 
     const existing = rawRequest.sessionId ? sessions.get(rawRequest.sessionId) : undefined;
+    if (rawRequest.sessionId && !existing) {
+      return failResult(startedAt, "invalid_request", "session_not_found", "The requested Antigravity delegation session is no longer available.", { retryable: false, doNotRetry: true });
+    }
     const reusingSession = Boolean(existing);
     if (existing) {
       if (existing.workspacePath !== ws.workspacePath) {
@@ -1258,6 +1261,9 @@ export function createAgyDelegationSessionPool(poolOptions: {
           "Follow-up task workspace does not match the existing Antigravity delegation session.",
           { sessionId: existing.delegationSessionId, executionMode: effectiveMode },
         );
+      }
+      if (request.model !== undefined && request.model !== existing.model) {
+        return failResult(startedAt, "invalid_request", "agy_session_model_mismatch", "The requested model does not match the retained Antigravity session.", { sessionId: existing.delegationSessionId, retryable: false, doNotRetry: true });
       }
       if (existing.inFlight) {
         return failResult(
