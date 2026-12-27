@@ -313,6 +313,8 @@ function providerEditorCandidate(
     else provider.autoReviewModelOverrides = normalized.autoReviewModelOverrides;
     if (normalized.modelCapabilities === undefined) delete provider.modelCapabilities;
     else provider.modelCapabilities = normalized.modelCapabilities;
+    if (normalized.githubCopilotHost === undefined) delete provider.githubCopilotHost;
+    else provider.githubCopilotHost = normalized.githubCopilotHost;
   }
   return { ok: true, config: candidate, removedProviders };
 }
@@ -396,7 +398,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       requestPacing: p.requestPacing,
       models: p.models ?? [],
       contextWindow: p.contextWindow, inferContextWindow: p.inferContextWindow,
-      modelContextWindows: p.modelContextWindows, modelContextTiers: p.modelContextTiers,
+      modelContextWindows: p.modelContextWindows, modelContextTiers: p.modelContextTiers, githubCopilotHost: p.githubCopilotHost,
       modelCapabilities: p.modelCapabilities, modelCapabilityProbes: p.modelCapabilityProbes,
       pinnedReasoningEffort: p.pinnedReasoningEffort, modelPinnedReasoningEfforts: p.modelPinnedReasoningEfforts,
       modelAutoCompactTokenLimits: p.modelAutoCompactTokenLimits, modelSupportsServiceTier: p.modelSupportsServiceTier,

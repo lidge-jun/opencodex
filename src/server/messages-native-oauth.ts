@@ -115,6 +115,8 @@ export interface NativeOAuthBindingOptions {
   /** Selection captured before asynchronous refusal classification or throttle wait. */
   expectedRecoverySelection?: Selection | null;
   expectedRecoveryRouteDecision?: AnthropicRouteDecision | null;
+  /** Keep the conversation's existing eligible affinity on a single-request sibling detour. */
+  preserveSessionAffinity?: boolean;
 }
 
 /** Compatibility entrypoint: the original instance only. */
@@ -185,6 +187,7 @@ export async function resolveNativeOAuthBindingForInstance(
         reason: accountId === proposed.accountId ? proposed.reason : undefined,
         rotationTurnTaken: placing,
         expectedCredentialGeneration: candidate.generation,
+        preserveSessionAffinity: options.preserveSessionAffinity === true,
       })) continue;
       const row = getAccountCredentialWithStatus(instance, candidate.accountId);
       if (!row || row.credential.access !== candidate.accessToken || credentialGeneration(row.credential) !== candidate.generation) continue;

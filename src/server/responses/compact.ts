@@ -176,6 +176,7 @@ import { CodexDaybreakGrantError, CodexDaybreakSelectionError } from "../../code
 import { beginDaybreakObservation } from "../../usage/daybreak-program";
 import { captureServiceTier } from "../../providers/fastwire";
 import { recordJevPacingDispatch } from "./jev-quota-pacing-apply";
+import { jevPacingHistoryActive } from "../../combos/jev-quota-pacing-history";
 import { parseFastOnlyRowId } from "../fast-row";
 import { captureOpenAiVirtualWirePolicy, resolveOpenAiCompactModel } from "../../providers/openai-virtual-models";
 import {
@@ -247,7 +248,7 @@ import {
 } from "./core";
 import { fetchWithHeaderTimeout, providerFetch, safeHostLabel, safeOriginLabel, sendWithConnectionPolicy } from "./fetch-helpers";
 import { requestPacingOverloadResponse } from "./pacing-overload";
-import { codexPoolAccountEgressRoute, shouldRetryCodexPoolAccountQuota, shouldRetryCodexPoolAccountTransient } from "./core-codex-account";
+import { bindCodexRescuingAccount, codexPoolAccountEgressRoute, shouldRetryCodexPoolAccountQuota, shouldRetryCodexPoolAccountTransient } from "./core-codex-account";
 import { mapCodexAuthContextErrorToResponse } from "./codex-auth-error";
 import { affinityLaneFromRequest, linkRequestSessionLane, reasoningReplayConversationIdFromResponsesRequest, sessionIdHeaderFromRequest, sessionLaneIdFromRequest } from "../request-log-conversation";
 import { recallComboForLane } from "./combo-session-recall";
@@ -973,9 +974,12 @@ async function handleResponsesCompactInTurn(
             receipt?.onDispatch?.();
             beginDaybreakObservation(logCtx, requestedBlue);
           },
-          onWireSend: config.autoSpeed?.enabled ? event => recordJevPacingDispatch(config,
-            { provider: sendProvider, modelId: route.modelId, sentModel: "serviceTier" in event ? event.model : serializedCompactModel }, sendAuthCtx,
-            "serviceTier" in event ? event.serviceTier : compactTier(event.body)) : undefined,
+          onWireSend: event => {
+            if (!config.autoSpeed?.enabled && !jevPacingHistoryActive()) return;
+            recordJevPacingDispatch(config,
+              { provider: sendProvider, modelId: route.modelId, sentModel: "serviceTier" in event ? event.model : serializedCompactModel }, sendAuthCtx,
+              "serviceTier" in event ? event.serviceTier : compactTier(event.body));
+          },
         }),
         // Every credential-bearing forward send gets manual redirects, not only
         // pool sends: direct mode carries the caller's credential too (#914).
@@ -1234,7 +1238,8 @@ async function handleResponsesCompactInTurn(
       && !await hasUpstreamReplayRefusal(upstream, req.signal, { requireCompleteBody: true })
       && !req.signal.aborted
     ) {
-      const recovery = upstream.status === 402 ? "oauth-account-402" : upstream.status === 403 ? "oauth-account-403" : "oauth-account-429";
+      const firstStatus = upstream.status;
+      const recovery = firstStatus === 402 ? "oauth-account-402" : firstStatus === 403 ? "oauth-account-403" : "oauth-account-429";
       sealCredentialRefusal(logCtx, upstream.status, recovery);
       const firstRetryAfter = upstream.headers.get("retry-after");
       const firstResetAt = [
@@ -1335,6 +1340,15 @@ async function handleResponsesCompactInTurn(
           releaseCodexAuthContextProbeLease(alternate.authCtx);
         }
         if (preserveConfiguredRefusal && upstream !== rejected) await recordMove();
+        if (upstream !== rejected) {
+          bindCodexRescuingAccount({
+            firstAuthCtx: authCtx,
+            retryAuthCtx: alternate.authCtx,
+            outcomeStatus: firstStatus,
+            succeeded: upstream.ok,
+            modelId: selectedModelId,
+          });
+        }
       }
     }
     // A transient 5xx that survived the same-account ladder above (#6969). The regular path moves

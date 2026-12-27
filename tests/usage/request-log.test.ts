@@ -44,7 +44,7 @@ import { join } from "node:path";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { log } from "../helpers/request-log-entry";
-import { decodeRequestLogCursor, selectRequestLogPoll } from "../../src/server/request-log-cursor";
+import { decodeRequestLogCursor, requestLogRowDigest, selectRequestLogPoll } from "../../src/server/request-log-cursor";
 
 async function* replayAdapterEvents(events: AdapterEvent[]): AsyncGenerator<AdapterEvent> {
   for (const event of events) yield event;
@@ -2052,17 +2052,19 @@ describe("request log snapshot cursor", () => {
       .toBe(true);
   });
 
-  test("a full-window rollover resets; a stale fingerprint cannot suppress current rows", () => {
+  test("a full-window rollover sends only the new row; a stale fingerprint cannot suppress current rows", () => {
     const rows = Array.from({ length: 2000 }, (_, index) => log({ requestId: `row-${index}`, timestamp: 2000 - index }));
     const initial = selectRequestLogPoll(rows, query, null, epoch);
     const cursor = decodeRequestLogCursor(initial.cursor);
     expect(cursor).toMatchObject({ v: 2, n: 2000 });
-    rows.shift();
+    const evicted = [requestLogRowDigest(rows.shift()!)];
     rows.push(log({ requestId: "new", timestamp: 0 }));
+    expect(selectRequestLogPoll(rows, query, cursor, epoch, { evicted })).toMatchObject({ logs: rows.slice(-1), reset: false });
+    // Nothing accounts for the row that left, so the whole window is due.
     expect(selectRequestLogPoll(rows, query, cursor, epoch)).toMatchObject({ logs: rows, reset: true });
     const payload = JSON.parse(Buffer.from(initial.cursor, "base64url").toString());
     const stale = decodeRequestLogCursor(encode({ ...payload, h: "0".repeat(64) }));
     expect(stale).not.toBeNull();
-    expect(selectRequestLogPoll(rows, query, stale, epoch)).toMatchObject({ logs: rows, reset: true });
+    expect(selectRequestLogPoll(rows, query, stale, epoch, { evicted })).toMatchObject({ logs: rows, reset: true });
   });
 });

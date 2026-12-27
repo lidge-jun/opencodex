@@ -337,11 +337,13 @@ enqueued text counters, upstream generation counters and timestamps; no message 
 `requestId` filters both the completed rows and the active snapshots; queries narrowed by another
 row selector (`provider`, `model`, `account`, `conversation`, `status` or `protocolMode`) omit
 `active` entries rather than widening past their filter. Without a cursor it returns the full
-filtered window. A valid unchanged prefix returns only appended rows; `reset: true` replaces
-the client window after edits, eviction, query changes or restart. Invalid cursors return HTTP 400 with
+filtered window. With a valid cursor it returns only the rows logged since. Append them and keep the
+newest `limit` rows, because new rows can push older ones out of the window. `reset: true` replaces
+the client window after edits, memory eviction, price changes, query changes, a restart, or new rows that
+replaced the whole window. Without `limit`, any row leaving the window resets it. Invalid cursors return HTTP 400 with
 `error.code: "invalid_cursor"`. Authentication is unchanged. The dashboard falls back to full snapshots
-for older servers. This reduces response bytes for stable windows; server projection remains bounded
-by the current window size. Logs and request-history responses omit `usage.providerCredits` on
+for older servers. Each poll still fingerprints every row of the current window, so server work stays
+bounded by its size. Logs and request-history responses omit `usage.providerCredits` on
 requests and attempts with an invalid or incomplete credit reading. A measured zero is returned as `0`.
 
 A successful `/api/logs` (and request-history) `displayMetrics.cost.estimate` may carry an optional
@@ -619,9 +621,12 @@ This adds exact range selection and existing cost estimates; it does not add hou
 or offline reporting.
 
 The runtime ledger is append-only. Replacing or truncating it, or changing local pricing/time-zone
-inputs, triggers a complete rebuild. If you manually edit an older row in place while the proxy is
-running, restart the proxy (or replace the file) before relying on the new total; incremental refreshes
-verify the append boundary, not every previously aggregated byte.
+inputs, triggers a complete rebuild. The proxy keeps the unfiltered totals in
+`~/.opencodex/usage-totals-cache.json`, so the first report after a restart reads only the rows added
+since they were saved. That file is private to your user and can be deleted at any time. If you manually edit an older row
+in place, replace the ledger file, or stop the proxy and delete `usage-totals-cache.json`, before relying on
+the new total. A restart alone is not enough: refreshes verify the append boundary, not every previously
+aggregated byte.
 
 The response still includes `historyTruncated`, `truncatedPrefixBytes`, `entriesTruncated`, and
 `entriesDropped` so older clients can consume the same wire shape. A successful whole-ledger scan
@@ -1183,6 +1188,11 @@ credits by expiry, soonest first, with credits that have no expiry last, and pre
 earliest eligible one. With a verified inventory that has no credit IDs, the dialog confirms a server-chosen credit on `/consume-confirmed`.
 An admin token can inspect the same inventory with `ocx account reset-credits main --json`, but cannot authorize any of the three consume POSTs.
 Keep the same UUIDv4 and credit ID when retrying an uncertain result.
+
+Codex reset credits, Claude reset grants and Grok reset coupons show their expiry the same way
+in the dashboard. A live countdown gives the time left in at most two units, for example
+"2 hr 59 min", and counts seconds in the final minute. After the expiry passes, the line shows
+the expiry date as expired.
 
 After a confirmed manual `reset`, OpenCodex checks fresh usage for that same account
 and can reconcile its eligible pre-existing shared reset-derived cooldown immediately.

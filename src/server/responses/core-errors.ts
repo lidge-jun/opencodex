@@ -15,6 +15,14 @@ import {
 import { comboCooldownRetryAfterSeconds, NoAvailableComboTargetsError } from "../../combos";
 import type { AgentTaskRecoveryFailureReason } from "./agent-task-recovery";
 import type { AnthropicLimitWindow } from "../../oauth/anthropic-routing-score";
+import { AnthropicAccountCooldownError } from "../../oauth/anthropic-routing";
+import {
+  OAuthAccountPausedError,
+  OAuthLoginRequiredError,
+  publicOAuthAuthenticationErrorMessage,
+  publicOAuthErrorPresentation,
+} from "../../oauth";
+import type { AdapterEvent } from "../../types";
 import { anthropicUsageLimitHeaders } from "../anthropic-rate-limit-headers";
 
 /**
@@ -288,6 +296,91 @@ export function anthropicPoolCooldownResponse(
   const response = formatErrorResponse(429, "rate_limit_error", refusal.retryableMessage,
     refusal.retryAfterSeconds === null ? undefined : { retryAfter: String(refusal.retryAfterSeconds) });
   return refusal.usageLimit === null ? markProxyError(response) : markProxyQuotaExhaustion(response);
+}
+
+export type LocalOAuthPoolRefusal =
+  | OAuthAccountPausedError
+  | OAuthLoginRequiredError
+  | AnthropicAccountCooldownError;
+
+export function isLocalOAuthPoolRefusal(error: unknown): error is LocalOAuthPoolRefusal {
+  return error instanceof OAuthAccountPausedError
+    || error instanceof OAuthLoginRequiredError
+    || error instanceof AnthropicAccountCooldownError;
+}
+
+/**
+ * Shared local OAuth / Anthropic pool refusal response builder.
+ * Preserves typed 403 pause, 401 sign-in, and 429 cooldown/usage-limit refusals
+ * across adapter dispatch and hosted sidecar loops without misreporting them as 502.
+ */
+export function localOAuthPoolRefusalResponse(
+  error: unknown,
+  options: { comboAttempt?: boolean; logCtx?: { errorCode?: string } } = {},
+): Response | undefined {
+  if (error instanceof OAuthAccountPausedError) {
+    return markProxyError(
+      formatErrorResponse(403, "permission_error", publicOAuthAuthenticationErrorMessage(error)),
+      publicOAuthErrorPresentation(error),
+    );
+  }
+  if (error instanceof OAuthLoginRequiredError) {
+    return markProxyError(
+      formatErrorResponse(401, "authentication_error", publicOAuthAuthenticationErrorMessage(error)),
+      publicOAuthErrorPresentation(error),
+    );
+  }
+  if (error instanceof AnthropicAccountCooldownError) {
+    return anthropicPoolCooldownResponse(error, options);
+  }
+  return undefined;
+}
+
+/** In-stream error event equivalent of {@link localOAuthPoolRefusalResponse} after SSE headers commit. */
+export function localOAuthPoolRefusalEvent(
+  error: unknown,
+  options: { comboAttempt?: boolean; logCtx?: { errorCode?: string } } = {},
+): Extract<AdapterEvent, { type: "error" }> | undefined {
+  if (error instanceof OAuthAccountPausedError) {
+    return {
+      type: "error",
+      status: 403,
+      errorType: "permission_error",
+      message: publicOAuthAuthenticationErrorMessage(error),
+      retryable: false,
+    };
+  }
+  if (error instanceof OAuthLoginRequiredError) {
+    return {
+      type: "error",
+      status: 401,
+      errorType: "authentication_error",
+      message: publicOAuthAuthenticationErrorMessage(error),
+      retryable: false,
+    };
+  }
+  if (error instanceof AnthropicAccountCooldownError) {
+    if (error.usageLimit !== null && !options.comboAttempt) {
+      if (options.logCtx) options.logCtx.errorCode = "usage_limit_reached";
+      return {
+        type: "error",
+        status: 429,
+        errorType: "usage_limit_reached",
+        code: "usage_limit_reached",
+        message: error.message,
+        retryable: false,
+      };
+    }
+    return {
+      type: "error",
+      status: 429,
+      errorType: "rate_limit_error",
+      code: "rate_limit_exceeded",
+      message: error.retryableMessage,
+      retryable: false,
+    };
+  }
+  return undefined;
 }
 
 

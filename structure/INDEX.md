@@ -57,6 +57,7 @@ The wire surfaces a client actually talks to.
 | [`transports/response-citations.md`](transports/response-citations.md) | OpenAI-operated outbound citation repair and generated JSON/SSE annotation titles. |
 | [`transports/max-output-completion.md`](transports/max-output-completion.md) | Default-off translated Responses text-only token-limit completion and exclusions. |
 | [`transports/responses.md`](transports/responses.md) | The Responses HTTP/SSE endpoint, dispatch, credential and upload boundaries, and core module ownership. |
+| [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md) | Global memory-only persistence mode and incremental continuation state persistence. |
 | [`transports/native-reasoning-retention.md`](transports/native-reasoning-retention.md) | Optional native reasoning ciphertext forwarding on model/account switches, configuration and management controls. |
 | [`transports/responses-citations.md`](transports/responses-citations.md) | Destination-gated citation repair for ordinary Responses and every native compact send. |
 | [`transports/responses-wire-shapes.md`](transports/responses-wire-shapes.md) | Mixed-wire model defaults, xAI agent-message continuation, declared-tool membership, and passthrough SSE stream shapes. |
@@ -460,7 +461,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/lib/model-identity.ts` | [`data-planes/error-detail.md`](data-planes/error-detail.md) |
 | `src/lib/response-service-tier.ts` | [`data-planes/error-detail.md`](data-planes/error-detail.md) |
 | `src/lib/sse-idle-keepalive.ts` | [`transports/streaming-health.md`](transports/streaming-health.md) |
-| `src/lib/state-store-registrations.ts` | [`transports/upload-reduction.md`](transports/upload-reduction.md) |
+| `src/lib/state-store-registrations.ts` | [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md)<br>[`transports/upload-reduction.md`](transports/upload-reduction.md) |
 | `src/lib/tool-argument-integers.ts` | [`providers-and-adapters.md`](providers-and-adapters.md) |
 | `src/lib/upstream-condition.ts` | [`data-planes/error-detail.md`](data-planes/error-detail.md) |
 | `src/lib/upstream-retry.ts` | [`data-planes/error-detail.md`](data-planes/error-detail.md)<br>[`data-planes/replay-refusals.md`](data-planes/replay-refusals.md) |
@@ -542,6 +543,15 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/responses/` | [`runtime.md`](runtime.md)<br>[`transports/byte-accounting.md`](transports/byte-accounting.md)<br>[`transports/responses.md`](transports/responses.md)<br>[`transports/native-reasoning-retention.md`](transports/native-reasoning-retention.md)<br>[`transports/responses-wire-shapes.md`](transports/responses-wire-shapes.md)<br>[`providers/anthropic-progress.md`](providers/anthropic-progress.md)<br>[`providers/anthropic-per-message-effort.md`](providers/anthropic-per-message-effort.md)<br>[`providers-and-adapters.md`](providers-and-adapters.md)<br>[`providers/kiro.md`](providers/kiro.md)<br>[`providers/xai-grok.md`](providers/xai-grok.md)<br>[`providers/chat-compat.md`](providers/chat-compat.md) |
 | `src/responses/hosted-tool-policy.ts` | [`providers/hosted-tool-denials.md`](providers/hosted-tool-denials.md) |
 | `src/responses/reasoning-replay-cache.ts` | [`transports/anthropic-thinking-recovery.md`](transports/anthropic-thinking-recovery.md) |
+| `src/responses/state.ts` | [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md) |
+| `src/responses/state/delta-journal.ts` | [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md) |
+| `src/responses/state/persist-writer.ts` | [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md) |
+| `src/responses/state/persistence-mode.ts` | [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md) |
+| `src/responses/state/snapshot-codec.ts` | [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md) |
+| `src/responses/state/snapshot-select.ts` | [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md) |
+| `src/responses/state/spill-inspect.ts` | [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md) |
+| `src/responses/state/spill-queue.ts` | [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md) |
+| `src/responses/state/temp-recovery.ts` | [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md) |
 | `src/responses/turn-membership.ts` | [`transports/response-turn-membership.md`](transports/response-turn-membership.md) |
 | `src/router.ts` | [`runtime.md`](runtime.md)<br>[`routing-policy.md`](routing-policy.md) |
 | `src/routing/` | [`catalog.md`](catalog.md)<br>[`fallback-policy.md`](fallback-policy.md) |
@@ -613,7 +623,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/server/management/quota-pool-routes.ts` | [`quota-pool.md`](quota-pool.md) |
 | `src/server/management/request-history-routes.ts` | [`request-history-index.md`](request-history-index.md) |
 | `src/server/management/session-inspector-routes.ts` | [`session-inspector.md`](session-inspector.md) |
-| `src/server/management/system-routes.ts` | [`transports/upload-reduction.md`](transports/upload-reduction.md) |
+| `src/server/management/system-routes.ts` | [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md)<br>[`transports/upload-reduction.md`](transports/upload-reduction.md) |
 | `src/server/management/telemetry-routes.ts` | [`telemetry.md`](telemetry.md) |
 | `src/server/management/usage-aggregate-cache.ts` | [`usage-client-attribution.md`](usage-client-attribution.md) |
 | `src/server/messages-native-eligibility.ts` | [`advisor.md`](advisor.md) |

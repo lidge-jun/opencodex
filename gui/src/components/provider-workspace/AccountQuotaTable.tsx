@@ -53,13 +53,13 @@ function useMinuteClock(): number {
 }
 
 function PoolBar({ label, cell, now }: { label: string; cell: PoolCell; now: number }) {
-  const t = useT();
+  const { t, locale } = useI18n();
   // Consumed share, matching QuotaBars and the Codex account cards: the bar fills as the
   // allowance is spent, so a fresh account reads 0% and an exhausted one reads 100%.
   // The tone comes from the shared helpers so this cell cannot drift from the other surfaces.
   const used = Math.round(cell.used);
   const tone = quotaBarTone(used, QUOTA_WARN_THRESHOLD);
-  const countdown = cell.resetAt === undefined ? null : formatCountdown(cell.resetAt, now);
+  const countdown = cell.resetAt === undefined ? null : formatCountdown(cell.resetAt, now, locale);
   return (
     <div className="aqt-bar" title={cell.resetAt === undefined ? undefined : new Date(cell.resetAt).toLocaleString()}>
       <span className="aqt-bar-label">{label}</span>

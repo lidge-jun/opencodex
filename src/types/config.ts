@@ -1262,6 +1262,15 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   /** Optional lossy shortening of historical native Codex images/tool text. */
   upstreamHistorySlim?: "off" | "codex";
   /**
+   * Process-wide persistence policy for the Responses continuation cache (#10241).
+   *
+   * Omitted or `"disk"` (default) persists snapshots and spill files under `$OPENCODEX_HOME`.
+   * `"memory-only"` keeps continuation state strictly in bounded RAM, skips reading or writing
+   * snapshots, spill files, and temporary copies (including on pressure, eviction, sweeps, and
+   * shutdown), and leaves pre-existing files on disk untouched. Takes effect on restart.
+   */
+  responseStatePersistence?: "disk" | "memory-only";
+  /**
    * Opt-in ceiling, in bytes, on a decompressed INBOUND data-plane request body (#3573).
    *
    * Omitted or 0 = the built-in 256 MiB default. The lever exists because a session on the
@@ -1492,6 +1501,10 @@ export interface OcxComboConfig {
   decisionTimeoutMs?: number;
   /** JEV-only advisory loaded quota evidence; off/unset leaves request bytes unchanged. */
   decisionQuotaSignals?: boolean | null;
+  /** JEV-only: offer paid API targets only after matching subscription exhaustion is confirmed. */
+  jevSubscriptionFallback?: boolean | null;
+  /** JEV-only: pick the fastest permitted speed forecast to last until every applicable reset. */
+  jevQuotaPacing?: boolean | null;
   /** Partial 0..100 tier overrides; defaults limited 70/nearlyExhausted 90. null clears. */
   decisionQuotaTiers?: import("../combos/jev-quota-config").JevQuotaTiers | null;
   /**

@@ -10,6 +10,7 @@ import {
   quotaBarTone,
 } from "../../gui/src/components/QuotaBars";
 import { quotaAutoRefreshAvailability, type AccountQuota } from "../../gui/src/codex-quota-utils";
+import { formatRemainingTime } from "../../gui/src/intl-formatters";
 import type { TFn } from "../../gui/src/i18n";
 
 /** Key-echoing translator: rows carry their key so ordering is assertable. */
@@ -286,8 +287,19 @@ describe("formatResetFuture", () => {
   const NOW = new Date(2026, 6, 17, 12, 0, 0).getTime();
 
   test("branches: minutes, hours, today, tomorrow, date, date+year, past, invalid", () => {
-    expect(formatResetFuture(NOW + 30 * 60_000, t, "en", NOW)).toBe("quota.resetsRelativeMinutes:30");
-    expect(formatResetFuture(NOW + 3 * 3_600_000, t, "en", NOW)).toBe("quota.resetsRelativeHours:3");
+    // QuotaBars resolves locale "en" via bcp47("en") -> "en-GB", whose short plural unit labels
+    // vary slightly across ICU/CLDR versions (e.g. "30 min" vs "30 mins"). Verify both exact
+    // delegation to formatRemainingTime("en-GB") and precise unrounded unit values.
+    const thirtyMin = formatRemainingTime(NOW + 30 * 60_000, "en-GB", NOW);
+    const threeHr = formatRemainingTime(NOW + 3 * 3_600_000, "en-GB", NOW);
+    const twoHrThirtyOneMin = formatRemainingTime(NOW + 2 * 3_600_000 + 31 * 60_000, "en-GB", NOW);
+    expect(thirtyMin).toMatch(/^30 mins?$/);
+    expect(threeHr).toMatch(/^3 hrs?$/);
+    expect(twoHrThirtyOneMin).toMatch(/^2 hrs? 31 mins?$/);
+    expect(formatResetFuture(NOW + 30 * 60_000, t, "en", NOW)).toBe(`quota.resetsIn:${thirtyMin}`);
+    expect(formatResetFuture(NOW + 3 * 3_600_000, t, "en", NOW)).toBe(`quota.resetsIn:${threeHr}`);
+    // Precise, not rounded up to the next hour.
+    expect(formatResetFuture(NOW + 2 * 3_600_000 + 31 * 60_000, t, "en", NOW)).toBe(`quota.resetsIn:${twoHrThirtyOneMin}`);
     // Same calendar day but past the 12h relative window → today copy.
     const lateToday = new Date(2026, 6, 17, 23, 59).getTime();
     expect(formatResetFuture(lateToday, t, "en", NOW)).toContain("quota.resetsToday");
@@ -308,6 +320,7 @@ describe("formatResetFuture", () => {
 
   test("seconds-epoch inputs are normalized to milliseconds", () => {
     const secs = Math.floor((NOW + 30 * 60_000) / 1000);
-    expect(formatResetFuture(secs, t, "en", NOW)).toBe("quota.resetsRelativeMinutes:30");
+    const thirtyMin = formatRemainingTime(NOW + 30 * 60_000, "en-GB", NOW);
+    expect(formatResetFuture(secs, t, "en", NOW)).toBe(`quota.resetsIn:${thirtyMin}`);
   });
 });

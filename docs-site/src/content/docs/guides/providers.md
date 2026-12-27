@@ -458,7 +458,20 @@ ocx logout <provider>
 | `orcarouter-oauth` | `openai-chat` | `https://api.orcarouter.ai/v1` | Browser consent and key exchange use `https://www.orcarouter.ai` with S256 PKCE. The returned user-owned `sk-orca-…` API key is stored in the existing credential store and reused until revoked. |
 | `devin` | `devin` | `https://server.codeium.com` | Experimental unofficial Cognition/Devin bridge. Login first imports the credential the installed Devin CLI already holds (`devin auth login` writes a `devin-session-token` to its own `credentials.toml`); when none is present it opens Auth0 browser sign-in and exchanges the pasted token via Cognition's `RegisterUser` for a long-lived API key. `ocx login devin-cli` remains as a deprecated alias. Models are discovered per account with `GetCascadeModelConfigs`. Account quota comes from `GetUserStatus` under one eight-second request and body deadline: dated daily and weekly windows, plus the monthly prompt and flex credit pool for a credit-billed plan or an unknown strategy with both reset dates absent when a balance field is present. Negative used credits omit the monthly window; valid zero available credits mark it exhausted. A timed-out probe keeps the last good quota. Not shown in the dashboard preset by default. Chat and usage reporting are verified against a live account across three models. |
 | `dsh-account` | `dsh-account` | `https://api.deepseek.com/anthropic` | Experimental import-first account provider reusing an installed and signed-in DeepSeek Harness (DSH) Desktop account. Reads credentials strictly read-only from `~/.dsh/.credentials.yaml` upon explicit import. Independent from DeepSeek API key billing. |
-| `github-copilot` | `openai-chat` | `https://api.githubcopilot.com` | Experimental. GitHub device flow + `copilot_internal` exchange (VS Code OAuth client). Requires an active Copilot subscription; not an official third-party API. |
+| `github-copilot` | `openai-chat` | `https://api.githubcopilot.com` | Experimental. GitHub device flow + `copilot_internal` exchange (VS Code OAuth client). Requires an active Copilot subscription; not an official third-party API. Supports GitHub Enterprise Cloud data-residency tenants through `githubCopilotHost`. |
+
+### GitHub Copilot on GitHub Enterprise Cloud with data residency
+
+The default `github.com` login flow is unchanged. For a GitHub Enterprise Cloud data-residency tenant such as `octocorp.ghe.com`, configure its bare hostname on the `github-copilot` provider before logging in:
+
+```sh
+ocx provider add github-copilot --github-copilot-host octocorp.ghe.com
+# Or, against a running proxy with an existing row:
+ocx provider edit github-copilot --github-copilot-host octocorp.ghe.com
+ocx login github-copilot
+```
+
+Accepted values are `github.com`, omitted, or one `<tenant>.ghe.com` hostname label; GitHub Enterprise Server and arbitrary hosts are rejected. Sign-in and token refresh use `https://<tenant>.ghe.com`, account and token exchange use `https://api.<tenant>.ghe.com`, and model discovery and inference use only the tenant's `copilot-api.<tenant>.ghe.com` (or `copilot-proxy.<tenant>.ghe.com`) origin returned by GitHub. An endpoint outside the configured tenant is rejected instead of silently falling back to the public Copilot endpoint, and each stored credential keeps the host it was issued for. `--github-copilot-host -` clears the setting. Changing the provider host applies to new logins; log out old accounts if you want to remove their stored credentials.
 
 Google Antigravity groups a model's complete `low` / `medium` / `high` variants into one entry with an effort selector. This includes Claude Opus and Sonnet 5.5 and future versions discovered during automatic refresh. Partial sets remain separate. Existing enabled/disabled choices carry into the grouped entry; genuinely new models still follow your New model policy. Saved suffix IDs continue to request their original tier. Grouped effort routing survives a proxy restart when model discovery is temporarily unavailable. A running Codex session may need to reload its model list after catalog refresh. Usage groups known Claude Sonnet and Opus 5.5 tier IDs under their base model, including historical tier records. Their displayed costs are derived Anthropic reference estimates, not Antigravity subscription charges.
 

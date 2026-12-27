@@ -698,10 +698,11 @@ describe("indexing does not block the proxy", () => {
     seed(3);
     await openRequestHistoryIndex();
     closeRequestHistoryIndex();
+    const unknownVersion = HISTORY_SCHEMA_VERSION + 1;
     const live = currentUsageLogRevision()!;
     const db = new Database(indexPath());
     try {
-      db.query("UPDATE schema_meta SET value = '5' WHERE key = 'schema_version'").run();
+      db.query("UPDATE schema_meta SET value = ? WHERE key = 'schema_version'").run(String(unknownVersion));
       db.query("UPDATE schema_meta SET value = ? WHERE key = 'source_dev'").run(String(BigInt(live.dev) + 17n));
       db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
     } finally {
@@ -709,14 +710,14 @@ describe("indexing does not block the proxy", () => {
     }
 
     setPersistedLedgerIdentityPlatformForTests("darwin");
-    // Unattended maintenance must keep the unknown format v5 even though it has a `history_rows` table.
+    // Unattended maintenance must keep the unknown future format even though it has a `history_rows` table.
     expect(maintainRequestHistoryIndex()).toBe("kept");
     expect(existsSync(indexPath())).toBe(true);
 
-    // Upgrade retirement must set it aside as routing-history-v5.sqlite rather than deleting it.
-    const keptV5 = join(home, "routing-history-v5.sqlite");
+    // Upgrade retirement must set it aside as routing-history-v<unknownVersion>.sqlite rather than deleting it.
+    const keptUnknown = join(home, `routing-history-v${unknownVersion}.sqlite`);
     expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toEqual(["req-2", "req-1", "req-0"]);
-    expect(existsSync(keptV5)).toBe(true);
+    expect(existsSync(keptUnknown)).toBe(true);
   });
 
   test("drifted format-3 boundary scan crosses past 2 MiB of leading and trailing invalid lines", async () => {
