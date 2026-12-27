@@ -1,0 +1,34 @@
+[package]
+name = "ocx-core-wasm"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+publish = false
+
+[lib]
+name = "ocx_core_wasm"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ocx-core-wasm-wasi"
+path = "src/bin/ocx_core_wasm_wasi.rs"
+
+[dependencies]
+ocx-protocol = { path = "../ocx-protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[profile.dev]
+# Tests inherit this profile. Avoid debug bundles and incremental state per worktree.
+debug = false
+incremental = false
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = "s"
+strip = "symbols"
+
+[lints.rust]
+unsafe_code = "forbid"
