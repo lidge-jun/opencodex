@@ -17,8 +17,6 @@ export type AgyAccountList = {
   names: string[];
   selected: string;
   canOpenTerminal: boolean;
-  /** The provider row whose settings apply. */
-  provider: string;
   strategy: AccountPoolStrategy;
   /** Accounts the next turn starts on. Absent when each conversation chooses. */
   current?: string[];

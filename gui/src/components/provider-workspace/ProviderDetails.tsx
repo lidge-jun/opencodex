@@ -305,6 +305,7 @@ export default function ProviderDetails({
     }
   }
   const clearAccountModeFocus = useCallback(() => setAccountModeFocusToken(0), []);
+  const clearAddAccountFocus = useCallback(() => setAddAccountFocusToken(0), []);
 
   const requestDeselect = useCallback(() => {
     if (settingsDirty && tab === "settings") {
@@ -488,8 +489,8 @@ export default function ProviderDetails({
             {...(onRefreshQuota ? { onRefreshQuota } : {})}
           />
         )}
-        {tab === "accounts" && authSurface === "agy-accounts" && <AgyAccounts key={JSON.stringify([targetKey, apiBase])} apiBase={apiBase} targetKey={targetKey}
-          addFocusToken={addAccountFocusToken} onAddFocused={() => setAddAccountFocusToken(0)} />}
+        {tab === "accounts" && authSurface === "agy-accounts" && <AgyAccounts key={JSON.stringify([targetKey, apiBase, item.name])} apiBase={apiBase} provider={item.name} targetKey={targetKey}
+          addFocusToken={addAccountFocusToken} onAddFocused={clearAddAccountFocus} />}
         {tab === "accounts" && authSurface !== "agy-accounts" && (
           <ProviderAuthPanel
             key={JSON.stringify([targetKey, apiBase, item.name])}

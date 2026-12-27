@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { getConfigDir } from "../config/paths";
 import { baseScopedEnv } from "../adapters/coding-agent/turn";
 import { resolveAgyBinary } from "../adapters/agy-acp/binary";
-import { profileLaunch, profileNames, profileRoot, removeProfile, requireProfileVersion, selectedName, selectProfile, signedInProfile, validProfileName } from "../adapters/agy-acp/profiles";
+import { nextProfileName, profileLaunch, profileNames, profileRoot, removeProfile, requireProfileVersion, selectedName, selectProfile, signedInProfile, validProfileName } from "../adapters/agy-acp/profiles";
 
-const usage = "Usage: ocx account agy list | add <name> | use <name|default> | remove <name>";
+const usage = "Usage: ocx account agy list | add [name] | use <name|default> | remove <name>";
 
 export function addProfile(root: string, name: string, login: (dir: string) => void): void {
   if (!validProfileName(name)) throw new Error("Use a lowercase account label starting with a letter (up to 32 letters, digits or hyphens).");
@@ -26,8 +26,9 @@ export function addProfile(root: string, name: string, login: (dir: string) => v
 
 export function cmdAgyAccount(args: string[]): number {
   if (process.platform === "win32") throw new Error("Named agy profiles currently require macOS or Linux.");
-  const [action, name] = args;
   const root = profileRoot();
+  const action = args[0];
+  const name = args[1] ?? (action === "add" ? nextProfileName(root) : undefined);
   if (action === "list" && args.length === 1) {
     const active = selectedName();
     for (const label of ["default", ...profileNames(root)]) console.log(label === active ? label + " (selected)" : label);
@@ -43,7 +44,7 @@ export function cmdAgyAccount(args: string[]): number {
     console.log("Removed " + name + " from Antigravity ACP accounts.");
     return 0;
   }
-  if (action === "add" && args.length === 2 && name) {
+  if (action === "add" && args.length <= 2 && name) {
     if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("Run account sign-in in a local interactive terminal.");
     const binary = resolveAgyBinary();
     if (!binary) throw new Error("Install the Antigravity CLI first.");

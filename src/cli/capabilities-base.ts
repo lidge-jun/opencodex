@@ -397,7 +397,7 @@ export const CAPABILITIES: readonly Capability[] = [
     command: ["account", "agy"],
     summary: "Register and select a host-local Antigravity ACP sign-in.",
     routes: [{ method: "GET", path: "/api/antigravity-acp/accounts" }, { method: "POST", path: "/api/antigravity-acp/accounts" }], flags: [], mutates: true, json: "none",
-    usage: "ocx account agy list | add <name> | use <name|default> | remove <name>",
+    usage: "ocx account agy list | add [name] | use <name|default> | remove <name>",
     details: ["List is read-only. Add opens agy's interactive login. Use sets the starting account for new ACP turns; accountPoolStrategy on the provider decides when another account serves. Remove deletes a named local profile. Removing the selected profile restores the default."],
   },
   {

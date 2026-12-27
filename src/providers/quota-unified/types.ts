@@ -56,7 +56,10 @@ export interface QuotaGroup {
 export interface UnifiedAccountQuota {
   provider: string;
   accountId: string;
-  /** A label or email the account owner recognizes, when it differs from the id. */
+  /**
+   * The account's own email or name, when the provider reports one. An email follows `privacy.maskEmails`
+   * (src/lib/privacy.ts). Antigravity CLI 1.6.4 reports none, so its accounts show their nickname.
+   */
   accountLabel?: string;
   source: QuotaSource;
   status: QuotaStatus;

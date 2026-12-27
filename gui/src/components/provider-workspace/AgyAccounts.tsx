@@ -21,8 +21,10 @@ const IDLE_POLL_MS = 60_000;
 /** A login or a first quota reading is expected any moment. */
 const WAITING_POLL_MS = 2_500;
 
-export default function AgyAccounts({ apiBase, targetKey, addFocusToken = 0, onAddFocused }: {
+export default function AgyAccounts({ apiBase, provider, targetKey, addFocusToken = 0, onAddFocused }: {
   apiBase: string;
+  /** The provider row whose strategy and quota settings this tab shows and changes. */
+  provider: string;
   targetKey?: string;
   /** A non-zero value moves focus to the add-account field once the list is shown. */
   addFocusToken?: number;
@@ -30,10 +32,11 @@ export default function AgyAccounts({ apiBase, targetKey, addFocusToken = 0, onA
   onAddFocused?: () => void;
 }) {
   const t = useT();
-  const id = useId();
+  const strategyHintId = useId();
+  const nameId = useId();
   const capture = useRenderTargetCapture(apiBase, targetKey);
-  const endpoint = apiBase + "/api/antigravity-acp/accounts";
-  const key = JSON.stringify(["agy-accounts", apiBase, targetKey]);
+  const endpoint = `${apiBase}/api/antigravity-acp/accounts?provider=${encodeURIComponent(provider)}`;
+  const key = JSON.stringify(["agy-accounts", apiBase, targetKey, provider]);
   const [name, setName] = useState("");
   const [pending, setPending] = useState("");
   const [removeName, setRemoveName] = useState("");
@@ -83,7 +86,7 @@ export default function AgyAccounts({ apiBase, targetKey, addFocusToken = 0, onA
     setReading(true);
     setError("");
     try {
-      const res = await targetFetch(capture, endpoint + "?refresh=1", { cache: "no-store" });
+      const res = await targetFetch(capture, endpoint + "&refresh=1", { cache: "no-store" });
       if (!isApiTargetCaptureCurrent(capture)) return;
       const list = res.ok ? await res.json() as AgyAccountList : null;
       if (list && changes.current === started) setClientResourceData(key, list);
@@ -107,7 +110,8 @@ export default function AgyAccounts({ apiBase, targetKey, addFocusToken = 0, onA
         if (action === "remove") refresh();
         return;
       }
-      if (action === "add") setPending(label);
+      // The server names an account added without a nickname.
+      if (action === "add") setPending((await res.json() as { pending: string }).pending);
       else {
         setClientResourceData(key, await res.json() as AgyAccountList);
         if (action === "remove") setRemoveName("");
@@ -119,13 +123,13 @@ export default function AgyAccounts({ apiBase, targetKey, addFocusToken = 0, onA
     finally { changes.current++; setBusy(false); }
   }
 
-  async function chooseStrategy(list: AgyAccountList, accountPoolStrategy: string) {
-    if (busy || accountPoolStrategy === list.strategy || !isApiTargetCaptureCurrent(capture)) return;
+  async function chooseStrategy(saved: AgyAccountList["strategy"], accountPoolStrategy: string) {
+    if (busy || accountPoolStrategy === saved || !isApiTargetCaptureCurrent(capture)) return;
     changes.current++;
     setBusy(true);
     setError("");
     try {
-      const res = await targetFetch(capture, `${apiBase}/api/providers?name=${encodeURIComponent(list.provider)}`, {
+      const res = await targetFetch(capture, `${apiBase}/api/providers?name=${encodeURIComponent(provider)}`, {
         method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accountPoolStrategy }) });
       if (!isApiTargetCaptureCurrent(capture)) return;
       if (res.ok) refresh();
@@ -134,9 +138,10 @@ export default function AgyAccounts({ apiBase, targetKey, addFocusToken = 0, onA
     finally { changes.current++; setBusy(false); }
   }
 
+  const current = new Set(data?.current);
   const label = name.trim();
-  const valid = validProfileName(label);
-  const duplicate = data?.names.includes(label);
+  const duplicate = data?.names.includes(label) === true;
+  const invalid = label !== "" && !validProfileName(label);
   const manual = error === t("agyAccounts.manual");
   return (
     <section className="pwi-auth-section">
@@ -150,15 +155,15 @@ export default function AgyAccounts({ apiBase, targetKey, addFocusToken = 0, onA
         <div className="agy-strategy">
           <div className="agy-strategy-row">
             <span className="agy-strategy-title">{t("agyAccounts.strategy")}</span>
-            <Select value={data.strategy} label={t("agyAccounts.strategy")} describedBy={id + "-strategy"} disabled={busy || !lastAttemptOk}
+            <Select value={data.strategy} label={t("agyAccounts.strategy")} describedBy={strategyHintId} disabled={busy || !lastAttemptOk}
               options={ACCOUNT_POOL_STRATEGIES.map(value => ({ value, label: t(STRATEGY_COPY[value].label) }))}
-              onChange={value => void chooseStrategy(data, value)} />
+              onChange={value => void chooseStrategy(data.strategy, value)} />
           </div>
-          <p id={id + "-strategy"} className="agy-strategy-hint">{t(STRATEGY_COPY[data.strategy].hint)}</p>
+          <p id={strategyHintId} className="agy-strategy-hint">{t(STRATEGY_COPY[data.strategy].hint)}</p>
         </div>
         <ul className="agy-cards">
           {data.accounts.map(account => (
-            <AgyAccountCard key={account.name} account={account} current={data.current?.includes(account.name) === true} now={now} actions={<>
+            <AgyAccountCard key={account.name} account={account} current={current.has(account.name)} now={now} actions={<>
               {canUseAccount(data, account) && <button type="button" className="btn btn-ghost" disabled={busy || !lastAttemptOk}
                 onClick={() => void change("use", account.name)}>{t("prov.accountSwitchTitle")}</button>}
               {account.name !== "default" && <button type="button" className="btn btn-ghost" disabled={busy || !lastAttemptOk}
@@ -178,23 +183,23 @@ export default function AgyAccounts({ apiBase, targetKey, addFocusToken = 0, onA
         )}
         <form className="agy-add" onSubmit={event => {
           event.preventDefault();
-          if (valid && !duplicate && data.canOpenTerminal && !pending && lastAttemptOk) void change("add", label);
+          if (!invalid && !duplicate && data.canOpenTerminal && !pending && lastAttemptOk) void change("add", label);
         }}>
-          <label className="agy-add-label" htmlFor={id + "-name"}>{t("agyAccounts.label")}</label>
+          <label className="agy-add-label" htmlFor={nameId}>{t("agyAccounts.label")}</label>
           <div className="agy-add-row">
-            <input ref={addInput} id={id + "-name"} className="input" value={name} maxLength={32} disabled={busy || !!pending}
+            <input ref={addInput} id={nameId} className="input" value={name} maxLength={32} disabled={busy || !!pending}
               autoCapitalize="none" autoComplete="off" spellCheck={false}
               onChange={event => { setName(event.target.value); setError(""); }} />
-            {data.canOpenTerminal && <button type="submit" className="btn btn-primary" disabled={!valid || duplicate || busy || !!pending || !lastAttemptOk}>
+            {data.canOpenTerminal && <button type="submit" className="btn btn-primary" disabled={invalid || duplicate || busy || !!pending || !lastAttemptOk}>
               {t("pws.addAccount")}
             </button>}
           </div>
         </form>
-        {!!name && (!valid || duplicate) && <p role="status">{t(duplicate ? "agyAccounts.exists" : "agyAccounts.format")}</p>}
+        {(invalid || duplicate) && <p role="status">{t(duplicate ? "agyAccounts.exists" : "agyAccounts.format")}</p>}
         {pending && <p role="status">{t("agyAccounts.pending")}</p>}
         {(!data.canOpenTerminal || error) && <div role={error && !manual ? "alert" : "status"}>
           <p>{error || t("agyAccounts.manual")}</p>
-          {(!data.canOpenTerminal || manual) && <code>ocx account agy add {valid ? label : "work"}</code>}
+          {(!data.canOpenTerminal || manual) && <code>ocx account agy add{label && !invalid && !duplicate ? " " + label : ""}</code>}
         </div>}
       </>}
     </section>

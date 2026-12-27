@@ -122,7 +122,7 @@ State-changing: no. JSON mode: `envelope`.
 
 ### `ocx account agy`
 
-Usage: `ocx account agy list | add <name> | use <name|default> | remove <name>`
+Usage: `ocx account agy list | add [name] | use <name|default> | remove <name>`
 
 Register and select a host-local Antigravity ACP sign-in.
 

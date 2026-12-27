@@ -20,16 +20,17 @@ export default function AgyAccountCard({ account, current, now, actions }: {
   const { name, quota, cooldownUntil } = account;
   const health = agyAccountHealth(account, now);
   const note = agyAccountNote(account, health);
+  const nickname = name === "default" ? t("agyAccounts.default") : name;
   const { label, tone } = AGY_HEALTH_LABELS[health];
   const wait = cooldownUntil === undefined ? null : formatRemainingTime(cooldownUntil, locale, now);
   return (
     <li className={current ? "agy-card pwi-auth-row--active" : "agy-card"} aria-current={current || undefined}>
       <div className="agy-card-head">
         <div className="agy-card-identity">
-          <span className="agy-card-name">{name === "default" ? t("agyAccounts.default") : name}</span>
+          <span className="agy-card-name">{quota.accountLabel ?? nickname}</span>
           <span className={`badge badge-${tone}`} data-health={health}>{t(label)}</span>
           {current && <strong className="agy-card-current">{t("pws.accountCurrent")}</strong>}
-          {quota.accountLabel && <span className="agy-card-label">{quota.accountLabel}</span>}
+          {quota.accountLabel && <span className="agy-card-label">{nickname}</span>}
         </div>
         <div className="pwi-auth-head-actions">{actions}</div>
       </div>
@@ -46,13 +47,12 @@ export default function AgyAccountCard({ account, current, now, actions }: {
                   const left = remainingPercent(bucket.remainingFraction);
                   const windowKey = QUOTA_WINDOW_LABELS[bucket.window];
                   const windowLabel = windowKey ? t(windowKey) : bucket.window;
-                  const leftText = t("agyAccounts.left", { pct: left });
                   return (
                     <div key={bucket.id} className="agy-quota">
                       <span className="agy-quota-window">{windowLabel}</span>
-                      <span className="agy-quota-left">{leftText}</span>
-                      <div className="bar" role="meter" aria-label={`${groupLabel}, ${windowLabel}`}
-                        aria-valuemin={0} aria-valuemax={100} aria-valuenow={left} aria-valuetext={leftText}>
+                      <span className="agy-quota-left">{t("agyAccounts.left", { pct: left })}</span>
+                      {/* The text beside it says the same, so the bar is only for the eye. */}
+                      <div className="bar" aria-hidden="true">
                         <div className={`bar-fill ${left <= LOW_PERCENT ? "bar-amber" : "bar-green"}`} style={{ "--bar-scale": left / 100 } as CSSProperties} />
                       </div>
                       <span className="agy-quota-reset">{formatResetFuture(bucket.resetAt, t, locale, now)}</span>

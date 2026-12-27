@@ -44,6 +44,15 @@ export function profileNames(root: string): string[] {
   return readdirSync(root).filter(name => validProfileName(name) && signedInProfile(join(root, name))).sort();
 }
 
+/** First free `account-N` label. The CLI's default login is the first account, so numbering starts at 2. */
+export function nextProfileName(root: string, taken: (name: string) => boolean = () => false): string {
+  for (let number = 2; ; number++) {
+    const name = "account-" + number;
+    // A signed-out directory is not listed, but it still holds its label.
+    if (!taken(name) && !lstatSync(join(root, name), { throwIfNoEntry: false })) return name;
+  }
+}
+
 const selectedFile = "agy-acp-selected-account";
 export function selectedName(config = getConfigDir()): string {
   try {

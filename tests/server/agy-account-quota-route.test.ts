@@ -32,7 +32,7 @@ afterEach(() => {
 const signedOut = { code: 1, stdout: "", stderr: "Error: Please sign in to view account usage." };
 const signedIn = { code: 0, stdout: JSON.stringify(parity.cases[0]!.stdout), stderr: "" };
 
-function client(usage: (args: string[]) => Promise<typeof signedIn>, provider: Record<string, unknown> = {}) {
+function client(usage: (args: string[]) => Promise<typeof signedIn>, provider: Record<string, unknown> = {}, openTerminal: (name: string) => Promise<void> = async () => {}) {
   const launched: string[][] = [];
   const deps: AgyUsageDeps = {
     binary: process.execPath,
@@ -46,9 +46,9 @@ function client(usage: (args: string[]) => Promise<typeof signedIn>, provider: R
   const call = async (query = "", wait?: number, body?: unknown) => {
     const url = new URL(`http://localhost:10100/api/antigravity-acp/accounts${query}`);
     const req = new Request(url, body ? { method: "POST", body: JSON.stringify(body) } : {});
-    const ctx = { req, url, principal: "gui-session", trustedLoopbackIngress: true, config: { port: 10100, providers: { "antigravity-acp": { adapter: "agy-acp", ...provider } } } };
-    const response = await handleAgyAccounts(ctx as unknown as Parameters<typeof handleAgyAccounts>[0], async () => {}, profiles, { deps, wait });
-    return { status: response.status, body: await response.json() as { names: string[]; accounts: Array<{ name: string; quota: UnifiedAccountQuota; checking?: boolean; cooldownUntil?: number }> } };
+    const ctx = { req, url, principal: "gui-session", trustedLoopbackIngress: true, config: { port: 10100, providers: { other: { adapter: "openai-chat" }, "antigravity-acp": { adapter: "agy-acp", ...provider }, second: { adapter: "agy-acp", quotaPolling: false, accountPoolStrategy: "pinned" } } } };
+    const response = await handleAgyAccounts(ctx as unknown as Parameters<typeof handleAgyAccounts>[0], openTerminal, profiles, { deps, wait });
+    return { status: response.status, body: await response.json() as { pending?: string; error?: string; names: string[]; accounts: Array<{ name: string; quota: UnifiedAccountQuota; checking?: boolean; cooldownUntil?: number }> } };
   };
   return { call, launched };
 }
@@ -101,9 +101,39 @@ test.skipIf(process.platform === "win32")("a cooldown and the account in use are
   expect(body).toMatchObject({ current: ["work", "default"] });
 });
 
+test.skipIf(process.platform === "win32")("a named provider row answers with its own strategy and polling setting", async () => {
+  const { call, launched } = client(async () => signedIn);
+  const second = await call("?provider=second");
+  expect(second.body).toMatchObject({ provider: "second", strategy: "pinned" });
+  expect(second.body.accounts.map(row => [row.quota.provider, row.quota.detail])).toEqual([["second", "polling_off"], ["second", "polling_off"]]);
+  expect(launched).toHaveLength(0);
+  expect((await call("?provider=second", undefined, { action: "use", name: "work" })).body).toMatchObject({ provider: "second", selected: "work" });
+  expect((await call()).body).toMatchObject({ provider: "antigravity-acp", strategy: "sticky-cache" });
+  for (const name of ["other", "missing", ""]) expect((await call("?provider=" + name)).status).toBe(404);
+});
+
 test.skipIf(process.platform === "win32")("polling off reads only on refresh", async () => {
   const { call, launched } = client(async () => signedIn, { quotaPolling: false });
   expect((await call()).body.accounts.map(row => row.quota.detail)).toEqual(["polling_off", "polling_off"]);
   expect(launched).toHaveLength(0);
   expect((await call("?refresh=1")).body.accounts.map(row => row.quota.status)).toEqual(["ok", "ok"]);
+});
+
+test.skipIf(process.platform !== "darwin")("an account added without a nickname gets the next free name and signs in at once", async () => {
+  mkdirSync(join(profiles, "account-3")); // Signed out: not listed, but its name is taken.
+  const opened: string[] = [];
+  let fail = false;
+  const { call } = client(async () => signedIn, {}, async name => { opened.push(name); if (fail) throw new Error("no terminal"); });
+  const add = async (body: Record<string, unknown> = {}) => { const { status, body: answer } = await call("", undefined, { action: "add", ...body }); return [status, answer.pending ?? answer.error]; };
+  expect(await add()).toEqual([202, "account-2"]);
+  // The first sign-in is still open, so a second one cannot claim the same name.
+  expect(await add({ name: "" })).toEqual([202, "account-4"]);
+  fail = true;
+  expect(await add()).toEqual([503, "terminal_unavailable"]);
+  fail = false;
+  expect(await add()).toEqual([202, "account-5"]);
+  expect(opened).toEqual(["account-2", "account-4", "account-5", "account-5"]);
+  expect(await add({ name: "home" })).toEqual([202, "home"]);
+  for (const name of ["Bad Name", 7, null]) expect(await add({ name })).toEqual([400, "invalid_request"]);
+  for (const action of ["use", "remove"]) expect((await call("", undefined, { action })).status).toBeGreaterThanOrEqual(400);
 });

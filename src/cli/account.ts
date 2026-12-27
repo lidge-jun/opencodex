@@ -49,7 +49,7 @@ const MAIN_CODEX_ID = "__main__";
 const REPLACEMENT_STYLE_OAUTH = new Set<string>();
 
 const ACCOUNT_USAGE = `Usage:
-  ocx account agy list | add <name> | use <name|default>
+  ocx account agy list | add [name] | use <name|default>
   ocx account list [provider] [--json] [--all] [--quota [--refresh]]
   ocx account history openai <pool-account-id> [--limit <1-200>] [--json]
   ocx account history openai --pool-windows [--json]

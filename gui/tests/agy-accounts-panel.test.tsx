@@ -67,7 +67,7 @@ describe("account card state", () => {
   });
   test("an account can be chosen when that changes the next turn", () => {
     const list = (patch: Partial<AgyAccountList>): AgyAccountList => ({
-      names: ["default", "work"], selected: "default", canOpenTerminal: true, provider: "antigravity-acp", strategy: "sticky-cache",
+      names: ["default", "work"], selected: "default", canOpenTerminal: true, strategy: "sticky-cache",
       current: ["default"], accounts: [], ...patch });
     const at = (name: string): AgyAccount => ({ name, quota: quota(name) });
     expect(canUseAccount(list({}), at("default"))).toBe(false);
@@ -105,7 +105,7 @@ beforeEach(() => {
   }
   sent = [];
   failPatch = false;
-  list = { names: [], selected: "default", canOpenTerminal: true, provider: "antigravity-acp", strategy: "sticky-cache", current: ["default"], accounts: [] };
+  list = { names: [], selected: "default", canOpenTerminal: true, strategy: "sticky-cache", current: ["default"], accounts: [] };
   account("default");
   Object.defineProperty(globalThis, "fetch", { configurable: true, value: async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input), method = init?.method ?? "GET";
@@ -116,7 +116,7 @@ beforeEach(() => {
       list = { ...list, strategy: body!.accountPoolStrategy as AgyAccountList["strategy"], current: undefined };
       return Response.json({ success: true });
     }
-    if (body?.action === "add") return Response.json({ pending: body.name }, { status: 202 });
+    if (body?.action === "add") return Response.json({ pending: body.name || "account-2" }, { status: 202 });
     if (body?.action === "use") list = { ...list, selected: String(body.name), current: [String(body.name)] };
     if (body?.action === "remove") {
       list = { ...list, names: list.names.filter(name => name !== body.name), accounts: list.accounts.filter(({ name }) => name !== body.name),
@@ -145,7 +145,7 @@ async function render(node: React.ReactNode) {
 let panelId = 0;
 /** Each panel gets its own target, so no test reads another one's cached list. */
 const panel = (props: { addFocusToken?: number; onAddFocused?: () => void } = {}) =>
-  render(<AgyAccounts apiBase={`http://localhost/${++panelId}`} {...props} />);
+  render(<AgyAccounts apiBase={`http://localhost/${++panelId}`} provider="google/agy two" {...props} />);
 const buttons = (scope: ParentNode = host) => Array.from(scope.querySelectorAll<HTMLButtonElement>("button"));
 const button = (label: string, scope: ParentNode = host) => buttons(scope).find(node => node.textContent === label);
 const card = (name: string) => Array.from(host.querySelectorAll<HTMLElement>(".agy-card")).find(node => node.querySelector(".agy-card-name")?.textContent === name)!;
@@ -167,23 +167,26 @@ test("a card shows the health, both model groups and what is left in each window
   expect(own.querySelector("[data-health]")?.textContent).toBe("Active");
   expect(own.textContent).toContain("Current account");
   expect(Array.from(own.querySelectorAll("h4"), node => node.textContent)).toEqual(["Gemini", "Claude & GPT"]);
-  const meters = Array.from(own.querySelectorAll("[role=meter]"));
-  expect(meters.map(node => [node.getAttribute("aria-label"), node.getAttribute("aria-valuetext")])).toEqual([
-    ["Gemini, 5-hour limit", "62% left"], ["Gemini, Weekly limit", "81% left"], ["Claude & GPT, 5-hour limit", "12% left"]]);
-  expect(meters.map(node => node.querySelector(".bar-amber") !== null)).toEqual([false, false, true]);
+  const rows = Array.from(own.querySelectorAll(".agy-quota"));
+  expect(rows.map(row => [row.closest("section")!.getAttribute("aria-label"), row.querySelector(".agy-quota-window")!.textContent, row.querySelector(".agy-quota-left")!.textContent])).toEqual([
+    ["Gemini", "5-hour limit", "62% left"], ["Gemini", "Weekly limit", "81% left"], ["Claude & GPT", "5-hour limit", "12% left"]]);
+  expect(rows.map(row => row.querySelector(".bar-amber") !== null)).toEqual([false, false, true]);
+  expect(host.querySelector("form label")?.getAttribute("for")).toBe(host.querySelector("form input")!.id);
   expect(card("work").querySelector("[data-health]")?.textContent).toBe("Cooldown");
   expect(card("work").querySelector(".agy-card-note")?.textContent).toContain("Used again in");
   expect(card("old").querySelector("[data-health]")?.textContent).toBe("Needs login");
   expect(button("Use this account", card("old"))).toBeUndefined();
   expect(button("Delete", card("old"))).toBeDefined();
-  expect(card("mail").textContent).toContain("Studio login");
+  // The account's own identity leads, with the nickname under it.
+  expect(card("Studio login").querySelector(".agy-card-label")?.textContent).toBe("mail");
+  expect(card("Studio login").querySelector('button[aria-label="Remove mail"]')).not.toBeNull();
 });
 
 test("Refresh asks the server to read every quota again", async () => {
   await panel();
   list.accounts[0]!.quota = quota("default", { stale: true });
   await press(button("Refresh"));
-  expect(sent.at(-1)?.url).toEndWith("/api/antigravity-acp/accounts?refresh=1");
+  expect(sent.at(-1)?.url).toEndWith("/api/antigravity-acp/accounts?provider=google%2Fagy%20two&refresh=1");
   expect(card("Default CLI account").querySelector("[data-health]")?.textContent).toBe("Stale");
 });
 
@@ -195,7 +198,7 @@ test("a slow Refresh cannot bring back an account deleted meanwhile", async () =
   const answer = globalThis.fetch;
   const old = structuredClone(list);
   Object.defineProperty(globalThis, "fetch", { configurable: true, writable: true, value: async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (!String(input).endsWith("?refresh=1")) return answer(input, init);
+    if (!String(input).endsWith("&refresh=1")) return answer(input, init);
     await gate;
     return Response.json(old);
   } });
@@ -218,7 +221,7 @@ test("the strategy is saved on the provider row, and an account is not offered w
   };
   await choose("Round-robin");
   expect(sent.find(request => request.method === "PATCH")).toMatchObject({ body: { accountPoolStrategy: "round-robin" } });
-  expect(sent.find(request => request.method === "PATCH")?.url).toEndWith("/api/providers?name=antigravity-acp");
+  expect(sent.find(request => request.method === "PATCH")?.url).toEndWith("/api/providers?name=google%2Fagy%20two");
   expect(host.querySelector(".agy-strategy-hint")?.textContent).toBe("Each new conversation goes to the next account.");
   expect(button("Use this account")).toBeUndefined();
   failPatch = true;
@@ -255,6 +258,35 @@ test("the panel waits for a completed login, then switches and removes accounts 
   expect(posts().at(-1)).toEqual({ action: "remove", name: "work" });
   expect(host.querySelectorAll(".agy-card")).toHaveLength(1);
   expect(host.querySelector(".agy-card.pwi-auth-row--active")?.textContent).toContain("Default CLI account");
+});
+
+test("a nickname is optional: a blank one starts the sign-in at once and the panel follows the generated name", async () => {
+  await panel();
+  const submit = () => host.querySelector<HTMLButtonElement>("button[type=submit]")!;
+  expect(host.querySelector("form label")?.textContent).toContain("Optional nickname");
+  expect(submit().disabled).toBe(false);
+  await typeLabel("Not valid");
+  expect(submit().disabled).toBe(true);
+  await typeLabel("");
+  expect(submit().disabled).toBe(false);
+  await act(async () => { host.querySelector("form")!.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event); });
+  await settle();
+  expect(sent.filter(request => request.method === "POST").map(request => request.body)).toEqual([{ action: "add", name: "" }]);
+  expect(host.textContent).toContain("Complete Google sign-in in Terminal");
+  expect(submit().disabled).toBe(true);
+  account("account-2");
+  await press(button("Refresh"));
+  expect(card("account-2")).toBeDefined();
+  expect(host.textContent).not.toContain("Complete Google sign-in in Terminal");
+  expect(submit().disabled).toBe(false);
+});
+
+test("without a terminal the command to run needs no name either", async () => {
+  list.canOpenTerminal = false;
+  await panel();
+  expect(host.querySelector("code")?.textContent).toBe("ocx account agy add");
+  await typeLabel("home");
+  expect(host.querySelector("code")?.textContent).toBe("ocx account agy add home");
 });
 
 test("an add request moves focus to the label field once", async () => {

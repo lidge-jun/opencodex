@@ -83,7 +83,9 @@ never provider text.
 - `quotaPolling: false` on the row stops automatic probes. Only an explicit refresh reads then.
 
 `GET /api/antigravity-acp/accounts` (`src/server/management/agy-account-routes.ts`) returns `accounts`, each with its `quota`.
-It waits at most three seconds for a first reading and then answers `checking`. `?refresh=1` waits for new readings. The
+It waits at most three seconds for a first reading and then answers `checking`. `?refresh=1` waits for new readings.
+`?provider=<name>` picks the provider row whose strategy, proxy and polling settings apply, because several rows can use this
+adapter. Without it the canonical row answers. The
 route stays limited to a local dashboard or admin-token caller. `GET /api/provider-quotas` carries the selected account's
 windows through `src/providers/quota/agy-acp.ts`. They are display-only, and a signed-out account removes the row.
 
@@ -131,6 +133,11 @@ wins over a cooldown, and an account without a reading, or with no quota left in
 that cannot serve, and while the strategy lets each conversation choose. **Refresh** sends `?refresh=1`. The strategy and the two
 switches in `AgyProviderSettings.tsx` (`restrictToLocalInteractive`, `quotaPolling`) are saved by `PATCH /api/providers` as
 one field each, outside the settings draft.
+
+A nickname is optional when an account is added. `nextProfileName` in `src/adapters/agy-acp/profiles.ts` picks the first free
+`account-N` from 2, and the route holds a generated name for ten minutes so two open sign-ins cannot claim the same one. A card
+shows `accountLabel` first when a reading has one. `agy usage --json` in CLI 1.6.4 reports no account identity and OpenCodex
+never reads the CLI's credentials, so Antigravity cards show the nickname.
 
 Tests: `gui/tests/agy-accounts-panel.test.tsx`, `tests/providers/provider-account-pool-selector.test.ts` with `tests/fixtures/acp-parity/account-pool-cases.json`,
 `tests/adapters/agy-acp-account-pool.test.ts`, `tests/adapters/agy-acp-usage.test.ts` with `tests/fixtures/acp-parity/agy-usage-cases.json`,

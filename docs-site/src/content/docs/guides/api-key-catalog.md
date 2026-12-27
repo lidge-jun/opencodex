@@ -1233,7 +1233,8 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
 - **Manual account selection (macOS and Linux, agy 1.5.18+):** On the machine that runs the proxy, use
   `ocx account agy add personal` and `ocx account agy add work`. Complete Google's terminal sign-in
   for each label. In the local dashboard, open **Providers → Antigravity ACP → Accounts** to select a login.
-  On macOS, enter a label and choose **Add account** to start Google sign-in in Terminal. Return to the list and select the new account.
+  On macOS, choose **Add account** to start Google sign-in in Terminal, then return to the list and select the new account.
+  The nickname is optional there and in `ocx account agy add`. Without one, OpenCodex uses the next free name, such as `account-2`.
   Choose **Delete** beside a named account and confirm to remove its local login and CLI data, or run
   `ocx account agy remove work`. Removing the selected account restores the default CLI account for new requests.
   List them with `ocx account agy list` and select one with `ocx account agy use work`.
