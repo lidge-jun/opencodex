@@ -71,7 +71,7 @@ function isPreviousTree(packageDir, version) {
 /**
  * Reverse a completed swap: live -> container/rejected, backup -> live. `mayReplacePackage` is
  * asked for the first rename only, because the authority probe itself runs from the live path.
- * The rejected tree is deleted only after the previous one, identified beforehand, is in place.
+ * The rejected tree is deleted only after the previous one is in place and identified.
  */
 export function rollbackUnhealthyUpdate({ packageDir, backup, previousVersion, mayReplacePackage, deps = {} }) {
   const { rename, sleep } = deps;
@@ -79,7 +79,9 @@ export function rollbackUnhealthyUpdate({ packageDir, backup, previousVersion, m
   const rejected = join(container, "rejected-" + randomBytes(4).toString("hex"));
   if (!isPreviousTree(backup, previousVersion)) return { ok: false, phase: "backup", error: "the backup is incomplete" };
   try {
-    renameWithRetry(rename, packageDir, rejected, () => mayReplacePackage() === true, sleep);
+    // Identified again after the authority probes, which take seconds: a healthy proxy of another home
+    // that shares this package may have started to remove the backup meanwhile.
+    renameWithRetry(rename, packageDir, rejected, () => mayReplacePackage() === true && isPreviousTree(backup, previousVersion), sleep);
   } catch (error) {
     return error?.code === "EUPDATEAUTHORITY"
       ? { ok: false, phase: "authorize", error: "the package may not be replaced right now" }
@@ -87,6 +89,10 @@ export function rollbackUnhealthyUpdate({ packageDir, backup, previousVersion, m
   }
   try {
     renameWithRetry(rename, backup, packageDir, undefined, sleep);
+    if (!isPreviousTree(packageDir, previousVersion)) {
+      renameWithRetry(rename, packageDir, backup, undefined, sleep);
+      throw new Error("the backup was removed meanwhile");
+    }
   } catch (error) {
     try {
       renameWithRetry(rename, rejected, packageDir, undefined, sleep);

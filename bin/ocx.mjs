@@ -877,8 +877,10 @@ async function runPackageManagerSelfUpdate(manager, child) {
         && currentPackageRuntimeLiveness() === "dead" && probeProxyEndpoint(bakePort, bakeHostname) === "dead";
     };
     const startInstalledVersion = () => {
-      if (trayBeforeUpdate.refreshAfterReplacement && homePolicy.authorizeMutation("tray")) {
-        guardedSpawnSync(homePolicy.authorizeMutation, "tray", process.execPath, [postUpdateLauncher, ...trayBeforeUpdate.installArgs], {
+      if (trayBeforeUpdate.refreshAfterReplacement) {
+        // After a home refusal only the tray that this updater stopped may be started again.
+        if (!homePolicy.authorizeMutation("tray")) runTrayLifecycle(postUpdateLauncher, "start", homePolicy.authorizeMutation);
+        else guardedSpawnSync(homePolicy.authorizeMutation, "tray", process.execPath, [postUpdateLauncher, ...trayBeforeUpdate.installArgs], {
           stdio: ["ignore", "inherit", "inherit"], windowsHide: true,
         });
       }

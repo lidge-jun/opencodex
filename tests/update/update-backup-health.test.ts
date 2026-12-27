@@ -217,6 +217,23 @@ describe("the previous version outlives an unproven update", () => {
       expect(existsSync(join(scopeDir, ".ocx-recovery.json"))).toBe(false);
     });
 
+    test("never trades the new tree for a backup that another proxy is removing", () => {
+      const remove = (backup: string) => rmSync(join(backup, "package.json"));
+      // Removed while the slow authority probes run, before anything moved.
+      const early = update("2.0.0");
+      expect(rollback(early, { mayReplacePackage: () => { remove(early); return true; } })).toMatchObject({ ok: false, phase: "authorize" });
+      expect(versionOf(packageDir)).toBe("2.0.0");
+      // Removed between the two renames: the new tree goes back.
+      Bun.sleepSync(2);
+      writeTree(packageDir, "1.0.0");
+      const late = update("2.0.0");
+      let count = 0;
+      const rename = (from: string, to: string) => { if (++count === 2) remove(late); renameSync(from, to); };
+      expect(rollback(late, { deps: { rename } })).toMatchObject({ ok: false, phase: "swap" });
+      expect(versionOf(packageDir)).toBe("2.0.0");
+      expect(existsSync(join(packageDir, "bin", "ocx.mjs"))).toBe(true);
+    });
+
     test("records the way back when both renames fail", () => {
       const backup = update("2.0.0");
       expect(rollback(backup, { deps: { rename: failing(2, 3) } }).phase).toBe("double-fault");

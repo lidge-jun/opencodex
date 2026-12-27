@@ -81,7 +81,7 @@ proxy decides whether that backup is still needed.
   exit because a managed proxy already serves, so this comes before anything is stopped. It stops a
   managed service through the previous version's launcher, judged by `decidePostStopUpdate`, repeats
   the check, reverses the swap and restarts the previous version. A refusal after the stop starts the
-  installed version's service again. The update exits 1 and an orchestrated outcome is `failed` with `rollbackPerformed`. Any
+  installed version's service again, except after a home refusal, which is final for the attempt. The update exits 1 and an orchestrated outcome is `failed` with `rollbackPerformed`. Any
   refusal keeps the new tree and the backup and prints where the backup is.
 
 A version that answers once and crashes later, a package-only update and a second restart by the

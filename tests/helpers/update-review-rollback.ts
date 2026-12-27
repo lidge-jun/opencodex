@@ -30,8 +30,9 @@ export const rollbackReview: UpdateReviewTable = {
   process: [],
   contracts: [
     ["src/update/update-rollback.mjs", "settleFailedStart", "guardedKill(() => true, \"own-child\", -child.pid, signal)", 1, "terminate only the process group of the start this updater spawned detached and still holds"],
-    ["src/update/update-rollback.mjs", "rollbackUnhealthyUpdate", "renameWithRetry(rename, packageDir, rejected, () => mayReplacePackage() === true, sleep)", 1, "caller reauthorizes package, owner and liveness immediately before the live tree moves"],
+    ["src/update/update-rollback.mjs", "rollbackUnhealthyUpdate", "renameWithRetry(rename, packageDir, rejected, () => mayReplacePackage() === true && isPreviousTree(backup, previousVersion), sleep)", 1, "caller reauthorizes package, owner and liveness immediately before the live tree moves"],
     ["src/update/update-rollback.mjs", "rollbackUnhealthyUpdate", "renameWithRetry(rename, backup, packageDir, undefined, sleep)", 1, "complete the authorized rollback"],
+    ["src/update/update-rollback.mjs", "rollbackUnhealthyUpdate", "renameWithRetry(rename, packageDir, backup, undefined, sleep)", 1, "take back a previous version whose removal had started, so that the new tree returns"],
     ["src/update/update-rollback.mjs", "rollbackUnhealthyUpdate", "renameWithRetry(rename, rejected, packageDir, undefined, sleep)", 1, "undo the authorized rollback when its second rename failed"],
     ["src/update/update-rollback.mjs", "rollbackUnhealthyUpdate", "ownedArtifactRm(container,", 1, "remove the rejected tree after the previous version is in place"],
   ],

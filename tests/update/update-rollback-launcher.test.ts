@@ -210,13 +210,23 @@ test.each([
 
 test("a refusal after the service was stopped starts it again on the installed version", async () => {
   // The endpoint is dead when the rollback begins, and taken when the swap is authorized.
-  const endpoints = ["dead", "foreign"];
+  const endpoints = ["dead", "foreign"], refusedTray: string[] = [];
   const taken = await rollBackManaged({ probeProxyEndpoint: () => endpoints.shift() ?? "foreign" });
   expect(taken.events).toEqual(["lease", "/scope/.ocx-backup-1/opencodex/bin/ocx.mjs stop", "release", "service", "release"]);
   expect(taken.output).toContain("not authorized");
   const locked = await rollBackManaged({ rollbackUnhealthyUpdate: () => ({ ok: false, phase: "swap", error: "locked" }) });
   expect(locked.events).toContain("service");
   expect(locked.state.childOutcome.phase).toBe("installed");
+  // A home refusal is final for this attempt: only the tray this updater stopped may come back.
+  const homes = ["same", "same", "same"] as const;
+  let reads = 0;
+  const refused = await rollBackManaged({
+    homePolicy: createUpdateServiceHomePolicy(() => ({ kind: homes[reads++] ?? "unknown" }), () => {}, false, { kind: "same" }),
+    trayBeforeUpdate: { refreshAfterReplacement: true, installArgs: ["tray", "install"] },
+    runTrayLifecycle: (_launcher: string, action: string) => { refusedTray.push(action); },
+  });
+  expect(refused.events).not.toContain("swap");
+  expect(refusedTray).toEqual(["stop", "start"]);
   // Without a live package there is nothing to start.
   const missing = await rollBackManaged({ rollbackUnhealthyUpdate: () => ({ ok: false, phase: "double-fault", error: "both renames failed" }) });
   expect(missing.events).not.toContain("service");
