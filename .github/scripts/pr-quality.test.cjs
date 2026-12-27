@@ -2,6 +2,8 @@
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
 const {
   REVIEW_READINESS_ITEMS,
   authorHasPushPermission,
@@ -83,6 +85,35 @@ describe("assessPrDescription", () => {
     const result = assessPrDescription(body);
     assert.equal(result.ok, false);
     assert.ok(result.reason === "empty" || result.reason === "thin");
+  });
+
+  it("rejects the copied S01–S22 rows alone without any checklist headings", () => {
+    const template = readFileSync(join(__dirname, "../PULL_REQUEST_TEMPLATE/port.md"), "utf8");
+    const rows = template.match(/^- \[ \] S\d{2} .+$/gm);
+    assert.equal(rows.length, 22);
+    const body = rows.join("\n");
+    assert.equal(assessPrDescription(body).ok, false);
+    assert.equal(assessPrDescription(body.replaceAll("[ ]", "[x]")).ok, false);
+    assert.equal(assessPrDescription("Small fix.\n\n" + body).ok, false);
+    const failures = collectPrQualityFailures({ baseRef: "dev", allowedBases: ["dev"], body });
+    assert.deepEqual(failures.map(failure => failure.code), ["bad_description"]);
+  });
+
+  it("ignores copied port rows without headings but preserves authored answers", () => {
+    const template = readFileSync(join(__dirname, "../PULL_REQUEST_TEMPLATE/port.md"), "utf8");
+    const rows = template.match(/^- \[ \] .+$/gm);
+    assert.equal(rows.length, 47);
+    for (const row of rows) {
+      assert.equal(assessPrDescription(row).reason, "empty", row);
+    }
+    const copied = rows.map(row => row.replace("- [ ]", "* [X]")).join("\r\n");
+    assert.equal(assessPrDescription(copied).ok, false);
+    const answers = [
+      "- [x] S07 The decoder now counts UTF-16 units when a surrogate pair straddles two input chunks.",
+      "- [x] S19 I replayed the split input against both engines and verified the same output bytes.",
+    ].join("\n");
+    assert.equal(assessPrDescription(answers).ok, true);
+    assert.equal(assessPrDescription(copied + "\n" + answers).ok, true);
   });
 
   it("does not count port checklist boxes as evidence, checked or unchecked", () => {
