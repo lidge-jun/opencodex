@@ -1,6 +1,6 @@
 /** A disabled provider inside a JEV combo: as the decision model, and as the target a session is pinned to. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { clearComboTargetCooldowns } from "../../src/combos";
+import { clearComboTargetCooldowns, coolComboTarget } from "../../src/combos";
 import { acquireSpendLedgerOwner, type SpendLedgerOwnerLease } from "../../src/lib/spend-ledger-owner";
 import type { RequestLogContext } from "../../src/server/request-log";
 import { handleResponses } from "../../src/server/responses/core";
@@ -119,5 +119,44 @@ describe("with a session pin", () => {
     models.length = 0;
     await expectRefused(await turn(config, { child, models, session: "session-new" }));
     expect(models).toEqual(["judge/judge-small"]);
+  });
+});
+
+describe("while every target of the combo cools down", () => {
+  const local = { provider: "local", model: "grok-4.7" };
+  const paid = { provider: "paid", model: "one" };
+  const cooling = (combo: Record<string, unknown>, targets: { provider: string; model: string }[]) => {
+    for (const target of targets) coolComboTarget("auto", target, { retryAfter: "120", status: 429 });
+    return {
+      port: 0, defaultProvider: "paid",
+      providers: {
+        local: { adapter: "grok-acp", baseUrl: "https://local.invalid", authMode: "key", keyOptional: true, models: ["grok-4.7"] },
+        paid: { adapter: "openai-responses", baseUrl: "https://paid.invalid/v1", authMode: "key", apiKey: "k", models: ["one"] },
+      },
+      combos: { auto: { waitForCooldownMs: 0, cooldownReprobe: { enabled: true, intervalMs: 60_000 }, targets, ...combo } },
+    } as unknown as OcxConfig;
+  };
+  const ask = (config: OcxConfig) => handleResponses(new Request("http://localhost/v1/responses", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "combo/auto", input: "hello", stream: false }),
+  }), config, log(), {});
+
+  test.each([
+    ["a disabled decision model", { strategy: "jev", decisionModel: "local/grok-4.7" }, [paid]],
+    ["a disabled first target", { strategy: "failover" }, [local, paid]],
+  ])("%s does not use up the recovery pass", async (_name, combo, targets) => {
+    const previous = process.env.OPENCODEX_GROK_ACP_BIN;
+    process.env.OPENCODEX_GROK_ACP_BIN = "/nonexistent/grok";
+    try {
+      const config = cooling(combo, targets);
+      disableInFile("grok-acp");
+      await expectRefused(await ask(config));
+      await expectRefused(await ask(config));
+      expect(sent).toEqual([]);
+      disableInFile();
+      expect((await ask(config)).status).toBe(200);
+      expect(sent).toEqual(["https://paid.invalid/v1/responses"]);
+    } finally {
+      if (previous === undefined) delete process.env.OPENCODEX_GROK_ACP_BIN; else process.env.OPENCODEX_GROK_ACP_BIN = previous;
+    }
   });
 });

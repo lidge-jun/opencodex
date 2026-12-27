@@ -43,7 +43,8 @@ stay in the catalog, so a client that saved one gets the refusal and not a diffe
 
 A JEV combo whose decision model belongs to a disabled provider refuses the turn, because its usual fallback to the
 first target would spend on a target nobody chose. A session that is already pinned keeps its target and effort. A
-refusal from a pinned target keeps the pin, so turning the provider on again continues the session where it was.
+refusal from a pinned target keeps the pin, so turning the provider on again continues the session where it was. A refusal
+that sent nothing also gives back the combo's cooldown recovery pass (`src/combos/resolve.ts`).
 
 `OCX_AGY_ACP_DELEGATION` is a separate user setting for the [Antigravity bridge](providers/antigravity-acp.md)
 and no switch reads or replaces it.

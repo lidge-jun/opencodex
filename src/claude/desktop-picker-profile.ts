@@ -167,6 +167,7 @@ function applyDesktopPickerProfileLocked(options: { proxyPort: number } & Deskto
     if (!Number.isInteger(options.proxyPort) || options.proxyPort < 1 || options.proxyPort > 65535) {
       return { ok: false, reason: "write_failed" };
     }
+    if (clientWriteRefusal() !== null) return { ok: false, reason: "client_writers_disabled" };
     mkdirSync(libraryPath, { recursive: true, mode: 0o700 });
     const metadata = parseMetadata(metaPath);
     if (!isValidMetadata(metadata)) return { ok: false, reason: "foreign_unreadable" };
@@ -193,6 +194,7 @@ function applyDesktopPickerProfileLocked(options: { proxyPort: number } & Deskto
     const oldState = readFileSnapshot(previousStatePath);
     const changed = !alreadySelected || !oldProfile.exists || oldProfile.content !== target;
     if (!changed) return { ok: true, changed: false, path: profile };
+    // Again, right before the first file.
     if (clientWriteRefusal() !== null) return { ok: false, reason: "client_writers_disabled" };
 
     const entries = existing

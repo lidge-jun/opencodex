@@ -163,7 +163,9 @@ test("the remaining writers refuse before they touch a file", () => {
   expect(readdirSync(claude)).toEqual([]);
   expect(writeDesktop3pConfig(10_100, [], [])).toMatchObject({ written: false, reason: "client_writers_disabled" });
   expect(applyDesktopFirstParty(config)).toMatchObject({ ok: false, reason: "client_writers_disabled" });
-  expect(applyDesktopPickerProfile({ proxyPort: 1 })).toEqual({ ok: false, reason: "client_writers_disabled" });
+  const desktop = join(root, "desktop");
+  expect(applyDesktopPickerProfile({ proxyPort: 1, env: {}, platform: "darwin", homeDir: desktop })).toEqual({ ok: false, reason: "client_writers_disabled" });
+  expect(existsSync(desktop)).toBe(false);
   expect(installCodexShim()).toMatchObject({ installed: false, refused: true });
 });
 

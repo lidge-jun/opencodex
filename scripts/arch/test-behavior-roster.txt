@@ -49382,6 +49382,7 @@
 1	a failed single-target reprobe cannot bypass the same absolute Retry-After again
 1	a provider failure replaces same-expiry reservations for every sibling
 1	a reserved pass does not make cooled targets visible to concurrent requests
+1	an unused pass can be given back, by its owner and only while it is the current one
 1	available targets prevent a reset of siblings
 1	eligibility, disabled providers, and cancellation remain enforced
 1	explicit opt-out preserves cooldowns without consuming a recovery reservation
@@ -65102,6 +65103,8 @@
 1	PATH order owns the choice between competing directories
 1	POSIX lookup is unchanged and never appends Windows extensions
 1	a same-stem .exe beats the .cmd beside it
+# while every target of the combo cools down
+2	%s does not use up the recovery pass
 # who may run Part A: the stopper's ancestry
 1	a stopper under this home's wrapper is detected; one under a plain shell is not
 # who supervises a client restart (real service diagnostics)

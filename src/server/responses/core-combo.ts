@@ -50,13 +50,12 @@ import {
   pickComboTargetWithWait,
   targetKey,
   concreteComboRequestBody,
-  isComboTargetInCooldown,
-  snapshotComboQuotaCooldowns,
+  isComboTargetInCooldown, snapshotComboQuotaCooldowns,
   comboExclusion,
   comboUnavailableDiagnostics,
   comboTargetUnavailableCause,
   noteComboSuccess,
-  settleComboReprobeSuccess,
+  settleComboReprobeSuccess, releaseUnusedComboReprobe,
   comboFailureDecision,
   advanceComboAfterFailure,
   comboFailureCooldownScope,
@@ -721,6 +720,7 @@ export async function executeComboResponses(
     if (proactive && !proactive.ok) return proactive.response;
     pendingHopCommit = proactive?.commit;
   }
+  const reprobeReservation = pick.cooldownReprobeTargets; // Later picks copy the targets, not the reservation.
   let jevDecision: JevDecision | undefined;
   let failedPinEffortDecision: JevDecision | undefined;
   const scopeRefusals: AdmissionModelDeniedError[] = []; // Scope-closed targets, for the earliest-reopening refusal.
@@ -828,7 +828,7 @@ export async function executeComboResponses(
       decision = await decide(choices.map(choice => choice.candidate), fallback);
     } catch (error) {
       if (options.abortSignal?.aborted) return clientCancelledResponse();
-      if (error instanceof DisabledProviderError) return disabledProviderResponse(error.refusal, logCtx);
+      if (error instanceof DisabledProviderError) { releaseUnusedComboReprobe(comboId, reprobeReservation); return disabledProviderResponse(error.refusal, logCtx); }
       decision = {
         backend: jevDecisionBackendFor(combo),
         ...fallback,
@@ -1705,7 +1705,8 @@ export async function executeComboResponses(
     forcedChoiceModel ??= forcedToolChoiceRefusalModel(failure.response);
     const localDeadline = failure.response.status === 504 && upstreamErrorIsLocal(childLog);
     // A real target failure ends the session pin (#7525). A kill switch is not one.
-    if (!localDeadline && !isDisabledProviderFailure(failure)) jevPin?.forget();
+    if (isDisabledProviderFailure(failure)) { if (pick.attempted.length === 1 && (logCtx.attempts ?? [attempt]).every(entry => entry.sendCount === 0)) releaseUnusedComboReprobe(comboId, reprobeReservation); }
+    else if (!localDeadline) jevPin?.forget();
     const locallyConfirmedExhaustion = isProxyQuotaExhaustion(failure.response);
     const skippedPool = attempt.sendCount === 0 && !locallyConfirmedExhaustion && isPoolPlacementRefusal(lastFailure);
     if (!quotaFailure && !replayRefusal && !skippedPool && (lastFailure.status === 429 || lastFailure.status === 402)) {
