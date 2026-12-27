@@ -31,6 +31,7 @@ export class CodexAppServerCleanupError extends Error {
 }
 
 interface ClosableClient {
+  shutdown?(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -69,7 +70,7 @@ export function registerCodexAppServerClient(client: ClosableClient, pid: number
   registerAsyncOptionalShutdownHook(
     SHUTDOWN_HOOK_KEY,
     async () => {
-      await Promise.allSettled([...activeClients].map(item => item.close()));
+      await Promise.allSettled([...activeClients].map(item => item.shutdown?.() ?? item.close()));
     },
     killAllTrackedPidsSync,
   );

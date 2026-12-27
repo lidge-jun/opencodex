@@ -63,6 +63,7 @@ import { WEB_SEARCH_TOOL_NAME } from "../../web-search/synthetic-tool";
 import { orderDevinMessagesOutput } from "../../claude/devin-output-order";
 import { unboundPoolSpendRefusalMessage } from "../workflow-refusal";
 import { claudeUsagePreflight } from "../../adapters/claude-cli/usage-admission";
+import { CodexToolDelivery } from "./codex-tool-delivery";
 import { CODEX_APP_SERVER_START_HOLD_MS, codexAppServerStartRefusal } from "./codex-app-server-refusal";
 import { claudeCliPolicyRefusal } from "../../adapters/claude-cli/delegation";
 import { markProxyError } from "../../lib/client-error-body";
@@ -298,6 +299,8 @@ export async function executeResponsesRunTurn(
   }
 
     const runTurnAbort = new AbortController();
+    const delivery = transportState.runTurnAdapter.name === "codex-app-server" && parsed.context.tools?.length
+      ? new CodexToolDelivery() : undefined;
     const cleanupRequestAbort = linkAbortSignal(runTurnAbort, req.signal);
     const cleanupOptionAbort = linkAbortSignal(runTurnAbort, options.abortSignal);
     const cleanupRunTurnAbort = (): void => { cleanupRequestAbort(); cleanupOptionAbort(); };
@@ -432,6 +435,7 @@ export async function executeResponsesRunTurn(
             inboundTransport: options.inboundTransport,
             agyAcpUnattendedHttpTurn: options.agyAcpUnattendedHttpTurn,
             abortSignal: producerAbort.signal,
+            onToolResponse: delivery?.register,
             comboAttempt: options.comboAttempt === true,
             ...(requestState.subagentFallbackSelected ? { subagentFallback: true } : {}),
             ...(options.internalDecisionCall ? { internalDecisionCall: true } : {}),
@@ -1031,7 +1035,9 @@ export async function executeResponsesRunTurn(
         guardEmptyToolCatalogStream(guardedSource, clientToolCatalog, translatorBudget), parsed._responseModelId ?? parsed.modelId, toolNsMap, freeformToolNames, toolSearchToolNames,
         () => {
           cancelResponseCompletion();
-          runTurnAbort.abort();
+          // The SSE bridge also stops its producer after a successful terminal. Real request
+          // aborts stay linked and the body wrapper still reports cancellation until EOF.
+          if (!delivery?.awaitingBodyEnd) runTurnAbort.abort();
           queue.close();
         }, 2_000,
         {
@@ -1077,6 +1083,7 @@ export async function executeResponsesRunTurn(
                 },
               );
             }
+            delivery?.translated(response);
             notifyResponseComplete(response);
           },
         },
@@ -1087,12 +1094,13 @@ export async function executeResponsesRunTurn(
       // completion, failure, or client cancel; a search that ran already
       // settled it through recordOutcome, so this release is a safe no-op then.
       const trackedSse = trackStreamLifetime(sseStream, bridgeTurnAc, releaseSearchProbeLease, options.turnAdmissionLease);
-      const response = new Response(trackedSse, {
+      const response = new Response(delivery ? delivery.track(trackedSse) : trackedSse, {
         headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no" },
       });
       runTurnAdapterSseResponses.add(response);
       return response;
       } catch (error) {
+        delivery?.finish(false);
         // Every pre-response exit hands the probe lease back too: a turn that
         // never started streaming has no later owner to release it.
         releaseSearchProbeLease();
@@ -1100,6 +1108,7 @@ export async function executeResponsesRunTurn(
       }
     }
 
+    let bodyOwnsDelivery = false;
     try {
     await runTurn();
     const firstAttemptEvents = await queue.collect();
@@ -1261,10 +1270,13 @@ export async function executeResponsesRunTurn(
         commitReasoningReplayServingRoute();
       }
       notifyResponseComplete(json);
-      const response = new Response(JSON.stringify(json), {
+      delivery?.translated(json);
+      const body = JSON.stringify(json);
+      const response = new Response(delivery ? delivery.track(new Response(body).body!) : body, {
         status: (json.error as OcxErrorPayload | undefined)?.code === SPEND_LEDGER_STORAGE_UNAVAILABLE_CODE ? 503 : 200,
         headers: { "Content-Type": "application/json" },
       });
+      bodyOwnsDelivery = true;
       runTurnAdapterSseResponses.add(response);
       return response;
     } catch (error) {
@@ -1277,6 +1289,7 @@ export async function executeResponsesRunTurn(
       translatorBudget.releaseRetained(searchOutputBytes, { kind: "retained_collectors" });
     }
     } finally {
+      if (!bodyOwnsDelivery) delivery?.finish(false);
       // The buffered turn ends inside this function, so its every exit —
       // JSON response, combo failure, or thrown error — hands the lease back.
       releaseSearchProbeLease();

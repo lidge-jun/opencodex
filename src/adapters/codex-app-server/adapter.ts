@@ -8,9 +8,14 @@
  * - `runTurn`-only; all failures use fixed proxy wording (`retryable: false`) so child stderr and
  *   internal error text never reach the client.
  */
-import { debugProviderDiagnostic } from "../../lib/debug";
+import {
+  codexAppServerFailure, createTurnOutput, invalidRequest, isRecord, MAX_HELD_OUTPUT_EVENTS, MAX_HELD_OUTPUT_CODE_UNITS,
+  type CodexAppServerFailureCode, type ErrorEvent,
+} from "./turn-output";
+
+import { CodexTurn, parkedTurns } from "./parked-turn";
 import { SendBudgetExhaustedError } from "../../lib/upstream-retry";
-import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig, OcxUsage } from "../../types";
+import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../types";
 import type { IncomingMeta, ProviderAdapter } from "../base";
 import { retainedEventCodeUnits } from "../run-turn-queue";
 import {
@@ -43,18 +48,15 @@ import {
   buildCodexTurnPlan,
   codexTurnFrameBytes,
   modelMediaRefusal,
-  type CodexInputRefusalCode,
   type CodexTurnPlan,
 } from "./input";
 import {
   MAX_APP_SERVER_FRAME_BYTES,
   RPC_INVALID_PARAMS,
   RPC_INVALID_REQUEST,
+  buildServerRequestDeclineFrame,
   extractConfiguredMcpServerNames,
   extractDiscoveredSkillPaths,
-  mapNotificationToAdapterEvent,
-  parseCompletedAgentMessage,
-  parseTokenUsageNotification,
 } from "./protocol";
 
 /** Identity URL only: the transport is stdio JSON-RPC and this URL is never fetched. */
@@ -62,59 +64,7 @@ export const CODEX_APP_SERVER_IDENTITY_URL = "https://developers.openai.com/code
 
 const DEFAULT_TURN_TIMEOUT_MS = 10 * 60 * 1000;
 const INTERRUPT_SETTLE_MS = 3_000;
-/** Output kept while turn/start is unanswered. The protocol sends none, so a small bound is enough. */
-export const MAX_HELD_OUTPUT_EVENTS = 1_024;
-export const MAX_HELD_OUTPUT_CODE_UNITS = 1024 * 1024;
-
-type ErrorEvent = Extract<AdapterEvent, { type: "error" }>;
-
-export type CodexAppServerFailureCode =
-  | "codex_app_server_unavailable"
-  | "codex_app_server_auth_required"
-  | "codex_app_server_rate_limited"
-  | "codex_app_server_protocol"
-  | "codex_app_server_timeout"
-  | "codex_app_server_invalid_proxy"
-  | "codex_app_server_profile_unavailable";
-
-const FAILURE_MESSAGES: Record<CodexAppServerFailureCode, string> = {
-  codex_app_server_unavailable: "Codex (App Server) could not be started.",
-  codex_app_server_auth_required: "Codex (App Server) profile is not signed in. Sign in to this isolated profile and retry.",
-  codex_app_server_rate_limited: "Codex (App Server) reported a usage or rate limit. OpenCodex does not auto-rotate SIWC accounts or fall back to the OpenAI OAuth pool.",
-  codex_app_server_protocol: "Codex (App Server) ended the turn without a valid JSON-RPC completion.",
-  codex_app_server_timeout: "Codex (App Server) did not finish the turn in time.",
-  codex_app_server_invalid_proxy: "The Codex (App Server) provider proxy configuration is invalid.",
-  codex_app_server_profile_unavailable: "The selected Codex (App Server) profile is missing or not private.",
-};
-
-export function codexAppServerFailure(code: CodexAppServerFailureCode, detail?: string): ErrorEvent {
-  debugProviderDiagnostic("codex-app-server", "failure", { code });
-  const message = detail ? `${FAILURE_MESSAGES[code]} (${detail})` : FAILURE_MESSAGES[code];
-  if (code === "codex_app_server_auth_required") {
-    return { type: "error", status: 401, errorType: "authentication_error", code, message, retryable: false };
-  }
-  if (code === "codex_app_server_rate_limited") {
-    return { type: "error", status: 429, errorType: "rate_limit_error", code, message, retryable: false };
-  }
-  if (code === "codex_app_server_invalid_proxy" || code === "codex_app_server_profile_unavailable") {
-    return { type: "error", status: 400, errorType: "invalid_request_error", code, message, retryable: false };
-  }
-  const status = code === "codex_app_server_unavailable" ? 503 : 502;
-  return {
-    type: "error",
-    status,
-    errorType: status === 503 ? "api_error" : "upstream_error",
-    code,
-    message,
-    retryable: false,
-  };
-}
-
-/** A request this provider cannot represent, or that the installed app-server rejected as invalid. */
-function invalidRequest(code: CodexInputRefusalCode, message: string): ErrorEvent {
-  debugProviderDiagnostic("codex-app-server", "failure", { code });
-  return { type: "error", status: 400, errorType: "invalid_request_error", code, message, retryable: false };
-}
+export { codexAppServerFailure, MAX_HELD_OUTPUT_CODE_UNITS, MAX_HELD_OUTPUT_EVENTS, type CodexAppServerFailureCode } from "./turn-output";
 
 /**
  * An app-server that predates a native input or turn option rejects `turn/start` as invalid. The
@@ -128,28 +78,6 @@ function turnStartRejection(error: unknown, plan: CodexTurnPlan): ErrorEvent | u
   return plan.carriesMedia
     ? invalidRequest("unsupported_input_modality", `The installed codex app-server rejected the turn's native media input (${reason}). Update the Codex CLI or remove the attachments.`)
     : invalidRequest("unsupported_capability", `The installed codex app-server rejected the turn options (${reason}). Update the Codex CLI or remove the options.`);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function classifyTurnError(error: unknown): CodexAppServerFailureCode {
-  if (!isRecord(error)) return "codex_app_server_protocol";
-  const info = error.codexErrorInfo;
-  if (info === "unauthorized") return "codex_app_server_auth_required";
-  if (
-    info === "rateLimitExceeded"
-    || info === "usageLimitExceeded"
-    || info === "sessionBudgetExceeded"
-    || info === "apiKeySpendLimitExceeded"
-    || info === "projectSpendLimitExceeded"
-    || info === "organizationSpendLimitExceeded"
-    || info === "gatewaySpendLimitExceeded"
-  ) {
-    return "codex_app_server_rate_limited";
-  }
-  return "codex_app_server_protocol";
 }
 
 function classifyRpcFailure(error: unknown): CodexAppServerFailureCode {
@@ -249,6 +177,9 @@ export function createCodexAppServerAdapter(
         return;
       }
 
+      if (plan.tools?.results.size) {
+        return parkedTurns.resume(plan.tools, profile.name, incoming, emit);
+      }
       const binary = resolveBinary();
       const executable = binary ? readCodexAppServerExecutable(binary) : undefined;
       if (!executable) {
@@ -289,30 +220,41 @@ export function createCodexAppServerAdapter(
       return;
     }
 
+    const tools = plan.tools;
+    let toolResponse: Promise<void> | undefined;
+    let startingThread = false;
+    const isolationRefusal = () => invalidRequest("unsupported_capability",
+      "The installed Codex CLI did not confirm isolated dynamic tools. Update the CLI or remove tools.");
+    // Reject early requests until turn/start has established the authoritative turn id.
+    if (tools) client.onToolCall(id => {
+      if (!client.writeFrame(buildServerRequestDeclineFrame(id, "item/tool/call"))) {
+        finish({ event: codexAppServerFailure("codex_app_server_protocol") });
+      }
+    });
     let settled = false;
     let cancelling = false;
     let interruptSent = false;
     let turnStarted = false;
     let threadId: string | undefined;
     let turnId: string | undefined;
-    let lastUsage: OcxUsage | undefined;
-    // Assistant items whose text already streamed, so a completed item never repeats it.
-    const streamedItems = new Set<string>();
-    let streamedWithoutItemId = false;
+    const readOutput = createTurnOutput();
     // Output waits for the turn/start result, so a rejection is always the first thing reported.
     let accepted = false;
+    const earlyTerminals = new Map<string, AdapterEvent>();
     let sawOutput = false;
     const heldOutput: AdapterEvent[] = [];
     let heldCodeUnits = 0;
+    const canHold = (event: AdapterEvent, id = ""): boolean => {
+      heldCodeUnits += id.length + retainedEventCodeUnits(event);
+      if (earlyTerminals.size + heldOutput.length < MAX_HELD_OUTPUT_EVENTS && heldCodeUnits <= MAX_HELD_OUTPUT_CODE_UNITS) {
+        return true;
+      }
+      finish({ event: codexAppServerFailure("codex_app_server_protocol", "too much output before the turn was accepted") });
+      return false;
+    };
     const emitOutput = (event: AdapterEvent): void => {
       if (!accepted) {
-        if (settled) return;
-        heldCodeUnits += retainedEventCodeUnits(event);
-        if (heldOutput.length >= MAX_HELD_OUTPUT_EVENTS || heldCodeUnits > MAX_HELD_OUTPUT_CODE_UNITS) {
-          heldOutput.length = 0;
-          finish({ event: codexAppServerFailure("codex_app_server_protocol", "too much output before the turn was accepted") });
-          return;
-        }
+        if (settled || !canHold(event)) return;
         heldOutput.push(event);
         return;
       }
@@ -322,7 +264,12 @@ export function createCodexAppServerAdapter(
     const acceptTurn = (result: Record<string, unknown>): void => {
       const turn = isRecord(result) && isRecord(result.turn) ? result.turn : undefined;
       if (accepted || settled || cancelling || typeof turn?.id !== "string" || !turn.id) return;
+      if (turnId && turnId !== turn.id) {
+        finish({ event: codexAppServerFailure("codex_app_server_protocol", "inconsistent turn id") });
+        return;
+      }
       accepted = true;
+      turnId = turn.id;
       // A response held for a start failure can be committed now.
       emit({ type: "heartbeat", preflightReady: true });
       for (const event of heldOutput.splice(0)) {
@@ -363,7 +310,18 @@ export function createCodexAppServerAdapter(
     };
 
     const unsubscribeNotify = client.onNotification((method, params) => {
-      if (settled || !threadId) return;
+      if (settled || !threadId || !turnStarted) return;
+      // Until turn/start identifies the isolated turn, no terminal notification is authoritative.
+      // Keep the first terminal per candidate so a later foreign completion cannot erase it.
+      if (tools && !accepted && !cancelling && (method === "turn/completed" || method === "error")) {
+        if (!isRecord(params) || params.threadId !== threadId) return;
+        const id = method === "turn/completed" && isRecord(params.turn) ? params.turn.id : params.turnId;
+        if (typeof id !== "string" || !id.trim() || earlyTerminals.has(id)) return;
+        const event = readOutput(method, params, threadId, id);
+        if (event?.type !== "error" && event?.type !== "done") return;
+        if (canHold(event, id)) earlyTerminals.set(id, event);
+        return;
+      }
       if (!turnId && isRecord(params) && params.threadId === threadId) {
         if (typeof params.turnId === "string" && params.turnId) {
           turnId = params.turnId;
@@ -373,55 +331,16 @@ export function createCodexAppServerAdapter(
           if (cancelling) sendInterrupt();
         }
       }
-      if (method === "thread/tokenUsage/updated") {
-        const usage = parseTokenUsageNotification(params, threadId, turnId);
-        if (usage) lastUsage = usage;
-        return;
-      }
-      if (method === "turn/completed" && isRecord(params) && params.threadId === threadId && isRecord(params.turn)) {
-        const completedId = typeof params.turn.id === "string" ? params.turn.id : undefined;
-        if (turnId && completedId && completedId !== turnId) return;
-        // A turn that ended was accepted, even if its turn/start result has not been read yet.
-        const alreadyCancelling = cancelling;
-        acceptTurn({ turn: params.turn });
-        if (cancelling && !alreadyCancelling) {
-          // The consumer aborted while held output was released, so nothing may follow it.
-          finish({});
-          return;
-        }
-        const status = params.turn.status;
-        if (status === "completed") {
-          finish({ event: { type: "done", ...(lastUsage ? { usage: lastUsage } : {}) } });
-          return;
-        }
-        if (status === "interrupted") {
-          finish(cancelling ? {} : { event: codexAppServerFailure("codex_app_server_protocol", "turn interrupted") });
-          return;
-        }
-        const code = classifyTurnError(params.turn.error);
-        finish({ event: codexAppServerFailure(code) });
-        return;
-      }
-      if (cancelling) return;
-      if (method === "item/completed") {
-        const message = parseCompletedAgentMessage(params, threadId, turnId);
-        if (!message) return;
-        // Without ids on both sides the two cannot be matched, so any streamed text wins.
-        const alreadyStreamed = message.itemId === undefined ? streamedItems.size > 0 : streamedItems.has(message.itemId);
-        if (streamedWithoutItemId || alreadyStreamed) return;
-        if (message.itemId === undefined) streamedWithoutItemId = true;
-        else streamedItems.add(message.itemId);
-        emitOutput({ type: "text_delta", text: message.text });
-        return;
-      }
-      const event = mapNotificationToAdapterEvent(method, params, threadId, turnId);
+      // Output cannot be attributed until either a notification or turn/start identifies the turn.
+      if (!turnId && method !== "turn/completed") return;
+      const event = readOutput(method, params, threadId, turnId);
       if (!event) return;
-      if (event.type === "text_delta") {
-        const itemId = isRecord(params) ? params.itemId : undefined;
-        if (typeof itemId === "string" && itemId) streamedItems.add(itemId);
-        else streamedWithoutItemId = true;
+      if (event.type === "done" || event.type === "error") {
+        if (isRecord(params)) acceptTurn({ turn: params.turn });
+        finish(cancelling ? {} : { event });
+      } else if (!cancelling) {
+        emitOutput(event);
       }
-      emitOutput(event);
     });
 
     const unsubscribeDisconnect = client.onDisconnect(error => {
@@ -438,6 +357,8 @@ export function createCodexAppServerAdapter(
     });
 
     incoming.abortSignal?.addEventListener("abort", onAbort, { once: true });
+    tools?.owner.signal.addEventListener("abort", onAbort, { once: true });
+    if (incoming.abortSignal?.aborted || tools?.owner.signal.aborted) onAbort();
     timers.push(setTimeout(() => finish({ event: codexAppServerFailure("codex_app_server_timeout") }), turnTimeoutMs));
 
     const sendDecision = incoming.sendBudget?.reserveDispatch({
@@ -450,7 +371,8 @@ export function createCodexAppServerAdapter(
       const permit = sendDecision?.permit;
       const run = async (): Promise<void> => {
         try {
-          await client.initialize({ timeoutMs: Math.min(30_000, turnTimeoutMs), signal: incoming.abortSignal });
+          if (settled) return;
+          await client.initialize({ experimentalApi: !!tools, timeoutMs: Math.min(30_000, turnTimeoutMs), signal: incoming.abortSignal });
           if (settled || cancelling) return;
 
           // Fail-closed enumeration of profile/layered MCP servers and host skills before thread/start.
@@ -486,15 +408,22 @@ export function createCodexAppServerAdapter(
               ? rawSystem
               : undefined;
 
+          startingThread = true;
           const threadRes = await client.startThread(
             {
               model: parsed.modelId || undefined,
               developerInstructions,
+              dynamicTools: tools?.specs,
               disabledMcpServers,
               disabledSkillPaths,
             },
             { timeoutMs: setupTimeoutMs, signal: incoming.abortSignal },
           );
+          startingThread = false;
+          if (tools && threadRes?.isolatedDynamicTools !== true) {
+            finish({ event: isolationRefusal() });
+            return;
+          }
           const threadObj = isRecord(threadRes.thread) ? threadRes.thread : undefined;
           if (!threadObj || typeof threadObj.id !== "string" || !threadObj.id) {
             finish({ event: codexAppServerFailure("codex_app_server_protocol", "thread/start returned no thread id") });
@@ -529,7 +458,22 @@ export function createCodexAppServerAdapter(
 
           const turnRes = await client.startTurn(turnParams, {
             timeoutMs: Math.min(30_000, turnTimeoutMs),
-            onResult: acceptTurn,
+            onResult: result => {
+              acceptTurn(result);
+              if (!tools || !accepted || settled || cancelling || !threadId || !turnId) return;
+              const terminal = earlyTerminals.get(turnId);
+              earlyTerminals.clear();
+              if (terminal) {
+                finish({ event: terminal });
+                return;
+              }
+              // Transfer the listeners synchronously, before the next line in this stdout chunk.
+              unsubscribeNotify();
+              unsubscribeDisconnect();
+              const custody = new CodexTurn(client, threadId, turnId, tools, profile.name, turnTimeoutMs, readOutput);
+              toolResponse = custody.start(incoming, emit);
+              finish({});
+            },
           });
           const turnObj = isRecord(turnRes.turn) ? turnRes.turn : undefined;
           if (!turnObj || typeof turnObj.id !== "string" || !turnObj.id) {
@@ -541,6 +485,9 @@ export function createCodexAppServerAdapter(
         } catch (error) {
           if (cancelling || incoming.abortSignal?.aborted) {
             finish({});
+          } else if (startingThread && tools && error instanceof CodexAppServerRpcError
+            && (error.rpcCode === RPC_INVALID_PARAMS || error.rpcCode === RPC_INVALID_REQUEST)) {
+            finish({ event: isolationRefusal() });
           } else {
             finish({
               event: (turnStarted ? turnStartRejection(error, plan) : undefined)
@@ -558,6 +505,8 @@ export function createCodexAppServerAdapter(
 
     for (const timer of timers) clearTimeout(timer);
     incoming.abortSignal?.removeEventListener("abort", onAbort);
+    tools?.owner.signal.removeEventListener("abort", onAbort);
+    if (toolResponse) return toolResponse;
     unsubscribeNotify();
     unsubscribeDisconnect();
 
