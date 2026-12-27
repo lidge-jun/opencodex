@@ -2,13 +2,14 @@
 // security boundary or completeness proof. Runtime mutation guards enforce authority.
 import { orchestratedChildReview } from "./update-review-orchestrated-child";
 import { orchestratedEntryReview } from "./update-review-orchestrated-entry";
+import { rollbackReview } from "./update-review-rollback";
 import { signedSupplyReview } from "./update-review-signed-supply";
 import { mergeStaticImports } from "./update-review-table";
 
 const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   "bin/ocx.mjs": [
     // Pre-mutation mutex admission and session/argument verification.
-    'import { acquireSyncGuard, staleUpdateMarkerHint } from "../src/update/sync-update-mutex.mjs";',
+    'import { acquireSyncGuard, inspectUpdateSyncMutex, staleUpdateMarkerHint } from "../src/update/sync-update-mutex.mjs";',
     'import { isOrchestratedUpdateArgv, parseOrchestratedUpdateArgs, parseOrchestratedChildArgs } from "../src/update/orchestrated-arguments.mjs";',
     'import { createLegacyUpdateSession, createOrchestratedChildSession, decodeOrchestratedExpect } from "../src/update/orchestrated-session.mjs";',
     'import { matchesOrchestratedPnpmOwner } from "../src/update/orchestrated-pnpm.mjs";',
@@ -54,8 +55,10 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { checkRegistryPackageIntegrity } from \"../src/update/registry-integrity.mjs\";",
     "import { hasPendingTeardownIn } from \"../src/config/pending-teardown-names.mjs\";",
     "import { npmCachePreflightFailureMessage, resolveNpmCachePath, runNpmCachePreflight, } from \"../src/update/npm-cache-preflight.mjs\";",
-    "import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate } from \"../src/update/tray-update-plan.mjs\";",
+    "import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate, windowsTrayStopConfirmed } from \"../src/update/tray-update-plan.mjs\";",
     "import { bootRestoreProbe, launcherUsableAfterNpmUpdate, transactionalNpmUpdate as transactionalNpmUpdateSync, transactionalNpmUpdateAsync } from \"../src/update/transactional-install.mjs\";",
+    // Rollback of an npm swap whose new version did not start; the caller authorizes the live rename.
+    'import { rollbackUnhealthyUpdate, settleFailedStart } from "../src/update/update-rollback.mjs";',
     "import { dashboardStopMarker, manualUpdateFailureGuidance, npmUpdateFailureGuidance, takeDashboardStopToken } from \"../src/update/update-failure-guidance.mjs\";",
     "import { captureCodexCliTransportEnv, CODEX_CLI_TRANSPORT_ENV_KEYS, CODEX_CLI_VERSION_MANAGER_ROOT_ENV_SLOTS, codexCliInspectionLookupSeeds, carriesCodexCliUpdateInspectionContext, isCodexCliUpdateInspectionArgv, launchContextCarriesEnvNames, } from \"../src/update/codex-cli-update-launch-policy.mjs\";",
     "import { freshServingPid, hasRestartableServiceManager, readParentPid, readServiceManagerPid, restartServiceManagerJob, supervisionVerdict, unsettledManagerWarning, unsupervisedRuntimeWarning, } from \"../src/update/supervised-recovery.mjs\";"
@@ -245,7 +248,9 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   ],
   "src/update/mutation-guard.mjs": [
     "import { spawn, spawnSync, execFile, execFileSync } from \"node:child_process\";",
-    "import { renameSync, rmSync, unlinkSync } from \"node:fs\";"
+    "import { renameSync, rmSync, unlinkSync } from \"node:fs\";",
+    // Asynchronous form of the private-artifact removal, for a process that is serving.
+    "import { rm } from \"node:fs/promises\";"
   ],
   "src/update/notify.ts": [
     "import { probeSpawn } from \"./mutation-guard.mjs\";",
@@ -422,7 +427,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { guardedRenameSync, ownedArtifactRm } from \"./mutation-guard.mjs\";",
     "import { probeSpawnSync } from \"./mutation-guard.mjs\";",
     "import { randomBytes } from \"node:crypto\";",
-    "import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, writeFileSync } from \"node:fs\";",
+    "import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, writeFileSync } from \"node:fs\";",
     "import { basename, delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from \"node:path\";",
     "import { isInMarkedPnpmCustomStore } from \"./pnpm-store-layout.mjs\";"
   ],
@@ -439,7 +444,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { dirname, isAbsolute } from \"node:path\";"
   ]
 };
-export const updateStaticImports = mergeStaticImports(baseStaticImports, orchestratedEntryReview.staticImports, orchestratedChildReview.staticImports, signedSupplyReview.staticImports);
+export const updateStaticImports = mergeStaticImports(baseStaticImports, orchestratedEntryReview.staticImports, orchestratedChildReview.staticImports, signedSupplyReview.staticImports, rollbackReview.staticImports);
 const baseDeferredImports: readonly string[] = [
   // Read-only identity verification before the child enters mutation.
   'src/update/index.ts:runUpdate:session = createOrchestratedChildSession({ home: getConfigDir(), resultPath: child.resultPath, resultCapability: child.resultCapability, expect, notAfter: child.notAfter, verifyIdentity: async () => (await import("./orchestrated-entry")).verifyOrchestratedChildIdentity(expect, child.version) })',

@@ -3514,6 +3514,7 @@
 1	a malformed write is refused and changes nothing
 1	a managed release directory shows the npm latest, no git-pull hint and no manual update
 1	a managed release with an unknown latest version stays read-only and can be rechecked
+1	a managed service is stopped through the previous version before the swap and repaired after it
 1	a manager query timeout remains unknown despite a matching state record
 1	a manager's explicit refusal cannot turn into an ordinary fallback
 2	a mandatory tool capability change applies to the next request (%s)
@@ -3945,6 +3946,7 @@
 1	a refresh that finishes after its login was replaced does not report on the new login
 1	a refresh whose explicit proxy the process NO_PROXY exempts is refused before any send
 2	a refusal after response output commitment cannot resend the create (%j)
+1	a refusal after the service was stopped starts it again on the installed version
 1	a refusal an hour after the previous one starts again from the first step
 1	a refusal cannot hide a measured attempt with no matching price
 1	a refusal cleared during the refresh is rechecked before fallback
@@ -4331,6 +4333,7 @@
 6	a standalone ocx finds the packaged dashboard: %s
 1	a standalone realtime socket is judged on the model in its own query
 1	a standalone realtime socket is judged on the model in its query
+1	a start that answers after the deadline is not rolled back, and a restore that fails to serve says so
 1	a start-up read that cannot be used still reaps a leftover tunnel before the first spawn
 1	a startup split keeps an independently reduced parent intact across a child retry
 1	a startup split with one failed child leaves no unowned parent copy
@@ -8250,6 +8253,7 @@
 1	normal transient detour returns to the original and refreshes idle lifetime
 7	normalizes local host %s to numeric loopback
 1	not activated: off for every chat, even with the switch on
+6	nothing is stopped when %s
 1	notify wakes only the intended admitted link, and every terminal path releases its slot
 1	npm authorization refusal preserves the usable launcher and previous-version guidance
 3	npm orchestration: %s
@@ -10636,6 +10640,7 @@
 1	the native token SID never starts the helper that timed out under a cold PowerShell (#7544)
 3	the nearest reset receives half the available weight in a pool of %i
 1	the new package remains inspectable by an already-running v1 updater
+7	the new version stays and the backup is named when %s
 1	the newest evidence entry states the shard counts of the workflow
 1	the next attempt waits until the failed start's rollback has settled
 1	the next journal writer replaces a zero-filled journal with a bound snapshot
@@ -10717,6 +10722,7 @@
 1	the real HTTP catalog publishes the supported and permitted Combo tiers
 1	the real generator output passes the guard for a representative catalog
 1	the real kernel bind can check IPv4 loopback availability
+1	the real launcher keeps the backup when the new version crashes on startup
 1	the real management dispatcher reaches setup with principal and ingress intact
 1	the real shared discovery path admits arrivals without probing or writing CODEX_HOME
 1	the realtime voice fixtures stay de-identified and fully registered
@@ -11438,6 +11444,7 @@
 1	v3 store rows are dropped on load (not upgradable without credential info)
 1	v4 rows survive a reload under the same scope
 # #1942 transactional update
+1	boot probe keeps the backup of a complete live tree, which has not started yet
 1	boot probe reaps stale backups when live is healthy
 1	boot probe restores the backup over a broken live tree (D4 power-loss rows)
 1	double fault writes the recovery marker with a one-line restore (D4 last row)
@@ -11736,6 +11743,7 @@
 1	an outside ancestor node_modules that supplies only undeclared names does not refuse a store-proven tree
 1	another links group in the same global store cannot vouch for the package
 1	boot restore keeps the backup when the live tree only resolves through an ancestor
+1	boot restore leaves a genuinely self-contained live tree and its backup in place
 1	boot restore still reaps the backup for a genuinely self-contained live tree
 1	checks an unshadowed shared-group dependency even if the first importer shadows it
 1	global-store dependency graph handles cycles and absent optional dependencies
@@ -61119,6 +61127,33 @@
 # the pool-wide window classifies one physical send
 1	demand is counted, a retry is gated, and a probe is never charged twice
 1	two independent requests draw on one window, not one allowance each
+# the previous version outlives an unproven update
+3	a backup with %s record is still restored
+1	a boot restore that loses the race to another process leaves the restored tree alone
+1	a closed swap hides older backups too
+1	a complete tree that a manual install put there is not replaced by an older backup
+1	a record that cannot be written moves no folder
+3	a record this version cannot read is neither restored nor deleted: %s
+1	a staged version that cannot run is refused before the live tree moves
+1	a structurally complete live tree is not evidence that the new version starts
+1	another version on disk cancels the swap for good, whether or not its tree is complete
+1	disk use stays bounded, and the version before every unproven update survives
+1	the backup returns when the tree that this swap installed breaks
+# the previous version outlives an unproven update > a proxy started from the new tree
+1	a confirmation that cannot be recorded says so and names the backup
+1	a removal that fails keeps the backup whole, and one that stops halfway cannot be restored
+1	an install that npm does not own, or one without backups, starts no checks
+1	does not judge a package that was replaced under it, nor a backup made after it started
+4	keeps the backup when %s
+1	removes the backup only after consecutive healthy answers
+# the previous version outlives an unproven update > rolling back a version that did not start
+4	keeps both trees when %s
+1	leaves a version that was installed by hand between the two renames, without a restore command
+1	never replaces a version that was installed by hand while the start was awaited
+1	never trades the new tree for a backup that another proxy is removing
+1	records the way back when both renames fail
+1	reports a double fault even when its marker cannot be written
+1	restores the previous tree and leaves nothing behind
 # the privacy scan selection
 1	no job or step still reads a privacy filter output
 1	runs exactly one scanner for every event and ci scope
@@ -63540,6 +63575,11 @@
 1	a subprocess without unref is still reaped
 1	a zero grace opts out and abandons in the same tick as the kill
 1	the deadline kills the child and then WAITS for it to actually die
+# waiting for a failed start
+1	does not end a hung start on Windows, where its Bun child would be orphaned
+1	ends a hung start together with its children
+1	reports a late answer instead of a failure
+1	sees an exit that happened while the updater was blocked
 # wantsFreshConnection
 1	matches exact hostname and subdomain suffixes case-insensitively, trimming leading dots
 1	returns false for unparseable URLs without throwing
@@ -64044,6 +64084,14 @@
 5	the %s wire refuses a caller-restricted declaration
 1	the Anthropic wire is the one that carries it
 1	the unrestricted ["direct"] default is not treated as a restriction
+# with real proxies
+1	a new version that crashes on startup is replaced by the previous one, which serves again
+1	a new version that serves keeps the backup until it proved healthy, then removes it
+1	a staged version that cannot run its service check never replaces the live one
+# with real proxies > commands other than start
+1	a third version installed by hand cancels the swap and is left alone
+1	missing dependencies bring the previous version back only while the swap is open
+1	status never deletes the backup
 # with the rules of Windows
 1	a disk that takes nothing does not hold it up forever: %s
 1	a row in two pieces keeps its place in every order: %s

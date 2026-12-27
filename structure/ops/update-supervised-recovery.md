@@ -52,6 +52,55 @@ home check after shim or tray work rather than falling through to success.
 Direct recovery checks homes after lease acquisition and again after ownership inspection; service repair checks
 homes and service permission in its caller after the last awaited ownership or recovery plan.
 
+## Previous npm version
+
+The npm swap in `src/update/transactional-install.mjs` moves the previous package to
+`.ocx-backup-<timestamp>/opencodex` beside the live one. File checks decide the swap; only a running
+proxy decides whether that backup is still needed.
+
+- **Retention.** `bootRestoreProbe` runs in the launcher before Bun starts, so it never deletes the
+  backup of a complete live tree. The launcher skips it while an updater holds the update mutex.
+- **Swap state.** Each backup container records the version that replaced it in `.ocx-swap.json`,
+  written and synced before the first rename, so a full disk moves no folder and a power loss does not
+  separate the two. Directory entries are synced where the platform allows it, which excludes Windows.
+  The swap is open until `.ocx-swap-closed` exists; that file is synced the same way. A broken or missing tree is restored only while the newest swap is open,
+  by renames that can be undone. If the version on disk is neither side of the swap, someone installed
+  it by hand: the swap is cancelled and the package folder is not touched. A container without a record,
+  or with an empty one, stays restorable: an older updater made it. A record this version cannot read is neither
+  restored nor deleted, and the launcher names the backup when the live tree is broken. A proxy that
+  may not write the package folder cannot settle the swap; it warns that the owner has to delete the
+  backup.
+- **Removal.** `src/update/backup-confirmation.ts` runs in every npm-installed proxy, connected
+  clients included. After three consecutive `/healthz` answers with its own PID and version, five
+  seconds apart, it closes and removes the backups that existed when it started, provided the package on disk
+  still has its version. `.ocx-recovery.json` stays while any of those
+  backups does. `opencodex/package.json` goes first, because every restore path, the Windows
+  service wrapper included, requires it.
+- **Bound.** After a swap at most two backups remain: the oldest restorable one, which predates every
+  unproven update, and the new one.
+- **Staged check.** Before the swap the staged version must answer its own service-home probe when it
+  declares one. After the swap that probe authorizes every restart, and one refusal is final, so a
+  broken Bun or module tree could otherwise be neither started nor rolled back.
+- **Rollback.** When the updater's own direct start of the new version misses its deadline,
+  `bin/ocx.mjs` waits until that process has exited or answers (`src/update/update-rollback.mjs`). A
+  start that does neither is terminated on POSIX, where it leads its own process group; on Windows it
+  is left running and nothing is rolled back. Under the ownership lease the updater then requires the
+  same home and owner identity, no Desktop supervision and a dead endpoint. A direct start can also
+  exit because a managed proxy already serves, so this comes before anything is stopped. It stops the
+  Windows tray, which may not be running afterwards, and a managed service through the previous
+  version's launcher, judged by `decidePostStopUpdate`. It repeats the check, requires that the package
+  on disk is still the version this swap installed, reverses the swap and restarts the previous
+  version. That comparison is by version, so a hand reinstall of the same version during the wait is
+  rolled back too. A refusal after the stop starts the
+  installed version's service again, except after a home refusal, which is final for the attempt. The update exits 1 and an orchestrated outcome is `failed` with `rollbackPerformed`. Any
+  refusal keeps the new tree and the backup and prints where the backup is.
+
+A version that answers once and crashes later, a package-only update and a second restart by the
+dashboard worker are not rolled back; their backup stays. The Windows service wrapper does not read
+`.ocx-swap.json`, so a manual `npm install -g` still has to stop the service first. `tests/update/update-backup-health.test.ts`
+covers retention, removal, the bound and the reverse swap. `tests/update/update-rollback-launcher.test.ts`
+runs the published launcher over real proxies and drives the managed-service rollback and its refusals.
+
 ## Service home authority
 
 `src/update/mutation-guard.mjs` supplies the synchronous `authorizeMutation(kind)` attached

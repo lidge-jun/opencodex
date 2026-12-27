@@ -220,12 +220,12 @@ describe("#1942 transactional update", () => {
     expect(liveVersion(packageDir)).toBe("1.0.0");
   });
 
-  test("boot probe reaps stale backups when live is healthy", () => {
+  test("boot probe keeps the backup of a complete live tree, which has not started yet", () => {
     const backupRoot = join(scopeDir, ".ocx-backup-2026");
     mkdirSync(join(backupRoot, "opencodex"), { recursive: true });
     writeFileSync(join(backupRoot, "opencodex", "package.json"), JSON.stringify({ version: "0.9.0" }));
     const probe = bootRestoreProbe(packageDir);
-    expect(probe.action).toBe("reaped");
-    expect(existsSync(backupRoot)).toBe(false);
+    expect(probe).toEqual({ action: "retained", count: 1 });
+    expect(liveVersion(join(backupRoot, "opencodex"))).toBe("0.9.0");
   });
 });

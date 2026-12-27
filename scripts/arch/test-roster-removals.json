@@ -1,6 +1,16 @@
 {
   "removals": [
     {
+      "name": "#1942 transactional update > boot probe reaps stale backups when live is healthy",
+      "reason": "renamed in #10353: the boot probe no longer deletes the backup of a complete tree, because the new version has not started yet",
+      "replacedBy": "#1942 transactional update > boot probe keeps the backup of a complete live tree, which has not started yet"
+    },
+    {
+      "name": "#4202 install-tree dependency ownership > boot restore still reaps the backup for a genuinely self-contained live tree",
+      "reason": "renamed in #10353: the boot probe no longer deletes the backup of a complete tree, because the new version has not started yet",
+      "replacedBy": "#4202 install-tree dependency ownership > boot restore leaves a genuinely self-contained live tree and its backup in place"
+    },
+    {
       "name": "a link create reaches the pipeline once (#8600) > the pipeline takes the frame the socket parsed instead of reading it back from a request body; a local socket still reads one",
       "reason": "renamed in #10324, which made a local socket use the parsed frame too",
       "replacedBy": "a link create reaches the pipeline once (#8600) > the pipeline takes the frame the socket parsed instead of reading it back from a request body, on a link and on a local socket (#10279)"
