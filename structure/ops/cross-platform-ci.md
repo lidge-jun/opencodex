@@ -135,6 +135,13 @@ without one. Ubuntu's AppArmor keeps ordinary users from using such a namespace,
 its own machine first. It never passes `--allow-open-egress`, which is for developer machines without namespaces.
 `tests/ci-workflows/native-parity.test.ts` and `tests/ci-workflows/rust-crates-workflow.test.ts` pin this.
 
+Outputs are compared in full, apart from the run-specific values in `native/ocx-e2e/rules.json`. What `ocx-host` still does
+differently is listed in `native/ocx-e2e/known-differences.json` by scenario and fingerprint, in groups with a reason, an
+owner and an expiry of at most 90 days. The comparison with Rust fails on a difference that is not listed, on a listed one
+that no longer occurs and on an expired group. The job summary counts the listed ones. The file is outside the protected
+oracle paths, so that a pull request which fixes the engine can remove its lines. Two TypeScript runs may not differ at all.
+A change under `src/` can make lines stale or add new ones, so start the workflow by hand from `dev` after a batch of such changes.
+
 The npm package contains the source of `ocx-child` and the remote-workspace helper. The `packaged rust
 sources` job of the same workflow runs `tests/ci-workflows/package-native-sources.test.ts` for any change under
 `native/`: Cargo has to resolve and compile both crates offline from the packed files alone. A new path

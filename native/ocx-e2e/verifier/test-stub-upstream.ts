@@ -6,7 +6,8 @@
  * `--upstream-script`, `--upstream-cmd`, or `--upstream-url`.
  */
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
-import type { ScenarioId, TargetName, UpstreamDispatchRecord } from "./types";
+import { connectionNumber, pairHeaders } from "../upstream/server";
+import type { OtherRequest, ScenarioId, TargetName, UpstreamDispatchRecord } from "./types";
 
 const VALID_SCENARIOS = new Set<ScenarioId>([
   "R01",
@@ -21,17 +22,6 @@ const VALID_SCENARIOS = new Set<ScenarioId>([
   "R09",
   "R10",
   "R08",
-]);
-
-const VOLATILE_REQUEST_HEADERS = new Set([
-  "host",
-  "content-length",
-  "user-agent",
-  "connection",
-  "accept-encoding",
-  "x-request-id",
-  "transfer-encoding",
-  "keep-alive",
 ]);
 
 interface GateState {
@@ -49,6 +39,8 @@ interface EpochState {
   gates: Record<StubGateName, GateState>;
   activeAborts: Set<AbortController>;
   activeResponses: Set<ServerResponse>;
+  receivedRequests: number;
+  otherRequests: OtherRequest[];
   resetting: boolean;
 }
 
@@ -63,6 +55,8 @@ function createEpoch(scenario: ScenarioId): EpochState {
     },
     activeAborts: new Set(),
     activeResponses: new Set(),
+    receivedRequests: 0,
+    otherRequests: [],
     resetting: false,
   };
 }
@@ -381,6 +375,7 @@ async function handleUpstreamPost(
   const abortController = new AbortController();
   ep.activeAborts.add(abortController);
   ep.activeResponses.add(res);
+  ep.receivedRequests += 1;
 
   let onReqAborted: (() => void) | null = null;
   let onResClose: (() => void) | null = null;
@@ -403,7 +398,6 @@ async function handleUpstreamPost(
     const headers: Record<string, string> = {};
     for (const k of Object.keys(req.headers).sort()) {
       const lower = k.toLowerCase();
-      if (VOLATILE_REQUEST_HEADERS.has(lower)) continue;
       const v = req.headers[k];
       if (typeof v === "string") headers[lower] = v;
       else if (Array.isArray(v)) headers[lower] = v.join(", ");
@@ -414,9 +408,12 @@ async function handleUpstreamPost(
       target,
       scenario: ep.scenario,
       method: req.method ?? "POST",
-      path: pathname,
+      path: req.url ?? pathname,
       headers,
+      connection: connectionNumber(req.socket),
+      rawHeaders: pairHeaders(req.rawHeaders),
       body: parsedBody,
+      bodyBase64: Buffer.from(rawBody).toString("base64"),
       startedAtMs: Date.now(),
       aborted: false,
       abortedAtMs: null,
@@ -1120,6 +1117,8 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 200, {
         scenario: activeEpoch.scenario,
         activeResponses: activeEpoch.activeResponses.size,
+        receivedRequests: activeEpoch.receivedRequests,
+        otherRequests: activeEpoch.otherRequests,
         dispatches: activeEpoch.dispatches,
         dispatchesByTarget: { p1, p2 },
         gates: {
@@ -1147,6 +1146,9 @@ const server = http.createServer(async (req, res) => {
       await handleUpstreamPost(req, res, "p2", pathname);
       return;
     }
+    const other: OtherRequest = { method, path: req.url ?? pathname, rawHeaders: pairHeaders(req.rawHeaders), bodyBase64: "" };
+    activeEpoch.otherRequests.push(other);
+    other.bodyBase64 = Buffer.from((await readBodyText(req)).raw).toString("base64");
     sendJson(res, 404, { error: "not_found", pathname });
   } catch (error) {
     if (!res.headersSent) {

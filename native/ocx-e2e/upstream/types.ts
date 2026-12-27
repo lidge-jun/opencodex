@@ -34,9 +34,16 @@ export interface UpstreamDispatchRecord {
   target: TargetName;
   scenario: ScenarioId;
   method: string;
+  /** With the query. */
   path: string;
   headers: Record<string, string | string[] | undefined>;
+  /** Numbers the TCP connections of the server. */
+  connection: number;
+  /** Every header line in order. Node drops a repeated user-agent or authorization from the map above. */
+  rawHeaders: [string, string][];
   body: unknown;
+  /** The request body exactly as received. The parsed body loses key order checks and number spelling. */
+  bodyBase64: string;
   startedAtMs: number;
   aborted: boolean;
   abortedAtMs: number | null;
@@ -50,9 +57,23 @@ export interface GateSnapshot {
   released: boolean;
 }
 
+/** A request that no scripted endpoint answers. */
+export interface OtherRequest {
+  method: string;
+  /** With the query. */
+  path: string;
+  rawHeaders: [string, string][];
+  /** Empty until the whole body has arrived. */
+  bodyBase64: string;
+}
+
 export interface ControlInspectResponse {
   scenario: ScenarioId;
   activeResponses: number;
+  /** Every request to a scripted endpoint, also one that broke off before it became a dispatch. */
+  receivedRequests: number;
+  /** In the order of arrival. */
+  otherRequests: OtherRequest[];
   admittedRequests: number;
   dispatches: UpstreamDispatchRecord[];
   dispatchesByTarget: Record<TargetName, number>;

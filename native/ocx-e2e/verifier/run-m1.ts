@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix, relative, resolve } from "node:path";
 import { checkCustomCa, type CustomCaReport } from "../drive/custom-ca";
 import { createTemporaryFolder, removeTemporaryFolder } from "../drive/guards";
@@ -7,8 +7,9 @@ import { errorText, stopAfter, TeardownError } from "../drive/launch";
 import { isInNamespace } from "../drive/loopback";
 import { checkEgress, requireNamespace } from "../drive/network";
 import type { TeardownReport } from "../drive/protocol";
-import { compareTraces, validateScenarioInvariants } from "./comparator";
-import { R09_DECLARED_PROJECTION } from "./wave2-cooldown";
+import { checkKnownDifferences, knownDifferencesSchema, NEW_GROUP, unknownScenarios, updateKnownDifferences, type KnownDifferences } from "../compare/known-differences";
+import { compareTraces, validateScenarioInvariants, type TraceComparison } from "./comparator";
+import { msUntilSafeForR10 } from "./wave2-dashboard";
 import {
   executeScenario,
   REPO_ROOT,
@@ -30,10 +31,14 @@ import {
   type VerdictState,
 } from "./types";
 
+const { version: packageVersion } = JSON.parse(readFileSync(resolve(REPO_ROOT, "package.json"), "utf8")) as { version: string };
 const DEFAULT_UPSTREAM_SCRIPT = "native/ocx-e2e/upstream/server.ts";
 const UPSTREAM_DIR_REL = "native/ocx-e2e/upstream";
-const VERIFIER_DIR_REL = "native/ocx-e2e/verifier";
-const DRIVE_DIR_REL = "native/ocx-e2e/drive";
+/** The verifier, the code that runs the engines and the code that decides what is compared. */
+const HARNESS_DIRS_REL = ["native/ocx-e2e/compare", "native/ocx-e2e/drive", "native/ocx-e2e/schema", "native/ocx-e2e/verifier"];
+/** What decides the result besides them. */
+const RULES_REL = "native/ocx-e2e/rules.json";
+const KNOWN_DIFFERENCES_REL = "native/ocx-e2e/known-differences.json";
 const KNOWN_CLI_FLAGS = new Set([
   "--engine-a",
   "--engine-b",
@@ -46,6 +51,7 @@ const KNOWN_CLI_FLAGS = new Set([
   "--out-jsonl",
   "--cases",
   "--run-id",
+  "--update-known-differences",
   "--help",
   "-h",
 ]);
@@ -63,6 +69,8 @@ export interface CliArgs {
   outJsonl?: string;
   cases: ScenarioId[];
   runId: string;
+  /** Rewrite known-differences.json with what this run finds. */
+  updateKnownDifferences: boolean;
   rawCommand: string;
 }
 
@@ -116,6 +124,7 @@ export function parseCliArgs(argv: string[]): CliArgs {
   let upstreamUrl: string | undefined;
   let outJsonl: string | undefined;
   let casesRaw: string | undefined;
+  let updateKnown = false;
   let runId = `m1-${new Date().toISOString().replace(/[:.]/g, "-")}`;
 
   for (let i = 0; i < argv.length; i++) {
@@ -151,9 +160,11 @@ export function parseCliArgs(argv: string[]): CliArgs {
     } else if (arg === "--run-id") {
       runId = requireOperand(argv, i, "--run-id");
       i++;
+    } else if (arg === "--update-known-differences") {
+      updateKnown = true;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: bun native/ocx-e2e/verifier/run-m1.ts --engine-a ts --engine-b ts|rust [--rust-bin <path>] [--allow-stale-rust-bin] [--allow-open-egress] [--upstream-script <path>|--upstream-cmd <cmd>|--upstream-url <url>] [--out-jsonl <path>] [--cases R01,R02,...] [--run-id <id>]",
+        "Usage: bun native/ocx-e2e/verifier/run-m1.ts --engine-a ts --engine-b ts|rust [--rust-bin <path>] [--allow-stale-rust-bin] [--allow-open-egress] [--upstream-script <path>|--upstream-cmd <cmd>|--upstream-url <url>] [--out-jsonl <path>] [--cases R01,R02,...] [--run-id <id>] [--update-known-differences]",
       );
       process.exit(0);
     } else {
@@ -168,6 +179,10 @@ export function parseCliArgs(argv: string[]): CliArgs {
     );
   }
 
+  if (updateKnown && (engineA !== "ts" || engineB !== "rust" || casesRaw !== undefined || allowStaleRustBin)) {
+    throw new Error("--update-known-differences needs --engine-a ts --engine-b rust, all scenarios and a current binary");
+  }
+
   return {
     engineA,
     engineB,
@@ -180,6 +195,7 @@ export function parseCliArgs(argv: string[]): CliArgs {
     outJsonl,
     cases: casesRaw !== undefined ? parseCases(casesRaw) : [...M1_SCENARIOS],
     runId,
+    updateKnownDifferences: updateKnown,
     rawCommand: ["bun", "native/ocx-e2e/verifier/run-m1.ts", ...argv.map(quoteShellArg)].join(" "),
   };
 }
@@ -250,8 +266,36 @@ function hashFiles(relPaths: string[]): string | null {
   return foundAny ? hash.digest("hex").slice(0, 16) : null;
 }
 
+function readKnownDifferences(): KnownDifferences {
+  const result = knownDifferencesSchema.safeParse(JSON.parse(readFileSync(resolve(REPO_ROOT, KNOWN_DIFFERENCES_REL), "utf8")));
+  const problems = result.success
+    ? unknownScenarios(result.data, M1_SCENARIOS).map((line) => "unknown scenario: " + line)
+    : result.error.issues.map((issue) => issue.path.join(".") + ": " + issue.message);
+  if (!result.success || problems.length > 0) throw new Error(KNOWN_DIFFERENCES_REL + " is not valid: " + problems.join(" | "));
+  return result.data;
+}
+
+/** Writes the differences of this run. Nothing else that is wrong can become a known difference. */
+function writeKnownDifferences(comparisons: ReadonlyMap<ScenarioId, TraceComparison>): KnownDifferences {
+  const problems = [...comparisons].flatMap(([id, comparison]) => comparison.problems.map((problem) => id + " " + problem));
+  if (problems.length > 0) throw new Error("known-differences.json was not updated, because the run has other problems: " + problems.join(" | "));
+  const path = resolve(REPO_ROOT, KNOWN_DIFFERENCES_REL);
+  // The file can hold the group of an earlier update that nobody has described yet, so it is not validated here.
+  const before = existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as KnownDifferences) : { v: 1 as const, groups: [] };
+  const found = new Map([...comparisons].map(([id, comparison]) => [id, comparison.differences.filter((difference) => difference.excusedBy === null)]));
+  const list = updateKnownDifferences(before, found);
+  writeFileSync(path, JSON.stringify(list, null, 2) + "\n");
+  const fresh = list.groups.find((group) => group.id === NEW_GROUP);
+  if (fresh) console.log(fresh.differences.length + " differences are in the group " + JSON.stringify(NEW_GROUP) + ". Move them to a group with a reason, an owner and an expiry.");
+  return list;
+}
+
+export function listHarnessFiles(): string[] {
+  return [...HARNESS_DIRS_REL.flatMap(listTsFilesSorted), KNOWN_DIFFERENCES_REL, RULES_REL];
+}
+
 export function computeHarnessHash(): string {
-  return hashFiles([...listTsFilesSorted(DRIVE_DIR_REL), ...listTsFilesSorted(VERIFIER_DIR_REL)]) ?? createHash("sha256").digest("hex").slice(0, 16);
+  return hashFiles(listHarnessFiles()) ?? createHash("sha256").digest("hex").slice(0, 16);
 }
 
 type ResolvedUpstreamSource =
@@ -411,6 +455,7 @@ async function runEngineSuite(
   let buildDirty: boolean | null = null;
 
   for (const sessionCases of sessions) {
+    if (sessionCases.includes("R10")) await Bun.sleep(msUntilSafeForR10(Date.now()));
     const engine = await startRecorded(engineOptions.kind, () => startEngine({
       ...engineOptions,
       upstreamBaseUrl,
@@ -436,7 +481,8 @@ async function runEngineSuite(
       }
       for (const scenario of sessionCases) {
         const trace = await executeScenario(engine, upstreamBaseUrl, scenario);
-        traces.set(scenario, trace);
+        const assigned = { enginePort: engine.port, upstreamPort: Number(new URL(upstreamBaseUrl).port), adminToken: engine.adminToken, packageVersion };
+        traces.set(scenario, { ...trace, assigned });
       }
     } catch (err) {
       failure = err;
@@ -748,27 +794,33 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
         rustBuildDirty = suiteA.buildDirty ?? rustBuildDirty;
       }
 
+      const comparisons = new Map(args.cases.map((id) => [id, compareTraces(tracesA.get(id)!, tracesB.get(id)!)]));
+      const known = args.engineA === args.engineB ? null
+        : { list: args.updateKnownDifferences ? writeKnownDifferences(comparisons) : readKnownDifferences(), now: new Date() };
       const rows: RunsJsonlRow[] = [];
       let anyFail = false;
 
       for (const id of args.cases) {
         const traceA = tracesA.get(id)!;
         const traceB = tracesB.get(id)!;
-        const cmp = compareTraces(traceA, traceB);
+        const cmp = comparisons.get(id)!;
+        const listed = known && !cmp.hasLeak && checkKnownDifferences(id, cmp.differences.filter((difference) => difference.excusedBy === null), known);
+        const mismatches = listed ? [...cmp.problems, ...listed.problems] : cmp.mismatches;
+        const ok = mismatches.length === 0;
         const errA = validateScenarioInvariants(traceA);
         const errB = validateScenarioInvariants(traceB);
 
         const statusA: VerdictState = errA.length === 0 ? "PASS" : "FAIL";
         const statusB: VerdictState = errB.length === 0 ? "PASS" : "FAIL";
-        const diffState: VerdictState = cmp.ok ? "PASS" : "FAIL";
-        const verdict: VerdictState = cmp.ok ? "PASS" : "FAIL";
+        const diffState: VerdictState = ok ? "PASS" : "FAIL";
+        const verdict: VerdictState = ok ? "PASS" : "FAIL";
         if (verdict !== "PASS") anyFail = true;
 
         const { tsState, rustState } = computeEngineColumns(args.engineA, args.engineB, statusA, statusB);
 
-        const evidence = cmp.ok
-          ? `dispatches=${JSON.stringify(traceA.upstream.dispatchesByTarget)} turns=${traceA.turns.length}${id === "R09" ? ` declared-projection: ${R09_DECLARED_PROJECTION}` : ""}`
-          : cmp.mismatches.slice(0, 4).join(" | ");
+        const evidence = ok
+          ? `dispatches=${JSON.stringify(traceA.upstream.dispatchesByTarget)} turns=${traceA.turns.length}${listed ? ` known-differences=${listed.known}` : ""}`
+          : mismatches.slice(0, 4).join(" | ");
 
         rows.push({
           run: args.runId,
@@ -790,6 +842,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
           rust: rustState,
           diff: diffState,
           verdict,
+          ...(listed ? { knownDifferences: listed.known } : {}),
           command: args.rawCommand,
           evidence,
         });

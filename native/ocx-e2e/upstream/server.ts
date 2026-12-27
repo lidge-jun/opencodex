@@ -8,6 +8,7 @@ import {
   type ControlReleaseResponse,
   type ControlResetResponse,
   type GateName,
+  type OtherRequest,
   type ReadyPayload,
   type ScenarioId,
   type TargetName,
@@ -23,6 +24,8 @@ interface EpochState {
   scenario: ScenarioId;
   nextSeq: number;
   admittedRequests: number;
+  receivedRequests: number;
+  otherRequests: OtherRequest[];
   dispatches: UpstreamDispatchRecord[];
   dispatchesByTarget: Record<TargetName, number>;
   gates: Record<GateName, GateInternal>;
@@ -38,6 +41,8 @@ function createEpoch(scenario: ScenarioId): EpochState {
     scenario,
     nextSeq: 0,
     admittedRequests: 0,
+    receivedRequests: 0,
+    otherRequests: [],
     dispatches: [],
     dispatchesByTarget: { p1: 0, p2: 0 },
     gates: {
@@ -82,22 +87,26 @@ function teardownEpoch(epoch: EpochState): void {
   epoch.activeResponses.clear();
 }
 
-const VOLATILE_REQUEST_HEADERS = new Set([
-  "host",
-  "content-length",
-  "user-agent",
-  "connection",
-  "accept-encoding",
-  "x-request-id",
-  "transfer-encoding",
-  "keep-alive",
-]);
+const connections = new WeakMap<Socket, number>();
+let connectionCount = 0;
 
-function normalizeHeaders(headers: http.IncomingHttpHeaders): Record<string, string | string[] | undefined> {
+/** The number of a TCP connection, in the order in which connections first sent a request. */
+export function connectionNumber(socket: Socket): number {
+  const number = connections.get(socket) ?? ++connectionCount;
+  connections.set(socket, number);
+  return number;
+}
+
+/** Every header line as received. What may vary per run is the comparator's decision, so nothing is dropped here. */
+export function pairHeaders(rawHeaders: readonly string[]): [string, string][] {
+  return rawHeaders.flatMap((name, index) => (index % 2 === 0 ? [[name, rawHeaders[index + 1] ?? ""] as [string, string]] : []));
+}
+
+/** The same headers by name, as Node merges them. */
+function recordHeaders(headers: http.IncomingHttpHeaders): Record<string, string | string[] | undefined> {
   const out: Record<string, string | string[] | undefined> = {};
   for (const key of Object.keys(headers).sort()) {
     const lower = key.toLowerCase();
-    if (VOLATILE_REQUEST_HEADERS.has(lower)) continue;
     const value = headers[key];
     if (value !== undefined) {
       out[lower] = Array.isArray(value) ? value.join(", ") : value;
@@ -107,28 +116,30 @@ function normalizeHeaders(headers: http.IncomingHttpHeaders): Record<string, str
 }
 
 interface RawBodyResult {
+  bytes: Buffer;
   raw: string;
   aborted: boolean;
 }
 
 function readRawBody(req: IncomingMessage, signal?: AbortSignal): Promise<RawBodyResult> {
   if (signal?.aborted || req.aborted || (!req.complete && req.destroyed)) {
-    return Promise.resolve({ raw: "", aborted: true });
+    return Promise.resolve({ bytes: Buffer.alloc(0), raw: "", aborted: true });
   }
   return new Promise<RawBodyResult>((resolve, reject) => {
     const chunks: Buffer[] = [];
     let settled = false;
-    const finish = (result: RawBodyResult) => {
+    const finish = (aborted: boolean) => {
       if (settled) return;
       settled = true;
       cleanup();
-      resolve(result);
+      const bytes = Buffer.concat(chunks);
+      resolve({ bytes, raw: bytes.toString("utf8"), aborted });
     };
     const onData = (chunk: Buffer | string) => {
       chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
     };
     const onEnd = () => {
-      finish({ raw: Buffer.concat(chunks).toString("utf8"), aborted: false });
+      finish(false);
     };
     const onError = (err: Error) => {
       if (settled) return;
@@ -137,15 +148,15 @@ function readRawBody(req: IncomingMessage, signal?: AbortSignal): Promise<RawBod
       reject(err);
     };
     const onAborted = () => {
-      finish({ raw: Buffer.concat(chunks).toString("utf8"), aborted: true });
+      finish(true);
     };
     const onClose = () => {
       if (!req.complete) {
-        finish({ raw: Buffer.concat(chunks).toString("utf8"), aborted: true });
+        finish(true);
       }
     };
     const onSignalAbort = () => {
-      finish({ raw: Buffer.concat(chunks).toString("utf8"), aborted: true });
+      finish(true);
     };
     const cleanup = () => {
       req.off("data", onData);
@@ -234,6 +245,7 @@ export async function startUpstreamServer(options?: {
   ): Promise<void> => {
     const currentEpoch = epoch;
     currentEpoch.admittedRequests += 1;
+    currentEpoch.receivedRequests += 1;
     const startedAtMs = Date.now();
     const abortController = new AbortController();
     currentEpoch.activeAborts.add(abortController);
@@ -277,9 +289,12 @@ export async function startUpstreamServer(options?: {
         target,
         scenario: currentEpoch.scenario,
         method: req.method ?? "POST",
-        path: pathname,
-        headers: normalizeHeaders(req.headers),
+        path: req.url ?? pathname,
+        headers: recordHeaders(req.headers),
+        connection: connectionNumber(req.socket),
+        rawHeaders: pairHeaders(req.rawHeaders),
         body: parsedBody,
+        bodyBase64: body.bytes.toString("base64"),
         startedAtMs,
         aborted: false,
         abortedAtMs: null,
@@ -367,6 +382,8 @@ export async function startUpstreamServer(options?: {
         scenario: epoch.scenario,
         activeResponses: epoch.activeResponses.size,
         admittedRequests: epoch.admittedRequests,
+        receivedRequests: epoch.receivedRequests,
+        otherRequests: epoch.otherRequests,
         dispatches: epoch.dispatches,
         dispatchesByTarget: { ...epoch.dispatchesByTarget },
         gates: {
@@ -461,6 +478,9 @@ export async function startUpstreamServer(options?: {
       return;
     }
 
+    const other: OtherRequest = { method, path: req.url ?? pathname, rawHeaders: pairHeaders(req.rawHeaders), bodyBase64: "" };
+    epoch.otherRequests.push(other);
+    other.bodyBase64 = (await readRawBody(req)).bytes.toString("base64");
     sendJson(res, 404, { ok: false, error: "not found" });
   };
 
