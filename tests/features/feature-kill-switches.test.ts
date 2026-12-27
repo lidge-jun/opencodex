@@ -92,13 +92,14 @@ describe("a file that cannot be used as it is", () => {
   });
 
   test("it is reported once, and the next edit repairs it without losing a switch", () => {
-    writeFileSync(file(), '{"disabled":["grok-acp",]}');
+    writeFileSync(file(), '{"disabled":["future-feature","grok-acp",]}');
     expect(off()).toEqual(["grok-acp"]);
     disabledFeatures();
     expect(warnings().filter(line => line.includes("not valid"))).toHaveLength(1);
     expect(featureSafetyStatus().file.status).toBe("invalid");
     expect(setFeaturesDisabled(["link-ws"], true)).toEqual({ changed: true, repaired: true });
     expect(readFeatureSafetyFile().status).toBe("ok");
+    expect(readFeatureSafetyFile().unknown).toEqual(["future-feature"]);
     expect(off()).toEqual(["grok-acp", "link-ws"]);
   });
 

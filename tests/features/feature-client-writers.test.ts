@@ -235,7 +235,9 @@ test("Codex: attach is skipped, and a config that was attached before goes back 
   const step = async (script: string) => {
     const result = await spawnTestChild([process.execPath, "--eval", `
       const { injectCodexConfig, restoreNativeCodexAsync } = require("./src/codex/inject");
+      const { describeCodexDesktopSwitches, observedCodexDesktopSwitchApply } = require("./src/codex/desktop-switches");
       const config = ${JSON.stringify(config)};
+      const desired = { ...config, codexDesktopAuthless: true };
       console.log(JSON.stringify(await ${script}));`], {
       cwd: repoRoot(), env: { ...process.env, HOME: dir("home"), USERPROFILE: dir("home"), CODEX_HOME: codexHome, OPENCODEX_HOME: root }, deadlineMs: SPAWN_BUDGET_MS - 10_000,
     });
@@ -244,6 +246,11 @@ test("Codex: attach is skipped, and a config that was attached before goes back 
   };
   off();
   expect(await step("injectCodexConfig(10100, config)")).toMatchObject({ status: "skipped", skippedReason: "client-writers" });
+  expect(await step("describeCodexDesktopSwitches(desired, await observedCodexDesktopSwitchApply(desired))")).toMatchObject({
+    apply: { applied: false, reason: "native_config_pending", retryable: true },
+    codexDesktopAuthless: { stored: true, effective: null },
+    authSource: { presentsCodexAccount: null },
+  });
   expect(read(path)).toBe(original);
   disableInFile();
   expect((await step("injectCodexConfig(10100, config)")).success).toBe(true);

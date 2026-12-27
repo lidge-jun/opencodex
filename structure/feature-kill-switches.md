@@ -11,7 +11,8 @@ feature ids, what happens while each one is off, and when a change counts. A fea
   reported once and ignored.
 - `src/features/kill-switches.ts` never imports the config loader and makes no network request, so the
   switches hold with a damaged `config.json` and on an offline start.
-- A damaged `feature-safety.json` keeps every known feature it names off. A file that can no longer be read
+- A damaged `feature-safety.json` keeps every known feature it names off. Repair also retains unknown
+  strings when the JSONC reader can recover the `disabled` array. A file that can no longer be read
   keeps the last known switches of the running process.
 - `src/features/feature-safety-store.ts` is the only writer. It takes the config mutation lock, keeps ids it
   does not know, and replaces a damaged file with a valid one.
@@ -71,7 +72,8 @@ Disconnect, restore, uninstall, removing a single setting, taking a custom promp
 recorded agent role do not ask the guard. The shell hook is removed when the user's own system environment
 setting is off, and kept when only this switch is. Replacing the credential in an existing hub profile does not either, because a switch must not keep a
 revoked key in use. Settings that only live in `config.json` can still be saved. An ordinary stop still restores Codex, and the next start does
-not attach it again while the switch is on. The native-main ownership fence reads `codexSyncConfigured` in
+not attach it again while the switch is on. Desktop status still checks the saved routing against
+`config.toml`. Both that check and the native-main ownership fence read `codexSyncConfigured` in
 `src/codex/desired-state.ts`, which leaves the switch out.
 
 ## Surfaces
@@ -79,6 +81,7 @@ not attach it again while the switch is on. The native-main ownership fence read
 `GET` and `PUT /api/feature-safety` (`src/server/management/feature-safety-routes.ts`) report and edit the
 switches. `ocx safety` (`src/cli/safety.ts`) asks the running proxy for the status, because the proxy's
 `OCX_DISABLE_FEATURES` can differ from the shell's, and edits the file directly so it works without a proxy.
+If the proxy does not answer, edit confirmations describe only the local file and shell environment.
 
 Tests: `tests/features/`, `tests/adapters/acp-parked-mcp.test.ts`, `tests/adapters/agy-acp-account-pool.test.ts`,
 `tests/clients/link-ws-child-status.test.ts`, `tests/server/link-websocket-upgrade.test.ts` and

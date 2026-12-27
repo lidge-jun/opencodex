@@ -12,6 +12,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { getConfigDir } from "../config/config-dir";
+import { parseJsonc } from "../lib/jsonc";
 
 export const FEATURE_SAFETY_FILE = "feature-safety.json";
 export const DISABLE_FEATURES_ENV = "OCX_DISABLE_FEATURES";
@@ -124,7 +125,17 @@ export function parseFeatureSafetyFile(text: string): FeatureSafetyFileState {
     if (Array.isArray(entries) && entries.every(entry => typeof entry === "string")) return { status: "ok", ...split(entries) };
   } catch { /* handled below */ }
   // Someone edited this file to turn a feature off. A stray comma must not turn it back on.
-  return { status: "invalid", disabled: new Set((text.match(/[\w-]+/g) ?? []).map(word => word.toLowerCase()).filter(isFeatureId)), unknown: [] };
+  const disabled = new Set((text.match(/[\w-]+/g) ?? []).map(word => word.toLowerCase()).filter(isFeatureId));
+  // Preserve future ids only when we can still identify the disabled array, never from arbitrary text.
+  try {
+    const entries = (parseJsonc(text) as { disabled?: unknown } | null)?.disabled;
+    if (Array.isArray(entries)) {
+      const recovered = split(entries.filter(entry => typeof entry === "string"));
+      for (const id of recovered.disabled) disabled.add(id);
+      return { status: "invalid", disabled, unknown: recovered.unknown };
+    }
+  } catch { /* Only the known names can be recovered from unstructured text. */ }
+  return { status: "invalid", disabled, unknown: [] };
 }
 
 export const featureSafetyPath = (dir: string = getConfigDir()): string => join(dir, FEATURE_SAFETY_FILE);

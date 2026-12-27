@@ -8366,6 +8366,7 @@
 1	offline Link cleanup refuses a dangling service record with an unreadable manager
 1	offline Link cleanup refuses an installed Linux unit when its manager is unreadable
 1	offline cleanup reports residual work
+1	offline edits confirm the local file without claiming the running service changed
 2	offline gateway re-enters after discovery: %s
 1	offline positive control confirms acceptance, successor and marker separately
 1	offline status explains why a picker cannot run

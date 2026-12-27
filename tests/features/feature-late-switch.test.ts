@@ -264,7 +264,11 @@ describe("feature-safety.json near its size limit", () => {
 });
 
 test("ocx safety does not wait for a proxy that never answers", async () => {
-  const hung = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 60, fetch: () => new Promise<Response>(() => {}) });
+  let requests = 0;
+  const hung = Bun.serve({
+    hostname: "127.0.0.1", port: 0, idleTimeout: 60,
+    fetch() { requests++; return new Promise<Response>(() => {}); },
+  });
   const { log } = console;
   const lines: string[] = [];
   console.log = (...values: unknown[]) => { lines.push(values.join(" ")); };
@@ -272,6 +276,7 @@ test("ocx safety does not wait for a proxy that never answers", async () => {
   try {
     expect(await handleSafetyCommand(["disable", "grok-acp", "--json"], { baseUrl: "http://127.0.0.1:" + hung.port })).toBe(0);
   } finally { console.log = log; await hung.stop(true); }
+  expect(requests).toBeGreaterThanOrEqual(1);
   expect(Date.now() - started).toBeLessThan(10_000);
   expect(JSON.parse(lines.join("\n"))).toMatchObject({ ok: true, changed: true, source: "local" });
   expect([...readFeatureSafetyFile().disabled]).toEqual(["grok-acp"]);

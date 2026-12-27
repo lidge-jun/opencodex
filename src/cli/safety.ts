@@ -17,6 +17,7 @@ Features: ${FEATURE_IDS.join(", ")}`;
 
 /** A proxy that hangs, while it is looked up or after it took the request, must not hold up the command. */
 const STATUS_TIMEOUT_MS = 3_000;
+const LOCAL_NOTICE = "No running proxy answered. This shows feature-safety.json and this shell's environment.";
 
 type Snapshot = FeatureSafetyStatus & { source: "proxy" | "local" };
 
@@ -48,7 +49,7 @@ function lines(snapshot: Snapshot): string[] {
     ...(file.status === "unreadable" ? ["feature-safety.json cannot be read. Check its permissions."] : []),
     ...(file.unknown.length ? [`Unknown in feature-safety.json, ignored: ${file.unknown.join(", ")}`] : []),
     ...(env.unknown.length ? [`Unknown in ${env.variable}, ignored: ${env.unknown.join(", ")}`] : []),
-    ...(snapshot.source === "local" ? ["No running proxy answered. This shows feature-safety.json and this shell's environment."] : []),
+    ...(snapshot.source === "local" ? [LOCAL_NOTICE] : []),
   ];
 }
 
@@ -75,7 +76,13 @@ export async function handleSafetyCommand(argv: string[], deps: RuntimeApiDeps =
     const named = snapshot.features.filter(feature => ids.includes(feature.id));
     printData({ ok: true, ...edit, ...snapshot }, wantsJson, [
       ...(edit.repaired ? ["Repaired feature-safety.json."] : []),
+      ...(snapshot.source === "local" ? [LOCAL_NOTICE, `A running service may have a different ${DISABLE_FEATURES_ENV} setting.`] : []),
       ...named.map(feature => {
+        if (snapshot.source === "local") {
+          const state = feature.disabledBy.includes("file") ? "disabled" : "not disabled";
+          const env = feature.disabledBy.includes("env") ? ` This shell disables it through ${DISABLE_FEATURES_ENV}.` : "";
+          return `${feature.id} is ${state} in feature-safety.json.${env}`;
+        }
         if (sub === "enable" && feature.disabled) return `${feature.id} is still off: ${DISABLE_FEATURES_ENV} names it. Remove it there and restart OpenCodex.`;
         return `${feature.id} is ${feature.disabled ? "off" : "on"} ${EFFECT[feature.takesEffect]}.${feature.disabled ? ` ${feature.whenDisabled}.` : ""}`;
       }),

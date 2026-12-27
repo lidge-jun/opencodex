@@ -96,6 +96,23 @@ test("the API and the CLI see and change the same switches", async () => {
   expect(still.out).toContain("acp-pool is still off: OCX_DISABLE_FEATURES names it");
 });
 
+test("offline edits confirm the local file without claiming the running service changed", async () => {
+  mkdirSync(home);
+  process.env.OPENCODEX_HOME = home;
+  for (const sub of ["disable", "enable"]) {
+    const { code, out } = await capture(() => handleSafetyCommand([sub, "grok-acp"], { findLiveProxy: async () => null }));
+    expect(code).toBe(0);
+    expect(file().disabled).toEqual(sub === "disable" ? ["grok-acp"] : []);
+    expect(out).toContain("No running proxy answered.");
+    expect(out).toContain("OCX_DISABLE_FEATURES");
+    expect(out).toContain(sub === "disable" ? "grok-acp is disabled in feature-safety.json" : "grok-acp is not disabled in feature-safety.json");
+    expect(out).not.toContain("from the next turn");
+  }
+  process.env.OCX_DISABLE_FEATURES = "grok-acp";
+  const local = await capture(() => handleSafetyCommand(["enable", "grok-acp"], { findLiveProxy: async () => null }));
+  expect(local.out).toContain("This shell disables it through OCX_DISABLE_FEATURES");
+});
+
 test("the CLI refuses an unknown feature and an empty list without writing", async () => {
   mkdirSync(home);
   process.env.OPENCODEX_HOME = home;
