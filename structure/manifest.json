@@ -277,6 +277,13 @@
       "documents": ["src/bridge.ts", "src/bridge/", "src/responses/", "src/server/"]
     },
     {
+      "path": "transports/responses-state-persistence.md",
+      "tier": 3,
+      "title": "Responses Continuation Cache Persistence",
+      "scope": "Global memory-only persistence mode and incremental continuation state persistence.",
+      "documents": ["src/responses/state.ts", "src/responses/state/persistence-mode.ts", "src/responses/state/delta-journal.ts", "src/responses/state/persist-writer.ts", "src/responses/state/snapshot-codec.ts", "src/responses/state/snapshot-select.ts", "src/responses/state/spill-inspect.ts", "src/responses/state/temp-recovery.ts", "src/responses/state/spill-queue.ts", "src/lib/state-store-registrations.ts", "src/server/management/system-routes.ts"]
+    },
+    {
       "path": "transports/native-reasoning-retention.md",
       "tier": 3,
       "title": "Native Reasoning Retention",
