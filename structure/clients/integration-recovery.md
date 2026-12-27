@@ -87,10 +87,14 @@ The file of a pending change is one of the files the change locks, and a pending
 its own file is held. When ZCode's data root changes in between, the lock is taken first and everything starts over.
 `src/integrations/interrupted.ts` goes through the same
 locks and profile guards as an ordinary change, and reports what it could not settle without stopping the other clients. A
-client whose directory is missing keeps its pending file: a start waits for it silently, and an uninstall refuses and names
+client whose directory is missing keeps its pending file: a start leaves it silently, and an uninstall refuses and names
 the pending file, because the block would come back with the directory. That is judged by what is left at the end, so a
 directory that disappears during the recovery counts as missing too. Reading a status never settles anything, because it
 holds no lock. What a person does about a refusal is in the [public guide](../../docs-site/src/content/docs/guides/integrations.md).
+
+A start is bounded, because the runtime of a connected machine and others wait for it: all lock waits together take at most two
+seconds, after which every lock still gets one attempt, and no further change is begun after five seconds. What is left keeps
+its pending file and is reported. An uninstall has no such limit.
 
 ## Cline
 

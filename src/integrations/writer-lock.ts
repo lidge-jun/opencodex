@@ -60,6 +60,8 @@ export interface IntegrationWriterLockSeams {
   removeFile: (path: string) => Promise<void>;
   now: () => number;
   delay: (milliseconds: number) => Promise<void>;
+  /** What a caller that takes several locks has left for waiting. Never extends the usual wait. The first attempt is always made. */
+  waitLeftMs?: () => number;
   pid: number;
   /** Process identity readers for a recorded holder. */
   holder?: ProcessHolderIo;
@@ -310,6 +312,7 @@ function describeLockFiles(lockPath: string): string {
 
 async function acquireLock(lockPath: string, ownerScope: string, seams: IntegrationWriterLockSeams): Promise<string> {
   const startedAt = seams.now();
+  const deadlineMs = Math.min(LOCK_DEADLINE_MS, seams.waitLeftMs?.() ?? LOCK_DEADLINE_MS);
   // One token for every attempt, so a lock an earlier attempt did make is recognized by the next one.
   const record = newRecord(ownerScope, seams);
   let delayIndex = 0;
@@ -330,15 +333,15 @@ async function acquireLock(lockPath: string, ownerScope: string, seams: Integrat
       throw new IntegrationWriterLockIOError(lockPath, "acquire", error);
     }
     const elapsedMs = seams.now() - startedAt;
-    if (elapsedMs >= LOCK_DEADLINE_MS) {
+    if (elapsedMs >= deadlineMs) {
       unreleasedTokens.add(record.token);
       // The typed error carries no path to the client. A person clearing a lock by hand needs one.
       console.warn(`[integrations] still locked: ${describeLockFiles(lockPath)}. If no opencodex or client process is writing, delete every file named here.`);
       throw new IntegrationWriterLockBusyError(lockPath);
     }
     const backoffMs = LOCK_DELAYS_MS[Math.min(delayIndex, LOCK_DELAYS_MS.length - 1)]!;
-    // Keep the final retry inside the advertised two-second deadline.
-    const delayMs = Math.min(backoffMs, LOCK_DEADLINE_MS - elapsedMs);
+    // Keep the final retry inside the deadline.
+    const delayMs = Math.min(backoffMs, deadlineMs - elapsedMs);
     delayIndex += 1;
     await seams.delay(delayMs);
   }

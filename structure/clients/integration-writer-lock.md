@@ -57,7 +57,8 @@ PID reader stays for as long as DSH shares the path. Opencodex's own bare PID lo
 
 ## When a lock is abandoned
 
-A contender retries for two seconds and then reports `integration_mutation_busy`. It removes a lock only in these cases:
+A contender retries for two seconds and then reports `integration_mutation_busy`. The recovery at start shares these two
+seconds among all its locks, and tries each at least once. It removes a lock only in these cases:
 
 | Contents | Removed when |
 | --- | --- |

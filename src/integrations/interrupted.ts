@@ -17,6 +17,7 @@ import { pendingOperationKey } from "./journal";
 import type { IntegrationClientId } from "./registry";
 import { createIntegrationStateStore, type IntegrationStateStore } from "./store";
 import { recoverIntegrationCoordinated, type CoordinatedIntegrationOptions } from "./writer";
+import { defaultIntegrationWriterLockSeams, type IntegrationWriterLockSeams } from "./writer-lock";
 
 export interface InterruptedRecoveryInput {
   /** Read only when there is something to recover. */
@@ -24,7 +25,15 @@ export interface InterruptedRecoveryInput {
   env?: NodeJS.ProcessEnv;
   home?: string;
   store?: IntegrationStateStore;
+  /** For a start, which other things wait for. What does not fit in the limits stays for the next change or start. */
+  bounded?: boolean;
+  lockSeams?: IntegrationWriterLockSeams;
 }
+
+/** All lock waits of a bounded recovery together. After that every lock gets one attempt, so a busy client costs the others nothing. */
+const BOUNDED_LOCK_WAIT_MS = 2_000;
+/** A bounded recovery begins no further change after this. Securing the store on Windows can take long for each one. */
+const BOUNDED_BEGIN_MS = 5_000;
 
 export interface UnsettledIntegration {
   readonly client: IntegrationClientId;
@@ -73,14 +82,16 @@ function interruptedChanges(
   return changes;
 }
 
-async function settle(change: InterruptedChange, input: InterruptedRecoveryInput): Promise<string | null> {
+async function settle(
+  change: InterruptedChange, input: InterruptedRecoveryInput, lockSeams: IntegrationWriterLockSeams,
+): Promise<string | null> {
   const { clientId, key, profile } = change;
   const config = input.config();
   const bound = {
     clientId, config, port: config.port, models: [], store: change.store,
     ...(input.env ? { env: input.env } : {}), ...(input.home ? { home: input.home } : {}),
   };
-  let options: CoordinatedIntegrationOptions | undefined;
+  let options: CoordinatedIntegrationOptions = { lockSeams };
   let target: Partial<Parameters<typeof recoverIntegrationCoordinated>[0]> = {};
   if (clientId === "aside") {
     // The same guards as an ordinary profile change: the registered account directory, never through a link.
@@ -103,7 +114,7 @@ async function settle(change: InterruptedChange, input: InterruptedRecoveryInput
     if (pendingOperationKey(configPath) !== key || basename(configPath) !== "config.yaml" || basename(home) !== profile
       || basename(dirname(home)) !== "profiles") return "its Hermes profile cannot be identified";
     const holds = hermesProfileBoundary({ name: profile, home, configPath }, change.store);
-    options = { guard: () => { holds(); return null; } };
+    options = { lockSeams, guard: () => { holds(); return null; } };
     target = { resolvedPaths: { configPath, detectDir: home } };
   }
   const refused = await recoverIntegrationCoordinated({ ...bound, ...target }, options);
@@ -121,6 +132,10 @@ export async function recoverInterruptedIntegrations(input: InterruptedRecoveryI
   const failures = new Map<IntegrationClientId, string>();
   const seen = new Set<string>();
   const isAway = ({ configPath }: InterruptedChange) => configPath !== null && !existsSync(dirname(configPath));
+  const seams = input.lockSeams ?? defaultIntegrationWriterLockSeams;
+  const startedAt = seams.now();
+  const elapsed = () => seams.now() - startedAt;
+  const lockSeams = input.bounded ? { ...seams, waitLeftMs: () => BOUNDED_LOCK_WAIT_MS - elapsed() } : seams;
   const found = interruptedChanges(root, failures);
   for (const change of found) {
     if (isAway(change)) continue;
@@ -128,8 +143,12 @@ export async function recoverInterruptedIntegrations(input: InterruptedRecoveryI
     const key = `${change.store.root}\0${change.clientId}`;
     if (seen.has(key) && change.clientId !== "aside") continue;
     seen.add(key);
+    if (input.bounded && elapsed() >= BOUNDED_BEGIN_MS) {
+      if (!failures.has(change.clientId)) failures.set(change.clientId, "there was no time left for it; the next change to this client or the next start settles it");
+      continue;
+    }
     try {
-      const reason = await settle(change, input);
+      const reason = await settle(change, input, lockSeams);
       if (reason !== null) failures.set(change.clientId, reason);
     } catch (error) {
       failures.set(change.clientId, messageOf(error));

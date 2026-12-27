@@ -87,6 +87,42 @@ describe("recovery at start", () => {
     expect(store.readRecordsStrict().opencode?.configPath).toBe(path);
   });
 
+  /** A clock that only moves while a lock is waited for. */
+  function waitingClock() {
+    const clock = { ms: 0 };
+    return { clock, lockSeams: { ...defaultIntegrationWriterLockSeams, now: () => clock.ms, delay: async (ms: number) => { clock.ms += ms; } } };
+  }
+
+  test("a bounded recovery waits once for all busy clients, and still settles the free ones", async () => {
+    const opencode = await interruptApply("opencode");
+    const pi = await interruptApply("pi");
+    const cline = await interruptCline();
+    const run = async (bounded: boolean) => {
+      const { clock, lockSeams } = waitingClock();
+      const failures = await recoverInterruptedIntegrations({ config: () => CRASH_CONFIG, env: {}, home, store, bounded, lockSeams });
+      return { waited: clock.ms, busy: failures.map(({ client }) => client).sort() };
+    };
+    await withIntegrationWriterLock(opencode, "integration:opencode", () => withIntegrationWriterLock(pi, "integration:pi", async () => {
+      expect(await run(true)).toEqual({ waited: 2_000, busy: ["opencode", "pi"] });
+      expect({ cline: readFileSync(cline, "utf8"), pending: pendingIn(store.root).length }).toEqual({ cline: CLINE_BEFORE, pending: 2 });
+      // An uninstall deletes the records afterwards, so it gives every client the full wait.
+      expect(await run(false)).toEqual({ waited: 4_000, busy: ["opencode", "pi"] });
+    }));
+    expect(await run(true)).toEqual({ waited: 0, busy: [] });
+    expect(Object.keys(store.readRecordsStrict()).sort()).toEqual(["opencode", "pi"]);
+  });
+
+  test("a bounded recovery that ran out of time leaves the rest for later and says so", async () => {
+    await interruptApply("opencode");
+    await interruptApply("pi");
+    const { clock, lockSeams } = waitingClock();
+    const slow = { ...lockSeams, removeFile: async (path: string) => { clock.ms += 6_000; await lockSeams.removeFile(path); } };
+    const failures = await recoverInterruptedIntegrations({ config: () => CRASH_CONFIG, env: {}, home, store, bounded: true, lockSeams: slow });
+    expect(failures).toMatchObject([{ client: "pi", reason: expect.stringContaining("no time left") }]);
+    expect({ owned: Object.keys(store.readRecordsStrict()), pending: pendingIn(store.root).length }).toEqual({ owned: ["opencode"], pending: 1 });
+    expect(await recover()).toEqual([]);
+  });
+
   test("a client directory that is away keeps its change until it is back", async () => {
     const path = await interruptApply("opencode");
     const away = join(root, "away");

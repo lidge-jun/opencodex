@@ -4,7 +4,7 @@ import { loadConfig } from "../config";
 export async function settleInterruptedIntegrations(): Promise<void> {
   try {
     const { recoverInterruptedIntegrations } = await import("../integrations/interrupted");
-    for (const { client, reason, away } of await recoverInterruptedIntegrations({ config: loadConfig })) {
+    for (const { client, reason, away } of await recoverInterruptedIntegrations({ config: loadConfig, bounded: true })) {
       if (!away) console.error(`⚠️  An interrupted change to the ${client} integration is not settled: ${reason}`);
     }
   } catch (error) {

@@ -54017,6 +54017,8 @@
 1	Cline's own two-file marker is settled as well
 1	a Cline marker of an earlier CLINE_DIR is reported until that directory is configured again
 1	a Cline path that cannot be used stops only a change to Cline
+1	a bounded recovery that ran out of time leaves the rest for later and says so
+1	a bounded recovery waits once for all busy clients, and still settles the free ones
 1	a change another process is still making is left to it
 1	a client directory that is away keeps its change until it is back
 1	a file this configuration does not name is reported and not touched
