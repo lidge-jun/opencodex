@@ -20,6 +20,7 @@
  */
 import type { OcxConfig, OcxProviderConfig, ProviderCostOverlay, PromptLengthPricing } from "../types";
 import type { ExpectedPriceOverlay } from "./expected-prices";
+import type { ProviderPriceReference } from "./provider-pricing";
 import { validCost4 } from "./user-cost-validation";
 import { isValidCreditPriceBound as isValidCreditPriceUsd } from "./credit-billing";
 export { COST4_RATE_KEYS, isValidCost4Rate, validCost4, isValidPromptLengthPricing } from "./user-cost-validation";
@@ -33,6 +34,7 @@ import { providerPricingVersion } from "./provider-pricing";
 const EMPTY: readonly ExpectedPriceOverlay[] = [];
 
 let active: readonly ExpectedPriceOverlay[] = EMPTY;
+let activePriceReferences: ReadonlyMap<string, ReadonlyMap<string, ProviderPriceReference>> = new Map();
 let activeSignature = "";
 let activeConfigured = new Set<string>();
 let activeAccountProviders = codexAccountProviders([]);
@@ -286,12 +288,26 @@ export function refreshUserCostOverlays(config: OcxConfig): void {
   commitPersistedProviderDeletions(config);
 
   const rows: ExpectedPriceOverlay[] = [];
+  const priceRefs = new Map<string, Map<string, ProviderPriceReference>>();
   const creditPrices = new Map<string, number>();
   const providers = config.providers;
   if (providers) {
     for (const [providerName, provider] of Object.entries(providers)) {
       const creditPrice = provider?.creditPriceUsd;
       if (isValidCreditPriceUsd(creditPrice)) creditPrices.set(providerName, creditPrice);
+      const refs = provider?.modelPriceReferences;
+      if (refs && typeof refs === "object" && !Array.isArray(refs)) {
+        const providerMap = new Map<string, ProviderPriceReference>();
+        for (const [modelId, rawRef] of Object.entries(refs)) {
+          if (!modelId.trim() || !rawRef || typeof rawRef !== "object" || Array.isArray(rawRef)) continue;
+          const refRecord = rawRef as unknown as Record<string, unknown>;
+          if (typeof refRecord.provider !== "string" || !refRecord.provider.trim()
+            || typeof refRecord.modelId !== "string" || !refRecord.modelId.trim()) continue;
+          if (Object.keys(refRecord).some(key => key !== "provider" && key !== "modelId")) continue;
+          providerMap.set(modelId, { provider: refRecord.provider.trim(), modelId: refRecord.modelId.trim() });
+        }
+        if (providerMap.size > 0) priceRefs.set(providerName, providerMap);
+      }
       const costs = provider?.modelCosts;
       if (!costs || typeof costs !== "object" || Array.isArray(costs)) continue;
       for (const [modelId, cost4] of Object.entries(costs)) {
@@ -351,10 +367,17 @@ export function refreshUserCostOverlays(config: OcxConfig): void {
   const multiplierEntries = [...multipliers].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   const subscriptionNames = [...subscriptions].sort();
   const creditEntries = [...creditPrices].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-  const signature = `${JSON.stringify(configuredNames)}\u0000${JSON.stringify(rows)}\u0000${JSON.stringify(accountEntries)}\u0000${JSON.stringify(multiplierEntries)}\u0000${JSON.stringify(subscriptionNames)}\u0000${JSON.stringify(creditEntries)}`;
+  const priceRefEntries = [...priceRefs]
+    .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    .map(([providerName, models]) => [
+      providerName,
+      [...models].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
+    ] as const);
+  const signature = `${JSON.stringify(configuredNames)}\u0000${JSON.stringify(rows)}\u0000${JSON.stringify(priceRefEntries)}\u0000${JSON.stringify(accountEntries)}\u0000${JSON.stringify(multiplierEntries)}\u0000${JSON.stringify(subscriptionNames)}\u0000${JSON.stringify(creditEntries)}`;
   if (signature === activeSignature) return;
   activeSignature = signature;
   active = rows;
+  activePriceReferences = priceRefs;
   creditPriceByProvider = new Map(creditEntries);
   activeConfigured = new Set(configuredNames);
   activeAccountProviders = accountProviders;
@@ -371,6 +394,19 @@ export function activeCreditPrices(): ReadonlyMap<string, number> {
 /** Active user-configured overlay rows (stable identity until the next refresh). */
 export function activeUserCostOverlays(): readonly ExpectedPriceOverlay[] {
   return active;
+}
+
+/** Active user-configured per-model price references (`providers.<name>.modelPriceReferences`). */
+export function activeUserPriceReferences(): ReadonlyMap<string, ReadonlyMap<string, ProviderPriceReference>> {
+  return activePriceReferences;
+}
+
+export function findUserPriceReference(
+  provider: string,
+  modelId: string,
+  references: ReadonlyMap<string, ReadonlyMap<string, ProviderPriceReference>> = activePriceReferences,
+): ProviderPriceReference | undefined {
+  return references.get(provider)?.get(modelId);
 }
 
 /**

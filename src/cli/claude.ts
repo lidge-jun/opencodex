@@ -34,6 +34,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { aliasForNative, aliasForRoute, legacyAliasForNative, legacyAliasForRoute } from "../claude/alias";
 import { desktop3pAlias, isRealDesktop3pModelId, legacyDesktop3pAlias, resolveDesktop3pAlias } from "../claude/desktop-3p";
+import { CATALOG_ADJUSTMENT_RECORD_FIELD } from "../client/catalog-adjustment";
 import { desktopProfileWireAlias, legacyDesktopProfileWireAlias } from "../claude/desktop-profile";
 import { inspectDesktopFirstParty } from "../claude/desktop-first-party";
 import { isClaudeInterceptProxyUrl, type ClaudeInterceptSettingsState } from "../claude/intercept/settings";
@@ -511,18 +512,11 @@ export async function fetchClaudeContextWindows(config: OcxConfig, port: number,
 
 export function readConnectedClaudeContextWindows(path = DEFAULT_CATALOG_PATH): Record<string, number> {
   try {
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as { models?: unknown };
-    if (!Array.isArray(parsed.models)) return {};
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Array.isArray(parsed.models)) return {};
     const out: Record<string, number> = {};
     const put = (key: string, value: number) => { if (out[key] === undefined) out[key] = value; };
-    for (const row of parsed.models) {
-      if (!row || typeof row !== "object" || Array.isArray(row)) continue;
-      const entry = row as Record<string, unknown>;
-      const slug = typeof entry.slug === "string" ? entry.slug : "";
-      const contextWindow = typeof entry.context_window === "number" && entry.context_window > 0
-        ? entry.context_window
-        : undefined;
-      if (!slug || contextWindow === undefined) continue;
+    const register = (slug: string, contextWindow: number) => {
       put(slug, contextWindow);
       const slash = slug.indexOf("/");
       if (slash > 0 && slash < slug.length - 1) {
@@ -540,6 +534,27 @@ export function readConnectedClaudeContextWindows(path = DEFAULT_CATALOG_PATH): 
         const legacyNative = legacyAliasForNative(slug);
         if (legacyNative) put(legacyNative, contextWindow);
         put(desktop3pAlias("native", slug), contextWindow);
+      }
+    };
+    for (const row of parsed.models) {
+      if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+      const entry = row as Record<string, unknown>;
+      const slug = typeof entry.slug === "string" ? entry.slug : "";
+      const contextWindow = typeof entry.context_window === "number" && Number.isFinite(entry.context_window) && entry.context_window > 0
+        ? entry.context_window
+        : undefined;
+      if (!slug || contextWindow === undefined) continue;
+      register(slug, contextWindow);
+    }
+    // Keep context sizes for models omitted from an adjusted Codex catalog (#10035).
+    const adjusted = parsed[CATALOG_ADJUSTMENT_RECORD_FIELD];
+    if (adjusted && typeof adjusted === "object" && !Array.isArray(adjusted)) {
+      const omitted = (adjusted as Record<string, unknown>).omittedContextWindows;
+      if (omitted && typeof omitted === "object" && !Array.isArray(omitted)) {
+        for (const [slug, value] of Object.entries(omitted as Record<string, unknown>)) {
+          if (!slug || typeof value !== "number" || !Number.isFinite(value) || value <= 0) continue;
+          register(slug, value);
+        }
       }
     }
     return out;

@@ -4,6 +4,7 @@ import { providerConfigSeed } from "../providers/derive";
 import { getProviderRegistryEntry } from "../providers/registry";
 import { markReasoningConfigWrite } from "../providers/user-reasoning-ladders";
 import { getConfigPath, mutatePersistedConfig, readConfigDiagnostics, sanitizeModelCostsForDisplay, saveConfig, validateConfigCandidate, withConfigMutationLockSync } from "../config";
+import { sanitizeModelPriceReferencesForDisplay } from "../config/schema/leaf-validators";
 import { MALFORMED_CODEX_AUTH_METHOD_WARNING } from "../config/load-degrade";
 import { resolveMultiAgentModeByModel } from "../config/multi-agent-surface";
 import { readClientConnectionState } from "../client/state";
@@ -135,6 +136,7 @@ function redact(value: unknown, key = ""): unknown {
   // modelCosts rows are keyed by model id; a pasted API key in a key position
   // must not be echoed back by config show/get (values are already redacted).
   if (key === "modelCosts") return sanitizeModelCostsForDisplay(value);
+  if (key === "modelPriceReferences") return sanitizeModelPriceReferencesForDisplay(value);
   if (Array.isArray(value)) return value.map(item => redact(item));
   if (value && typeof value === "object") {
     return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([childKey, child]) => [childKey, redact(child, childKey)]));
