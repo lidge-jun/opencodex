@@ -49,12 +49,12 @@ function Stat({ label, term, hint, value, spark, foot, meter }: {
 }) {
   return (
     <div className="@container flex min-w-0 flex-col gap-2 px-4 py-3.5">
-      <div className="flex min-w-0 items-center gap-1.5">
-        <span className="truncate text-[13px] font-medium text-fg-muted">{label}</span>
-        {term && <span className="truncate font-mono text-[11px] text-fg-subtle">{term}</span>}
+      <div className="flex min-h-5 min-w-0 items-center gap-1.5">
+        <span className="shrink-0 text-[13px] font-medium text-fg-muted">{label}</span>
+        {term && <span title={term} className="truncate font-mono text-[11px] text-fg-subtle">{term}</span>}
         {hint && <UsageHint text={hint} />}
       </div>
-      <div className="mt-auto flex min-w-0 items-end justify-between gap-3">
+      <div className="flex min-w-0 items-end justify-between gap-3">
         <span className="stat-value truncate text-stat font-semibold tracking-[-0.025em] text-fg tabular-nums">{value}</span>
         {spark && <Sparkline values={spark} />}
       </div>
@@ -63,7 +63,7 @@ function Stat({ label, term, hint, value, spark, foot, meter }: {
           <span className="block h-full rounded-full bg-fg" style={{ width: `${Math.max(0, Math.min(1, meter)) * 100}%` }} />
         </span>
       )}
-      {foot && <span className="truncate text-xs text-fg-subtle tabular-nums">{foot}</span>}
+      {foot && <span className="text-xs text-fg-subtle tabular-nums">{foot}</span>}
     </div>
   );
 }

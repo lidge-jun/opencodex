@@ -1053,7 +1053,7 @@ export default function Logs({ apiBase }: { apiBase: string }) {
                               )}
                             </span>
                           )
-                        : <span className="font-sans text-fg-subtle">{t(`logs.tokens.${log.usageStatus ?? "unreported"}`)}</span>;
+                        : <span className="block font-sans text-[12px] leading-tight wrap-anywhere text-fg-subtle">{t(`logs.tokens.${log.usageStatus ?? "unreported"}`)}</span>;
                     })()}
                   </td>
                   )}

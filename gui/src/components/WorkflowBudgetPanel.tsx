@@ -185,7 +185,7 @@ function WorkflowBudgetControls({ apiBase, id }: { apiBase: string; id?: string 
       })}
     </FrameBody>
     <FrameFoot className="sticky bottom-0 z-[1] rounded-b-[12px] bg-surface">
-      <span className="mr-auto min-w-0" aria-live="polite">
+      <span className="mr-auto min-w-0 max-sm:basis-full" aria-live="polite">
         {feedback === "failed" ? <span className="text-danger" role="alert">{t("workflowBudget.saveFailed")}</span>
           : feedback === "saved" ? <span className="text-success" role="status">{t("workflowBudget.saved")}</span>
           : <span className={changed ? "text-fg" : undefined}>{t(changed ? "subagentsV2.unsaved" : "subagentsV2.noChanges")}</span>}

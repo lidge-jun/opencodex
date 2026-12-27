@@ -108,10 +108,31 @@
 
 /* Pushed right so a row without a key still aligns its trailing element. */
 .codex-set-prompt__note {
+  min-width: 0;
   margin-left: auto;
   font-size: 12px;
   color: var(--muted);
-  white-space: nowrap;
+  text-align: right;
+}
+
+/* Beside the name there is no room for a sentence on a phone: give the note its own line,
+   starting under the name (18px position column + 10px gap). */
+@media (max-width: 640px) {
+  .codex-set-prompt__row:has(> .codex-set-prompt__note) {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  /* From zero, so the key shortens beside the name instead of taking a line of its own. */
+  .codex-set-prompt__row:has(> .codex-set-prompt__note) > .codex-set-prompt__key {
+    flex-basis: 0;
+  }
+
+  .codex-set-prompt__row > .codex-set-prompt__note {
+    flex: 1 1 100%;
+    margin-left: 28px;
+    text-align: left;
+  }
 }
 
 .codex-set-prompt__extensions {

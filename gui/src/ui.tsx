@@ -26,7 +26,7 @@ import { cn } from "./lib/utils";
  * `aria-describedby` is absent, so every untouched bare `Switch` would have been
  * announced twice with a description that repeats its own name.
  */
-export function Switch({ on, mixed, onClick, disabled, label, showLabel = false, title, describedBy }: { on: boolean; mixed?: boolean; onClick: () => void; disabled?: boolean; label?: string; showLabel?: boolean; title?: string; /** Id of visible text that explains the control. */ describedBy?: string }) {
+export function Switch({ on, mixed, onClick, disabled, busy, label, showLabel = false, title, describedBy }: { on: boolean; mixed?: boolean; onClick: () => void; disabled?: boolean; /** A save is running; the switch stays focusable and the caller ignores a second write. */ busy?: boolean; label?: string; showLabel?: boolean; title?: string; /** Id of visible text that explains the control. */ describedBy?: string }) {
   const labeled = showLabel && !!label;
   // ARIA switches are binary. Controls that can represent a mixed bulk selection
   // retain toggle-button semantics for all three states.
@@ -40,6 +40,7 @@ export function Switch({ on, mixed, onClick, disabled, label, showLabel = false,
       aria-pressed={triState ? (mixed ? "mixed" : on) : undefined}
       aria-label={labeled ? undefined : (label ?? (on ? "enabled" : "disabled"))}
       aria-describedby={describedBy}
+      aria-busy={busy}
       title={title}>
       <span className="knob" />
       {labeled ? <span className="switch-labeled-text text-label muted">{label}</span> : null}
@@ -409,7 +410,8 @@ export function Select({
         aria-activedescendant={activeDescendant}
         aria-label={label}
       >
-        <span className={fullWidth ? "min-w-0 truncate" : undefined}>{current?.label ?? value}</span>
+        {/* An unset value with no matching option would leave a blank, unreadably small button. */}
+        <span className={fullWidth ? "min-w-0 truncate" : undefined}>{current?.label ?? (value || "—")}</span>
         <IconChevron style={{ flexShrink: 0, width: 12, height: 12, color: "var(--muted)", transform: open ? "rotate(90deg)" : "none", transition: "transform .12s" }} />
       </button>
       {(required || name !== undefined) && (

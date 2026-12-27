@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createBoundedFetch } from "../bounded-fetch";
 import { startVisibilityPoll } from "../visibility-poll";
 import { useT, type TKey } from "../i18n/shared";
-import { Select } from "../ui";
+import { Select, Switch } from "../ui";
 import { formatNamespacedModelId } from "../provider-icons";
 import { hardLockThresholds, type MainAccountHardLockStatus } from "../hooks/useCodexAccountPool";
 import MainHardLockThresholds from "./MainHardLockThresholds";
@@ -355,12 +355,9 @@ function HardLockSetting({ apiBase, targetKey, onSaved }: Props) {
             <span className="font-semibold">{t("codexAuth.mainHardLockFallbackTitle")}</span>
           </div>
           <div className="setting-controls" style={{ flex: "0 1 auto" }}>
-            <button type="button" className={`switch ${fallbackOn ? "on" : ""}`}
-              onClick={toggleFallback}
+            <Switch on={fallbackOn} onClick={toggleFallback}
               disabled={fallbackSaving || loadError || !fallback?.model}
-              aria-label={t("codexAuth.mainHardLockFallbackTitle")} aria-pressed={fallbackOn}>
-              <span className="knob" />
-            </button>
+              label={t("codexAuth.mainHardLockFallbackTitle")} />
             <Select value={fallback?.model ?? ""}
               options={[...new Set([fallback?.model, ...models.map(model => model.namespaced)]
                 .filter((value): value is string => Boolean(value)))]

@@ -112,7 +112,7 @@ export function ModelsOverallPanel({ rows, isOn, switchDisabled, onToggle, failu
               <li key={row.namespaced + (row.native ? "\0native" : "")} className="flex min-h-11 min-w-0 items-center gap-3 py-1.5 pr-3 pl-3.5">
                 <ProviderMark name={row.provider} />
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className={cn("truncate font-mono text-[13px]", on ? "text-fg" : "text-fg-subtle line-through")}>
+                  <span title={row.native ? row.id : row.namespaced} className={cn("truncate font-mono text-[13px]", on ? "text-fg" : "text-fg-subtle line-through")}>
                     {row.native ? modelLabel(row.id) : row.namespaced}
                   </span>
                   {friendly && <span className="truncate text-[12px] text-fg-muted">{friendly}</span>}

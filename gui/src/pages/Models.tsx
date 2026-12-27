@@ -1409,7 +1409,7 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
           >
           <IconChevron style={{ width: 14, height: 14, color: "var(--muted)", transform: isCollapsed ? "none" : "rotate(90deg)", transition: "transform .12s" }} />
           <ProviderMark name={provider} />
-          <span className="text-body font-semibold" style={{ whiteSpace: "nowrap" }}>{providerDisplaySlug(provider)}</span>
+          <span className="text-body font-semibold" title={providerDisplaySlug(provider)} style={{ whiteSpace: "nowrap" }}>{providerDisplaySlug(provider)}</span>
           {aliases.providers[provider] && <span className="models-chip models-chip--identifier mono text-caption">{aliases.providers[provider]}</span>}
           {nativeProviderGroup && <span className="models-chip muted mono text-caption">{t("models.nativeGroupLabel")}</span>}
          {discoveryFailure && (
