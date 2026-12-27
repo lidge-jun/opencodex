@@ -269,6 +269,7 @@
   "served-by-header.test.ts": "server",
   "server-403-permission-e2e.test.ts": "server",
   "server-agent-task-recovery-replay.test.ts": "server",
+  "server-agy-acp-delegation.test.ts": "server",
   "server-agy-acp.test.ts": "server",
   "server-anthropic-billing-boundaries.test.ts": "server",
   "server-anthropic-billing.test.ts": "server",

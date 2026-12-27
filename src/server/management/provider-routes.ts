@@ -42,6 +42,7 @@ import {
   upsertOAuthProvider,
 } from "../../oauth";
 import { commitProviderPatch } from "./provider-patch-transaction";
+import { agyAcpProviderFields } from "./provider-agy-acp-fields";
 import { applyProviderPatchFields } from "./provider-patch-fields";
 import { applyProviderPinFields } from "./provider-pin-fields";
 import { releaseRemovedProviderCredentials } from "./provider-credential-release";
@@ -420,6 +421,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
         ? { nativeOnlyCompaction: true }
         : {}),
       ...codexDaybreakProviderSummary(name, p),
+      ...agyAcpProviderFields(name, p),
       ...(name === "xai" ? { xaiResponsesOptInState: xaiResponsesOptInState(p) } : {}),
       // Only opt-in Fast lanes (Anthropic fast mode bills usage credits) get a dashboard switch.
       ...(providerFastOptInEntry(name, p) ? { fastOptIn: { enabled: p.fastEnabled === true } } : {}),

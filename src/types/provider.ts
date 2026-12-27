@@ -1417,4 +1417,10 @@ export interface OcxProviderConfig {
    * loopback-origin or origin-less callers.
    */
   nativeLocalExec?: "off" | "codex-sandbox" | "on";
+  /**
+   * Antigravity ACP adapter only: limit the provider to local, user-directed turns and refuse
+   * subagent, memory, automatic compaction, combo, fallback and remote requests. Default false.
+   * `OCX_AGY_ACP_DELEGATION` set to 0 or 1 in the proxy environment overrides it.
+   */
+  restrictToLocalInteractive?: boolean;
 }

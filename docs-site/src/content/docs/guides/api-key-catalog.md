@@ -1243,40 +1243,47 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   `~/.gemini/opencodex-acp-profiles/`. OpenCodex stores only the selected label in its own home.
   Switching is local and manual. Quota and request failures never change the selection.
 - **Google account use:** Google's terms permit running the unmodified Antigravity CLI through its supported interfaces, including wrapping it in an ACP client, calling it as a tool or subagent from another harness, and headless mode. They prohibit using Antigravity entitlements or credentials outside the official Antigravity runtime, modifying or bypassing that runtime, repurposing the harness as a raw model proxy for an external agent loop or inference backend, and sharing, pooling or reselling an individual entitlement across users. To connect a third-party coding agent directly to Gemini models outside Antigravity, Google's FAQ points to a Gemini API key from Google AI Studio or Gemini Enterprise Agent Platform. [Antigravity terms, section 6](https://antigravity.google/terms/) · [Google FAQ](https://antigravity.google/docs/faq/).
-- **OpenCodex preset:** OpenCodex limits this provider to interactive, user-directed turns. It refuses a Codex subagent turn
-  (`x-codex-parent-thread-id`), a turn Codex labels as a spawned thread or as its memory pipeline, a combo member, a
-  combo's internal decision call and a route chosen by subagent fallback with HTTP 403 `agy_acp_interactive_only`, and
-  configuration refuses this provider as a combo target, a combo's `decisionModel`, a subagent fallback, a
+- **Who can use it:** by default, every request that the proxy's authentication and admission accept can use this
+  provider. That includes Codex subagent and spawned-thread turns, memory turns, automatic compaction, combo members
+  and a combo's `decisionModel`, subagent fallback, the `shadowCallIntercept` target, and requests from a hub link or
+  another remote connection. Authentication, admission and quotas are unchanged.
+  **Warning:** every client the proxy admits, including hub links and holders of a proxy API key, can spend the quota on
+  your Google account. This setting does not change Google's terms. Keep the provider to one person's own clients, and do
+  not use it to share, pool or resell an entitlement across users.
+- **Restrict it to local, interactive turns:** set `restrictToLocalInteractive` on the provider row:
+
+  ```json
+  {
+    "providers": {
+      "antigravity-acp": {
+        "adapter": "agy-acp",
+        "baseUrl": "https://antigravity.google/docs/cli/acp",
+        "restrictToLocalInteractive": true
+      }
+    }
+  }
+  ```
+
+  A restricted provider refuses a subagent turn (`x-codex-parent-thread-id`), a turn Codex labels as a spawned thread,
+  its memory pipeline or automatic compaction, a combo member, a combo's internal decision call and a route chosen by
+  subagent fallback with HTTP 403 `agy_acp_interactive_only`. Manual compaction still runs. It refuses LAN connections,
+  hub links and the hub management listener with HTTP 403 `agy_acp_local_only`. Recognized forwarding headers such as
+  `Forwarded`, `X-Forwarded-For`, `X-Real-IP`, `Via`, `CF-Connecting-IP` and `Tailscale-User-Login` also cause refusal,
+  and so do connections to the public listener from addresses in `dashboardTrustedProxy.proxyAddresses`. An undeclared
+  loopback relay or SSH port forward that passes no recognized header can still appear local, so declare the reverse
+  proxy or keep the port out of the relay.
+  Configuration then also refuses the provider as a combo target, a combo's `decisionModel`, a subagent fallback, a
   managed subagent default, an automatic compaction target, a `memoryModels` phase or the `shadowCallIntercept` target.
-  Manual compaction can still use ACP.
-- **Local connections on the proxy host:** OpenCodex uses the observed peer and listener to determine locality.
-  LAN connections, hub links and the hub management listener are refused with HTTP 403 `agy_acp_local_only`.
-  Recognized forwarding headers such as `Forwarded`, `X-Forwarded-For`, `X-Real-IP`, `Via`,
-  `CF-Connecting-IP` and `Tailscale-User-Login` also cause refusal. On the public listener only,
-  OpenCodex also refuses connections from addresses listed in `dashboardTrustedProxy.proxyAddresses`.
-  An undeclared loopback relay or SSH port forward can appear local when it passes no recognized forwarding headers.
-  Declare the reverse proxy for the public listener or keep this port out of the relay. Keep the other local listeners
-  out of relays, since the declared-proxy setting applies only to the public listener.
-- For the standalone executable, direct Bun runs and the npm or pnpm launcher, set the variable in the parent process environment before starting the proxy. A project `.env` file cannot enable delegation. Delegation stays off if the runtime cannot confirm the inherited value. Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts both request refusals above (`agy_acp_interactive_only`
-  and `agy_acp_local_only`), for a single user's own authorized clients. Every request that the proxy's
-  authentication and admission accept and whose route resolves to this provider then runs, including Codex subagent
-  and spawned-thread turns, memory and automatic compaction turns and requests from a hub link or another remote
-  connection. A direct or hub-linked Codex subagent that names this provider can therefore reach it. The opt-in adds
-  no selector or route of its own, but an unqualified model ID that routing already maps to this provider reaches it
-  too. Config validation still refuses this provider in each configuration role listed above, including a direct
-  combo target or `decisionModel`, and config loads still ignore those selectors. An existing redirect, such as an
-  alias or route that resolves to this provider, can still reach it. A hand-edited combo that targets this provider
-  or names it as `decisionModel` is dropped whole with a warning when the config loads, and a routing profile that
-  references that combo can be dropped with it. With the opt-in, every new and resumed session also disables the
-  built-in `agy` file, command and subagent tools, even when no client tools are staged. Authentication, admission
-  and quotas are unchanged. The proxy reads the variable once at startup, and any other value keeps the default
-  behavior.
-  **Warning:** with this set, every client the proxy admits, including hub links and holders of a proxy API key, can
-  use the quota on the selected Google account. The setting does not change Google's terms. Keep it to one person's
-  own clients, and do not use it to share or pool the account or to serve another agent loop or inference backend.
-  To opt back out, stop the proxy and start it again from an environment without the variable. `ocx restart` can
-  carry the earlier environment forward, so it is not enough on its own. The two refusals return, and saved
-  configuration needs no change.
+  The dashboard refuses to turn the restriction on while one of these still names the provider. If you edit the file by
+  hand instead, the next load ignores those selectors and drops a combo that names the provider, with a warning.
+- **Environment override:** `OCX_AGY_ACP_DELEGATION=0` at proxy startup restricts requests the same way without changing
+  saved configuration, and `OCX_AGY_ACP_DELEGATION=1` allows them even when the row is restricted. Any other value leaves
+  the decision to the row. Set the variable in the environment of the process that starts the proxy. A project `.env` file
+  can restrict the provider, but a `1` there is ignored. The proxy reads the variable once at startup, and `ocx restart`
+  can carry the earlier environment forward, so stop and start the proxy to change it. An OpenCodex version that
+  predates this default set the variable to `0` for itself, so stop and start the proxy once after updating.
+- **Built-in CLI tools:** every new and resumed session disables the built-in `agy` file, command and subagent tools, even
+  when the request carries no client tools. No setting turns them back on for model routing.
 - **Outbound proxy and CA trust:** Offline `agy --version` probes run on the minimal scoped environment allowlist.
   Networked `agy acp --sandbox` subprocesses (inference turns and live model discovery) always inherit custom CA trust
   variables (`SSL_CERT_FILE`, `SSL_CERT_DIR`, `AGY_CA_CERT`, `NODE_EXTRA_CA_CERTS`) while excluding OpenCodex credentials and unrelated host

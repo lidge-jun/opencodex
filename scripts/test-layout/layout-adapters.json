@@ -68,6 +68,7 @@
   "agy-delegation-runner.test.ts": "adapters",
   "agy-delegation-workspace.test.ts": "adapters",
   "agy-acp-config.test.ts": "config",
+  "server-agy-acp-delegation.test.ts": "server",
   "server-agy-acp.test.ts": "server",
   "agy-acp-routing-policy.test.ts": "routing",
   "google-error-details.test.ts": "adapters/google",

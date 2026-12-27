@@ -1786,15 +1786,16 @@ function createNodeLaunchContext() {
   // Deleting only the canonical upper-case spelling would silently leave that copy behind and
   // reintroduce the duplication this block exists to prevent, so match on the lowercase form.
   const inheritedEnv = { ...process.env };
-  // Reserve the opt-in before Bun loads project settings. An absent value would let dotenv
-  // supply it. Only the Node launcher observes the environment before Bun's dotenv pass.
-  if (process.platform === "win32") {
-    for (const name of Object.keys(inheritedEnv)) {
-      if (name.toUpperCase() === "OCX_AGY_ACP_DELEGATION") delete inheritedEnv[name];
-    }
+  // Pass only an exact override. Only the Node launcher observes the environment before Bun's
+  // dotenv pass, so under Bun a 1 may come from a project .env and is dropped. The runtime makes
+  // the same check on a 1 that dotenv supplies later (src/adapters/agy-acp/delegation.ts).
+  const delegation = process.env.OCX_AGY_ACP_DELEGATION;
+  for (const name of Object.keys(inheritedEnv)) {
+    if (name.toUpperCase() === "OCX_AGY_ACP_DELEGATION") delete inheritedEnv[name];
   }
-  inheritedEnv.OCX_AGY_ACP_DELEGATION =
-    process.versions.bun === undefined && process.env.OCX_AGY_ACP_DELEGATION === "1" ? "1" : "0";
+  if (delegation === "0" || (delegation === "1" && process.versions.bun === undefined)) {
+    inheritedEnv.OCX_AGY_ACP_DELEGATION = delegation;
+  }
   if (codexCliUpdateInspection) {
     const snapshotted = new Set(
       ["PATH", "PATHEXT", ...CODEX_CLI_VERSION_MANAGER_ROOT_ENV_SLOTS,

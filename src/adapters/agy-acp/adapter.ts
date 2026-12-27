@@ -2,8 +2,8 @@
  * Antigravity CLI over the Agent Client Protocol (`agy acp`): one ACP session per turn (plan 080).
  *
  * The official binary owns its own sign-in; this adapter never reads, stores or forwards a Google
- * credential. One account (the CLI's), no rotation, local requests only, Gemini and Claude models only, and
- * interactive use only (see ./policy.ts). runTurn-only: a JSON-RPC session over a child process has no
+ * credential. One account (the CLI's), no rotation, and Gemini and Claude models only. An operator can
+ * restrict it to local, interactive turns (see ./policy.ts). runTurn-only: a JSON-RPC session over a child process has no
  * fetch-shaped request, so buildRequest is an identity placeholder and parseStream is disabled.
  *
  * Boundary: the CLI starts in request-review, where every command and any file access outside the
@@ -36,7 +36,7 @@ import { getConfigDir } from "../../config/paths";
 import { SendBudgetExhaustedError } from "../../lib/upstream-retry";
 import { agyAcpNetworkEnv, agyAcpProbeEnv, InvalidProviderEgressError } from "./env";
 import {
-  ACP_AUTH_REQUIRED, AGY_ACP_DELEGATION, MAX_ACP_LINE_BYTES, MAX_ACP_TOTAL_BYTES, acpSystemText, acpTerminal, acpUpdateToEvents,
+  ACP_AUTH_REQUIRED, MAX_ACP_LINE_BYTES, MAX_ACP_TOTAL_BYTES, acpSystemText, acpTerminal, acpUpdateToEvents,
   acpPromptBlocks, UnsupportedAcpMedia, classifyFrame, detectAcpSystemPromptMode, initializeFrame, mapAcpUsage, methodNotFoundFrame, permissionCancelledFrame,
   sessionCancelFrame, sessionNewFrame, sessionPromptFrame, sessionResumeFrame, setConfigOptionFrame, type AcpFailureCode, type JsonRpcId,
 } from "./acp";
@@ -60,6 +60,8 @@ import { clientTranscriptTokens, floorTranscriptUsage } from "./transcript-usage
 export const AGY_ACP_IDENTITY_URL = "https://antigravity.google/docs/cli/acp";
 export const AGY_ACP_ARGS = ["acp", "--sandbox"] as const;
 
+/** Model turns only capture client tools: agy's own file, command and subagent tools stay off in every session. */
+const RESTRICT_LOCAL_BUILTINS = true;
 const TURN_TIMEOUT_MS = 10 * 60 * 1000;
 const VERSION_TIMEOUT_MS = 10_000;
 const KILL_GRACE_MS = 2_000;
@@ -533,7 +535,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         headers: incoming.headers, body: parsed._rawBody, comboAttempt: incoming.comboAttempt,
         internalDecisionCall: incoming.internalDecisionCall, subagentFallback: incoming.subagentFallback,
         inboundTransport: incoming.inboundTransport, unattendedHttpTurn: incoming.agyAcpUnattendedHttpTurn,
-      });
+      }, provider);
       if (refusal) { debugProviderDiagnostic("agy-acp", "failure", { code: refusal.code }); emit({ type: "error", ...refusal }); return; }
       if (incoming.abortSignal?.aborted) return;
 
@@ -1240,10 +1242,10 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         systemOnSession = !!system && systemMode !== undefined;
         const resumeCap = caps?.sessionCapabilities?.resume;
         supportsResume = resumeCap === true || (!!resumeCap && typeof resumeCap === "object" && !Array.isArray(resumeCap));
-        // Under the delegation opt-in a turn may carry no client tools, so every routed session drops agy's local built-ins.
-        startNewSession = () => request("session/new", id => sessionNewFrame(id, workspace.dir, systemOnSession ? system : undefined, tools.servers, systemMode, turn.version, AGY_ACP_DELEGATION));
+        // A turn may carry no client tools, so every routed session drops agy's local built-ins. No setting changes this.
+        startNewSession = () => request("session/new", id => sessionNewFrame(id, workspace.dir, systemOnSession ? system : undefined, tools.servers, systemMode, turn.version, RESTRICT_LOCAL_BUILTINS));
         if (resumeFrom && supportsResume) {
-          request("session/resume", id => sessionResumeFrame(id, resumeFrom!.sessionId, workspace.dir, tools.servers, turn.version, AGY_ACP_DELEGATION));
+          request("session/resume", id => sessionResumeFrame(id, resumeFrom!.sessionId, workspace.dir, tools.servers, turn.version, RESTRICT_LOCAL_BUILTINS));
         } else if (resumeFrom) {
           startFullReplay();
         } else {

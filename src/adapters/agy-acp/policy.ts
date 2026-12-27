@@ -1,17 +1,20 @@
 /**
  * Use policy for the Antigravity ACP provider (plan 080).
  *
- * This OpenCodex preset serves local, interactive use. It checks the signals available at
- * admission: a subagent turn (`x-codex-parent-thread-id`), an
+ * Every request the proxy admits is allowed by default. An operator can restrict the provider to
+ * local, interactive use with `restrictToLocalInteractive` on the provider row or with
+ * `OCX_AGY_ACP_DELEGATION=0` at process startup. A restricted provider checks the signals available
+ * at admission: a subagent turn (`x-codex-parent-thread-id`), an
  * unattended Codex turn that Codex itself labels (a memory-pipeline turn, an automatic compaction or a spawned thread), a
  * combo member or a combo's internal decision call, a route chosen by subagent fallback, and a
  * request the listener classified as remote. No heuristic beyond those is applied.
- * `OCX_AGY_ACP_DELEGATION=1` at process startup lifts both refusals for every admitted request. Config selector
- * rules for this provider are unchanged.
+ * The process override wins over the saved setting in both directions. Neither setting changes the
+ * local built-in tools, which the adapter disables on every session.
  */
 import { detectMemoryModelPhase } from "../../server/responses/memory-models";
 import { isThreadSpawnRequest, isThreadSpawnTurnMetadata } from "../../server/effort-policy";
 import { currentRequestIsLocal } from "../../lib/request-peer-scope";
+import type { OcxProviderConfig } from "../../types";
 import { AGY_ACP_DELEGATION } from "./acp";
 
 export const AGY_ACP_INTERACTIVE_ONLY = "agy_acp_interactive_only";
@@ -39,13 +42,13 @@ export interface AgyAcpPolicyRefusal {
   message: string;
 }
 
-const INTERACTIVE_MESSAGE = "OpenCodex reserves the Antigravity CLI (ACP) provider for interactive, user-directed turns only. This preset refuses subagent, memory, automatic compaction, and combo or fallback requests. For automated Gemini model requests, use a Gemini API key or Gemini Enterprise Agent Platform.";
+const INTERACTIVE_MESSAGE = "This OpenCodex installation restricts the Antigravity CLI (ACP) provider to interactive, user-directed turns. It refuses subagent, memory, automatic compaction, and combo or fallback requests. Turn off restrictToLocalInteractive for this provider, or start the proxy without OCX_AGY_ACP_DELEGATION=0, to allow them.";
 /**
- * Codex compacts automatically once a thread nears its window. The preset still refuses that
- * request, so the refusal names the two ways forward instead of the generic API-key advice.
+ * Codex compacts automatically once a thread nears its window. A restricted provider refuses that
+ * request, so the refusal names the two ways to compact the conversation anyway.
  */
-const AUTO_COMPACTION_MESSAGE = "OpenCodex does not send Codex's automatic compaction to the Antigravity CLI (ACP) provider, which serves interactive, user-directed turns only. Run /compact to compact this conversation, or set compactionRouting with \"auto\" in its triggers to compact it automatically on another model.";
-const LOCAL_MESSAGE = "The Antigravity CLI (ACP) provider requires a local connection to the proxy host. Hub links and connections classified as remote are refused. Use a Gemini API key or Gemini Enterprise Agent Platform for shared or programmatic workloads.";
+const AUTO_COMPACTION_MESSAGE = "This OpenCodex installation restricts the Antigravity CLI (ACP) provider to interactive, user-directed turns, so it does not send Codex's automatic compaction there. Run /compact to compact this conversation, or set compactionRouting with \"auto\" in its triggers to compact it automatically on another model.";
+const LOCAL_MESSAGE = "This OpenCodex installation restricts the Antigravity CLI (ACP) provider to local connections on the proxy host. It refuses hub links and connections classified as remote. Turn off restrictToLocalInteractive for this provider, or start the proxy without OCX_AGY_ACP_DELEGATION=0, to allow them.";
 
 /** Codex labels its own automatic compaction (`request_kind: "compaction"`, `trigger: "auto"`); a manual /compact is user-directed. */
 function isAutoCompactionMetadata(value: unknown): boolean {
@@ -108,9 +111,16 @@ export function isUnattendedAgyAcpHttpTurn(headers: Headers, body?: unknown): bo
   return isUnattendedCodexTurn({ headers, body });
 }
 
+/** Whether this provider row serves only local, interactive turns. The process override wins. */
+export function agyAcpRestricted(provider: Pick<OcxProviderConfig, "restrictToLocalInteractive"> | undefined): boolean {
+  return AGY_ACP_DELEGATION === undefined ? provider?.restrictToLocalInteractive === true : !AGY_ACP_DELEGATION;
+}
+
 /** The refusal for a turn this provider must not serve, or undefined when it may run. */
-export function agyAcpPolicyRefusal(signals: AgyAcpPolicySignals): AgyAcpPolicyRefusal | undefined {
-  return AGY_ACP_DELEGATION ? undefined : localInteractiveAcpRefusal(signals);
+export function agyAcpPolicyRefusal(
+  signals: AgyAcpPolicySignals, provider: Pick<OcxProviderConfig, "restrictToLocalInteractive"> | undefined,
+): AgyAcpPolicyRefusal | undefined {
+  return agyAcpRestricted(provider) ? localInteractiveAcpRefusal(signals) : undefined;
 }
 
 /** Shared turn classification. Each provider owns any exception to these restrictions. */

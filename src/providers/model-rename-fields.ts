@@ -173,6 +173,7 @@ export const PROVIDER_MODEL_RENAME_ROLES = {
   anthropicStableImageHistory: "none",
   forwardAdvisorTool: "none",
   perMessageEffort: "none",
+  restrictToLocalInteractive: "none",
   noVisionModels: "list",
   googleMode: "none",
   googleToolSchemaPolicy: "none",

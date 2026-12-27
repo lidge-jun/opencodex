@@ -48,6 +48,19 @@
     ]
   },
   {
+    "path": "providers/antigravity-acp.md",
+    "tier": 4,
+    "title": "Antigravity CLI (ACP)",
+    "scope": "Default-open use policy with the operator opt-out, permanently disabled CLI built-in tools.",
+    "documents": [
+      "src/adapters/agy-acp/",
+      "src/config/schema/agy-acp-references.ts",
+      "src/server/management/provider-agy-acp-fields.ts",
+      "src/server/responses/agy-acp-preflight.ts",
+      "src/cli/agy-delegation-env.ts"
+    ]
+  },
+  {
     "path": "providers/mistral-vibe-acp.md",
     "tier": 4,
     "title": "Mistral Vibe (ACP, local)",

@@ -1459,6 +1459,7 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   anthropicStableImageHistory: "editor",
   forwardAdvisorTool: "editor",
   perMessageEffort: "editor",
+  restrictToLocalInteractive: "editor",
   noVisionModels: "editor",
   googleMode: "editor",
   project: "editor",
