@@ -402,8 +402,9 @@ ocx provider import-cc-switch --restore
 
 ### `ocx quota [--provider <id>] [--refresh] [--json]`
 
-Shows what each provider and account that reports quota has left, one row per account. A provider that does not
-report quota here has no row. An account whose reading is missing or failed still has one.
+Shows what each provider and account that reports quota has left, one row per account. A provider with no reading
+and no listed account has no row. Where each account has its own quota, an account whose reading is missing or
+failed keeps its row. A `claude-cli` login appears after its first reading.
 
 ```bash
 ocx quota
