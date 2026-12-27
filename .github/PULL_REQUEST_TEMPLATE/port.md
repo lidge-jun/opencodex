@@ -1,59 +1,60 @@
 ## Summary
 
-<!-- P — Port scope. Replace these prompts with the answers.
-- 작업 ID / Work ID
-- What behavior is being ported? Give the TypeScript paths, symbols and base commit SHA.
-- What stays out of scope? Give the owning work ID for each remaining boundary.
-- Which Rust crates and files implement the port?
-- Family origin — give the goat2 path and upstream SHA, or write none.
+<!-- P — Scope
+Replace the prompts with answers outside the comments.
+- Work ID (P14-xx)
+- Describe the behavior being ported. Give the TypeScript paths, symbols and base commit SHA.
+- List what stays out of scope and the work ID responsible for each boundary.
+- Name the Rust crates and files that implement the port.
+- Give the original goat2 path and commit SHA, or write none.
 -->
 
 <!-- A — Contract review
-- Does the capability matrix change? Answer yes or no and identify affected rows.
-- List the paired operations on each side, or explain why a pair does not apply.
-  Include storage reads and writes, notify subscribe and unsubscribe, memory acquisition
-  and release, cancel and cleanup, and UI state changes and restoration.
+- For the capability matrix, record yes or no for each feature.
+- List paired operations for storage, notifications, memory, cancellation and UI.
+  Give both sides of each pair, such as subscribing and unsubscribing, or explain why it does not apply.
 -->
 
 <!-- B — Implementation
-Copy the JS-to-Rust semantics checklist into the description. For each applicable ID,
-describe how Rust preserves the behavior and name the test. Give an N/A reason for
-each remaining ID. Group IDs only when the same explanation covers them.
-- [ ] S01
-- [ ] S02
-- [ ] S03
-- [ ] S04
-- [ ] S05
-- [ ] S06
-- [ ] S07
-- [ ] S08
-- [ ] S09
-- [ ] S10
-- [ ] S11
-- [ ] S12
-- [ ] S13
-- [ ] S14
-- [ ] S15
-- [ ] S16
-- [ ] S17
-- [ ] S18
-- [ ] S19
-- [ ] S20
-- [ ] S21
-- [ ] S22
-List deletions, including replaced callers, flags and tests, or explain what remains.
+For each applicable JS-to-Rust semantics ID, describe how you preserved the behavior
+and name the test. Give an N/A reason for the rest. Group IDs that share a reason.
+
+- [ ] S01 Numeric types, ranges and precision
+- [ ] S02 Rounding, including negative ties
+- [ ] S03 Fallbacks with `||` and `??`
+- [ ] S04 Missing values, `undefined` and `null`
+- [ ] S05 JSON serialization
+- [ ] S06 JSON parsing
+- [ ] S07 String length in UTF-16 code units
+- [ ] S08 Whitespace and case conversion, including BOM and Unicode
+- [ ] S09 Regular expression behavior
+- [ ] S10 Ordering with Map, Set and `localeCompare`
+- [ ] S11 Dates, times and time zones
+- [ ] S12 Wall clocks and monotonic clocks
+- [ ] S13 Timer scheduling and cleanup
+- [ ] S14 When asynchronous work starts
+- [ ] S15 Unhandled errors and rejected promises
+- [ ] S16 Stream cancellation
+- [ ] S17 Child processes on Windows (`windowsHide`, `CREATE_NO_WINDOW`, Job Objects and `.cmd`) and the macOS ban on `pre_exec`
+- [ ] S18 When environment variables are read
+- [ ] S19 Bytes, characters and encoding
+- [ ] S20 Differences between libraries
+- [ ] S21 Paired operations and their cleanup
+- [ ] S22 Synchronous work and blocking
+
+List the files and symbols being deleted, or write none.
 -->
 
 ## Verification
 
 <!-- C — Parity and review
-- Name existing parity cases and new cases separately, with case IDs and results.
-- Give the exact evidence commands, tested commits, artifacts and independent review result.
+- List existing and new parity case IDs separately. Give the results for each.
+- Record exact commands, tested commit SHAs, result files or artifacts and the independent review outcome.
 - Identify skipped checks, coverage gaps and their owners.
 -->
 
 <!-- D — Delivery
-- Give the rollback steps and state-file impact, including compatibility after rollback.
+- Describe the rollback steps, affected state files and compatibility after rollback.
 - Include a screenshot for a GUI change.
 -->
 

@@ -1,11 +1,10 @@
 // Run after the ocx-host build so the locked Tokio release is available offline.
 // Keep this independent of the Bun suite, whose workers need no Rust installation.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "../..");
 const host = join(root, "native/ocx-host");
-const target = join(host, "target");
 const read = (file: string) => Bun.TOML.parse(readFileSync(join(host, file), "utf8"));
 const lock = read("Cargo.lock") as { package: { name: string; version: string }[] };
 const tokio = lock.package.find(pkg => pkg.name === "tokio")!.version;
@@ -22,16 +21,22 @@ const cases = {
 
 const preflight = Bun.spawnSync([process.execPath, "scripts/rust-preflight.mjs"], { cwd: root, stdout: "inherit", stderr: "inherit" });
 if (!preflight.success) process.exit(1);
-mkdirSync(target, { recursive: true });
-const cwd = mkdtempSync(join(target, "port-lints-"));
-function cargo(...args: string[]) {
-  return Bun.spawnSync(["cargo", ...args], {
-    cwd, env: { ...process.env, CARGO_INCREMENTAL: "0", CARGO_TARGET_DIR: join(cwd, "target") },
-    stdout: "pipe", stderr: "pipe",
-  });
-}
-try {
-  writeFileSync(join(cwd, "Cargo.toml"), `[package]
+// Match CI's working directory and let Clippy discover each ancestor config.
+function probe(parent: string, disallowed: boolean) {
+  const target = join(parent, "target");
+  mkdirSync(target, { recursive: true });
+  const dir = mkdtempSync(join(target, "port-lints-"));
+  const manifest = join(dir, "Cargo.toml");
+  const env: NodeJS.ProcessEnv = { ...process.env, CARGO_INCREMENTAL: "0", CARGO_TARGET_DIR: join(dir, "target") };
+  delete env.CLIPPY_CONF_DIR;
+  const cargo = (command: string, ...args: string[]) => Bun.spawnSync(
+    ["cargo", command, "--offline", "--manifest-path", manifest, ...args],
+    { cwd: root, env, stdout: "pipe", stderr: "pipe" },
+  );
+  try {
+    // Keep the temporary package out of the enclosing family workspace.
+    writeFileSync(manifest, `[workspace]
+[package]
 name = "port-lint-controls"
 version = "0.0.0"
 edition = "2024"
@@ -44,32 +49,32 @@ disallowed_methods = "${lints.clippy.disallowed_methods}"
 [profile.dev]
 debug = false
 `);
-  const names = Object.keys(cases);
-  writeFileSync(join(cwd, "lib.rs"), names.map(name => `pub mod ${name};`).join("\n"));
-  for (const [name, call] of Object.entries(cases)) {
-    const argument = name === "pre_exec" ? "cmd: &mut std::process::Command" : "";
-    writeFileSync(join(cwd, name + ".rs"), `pub fn probe(${argument}) { ${call} }\n`);
+    writeFileSync(join(dir, "lib.rs"), "");
+    const locked = cargo("generate-lockfile");
+    if (!locked.success) throw new Error(locked.stderr.toString());
+    for (const [name, call] of Object.entries(cases)) {
+      const argument = name === "pre_exec" ? "cmd: &mut std::process::Command" : "";
+      writeFileSync(join(dir, name + ".rs"), `pub fn probe(${argument}) { ${call} }\n`);
+      writeFileSync(join(dir, "lib.rs"), `pub mod ${name};\n`);
+      const result = cargo("clippy", "--locked", "--all-targets", "--message-format=json", "--", "-D", "warnings");
+      let rejected = false;
+      for (const line of result.stdout.toString().split("\n").filter(Boolean)) {
+        const message = JSON.parse(line).message;
+        if (message?.level !== "error") continue;
+        if (!disallowed || message.code?.code !== "clippy::disallowed_methods") throw new Error(message.rendered);
+        for (const span of message.spans) {
+          if (span.is_primary && basename(span.file_name) === name + ".rs") rejected = true;
+        }
+      }
+      if (result.exitCode !== (disallowed ? 101 : 0) || rejected !== disallowed) {
+        throw new Error(`Unexpected Clippy result for ${name} under ${basename(parent)}: ${result.exitCode}\n${result.stderr}`);
+      }
+      console.log(basename(parent), name, rejected ? "rejected" : "accepted");
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
-  const locked = cargo("generate-lockfile", "--offline");
-  if (!locked.success) throw new Error(locked.stderr.toString());
-  const result = cargo("clippy", "--offline", "--locked", "--all-targets", "--message-format=json", "--", "-D", "warnings");
-  const rejected = new Set<string>();
-  for (const line of result.stdout.toString().trim().split("\n").filter(Boolean)) {
-    const message = JSON.parse(line).message;
-    if (message?.level !== "error") continue;
-    if (message.code?.code !== "clippy::disallowed_methods") throw new Error(message.rendered);
-    for (const span of message.spans) if (span.is_primary) rejected.add(span.file_name);
-  }
-  if (result.exitCode !== 101 || names.some(name => !rejected.has(name + ".rs"))) {
-    throw new Error(`Expected a disallowed_methods error in each module, got ${[...rejected]}\n${result.stderr}`);
-  }
-  console.log("Clippy rejected each control:", names.join(", "));
-  // An imported package must accept the same calls under -D warnings. Copy
-  // the generated config into the probe rather than writing to the import.
-  writeFileSync(join(cwd, "clippy.toml"), readFileSync(join(root, "native/goat2/clippy.toml")));
-  const family = cargo("clippy", "--offline", "--locked", "--all-targets", "--", "-D", "warnings");
-  if (!family.success) throw new Error(family.stderr.toString());
-  console.log("The imported workspace configuration accepted all controls.");
-} finally {
-  rmSync(cwd, { recursive: true, force: true });
 }
+
+probe(host, true);
+probe(join(root, "native/goat2"), false);

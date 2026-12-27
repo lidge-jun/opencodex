@@ -62118,6 +62118,7 @@
 1	a crate ci.yml checks starts only the package check
 1	a file moved out of a crate selects that crate
 1	the selector refuses an unwired crate even for an unrelated change
+1	the selector rejects a second toolchain pin even at a supported version
 # the self-hosted Linux pool
 7	`${name} uses it for trusted runs only and falls back to a hosted runner`
 1	jobs that need Docker, a credential store or a clean global prefix never use it

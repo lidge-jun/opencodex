@@ -44,12 +44,12 @@ describe("Rust port policy", () => {
     checkPortPolicy([...tracked, ...Object.keys(files)], owned, file => files[file] ?? readRepo(file));
 
   test("the configured workflow and native toolchains must both meet the 1.95 floor", () => {
-    const pin = (version: string) => ({ "native/rust-toolchain.toml": `[toolchain]\nchannel = "${version}"` });
+    const configured = (version: string) => ({ ".github/workflows/rust-crates.yml": `env: { RUST_VERSION: "${version}" }` });
     for (const version of ["1.94.0", "0.99", "1.9", "1.95oops", ""]) {
-      expect(() => check(pin(version)), version).toThrow(">= 1.95");
+      expect(() => check(configured(version)), version).toThrow(">= 1.95");
     }
-    for (const version of ["1.95", "1.95.0", "1.100", "2.0.0"]) check(pin(version));
-    expect(() => check({ ".github/workflows/rust-crates.yml": 'env: { RUST_VERSION: "1.94" }' })).toThrow(">= 1.95");
+    for (const version of ["1.95", "1.95.0", "1.100", "2.0.0"]) check(configured(version));
+    expect(tracked).not.toContain("native/rust-toolchain.toml");
   });
 
   test("all owned packages inherit the same rules and upstream packages stay outside the policy", () => {
@@ -94,6 +94,12 @@ describe("Rust port policy", () => {
     expect(quality.assessPrDescription(template).ok).toBe(false);
     expect(template.match(/^## .+$/gm)).toEqual(["## Summary", "## Verification", "## Checklist"]);
     expect(template.match(/\bS\d\d\b/g)).toEqual(Array.from({ length: 22 }, (_, i) => "S" + String(i + 1).padStart(2, "0")));
+    const rows = template.split("\n").filter(line => /^- \[ \] S\d\d /.test(line));
+    expect(rows).toHaveLength(22);
+    expect(rows[6]).toContain("UTF-16");
+    expect(rows[16]).toContain("CREATE_NO_WINDOW");
+    expect(rows[16]).toContain("pre_exec");
+    expect(template).toContain("yes or no for each feature");
     const filled = template.replace("## Summary", "## Summary\nPort the TypeScript CLI parser for zero and omitted timeout values into the Rust configuration loader.")
       .replace("## Verification", "## Verification\nExisting timeout parity cases and the new zero-value case passed on both engines.");
     expect(quality.assessPrDescription(filled).ok).toBe(true);
@@ -135,7 +141,7 @@ describe("crate discovery", () => {
 
 describe("crate selection", () => {
   test("shared Rust port policy changes reach both CI-owned packages as well", () => {
-    for (const file of ["native/clippy.toml", "native/rust-toolchain.toml", "scripts/ci/rust-port-policy.ts"]) {
+    for (const file of ["native/clippy.toml", "scripts/ci/check-port-lints.ts", "scripts/ci/rust-port-policy.ts"]) {
       expect(select(file), file).toEqual(all);
     }
   });
@@ -472,6 +478,11 @@ describe("the selection script on a pull request's merge commit", () => {
 
   test("the selector refuses an unwired crate even for an unrelated change", () => {
     expect(() => outputs(() => write("src/router.ts", "// unrelated"), false)).toThrow("disallowed_methods");
+  });
+
+  test("the selector rejects a second toolchain pin even at a supported version", () => {
+    expect(() => outputs(() => write("native/rust-toolchain.toml", '[toolchain]\nchannel = "1.95"\n')))
+      .toThrow("only in .github/workflows/rust-crates.yml");
   });
 
   test("a changed crate is selected with the tools it needs", () => {

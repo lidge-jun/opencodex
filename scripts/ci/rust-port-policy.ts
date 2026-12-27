@@ -2,10 +2,9 @@ import { createHash } from "node:crypto";
 
 // Run in the always-on selector. A new crate cannot opt out by omitting the lint table.
 const workflow = ".github/workflows/rust-crates.yml";
-const pin = "native/rust-toolchain.toml";
 const config = "native/clippy.toml";
 const platform = "native/ocx-child/src/platform.rs";
-export const PORT_INPUTS = [config, pin, "scripts/ci/rust-port-policy.ts", "scripts/ci/check-port-lints.ts"];
+export const PORT_INPUTS = [config, "scripts/ci/rust-port-policy.ts", "scripts/ci/check-port-lints.ts"];
 const methods = [
   "tokio::spawn", "std::process::exit", "std::env::var", "std::process::Command::new",
   "std::os::unix::process::CommandExt::pre_exec",
@@ -44,9 +43,8 @@ export function checkPreExec(source: string, now = Date.now()) {
 export function checkPortPolicy(paths: readonly string[], owned: readonly string[], read: (file: string) => string) {
   const { env } = Bun.YAML.parse(read(workflow)) as { env?: { RUST_VERSION?: unknown } };
   requireRust(env?.RUST_VERSION, workflow);
-  if (paths.includes(pin)) {
-    const { toolchain } = Bun.TOML.parse(read(pin)) as { toolchain?: { channel?: unknown } };
-    requireRust(toolchain?.channel, pin);
+  if (paths.includes("native/rust-toolchain.toml")) {
+    throw new Error(`Pin the Rust toolchain only in ${workflow} (env.RUST_VERSION). Remove native/rust-toolchain.toml.`);
   }
   const rules = Bun.TOML.parse(read(config)) as { "disallowed-methods"?: { path: string }[] };
   for (const method of methods) {

@@ -100,8 +100,11 @@ ocx-acp and ocx-child need Rust 1.95, as the imported crates do.
 Use [the port template](../.github/PULL_REQUEST_TEMPLATE/port.md) for a port. Fill in the
 prompts outside their HTML comments so the answers appear in the pull request.
 
-The Rust checks require 1.95 or newer. The selector checks `RUST_VERSION` in
-`rust-crates.yml` and the channel in `native/rust-toolchain.toml` when present.
+The Rust checks require 1.95 or newer. Pin the CI version only in
+[`rust-crates.yml`](../.github/workflows/rust-crates.yml) under `env.RUST_VERSION`.
+The selector checks that version and rejects a tracked `native/rust-toolchain.toml`.
+Rustup searches from the working directory, so a file under `native/` would miss
+Cargo commands run from the repository root with `--manifest-path`.
 `scripts/ci/check-rust-crates.sh` checks the active compiler before invoking Cargo.
 For this script, `RUSTC` takes precedence over `CARGO_BUILD_RUSTC`, then `rustc`
 on PATH. The script exports that choice to Cargo, overriding local `build.rustc`.
@@ -138,8 +141,10 @@ TLS and import integrity checks still apply.
   expires at 00:00 UTC on 2027-06-30. Replace the callback with a safe session
   launcher and verify detached startup and parent-loss cleanup before removing it.
 
-After building ocx-host, run the real lint controls offline. They use its Tokio
-version, build in its local target folder and remove the probe crate on exit.
+After building ocx-host, run the lint controls offline. They use its locked Tokio
+version and run Cargo from the repository root with `--manifest-path`. Clippy searches
+from each package directory. The same calls must fail under ocx-host and pass under
+goat2. The probes use each workspace’s own target folder and are removed on exit.
 
     RUSTUP_TOOLCHAIN=1.95 CARGO_INCREMENTAL=0 bun scripts/ci/check-port-lints.ts
 
