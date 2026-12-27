@@ -93,7 +93,8 @@ impl PolicySignals {
         V: Into<String>,
     {
         for (k, v) in headers {
-            self.headers.insert(k.as_ref().to_ascii_lowercase(), v.into());
+            self.headers
+                .insert(k.as_ref().to_ascii_lowercase(), v.into());
         }
         self
     }
@@ -313,7 +314,10 @@ fn is_unattended_codex_turn(signals: &PolicySignals) -> bool {
 }
 
 /// Classify an original HTTP request before any bridge replaces headers or body.
-pub fn is_unattended_agy_acp_http_turn(headers: &BTreeMap<String, String>, body: Option<&Value>) -> bool {
+pub fn is_unattended_agy_acp_http_turn(
+    headers: &BTreeMap<String, String>,
+    body: Option<&Value>,
+) -> bool {
     let mut signals = PolicySignals::default();
     for (k, v) in headers {
         signals.headers.insert(k.to_ascii_lowercase(), v.clone());

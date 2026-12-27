@@ -266,7 +266,9 @@ impl AcpRuntime {
                 drop(stdin);
                 drop(stdout);
                 let immediate = matches!(error, AcpError::Cancelled { .. });
-                let _ = self.teardown_child(child, &workspace, immediate, true).await;
+                let _ = self
+                    .teardown_child(child, &workspace, immediate, true)
+                    .await;
                 return Err(error);
             }
         };
@@ -311,8 +313,7 @@ impl AcpRuntime {
                 let mut history = request.messages.clone();
                 history.push(ChatMessage::assistant(&output.text));
                 end_turn_session_key(&requested_model, &history)
-            }
-        {
+            } {
             let stats_handle = child.stderr_stats_handle();
             let config_opts = output.last_config_options.unwrap_or(Value::Null);
             let monitor = IdleStdoutMonitor::start(
@@ -509,10 +510,10 @@ impl AcpRuntime {
         )
         .await;
         if verdict != VersionProbeResult::Unreadable {
-            self.version_cache
-                .lock()
-                .await
-                .insert(identity.path.clone(), (identity.fingerprint.clone(), verdict.clone()));
+            self.version_cache.lock().await.insert(
+                identity.path.clone(),
+                (identity.fingerprint.clone(), verdict.clone()),
+            );
         }
         map_version_verdict(&verdict)
     }
@@ -536,7 +537,10 @@ fn map_version_verdict(verdict: &VersionProbeResult) -> Result<(), AcpError> {
 }
 
 fn wire_model_id(model: &str) -> &str {
-    model.rsplit_once('/').map(|(_, bare)| bare).unwrap_or(model)
+    model
+        .rsplit_once('/')
+        .map(|(_, bare)| bare)
+        .unwrap_or(model)
 }
 
 fn is_cancelled(rx: &Option<watch::Receiver<bool>>) -> bool {

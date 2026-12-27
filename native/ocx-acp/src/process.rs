@@ -51,10 +51,7 @@ impl StderrFailureReceiver {
     }
 }
 
-fn upgrade_failure(
-    slot: &mut Option<StderrFailureAction>,
-    incoming: StderrFailureAction,
-) -> bool {
+fn upgrade_failure(slot: &mut Option<StderrFailureAction>, incoming: StderrFailureAction) -> bool {
     match (*slot, incoming) {
         (None, act) => {
             *slot = Some(act);

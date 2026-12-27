@@ -84,14 +84,12 @@ impl<'a> TurnWriter<'a> {
         line.push('\n');
         let bytes = line.as_bytes();
         let write_fut = async {
-            self.stdin
-                .write_all(bytes)
-                .await
-                .map_err(|_| AcpError::failure(AcpFailureCode::Protocol, Some("stdin write failed")))?;
-            self.stdin
-                .flush()
-                .await
-                .map_err(|_| AcpError::failure(AcpFailureCode::Protocol, Some("stdin flush failed")))?;
+            self.stdin.write_all(bytes).await.map_err(|_| {
+                AcpError::failure(AcpFailureCode::Protocol, Some("stdin write failed"))
+            })?;
+            self.stdin.flush().await.map_err(|_| {
+                AcpError::failure(AcpFailureCode::Protocol, Some("stdin flush failed"))
+            })?;
             Ok(())
         };
         tokio::select! {

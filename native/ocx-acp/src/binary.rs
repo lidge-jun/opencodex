@@ -114,10 +114,7 @@ fn parse_component(s: &str) -> Option<u32> {
 fn is_valid_semver_section(section: &str) -> bool {
     !section.is_empty()
         && section.split('.').all(|seg| {
-            !seg.is_empty()
-                && seg
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
         })
 }
 
@@ -204,7 +201,11 @@ pub async fn run_version_probe(
         Err(_) => return VersionProbeResult::Unreadable,
     };
 
-    if read_executable_identity(binary).as_ref().map(|i| &i.fingerprint) != Some(&initial.fingerprint) {
+    if read_executable_identity(binary)
+        .as_ref()
+        .map(|i| &i.fingerprint)
+        != Some(&initial.fingerprint)
+    {
         return VersionProbeResult::Unreadable;
     }
 

@@ -58,7 +58,10 @@ impl StderrScanner {
             .saturating_add(chunk.len() as u64);
         let mut start = 0;
         while start < chunk.len() {
-            let newline = chunk[start..].iter().position(|&b| b == b'\n').map(|i| start + i);
+            let newline = chunk[start..]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map(|i| start + i);
             let end = newline.unwrap_or(chunk.len());
             let part = &chunk[start..end];
 

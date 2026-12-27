@@ -130,7 +130,9 @@ pub(crate) async fn prepare_turn_process(
     // 3. Drop mismatched profile (gate workspace removal on reap_ok & rebuild child_env).
     if let Some(ref mut t) = taken
         && (t.profile_key != profile_key
-            || t.live.as_ref().is_some_and(|lv| lv.profile_key != profile_key))
+            || t.live
+                .as_ref()
+                .is_some_and(|lv| lv.profile_key != profile_key))
     {
         let reap_ok = if let Some(mut lv) = t.live.take() {
             drop(lv.stdout_monitor.take());
@@ -143,8 +145,8 @@ pub(crate) async fn prepare_turn_process(
         }
         taken = None;
         workspace = create_workspace(config)?;
-        child_env =
-            agy_acp_network_env(&workspace.tmp, &config.proxy, host_env).map_err(|_| invalid_proxy_err())?;
+        child_env = agy_acp_network_env(&workspace.tmp, &config.proxy, host_env)
+            .map_err(|_| invalid_proxy_err())?;
     }
 
     // 4. Claim idle stdout monitor (refreshes post-terminal & idle config_option_update, #22).

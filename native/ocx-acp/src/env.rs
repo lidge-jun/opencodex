@@ -184,10 +184,7 @@ fn invalid_proxy_err() -> EgressError {
 }
 
 fn validate_no_proxy(entries: &[String]) -> Result<(), EgressError> {
-    if entries
-        .iter()
-        .any(|s| s.chars().any(|c| c.is_control()))
-    {
+    if entries.iter().any(|s| s.chars().any(|c| c.is_control())) {
         return Err(invalid_proxy_err());
     }
     Ok(())

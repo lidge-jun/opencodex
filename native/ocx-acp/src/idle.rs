@@ -278,9 +278,7 @@ async fn apply_idle_frame(
 }
 
 /// Wait for an in-progress reclaim to settle and return its final outcome.
-pub async fn wait_reclaim(
-    rx: &mut watch::Receiver<Option<ReclaimOutcome>>,
-) -> ReclaimOutcome {
+pub async fn wait_reclaim(rx: &mut watch::Receiver<Option<ReclaimOutcome>>) -> ReclaimOutcome {
     if let Some(outcome) = *rx.borrow() {
         return outcome;
     }

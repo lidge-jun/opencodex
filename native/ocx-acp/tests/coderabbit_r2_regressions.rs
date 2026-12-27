@@ -90,21 +90,36 @@ async fn r2_unit_proxy_idna_safe_int_workspace_mode_and_generation_guard() {
     assert_eq!(frames.len(), 6);
     assert!(matches!(
         classify_frame(&frames[0]),
-        ClassifiedFrame::Response { id: JsonRpcId::Number(9_007_199_254_740_991), .. }
+        ClassifiedFrame::Response {
+            id: JsonRpcId::Number(9_007_199_254_740_991),
+            ..
+        }
     ));
     assert!(matches!(
         classify_frame(&frames[1]),
-        ClassifiedFrame::Response { id: JsonRpcId::Number(9_007_199_254_740_991), .. }
+        ClassifiedFrame::Response {
+            id: JsonRpcId::Number(9_007_199_254_740_991),
+            ..
+        }
     ));
     assert!(matches!(
         classify_frame(&frames[2]),
-        ClassifiedFrame::Response { id: JsonRpcId::Number(9_007_199_254_740_991), .. }
+        ClassifiedFrame::Response {
+            id: JsonRpcId::Number(9_007_199_254_740_991),
+            ..
+        }
     ));
     assert!(matches!(
         classify_frame(&frames[3]),
-        ClassifiedFrame::Response { id: JsonRpcId::Number(-9_007_199_254_740_991), .. }
+        ClassifiedFrame::Response {
+            id: JsonRpcId::Number(-9_007_199_254_740_991),
+            ..
+        }
     ));
-    assert!(matches!(classify_frame(&frames[4]), ClassifiedFrame::Invalid));
+    assert!(matches!(
+        classify_frame(&frames[4]),
+        ClassifiedFrame::Invalid
+    ));
     let usage = map_acp_usage(Some(&frames[5])).expect("boundary usage");
     assert_eq!(usage.input_tokens, 9_007_199_254_740_991);
 
@@ -197,7 +212,11 @@ async fn r2_unit_proxy_idna_safe_int_workspace_mode_and_generation_guard() {
         t1.tx,
     );
     assert!(ws_ret.is_none());
-    assert_eq!(pool.kept_count(), 1, "replacement entry must not be removed");
+    assert_eq!(
+        pool.kept_count(),
+        1,
+        "replacement entry must not be removed"
+    );
     assert!(pool.is_entry_reclaiming(&t2.pool_key));
 
     // Complete ticket 2 cleanly: entry 2 becomes Cold and is retrievable as "sid-new".
