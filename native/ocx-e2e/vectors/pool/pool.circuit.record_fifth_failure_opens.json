@@ -1,0 +1,41 @@
+{
+  "v": 1,
+  "id": "pool.circuit.record_fifth_failure_opens",
+  "kernel": "circuit.record",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/lib/ocx-wasm-bridge.ts#recordCircuitOutcome"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "snapshot": {
+      "state": "closed",
+      "consecutiveFailures": 4
+    },
+    "outcome": "failure",
+    "generation": 1
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "transitioned": true,
+      "stale": false,
+      "previousState": "closed",
+      "currentState": "open",
+      "snapshot": {
+        "state": "open",
+        "consecutiveFailures": 5,
+        "halfOpenSuccesses": 0,
+        "halfOpenInFlight": 0,
+        "generation": 2,
+        "openedAtMs": 1798329600000,
+        "openUntilMs": 1798329630000,
+        "lastTransitionAtMs": 1798329600000
+      }
+    }
+  }
+}

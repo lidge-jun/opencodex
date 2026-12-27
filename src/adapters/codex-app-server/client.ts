@@ -38,6 +38,7 @@ import {
   turnInterruptRequest,
   turnStartRequest,
   type CodexTurnStartParams,
+  type DynamicToolSpec,
   type RpcErrorObject,
   type RpcId,
 } from "./protocol";
@@ -135,6 +136,8 @@ export class CodexAppServerClient {
   private readonly notificationListeners = new Set<RpcNotificationHandler>();
   private readonly exitListeners = new Set<(error: Error) => void>();
   private readonly unregisterClient: () => void;
+  private shutdownHandler?: () => Promise<void>;
+  private toolHandler?: (rpcId: RpcId, params: unknown) => void;
   private nextId = 1;
   private buffer = "";
   private totalBytes = 0;
@@ -209,6 +212,19 @@ export class CodexAppServerClient {
     return this.child.pid;
   }
 
+  onShutdown(handler: () => Promise<void>): void {
+    this.shutdownHandler = handler;
+  }
+
+  shutdown(): Promise<void> {
+    return this.shutdownHandler?.() ?? this.close();
+  }
+
+  onToolCall(handler: (rpcId: RpcId, params: unknown) => void): () => void {
+    this.toolHandler = handler;
+    return () => { if (this.toolHandler === handler) this.toolHandler = undefined; };
+  }
+
   onNotification(handler: RpcNotificationHandler): () => void {
     this.notificationListeners.add(handler);
     return () => { this.notificationListeners.delete(handler); };
@@ -246,7 +262,7 @@ export class CodexAppServerClient {
       this.stderrBytes = Math.min(MAX_STDERR_BYTES, this.stderrBytes + chunk.length);
     });
 
-    this.child.stdin?.on("error", () => { /* handled via request/exit failure */ });
+    this.child.stdin?.on("error", () => this.failAll(new Error("Codex App Server stdin failed.")));
 
     this.child.on("error", (error: NodeJS.ErrnoException) => {
       if (agySpawnCreatedNoProcess(this.child, error)) releaseTrackedCodexPid(this.child.pid);
@@ -275,6 +291,10 @@ export class CodexAppServerClient {
       return;
     }
     if (frame.kind === "request") {
+      if (frame.method === "item/tool/call" && this.toolHandler) {
+        this.toolHandler(frame.id, frame.params);
+        return;
+      }
       this.writeFrame(buildServerRequestDeclineFrame(frame.id, frame.method));
       return;
     }
@@ -321,14 +341,19 @@ export class CodexAppServerClient {
     }
   }
 
-  writeFrame(frame: Record<string, unknown>): boolean {
+  writeFrame(frame: Record<string, unknown>, written?: (error?: Error | null) => void): boolean {
     if (this.closed) return false;
     const stdin = this.child.stdin;
     if (!stdin || stdin.destroyed || stdin.writableEnded) return false;
     const encoded = `${JSON.stringify(frame)}\n`;
     if (Buffer.byteLength(encoded, "utf8") > MAX_APP_SERVER_FRAME_BYTES) return false;
-    stdin.write(encoded);
-    return true;
+    try {
+      // A false stream return means backpressure, not a failed write.
+      stdin.write(encoded, written);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   request<T = unknown>(
@@ -383,9 +408,9 @@ export class CodexAppServerClient {
     });
   }
 
-  async initialize(options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Record<string, unknown>> {
+  async initialize(options: { experimentalApi?: boolean; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Record<string, unknown>> {
     const result = await this.request<Record<string, unknown>>(
-      id => initializeRequest(id, this.clientVersion),
+      id => initializeRequest(id, this.clientVersion, options.experimentalApi),
       options,
     );
     this.writeFrame(initializedNotification());
@@ -464,6 +489,7 @@ export class CodexAppServerClient {
       developerInstructions?: string;
       disabledMcpServers?: readonly string[];
       disabledSkillPaths?: readonly string[];
+      dynamicTools?: readonly DynamicToolSpec[];
     },
     options: { timeoutMs?: number; signal?: AbortSignal } = {},
   ): Promise<Record<string, unknown>> {

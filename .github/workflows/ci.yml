@@ -153,6 +153,7 @@ jobs:
               - 'skills/**'
               - '.github/ISSUE_TEMPLATE/**'
               - 'LICENSE'
+              - 'native/ocx-e2e/vectors/**' # a Bun test reads them, rust-crates.yml runs the Rust half
             # What platform-macos, widget and desktop-shell build or bundle. The src/ entries are what the bundled
             # sidecar executes. ci.yml is in this and the other narrow filters so that an edit to it verifies itself.
             native:

@@ -4,7 +4,7 @@ mod common;
 
 use std::fs;
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use common::{TestEnv, repo_root, resolve_bun_binary};
 use ocx_acp::{CatalogError, MAX_CATALOG_BYTES, load_catalog, parse_catalog};
@@ -138,7 +138,7 @@ fn the_typescript_server_decides_the_same() {
     .unwrap();
     let cases = cases();
     let texts: Vec<_> = cases.iter().map(|(text, _)| text).collect();
-    let mut bun = Command::new(resolve_bun_binary())
+    let mut bun = common::process::command(resolve_bun_binary())
         .arg(&script)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -194,7 +194,7 @@ fn a_pipe_is_refused_without_waiting_for_a_writer() {
     let env = TestEnv::new("capture-fifo");
     let path = env.root.join("pipe");
     assert!(
-        Command::new("mkfifo")
+        common::process::command("mkfifo")
             .arg(&path)
             .status()
             .unwrap()

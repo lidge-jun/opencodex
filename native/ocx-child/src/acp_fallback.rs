@@ -128,7 +128,7 @@ impl AcpFallbackConfig {
     }
 
     pub fn enabled_from_process_env() -> bool {
-        let val = std::env::var(ENV_ACP_LOCAL_FALLBACK).ok();
+        let val = crate::config::var(ENV_ACP_LOCAL_FALLBACK).ok();
         Self::enabled_from_env_value(val.as_deref())
     }
 
@@ -148,23 +148,24 @@ impl AcpFallbackConfig {
 
     pub fn from_env(opencodex_home: PathBuf) -> Self {
         let enabled = Self::enabled_from_process_env();
-        let default_binary = std::env::var(ENV_ACP_BINARY)
+        let default_binary = crate::config::var(ENV_ACP_BINARY)
             .ok()
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("agy"));
         let accounts = parse_accounts_env(
-            std::env::var(ENV_ACP_ACCOUNTS).ok().as_deref(),
+            crate::config::var(ENV_ACP_ACCOUNTS).ok().as_deref(),
             &default_binary,
         );
-        let strategy =
-            Self::strategy_from_env_value(std::env::var(ENV_ACP_POOL_STRATEGY).ok().as_deref());
-        let pinned_account_id = std::env::var(ENV_ACP_PINNED_ACCOUNT)
+        let strategy = Self::strategy_from_env_value(
+            crate::config::var(ENV_ACP_POOL_STRATEGY).ok().as_deref(),
+        );
+        let pinned_account_id = crate::config::var(ENV_ACP_PINNED_ACCOUNT)
             .ok()
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty());
-        let turn_timeout = std::env::var(ENV_ACP_FALLBACK_TIMEOUT_SECS)
+        let turn_timeout = crate::config::var(ENV_ACP_FALLBACK_TIMEOUT_SECS)
             .ok()
             .and_then(|s| s.trim().parse::<u64>().ok())
             .map(Duration::from_secs)

@@ -167,7 +167,7 @@ setInterval(() => {}, 10000);
     );
     let rt_sw = AcpRuntime::new(env.config_with_binary(&bin_sw));
     let (sw_cancel_tx, sw_cancel_rx) = watch::channel(false);
-    tokio::spawn(async move {
+    common::spawn_fixture(async move {
         tokio::time::sleep(Duration::from_millis(80)).await;
         let _ = sw_cancel_tx.send(true);
     });
@@ -237,7 +237,7 @@ setInterval(() => {}, 10000);
         .expect("turn 1");
     let pid1 = out1.child_pid;
     let rt_bg = std::sync::Arc::clone(&rt_reclaim);
-    let reclaim_task = tokio::spawn(async move { rt_bg.reclaim_idle_live(true).await });
+    let reclaim_task = common::spawn_fixture(async move { rt_bg.reclaim_idle_live(true).await });
     tokio::time::sleep(Duration::from_millis(25)).await;
     reclaim_task.abort();
     tokio::time::sleep(Duration::from_millis(400)).await;
@@ -285,7 +285,7 @@ setInterval(() => {}, 10000);
     tokio::time::sleep(Duration::from_millis(20)).await;
     // Mutate binary while step 1 is reaping the stale child -> hits step 5 fingerprint mismatch!
     let bin_swap_bg = bin_swap.clone();
-    tokio::spawn(async move {
+    common::spawn_fixture(async move {
         tokio::time::sleep(Duration::from_millis(40)).await;
         let mut content = fs::read_to_string(&bin_swap_bg).unwrap_or_default();
         content.push_str("# mutated-during-startup\n");

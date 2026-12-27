@@ -3,6 +3,8 @@ import { apiKeyQuotaText, quotaUnknownReasonText } from "./account-key-quota";
 import { redactSecretArgs } from "./secret-args";
 import { cellWidth, padCell } from "./table-cells";
 import { emptyAccountNextAction, recoveryAccountLabel } from "./account-next-actions";
+import { accountUsage, reportAccountSelectorError } from "./account-usage";
+import { CliUsageError } from "./runtime-api";
 import { loadConfig } from "../config";
 import { codexUsageLimitResetAt } from "../codex/account-credit-use";
 import { isThirtyDayOnlyCodexPlan } from "../codex/plan";
@@ -49,10 +51,12 @@ const MAIN_CODEX_ID = "__main__";
 const REPLACEMENT_STYLE_OAUTH = new Set<string>();
 
 const ACCOUNT_USAGE = `Usage:
-  ocx account agy list | add [name] | login <name|default> | use <name|default> | remove <name>
+  ocx account agy [status|list] [--provider <id>] [--refresh] [--json] | add [name] | login <name|default> | use <name|default> | remove <name>
   ocx account list [provider] [--json] [--all] [--quota [--refresh]]
   ocx account history openai <pool-account-id> [--limit <1-200>] [--json]
   ocx account history openai --pool-windows [--json]
+  ocx account quota [openai] [--json]
+  ocx account failover openai [status|<0-20>] [--json]
   ocx account current <provider> [--json]
   ocx account use <provider> <account-or-key-id|alias|main|auto> [--json]
   ocx account clear <provider> [--json]
@@ -275,6 +279,7 @@ export function formatAccountTable(rows: AccountRow[], withQuota = false, now = 
 }
 
 async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
+  const usage = accountUsage("list", rest, ACCOUNT_USAGE);
   const wantsJson = consumeFlag(rest, "--json");
   const showAll = consumeFlag(rest, "--all");
   // Opt-in: the server probes the upstream once per stored credential, so the default listing
@@ -285,11 +290,7 @@ async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
   // credential option keeps its operand redacted.
   const name = rest[0]?.startsWith("-") ? undefined : rest.shift();
   const leftover = leftoverArgsError(rest);
-  if (leftover) {
-    console.error(leftover);
-    console.error(ACCOUNT_USAGE);
-    return 1;
-  }
+  if (leftover) return usage(leftover);
   const classification = await accountClassificationConfig(deps, deps.loadConfigImpl?.() ?? loadConfig());
   if ("error" in classification) {
     console.error(`Error: ${classification.error}`);
@@ -302,10 +303,7 @@ async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
   const targets: { name: string; type: AccountType; provenance: TargetProvenance }[] = [];
   if (name) {
     const c = classifyAccount(config, name);
-    if ("error" in c) {
-      console.error(`Error: ${c.error}. Known candidates: ${candidateNames(config)}`);
-      return 1;
-    }
+    if ("error" in c) return reportAccountSelectorError("invalid", `${c.error}. Known candidates: ${candidateNames(config)}`, wantsJson);
     targets.push({ name, type: c.type, provenance: "config" });
   } else {
     const seen = new Set<string>();
@@ -375,16 +373,13 @@ async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
 }
 
 async function cmdCurrent(rest: string[], deps: AccountDeps): Promise<number> {
+  const usage = accountUsage("current", rest, ACCOUNT_USAGE);
   const wantsJson = consumeFlag(rest, "--json");
   // An option-shaped token is never the provider: leave it for the leftover check so a
   // credential option keeps its operand redacted.
   const name = rest[0]?.startsWith("-") ? undefined : rest.shift();
   const leftover = leftoverArgsError(rest);
-  if (!name || leftover) {
-    if (leftover) console.error(leftover);
-    console.error(ACCOUNT_USAGE);
-    return 1;
-  }
+  if (!name || leftover) return usage(leftover ?? undefined);
   const classification = await accountClassificationConfig(deps, deps.loadConfigImpl?.() ?? loadConfig());
   if ("error" in classification) {
     console.error(`Error: ${classification.error}`);
@@ -392,10 +387,7 @@ async function cmdCurrent(rest: string[], deps: AccountDeps): Promise<number> {
   }
   const config = classification.config;
   const c = classifyAccount(config, name);
-  if ("error" in c) {
-    console.error(`Error: ${c.error}. Known candidates: ${candidateNames(config)}`);
-    return 1;
-  }
+  if ("error" in c) return reportAccountSelectorError("invalid", `${c.error}. Known candidates: ${candidateNames(config)}`, wantsJson);
   const baseUrl = await resolveBaseUrl(deps);
   if (!baseUrl) return proxyUnreachable();
   const r = await fetchRows(deps, baseUrl, name, c.type);
@@ -424,15 +416,12 @@ async function cmdCurrent(rest: string[], deps: AccountDeps): Promise<number> {
 }
 
 async function cmdUse(rest: string[], deps: AccountDeps): Promise<number> {
+  const usage = accountUsage("use", rest, ACCOUNT_USAGE);
   const wantsJson = consumeFlag(rest, "--json");
   const name = rest.shift();
   const id = rest.shift();
   const leftover = leftoverArgsError(rest);
-  if (!name || !id || leftover) {
-    if (leftover) console.error(leftover);
-    console.error(ACCOUNT_USAGE);
-    return 1;
-  }
+  if (!name || !id || leftover) return usage(leftover ?? undefined);
   // #6957: an account change on a link Child is refused before any Home read.
   if (!deps.baseUrl) {
     const refusal = (await import("./link-child")).linkChildProviderChangeRefusal("ocx account use");
@@ -448,10 +437,7 @@ async function cmdUse(rest: string[], deps: AccountDeps): Promise<number> {
   }
   const config = classification.config;
   const c = classifyAccount(config, name);
-  if ("error" in c) {
-    console.error(`Error: ${c.error}. Known candidates: ${candidateNames(config)}`);
-    return 1;
-  }
+  if ("error" in c) return reportAccountSelectorError("invalid", `${c.error}. Known candidates: ${candidateNames(config)}`, wantsJson);
   const baseUrl = await resolveBaseUrl(deps);
   if (!baseUrl) return proxyUnreachable();
 
@@ -460,7 +446,7 @@ async function cmdUse(rest: string[], deps: AccountDeps): Promise<number> {
   if (c.type === "codex") {
     const target = await resolveCodexUseTarget(deps, baseUrl, id);
     if ("networkDown" in target) return proxyUnreachable(target.transportError);
-    if ("error" in target) return reportCodexAccountTargetError(target);
+    if ("error" in target) return reportCodexAccountTargetError(target, wantsJson);
     activeId = target.accountId;
     res = await apiJson(deps, baseUrl, "PUT", "/api/codex-auth/active", { accountId: activeId });
   } else if (c.type === "oauth") {
@@ -496,16 +482,13 @@ async function cmdUse(rest: string[], deps: AccountDeps): Promise<number> {
 /** `ocx account clear` never resolves its argument as an account id, so an account literally
  * named `auto` cannot shadow the verb that returns the pool to automatic selection. */
 async function cmdClear(rest: string[], deps: AccountDeps): Promise<number> {
+  const usage = accountUsage("clear", rest, ACCOUNT_USAGE);
   const wantsJson = consumeFlag(rest, "--json");
   // An option-shaped token is never the provider: leave it for the leftover check so a
   // credential option keeps its operand redacted.
   const name = rest[0]?.startsWith("-") ? undefined : rest.shift();
   const leftover = leftoverArgsError(rest);
-  if (!name || leftover) {
-    if (leftover) console.error(leftover);
-    console.error(ACCOUNT_USAGE);
-    return 1;
-  }
+  if (!name || leftover) return usage(leftover ?? undefined);
   // #6957: an account change on a link Child is refused before any Home read.
   if (!deps.baseUrl) {
     const refusal = (await import("./link-child")).linkChildProviderChangeRefusal("ocx account clear");
@@ -521,13 +504,9 @@ async function cmdClear(rest: string[], deps: AccountDeps): Promise<number> {
   }
   const config = classification.config;
   const c = classifyAccount(config, name);
-  if ("error" in c) {
-    console.error(`Error: ${c.error}. Known candidates: ${candidateNames(config)}`);
-    return 1;
-  }
+  if ("error" in c) return reportAccountSelectorError("invalid", `${c.error}. Known candidates: ${candidateNames(config)}`, wantsJson);
   if (c.type !== "codex") {
-    console.error(`Error: ${name} has no automatic-selection pin to clear; clear applies to Codex account pools`);
-    return 1;
+    return reportAccountSelectorError("invalid", `${name} has no automatic-selection pin to clear; clear applies to Codex account pools`, wantsJson);
   }
   const baseUrl = await resolveBaseUrl(deps);
   if (!baseUrl) return proxyUnreachable();
@@ -592,7 +571,9 @@ export async function cmdAccount(args: string[], deps: AccountDeps = {}): Promis
     }
     if (sub === "add-key") return await cmdAddKey(rest, deps);
     if (sub === "import") return await cmdImport(rest, deps);
-    if (sub === "agy") return await (await import("./account-agy")).cmdAgyAccount(rest);
+    if (sub === "agy") return await (await import("./account-agy")).cmdAgyAccount(rest, deps);
+    if (sub === "quota") return await (await import("./account-codex-quota")).cmdCodexQuota(rest, deps);
+    if (sub === "failover") return await (await import("./account-codex-quota")).cmdCodexFailover(rest, deps);
     if (sub === "import-orca") {
       const { cmdOrcaImport } = await import("./account-orca-import");
       return await cmdOrcaImport(rest);
@@ -605,9 +586,12 @@ export async function cmdAccount(args: string[], deps: AccountDeps = {}): Promis
       const { handleAccountAuthCommand } = await import("./account-auth");
       return await handleAccountAuthCommand(sub!, rest, deps) ?? 1;
     }
-    console.error(ACCOUNT_USAGE);
-    return 1;
+    return accountUsage("<subcommand>", args, ACCOUNT_USAGE)(
+      sub === undefined || sub.startsWith("-") ? "An account subcommand is required." : `Unknown account subcommand: ${sub}`,
+      { usage: "ocx account <subcommand> ... (see ocx help account)" });
   } catch (err) {
+    // A bounded stdin or option helper can refuse input from inside any handler.
+    if (err instanceof CliUsageError) return reportAccountSelectorError("invalid", err.message, args.includes("--json"));
     console.error(`account: ${err instanceof Error ? err.message : String(err)}`);
     return 1;
   }

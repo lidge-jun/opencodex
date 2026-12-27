@@ -31,7 +31,7 @@ async fn main() -> ExitCode {
         }
     };
 
-    let env_token = env::var("OPENCODEX_ADMIN_AUTH_TOKEN").ok();
+    let env_token = ocx_host::config::admin_token_from_env();
     let admin_token = match load_or_create_admin_token(&home, env_token.as_deref()) {
         Ok(token) => token,
         Err(err) => {

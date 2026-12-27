@@ -2,6 +2,8 @@
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
 const {
   REVIEW_READINESS_ITEMS,
   authorHasPushPermission,
@@ -83,6 +85,64 @@ describe("assessPrDescription", () => {
     const result = assessPrDescription(body);
     assert.equal(result.ok, false);
     assert.ok(result.reason === "empty" || result.reason === "thin");
+  });
+
+  it("rejects the copied S01–S22 rows alone without any checklist headings", () => {
+    const template = readFileSync(join(__dirname, "../PULL_REQUEST_TEMPLATE/port.md"), "utf8");
+    const rows = template.match(/^- \[ \] S\d{2} .+$/gm);
+    assert.equal(rows.length, 22);
+    const body = rows.join("\n");
+    assert.equal(assessPrDescription(body).ok, false);
+    assert.equal(assessPrDescription(body.replaceAll("[ ]", "[x]")).ok, false);
+    assert.equal(assessPrDescription("Small fix.\n\n" + body).ok, false);
+    const failures = collectPrQualityFailures({ baseRef: "dev", allowedBases: ["dev"], body });
+    assert.deepEqual(failures.map(failure => failure.code), ["bad_description"]);
+  });
+
+  const authoredPortAnswers = [
+    "- [x] S07 The decoder now counts UTF-16 units when a surrogate pair straddles two input chunks.",
+    "- [x] S19 I replayed the split input against both engines and verified the same output bytes.",
+  ].join("\n");
+
+  it("ignores copied port rows without headings but preserves authored answers", () => {
+    const template = readFileSync(join(__dirname, "../PULL_REQUEST_TEMPLATE/port.md"), "utf8");
+    const rows = template.match(/^- \[ \] .+$/gm);
+    assert.equal(rows.length, 47);
+    for (const row of rows) {
+      assert.equal(assessPrDescription(row).reason, "empty", row);
+    }
+    const copied = rows.map(row => row.replace("- [ ]", "* [X]")).join("\r\n");
+    assert.equal(assessPrDescription(copied).ok, false);
+    assert.equal(assessPrDescription(authoredPortAnswers).ok, true);
+    assert.equal(assessPrDescription(copied + "\n" + authoredPortAnswers).ok, true);
+  });
+
+  it("preserves authored checkbox evidence under either port checklist heading", () => {
+    for (const heading of ["### Implementer checklist", "### Reviewer checklist"]) {
+      for (const section of [heading, heading + "\n#### Evidence"]) {
+        const body = section + "\n" + authoredPortAnswers;
+        assert.equal(assessPrDescription(body).ok, true, section);
+        assert.deepEqual(collectPrQualityFailures({ baseRef: "dev", allowedBases: ["dev"], body }), []);
+      }
+    }
+  });
+
+  it("does not count port checklist boxes as evidence, checked or unchecked", () => {
+    const boxes = [
+      "## Checklist",
+      "### Implementer checklist",
+      "- [ ] I verified the TypeScript behavior against source lines or a live run.",
+      "### Reviewer checklist",
+      "- [x] I compared early returns, defaults, error messages, logs and usage accounting line by line.",
+    ].join("\n");
+    assert.equal(assessPrDescription(boxes).ok, false);
+    const evidence = [
+      "## Summary",
+      "- [x] Ported the stream cancellation handler and kept the existing usage settlement behavior.",
+      "## Verification",
+      "- [x] Both engines recorded exactly one usage row after the client disconnected.",
+    ].join("\n");
+    assert.equal(assessPrDescription(boxes + "\n" + evidence).ok, true);
   });
 
   it("accepts two rich markdown sections", () => {

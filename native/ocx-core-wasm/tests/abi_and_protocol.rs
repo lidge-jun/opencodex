@@ -136,10 +136,10 @@ fn circuit_breaker_and_pool_round_trip_through_json_abi() {
 #[test]
 fn wasi_cli_binary_dispatches_stdin_and_rejects_invalid_utf8() {
     use std::io::Write;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
 
     let bin = env!("CARGO_BIN_EXE_ocx-core-wasm-wasi");
-    let mut child = Command::new(bin)
+    let mut child = process::command(bin)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -162,7 +162,7 @@ fn wasi_cli_binary_dispatches_stdin_and_rejects_invalid_utf8() {
     assert_eq!(body["ok"], json!(true));
     assert_eq!(body["data"]["status"], json!("needs_login"));
 
-    let mut bad = Command::new(bin)
+    let mut bad = process::command(bin)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -178,6 +178,17 @@ fn wasi_cli_binary_dispatches_stdin_and_rejects_invalid_utf8() {
     let bad_body: Value = serde_json::from_slice(&bad_out.stdout).unwrap();
     assert_eq!(bad_body["ok"], json!(false));
     assert_eq!(bad_body["error"]["code"], json!("invalid_utf8"));
+}
+
+#[test]
+fn raw_requests_are_read_as_in_typescript() {
+    // Text, because a JSON file cannot hold documents that serde_json refuses.
+    for line in include_str!("fixtures/raw_abi_requests.tsv").lines() {
+        let (expected, request) = line.split_once('\t').unwrap();
+        let actual: Value = serde_json::from_str(&dispatch_json(request)).unwrap();
+        let outcome = actual["error"]["code"].as_str().unwrap_or("ok");
+        assert_eq!(outcome, expected, "{request}");
+    }
 }
 
 #[test]
@@ -197,5 +208,15 @@ fn shared_golden_parity_vectors_match_rust_dispatch() {
             assert_eq!(actual["abiVersion"], json!(ABI_VERSION), "{name}");
             assert_eq!(actual["error"]["code"], json!(expected_code), "{name}");
         }
+    }
+}
+
+mod process {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Launch integration test subprocesses"
+    )]
+    pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+        std::process::Command::new(program)
     }
 }

@@ -43,6 +43,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { scopeTranspilerCacheToRuntime } from \"../src/lib/bun-transpiler-cache-scope.mjs\";",
     "import { findDesktopCli, findPathBun } from \"../src/lib/bun-path-runtime.mjs\";",
     "import { npmInvocation } from \"../src/update/npm-invocation.mjs\";",
+    // Read-only: a plain update that can lower the version asks the Home downgrade guard through a bounded Bun probe.
+    'import { mayLowerVersion, probeHomeDowngrade } from "../src/update/plain-downgrade-guard.mjs";',
     "import { probeInstallDirectoryWritable } from \"../src/update/install-dir-access.mjs\";",
     "import { detectWindowsPathShadowing } from \"../src/update/windows-path-shadow.mjs\";",
     "import { appendOwnPackageManagerPath, ownPackageManagerDirs } from \"../src/update/own-tool-path.mjs\";",
@@ -132,6 +134,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { withUpdateOwnershipLease, readUpdateRuntimeTarget } from \"./ownership-transaction\";",
     "import { createUpdateServiceHomePolicy, parseUpdateWorkerHome, UPDATE_PACKAGE_ONLY_EXIT_CODE } from \"./service-home-policy.mjs\";",
     "import { npmInvocation } from \"./npm-invocation.mjs\";",
+    // Read-only: compares two version strings.
+    'import { mayLowerVersion } from "./plain-downgrade-guard.mjs";',
     "import { probeInstallDirectoryWritable } from \"./install-dir-access.mjs\";",
     "import { detectWindowsPathShadowing } from \"./windows-path-shadow.mjs\";",
     "import { pnpmInvocation, pnpmInvocationForPath, resolvePnpmCommands } from \"./pnpm-invocation.mjs\";",
@@ -398,6 +402,18 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   "src/update/service-home-policy.mjs": [
     "import { createMutationAuthorizer } from \"./mutation-guard.mjs\";"
   ],
+  // Pure version comparison and the parser of the probe's answer; the caller passes the spawn.
+  "src/update/plain-downgrade-guard.mjs": [
+    'import { compareReleaseVersions } from "../link/child-binary-cache-fill.mjs";'
+  ],
+  // Read-only: this Home's link store and Child observations, compared with the target version.
+  "src/update/home-downgrade-probe-entry.ts": [
+    'import { parseStrictSemver } from "../lib/strict-semver";',
+    'import { readHomeDowngradeGuard } from "../link/child-replant";',
+    'import { linkStorePath } from "../link/paths";',
+    'import { readLinkStore } from "../link/store";',
+    'import { HOME_DOWNGRADE_PROBE_ARG, mayLowerVersion } from "./plain-downgrade-guard.mjs";'
+  ],
   "src/update/service-home-probe-entry.ts": [
     "import { inspectUpdateServiceHome } from \"./service-home-authority\";",
     "import { isUpdateHomeProbe } from \"./service-home-policy.mjs\";"
@@ -471,6 +487,8 @@ const baseDeferredImports: readonly string[] = [
   "src/update/index.ts:runUpdateWithSession:{ serviceReinstallArgs } = await import(\"../service\")",
   "src/update/index.ts:runUpdateWithSession:{ guardedReclaimListenPort: reclaimListenPort } = await import(\"./guarded-port-reclaim\")",
   "src/update/index.ts:runUpdateWithSession:{ isServiceViable } = await import(\"../service\")",
+  // Read-only: compare the linked Children's recorded versions with an older target of a plain update.
+  'src/update/index.ts:runUpdateWithSession:guard = (await import("./home-downgrade-probe-entry")).readPlainDowngradeGuard(current, latest)',
   // Read-only: names the Debian package update command for a standalone install that dpkg owns.
   "src/update/index.ts:runUpdateWithSession:deb = await import(\"./deb-ownership\")",
   "src/update/index.ts:runUpdateWithSession:{ guardedStartWindowsTray } = await import(\"./guarded-tray-ops\")",

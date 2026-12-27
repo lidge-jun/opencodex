@@ -2,7 +2,7 @@ mod common;
 
 use std::fs;
 use std::io::{BufRead, BufReader};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -427,7 +427,7 @@ async fn aside_5_health_ready_404_drain_and_binary_ready() {
 
     // Drain test: start an active turn, trigger shutdown -> /readyz must return 503 pending.
     let port = server.port();
-    let in_flight = tokio::spawn(async move {
+    let in_flight = common::spawn_fixture(async move {
         send_http(
             port,
             Method::POST,
@@ -458,7 +458,7 @@ async fn aside_5_health_ready_404_drain_and_binary_ready() {
 
     // Binary READY stdout & admin-api-token creation smoke test.
     let bin_home = TestHome::new("bin_ready");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ocx-host"))
+    let mut child = common::process::command(env!("CARGO_BIN_EXE_ocx-host"))
         .args(["start", "--port", "0"])
         .env("OPENCODEX_HOME", &bin_home.dir)
         .env_remove("OPENCODEX_ADMIN_AUTH_TOKEN")
@@ -492,7 +492,7 @@ async fn aside_5_health_ready_404_drain_and_binary_ready() {
 
     #[cfg(unix)]
     {
-        let status = Command::new("kill")
+        let status = common::process::command("kill")
             .args(["-TERM", &child.id().to_string()])
             .status()
             .expect("send SIGTERM");

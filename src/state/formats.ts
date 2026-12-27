@@ -102,6 +102,8 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   credential("codex-accounts-invalid-backups", "codex-accounts.json.invalid-*", "src/codex/account-store.ts"),
   // Codex writes these, one login per profile, but they sit inside the OpenCodex home.
   credential("codex-app-server-profile-auth", "codex-app-server-profiles/*/auth.json", "src/adapters/codex-app-server/profiles.ts"),
+  // Claude Code owns these directories, sign-in included.
+  credential("claude-cli-profile-homes", "claude-cli-profiles/*/*", "src/adapters/claude-cli/account-profiles.ts"),
   credential("admin-api-token", "admin-api-token", "src/lib/admin-secrets.ts"),
   credential("service-api-token", "service-api-token", "src/lib/service-secrets.ts"),
   credential("service-api-token-previous", "service-api-token.prev", "src/lib/service-secrets.ts"),
@@ -169,6 +171,7 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   coordination("anthropic-reset-grant-lock", "*-reset-grant-ledger.json.lock.sqlite", "src/providers/anthropic-reset-grant-ledger.ts"),
   authoritative("grok-reset-coupon-ledger", "grok-reset-coupon-ledger.json", "src/grok/reset-coupon-ledger.ts", { format: 2 }),
   authoritative("claude-usage-admission", "claude-usage-admission.json", "src/providers/claude-cli-usage-state.ts"),
+  authoritative("claude-cli-profile-quotas", "claude-cli-profile-quotas.json", "src/providers/claude-cli-usage-state.ts"),
   derived("jev-quota-pacing-history", "jev-quota-pacing-history.json", "src/combos/jev-quota-pacing-history.ts"),
   derived("combo-cooldowns", "combo-cooldowns.json", "src/combos/cooldown-store.ts"),
 
@@ -218,6 +221,11 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   authoritative("codex-app-server-profile-metadata", "codex-app-server-profile-meta.json", "src/adapters/codex-app-server/profiles.ts"),
   authoritative("grok-acp-profile", "grok-acp-selected-account", "src/adapters/grok-acp/profiles.ts"),
   authoritative("grok-acp-profile-metadata", "grok-acp-profile-meta.json", "src/adapters/grok-acp/profiles.ts"),
+  authoritative("claude-cli-settings", "claude-cli-settings.json", "src/adapters/claude-cli/account-profiles.ts"),
+  authoritative("claude-cli-tool-call-owners", "claude-cli-tool-call-owners.json", "src/adapters/claude-cli/tool-call-owners.ts"),
+  authoritative("vibe-acp-profile", "vibe-acp-selected-account", "src/adapters/vibe-acp/profiles.ts"),
+  authoritative("vibe-acp-profile-metadata", "vibe-acp-profiles-meta.json", "src/adapters/vibe-acp/profiles.ts"),
+  authoritative("vibe-acp-settings", "vibe-acp-settings.json", "src/adapters/vibe-acp/settings.ts"),
   authoritative("agy-acp-profile", "agy-acp-selected-account", "src/adapters/agy-acp/profiles.ts"),
   authoritative("codex-home-journal", "opencodex-journal.json", "src/codex/journal.ts", CODEX_HOME),
   derived("codex-home-catalog", "opencodex-catalog.json", "src/codex/paths.ts", CODEX_HOME),

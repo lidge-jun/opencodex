@@ -1,3 +1,4 @@
+import { isQuotaPercentExhausted } from '../quota/unified-model';
 import { createBoundedFetch } from '../bounded-fetch';
 import type { CompanionSettings } from './usage-companion-utils';
 import type { AccountQuota } from '../codex-quota-utils';
@@ -47,12 +48,12 @@ function switchState(row: Record<string, unknown>, active: boolean): Pick<TrayAc
   return { switchState: 'available' };
 }
 
-/** Same windows as `isCodexQuotaExhausted`: 100% in a window the plan is governed by, or in the burst window. */
+/** Use the plan's governing windows with the same display cutoff as the quota bars. */
 function exhausted(quota: Record<string, unknown>, plan: string | undefined): boolean {
   const monthlyOnly = ['go', 'free'].includes((plan ?? '').trim().toLowerCase());
   const short = quota.fiveHourPercent ?? quota.shortPercent;
   const windows = monthlyOnly ? [quota.monthlyPercent, short] : [quota.weeklyPercent, quota.monthlyPercent, short];
-  return windows.some(value => typeof value === 'number' && Number.isFinite(value) && value >= 100);
+  return windows.some(value => typeof value === 'number' && isQuotaPercentExhausted(value));
 }
 
 export function parseAccounts(value: unknown, kind?: TraySwitchKind | null, ordinal?: (index: number) => string): TrayAccount[] {
@@ -106,7 +107,10 @@ export function quotaWindows(quota: AccountQuota | null) {
     { id: 'quota.monthlyLimit', key: 'quota.monthlyLimit' as const, percent: quota.monthlyPercent, reset: quota.monthlyResetAt },
     // A provider-named window is identified by its own label; the de-duplication below is what
     // keeps that unique, including against the fixed keys above.
-    ...(Array.isArray(quota.customWindows) ? quota.customWindows.filter(w => w && typeof w.label === 'string').map(w => ({ id: w.label, label: w.label, ...(typeof w.displayLabel === 'string' && w.displayLabel.trim() ? { displayLabel: w.displayLabel } : {}), modelId: w.modelId, percent: w.percent, reset: w.resetAt })) : []),
+    ...(Array.isArray(quota.customWindows) ? quota.customWindows.filter(w => w && typeof w.label === 'string').map(w => ({
+      id: w.label, label: w.label, scope: w.scope, modelId: w.modelId, percent: w.percent, reset: w.resetAt,
+      ...(typeof w.displayLabel === 'string' && w.displayLabel.trim() ? { displayLabel: w.displayLabel } : {}),
+    })) : []),
     ...(Array.isArray(quota.unknownBudgetWindows) ? quota.unknownBudgetWindows.filter(w => w && typeof w.label === 'string').map(w => ({ id: w.label, label: w.label, percent: undefined, reset: w.resetAt, unknownBudget: true as const })) : []),
   ];
   // Ordinary windows are listed only when they report a percentage (zero included) or a reset time. Plans

@@ -9,6 +9,16 @@ pub mod cli;
 pub mod codex_home;
 mod codex_routing;
 pub mod codex_settings;
+mod config {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Child CLI, ACP settings and lifecycle test hooks share Unicode environment semantics"
+    )]
+    pub(crate) fn var(name: &str) -> Result<String, std::env::VarError> {
+        std::env::var(name)
+    }
+}
+
 pub mod daemon;
 mod detach_receipt;
 pub mod directory_identity;

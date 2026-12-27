@@ -8,6 +8,7 @@ import { createUpdateServiceHomePolicy, parseUpdateWorkerHome, UPDATE_PACKAGE_ON
 import { inspectPackageRuntimeLiveness, planUpdateRuntimeHandling } from "../../src/update/runtime-ownership.mjs";
 import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate } from "../../src/update/tray-update-plan.mjs";
 import { manualUpdateFailureGuidance, npmUpdateFailureGuidance } from "../../src/update/update-failure-guidance.mjs";
+import { mayLowerVersion } from "../../src/update/plain-downgrade-guard.mjs";
 import { createLegacyUpdateSession } from "../../src/update/orchestrated-session.mjs";
 
 const [home, observed, ...argv] = process.argv.slice(2);
@@ -29,6 +30,7 @@ const dependencies = {
   createLegacyUpdateSession,
   console, PKG: "@bitkyc08/opencodex", here: dirname(launcher), dirname, join, resolve, fileURLToPath,
   currentPackageVersion: () => "1.0.0", updateTag: () => "latest",
+  mayLowerVersion,
   npmInvocation: args => ({ file: "fixture-npm", args }),
   spawnSync: (_bin, args) => {
     if (args[0] === "view") return { status: 0, stdout: "99.0.0\n" };

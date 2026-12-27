@@ -88,11 +88,12 @@
     "path": "providers/mistral-vibe-acp.md",
     "tier": 4,
     "title": "Mistral Vibe (ACP, local)",
-    "scope": "Local vibe-acp transport, credential-free child environment, no API fallback, and the interactive-only use policy.",
+    "scope": "Local Vibe ACP transport, isolated profiles, delegation opt-out, quota and same-turn failover.",
     "documents": [
       "src/adapters/vibe-acp/",
       "src/config/schema/",
-      "src/server/responses/"
+      "src/server/responses/",
+      "src/server/management/"
     ]
   },
   {
@@ -167,7 +168,7 @@
     "path": "providers/meta-muse.md",
     "tier": 4,
     "title": "Meta Muse Login",
-    "scope": "CLI credential import, approval lifecycle, explicit recovery, account-free login diagnostics and the runtime plan-refusal classification.",
+    "scope": "CLI credential import, approval lifecycle, explicit recovery, account-free login diagnostics, plan refusals and the isolated MSP CLI probe.",
     "documents": [
       "src/oauth/",
       "src/providers/"
@@ -205,9 +206,12 @@
     "path": "providers/claude-cli-replay.md",
     "tier": 4,
     "title": "Claude CLI Replay",
-    "scope": "Claude CLI stable replay, canonical tool schemas, capture-only client tool ownership and subscription usage admission.",
+    "scope": "Claude Code (SDK) stable replay, canonical tool schemas, capture-only client tool ownership, multi-account CLAUDE_CONFIG_DIR profiles, 0-turn quota probing, default-open delegation, and zero-output same-turn failover.",
     "documents": [
-      "src/adapters/"
+      "src/adapters/",
+      "src/adapters/claude-cli/",
+      "src/providers/quota/claude-cli.ts",
+      "src/server/management/claude-cli-account-routes.ts"
     ]
   },
   {

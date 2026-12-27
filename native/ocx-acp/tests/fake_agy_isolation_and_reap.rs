@@ -337,7 +337,7 @@ process.stdin.on("data", (c: string) => {
     let mut started_tx = Some(started_tx);
 
     let rt_task = Arc::clone(&runtime_hang);
-    let turn_handle = tokio::spawn(async move {
+    let turn_handle = common::spawn_fixture(async move {
         rt_task
             .run_turn(
                 interactive_request("hang forever", None),

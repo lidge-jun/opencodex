@@ -408,7 +408,8 @@ ocx provider import-cc-switch --restore
 
 Shows what each provider and account that reports quota has left, one row per account. A provider with no reading
 and no listed account has no row. Where each account has its own quota, an account whose reading is missing or
-failed keeps its row. A `claude-cli` login appears after its first reading.
+failed keeps its row. A `claude-cli` login appears after its first reading, and each named
+profile has its own row. `--refresh` does not read named profiles. Use `POST /api/claude-cli/accounts/refresh-quota` for those.
 
 ```bash
 ocx quota
@@ -907,10 +908,13 @@ List and switch provider accounts and API-key pools through the running proxy. T
 surface is:
 
 ```text
-Usage: ocx account <list|history|current|use|clear|refresh|auto-switch|alias|preserve-signed-in|priority|pause|resume|pause-exhausted|reset-affinity|strategy|sticky|routes|pool|credits|use-remaining|quota-activation|login|reauth|code|cancel|remove|clear-cooldown|probe|add-key|import|import-orca|agy|reset-credits|grok-reset-coupons|anthropic-reset-grants|main> ...
+Usage: ocx account <list|history|quota|failover|current|use|clear|refresh|auto-switch|alias|preserve-signed-in|priority|pause|resume|pause-exhausted|reset-affinity|strategy|sticky|routes|pool|credits|use-remaining|quota-activation|login|reauth|code|cancel|remove|clear-cooldown|probe|add-key|import|import-orca|agy|reset-credits|grok-reset-coupons|anthropic-reset-grants|main> ...
 
 list [provider]     Codex account pool, OAuth accounts and API keys (identifiers shown masked as the API returns them).
 history openai <pool-account-id> [--limit <1-200>]  Recent routing decisions for one Codex pool account.
+quota [openai]  Print the stored Codex quota readings.
+failover openai [status|<0-20>]  Read or set the transient-failure threshold of the running proxy.
+agy [status|list] | add [name] | login <name|default> | use <name|default> | remove <name>  Antigravity CLI accounts.
 current <provider>  Show the active account or key.
 use <provider> <id|alias|main|auto> Switch the active credential; 'main' selects the Codex App login, 'auto' clears the selection unless an account carries that id.
 clear <provider>  Clear the manual Codex account selection unconditionally.
@@ -938,9 +942,35 @@ A selection-order change applies from the next unbound request and never moves a
 ```
 
 Account subcommands require the proxy to be running and auto-resolve its recorded runtime port,
-except `import-orca`: preview is local-only, and `import-orca --apply` requires the proxy to be stopped. `agy` commands manage local profiles and need no running proxy.
-Successful operations exit 0. Invalid usage, an unknown provider or account/key id, an unreachable
-proxy, or an API failure normally exits 1. For `reset-affinity`, HTTP 404 exits 4 and HTTP 409 exits 5; other API failures and unconfirmed results exit 1. Credential fields are displayed exactly as the management API
+except `import-orca`, whose preview is local-only and whose `--apply` requires the proxy to be stopped,
+and `agy list|add|login|use|remove`, which also work without one.
+
+Every account subcommand uses the same exit codes.
+
+| Code | Cause |
+|---|---|
+| 0 | The operation succeeded |
+| 2 | The command was refused before it did anything: a missing, unknown or invalid argument, an unknown provider, a missing `--yes`, an alias that names several accounts, or unusable local input such as an empty stdin |
+| 4 | The named account or key does not exist (HTTP 404) |
+| 5 | Conflict (HTTP 409), an Antigravity label that is already taken, or an Antigravity sign-in that is already open |
+| 1 | Anything else, such as an unreachable proxy, an API failure or an unconfirmed result |
+
+A few commands add their own outcome, such as exit 3 from `resume --if-healthy`. With `--json`, exit 2 prints one object
+on stdout and no usage text on stderr. When the CLI itself finds that a name matches no account, the object has
+`code: "account_not_found"` and the exit code is 4. Other failures, including a not-found answer from the proxy, keep their message on stderr unless the command documents a JSON form.
+
+```json
+{
+  "ok": false,
+  "code": "invalid_arguments",
+  "error": "failover threshold must be an integer 0-20",
+  "usage": "ocx account failover openai [status|<0-20>] [--json]"
+}
+```
+
+`usage` is omitted when the refusal is about a value and the syntax was right.
+
+Credential fields are displayed exactly as the management API
 returns them (including its masking); raw API keys and OAuth tokens are never returned. Display
 conveniences are synthesized client-side, same as the dashboard: `main` is the CLI alias for the
 Codex App login in the `openai` account pool, OAuth accounts without an email appear as `Account N`,
@@ -1186,7 +1216,7 @@ Direct mode keeps using the caller-owned/native main credential. Usage-based pro
 401/403 reauthentication, 429/retry-after cooldowns, exclusion, and pre-output 429/402 failure
 recovery may later select another eligible Pool account. Those recovery paths remain active when
 usage-based switching is off. OpenCodex replays the conversation after an account change, but the
-provider-side prompt cache may be cold. Unknown providers or ids exit 1.
+provider-side prompt cache may be cold. An unknown provider exits 2 and an unknown id exits 4.
 On a **401/403**, App login clears that account's process-local affinity and requires reauthentication.
 On a **429**, opencodex honors `Retry-After`, starts the account cooldown, clears affinity, and may
 rotate the request to another eligible Pool account. These failure transitions remain active with
@@ -1294,9 +1324,39 @@ unknown, not 0%. Its JSON envelope is `{ accounts: AccountRow[] }`, with `quota`
 For OAuth and API-key providers, this force-refreshes the provider quota-report endpoint; it is not a
 token re-login or a plain account-list re-read. `--json` returns
 `{ provider, report: ProviderQuotaReport | null }`. A provider with no supported quota report prints
-`no quota report available for <provider>` and exits 0. Unknown providers and management-API
-failures exit 1; an upstream quota probe that fails or times out degrades to a null or stale report
+`no quota report available for <provider>` and exits 0. An unknown provider exits 2 and
+management-API failures exit 1; an upstream quota probe that fails or times out degrades to a null or stale report
 instead (exit 0), matching the dashboard's quota bars.
+
+### `ocx account quota [openai] [--json]`
+
+Prints the quota reading the proxy last stored for each Codex account, with the time it was read. It contacts no
+provider. The snapshot can include accounts that are no longer configured. `--json` returns
+`{ quotas: { [accountId]: reading } }`. Use `ocx account refresh openai` for new readings and
+`ocx account list openai --quota` for the configured accounts only. A Remote Link Child refuses this command, so use
+`ocx quota --provider openai` there.
+
+### `ocx account failover openai [status|<0-20>] [--json]`
+
+Reads or sets how many consecutive transient failures make new sessions move to another Codex account. A write
+applies to the running proxy at once, is saved as
+[`upstreamFailoverThreshold`](/reference/configuration/providers/), and is confirmed by reading it back. `0` turns this
+failover off and the default is `3`. `--json` returns `{ ok, provider, upstreamFailoverThreshold, enabled }`.
+
+### `ocx account agy [status|list] [--provider <id>] [--refresh] [--json]`
+
+Shows the Antigravity CLI accounts of the running proxy: each login address and plan when the CLI reports them (masked
+unless `privacy.maskEmails` is `false`), the account strategy, the accounts in use, running cooldowns
+and the quota left in each model group. A slow first reading prints as `checking`. `--refresh` reads again and waits.
+`--provider` picks the provider whose settings apply when several use this adapter. The proxy must run on this machine,
+on macOS or Linux.
+
+`status` and `list` print the same report. When no local proxy can answer, for example while none runs or on a connected
+client, a Remote Link Child or a proxy reached through another address, `list` prints the names saved on this machine, says so on stderr and exits 0; its JSON is then `{ source: "local", names, selected, signedOut }`. A signed-out account stays listed.
+
+`agy add [name]`, `agy login <name|default>`, `agy use` and `agy remove` manage the accounts, as described for
+[Antigravity CLI](/guides/api-key-catalog/). `agy login` signs in again to an account that exists and exits 5 while another
+sign-in for it is open.
 
 ### `ocx account probe google-antigravity [id|alias] [--json]`
 
@@ -1376,7 +1436,7 @@ desktop composer or promise to fix client-side quota gating.
 
 Reads or sets one pool account's selection order: **higher is used earlier**, the default is
 `0`, and the range is `-100` through `100`. The `openai` Codex pool and the Anthropic OAuth pools
-(`anthropic`, `anthropic2`) are ordered; other providers exit 1. The paragraphs below describe the
+(`anthropic`, `anthropic2`) are ordered; other providers exit 2. The paragraphs below describe the
 Codex pool. For an Anthropic pool the command takes an account id or alias, and, while the pool is enabled, the order applies
 to new sessions and recovery picks: a session already bound to an account, a manual selection, and
 a strict model route are unaffected, and no pin is released. `main` targets the Codex Desktop login, which is ordered like any other pool
@@ -1401,8 +1461,8 @@ released normally. This hold is independent of `pool.cacheAffinity`. Any accepte
 "use this account now" pin, on whichever account held it, including a write that stores the
 order an account already had — this is the only way to clear a pin while keeping the account
 that is currently selected. (Clearing the active account through the management API releases a
-pin too, but it drops that selection along with it.) An unreachable proxy, an
-unknown account id, or a value outside the accepted set exits 1. `--json` returns:
+pin too, but it drops that selection along with it.) An unreachable proxy exits 1, an
+unknown account id 4, and a value outside the accepted set 2. `--json` returns:
 
 ```text
 { ok: true, provider, id, priority: number, preset: string | null }
@@ -1481,7 +1541,7 @@ starts xAI device authorization, so use `ocx account login xai --device` for it.
 ### `ocx account remove <provider> <id|alias|main> --yes [--json]`
 
 This guarded, non-interactive deletion requires `--yes`. Before deleting, it verifies that the id
-exists; a missing id exits 1 without sending DELETE. The main Codex App login cannot be removed, so
+exists; a missing id exits 4 without sending DELETE. The main Codex App login cannot be removed, so
 `remove openai main --yes` is refused. After deletion, the family is read again: removing the pinned
 Codex account clears the pin and returns to automatic selection; OAuth promotes the first remaining
 account or reports none; API-key pools promote the first remaining key or report none. `--json`
@@ -1489,7 +1549,8 @@ success and failure shapes are:
 
 ```text
 { ok: true, provider, id, removedActive: boolean, promotedActiveId: string | null, catalogRefreshPending?: boolean }
-{ error: string } // stderr, exit 1
+{ error: string } // stderr: the proxy or the deletion failed, exit 1, or 4 and 5 for HTTP 404 and 409
+{ ok: false, code: "invalid_arguments" | "account_not_found", error: string } // stdout, exit 2 or 4
 ```
 
 `catalogRefreshPending` is present on Codex removals only. When it is `true`, the account deletion is
@@ -1499,7 +1560,7 @@ OAuth-account and API-key removal envelopes do not gain this field.
 ### `ocx account add-key <provider> [--label <label>] [--json]`
 
 Adds and activates a key for an API-key provider. The key is read only from non-TTY piped/redirected
-stdin; interactive TTY input, empty input, OAuth/Codex providers, and API failures exit 1. The key is
+stdin; interactive TTY input, empty input and OAuth/Codex providers exit 2, and API failures exit 1. The key is
 never echoed, including when it appears inside a label. Prefer a secret manager or a here-string:
 
 ```bash
@@ -1539,8 +1600,8 @@ Manage named native Codex main-login profiles without changing OpenCodex account
 ```text
 ocx account main doctor [--json]
 ocx account main list [--json]
-ocx account main register <label> [--json]
-ocx account main add <label>
+ocx account main register [label] [--json]
+ocx account main add [label]
 ocx account main reauth --device [--no-wait] [--json]
 ocx account main reauth status --flow <id> [--json]
 ocx account main reauth cancel --flow <id> [--json]
@@ -1548,8 +1609,14 @@ ocx account main switch <profile-id-or-label> --yes [--json]
 ocx account main recover [--rollback --yes] [--json]
 ```
 
-An empty native-profile list suggests `ocx account main add <label>` in human
-output and JSON `notes`; it does not assume an existing native login is available.
+Labels are optional. A profile added without one is named `account-N`, using its position in the list or the next free
+number, and `register` without a label keeps the name of a login that is already registered. `list` and the receipts of
+`register`, `add` and `switch` show the login address of each profile. It is masked unless `privacy.maskEmails` is
+`false`, and left out when the operating-system credential store or the stored login cannot be read. The address is
+read from the encrypted login each time and is never stored in plain text.
+
+An empty native-profile list suggests `ocx account main register` in human output and JSON `notes`, because `add`
+needs the current login to be registered first.
 
 `ocx account main reauth --device --no-wait --json` writes one JSON object to stdout on success, without the human-readable `follow up:` line. Use its `flowId` with `ocx account main reauth status --flow <id> --json` to check progress.
 

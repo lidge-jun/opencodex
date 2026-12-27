@@ -19,6 +19,7 @@ import { workBuddyExactRatio, type WorkBuddyCreditBalance } from "../../src/prov
 import {
   classifyQuotaTier,
   formatQuotaSharePercent,
+  isModelQuotaWindow,
   isQuotaPercentExhausted,
   normalizeResetEpochMs,
   UNIFIED_QUOTA_CRITICAL_PERCENT,
@@ -33,6 +34,7 @@ export type QuotaSummarySeverity = "normal" | "warn" | "critical";
 
 export interface QuotaSummaryWindow {
   id: string;
+  scope?: "model";
   modelId?: string;
   /** Fixed window label (5h / weekly / monthly / credits). */
   labelKey?: TKey;
@@ -145,15 +147,15 @@ const HEADLINE_ORDER: TKey[] = ["quota.weeklyLimit", "quota.monthlyLimit", "quot
  * by `retrieveUserQuotaSummary`), as opposed to per-model diagnostic rows from
  * `fetchAvailableModels` whose labels carry the model id itself.
  */
-export function isAntigravityPoolFamilyWindow(window: { modelId?: string; label?: string }): boolean {
-  if (window.modelId === undefined) return false;
+export function isAntigravityPoolFamilyWindow(window: Pick<QuotaSummaryWindow, "modelId" | "scope" | "label">): boolean {
+  if (window.scope === "model" || window.modelId !== "gemini-4-argon") return false;
   const label = window.label?.trim() ?? "";
   return /^argon(?:\s*\((?:weekly|5h|five[- ]?hour)\))?$/i.test(label);
 }
 
 /** True when a window represents a provider/family summary quota rather than a per-model diagnostic row. */
-export function isSummaryPoolWindow(window: { modelId?: string; label?: string }, multiFamily = false): boolean {
-  return window.modelId === undefined || (multiFamily && isAntigravityPoolFamilyWindow(window));
+export function isSummaryPoolWindow(window: Pick<QuotaSummaryWindow, "modelId" | "scope" | "label">, multiFamily = false): boolean {
+  return !isModelQuotaWindow(window) || (multiFamily && isAntigravityPoolFamilyWindow(window));
 }
 
 /** Build reported quota windows with distinct IDs, including measured prepaid credits. */
@@ -162,16 +164,14 @@ function summaryWindows(quota: AccountQuota, options: { antigravity?: boolean } 
     const percent = finite(window.percent) ? window.percent : undefined;
     const resetMs = normalizeResetEpochMs(window.reset);
     const modelId = "modelId" in window ? window.modelId : undefined;
+    const scope = "scope" in window ? window.scope : undefined;
     const label = "label" in window && typeof window.label === "string" ? window.label : undefined;
     const unknownBudget = "unknownBudget" in window && window.unknownBudget === true;
-    const diagnosticOnly = !isSummaryPoolWindow({ modelId, label }, options.antigravity === true);
-    const tier: UnifiedQuotaTier = diagnosticOnly
-      ? "normal"
-      : unknownBudget
-        ? "unknown"
-        : classifyQuotaTier(percent);
+    const diagnosticOnly = !isSummaryPoolWindow({ scope, modelId, label }, options.antigravity === true);
+    const tier = unknownBudget ? "unknown" : classifyQuotaTier(percent);
     return {
       id: window.id,
+      ...(scope === "model" ? { scope } : {}),
       ...(modelId !== undefined ? { modelId } : {}),
       ...("key" in window && window.key ? { labelKey: window.key } : {}),
       ...(label !== undefined ? { label } : {}),
@@ -181,7 +181,7 @@ function summaryWindows(quota: AccountQuota, options: { antigravity?: boolean } 
       ...(percent !== undefined ? { percent } : {}),
       ...(unknownBudget ? { unknownBudget: true as const } : {}),
       ...(resetMs !== null ? { resetAt: resetMs } : {}),
-      severity: tierToSeverity(tier),
+      severity: diagnosticOnly ? "normal" : tierToSeverity(tier),
       tier,
     };
   });
@@ -239,16 +239,16 @@ function isExpiredWindow(window: QuotaSummaryWindow, now: number): boolean {
  * limits never displace standard provider-wide headlines.
  */
 export function isActiveFullStandardWindow(window: QuotaSummaryWindow, now: number): boolean {
-  return window.modelId === undefined
+  return !isModelQuotaWindow(window)
     && window.labelKey !== undefined
     && STANDARD_SUMMARY_WINDOW_KEYS.has(window.labelKey)
     && isQuotaPercentExhausted(window.percent)
     && !isExpiredWindow(window, now);
 }
 
-/** Whether an Antigravity model-family summary window (including OAuth Argon pool) is actively exhausted. */
+/** Only shared family pools can trigger an exhaustion warning on the provider. */
 export function isActiveExhaustedFamilyWindow(window: QuotaSummaryWindow, now: number): boolean {
-  return isSummaryPoolWindow(window, true)
+  return !isModelQuotaWindow(window)
     && isQuotaPercentExhausted(window.percent)
     && !isExpiredWindow(window, now);
 }
@@ -322,7 +322,9 @@ function selectAntigravityFamilyChipWindows(windows: readonly QuotaSummaryWindow
   }
   const summary: QuotaSummaryWindow[] = [];
   for (const bucket of familyBuckets.values()) {
-    const worst = pickWorstWindow(bucket, now);
+    // A representative Argon ID can label a chip, but cannot displace a shared reading.
+    const shared = bucket.filter(window => !isModelQuotaWindow(window));
+    const worst = pickWorstWindow(shared.length ? shared : bucket, now);
     if (worst) summary.push(worst);
   }
   return summary;
@@ -330,7 +332,7 @@ function selectAntigravityFamilyChipWindows(windows: readonly QuotaSummaryWindow
 
 /** Critical credits displace the preferred regular window only when it is not critical. */
 function pickHeadline(windows: QuotaSummaryWindow[], now: number): QuotaSummaryWindow | undefined {
-  const measured = windows.filter(window => window.modelId === undefined && window.percent !== undefined);
+  const measured = windows.filter(window => !isModelQuotaWindow(window) && window.percent !== undefined);
   const regularMeasured = measured.filter(
     window => window.labelKey !== "quotaSummary.credits" && window.labelKey !== "quotaSummary.creditsUnavailable",
   );
@@ -372,23 +374,22 @@ export function buildQuotaSummary(
     const isAntigravity = isAntigravityQuotaReport(provider, report);
     const windows = summaryWindows(quota, { antigravity: isAntigravity });
     const antigravityFamilies = isAntigravity ? selectAntigravityFamilyChipWindows(windows, now) : [];
-    const headline = isAntigravity && antigravityFamilies.length > 0
-      ? (pickWorstWindow(antigravityFamilies, now) ?? pickHeadline(windows, now))
-      : pickHeadline(windows, now);
+    const sharedFamilies = antigravityFamilies.filter(window => !isModelQuotaWindow(window));
+    const headline = pickWorstWindow(sharedFamilies, now) ?? pickHeadline(windows, now);
     if (!headline) continue;
     // Budget probes (`mistral:budget`) and multi-family Antigravity probes (`google-antigravity`
     // and `agy-acp`) carry independent quotas where a single headline would hide an exhausted
     // sibling family or budget. Render each summary window and surface the worst tier/severity.
     const isMistralBudget = report.source === "mistral:budget";
-    const multiFamily = isAntigravity && antigravityFamilies.length > 0;
+    const multiFamily = sharedFamilies.length > 0;
     const showAllWindows = isMistralBudget || (multiFamily && antigravityFamilies.length > 1);
     const chipWindows = multiFamily
       ? antigravityFamilies.map(window => effectiveChipWindow(window, now))
       : isMistralBudget
-        ? windows.filter(window => window.modelId === undefined).map(window => effectiveChipWindow(window, now))
+        ? windows.filter(window => !isModelQuotaWindow(window)).map(window => effectiveChipWindow(window, now))
         : undefined;
     const tier = chipWindows && chipWindows.length > 0
-      ? worstTier(chipWindows.map(window => window.tier))
+      ? worstTier(chipWindows.filter(window => !isModelQuotaWindow(window)).map(window => window.tier))
       : headline.tier;
     const severity = tierToSeverity(tier);
     rows.push({

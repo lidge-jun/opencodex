@@ -1,0 +1,63 @@
+{
+  "v": 1,
+  "id": "pool.select.stale_reading_with_future_reset_counts",
+  "kernel": "pool.select_account",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/providers/account-pool/selector.ts#selectPoolAccount"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "target": {
+      "family": "gemini"
+    },
+    "strategy": "sticky_cache",
+    "stickyAccountId": "a",
+    "accounts": [
+      {
+        "id": "a",
+        "quota": {
+          "provider": "antigravity",
+          "status": "ok",
+          "checkedAtMs": 1798329540000,
+          "groups": [
+            {
+              "family": "gemini",
+              "name": "Gemini Models",
+              "buckets": [
+                {
+                  "id": "gemini-5h",
+                  "window": "five_hour",
+                  "remainingFraction": 0,
+                  "resetAtMs": 1798333200000
+                }
+              ]
+            }
+          ],
+          "stale": true
+        }
+      },
+      {
+        "id": "b"
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "accountId": "b",
+      "reason": "next_in_order",
+      "skipped": [
+        {
+          "accountId": "a",
+          "reason": "quota_exhausted",
+          "retryAtMs": 1798333200000
+        }
+      ]
+    }
+  }
+}

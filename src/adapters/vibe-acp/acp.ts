@@ -1,76 +1,67 @@
 /**
  * Agent Client Protocol (v1) framing for Mistral Vibe's `vibe-acp`.
  *
- * One ACP session answers one turn: initialize -> session/new -> session/prompt, with
- * session/update notifications streaming in between. The proxy advertises no client capabilities,
- * so Vibe cannot delegate file or terminal work to it, passes no MCP servers, and answers every
- * permission request with "cancelled", so a Vibe tool that asks first does not run. That is not a
- * sandbox: a tool Vibe's own approval policy runs without asking (file edits under its default
- * policy, everything under auto-approve), and MCP servers configured in Vibe itself, still act as
- * the user, confined only by the empty private workspace that is the session cwd. This module is
- * pure: it never spawns a process, never sees a credential (Vibe owns its sign-in), and never puts
- * child-authored text into an error.
+ * Delegates JSON-RPC 2.0 frame construction, classification, and bounded NDJSON decoding to
+ * `src/adapters/acp-core/framing.ts`, keeping Vibe-specific prompt projection, error classification,
+ * safe CLI identity extraction, and strict built-in tool/shell lockdown:
+ * - `initialize` advertises `clientCapabilities: {}` (no fs/terminal delegation).
+ * - `session/new` passes `mcpServers: []`.
+ * - Every `session/request_permission` is answered `cancelled`; unknown agent requests get `-32601`.
  */
 import type { AdapterEvent, OcxContentPart, OcxMessage, OcxParsedRequest } from "../../types";
+import {
+  ACP_AUTH_REQUIRED,
+  ACP_METHOD_NOT_FOUND,
+  MAX_ACP_LINE_BYTES,
+  MAX_ACP_PROMPT_BYTES,
+  MAX_ACP_TOTAL_BYTES,
+  NdjsonLineDecoder,
+  buildInitializeFrame,
+  buildMethodNotFoundFrame,
+  buildPermissionCancelledFrame,
+  buildSessionCancelFrame,
+  buildSessionNewFrame,
+  buildSessionPromptFrame,
+  classifyAcpFrame,
+  type ClassifiedAcpFrame,
+  type JsonRpcFrame,
+  type JsonRpcId,
+} from "../acp-core/framing";
+import { sanitizeVibeIdentity } from "./profiles";
 
-/** Hard ceiling on a single buffered stdout line. */
-export const MAX_ACP_LINE_BYTES = 8 * 1024 * 1024;
-/** Hard ceiling on total stdout bytes consumed for one turn. */
-export const MAX_ACP_TOTAL_BYTES = 64 * 1024 * 1024;
-/** Hard ceiling on the UTF-8 text handed to one prompt; the latest user turn is always kept. */
-export const MAX_ACP_PROMPT_BYTES = 180_000;
-/** ACP v1 "Authentication required". */
-export const ACP_AUTH_REQUIRED = -32000;
-/** JSON-RPC "Method not found". */
-export const ACP_METHOD_NOT_FOUND = -32601;
+export {
+  ACP_AUTH_REQUIRED,
+  ACP_METHOD_NOT_FOUND,
+  MAX_ACP_LINE_BYTES,
+  MAX_ACP_PROMPT_BYTES,
+  MAX_ACP_TOTAL_BYTES,
+  NdjsonLineDecoder,
+  classifyAcpFrame as classifyFrame,
+};
+export type { ClassifiedAcpFrame as ClassifiedFrame, JsonRpcId };
 
-export type JsonRpcId = number | string;
-type Frame = Record<string, unknown>;
-
-export function initializeFrame(id: JsonRpcId, clientVersion: string): Frame {
-  return { jsonrpc: "2.0", id, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "opencodex", version: clientVersion } } };
+export function initializeFrame(id: JsonRpcId, clientVersion: string): JsonRpcFrame {
+  return buildInitializeFrame(id, clientVersion, {});
 }
 
-export function sessionNewFrame(id: JsonRpcId, cwd: string): Frame {
-  return { jsonrpc: "2.0", id, method: "session/new", params: { cwd, mcpServers: [] } };
+export function sessionNewFrame(id: JsonRpcId, cwd: string): JsonRpcFrame {
+  return buildSessionNewFrame(id, cwd, { mcpServers: [] });
 }
 
-export function sessionPromptFrame(id: JsonRpcId, sessionId: string, text: string): Frame {
-  return { jsonrpc: "2.0", id, method: "session/prompt", params: { sessionId, prompt: [{ type: "text", text }] } };
+export function sessionPromptFrame(id: JsonRpcId, sessionId: string, text: string): JsonRpcFrame {
+  return buildSessionPromptFrame(id, sessionId, text);
 }
 
-export function sessionCancelFrame(sessionId: string): Frame {
-  return { jsonrpc: "2.0", method: "session/cancel", params: { sessionId } };
+export function sessionCancelFrame(sessionId: string): JsonRpcFrame {
+  return buildSessionCancelFrame(sessionId);
 }
 
-export function permissionCancelledFrame(id: JsonRpcId): Frame {
-  return { jsonrpc: "2.0", id, result: { outcome: { outcome: "cancelled" } } };
+export function permissionCancelledFrame(id: JsonRpcId): JsonRpcFrame {
+  return buildPermissionCancelledFrame(id);
 }
 
-export function methodNotFoundFrame(id: JsonRpcId): Frame {
-  return { jsonrpc: "2.0", id, error: { code: ACP_METHOD_NOT_FOUND, message: "Method not found" } };
-}
-
-export type ClassifiedFrame =
-  | { kind: "response"; id: JsonRpcId; result?: unknown; error?: { code?: unknown; message?: unknown; data?: unknown } }
-  | { kind: "request"; id: JsonRpcId; method: string; params: unknown }
-  | { kind: "notification"; method: string; params: unknown }
-  | { kind: "invalid" };
-
-/** Dispatch by shape: an id with a method is a request from the agent, an id without one a response. */
-export function classifyFrame(value: unknown): ClassifiedFrame {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return { kind: "invalid" };
-  const frame = value as Frame;
-  if (frame.jsonrpc !== "2.0") return { kind: "invalid" };
-  const id = frame.id;
-  const hasId = typeof id === "number" || typeof id === "string";
-  if (typeof frame.method === "string") {
-    return hasId ? { kind: "request", id: id as JsonRpcId, method: frame.method, params: frame.params }
-      : { kind: "notification", method: frame.method, params: frame.params };
-  }
-  if (!hasId) return { kind: "invalid" };
-  const error = frame.error && typeof frame.error === "object" ? frame.error as { code?: unknown; message?: unknown; data?: unknown } : undefined;
-  return { kind: "response", id: id as JsonRpcId, result: frame.result, ...(error ? { error } : {}) };
+export function methodNotFoundFrame(id: JsonRpcId): JsonRpcFrame {
+  return buildMethodNotFoundFrame(id);
 }
 
 /** The client event for one session/update of this session, or undefined for updates the turn ignores. */
@@ -87,6 +78,66 @@ export function sessionUpdateEvent(params: unknown, sessionId: string): AdapterE
   return undefined;
 }
 
+/**
+ * True when a `session/update` notification signals agent tool execution (`tool_call` or
+ * `tool_call_update`). Once observed, D12 forbids same-turn failover so a turn is never replayed
+ * after a tool has run.
+ */
+export function isVibeToolActivityUpdate(params: unknown, sessionId: string): boolean {
+  if (!params || typeof params !== "object") return false;
+  const { sessionId: target, update } = params as { sessionId?: unknown; update?: unknown };
+  if (target !== sessionId || !update || typeof update !== "object") return false;
+  const kind = (update as { sessionUpdate?: unknown }).sessionUpdate;
+  return kind === "tool_call" || kind === "tool_call_update";
+}
+
+export const VIBE_RETRYING_NOTIFICATION_METHOD = "_session/retrying";
+
+export type VibeRetryingCategory =
+  | "rate_limited"
+  | "server_error"
+  | "timed_out"
+  | "connection"
+  | "unknown";
+
+export interface VibeRetryingNotification {
+  sessionId: string;
+  category: VibeRetryingCategory;
+  detail: string;
+}
+
+function normalizeVibeRetryingCategory(value: unknown): VibeRetryingCategory {
+  if (
+    value === "rate_limited"
+    || value === "server_error"
+    || value === "timed_out"
+    || value === "connection"
+    || value === "unknown"
+  ) {
+    return value;
+  }
+  return "unknown";
+}
+
+/**
+ * Parse Mistral Vibe v2.25.5+ `_session/retrying` ACP extension notifications.
+ * Returns `undefined` when the notification targets another session or is malformed.
+ */
+export function parseVibeRetryingNotification(
+  params: unknown,
+  sessionId: string,
+): VibeRetryingNotification | undefined {
+  if (!params || typeof params !== "object" || Array.isArray(params)) return undefined;
+  const rec = params as { sessionId?: unknown; category?: unknown; detail?: unknown };
+  if (rec.sessionId !== sessionId) return undefined;
+  const category = normalizeVibeRetryingCategory(rec.category);
+  const detail = typeof rec.detail === "string" ? rec.detail.slice(0, 512) : "";
+  return { sessionId, category, detail };
+}
+
+/** Mistral Vibe JSON-RPC error code for usage/budget exhaustion. */
+export const VIBE_ACP_ALLOWANCE_ERROR_CODE = -31001;
+
 export type VibeFailureKind = "auth_required" | "allowance_exhausted" | "protocol";
 
 const AUTH_SHAPE = /\b(?:auth(?:entication|orization)?[ _-]?required|not (?:signed|logged) in|sign[ -]?in|log[ -]?in required|unauthori[sz]ed|invalid api key|api key (?:missing|not set)|401)\b/i;
@@ -95,11 +146,84 @@ const ALLOWANCE_SHAPE = /\b(?:quota|allowance|usage limit|rate[ -]?limit(?:ed)?|
 /** Classify a JSON-RPC error by code first, then by shape. The text itself never reaches the client. */
 export function classifyVibeError(error: { code?: unknown; message?: unknown; data?: unknown } | undefined): VibeFailureKind {
   if (error?.code === ACP_AUTH_REQUIRED) return "auth_required";
+  if (error?.code === VIBE_ACP_ALLOWANCE_ERROR_CODE) return "allowance_exhausted";
   let detail = typeof error?.message === "string" ? error.message : "";
   try { if (error?.data !== undefined) detail += " " + JSON.stringify(error.data).slice(0, 4096); } catch { /* unserializable data is ignored */ }
   if (ALLOWANCE_SHAPE.test(detail)) return "allowance_exhausted";
   if (AUTH_SHAPE.test(detail)) return "auth_required";
   return "protocol";
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+/**
+ * Extract a safe, non-secret real account identity (email/handle/org) if reported by `vibe-acp`
+ * in `initialize` or `session/new` response metadata.
+ */
+export function extractVibeIdentity(result: unknown): string | undefined {
+  const root = asRecord(result);
+  if (!root) return undefined;
+  const candidates: unknown[] = [
+    root.email,
+    root.accountEmail,
+    root.account,
+    root.user,
+    asRecord(root.account)?.email,
+    asRecord(root.account)?.name,
+    asRecord(root.account)?.handle,
+    asRecord(root.user)?.email,
+    asRecord(root.user)?.name,
+    asRecord(root._meta)?.email,
+    asRecord(root._meta)?.account,
+    asRecord(asRecord(root._meta)?.account)?.email,
+    asRecord(root.agentInfo)?.account,
+    asRecord(root.agentInfo)?.email,
+  ];
+  for (const candidate of candidates) {
+    const sanitized = sanitizeVibeIdentity(candidate);
+    if (sanitized) return sanitized;
+  }
+  return undefined;
+}
+
+/**
+ * Extract an optional future reset timestamp (ms) or retry delay (ms) from structured 429 error data.
+ */
+export function extractVibe429ResetAtMs(
+  error: { data?: unknown; message?: unknown } | undefined,
+  now = Date.now(),
+): number | undefined {
+  const data = asRecord(error?.data);
+  if (data) {
+    for (const key of ["resetAt", "reset_at", "resetsAt", "resets_at", "retryAt", "retry_at"]) {
+      const val = data[key];
+      if (typeof val === "number" && Number.isFinite(val) && val > 0) {
+        const ms = val < 1e12 ? Math.round(val * 1000) : Math.round(val);
+        if (ms > now) return ms;
+      }
+      if (typeof val === "string" && val.trim()) {
+        const parsed = Date.parse(val.trim());
+        if (Number.isFinite(parsed) && parsed > now) return parsed;
+      }
+    }
+    for (const key of ["retryAfter", "retry_after", "retryAfterSeconds", "retry_after_seconds"]) {
+      const val = data[key];
+      const sec = typeof val === "number" ? val : typeof val === "string" && /^\d+(?:\.\d+)?$/.test(val.trim()) ? Number(val.trim()) : NaN;
+      if (Number.isFinite(sec) && sec > 0) return now + Math.round(sec * 1000);
+    }
+  }
+  if (typeof error?.message === "string") {
+    const iso = error.message.match(/\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\b/);
+    if (iso?.[1]) {
+      const parsed = Date.parse(iso[1]);
+      if (Number.isFinite(parsed) && parsed > now) return parsed;
+    }
+  }
+  return undefined;
 }
 
 function partsText(content: string | OcxContentPart[] | undefined): string {

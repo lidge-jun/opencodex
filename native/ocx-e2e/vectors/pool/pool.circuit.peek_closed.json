@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "id": "pool.circuit.peek_closed",
+  "kernel": "circuit.peek",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/lib/ocx-wasm-bridge.ts#peekCircuitAvailability",
+      "src/lib/ocx-core-brain.ts#deriveAccountCircuitStateWithBrain"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {},
+  "expect": {
+    "ok": true,
+    "data": {
+      "available": true,
+      "effectiveState": "closed"
+    }
+  }
+}

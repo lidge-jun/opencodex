@@ -382,7 +382,8 @@
                 }
               ]
             }
-          }
+          },
+          { "id": "other", "quota": null, "circuit": null }
         ]
       }
     },
@@ -390,16 +391,74 @@
       "ok": true,
       "abiVersion": 1,
       "data": {
-        "accountId": null,
-        "reason": "no_usable_account",
+        "accountId": "other",
+        "reason": "next_in_order",
         "skipped": [
           {
             "accountId": "exhausted-5h",
             "reason": "quota_exhausted",
             "retryAtMs": 1796000005000
           }
-        ],
-        "retryAtMs": 1796000005000
+        ]
+      }
+    }
+  },
+  {
+    "name": "largest_u64_rounds_up_and_is_refused",
+    "request": {
+      "op": "select_account",
+      "payload": {
+        "nowMs": 1,
+        "target": { "family": "gemini" },
+        "accounts": [{ "id": "a", "cooldownUntilMs": 18446744073709551615 }]
+      }
+    },
+    "expectedErrorCode": "invalid_json"
+  },
+  {
+    "name": "integral_numbers_are_integers_however_they_are_written",
+    "request": {
+      "op": "fail_over_after_429",
+      "payload": {
+        "request": {
+          "nowMs": 1796000000000.0,
+          "target": { "family": "gemini" },
+          "accounts": [
+            { "id": "a", "cooldownUntilMs": -0 },
+            { "id": "b", "cooldownUntilMs": 1e3 }
+          ],
+          "maxFailovers": 5.0
+        },
+        "failedAccountId": "a",
+        "cooldownUntilMs": 1796000010000.0
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": {
+        "decision": {
+          "accountId": "b",
+          "reason": "next_in_order",
+          "skipped": [
+            {
+              "accountId": "a",
+              "reason": "attempted",
+              "retryAtMs": 1796000010000
+            }
+          ]
+        },
+        "request": {
+          "strategy": "sticky_cache",
+          "nowMs": 1796000000000,
+          "target": { "family": "gemini" },
+          "accounts": [
+            { "id": "a", "cooldownUntilMs": 1796000010000 },
+            { "id": "b", "cooldownUntilMs": 1000 }
+          ],
+          "attemptedAccountIds": ["a"],
+          "maxFailovers": 5
+        }
       }
     }
   },
@@ -426,7 +485,7 @@
       "data": {
         "decision": {
           "accountId": "b",
-          "reason": "least_used",
+          "reason": "next_in_order",
           "skipped": [
             {
               "accountId": "a",
@@ -444,7 +503,7 @@
             { "id": "b" }
           ],
           "attemptedAccountIds": ["a"],
-          "maxFailovers": 2
+          "maxFailovers": 5
         }
       }
     }
