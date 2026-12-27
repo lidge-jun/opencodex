@@ -18,6 +18,17 @@ import type { OcxMessage } from "../types";
 
 export const OCX_REASONING_PREFIX = "ocxr1:";
 
+/**
+ * Whether a value is a reasoning envelope written by a newer build (`ocxr2:` and later).
+ *
+ * The version lives in the prefix. This build cannot read such a payload, so callers treat it like
+ * a provider's ciphertext: carried byte-for-byte, never decoded, and never wrapped in a v1
+ * envelope, where it would pass for a signature some provider issued.
+ */
+export function isFutureReasoningEnvelope(value: string): boolean {
+  return /^ocxr(?!1:)[1-9]\d*:/.test(value);
+}
+
 export interface ReasoningEnvelope {
   /** Anthropic thinking-block signature (signature_delta), if captured. */
   sig?: string;

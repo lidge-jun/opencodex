@@ -386,7 +386,7 @@ remains refused while corruption is recorded in the live ledger; replay of the c
 journal restores enforcement, matching the shipped behavior. Complete final invalid JSON values
 such as `null` are corruption. An unparseable torn final line retains the existing conservative
 replay rule. Storage/corruption refusals use `workflow_spend_undurable`; unsafe-file and ownership
-errors remain storage failures. `tests/lib/spend-corruption-compat.test.ts` checks these boundaries.
+errors remain storage failures. `tests/lib/spend-corruption-compat.test.ts` checks these boundaries. A newer build can add a record that older ones skip by writing `"ignorable": true`, a positive integer `v` and a new `kind`. The flag promises that no total depends on the record. Replay skips it without counting corruption, and compaction drops it. Every other unrecognized record is still corruption. That includes any version of a kind that moves a counter (`reserve`, `dispatch`, `settle`, `lost`, `abandon`, `forget`, `drop`, `checkpoint`), flagged or not, because an unreadable one is spend this build cannot see. `tests/lib/spend-ignorable-records.test.ts` checks both sides.
 
 An ordinary observe-only reservation whose first write failed keeps bounded in-memory repair
 metadata until it resolves or is evicted. Before reporting dispatch or terminal usage, the ledger

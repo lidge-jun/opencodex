@@ -508,6 +508,94 @@
     "expectedErrorCode": "invalid_json"
   },
   {
+    "name": "circuit_admit_ignores_snapshot_fields_from_a_newer_build",
+    "request": {
+      "op": "circuit_admit",
+      "payload": {
+        "snapshot": {
+          "state": "open",
+          "consecutiveFailures": 5,
+          "generation": 2,
+          "openedAtMs": 1795999990000,
+          "openUntilMs": 1796000020000,
+          "lastTransitionAtMs": 1795999990000,
+          "ewmaLatencyMs": 12.5,
+          "regions": { "us": ["a", null] }
+        },
+        "nowMs": 1796000000000
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": {
+        "allowed": false,
+        "probe": false,
+        "reason": "open_cooldown",
+        "generation": 2,
+        "retryAtMs": 1796000020000,
+        "snapshot": {
+          "state": "open",
+          "consecutiveFailures": 5,
+          "halfOpenSuccesses": 0,
+          "halfOpenInFlight": 0,
+          "generation": 2,
+          "openedAtMs": 1795999990000,
+          "openUntilMs": 1796000020000,
+          "lastTransitionAtMs": 1795999990000
+        }
+      }
+    }
+  },
+  {
+    "name": "select_account_ignores_circuit_snapshot_fields_from_a_newer_build",
+    "request": {
+      "op": "select_account",
+      "payload": {
+        "nowMs": 1796000000000,
+        "target": { "family": "gemini" },
+        "accounts": [
+          {
+            "id": "a",
+            "circuit": { "state": "open", "generation": 2, "openUntilMs": 1796000020000, "fromTheFuture": true }
+          }
+        ]
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": {
+        "accountId": null,
+        "reason": "no_usable_account",
+        "skipped": [{ "accountId": "a", "reason": "circuit_open", "retryAtMs": 1796000020000 }],
+        "retryAtMs": 1796000020000
+      }
+    }
+  },
+  {
+    "name": "invalid_known_snapshot_field_rejected_beside_a_newer_one",
+    "request": {
+      "op": "circuit_admit",
+      "payload": {
+        "snapshot": { "state": "quarter_open", "generation": 2, "fromTheFuture": true },
+        "nowMs": 1796000000000
+      }
+    },
+    "expectedErrorCode": "invalid_json"
+  },
+  {
+    "name": "invalid_unknown_circuit_config_field_rejected",
+    "request": {
+      "op": "circuit_admit",
+      "payload": {
+        "config": { "fromTheFuture": 1 },
+        "nowMs": 1796000000000
+      }
+    },
+    "expectedErrorCode": "invalid_json"
+  },
+  {
     "name": "invalid_unknown_field_rejected",
     "request": {
       "op": "select_account",

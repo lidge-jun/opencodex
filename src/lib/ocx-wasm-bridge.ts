@@ -45,6 +45,8 @@ export interface CircuitBreakerSnapshot {
   state: CircuitState; consecutiveFailures: number; halfOpenSuccesses: number; halfOpenInFlight: number;
   generation: number; openedAtMs?: number; openUntilMs?: number; lastTransitionAtMs?: number;
 }
+/** The storable form. A probe dies with the process that sent it, so its count is never written. */
+export type PersistedCircuitBreakerSnapshot = Omit<CircuitBreakerSnapshot, "halfOpenInFlight">;
 export interface CircuitAdmissionDecision {
   allowed: boolean; probe: boolean; reason: CircuitAdmissionReason; generation: number;
   retryAtMs?: number; snapshot: CircuitBreakerSnapshot;
@@ -186,10 +188,6 @@ const CIRCUIT_STATES = new Set<CircuitState>(["closed", "open", "half_open"]);
 const CIRCUIT_OUTCOMES = new Set<CircuitOutcome>(["success", "failure", "probe_cancelled"]);
 
 const CIRCUIT_CFG_KEYS = new Set(["failureThreshold", "successThreshold", "openTimeoutMs", "halfOpenMaxProbes"]);
-const CIRCUIT_SNAP_KEYS = new Set([
-  "state", "consecutiveFailures", "halfOpenSuccesses", "halfOpenInFlight",
-  "generation", "openedAtMs", "openUntilMs", "lastTransitionAtMs",
-]);
 const TARGET_KEYS = new Set(["family", "window"]);
 const ACCOUNT_KEYS = new Set(["id", "quota", "cooldownUntilMs", "circuit"]);
 const POOL_REQ_KEYS = new Set([
@@ -242,11 +240,10 @@ function validateCircuitConfig(cfg: CircuitBreakerConfig): AbiError | null {
   return null;
 }
 
+/** Unknown fields are ignored so a snapshot from a newer build still loads; known ones stay strict. */
 function decodeCircuitSnapshot(raw: unknown): DecodeResult<CircuitBreakerSnapshot> {
   if (raw === undefined) return decOk(createDefaultCircuitSnapshot());
   if (!isPlainObject(raw)) return invalidJson("snapshot must be a JSON object");
-  const keyErr = checkAllowedKeys(raw, CIRCUIT_SNAP_KEYS);
-  if (keyErr) return { ok: false, error: keyErr };
   const state = raw.state === undefined ? "closed" : raw.state;
   if (typeof state !== "string" || !CIRCUIT_STATES.has(state as CircuitState)) {
     return invalidJson("invalid circuit state");
@@ -594,6 +591,23 @@ export function classifyAntigravityUsageFailure(stdout: string, stderr: string):
 // ---------------------------------------------------------------------------
 // Circuit Breaker (exact parity with native/ocx-core-wasm/src/circuit_breaker.rs)
 // ---------------------------------------------------------------------------
+
+/** Drop the transient probe count before a snapshot is written anywhere durable. */
+export function toPersistedCircuitSnapshot(snapshot: CircuitBreakerSnapshot): PersistedCircuitBreakerSnapshot {
+  const { halfOpenInFlight: _transient, ...durable } = snapshot;
+  return durable;
+}
+
+/**
+ * Load a stored snapshot with no probe in flight, whatever the file says. A stored count would hold
+ * its half-open slot forever, because the probe that owned it can no longer settle.
+ */
+export function restoreCircuitSnapshot(stored: unknown): AbiResponse<CircuitBreakerSnapshot> {
+  const decoded = decodeCircuitSnapshot(isPlainObject(stored) ? { ...stored, halfOpenInFlight: 0 } : stored ?? null);
+  if (!decoded.ok) return errEnvelope(decoded.error.code, decoded.error.message);
+  const invalid = validateCircuitSnapshot(decoded.value);
+  return invalid ? errEnvelope(invalid.code, invalid.message) : okEnvelope(decoded.value);
+}
 
 const nextGeneration = (current: number): number => (current >= MAX_SAFE_JS_INTEGER ? 1 : current + 1);
 const boundedAddMs = (nowMs: number, deltaMs: number): number => Math.min(MAX_SAFE_JS_INTEGER, nowMs + deltaMs);

@@ -23,7 +23,8 @@ pub use circuit_breaker::{
     CircuitAdmissionDecision, CircuitAvailability, CircuitBreakerConfig, CircuitBreakerError,
     CircuitBreakerSnapshot, CircuitOutcome, CircuitState, CircuitTransitionResult,
     DEFAULT_FAILURE_THRESHOLD, DEFAULT_HALF_OPEN_MAX_PROBES, DEFAULT_OPEN_TIMEOUT_MS,
-    DEFAULT_SUCCESS_THRESHOLD, evaluate_admission, peek_availability, record_outcome,
+    DEFAULT_SUCCESS_THRESHOLD, PersistedCircuitBreakerSnapshot, evaluate_admission,
+    peek_availability, record_outcome,
 };
 pub use pool::{
     DEFAULT_MAX_FAILOVERS, PoolAccount, PoolRequestError, PoolSelectionDecision,

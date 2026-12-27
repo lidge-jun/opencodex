@@ -6553,6 +6553,7 @@
 15	entrypoint %s
 1	env block shape
 1	envelope extraction handles escaped keys, nesting, braces in strings and rejects ambiguity
+1	envelopes from a newer build are relayed verbatim and one rejection does not fail the turn
 1	ephemeral configuration uses the runtime-bound port
 1	equal A1/B1 account IDs refresh concurrently with separate intents/locks and one flight per instance
 1	equal account IDs keep B thresholds, selection, pause and removal separate
@@ -33898,6 +33899,11 @@
 # compaction envelope
 1	rejects real (OpenAI-encrypted) blobs
 1	round-trips a summary
+# compaction envelopes from a newer build
+7	a malformed ocx2 envelope is still refused: %s
+1	a mixed history expands the known envelope and keeps the newer one
+1	history recovery leaves the stored line byte-identical
+3	stays opaque instead of failing the request: %s
 # compaction failure recovery settings
 3	CLI changes survive stale conditional writes (intervening save: $interveningSave, initial: $initial)
 1	a no-op correction fences a delayed original before any of its fields are written
@@ -47467,6 +47473,7 @@
 1	settlement distinguishes certified teardown, manager, endpoint and ownership
 1	the guarded refusals carry them; no new outcome or proxy value appears
 # ocx-wasm-bridge: circuit breaker state machine
+1	a stored snapshot never carries the probe count, and restoring frees the slot
 1	single HalfOpen failure immediately re-opens and invalid configs are rejected
 1	transitions Closed -> Open -> HalfOpen -> Closed with probe cap, generation fencing, and double-settlement guard
 # ocx-wasm-bridge: loader and WASI sandbox
@@ -53180,6 +53187,12 @@
 1	reasoning effort of none defaults to hideThinkingSummary
 1	reasoning with active effort does not default to hideThinkingSummary
 7	validated effort %s enables raw visibility
+# reasoning envelopes from a newer build
+3	a Messages thinking signature stays byte-identical: %s
+1	are recognized by version and never decoded as v1
+1	malformed v1 is still rejected
+3	the direct Messages decoder keeps it too: %s
+1	the native Messages projection and the Responses sanitizer leave it in place
 # reasoning input content channel
 1	drops a null content channel while keeping the replayable blob
 1	keeps a null content channel on OpenAI-operated destinations
@@ -58575,6 +58588,13 @@
 # spawnWorker
 1	falls back to the dev URL when no bundle is registered
 1	spawns from the embedded bundle via Blob URL when one is registered
+# spend journal records from a newer build
+1	an ignorable unknown record is skipped and the budget is still enforced
+11	an unrecognized record still refuses admission: %s
+1	skipped records count toward compaction, which drops them and keeps the spend
+8	the flag cannot hide a %s record this build cannot read
+1	the flag does not stop a readable accounting record from counting
+1	the shipped 2.80.0 parser refused the same journal
 # spend ledger file journal
 3	`a compaction that fails at ${step} leaves no temp behind`
 1	a compaction candidate that already exists is left exactly as it was
