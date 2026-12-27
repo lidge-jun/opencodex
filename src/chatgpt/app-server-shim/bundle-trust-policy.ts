@@ -11,7 +11,7 @@ export const OPENAI_TEAM_ID = "2DC432GLL2";
 export interface BundleTrustDeps {
   readonly uid: number;
   readonly adminGroupId?: number;
-  stat(path: string): { uid: number; gid?: number; mode: number; isFile: boolean; isDirectory: boolean; isSymbolicLink: boolean } | null;
+  stat(path: string): { uid: number; gid?: number; size?: number; mode: number; isFile: boolean; isDirectory: boolean; isSymbolicLink: boolean } | null;
   codesign(args: readonly string[]): { status: number | null; output: string };
 }
 
@@ -22,7 +22,7 @@ export interface AsyncBundleTrustDeps extends Omit<BundleTrustDeps, "codesign"> 
 export function bundleTrustStat(path: string): ReturnType<BundleTrustDeps["stat"]> {
   try {
     const s = lstatSync(path);
-    return { uid: s.uid, gid: s.gid, mode: s.mode, isFile: s.isFile(), isDirectory: s.isDirectory(), isSymbolicLink: s.isSymbolicLink() };
+    return { uid: s.uid, gid: s.gid, size: s.size, mode: s.mode, isFile: s.isFile(), isDirectory: s.isDirectory(), isSymbolicLink: s.isSymbolicLink() };
   } catch { return null; }
 }
 
@@ -80,6 +80,14 @@ export function untrustedBundleFilesystemReason(
   const ancestorProblem = untrustedAncestorReason(bundleRoot, deps);
   if (ancestorProblem) return ancestorProblem;
   return null;
+}
+
+/** Small CLI launchers can be sealed as resources but lack a standalone signature.
+ * This precheck can only reject. Success still requires both full signature checks. */
+export function precheckCliWrapper(root: string, binary: string, deps: FilesystemTrustDeps): boolean {
+  if (binary !== join(root, "Contents", "Resources", "codex-cli", "bin", "codex")) return false;
+  const size = deps.stat(binary)?.size;
+  return size !== undefined && size <= 4096;
 }
 
 export function bundleSignatureDetailsReason(target: string, details: { status: number | null; output: string }): string | null {

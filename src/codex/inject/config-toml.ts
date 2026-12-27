@@ -21,6 +21,7 @@ import {
   tomlString,
 } from "../paths";
 import { normalizeStructuralWhitespace, rootAssignmentKey, rootSourceLines, sourceAssignment, sourceAssignmentSpan, sourceText, type SourceLine } from "../toml-source-lines";
+import { matchesDesktopAuth } from "./provider-table";
 import { readBoundedCodexConfig } from "./bounded-config-reader";
 import {
   type CodexRoutingTarget,
@@ -31,7 +32,10 @@ import {
 } from "./routing-target";
 
 export function externalCodexModelProvider(content: string): string | null {
-  const provider = resolveEffectiveProjectModelProvider(content).provider;
+  return externalProvider(content, resolveEffectiveProjectModelProvider(content).provider);
+}
+
+function externalProvider(content: string, provider: string | null): string | null {
   if (!provider || provider === "openai" || provider === "opencodex") return null;
   // A provider table counts as an external owner only when it carries a `base_url` — a
   // gateway names somebody else's endpoint. A base-url-less table is the Codex desktop
@@ -63,8 +67,19 @@ export function currentExternalCodexModelProvider(): string | null {
  * instead of "none".
  */
 export function observedExternalCodexModelProvider(): string | null {
+  return observeDesktopRouting().external;
+}
+
+/** Check the saved provider-table intent against the same bounded ownership snapshot.
+ * An old retained table alone does not mean Codex is using that provider. */
+export function observeDesktopRouting(expected?: "root" | "authless" | "compaction"): { external: string | null; pending: boolean } {
   const content = readBoundedCodexConfig(CODEX_CONFIG_PATH);
-  return content === null ? null : externalCodexModelProvider(content);
+  const provider = content === null ? null : resolveEffectiveProjectModelProvider(content).provider;
+  const external = content === null ? null : externalProvider(content, provider);
+  if (external || !expected) return { external, pending: false };
+  if (expected === "root") return { external, pending: provider === "opencodex" };
+  if (!content || provider !== "opencodex") return { external, pending: true };
+  return { external, pending: !matchesDesktopAuth(content, expected === "authless") };
 }
 
 /**

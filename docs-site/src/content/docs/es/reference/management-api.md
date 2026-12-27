@@ -256,7 +256,7 @@ Vea [Codex capas de solicitud](/es/guides/codex-prompt/) para el modelo de capa 
 | --- | --- | --- |
 | `GET /api/config` | Devolver el DTO de configuración redactado y seguro para la administración | — |
 | `PUT /api/config` | Deshabilitado protector de reemplazo de configuración completa | 405; use endpoints enfocados en su lugar |
-| `GET, PUT /api/settings` | Lea la configuración de tiempo de ejecución/arranque o actualice el inicio automático, el modo de transmisión, el presupuesto de memoria propiedad de la aplicación y `codexAccountPickerEnabled` | 400 actualización no válida, no objeto o vacía |
+| `GET, PUT /api/settings` | Lea la configuración de tiempo de ejecución/arranque o actualice el inicio automático, el modo de transmisión, el presupuesto de memoria propiedad de la aplicación y `codexAccountPickerEnabled`. Consulta [Vigencia de la versión de la CLI](#cli-version-freshness). | 400 actualización no válida, no objeto o vacía |
 | `GET, PUT /api/native-reasoning-retention` | Leer resuelto booleanos modelo/cuenta razonamiento-retención; PUT parcial conserva campos omitidos, JSON `null` restaura valores predeterminados. Véase [Retención de razonamiento nativo](/es/reference/configuration/server/#native-reasoning-retention). | 400 campo desconocido, tipo no válido o cuerpo no-objeto/no-nulo |
 | `GET, PUT /api/workflow-budget/settings` | Leer los límites efectivos por tarea, sus valores predeterminados y rangos permitidos; un PUT parcial conserva los campos omitidos y JSON `null` restaura los predeterminados. Consulta [Límites del flujo de trabajo](/es/reference/configuration/server/#workflow-limits). | 400 campo desconocido, valor no entero o fuera de rango, o cuerpo que no sea objeto ni null |
 | `GET /api/startup-health` | Leer servicio en caché/salud de inicio de shim | — |
@@ -269,6 +269,48 @@ Vea [Codex capas de solicitud](/es/guides/codex-prompt/) para el modelo de capa 
 | `GET /api/update/status` | Consultar periódicamente un trabajo de actualización por su id | 404 trabajo desconocido |
 | `GET, PUT /api/sidecar-settings` | Lea o actualice la configuración del modelo/backend del sidecar de la visión y la búsqueda web | 400 forma inválida, backend o límite |
 | `GET, PUT /api/shadow-call-settings` | Leer o actualizar la interceptación de llamadas de sombra, incluidos `sourceModels` y el mapa proveedor → modelo auxiliar `followConversation` (`null` lo borra); GET también devuelve el inventario `sourceModelOptions` del entorno | 400 forma o valor inválido, incluidos prefijos vacíos, duplicados, con espacios o proveedor, más de 32 prefijos o más de 128 caracteres por prefijo; los fallos de lista llevan `code: shadow_call_source_invalid` y los conflictos de destino `code: shadow_call_target_invalid`, y una entrada `followConversation` inválida `code: shadow_call_follow_invalid` |
+
+<a id="cli-version-freshness"></a>
+
+### Vigencia de la versión de la CLI
+
+Mientras no cambie la CLI seleccionada, `GET /api/settings` reutiliza una versión conocida
+durante cinco minutos. Para una versión desconocida, el intervalo es de 15 segundos. La primera
+lectura activa posterior a cualquiera de esos intervalos inicia una actualización asíncrona y
+todavía puede devolver el valor anterior. Las lecturas pasivas no inician ninguna comprobación.
+Cambiar la selección o actualizar correctamente la CLI desde el panel invalida la versión en caché.
+Si reemplazas el ejecutable externamente en la misma ruta, es posible que la versión nueva
+solo aparezca cuando termine la siguiente actualización de la caché.
+
+Cuando abrir Codex Desktop sin iniciar sesión o usar la compactación del lado del cliente afectaría
+a conversaciones paginadas de OpenAI ya existentes, OpenCodex comprueba por separado la CLI
+seleccionada. Su versión debe tener menos de 15 segundos de antigüedad, contados desde la
+comprobación de esa misma CLI. El tiempo dedicado a comprobar otras instalaciones cuenta para ese
+límite. Una versión en caché en la página de configuración no puede ampliarlo.
+
+<a id="desktop-settings-saved-but-not-applied"></a>
+
+### Ajustes de Desktop guardados pero no aplicados
+
+Un `PUT /api/settings` correcto puede guardar una preferencia antes de que Codex la aplique.
+Comprueba `codexDesktopSwitches.apply` en la respuesta. Los interruptores de nivel superior
+muestran las preferencias guardadas.
+
+- `history_version_unverified` significa que OpenCodex no pudo confirmar la versión de la CLI
+  seleccionada durante toda la escritura. También puede ocurrir si una conversación pasa a ser
+  paginada mientras se aplica la compactación del lado del cliente. La configuración y el historial
+  existentes se conservan.
+- `write_lock_busy` significa que otro proceso de escritura bloqueó el cambio. Espera a que termine.
+- `native_config_pending` significa que el proveedor activo o su ajuste de inicio de sesión no
+  coincide con la preferencia guardada. Esto incluye desactivar el último interruptor si el
+  enrutamiento nativo sigue activo. Es seguro mantener una tabla de proveedor inactiva que se
+  conserva para las conversaciones existentes.
+
+Mientras el cambio está pendiente, `effective` y `authSource.presentsCodexAccount` son `null`.
+Cuando desaparezca el bloqueo, vuelve a enviar el mismo valor (incluido `false`) o ejecuta `ocx sync`.
+El reintento sigue comprobando la compatibilidad de las conversaciones. Una versión cuya
+incompatibilidad se haya confirmado puede hacer que se rechace el cambio. Guardar un ajuste no
+relacionado no reintenta aplicar el interruptor.
 
 <a id="logs-usage-and-storage"></a>
 

@@ -126,12 +126,12 @@ function settingsUpdateLines(
     lines.push(`${label}: stored ${state.stored ? "on" : "off"}.`);
     if (refused) return true;
     if (state.effective === null) {
-      // `null` is reported for both withheld cases; the apply reason is the only place
-      // that still distinguishes them, so the line has to read it rather than claim
-      // external control over an ownership the server could not determine.
-      const withheld = recordValue(switches.apply)?.reason === "ownership_undetermined"
-        ? "effective state could not be determined"
-        : "effective state is controlled by the external model provider";
+      const withheld = apply?.reason === "history_version_unverified" || apply?.reason === "native_config_pending"
+        || apply?.reason === "write_lock_busy"
+        ? "waiting for Codex configuration to be applied"
+        : apply?.reason === "ownership_undetermined"
+          ? "effective state could not be determined"
+          : "effective state is controlled by the external model provider";
       lines.push(`${label}: ${withheld}.`);
       return true;
     }

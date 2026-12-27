@@ -1049,8 +1049,18 @@ export function effortClampAppliesToRuntime(
 }
 
 const RESOLVE_CACHE_MS = 15_000;
+// Only the settings DTO can display an older version. Never extend process authority.
+const SETTINGS_VERSION_REFRESH_MS = 5 * 60_000;
+// A full search can spend seconds probing alternatives after the chosen CLI answered.
+// Keep that evidence separate from publication time and out of the public runtime DTO.
+interface RuntimeDiscovery {
+  readonly result: ResolveCodexRuntimeResult;
+  readonly selectedProbedAt: number | null;
+}
+
 interface ResolveCacheMemo {
   readonly key: string;
+  readonly selectedProbedAt: number | null;
   readonly at: number;
   readonly epoch: number;
   readonly valueIdentity: string;
@@ -1095,14 +1105,15 @@ export function codexRuntimeStateEpoch(): number {
   return resolveCacheEpoch;
 }
 
-function publishResolveCache(key: string, at: number, value: ResolveCodexRuntimeResult): void {
+function publishResolveCache(key: string, { result, selectedProbedAt }: RuntimeDiscovery): void {
   const epoch = ++resolveCacheEpoch;
   resolveCache = {
     key,
-    at,
+    at: Date.now(),
+    selectedProbedAt,
     epoch,
     valueIdentity: `runtime:${epoch}`,
-    value: cloneAndDeepFreeze(value),
+    value: cloneAndDeepFreeze(result),
   };
 }
 
@@ -1222,7 +1233,7 @@ export function resolveCodexRuntime(deps: ResolveCodexRuntimeDeps = {}): Resolve
       return cloneAndDeepFreeze(deferredResolveCache.value);
     }
 
-    const deferred = resolveCodexRuntimeUncached(deps);
+    const deferred = resolveCodexRuntimeUncached(deps).result;
     if (!cacheKey) return cloneAndDeepFreeze(deferred);
     deferredResolveCache = {
       key: cacheKey,
@@ -1236,16 +1247,12 @@ export function resolveCodexRuntime(deps: ResolveCodexRuntimeDeps = {}): Resolve
     return cloneAndDeepFreeze(resolveCache.value);
   }
 
-  const result = resolveCodexRuntimeUncached(deps);
-  if (cacheKey) {
-    publishResolveCache(cacheKey, Date.now(), result);
-    return cloneAndDeepFreeze(resolveCache!.value);
-  }
-  return cloneAndDeepFreeze(result);
+  const discovery = resolveCodexRuntimeUncached(deps);
+  if (cacheKey) publishResolveCache(cacheKey, discovery);
+  return cloneAndDeepFreeze(discovery.result);
 }
 
-interface AsyncRuntimeObservation {
-  readonly result: ResolveCodexRuntimeResult;
+interface AsyncRuntimeObservation extends RuntimeDiscovery {
   readonly inputs: string;
   readonly epoch: number | null;
 }
@@ -1264,39 +1271,53 @@ export async function resolveCodexRuntimeAsync(
 
 async function resolveCodexRuntimeObservationAsync(deps: ResolveCodexRuntimeDeps): Promise<AsyncRuntimeObservation> {
   const inputs = codexRuntimeSelectionIdentity(deps);
-  const observed = (result: ResolveCodexRuntimeResult, epoch: number | null): AsyncRuntimeObservation => ({ result, inputs, epoch });
+  const observed = (discovery: RuntimeDiscovery, epoch: number | null): AsyncRuntimeObservation => ({ ...discovery, inputs, epoch });
   // A deferred selection never execs, so the sync path is already nonblocking.
-  if (deps.probeVersion === false) return observed(resolveCodexRuntime(deps), resolveCacheEpoch);
+  if (deps.probeVersion === false) return observed({ result: resolveCodexRuntime(deps), selectedProbedAt: null }, resolveCacheEpoch);
   const cacheKey = resolveCacheKey({ ...deps, signal: undefined });
   if (cacheKey && resolveCache && resolveCache.key === cacheKey && Date.now() - resolveCache.at < RESOLVE_CACHE_MS) {
-    return observed(cloneAndDeepFreeze(resolveCache.value), resolveCacheEpoch);
+    return observed({ result: cloneAndDeepFreeze(resolveCache.value), selectedProbedAt: resolveCache.selectedProbedAt }, resolveCacheEpoch);
   }
   const startedEpoch = resolveCacheEpoch;
   // A cancellable miss owns its probes; a warm memo remains usable without a new child.
   if (!cacheKey || deps.signal) {
-    const result = await resolveCodexRuntimeUncachedAsync(deps);
+    const discovery = await resolveCodexRuntimeUncachedAsync(deps);
     const current = !deps.signal?.aborted && resolveCacheEpoch === startedEpoch
       && codexRuntimeSelectionIdentity(deps) === inputs;
-    if (current && cacheKey) publishResolveCache(cacheKey, Date.now(), result);
-    return observed(result, current ? resolveCacheEpoch : null);
+    if (current && cacheKey) publishResolveCache(cacheKey, discovery);
+    return observed(discovery, current ? resolveCacheEpoch : null);
   }
   if (asyncResolveInflight?.key === cacheKey && asyncResolveInflight.epoch === startedEpoch) {
     return asyncResolveInflight.promise;
   }
-  const promise = resolveCodexRuntimeUncachedAsync(deps).then(result => {
+  const promise = resolveCodexRuntimeUncachedAsync(deps).then(discovery => {
     // A persist or clear while the probes ran makes this answer the previous selection's;
     // publishing it would resurrect authority the write just revoked. Another process can also
     // rewrite codex-runtime.json without touching this epoch, so the key is read again too.
     if (resolveCacheEpoch === startedEpoch && resolveCacheKey(deps) === cacheKey) {
-      publishResolveCache(cacheKey, Date.now(), result);
-      return observed(result, resolveCacheEpoch);
+      publishResolveCache(cacheKey, discovery);
+      return observed(discovery, resolveCacheEpoch);
     }
-    return observed(result, null);
+    return observed(discovery, null);
   }).finally(() => {
     if (asyncResolveInflight?.promise === promise) asyncResolveInflight = null;
   });
   asyncResolveInflight = { key: cacheKey, epoch: startedEpoch, promise };
   return promise;
+}
+
+/** A routing change needs a current selection, even when settings can still display an old one. */
+export async function observeCodexRuntimeForHistory() {
+  if (isPassiveRead()) return null;
+  const { result, epoch, inputs, selectedProbedAt } = await resolveCodexRuntimeObservationAsync({});
+  const version = result.runtime.version;
+  if (!version || epoch === null || selectedProbedAt === null) return null;
+  const isCurrent = () => {
+    const age = Date.now() - selectedProbedAt;
+    return resolveCache?.epoch === epoch && age >= 0 && age < RESOLVE_CACHE_MS
+      && codexRuntimeSelectionIdentity() === inputs;
+  };
+  return isCurrent() ? { version, command: result.runtime.command, isCurrent } : null;
 }
 
 /**
@@ -1307,10 +1328,12 @@ async function resolveCodexRuntimeObservationAsync(deps: ResolveCodexRuntimeDeps
  * switch cleared it) the answer is the exec-free deferred selection, so a version and
  * newerAvailable appear once the first background refresh lands.
  */
-export function getCodexRuntimeSnapshot(): ResolveCodexRuntimeResult {
+export function getCodexRuntimeSnapshot(consumer: "catalog" | "settings" = "catalog"): ResolveCodexRuntimeResult {
   const cacheKey = resolveCacheKey({});
   const memo = resolveCache?.key === cacheKey ? resolveCache : null;
-  if (memo && Date.now() - memo.at < RESOLVE_CACHE_MS) return cloneAndDeepFreeze(memo.value);
+  const refreshMs = consumer === "settings" && memo?.value.runtime.version
+    ? SETTINGS_VERSION_REFRESH_MS : RESOLVE_CACHE_MS;
+  if (memo && Date.now() - memo.at < refreshMs) return cloneAndDeepFreeze(memo.value);
   // A passive read (a Remote Link Child's, #6959) starts no version probes on this machine.
   if (!isPassiveRead()) resolveCodexRuntimeAsync().catch(() => { /* the next read retries */ });
   if (memo) return cloneAndDeepFreeze(memo.value);
@@ -1329,7 +1352,7 @@ export function setCodexRuntimeResolveCacheForTests(
 ): void {
   const key = resolveCacheKey(deps);
   if (!key) throw new TypeError("Injected runtime dependencies cannot populate the process memo.");
-  publishResolveCache(key, Date.now(), value);
+  publishResolveCache(key, { result: value, selectedProbedAt: Date.now() });
 }
 
 type ResolveStep =
@@ -1351,7 +1374,7 @@ interface CatalogDiscovery {
 function* resolveCodexRuntimeSteps(
   deps: ResolveCodexRuntimeDeps,
   recovery?: CatalogDiscovery,
-): Generator<ResolveStep, ResolveCodexRuntimeResult, VersionProbeResult | string | null> {
+): Generator<ResolveStep, RuntimeDiscovery, VersionProbeResult | string | null> {
   const env = deps.env ?? process.env;
   const failures: RuntimeProbeFailure[] = [];
   const beforeFallback: RankedCandidate[] = [];
@@ -1393,6 +1416,7 @@ function* resolveCodexRuntimeSteps(
 
   const seen = new Set<string>();
   const valid: ResolvedCodexRuntime[] = recovery?.valid ?? [];
+  const probeTimes = new Map<ResolvedCodexRuntime, number>();
   const probedAppCommands = new Set<string>();
   // A caller that declined PATH-wide discovery normally gets the first valid
   // candidate and nothing else, which is right for a hot path and wrong for
@@ -1450,7 +1474,9 @@ function* resolveCodexRuntimeSteps(
       failures.push({ command: candidate.command, source: candidate.source, reason: probed.reason });
       return;
     }
-    valid.push({ command: candidate.command, version: probed.version, source: candidate.source });
+    const runtime = { command: candidate.command, version: probed.version, source: candidate.source };
+    if (probed.version) probeTimes.set(runtime, Date.now());
+    valid.push(runtime);
     // Keep the actual executed target's classification, including a bare PATH alias.
     // Deferred candidates have no version and cannot trigger a version-based takeover.
     if (probed.macAppBundle) probedAppCommands.add(candidate.command);
@@ -1496,8 +1522,8 @@ function* resolveCodexRuntimeSteps(
 
   if (valid.length === 0) {
     return {
-      runtime: { command: "codex", version: null, source: "fallback" },
-      failures,
+      result: { runtime: { command: "codex", version: null, source: "fallback" }, failures },
+      selectedProbedAt: null,
     };
   }
 
@@ -1588,15 +1614,12 @@ function* resolveCodexRuntimeSteps(
       : undefined;
 
   return {
-    runtime: selected,
-    failures,
-    replacedConfigured,
-    supersededDiscovered,
-    newerAvailable: newer,
+    result: { runtime: selected, failures, replacedConfigured, supersededDiscovered, newerAvailable: newer },
+    selectedProbedAt: probeTimes.get(selected) ?? null,
   };
 }
 
-function resolveCodexRuntimeUncached(deps: ResolveCodexRuntimeDeps = {}, recovery?: CatalogDiscovery): ResolveCodexRuntimeResult {
+function resolveCodexRuntimeUncached(deps: ResolveCodexRuntimeDeps = {}, recovery?: CatalogDiscovery): RuntimeDiscovery {
   const steps = resolveCodexRuntimeSteps(deps, recovery);
   let step = steps.next();
   while (!step.done) {
@@ -1614,11 +1637,11 @@ export function discoverCodexRuntimeCandidates(deps: ResolveCodexRuntimeDeps = {
     result: ResolveCodexRuntimeResult; valid: ResolvedCodexRuntime[]; unverifiedInstall: boolean;
   } {
   const recovery: CatalogDiscovery = { valid: [], trusted, unverifiedInstall: false, proposed };
-  const result = resolveCodexRuntimeUncached({ ...deps, discoverAlternatives, probeVersion: true }, recovery);
+  const { result } = resolveCodexRuntimeUncached({ ...deps, discoverAlternatives, probeVersion: true }, recovery);
   return { result, valid: recovery.valid, unverifiedInstall: recovery.unverifiedInstall };
 }
 
-async function resolveCodexRuntimeUncachedAsync(deps: ResolveCodexRuntimeDeps): Promise<ResolveCodexRuntimeResult> {
+async function resolveCodexRuntimeUncachedAsync(deps: ResolveCodexRuntimeDeps): Promise<RuntimeDiscovery> {
   const steps = resolveCodexRuntimeSteps(deps);
   let step = steps.next();
   while (!step.done) {

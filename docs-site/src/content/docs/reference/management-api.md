@@ -278,7 +278,7 @@ See [Codex prompt layers](/guides/codex-prompt/) for the layer model and the key
 | --- | --- | --- |
 | `GET /api/config` | Return the redacted, management-safe configuration DTO | — |
 | `PUT /api/config` | Disabled full-config replacement guard | 405; use focused endpoints instead |
-| `GET, PUT /api/settings` | Read runtime/startup settings or update auto-start, stream mode, app-owned memory budget, and `codexAccountPickerEnabled` | 400 invalid, non-object, or empty update |
+| `GET, PUT /api/settings` | Read runtime/startup settings or update auto-start, stream mode, app-owned memory budget, and `codexAccountPickerEnabled`. See [CLI version freshness](#cli-version-freshness). | 400 invalid, non-object, or empty update |
 | `GET, PUT /api/native-reasoning-retention` | Read resolved model/account reasoning-retention booleans; partial PUT preserves omitted fields, JSON `null` restores defaults. See [native reasoning retention](/reference/configuration/server/#native-reasoning-retention). | 400 unknown field, invalid type or non-object/non-null body |
 | `GET, PUT /api/workflow-budget/settings` | Read the effective per-task workflow ceilings with defaults and allowed ranges; partial PUT preserves omitted fields, JSON `null` restores defaults. See [workflow limits](/reference/configuration/server/#workflow-limits). | 400 unknown field, non-integer or out-of-range value, or non-object/non-null body |
 | `GET /api/startup-health` | Read cached service/shim startup health | — |
@@ -291,6 +291,38 @@ See [Codex prompt layers](/guides/codex-prompt/) for the layer model and the key
 | `GET /api/update/status` | Poll an update job by id | 404 unknown job |
 | `GET, PUT /api/sidecar-settings` | Read or update web-search and vision sidecar model/backend settings | 400 invalid shape, backend, or limit |
 | `GET, PUT /api/shadow-call-settings` | Read or update shadow-call interception settings, including `sourceModels` and the `followConversation` provider → helper-model map (`null` clears it); GET also returns the runtime-owned `sourceModelOptions` inventory | 400 invalid shape or value, including an empty, duplicate, whitespace-bearing, or provider-qualified source prefix, or more than 32 prefixes / 128 characters per prefix; source-list failures carry `code: shadow_call_source_invalid`, target conflicts `code: shadow_call_target_invalid`, an invalid or unresolvable `followConversation` entry `code: shadow_call_follow_invalid` |
+
+### CLI version freshness
+
+With the same CLI selection, `GET /api/settings` reuses a known CLI version for five minutes.
+An unknown version uses a 15-second interval. The next active read after either interval starts
+an asynchronous refresh and can still return the previous value. Passive reads start no probe.
+Changing the selection or successfully updating the CLI from the dashboard invalidates the
+cached version. If you replace the executable externally at the same path, the new version
+may appear only after the next refresh completes.
+
+When Desktop Authless or Client Compaction would affect existing paginated OpenAI conversations,
+OpenCodex checks the selected CLI separately. Its version must be less than 15 seconds old,
+measured from the selected CLI’s own probe. Time spent checking other installations counts
+toward that limit. A cached version on the settings page cannot extend it.
+
+### Desktop settings saved but not applied
+
+A successful `PUT /api/settings` can save a preference before Codex applies it. Check
+`codexDesktopSwitches.apply` in the response. The top-level switches report saved preferences.
+
+- `history_version_unverified` means OpenCodex could not confirm the selected CLI version
+  throughout the write. This can also happen if a conversation becomes paginated while
+  Client Compaction is being applied. The existing configuration and history are preserved.
+- `write_lock_busy` means another writer blocked the change. Wait for it to finish.
+- `native_config_pending` means the active provider or its sign-in setting does not match
+  the saved preference. This includes turning the last switch off if native routing is still
+  active. An inactive provider table retained for existing conversations is safe to keep.
+
+While the change is pending, `effective` and `authSource.presentsCodexAccount` are `null`.
+Once the blocker clears, resubmit the same value (including `false`) or run `ocx sync`.
+The retry still checks conversation compatibility. A confirmed incompatible version can
+refuse the change. Saving an unrelated setting does not retry the switch.
 
 ### Logs, usage, and storage
 

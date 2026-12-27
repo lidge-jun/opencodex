@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { applyPaginatedOpenaiCompat } from "../../src/codex/inject/paginated-openai-compat";
+import { applyPaginatedOpenaiCompat, HISTORY_VERSION_UNVERIFIED } from "../../src/codex/inject/paginated-openai-compat";
 import {
   HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE,
   HISTORY_PAGINATED_OPENAI_PROVIDER_LOCKED,
@@ -37,7 +37,7 @@ const TABLE_CANDIDATE = [
 describe("paginated openai compatibility (#5321)", () => {
   test("a loopback table transition retains the root override and stands the relabel down", () => {
     const decision = applyPaginatedOpenaiCompat(
-      HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE, loopback, TABLE_CANDIDATE, "\n",
+      HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE, loopback, TABLE_CANDIDATE, "\n", "0.165.0",
     );
     // Standing down rather than clearing the reason is what keeps the caller from starting the
     // relabel unit at all: the paginated row must not be rewritten, only kept resolvable.
@@ -51,7 +51,7 @@ describe("paginated openai compatibility (#5321)", () => {
 
   test("the retained override is written before the first table, where Codex reads root keys", () => {
     const decision = applyPaginatedOpenaiCompat(
-      HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE, loopback, TABLE_CANDIDATE, "\n",
+      HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE, loopback, TABLE_CANDIDATE, "\n", "0.165.0",
     );
     const lines = decision.content.split("\n");
     expect(lines.findIndex(line => line.startsWith("openai_base_url")))
@@ -60,7 +60,7 @@ describe("paginated openai compatibility (#5321)", () => {
 
   test("CRLF config keeps its line endings through the retention", () => {
     const decision = applyPaginatedOpenaiCompat(
-      HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE, loopback, TABLE_CANDIDATE.replace(/\n/g, "\r\n"), "\r\n",
+      HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE, loopback, TABLE_CANDIDATE.replace(/\n/g, "\r\n"), "\r\n", "0.165.0",
     );
     expect(decision.content).toContain("\r\n");
     expect(decision.content.replace(/\r\n/g, "")).not.toContain("\n");
@@ -69,7 +69,7 @@ describe("paginated openai compatibility (#5321)", () => {
   test("a root line the user owns is left alone and never journaled as ours", () => {
     const userOwned = `openai_base_url = "https://my-gateway.example/v1"\n${TABLE_CANDIDATE}`;
     const decision = applyPaginatedOpenaiCompat(
-      HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE, loopback, userOwned, "\n",
+      HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE, loopback, userOwned, "\n", "0.165.0",
     );
     // The transition still completes — the conversation follows the destination the user chose,
     // which is the same guarantee the injector makes everywhere else about a line it does not own.
@@ -155,13 +155,21 @@ describe("Codex 0.166 provider lock (#8191)", () => {
     expect(decision.content).toBe(userOwned);
   });
 
-  test("an older or unknown Codex keeps the retained override", () => {
-    for (const version of ["0.165.9", "0.159.2", null, undefined]) {
+  test("an older Codex keeps the retained override", () => {
+    for (const version of ["0.165.9", "0.159.2"]) {
       const decision = applyPaginatedOpenaiCompat(
         HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE, loopback, TABLE_CANDIDATE, "\n", version,
       );
       expect(decision.refusal).toBe(HISTORY_RELABEL_STANDS_DOWN);
       expect(decision.retainedRootOverride).toBe(true);
+    }
+  });
+
+  test("a missing CLI version cannot authorize a provider switch", () => {
+    for (const version of [null, undefined]) {
+      expect(applyPaginatedOpenaiCompat(
+        HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE, loopback, TABLE_CANDIDATE, "\n", version,
+      )).toMatchObject({ refusal: HISTORY_VERSION_UNVERIFIED, retainedRootOverride: false, content: TABLE_CANDIDATE });
     }
   });
 

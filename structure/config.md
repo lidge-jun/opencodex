@@ -215,7 +215,7 @@ Snapshot restore rechecks default ownership after hash matches; root `model_cont
 An injection whose OpenCodex config explicitly selects the v1 multi-agent surface also
 reconciles Codex's higher-precedence global `features.multi_agent_v2` override to disabled before
 taking the journal baseline. It uses the same format-preserving feature transition as explicit
-mode selection with [CLI selection admission](codex-cli-update.md#worker-realm-and-the-selection-commit-window). Inside the coordinated write boundary, the transition and
+mode selection with [CLI selection admission](codex-cli-update.md#worker-realm-and-the-selection-commit-window). If history preflight confirmed a CLI, the feature toggle validates that command again without persisting the selection and invalidating its own observation. The transition and
 the artifact commit share one preimage. A publication conflict after the toggle, or final
 coordinator validation or commit failure after the artifact writes, restores the flag, config,
 profile and journal while the native and config locks are held. No competing writer can land
@@ -287,22 +287,22 @@ That stand-down applies only when the provider tags left in place still resolve 
 resulting configuration. A provider-table transition that finds a paginated `openai` row returns
 `history_paginated_openai_requires_native_writer`, because removing the root `openai_base_url`
 without relabeling that row would route a resumed conversation through Codex's built-in OpenAI
-provider instead of this proxy. That reason selects a third state rather than a refusal:
+provider instead of this proxy. For a verified CLI before 0.166, that reason permits a third state.
 `src/codex/inject/paginated-openai-compat.ts` keeps the marker-owned root override beside the
 provider table, exactly as the client-compaction form already does, and the transition completes
 with the relabel standing down. Codex merges the override onto its built-in `openai` entry when
 it builds the provider map, so the row keeps reaching this proxy while never being rewritten, and
 the retained value is journaled as OpenCodex's own so restore can still take it out.
 
-Two cases cannot reach that state. An admission-token form cannot use the root key at all —
-Codex's built-in entry carries no `x-opencodex-api-key` header — so it keeps the refusal, and the
-message names the two configuration keys that resolve it (`unauthenticatedLoopbackListener`,
+Admission-token routing requires an API header that the built-in entry cannot send. The refusal
+names the two configuration keys that resolve it (`unauthenticatedLoopbackListener`,
 `syncResumeHistory`) instead of saying only "do not retry". A root line the user owns is left
 alone and the conversation follows the destination they chose, which is the same guarantee the
 injector makes everywhere else about a line it does not own. Refusing the whole transition with
 no named way forward was the 2.60.0 regression in #5321: nothing was written, the integration
 stayed disabled, and the only exits a reporter could find were deleting the affected
-conversations or downgrading. On Codex 0.166+ it becomes a hard refusal ([Codex home](codex-home.md), #8191).
+conversations or downgrading. Codex 0.166+ refuses the switch. An unverified CLI version defers it
+([Codex home](codex-home.md#paginated-history-writer-boundary), #8191).
 
 Rows this home tagged `opencodex` resolve through a `[model_providers.opencodex]` table.
 Apply retains that existing definition before building the candidate witness, even when
@@ -365,18 +365,16 @@ A present-but-unreadable `config.toml` reports `ownership_undetermined` with `nu
 sign-in answer, since a foreign provider may still control them; both apply gates and injector-error
 observation keep that record, and recovery advice asks for a later settings read, not sync.
 
-Effective values come from `isEffectiveCodexDesktopAuthless` and
-`isEffectiveCodexClientCompaction` in `src/codex/loopback-target.ts` rather than a second copy
-of the predicate, because the reporting answer and the injection answer diverging is the defect
-being fixed: a non-loopback bind without the unauthenticated loopback listener drops the
-authless flag while the API read back the configured `true`.
+The bounded read compares the active provider and `requires_openai_auth` with the saved intent.
+When both switches are off, an active `opencodex` provider on a managed loopback home still
+needs a rewrite. A retained inactive table and an admission-token route do not. A mismatch
+reports `native_config_pending`. A busy write lock or deferred switch withholds effective and
+sign-in claims. Explicitly resaving the same value, including off, can retry the write through
+the normal ownership and history checks. GET and unrelated saves never retry it.
 
-The report also states the auth-source consequence. The flag decides `requires_openai_auth` in
-the injected provider table, which is what Codex reads to decide whether to ask the user to
-sign in at all, so flipping it changes whose identity is in use and the user is told at the
-moment they change it. The pre-existing top-level `codexDesktopAuthless` and
-`codexClientCompaction` booleans keep reporting the configured value for compatibility; the
-report is additive.
+`isEffectiveCodexDesktopAuthless` and `isEffectiveCodexClientCompaction` in
+`src/codex/loopback-target.ts` own bind and role eligibility. The existing top-level
+booleans always report the configured preferences for compatibility.
 
 ## Profile and fast tier
 
