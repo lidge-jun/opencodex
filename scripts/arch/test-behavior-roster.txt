@@ -54013,6 +54013,7 @@
 1	rollback deletes a file the pre-image says should not exist
 # recovery at start
 1	Cline is not rolled back without its lock when the directory disappears during recovery
+1	Cline is not rolled back without its lock when the directory is back after the locks were taken
 1	Cline's own two-file marker is settled as well
 1	a Cline marker of an earlier CLINE_DIR is reported until that directory is configured again
 1	a Cline path that cannot be used stops only a change to Cline

@@ -16,7 +16,7 @@ import { hermesProfileStore } from "../../src/integrations/hermes-profiles";
 import { recoverInterruptedIntegrations } from "../../src/integrations/interrupted";
 import { INTEGRATION_CLIENTS, type IntegrationClientId } from "../../src/integrations/registry";
 import { createIntegrationStateStore, type IntegrationStateStore } from "../../src/integrations/store";
-import { applyIntegrationCoordinated, restoreIntegrationCoordinated } from "../../src/integrations/writer";
+import { applyIntegrationCoordinated, recoverIntegrationCoordinated, restoreIntegrationCoordinated } from "../../src/integrations/writer";
 import { defaultIntegrationWriterLockSeams, withIntegrationWriterLock } from "../../src/integrations/writer-lock";
 import { watchdogMs } from "../helpers/ci-watchdog";
 import { CRASH_CONFIG, CRASH_MODEL, type IntegrationCrashChildInput } from "../helpers/integration-crash-child";
@@ -215,6 +215,20 @@ describe("recovery at start", () => {
     mkdirSync(directory);
     expect(await recover()).toEqual([]);
     expect({ files: readdirSync(directory).sort(), marker: existsSync(marker) }).toEqual({ files: ["models.json", "providers.json"], marker: false });
+  });
+
+  test("Cline is not rolled back without its lock when the directory is back after the locks were taken", async () => {
+    const settings = await interruptCline();
+    const mixed = readFileSync(settings, "utf8");
+    const io = store.io();
+    let probes = 0;
+    // Away for the look at what to lock and for the last look before the transaction, and back from then on.
+    const statKind: typeof io.statKind = path => path === dirname(settings) && probes++ < 2 ? "missing" : io.statKind(path);
+    expect(await recoverIntegrationCoordinated({ ...input("cline"), io: { ...io, statKind } })).toBeNull();
+    expect(probes).toBeGreaterThanOrEqual(2);
+    expect({ settings: readFileSync(settings, "utf8"), marker: existsSync(clinePendingPath(store, settings)) }).toEqual({ settings: mixed, marker: true });
+    expect(await recover()).toEqual([]);
+    expect(readFileSync(settings, "utf8")).toBe(CLINE_BEFORE);
   });
 });
 

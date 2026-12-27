@@ -276,7 +276,7 @@ Si opencodex se cierra a la fuerza o el equipo se queda sin corriente mientras m
 
 | Motivo en el mensaje | Qué hacer |
 | --- | --- |
-| Falta el directorio del cliente (**is missing**) | Vuelve a conectar la unidad o restaura el directorio y ejecuta `ocx uninstall` otra vez. Si el cliente ya no existe, borra el registro que indica el mensaje y repite el comando. Si el directorio reaparece después, tendrás que quitar tú mismo el bloque de opencodex. |
+| Falta el directorio del cliente (**is missing**) | Vuelve a conectar la unidad o restaura el directorio y ejecuta `ocx uninstall` otra vez. Solo si el cliente se ha eliminado definitivamente, borra el registro que indica el mensaje y repite el comando. Si el directorio reaparece después, tendrás que quitar tú mismo el bloque de opencodex. |
 | Lo escribió una versión más reciente (**a newer opencodex version wrote it**) | Instala esa versión o una posterior y ejecuta `ocx uninstall` con ella. No borres el registro: una versión anterior no puede saber qué hizo el cambio. |
 | La configuración actual no nombra ese archivo (**is not a file this configuration names**) | Vuelve a definir la variable que se usó para el cambio, por ejemplo `CLINE_DIR` u `OPENCODE_CONFIG`, o permite escribir en el directorio. Después ejecuta `ocx uninstall` otra vez. |
 | `integration_mutation_busy` | Otro proceso está modificando el cliente. Espera a que termine y ejecuta `ocx uninstall` otra vez. |

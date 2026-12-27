@@ -1162,10 +1162,10 @@ function settleInterruptedChanges(frozen: FrozenIntegrationInput, held: readonly
 /** How often one mutation starts over because the directory it was about to lock in came or went. */
 const MAX_DIRECTORY_RETRIES = 3;
 
-/** Run one transaction while holding every lock in {@link lockFiles}. */
+/** Run one transaction while holding every lock in {@link lockFiles}. It is told the keys of the locks it holds. */
 function withClientLocks(
   frozen: FrozenIntegrationInput,
-  operation: () => WriteOutcome,
+  operation: (held: readonly string[]) => WriteOutcome,
   options?: CoordinatedIntegrationOptions,
   journaledPath?: string,
 ): Promise<WriteOutcome> {
@@ -1219,7 +1219,7 @@ function withClientLocks(
       // repeat the validation before observing or mutating its document. The probe sits inside
       // the admitted callback: no await between the last probe and the transaction.
       appeared = missing();
-      return appeared === undefined ? operation() : null;
+      return appeared === undefined ? operation(held) : null;
     });
     if (outcome !== null) return outcome;
     if (appeared === undefined) throw new Error("integration lock probe returned no lock to acquire");
@@ -1374,9 +1374,9 @@ export async function recoverIntegrationCoordinated(
   const prepared = tryFreezeIntegrationInput(input);
   if (!prepared.ok) return prepared.refusal;
   const frozen = prepared.value;
-  const outcome = await withClientLocks(frozen, () => {
-    // Without its directory there is no lock, and the rollback would create the directory again.
-    if (frozen.clientId === "cline" && canHoldLock(frozen.io, dirname(frozen.resolvedPaths.configPath))) {
+  const outcome = await withClientLocks(frozen, held => {
+    // A directory that was missing when the locks were taken has none, even when it is back by now.
+    if (frozen.clientId === "cline" && held.includes(lockKey(frozen.resolvedPaths.configPath))) {
       try { createClineIO(frozen.io, frozen.resolvedPaths.configPath, frozen.store, true); }
       catch (error) {
         if (!(error instanceof ClineTransactionError)) throw error;

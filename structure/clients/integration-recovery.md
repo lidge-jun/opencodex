@@ -95,8 +95,8 @@ holds no lock. What a person does about a refusal is in the [public guide](../..
 ## Cline
 
 Cline replaces two files, so its change can stop between them. `src/integrations/cline-io.ts` keeps its own marker and rolls
-the pair back. It has no pending file. `ocx start` and `ocx uninstall` run that recovery too, and only while the directory can
-hold the lock of the settings file. They look at every marker in the store, because `CLINE_DIR` and its relatives can have changed
+the pair back. It has no pending file. `ocx start` and `ocx uninstall` run that recovery too, and only while they hold
+the lock of the settings file. They look at every marker in the store, because `CLINE_DIR` and its relatives can have changed
 since. A marker of another path stays and is reported. Without a marker, a Cline path that cannot be used matters to nobody.
 
 ## History file
