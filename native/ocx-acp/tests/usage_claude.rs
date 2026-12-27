@@ -374,6 +374,40 @@ async fn a_missing_cli_or_profile_starts_nothing() {
 }
 
 #[tokio::test]
+async fn the_claude_command_of_opencodex_is_passed_over() {
+    let answer = control("ocx_usage", &usage());
+    let cli = cli("claude-shim", &json!({ "account": {} }), &answer);
+    let (shims, native) = (cli.env.root.join("shims"), cli.env.root.join("native"));
+    for dir in [&shims, &native] {
+        std::fs::create_dir(dir).unwrap();
+    }
+    let shim = shims.join("claude");
+    let started = common::shell_literal(&cli.env.root.join("shim-started").to_string_lossy());
+    cli.env.write_executable(
+        &shim,
+        &format!("#!/bin/sh\n# OpenCodex Claude command shim v1\n: > {started}\n"),
+    );
+    std::fs::copy(&cli.binary, native.join("claude")).unwrap();
+    let system = std::env::var("PATH").unwrap();
+    let run = async |binary: std::path::PathBuf, path: String| {
+        let mut probe = ClaudeUsageProbe::new(&binary, &cli.env.opencodex_home);
+        probe.settings = cli.settings(&[("PATH", &path)]);
+        probe.settings.binary = binary;
+        probe.run().await
+    };
+    let path = format!("{}:{}:{system}", shims.display(), native.display());
+    let quota = run("claude".into(), path).await;
+    assert_eq!(quota.status, QuotaStatus::Ok, "{quota:?}");
+
+    let only = run("claude".into(), shims.display().to_string()).await;
+    let named = run(shim, system.clone()).await;
+    for quota in [only, named] {
+        assert_eq!(quota.detail.as_deref(), Some("Claude Code CLI not found"));
+    }
+    assert!(!cli.env.root.join("shim-started").exists());
+}
+
+#[tokio::test]
 async fn a_silent_cli_and_its_helpers_are_gone_after_the_budget() {
     let cli = cli(
         "claude-hang",
