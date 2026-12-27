@@ -19,7 +19,7 @@ export function writeAnthropicPoolSettings(config: OcxConfig, instance: Anthropi
 }
 
 /**
- * Both Anthropic writers share publication-aware recovery from the atomic mutation owner.
+ * Both Anthropic instances use publication-aware recovery from the atomic mutation owner.
  * Recovery covers only the durable write. Once the file holds the new value, a stale live row
  * or a failed reconcile is reported as saved with the fixed bookkeeping warning, never a 500.
  */

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { readConfigDiagnostics, withConfigMutationLockSync } from "../config";
 import { assertClientLifecycleHeld, type ClientLifecycleHeld } from "../client/lifecycle-lock";
 import { readServiceApiTokenState, serviceApiTokenBackupPath, serviceApiTokenFingerprint } from "../lib/service-secrets";
+import { clientWriteRefusal } from "../features/kill-switches";
 import { assertDesktop3pModelsValid } from "./desktop-3p-guard";
 import { profilePath } from "./desktop-3p-library";
 import type { Desktop3pConfigMode, Desktop3pModelEntry } from "./desktop-3p";
@@ -140,6 +141,8 @@ export function applyRemoteDesktopStore(held: ClientLifecycleHeld, options: {
     if (config.clientIntegrations?.["claude-desktop"] === false) throw new DesktopStoreError("desired_disabled");
     if (!options.models.length || !["static", "hybrid", "discovery"].includes(options.mode)) throw new DesktopStoreError("unsafe");
     assertDesktop3pModelsValid(options.models);
+    // Every caller that applies a profile comes through here. Restore and key replacement do not ask.
+    if (clientWriteRefusal() !== null) throw new DesktopStoreError("client_writers_disabled");
     const bundle = establish(io, options.owner, [token.fingerprint, ...serviceGenerations()], false)!;
     const value = {
       inferenceProvider: "gateway", inferenceCredentialKind: "static", inferenceGatewayBaseUrl: local ? options.baseUrl : options.owner.serverUrl,

@@ -17,6 +17,7 @@ import { admitCodexWrite, type CodexAdmission } from "./admission";
 import type { CodexCatalogSyncOptions } from "./catalog/sync";
 import { resetCodexAppServerCatalogStateCache } from "./app-server-processes";
 import { providerUsesReasoningMetadata, refreshReasoningMetadata } from "../providers/reasoning-metadata";
+import { clientWriteRefusal, featureDisabledHint } from "../features/kill-switches";
 
 export interface CodexSyncResult {
   /**
@@ -114,7 +115,8 @@ export async function syncModelsToCodex(
   const gateSnapshot = loadConfig();
   const desiredDisabled = !shouldSyncCodexOnStart(gateSnapshot);
   const catalogEvenWhenNotInjected = options.catalogEvenWhenNotInjected === true;
-  if (desiredDisabled && !catalogEvenWhenNotInjected) {
+  // The client-writers kill switch also covers the catalog, which lives in the Codex home.
+  if (desiredDisabled && (!catalogEvenWhenNotInjected || clientWriteRefusal() !== null)) {
     return {
       status: "skipped",
       skippedReason: localClientSkipReason(gateSnapshot),
@@ -306,12 +308,30 @@ export async function syncModelsToCodex(
   }
 
   const result = await deps.injectCodexConfig(p, config, { catalogPath: catalogPathForInjection });
+  if (result.status === "skipped" && result.skippedReason === "client-writers" && (catalogWritten || cacheSynced)) {
+    // The switch was turned on between the two steps. The catalog is written, and callers have to know that.
+    return {
+      status: "catalog-only",
+      ok: true,
+      skippedReason: "client-writers",
+      added,
+      ...(refreshOutcome ? { refreshOutcome } : {}),
+      catalogPath,
+      catalogExists,
+      catalogWritten,
+      cacheSynced,
+      message: "The Codex catalog was refreshed. Then writing client configs was turned off (client-writers), so the Codex config was not changed. "
+        + featureDisabledHint("client-writers"),
+      ...(warning ? { warning } : {}),
+      ...(comboOmissions.length > 0 ? { comboOmissions } : {}),
+    };
+  }
   if (result.status === "skipped") {
     return {
       status: "skipped",
       // The apply direction's only policy skips are desired OFF, the hub gate and a sibling
       // instance; carry whichever the injector reported so the caller can say the honest thing.
-      skippedReason: result.skippedReason === "hub-gated" || result.skippedReason === "sibling"
+      skippedReason: result.skippedReason === "hub-gated" || result.skippedReason === "sibling" || result.skippedReason === "client-writers"
         ? result.skippedReason
         : "desired_disabled",
       ok: true,

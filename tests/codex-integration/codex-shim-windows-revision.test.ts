@@ -206,6 +206,12 @@ describe("obsolete Windows shims are upgraded", () => {
 
     test(`auto-restore rewrites a previous ${flavor} wrapper instead of reporting it healthy`, () => {
       const { wrapper, backing } = seed(flavor);
+      const previous = fs.readFileSync(wrapper, "utf8");
+      try {
+        // client-writers turned on during the stability wait.
+        expect(autoRestoreCodexShim({ enabled: () => true, stabilitySleep: () => { process.env.OCX_DISABLE_FEATURES = "client-writers"; } }).status).toBe("deferred");
+      } finally { delete process.env.OCX_DISABLE_FEATURES; }
+      expect(fs.readFileSync(wrapper, "utf8")).toBe(previous);
       expect(autoRestoreCodexShim({ enabled: () => true, stabilitySleep: () => {} }).status).toBe("restored");
       expectCurrent(flavor, wrapper, backing);
       expect(autoRestoreCodexShim({ enabled: () => true, stabilitySleep: () => {} }).status).toBe("healthy");

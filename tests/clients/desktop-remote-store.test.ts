@@ -71,6 +71,28 @@ afterEach(() => {
 });
 
 describe("connection-owned Desktop projection store", () => {
+  test("client-writers off: an apply leaves no trace, while key replacement and restore still work", () => {
+    const setOff = (disabled: string[]) => writeFileSync(join(dir, "ocx", "feature-safety.json"), JSON.stringify({ version: 1, disabled }));
+    initial({ custom: "preserved" });
+    const files = () => readdirSync(library).sort().map(name => [name, readFileSync(join(library, name), "utf8")]);
+    const before = files();
+    const state = readdirSync(join(dir, "ocx")).sort();
+    setOff(["client-writers"]);
+    expect(apply()).toEqual({ ok: false, changed: false, reason: "client_writers_disabled" });
+    expect(files()).toEqual(before);
+    expect(readdirSync(join(dir, "ocx")).filter(name => name !== "feature-safety.json").sort()).toEqual(state);
+    setOff([]);
+    expect(apply()).toMatchObject({ ok: true, changed: true });
+    setOff(["client-writers"]);
+    const next = "ocx_data_store_fixture_next";
+    writeTokenBackup(fingerprint);
+    replaceServiceApiTokenFile(next);
+    const config = loadConfig(); config.client!.tokenFingerprint = serviceApiTokenFingerprint(next); saveConfig(config);
+    expect(locked(held => replaceRemoteDesktopCredential(held, { owner, expectedTokenFingerprint: fingerprint, replacementKey: next }))).toMatchObject({ ok: true });
+    expect(locked(held => restoreRemoteDesktopStore(held, { owner, knownTokenFingerprints: [fingerprint, serviceApiTokenFingerprint(next)] }))).toMatchObject({ ok: true, status: "restored" });
+    expect(profile()).toEqual({ custom: "preserved" });
+  });
+
   test("facade dependencies use the real fixture lock and release it before the next call", () => {
     const config = loadConfig(); delete config.client; config.runtimeRole = "standalone"; saveConfig(config);
     initial({ custom: true });

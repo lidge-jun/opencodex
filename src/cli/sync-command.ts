@@ -177,6 +177,7 @@ export async function runSyncCommand(deps: CliDispatchDeps): Promise<number> {
     if (synced.status === "skipped") {
       console.log(synced.skippedReason === "hub-gated"
         ? `${HUB_GATED_SKIP_MESSAGE} sync skipped and no Codex files changed.`
+        : synced.skippedReason === "client-writers" ? synced.message
         : "Codex integration is OFF; sync skipped and no Codex files changed.");
     } else if (synced.status === "catalog-only") {
       // Explicit sync with the integration OFF still refreshes the catalog/cache

@@ -95,7 +95,7 @@ multi-account pool selection, and a sans-IO circuit breaker.
   `ts-fallback` when `.wasm` is absent): server background lifecycle warmup
   (`src/server/background-lifecycle.ts`), scalar-only `coreBrain` health diagnostics on
   `GET /api/system/health` (`src/server/management/system-routes.ts`), account circuit-breaker
-  evaluation (`src/providers/account-pool/unified-pool-contract.ts`), and hinted upstream error
+  evaluation (`src/providers/account-pool/circuit-state.ts`), and hinted upstream error
   body replay-veto inspection (`src/lib/turn-replay-receipt.ts`).
 
 ## Verification

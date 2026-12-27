@@ -22,6 +22,45 @@ shortfall and wait for the owner. From 40 to under 80 GiB it warns: finish activ
 jobs before adding another. Recheck before each large build. This is a manual
 preflight, not a reservation or a Cargo hook. It never deletes anything.
 
+## Cross-worktree build lease
+
+Use `scripts/with-build-lease.mjs` for Cargo builds, tests and clippy runs that may
+compete with another checkout on the same machine:
+
+    node scripts/with-build-lease.mjs -- cargo build --release --locked --manifest-path native/ocx-host/Cargo.toml
+    bun scripts/with-build-lease.mjs -- cargo test --locked --manifest-path native/ocx-child/Cargo.toml
+
+The wrapper acquires one real OS advisory lock before it runs the existing Rust
+preflight, then forwards the wrapped command's standard streams, including
+stdin, exit status and signals. `--preflight-dir DIR` selects the volume checked by
+`scripts/rust-preflight.mjs`. The default is the current checkout.
+
+The lock is shared by worktrees through the same user's cache on a machine. POSIX systems use
+`$OCX_BUILD_LEASE_DIR` when set, otherwise
+`$XDG_CACHE_HOME/opencodex/build-lease/` or `~/.cache/opencodex/build-lease/`.
+Windows uses `%LOCALAPPDATA%\opencodex\build-lease\`. The lock file is
+`build.lock` and the current holder record is `holder.json`. `OCX_BUILD_LEASE_DIR`
+is useful for isolated tests and must point to an absolute directory.
+
+Linux uses the system `flock` utility with a supervisor that closes the lock
+descriptor in the command child. Other POSIX systems use the system Perl
+`flock()` implementation when `flock` is unavailable, with the same supervisor
+shape. Windows uses the system PowerShell `FileStream.Lock` implementation and
+a Windows Job Object with kill-on-close for the command child. The wrapper
+reports a missing platform primitive instead of falling back to a stale
+lockfile protocol. The supervisor releases the lease when the command exits or
+the holder is killed. Holder metadata is replaced atomically while the lease is
+held and includes the worktree path, holder PID, command summary and ISO start
+time. Metadata may remain after any exit until the next holder replaces it.
+
+When the wrapper is launched by Bun on Windows, Bun exposes process exit codes through an
+8-bit exit-code API. The wrapper preserves every nonzero result as a nonzero status, but the
+full 32-bit Win32 value is available only when launched with Node.
+
+The lease supplies one build lane for all worktrees using that lease directory. Keep the existing separate target
+directories and kache guidance below. Do not change global Cargo or Git settings,
+share a target directory across worktrees, or purge another worktree or cache.
+
 ## Shared compiler cache, separate outputs
 
 - Use the default target directory in each worktree. A single CARGO_TARGET_DIR

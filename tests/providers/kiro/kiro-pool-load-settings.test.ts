@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { acquireAccountLease } from "../../../src/oauth/kiro-account-load";
 import { clearGenericFailoverHealth, preferredInitialAccount, rotateGenericOAuthAccountOnRefusal } from "../../../src/oauth/generic-account-failover";
 import { getAccountSet, replaceProviderAccountSet } from "../../../src/oauth/store";
-import { genericPoolSettingsDto, parseGenericPoolStrategy, parseKiroAccountCap, unifiedPoolSettingsDto } from "../../../src/oauth/pool-settings-capability";
+import { parseGenericPoolStrategy, parseKiroAccountCap, unifiedPoolSettingsDto } from "../../../src/oauth/pool-settings-capability";
 import type { OcxConfig } from "../../../src/types";
 import { BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS, removeTreeAfterBackgroundWork } from "../../helpers/remove-tree";
 import { saveConfig, loadConfig } from "../../../src/config";
@@ -50,11 +50,10 @@ function config(strategy: "least-loaded" | "quota" = "least-loaded", enabled = t
     oauthAccountFailover: { strategy, enabled, maxConcurrentPerAccount: 1 } } } } as OcxConfig;
 }
 
-test("Kiro reads least-loaded and maxConcurrentPerAccount in both DTOs", () => {
+test("Kiro reads least-loaded and maxConcurrentPerAccount in the unified DTO", () => {
   const cfg = config();
-  expect(genericPoolSettingsDto("kiro", cfg.providers.kiro).strategy).toBe("least-loaded");
-  expect(genericPoolSettingsDto("kiro", cfg.providers.kiro).maxConcurrentPerAccount).toBe(1);
   const dto = unifiedPoolSettingsDto(cfg, "kiro", "generic");
+  expect(dto.strategy).toBe("least-loaded");
   expect(dto.supported).toContain("maxConcurrentPerAccount");
   expect(dto.maxConcurrentPerAccount).toBe(1);
   expect(unifiedPoolSettingsDto(cfg, "anthropic", "anthropic").maxConcurrentPerAccount).toBeNull();
@@ -83,8 +82,8 @@ describe("Kiro pool settings management", () => {
       body: JSON.stringify({ provider: "kiro", strategy: "least-loaded", maxConcurrentPerAccount: 2 }) });
     expect(write.status).toBe(200);
     expect(await write.json()).toMatchObject({ strategy: "least-loaded", maxConcurrentPerAccount: 2 });
-    const legacy = await managementFetch(new URL("/api/oauth/accounts/pool?provider=kiro", server.url));
-    expect(await legacy.json()).toMatchObject({ strategy: "least-loaded", maxConcurrentPerAccount: 2 });
+    const readback = await managementFetch(new URL("/api/pool/settings?provider=kiro", server.url));
+    expect(await readback.json()).toMatchObject({ strategy: "least-loaded", maxConcurrentPerAccount: 2 });
     expect(loadConfig().providers.kiro.oauthAccountFailover).toMatchObject({ strategy: "least-loaded", maxConcurrentPerAccount: 2 });
     const configFile = join(home, "config.json");
     const before = statSync(configFile).mtimeMs;

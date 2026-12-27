@@ -565,9 +565,9 @@ describe("management route registry reconciliation", () => {
   });
 
   test("a multi-method disjunction expands into one route per method", () => {
-    // `PUT || PATCH` on one guard is two routes. A count keyed on line hits saw one.
-    const poolStrategy = MANAGEMENT_ROUTES.filter(r => r.path === "/api/codex-auth/pool-strategy");
-    expect(poolStrategy.map(r => r.method).sort()).toEqual(["PATCH", "PUT"]);
+    // `GET || PUT` on one guard is two routes. A count keyed on line hits saw one.
+    const poolSettings = MANAGEMENT_ROUTES.filter(r => r.path === "/api/pool/settings");
+    expect(poolSettings.map(r => r.method).sort()).toEqual(["GET", "PUT"]);
   });
 
   test("the negated-guard routes are declared, and the dead duplicate is GONE", () => {
@@ -653,7 +653,7 @@ describe("route exemptions stay honest", () => {
     const mutating = MANAGEMENT_ROUTES
       .filter(r => r.mutates && r.exempt?.reason === "local-transport")
       .map(r => key(r.method, r.path));
-    expect(mutating.sort()).toEqual(["POST /api/antigravity-acp/accounts", "POST /api/windows-tray"]);
+    expect(mutating.sort()).toEqual(["POST /api/antigravity-acp/accounts", "POST /api/windows-tray", "PUT /api/feature-safety"]);
   });
 });
 

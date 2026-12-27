@@ -30,6 +30,7 @@ import { createAdapterTierMetadata } from "../providers/fastwire";
 import { withInputMediaGuard } from "./input-media-guard";
 import { withCommandCodeDecisionModelGuard } from "./command-code-decision-guard";
 import { withEmbeddingModelGuard } from "./embedding-model-guard";
+import { withProviderKillSwitch } from "../features/provider-kill-switch";
 
 export type AdapterCacheRetention = "none" | "short" | "long";
 
@@ -277,6 +278,7 @@ export function createRegisteredAdapter(
   }
   withCommandCodeDecisionModelGuard(adapter, provider);
   withEmbeddingModelGuard(adapter, provider);
+  withProviderKillSwitch(adapter, provider.adapter);
   const buildRequest = adapter.buildRequest.bind(adapter);
   adapter.buildRequest = (parsed, incoming) => {
     const attachTierMetadata = (request: Awaited<ReturnType<ProviderAdapter["buildRequest"]>>) => {

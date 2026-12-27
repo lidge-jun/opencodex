@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { localAdmissionToken, localInferenceDestination } from "../lib/local-destinations";
 import { assertNotRealClaudeConfigUnderTest } from "../lib/test-home-guard";
 import type { OcxConfig } from "../types";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 export interface GatewayModelRow {
   id: string;
@@ -68,6 +69,7 @@ export function writeGatewayModelCache(baseUrl: string, models: readonly Gateway
   // fail loudly rather than degrade to "returned null".
   // The file itself too: writeFileSync follows a link at gateway-models.json.
   assertNotRealClaudeConfigUnderTest(configDir, join(configDir, "cache"), join(configDir, "cache", "gateway-models.json"));
+  if (clientWriteRefusal() !== null) return null;
   try {
     // Mirror the CLI's usable-id filter so our file matches what it would cache.
     const usable = models.filter(m => /(claude|anthropic)/i.test(m.id));

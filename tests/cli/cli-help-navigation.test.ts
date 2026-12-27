@@ -57,7 +57,7 @@ describe("CLI help navigation", () => {
   });
 
   test.each([
-    [["account", "strategy"], "ocx account pool openai --json", "Existing bindings follow affinity and recovery policy"],
+    [["account", "pool"], "ocx account pool openai --json", "Existing bindings follow affinity and recovery policy"],
     [["account", "pool"], "ocx account pool openai --json", "supported"],
     [["config", "get"], "ocx config show --source", "validated local settings"],
     [["models", "new-policy"], "ocx models new-policy --json", "off disables new arrivals"],

@@ -152,3 +152,20 @@ describe("provider quota probe error isolation", () => {
     expect(rows[0]?.quota).toBeNull();
   });
 });
+
+test("filtered unified refresh probes provider reports globally and keeps other providers cached", async () => {
+  const { projectUnifiedQuotas } = await import("../../src/providers/quota-unified/unified-projection");
+  const config = multiKeyProviderConfig();
+  const hosts = new Set<string>();
+  globalThis.fetch = (async input => {
+    const host = new URL(input instanceof Request ? input.url : String(input)).hostname;
+    hosts.add(host);
+    return host === "openrouter.ai" ? openRouterOkResponse() : deepSeekOkResponse();
+  }) as typeof fetch;
+  await projectUnifiedQuotas(config, { provider: "deepseek" });
+  expect(hosts.size).toBe(0);
+  const result = await projectUnifiedQuotas(config, { provider: "deepseek", refresh: true });
+  expect(result.providers.map(p => p.provider)).toEqual(["deepseek"]);
+  expect([...hosts].sort()).toEqual(["api.deepseek.com", "openrouter.ai"]);
+  expect((await projectUnifiedQuotas(config)).providers.map(p => p.provider)).toEqual(["deepseek", "openrouter"]);
+});
