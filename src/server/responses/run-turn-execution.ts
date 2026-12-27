@@ -35,7 +35,7 @@ import {
   rotateGenericOAuthAccountOn429,
   failoverAccountSnapshot,
 } from "../../oauth/generic-account-failover";
-import { OAuthAccountPausedError, OAuthTokenRefreshBusyError, publicOAuthAuthenticationErrorMessage, type OAuthAccessSnapshot } from "../../oauth/index";
+import { isRetryableOAuthRefreshRefusal, OAuthAccountPausedError, OAuthTokenRefreshStaleError, publicOAuthAuthenticationErrorMessage, type OAuthAccessSnapshot } from "../../oauth/index";
 import { tryAlternateAfterTerminalRefresh } from "../../oauth/kiro-terminal-failover";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import { formatErrorResponse, bridgeToResponsesSSE, buildResponseJSON } from "../../bridge";
@@ -549,8 +549,9 @@ export async function executeResponsesRunTurn(
     let oauth401ReplayAttempted = false;
     const refuseLocalAuthRecovery = (error: Extract<AdapterEvent, { type: "error" }>, cause: unknown): boolean => {
       const cancelled = runTurnAbort.signal.aborted;
-      if (!cancelled && !(cause instanceof OAuthTokenRefreshBusyError) && !(cause instanceof OAuthAccountPausedError)) return false;
-      const status = cancelled ? 499 : cause instanceof OAuthTokenRefreshBusyError ? 503 : 403;
+      const retryable = isRetryableOAuthRefreshRefusal(cause, route.providerName);
+      if (!cancelled && !retryable && !(cause instanceof OAuthAccountPausedError)) return false;
+      const status = cancelled ? 499 : retryable ? 503 : 403;
       const errorType = cancelled ? "client_cancelled" : status === 503 ? "server_error" : "permission_error";
       const message = cancelled ? "Client cancelled request" : publicOAuthAuthenticationErrorMessage(cause);
       // If a readiness heartbeat already committed SSE, the mapped event remains retryable
@@ -575,7 +576,9 @@ export async function executeResponsesRunTurn(
         try {
           admitted = await applyFailoverSnapshot(await refreshResolvedOAuthSelection(sent));
         } catch (err) {
-          if (refuseLocalAuthRecovery(error, err)) {
+          // A stale refresh concerns this account only, so a surviving sibling is tried first.
+          const trySibling = err instanceof OAuthTokenRefreshStaleError && !runTurnAbort.signal.aborted;
+          if (!trySibling && refuseLocalAuthRecovery(error, err)) {
             hop.permit?.release();
             return false;
           }
@@ -587,7 +590,9 @@ export async function executeResponsesRunTurn(
             : null;
           admitted = alternate ? await applyFailoverSnapshot(alternate) : null;
           if (admitted) transportState.genericFailovers += 1;
-          else Object.assign(error, { errorType: "authentication_error", message: publicOAuthAuthenticationErrorMessage(err) });
+          else if (!refuseLocalAuthRecovery(error, err)) {
+            Object.assign(error, { errorType: "authentication_error", message: publicOAuthAuthenticationErrorMessage(err) });
+          }
         }
         if (!admitted || !adoptRunTurnAccount(admitted)) {
           hop.permit?.release();

@@ -70,7 +70,7 @@ import { createProviderOfflineResendWait } from "../../lib/offline-resend";
 import type { OpaqueBlobRecoveryGuard } from "./core-opaque-recovery";
 import type { AttemptRecoveryKind } from "../../usage/log";
 import type { OAuthAccessSnapshot } from "../../oauth";
-import { publicOAuthErrorPresentation, OAuthAccountPausedError, OAuthLoginRequiredError, OAuthTokenRefreshBusyError, publicOAuthAuthenticationErrorMessage } from "../../oauth";
+import { publicOAuthErrorPresentation, OAuthAccountPausedError, OAuthLoginRequiredError, isRetryableOAuthRefreshRefusal, publicOAuthAuthenticationErrorMessage } from "../../oauth";
 import { getAccountSet } from "../../oauth/store";
 import { tryKiroAlternateAfterTerminalRefresh } from "../../oauth/kiro-terminal-failover";
 import { classifyKiroRefusal } from "../../adapters/kiro-refusal";
@@ -1044,7 +1044,7 @@ export async function prepareAdapterExchange(
           refreshed = await refreshResolvedOAuthSelection(transportState.sentOAuthSnapshot);
         } catch (err) {
           const cancelled = options.abortSignal?.aborted || req.signal.aborted;
-          if (cancelled || err instanceof OAuthTokenRefreshBusyError) {
+          if (cancelled || isRetryableOAuthRefreshRefusal(err, route.providerName)) {
             cleanupUpstreamAbort();
             upstream.abort();
             try { void upstreamResponse.body?.cancel().catch(() => {}); } catch { /* already closed */ }

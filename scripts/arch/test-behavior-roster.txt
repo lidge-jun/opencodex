@@ -1590,6 +1590,7 @@
 6	`${target} cleanup tolerates exhausted ${code}`
 2	`${tier} retains its real five-hour and weekly meters`
 4	`${title} (pool ceiling: ${ceiling})`
+8	`${transport} answers a stale refresh with a retryable 503 (stream=${stream})`
 1	`${transport} fresh auth then 401 maps saturated refresh correctly (stream=${stream}, cancelled=${cancelled}, ready=${ready}, requestOnly=${requestOnly})`
 4	`${transport} retains metadata after auth materialization on custom ${authMode} routes`
 12	`${trigger} Responses ${adapter} uses final header policy: $initial -> $final`
@@ -4730,6 +4731,7 @@
 1	an ACL on the plugin directory blocks plugin loading
 1	an API-key compact request carries every configured header
 2	an Anthropic %s probe that only retires the monthly fallback cannot authorize retained bars
+1	an Anthropic refresh with an unknown outcome still asks for a login
 1	an Anthropic worker answer with only a stale Advisor call needs no continuation
 1	an Antigravity Terms of Service ban pauses the sending account through normalization
 1	an Antigravity account whose roster omits every known model is not eligible
@@ -9815,6 +9817,7 @@
 1	run metadata commit rebases concurrent policy and unrelated config writes
 1	runCli awaits the startup wait before the version-skew notice and the shim preflight
 1	runOwnedPnpm retains the fence and succeeds when POSIX confirmation write fails
+1	runTurn moves to a surviving account before it answers a stale refresh
 2	runTurn refresh releases the old key and readmits the replacement (abort=%s)
 1	runner decodes capped non-UTF-8 stderr for a bounded redacted hint and keeps key stdin separate
 1	runner enforces stderr byte limit before replacement decoding
@@ -16947,6 +16950,7 @@
 2	OAuth 429 during terminal continuation preserves the scope refusal (paced=%s)
 3	OAuth Responses-to-Chat handoff preserves %s
 1	OAuth rotation followed by negotiation 401 keeps the renewed account snapshot
+2	`a ${name} refresh after a negotiation 401 answers a retryable 503`
 2	`key ${firstStatus} replacement malformed negotiation is a bounded 502`
 2	`key ${firstStatus} replacement negotiation cancellation is contained`
 6	`key ${firstStatus} replacement negotiation refusal %s is mapped safely`
@@ -19635,16 +19639,24 @@
 1	inference and discovery use the tenant origin and never the public Copilot host
 1	stored credential host survives normalization and drops an off-tenant origin
 # GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange
+2	`a ${name} that stalls in the response body reports the deadline`
+2	`a second process that resends the spent token does not log the account out when the exchange ${name}`
 2	`a token rotated by a second process survives the first one's late save when its exchange ${name}`
+1	a deadline between two account lookups is not reported as a cancelled login
 1	a durable gho_ token has the same exchange deadline
 1	a failed early save is tried again when the second call fails too
 1	a failed second call leaves the rotated token on disk and the next refresh uses it
+1	a forced refresh that waited for the lock does not return the rejected access token
 1	a login saved during the second call wins over the refresh
 1	a process that finishes after a second one saved early asks for a retry, not a login
+1	a rejected access token that an early save kept is not served again
 1	a rejected-token caller never receives the empty interim access token
 1	a stalled Copilot exchange ends after 30 seconds and keeps the rotated token
 1	a stalled account lookup reports the deadline and is not repeated
+1	a third process that resends the spent token does not log the account out
 1	a token rotated by a second process survives the first one's late save when the early save fails
+1	a verification hold that lands during the refresh stays
+1	an early save does not keep an expired access token of another process
 1	keepAlive renews at once, with one timer that ends at release
 1	renewing a lost refresh lock leaves the new owner's lock alone
 1	the interim save does not clear a reauthentication mark
@@ -39146,6 +39158,7 @@
 1	stored credential origin resolution uses its recorded host
 1	tenant endpoints and verification URLs stay on the tenant
 # github-copilot login + refresh
+1	a login cancelled between two polls says so
 1	device flow exchanges for a Copilot token and stores allowlisted apiBaseUrl
 1	honors slow_down without failing the device flow
 1	login cancel aborts the poll loop
@@ -39467,6 +39480,7 @@
 1	handles /api/grok-acp/accounts and /api/grok-acp/quota with D18 optional labels
 1	handles /api/grok-legacy-oauth/login status and /api/grok-legacy-oauth/quota
 1	preserves 4-way Grok separation while keeping xai and cursor 100% intact
+1	the grok-legacy-oauth quota route asks for a login only when one is required
 # grok-legacy-oauth 0-turn billing/credits quota probe
 1	classifies 401 as needs_login, redirect refusal as redirect_blocked, and falls back to monthly when weekly absent
 1	queries cli-chat-proxy.grok.com/v1/billing?format=credits with required headers and parses weekly credits

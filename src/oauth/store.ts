@@ -1692,7 +1692,59 @@ export async function markAccountNeedsReauth(
  * `spentRefreshToken` is the token it was issued for. The provider has retired that token, so a row
  * that still holds it is older than this credential, whatever its generation, and is replaced.
  */
-export async function mergeAccountCredential(provider:string,accountId:string,credential:OAuthCredentials,opts:{expectedGeneration?:string;afterPrePersistRead?:()=>void|Promise<void>;assertOwnership?: (store: AuthStore) => void;keepReauthMarkedAfterDispatch?:boolean;refreshedToken?:boolean;spentRefreshToken?:string;storeLock?:OAuthStoreLockOptions}={}):Promise<{superseded:false}|{superseded:true;stored:OAuthCredentials}>{provider=oauthCredentialSlot(provider);const safe=normalizeCredential(credential);if(!safe)throw new Error("Refusing to persist invalid OAuth credential");if(isAnthropicInstanceId(provider))assertAnthropicCredentialSource(provider,safe);return await mutateStore(async store=>{await opts.afterPrePersistRead?.();const account=store[provider]?.accounts.find(x=>x.id===accountId);if(!account)throw new Error(`OAuth account disappeared before persist: ${provider}`);if(opts.expectedGeneration!==undefined&&credentialGeneration(account.credential)!==opts.expectedGeneration&&(!opts.spentRefreshToken||account.credential.refresh!==opts.spentRefreshToken))return{superseded:true,stored:account.credential};opts.assertOwnership?.(store);account.credential=safe;delete account.refreshAttentionGeneration;if(account.needsReauthReason!=="verify_account"&&!(opts.keepReauthMarkedAfterDispatch&&account.needsReauth)){delete account.needsReauth;delete account.needsReauthReason;}return{superseded:false};},[provider,accountId,safe,opts.expectedGeneration],opts.refreshedToken?{waitMs:REFRESHED_TOKEN_COMMIT_WAIT_MS,lock:{waitTimeoutMs:REFRESHED_TOKEN_COMMIT_WAIT_MS,...opts.storeLock}}:{lock:opts.storeLock});}
+export async function mergeAccountCredential(
+  provider: string,
+  accountId: string,
+  credential: OAuthCredentials,
+  opts: {
+    expectedGeneration?: string;
+    afterPrePersistRead?: () => void | Promise<void>;
+    assertOwnership?: (store: AuthStore) => void;
+    /** Set when the row had no reauthentication mark as the refresh started. */
+    keepReauthMarkedAfterDispatch?: boolean;
+    refreshedToken?: boolean;
+    spentRefreshToken?: string;
+    /** The credential has a new refresh token but no access token yet; the refresh is not finished. */
+    interim?: boolean;
+    storeLock?: OAuthStoreLockOptions;
+  } = {},
+): Promise<{ superseded: false; saved?: OAuthCredentials } | { superseded: true; stored: OAuthCredentials }> {
+  provider = oauthCredentialSlot(provider);
+  const safe = normalizeCredential(credential);
+  if (!safe) throw new Error("Refusing to persist invalid OAuth credential");
+  if (isAnthropicInstanceId(provider)) assertAnthropicCredentialSource(provider, safe);
+  return await mutateStore(async store => {
+    await opts.afterPrePersistRead?.();
+    const account = store[provider]?.accounts.find(x => x.id === accountId);
+    if (!account) throw new Error(`OAuth account disappeared before persist: ${provider}`);
+    const previous = account.credential;
+    const changed = opts.expectedGeneration !== undefined && credentialGeneration(previous) !== opts.expectedGeneration;
+    const holdsSpentToken = Boolean(opts.spentRefreshToken) && previous.refresh === opts.spentRefreshToken;
+    if (changed && !holdsSpentToken) return { superseded: true, stored: previous };
+    opts.assertOwnership?.(store);
+    // Another process finished a refresh meanwhile. Its access token works until it expires, so an
+    // unfinished save takes only its dead refresh token away.
+    const keepAccess = opts.interim === true && changed && previous.access !== "" && previous.expires > Date.now() + REFRESH_SKEW_MS;
+    const saved = keepAccess
+      ? { ...safe, access: previous.access, expires: previous.expires, ...(previous.apiBaseUrl ? { apiBaseUrl: previous.apiBaseUrl } : {}) }
+      : safe;
+    account.credential = saved;
+    delete account.refreshAttentionGeneration;
+    // A mark that landed during the refresh is newer than it and stays. The exception is a row that
+    // still holds the spent token: another process sent that token again and was refused, which says
+    // nothing about the token this refresh received for it. Only a finished refresh clears a mark
+    // that was there before. A verification hold always stays.
+    const keepMark = account.needsReauthReason === "verify_account"
+      || (opts.keepReauthMarkedAfterDispatch ? !holdsSpentToken : opts.interim === true);
+    if (!keepMark) {
+      delete account.needsReauth;
+      delete account.needsReauthReason;
+    }
+    return { superseded: false, saved };
+  }, [provider, accountId, safe, opts.expectedGeneration], opts.refreshedToken
+    ? { waitMs: REFRESHED_TOKEN_COMMIT_WAIT_MS, lock: { waitTimeoutMs: REFRESHED_TOKEN_COMMIT_WAIT_MS, ...opts.storeLock } }
+    : { lock: opts.storeLock });
+}
 // A late refresh failure must not change an operator-paused account's health. Check under
 // the mutation lock, not before awaiting it, so a concurrent pause cannot be overwritten.
 export async function markAccountNeedsReauthIfGeneration(provider:string,accountId:string,generation:string,writerGeneration=captureConfigGeneration(),reason?:"verify_account"|"tos_violation",isCurrent?:(store:AuthStore)=>boolean):Promise<boolean>{provider=oauthCredentialSlot(provider);const key=oauthAccountKey(provider,accountId);if(generationWriterIsStale(writerGeneration, lastReconciledGeneration,() => liveOAuthAccountKeys.has(key)))return false;return await mutateStore(store=>{const account=store[provider]?.accounts.find(x=>x.id===accountId);if(!account?.credential||account.paused||credentialGeneration(account.credential)!==generation)return false;if(generationWriterIsStale(writerGeneration, lastReconciledGeneration,() => liveOAuthAccountKeys.has(key)))return false;if(isCurrent&&!isCurrent(store))return false;account.needsReauth=true;applyReauthReason(account,reason);return true;},[provider,accountId,generation]);}
