@@ -933,11 +933,10 @@ export interface OcxProviderConfig {
     /** Opt-in process-local conversation ownership; requires proactive enablement. */
     sessionAffinity?: "conversation" | "none";
     /**
-     * Generic OAuth pool selection strategy (#695). Persisted through the pool-settings
-     * contract. Consumed by the selector only while `pool.kernel` is on; with the flag off
-     * it is still merely persisted, so omitted and set behave the same.
+     * Generic OAuth pool selection strategy (#695). Active by default unless `pool.kernel`
+     * is explicitly set to `false`.
      */
-    strategy?: "quota" | "round-robin" | "fill-first" | "reset-first" | "least-loaded";
+    strategy?: "quota" | "round-robin" | "fill-first" | "reset-first" | "least-loaded" | "sticky-cache";
     /**
      * 0-100 usage percent at which fill-first advances off the active account (#695).
      * Read only under `pool.kernel` with `strategy: "fill-first"`; 80 when unset, matching

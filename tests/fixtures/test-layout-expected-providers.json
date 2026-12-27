@@ -129,7 +129,6 @@
   "cursor-native-grep-globs.test.ts": "providers/cursor",
   "cursor-oauth-shell.test.ts": "providers/cursor",
   "cursor-oauth.test.ts": "providers/cursor",
-  "cursor-pool.test.ts": "providers/cursor",
   "cursor-protobuf-events.test.ts": "providers/cursor",
   "cursor-repetition-breaker.test.ts": "providers/cursor",
   "cursor-request-builder.test.ts": "providers/cursor",
@@ -478,5 +477,6 @@
   "zhipu-bigmodel-responses-quota.test.ts": "providers",
   "subq-provider.test.ts": "providers",
   "claude-5-6-metadata.test.ts": "providers",
-  "grok-legacy-oauth.test.ts": "providers"
+  "grok-legacy-oauth.test.ts": "providers",
+  "unified-pool-contract.test.ts": "providers"
 }

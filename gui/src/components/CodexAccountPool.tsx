@@ -21,7 +21,9 @@ import { CodexAccountSwitchModal } from "./codex-account-switch-modal";
 import { useCodexResetCreditPopup } from "./use-codex-reset-credit-popup";
 import { CodexAccountPoolActions, CodexAccountPoolAddButton, CodexAccountPoolLoadStates, CodexAccountPoolMainCard, CodexAccountPoolPageHead } from "./codex-account-pool-main-card";
 import type { CodexAccountEntry } from "./codex-account-pool-types";
-import { accountNeedsReauth } from "../oauth-health-display";
+import { accountNeedsReauth, oauthHealthIsCooldown } from "../oauth-health-display";
+import CircuitBreakerPill from "./pool/CircuitBreakerPill";
+import type { PoolCircuitState } from "../pool-settings";
 import { useCopyFeedback } from "./use-copy-feedback";
 import type { AccountPoolStrategy } from "../account-pool-strategy";
 import type { CodexAccountMutationCompletion } from "../codex-account-mutation";
@@ -583,11 +585,23 @@ export default function CodexAccountPool({ apiBase, targetKey, accountModeState 
             />
           </div>
 
+          {(() => {
+            const usable = accounts.filter(account => !account.paused && !accountNeedsReauth(account));
+            const cooledCount = usable.filter(account => oauthHealthIsCooldown(account.health?.status)).length;
+            const codexCircuitState: PoolCircuitState = usable.length === 0 || cooledCount === 0
+              ? "closed"
+              : cooledCount === usable.length ? "open" : "half-open";
+            return (
           <Panel
             className="acc-accounts"
             title={t("codexAuth.accountPool")}
             meta={pool.length > 0 ? String(pool.length) : undefined}
-            actions={<CodexAccountPoolAddButton t={t} onAdd={() => setShowAdd(true)} />}
+            actions={
+              <span className="unified-pool-bar__head-controls">
+                <CircuitBreakerPill state={codexCircuitState} showClosed={false} />
+                <CodexAccountPoolAddButton t={t} onAdd={() => setShowAdd(true)} />
+              </span>
+            }
           >
             {activePoolNeedsReauth && activePoolAccount && (
               <CodexAccountPoolReauthBanner onReauth={() => openReauth(activePoolAccount.id)} />
@@ -632,6 +646,8 @@ export default function CodexAccountPool({ apiBase, targetKey, accountModeState 
               doctorCopyOutcomeFor={showDoctorCopy ? doctorCopy.outcomeFor : undefined}
             />
           </Panel>
+            );
+          })()}
         </>
       )}
 
