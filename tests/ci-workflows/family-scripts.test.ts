@@ -3,7 +3,7 @@
  * repositories: an upstream one, its bare clone and an OpenCodex checkout.
  */
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addCrates } from "../../scripts/family/add";
 import { checkFamily } from "../../scripts/family/check";
@@ -195,6 +195,44 @@ describe("a patch that upstream does not have", () => {
   });
 });
 
+describe("a patch that changes a file mode", () => {
+  const run = CRATE + "/run.sh";
+  /** Makes run.sh executable here, together with an edit when text is given. */
+  async function executable(text?: string): Promise<string> {
+    fixture.git("config", "core.fileMode", "false");
+    fixture.git("update-index", "--chmod=+x", fixture.family(run));
+    if (process.platform !== "win32") chmodSync(fixture.path(fixture.family(run)), 0o755);
+    fixture.git("config", "core.fileMode", "true");
+    if (text) fixture.write(fixture.family(LIB), text);
+    const { patch } = await exportPatch({ root: fixture.root, title: "Run it", since: "1.0.0", lockfile: keepLockfile });
+    fixture.commit("mode");
+    return patch;
+  }
+  const mode = (): string => fixture.git("ls-tree", "HEAD", fixture.family(run)).split(" ")[0]!;
+
+  test.skipIf(process.platform === "win32")("stays through an unrelated import, and goes once upstream has it", async () => {
+    for (const text of [undefined, libText({ alpha: 7 })]) {
+      fixture.dispose();
+      fixture = new FamilyFixture({ [run]: "echo\n" });
+      await fixture.start();
+      const patch = await executable(text);
+      expect(await problems()).toEqual([]);
+      fixture.pushUpstream({ [RULES]: "{}\n" });
+      expect((await update()).dropped).toEqual([]);
+      fixture.commit("update");
+      expect(mode()).toBe("100755");
+      expect(await problems()).toEqual([]);
+
+      chmodSync(join(fixture.upstream, run), 0o755);
+      fixture.pushUpstream(text ? { [LIB]: text } : { [RULES]: "[]\n" });
+      expect((await update()).dropped).toEqual([patch]);
+      fixture.commit("update again");
+      expect(mode()).toBe("100755");
+      expect(await problems()).toEqual([]);
+    }
+  });
+});
+
 describe("a patch that conflicts", () => {
   test("stops the import and leaves the index and the files alone", async () => {
     await fixture.start();
@@ -285,6 +323,34 @@ describe("family:check", () => {
     }
   });
 
+  test("what the scripts make from upstream files is compared with upstream, too", async () => {
+    await fixture.start();
+    const start = fixture.git("rev-parse", "HEAD").trim();
+    const file = (path: string) => fixture.family(path);
+    /** Edits a generated file and its ID together. */
+    const both = (path: string, text: string): void => {
+      const old = lock().local.find(item => item.path === path)!.sha;
+      fixture.write(file(path), text);
+      fixture.write(file("family.lock"), fixture.read(file("family.lock")).replace(old, fixture.git("hash-object", fixture.path(file(path))).trim()));
+    };
+    for (const [edit, reason] of [
+      [() => { for (const path of ["family.lock", "Cargo.toml"]) fixture.write(file(path), fixture.read(file(path)).replace('version = "1", features', 'git = "https://example.test/x", features')); }, "other workspace settings"],
+      [() => both("PROVENANCE.md", "# Provenance\n"), "PROVENANCE.md is not what the scripts write"],
+      [() => both("Cargo.lock", 'version = 4\n\n[[package]]\nname = "x"\nversion = "1.0.0"\nsource = "registry+x"\nchecksum = "1"\n'), "packages that upstream does not lock: x 1.0.0"],
+      [() => { rmSync(fixture.path(file("LICENSES/Used.txt"))); fixture.write(file("family.lock"), fixture.read(file("family.lock")).replace(/\[\[file\]\]\npath = "LICENSES\/Used\.txt"\nsha = "\w+"\n\n/, "")); }, "LICENSES does not hold"],
+    ] as const) {
+      edit();
+      fixture.commit("edit");
+      expect(await problems(), reason).toEqual([]);
+      expect((await checkFamily(fixture.root, { upstream: fixture.cache })).problems.join("\n")).toContain(reason);
+      fixture.git("reset", "--quiet", "--hard", start);
+    }
+    rmSync(fixture.path(file("LICENSE")));
+    fixture.write(file("family.lock"), fixture.read(file("family.lock")).replace(/\[\[file\]\]\npath = "LICENSE"\nsha = "\w+"\n\n/, ""));
+    fixture.commit("no license");
+    expect((await problems()).join("\n")).toContain("does not record LICENSE");
+  });
+
   test("an edited patch fails", async () => {
     await fixture.start();
     const patch = fixture.family("patches/" + await patchHere("Change alpha", libText({ alpha: 7 })));
@@ -354,6 +420,11 @@ describe("a crate that reads files outside its folder", () => {
       fixture.pushUpstream({ [LIB]: libText() + code + "\n", [other]: "{}\n" });
       await refused(other);
     }
+  });
+
+  test("is refused for a path that its build script takes from the crate folder", async () => {
+    fixture.pushUpstream({ [CRATE + "/build.rs"]: 'const RIG: &str = "../../packages/demo/rig.json";\nfn main() { std::fs::read(RIG).unwrap(); }\n', "packages/demo/rig.json": "{}\n" });
+    await refused(CRATE + "/build.rs reads packages/demo/rig.json");
   });
 
   test("is refused for a folder it opens", async () => {

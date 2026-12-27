@@ -110,6 +110,14 @@ export function outsideReferences(crate: string, sources: ReadonlyMap<string, st
       else need(posix.normalize(name.absolute ? name.path : posix.join(here, name.path)), file);
     }
   }
+  // A build script starts in the crate folder, so "../x" needs no CARGO_MANIFEST_DIR.
+  for (const { text, from } of literals) {
+    if (!/^\.\.\/[\w@+./-]+$/.test(text)) continue;
+    const at = posix.normalize(posix.join(crate, text)).replace(/\/$/, "");
+    if (at.startsWith("..") || isWithin(crate, at)) continue;
+    if (kind(at) === "file") need(at, from);
+    else if (kind(at) === "folder" && !isWithin(at, crate)) unclear.add(from);
+  }
   if (searchLiterals) {
     for (const { text, from } of literals) {
       const path = text.replace(/^\{[^{}]*\}/, "").replace(/^\/+/, "");

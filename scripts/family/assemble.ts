@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { privacyAllowText, scanText, shouldScan, type PrivacyAllow } from "../privacy-scan";
-import { withFamilyIndex, type FamilyIndex, type Git } from "./git";
+import { withFamilyIndex, type Entry, type FamilyIndex, type Git } from "./git";
 import {
   CARGO_LOCK, CARGO_TOML, FAMILY_DIR, FamilyError, LICENSE, LOCK_FILE, NOTICE, PATCH_KEEP, PRIVACY_ALLOW, PROVENANCE,
   PROVENANCE_SOURCE, serializeLock, sha256, type FamilyLock, type Pending,
@@ -58,20 +58,44 @@ export function importFiles(git: Git, cache: Git, commit: string, paths: readonl
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 
+/** One file of a patch. A change of the mode alone has no sha, and its header is all there is of it. */
+interface PatchFile { path: string; sha: string | null; oldMode?: string; newMode?: string; text: string }
+/** Splits a patch by file, or null when a file name is quoted. No line of a hunk starts with "diff --git". */
+function patchFiles(patch: Buffer): PatchFile[] | null {
+  const files = patch.toString("latin1").split(/^(?=diff --git )/m).filter(Boolean).map((text): PatchFile | null => {
+    const match = /^diff --git a\/(.+) b\/\1\n((?:(?:old|new|deleted) [^\n]*\n)*)(?:index [0-9a-f]+\.\.([0-9a-f]+))?/.exec(text);
+    if (!match) return null;
+    const mode = (name: string): string | undefined => new RegExp("^" + name + " (\\d+)$", "m").exec(match[2]!)?.[1];
+    return { path: match[1]!, sha: match[3] ?? null, oldMode: mode("old mode"), newMode: mode("new(?: file)? mode"), text };
+  });
+  return files.length && files.every(file => file !== null) ? files as PatchFile[] : null;
+}
+
 /**
  * Whether every file a patch touches already has the content the patch gives it. git cannot merge an added or
  * deleted file that upstream has added or deleted as well.
  */
-function hasResult(git: Git, tree: string, patch: Buffer): boolean {
-  const text = patch.toString("latin1");
-  const files = [...text.matchAll(/^diff --git a\/(.+) b\/\1\n((?:(?:old|new|deleted) [^\n]*\n)*)index [0-9a-f]+\.\.([0-9a-f]+)/gm)];
-  if (!files.length || files.length !== text.match(/^diff --git /gm)!.length) return false;
-  const now = new Map(git.entries(tree).map(entry => [entry.path, entry]));
-  return files.every(([, path, header, sha]) => {
-    const mode = /^new (?:file )?mode (\d+)/m.exec(header!)?.[1];
-    const entry = now.get(path!);
-    return /^0+$/.test(sha!) ? !entry : entry?.sha === sha && (mode === undefined || mode === entry!.mode);
+function hasResult(entries: ReadonlyMap<string, Entry>, files: readonly PatchFile[] | null): boolean {
+  return files !== null && files.every(({ path, sha, newMode }) => {
+    const entry = entries.get(path);
+    if (sha !== null && /^0+$/.test(sha)) return !entry;
+    return entry !== undefined && (sha === null || entry.sha === sha) && (newMode === undefined || newMode === entry.mode);
   });
+}
+
+/** Applies one patch with a merge. A change of the mode alone has no content that git could merge. */
+function mergePatch(index: FamilyIndex, bytes: Buffer, files: readonly PatchFile[] | null, entries: ReadonlyMap<string, Entry>): { ok: boolean; stderr: string } {
+  const modes = (files ?? []).filter(file => file.sha === null);
+  const rest = modes.length ? Buffer.from(files!.filter(file => file.sha !== null).map(file => file.text).join(""), "latin1") : bytes;
+  const result = index.apply(rest, { threeWay: true });
+  // Without the merge base git falls back to a plain apply, which searches for a similar place.
+  if (!result.ok || /lacks the necessary blob/i.test(result.stderr)) return { ok: false, stderr: result.stderr };
+  for (const { path, oldMode, newMode } of modes) {
+    const entry = entries.get(path);
+    if (!entry || !newMode || (entry.mode !== oldMode && entry.mode !== newMode)) return { ok: false, stderr: path + " has no file mode that the patch can change" };
+    index.set([{ path, mode: newMode, sha: entry.sha }]);
+  }
+  return result;
 }
 
 /**
@@ -83,10 +107,11 @@ function applyPending(git: Git, index: FamilyIndex, patches: readonly PendingPat
   const dropped: string[] = [];
   for (const { pending, bytes } of patches) {
     const before = index.tree();
-    if (hasResult(git, before, bytes)) { dropped.push(pending.patch); continue; }
-    const result = index.apply(bytes, { threeWay: true });
-    // Without the merge base git falls back to a plain apply, which searches for a similar place.
-    if (!result.ok || /lacks the necessary blob/i.test(result.stderr)) {
+    const files = patchFiles(bytes);
+    const entries = new Map(git.entries(before).map(entry => [entry.path, entry]));
+    if (hasResult(entries, files)) { dropped.push(pending.patch); continue; }
+    const result = mergePatch(index, bytes, files, entries);
+    if (!result.ok) {
       throw new FamilyError([
         patchPath(pending.patch) + " conflicts with the new upstream files. Nothing was changed here.",
         result.stderr.split("\n").map(line => "  " + line).join("\n"),

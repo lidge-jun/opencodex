@@ -18,11 +18,15 @@ import { parseArgs } from "node:util";
 import { parsePrivacyAllow } from "../privacy-scan";
 import { checkCopies } from "./copies";
 import { Git, withFamilyIndex } from "./git";
-import { BRANCH, CARGO_TOML, FAMILY_DIR, FamilyError, LOCK_FILE, PRIVACY_ALLOW, REPOSITORY, serializeLock, type FamilyLock } from "./lock";
+import {
+  BRANCH, CARGO_LOCK, CARGO_TOML, FAMILY_DIR, FamilyError, LICENSE, LICENSES_DIR, LOCK_FILE, NOTICE, PRIVACY_ALLOW, PROVENANCE,
+  PROVENANCE_SOURCE, REPOSITORY, serializeLock, type FamilyLock,
+} from "./lock";
+import { filterProvenance, isLicenseText, requiredLicenses } from "./provenance";
 import { futurePatches, givenStable, lastStable, stalePatches } from "./release-age";
 import { runMain, repositoryRoot } from "./run";
 import { LOCAL_FILES, PATCH_KEEP, crateManifests, isVerbatim, patchPath, pinnedProblems, readLock, reversePending, rustSources } from "./tree";
-import { renderWorkspace, workspaceProblems } from "./workspace";
+import { parseManifest, renderWorkspace, selectWorkspace, workspaceProblems } from "./workspace";
 
 export interface CheckOptions { treeish?: string; lastStable?: string; release?: boolean; upstream?: string }
 export interface CheckResult { problems: string[]; notes: string[]; lock: FamilyLock }
@@ -33,6 +37,7 @@ export async function checkTree(git: Git, tree: string): Promise<{ problems: str
   const problems: string[] = [];
   if (git.blob(tree + ":" + LOCK_FILE).toString() !== serializeLock(lock)) problems.push(LOCK_FILE + " is not what the scripts write");
   if (lock.upstream.repository !== REPOSITORY || lock.upstream.branch !== BRANCH) problems.push(LOCK_FILE + " names another repository or branch");
+  for (const path of [LICENSE, NOTICE]) if (!lock.files.some(file => file.path === path)) problems.push(LOCK_FILE + " does not record " + path);
   const recorded = new Set<string>([LOCK_FILE, CARGO_TOML, PATCH_KEEP, ...LOCAL_FILES, ...lock.pending.map(item => patchPath(item.patch))]);
   const entries = git.entries(tree);
   for (const { path, mode } of entries) {
@@ -64,13 +69,38 @@ export async function checkTree(git: Git, tree: string): Promise<{ problems: str
   return { problems: problems.map(problem => FAMILY_DIR + ": " + problem), lock };
 }
 
-/** Compares the recorded IDs with the upstream repository itself. */
-export function upstreamProblems(upstream: Git, lock: FamilyLock): string[] {
+/** The registry packages of a lockfile: name, version, source and checksum. */
+const lockedPackages = (bytes: Buffer): string[] => {
+  const packages = Bun.TOML.parse(bytes.toString()) as { package?: Record<string, unknown>[] };
+  return (packages.package ?? []).filter(item => item.source !== undefined).map(item => [item.name, item.version, item.source, item.checksum].join(" "));
+};
+
+/** Compares the recorded IDs, and what the scripts make from upstream files, with upstream itself. */
+export function upstreamProblems(git: Git, tree: string, upstream: Git, lock: FamilyLock): string[] {
   const { commit, branch } = lock.upstream;
   if (upstream.resolve(commit + "^{commit}") === null) return [LOCK_FILE + " names a commit that upstream does not have: " + commit];
   if (!upstream.isAncestor(commit, upstream.commit(branch))) return [LOCK_FILE + " names a commit that is not on the upstream branch " + branch + ": " + commit];
-  return [...lock.trees, ...lock.files, lock.provenance].filter(({ path, sha }) => upstream.resolve(commit + ":" + path) !== sha)
+  const problems = [...lock.trees, ...lock.files, lock.provenance].filter(({ path, sha }) => upstream.resolve(commit + ":" + path) !== sha)
     .map(({ path }) => LOCK_FILE + " has another object ID for " + path + " than upstream");
+  if (problems.length) return problems;
+  const read = (path: string): Buffer => upstream.blob(commit + ":" + path);
+  try {
+    const settings = selectWorkspace(parseManifest(CARGO_TOML, read(CARGO_TOML)), crateManifests(git, tree, lock));
+    if (serializeLock({ ...lock, workspace: settings }) !== serializeLock(lock)) problems.push(LOCK_FILE + " has other workspace settings than upstream");
+    const licenses = lock.files.map(file => file.path).filter(isLicenseText);
+    const provenance = filterProvenance(read(PROVENANCE_SOURCE).toString(), { ...lock, files: lock.files.filter(file => !isLicenseText(file.path)) });
+    if (git.blobOrNull(tree + ":" + PROVENANCE)?.toString() !== provenance) problems.push(PROVENANCE + " is not what the scripts write from upstream");
+    const required = requiredLicenses([read(NOTICE).toString(), provenance], path => upstream.type(commit + ":" + path) !== null);
+    if (licenses.sort().join() !== required.join()) problems.push(LICENSES_DIR + " does not hold the texts that the notices name: " + required.join(", "));
+    // A pending patch can bring a package that upstream does not have yet.
+    const known = new Set(lockedPackages(read(CARGO_LOCK)));
+    const unknown = lock.pending.length ? [] : lockedPackages(git.blob(tree + ":" + CARGO_LOCK)).filter(item => !known.has(item));
+    if (unknown.length) problems.push(CARGO_LOCK + " has packages that upstream does not lock: " + unknown.join(", "));
+  } catch (error) {
+    if (!(error instanceof FamilyError)) throw error;
+    problems.push(error.message);
+  }
+  return problems;
 }
 
 export async function checkFamily(root: string, options: CheckOptions = {}): Promise<CheckResult> {
@@ -83,7 +113,7 @@ export async function checkFamily(root: string, options: CheckOptions = {}): Pro
   const family = new Map(lock.trees.flatMap(item => [...rustSources(git, entries, item.path)]));
   problems.push(...checkCopies(git, treeish, family, lock));
 
-  if (options.upstream) problems.push(...upstreamProblems(Git.cache(options.upstream), lock).map(problem => FAMILY_DIR + ": " + problem));
+  if (options.upstream) problems.push(...upstreamProblems(git, tree, Git.cache(options.upstream), lock).map(problem => FAMILY_DIR + ": " + problem));
 
   const notes: string[] = [];
   const stable = lastStable(git, options.lastStable);

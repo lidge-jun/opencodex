@@ -56,7 +56,8 @@ texts and settings live in the `ocx-*` crates that use it, and nothing a user se
 
 Do not edit a file there by hand. `family.lock` records the upstream commit and the Git object ID of every
 folder and file, and `bun run family:check` compares them, without the network, on each pull request. When
-the lock itself changes, CI also compares it with upstream (`--upstream <clone>`). The commands that change the
+the lock itself changes, CI also compares it, and the files made from upstream ones, with upstream
+(`--upstream <clone>`). In `Cargo.lock` that covers each package and its checksum while no patch is pending. The commands that change the
 folder need a clone of the upstream repository outside this checkout:
 
     git clone --bare --single-branch --branch goat2 https://github.com/goat-si/goat "$CACHE"
