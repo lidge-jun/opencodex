@@ -100,6 +100,28 @@ describe("reclaim after settled turns", () => {
     expect(collections).toBe(3);
   });
 
+  test("the idle collection also waits out the rest a slow settled collection earned", () => {
+    jest.useFakeTimers();
+    const clock = { now: 1_000 };
+    let collections = 0, turns = 1;
+    const watchdog = startMemoryWatchdog({
+      intervalMs: 1_000, now: () => clock.now, getActiveTurnCount: () => turns, warn: () => {},
+      // Four seconds earn the longest rest, 60 s from the end, so it outlasts the idle rule's 60 s from the start.
+      forceGc: () => { collections++; clock.now += 4_000; },
+      heapStats: () => ({ heapSize: 0, heapCapacity: 64 * MIB }),
+    });
+    const advance = (ms: number) => { clock.now += ms; jest.advanceTimersByTime(ms); };
+    watchdog.noteSettledRequestBytes(55 * MIB);
+    advance(100);
+    expect(collections).toBe(1);
+    turns = 0;
+    for (let second = 0; second < 58; second++) advance(1_000);
+    expect(clock.now).toBeGreaterThan(61_100);
+    expect(collections).toBe(1);
+    for (let second = 0; second < 3; second++) advance(1_000);
+    expect(collections).toBe(2);
+  });
+
   test("ignores sizes that are not a size, survives a failing collection and stops with the watchdog", () => {
     let collections = 0;
     const { watchdog, advance } = watch(() => { collections++; throw new Error("gc failed"); }, { now: 1_000 });

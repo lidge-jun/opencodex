@@ -218,6 +218,8 @@ export function startMemoryWatchdog(opts?: {
       if (reserve < gcReserveThresholdBytes) return;
       const tnow = now();
       if (lastGcAt !== null && tnow - lastGcAt < GC_MIN_INTERVAL_MS) return;
+      // A slow collection rests from its end, which can outlast the interval counted from its start.
+      if (tnow < reclaimRestUntil) return;
       const runGc = resolveGcRunner();
       if (!runGc) return;
       lastGcAt = tnow;
