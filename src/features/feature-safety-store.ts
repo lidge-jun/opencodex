@@ -1,7 +1,7 @@
 /** Edits `feature-safety.json`. Reading it lives in kill-switches.ts, which every guarded path imports. */
 import { atomicWriteFile } from "../config/atomic-write";
 import { withConfigMutationLockSync } from "../config/mutation-lock";
-import { featureSafetyPath, readFeatureSafetyFile, type FeatureId } from "./kill-switches";
+import { featureSafetyPath, MAX_FILE_BYTES, readFeatureSafetyFile, type FeatureId } from "./kill-switches";
 
 export interface FeatureSafetyEdit {
   changed: boolean;
@@ -24,7 +24,13 @@ export function setFeaturesDisabled(ids: readonly FeatureId[], disabled: boolean
     const repaired = file.status === "invalid";
     const changed = next.size !== file.disabled.size || [...next].some(id => !file.disabled.has(id));
     if (!changed && !repaired) return { changed, repaired };
-    atomicWriteFile(featureSafetyPath(), JSON.stringify({ version: 1, disabled: [...[...next].sort(), ...file.unknown] }, null, 2) + "\n");
+    const content = { version: 1, disabled: [...[...next].sort(), ...file.unknown] };
+    // The reader refuses a larger file, and then none of its switches would count.
+    const text = [JSON.stringify(content, null, 2), JSON.stringify(content)].find(form => Buffer.byteLength(form) < MAX_FILE_BYTES);
+    if (text === undefined) {
+      throw new Error("feature-safety.json would become too large to read, so it was left alone. Remove the unknown names from it and try again.");
+    }
+    atomicWriteFile(featureSafetyPath(), text + "\n");
     return { changed, repaired };
   });
 }

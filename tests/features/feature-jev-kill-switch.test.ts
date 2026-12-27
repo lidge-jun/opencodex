@@ -140,6 +140,32 @@ describe("while every target of the combo cools down", () => {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "combo/auto", input: "hello", stream: false }),
   }), config, log(), {});
 
+  // Neither first target counts as a send. Only the one that refused by its own policy was never tried.
+  test.each([
+    ["refused locally: the pass is given back", { provider: "agy", model: "gemini-3.5-pro" }, "grok-acp", 200],
+    ["failed to run: the pass is used up", local, "claude-cli-sdk", 503],
+  ] as const)("a disabled target after one that %s", async (_name, first, feature, next) => {
+    const previous = process.env.OPENCODEX_GROK_ACP_BIN;
+    process.env.OPENCODEX_GROK_ACP_BIN = "/nonexistent/grok";
+    try {
+      const disabled = feature === "grok-acp" ? local : { provider: "claude", model: "claude-opus-5-5" };
+      const config = cooling({ strategy: "failover" }, [first, disabled, paid]);
+      Object.assign(config.providers, {
+        agy: { adapter: "agy-acp", baseUrl: "https://agy.invalid", authMode: "key", keyOptional: true, restrictToLocalInteractive: true, models: ["gemini-3.5-pro"] },
+        claude: { adapter: "claude-cli", baseUrl: "https://claude.invalid", authMode: "key", keyOptional: true, models: ["claude-opus-5-5"] },
+      });
+      disableInFile(feature);
+      await expectRefused(await ask(config));
+      disableInFile();
+      // Back on, the second target would start the real Claude Code. Only the paid one is left to answer.
+      config.combos!.auto!.targets = [paid];
+      expect((await ask(config)).status).toBe(next);
+      expect(sent).toEqual(next === 200 ? ["https://paid.invalid/v1/responses"] : []);
+    } finally {
+      if (previous === undefined) delete process.env.OPENCODEX_GROK_ACP_BIN; else process.env.OPENCODEX_GROK_ACP_BIN = previous;
+    }
+  });
+
   test.each([
     ["a disabled decision model", { strategy: "jev", decisionModel: "local/grok-4.7" }, [paid]],
     ["a disabled first target", { strategy: "failover" }, [local, paid]],

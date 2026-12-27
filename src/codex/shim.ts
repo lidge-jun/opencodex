@@ -1130,6 +1130,8 @@ function autoRestoreWindowsCodexShim(options: RuntimePreflightDeps & {
   try {
     options.afterRestoreLockAcquired?.();
     (options.stabilitySleep ?? Bun.sleepSync)(CODEX_SHIM_REPLACEMENT_STABLE_MS);
+    const off = clientWriteRefusal();
+    if (off) return { status: "deferred", message: off };
     if (obsoleteShimProbes.size > 0) {
       for (const [path, firstProbe] of obsoleteShimProbes) {
         const secondProbe = stableShimPathProbe(path);

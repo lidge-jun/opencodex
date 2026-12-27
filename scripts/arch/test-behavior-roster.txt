@@ -6235,6 +6235,7 @@
 1	custom input must not extend beyond authoritative input.done before response completion
 1	custom key B remains key-auth with both OAuth pools populated
 1	custom projection emits only known local labels after stripping control characters
+1	custom prompt layers: taking one out works while client-writers is off, any other change does not
 1	custom whitespace differences remain genuine conflicts
 1	custom, empty and non-string labels remain user-owned across replacement and clearing
 1	custom-catalog convergence reports network degradation without a fallback notice
@@ -8336,6 +8337,7 @@
 1	ocx link status asks for leases and validates them strictly
 1	ocx restore back after a Codex default off keeps Codex on through a full Home sync
 1	ocx restore on an upgraded linked Home with no saved route intent keeps Children on Codex
+1	ocx safety does not wait for a proxy that never answers
 1	ocx start recovers records an earlier run of its PID left in the same place
 1	ocx start reports an ownership refusal and, only as a service, waits before exiting 1
 1	ocx start settles a change whose process was killed
@@ -14526,6 +14528,7 @@
 1	readable rows describe the route OpenCodex serves them through
 # Claude Code shell-hook reconciliation
 1	a marker block this pattern does not own is reported failed, not removed
+1	client-writers off keeps the hook, unless the user's own setting is off
 1	does not create .zshrc when Claude Code is absent
 1	does not treat a non-executable claude file as an installed CLI
 1	ignores empty PATH segments instead of trusting a workspace-local claude file
@@ -16267,6 +16270,7 @@
 1	a staged-path replacement cannot be adopted as the inode created by OpenCodex
 1	an exiting launcher group is checked again before it counts as a background descendant
 1	chmod-lost owned wrapper is unhealthy, respects opt-out, and repairs with opt-in
+1	client-writers turned on during the stability wait leaves the launcher as it is
 1	concurrent marker-bearing publication during probe is never removed
 1	device drift within one inspection is refused even when inode and content match
 1	foreign replacement with identical marker-bearing bytes is preserved by install, repair and uninstall
@@ -26430,6 +26434,10 @@
 1	the deadline path does the same instead of a parent-exit handoff
 1	the marker handleStart took is what the default check reads
 1	without the app the detached replacement is unchanged
+# a disabled provider and a subagent turn
+2	a %s task for it is refused, not moved to the fallback chain
+1	an encrypted task outside a spawn is refused before its recovery sends anything
+1	control: with the switch on again, the same encrypted task does reach another provider
 # a disconnect is rolled back only before Claude Desktop is touched (O8)
 1	a receipt whose Desktop restore already ran is kept when the Codex restore is refused
 # a disconnect restart bound to the captured runtime generation
@@ -32015,6 +32023,12 @@
 # client-wire marker
 1	a marked response reports its protocol and returns itself
 1	an unmarked or cloned response carries no mark
+# client-writers turned on while a write is prepared
+1	Claude Desktop: not even the config folder appears
+1	Codex sync: a catalog that was already written is reported
+1	a combined Codex settings request changes neither file
+1	a remote host is not contacted
+1	the Codex question setting answers like the early refusal
 # clientCloseForUpstream
 1	preserves protocol fault close code 1002 while rewriting non-sendable codes to 1000
 1	truncates multibyte close reasons to 123 UTF-8 bytes without splitting surrogate pairs
@@ -38441,6 +38455,9 @@
 1	Responses bodies separate hosted tools from function tools
 1	n=1 is not multiple choices and a text response_format is not structured output
 1	non-object bodies report nothing
+# feature-safety.json near its size limit
+1	an edit stays readable and keeps the unknown names
+1	an edit that cannot fit is refused and leaves the file alone
 # featured roster window
 4	%d featured models all sort ahead of the unfeatured routed rows
 1	a roster longer than the window still leads the unfeatured rows
@@ -65115,6 +65132,7 @@
 1	a same-stem .exe beats the .cmd beside it
 # while every target of the combo cools down
 2	%s does not use up the recovery pass
+2	a disabled target after one that %s
 # who may run Part A: the stopper's ancestry
 1	a stopper under this home's wrapper is detected; one under a plain shell is not
 # who supervises a client restart (real service diagnostics)

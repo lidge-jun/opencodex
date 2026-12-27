@@ -4,7 +4,7 @@
  * `/api/v2` and the default-mode request-user-input flag. Other agent
  * settings stay in agent-settings-routes.ts.
  */
-import { assertClientWritesAllowed, clientWriteRefusal } from "../../features/kill-switches";
+import { assertClientWritesAllowed, ClientWritersDisabledError, clientWriteRefusal } from "../../features/kill-switches";
 import { dirname } from "node:path";
 import { beginCodexCliSelectionParentWriteAsync, withCodexCliSelectionParentWriteAsync,
   CodexCliSelectionMutationBusyError, type CodexCliSelectionAsyncParentWrite } from "../../codex/cli-update-selection-gate";
@@ -241,10 +241,14 @@ if (url.pathname === "/api/v2" && req.method === "PUT") {
   const needsCodexConfigWrites = initialPlan.requestedFlag !== undefined || wantsThreads
     || wantsAgentsEnabled || wantsMaxDepth || wantsSubagentInstructions || wantsModeHintText;
   // Checked before the first write, so a refusal leaves both configs as they were. null removes a key, which stays allowed.
-  const off = initialPlan.requestedFlag !== undefined || wantsThreads || (wantsAgentsEnabled && body.agentsEnabled !== null)
-    || (wantsMaxDepth && body.agentsMaxDepth !== null) || (wantsSubagentInstructions && body.subagentDeveloperInstructions !== null)
-    || (wantsModeHintText && body.multiAgentModeHintText !== null) ? clientWriteRefusal() : null;
-  if (off) return jsonResponse({ error: off, code: "client_writers_disabled", retryable: false }, 409);
+  const refuseClientWrites = (flag: boolean | undefined): Response | null => {
+    const off = flag !== undefined || wantsThreads || (wantsAgentsEnabled && body.agentsEnabled !== null)
+      || (wantsMaxDepth && body.agentsMaxDepth !== null) || (wantsSubagentInstructions && body.subagentDeveloperInstructions !== null)
+      || (wantsModeHintText && body.multiAgentModeHintText !== null) ? clientWriteRefusal() : null;
+    return off === null ? null : jsonResponse({ error: off, code: "client_writers_disabled", retryable: false }, 409);
+  };
+  const refused = refuseClientWrites(initialPlan.requestedFlag);
+  if (refused) return refused;
   if (needsCodexConfigWrites && codexHomeIsAbsent(dirname(activeCodexConfigPath()))) {
     return jsonResponse({ error: `config.toml not readable at ${activeCodexConfigPath()}` }, 502);
   }
@@ -266,6 +270,9 @@ if (url.pathname === "/api/v2" && req.method === "PUT") {
       if (currentPlan instanceof Response) return currentPlan;
       const { effectiveMode } = currentPlan;
       requestedFlag = currentPlan.requestedFlag;
+      // Again under the locks: the switch can change during the wait, and the first save below already counts.
+      const refusedLate = refuseClientWrites(requestedFlag);
+      if (refusedLate) return refusedLate;
       if (requestedFlag !== undefined && !heldWriteLock) return jsonResponse({ error: "Multi-agent configuration changed during admission", code: "config_changed" }, 409);
       if (requestedFlag !== undefined || wantsThreads) {
         const targetFlag = requestedFlag ?? isMultiAgentV2Enabled();
@@ -450,6 +457,7 @@ if (url.pathname === "/api/codex-auth/features/default-mode-request-user-input" 
       selectionWrite.commit(() => runConfigWriteChild(configPath, configLock.handle, (env, validate) => toggle!(body.enabled as boolean, env, validate)));
     } catch (error) {
       if (error instanceof CodexCliSelectionMutationBusyError) throw error;
+      if (error instanceof ClientWritersDisabledError) return jsonResponse({ error: error.message, code: error.code, retryable: false }, 409);
       destinationChanged = error instanceof ConfigWriteDestinationChanged;
       const err = error as { stderr?: unknown; message?: string };
       const raw = err.stderr;

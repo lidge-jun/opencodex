@@ -74,7 +74,7 @@ export const FEATURE_KILL_SWITCHES: Readonly<Record<FeatureId, FeatureKillSwitch
 };
 
 const KNOWN: ReadonlySet<string> = new Set(FEATURE_IDS);
-const MAX_FILE_BYTES = 64 * 1024;
+export const MAX_FILE_BYTES = 64 * 1024;
 
 export const isFeatureId = (value: unknown): value is FeatureId => typeof value === "string" && KNOWN.has(value);
 

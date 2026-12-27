@@ -304,12 +304,13 @@ export async function syncCodexOnStartIfEnabled(
   // #7423: "published" means this proxy now owns what Codex reads: the sync succeeded and
   // wrote config and catalog (or the catalog, when an external provider owns config.toml).
   // A skipped sync (sibling, hub gate, desired OFF) published nothing of its own.
-  const status = (outcome as { status?: unknown } | null | undefined)?.status;
+  // Neither did one that client-writers stopped after the catalog: the config is not this proxy's.
+  const { status, skippedReason } = (outcome ?? {}) as { status?: unknown; skippedReason?: unknown };
   return {
     ran: true,
     catalogWritten: outcome?.catalogWritten === true,
     cacheSynced: outcome?.cacheSynced === true,
-    published: outcome?.ok === true && (status === "applied" || status === "catalog-only"),
+    published: outcome?.ok === true && (status === "applied" || (status === "catalog-only" && skippedReason !== "client-writers")),
   };
 }
 

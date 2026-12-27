@@ -985,7 +985,7 @@ export async function executeComboResponses(
   // Local input admission refusals (#1524), while every failed target so far was one: such a
   // target sent nothing, so an exhausted ladder must not be reported as a provider rejection.
   let localAdmissionRefusals: string[] | undefined = [];
-  let toolChoiceRefusalsOnly: boolean | undefined;
+  let toolChoiceRefusalsOnly: boolean | undefined, localRefusalsOnly = true;
   // The first quota/rate-limit refusal of the ladder. A fallback that then refuses its own
   // credential or plan (401/403, or a 400 the ladder hopped past) says nothing about why the
   // request failed: the primary target ran out. Returning that fallback refusal told clients
@@ -1705,8 +1705,8 @@ export async function executeComboResponses(
     forcedChoiceModel ??= forcedToolChoiceRefusalModel(failure.response);
     const localDeadline = failure.response.status === 504 && upstreamErrorIsLocal(childLog);
     // A real target failure ends the session pin (#7525). A kill switch is not one.
-    if (isDisabledProviderFailure(failure)) { if (pick.attempted.length === 1 && (logCtx.attempts ?? [attempt]).every(entry => entry.sendCount === 0)) releaseUnusedComboReprobe(comboId, reprobeReservation); }
-    else if (!localDeadline) jevPin?.forget();
+    if (isDisabledProviderFailure(failure)) { if (localRefusalsOnly && (logCtx.attempts ?? [attempt]).every(entry => entry.sendCount === 0)) releaseUnusedComboReprobe(comboId, reprobeReservation); }
+    else { localRefusalsOnly &&= isPolicyCandidateRefusal(failure.response); if (!localDeadline) jevPin?.forget(); }
     const locallyConfirmedExhaustion = isProxyQuotaExhaustion(failure.response);
     const skippedPool = attempt.sendCount === 0 && !locallyConfirmedExhaustion && isPoolPlacementRefusal(lastFailure);
     if (!quotaFailure && !replayRefusal && !skippedPool && (lastFailure.status === 429 || lastFailure.status === 402)) {

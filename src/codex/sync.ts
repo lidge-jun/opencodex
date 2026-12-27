@@ -17,7 +17,7 @@ import { admitCodexWrite, type CodexAdmission } from "./admission";
 import type { CodexCatalogSyncOptions } from "./catalog/sync";
 import { resetCodexAppServerCatalogStateCache } from "./app-server-processes";
 import { providerUsesReasoningMetadata, refreshReasoningMetadata } from "../providers/reasoning-metadata";
-import { clientWriteRefusal } from "../features/kill-switches";
+import { clientWriteRefusal, featureDisabledHint } from "../features/kill-switches";
 
 export interface CodexSyncResult {
   /**
@@ -308,6 +308,24 @@ export async function syncModelsToCodex(
   }
 
   const result = await deps.injectCodexConfig(p, config, { catalogPath: catalogPathForInjection });
+  if (result.status === "skipped" && result.skippedReason === "client-writers" && (catalogWritten || cacheSynced)) {
+    // The switch was turned on between the two steps. The catalog is written, and callers have to know that.
+    return {
+      status: "catalog-only",
+      ok: true,
+      skippedReason: "client-writers",
+      added,
+      ...(refreshOutcome ? { refreshOutcome } : {}),
+      catalogPath,
+      catalogExists,
+      catalogWritten,
+      cacheSynced,
+      message: "The Codex catalog was refreshed. Then writing client configs was turned off (client-writers), so the Codex config was not changed. "
+        + featureDisabledHint("client-writers"),
+      ...(warning ? { warning } : {}),
+      ...(comboOmissions.length > 0 ? { comboOmissions } : {}),
+    };
+  }
   if (result.status === "skipped") {
     return {
       status: "skipped",

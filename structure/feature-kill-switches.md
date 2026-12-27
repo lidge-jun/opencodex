@@ -38,7 +38,9 @@ request that started them, so they read the switches as they are.
 `src/features/provider-kill-switch.ts` refuses twice: in the preflight that every Responses route shares
 (`src/server/responses/vibe-acp-preflight.ts`) and again in the adapter. The preflight marks the refusal as
 non-replayable, which stops combos and routing profiles from trying their next candidate. This does not depend
-on the [fallback policy](fallback-policy.md): a hop that the policy allows is still not made. The models
+on the [fallback policy](fallback-policy.md): a hop that the policy allows is still not made. Request preparation
+(`src/server/responses/request-prepare.ts`) asks as well, before it chooses a subagent fallback and before it
+recovers an encrypted task, because both can move the turn to another provider or send to one. The models
 stay in the catalog, so a client that saved one gets the refusal and not a different model.
 
 A JEV combo whose decision model belongs to a disabled provider refuses the turn, because its usual fallback to the
@@ -63,8 +65,9 @@ A switch to gateway mode asks the guard once more before it turns picker mode of
 first-party mode complete. Only a switch that turns on while the picker is being removed stops in between, and the
 answer then says that the picker is off and how to turn it on again, or which part of its cleanup is unfinished.
 
-Disconnect, restore, uninstall, removing a single setting and restoring a recorded agent role do not ask the
-guard. Replacing the credential in an existing hub profile does not either, because a switch must not keep a
+Disconnect, restore, uninstall, removing a single setting, taking a custom prompt layer out and restoring a
+recorded agent role do not ask the guard. The shell hook is removed when the user's own system environment
+setting is off, and kept when only this switch is. Replacing the credential in an existing hub profile does not either, because a switch must not keep a
 revoked key in use. Settings that only live in `config.json` can still be saved. An ordinary stop still restores Codex, and the next start does
 not attach it again while the switch is on. The native-main ownership fence reads `codexSyncConfigured` in
 `src/codex/desired-state.ts`, which leaves the switch out.

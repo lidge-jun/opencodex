@@ -907,7 +907,6 @@ function writeDesktop3pConfigWithGenerator(
     if (refreshOnly && !desktopRefreshPathsSafe(libraryPath)) {
       return { written: false, path: libraryPath, reason: "desktop_refresh_only_skipped" };
     }
-    if (!refreshOnly) mkdirSync(libraryPath, { recursive: true, mode: 0o700 });
     const metadata = parseMetadata(metadataPath);
     const selected = metadata.entries.find(entry => entry?.id === metadata.appliedId && isOwnedDesktopGatewayEntry(entry));
     // A refresh may reuse only the applied entry; fallback allocation would silently enroll again.
@@ -928,6 +927,7 @@ function writeDesktop3pConfigWithGenerator(
     const fingerprint = createHash("sha256").update(configJson).digest("hex").slice(0, 16);
     // Again under the locks, right before the first write.
     if (clientWriteRefusal() !== null) return { written: false, path: configPath, reason: "client_writers_disabled" };
+    if (!refreshOnly) mkdirSync(libraryPath, { recursive: true, mode: 0o700 });
     if (refreshOnly) {
       atomicWriteFileNoFollow(configPath, configJson, undefined, {
         validateBeforeRename: () => {

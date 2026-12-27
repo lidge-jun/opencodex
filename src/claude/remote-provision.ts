@@ -558,6 +558,9 @@ export async function provisionRemoteHost(options: ProvisionRemoteHostOptions): 
     loopbackEntries: [...CLAUDE_INTERCEPT_LOOPBACK_NO_PROXY],
   });
   const runner = options.runner ?? defaultRemoteSshRunner;
+  // Preparing the certificate and token takes a while. After this line the remote host changes.
+  const late = clientWriteRefusal();
+  if (late) return { ok: false, host, reason: "client_writers_disabled", message: late };
   const argv = buildRemoteSshExecArgv(host);
   let execResult: RemoteSshExecResult;
   try {

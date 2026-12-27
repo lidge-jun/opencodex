@@ -63,6 +63,7 @@ import {
   shouldInterceptShadowCall,
 } from "../../lib/shadow-call";
 import { sanitizeLogMetadataString } from "../../lib/redact";
+import { disabledProviderPreflightResponse } from "./vibe-acp-preflight";
 import { markFollowedShadowRoute, rememberConversationProvider, refreshConversationProvider, resolveConversationRoutingContext, shadowCallTargetModel } from "./shadow-follow-conversation";
 import {
   hasUnreadableEncryptedAgentTask,
@@ -1165,6 +1166,7 @@ export async function prepareResponsesRequest(
   });
 
   try {
+    const switchedOff = disabledProviderPreflightResponse({ adapterName: route.provider.adapter, logCtx }); if (switchedOff) return switchedOff; // Before a fallback can pick another provider.
     if (
       threadSpawn
       && route.codexAccountId === undefined
@@ -1278,7 +1280,7 @@ export async function prepareResponsesRequest(
   } finally {
     previewSelectionAdmission?.release();
   }
-
+  const switchedOff = disabledProviderPreflightResponse({ adapterName: route.provider.adapter, logCtx }); if (switchedOff) return switchedOff; // The fallback's own route, before recovery sends anything.
   let recoveryFailureReason: AgentTaskRecoveryFailureReason | undefined;
   let recoveryAttempts: PersistedUsageAttempt[] | undefined;
   // Native fallback and explicitly trusted direct Responses routes can consume ciphertext,

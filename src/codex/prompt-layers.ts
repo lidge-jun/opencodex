@@ -687,12 +687,15 @@ interface Mutation {
  * through here so the journal, the lock, and the per-target byte checks cannot
  * be bypassed by a future caller.
  */
+/** Whether a commit only takes something out. A function answers from the store as it is under the lock. */
+type Removing = boolean | ((storeBytes: string | null) => boolean);
+
 function commit(
   opts: Paths | undefined,
   revision: string,
   build: (snapshot: PromptLayerSnapshot, configBytes: string | null, storeBytes: string | null)
     => Mutation | { error: WriteError; detail?: string },
-  removing = false,
+  removing: Removing = false,
 ): WriteResult {
   for (const path of [activeConfigPath(opts), activeStorePath(opts)]) prepareCodexHome(dirname(path), 0o700);
   return commitPrepared(opts, revision, build, removing);
@@ -703,7 +706,7 @@ function commitPrepared(
   revision: string,
   build: (snapshot: PromptLayerSnapshot, configBytes: string | null, storeBytes: string | null)
     => Mutation | { error: WriteError; detail?: string },
-  removing: boolean,
+  removing: Removing,
 ): WriteResult {
   const configPath = activeConfigPath(opts);
   const storePath = activeStorePath(opts);
@@ -756,7 +759,7 @@ function commitPrepared(
     }
 
     // The switch can change while the locks are awaited, and nothing is written yet.
-    const off = removing ? null : writesOff();
+    const off = (typeof removing === "function" ? removing(storeBytes) : removing) ? null : writesOff();
     if (off) return off;
 
     // 3. journal the intent. Its existence is NOT a commit.
@@ -1318,9 +1321,21 @@ export function importBaseVariant(
   return result;
 }
 
+/** Whether `next` is the stored list with layers taken out: nothing added, edited or moved. */
+function onlyRemovesLayers(next: readonly CustomLayer[], storeBytes: string | null): boolean {
+  const stored = (parseStore(storeBytes) ?? []).values();
+  return next.every(layer => {
+    for (const old of stored) {
+      if (old.id === layer.id) return old.title === layer.title && old.enabled === layer.enabled && normalizeBody(old.body) === normalizeBody(layer.body);
+    }
+    return false;
+  });
+}
+
 /** Replace the whole custom-layer list; order is composition order. */
 export function writeCustomLayers(layers: readonly CustomLayer[], revision: string, opts?: Paths): WriteResult {
-  const off = layers.length === 0 ? null : writesOff();
+  const removing = (storeBytes: string | null) => onlyRemovesLayers(layers, storeBytes);
+  const off = removing(readFileOrNull(activeStorePath(opts))) ? null : writesOff();
   if (off) return off;
   for (const layer of layers) {
     const normalized = normalizeBody(layer.body);
@@ -1341,7 +1356,7 @@ export function writeCustomLayers(layers: readonly CustomLayer[], revision: stri
       nextConfig: setProjection(configBytes, projection.length > 0 ? projection : null),
       nextStore: serializeStore(normalizedLayers),
     };
-  }, layers.length === 0);
+  }, removing);
 }
 
 // ---------------------------------------------------------------------------
