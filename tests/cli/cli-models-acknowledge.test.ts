@@ -103,6 +103,20 @@ describe("ocx models acknowledge", () => {
     expect(await proxy({ status: "skipped", reason: "catalog-unavailable", retryable: false }).run("vendor/new")).toBe(0);
   });
 
+  test.each([
+    [{ status: "skipped", reason: "busy", retryable: true }, "refresh is pending"],
+    [{ status: "committed", changed: true, degraded: true, notices: ["provider-network"] }, "without current data"],
+  ] as Array<[CatalogDisposition, string]>)("an incomplete catalog refresh %j clears the arrival, says so and exits 1", async (catalog, message) => {
+    const p = proxy(catalog);
+    expect(await p.run("vendor/new")).toBe(1);
+    expect(p.left("vendor")).toEqual(["group/newer"]);
+    expect(output.mock.calls.flat().join(" ")).toContain("acknowledged new");
+    expect(output.mock.calls.flat().join(" ")).toContain(message);
+    output.mockClear();
+    expect(await p.run("vendor/group/newer", "--json")).toBe(1);
+    expect(json()).toMatchObject({ acknowledged: ["group/newer"], catalogRefresh: catalog });
+  });
+
   test.each([[], ["new"], ["/new"], ["vendor/"], ["vendor/new", "other/new"], ["vendor/new", "--provider", "vendor"], ["--provider", ""], ["vendor/new", "--all"]].map(args => [args]))(
     "%j is a usage error before any request", async args => {
       const p = proxy();

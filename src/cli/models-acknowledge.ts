@@ -81,13 +81,16 @@ export async function handleModelsAcknowledgeCommand(argv: string[], deps: Runti
     const verified = acknowledged.length === chosen.length;
     const refreshFailed = catalogRefresh === null || catalogRefresh.status === "failed";
     const refreshPending = catalogRefresh?.status === "skipped" && catalogRefresh.retryable;
+    const refreshDegraded = catalogRefresh?.status === "committed" && catalogRefresh.degraded;
     printData({ ok: true, provider, acknowledged, remaining: after?.length ?? null, catalogRefresh,
       ...(verified ? {} : { verification: "unverified" }) }, wantsJson, [
       verified ? `${provider}: acknowledged ${acknowledged.join(", ")}. ${after!.length} recent arrival(s) left.`
         : `${provider}: the change was accepted, but the list does not confirm it. Read it with: ocx models new-arrivals`,
       ...(refreshFailed ? ["The Codex model catalog refresh did not finish. Run ocx sync after resolving the cause."]
-        : refreshPending ? ["The Codex model catalog refresh is pending. Run ocx sync to retry."] : []),
+        : refreshPending ? ["The Codex model catalog refresh is pending. Run ocx sync to retry."]
+          : refreshDegraded ? ["The Codex model catalog was saved without current data from every provider. Run ocx sync to retry."] : []),
     ]);
-    return verified && !refreshFailed ? 0 : 1;
+    // A skip that cannot be retried means this machine has no managed catalog to refresh.
+    return verified && !refreshFailed && !refreshPending && !refreshDegraded ? 0 : 1;
   });
 }

@@ -47273,6 +47273,7 @@
 1	a model outside the recent arrivals is refused without a write
 1	a provider removed before the read-back has nothing left, so the write counts as confirmed
 1	an accepted write the list does not confirm exits 1
+2	an incomplete catalog refresh %j clears the arrival, says so and exits 1
 1	an unknown provider is refused, and a known one without arrivals has nothing to do
 1	arrivals left behind by a removed provider can still be cleared
 1	clears only the named arrivals, including ids that contain a slash
