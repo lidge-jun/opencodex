@@ -6,7 +6,8 @@
 # final authority: tags, releases and registry state can still move while a run packages. This
 # copy exists so a release that can never publish fails in its first minute. Run 35783865160
 # packaged 2.62.0 for nineteen minutes and then failed the ordering gate on a preview tag that
-# already existed when its first job started.
+# already existed when its first job started. All release runs share one concurrency slot, so that
+# stable run had waited for the preview run. The order was right and the check came too late.
 #
 # Environment: RELEASE_VERSION, NPM_DIST_TAG, GITHUB_REF, GITHUB_SHA, SOURCE_SHA (required); DRY_RUN, RESUME.
 # Reads the checkout's tags and source commit, `gh release view`, and `npm view`.

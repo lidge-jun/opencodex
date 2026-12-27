@@ -4,6 +4,7 @@ import { registerCodexLowQuotaProtection, type LowQuotaRegistration } from "../c
 import { resolveLowQuotaDesktopSink } from "../codex/low-quota-desktop-notifier";
 import type { LowQuotaEvent } from "../codex/low-quota-events";
 import { startStateStoreSweeper } from "../lib/state-store-sweeper";
+import { reportNativeSetAtStartup } from "../lib/native-set";
 import {
   abortStorageCleanupPolicyJobAsync,
   setStorageCleanupPolicyJobLiveApply,
@@ -346,6 +347,8 @@ export function acquireServerBackgroundLifecycle(
   if (cleanupInProgress) {
     throw new Error("server background lifecycle cleanup is still in progress");
   }
+  // Refused native files are reported here, at startup, and not on the first request that needs one.
+  reportNativeSetAtStartup();
   // The quota-pool identity (homeId and the accountRef key) is minted here, per server and off
   // the request path, so GET /api/quota-pool only ever reads it.
   try { ensureQuotaPoolIdentity(); } catch { /* the read reports quota_pool_identity_unavailable */ }
