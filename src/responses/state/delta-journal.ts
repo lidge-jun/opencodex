@@ -40,7 +40,6 @@ import { chmodIfDrifted, resolveWriteTarget } from "../../config";
 import { hardenSecretPathAsync } from "../../lib/windows-secret-acl";
 import type { StoredResponseState } from "../state";
 import { serializeSnapshotEntryState } from "./snapshot-select";
-import { loadSnapshotEntry, type SnapshotLoadStore } from "./snapshot-codec";
 
 export const DELTA_JOURNAL_VERSION = 1;
 export const DELTA_JOURNAL_FILE_MAX_BYTES = 16 * 1024 * 1024;
@@ -292,17 +291,21 @@ function parseBaseHeader(line: string, expectedDigest: string, expectedBytes: nu
   }
 }
 
+export interface DeltaJournalReplayHandlers {
+  onPut(id: string, state: unknown): void;
+  onDelete(id: string): void;
+}
+
 /**
- * Replay a sibling delta journal onto `store` iff its `"base"` header matches the
- * loaded base snapshot's exact SHA-256 digest and byte length. Truncated or malformed
+ * Replay a sibling delta journal iff its `"base"` header matches the loaded base
+ * snapshot's exact SHA-256 digest and byte length. Truncated or malformed
  * individual lines are skipped safely without discarding valid preceding records.
  */
 export function replayMatchingDeltaJournal(
   snapshotPath: string,
   expectedDigest: string,
   expectedBytes: number,
-  store: SnapshotLoadStore & { deleteEntry(id: string): void },
-  cutoff: number,
+  handlers: DeltaJournalReplayHandlers,
 ): DeltaJournalReplayResult {
   const journalPath = deltaJournalPathForSnapshot(snapshotPath);
   let bytes: Buffer;
@@ -334,10 +337,10 @@ export function replayMatchingDeltaJournal(
     catch { continue; }
     if (rec.v !== DELTA_JOURNAL_VERSION || typeof rec.id !== "string" || rec.id.length === 0) continue;
     if (rec.op === "del") {
-      store.deleteEntry(rec.id);
+      handlers.onDelete(rec.id);
       records += 1;
     } else if (rec.op === "put") {
-      loadSnapshotEntry(rec.id, rec.state, store, cutoff);
+      handlers.onPut(rec.id, rec.state);
       records += 1;
     }
   }

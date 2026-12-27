@@ -104,13 +104,11 @@ export function loadSnapshotEntries(path: string, maxBytes: number, store: Snaps
     }
     if (store.deleteEntry) {
       const digest = baseIdentity?.digest ?? snapshotBytesDigest(rawBytes);
-      const replayed = replayMatchingDeltaJournal(
-        path,
-        digest,
-        rawBytes.byteLength,
-        { ...store, deleteEntry: store.deleteEntry },
-        cutoff,
-      );
+      const deleteEntry = store.deleteEntry;
+      const replayed = replayMatchingDeltaJournal(path, digest, rawBytes.byteLength, {
+        onPut: (id, state) => loadSnapshotEntry(id, state, store, cutoff),
+        onDelete: deleteEntry,
+      });
       if (replayed.applied) {
         journalBytes = replayed.bytes;
         journalRecords = replayed.records;
