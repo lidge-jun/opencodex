@@ -233,7 +233,7 @@ secret in argv; there is no flag for it and adding one would defeat the design.
 | `ocx connect revoke --admin-token-stdin` | Kill this client's key at the hub — works only while connected |
 | `ocx disconnect [--keep-catalog]` | Restore local state and clear the connection |
 | `ocx gui` | Open the dashboard |
-| `ocx gui pair --origin <browser-origin>` | Issue a pairing grant for a remote browser |
+| `ocx gui pair --origin <browser-origin>` | Issue a pairing grant for a hub browser, or for a loopback browser of a standalone proxy |
 | `ocx hub invite [--json]` | Hub-side: mint a code and print the whole `ocx connect` line for one more machine |
 
 Connect flags: `--clients codex,claude` (which client configs to point at the hub),
@@ -243,8 +243,11 @@ connection when no management port can be opened), `--no-sync` (connect without 
 the catalog), and `--catalog-timeout <seconds>` (1–120 seconds of catalog-transfer
 inactivity before failing; arriving bytes reset the deadline).
 
-`ocx gui pair` refuses an origin that is not in `hub.managementPublicOrigin` or
-`corsAllowOrigins`. Grants are single-use, expire in five minutes, are origin-bound,
+On a hub, `ocx gui pair` refuses an origin that is not in `hub.managementPublicOrigin` or
+`corsAllowOrigins`. On a standalone proxy it accepts only the configured loopback origin or, with a
+`0.0.0.0` or `::` bind, `http://127.0.0.1`, `http://localhost` or `http://[::1]` on the configured port.
+That wildcard pairing works only over a loopback connection (use an SSH tunnel) and lasts five minutes.
+It exists so a human can spend usage resets; an agent must not run it to do that. Grants are single-use, expire in five minutes, are origin-bound,
 stored as digests, and rate-capped at 8/min. They are secrets: do not persist one.
 
 ## Inviting a machine (`ocx hub invite`)

@@ -1,5 +1,6 @@
 import { readManagementJsonBody, readManagementJsonBodyOr, rethrowManagementBodyTooLarge, readManagementJsonFields, readManagementJsonObject } from "../../server/management/body";
 import { hasHumanDashboardSession } from "../../server/management/consent-session";
+import { resetSessionCapability } from "../../server/management/reset-session";
 import type { ManagementContext } from "../../server/management/context";
 import { handleCodexAccountPreservation } from "./account-preservation";
 import { persistCodexAccountSelection } from "./account-selection";
@@ -482,7 +483,7 @@ export async function handleCodexAuthAPI(
 
     try {
       return await inspectResetCredits(config, accountId, req.signal, url.searchParams.get("confirmAccount") === "1",
-        hasHumanDashboardSession({ principal, guiSessionIssuance }));
+        resetSessionCapability({ req, config, principal, guiSessionIssuance }));
     } catch (e) {
       return jsonResponse({ error: e instanceof Error ? e.message : "Reset credit lookup failed" }, 500);
     }

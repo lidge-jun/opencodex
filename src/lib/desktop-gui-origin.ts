@@ -4,8 +4,9 @@ export const desktopGuiBinding = (config: { runtimeRole?: string; hostname?: str
   JSON.stringify([config.runtimeRole ?? "standalone", config.hostname ?? "127.0.0.1", config.port]);
 
 /**
- * Consent is only for this process's configured literal loopback origin, the same bind set
- * `standaloneGuiPairingOrigin` admits: `127.0.0.1` or `::1`. The page may be opened through
+ * Consent is only for this process's configured literal loopback origin, the bind set
+ * `standaloneGuiPairingOrigin` admits: `127.0.0.1` or `::1`. A wildcard bind is excluded here even
+ * though ordinary standalone pairing admits it (#10205). The page may be opened through
  * `localhost`, which is the browser's alias for that literal listener, but a `localhost` BIND is
  * not admitted: `startServer` canonicalizes it to `127.0.0.1` before listening
  * (`src/server/bind-host.ts`), so the configured spelling never names the origin that is served
