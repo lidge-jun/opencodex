@@ -99,7 +99,7 @@ import { anthropicSessionKeyFromParts } from "../../oauth/anthropic-routing";
 import { configuredAnthropicInstance } from "../../providers/anthropic-instance";
 import { isTranslatorBudgetExceededError } from "../../lib/translator-budget";
 import { bindTurnTerminationScope, rememberDeliveredFinalAnswer } from "../../responses/turn-termination";
-import { beginRequestAttempt, finishRequestAttempt, markLocalRequestLogRefusal, noteAttemptSend, noteCodexSelectionAffinity, observeCacheDiagnosticInbound, rebindCacheDiagnosticBody, requestLogSpeedLabel, readConfiguredCodexServiceTier, usageFromResponsesPayload } from "../request-log";
+import { beginRequestAttempt, finishRequestAttempt, logAccountNamespaceRoute, markLocalRequestLogRefusal, noteAttemptSend, noteCodexSelectionAffinity, observeCacheDiagnosticInbound, rebindCacheDiagnosticBody, requestLogSpeedLabel, readConfiguredCodexServiceTier, usageFromResponsesPayload } from "../request-log";
 import type { PersistedUsageAttempt } from "../../usage/log";
 import type { RouteResult } from "../../router";
 import {
@@ -1716,7 +1716,7 @@ export async function prepareResponsesRequest(
     parsed._responseModelId = clientFacingModelText(options.clientResponseModelLabel ?? inboundSelector);
   }
   if (!routeAllowedByScope(admissionScope, scopedDestination)) {
-    return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, scopedDestination), logCtx));
+    return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, scopedDestination, admissionScope), logCtx));
   }
   // A typed Advisor runs its own model server-side on this provider (#8448). An out-of-scope
   // declaration is withheld. A named selection also needs that declaration on the final route.
@@ -1738,9 +1738,7 @@ export async function prepareResponsesRequest(
   }
   // Attribute local auth/cooldown failures to the public selector too; exact auth may fail before
   // the normal post-resolution provider label is assigned.
-  if (route.codexAccountNamespace) {
-    logCtx.provider = `${route.providerName}-${route.codexAccountNamespace}`;
-  }
+  if (route.codexAccountNamespace) logAccountNamespaceRoute(logCtx, route.providerName, route.codexAccountNamespace);
 
   if (options.abortSignal?.aborted) return clientCancelledResponse();
   // Resolve aliases/combo children before refusing helpers; do not spend main auth or host budget.
@@ -1832,7 +1830,7 @@ export async function prepareResponsesRequest(
       daybreakDestination = { providerName: route.providerName, modelId: parsed.modelId };
       if (!routeAllowedByScope(admissionScope, daybreakDestination)) {
         releaseCodexAuthContextProbeLease(admissionState.authCtx);
-        return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, daybreakDestination), logCtx));
+        return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, daybreakDestination, admissionScope), logCtx));
       }
       const concreteLimit = inputRefusal();
       if (concreteLimit) {
@@ -1865,6 +1863,7 @@ export async function prepareResponsesRequest(
   logCtx.provider = route.codexAccountNamespace
     ? `${route.providerName}-${route.codexAccountNamespace}`
     : formatCodexProviderForLog(route.providerName, codexLogAccountId(admissionState.authCtx), config);
+  logCtx.routedProvider = route.codexAccountNamespace ? route.providerName : undefined;
   logCtx.accountLogLabel = codexAuthContextLogLabel(admissionState.authCtx, config);
   // A move is the expensive event: it discards the prefix warmed on the previous account. Record
   // it as an event with its cause, so the operator reads it off one line instead of inferring it
@@ -1919,10 +1918,10 @@ export async function prepareResponsesRequest(
       const liveScope = intersectAdmissionModelScopes(admissionScope, resolveAdmissionModelScope(liveConfig, admission));
       // A key listed at admission and removed since has no live scope left to intersect.
       if ((keyListedAtAdmission && !admittedKeyListed(liveConfig)) || !routeAllowedByScope(liveScope, scopedDestination)) {
-        return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, scopedDestination), logCtx));
+        return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, scopedDestination, liveScope), logCtx));
       }
       if (daybreakDestination && !routeAllowedByScope(liveScope, daybreakDestination)) {
-        return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, daybreakDestination), logCtx));
+        return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, daybreakDestination, liveScope), logCtx));
       }
       const removedBinding = comboExpectedBindingRemoval(options.comboExpectedCodexAccount, route, liveConfig);
       if (removedBinding || !collapsedPick) return removedBinding;

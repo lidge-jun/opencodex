@@ -93,7 +93,7 @@ export function ToastNotice({
 
 export interface SelectOption { value: string; label: React.ReactNode }
 
-export function Select({ value, options, onChange, disabled, id, label, describedBy, title, style, align, placement, dropdownStyle, portal = true }: {
+export function Select({ value, options, onChange, disabled, id, label, describedBy, title, style, align, placement, dropdownStyle, portal = true, fullWidth }: {
   value: string;
   options: SelectOption[];
   onChange: (value: string) => void;
@@ -109,6 +109,7 @@ export function Select({ value, options, onChange, disabled, id, label, describe
   dropdownStyle?: CSSProperties;
   /** When true (default), menu is portaled and flips above the trigger if it would leave the viewport. */
   portal?: boolean;
+  fullWidth?: boolean;
   size?: "sm";
 }) {
   const listboxId = useId();
@@ -281,7 +282,7 @@ export function Select({ value, options, onChange, disabled, id, label, describe
   ) : null;
 
   return (
-    <div ref={ref} className="custom-select" style={{ position: "relative", display: "inline-block", ...style }}>
+    <div ref={ref} className="custom-select" style={{ position: "relative", display: fullWidth ? "block" : "inline-block", ...(fullWidth ? { width: "100%" } : {}), ...style }}>
       <button
         ref={triggerRef}
         id={id}
@@ -290,6 +291,7 @@ export function Select({ value, options, onChange, disabled, id, label, describe
         title={title}
         aria-describedby={describedBy}
         className="select-trigger"
+        style={fullWidth ? { width: "100%", justifyContent: "space-between" } : undefined}
         onClick={() => {
           if (disabled) return;
           if (open) close();
