@@ -257,5 +257,7 @@
   "video-input-guard.test.ts": "adapters",
   "workbuddy-adapter.test.ts": "adapters",
   "zai-input.test.ts": "adapters/openai",
-  "openai-chat-tool-calling.test.ts": "adapters/openai"
+  "openai-chat-tool-calling.test.ts": "adapters/openai",
+  "grok-acp-core.test.ts": "adapters",
+  "grok-acp-adapter.test.ts": "adapters"
 }

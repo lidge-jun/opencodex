@@ -86,6 +86,8 @@
   "codex-app-server-profiles.test.ts": "adapters",
   "codex-app-server-usage.test.ts": "adapters",
   "codex-app-server-adapter.test.ts": "adapters",
+  "grok-acp-core.test.ts": "adapters",
+  "grok-acp-adapter.test.ts": "adapters",
   "vibe-acp-adapter.test.ts": "adapters",
   "server-vibe-acp.test.ts": "server",
   "openai-chat-inference-provider.test.ts": "adapters/openai",
