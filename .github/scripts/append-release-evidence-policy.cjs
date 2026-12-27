@@ -46,8 +46,13 @@ function appendPolicy(text, root, [kind, ...changes]) {
   if (!pins.length && !fields.length) throw new Error('nothing changed since the newest entry');
   const next = serializePolicies([...policies, entry]);
   checkPolicyText(next);
+  // The script cannot tell which jobs a workflow has, so it says what the entry will require.
+  const stated = Object.entries(shape).map(([field, value]) => `${field} ${value}`).join(', ');
   return {text: next, policies: [...policies, entry], report: [
-    ...fields.map(field => `${field}: ${ciShapeOf(newest)[field]} -> ${shape[field]}`),
+    ...(stated ? [`Required job shape: ${stated}`] : []),
+    ...(kind === 'ci' && !fields.length && pins.includes('.github/workflows/ci.yml')
+      ? ['WARNING: ci.yml changed and the job shape did not. If a job or shard was added or removed, state it, for example with jobSet=2'] : []),
+    ...fields.map(field => `${field}: ${ciShapeOf(newest)[field]} -> ${shape[field]}${shape[field] < ciShapeOf(newest)[field] ? '. WARNING: a run now needs fewer jobs' : ''}`),
     ...pins.map(name => `${name}: ${newest.files[name] ?? 'not pinned'} -> ${files[name] ?? 'dropped. WARNING: this entry matches older revisions whatever that file contained'}`),
   ]};
 }

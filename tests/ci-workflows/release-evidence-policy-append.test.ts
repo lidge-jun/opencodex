@@ -64,6 +64,8 @@ describe("append-release-evidence-policy", () => {
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
     expect(result.stdout).toContain(CI + ": " + old + " -> " + blob(CI));
+    expect(result.stdout).toContain("Required job shape: linuxShards 5, macosShards 4, windowsShards 8, jobSet 1");
+    expect(result.stdout).toContain("WARNING: ci.yml changed and the job shape did not");
     expect(text().startsWith(before.slice(0, -"\n]\n".length) + ",\n")).toBe(true);
     expect(text().split("\n")).toHaveLength(before.split("\n").length + 1);
     expect(JSON.parse(text()).at(-1)).toEqual({
@@ -79,7 +81,9 @@ describe("append-release-evidence-policy", () => {
     git("add", "-A");
     const result = append("ci", "linuxShards=4", "macosShards=3", "jobSet=2", "+scripts/ci/new.sh", "-scripts/ci/helper.sh");
     expect(result.stderr).toBe("");
-    expect(result.stdout).toContain("linuxShards: 5 -> 4");
+    expect(result.stdout).toContain("linuxShards: 5 -> 4. WARNING: a run now needs fewer jobs");
+    expect(result.stdout).toContain("jobSet: 1 -> 2\n");
+    expect(result.stdout).not.toContain("the job shape did not");
     expect(result.stdout).toContain("scripts/ci/new.sh: not pinned -> ");
     expect(result.stdout).toMatch(/scripts\/ci\/helper\.sh: [0-9a-f]{40} -> dropped\. WARNING/);
     const shape = { linuxShards: 4, macosShards: 3, windowsShards: 8, jobSet: 2 };

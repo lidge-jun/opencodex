@@ -431,6 +431,35 @@ test('the newest entry may drop a pin only with its file', () => {
     assert.throws(() => checkPolicyFiles(policies, dir), /no longer pins an existing file: dropped/);
     fs.unlinkSync(path.join(dir, 'dropped'));
     assert.equal(checkPolicyFiles(policies, dir), true);
+    // The file came back after an entry without it, and nothing pins it again.
+    fs.writeFileSync(path.join(dir, 'dropped'), 'dropped');
+    assert.throws(() => checkPolicyFiles([...policies, {kind:'ci',files:kept}], dir), /no longer pins an existing file: dropped/);
+  } finally { fs.rmSync(dir,{recursive:true,force:true}); }
+});
+
+test('the commands refuse an invalid policy file before any request', () => {
+  const { spawnSync } = require('node:child_process');
+  const { serializePolicies } = require('./release-evidence.cjs');
+  const os = require('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ocx-policy-command-'));
+  try {
+    const script = path.join(dir, 'release-evidence.cjs'), offline = path.join(dir, 'offline.cjs');
+    fs.copyFileSync(path.join(__dirname, 'release-evidence.cjs'), script);
+    fs.writeFileSync(offline, "global.fetch = () => { throw new Error('request sent'); };");
+    const run = (text, ...args) => {
+      fs.writeFileSync(path.join(dir, 'release-evidence-policy.json'), text);
+      const result = spawnSync(process.execPath, ['--require', offline, script, ...args], {encoding:'utf8', env:{...process.env, GH_TOKEN:'fixture', GITHUB_REPOSITORY:'lidge-jun/opencodex'}});
+      assert.equal(result.status, 1);
+      return result.stderr;
+    };
+    const policies = require('./release-evidence-policy.json');
+    const valid = serializePolicies(policies), invalid = serializePolicies([{...policies[0], linuxShard:4}, ...policies.slice(1)]);
+    for (const args of [['resolve'], ['resolve', SHA], ['check', SHA], ['service', SHA]]) {
+      assert.match(run(invalid, ...args), /entry 1: unknown field linuxShard/, args.join(' '));
+      assert.match(run(valid, ...args), /request sent/, args.join(' '));
+    }
+    assert.match(run(invalid, 'policy-check'), /entry 1: unknown field linuxShard/);
+    assert.match(run(JSON.stringify(policies, null, 2), 'policy-check'), /one-line-per-entry/);
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 });
 

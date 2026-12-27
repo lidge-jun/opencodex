@@ -237,8 +237,8 @@ function checkPolicyFiles(policies, root) {
     for (const [name, expected] of Object.entries(policy.files)) {
       if (blobId(root, name) !== expected) throw new Error(`policy fingerprint mismatch: ${name}`);
     }
-    const previous = policies.filter(entry => entry.kind === policy.kind).at(-2);
-    for (const name of Object.keys(previous?.files ?? {})) {
+    // Every earlier entry counts, so a pin cannot get lost in two steps.
+    for (const name of new Set(policies.filter(entry => entry.kind === policy.kind).flatMap(entry => Object.keys(entry.files)))) {
       if (!Object.hasOwn(policy.files, name) && existsSync(resolve(root, name))) throw new Error(`policy no longer pins an existing file: ${name}`);
     }
   }

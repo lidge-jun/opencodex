@@ -10,13 +10,13 @@ MODIFY `.github/scripts/release-evidence.cjs`
 - `serializePolicies(policies)` writes `[`, one entry per line and `]`.
 - `checkPolicyEntries(policies)` checks every entry: known kind and keys, version 1, relative paths, full blob IDs, its own workflow pinned, valid shape, no shape on `service`, the whole shape stated on every `ci` entry after the first one that does so, and no entry hidden by an earlier one whose pins are a subset of its own and whose shape differs. `resolve`, `check` and `service` run it before the first request.
 - `checkPolicyText(text)` runs those checks and requires the canonical text. `policy-check` calls it before `checkPolicyFiles`.
-- `checkPolicyFiles` also rejects a newest entry that no longer pins a file which the previous entry of its kind pinned and which still exists.
+- `checkPolicyFiles` also rejects a newest entry that no longer pins a file which any earlier entry of its kind pinned and which still exists.
 - Rewrite the header comment that describes editing by hand.
 - `assertPolicy` and its pins do not change.
 
 NEW `.github/scripts/append-release-evidence-policy.cjs <ci|service> [field=integer] [+path] [-path]`
 
-- Copies the newest entry of the kind, recomputes every blob ID, states all four shape fields for `ci` and appends one line. Prints each changed pin with its old and new blob ID and each added or dropped path. A dropped path gets a warning, because older revisions are then matched without it.
+- Copies the newest entry of the kind, recomputes every blob ID, states all four shape fields for `ci` and appends one line. Prints each changed pin with its old and new blob ID and each added or dropped path. A dropped path gets a warning, because older revisions are then matched without it. It also prints the required job shape, and warns when `ci.yml` changed without the shape or when a count or set number went down.
 - Refuses an unknown field, a value that is not a plain decimal integer such as `0x4` or `4.0`, an unchanged entry, a `+path` that is not a tracked regular file, and a `-path` for a file that still exists. The result must pass `checkPolicyText`.
 - It is not pinned because no workflow runs it and a reviewer reads its output.
 
@@ -67,3 +67,11 @@ Each command ran before the change and exited 0. The Bun suite had two failures 
 - `env -u NO_PROXY -u no_proxy bun test tests/ci-workflows/ tests/test-layout.test.ts tests/test-layout-tooling.test.ts`
 - `bun run typecheck`, `bun run privacy:scan`, `bun run structure:check` (reads the structure doc). `bun run check:i18n` does not read these files and is a repository gate only.
 - Replay of the 147 recorded runs through old and new code. The verdict per run ID must be identical. This proves that approved runs survive. The other 87 stop at the lane check, so the fixtures prove the new rejections.
+
+## Result
+
+- The policy went from 1,704 lines to 55 with 53 entries.
+- The replay gave the same verdict for each of the 147 runs, 60 of which qualify.
+- Thirteen deliberate defects in the evidence code, the Windows rules and `ci.yml` each failed a test.
+- An independent security audit found no P0 or P1. Three smaller findings were fixed. The append script now prints the required shape with warnings, a pin cannot get lost in two steps, and the command line has a test of its own.
+- One finding stays open. A change that moves Windows markers out of many test files at once causes warnings in `gates` and no failure. The author of the merging work has to read them.
