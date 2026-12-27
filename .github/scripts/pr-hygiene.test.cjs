@@ -521,3 +521,35 @@ describe("head-bound approvals", () => {
     assert.equal(needsHeadRewriteCount({ ...base, record: { head: HEAD, headRewrites: null } }), false);
   });
 });
+
+describe("trusted parity check for a change to the Rust workflow", () => {
+  const workflow = ".github/workflows/rust-crates.yml";
+  const vector = "native/ocx-e2e/vectors/R01.json";
+  const engine = "native/ocx-host/src/lib.rs";
+  const edit = (filename) => ({ filename, status: "modified" });
+  const rename = (previous_filename, filename) => ({ previous_filename, filename, status: "renamed" });
+  const codes = (files, filesTruncated = false) => collectDeterministicHygieneFailures({
+    files, filesTruncated, authorHasPushPermission: true,
+    labels: ["test-exception-approved", "maintainer-sponsored"],
+  }).map(failure => failure.code);
+
+  it("rejects mixed changes despite workflow edits, renames, sponsorship or test exemptions", () => {
+    for (const file of [edit(workflow), rename(workflow, "retired.yml"), { filename: workflow, status: "removed" }]) {
+      for (const oracle of [edit(vector), rename(vector, "archive.json"), edit("scripts/ci/check-oracle-protection.ts")]) {
+        assert.deepEqual(codes([file, edit(engine), oracle]), ["mixed_parity_oracles"]);
+      }
+      assert.deepEqual(codes([file, rename("src/router.ts", "old.ts"), edit(vector)]), ["mixed_parity_oracles"]);
+    }
+  });
+
+  it("permits an oracle-only change, additions and copies without counting their unchanged source", () => {
+    assert.deepEqual(codes([edit(workflow), edit(vector)]), []);
+    assert.deepEqual(codes([edit(workflow), edit(engine), { filename: vector, status: "added" }]), []);
+    assert.deepEqual(codes([edit(workflow), { filename: engine, previous_filename: vector, status: "copied" }]), []);
+    assert.deepEqual(codes([edit(workflow), edit(engine), rename("example.json", vector)]), []);
+  });
+
+  it("requires a complete file list even when the visible part omits the workflow", () => {
+    assert.deepEqual(codes([edit(engine)], true), ["incomplete_file_list"]);
+  });
+});

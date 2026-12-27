@@ -49245,6 +49245,17 @@
 # optional-control rejection failover regression
 4	`429 -> optional %s 400 -> 200, stream=${stream}`
 2	`Responses tool-routing mismatch advances to a healthy target, stream=${stream}`
+# oracle check on the proposed merge
+1	an oracle deletion and a move out of the harness both count against an engine edit
+1	checks every PR before running local actions or selecting crates
+1	ports can add vectors, superseding cases and rust-pending ledger entries
+1	refuses invalid revisions, option injection and missing arguments
+# oracle check on the proposed merge > the workflow shell step
+1	accepts an oracle-only change even after the base changed an engine
+1	introduces the checker without executing it and refuses a missing base commit
+1	introducing the checker cannot include engine changes
+1	rejects an engine change with an existing oracle edit
+1	the base checker rejects a port that replaces the checker with a successful exit
 # oracle: every plan buildOrchestratedPlan can emit parses
 11	%s
 1	A4 launcher rows for an npm or pnpm pair
@@ -49913,6 +49924,12 @@
 1	the events of one response cannot contradict each other
 1	the first read of a step starts at offset 0
 1	what an engine did wrong is recorded, not refused
+# parity oracle protection
+1	CODEOWNERS names the oracles and both checks explicitly
+1	Git names can contain tabs and newlines and incomplete records fail closed
+1	a rename removes its source, a copy only adds its destination
+1	existing oracles and the checker may change independently of either engine
+1	only the listed paths count, with complete directory and filename boundaries
 # parity report routing digest
 1	the five-key report is unchanged; a sixth routing key is accepted on its own or beside route intent
 1	the kept digest is read only through appliedRouting; get() keeps today's shape

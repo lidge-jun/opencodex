@@ -131,6 +131,7 @@ async function runHygiene(options: {
             body: "",
             user: { login: "contributor" },
             head: { sha: (lastHead = headReads.shift() ?? lastHead) },
+            changed_files: (options.files ?? BEHAVIOR_ONLY).length,
             base: { ref: "dev" },
             labels: [...labels].map(name => ({ name })),
           });
@@ -447,6 +448,7 @@ describe("pr-hygiene head-bound approvals", () => {
     });
     expect(removed(run)).toEqual([APPROVAL]);
     expect(regressionFailure(run)).toBe(true);
+    expect(run.failures.join()).toContain("incomplete_file_list");
   });
 
   test("a rewrite not yet visible in either read is not counted (accepted limitation)", async () => {

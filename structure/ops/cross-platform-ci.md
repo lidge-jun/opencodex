@@ -103,6 +103,19 @@ release tags below the version. The `preflight` job runs it before packaging and
 the code of the workflow revision. `scripts/release.ts` makes the same check before it dispatches.
 `tests/ci-workflows/family-release-gate.test.ts` covers it.
 
+Before selecting crates on a pull request, the workflow runs the base commit's
+`scripts/ci/check-oracle-protection.ts` against the base and the proposed merge. Changes under
+`src/` or a native crate's immediate `src/` (except the harness) must land separately from edits,
+deletions or renames of existing parity oracles or the checker itself. The protected paths under
+`native/ocx-e2e` are the vectors, verifier, cases and coverage directories and the files
+rules.json, ledger.json and frozen-areas.json. A port can add files, including cases that
+supersede older ones. The check uses Git paths and statuses only. It runs even when the engine
+comparison is skipped. `tests/ci-workflows/check-oracle-protection.test.ts` exercises the workflow step.
+
+If a pull request edits or moves the Rust workflow itself, the trusted PR gate applies the
+same classifier from `dev` to GitHub's file statuses. An incomplete or stale file list fails
+the gate because the omitted paths could include the workflow.
+
 The `native parity` job of the same workflow compares the TypeScript proxy with `ocx-host` over loopback. It
 builds the host from the checked-out commit and runs `scripts/ci/native-parity.ts`: both self-checks of
 `native/ocx-e2e`, its four negative controls, TypeScript against TypeScript and TypeScript against Rust. The
