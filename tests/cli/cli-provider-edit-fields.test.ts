@@ -3,10 +3,11 @@ import { Readable } from "node:stream";
 import { handleProviderCommand } from "../../src/cli/provider";
 import { handleProviderRuntimeCommand } from "../../src/cli/provider-runtime";
 import type { RuntimeApiDeps } from "../../src/cli/runtime-api";
+import { noteCredentialArgv } from "../../src/cli/secret-args";
 import { loadConfig, saveConfig } from "../../src/config";
 import * as destinationPolicy from "../../src/lib/destination-policy";
 import { providerConfigSeed } from "../../src/providers/derive";
-import { setProviderKeychainEntryFactoryForTests } from "../../src/providers/api-key-resolve";
+import { resolveProviderApiKey, setProviderKeychainEntryFactoryForTests } from "../../src/providers/api-key-resolve";
 import { getProviderRegistryEntry } from "../../src/providers/registry";
 import { handleManagementAPI } from "../../src/server/management-api";
 import type { OcxConfig } from "../../src/types";
@@ -210,7 +211,7 @@ describe("provider edit --api-key-stdin", () => {
     expect(printed()).not.toContain(NEW_KEY);
   });
 
-  test("keys kept in the OS keychain are switched and replaced by their stored rows", async () => {
+  test.each([true, false])("a key stored as a keychain reference is stored again from the piped key, item present: %p", async present => {
     const items = new Map<string, string>();
     setProviderKeychainEntryFactoryForTests((_service, account) => ({
       getPassword: () => items.get(account) ?? null,
@@ -218,22 +219,52 @@ describe("provider edit --api-key-stdin", () => {
       deletePassword: () => items.delete(account),
     }));
     try {
-      await add(NEW_KEY);
+      const { id } = await (await add(NEW_KEY)).json() as { id: string };
+      await manage("http://127.0.0.1:10100/api/providers/keys/alias", { method: "PUT", body: JSON.stringify({ name: "ark", id, alias: "team" }) });
       await add(OLD_KEY);
       expect((await manage("http://127.0.0.1:10100/api/providers/keychain", { method: "POST", body: JSON.stringify({ name: "ark", action: "store" }) })).status).toBe(200);
       expect(JSON.stringify(saved("ark"))).not.toContain(NEW_KEY);
+      if (!present) for (const [account, value] of items) if (value === NEW_KEY) items.delete(account);
+      setProviderKeychainEntryFactoryForTests((_service, account) => ({
+        getPassword: () => items.get(account) ?? null, setPassword: () => {}, deletePassword: () => false,
+      }));
 
-      expect(await edit(["ark", "--api-key-stdin", "--json"], NEW_KEY)).toBe(0);
-      expect(calls.map(call => call.method)).toEqual(["GET", "POST", "GET", "PUT", "GET", "DELETE", "GET"]);
+      const inUse: Array<string | undefined> = [];
+      expect(await edit(["ark", "--api-key-stdin", "--json"], NEW_KEY, call => {
+        if (calls.length > 2) inUse.push(resolveProviderApiKey(live.providers.ark!.apiKey));
+        return undefined;
+      })).toBe(0);
+      expect(calls.map(call => call.method)).toEqual(["GET", "POST", "GET", "DELETE", "POST", "GET", "DELETE", "GET"]);
+      expect(new Set(inUse)).toEqual(new Set([NEW_KEY]));
+      expect(resolveProviderApiKey(live.providers.ark!.apiKey)).toBe(NEW_KEY);
+      expect(keyIds()).toMatchObject([{ id, key: NEW_KEY, label: "team" }]);
       expect(jsonOutput()).toMatchObject({ success: true, active: true, previousKeyRemoved: true });
-      // The active key is the stored reference again, so the plaintext does not stay in the config.
-      expect(keyIds()).toHaveLength(1);
-      expect(saved("ark").apiKey).toBe(keyIds()[0]!.key);
-      expect(JSON.stringify(saved("ark"))).not.toContain(NEW_KEY);
-
-      expect(await edit(["ark", "--api-key-stdin", "--json"], "synthetic-third-key")).toBe(0);
-      expect(keyIds().map(entry => entry.key)).toEqual(["synthetic-third-key"]);
     } finally { setProviderKeychainEntryFactoryForTests(null); }
+  });
+
+  test("a removal whose reply is lost is reported from the stored keys", async () => {
+    let lost = false;
+    const base = deps(NEW_KEY);
+    const fetchImpl = (async (input, init) => {
+      const response = await base.fetchImpl!(input, init);
+      if (init?.method !== "DELETE") return response;
+      lost = true;
+      return Response.json({}, { status: 500 });
+    }) as typeof fetch;
+    expect(await handleProviderRuntimeCommand("edit", ["ark", "--api-key-stdin", "--json"], { ...base, fetchImpl })).toBe(0);
+    expect(lost).toBe(true);
+    expect(keyIds().map(entry => entry.key)).toEqual([NEW_KEY]);
+    expect(jsonOutput()).toMatchObject({ success: true, previousKeyRemoved: true });
+  });
+
+  test("the keychain command does not print a word typed beside the flag", async () => {
+    for (const argv of [["--api-key-stdin", NEW_KEY], ["ark", NEW_KEY, "--api-key-stdin"]]) {
+      noteCredentialArgv(["provider", "keychain", ...argv]);
+      try { expect(await handleProviderRuntimeCommand("keychain", argv, deps(""))).toBe(2); }
+      finally { noteCredentialArgv([]); }
+    }
+    expect(calls).toEqual([]);
+    expect(printed().toLowerCase()).not.toContain(NEW_KEY);
   });
 
   test("an old key the target cannot identify is reported, never called replaced", async () => {

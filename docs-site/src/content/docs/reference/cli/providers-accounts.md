@@ -291,7 +291,9 @@ The key is read only from piped stdin, so it does not appear in shell history or
 The flag cannot be combined with other edits. The command activates the new key, checks that it is
 active, and then deletes the key it replaced. Other keys in the pool stay. To keep the old key as well,
 use `ocx account add-key` instead. Use that command for an environment reference such as `${MY_KEY}` too.
-If the old key was kept in the OS keychain, its keychain item is not deleted.
+
+The new key is saved in `config.json`, even when the provider kept its keys in the OS keychain. Run
+`ocx provider keychain <name> store` afterwards to move it there. An old keychain item is not deleted.
 
 The JSON result contains key IDs and never a key.
 
@@ -305,9 +307,9 @@ The JSON result contains key IDs and never a key.
 | `problem` | Meaning |
 | --- | --- |
 | `key_paused` | The same key is already stored and paused. It was not activated and the old key was kept. |
-| `not_active` | Another key is active, for example because someone else changed it at the same time. |
+| `not_active` | The proxy lists another key as active. It may be the same key under another ID, or someone changed it at the same time. |
 | `active_unknown` | The proxy did not confirm which key is active. `active` is `null`. |
-| `previous_unknown` | The new key is active, but the proxy could not say which key it replaced, so no old key was removed. |
+| `previous_unknown` | The new key is active, but the proxy could not say which key was active before. An old key may still be stored. |
 | `previous_not_removed` | The new key is active, but the old one is still stored. Remove it with `ocx account remove`. |
 
 ### Transport settings and request pacing

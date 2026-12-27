@@ -21,6 +21,7 @@ import { takeProviderEditFields } from "./provider-edit-fields";
 import { replaceProviderKey, wantsProviderKeyReplacement } from "./provider-key-replace";
 import { takeProviderEditSettings } from "./provider-settings";
 import { printProviderReceipt, runProviderAction } from "./provider-result";
+import { redactSecretArgs } from "./secret-args";
 import { providerQuotaLine } from "./account-extended";
 import { pinSponsorRows } from "../providers/sponsor-order";
 import type { ProviderQuotaReportDto } from "./account-api";
@@ -407,7 +408,7 @@ async function keychain(argv: string[], deps: RuntimeApiDeps): Promise<void> {
   const wantsJson = takeFlag(args, "--json");
   const action = (args.shift() ?? "status").toLowerCase();
   if (!name) throw new CliUsageError("provider name is required", USAGE);
-  if (!["status", "store", "restore"].includes(action)) throw new CliUsageError(`unknown keychain action ${action}`, USAGE);
+  if (!["status", "store", "restore"].includes(action)) throw new CliUsageError(`unknown keychain action ${redactSecretArgs([action])[0]}`, USAGE);
   rejectArgs(args, USAGE);
   if (action === "status") {
     const result = await runtimeRequest<Record<string, unknown>>(`/api/providers/keychain?name=${encodeURIComponent(name)}`, {}, deps);

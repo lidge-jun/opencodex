@@ -13,14 +13,14 @@ const KEYS_PATH = "/api/providers/keys";
 /** Environment, keychain and stored-credential references, which the proxy resolves when it sends. */
 const REFERENCE = /^(?:\$|keychain:|gcp-sa:)/;
 
-interface KeyList { activeId: string | null; enabled: ReadonlySet<string>; paused: ReadonlySet<string> }
+interface KeyList { activeId: string | null; enabled: ReadonlySet<string>; paused: ReadonlySet<string>; labels: ReadonlyMap<string, string> }
 
 /** Why a run exits 1. The text says what is saved now and what to do next. */
 const PROBLEMS = {
   key_paused: "The same key is already stored and paused, so it was not activated and the previous key was kept.",
-  not_active: "Another key is active now. It may have been changed at the same time.",
+  not_active: "The target lists another key as active. It may be the same key under another id, or a change made at the same time.",
   active_unknown: "The new key is stored, but the target did not confirm which key is active.",
-  previous_unknown: "The target could not say which key was active before, so no old key was removed.",
+  previous_unknown: "The new key is active, but the target could not say which key was active before. An old key may still be stored.",
   previous_not_removed: "The new key is active, but the previous key is still stored.",
 } as const;
 
@@ -76,14 +76,17 @@ function keyList(value: unknown, key: string): KeyList {
   if (!Array.isArray(rows)) throw new Error("Invalid API key response");
   const ids = (paused: boolean) => new Set(rows
     .filter(row => (field(row, "disabled") === true) === paused).map(row => keyId(field(row, "id"), key)));
-  return { activeId: active === null ? null : keyId(active, key), enabled: ids(false), paused: ids(true) };
+  const labels = new Map(rows.flatMap(row => {
+    const label = field(row, "label");
+    return typeof label === "string" ? [[keyId(field(row, "id"), key), label] as const] : [];
+  }));
+  return { activeId: active === null ? null : keyId(active, key), enabled: ids(false), paused: ids(true), labels };
 }
 
 /**
- * The provider PATCH refuses keys, so this uses the key pool endpoints. Adding a key usually activates
- * it, but not when the same key is already stored and paused, or stored as a keychain reference. The
- * stored row is therefore activated by id when needed, and the previous key is removed only after a
- * read shows the new one active. A last read covers a change made in between. Other keys stay.
+ * The provider PATCH refuses keys, so this uses the key pool endpoints. Adding a key activates it, except
+ * when the same key is stored and paused. The previous key is removed only after a read shows the new
+ * one active, and a last read covers a change made in between. Other keys stay.
  */
 export async function replaceProviderKey(argv: readonly string[], deps: RuntimeApiDeps): Promise<number> {
   const args = [...argv];
@@ -109,6 +112,7 @@ export async function replaceProviderKey(argv: readonly string[], deps: RuntimeA
   const readBack = () => read().catch(() => null);
 
   const before = await read();
+  const remove = (id: string) => send("DELETE", `${KEYS_PATH}${query}&id=${encodeURIComponent(id)}`);
   let added: unknown;
   try {
     added = await send("POST", KEYS_PATH, { name, key });
@@ -118,21 +122,30 @@ export async function replaceProviderKey(argv: readonly string[], deps: RuntimeA
   }
   const id = keyId(field(added, "id"), key);
   let now = await readBack();
-  if (now && now.activeId !== id && now.enabled.has(id)) {
-    try { await send("PUT", `${KEYS_PATH}/active`, { name, id }); } catch { /* The next read decides. */ }
+  if (now && now.activeId === null && now.enabled.has(id)) {
+    // The key was stored before as a keychain reference. The proxy now uses the piped key, but the row
+    // still holds the reference, which may no longer resolve. Store the row again from the piped key,
+    // which stays in use throughout. Activating the reference instead could lose a working key.
+    const label = now.labels.get(id);
+    try {
+      await remove(id);
+      await send("POST", KEYS_PATH, { name, key, ...(label ? { label } : {}) });
+    } catch { /* The next read decides. */ }
     now = await readBack();
   }
   const previous = before.activeId === id ? null : before.activeId;
   let removed = false;
   if (now?.activeId === id && previous !== null) {
     try {
-      await send("DELETE", `${KEYS_PATH}${query}&id=${encodeURIComponent(previous)}`);
+      await remove(previous);
       removed = true;
     } catch (error) {
       // Already gone is the outcome this step wants.
       removed = error instanceof RuntimeApiError && error.status === 404;
     }
     now = await readBack();
+    // The list is better evidence than the reply, which can be lost after the removal is saved.
+    if (now) removed = !now.enabled.has(previous) && !now.paused.has(previous);
   }
 
   const active = now === null || (now.activeId === null && !now.paused.has(id)) ? null : now.activeId === id;

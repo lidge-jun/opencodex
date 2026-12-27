@@ -344,7 +344,6 @@ State-changing: yes. JSON mode: `payload`.
 | PATCH | `/api/providers` |
 | GET | `/api/providers/keys` |
 | POST | `/api/providers/keys` |
-| PUT | `/api/providers/keys/active` |
 | DELETE | `/api/providers/keys` |
 
 | Flag | Value | Meaning |

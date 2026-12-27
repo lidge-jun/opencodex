@@ -77,9 +77,7 @@ describe("provider/model discovery follows existing handlers", () => {
     // --api-key-stdin replaces the key through the pool endpoints, because the PATCH refuses keys.
     expect(row.routes).toEqual([
       { method: "PATCH", path: "/api/providers" },
-      ...["GET", "POST"].map(method => ({ method, path: "/api/providers/keys" })),
-      { method: "PUT", path: "/api/providers/keys/active" },
-      { method: "DELETE", path: "/api/providers/keys" },
+      ...["GET", "POST", "DELETE"].map(method => ({ method, path: "/api/providers/keys" })),
     ]);
     expect(row.flags.find(flag => flag.name === "--enabled")?.value).toBe("string");
     const calls: Request[] = [];
