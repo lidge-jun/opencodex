@@ -1,18 +1,10 @@
 /** Kiro login identity and persisted evidence entrypoints. */
 import { normalizeKiroCreditPools } from "./quota-types";
-import { createHash } from "node:crypto";
-import type { ProviderAccount } from "../oauth/types";
+import { kiroEvidenceIdentity } from "../oauth/generic-account-health-store";
 import type { ProviderQuota } from "./quota-types";
 import { hydrateAccountQuotaCache, persistAccountQuotaCache } from "./quota/account-cache";
 
-export function kiroEvidenceIdentity(account: ProviderAccount): string {
-  const cred = account.credential;
-  return createHash("sha256").update(JSON.stringify([
-    account.id, account.loginId ?? String(account.addedAt ?? ""),
-    cred.accountId ?? cred.email ?? "", cred.kiro?.profileArn ?? "",
-    cred.kiro?.clientId ?? "",
-  ])).digest("hex");
-}
+export { kiroEvidenceIdentity };
 
 export interface KiroPersistedQuota extends ProviderQuota { identity: string; }
 

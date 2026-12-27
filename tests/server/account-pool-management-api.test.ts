@@ -537,7 +537,7 @@ describe("generic OAuth pool-settings contract (#695)", () => {
       expect(absent.status).toBe(200);
       expect(await absent.json()).toEqual({
         provider: "google-antigravity", kind: "generic", enabled: null, strategy: null,
-        autoSwitchThreshold: null, stickyLimit: null, inert: true,
+        autoSwitchThreshold: null, stickyLimit: null, inert: false,
       });
 
       const put = await fetch(new URL("/api/oauth/accounts/pool", server.url), {
@@ -545,7 +545,7 @@ describe("generic OAuth pool-settings contract (#695)", () => {
         body: JSON.stringify({ provider: "google-antigravity", strategy: "fill-first", autoSwitchThreshold: 90, enabled: true }),
       });
       expect(put.status).toBe(200);
-      expect(await put.json()).toMatchObject({ ok: true, strategy: "fill-first", autoSwitchThreshold: 90, enabled: true, inert: true });
+      expect(await put.json()).toMatchObject({ ok: true, strategy: "fill-first", autoSwitchThreshold: 90, enabled: true, inert: false });
       const saved = JSON.parse(readFileSync(join(testDir, "config.json"), "utf8"));
       expect(saved.providers["google-antigravity"].oauthAccountFailover).toEqual({ enabled: true, strategy: "fill-first", autoSwitchThreshold: 90 });
 
@@ -859,7 +859,7 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
           method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider, strategy }),
         });
         expect(response.status).toBe(400);
-        expect(await response.json()).toMatchObject({ error: "strategy must be one of: quota, round-robin, fill-first, reset-first" });
+        expect(await response.json()).toMatchObject({ error: "strategy must be one of: quota, round-robin, fill-first, reset-first, sticky-cache" });
       }
       expect(loadConfig().providers[provider]?.oauthAccountFailover).toEqual(previous);
     } finally {
@@ -912,6 +912,7 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
         ["openai", "codex", ["strategy", "stickyLimit", "autoSwitchThreshold"]],
         ["anthropic", "anthropic", ["enabled", "strategy", "stickyLimit", "autoSwitchThreshold", "quotaWindow", "routes", "nativeMessages"]],
         ["google-antigravity", "generic", ["enabled", "strategy", "stickyLimit", "autoSwitchThreshold"]],
+        ["deepseek", "api-key", ["strategy", "cacheAffinity"]],
       ] as const) {
         const res = await fetch(new URL(`/api/pool/settings?provider=${provider}`, server.url));
         expect(res.status).toBe(200);
@@ -920,34 +921,37 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
         // An unsupported field is a declared null, not an absence,
         // which is the whole difference between a consolidation and a fourth contract.
         expect(Object.keys(dto).sort()).toEqual([
-          "autoSwitchThreshold", "enabled", "enabledEffective", "inert", "kind", "maxConcurrentPerAccount", "nativeMessages",
-          "provider", "quotaWindow", "routes", "stickyLimit", "strategy", "supported",
+          "accountCircuitStates", "autoSwitchThreshold", "cacheAffinity", "circuitState", "enabled", "enabledEffective",
+          "inert", "kind", "maxConcurrentPerAccount", "nativeMessages", "provider", "quotaWindow", "routes", "stickyLimit",
+          "strategy", "supported",
         ]);
         expect(dto.kind).toBe(kind);
         expect(dto.supported).toEqual([...supported]);
-        // quotaWindow belongs to anthropic alone; the others state null rather than omitting it.
+        expect(dto.circuitState).toBe("closed");
+        // quotaWindow belongs to anthropic alone; cacheAffinity belongs to api-key alone.
         if (kind !== "anthropic") expect(dto.quotaWindow).toBeNull();
+        if (kind !== "api-key") expect(dto.cacheAffinity).toBeNull();
       }
-      // An API-key provider has no pool at all and is refused rather than answered with nulls.
-      expect((await fetch(new URL("/api/pool/settings?provider=deepseek", server.url))).status).toBe(400);
+      // Unknown providers have no pool and are refused rather than answered with nulls.
+      expect((await fetch(new URL("/api/pool/settings?provider=unknown-provider", server.url))).status).toBe(400);
     } finally {
       await server.stop(true);
     }
   });
 
-  test("inert follows pool.kernel for a generic pool and stays false for Codex and Anthropic", async () => {
+  test("inert follows pool.kernel for a generic pool and stays false for Codex, Anthropic and API-key", async () => {
     const read = async (server: ReturnType<typeof startServer>, provider: string) =>
       (await (await fetch(new URL(`/api/pool/settings?provider=${provider}`, server.url))).json() as Record<string, unknown>).inert;
     const legacyGeneric = async (server: ReturnType<typeof startServer>) =>
       (await (await fetch(new URL("/api/oauth/accounts/pool?provider=google-antigravity", server.url))).json() as Record<string, unknown>).inert;
     let server = startServer(0);
     try {
-      // Kernel off: a generic strategy is stored but not consumed, and the unified read must say so
-      // exactly as the legacy per-pool read does.
-      expect(await read(server, "google-antigravity")).toBe(true);
-      expect(await legacyGeneric(server)).toBe(true);
+      // Kernel defaults to active: generic strategies run immediately unless pool.kernel is explicitly false.
+      expect(await read(server, "google-antigravity")).toBe(false);
+      expect(await legacyGeneric(server)).toBe(false);
       expect(await read(server, "openai")).toBe(false);
       expect(await read(server, "anthropic")).toBe(false);
+      expect(await read(server, "deepseek")).toBe(false);
     } finally {
       await server.stop(true);
     }
@@ -967,8 +971,9 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
     saveConfig(config);
     server = startServer(0);
     try {
-      // An explicit false is the same as an unset kernel, and a write answers with the same marker.
+      // Explicit false disables generic pool strategies and reports inert: true on reads and writes.
       expect(await read(server, "google-antigravity")).toBe(true);
+      expect(await legacyGeneric(server)).toBe(true);
       const put = await fetch(new URL("/api/pool/settings", server.url), { method: "PUT", headers: { "content-type": "application/json" },
         body: JSON.stringify({ provider: "google-antigravity", strategy: "round-robin" }) });
       expect(put.status).toBe(200);
