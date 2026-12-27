@@ -535,33 +535,33 @@ describe("descriptor hygiene", () => {
 });
 
 describe("Windows codex.cmd self-overwrite protection (#10128)", () => {
-  test("new codex.cmd template wraps ensure + codex launch in one parenthesized block with scoped marker", () => {
+  test("new codex.cmd template scopes OCX_CODEX_CMD_SHIM=1 to ensure and launches codex at top-level :run_codex", () => {
     const script = buildWindowsCodexShim("C:\\Tools\\codex-real.exe", "C:\\Bun\\bun.exe", "C:\\ocx\\cli.ts", "bundled");
     const ensureBlock = script.slice(script.indexOf(":ensure_ocx"), script.indexOf(":run_codex"));
-    expect(ensureBlock).toContain(":ensure_ocx\r\n(\r\n");
+    expect(ensureBlock).toContain(":ensure_ocx\r\nsetlocal\r\n");
     expect(ensureBlock).toContain('set "OCX_CODEX_CMD_SHIM=1"');
     expect(ensureBlock).toContain('"%OCX_BUN%" "%OCX_CLI%" ensure >nul 2>nul');
-    expect(ensureBlock).toContain("endlocal\r\n\"%OCX_REAL_CODEX%\" %*\r\nexit /b\r\n)\r\n");
+    expect(ensureBlock).toEndWith("endlocal\r\n");
+    expect(ensureBlock).not.toContain('"%OCX_REAL_CODEX%"');
+    expect(script.slice(script.indexOf(":run_codex"))).toBe(':run_codex\r\n"%OCX_REAL_CODEX%" %*\r\n');
     // Scoped strictly to ensure (inside setlocal..endlocal), never leaked to codex.
     expect(ensureBlock.indexOf('set "OCX_CODEX_CMD_SHIM=1"')).toBeGreaterThan(ensureBlock.indexOf("setlocal"));
     expect(ensureBlock.indexOf('set "OCX_CODEX_CMD_SHIM=1"')).toBeLessThan(ensureBlock.indexOf("endlocal"));
   });
 
-  test("codexCommandCanBypass accepts both wrapped and pre-#10128 revision-1 codex.cmd templates", async () => {
+  test("codexCommandCanBypass accepts both current and pre-#10128 revision-1 codex.cmd templates", async () => {
     const { codexCommandCanBypass } = await import("../../src/cli/codex-launch-command");
-    const wrapped = buildWindowsCodexShim("C:\\Tools\\codex-real.exe", "C:\\Bun\\bun.exe", "C:\\ocx\\cli.ts", "process", "C:\\ocx\\service-api-token");
-    const wrappedPath = join(dir, "wrapped-codex.cmd");
-    fs.writeFileSync(wrappedPath, wrapped);
-    expect(codexCommandCanBypass(wrappedPath, process.env, "win32")).toBe(true);
+    const current = buildWindowsCodexShim("C:\\Tools\\codex-real.exe", "C:\\Bun\\bun.exe", "C:\\ocx\\cli.ts", "process", "C:\\ocx\\service-api-token");
+    const currentPath = join(dir, "current-codex.cmd");
+    fs.writeFileSync(currentPath, current);
+    expect(codexCommandCanBypass(currentPath, process.env, "win32")).toBe(true);
 
-    const legacyRev1 = wrapped
-      .replace(":ensure_ocx\r\n(\r\nsetlocal\r\nset \"OCX_CODEX_CMD_SHIM=1\"\r\n", ":ensure_ocx\r\nsetlocal\r\n")
-      .replace("endlocal\r\n\"%OCX_REAL_CODEX%\" %*\r\nexit /b\r\n)\r\n:run_codex", "endlocal\r\n:run_codex");
+    const legacyRev1 = current.replace(":ensure_ocx\r\nsetlocal\r\nset \"OCX_CODEX_CMD_SHIM=1\"\r\n", ":ensure_ocx\r\nsetlocal\r\n");
     const legacyRev1Path = join(dir, "legacy-rev1-codex.cmd");
     fs.writeFileSync(legacyRev1Path, legacyRev1);
     expect(codexCommandCanBypass(legacyRev1Path, process.env, "win32")).toBe(true);
 
-    const tampered = wrapped.replace('if not "%OCX_SHIM_BYPASS%"=="" goto run_codex', "rem bypass removed");
+    const tampered = current.replace('if not "%OCX_SHIM_BYPASS%"=="" goto run_codex', "rem bypass removed");
     const tamperedPath = join(dir, "tampered-codex.cmd");
     fs.writeFileSync(tamperedPath, tampered);
     expect(codexCommandCanBypass(tamperedPath, process.env, "win32")).toBe(false);
