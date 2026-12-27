@@ -80,7 +80,8 @@ function yamlRefusalReason(
   return `${configPath} uses YAML source opencodex cannot patch without risking unrelated comments or formatting, so ${outcome}`;
 }
 import {
-  defaultIntegrationWriterLockSeams, IntegrationWriterLockIOError, withIntegrationWriterLock, type IntegrationWriterLockSeams,
+  defaultIntegrationWriterLockSeams, IntegrationWriterLockBusyError, IntegrationWriterLockIOError, withIntegrationWriterLock,
+  type IntegrationWriterLockSeams,
 } from "./writer-lock";
 import { isMissingPathError } from "../config/atomic-write";
 import { withConfigDirHardeningSettled } from "../config/paths";
@@ -1114,6 +1115,7 @@ async function withClientLocksCreatingDirectory(
   try {
     for (let attempt = 0; ; attempt += 1) {
       let lockedOptions = options;
+      let creatable = true;
       if (needsDirectory()) {
         if (!installed() && options?.revalidate) {
           // The confirmation described an absent home, so it is answered before the home exists. Under the lock an
@@ -1126,17 +1128,19 @@ async function withClientLocksCreatingDirectory(
         for (let path = directory; !existsSync(path) && dirname(path) !== path; path = dirname(path)) created.add(path);
         try {
           io.mkdirp(directory);
-        } catch (error) {
-          return refuse(frozen.clientId, "write_failed", "unsafe", messageOf(error));
+        } catch {
+          // The write may go to a store elsewhere. One that does need this directory fails in its commit, which says why.
+          creatable = false;
         }
       }
       let startOver = false;
       const outcome = await withClientLocks(frozen, () => {
         // While this mutation waited, the client was installed, or another one removed the empty directory.
-        startOver = attempt < MAX_DIRECTORY_RETRIES && needsDirectory();
+        startOver = creatable && needsDirectory();
         return startOver ? refuse(frozen.clientId, "not_installed", "absent", "the config directory is missing") : operation();
       }, lockedOptions, journaledPath);
       if (!startOver) return outcome;
+      if (attempt >= MAX_DIRECTORY_RETRIES) throw new IntegrationWriterLockBusyError(`${target}.lock`);
     }
   } finally {
     for (const path of created) {

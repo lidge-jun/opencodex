@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import "../../src/lib/process-holder-native";
 import { ownerScope, selfStartIdentity } from "../../src/lib/process-holder.mjs";
+import { ZCODE_STORE_SCHEMA_VERSION } from "../../src/clients/config-export/zcode-store";
 import { fileIO } from "../../src/integrations/config-io";
 import { INTEGRATION_CLIENTS, INTEGRATION_CLIENT_IDS, type IntegrationClientId } from "../../src/integrations/registry";
 import { createIntegrationStateStore, type IntegrationStateStore } from "../../src/integrations/store";
@@ -428,6 +429,38 @@ describe("the files a mutation locks", () => {
     expect(attempts).toBe(2);
     expect(readdirSync(dirname(path)).filter(name => name.includes(".lock"))).toEqual([]);
   });
+
+  test("a directory that never stays reports busy instead of writing without the lock", async () => {
+    mkdirSync(INTEGRATION_CLIENTS.pi.detectDir({}, home), { recursive: true });
+    const path = INTEGRATION_CLIENTS.pi.configPath({}, home);
+    const seams = fastSeams({
+      writeFile: async (target, payload, options) => {
+        rmSync(dirname(path), { recursive: true, force: true });
+        await defaultIntegrationWriterLockSeams.writeFile(target, payload, options);
+      },
+    });
+    await expect(applyIntegrationCoordinated(input("pi"), { lockSeams: seams })).rejects.toBeInstanceOf(IntegrationWriterLockBusyError);
+    expect(existsSync(path)).toBe(false);
+    expect(store.readRecords().pi).toBeUndefined();
+  });
+
+  test.skipIf(process.platform === "win32" || process.geteuid?.() === 0)(
+    "ZCode writes an established store although its own config directory cannot be created", async () => {
+      const data = join(home, ".zcode");
+      const storePath = join(root, "shared", "provider_config.json");
+      mkdirSync(data);
+      mkdirSync(dirname(storePath));
+      writeFileSync(storePath, `${JSON.stringify({ schemaVersion: ZCODE_STORE_SCHEMA_VERSION, config: {} })}
+`);
+      chmodSync(data, 0o555);
+      try {
+        const env = { ZCODE_PERSONAL_PROVIDER_CONFIG_FILE: storePath };
+        expect(await applyIntegrationCoordinated(input("zcode", { env }))).toMatchObject({ ok: true, changed: true });
+        expect(readFileSync(storePath, "utf8")).toContain("opencodex");
+      } finally {
+        chmodSync(data, 0o755);
+      }
+    });
 
   test.skipIf(process.platform === "win32" || process.geteuid?.() === 0)(
     "a read-only config directory keeps its answers: a no-op succeeds and a change is refused", async () => {
