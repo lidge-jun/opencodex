@@ -26441,6 +26441,10 @@
 # a patch that upstream has by now
 1	is removed when upstream took it with further changes
 1	is removed, and the ones after it stay
+# a patch that upstream has in part
+1	a file that upstream added with another content is a conflict
+1	a lone carriage return in front of text that looks like a header splits nothing
+1	keeps the rest, whichever files upstream took
 # a pause committed while a refresh waits for its lock
 2	`${provider} refresh re-reads pause under the lock and never calls the IdP`
 # a permanent credential or billing failure
@@ -49856,6 +49860,7 @@
 1	selectForwardHeaders works without override (backward compat)
 # patches
 1	a home directory is a finding in a Rust source and in a patch
+1	the allowance for Rust covers the hunks of Rust files only
 # path binding
 1	normalizes lexical segments without following the recorded path
 1	uses case-insensitive identity only on Windows
@@ -61138,6 +61143,9 @@
 1	a dependency declared in the workspace manifest selects the members
 1	each member is checked, and the workspace manifest is not a crate
 1	its absence is not an error
+# the notices
+1	a license name can hold every character of a path here
+1	rows below a deeper heading of a crate keep the name of the crate
 # the observed-window map evicts the least recently observed row
 1	a continuously observed scope survives 64 newcomers
 1	an abandoned row is the one that goes
@@ -61511,6 +61519,11 @@
 1	the hub role never syncs its host's client configs on start
 1	the port reaches the sync
 1	the shared sync predicate has the same absent-means-on semantics
+# the state of this repository
+1	a commit made while an import runs is not undone
+1	a conflict elsewhere stops add and import before they write anything
+1	a made-up key is accepted by importing the recorded commit again
+1	export leaves no temporary files, and a failed write leaves the old lock whole
 # the state one verified answer names
 1	on only with a proof bound to this nonce, key and link; anything else is off
 # the static job
@@ -63933,6 +63946,11 @@
 7	%s
 1	a list that is no longer protected is not accepted
 7	a requested reader: %s
+# what family:add takes
+1	a #[path] in an inline module starts from the folder of that module
+1	a Rust file from outside the crate, once the files it reads are named as well
+1	an executable file with its folder, and not alone
+1	not a file that the scripts write
 # when it runs
 1	a failure is logged once, stays visible and is not tried again by the next append
 1	a list of installs that cannot be trusted stops it as well
