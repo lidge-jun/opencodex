@@ -3490,6 +3490,7 @@
 1	a live snapshot token without the process capability grants no policy authority
 1	a live task allowance change refreshes both spent and unspent cached state
 1	a live tunnel whose argv cannot be read is not taken as gone
+1	a live unrelated PID with a mismatched startId survives recovery
 1	a live worker PID remains active after the legacy stale window
 1	a loaded launchd job without a process still blocks the update restart
 1	a loaded move receipt protects the completed source outside the load window
@@ -3507,6 +3508,7 @@
 1	a lock directory inside the real OpenCodex home is refused under test before anything is created
 1	a lock is cleared when its owner is gone or its PID names another process
 1	a lock that records its owner's identity is not evicted by age while that owner lives
+1	a lock-unsupported home records a real managed child privately and leaves other owners untouched
 1	a locked coordinator returns the exact typed busy outcome
 1	a log created, rotated or replaced after the mark is read from its start
 1	a login registration for another app cannot credit the observed supervisor
@@ -4016,6 +4018,7 @@
 1	a refused helper gives back only its seed and preserves a pending parent booking
 3	a refused image_gen iteration stops and meters usage: %j
 1	a refused or reparse prefix-local Node is not treated as absent for PATH fallback
+1	a refused proxy cannot reap live children and a post-SIGKILL restart reaps every managed child
 1	a refused rename elsewhere, and any other error on Windows, is not retried
 1	a refused replay owner never reaches the link observer, while the owner does
 1	a refused reporter cannot abandon a seed that already started
@@ -4023,6 +4026,7 @@
 1	a refused second stop after wrapper cleanup says the proxy is unsupervised and starts nothing
 1	a refused service restart reports the service's own reason, not its log path
 1	a refused signal stop can reschedule a canceled recycle after disconnect recovery
+1	a refused spend lock cannot sweep and a corrupt registry prevents managed launches
 1	a refused stop keeps the proxy serving and never reports a completed restart
 1	a refused task budget removes only the runtime worker notice
 1	a refused tracked stop leaves the wrappers that supervise the proxy in place
@@ -4989,6 +4993,7 @@
 1	an existing snapshot is kept even after the config legitimately changes
 1	an existingCall join reaches the upstream as the caller in Pool mode
 1	an exit that never arrives settles within the bound and says so
+1	an exit while a second listener owns the lease cannot overwrite a replacement registry
 1	an exit whose stderr cannot be read still reaches the reducer
 4	an exited recorded owner goes through the journal and PID fences after %s
 1	an expired lease with a queued waiter is counted out without admitting the waiter
@@ -8270,6 +8275,7 @@
 4	no limit headers for: %s
 1	no lineage signal: a new chat never starts a history
 1	no live-config writer calls saveConfig directly
+1	no lock or disabled recovery leaves legacy SSH records and processes untouched
 1	no production module outside the inventory calls a history mutator inline
 1	no refusal is reported when the owner is absent or live, the observation fails, or only its time ran out
 1	no resend without send budget, for a failure after connect, or after a client abort (original error kept)
@@ -9582,8 +9588,10 @@
 1	replacement admission failure is reported separately from no eligible account
 1	replacement clears uncertainty provenance, without reviving credit authority
 1	replacement defers a pending certificate still published by a live owner
+1	replacement during registration kills the new handle and blocks further launches
 1	replacement registration after client cleanup is preserved before normal scheduler stop
 1	replacing a provider credential rechecks its quota before any paid fallback
+1	replacing a registry between observation and signal protects its live target
 1	replacing an alias with a non-alias removes only its matching generated label
 1	replacing an environment-backed secret fences the old response
 1	replay boundary: ordinary buffered native Chat error retains its existing failure status
@@ -56966,6 +56974,8 @@
 1	preserves OpenCode Go session affinity across key rotation
 1	re-applies xAI cache affinity without OAuth CLI headers after key rotation
 # rotated Codex credential under config lock contention
+2	`a refused forced refresh settles only after repair or takeover (takeover=${takeover})`
+2	`refresh admission surfaces ${code} without waiting for contention`
 1	a busy publication fence is retried without blocking the event loop
 1	a cancelled caller stops waiting while the commit lands
 1	a conflict after every caller has left is handled and frees the grant
@@ -56973,9 +56983,11 @@
 1	a lock held by another process does not cost the rotated token
 1	a lock held for 20 seconds is waited out inside the normal budget
 1	a login that lands during the wait is not overwritten
+1	a refused post-exchange fence keeps the successor and never resends the spent grant
 1	a rotated refresh token is stored once the busy lock is released
 1	accounts refreshing behind one held lock all keep their successors
 1	callers time out, the spent token is never resent, and the commit still lands
+1	refresh admission still waits for actual writer-fence contention
 1	the request and save budgets fit into the life of the grant lock
 # rotated-JWT plan reconciliation across propagated aliases (#2892 gap 3)
 1	a plan-changing rotated JWT reconciles the alias, not just the refresh owner
@@ -65734,12 +65746,15 @@
 1	permissions: dir 0700, file 0600
 1	the real home is refused under test
 # writer epoch
+1	NOTADB still permits auth saves and spend replacement under the lease
+4	`lease claim refuses a successor above the maximum epoch from ${source}`
 1	a damaged config mutation database does not stop a server from starting
 1	a damaged or hand-edited descriptor does not stop the real holder
 1	a new home records its first epoch, so a lost lock file does not repeat it
 1	a published successor refuses config and spend writes before anything changes
 1	a reset credit reservation is refused when the home was taken over just before its transaction
 1	a rotated Codex token waiting to be saved ends when the home was taken over
+1	a rotated token retry refuses a nonbusy fence open failure and can save after repair
 1	a server that slept through a takeover cannot write when it wakes
 1	a start that cannot publish its epoch fails and gives the lock back
 1	a takeover during spend journal compaction keeps the new owner's journal
@@ -65749,7 +65764,9 @@
 1	a takeover while codex-accounts.json is being written stops it before the file is replaced
 1	a write-ahead log does not let a takeover pass a held check
 1	an epoch committed to a write-ahead log is seen although the database file did not change
+1	auth rename refuses a fence read error after the initial authority check
 1	no takeover can publish its epoch between the last check and the rename
+1	spend replacement refuses a nonbusy fence open failure immediately before rename
 # writing the provider store the client reads
 1	a block applied before the client moved keeps the operation on that file
 1	a catalog refresh updates the store rather than reporting nothing to do

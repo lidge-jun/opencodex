@@ -1,20 +1,25 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import * as childProcess from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyDesktopFirstParty } from "../../src/claude/desktop-first-party";
 import { startConnectProxy } from "../../src/claude/intercept/connect-proxy";
 import { claudeInterceptCaCertPath, ensureLocalInterceptCa } from "../../src/claude/intercept/local-ca";
 import { ensureClaudeInterceptProxyToken } from "../../src/claude/intercept/proxy-auth";
-import { startClaudeIntercept } from "../../src/claude/intercept/runtime";
-import { remoteTunnelsPidFilePath } from "../../src/claude/remote-tunnel";
+import { getClaudeInterceptState } from "../../src/claude/intercept/runtime";
+import { getClaudeRemoteTunnelSupervisor } from "../../src/claude/remote-tunnel";
 import {
   collectClaudeFirstPartyDoctorReport,
   renderClaudeFirstPartyDoctorLines,
 } from "../../src/cli/claude-first-party-doctor";
+import { saveConfig } from "../../src/config";
 import { flushConfigDirHardeningAndReaps } from "../../src/config/paths";
+import { startServer } from "../../src/server";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { INTERNAL_DEADLINE_MS, SPAWN_BUDGET_MS } from "../helpers/test-budget";
 
 let root = "";
 let claudeDir = "";
@@ -74,34 +79,45 @@ test("doctor skips an unavailable default intercept port and probes only a valid
 
 test("healthy live intercept, applied settings.json, and healthy SSH remote host report ok with no hints", async () => {
   const previousClaude = process.env.CLAUDE_CONFIG_DIR;
-  process.env.CLAUDE_CONFIG_DIR = claudeDir;
+  const previousHome = process.env.OPENCODEX_HOME;
   const config = baseConfig({
     claudeCode: {
       enabled: true,
       cliFirstParty: true,
       desktopMode: "first-party",
+      intercept: { port: 10200, picker: false },
       remoteHosts: [{ host: "gpu-box", remotePort: 10200, enabled: true }],
     },
   });
-  let handle: Awaited<ReturnType<typeof startClaudeIntercept>> = null;
+  // Substitute only the SSH executable. The server owns the real child and both listeners.
+  const spawn = childProcess.spawn;
+  let sshPid: number | undefined;
+  const ssh = spyOn(childProcess, "spawn").mockImplementation((...args) => {
+    if (args[0] !== "ssh") return spawn(...args);
+    const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], args[2]);
+    sshPid = child.pid;
+    return child;
+  });
+  let server: ReturnType<typeof startServer> | undefined;
+  process.env.OPENCODEX_HOME = root;
+  process.env.CLAUDE_CONFIG_DIR = claudeDir;
   try {
-    handle = await startClaudeIntercept({
-      config,
-      publicPort: 10100,
-      configDir: root,
-      pickerPlatform: "linux",
-      startProxy: (_port, opts) => startConnectProxy(0, opts),
-      dispatch: async () => new Response("ok"),
+    saveConfig(config);
+    server = startServer(0, {
+      startClaudeInterceptProxy: (_port, opts) => startConnectProxy(0, opts),
+      inspectNativeCodexOwnership: () => ({ ownership: "owned", reason: "isolated test home" }),
     });
-    expect(handle).not.toBeNull();
-    config.claudeCode!.intercept = { port: handle!.proxyPort };
+    const deadline = Date.now() + INTERNAL_DEADLINE_MS;
+    while (!sshPid && Date.now() < deadline) await Bun.sleep(10);
+    expect(sshPid).toBeGreaterThan(1);
+    expect(getClaudeRemoteTunnelSupervisor()?.hostStatus("gpu-box")?.pid).toBe(sshPid);
+    expect(existsSync(join(root, "claude-intercept", "remote-tunnels.json"))).toBe(false);
+    const registry = readFileSync(join(root, "owned-processes.json"), "utf8");
+    expect(registry).toContain("claude:" + createHash("sha256").update("gpu-box").digest("hex"));
+    expect(registry).not.toContain("gpu-box");
+    config.claudeCode!.intercept!.port = getClaudeInterceptState()!.proxyPort;
     const applied = applyDesktopFirstParty(config, { opencodexConfigDir: root, claudeConfigDir: claudeDir });
     expect(applied.ok).toBe(true);
-
-    // Record live PID (current process) for tunnel liveness.
-    writeFileSync(remoteTunnelsPidFilePath(root), JSON.stringify([
-      { host: "gpu-box", pid: process.pid, remotePort: 10200, localProxyPort: handle!.proxyPort, startedAt: "2026-12-07T00:00:00Z" },
-    ]));
 
     const report = await collectClaudeFirstPartyDoctorReport(config, {
       configDir: root,
@@ -130,19 +146,34 @@ test("healthy live intercept, applied settings.json, and healthy SSH remote host
     expect(report.settings.noProxyCoversLoopback).toBe(true);
     expect(report.settings.level).toBe("ok");
     expect(report.remoteHosts).toHaveLength(1);
-    expect(report.remoteHosts[0]!.level).toBe("ok");
+    expect(report.remoteHosts[0]).toMatchObject({ level: "ok", tunnelAlive: true, tunnelPid: sshPid });
     expect(report.hints).toEqual([]);
 
     const lines = renderClaudeFirstPartyDoctorLines(report);
     expect(lines.some(line => line.includes("CONNECT proxy"))).toBe(true);
     expect(lines.some(line => line.includes("settings.json"))).toBe(true);
     expect(lines.some(line => line.includes("gpu-box"))).toBe(true);
+    await server.stop(true);
+    server = undefined;
+    expect(getClaudeRemoteTunnelSupervisor()).toBeNull();
+    expect(JSON.parse(readFileSync(join(root, "owned-processes.json"), "utf8")).children).toEqual([]);
+    const stopped = await collectClaudeFirstPartyDoctorReport(config, {
+      configDir: root, claudeConfigDir: claudeDir, platform: "linux",
+      inspectRemote: async ({ host }) => ({ ok: false, host, reason: "ssh_failed", message: "offline" }),
+    });
+    expect(stopped.remoteHosts[0]).toMatchObject({ tunnelAlive: false, tunnelPid: null });
   } finally {
-    await handle?.stop();
-    if (previousClaude === undefined) delete process.env.CLAUDE_CONFIG_DIR;
-    else process.env.CLAUDE_CONFIG_DIR = previousClaude;
+    try {
+      await server?.stop(true);
+    } finally {
+      ssh.mockRestore();
+      if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = previousHome;
+      if (previousClaude === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = previousClaude;
+    }
   }
-});
+}, SPAWN_BUDGET_MS);
 
 test("stale settings.json reports exact token, port, and NO_PROXY loopback drift with remediation", async () => {
   ensureLocalInterceptCa(root);
@@ -213,6 +244,12 @@ test("remote host drift, unreachable forward, dead tunnel, and picker CA untrust
     },
   });
 
+  // A valid-looking legacy record for a live, unrelated process carries no authority.
+  mkdirSync(join(root, "claude-intercept"), { recursive: true });
+  writeFileSync(join(root, "claude-intercept", "remote-tunnels.json"), JSON.stringify([
+    { host: "gpu-a", pid: process.pid, remotePort: 10200, localProxyPort: 10200, startedAt: new Date().toISOString() },
+  ]));
+
   const report = await collectClaudeFirstPartyDoctorReport(config, {
     configDir: root,
     claudeConfigDir: claudeDir,
@@ -244,6 +281,8 @@ test("remote host drift, unreachable forward, dead tunnel, and picker CA untrust
   expect(report.remoteHosts).toHaveLength(2);
   const hostA = report.remoteHosts.find(item => item.host === "gpu-a")!;
   expect(hostA.level).toBe("warn");
+  expect(hostA).toMatchObject({ tunnelAlive: false, tunnelPid: null });
+  expect(hostA.detail).toContain("local tunnel stopped");
   expect(hostA.detail).toContain("CA drift");
   expect(hostA.detail).toContain("forward unreachable");
   expect(hostA.hint).toContain("ocx claude remote add gpu-a");

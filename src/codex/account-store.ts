@@ -17,7 +17,10 @@ import {
   loadConfig,
   withConfigMutationLockSync,
 } from "../config";
-import { assertWriterEpoch, isWriterSuperseded } from "../runtime/home-lease";
+import { configGenerationFailureReason } from "../config/mutation-lock";
+import {
+  assertWriterEpoch, HomeLeaseError, homeLeaseSnapshot, isWriterSuperseded, WriterFenceBusyError, WriterFenceUnavailableError,
+} from "../runtime/home-lease";
 import { notifyCodexStoreLoaded } from "../lib/decision-quota-sink";
 import { didRunOptionalShutdownHooks } from "../lib/optional-shutdown-hooks";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
@@ -769,6 +772,7 @@ export function isTerminalCodexPoolRefreshFailure(error: unknown): boolean {
 }
 
 function isOperationalCodexPoolRefreshFailure(error: unknown): boolean {
+  if (error instanceof HomeLeaseError || error instanceof ConfigMutationLockError) return true;
   if (error instanceof CodexPoolRefreshCooldownError) return true;
   if (error instanceof CodexCredentialRefreshBusyError) return true;
   if (error instanceof CodexCredentialRefreshStaleError) return true;
@@ -795,7 +799,8 @@ function withCredentialMutationLockSync<T>(fn: () => T): T {
     // Only COMMIT can fail after the callback returned. The store's atomic rename has already
     // published by then, so reporting a failure would send the caller to refresh a stored credential.
     if (finished[0]) return finished[0].value;
-    // Not contention: another process owns the home now, so a waiting commit must end instead of retrying.
+    // A nonbusy fence failure must reach the caller. Retrying it as config contention can loop forever.
+    if (error instanceof ConfigMutationLockError && error.cause instanceof WriterFenceUnavailableError) throw error;
     if (error instanceof ConfigMutationLockError && !isWriterSuperseded(error)) throw new CodexCredentialRefreshLockTimeoutError();
     throw error;
   }
@@ -908,6 +913,9 @@ interface RefreshFlight {
   committing: boolean;
   /** The commit outlasted its wait budget. New callers fail at once instead of piling up behind it. */
   overdue: boolean;
+  /** A failed fence check ends this round of waits, without ending the guarded commit. */
+  refusal?: PromiseWithResolvers<never>;
+  fenceFailure?: ConfigMutationLockError;
 }
 const refreshLocks = new Map<string, RefreshFlight>();
 
@@ -1036,6 +1044,7 @@ export async function withCodexRefreshFileLock<T>(lockKey: string, signal: Abort
         try { releaseCodexRefreshFileLock(path, failedFd); } catch { /* Preserve admission failure. */ }
       }
       if (!(err instanceof ConfigMutationLockError)) throw err;
+      if (!(err.cause instanceof WriterFenceBusyError) && configGenerationFailureReason(err) !== "busy") throw err;
     }
     if (fd != null) break;
     if (Date.now() >= deadline) throw new CodexCredentialRefreshLockTimeoutError();
@@ -1100,6 +1109,7 @@ type ForcedRefreshFence = {
   rejectedAccessToken: string;
   /** Somebody settles a claim on this refresh's outcome. */
   reportsOutcome?: boolean;
+  refuseWait(error: unknown): void;
 };
 
 /** True once the stored credential has moved off the generation the 401 belongs to. */
@@ -1226,12 +1236,14 @@ export async function forceRefreshCodexPoolToken(
     throw error;
   }
   const forcedRefreshSettled = trackForcedRefresh(id);
+  const refusal = Promise.withResolvers<never>();
   const completion = resolveCodexToken(
     id,
     {
       rejectedGeneration: options.rejectedGeneration,
       rejectedAccessToken: options.rejectedAccessToken,
       reportsOutcome: options.onSettled !== undefined,
+      refuseWait: refusal.reject,
     },
     // Deliberately no caller signal: the flight is shared and this settlement speaks for
     // the credential, not for whoever happened to be waiting.
@@ -1263,7 +1275,7 @@ export async function forceRefreshCodexPoolToken(
       settle({ kind: "failed", error });
     },
   ).finally(forcedRefreshSettled);
-  const result = await awaitRefresh(completion, options.signal);
+  const result = await awaitRefresh(Promise.race([completion, refusal.promise]), options.signal);
   const provenance = classify(result);
   const rotated = result.accessToken !== options.rejectedAccessToken;
   return {
@@ -1377,7 +1389,15 @@ async function resolveCodexToken(
   }
 
   // A forced caller's deadline belongs outside its settlement, which must report the real outcome.
-  const awaitShared: typeof awaitRefresh = forced === undefined ? awaitRefresh : awaitOwnCancellation;
+  const awaitShared = (owner: RefreshFlight, work: Promise<CodexRefreshResult>) => {
+    const refusal = owner.refusal ??= Promise.withResolvers<never>();
+    if (forced) {
+      // A recovery claim settles on the eventual generation, even if this request is refused.
+      refusal.promise.catch(forced.refuseWait);
+      return work;
+    }
+    return awaitRefresh(Promise.race([work, refusal.promise]), callerSignal, wait);
+  };
   const existing = refreshLocks.get(refreshGrantFingerprint);
   if (existing) {
     if (!existing.committing && Date.now() - existing.startedAt > CODEX_REFRESH_FLIGHT_STALE_MS) {
@@ -1387,12 +1407,12 @@ async function resolveCodexToken(
       existing.joiners.set(id, record.generation);
       // A caller that settles a recovery claim still needs the real outcome. There is one claim per
       // account, so these cannot accumulate.
-      if (existing.overdue && !forced?.reportsOutcome) throw new CodexCredentialRefreshLockTimeoutError();
-      let refreshed = await awaitShared(existing.stored, callerSignal, wait);
+      if (existing.overdue && !forced?.reportsOutcome) throw existing.fenceFailure ?? new CodexCredentialRefreshLockTimeoutError();
+      let refreshed = await awaitShared(existing, existing.stored);
       if (id !== existing.ownerId && refreshed.credential && refreshed.resolvedGrantFingerprint === refreshGrantFingerprint
         && !refreshed.propagatedAliases?.some(alias => alias.id === id)) {
         // Joined too late for that write; the flight stores a copy for this account before it ends.
-        refreshed = await awaitShared(existing.promise, callerSignal, wait);
+        refreshed = await awaitShared(existing, existing.promise);
       }
       const current = readCodexAccountRecord(id);
       const currentCred = current?.deletedAt == null ? current?.credential : undefined;
@@ -1530,16 +1550,31 @@ async function resolveCodexToken(
   const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(CODEX_REFRESH_FLIGHT_CEILING_MS)]);
   const joiners = new Map<string, number>();
   const flight = { ownerId: id, startedAt: Date.now(), abort, joiners, committing: false, overdue: false } as RefreshFlight;
-  const commitForFlight = <T>(attempt: () => T): Promise<T> => {
+  const flightHome = getConfigDir();
+  const flightEpoch = homeLeaseSnapshot(flightHome).writerEpoch;
+  const commitForFlight = <T>(attempt: () => T, mode: "copy" | "rotated" = "copy"): Promise<T> => {
     flight.committing = true;
     return commitWhenUnlocked(
       () => {
+        if (flightHome !== getConfigDir() || flightEpoch !== homeLeaseSnapshot(flightHome).writerEpoch) {
+          throw new HomeLeaseError("HOME_LEASE_STALE_EPOCH", "The refresh no longer owns this home.");
+        }
         const result = attempt();
+        delete flight.fenceFailure;
         // Stored: from this instant new callers may wait for this flight again.
         flight.overdue = false;
         return result;
       },
-      error => error instanceof CodexCredentialRefreshLockTimeoutError,
+      error => {
+        if (error instanceof CodexCredentialRefreshLockTimeoutError) return true;
+        if (mode !== "rotated" || !(error instanceof ConfigMutationLockError) || !(error.cause instanceof WriterFenceUnavailableError)) return false;
+        // The only copy of the successor is in this closure. Keep both grant locks and retry
+        // the generation-checked save with backoff. Never issue another token exchange.
+        flight.fenceFailure = error;
+        flight.refusal?.reject(error);
+        delete flight.refusal;
+        return true;
+      },
       () => { flight.overdue = true; },
     );
   };
@@ -1665,6 +1700,7 @@ async function resolveCodexToken(
     // keeps the grant's file lock and map entry, and no other caller sends the spent token.
     const commit = await commitForFlight(
       () => commitRefreshedCodexCredentialWithAliases(id, startGeneration, updated, { joiners, fenceWaitMs: 0 }),
+      "rotated",
     );
     if (!commit.committed) {
       throw new CodexCredentialGenerationConflictError();
@@ -1712,7 +1748,10 @@ async function resolveCodexToken(
       resolveStored(result);
       let adopted: { id: string; generation: number }[];
       try {
-        adopted = await commitForFlight(() => adoptRefreshedCredentialForJoiners(refreshGrantFingerprint, credential, waiting));
+        adopted = await commitForFlight(
+          () => adoptRefreshedCredentialForJoiners(refreshGrantFingerprint, credential, waiting),
+          result.selfRefreshed ? "rotated" : "copy",
+        );
       } catch {
         // The refresh itself is stored; a failed copy must not turn it into a failure.
         console.warn("[codex-auth] a refreshed Codex credential could not be stored for a joined account");
@@ -1777,7 +1816,7 @@ async function resolveCodexToken(
   // The owner waits under its own cancellation too: the flight it opened is already
   // registered, so a joiner that arrives after this caller walks away still receives
   // the committed result.
-  const result = await awaitShared(stored, callerSignal, wait);
+  const result = await awaitShared(flight, stored);
   return {
     accessToken: result.accessToken,
     chatgptAccountId: result.chatgptAccountId,

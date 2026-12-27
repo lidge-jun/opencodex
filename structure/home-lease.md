@@ -42,11 +42,19 @@ still running, by PID and start identity in the same PID space, the free lock pr
 is refused. An unused PID, a PID that belongs to another process, or a holder that cannot be observed (a
 crashed container, another machine) does not block the start.
 
-The new `writer_epoch` is one above both the recorded one and the fence. The fence is the
+The new `writer_epoch` is one above both the recorded one and the fence. The largest valid epoch is
+`2 ** 48 - 1`. A claim above it fails with `HOME_LEASE_UNAVAILABLE` before publication, including
+a claim on a home without locks or with a damaged fence database. The fence is the
 `home_writer_epoch` table (`singleton`, `value`) in `config-mutation.sqlite`. It exists because nobody but
 the holder can read `home-lease.sqlite`. It is raised first, so a crash in between skips an epoch and
-never reuses one. A start that cannot raise it fails and gives the lock back. Only a `config-mutation.sqlite` too damaged to
-read is passed over, because it refuses every config write by itself. Every engine must raise the fence as well as its own record.
+never reuses one. A start that cannot raise it fails and gives the lock back. SQLite's `SQLITE_NOTADB` result preserves legacy startup, OAuth saves and spend compaction beside
+a damaged database. Other nonbusy open and read failures on a lock-capable home refuse the write
+with `HOME_LEASE_UNAVAILABLE`. Admission to a token refresh waits only for contention. A failed
+fence check before admission stops the exchange. If upstream has already rotated the grant, the
+caller receives the refusal through the config mutation error. The refresh retains the successor
+in memory and holds the grant lock while retrying the generation-checked save with backoff. A
+changed home, lease epoch or credential generation ends that attempt. The [account store](providers/openai-accounts.md)
+defines refresh settlement and the limits of in-memory recovery. Every engine raises both the fence and its own record.
 
 Authoritative writes check the epoch right before they commit. A higher fence, or a descriptor that names
 another process with a higher epoch, refuses the write, and the process stays refused until it restarts.
@@ -66,6 +74,36 @@ honors that lock. `usage.jsonl` and the caches are not fenced.
 A new store calls `assertWriterEpoch()`, passing its open transaction if it writes to
 `config-mutation.sqlite`, or `holdWriterEpoch()` around a rename.
 
+## Managed children
+
+`src/runtime/owned-processes.ts` starts recovery synchronously after the server takes **both** locks.
+Listeners in the same process share one registry. A failed start and the last listener's shutdown
+detach it before releasing the locks. A CLI lease, an unavailable lock or a refused start never
+authorizes a sweep.
+
+The server registers Home SSH tunnels (`src/link/supervisor.ts`), Claude reverse tunnels, and managed
+CLI and ACP leaders (including `src/adapters/acp-core/process.ts`) in `owned-processes.json`.
+This private, atomically replaced coordination file has schema 1 and a `children` array. Records carry
+the kind, optional tunnel key, home id, engine, epoch, PID space, boot id, owner PID and start identity,
+and child PID and start identity. They contain no command arguments or credentials. Normal exit removes
+the exact entry. A changed file, a later lease or a late callback cannot authorize a replacement.
+
+The OS creates a process before it gives the caller a PID. A crash between that operation and synchronous
+registration can leave an unrecorded process. Recovery covers durably registered leaders. Before returning
+a managed child to its caller, the server records its identity and syncs the temporary file. If publication
+fails it immediately kills the new child by its handle and suspends launches.
+
+Recovery enumerates the file even for removed links. It requires the same home, a previous epoch, a dead
+owner, the same PID space and exact OS creation identity. It checks the lease and the persisted record
+again before signalling. Linux binds a pidfd, Windows checks creation time and account on the terminating
+handle, and macOS rechecks creation time immediately before delivery. A recycled PID is never sufficient.
+Normal shutdown retains the adapters' process-tree cleanup. Recovery never guesses a process group from
+a dead leader. Unconfirmed cleanup suspends managed launches until restart and preserves unresolved
+records. Setting `OPENCODEX_DISABLE_ORPHAN_CLEANUP=1` skips startup signalling while keeping tracking
+and normal shutdown. Standalone client tunnels have their own adoption lifecycle.
+
+`tests/lib/owned-processes.test.ts` exercises crash recovery and refusal with real processes.
+
 ## CLI commands
 
 `src/cli/index.ts` calls `enableCliHomeLease()`. From then on each config or credential write outside a
@@ -79,6 +117,14 @@ A direct write is refused when another engine holds the home, or when the holder
 five seconds.
 
 ## Filesystems that cannot lock
+
+On a home where SQLite reports unsupported locks, managed launches still require synchronous
+durable registration. Each server uses a private `owned-processes-<digest>.json` file, keyed by
+its PID space, PID, creation identity, boot and writer epoch. It never sweeps a shared registry
+or another owner's file. Normal exit removes the exact child record and the last exit removes
+that owner's file. A crash can leave both the file and live children for manual inspection.
+A later start, even one with locks, does not sweep those private files. A busy lock never selects
+this mode.
 
 Some network filesystems refuse the lock call itself (`SQLITE_IOERR_LOCK` and its siblings). The server
 then starts with a warning, unless the descriptor names a server the OS shows running on this machine.

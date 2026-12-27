@@ -596,6 +596,21 @@ if the variable is later removed):
 
 `ocx config set telemetry` and `ocx config unset telemetry` are refused for all callers, and `ocx config import` ignores any imported `telemetry` block for every caller and preserves persisted `telemetry` state unchanged. Use `ocx telemetry enable` (requires an interactive human TTY; prints the disclosure block and confirmation prompt, or exits non-zero with `agent_consent_required` / `tty_required`), `ocx telemetry disable`, `ocx telemetry status [--json]`, or the dashboard **Proxy details** toggle instead. See [Telemetry and Privacy](/guides/telemetry/) for the full payload schema and retention policy.
 
+## Child process recovery
+
+When the proxy restarts after a crash, it checks for SSH tunnels and CLI or ACP processes
+left by an earlier server in the same OpenCodex home. It stops a process only after verifying
+its identity. If recovery is uncertain, the proxy suspends new managed launches. Check
+`owned-processes.json` and the running processes before restarting.
+
+If your filesystem cannot lock the home, the proxy still launches managed children and
+tracks them in a separate `owned-processes-<digest>.json` file for each server. It skips
+automatic recovery of those processes. After a crash, check for leftover processes manually.
+
+To skip automatic cleanup, set `OPENCODEX_DISABLE_ORPHAN_CLEANUP=1` in the server environment
+before starting the proxy. Child tracking and normal shutdown stay active. Unset the variable
+and restart to resume cleanup.
+
 ## Storage cleanup
 
 `storageCleanupPolicy` is disabled by default. When enabled, it runs on `startup`, `daily`, `weekly`,

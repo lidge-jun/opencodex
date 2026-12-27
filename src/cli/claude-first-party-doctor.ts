@@ -25,7 +25,7 @@ import {
 } from "../claude/intercept/settings";
 import { noProxyCoversLoopback } from "../claude/intercept/settings-no-proxy";
 import { inspectRemoteHost, type InspectRemoteHostOptions, type RemoteInspectionResult } from "../claude/remote-provision";
-import { readRemoteTunnelPids } from "../claude/remote-tunnel";
+import { readClaudeRemoteTunnelPid } from "../claude/remote-tunnel";
 import { getConfigDir } from "../config/paths";
 import type { OcxConfig } from "../types";
 
@@ -97,17 +97,6 @@ export interface ClaudeFirstPartyDoctorDeps {
   inspectRemote?: (options: InspectRemoteHostOptions) => Promise<RemoteInspectionResult>;
   inspectPickerTrustOverride?: () => Promise<PickerTrustState | "not_configured">;
   pickerSecurity?: SecurityRunner;
-  isPidAlive?: (pid: number) => boolean;
-}
-
-function defaultIsPidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 1) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
 }
 
 /**
@@ -215,7 +204,6 @@ export async function collectClaudeFirstPartyDoctorReport(
   const claudeDir = deps.claudeConfigDir ?? claudeConfigDir();
   const platform = deps.platform ?? process.platform;
   const hostEnv = deps.hostEnv ?? process.env;
-  const isPidAlive = deps.isPidAlive ?? defaultIsPidAlive;
 
   const configured = claudeInterceptConfigured(config);
   const linkedChild = isLinkedChildConfig(config);
@@ -374,16 +362,13 @@ export async function collectClaudeFirstPartyDoctorReport(
   }
 
   // 4) Configured SSH remote hosts (`claudeCode.remoteHosts`).
-  const pidRecords = readRemoteTunnelPids(configDir);
-  const pidByHost = new Map(pidRecords.map(rec => [rec.host, rec]));
   const inspectRemoteFn = deps.inspectRemote ?? inspectRemoteHost;
   const configuredRemotes = Array.isArray(config.claudeCode?.remoteHosts) ? config.claudeCode.remoteHosts : [];
   const remoteHosts: ClaudeRemoteHostDoctorCheck[] = [];
 
   for (const item of configuredRemotes) {
-    const pidRec = pidByHost.get(item.host);
-    const tunnelPid = pidRec?.pid ?? null;
-    const tunnelAlive = tunnelPid !== null && isPidAlive(tunnelPid);
+    const tunnelPid = readClaudeRemoteTunnelPid(configDir, item.host);
+    const tunnelAlive = tunnelPid !== null;
     const enabled = item.enabled !== false;
 
     let remoteProbe: RemoteInspectionResult | null = null;
