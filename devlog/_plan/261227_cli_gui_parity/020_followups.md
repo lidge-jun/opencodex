@@ -13,22 +13,8 @@ No dedicated `ocx` option sends these fields or routes to the running proxy. Mos
 | `PUT /api/settings` | `compactionRecovery` | compaction and retention | 2026-12-27 | `ocx config set` |
 | `PUT /api/settings` | `expectedCompactionRecoveryRevision` | compaction and retention | 2026-12-27 | Not needed outside the request |
 | `PUT /api/settings` | `reasoningRetention` | compaction and retention | 2026-12-27 | `ocx config set` |
-| `PATCH /api/providers` | `project` | provider connection | 2026-12-27 | `ocx provider apply` |
-| `PATCH /api/providers` | `location` | provider connection | 2026-12-27 | `ocx provider apply` |
-| `PATCH /api/providers` | `apiKey` | provider connection | 2026-12-27 | `ocx provider add <name> --live --force --api-key` |
-| `PATCH /api/providers` | `preserveResponsesReasoningContent` | provider behavior | 2026-12-27 | `ocx provider apply` |
-| `PATCH /api/providers` | `transientRetryOn5xx` | provider behavior | 2026-12-27 | `ocx provider apply` |
-| `PATCH /api/providers` | `codexDaybreakModel` | provider behavior | 2026-12-27 | `ocx provider apply` |
-| `PATCH /api/providers` | `modelContextWindows` | provider behavior | 2026-12-27 | `ocx provider apply` |
-| `PATCH /api/providers` | `openRouterRouting` | OpenRouter routing | 2026-12-27 | `ocx provider apply` |
-| `PATCH /api/providers` | `modelOpenRouterRouting` | OpenRouter routing | 2026-12-27 | `ocx provider apply` |
-| `PATCH /api/providers` | `autoReviewModel` | auto-review models | 2026-12-27 | `ocx provider apply` |
-| `PATCH /api/providers` | `autoReviewModelOverrides` | auto-review models | 2026-12-27 | `ocx provider apply` |
-| `PATCH /api/providers` | `restrictToLocalInteractive` | Antigravity ACP provider | 2026-12-27 | `ocx provider apply` |
-| `PATCH /api/providers` | `quotaPolling` | Antigravity ACP provider | 2026-12-27 | `ocx provider apply` |
-| `PATCH /api/providers` | `accountPoolStrategy` | Antigravity ACP provider | 2026-12-27 | `ocx provider apply` |
 
-`expectedCompactionRecoveryRevision` is the concurrency check that travels with `compactionRecovery`, so one option covers both. `apiKey` replaces a stored key. The existing `ocx account add-key` adds one to the pool instead, and `provider add --force` replaces the whole provider. A new option has to read the key from stdin.
+`expectedCompactionRecoveryRevision` is the concurrency check that travels with `compactionRecovery`, so one option covers both.
 
 ## Routes
 

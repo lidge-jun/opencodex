@@ -184,6 +184,19 @@ A local save or an accepted update is not proof that a client has reloaded its
 files. Do not automatically repeat a write whose apply or transport outcome is
 uncertain; read back first and preserve the reported limitations.
 
+## Provider key replacement
+
+`ocx provider edit <name> --api-key-stdin --json` returns key IDs and never a key:
+
+```json
+{"success":true,"name":"example","keyId":"1a2b3c4d","active":true,"previousKeyId":"5e6f7a8b","previousKeyRemoved":true}
+```
+
+`previousKeyId: null` on success means there was no other active key. `success: false` exits 1 and adds
+`problem`, one of `key_paused`, `not_active`, `active_unknown`, `previous_unknown` or
+`previous_not_removed`. `active` is `null` when the proxy did not confirm it. Read the stored keys with
+`ocx account list <name>` before you tell the user that an old key is gone.
+
 ## Provider write receipts
 
 Live add, remove, default selection, pacing and batch apply retain a validated

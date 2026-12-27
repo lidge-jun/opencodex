@@ -74,7 +74,11 @@ describe("provider/model discovery follows existing handlers", () => {
 
   test("provider edit keeps scalar clears, JSON nulls and inverse xAI routing distinct", async () => {
     const row = capability("provider edit");
-    expect(row.routes).toEqual([{ method: "PATCH", path: "/api/providers" }]);
+    // --api-key-stdin replaces the key through the pool endpoints, because the PATCH refuses keys.
+    expect(row.routes).toEqual([
+      { method: "PATCH", path: "/api/providers" },
+      ...["GET", "POST", "DELETE"].map(method => ({ method, path: "/api/providers/keys" })),
+    ]);
     expect(row.flags.find(flag => flag.name === "--enabled")?.value).toBe("string");
     const calls: Request[] = [];
     expect(await handleProviderRuntimeCommand("edit", ["xai", "--default-model", "-", "--headers", "-", "--retain-models", "-", "--enabled", "off", "--xai-chat", "off", "--json"], fake(calls))).toBe(0);

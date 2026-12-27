@@ -87,7 +87,8 @@ and provider commands redact values of credential options, including `--code`, `
 `--api-key`, `--key`, `--secret`, `--password`, and `--admin-token`, in both
 `--option value` and `--option=value` forms. Local provider registration uses
 `ocx provider add <name> --api-key <key>`; an inline `--api-key=<key>` is rejected
-with its value redacted. `ocx provider edit` does not accept `--api-key`.
+with its value redacted. `ocx provider edit` does not accept `--api-key`. It reads a replacement key from
+piped stdin with [`--api-key-stdin`](#replace-the-active-api-key).
 
 ## Providers
 
@@ -100,7 +101,7 @@ both `--adapter` and `--base-url`.
 | --- | --- | --- |
 | `list` | `--json`, `--jsonl` | List configured providers and the remaining registry entries; `--jsonl` emits one configured provider object per line. |
 | `add <name>` | `--adapter <adapter>`, `--base-url <url>`, `--api-key <key>`, `--responses-path <path>`, `--auth-mode <key\|forward\|oauth\|local>`, `--default-model <model>`, `--github-copilot-host <hostname>`, `--set-default`, `--force`, `--json`, `--sync`, `--live` | Save locally by default; `--sync` attempts client sync in either output mode. `--live` writes through the running proxy and cannot combine with `--sync`. `--force` permits overwrite. |
-| `edit <name>` | provider field flags, `--headers <json>`, `--model-context-tier <model=default\|long_context>`, `--github-copilot-host <hostname\|->`, `--upstream-http-version <http1.1\|->`, `--fast <on\|off>`, `--context-window <N\|->`, `--json` | Edit validated live provider fields without replacing key pools. Repeat `--model-context-tier` for multiple Copilot models. `--headers` merges custom request headers; pass `{}` or `-` to clear them. `--github-copilot-host` selects `github.com` or one `<tenant>.ghe.com` host for `github-copilot`; `-` clears it. |
+| `edit <name>` | provider field flags, `--headers <json>`, `--model-context-tier <model=default\|long_context>`, `--github-copilot-host <hostname\|->`, `--upstream-http-version <http1.1\|->`, `--fast <on\|off>`, `--context-window <N\|->`, [connection, behavior and routing flags](#connection-behavior-and-routing-settings), `--api-key-stdin`, `--json` | Edit validated live provider fields without replacing key pools. Repeat `--model-context-tier` for multiple Copilot models. `--headers` merges custom request headers; pass `{}` or `-` to clear them. `--github-copilot-host` selects `github.com` or one `<tenant>.ghe.com` host for `github-copilot`; `-` clears it. |
 | `test <name>` | `--model <id>`, `--yes`, `--json` | Check discovery; with `--model`, request one confirmed completion test. |
 | `show <name>` | `--json` | Show config with API keys masked. |
 | `remove <name>` | `--json`, `--live`, `--yes` | Local removal refuses the default and last provider. Live removal requires `--yes` and uses server dependency checks, default reassignment and account/custom-model cleanup. |
@@ -246,6 +247,73 @@ uses the upstream id before masking, against the id actually sent after alias an
 suffix handling. Provider-reported metadata cannot verify model identity:
 `identityVerified` is always `false`. Generated text is not returned. A failed
 completion exits 1; success and a not-applicable result exit 0.
+
+### Connection, behavior and routing settings
+
+`ocx provider edit <name>` also sets these fields on the running proxy. Several flags can go in one
+command, and `-` clears a setting.
+
+| Flag | Value | Applies to |
+| --- | --- | --- |
+| `--project`, `--location` | Google Cloud project ID and location | Google providers |
+| `--preserve-responses-reasoning` | `on` or `off` | Custom Responses endpoints |
+| `--transient-retry` | JSON [`transientRetryOn5xx`](/reference/configuration/providers/) policy | Any provider that supports the policy |
+| `--daybreak-model` | Concrete GPT model ID. `ocx provider daybreak-models` lists confirmed ones | `openai` |
+| `--model-context-window` | `model=tokens` | Any provider |
+| `--openrouter-routing` | JSON object with `order`, `only` or `allowFallbacks` | OpenRouter |
+| `--model-openrouter-routing` | `model=<json>` | OpenRouter |
+| `--auto-review-model` | Reviewer model selector | Any provider except `openai` |
+| `--auto-review-override` | `model=selector` | Any provider except `openai` |
+| `--restrict-to-local-interactive`, `--quota-polling` | `on` or `off` | Antigravity CLI (ACP) |
+| `--account-pool-strategy` | `sticky-cache`, `round-robin`, `least-used` or `pinned` | Antigravity CLI (ACP) |
+
+```bash
+ocx provider edit google-vertex --project my-project --location us-central1 --json
+ocx provider edit openrouter --openrouter-routing '{"order":["anthropic"],"allowFallbacks":false}'
+ocx provider edit ark --model-context-window model-a=200000 --model-context-window model-b=-
+ocx provider edit ark --transient-retry '{"attempts":3}'
+```
+
+Repeat a per-model flag to change several models. Models you do not name keep their settings,
+`model=-` removes one model, and a lone `-` clears them all. The two JSON flags without a model replace
+the whole saved object, so include every value you want to keep.
+
+An invalid value exits 2 without saving. So does an edit the proxy refuses, for example an OpenRouter
+rule on another provider.
+
+### Replace the active API key
+
+```bash
+printf '%s' "$NEW_KEY" | ocx provider edit ark --api-key-stdin --json
+```
+
+The key is read only from piped stdin, so it does not appear in shell history or the process list.
+The flag cannot be combined with other edits. The command activates the new key, checks that it is
+active, and then deletes the key it replaced. Other keys in the pool stay. To keep the old key as well,
+use `ocx account add-key` instead. Use that command for an environment reference such as `${MY_KEY}` too.
+
+A plain API key is saved in `config.json`, even when the provider kept its keys in the OS keychain. Run
+`ocx provider keychain <name> store` afterwards to move it there. The old key's keychain item is not deleted.
+
+Google credential JSON is stored in the OS keychain instead. Replacing it also deletes the old
+credential's keychain item, unless something else still uses it.
+
+The JSON result contains key IDs and never a key.
+
+```json
+{"success":true,"name":"ark","keyId":"1a2b3c4d","active":true,"previousKeyId":"5e6f7a8b","previousKeyRemoved":true}
+```
+
+`success: false` with exit code 1 means the new key was stored but a later step did not finish. The
+`problem` field says which one, and `ocx account list <name>` shows the stored keys.
+
+| `problem` | Meaning |
+| --- | --- |
+| `key_paused` | The same key is already stored and paused. It was not activated and the old key was kept. |
+| `not_active` | The proxy lists another key as active. It may be the same key under another ID, or someone changed it at the same time. |
+| `active_unknown` | The proxy did not confirm which key is active. `active` is `null`. |
+| `previous_unknown` | The new key is active, but the proxy could not say which key was active before. An old key may still be stored. |
+| `previous_not_removed` | The new key is active, but the old one is still stored. Remove it with `ocx account remove`. |
 
 ### Transport settings and request pacing
 
