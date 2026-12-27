@@ -585,5 +585,15 @@
       "src/lib/state-store-registrations.ts",
       "src/server/management/system-routes.ts"
     ]
+  },
+  {
+    "path": "ocx-wasm-bridge.md",
+    "tier": 3,
+    "title": "Pure Core WASM Brain and TypeScript Bridge",
+    "scope": "Zero-I/O Rust core (ocx-protocol, quota parser, pool selector, circuit breaker), JSON ABI, and optional WASM/TS parity bridge.",
+    "documents": [
+      "native/ocx-core-wasm/",
+      "src/lib/ocx-wasm-bridge.ts"
+    ]
   }
 ]
