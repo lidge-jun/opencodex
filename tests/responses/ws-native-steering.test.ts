@@ -329,7 +329,7 @@ test("native controls obey configured inbound and reconstructed outbound body li
 const largeInput = () => [{ role: "user", content: Array.from({ length: 30_000 }, () => ({ type: "input_text", text: "x" })) }];
 const charged = () => requestContainerBudget.metrics().charged;
 
-test("a large steering frame that does not fit is refused alone, and the running turn goes on", async () => {
+test("a large steering frame refused beside another lease gets retry advice, and the running turn goes on", async () => {
   const { ws, socket, send, sent, id } = await begin();
   const steer = { type: "response.steer", previous_response_id: id, input: largeInput() };
   const others = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS)!;
@@ -388,7 +388,7 @@ test("a large steering frame that the channel rejects returns its charge at once
   expect(ws.data.nativeControl).toBeDefined();
 });
 
-test("a large continuation that does not fit can be sent again, and is counted until the turn ends", async () => {
+test("a large continuation refused beside another turn gets retry advice and succeeds after the other releases", async () => {
   const { ws, socket, send, sent, id } = await begin();
   send({ type: "response.steer", previous_response_id: id, input: "keep files" });
   accept(socket, id);
@@ -396,11 +396,43 @@ test("a large continuation that does not fit can be sent again, and is counted u
   const stub = { type: "function_call_output", call_id: "call-1" };
   socket.emit({ type: "response.steer.pending", steer: { id: "s1", previous_response_id: id }, reason: "waiting_for_required_input", required_input: [stub] });
   const next = { type: "response.create", model: "gpt-5.5", previous_response_id: id, input: [{ ...stub, output: "saved" }, ...largeInput()] };
-  const others = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS)!;
+  const others = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS - 1_000)!;
   try { send(next); } finally { others.release(); }
-  expect(sent.at(-1)).toMatchObject({ type: "error", status: 503, error: { code: "server_busy" } });
+  expect(sent.at(-1)).toMatchObject({ type: "error", status: 503, error: { type: "server_error", code: "server_busy" }, headers: { "retry-after": "5" } });
   expect(socket.frames).toHaveLength(2);
   expect(charged()).toBe(0);
+
+  send(next);
+  await waitFor(() => socket.frames.length === 3);
+  expect(charged()).toBeGreaterThanOrEqual(30_000);
+  expect(charged()).toBeLessThan(31_000);
+  socket.emit({ type: "response.created", response: { id: "r2", previous_response_id: id, output: [] } });
+  complete(socket, "r2");
+  await waitFor(() => !ws.data.nativeControl);
+  await waitFor(() => charged() === 0);
+});
+
+test("a large continuation that cannot fit beside its own turn is refused as too large without retry advice", async () => {
+  const { ws, socket, send, sent, id } = await begin();
+  send({ type: "response.steer", previous_response_id: id, input: "keep files" });
+  accept(socket, id);
+  complete(socket, id);
+  const stub = { type: "function_call_output", call_id: "call-1" };
+  socket.emit({ type: "response.steer.pending", steer: { id: "s1", previous_response_id: id }, reason: "waiting_for_required_input", required_input: [stub] });
+  const next = { type: "response.create", model: "gpt-5.5", previous_response_id: id, input: [{ ...stub, output: "saved" }, ...largeInput()] };
+  // Capacity held solely by this running turn: releasing every other turn would still not fit the continuation.
+  const own = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS - 1_000, ws.data.nativeControlTurn!)!;
+  try {
+    send(next);
+    expect(sent.at(-1)).toMatchObject({ type: "error", status: 413, error: { type: "invalid_request_error", code: "inbound_body_too_large" }, headers: {} });
+    expect(sent.at(-1)?.headers?.["retry-after"]).toBeUndefined();
+    expect(socket.frames).toHaveLength(2);
+    expect(ws.data.nativeControl).toBeDefined();
+    expect(charged()).toBe(MAX_ACTIVE_REQUEST_CONTAINERS - 1_000);
+    // Waiting alone cannot recover the turn's own charge, so the same continuation is refused again.
+    send(next);
+    expect(sent.at(-1)).toMatchObject({ type: "error", status: 413, error: { code: "inbound_body_too_large" } });
+  } finally { own.release(); }
 
   send(next);
   await waitFor(() => socket.frames.length === 3);

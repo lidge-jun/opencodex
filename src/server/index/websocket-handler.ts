@@ -270,9 +270,20 @@ export function createWebsocketHandler(
         if (frame.type === "response.inject" || frame.type === "response.steer" || (frame.type === "response.create" && ws.data.nativeControl)) {
           // Only a create with a previous response can continue the running turn. Any other one is a new turn and is
           // charged as such below.
-          const charge = ws.data.nativeControl && (frame.type !== "response.create" || frame.previous_response_id != null)
-            ? requestContainerBudget.tryCharge(containers) : undefined;
+          const chargesControl = Boolean(ws.data.nativeControl && (frame.type !== "response.create" || frame.previous_response_id != null));
+          const controlOwner = chargesControl ? ws.data.nativeControlTurn : undefined;
+          const charge = chargesControl ? requestContainerBudget.tryCharge(containers, controlOwner) : undefined;
           if (charge === null) {
+            if (controlOwner && !requestContainerBudget.fitsWithoutOthers(containers, controlOwner)) {
+              // Waiting cannot free this turn's own charge, which ends only with the turn. Keep the turn running so
+              // the client can reduce the frame or cancel.
+              sendJsonFrame(ws, buildWsErrorFrame(413, {
+                type: "invalid_request_error",
+                code: "inbound_body_too_large",
+                message: "This native response control frame exceeds the shared request limit for its running turn, even with no other requests active. Reduce the frame or cancel the turn; retrying it unchanged will not succeed.",
+              }));
+              return;
+            }
             // Only this frame is refused. The turn it belongs to keeps running, and the client can send the frame again.
             const busy = new RequestContainerCapacityError();
             sendJsonFrame(ws, buildWsErrorFrame(503, { type: "server_error", code: busy.code, message: busy.message },
@@ -453,7 +464,7 @@ export function createWebsocketHandler(
             // Before any refusal below: the frame is parsed by now, whether or not the turn runs.
             const bodyHolder = requestBodyFactsHolder(req);
             turnAdmissionLease.attach({ release: () => noteSettledRequestBytes(rawBytes + handledRequestBytes(bodyHolder)) });
-            const charge = requestContainerBudget.tryCharge(containers);
+            const charge = requestContainerBudget.tryCharge(containers, turnAdmissionLease);
             if (!charge) {
               restoreTurnState();
               markLocalRequestLogRefusal(logCtx, "server_busy");
