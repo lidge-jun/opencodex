@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from "bun:test";
 import { Database } from "bun:sqlite";
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { formatResponseSpillLines } from "../../src/cli/doctor";
@@ -27,11 +27,11 @@ import { responseSpillDirectory, writeResponseSpillDurably } from "../../src/res
 import {
   clearResponseStateForTests, clearResponseStateMemoryForTests, configureResponseStatePersistence, expandPreviousResponseInput,
   flushResponseState, inspectResponseSpillStorage, rememberResponseState, RESPONSE_TTL_MS, responseStatePersistenceMode,
-  responseStatePersistPendingForTests, runPendingResponseStatePersistForTests,
+  responseStatePersistMetricsForTests, responseStatePersistPendingForTests, runPendingResponseStatePersistForTests,
   setResponseStateByteCapForTests, setSpilledResponseByteCapForTests, sweepExpiredResponseStates, sweepOrphanedResponseSpills,
 } from "../../src/responses/state";
 import { connectionReplayScopeOwnerKey, mintConnectionReplayScope } from "../../src/responses/state/connection-scope";
-import { DELTA_JOURNAL_VERSION, setResponseStateDeltaCompactionThresholdsForTests } from "../../src/responses/state/delta-journal";
+import { appendDeltaJournalAsync, DELTA_JOURNAL_VERSION, setResponseStateDeltaCompactionThresholdsForTests } from "../../src/responses/state/delta-journal";
 import { ResponseStatePersistWriter } from "../../src/responses/state/persist-writer";
 import { responseStateFormatRefusal } from "../../src/responses/state/persistence-mode";
 import {
@@ -42,6 +42,7 @@ import {
   apiKeyBudgetStatuses, recordApiKeyUsage, resetApiKeyBudgetRuntime, waitForApiKeyBudgetImportForTests,
 } from "../../src/server/api-key-budgets/runtime";
 import { API_KEY_BUDGETS_DB_FILENAME, ApiKeyBudgetStore } from "../../src/server/api-key-budgets/store";
+import * as formatGuard from "../../src/state/format-guard";
 import { assertJsonStoreFileSupported, noteWrittenStoreFile, readStoreFile, StateStoreForwardFormatError, stateStoreFormat } from "../../src/state/format-guard";
 import { sqliteFileUri } from "../../src/state/sqlite-version-probe";
 import { stateManifestPath, writeStateManifest } from "../../src/state/manifest";
@@ -138,6 +139,13 @@ const hashesSource = `
   const path = process.argv[1];
   const hashes = () => ["", "-wal"].map(suffix => existsSync(path + suffix) ? Bun.SHA256.hash(readFileSync(path + suffix), "hex") : "absent").join();`;
 
+/** This build keeps a rollback journal here, but the mode belongs to the file and another build may have changed it. */
+function useWal(path: string): void {
+  const database = new Database(path);
+  database.exec("PRAGMA journal_mode = WAL");
+  database.close();
+}
+
 /** Run `open` with such an upgrade landing after its first version check, right before its transaction. */
 function upgradeBeforeTransaction(id: string, path: string, open: () => void): void {
   const exec = Database.prototype.exec;
@@ -149,6 +157,23 @@ function upgradeBeforeTransaction(id: string, path: string, open: () => void): v
   try { open(); } finally { spy.mockRestore(); }
   expect(before).toBeDefined();
   expect([sha256(path), sha256(path + "-wal")]).toEqual(before!);
+}
+
+/** Wait until a save has begun to write its temporary file. The rename needs at least one more turn. */
+async function untilTempFile(path: string): Promise<void> {
+  const writing = () => readdirSync(home).some(file => file.startsWith(basename(path) + ".ocx."));
+  for (let turn = 0; !writing() && turn < 1_000; turn += 1) await Promise.resolve();
+  expect(writing()).toBe(true);
+}
+
+/** Root may write everywhere, and Windows directories have no such mode. */
+const canLockDirectory = process.platform !== "win32" && process.getuid?.() !== 0;
+
+/** Finish `save` in a directory where its temporary file cannot be removed, which hides the refusal in another error. */
+async function finishWithoutCleanup(save: Promise<unknown>): Promise<void> {
+  chmodSync(home, 0o500);
+  try { await save; } finally { chmodSync(home, 0o700); }
+  expect(readdirSync(home).filter(file => file.includes(".tmp"))).toHaveLength(1);
 }
 
 /** What a crashed or line-delimited writer of a newer build could leave: a version, but not one JSON value. */
@@ -431,6 +456,28 @@ describe("thought-signature-replay", () => {
     expectForward(thoughtSignatureReplayRefusalForTests(), "thought-signature-replay");
     expect(fingerprint(path())).toEqual(before);
   });
+
+  test.skipIf(!canLockDirectory)("a refusal counts even if the temporary file of the save cannot be removed", async () => {
+    await writeCurrent();
+    const { durable } = rememberThoughtSignatureForReplay("call-new", signature, scope);
+    await untilTempFile(path());
+    raiseJson("thought-signature-replay", path());
+    await finishWithoutCleanup(durable);
+    expectForward(thoughtSignatureReplayRefusalForTests(), "thought-signature-replay");
+  });
+
+  test("a store that turns newer while a save writes its file is not replaced", async () => {
+    await writeCurrent();
+    const { durable } = rememberThoughtSignatureForReplay("call-new", signature, scope);
+    await untilTempFile(path());
+    raiseJson("thought-signature-replay", path());
+    const before = fingerprint(path());
+    await durable;
+    expectForward(thoughtSignatureReplayRefusalForTests(), "thought-signature-replay");
+    expect(fingerprint(path())).toEqual(before);
+    expect(readdirSync(home).filter(file => file.includes(".tmp"))).toEqual([]);
+    expect(lookupReplayThoughtSignature("call-new", scope)).toBe(signature);
+  });
 });
 
 describe("responses-state", () => {
@@ -550,6 +597,85 @@ describe("responses-state", () => {
     expect(fingerprint(path())).toEqual(before);
   });
 
+  for (const [name, replaced] of [["is still there", false], ["was replaced by a current one", true]] as const) {
+    test("a save already writing its file publishes nothing once a newer snapshot was refused that " + name, async () => {
+      await writeCurrent();
+      const current = readFileSync(path());
+      const newerJournal = JSON.stringify({ v: DELTA_JOURNAL_VERSION + 1, op: "base" }) + "\n";
+      remember("resp_pending");
+      const save = runPendingResponseStatePersistForTests();
+      await untilTempFile(path());
+      raiseJson("responses-state", path());
+      sweepOrphanedResponseSpills();
+      expectForward(responseStateFormatRefusal(), "responses-state");
+      if (replaced) writeFileSync(path(), current);
+      writeFileSync(journal(), newerJournal, { mode: 0o600 });
+      const before = fingerprint(path());
+      await save;
+      expect(fingerprint(path())).toEqual(before);
+      expect(readFileSync(journal(), "utf8")).toBe(newerJournal);
+      expect(readdirSync(home).filter(file => file.includes(".tmp"))).toEqual([]);
+      expect(responseStatePersistMetricsForTests().dirtyCount).toBe(1);
+      expect(replays("resp_pending")).toBe(true);
+    });
+  }
+
+  test("a journal that appears after a save published its snapshot is not removed when it is newer", async () => {
+    await writeCurrent();
+    const newerJournal = JSON.stringify({ v: DELTA_JOURNAL_VERSION + 1, op: "base" }) + "\n";
+    remember("resp_pending");
+    // The first thing a save does once its file is in place.
+    const note = formatGuard.noteWrittenStoreFile;
+    const published = spyOn(formatGuard, "noteWrittenStoreFile").mockImplementation((...args) => {
+      note(...args);
+      writeFileSync(journal(), newerJournal, { mode: 0o600 });
+    });
+    try { await runPendingResponseStatePersistForTests(); }
+    finally { published.mockRestore(); }
+    expect(readFileSync(path(), "utf8")).toContain("resp_pending");
+    expect(readFileSync(journal(), "utf8")).toBe(newerJournal);
+    expect(responseStateFormatRefusal()?.storeId).toBe("responses-state-delta");
+    expect(responseStatePersistMetricsForTests().dirtyCount).toBe(1);
+  });
+
+  test("a journal refused right before its first record gets none, and keeps what another build wrote", async () => {
+    const newerJournal = JSON.stringify({ v: DELTA_JOURNAL_VERSION + 1, op: "base" }) + "\n";
+    for (const written of ["", newerJournal]) {
+      expect(await appendDeltaJournalAsync(journal(), Buffer.from("{}\n"), true, () => {
+        writeFileSync(journal(), written);
+        throw new Error("refused");
+      })).toBe(false);
+      expect(readFileSync(journal(), "utf8")).toBe(written);
+    }
+    expect(await appendDeltaJournalAsync(journal(), Buffer.from("{}\n"), true)).toBe(true);
+    expect(readFileSync(journal(), "utf8")).toBe("{}\n");
+  });
+
+  test.skipIf(!canLockDirectory)("a refusal counts even if the temporary file of the save cannot be removed", async () => {
+    await writeCurrent();
+    remember("resp_pending");
+    const save = runPendingResponseStatePersistForTests();
+    await untilTempFile(path());
+    raiseJson("responses-state", path());
+    await finishWithoutCleanup(save);
+    expectForward(responseStateFormatRefusal(), "responses-state");
+  });
+
+  test("a save that finds the newer snapshot only when it publishes refuses it and fails", async () => {
+    const writer = new ResponseStatePersistWriter();
+    let revision = 0;
+    const save = () => writer.write({ path: path(), attemptLimit: 1, forceCompact: true, states: new Map(), snapshotTotalBytes: 1e6, snapshotFileMaxBytes: 1e6,
+      residentEntryMaxBytes: 1e6, nowMs: Date.now, readRevision: () => revision, onStable: () => {} });
+    writer.notePut("resp_pending");
+    const pending = save();
+    writeFileSync(path(), JSON.stringify({ version: next("responses-state"), states: [] }));
+    const before = fingerprint(path());
+    expect(await pending).toBe("failed");
+    expectForward(responseStateFormatRefusal(), "responses-state");
+    expect(writer.metricsForTests().dirtyCount).toBe(1);
+    expect(fingerprint(path())).toEqual(before);
+  });
+
   test("eviction keeps the spill files of a snapshot that turned newer after it was loaded", async () => {
     setResponseStateByteCapForTests(2_000);
     try {
@@ -577,6 +703,8 @@ describe("responses-state", () => {
     expect(lines).toContain("responses-state was written by a newer OpenCodex");
     expect(lines).not.toContain("reclaimable");
     expect(lines).not.toContain("entry budget");
+    // The directory may hold other files, so the count may not be put down to the snapshot.
+    expect(lines).toMatch(/The spill directory holds 1 file\(s\), .+\. None were removed or checked for orphans\./);
     expect(formatResponseSpillLines({ ...inspectResponseSpillStorage(), truncated: true }).join("\n")).toContain("Scan stopped at its entry budget");
   });
 
@@ -753,6 +881,25 @@ describe("codex-coordinator", () => {
     expect([sha256(path), sha256(path + "-wal")]).toEqual(before);
   });
 
+  for (const readable of [true, false]) {
+    test("the close after a commit leaves the WAL of a database in WAL mode alone, " + (readable ? "after reading" : "even without") + " its version", () => {
+      writeCurrent();
+      useWal(path);
+      const transaction = openCodexCoordinatorTransaction(path);
+      transaction.commit();
+      const before = upgradeAndCrash("codex-coordinator", path);
+      const query = Database.prototype.query;
+      let failed = false;
+      const spy = spyOn(Database.prototype, "query").mockImplementation(function (this: Database, sql: string) {
+        if (!readable && !failed && sql === "PRAGMA user_version") { failed = true; throw new Error("disk I/O error"); }
+        return query.call(this, sql);
+      } as typeof query);
+      try { transaction.close(); transaction.close(); } finally { spy.mockRestore(); }
+      expect(failed).toBe(!readable);
+      expect([sha256(path), sha256(path + "-wal")]).toEqual(before);
+    });
+  }
+
   test("a WAL left without its index is read as well", () => {
     writeCurrent();
     leaveCommitInWal(path, `PRAGMA user_version = ${next("codex-coordinator")}`, false);
@@ -840,6 +987,17 @@ describe("codex-affinity", () => {
 
   test("a database upgraded during a lease is not checkpointed when the lease ends", () => {
     writeCurrent();
+    lease = acquireSpendLedgerOwner();
+    expect(adoptStoredThreadRows(key(), Date.now())).toHaveLength(1);
+    const before = upgradeAndCrash("codex-affinity", path());
+    lease.release();
+    lease = undefined;
+    expect([sha256(path()), sha256(path() + "-wal")]).toEqual(before);
+  });
+
+  test("the end of a lease leaves the WAL alone also when the database was in WAL mode before", () => {
+    writeCurrent();
+    useWal(path());
     lease = acquireSpendLedgerOwner();
     expect(adoptStoredThreadRows(key(), Date.now())).toHaveLength(1);
     const before = upgradeAndCrash("codex-affinity", path());

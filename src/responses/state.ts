@@ -48,6 +48,7 @@ export { isBodyNonPersistable, markBodyNonPersistable } from "./state/body-polic
 export { flushPendingResponseSpillsForTests, awaitResponseSpillPublicationTailForTests, pendingResponseSpillMetricsForTests, setResponseSpillShutdownBudgetForTests, setResponseSpillAsyncAclAttemptBudgetForTests, setResponseSpillShutdownTerminalizationPassLimitForTests } from "./state/spill-queue";
 import {
   bindSpillQueueStore,
+  cancelAllPendingResponseSpills,
   cancelPendingResponseSpill,
   drainResponseSpillPublications,
   queuePendingResponseSpill,
@@ -603,6 +604,7 @@ bindSpillQueueStore({
   pruneResponses,
   accountedResponseSpillBytes,
   spillByteCap,
+  residentByteCap: byteCap,
   enforceSpilledResponseBudget,
   terminalizationMaxPasses: () => RESPONSE_SPILL_SHUTDOWN_TERMINALIZATION_MAX_PASSES,
 });
@@ -765,7 +767,10 @@ function cancelScheduledPersist(): void {
   persistTimer = null;
   pendingPersistPath = null;
 }
-setResponseStateRefusalHandler(cancelScheduledPersist);
+setResponseStateRefusalHandler(() => {
+  cancelScheduledPersist();
+  cancelAllPendingResponseSpills();
+});
 
 function snapshotDebounceMs(): number {
   return persistWriter.debounceMs(SNAPSHOT_DEBOUNCE_MS, SNAPSHOT_DEBOUNCE_SCALE_FROM_BYTES, SNAPSHOT_DEBOUNCE_MAX_MS);
@@ -881,7 +886,10 @@ function enforceSpilledResponseBudget(requiredHeadroomBytes?: number): number {
   // costs only the crash window the queue exists to cover — the same trade
   // PENDING_SPILL_UNLINKS_MAX already makes against unbounded disk. Evicting a
   // live continuation to make room for a dead file would be the wrong order.
+  // Each step checks the format before it gives anything up. Once no file may be deleted, an eviction
+  // frees no space and only loses the continuation.
   while (spilledBytes > spillByteCap() - headroom && pendingSpillUnlinks.length > 0) {
+    if (!diskStateWritable()) return before - spilledBytes;
     const ref = pendingSpillUnlinks.shift()!;
     spilledBytes -= ref.payloadBytes;
     releaseSpill(ref);
@@ -903,7 +911,7 @@ function enforceSpilledResponseBudget(requiredHeadroomBytes?: number): number {
     .sort((a, b) => a[1].createdAt - b[1].createdAt
       || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   for (const [id, entry] of spilled) {
-    if (spilledBytes <= spillByteCap() - headroom) break;
+    if (spilledBytes <= spillByteCap() - headroom || !diskStateWritable()) break;
     spilledBytes -= entry.spill.payloadBytes;
     deleteEntry(id);
     if (admission) spillCounters.headroomEvictions += 1;

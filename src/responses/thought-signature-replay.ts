@@ -229,14 +229,23 @@ function persist(): Promise<void> {
         entries: [...entries].map(([key, entry]) => ({ key, sig: entry.sig, savedAt: entry.savedAt })),
       });
       const path = storePath();
-      // A newer build sharing this home may have replaced the file since it was loaded.
-      assertJsonStoreFileSupported("thought-signature-replay", path);
-      await atomicWriteFileAsync(path, snapshot);
+      // A newer build sharing this home may have replaced the file since it was loaded, or do so
+      // while the temporary file is written.
+      const assertWritable = (): void => {
+        if (refusal) throw refusal;
+        try { assertJsonStoreFileSupported("thought-signature-replay", path); }
+        catch (error) {
+          // Recorded here, because the writer wraps the error when it cannot remove its temporary file.
+          if (error instanceof StateStoreForwardFormatError) refuseStore(error);
+          throw error;
+        }
+      };
+      assertWritable();
+      await atomicWriteFileAsync(path, snapshot, undefined, { validateBeforeRename: assertWritable });
       noteWrittenStoreFile(path, Buffer.from(snapshot));
     })
-    .catch(error => {
+    .catch(() => {
       // Best-effort persistence: the in-memory store still serves the running process.
-      if (error instanceof StateStoreForwardFormatError) refuseStore(error);
     });
   pendingPersist = batch;
   persistChain = batch;

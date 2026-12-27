@@ -620,8 +620,12 @@ export function openCodexCoordinatorTransaction(
         try { db.exec("ROLLBACK"); } catch { /* close still releases the lock */ }
         transactionOpen = false;
       }
-      db.close();
       closed = true;
+      // A newer build may have upgraded the database since the commit. If it was in WAL mode already,
+      // an ordinary close would checkpoint that build's WAL. A version that cannot be read may be newer too.
+      try { assertOpenedVersionSupported(db); }
+      catch { return closeWithoutCheckpoint(db, finalDatabasePath); }
+      db.close();
     },
   };
 }

@@ -1016,7 +1016,7 @@ export function formatResponseSpillLines(result: ResponseSpillDirInspection): st
   if (result.formatRefusal !== undefined) {
     return [
       `  !!  ${result.formatRefusal}`,
-      `      Its ${result.files} spill file(s), ${mb(result.bytes)}, are kept and were not checked for orphans.`,
+      `      The spill directory holds ${result.files} file(s), ${mb(result.bytes)}. None were removed or checked for orphans.`,
       ...(result.truncated ? ["      Scan stopped at its entry budget; the real total is higher."] : []),
     ];
   }

@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveCodexCoordinatorDatabasePath, resolveEffectiveUserIdentity } from "../../src/codex/user-identity";
+import { killProxy } from "../../src/lib/process-control";
 import { directLocalHttpFetch } from "../../src/server/direct-local-http";
 import { stateStoreFormat } from "../../src/state/format-guard";
 import { watchdogMs } from "../helpers/ci-watchdog";
@@ -104,11 +105,18 @@ async function serve(command: string[], extra: Record<string, string>, use: (por
     }
     if (served) await use(port);
   } finally {
-    if (child.exitCode === null) child.kill("SIGTERM");
+    if (child.exitCode === null) {
+      // On Windows a signal ends only the launcher. The server it started would live on and hold the
+      // output pipes and the files in the home, so the whole tree is stopped there.
+      if (process.platform === "win32") killProxy(child.pid);
+      else child.kill("SIGTERM");
+    }
     await child.exited;
   }
+  // Ends only when no process holds the pipes any more.
   const text = (await output).join("");
   expect(served, text).toBe(true);
+  expect(await directLocalHttpFetch("http://127.0.0.1:" + port + "/healthz").then(() => "answers", () => "stopped"), text).toBe("stopped");
   return text;
 }
 

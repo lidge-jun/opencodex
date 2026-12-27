@@ -4856,6 +4856,8 @@
 1	an armed guard refuses every Claude writer that resolves into the real directory
 1	an arrival whose persistence fails publishes no catalog change
 1	an async OAuth pause cannot commit after policy opt-out
+1	an async write refused right before its rename leaves the target and removes its temp
+1	an async write through its own file operations is validated before the rename too
 1	an asynchronous authorizer cannot dispatch a wrapper terminate after the outer cap
 1	an asynchronous authorizer never dispatches a primitive
 1	an atomic-write artifact beside the configured catalog is indeterminate
@@ -32805,6 +32807,7 @@
 1	a database upgraded while the lease holds it open is not written from then on
 1	a newer database is neither cleared nor written by a lease
 1	a newer version that exists only in the WAL is refused, and the WAL is not checkpointed
+1	the end of a lease leaves the WAL alone also when the database was in WAL mode before
 # codex-app-server 0-turn live stdio usage probe
 1	executes 0-turn initialize -> account/read -> account/rateLimits/read and merges update notification
 1	returns needs_login when account/read reports requiresOpenaiAuth with null account
@@ -33132,6 +33135,7 @@
 # codex-catalog golden (pure buildCatalogEntries oracle)
 1	native + routed build is stable for a fixed input set
 # codex-coordinator
+2	"the close after a commit leaves the WAL of a database in WAL mode alone, " + (readable ? "after reading" : "even without") + " its version"
 1	a WAL left without its index is read as well
 1	a database upgraded after a commit is not checkpointed by the close that follows
 1	a database upgraded while it is being opened is refused, and the WAL is not checkpointed
@@ -56201,8 +56205,13 @@
 # responses-state
 4	"a delta journal with a newer " + name + " is kept, although a save would remove it"
 3	"a refusal ends " + name + ", even if a current snapshot returns first"
+2	"a save already writing its file publishes nothing once a newer snapshot was refused that " + name
 1	a connection-owned response admitted before the first load refuses it too
+1	a journal refused right before its first record gets none, and keeps what another build wrote
+1	a journal that appears after a save published its snapshot is not removed when it is newer
 1	a newer snapshot is neither read nor replaced, and its spill files stay
+1	a refusal counts even if the temporary file of the save cannot be removed
+1	a save that finds the newer snapshot only when it publishes refuses it and fails
 1	a snapshot that turned newer after it was loaded is not replaced by the next save
 1	a snapshot that turned newer after it was loaded keeps its spill files through the sweep
 1	a snapshot that turns newer while a save compares it with its own is not replaced
@@ -59639,6 +59648,12 @@
 # spend reservation ledger, send identity
 1	a duplicate send id is refused instead of authorising a free dispatch
 1	an undispatched reservation is released and only a dispatched one becomes unresolved
+# spill jobs after a newer snapshot was refused
+2	"continuations stay replayable when their jobs would " + name + " afterwards"
+1	a continuation too large for memory goes alone when its job ends
+1	a disk limit that finds the newer snapshot removes no spilled continuation
+1	a shutdown that is already draining the jobs keeps the continuations as well
+1	making room for a job that finds the newer snapshot starts no job
 # split config-export public facade
 1	keeps canonical singleton and registry function identities
 1	preserves each moved format's serialized fields, order and owned fragment
@@ -62745,7 +62760,9 @@
 # thought-signature-replay
 1	a newer store is neither read nor replaced, and signatures still replay from memory
 1	a newer store that is not one JSON value is kept as well
+1	a refusal counts even if the temporary file of the save cannot be removed
 1	a store that turned newer after it was loaded is not replaced by the next save
+1	a store that turns newer while a save writes its file is not replaced
 # thread-limit-preserving v1/v2 transition
 1	ambiguous duplicate definitions are rejected before mutation
 1	explicit logical limit overrides both stored values

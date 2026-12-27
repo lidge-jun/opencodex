@@ -242,6 +242,7 @@ export async function appendDeltaJournalAsync(
   journalPath: string,
   chunk: Buffer,
   createNew: boolean,
+  assertWritable: () => void = () => {},
 ): Promise<boolean> {
   if (chunk.byteLength === 0) return true;
   try {
@@ -267,6 +268,9 @@ export async function appendDeltaJournalAsync(
           || opened.dev !== linked.dev || opened.ino !== linked.ino) {
           return false;
         }
+        // Hardening can take a while on Windows. After a refusal since then the journal stays as it is:
+        // empty, or with what a newer build has written to it by now.
+        assertWritable();
         writeFileSync(fd, chunk);
       } finally {
         closeSync(fd);

@@ -65,7 +65,7 @@ failure behaviour it already had.
 | `codex-reset-credit-journal` | No reset credit is redeemed automatically. |
 | `api-key-budgets` | Every budget reads as unavailable (`storage`) and closes what it covers. New consumption is held in `api-key-budgets.unwritten.json`, which grows with every request of a configured key until the store can be written again. |
 | `thought-signature-replay` | Signatures replay from memory until the process ends. |
-| `responses-state`, `responses-state-delta` | The Responses store works as in `"memory-only"` mode until restart, so the snapshot, its journal and its spill files all stay. The check also runs before a spill file is deleted, and `ocx doctor` reports the refusal. A scheduled or waiting save is dropped, even if a snapshot this build supports is back by then. |
+| `responses-state`, `responses-state-delta` | The Responses store works as in `"memory-only"` mode until restart, so the snapshot, its journal and its spill files all stay. The check also runs before a spill file is deleted, and `ocx doctor` reports the refusal. A scheduled or waiting save is dropped, even if a snapshot this build supports is back by then. Queued and running spill jobs end as well, and their continuations stay in memory within its limits. |
 | `api-key-cooldowns` | Cooldowns stay in memory. The file is checked again when the next one is recorded. |
 | `codex-coordinator` | The Codex write lock is refused, so Codex configuration is not written and `/readyz` reports `failed`. Requests are still served. |
 | `codex-affinity` | Affinity stays in memory for the lease. |
@@ -77,12 +77,15 @@ failure behaviour it already had.
   has data but its `-shm` index is missing, SQLite recreates that index; the database and the WAL do
   not change. The version is never read through a plain file descriptor, because closing one drops the
   locks of a transaction the process has open on that file.
-- The last writable connection to close checkpoints the WAL. A refused database is therefore closed while
+- The last writable connection to close checkpoints the WAL. The coordinator therefore reads the version again
+  before the ordinary close after a commit. A refused database is therefore closed while
   a read-only connection holds it. Each store sets a few file descriptors aside for that connection before
   it opens its database for writing. When none can be opened even so, the writable connection stays open until the next refusal or the exit of the process. Bun closes every
   database at exit, so a budget store that is still open then goes through the same check first.
 - The check and the replacement are two steps. A newer build that replaces a JSON file between them is
-  not seen. The journal and the cooldown file are checked and written under the config mutation lock.
+  not seen. The Responses and thought-signature stores write asynchronously, so they check again right before
+  each rename attempt, and the Responses store also before it removes the delta journal. A recorded refusal
+  ends a save that is already under way: its temporary file is removed and its changes stay in memory. The journal and the cooldown file are checked and written under the config mutation lock.
 - A JSON store is parsed when it is loaded, and before a save if it changed since. When it is not valid
   JSON, the plain members before its first object or array still count, and so does any `minReader`. In
   the delta journal every record is checked. A Responses snapshot above its size limit is judged by its

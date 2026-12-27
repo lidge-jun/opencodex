@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { atomicWriteFileAsync, chmodIfDrifted, resolveWriteTarget } from "../../config";
 import type { StoredResponseState } from "../state";
 import { noteWrittenStoreFile, StateStoreForwardFormatError } from "../../state/format-guard";
-import { isResponseStateMemoryOnly, refuseResponseStatePersistence } from "./persistence-mode";
+import { isResponseStateMemoryOnly, refuseResponseStatePersistence, responseStateFormatRefusal } from "./persistence-mode";
 import { assertSnapshotFormatSupported, snapshotOnDiskMatches, type SnapshotLoadResult } from "./snapshot-codec";
 import { selectSnapshotEntriesWithIds, snapshotPayload } from "./snapshot-select";
 import {
@@ -139,12 +139,26 @@ export class ResponseStatePersistWriter {
       onAttempt,
       onStable,
     } = params;
+    /**
+     * Throws once the files on disk may not be changed any more. A newer build sharing this home may
+     * have written them since they were loaded, and a refusal stands until restart, even if files
+     * this build supports are back by then. Every wait gives others a turn, so each change to the
+     * files comes right after this check.
+     */
+    const assertWritable = (): void => {
+      const refusal = responseStateFormatRefusal();
+      if (refusal) throw refusal;
+      if (isResponseStateMemoryOnly()) throw new Error("Responses state is kept in memory only");
+      try { assertSnapshotFormatSupported(path, snapshotFileMaxBytes); }
+      catch (error) {
+        // Recorded here, because the code this runs in may handle the error or wrap it in another.
+        if (error instanceof StateStoreForwardFormatError) refuseResponseStatePersistence(error);
+        throw error;
+      }
+    };
     try {
       for (let attempt = 0; attempt < attemptLimit; attempt += 1) {
-        // A refusal stands until restart, even if a snapshot this build supports is back by now.
-        if (isResponseStateMemoryOnly()) return "failed";
-        // A newer build sharing this home may have written these files since they were loaded.
-        assertSnapshotFormatSupported(path, snapshotFileMaxBytes);
+        assertWritable();
         const revision = readRevision();
         const batchDirty = new Set(this.dirtyIds);
         const batchDeleted = new Set(this.deletedIds);
@@ -196,7 +210,7 @@ export class ResponseStatePersistWriter {
             for (const id of batchDirty) this.dirtyIds.delete(id);
             for (const id of batchDeleted) this.deletedIds.delete(id);
             const journalPath = deltaJournalPathForTarget(this.baseIdentity.target);
-            const appended = await appendDeltaJournalAsync(journalPath, chunk.buffer, createNew);
+            const appended = await appendDeltaJournalAsync(journalPath, chunk.buffer, createNew, assertWritable);
             if (appended) {
               this.journalBytes = nextBytes;
               this.journalRecords = nextRecords;
@@ -229,9 +243,7 @@ export class ResponseStatePersistWriter {
           && this.lastSnapshotTarget === resolvedTarget
           && existsSync(path)
           && await snapshotOnDiskMatches(path, payload);
-        // Reading the file back above gave others a turn, this process and a newer build alike.
-        if (isResponseStateMemoryOnly()) return "failed";
-        assertSnapshotFormatSupported(path, snapshotFileMaxBytes);
+        assertWritable();
 
         for (const id of batchDirty) this.dirtyIds.delete(id);
         for (const id of batchDeleted) this.deletedIds.delete(id);
@@ -240,8 +252,9 @@ export class ResponseStatePersistWriter {
           try {
             mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
             try { chmodIfDrifted(dirname(path), 0o700); } catch { /* best-effort (e.g. Windows) */ }
-            await atomicWriteFileAsync(path, payload);
+            await atomicWriteFileAsync(path, payload, undefined, { validateBeforeRename: assertWritable });
             noteWrittenStoreFile(path, payload);
+            assertWritable();
             unlinkDeltaJournal(path);
             this.lastSnapshotDigest = payloadDigest;
             this.lastSnapshotBytes = payloadBytes;
@@ -266,8 +279,7 @@ export class ResponseStatePersistWriter {
         }
       }
       return "unstable";
-    } catch (error) {
-      if (error instanceof StateStoreForwardFormatError) refuseResponseStatePersistence(error);
+    } catch {
       return "failed";
     }
   }

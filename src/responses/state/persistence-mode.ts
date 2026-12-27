@@ -22,7 +22,7 @@ let persistenceMode: ResponseStatePersistenceMode = "disk";
 let formatRefusal: StateStoreForwardFormatError | undefined;
 let onRefusal: (() => void) | undefined;
 
-/** The state store drops its scheduled save here, wherever the refusal comes from. */
+/** The state store drops its scheduled save and its spill jobs here, wherever the refusal comes from. */
 export function setResponseStateRefusalHandler(handler: () => void): void {
   onRefusal = handler;
 }
