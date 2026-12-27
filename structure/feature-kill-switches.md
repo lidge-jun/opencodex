@@ -55,7 +55,8 @@ The guard sits in each writer that adds or refreshes OpenCodex settings in anoth
 prompts, agent roles and launcher shim, Grok, Claude Code, Claude Desktop, the integration and gateway clients,
 Advisor registrations, the shell and system environment, and connecting this machine to a hub. Writers
 that wait for a lock check it again under the lock, right before the first write. A write that has started is
-completed or rolled back as a whole.
+completed or rolled back as a whole. Applying a Claude Desktop profile, from the CLI or the dashboard, is
+refused before the integration is marked as enabled, so clearing the switch later writes nothing by itself.
 
 Disconnect, restore, uninstall, removing a single setting and restoring a recorded agent role do not ask the
 guard. Replacing the credential in an existing hub profile does not either, because a switch must not keep a

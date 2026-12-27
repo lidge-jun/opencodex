@@ -12,6 +12,7 @@ import { readClientConnectionState, assertClientConnectionUnchanged, assertNoCli
 import { downloadDesktop3pModels, HubClientError, normalizeHubOrigin } from "../client/hub-client";
 import { readServiceApiTokenState } from "../lib/service-secrets";
 import { applyRemoteDesktopStore, type DesktopStoreResult } from "../claude/desktop-remote-store";
+import { clientWriteRefusal } from "../features/kill-switches";
 import { assertClientLifecycleHeld, withClientLifecycle, withClientLifecycleSync, type ClientLifecycleHeld, type ClientLifecycleLockDeps } from "../client/lifecycle-lock";
 import {
   DESKTOP_FAMILIES,
@@ -424,6 +425,8 @@ export function gatewayModeExplanation(input: {
 async function applyFirstPartyDesktop(
   deps: ApplyProfileDeps,
 ): Promise<DesktopApplyResult> {
+  const refusal = clientWriteRefusal();
+  if (refusal !== null) return { ok: false, path: "", reason: refusal };
   try { assertNoClientDisconnectPending(); } catch { return { ok: false, path: "", reason: "client_disconnect_pending" }; }
   const connection = readClientConnectionState();
   if (connection.kind === "connected") return { ok: false, path: "", reason: "first_party_requires_local_hub" };
@@ -532,6 +535,9 @@ export async function applyProfile(
   mode: Desktop3pConfigMode,
   deps: ApplyProfileDeps = {},
 ): Promise<DesktopApplyResult> {
+  // Before the enable intent is saved, or Desktop would be written once the switch is cleared.
+  const refusal = clientWriteRefusal();
+  if (refusal !== null) return { ok: false, path: "", reason: refusal };
   try { assertNoClientDisconnectPending(); } catch { return { ok: false, path: "", reason: "client_disconnect_pending" }; }
   const connection = readClientConnectionState();
   if (connection.kind === "connected") return applyConnectedDesktopProfile(mode, connection, deps);

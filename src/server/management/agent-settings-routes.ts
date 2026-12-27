@@ -8,6 +8,7 @@ import { mirrorDesiredEnabledOntoSnapshot, persistDesktopModeField, persistDeskt
 import { getConfigDir as configRoot, withConfigDirHardeningSettled as settleConfigRoot } from "../../config/paths";
 import { WindowsSecretAclSettleTimeoutError } from "../../lib/windows-secret-acl";
 import { ensureManagementClaudeIntercept, interceptStartRefusal, interceptStatus } from "./claude-intercept-routes";
+import { clientWriteRefusal } from "../../features/kill-switches";
 import { persistCommittedDesktopGateway } from "../../claude/desktop-gateway-state";
 import { captureDesktopAppliedMarker, commitDesktopAppliedMarker } from "../../claude/desktop-applied-marker";
 import { isPassiveRead } from "../../lib/passive-read";
@@ -798,6 +799,9 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
           return jsonResponse({ error: error instanceof Error ? error.message : String(error) }, 400);
         }
       }
+      // Before the enable intent is saved, or Desktop would be written once the switch is cleared.
+      const off = clientWriteRefusal();
+      if (off) return jsonResponse({ error: off, code: "client_writers_disabled", retryable: false }, 409);
       if (desktopMode === "first-party") {
         const refusal = interceptStartRefusal(ctx);
         if (refusal) return refusal;

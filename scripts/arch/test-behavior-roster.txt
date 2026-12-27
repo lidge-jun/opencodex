@@ -6083,6 +6083,7 @@
 1	connect over an earlier connection's Codex journal warns with the recovery step
 1	connect-refused Home permits one local hop
 3	connected CLI %s applies exact hub IDs without local reconciliation
+1	connected CLI apply with client-writers off saves no intent and never reaches the hub or the store
 2	connected CLI handles %s snapshot without claiming a saved local profile
 1	connected Child keeps the first-party conflict for a device-specific Desktop off
 2	connected Child preserves first-party Desktop on inherited %s off
@@ -7656,6 +7657,7 @@
 1	local CA rejects a descriptor for a different inode before key bytes are read
 1	local CA rejects a key substituted between inspection and pinned read
 1	local CA rejects a symlink directory without modifying its external target
+2	local CLI apply %s with client-writers off leaves the saved Desktop settings alone
 1	local Codex off remains disabled when Home turns Codex on
 1	local account switch reaches the real management handler
 1	local and passive quota responses hide credential-shaped account ids
@@ -10458,6 +10460,7 @@
 1	the Codex WebSocket reuse identity changes with the dialled destination
 1	the DTO and the writer share one threshold constant
 1	the Desktop Code surfaces ccd and code both gain the routes; remote ccr and cowork stay untouched
+2	the Desktop apply route refuses %s before it saves the setting
 1	the Desktop authorization exchange refuses raw tokens, remembered sessions, forged CSRF/origin, proxied ingress and replay
 1	the Fast switch follows a renamed official Anthropic API destination
 1	the Go inference alias identifies renamed destinations while the preset remains pinned
@@ -34935,6 +34938,7 @@
 1	a regular-to-FIFO swap during a store read is refused and classified unsafe
 1	a sealed key rotates to the replacement, but a sealed profile with an edited managed field still conflicts
 1	an interrupted prepared baseline can resume only while original bytes still match
+1	client-writers off: an apply leaves no trace, while key replacement and restore still work
 2	connected remover refuses another library before remote mutation (tracked=%s)
 1	direct restore retains new-target creation evidence after metadata failures
 1	facade dependencies use the real fixture lock and release it before the next call

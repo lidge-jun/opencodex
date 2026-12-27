@@ -21,6 +21,8 @@ import { connectGatewayClient, disconnectGatewayClient, type GatewayClientContex
 import { INTEGRATION_CLIENTS } from "../../src/integrations/registry";
 import { createIntegrationStateStore } from "../../src/integrations/store";
 import { applyIntegration, disableIntegrationCoordinated } from "../../src/integrations/writer";
+import { getConfigPath, loadConfig, saveConfig } from "../../src/config";
+import { handleManagementAPI } from "../../src/server/management-api";
 import type { OcxConfig } from "../../src/types";
 import { closeFeatureSafetyHome, disableInFile, openFeatureSafetyHome } from "../helpers/feature-safety-home";
 import { repoRoot } from "../helpers/repo-root";
@@ -167,6 +169,20 @@ test("the remaining writers refuse before they touch a file", () => {
   expect(applyDesktopPickerProfile({ proxyPort: 1, env: {}, platform: "darwin", homeDir: desktop })).toEqual({ ok: false, reason: "client_writers_disabled" });
   expect(existsSync(desktop)).toBe(false);
   expect(installCodexShim()).toMatchObject({ installed: false, refused: true });
+});
+
+test.each(["gateway", "first-party"])("the Desktop apply route refuses %s before it saves the setting", async mode => {
+  const mock = { ...config.providers.mock!, allowPrivateNetwork: true };
+  saveConfig({ ...config, providers: { mock }, clientIntegrations: { "claude-desktop": false } });
+  const before = read(getConfigPath());
+  off();
+  const url = new URL("http://127.0.0.1:10100/api/claude-desktop/apply");
+  const live = loadConfig();
+  const response = await handleManagementAPI(new Request(url, { method: "POST", headers: { host: url.host, origin: url.origin, "content-type": "application/json" }, body: JSON.stringify({ mode }) }), url, live);
+  expect(response?.status).toBe(409);
+  expect(await response?.json()).toMatchObject({ code: "client_writers_disabled", error: expect.stringContaining("ocx safety enable client-writers") });
+  expect(read(getConfigPath())).toBe(before);
+  expect(live.clientIntegrations?.["claude-desktop"]).toBe(false);
 });
 
 describe("the switch is turned on while a write is under way", () => {

@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { applyProfile as applyProfileProduction, handleClaudeDesktopCommand as handleClaudeDesktopCommandProduction, type ApplyProfileDeps } from "../../src/cli/claude-desktop";
 import * as managementApi from "../../src/server/management-api";
 import { buildClaudeDesktopState } from "../../src/server/management-api";
-import { getConfigPath, loadConfig, saveConfig } from "../../src/config";
+import { getConfigDir, getConfigPath, loadConfig, saveConfig } from "../../src/config";
 import { emptyDesktopProfile } from "../../src/claude/desktop-profile";
 import { applyRemoteDesktopStore, restoreRemoteDesktopStore, writeDesktopDisconnectReceipt, type DesktopDisconnectReceipt } from "../../src/claude/desktop-remote-store";
 import * as lifecycleLock from "../../src/client/lifecycle-lock";
@@ -194,6 +194,48 @@ test.each([
     expect(readFileSync(serviceApiTokenBackupPath(), "utf8")).toBe("backup must remain");
   },
 );
+
+test("connected CLI apply with client-writers off saves no intent and never reaches the hub or the store", async () => {
+  connectDesktopFixture();
+  setIntegrationEnabled("claude-desktop", false);
+  const oldPath = oldDesktopFile();
+  const switches = join(getConfigDir(), "feature-safety.json");
+  const configBefore = readFileSync(getConfigPath(), "utf8");
+  let downloads = 0;
+  const deps = { downloadDesktop3pModelsImpl: async () => { downloads++; return { version: 1 as const, models: remoteModels }; } };
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    writeFileSync(switches, JSON.stringify({ version: 1, disabled: ["client-writers"] }));
+    expect(await handleClaudeDesktopCommand(["apply", "--static"], deps)).toBe(1);
+    expect(error.mock.calls.flat().join(" ")).toContain("ocx safety enable client-writers");
+  } finally { error.mockRestore(); }
+  expect(downloads).toBe(0);
+  expect(readFileSync(getConfigPath(), "utf8")).toBe(configBefore);
+  expect(readdirSync(join(dir, "desktop"))).toEqual(["existing.json"]);
+
+  // Turned on while the model list downloads: the store under the lock refuses it.
+  rmSync(switches);
+  const late = await applyProfile(emptyDesktopProfile(), "static", { downloadDesktop3pModelsImpl: async () => {
+    writeFileSync(switches, JSON.stringify({ version: 1, disabled: ["client-writers"] }));
+    return { version: 1, models: remoteModels };
+  } });
+  expect(late).toMatchObject({ ok: false, applied: false, reason: "desktop_lifecycle_client_writers_disabled" });
+  expect(readdirSync(join(dir, "desktop"))).toEqual(["existing.json"]);
+  expect(readFileSync(oldPath, "utf8")).toBe("existing Desktop bytes");
+});
+
+test.each(["--gateway", "--first-party"])("local CLI apply %s with client-writers off leaves the saved Desktop settings alone", async flag => {
+  setIntegrationEnabled("claude-desktop", false);
+  writeFileSync(join(getConfigDir(), "feature-safety.json"), JSON.stringify({ version: 1, disabled: ["client-writers"] }));
+  const configBefore = readFileSync(getConfigPath(), "utf8");
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(await handleClaudeDesktopCommand(["apply", flag], { findLiveProxyImpl: async () => { throw new Error("must not look for a proxy"); } })).toBe(1);
+    expect(error.mock.calls.flat().join(" ")).toContain("ocx safety enable client-writers");
+  } finally { error.mockRestore(); }
+  expect(readFileSync(getConfigPath(), "utf8")).toBe(configBefore);
+  expect(existsSync(join(dir, "desktop"))).toBe(false);
+});
 
 test.each(["empty", "failed"])("connected CLI handles %s snapshot without claiming a saved local profile", async outcome => {
   connectDesktopFixture();
