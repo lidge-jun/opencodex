@@ -942,8 +942,8 @@ export default function Logs({ apiBase }: { apiBase: string }) {
               {columns.effort && <col className="logs-col-effort w-[104px]" />}
               {columns.tokens && <col className="logs-col-tokens w-[84px]" />}
               {columns.rate && <col className="logs-col-rate w-[84px]" />}
-              {columns.cost && <col className="logs-col-cost w-[84px]" />}
-              {columns.duration && <col className="logs-col-duration w-[84px]" />}
+              {columns.cost && <col className="logs-col-cost w-[100px]" />}
+              {columns.duration && <col className="logs-col-duration w-[100px]" />}
               <col className="logs-col-actions w-[40px]" />
             </colgroup>
             <thead className="sticky top-0 z-10 bg-bg shadow-[inset_0_-1px_0_var(--ocx-line)]">
@@ -1053,7 +1053,7 @@ export default function Logs({ apiBase }: { apiBase: string }) {
                               )}
                             </span>
                           )
-                        : <span className="font-sans text-fg-subtle">{t(`logs.tokens.${log.usageStatus ?? "unreported"}`)}</span>;
+                        : <span className="block font-sans text-[12px] leading-tight wrap-anywhere text-fg-subtle">{t(`logs.tokens.${log.usageStatus ?? "unreported"}`)}</span>;
                     })()}
                   </td>
                   )}

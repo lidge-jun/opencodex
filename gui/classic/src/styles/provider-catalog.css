@@ -267,6 +267,8 @@
   line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  /* A note may hold a URL or an unbroken id wider than a phone row. */
+  overflow-wrap: anywhere;
 }
 
 /* Qualified with `.link-btn` on purpose, and it is not redundant: this file is

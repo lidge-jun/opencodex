@@ -205,7 +205,7 @@ export default function SubagentsWorkspace({
                 return (
                   <li key={m} className="flex min-h-11 min-w-0 items-center gap-3 py-1.5 pr-2 pl-3.5">
                     <IconBot className="size-4 shrink-0 text-fg-subtle" aria-hidden="true" />
-                    <span className={cn("min-w-0 flex-1 truncate font-mono text-[13px]", isFeatured ? "text-fg" : "text-fg-muted")}>
+                    <span title={m} className={cn("min-w-0 flex-1 truncate font-mono text-[13px]", isFeatured ? "text-fg" : "text-fg-muted")}>
                       {modelLabel(m)}
                     </span>
                     {priority !== null && (

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { IconAlert, IconCheck, IconChevron, IconRefresh, IconX } from "../icons";
 import { Trans } from "../i18n/provider";
-import { Select } from "../ui";
+import { Select, Switch } from "../ui";
 import { formatNamespacedModelId } from "../provider-icons";
 import { navigateHash } from "../hash-routing";
 import {
@@ -191,14 +191,14 @@ export function DashboardCodexSection({ d }: { d: Dash }) {
         hint={t("proxyV2.autoStartShort")}
         details={t("dash.codexAutoStartHint")}
         inline
-        control={<CodexSwitch on={settings?.codexAutoStart ?? true} label={t("dash.codexAutoStart")} disabled={locked} onClick={toggleCodexAutoStart} />}
+        control={<Switch on={settings?.codexAutoStart ?? true} label={t("dash.codexAutoStart")} disabled={locked} onClick={toggleCodexAutoStart} />}
       />
       <SettingsRow
         label={t("dash.codexDesktopAuthless")}
         hint={t("proxyV2.authlessShort")}
         details={t("dash.codexDesktopAuthlessHint")}
         inline
-        control={<CodexSwitch on={settings?.codexDesktopAuthless ?? false} label={t("dash.codexDesktopAuthless")} disabled={locked} onClick={toggleCodexDesktopAuthless} />}
+        control={<Switch on={settings?.codexDesktopAuthless ?? false} label={t("dash.codexDesktopAuthless")} disabled={locked} onClick={toggleCodexDesktopAuthless} />}
       >
         {(settings?.codexDesktopAuthless || settings?.catalogRefreshPending) && (
           <div className="flex flex-col gap-1">
@@ -212,7 +212,7 @@ export function DashboardCodexSection({ d }: { d: Dash }) {
         hint={t("proxyV2.clientCompactionShort")}
         details={t("dash.codexClientCompactionHint")}
         inline
-        control={<CodexSwitch on={settings?.codexClientCompaction ?? false} label={t("dash.codexClientCompaction")} disabled={locked} onClick={toggleCodexClientCompaction} />}
+        control={<Switch on={settings?.codexClientCompaction ?? false} label={t("dash.codexClientCompaction")} disabled={locked} onClick={toggleCodexClientCompaction} />}
       >
         {((!settings?.codexDesktopAuthless && settings?.codexClientCompaction) || settings?.catalogRefreshPending) && (
           <div className="flex flex-col gap-1">
@@ -225,19 +225,10 @@ export function DashboardCodexSection({ d }: { d: Dash }) {
         label={t("dash.replayRefusalRetryable")}
         details={t("dash.replayRefusalRetryableHint")}
         inline
-        control={<CodexSwitch on={settings?.replayRefusalRetryable ?? false} label={t("dash.replayRefusalRetryable")} disabled={locked} onClick={toggleReplayRefusalRetryable} />}
+        control={<Switch on={settings?.replayRefusalRetryable ?? false} label={t("dash.replayRefusalRetryable")} disabled={locked} onClick={toggleReplayRefusalRetryable} />}
       />
       <DashboardMaintenancePanel d={d} />
     </SettingsSection>
-  );
-}
-
-function CodexSwitch({ on, label, disabled, onClick }: { on: boolean; label: string; disabled: boolean; onClick: () => void }) {
-  return (
-    <button type="button" className={`switch ${on ? "on" : ""}`} onClick={onClick} disabled={disabled}
-      aria-label={label} aria-pressed={on}>
-      <span className="knob" />
-    </button>
   );
 }
 
@@ -459,18 +450,14 @@ export function DashboardSidecarPanels({ d }: { d: Dash }) {
           )}
           <div className="dash-sidecar-trailing-row" title={t("dash.webSearchStreamHint")}>
             <span className="muted setting-hint dash-sidecar-toggle-label">{t("dash.webSearchStream")}</span>
-            <button
-              type="button"
-              className={`switch ${sidecar?.webSearch?.streamRoutedModelOutput ? "on" : ""}`}
+            <Switch
+              on={sidecar?.webSearch?.streamRoutedModelOutput === true}
               onClick={() => {
                 void saveSidecar({ webSearch: { streamRoutedModelOutput: !sidecar?.webSearch?.streamRoutedModelOutput } });
               }}
               disabled={!webSearchEnabled || !sidecar || sidecarSaving}
-              aria-label={t("dash.webSearchStream")}
-              aria-pressed={sidecar?.webSearch?.streamRoutedModelOutput === true}
-            >
-              <span className="knob" />
-            </button>
+              label={t("dash.webSearchStream")}
+            />
           </div>
         </div>
       </div>
@@ -594,16 +581,12 @@ export function DashboardSidecarPanels({ d }: { d: Dash }) {
               fullWidth
               className={MODEL_FIELD}
             />
-            <button
-              type="button"
-              className={`switch ${shadowCall?.enabled ? "on" : ""}`}
+            <Switch
+              on={shadowCall?.enabled ?? false}
               onClick={() => saveShadowCall({ enabled: !shadowCall?.enabled })}
               disabled={!shadowCall || shadowCallSaving}
-              aria-label={t("dash.shadowCallIntercept")}
-              aria-pressed={shadowCall?.enabled ?? false}
-            >
-              <span className="knob" />
-            </button>
+              label={t("dash.shadowCallIntercept")}
+            />
           </div>
         )}
       >

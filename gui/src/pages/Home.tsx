@@ -226,7 +226,7 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
         </div>
       )}
 
-      <div className={cn("grid gap-4", !gettingStarted.hidden && "lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]")}>
+      <div className={cn("grid grid-cols-[minmax(0,1fr)] gap-4", !gettingStarted.hidden && "lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]")}>
         {!gettingStarted.hidden && <section className="flex flex-col gap-4 rounded-card bg-surface p-5">
           <div className="flex items-baseline justify-between gap-3">
             <h2 id="home-checklist-title" className="m-0 text-[15px] font-semibold">{t("shellV2.checklistTitle")}</h2>
@@ -291,7 +291,7 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
                   <StatusPill tone="warn" className="px-1.5 tabular-nums">{row.status}</StatusPill>
                   <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate">
                     {row.provider && (
-                      <ProviderBadge provider={row.provider} label={row.provider} size={14} className="min-w-0 max-w-[45%] shrink font-medium text-fg" />
+                      <ProviderBadge provider={row.provider} label={row.provider} size={14} className="max-w-[45%] shrink-0 font-medium text-fg" />
                     )}
                     <span className="min-w-0 truncate text-fg-muted">{row.provider ? ` · ${row.model ?? ""}` : (row.model ?? "")}</span>
                   </span>

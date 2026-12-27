@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Window } from "happy-dom";
-import { act } from "react";
+import { act, useLayoutEffect } from "react";
 import { LanguageProvider } from "../src/i18n/provider";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import { useDashboardData } from "../src/pages/use-dashboard-data";
@@ -81,8 +81,9 @@ async function withDashboard(
   const root = createRoot(host);
   let data: Dashboard;
   function Probe() {
-    data = useDashboardData("/settings-fixture");
-    return surface === "classic" ? <DashboardSidecarPanels d={data} /> : <DashboardCodexSection d={data} />;
+    const current = useDashboardData("/settings-fixture");
+    useLayoutEffect(() => { data = current; });
+    return surface === "classic" ? <DashboardSidecarPanels d={current} /> : <DashboardCodexSection d={current} />;
   }
   try {
     await act(async () => root.render(<LanguageProvider><Probe /></LanguageProvider>));
@@ -109,6 +110,8 @@ async function withDashboard(
 }
 
 test.each(["current", "classic"] as const)("the %s dashboard saves only the retry flag, holds the control while pending, and toggles it back without sync", async surface => {
+  // The classic edition is frozen, so its Switch still reports a pressed button.
+  const state = surface === "classic" ? "aria-pressed" : "aria-checked";
   let release: (() => void) | undefined;
   let first = true;
   await withDashboard(async patch => {
@@ -118,16 +121,16 @@ test.each(["current", "classic"] as const)("the %s dashboard saves only the retr
     }
     return Response.json({ codexAutoStart: true, ...patch });
   }, async view => {
-    expect(view.control().getAttribute("aria-pressed")).toBe("false");
+    expect(view.control().getAttribute(state)).toBe("false");
     await act(async () => { view.control().click(); });
     expect(view.puts).toEqual([{ replayRefusalRetryable: true }]);
     expect(view.control().disabled).toBe(true);
     await act(async () => { release!(); });
     await waitFor(() => !view.data().settingsSaving);
-    expect(view.control().getAttribute("aria-pressed")).toBe("true");
+    expect(view.control().getAttribute(state)).toBe("true");
     await act(async () => { view.control().click(); });
     await waitFor(() => !view.data().settingsSaving);
-    expect(view.control().getAttribute("aria-pressed")).toBe("false");
+    expect(view.control().getAttribute(state)).toBe("false");
     expect(view.puts).toEqual([{ replayRefusalRetryable: true }, { replayRefusalRetryable: false }]);
     expect(view.posts).toEqual([]);
   }, undefined, surface);
@@ -137,7 +140,7 @@ test("a failed retry-setting save restores the visible committed value", async (
   await withDashboard(async () => Response.json({ error: "fixture write failed" }, { status: 503 }), async view => {
     await act(async () => { view.control().click(); });
     await waitFor(() => !view.data().settingsSaving);
-    expect(view.control().getAttribute("aria-pressed")).toBe("false");
+    expect(view.control().getAttribute("aria-checked")).toBe("false");
     expect(view.control().disabled).toBe(false);
     expect(view.data().error).toBe(true);
     expect(view.puts).toEqual([{ replayRefusalRetryable: true }]);
@@ -153,7 +156,7 @@ test("a failed retry-setting save reconciles the published value and keeps the e
   }, async view => {
     await act(async () => { view.control().click(); });
     await waitFor(() => !view.data().settingsSaving);
-    expect(view.control().getAttribute("aria-pressed")).toBe("true");
+    expect(view.control().getAttribute("aria-checked")).toBe("true");
     expect(view.control().disabled).toBe(false);
     expect(view.data().error).toBe(true);
     expect(view.puts).toEqual([{ replayRefusalRetryable: true }]);
