@@ -234,7 +234,7 @@ describe.skipIf(process.platform === "win32")("the shell steps", () => {
   const runs = (crate: string) => [
     "fmt --manifest-path " + crate + "/Cargo.toml --check",
     "clippy --locked --manifest-path " + crate + "/Cargo.toml --all-targets -- -D warnings",
-    "test --locked --manifest-path " + crate + "/Cargo.toml",
+    "test --locked --no-fail-fast --manifest-path " + crate + "/Cargo.toml",
   ];
 
   test("each crate is formatted, linted and tested", () => {

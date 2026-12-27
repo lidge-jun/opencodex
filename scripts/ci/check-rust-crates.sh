@@ -2,8 +2,8 @@
 # Format, lint and test the crates named in RUST_CRATES (directories separated by spaces).
 #
 # scripts/ci/rust-crates.ts writes the list and .github/workflows/rust-crates.yml passes it on. Every crate
-# is checked even after one fails, so a run reports all of them. Formatting does not depend on the
-# platform and runs on Linux only.
+# is checked even after one fails, and so is every test target, so a run reports all failures. Formatting
+# does not depend on the platform and runs on Linux only.
 set -euo pipefail
 
 : "${RUST_CRATES:?RUST_CRATES is required}"
@@ -30,7 +30,7 @@ for crate in $RUST_CRATES; do
     check cargo fmt --manifest-path "$manifest" --check
   fi
   check cargo clippy --locked --manifest-path "$manifest" --all-targets -- -D warnings
-  check cargo test --locked --manifest-path "$manifest"
+  check cargo test --locked --no-fail-fast --manifest-path "$manifest"
 done
 
 if [ "$failures" -ne 0 ]; then
