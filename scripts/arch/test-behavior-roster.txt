@@ -4104,6 +4104,7 @@
 1	a resolved owner whose resumed cleanup ends uncertain is unresolved again and keeps its link suspended
 1	a resolved unknown revoke whose cleanup then finishes on repeat settles committed without its resolution
 1	a response id cannot be overwritten by another owner
+1	a response that does not confirm the value stays unverified
 1	a response timeout or a mixed reset and connect timeout provides no bind evidence
 4	a response with %s is rejected
 1	a restart is asked for only after this process changed the profile, never after a plain opencodex restart
@@ -5219,6 +5220,7 @@
 1	an unknown entry in the shared native-profile vault still reaches the observer
 1	an unknown model list is reported as null rather than empty
 10	an unknown or malformed envelope %# records only HTTP status
+1	an unknown provider is a failed request, a missing one a usage error
 1	an unknown revoke's receipt is finished only by repeating that revoke, never by a plain or new one
 1	an unlisted combo that is not an expanded selector still rejects the roster
 1	an unlisted top-level key is still forwarded
@@ -5305,6 +5307,7 @@
 1	an untracked installer is fenced before it can start
 2	an untyped guard returning %p cannot authorize commit
 1	an untyped replay terminal supersedes provisional typed evidence and then stays terminal
+1	an unusable answer or argument is not reported as zero retries
 1	an unusable key file fails closed instead of minting a process-local key
 1	an unused PID releases only an owner of this PID space
 1	an unverified adopted tunnel is watched without ever receiving the link key
@@ -8216,6 +8219,7 @@
 1	no command is printed for a path a shell could read differently
 1	no compatible candidate leaves the pin untouched
 1	no cooled account sends nothing
+1	no counters is a normal answer
 1	no exclusions is byte-identical to the old writer
 1	no file doubles quotation marks for PowerShell by hand
 1	no handler reads its request with req.json() or another reader that has no limit
@@ -8925,6 +8929,7 @@
 1	principal and thread tuple encoding is unambiguous
 1	principals bind the admission kind, key id and the exact presented secret
 1	print keeps a row that starts with blanks and leaves only the filler out
+1	prints each writer and code, or the counters as JSON
 2	prior installer marker refuses and remains untouched: %j
 1	priority before routing initialization selects the top tier
 1	priority survives fresh routing state without inventing a manual choice
@@ -9194,6 +9199,7 @@
 1	reading all entries keeps CRLF rows, a complete last row without a newline, and skips a torn one
 1	reads every member's capability metadata before awaiting image planning
 1	reads every page of the free model list and stops when has_more is false
+1	reads the real route for one provider, as a table or as the payload
 1	reads the roster from captured browser payloads, preferring the chat menu over agent lists
 2	real %s sidecar leaves request-level 403 terminal
 2	real %s sidecar recovers account 403
@@ -10878,6 +10884,7 @@
 8	the supported workaround does not excuse a protected %s edit
 1	the surrounding test process keeps its environment after each round
 1	the synchronous restore body is gated on skipHistory
+1	the table states why an account cannot serve
 1	the tests that rename, delete or restore ledger files belong to the Windows release set of CI
 1	the texts render the catalog instructions with a deadline stable inside one refresh window
 1	the toggle preserves every other claudeCode field
@@ -11239,6 +11246,7 @@
 2	usage comparison preserves closed local read refusals (key=%s)
 17	usage comparison refuses unattested or replaced local runtime (%s)
 1	usage comparison uses the bounded direct transport with its 60 second deadline
+1	usage errors exit 2 before any request
 1	usage errors on desktop verbs exit 2, not 1
 6	usage errors send nothing: %j
 1	usage forwards and confirms the classifier stage
@@ -23611,6 +23619,7 @@
 1	every allowlisted read names a real Home management route
 1	keeps linked usage readable by dashboard versions with the original app roster
 1	legacy Link usage retains its original totals without changing direct or key-scoped reports
+1	linked and Hub quota reads omit the OpenAI organization the Home itself can see
 1	new source filters stay bound to the admitted link key for GET and HEAD
 1	no allowlisted read changes the Home config, reaches an upstream or starts a process (#6959)
 1	publishes the Home's OpenCodex-owned Codex settings
@@ -26174,8 +26183,8 @@
 1	the commands it names are real
 1	the report names the file and both ways out
 # a Home downgrade never leaves a Child behind
-1	a Child that is newer than the target blocks; one that went first does not
 1	a Child that connects on its own blocks only when it is known to be newer
+1	a Child that is newer than the target blocks; one that went first does not
 1	a Child this Home can check blocks until it answered in the last 15 minutes
 1	the guard reads this Home's own link records and fails when they are damaged
 1	the notice names every place a build is taken from before the cache
@@ -26564,9 +26573,11 @@
 1	replaces the live one in a home on the formats of that time
 1	replaces the live one in a home without a manifest
 # a package with an update contract
+1	is not refused for a store added later that is still at format 1
 1	is not refused for data it may recreate or a lock it does not use
 1	is refused for a newer format even when an older reader could use it
 1	is refused for a store only a newer build knew
+1	is refused for a store only a newer build knew once that store is past format 1
 1	is refused when a lock it does use has a newer format
 1	is refused when it does not know a store that holds data
 1	is refused when it no longer reads the older format of the home
@@ -29288,6 +29299,13 @@
 1	a Child below 2.93 is attempted once and retried only after it reports another version
 1	a failure waits 5 minutes, a second one 10; a success clears it
 1	busy does not grow the backoff: the next evaluation retries
+# balance state
+1	a rate-limit observation after a balance read does not move the balance or its timestamp
+1	a report without a measured amount is unavailable, never the filler zero
+1	a reported balance keeps its own amount and read time, including a verified zero
+1	exhausted rate limits never become a balance or a balance timestamp
+1	the wire parser rejects malformed amounts and never trusts a wire link
+1	without a balance source the state is unavailable, with a reason, a billing link and no amount
 # barWidth
 1	zero stays invisible; tiny usage clamps to the 4% visibility floor
 # bare credential shapes with no label to key off
@@ -31222,6 +31240,12 @@
 1	the aggregate reads the labels again after its other checks
 1	the labels come from the API and not from the event
 1	the requested platform jobs gain no permission
+# circuit and sign-in state in the projection
+1	a cooled Anthropic OAuth account is open and its sibling closed
+1	a cooled Codex pool account is open and the main account closed
+1	an Anthropic API key pool reports its key cooldowns, and a Codex provider outside pool mode reports none
+1	an OAuth account in cooldown is open and its sibling closed
+1	an expired Kiro login whose refresh was refused needs a new sign-in, as in the account diagnostics
 # citation marker stripping (#3150)
 1	a complete span is removed and the surrounding text survives
 1	a malformed START before a later valid span is kept, not paired with that span's END
@@ -34261,6 +34285,11 @@
 1	multimodal instructions and external task envelopes reset an exhausted task without turn metadata
 1	newest original task stays stable across changing checkpoint text; refusal is nonreplayable
 1	off by default; valid config roundtrips and malformed optional blocks degrade alone
+# compaction recovery writes are conditional
+1	a partial edit reads the block, sends its revision and reports the new one
+1	a proxy that reports no revision is never written to
+1	a save between the read and the write survives, and none of the command's fields are written
+1	an outdated explicit revision is refused before any write
 # compaction routing policy identity
 1	fails closed for a selector that only resolves through the default provider
 1	retains identity for a concrete fast selector on the target provider
@@ -34631,6 +34660,8 @@
 1	dashboard rows, the backfill policy and every pool selector list it
 1	only bare gpt-* ids on the canonical forward provider qualify
 1	removing it from config unregisters it and leaves built-ins intact
+# configured organization header references
+6	%s
 # configured spend cannot dispatch without a capacity booking
 6	`${limit} ceiling refuses exhausted ${capacity} tracking`
 3	`${mode} capacity failure stays permissive with no local refusal`
@@ -41374,6 +41405,9 @@
 1	detectGrokCliToken returns null when auth.json is absent
 1	parseClaudeOauthPayload coerces a non-finite expiresAt to unknown (0)
 1	parseClaudeOauthPayload coerces a string expiresAt to unknown (0) instead of NaN
+# invalid input exits 2 without a write
+3	%j needs a part that is not stored
+29	%s %s
 # invalid ready matrices never invoke findLive/probe (P1 counters)
 1	every invalid matrix returns exit code 64 (pure parser, no I/O)
 1	valid counterpart reaches runReady and calls find/probe exactly once (single probe)
@@ -42964,6 +42998,11 @@
 1	leaves unrelated commands alone
 1	refuses every mutating launchctl and systemctl call while armed
 1	still allows observation, which is what the diagnostics need
+# live settings write the running proxy's configuration
+1	Auto speed keeps the parts that were not named
+1	reasoning retention keeps limits across a switch change and clears each one
+1	replay refusal retry and compaction instructions save without a preliminary read
+1	the lock fallback pauses, edits and clears without losing other parts
 # live sideband close %s
 2	preserves a graceful close and cancels forced termination
 2	terminates a silent peer before releasing its lease
@@ -43998,6 +44037,13 @@
 # management API /api/debug/usage-logs
 1	serves redacted usage samples without leaking bearer tokens
 1	tails usage-debug.jsonl from the running proxy home
+# management API and CLI
+2	a %s read gets the state without the organization
+1	a forced refresh reports the state without contacting OpenAI
+1	ocx provider quota --refresh prints the balance and --json passes it through
+1	ocx quota shows an unavailable balance as unknown and an available one as an amount
+1	proxies without the OpenAI API provider send no balance field
+1	the unavailable CLI line says UNKNOWN and never prints an amount
 # management API default_mode_request_user_input toggle
 1	GET reports the flag from config.toml
 1	PUT fails with 502 when the toggle does not land (unknown flag / old Codex)
@@ -46508,11 +46554,11 @@
 1	Windows standalone executable retains its owner-action route
 1	a Windows Desktop Child stays owner-action and a POSIX npm plan keeps its route (#9172, #9395)
 1	a Windows argv over the budget is failed windows-command-too-long with no SSH
+1	an old peer report keeps its age, so it lets no Home go back
 1	client-initiated and ephemeral never call SSH
 1	client-initiated never calls SSH; an ocx-child is only asked for its status
 1	exit 121 lacks marker → inspect (POSIX) or peer (Windows) and owner-action
 1	invalid peer version stores installedVersion null
-1	an old peer report keeps its age, so it lets no Home go back
 1	malformed child-now line → failed child-output-invalid
 1	peer, ephemeral and legacy observations write updateInFlight null
 1	plan observation copies updateInFlight and runtimeOwner from the classification
@@ -46847,6 +46893,13 @@
 1	--provider adds the encoded query and --json prints the payload unchanged
 1	an unexpected argument is usage (exit 2) and sends nothing
 1	reads GET /api/protocols and prints the policy as text
+# ocx budget clear
+1	clears one workflow and leaves the other
+1	server refusals keep their sentence: exit 4 for an untracked root, 1 for an invalid one
+# ocx budget status
+1	--root and --limit reach the route, and an untracked root is an empty answer
+1	a refusal event names its ceiling
+1	lists tracked workflows, and the bare command is the same
 # ocx capabilities output
 1	--json emits a stable envelope with routes and flags
 1	--mutating-only keeps only mutating capabilities
@@ -47364,6 +47417,17 @@
 1	registry seed does NOT leak into a provider whose transport diverges from its namesake
 1	registry seed syncs into a stale saved config when the transport matches
 1	sparse canonical native custom rows inherit native metadata without leaking to gateways
+# ocx models acknowledge
+8	%j is a usage error before any request
+1	--provider clears that provider and then has nothing left to send
+1	a failed catalog refresh exits 1, and a machine without a catalog exits 0
+1	a model outside the recent arrivals is refused without a write
+1	a provider removed before the read-back has nothing left, so the write counts as confirmed
+1	an accepted write the list does not confirm exits 1
+2	an incomplete catalog refresh %j clears the arrival, says so and exits 1
+1	an unknown provider is refused, and a known one without arrivals has nothing to do
+1	arrivals left behind by a removed provider can still be cleared
+1	clears only the named arrivals, including ids that contain a slash
 # ocx models add --reasoning-efforts parsing
 1	"-" omits the field (inherit) exactly like the API null-clear
 3	%s is not a level: it is rejected and named
@@ -47543,6 +47607,32 @@
 1	provider add rejects unknown flags
 1	provider list rejects unknown flags
 1	provider show rejects unknown flags
+# ocx quota on a Remote Link Child
+1	--refresh is refused with nothing sent
+1	a standalone proxy that still answers here is not labelled as the Home
+1	the Home answers and the machine column names it
+# ocx quota request
+1	--json prints the payload unchanged and the flags become the query
+1	a failed request exits 1, and an empty answer names the provider
+1	usage errors exit 2 before any request
+# ocx quota table
+1	a balance without numbers prints unknown instead of failing the table
+1	a failed read is named with or without its reason
+1	a provider reading newer than the active account's always has its own row and age
+1	a provider window its accounts lack adds a row, labelled as the pool when it is a combined one
+1	a refused window says so beside its percentage, and an idle one is marked
+1	a spent allowance is not exhaustion while the router can still use the provider
+1	an open key pool circuit shows even when only header limits are held
+1	balances, an unlimited plan and WorkBuddy credits keep their own units
+1	header limits give one row per key and model, and an old counter without a reset sets no status
+1	one aligned row per account with shares, countdowns, age and the active mark
+1	one spent Antigravity family is named and only all of them exhaust the account
+1	sign-in, pause and a failed read come before the percentages, and an open circuit is named
+1	terminal control bytes in a label are escaped
+1	the Kiro bonus pool does not exhaust an account whose monthly window has room
+1	the Kiro trial pool is ignored beside the monthly window and counts without one
+1	thresholds match the dashboard and an exhausted share never shows a remainder
+1	windows that do not limit the account now never set its status
 # ocx ready
 1	help ready shows the ready help entry
 1	ready --help prints usage (exit 0)
@@ -49260,6 +49350,13 @@
 2	failed terminal cannot echo the selected pool credential or retain it for replay (stream:%s)
 2	portable compaction rechecks queued stored-account credits (opt-in=%s)
 1	the replayed account is still selectable on the NEXT request, not just this one
+# organization identity
+1	a configured header names the organization without claiming shared keys, and observed evidence wins
+1	a paused or replaced key leaves the shared count
+1	an identifier OpenAI returned is kept whatever its prefix
+1	another key's organization is never attributed to the active key
+1	keys seen in one organization share one balance row
+1	redirects and malformed identifiers are not evidence
 # original function declaration authority
 1	conflicting same-wire schemas cannot win by declaration order
 1	duplicate schema comparison keeps required and nested type arrays ordered
@@ -52559,6 +52656,9 @@
 1	a provider POST with a reasoning list marks it as a user choice
 1	a same-destination form save retains a marked model's reasoning ladder
 1	a save that sends the lists stores what it sent
+# provider separation
+6	%s has no OpenAI balance row
+1	only the OpenAI API key provider at OpenAI has a prepaid balance
 # provider single-model completion consent and result
 2	--yes emits warning before its single request (json=%s)
 6	TTY answer %j controls dispatch
@@ -57134,8 +57234,8 @@
 1	a lost SSH answer is uncertain, forgets the recorded build and is settled by the next run
 1	a record that cannot be cleared sends nothing, and a lost success write leaves the build unknown
 1	activity and the tunnel are read again after the build is ready, right before it is sent
-1	only an answer that proves the running build records one; a refusal or a rollback leaves it unknown
 1	automatic jobs, Windows Children and a missing build never replant
+1	only an answer that proves the running build records one; a refusal or a rollback leaves it unknown
 1	streams the verified build for the inspected target and records the running build
 1	the clear is on disk or it throws, and it never replaces records it could not read
 # runResolve
@@ -61294,6 +61394,14 @@
 1	a revision-only change requires fresh approval even when the owner is unchanged
 1	a revocation during the internal retry invalidates the approval
 1	managing CLI compatibility is re-observed immediately before the grant
+# the core module is approved by digest and build
+1	a different ABI number is refused before the module is compiled
+1	a manifest and module that match each other but belong to another build are refused
+1	a missing and a truncated module are refused
+1	a working module from another build is refused although its ABI and size match
+1	bytes and paths from outside the package need this build's digest too
+1	the module file is read once and the checked buffer is what runs
+1	the packaged module of this build loads without a configured path
 # the counters and the 503 sequence
 1	each 503 while the tunnel reconnects counts as tunnel_connecting_timeout
 # the credential a loopback-bind self-fetch presents
@@ -61611,7 +61719,9 @@
 1	it outlasts the longest admitted flight plus both quota legs
 # the limits of a package from before the contract
 1	it is refused for a format older than its readers accept
+1	it is refused for a store it never knew once that store is past format 1
 1	it is refused once the home holds a store it never knew, also at format 1
+1	it replaces the live one while every store added later is at format 1
 # the lines for a person
 1	an old report says so, and a status without limits is named
 1	each window with what is left
@@ -61657,6 +61767,31 @@
 1	is only reachable through the ci filter
 1	is published as a changes output
 1	lists exactly the surfaces the native-gated jobs build
+# the native set at startup
+1	a damaged optional program leaves the core module in use
+1	a file installed as a link is accepted by its digest alone
+1	a manifest cannot pass by leaving the core module out or calling it optional
+1	a required program for another target fails the set in strict mode only
+1	a source checkout is silent, and a released package without its manifest is not
+1	a standalone binary has no native set and opens no file to look for one
+1	an optional program for another CPU or operating system is disabled on its own
+1	starting a server's background work checks the set
+1	the host picks its own file when an artifact ships for several targets, whatever its name
+# the native set generator
+1	a missing required artifact fails and a missing optional one is left out
+1	a module and manifest replaced together no longer match the generated digest
+1	a packed tree must list and match everything it ships
+1	a packed tree with a link is refused
+1	the command binds the checkout's commit, loads the module and leaves no manifest after a failure
+1	what it records is what the runtime accepts
+# the native set in a release
+1	npm packs the git-ignored set, and the workflow step accepts only an intact tarball
+1	package-npm builds the module and its manifest from the selected source before packing
+1	publication waits for the check of the packed set
+1	the npm package lists the manifest and every artifact
+# the native set manifest
+1	fields that this release does not know are ignored
+1	incomplete, ambiguous and escaping manifests are refused
 # the native-gated jobs
 5	`${scenario.name} selects macOS=${scenario.macos} desktop-shell=${scenario.desktopShell}`
 1	keep macOS off pull requests and leave desktop-shell on the native filter
@@ -61998,6 +62133,7 @@
 1	a full pass is reported for every check and scenario
 1	a process the harness leaves behind cannot write to the log
 1	each failure fails the script and still leaves the whole report
+1	neither the script nor the harness follows a GIT_DIR to another repository
 1	the runner reads no workflow command from what the harness prints
 1	wrong arguments run nothing
 # the seam (src/server/link-turn.ts)
@@ -63397,8 +63533,8 @@
 1	automatic: a suppressed target is refused and a busy link waits; manual clears the suppression
 1	deadline-passed carries the clock-skew hint only on the Home-clock fallback
 1	final L2: an SSH spawn failure on the apply sent nothing: failed, no recovery record, no resync
-1	final L3: a succeeded update records the version the Child reports, else the Home target
 1	final L3: a succeeded update records the version the Child reports, else none
+1	final L3: a succeeded update records the version the Child reports, else the Home target
 1	security L1: a Child reporting a mutation bound above 900 s cannot hold the update place longer
 1	the identity sync runs first; a mismatch refuses before the plan and the apply
 1	the post-update sync retries once after 30 s when the Child is still updating; a failed one keeps the update
@@ -64947,9 +65083,9 @@
 # writer
 1	damaged links.json does not prune
 1	entries for removed links are pruned on write
-1	maxEntries bounds the file
 1	every linked Child keeps its entry, and a write past the size limit is refused
 1	files set aside in the same millisecond are all kept
+1	maxEntries bounds the file
 1	missing links.json prunes every entry
 1	permissions: dir 0700, file 0600
 1	the real home is refused under test

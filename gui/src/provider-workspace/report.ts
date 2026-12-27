@@ -4,6 +4,7 @@
  * and the models-tab filter. No React, no fetch.
  */
 import { normalizeKiroCreditPools } from "../../../src/providers/quota-types";
+import { OPENAI_PREPAID_PROVIDER_ID, parseOpenAiPrepaidBalance, type OpenAiPrepaidBalance } from "../../../src/providers/quota-unified/openai-prepaid-balance";
 import { normalizeWorkBuddyCredits } from "../../../src/providers/workbuddy-credit-balance";
 import type { AccountQuota } from "../codex-quota-utils";
 
@@ -19,6 +20,11 @@ export interface ProviderQuotaReportView {
    */
   observed?: boolean;
   aggregation?: unknown;
+  /**
+   * Top-level `openaiPrepaidBalance` of the same response, attached to the `openai-apikey` row.
+   * The row may hold nothing else: a balance state exists even when no quota report does.
+   */
+  openaiPrepaidBalance?: OpenAiPrepaidBalance;
 }
 
 /**
@@ -60,6 +66,29 @@ export function freshQuotaReport(value: unknown, now: number): ProviderQuotaRepo
     ...(observed ? { observed: true } : {}),
     ...(row.aggregation !== undefined ? { aggregation: row.aggregation } : {}),
   };
+}
+
+/**
+ * Attach the balance of a live response to its own provider's row. It is not written to the session
+ * cache, so a failed read shows no balance instead of an old organization or state. An old amount
+ * stays visible because it is displayed with its read time.
+ */
+export function withOpenAiPrepaidBalance(
+  reports: Record<string, ProviderQuotaReportView>,
+  raw: unknown,
+): Record<string, ProviderQuotaReportView> {
+  const balance = parseOpenAiPrepaidBalance(raw);
+  if (!balance) return reports;
+  return { ...reports, [OPENAI_PREPAID_PROVIDER_ID]: { ...reports[OPENAI_PREPAID_PROVIDER_ID], openaiPrepaidBalance: balance } };
+}
+
+/** Drop the balance after a failed read and keep the quota rows, which have their own age bound. */
+export function withoutOpenAiPrepaidBalance(reports: Record<string, ProviderQuotaReportView>): Record<string, ProviderQuotaReportView> {
+  const row = reports[OPENAI_PREPAID_PROVIDER_ID];
+  if (!row?.openaiPrepaidBalance) return reports;
+  const { [OPENAI_PREPAID_PROVIDER_ID]: _row, ...others } = reports;
+  const { openaiPrepaidBalance: _balance, ...report } = row;
+  return Object.keys(report).length > 0 ? { ...others, [OPENAI_PREPAID_PROVIDER_ID]: report } : others;
 }
 
 /** Re-validate a cached provider→report map, dropping rows that are no longer showable. */

@@ -623,9 +623,11 @@ enter this report. It is not a full voice-roundtrip or server lease-release rece
 
 `ocx quota --json` prints `{schema:"ocx.unified-quotas/1",generatedAt,providers[],passiveKeyLimits[]}` unchanged.
 Each provider has `windows[]`, `accounts[]` and optional `creditsUsd` and `circuitState`. A window has `kind`,
-`label`, `usedPercent`, `remainingPercent` and `resetAt` in epoch milliseconds. A missing percentage is unknown,
-not zero. Compare `updatedAt` before trusting a value: after `--refresh` a provider report can be newer than the
+`label` and optional `usedPercent`, `remainingPercent` and `resetAt` (epoch milliseconds). A missing percentage is
+unknown, not zero, and a missing `resetAt` means no known reset time. Compare `updatedAt` before trusting a value: after `--refresh` a provider report can be newer than the
 reading of its active account. Ignore windows with `notInEffect` when judging whether an account can serve.
+`openai-apikey` can carry `extensions.openaiPrepaidBalance`. With `status: "unavailable"` it has a `reason` and no
+amount, so report the balance as unknown and give the user its `billingUrl`.
 
 ## Workflow budget
 

@@ -91,6 +91,8 @@ import { isXaiGrokOAuth, readXaiLegacyPrivacyError, XAI_LEGACY_PRIVACY_MESSAGE }
 import { clearAccountQuotaCache, clearProviderQuotaCache, fetchProviderQuotaReports } from "../../providers/quota";
 import { clearPassiveKeyLimits, listPassiveKeyLimits, passiveProviderOwnership } from "../../providers/passive-key-observation";
 import { deriveServerMuseLimitObservation, MUSE_PROVIDER_ID } from "../../providers/quota-unified/muse-observation";
+import { isPassiveRead } from "../../lib/passive-read";
+import { projectOpenAiPrepaidBalance } from "../../providers/quota-unified/openai-prepaid-projection";
 import { providerRoutingQuota } from "./provider-routing-quota";
 import { probeJevDecisionProvider } from "../../combos/jev";
 import { comboDependsOnProviderRoute } from "./decision-model-validation";
@@ -380,9 +382,12 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
           const muse = deriveServerMuseLimitObservation(config, getRequestLogEntries(), now);
           return muse ? [...snapshot.reports, muse.report] : snapshot.reports;
         })();
+    // Remote Link and Hub reads arrive passively, and another device never learns the organization.
+    const openaiPrepaidBalance = projectOpenAiPrepaidBalance(config, snapshot.reports, { withholdOrganization: isPassiveRead() });
     return jsonResponse({
       ...snapshot,
       passiveKeyLimits: listPassiveKeyLimits(config),
+      ...(openaiPrepaidBalance ? { openaiPrepaidBalance } : {}),
       reports: reports.map(report => ({
         ...report,
         routingQuota: providerRoutingQuota(config, report.provider, now),
@@ -398,7 +403,8 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     return jsonResponse(Object.entries(config.providers).map(([name, p]) => ({
       name, adapter: p.adapter, baseUrl: publicProviderBaseUrl(p.baseUrl), defaultModel: p.defaultModel,
       hasApiKey: providerHasStoredApiKey(p),
-      // Presence only (#959 review): header names and values never leave the process.
+      // Presence only (#959 review): header names and values never leave the process. The one exception is
+      // an `org-` identifier from OpenAI-Organization, shown on this device only (openai-prepaid-projection.ts).
       hasHeaders: !!p.headers && Object.keys(p.headers).length > 0,
       allowPrivateNetwork: p.allowPrivateNetwork === true,
       ...(p.videoApi ? { videoApi: p.videoApi } : {}),

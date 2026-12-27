@@ -773,7 +773,7 @@ ocx budget clear --root <id>
 `status`, also the bare `ocx budget`, lists running turns, sends and subagents per root conversation, then recent
 refusals with the limit that fired. `--limit` takes 1 to 64. `clear` resets the send and subagent counts of that one
 workflow. Running turns, token spend and the lifetime send count stay as they are. The counts live in the running
-proxy, so both commands need it. Exit codes are 2 for a usage error and 4 when `clear` names a root that is not tracked.
+proxy, so both commands need it. On a Remote Link Child they are refused. Run them on the Home. Exit codes are 2 for a usage error and 4 when `clear` names a root that is not tracked.
 
 ## API access
 
@@ -1375,6 +1375,35 @@ missing/mismatched/read-failed observation stays `verification:"unverified"` wit
 substituted for observations. Combined desktop switches retain stored/effective
 and apply facts. Pending catalog or deferred/refused native apply is distinct from
 a saved setting. False pending is not proof that every client has reloaded.
+
+The options below also change the running proxy. An invalid value exits 2 and nothing is written.
+
+| Setting | Options |
+| --- | --- |
+| [Refused replays](/reference/configuration/server/#upstream-transport-recovery) | `--replay-refusal-retryable <on\|off>` |
+| [Auto speed](/guides/codex-app-models/#auto-speed) | `--auto-speed <on\|off>`, `--auto-speed-default <inherit\|auto>`, `--auto-speed-reserve <0-99>` |
+| [Fallback while the main account is locked](/reference/cli/providers-accounts/#main-account-quota-protection) | `--main-account-hard-lock-fallback <on\|off\|clear>`, `--main-account-hard-lock-fallback-model <model>`, `--main-account-hard-lock-fallback-effort <effort\|->` |
+| [Additional summary instructions](/reference/configuration/server/#compaction-routing) | `--compaction-instructions <text\|->`, at most 8,192 characters |
+| [Compaction recovery](/guides/codex-integration/#emergency-compaction-model-opt-in) | `--compaction-recovery <on\|off\|clear>`, `--compaction-recovery-model <model>`, `--compaction-recovery-devin-invalid-argument <on\|off>`, `--expected-revision <revision>` |
+| [Reasoning retention](/reference/configuration/server/#reasoning-retention-during-compaction) | `--reasoning-retention <on\|off\|clear>`, `--reasoning-retention-max-percent <percent\|->`, `--reasoning-retention-max-tokens <tokens\|->` |
+
+The command changes only the parts you name. `off` keeps the stored model or limits, `clear` removes the
+whole setting. Where the table shows `-`, it removes that part. A model has no `-` form. Setting a retention limit does not turn retention on.
+
+```bash
+ocx system settings --compaction-recovery on --compaction-recovery-model vendor/backup --json
+ocx system settings --compaction-recovery off --expected-revision <revision> --json
+```
+
+Compaction recovery has a revision, shown as `compactionRecoveryRevision` in
+`ocx system settings --json` and in the result of a recovery write. The command sends the revision it just
+read. If someone else saves recovery in between, it exits 5 and writes none of its options. Pass
+`--expected-revision` to check against a revision you read earlier. The other settings have no revision,
+so the last save wins.
+
+`ocx system diagnostics windows-replace-retries [--json]` shows how often the running proxy had to repeat
+a file replace on Windows because another process held the file. Each line names the writer and the
+error code. The counters start at zero when the proxy starts and stay empty on other systems.
 
 `ocx system update` updates OpenCodex itself. The separate Codex CLI inspection surface is:
 

@@ -189,9 +189,67 @@ describe("ocx quota table", () => {
     expect(rows(NOW, weekly(40), { quotaUnavailable: true })).toEqual([["(provider)", "60% / 40%", "[ok]", "just now"], ["a *", "60% / 40%", "[read failed]", "5m ago"], spare]);
     expect(rows(NOW, weekly(40), { updatedAt: undefined })[0]![0]).toBe("(provider)");
     expect(rows(NOW, weekly(40), { active: false })[0]![0]).toBe("(provider)");
-    expect(rows(NOW - 5 * 60_000 + 11_000, weekly(95))).toHaveLength(3);
-    // An older reading, one from the same refresh and one without a time add nothing.
-    for (const at of [NOW - HOUR, NOW - 5 * 60_000 + 9_000, undefined]) expect(rows(at, weekly(95))).toEqual([active, spare]);
+    expect(rows(NOW - 5 * 60_000 + 11_000, weekly(40))).toHaveLength(3);
+    // An older reading, one taken at the same moment and one without a time add nothing.
+    for (const at of [NOW - HOUR, NOW - 5 * 60_000, undefined]) expect(rows(at, weekly(95))).toEqual([active, spare]);
+  });
+
+  test("a provider reading a few seconds newer is left out only when it says the same", () => {
+    const accountAt = NOW - 5 * 60_000;
+    const own = window("weekly", 40, { resetAt: NOW + 48 * HOUR });
+    const shown = (theirs: UnifiedQuotaWindow[], ours = [own], extra: Partial<UnifiedAccountQuota> = {}, others: UnifiedAccountQuota[] = [], newerBy = 10_000) =>
+      table(snapshot(provider("xai", { updatedAt: accountAt + newerBy, windows: theirs,
+        accounts: [account("a", ours, { active: true, updatedAt: accountAt, ...extra }), ...others] }))).some(row => row.ACCOUNT === "(provider)");
+    const count = (changed: Partial<UnifiedQuotaWindow>) => shown([{ ...own, ...changed }]) ? 2 : 1;
+    expect(count({})).toBe(1);
+    expect(shown([own], [own], {}, [], 10_001)).toBe(true);
+    for (const drift of [60_000, -60_000]) expect(count({ resetAt: NOW + 48 * HOUR + drift })).toBe(1);
+    for (const drift of [60_001, -60_001]) expect(count({ resetAt: NOW + 48 * HOUR + drift })).toBe(2);
+    expect(count({ usedPercent: 40.3 })).toBe(1);
+    expect(count({ usedPercent: 40.9 })).toBe(1);
+    expect(count({ usedPercent: 39.9 })).toBe(2);
+    expect(count({ usedPercent: 95, remainingPercent: 5 })).toBe(2);
+    expect(count({ usedPercent: undefined })).toBe(2);
+    expect(count({ resetAt: undefined })).toBe(2);
+    expect(count({ rejected: true })).toBe(2);
+    expect(count({ notInEffect: true })).toBe(2);
+    const counted = (used: number, limit: number) => [{ ...own, creditPair: { used, limit } }];
+    expect(shown(counted(400, 1000), counted(400, 1000))).toBe(false);
+    expect(shown(counted(405, 1000), counted(400, 1000))).toBe(true);
+    expect(shown(counted(400, 1010), counted(400, 1000))).toBe(true);
+
+    const fiveHour = window("five_hour", 10, { resetAt: NOW + HOUR });
+    expect(shown([fiveHour, own], [own, fiveHour])).toBe(false);
+    expect(shown([{ ...fiveHour, usedPercent: 95 }, own], [own, fiveHour])).toBe(true);
+    // A limit only the active account holds, then limits only the provider and a spare account hold.
+    expect(shown([own], [own, fiveHour])).toBe(true);
+    expect(shown([own, fiveHour], [own], {}, [account("b", [fiveHour])])).toBe(true);
+    expect(shown([{ ...own, kind: "five_hour" }], [own], {}, [account("b", [{ ...own, kind: "five_hour" }])])).toBe(true);
+    const custom = (label: string, used: number) => window("custom", used, { label });
+    expect(shown([custom("A", 10), custom("B", 20)], [custom("A", 20), custom("B", 10)])).toBe(true);
+    const spent = (used: number) => [window("weekly", used, { resetAt: NOW + HOUR })];
+    expect(shown(spent(99.6), spent(100))).toBe(false);
+    expect(shown(spent(99.6), spent(99.4))).toBe(true);
+    // Three resets of one label, two minutes apart: the middle one has no match.
+    const at = (minutes: number) => window("custom", 10, { label: "A", resetAt: NOW + minutes * 60_000 });
+    expect(shown([at(1), at(5)], [at(1), at(3), at(5)])).toBe(true);
+    expect(shown([at(1), at(3), at(5)], [at(1), at(5)])).toBe(true);
+    // The account row states something else than its windows, so the reading's own status needs a row.
+    for (const state of [{ quotaUnavailable: true }, { quotaFailure: "timeout" }, { needsReauth: true }, { paused: true }] as const) {
+      expect(shown([own], [own], state)).toBe(true);
+    }
+  });
+
+  test("two reset times on either side of now never count as the same reading", () => {
+    const rows = (accountReset: number, providerReset: number) => table(snapshot(provider("xai", {
+      updatedAt: NOW - 1_000, windows: [window("weekly", 100, { resetAt: NOW + providerReset })],
+      accounts: [account("a", [window("weekly", 100, { resetAt: NOW + accountReset })], { active: true, updatedAt: NOW - 10_000 })],
+    }))).map(row => [row.ACCOUNT, row.STATUS]);
+    expect(rows(-1_000, 8_000)).toEqual([["(provider)", "[exhausted]"], ["a *", "[unknown]"]]);
+    expect(rows(8_000, -1_000)).toEqual([["(provider)", "[unknown]"], ["a *", "[exhausted]"]]);
+    expect(rows(0, 5_000)).toHaveLength(2);
+    expect(rows(-1_000, -5_000)).toEqual([["a *", "[unknown]"]]);
+    expect(rows(1_000, 8_000)).toEqual([["a *", "[exhausted]"]]);
   });
 
   test("a failed read is named with or without its reason", () => {

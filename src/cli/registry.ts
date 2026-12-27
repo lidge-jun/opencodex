@@ -436,7 +436,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   {
     name: "models",
     aliases: ["model"],
-    usage: "ocx models <list|live|list-custom|add|edit|set|remove|enable|disable|provider|selected|preset|context|price|set-price|display-name|order|new-policy|new-arrivals|discover|auto-review|shadow> ...",
+    usage: "ocx models <list|live|list-custom|add|edit|set|remove|enable|disable|provider|selected|preset|context|price|set-price|display-name|order|new-policy|new-arrivals|acknowledge|discover|auto-review|shadow> ...",
     summary: "List models and manage custom (manually registered) models.",
     details: [
       "List available models: saved and router-known IDs include custom models and the process-local cache; models live reads the running proxy catalog.",

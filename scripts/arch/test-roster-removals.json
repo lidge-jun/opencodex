@@ -211,6 +211,16 @@
     {
       "name": "writer > maxEntries bounds the file",
       "reason": "the entry cap is gone: the Home downgrade guard may need any linked Child's entry; 'writer > every linked Child keeps its entry, and a write past the size limit is refused' covers the bound that is left"
+    },
+    {
+      "name": "a package with an update contract > is refused for a store only a newer build knew",
+      "reason": "renamed: a store added later no longer stops a downgrade while it is at format 1",
+      "replacedBy": "a package with an update contract > is refused for a store only a newer build knew once that store is past format 1"
+    },
+    {
+      "name": "the limits of a package from before the contract > it is refused once the home holds a store it never knew, also at format 1",
+      "reason": "renamed: a store added later no longer stops a downgrade while it is at format 1",
+      "replacedBy": "the limits of a package from before the contract > it is refused for a store it never knew once that store is past format 1"
     }
   ]
 }

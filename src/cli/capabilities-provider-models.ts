@@ -104,7 +104,8 @@ export const PROVIDER_MODEL_CAPABILITIES: readonly Capability[] = [
     command: ["provider", "quota"], summary: "Read provider quota reports, optionally refreshing them.",
     usage: "ocx provider quota [--refresh] [--json]", routes: [{ method: "GET", path: "/api/provider-quotas" }], mutates: false, json: "payload",
     flags: [{ name: "--refresh", value: "boolean", summary: "Request refresh=1; may contact providers and update cached observations." }, { name: "--json", value: "boolean", summary: "Emit the quota report." }],
-    details: ["Reads quota observations without changing operator settings. Cache misses may probe upstream even without --refresh; --refresh bypasses the cache and updates observations. This GET is not the POST account-refresh operation."],
+    details: ["Reads quota observations without changing operator settings. Cache misses may probe upstream even without --refresh; --refresh bypasses the cache and updates observations. This GET is not the POST account-refresh operation.",
+      "With an openai-apikey key, openaiPrepaidBalance reports the OpenAI API prepaid balance: status available with remaining USD and updatedAt, or status unavailable with a reason and no amount. billingUrl opens OpenAI Billing. Never read unavailable as zero."],
   },
   {
     command: ["provider", "daybreak-models"], summary: "List concrete models confirmed for Daybreak Blue by eligible Codex login accounts.",
@@ -232,6 +233,12 @@ export const PROVIDER_MODEL_CAPABILITIES: readonly Capability[] = [
     command: ["models", "new-arrivals"], summary: "Read recent model discoveries.",
     usage: "ocx models new-arrivals [--json]", routes: [{ method: "GET", path: "/api/model-discovery" }], mutates: false, json: "payload",
     flags: [{ name: "--json", value: "boolean", summary: "Emit recentArrivals grouped by provider." }],
+  },
+  {
+    command: ["models", "acknowledge"], summary: "Clear chosen models, or all of one provider's models, from the recent arrivals.",
+    usage: "ocx models acknowledge (<provider/model>... | --provider <name>) [--json]", routes: [{ method: "GET", path: "/api/model-discovery" }, { method: "POST", path: "/api/model-discovery/acknowledge" }], mutates: true, json: "envelope",
+    flags: [{ name: "--provider", value: "string", summary: "Acknowledge every recent arrival of this provider; exclusive with named models." }, { name: "--json", value: "boolean", summary: "Emit acknowledged ids, the remaining count and the catalog outcome." }],
+    details: ["Names are the provider/model form printed by models new-arrivals, from one provider per command. A model that is not a recent arrival, or an unknown provider, is refused with exit 4 and nothing is changed.", "Acknowledging does not enable, disable or select a model. The list is read back, and an unconfirmed write exits 1. So does a failed, pending or degraded catalog refresh, although the arrivals are already cleared; run ocx sync instead of repeating the command."],
   },
   {
     command: ["models", "discover"], summary: "Re-fetch one provider's live model list now and report new arrivals.",

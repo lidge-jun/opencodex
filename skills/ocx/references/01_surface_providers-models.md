@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 61.
+Declared capabilities: 62.
 
 ### `ocx models price`
 
@@ -428,6 +428,7 @@ State-changing: no. JSON mode: `payload`.
 | `--json` | boolean | Emit the quota report. |
 
 - Reads quota observations without changing operator settings. Cache misses may probe upstream even without --refresh; --refresh bypasses the cache and updates observations. This GET is not the POST account-refresh operation.
+- With an openai-apikey key, openaiPrepaidBalance reports the OpenAI API prepaid balance: status available with remaining USD and updatedAt, or status unavailable with a reason and no amount. billingUrl opens OpenAI Billing. Never read unavailable as zero.
 
 ### `ocx provider daybreak-models`
 
@@ -791,6 +792,27 @@ State-changing: no. JSON mode: `payload`.
 | Flag | Value | Meaning |
 |---|---|---|
 | `--json` | boolean | Emit recentArrivals grouped by provider. |
+
+### `ocx models acknowledge`
+
+Usage: `ocx models acknowledge (<provider/model>... | --provider <name>) [--json]`
+
+Clear chosen models, or all of one provider's models, from the recent arrivals.
+
+State-changing: yes. JSON mode: `envelope`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/model-discovery` |
+| POST | `/api/model-discovery/acknowledge` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--provider` | string | Acknowledge every recent arrival of this provider; exclusive with named models. |
+| `--json` | boolean | Emit acknowledged ids, the remaining count and the catalog outcome. |
+
+- Names are the provider/model form printed by models new-arrivals, from one provider per command. A model that is not a recent arrival, or an unknown provider, is refused with exit 4 and nothing is changed.
+- Acknowledging does not enable, disable or select a model. The list is read back, and an unconfirmed write exits 1. So does a failed, pending or degraded catalog refresh, although the arrivals are already cleared; run ocx sync instead of repeating the command.
 
 ### `ocx models discover`
 

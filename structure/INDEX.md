@@ -171,7 +171,7 @@ The dashboard, the management API, and third-party client config ownership.
 | [`usage-client-attribution.md`](usage-client-attribution.md) | Privacy-bounded client labels carried from request ingress into usage records. |
 | [`api-key-policies.md`](api-key-policies.md) | Disabled and expired data-plane keys, per-key budgets enforced through the admission scope, the durable budget store and its history import, and the policy surfaces. |
 | [`quota-pool.md`](quota-pool.md) | The passive GET /api/quota-pool read GOAT consumes (ocx.quota-pool/1): sources, window mapping, absent-not-zero, and the install identity behind homeId and accountRef. |
-| [`unified-quota.md`](unified-quota.md) | The GET /api/unified-quotas projection (ocx.unified-quotas/1), server-side Meta Muse 429 observation, shared frontend quota model/clock/cadence, and unified component family. |
+| [`unified-quota.md`](unified-quota.md) | The GET /api/unified-quotas projection (ocx.unified-quotas/1), server-side Meta Muse 429 observation, OpenAI API prepaid balance state, shared frontend quota model/clock/cadence, and unified component family. |
 | [`pricing.md`](pricing.md) | User price policies, prompt-length rate selection, provider pricing registrations, automatic price catalog tiers, relay multiplier, credit-billing bounds and provenance, persistence and estimate cache invalidation. |
 | [`clients/export-model-names.md`](clients/export-model-names.md) | Per-connection naming policy, router-proven aliases and passive export previews. |
 | [`clients/omo-export-dialect.md`](clients/omo-export-dialect.md) | Opt-in Responses dialect for the managed Pi-based omo export and its refresh lifecycle. |

@@ -350,7 +350,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "GET", path: "/api/models", module: "server/management/model-routes", mutates: false },
   { method: "GET", path: "/api/selected-models", module: "server/management/model-routes", mutates: false },
   { method: "POST", path: "/api/custom-models", module: "server/management/model-routes", mutates: true },
-  { method: "POST", path: "/api/model-discovery/acknowledge", module: "server/management/model-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Clears chosen ids from a provider's recent arrivals. ocx models new-arrivals reads the list, and no command clears it.", owner: "CLI parity slices 2-10", ownerDoc: "devlog/_plan/261227_cli_gui_parity/020_followups.md" } },
+  { method: "POST", path: "/api/model-discovery/acknowledge", module: "server/management/model-routes", mutates: true },
   { method: "POST", path: "/api/model-discovery/refresh", module: "server/management/model-routes", mutates: true },
   { method: "PUT", path: "/api/default-aliases", module: "server/management/model-routes", mutates: true },
   { method: "PUT", path: "/api/disabled-models", module: "server/management/model-routes", mutates: true, exempt: { reason: "compatibility-alias", why: "Replaces the whole hidden-model list. The dashboard and ocx models enable and disable change named models through PUT /api/model-visibility instead." } },
@@ -524,7 +524,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   // server/management/system-routes
   { method: "GET", path: "/api/system/health", module: "server/management/system-routes", mutates: false },
   { method: "GET", path: "/api/system/memory", module: "server/management/system-routes", mutates: false },
-  { method: "GET", path: "/api/system/windows-replace-retries", module: "server/management/system-routes", mutates: false, exempt: { reason: "deferred-verb", why: "Windows atomic-replace retry counters are an operator diagnostic held by the running proxy, with no command yet.", owner: "CLI parity slices 2-10", ownerDoc: "devlog/_plan/261227_cli_gui_parity/020_followups.md" } },
+  { method: "GET", path: "/api/system/windows-replace-retries", module: "server/management/system-routes", mutates: false },
   { method: "POST", path: "/api/system/restart", module: "server/management/system-routes", mutates: true },
   // server/management/telemetry-routes
   { method: "GET", path: "/api/telemetry", module: "server/management/telemetry-routes", mutates: false },

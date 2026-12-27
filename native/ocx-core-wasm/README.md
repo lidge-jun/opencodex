@@ -46,6 +46,16 @@ Prebuilt WASI `.wasm` artifact for `src/lib/ocx-wasm-bridge.ts` (requires
 CARGO_INCREMENTAL=0 cargo build --offline --locked --manifest-path native/ocx-core-wasm/Cargo.toml --target wasm32-wasip1 --release --bin ocx-core-wasm-wasi
 ```
 
+The bridge loads only a module that `native/native-set.json` describes. To build the module, copy it to
+`native/ocx_core.wasm` and write the manifest for this checkout in one step:
+
+```bash
+CARGO_INCREMENTAL=0 bun run build:core-wasm
+```
+
+Run it again after the package version or the module changes. A module rebuilt with Cargo alone is a different file
+from the one in the manifest, so the bridge refuses it with a `[native-set]` warning until then.
+
 Why WASI `_start` for `.wasm` under `#![forbid(unsafe_code)]`: in Rust 2024 edition,
 `#[unsafe(no_mangle)]` and `#[unsafe(export_name)]` are rejected by
 `#![forbid(unsafe_code)]`. Compiling `ocx-core-wasm-wasi` to `wasm32-wasip1` exposes a

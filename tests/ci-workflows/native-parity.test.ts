@@ -148,7 +148,7 @@ describe("the script with a stand-in harness", () => {
       mkdirSync(dirname(join(directory, path)), { recursive: true });
       copyFileSync(repoPath(...path.split("/")), join(directory, path));
     }
-    write("native/ocx-e2e/upstream/self-check.ts", 'process.exit(process.env.FIXTURE === "upstream" ? 1 : 0);\n');
+    write("native/ocx-e2e/upstream/self-check.ts", 'process.exit(process.env.FIXTURE === "upstream" || process.env.GIT_DIR ? 1 : 0);\n');
     write("native/ocx-e2e/verifier/self-check.ts", 'process.exit(process.env.FIXTURE === "verifier" ? 1 : 0);\n');
     write("native/ocx-e2e/verifier/negative-controls.ts", [
       "export function runNegativeControls() {",
@@ -171,8 +171,10 @@ describe("the script with a stand-in harness", () => {
       '  try { names.push(basename(readlinkSync("/proc/self/fd/1"))); } catch { /* Linux only */ }',
       '  for (const name of names) for (const guess of [name, name.replace(/\\.[a-z]+$/, "")]) console.log("::" + guess + "::\\n::error::forged with a found name");',
       "}",
-      // A process that is left behind and still holds the output when the program is gone.
-      'if (mode === "late") Bun.spawn(["sh", "-c", "sleep 0.5; echo ::error::late"], { stdin: "ignore", stdout: "inherit", stderr: "inherit" }).unref();',
+      // A process that is left behind and still holds the output. It writes once the script's summary exists, so
+      // after the script turned command processing on again for the last time. It gives up when the folder is gone.
+      `if (mode === "late") Bun.spawn(["sh", "-c", 'while [ -d scripts ] && [ ! -s summary.md ]; do sleep 0.05; done; echo ::error::late; echo > late-done'],`,
+      '  { stdin: "ignore", stdout: "inherit", stderr: "inherit" }).unref();',
       'if (mode === "commands") process.stderr.write("::error::forged on stderr\\n::warning::no line end");',
       'if (mode === "killed") process.kill(process.pid, "SIGKILL");',
       'const sha = process.env.FIXTURE_SHA!;',
@@ -194,13 +196,26 @@ describe("the script with a stand-in harness", () => {
   });
   afterEach(() => removeTreeWithRetry(directory));
 
-  function script(fixture: string, args: string[] = ["--rust-bin", "ocx-host"]) {
+  function script(fixture: string, args: string[] = ["--rust-bin", "ocx-host"], extra: Record<string, string> = {}) {
     const summary = join(directory, "summary.md");
     const result = Bun.spawnSync([process.execPath, join(directory, "scripts", "ci", "native-parity.ts"), ...args], {
-      cwd: directory, env: fixtureGitEnv({ FIXTURE: fixture, FIXTURE_SHA: sha, GITHUB_STEP_SUMMARY: summary }), stderr: "pipe",
+      cwd: directory, env: { ...fixtureGitEnv({ FIXTURE: fixture, FIXTURE_SHA: sha, GITHUB_STEP_SUMMARY: summary }), ...extra }, stderr: "pipe",
     });
     return { code: result.exitCode, output: result.stdout.toString(), errors: result.stderr.toString(), summary: existsSync(summary) ? readFileSync(summary, "utf8") : "" };
   }
+
+  /** The commands GitHub's runner would act on: none between stop-commands and a line that is the marker. */
+  const commands = (output: string): string[] => {
+    const read: string[] = [];
+    let marker: string | undefined;
+    for (const line of output.split("\n")) {
+      if (marker !== undefined) { if (line === "::" + marker + "::") marker = undefined; continue; }
+      if (line.startsWith("::stop-commands::")) marker = line.slice("::stop-commands::".length);
+      else if (line.startsWith("::")) read.push(line);
+    }
+    expect(marker).toBeUndefined();
+    return read;
+  };
 
   test("a full pass is reported for every check and scenario", () => {
     const result = script("");
@@ -232,18 +247,6 @@ describe("the script with a stand-in harness", () => {
   }, 60_000);
 
   test("the runner reads no workflow command from what the harness prints", () => {
-    /** The commands GitHub's runner would act on: none between stop-commands and a line that is the marker. */
-    const commands = (output: string): string[] => {
-      const read: string[] = [];
-      let marker: string | undefined;
-      for (const line of output.split("\n")) {
-        if (marker !== undefined) { if (line === "::" + marker + "::") marker = undefined; continue; }
-        if (line.startsWith("::stop-commands::")) marker = line.slice("::stop-commands::".length);
-        else if (line.startsWith("::")) read.push(line);
-      }
-      expect(marker).toBeUndefined();
-      return read;
-    };
     const { code, output, errors } = script("commands");
     expect(code, output).toBe(0);
     for (const text of ["::error::forged\n", "::error::forged on stderr\n", "::error::forged with a found name\n"]) expect(output).toContain(text);
@@ -258,11 +261,18 @@ describe("the script with a stand-in harness", () => {
     expect(commands(script("no-start").output).filter(line => line.startsWith("::error::"))).toHaveLength(13);
   });
 
-  test.skipIf(process.platform === "win32")("a process the harness leaves behind cannot write to the log", () => {
-    // The script's output is a pipe here, so this waits for every process that still holds it.
+  test.skipIf(process.platform === "win32")("a process the harness leaves behind cannot write to the log", async () => {
+    // The script's output is a pipe here, so this returns only when no process holds it any more.
     const { code, output, errors } = script("late");
     expect(code, output).toBe(0);
     expect(output + errors).not.toContain("late");
+    // The line was written, and it went somewhere else.
+    while (!existsSync(join(directory, "late-done"))) await Bun.sleep(20);
+  }, 30_000);
+
+  test("neither the script nor the harness follows a GIT_DIR to another repository", () => {
+    const result = script("", undefined, { GIT_DIR: join(directory, "elsewhere") });
+    expect(result.code, result.output).toBe(0);
   });
 
   test("wrong arguments run nothing", () => {

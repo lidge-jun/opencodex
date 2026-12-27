@@ -60,7 +60,8 @@ const recordHome = (stores: readonly StateStoreFormat[] = STATE_STORE_FORMATS): 
 /** The table as the last builds without a contract had it. */
 const preContractTable = STATE_STORE_FORMATS.filter(store => store.rollback === "rebuild" || Object.hasOwn(PRE_CONTRACT_READS, store.id))
   .map(store => store.rollback === "rebuild" ? store : { ...store, format: PRE_CONTRACT_READS[store.id]![1], minReader: PRE_CONTRACT_READS[store.id]![1] });
-const newStore: StateStoreFormat = { ...STATE_STORE_FORMATS.find(store => store.id === "auth")!, id: "added-later", filename: "added-later.json" };
+const newStore: StateStoreFormat = { ...STATE_STORE_FORMATS.find(store => store.id === "config-owner")!, id: "added-later", filename: "added-later.json" };
+const newCredential: StateStoreFormat = { ...STATE_STORE_FORMATS.find(store => store.id === "auth")!, id: "added-secret", filename: "added-secret.json" };
 const contractOf = (stores: readonly StateStoreFormat[] = STATE_STORE_FORMATS): UpdateContract =>
   buildUpdateContract({ version: TARGET, buildSha: SHA, stores });
 
@@ -139,9 +140,16 @@ describe("a package with an update contract", () => {
     expectRefusal(contractOf(STATE_STORE_FORMATS.filter(store => store.id !== "auth")), "auth is format 1 here and unknown to version 2.0.0");
   });
 
-  test("is refused for a store only a newer build knew", () => {
-    recordHome([...STATE_STORE_FORMATS, newStore]);
-    expectRefusal(contractOf(), "added-later is format 1 here and unknown to version 2.0.0");
+  test("is refused for a store only a newer build knew once that store is past format 1", () => {
+    recordHome([...STATE_STORE_FORMATS, { ...newStore, format: 2, minReader: 2 }]);
+    expectRefusal(contractOf(), "added-later is format 2 here and unknown to version 2.0.0");
+    recordHome([...STATE_STORE_FORMATS, { ...newStore, format: 2, minReader: 2 }, { ...newCredential, format: 2, minReader: 2 }]);
+    expectRefusal(contractOf(), "added-secret is format 2 here and unknown to version 2.0.0");
+  });
+
+  test("is not refused for a store added later that is still at format 1", () => {
+    recordHome([...STATE_STORE_FORMATS, newStore, newCredential]);
+    expectSwap(contractOf());
   });
 
   test("is not refused for data it may recreate or a lock it does not use", () => {
@@ -216,9 +224,16 @@ describe("a package from before the contract", () => {
 });
 
 describe("the limits of a package from before the contract", () => {
-  test("it is refused once the home holds a store it never knew, also at format 1", () => {
-    recordHome([...preContractTable, newStore]);
-    expectRefusal(undefined, "added-later is format 1 here and unknown to version 2.0.0");
+  test("it is refused for a store it never knew once that store is past format 1", () => {
+    recordHome([...preContractTable, { ...newStore, format: 2, minReader: 2 }]);
+    expectRefusal(undefined, "added-later is format 2 here and unknown to version 2.0.0");
+    recordHome([...preContractTable, { ...newStore, format: 2, minReader: 2 }, { ...newCredential, format: 2, minReader: 2 }]);
+    expectRefusal(undefined, "added-secret is format 2 here and unknown to version 2.0.0");
+  });
+
+  test("it replaces the live one while every store added later is at format 1", () => {
+    recordHome([...preContractTable, newStore, newCredential]);
+    expectSwap(undefined);
   });
 
   test("it is refused for a format older than its readers accept", () => {
