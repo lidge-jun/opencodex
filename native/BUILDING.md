@@ -103,6 +103,8 @@ prompts outside their HTML comments so the answers appear in the pull request.
 The Rust checks require 1.95 or newer. The selector checks `RUST_VERSION` in
 `rust-crates.yml` and the channel in `native/rust-toolchain.toml` when present.
 `scripts/ci/check-rust-crates.sh` checks the active compiler before invoking Cargo.
+For this script, `RUSTC` takes precedence over `CARGO_BUILD_RUSTC`, then `rustc`
+on PATH. The script exports that choice to Cargo, overriding local `build.rustc`.
 This check leaves the minimum supported Rust version of each library unchanged.
 The separate `ci.yml` job uses stable Rust for the helper and ocx-child.
 

@@ -361,10 +361,12 @@ describe.skipIf(process.platform === "win32")("the shell steps", () => {
     const log = join(directory, "log");
     mkdirSync(bin, { recursive: true });
     writeFileSync(log, "");
-    writeFileSync(join(bin, "cargo"), '#!/usr/bin/env bash\necho "$*" >> "$LOG"\ncase "$*" in *"$FAIL"*) exit 101 ;; esac\n');
+    writeFileSync(join(bin, "cargo"), '#!/usr/bin/env bash\necho "$*" >> "$LOG"\n[[ "$RUSTC" = "${EXPECTED_RUSTC-rustc}" ]] || exit 42\ncase "$*" in *"$FAIL"*) exit 101 ;; esac\n');
     chmodSync(join(bin, "cargo"), 0o755);
     writeFileSync(join(bin, "rustc"), '#!/usr/bin/env bash\necho "rustc ${VERSION-1.95.0} (test)"\n');
     chmodSync(join(bin, "rustc"), 0o755);
+    writeFileSync(join(bin, "alternate"), '#!/usr/bin/env bash\necho "rustc ${ALTERNATE-1.94.0} (test)"\n');
+    chmodSync(join(bin, "alternate"), 0o755);
     const result = Bun.spawnSync(["bash", repoPath("scripts", "ci", "check-rust-crates.sh")], {
       cwd: directory,
       env: { PATH: bin + delimiter + (process.env.PATH ?? "/usr/bin:/bin"), LOG: log, FAIL: "no-such-run", RUNNER_OS: "Linux", RUST_CRATES: names.join(" "), ...env },
@@ -382,6 +384,11 @@ describe.skipIf(process.platform === "win32")("the shell steps", () => {
       expect(check(["native/a"], { VERSION }), VERSION).toMatchObject({ ok: false, runs: [] });
     }
     expect(check(["native/a"], { RUSTC: "missing-rustc" })).toMatchObject({ ok: false, runs: [] });
+    expect(check(["native/a"], { CARGO_BUILD_RUSTC: "alternate" })).toMatchObject({ ok: false, runs: [] });
+    expect(check(["native/a"], { CARGO_BUILD_RUSTC: "alternate", RUSTC: "rustc" })).toMatchObject({ ok: true, runs: runs("native/a") });
+    expect(check(["native/a"], {
+      VERSION: "1.94.0", CARGO_BUILD_RUSTC: "alternate", ALTERNATE: "1.95.0", EXPECTED_RUSTC: "alternate",
+    })).toMatchObject({ ok: true, runs: runs("native/a") });
     for (const VERSION of ["1.95.0", "1.96.1", "1.100.0", "2.0.0"]) {
       expect(check(["native/a"], { VERSION }), VERSION).toMatchObject({ ok: true, runs: runs("native/a") });
     }

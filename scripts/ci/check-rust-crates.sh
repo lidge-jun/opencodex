@@ -7,8 +7,10 @@
 set -euo pipefail
 
 : "${RUST_CRATES:?RUST_CRATES is required}"
-# Cargo honors RUSTC when set. Check the compiler selected for this invocation before any build.
-compiler="$("${RUSTC:-rustc}" --version)"
+# Use the checked compiler for every Cargo call, including when a local
+# Cargo config sets build.rustc. Keep RUSTC_WRAPPER and rustup selection intact.
+export RUSTC="${RUSTC:-${CARGO_BUILD_RUSTC:-rustc}}"
+compiler="$("$RUSTC" --version)"
 if [[ ! "$compiler" =~ ^rustc[[:space:]]+([1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)([[:space:]]|$) ]] ||
    (( BASH_REMATCH[1] == 1 && BASH_REMATCH[2] < 95 )); then
   echo '::error::Rust crate checks require rustc >= 1.95' >&2
