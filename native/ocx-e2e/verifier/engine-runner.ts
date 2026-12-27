@@ -87,15 +87,24 @@ export function allocateLoopbackPort(): Promise<number> {
   });
 }
 
-function cleanChildEnv(extra: Record<string, string>): Record<string, string> {
+/**
+ * How a child finds the user's own service manager and unit files despite an isolated HOME. With an
+ * installed opencodex service there, the TypeScript engine refuses its startup sync and never gets ready.
+ */
+const HOST_SESSION_ENV_KEYS = ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] as const;
+
+export function cleanChildEnv(extra: Record<string, string>): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (v === undefined) continue;
     if ((PROXY_ENV_KEYS as readonly string[]).includes(k)) continue;
     if (k === "OPENCODEX_HOME" || k === "OPENCODEX_ADMIN_AUTH_TOKEN" || k === "CODEX_HOME") continue;
+    if ((HOST_SESSION_ENV_KEYS as readonly string[]).includes(k)) continue;
     env[k] = v;
   }
-  return { ...env, ...extra };
+  // The TypeScript engine starts a Bun child that can outlive it. That child would write its transpiler cache
+  // into the temporary home while stop() removes it, and the removal would fail. A new home has no cache to use.
+  return { ...env, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0", ...extra };
 }
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);

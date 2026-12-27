@@ -10587,6 +10587,7 @@
 1	the guard rejects an over-long label
 1	the guarded launcher argv carries the parent baseline; the raw bun lane stays raw
 1	the handle reveals neither the upstream id nor the model
+1	the harness starts its children without the user's service manager or a transpiler cache
 1	the headless updater's request window admits a connected client's bound restart
 1	the history job does not resolve before its Worker closes
 2	the hold starts at response.created (later reasoning: %j)
@@ -26276,8 +26277,6 @@
 1	while dropping parts for the size limit
 6	while restoring: %s %d
 2	while rows keep arriving in the old files: %s, %s %d
-# a create that fails after it made the lock
-2	`${code} is not contention when the lock carries our token`
 # a crate that reads files outside its folder
 1	a crate that depends on one that is not imported is refused
 1	an import that brings such a line stops, too
@@ -26288,6 +26287,8 @@
 1	is refused for the other ways to name a file
 1	is refused when upstream does not have the file
 1	is refused while the file is not named
+# a create that fails after it made the lock
+2	`${code} is not contention when the lock carries our token`
 # a credential hop is settled by whichever layer dispatches its replay
 1	a retry helper's report settles the booking instead of charging again
 1	an adapter that reserves for itself takes the booking over rather than adding to it
@@ -34939,6 +34940,7 @@
 1	refuses a crate directory a shell would split or expand
 # crate selection
 1	a crate selects itself and the crates that depend on it
+1	the engine comparison follows ocx-host, its dependencies, the harness and its own wiring
 1	the fake agy fixture selects ocx-acp, whose tests run it
 1	the package check follows native/, which ci.yml's own filter leaves out
 1	unrelated changes select nothing and the check's own files select everything
@@ -61505,6 +61507,9 @@
 1	a dependency declared in the workspace manifest selects the members
 1	each member is checked, and the workspace manifest is not a crate
 1	its absence is not an error
+# the negative controls
+1	an accepted, missing, repeated or unknown control fails
+1	the harness rejects all four broken traces
 # the notices
 1	a license name can hold every character of a path here
 1	rows below a deeper heading of a crate keep the name of the crate
@@ -61579,6 +61584,8 @@
 # the pool-wide window classifies one physical send
 1	demand is counted, a retry is gated, and a probe is never charged twice
 1	two independent requests draw on one window, not one allowance each
+# the previous stable release
+1	is the newest stable tag below the release
 # the previous version outlives an unproven update
 3	a backup with %s record is still restored
 1	a boot restore that loses the race to another process leaves the restored tree alone
@@ -61606,8 +61613,6 @@
 1	records the way back when both renames fail
 1	reports a double fault even when its marker cannot be written
 1	restores the previous tree and leaves nothing behind
-# the previous stable release
-1	is the newest stable tag below the release
 # the privacy scan selection
 1	no job or step still reads a privacy filter output
 1	runs exactly one scanner for every event and ci scope
@@ -61822,11 +61827,26 @@
 20	%s is refused
 1	name uses are data positions only
 1	parameter entries resolve a string union, an object type and local calls
+# the scenario rows
+1	a pass that another field contradicts is invalid
+1	a scenario without a row is reported as not run
+1	an unknown commit fails even when the rows agree with it
+1	every verdict but PASS keeps its name and fails
+1	repeated, unknown and malformed rows fail
+1	the twelve scenarios are the ones the harness knows
+1	twelve passes are accepted for both comparisons
+# the script with a stand-in harness
+1	a full pass is reported for every check and scenario
+1	a process the harness leaves behind cannot write to the log
+1	each failure fails the script and still leaves the whole report
+1	the runner reads no workflow command from what the harness prints
+1	wrong arguments run nothing
 # the seam (src/server/link-turn.ts)
 4	%s
 1	a replay failure is a miss with its own reason; a refused unexpanded continuation becomes missing
 1	nothing is written without log fields, and a forged turn header claims nothing
 # the selection script on a pull request's merge commit
+1	a change of the harness starts the engine comparison
 1	a change outside native/ starts nothing
 1	a changed crate is selected with the tools it needs
 1	a crate ci.yml checks starts only the package check
@@ -61862,6 +61882,7 @@
 1	each crate is formatted, linted and tested
 1	other platforms skip only the formatting
 1	the result job accepts exactly the outcome the selection asked for
+1	the result job requires the parity result that an exact selection asks for
 # the sibling guard refuses only declared shared-state mutations
 1	every guard entry names at least one declared mutating route
 1	handleManagementAPI answers 409 sibling_instance before any route runs, and only while marked
@@ -62026,6 +62047,7 @@
 1	starts on every pull request, never on a push, and reads only the repository
 1	the Rust version is pinned for the installation and for each Cargo run
 1	the package job compiles what it unpacks
+1	the parity job builds the host from its own checkout and lets nothing pass over a failure
 # the wrapper admits the coded identity and nothing else
 7	`does not resend on ${label}`
 1	ignores a message that only looks like the wrapper
