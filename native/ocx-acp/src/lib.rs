@@ -10,8 +10,11 @@
 
 pub mod account_pool;
 pub mod binary;
+mod bounded_file;
 mod codec;
 pub mod env;
+pub mod grok_sign_in;
+mod http;
 mod idle;
 pub mod launch;
 pub mod options;
@@ -23,12 +26,20 @@ mod registry;
 pub mod session;
 mod session_prep;
 pub mod stderr;
+#[cfg(test)]
+mod test_http;
 mod turn;
 mod turn_io;
 pub mod types;
 pub mod usage_antigravity;
 pub mod usage_antigravity_parse;
+pub mod usage_claude;
+pub mod usage_cli;
+pub mod usage_codex;
+pub mod usage_grok;
+pub mod usage_muse;
 pub mod usage_types;
+mod usage_wire;
 
 // Modules from https://github.com/goat-si/goat (MIT license, Copyright (c) 2026 goat-si contributors).
 // They keep the text they have there, port_seams.rs says why. OpenCodex uses a part of them.
@@ -72,6 +83,7 @@ pub use env::{
     DENIED_ENV_KEYS, EgressError, ProxyConfig, agy_acp_network_env, agy_acp_probe_env,
     current_host_env,
 };
+pub use grok_sign_in::{GrokAuthFile, grok_sign_in};
 pub use options::{
     AcpConfigOption, AcpSelectValue, ModelPhase, ModelProof, ModelProofError, current_selection,
     effort_labels, find_selector, match_value, parse_config_options, prove_model,
@@ -107,7 +119,12 @@ pub use usage_antigravity::{
     AGY_USAGE_MIN_VERSION, ANTIGRAVITY_PROVIDER, AntigravityUsageProbe, DEFAULT_USAGE_BUDGET,
 };
 pub use usage_antigravity_parse::{UsageParseError, classify_usage_failure, parse_usage_output};
+pub use usage_claude::{CLAUDE_PROVIDER, ClaudeRateLimits, ClaudeUsageError, ClaudeUsageProbe};
+pub use usage_cli::CliProbeSettings;
+pub use usage_codex::{CODEX_PROVIDER, CodexRateLimits, CodexUsageProbe};
+pub use usage_grok::{GROK_PROVIDER, GrokUsageProbe};
+pub use usage_muse::{MUSE_PROVIDER, MuseUsage, MuseUsageProbe, parse_muse_usage};
 pub use usage_types::{
-    ModelFamily, QuotaBucket, QuotaGroup, QuotaSource, QuotaStatus, QuotaWindow,
+    AccountRefusal, ModelFamily, QuotaBucket, QuotaGroup, QuotaSource, QuotaStatus, QuotaWindow,
     UnifiedAccountQuota,
 };

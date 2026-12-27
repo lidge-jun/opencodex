@@ -7,8 +7,9 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
+use std::fmt;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
 use tokio::time::Instant;
@@ -17,11 +18,12 @@ use crate::binary::{
     VersionProbeResult, parse_agy_version, read_executable_identity, run_version_probe,
     version_at_least,
 };
-use crate::env::{ProxyConfig, agy_acp_network_env, current_host_env};
+use crate::env::{ProxyConfig, agy_acp_network_env, current_host_env, host_lookup};
 use crate::launch::WorkspaceGuard;
-use crate::process::{LaunchSpec, ManagedChild, ReapOptions, TurnWorkspace};
+use crate::process::{LaunchSpec, ManagedChild, ReapOptions, TurnWorkspace, resolve_program};
 use crate::usage_antigravity_parse::{UsageParseError, classify_usage_failure, parse_usage_output};
 use crate::usage_types::{QuotaGroup, QuotaSource, QuotaStatus, UnifiedAccountQuota};
+use crate::usage_wire::now_ms;
 
 pub const ANTIGRAVITY_PROVIDER: &str = "antigravity";
 /// First release that answers `-p /usage` locally. An older CLI could send it to a model
@@ -36,7 +38,7 @@ const APP_DATA_DIR: &str = "antigravity-cli";
 const MAX_USAGE_STDOUT_BYTES: usize = 256 * 1024;
 const MAX_USAGE_STDERR_BYTES: usize = 32 * 1024;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AntigravityUsageProbe {
     /// The `agy` executable: an absolute path, or a bare name looked up on `PATH`.
     pub binary: PathBuf,
@@ -52,6 +54,17 @@ pub struct AntigravityUsageProbe {
     /// `reap.timeout`.
     pub budget: Duration,
     pub reap: ReapOptions,
+}
+
+/// Leaves out the environment and the proxy, because both can hold credentials.
+impl fmt::Debug for AntigravityUsageProbe {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AntigravityUsageProbe")
+            .field("binary", &self.binary)
+            .field("profile", &self.profile)
+            .field("budget", &self.budget)
+            .finish_non_exhaustive()
+    }
 }
 
 impl AntigravityUsageProbe {
@@ -85,6 +98,7 @@ impl AntigravityUsageProbe {
             source,
             checked_at_ms: now_ms(),
             groups,
+            refused: None,
             detail,
         }
     }
@@ -96,14 +110,14 @@ impl AntigravityUsageProbe {
             Some(dir) => Some(resolve_profile(dir)?),
             None => None,
         };
-        let binary = locate(&self.binary)
-            .and_then(|path| read_executable_identity(&path))
-            .ok_or_else(|| Failure::unavailable("Antigravity CLI not found"))?
-            .path;
         let host_env = self
             .host_env_override
             .clone()
             .unwrap_or_else(current_host_env);
+        let binary = locate(&self.binary, &host_env)
+            .and_then(|path| read_executable_identity(&path))
+            .ok_or_else(|| Failure::unavailable("Antigravity CLI not found"))?
+            .path;
         self.require_usage_version(&binary, &host_env).await?;
 
         let workspace = TurnWorkspace::create(&self.opencodex_home, self.temp_root.as_deref())
@@ -248,17 +262,18 @@ fn usage_args(source: QuotaSource, profile: Option<&str>) -> Vec<String> {
     if let Some(dir) = profile {
         args.extend(["--gemini_dir", dir, "--app_data_dir", APP_DATA_DIR]);
     }
-    args.extend_from_slice(match source {
-        QuotaSource::AgyUsageJson => &["usage", "--json"],
-        QuotaSource::AgyPrintUsage => &[
+    if source == QuotaSource::AgyUsageJson {
+        args.extend(["usage", "--json"]);
+    } else {
+        args.extend([
             "-p",
             "/usage",
             "--output-format",
             "json",
             "--print-timeout",
             PRINT_TIMEOUT,
-        ],
-    });
+        ]);
+    }
     args.into_iter().map(str::to_string).collect()
 }
 
@@ -274,15 +289,16 @@ fn resolve_profile(dir: &Path) -> Result<String, Failure> {
 
 /// Windows needs its own search: the shared resolver leaves a bare name alone there, which
 /// would then mean a file in the current directory.
-fn locate(binary: &Path) -> Option<PathBuf> {
+fn locate(binary: &Path, host_env: &BTreeMap<String, String>) -> Option<PathBuf> {
+    let search = host_lookup(host_env, "PATH").map(OsStr::new);
     if cfg!(windows) && !binary.is_absolute() {
-        find_exe(binary, &std::env::var_os("PATH")?)
+        find_exe(binary, search?)
     } else {
-        Some(binary.to_path_buf())
+        resolve_program(binary, search, None).ok()
     }
 }
 
-fn find_exe(name: &Path, search: &OsStr) -> Option<PathBuf> {
+pub(crate) fn find_exe(name: &Path, search: &OsStr) -> Option<PathBuf> {
     if name.file_name() != Some(name.as_os_str()) {
         return None;
     }
@@ -352,14 +368,6 @@ async fn run_bounded(
         stdout: String::from_utf8_lossy(&stdout).into_owned(),
         stderr: child.captured_stderr(),
     })
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
-        .unwrap_or(0)
 }
 
 #[cfg(test)]
