@@ -1543,7 +1543,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
       }
       const prepared = prepareClaudeCodePatch(config, body);
       if (prepared instanceof Response) return prepared;
-      const { next, nextFastMode } = prepared;
+      const { next, nextFastMode, tierEdits } = prepared;
       // The Claude toggle is this Home's alone: freeze what Children inherit before it moves, and
       // refuse before anything changes when that cannot be saved.
       const captureRefused = body.enabled !== undefined ? captureHomeRouteDefaultsBeforeHomeSwitch() : null;
@@ -1553,7 +1553,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
       try {
         if (body.fastMode !== undefined) config.fastMode = nextFastMode;
         commitClaudeCodeBlock(config, next);
-        saveConfigPreservingClaudeCode(config);
+        saveConfigPreservingClaudeCode(config, tierEdits);
       } catch (error) {
         if (!(error instanceof ConfigWritePublishedError)) rollback();
         throw error;

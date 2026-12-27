@@ -600,7 +600,7 @@ When you turn the dashboard switch on, OpenCodex first lists the keys it would a
 
 The switch only ever writes the default Claude home (`CLAUDE_CONFIG_DIR`, else `~/.claude`). If you keep other Claude homes, list them under `claudeCode.extraConfigDirs` (for example `ocx config set claudeCode.extraConfigDirs '["~/.claude-work"]' --json`) and the Claude Code page and **Connect → Client connections** show where each one routes. OpenCodex only reads those homes and never searches the disk for others.
 
-**Client connections** on the Connect overview shows, for Codex, Claude Code (per home) and Claude Desktop, where the client is wanted to go, where its files point now, who owns them, why the two differ, and which keys switching it back would change. `ocx connections` prints the same view in a terminal.
+**Client connections** on the Connect overview shows, for Codex, Claude Code (per home) and Claude Desktop, where the client is wanted to go, where its files point now, who owns them, why the two differ, and which keys switching it back would change. `ocx connections` prints the same view in a terminal, except on a [Remote Link Child](/guides/remote-link/), where it is refused.
 
 #### Model picker in the CLI
 

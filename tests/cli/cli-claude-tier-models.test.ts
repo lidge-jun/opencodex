@@ -107,11 +107,16 @@ describe("ocx claude config set --tier-model", () => {
     expect(config.claudeCode).toEqual({});
   });
 
-  test("a value that is already saved sends no write, even with --yes", async () => {
+  test("--yes sends every named tier, also one the proxy already uses, because the config file can differ", async () => {
     const { sent, deps } = runtime({ opus: "a/b" });
-    expect(await handleClaudeConfigCommand(["set", "--tier-model", "opus=a/b", "--tier-model", "haiku=-", "--yes", "--json"], deps)).toBe(0);
+    const argv = ["set", "--tier-model", "opus=a/b", "--tier-model", "haiku=-", "--json"];
+    expect(await handleClaudeConfigCommand(argv, deps)).toBe(0);
     expect(writes(sent)).toEqual([]);
     expect(JSON.parse(printed())).toEqual({ saved: false, changes: [], warnings: [] });
+    log.mockClear();
+    expect(await handleClaudeConfigCommand([...argv, "--yes"], deps)).toBe(0);
+    expect(writes(sent).map(request => request.body)).toEqual([{ tierModelEdits: { opus: "a/b", haiku: null } }]);
+    expect(JSON.parse(printed())).toEqual({ saved: true, changes: [], warnings: [] });
   });
 
   test("a server warning is shown", async () => {

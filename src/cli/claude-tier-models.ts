@@ -8,24 +8,20 @@
  *
  * Both print what would change and write only with `--yes`.
  */
-import type { ClaudeTierModels } from "../claude/context-windows";
+import { CLAUDE_TIERS, type ClaudeTier, type ClaudeTierEdits } from "../claude/tier-model-edits";
 import { CliUsageError, printData, rejectArgs, RuntimeApiError, runtimeBaseUrl, runtimeRequest, takeFlag, takeOption, type RuntimeApiDeps } from "./runtime-api";
 
-type ClaudeTier = keyof ClaudeTierModels;
-const TIERS = ["opus", "sonnet", "haiku", "fable"] as const satisfies readonly ClaudeTier[];
 const ROUTE = "/api/claude-code/model-defaults";
-/** null clears the tier. */
-type TierEdits = Partial<Record<ClaudeTier, string | null>>;
 type TierChange = { tier: ClaudeTier; before: string | null; after: string | null };
 type DefaultsPreview = { path: string; fingerprint: string; changes: Array<{ key: string; before: string | null; after: string }> };
 type DefaultsApplied = { changed: boolean; path: string; backupPath?: string };
 
 /** Remove every `--tier-model` from `args`; undefined when there is none. */
-export function takeTierModels(args: string[], usage: string): TierEdits | undefined {
-  const edits: TierEdits = {};
+export function takeTierModels(args: string[], usage: string): ClaudeTierEdits | undefined {
+  const edits: ClaudeTierEdits = {};
   for (let raw = takeOption(args, "--tier-model"); raw !== undefined; raw = takeOption(args, "--tier-model")) {
     const split = raw.indexOf("=");
-    const tier = TIERS.find(name => name === raw.slice(0, split).trim().toLowerCase());
+    const tier = CLAUDE_TIERS.find(name => name === raw.slice(0, split).trim().toLowerCase());
     const model = raw.slice(split + 1).trim();
     if (split < 0 || !tier || !model) {
       throw new CliUsageError("--tier-model takes <opus|sonnet|haiku|fable>=<model>, or - as the model to clear the tier", usage);
@@ -43,46 +39,42 @@ async function savedTiers(deps: RuntimeApiDeps): Promise<Partial<Record<ClaudeTi
     throw new Error("The running proxy does not report Claude tier models. Upgrade the proxy and retry. No settings were sent.");
   }
   const saved: Partial<Record<ClaudeTier, string>> = {};
-  for (const tier of TIERS) {
+  for (const tier of CLAUDE_TIERS) {
     const model = (raw as Record<string, unknown>)[tier];
     if (typeof model === "string" && model.trim()) saved[tier] = model;
   }
   return saved;
 }
 
-export async function setTierModels(edits: TierEdits, confirmed: boolean, wantsJson: boolean, deps: RuntimeApiDeps): Promise<void> {
+export async function setTierModels(edits: ClaudeTierEdits, confirmed: boolean, wantsJson: boolean, deps: RuntimeApiDeps): Promise<void> {
   // One address for the read and the write, so a restart in between cannot move the write elsewhere.
   const live = { ...deps, baseUrl: await runtimeBaseUrl(deps) };
   const saved = await savedTiers(live);
-  const changes: TierChange[] = TIERS.flatMap(tier => {
+  const changes: TierChange[] = CLAUDE_TIERS.flatMap(tier => {
     const after = edits[tier];
     const before = saved[tier] ?? null;
     return after === undefined || after === before ? [] : [{ tier, before, after }];
   });
   const changeLines = changes.map(({ tier, before, after }) => `  ${tier}: ${before ?? "unset"} -> ${after ?? "unset"}`);
-  if (changes.length === 0) {
-    printData({ saved: false, changes, warnings: [] }, wantsJson, ["The saved Claude tier defaults already have these values. Nothing was sent."]);
-    return;
-  }
   if (!confirmed) {
-    printData({ saved: false, changes, warnings: [] }, wantsJson, [
-      "Claude tier defaults would change:", ...changeLines, "Nothing was saved. Run the same command with --yes to save it.",
-    ]);
+    printData({ saved: false, changes, warnings: [] }, wantsJson, changes.length === 0
+      ? ["The running proxy already uses these Claude tier defaults. Nothing was saved."]
+      : ["Claude tier defaults would change:", ...changeLines, "Nothing was saved. Run the same command with --yes to save it."]);
     return;
   }
-  // Only the named tiers are sent. The proxy merges them, so a tier another caller saves meanwhile is kept.
-  const tierModelEdits = Object.fromEntries(changes.map(({ tier, after }) => [tier, after]));
+  // Every named tier is sent, also one the running proxy already uses, because the config file can
+  // hold another value. The proxy keeps the tiers that are not named.
   const result = await runtimeRequest<{ warnings?: unknown } | null>("/api/claude-code", {
-    method: "PUT", body: JSON.stringify({ tierModelEdits }), redirect: "error",
+    method: "PUT", body: JSON.stringify({ tierModelEdits: edits }), redirect: "error",
   }, live);
   // A failed read here must not look like a refused write: the change has already been sent.
   const reread = await savedTiers(live).catch(() => undefined);
-  if (!reread || changes.some(({ tier, after }) => (reread[tier] ?? null) !== after)) {
+  if (!reread || CLAUDE_TIERS.some(tier => edits[tier] !== undefined && (reread[tier] ?? null) !== edits[tier])) {
     throw new Error("The change was sent, but the running proxy did not confirm it. An older proxy ignores it, so upgrade the proxy if needed. Check the setting with `ocx claude config status --json`.");
   }
   const warnings = Array.isArray(result?.warnings) ? result.warnings.map(String) : [];
   printData({ saved: true, changes, warnings }, wantsJson, [
-    "Claude tier defaults saved:", ...changeLines, ...warnings.map(warning => `Warning: ${warning}`),
+    changes.length === 0 ? "Claude tier defaults saved. The running proxy already used these values." : "Claude tier defaults saved:", ...changeLines, ...warnings.map(warning => `Warning: ${warning}`),
     "New ocx claude launches use them. To put them in Claude's own settings.json too, preview with: ocx claude config tier-defaults",
   ]);
 }

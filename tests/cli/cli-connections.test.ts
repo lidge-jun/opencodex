@@ -4,6 +4,7 @@ import { capabilitiesForRoute, capabilityInvocation } from "../../src/cli/capabi
 import { handleConnectionsCommand } from "../../src/cli/connections";
 import { DISPATCH_COMMANDS } from "../../src/cli/dispatch";
 import { resolveHelpPath } from "../../src/cli/help-catalog";
+import { skipsCodexShimAutoRestore } from "../../src/cli/preflight-exemptions";
 import { findCommand } from "../../src/cli/registry";
 import { CONNECTION_DRIFT_REASONS, type ConnectionView } from "../../src/integrations/connection-view";
 import { connectionsCopy, type ConnectionsCopyKey } from "../../gui/src/i18n/connections-copy";
@@ -131,6 +132,17 @@ describe("ocx connections", () => {
     for (const owner of owners) expect(lines).toContain(`  Owner: ${say(`owner.${owner}`)}`);
     for (const reason of CONNECTION_DRIFT_REASONS) expect(lines).toContain(`  Attention: ${say(`reason.${reason}`)}`);
   });
+});
+
+test("neither spelling repairs the Codex shim first, and the other integration commands still do", () => {
+  for (const argv of [["connections"], ["integration", "connections"]]) {
+    for (const rest of [[], ["--json"], ["--client", "bogus"]]) {
+      expect(skipsCodexShimAutoRestore(argv[0], [...argv, ...rest])).toBe(true);
+    }
+  }
+  for (const argv of [["integration"], ["integration", "client", "status"], ["integration", "native"], ["integration", "client", "connections"]]) {
+    expect(skipsCodexShimAutoRestore("integration", argv)).toBe(false);
+  }
 });
 
 test("the route has a command and no exemption, and both spellings reach it", () => {
