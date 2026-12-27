@@ -133,20 +133,39 @@ Los PR de contribuyentes normalmente necesitan aprobación de un mantenedor. Un 
 
 ## Añadir un proveedor al catálogo
 
-Los selectores y valores iniciales de proveedores se derivan del registro canónico (`src/providers/registry/entries-extended.ts`):
+Los selectores y valores iniciales de proveedores se derivan del registro canónico (`data/providers/registry.v1.json`):
 
-```ts
+```json
 {
-  id: "my-provider",
-  label: "My Provider",
-  baseUrl: "https://api.example.com/v1",
-  adapter: "openai-chat",
-  authKind: "key",
-  dashboardUrl: "https://example.com/keys",
-  models: ["model-a", "model-b"],
-  defaultModel: "model-a",
-  noVisionModels: ["model-a"],   // text-only models → vision sidecar describes images
-},
+  "id": "my-provider",
+  "label": "My Provider",
+  "baseUrl": "https://api.example.com/v1",
+  "adapter": "openai-chat",
+  "authKind": "key",
+  "dashboardUrl": "https://example.com/keys",
+  "models": [
+    "model-a",
+    "model-b"
+  ],
+  "defaultModel": "model-a",
+  "noVisionModels": [
+    "model-a"
+  ],
+  "requires": [
+    "provider.id",
+    "provider.label",
+    "provider.baseUrl",
+    "provider.adapter",
+    "provider.authKind",
+    "provider.dashboardUrl",
+    "provider.models",
+    "provider.defaultModel",
+    "provider.noVisionModels"
+  ],
+  "evidence": [
+    "https://example.com/docs/chat"
+  ]
+}
 ```
 
 `src/providers/derive.ts` utiliza esa entrada en `ocx init`, `ocx provider`, los preajustes del dashboard, el inicio con clave API y la configuración inicial OAuth. `enrichProviderFromCatalog()` copia metadatos y clasificaciones de capacidades a la configuración guardada. La implementación del protocolo OAuth sigue en `src/oauth/`: los metadatos del registro por sí solos no implementan un flujo OAuth.

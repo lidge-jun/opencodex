@@ -325,7 +325,7 @@ Devin CLI credential path composition in `src/oauth/devin/cli-import.ts` follows
 
 [Anthropic seed image metadata](../runtime.md#capability-aware-image-admission) is provider-scoped; xAI model metadata and transport behavior remain unchanged.
 
-Provider-scoped catalog hints remain isolated by provider in `src/providers/registry/entries-core.ts`. The
+Provider-scoped catalog hints remain isolated by provider in `data/providers/registry.v1.json`. The
 OpenCode Go `deepseek-v4.1-flash` 1,048,576-token context hint does not change xAI model metadata or
 transport behavior.
 The first-party DeepSeek `deepseek-flash` native `text`/`image` declaration is likewise scoped to
@@ -338,7 +338,7 @@ metadata or routing.
 The Crusoe fixed-key registry row, discovery predicate, effort ladder, and input-modality map are
 also provider-scoped and do not alter xAI model metadata, OAuth routing, or wire behavior.
 
-The Opper pool seeds in `src/providers/registry/entries-gateways.ts` are also provider-scoped and
+The Opper pool seeds in `data/providers/registry.v1.json` are also provider-scoped and
 do not alter xAI discovery, model metadata, or transport behavior.
 
 Native Chat applies qualifying effort ceilings independently of model pins; pin selection precedes the cap and only pins or cap rewrites enter wire mapping. The [catalog effort contract](../catalog.md#ultra-reasoning-level) records the V1/compaction exemptions and caller-preservation boundary.

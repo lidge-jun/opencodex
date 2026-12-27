@@ -147,20 +147,39 @@ sahipliği `.github/CODEOWNERS` dosyasında bildirilmiştir.
 ## Kataloğa sağlayıcı ekleme
 
 Tüm sağlayıcı seçicileri ve tohumları kurallı kayıt defterinden
-(`src/providers/registry/entries-extended.ts`) türetilir:
+(`data/providers/registry.v1.json`) türetilir:
 
-```ts
+```json
 {
-  id: "my-provider",
-  label: "My Provider",
-  baseUrl: "https://api.example.com/v1",
-  adapter: "openai-chat",
-  authKind: "key",
-  dashboardUrl: "https://example.com/keys",
-  models: ["model-a", "model-b"],
-  defaultModel: "model-a",
-  noVisionModels: ["model-a"],   // salt metin modeller → vision sidecar görselleri açıklar
-},
+  "id": "my-provider",
+  "label": "My Provider",
+  "baseUrl": "https://api.example.com/v1",
+  "adapter": "openai-chat",
+  "authKind": "key",
+  "dashboardUrl": "https://example.com/keys",
+  "models": [
+    "model-a",
+    "model-b"
+  ],
+  "defaultModel": "model-a",
+  "noVisionModels": [
+    "model-a"
+  ],
+  "requires": [
+    "provider.id",
+    "provider.label",
+    "provider.baseUrl",
+    "provider.adapter",
+    "provider.authKind",
+    "provider.dashboardUrl",
+    "provider.models",
+    "provider.defaultModel",
+    "provider.noVisionModels"
+  ],
+  "evidence": [
+    "https://example.com/docs/chat"
+  ]
+}
 ```
 
 `src/providers/derive.ts` bu girdiyi `ocx init`, `ocx provider`, kontrol paneli

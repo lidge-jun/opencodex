@@ -5,8 +5,8 @@ import type {
   ProviderRegistryEntry,
   ResponsesTerminalRepairPolicy,
 } from "./registry/types";
-import { PROVIDER_REGISTRY_CORE } from "./registry/entries-core";
-import { PROVIDER_REGISTRY_EXTENDED } from "./registry/entries-extended";
+import registryText from "../../data/providers/registry.v1.json" with { type: "text" };
+import { loadProviderRegistry } from "./registry/load";
 import { anthropicInstanceRowShapeMatches } from "./anthropic-instance-id";
 export { withoutRegistryStaticHeaderCopies } from "./registry-static-headers";
 export type {
@@ -23,10 +23,9 @@ export type {
   ProviderConfigSeed,
 } from "./registry/types";
 
-export const PROVIDER_REGISTRY: readonly ProviderRegistryEntry[] = [
-  ...PROVIDER_REGISTRY_CORE,
-  ...PROVIDER_REGISTRY_EXTENDED,
-];
+const catalog = loadProviderRegistry(JSON.parse(String(registryText)));
+export const PROVIDER_REGISTRY_SHA256 = Bun.SHA256.hash(String(registryText), "hex");
+export const PROVIDER_REGISTRY: readonly ProviderRegistryEntry[] = catalog.entries;
 
 export function providerRegistryFastWireError(
   entry: Pick<ProviderRegistryEntry, "fastWire" | "supportsServiceTier" | "modelSupportsServiceTier">,
@@ -34,7 +33,7 @@ export function providerRegistryFastWireError(
   return fastWireDeclarationError(entry);
 }
 
-for (const entry of PROVIDER_REGISTRY) {
+for (const entry of catalog.ordered) {
   const error = providerRegistryFastWireError(entry);
   if (error) throw new TypeError(`Invalid provider registry entry ${entry.id}: ${error}`);
 }

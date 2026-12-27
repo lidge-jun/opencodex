@@ -4812,6 +4812,7 @@
 1	an absent customModels key is left absent
 1	an absent loaded job cannot excuse malformed registration or disabled login
 1	an absent opt-in ignores the legacy policy file
+1	an absent or substituted field mapping cannot silently lower requirements
 1	an absent pnpm owner cannot reach the registry child
 1	an accepted Home disconnect recycles once after a competing apply releases its lock
 2	an accepted publication retains the validated post-read selection (released=%s)
@@ -7058,6 +7059,7 @@
 1	full ordering ignores empty entries and accepts raw upstream ids with slashes
 1	full picker helper treats a null passthrough order as absent
 1	full scheduler verification and fresh snapshot precede disconnected-client cleanup
+1	future capabilities and adapters isolate one row without disturbing available order
 1	future provenance is preserved opaquely and grants no deletion authority
 1	future, stale, reset-passed, and identity-mismatched rows are omitted
 1	gate busyMs=0 declines a held gate without running the action
@@ -7434,6 +7436,7 @@
 1	invalid timing or token values never poison a valid throughput sample
 1	invalid usage allocates no timer, socket, helper or runtime-selection work
 4	invalid use-remaining arguments are rejected before runtime access: %j
+1	invalid versions, rows, nested behavior, guards and duplicate identities reject the entire document
 1	invalid, oversized and inapplicable bodies stay untouched
 1	invalid, oversized and private-network images fail instead of being silently dropped
 1	invalid-map recovery does not enroll never-configured providers
@@ -9045,6 +9048,7 @@
 1	provider alias routes treat inherited object keys as unknown providers
 2	provider configuration accepts literal hosted projection opt-in %s
 5	provider create/overwrite refuses raw JSON before saving: %j
+1	provider data ships in the npm tarball and contributes to implementation identity
 1	provider debug fingerprints buffered invalid fields with the same privacy boundary
 1	provider debug fingerprints invalid arrays by length without retaining elements
 1	provider debug fingerprints only allowlisted object structure for an invalid field
@@ -9398,6 +9402,7 @@
 1	registry publication refuses a directory symlink without hardening or writing through it
 1	registry publication requires the owner-only Windows directory ACL before writing an entry
 1	registry revokes an aborted consultation before fetch settles
+1	registry, dashboard and config seeds retain every ordered field and canonical guard
 1	regular Desktop library reads preserve the exact text and foreign keys
 1	regular Responses scrubs retained issuer on a manual main pin and on return to Pool
 9	reject mode on disabled/restore action %s
@@ -9838,6 +9843,7 @@
 4	route intent refuses a devices.home entry for native %s and drops an old one
 1	route intent treats a proven stale stopping runtime as absent
 1	route matching admits only the three documented shapes
+1	route registry export is byte-stable and preserves every live route in declaration order
 1	route stays exact GET/no-query/no-upgrade and outside Child data-plane ingress
 1	route-to discovery stays bounded while covering all API operations
 1	routed 429 retries only a routed sibling and never the eligible outsider
@@ -10876,6 +10882,7 @@
 1	the shared fixture decoder reads back exactly the arguments the Windows builders encode
 1	the shared fixture keeps the tray's checked state equal to Startup safety's credit
 3	the shared-client fence refuses an unprovable %s bind
+1	the shipped registry is completely supported and its hash covers the actual bytes
 1	the shipped retry ceiling is 4 s and the shutdown retry 200 ms
 1	the shutdown flush writes a pending row immediately
 1	the shutdown hook times out while a Windows tree termination receipt is pending
@@ -35079,13 +35086,13 @@
 1	uses a custom Codex home containing spaces
 # container compatibility snapshot validation
 2	`rejects a directory in place of a required file: ${path}`
-5	`rejects a linked file: ${path}`
+8	`rejects a linked file: ${path}`
 3	`rejects a linked input directory: ${path}`
 4	`rejects a malformed manifest: ${raw}`
-4	`rejects a missing copied file: ${path}`
+7	`rejects a missing copied file: ${path}`
 2	`rejects an extra source file: ${path}`
 10	`rejects an unsafe or out-of-authority path: ${JSON.stringify(path)}`
-4	`rejects stale bytes in ${path}`
+7	`rejects stale bytes in ${path}`
 1	`requires the root manifest entry: ${path}`
 1	accepts matching bytes and the complete source set without Git metadata
 1	rejects a missing manifest

@@ -467,9 +467,9 @@ The [explicit model-capability contract](config.md#explicit-per-model-capability
 
 ## Capability-aware image admission
 
-The `anthropic` OAuth and `anthropic-apikey` presets in `src/providers/registry/entries-core.ts`
+The `anthropic` OAuth and `anthropic-apikey` presets in `data/providers/registry.v1.json`
 declare `modelInputModalities: ["text", "image"]` per model for the nine Claude seeds in
-`src/providers/registry/model-seeds.ts`. Existing enrichment fills missing entries while preserving
+`data/providers/registry.v1.json`. Existing enrichment fills missing entries while preserving
 explicit operator overrides; unknown models receive no new declaration. Client eligibility filters
 and Anthropic image wire handling remain unchanged.
 

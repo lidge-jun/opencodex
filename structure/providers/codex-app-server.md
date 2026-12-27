@@ -175,8 +175,7 @@ or shutdown interrupts the turn, reaps its process tree and removes its workspac
 
 ## Production Wiring, D18 Optional Labels, and Management Routes
 
-- Registered as a first-class separate preset (`src/providers/registry/codex-app-server-models.ts`,
-  `src/providers/registry/entries-gateways.ts`) and live adapter (`src/adapters/registry.ts`),
+- Registered as a first-class separate preset (`data/providers/registry.v1.json`) and live adapter (`src/adapters/registry.ts`),
   excluded from API-key pools (`src/providers/account-pool/unified-pool-contract.ts`) and HTTP
   `/models` probing (`src/codex/catalog/provider-models.ts`, `src/server/management/provider-routes.ts`).
 - `src/config/schema/codex-app-server-references.ts` and `src/server/responses/vibe-acp-preflight.ts`

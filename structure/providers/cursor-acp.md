@@ -2,7 +2,7 @@
 
 `src/adapters/cursor-acp/` drives the official Cursor CLI (`cursor-agent --disable-auto-update acp`)
 over the Agent Client Protocol (ACP v1) as the legacy `cursor-acp` provider preset
-(`src/providers/registry/cursor-acp-models.ts`), leaving the existing Connect/protobuf
+(`data/providers/registry.v1.json`), leaving the existing Connect/protobuf
 `src/adapters/cursor/` adapter untouched. `cursor-acp` is marked `deprecated` using
 `CURSOR_ACP_MIGRATION_METADATA` (`src/adapters/grok-acp/metadata.ts`) so new installs select
 `grok-acp` (unified Grok Build ACP) or `cursor` (Cursor OAuth) while saved `cursor-acp` configs
