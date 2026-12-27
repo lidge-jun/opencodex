@@ -21,7 +21,7 @@ export function allRefusedByKernel(outcomes: readonly string[]): boolean {
  * connections. A Unix socket such as the system bus stays reachable, because it belongs to the file system.
  */
 export type EgressReport = {
-  /** "host" means that nothing stops the engine from reaching the network. */
+  /** With "host" nothing holds the engine back, except that the computer itself may be offline. */
   mode: "network_namespace" | "host";
   blocked: boolean;
   /** Why the namespace is not in use. null when it is. */
@@ -29,12 +29,19 @@ export type EgressReport = {
   probes: { target: string; outcome: string }[];
 };
 
+/** Set inside the namespace, because a computer without a network looks the same from within. */
+const MARKER = "OCX_E2E_NETWORK_NAMESPACE";
+
+export function isInNamespace(): boolean {
+  return process.env[MARKER] === "1" && hasOnlyLoopback();
+}
+
 /**
  * Runs a command as the same user in a network namespace that has only loopback. The privileges that
  * bring loopback up are dropped before the command starts, so it cannot change the namespace.
  */
 export function namespaceCommand(argv: readonly string[]): string[] {
-  const enter = 'ip link set lo up && exec setpriv --inh-caps=-all --ambient-caps=-all --pdeathsig TERM -- "$@"';
+  const enter = 'ip link set lo up && export ' + MARKER + '=1 && exec setpriv --inh-caps=-all --ambient-caps=-all --pdeathsig TERM -- "$@"';
   return ["unshare", "--user", "--map-current-user", "--keep-caps", "--net", "--", "sh", "-c", enter, "sh", ...argv];
 }
 
@@ -55,7 +62,7 @@ export function namespaceUnavailableReason(): string | null {
  * it runs the script again inside one and exits with that result.
  */
 export async function requireNamespace(script: string, args: readonly string[]): Promise<void> {
-  if (hasOnlyLoopback()) return;
+  if (isInNamespace()) return;
   const reason = namespaceUnavailableReason();
   if (reason !== null) throw new Error("Cannot block the public network: " + reason + ". Pass --allow-open-egress to run without the block");
   const proc = Bun.spawn(namespaceCommand([process.execPath, script, ...args]), { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
@@ -66,7 +73,8 @@ export async function requireNamespace(script: string, args: readonly string[]):
 }
 
 async function probeEgress(): Promise<EgressReport> {
-  if (!hasOnlyLoopback()) {
+  if (!isInNamespace()) {
+    // A computer that is only offline does not count: its network can come back during the run.
     // No probe is sent from here: it would reach the public network.
     const reason = namespaceUnavailableReason() ?? "the run was not started inside a network namespace";
     return { mode: "host", blocked: false, reason, probes: [] };

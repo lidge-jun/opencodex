@@ -4,8 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, relative, resolve } from "node:path";
 import { checkCustomCa } from "../drive/custom-ca";
 import { stopAfter, TeardownError } from "../drive/launch";
-import { hasOnlyLoopback } from "../drive/loopback";
-import { checkEgress, requireNamespace } from "../drive/network";
+import { checkEgress, isInNamespace, requireNamespace } from "../drive/network";
 import type { TeardownReport } from "../drive/protocol";
 import { compareTraces, validateScenarioInvariants } from "./comparator";
 import { R09_DECLARED_PROJECTION } from "./wave2-cooldown";
@@ -859,7 +858,7 @@ if (import.meta.main) {
   try {
     const cliArgs = parseCliArgs(process.argv.slice(2));
     if (!cliArgs.allowOpenEgress) {
-      if (cliArgs.upstreamUrl && !hasOnlyLoopback()) {
+      if (cliArgs.upstreamUrl && !isInNamespace()) {
         throw new Error("--upstream-url names a server outside the run's network namespace. Let the run start the upstream, or pass --allow-open-egress");
       }
       await requireNamespace(import.meta.path, process.argv.slice(2));

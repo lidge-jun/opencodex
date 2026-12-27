@@ -21,7 +21,7 @@ import {
 } from "../../native/ocx-e2e/drive/process-table";
 import type { TeardownReport } from "../../native/ocx-e2e/drive/protocol";
 import { rawBytesSchema, recordEventSchema } from "../../native/ocx-e2e/schema";
-import { buildIsolatedConfig, sendResponsesRequest, startEngine, startUpstream, validateLoopbackUpstreamUrl } from "../../native/ocx-e2e/verifier/engine-runner";
+import { buildIsolatedConfig, inspectUpstream, releaseUpstreamGate, resetUpstream, sendResponsesRequest, startEngine, startUpstream, validateLoopbackUpstreamUrl } from "../../native/ocx-e2e/verifier/engine-runner";
 import { repoPath } from "../helpers/repo-root";
 
 const LINUX = process.platform === "linux";
@@ -231,6 +231,17 @@ describe.skipIf(!LINUX)("process tree teardown", () => {
     expect((merged as TeardownError).report).toEqual((error as TeardownError).report);
   }, 30_000);
 
+  test.skipIf(process.getuid?.() === 0)("a folder that cannot be removed does not hide the shutdown failure", async () => {
+    const setup = 'import { chmodSync, mkdirSync, writeFileSync } from "node:fs"; const kept = process.env.HOME + "/kept"; mkdirSync(kept); writeFileSync(kept + "/file", ""); chmodSync(kept, 0o500);';
+    const engine = await start(fakeEngine({ setup, onTerm: "" }));
+    const error = (await engine.stop().catch((reason: unknown) => reason)) as TeardownError;
+    chmodSync(join(engine.homeDir, "home", "kept"), 0o700);
+    rmSync(engine.homeDir, { recursive: true, force: true });
+    expect(error).toBeInstanceOf(TeardownError);
+    expect(error.message).toMatch(/were killed: [\s\S]*The rust engine left a temporary folder that could not be removed: .*EACCES/);
+    expect(error.report.killed).toHaveLength(1);
+  }, 30_000);
+
   test("an engine that ignores SIGTERM fails and is gone afterwards", async () => {
     const marker = newMarker();
     const engine = await start(fakeEngine({ setup: 'Bun.spawn(["sh", "-c", "sleep 60; :", "' + marker + '"]);', onTerm: "" }));
@@ -433,6 +444,53 @@ test("a late exit, a crash and a process that survives SIGKILL fail", () => {
   expect(() => assertCleanTeardown("It", { ...clean, treeGone: false, survivors: [{ pid: 5, startTime: "1", executable: "stuck", ppid: 1 }] })).toThrow("still running after SIGKILL: stuck (pid 5)");
 });
 
+describe.skipIf(!LINUX)("the R07A gate", () => {
+  const FIXTURES = ["native/ocx-e2e/upstream/server.ts", "native/ocx-e2e/verifier/test-stub-upstream.ts"];
+
+  test.each(FIXTURES)("%s keeps the connection open until the gate is released", async (upstreamScript) => {
+    const upstream = await startUpstream({ upstreamScript, allowOpenEgress: true });
+    try {
+      await resetUpstream(upstream.baseUrl, "R07A");
+      const response = await fetch(upstream.baseUrl + "/p1/v1/responses", { method: "POST", body: "{}" });
+      const reader = response.body!.getReader();
+      const decoder = new TextDecoder();
+      let text = "";
+      while (!text.includes("before-reset")) text += decoder.decode((await reader.read()).value, { stream: true });
+      let ended = false;
+      const end = reader.read().then(() => { ended = true; }, () => { ended = true; });
+      await Bun.sleep(300);
+      expect(ended).toBe(false);
+      expect((await inspectUpstream(upstream.baseUrl)).gates.r07a_close).toEqual({ waiting: true, released: false });
+      await releaseUpstreamGate(upstream.baseUrl, "r07a_close");
+      await end;
+    } finally {
+      await upstream.stop();
+    }
+  }, 30_000);
+
+  test.skipIf(NAMESPACE !== null)("the client releases it when the whole text has arrived", () => {
+    const program = writeProgram([
+      "import { executeScenario, startEngine, startUpstream } from " + JSON.stringify(repoPath("native/ocx-e2e/verifier/engine-runner.ts")) + ";",
+      "const seen = [];",
+      "for (const upstreamScript of " + JSON.stringify(FIXTURES) + ") {",
+      "  const upstream = await startUpstream({ upstreamScript });",
+      "  const engine = await startEngine({ kind: 'ts', upstreamBaseUrl: upstream.baseUrl });",
+      "  for (const scenario of ['R07A', 'R07C']) {",
+      "    const [turn] = (await executeScenario(engine, upstream.baseUrl, scenario)).turns;",
+      "    seen.push([scenario, turn.firstDeltaBeforeRelease, turn.sse.textConcat]);",
+      "  }",
+      "  await engine.stop(); await upstream.stop();",
+      "}",
+      "console.log(JSON.stringify(seen));",
+      "process.exit(0);",
+    ].join("\n"));
+    const result = Bun.spawnSync(namespaceCommand([process.execPath, program]));
+    expect(result.stderr.toString()).toBe("");
+    const each = [["R07A", true, "before-reset"], ["R07C", true, "before-rst"]];
+    expect(JSON.parse(result.stdout.toString())).toEqual([...each, ...each]);
+  }, 60_000);
+});
+
 describe("captured responses", () => {
   test("the bytes are kept as they arrived, also where they are not valid UTF-8", async () => {
     const streams = {
@@ -544,9 +602,20 @@ describe.skipIf(!LINUX)("public network", () => {
       "process.exit(0);",
     ].join("\n"));
     // The address belongs to loopback here, so nothing leaves the computer.
-    const setup = 'ip link set lo up && ip addr add 1.1.1.1/32 dev lo && exec "$@"';
+    const setup = 'ip link set lo up && ip addr add 1.1.1.1/32 dev lo && export OCX_E2E_NETWORK_NAMESPACE=1 && exec "$@"';
     const result = Bun.spawnSync(["unshare", "--user", "--map-root-user", "--net", "--", "sh", "-c", setup, "sh", process.execPath, program]);
     expect(result.stdout.toString()).toContain("could reach the public network (1.1.1.1 port 443: ECONNREFUSED");
+  }, 30_000);
+
+  test.skipIf(!PORT_CHOICE)("a computer that is only offline is not taken for a namespace", () => {
+    const program = writeProgram([
+      "import { checkEgress } from " + JSON.stringify(repoPath("native/ocx-e2e/drive/network.ts")) + ";",
+      "console.log(JSON.stringify(await checkEgress()));",
+      "process.exit(0);",
+    ].join("\n"));
+    const offline = ["unshare", "--user", "--map-root-user", "--net", "--", "sh", "-c", 'ip link set lo up && exec "$@"', "sh"];
+    const result = Bun.spawnSync([...offline, process.execPath, program]);
+    expect(JSON.parse(result.stdout.toString())).toMatchObject({ mode: "host", blocked: false, probes: [] });
   }, 30_000);
 
   test("only a refusal by the kernel counts as blocked", () => {

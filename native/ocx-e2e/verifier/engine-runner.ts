@@ -5,7 +5,7 @@ import https from "node:https";
 import net from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { assertSafePort, createIsolatedHomes, LIVE_PORT } from "../drive/guards";
-import { assertCleanTeardown, launchIsolated, stopAfter, type IsolatedProcess } from "../drive/launch";
+import { assertCleanTeardown, errorText, launchIsolated, stopAfter, TeardownError, type IsolatedProcess } from "../drive/launch";
 import { assertEgressBlocked } from "../drive/network";
 import type { ProcessExit, TeardownReport } from "../drive/protocol";
 import { normalizeMediaType } from "./comparator";
@@ -222,26 +222,32 @@ export function httpRequestJson(
   });
 }
 
-/** Ends the process tree and removes its files, also when the teardown fails. */
-async function stopIsolated(label: string, proc: IsolatedProcess, root: string): Promise<TeardownReport> {
+/**
+ * Ends the process tree and removes its files. When either fails, the error names every problem and still
+ * carries the report. `anyExit` is for a process whose early exit is already reported as a start failure.
+ */
+async function endIsolated(label: string, proc: IsolatedProcess, root: string, anyExit = false): Promise<TeardownReport> {
+  const problems: string[] = [];
+  let report: TeardownReport | null = null;
   try {
-    const report = await proc.stop();
-    assertCleanTeardown(label, report);
-    return report;
-  } finally {
-    rmSync(root, { recursive: true, force: true });
+    report = await proc.stop();
+    assertCleanTeardown(label, report, anyExit);
+  } catch (err) {
+    problems.push(errorText(err));
   }
+  try {
+    rmSync(root, { recursive: true, force: true });
+  } catch (err) {
+    problems.push(`${label} left a temporary folder that could not be removed: ${errorText(err)}`);
+  }
+  if (report === null) throw new Error(problems.join("\n"));
+  if (problems.length > 0) throw new TeardownError(problems.join("\n"), report);
+  return report;
 }
 
-/** Stops a process that never became ready. An early exit is already part of that failure and is not reported twice. */
+/** Stops a process that never became ready, without hiding why. */
 async function abandonIsolated(label: string, proc: IsolatedProcess, root: string, failure: unknown): Promise<void> {
-  await stopAfter(async () => {
-    try {
-      assertCleanTeardown(label, await proc.stop(), true);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  }, failure);
+  await stopAfter(() => endIsolated(label, proc, root, true), failure);
 }
 
 async function assertNotListening(baseUrl: string, timeoutMs = 2_000): Promise<void> {
@@ -388,8 +394,12 @@ export async function startUpstream(options: UpstreamLaunchOptions): Promise<Ups
   return {
     baseUrl,
     stop: async () => {
-      const report = await stopIsolated("The upstream fixture", proc, homes.root);
-      await assertNotListening(baseUrl);
+      const report = await endIsolated("The upstream fixture", proc, homes.root);
+      try {
+        await assertNotListening(baseUrl);
+      } catch (err) {
+        throw new TeardownError(errorText(err), report);
+      }
       return report;
     },
   };
@@ -613,7 +623,7 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
     homeDir: homes.root,
     buildSha,
     buildDirty,
-    stop: () => stopIsolated(label, proc, homes.root),
+    stop: () => endIsolated(label, proc, homes.root),
   };
 }
 

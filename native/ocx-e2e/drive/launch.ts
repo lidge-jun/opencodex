@@ -50,7 +50,7 @@ export interface IsolatedProcess {
   stop: () => Promise<TeardownReport>;
 }
 
-function errorText(error: unknown): string {
+export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
