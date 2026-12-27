@@ -37,8 +37,9 @@ let persistStartedAt: number | null = null;
 let persistWrite: Promise<void> = Promise.resolve();
 /** Counts fired callbacks: of the writes waiting behind a slow one, only the newest still runs. */
 let persistTurn = 0;
-/** Bumped by a full clear so a fired callback still waiting for ACL admission writes nothing. */
+/** Bumped by every clear so a save that still holds the cleared rows writes nothing. */
 let persistGeneration = 0;
+export function dropRunningQuotaSave(): void { persistGeneration += 1; }
 /** Test seam: wait for a fired persistence callback's admitted write. */
 export function settleQuotaPersistenceForTests(): Promise<void> { return persistWrite; }
 
@@ -166,7 +167,7 @@ export function schedulePersistAccountQuotas(): void {
       if (turn !== persistTurn) return;
       const content = await snapshot();
       if (content === null) return;
-      // A full clear during the write has already removed the file; do not bring its rows back.
+      // A clear during the write has already dropped its rows, or the whole file; do not bring them back.
       await atomicWriteFileAsync(path, content, undefined, { validateBeforeRename: () => {
         if (generation !== persistGeneration) throw new Error("quota cache cleared during its save");
       } });
@@ -183,7 +184,6 @@ export function clearQuotaPersistence(): void {
     persistTimer = null;
   }
   persistStartedAt = null;
-  persistGeneration += 1;
   try {
     const path = join(getConfigDir(), QUOTA_CACHE_FILENAME);
     if (existsSync(path)) unlinkSync(path);

@@ -432,6 +432,21 @@ describe("Codex quota snapshot writes on Windows", () => {
     expect(getAccountQuota("pool-a")).toBeNull();
   });
 
+  test("clearing one account during a save drops that save and the next one leaves the account out", async () => {
+    const child = Promise.withResolvers<void>();
+    asyncIcacls(async () => { await child.promise; return ok; });
+    setAccountQuotaFromParsed("pool-b", { weeklyPercent: 20 });
+    observe(10);
+    await until(() => writes.size === 1);
+    clearAccountQuota("pool-a");
+    child.resolve();
+    await settleQuotaPersistenceForTests();
+    expect(existsSync(join(home, FILE))).toBe(false);
+    advance(250);
+    await settleQuotaPersistenceForTests();
+    expect(Object.keys(snapshot())).toEqual(["pool-b"]);
+  });
+
   test("uninstall still knows the file", async () => {
     observe(10);
     await settleQuotaPersistenceForTests();
