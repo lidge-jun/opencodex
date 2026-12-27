@@ -326,7 +326,12 @@ export function detectOAuthWarning(
     : readOAuthRefreshIntent(provider, account.id);
   if (intent?.uncertain) return "refresh_conflict";
   const cred = account.credential;
-  if (!cred?.access) return "stale_credentials";
+  if (!cred?.access) {
+    // Copilot saves a rotated refresh token before it has a new access token. If the refresh then
+    // fails, the next one can still succeed, so this account does not need a login.
+    if (provider === "github-copilot" && cred?.refresh && cred.expires === 0) return undefined;
+    return "stale_credentials";
+  }
   if (!cred.refresh) {
     if (
       provider === "kiro"

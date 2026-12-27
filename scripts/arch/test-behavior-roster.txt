@@ -14289,6 +14289,9 @@
 1	non-HTTP registry failures sanitize misleading grant text, private properties, stack and OAuth logs
 1	registry deadline is nonterminal and a later refresh recovers
 1	the registry forwards caller cancellation and releases the refresh lock
+# ChatGPT single slot keeps its refresh token when the response has none
+2	`the response ${name}`
+1	a returned refresh token replaces the stored one
 # ChatGPT token body bounds and cancellation
 2	`caller abort during ${status} body read is sanitized and propagated`
 2	`headers arrive but ${status} body stalls past the per-fetch deadline`
@@ -17142,6 +17145,7 @@
 1	pollCursorAuth throws when the success payload is missing tokens
 1	refreshCursorToken fails fast on a non-retryable 401 (single attempt)
 1	refreshCursorToken keeps the old refresh when the server omits it
+1	refreshCursorToken never resends after a 503 or a network error
 1	refreshCursorToken posts the refresh token as a Bearer and returns new creds
 1	refreshCursorToken preserves accountId from the refreshed access token
 1	refreshCursorToken retries a transient 503 then succeeds
@@ -19613,6 +19617,13 @@
 # GitHub Copilot enterprise host association
 1	inference and discovery use the tenant origin and never the public Copilot host
 1	stored credential host survives normalization and drops an off-tenant origin
+# GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange
+1	a failed early save is tried again when the second call fails too
+1	a failed second call leaves the rotated token on disk and the next refresh uses it
+1	a login saved during the second call wins over the refresh
+1	a rejected-token caller never receives the empty interim access token
+1	the interim save does not clear a reauthentication mark
+1	the rotated token is on disk before the second call, and the final save still lands
 # Go upgrade boundaries
 1	does not erase previously invalid or denied hosted preferences on repeated passes
 1	leaves historical pins, unknown ids, case variants and invalid override values to validation
@@ -20738,6 +20749,10 @@
 1	identity-less kimi replace mutates active only and keeps siblings
 1	same user_id upserts without duplicating
 1	two distinct user_ids append two kimi accounts
+# Kimi refresh deadline and cancellation
+2	`a server that answers with ${stall} is cut off after 30 seconds`
+1	a client that disconnects leaves the refresh running, and the rotated token is saved
+1	the refresh operation's own signal ends the request
 # Kimi regional (kimi.ai) Coding Plan quota (#8332)
 3	$name never receives the credential
 1	a key-auth provider on api.kimi.ai probes its own origin's /usages
@@ -25920,6 +25935,12 @@
 3	a stalled recovery admits only one attempt per re-arm window
 3	cleanup leaves an empty residual without spending the recovery attempt
 3	non-timeout ACL errors fail closed without a retry or timeout memo
+# `${provider} refresh with an unknown outcome`
+10	`${name} sends one request and keeps the login`
+2	a 429 is still retried in the same refresh
+2	a 503 that follows a retried 429 ends the refresh
+2	a request timeout sends one request and keeps the login
+2	an explicit invalid_grant still requires a new login
 # `${slug} historical configured fallback`
 2	sync keeps a fallback with any user edit, including fields outside the instructions and tools
 2	sync promotes an unchanged fallback to the model's own pinned metadata
@@ -26464,6 +26485,9 @@
 1	an equal network namespace from another boot still refuses
 1	another alive ocx PID beside the self record still refuses
 1	once this process has published ownership, its own PID still reads as a live owner
+# a refreshed token waits out the auth.json lock of a dead process
+3	`${provider} saves the rotated token`
+1	a write without a refreshed token still gives up after 5 seconds
 # a refusal an operator can read, name and clear (#4546)
 1	a refusal before the body is parsed still leaves a row in the logs
 1	a refusal with a log context marks its row synthetic

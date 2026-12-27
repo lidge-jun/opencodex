@@ -273,7 +273,7 @@ async function refreshGithubAccessToken(
   if (!payload.access_token) throw new Error("GitHub Copilot token refresh missing access token");
   return {
     access: payload.access_token,
-    refresh: payload.refresh_token ?? refreshToken,
+    refresh: payload.refresh_token || refreshToken,
   };
 }
 
@@ -435,6 +435,7 @@ export async function refreshGithubCopilotToken(
   refreshToken: string,
   signal?: AbortSignal,
   credential?: { githubCopilotHost?: string; apiBaseUrl?: string },
+  onRotatedRefresh?: (refreshToken: string) => Promise<void>,
 ): Promise<OAuthCredentials> {
   let host: string | undefined;
   if (credential?.githubCopilotHost !== undefined) {
@@ -446,6 +447,8 @@ export async function refreshGithubCopilotToken(
   const resolvedHost = host ?? GITHUB_COPILOT_DEFAULT_HOST;
   if (refreshToken.startsWith("ghr_")) {
     const github = await refreshGithubAccessToken(resolvedHost, refreshToken, signal);
+    // GitHub has already retired the old token. Save the new one before the requests below can fail.
+    if (github.refresh !== refreshToken) await onRotatedRefresh?.(github.refresh);
     return credentialsFromGithubAccess(resolvedHost, github.access, github.refresh, signal);
   }
   return credentialsFromGithubAccess(resolvedHost, refreshToken, refreshToken, signal);
