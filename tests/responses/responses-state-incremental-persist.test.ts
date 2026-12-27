@@ -47,6 +47,7 @@ import {
   sweepExpiredResponseStates,
 } from "../../src/responses/state";
 import { responseSpillDirectory } from "../../src/responses/spill-store";
+import { awaitResponseSpillPublicationTailForTests } from "../../src/responses/state/spill-queue";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -377,12 +378,18 @@ describe("responses-state incremental delta journal and bounded compaction (#102
 
   test("uncompacted delta journal spill stubs remain owned during inspection and survive crash recovery", async () => {
     setResponseStateDeltaCompactionThresholdsForTests({ enableFromBytes: 0, minCompactBytes: 256 * 1024, maxCompactBytes: 256 * 1024 });
-    remember("resp_sp_base", "seed");
-    await flushResponseState();
-
-    // Lower resident cap so the next entry demotes directly to spill and writes a spill stub to the delta journal.
+    // Entries above the resident cap go directly to spill. Windows publishes a spill off the event loop and
+    // keeps the entry resident until then: persisting earlier would journal the payload, and a small resident
+    // seed would be demoted to make room. So both entries spill, and each publication settles first.
     setResponseStateByteCapForTests(2_048);
+    remember("resp_sp_base", "b".repeat(4_096));
+    await awaitResponseSpillPublicationTailForTests();
+    await flushResponseState();
+    expect(inspectResponseSpillStorage().ownedFiles).toBe(1);
+
+    // The base snapshot holds the first stub. This one is recorded only in the delta journal.
     remember("resp_sp_big", "s".repeat(4_096), { thread: "t-spill", owner: OWNER });
+    await awaitResponseSpillPublicationTailForTests();
     await runPendingResponseStatePersistForTests();
 
     expect(existsSync(journal)).toBe(true);
@@ -391,7 +398,8 @@ describe("responses-state incremental delta journal and bounded compaction (#102
     // Simulate crash (before compaction); read-only spill inspection must still count the journaled spill as owned.
     clearResponseStateMemoryForTests();
     const inspection = inspectResponseSpillStorage();
-    expect(inspection.ownedFiles).toBe(1);
+    expect(inspection.files).toBe(2);
+    expect(inspection.ownedFiles).toBe(2);
     expect(inspection.orphanFiles).toBe(0);
 
     // Reload from base snapshot + delta journal and materialize the spilled entry.
@@ -406,12 +414,13 @@ describe("responses-state incremental delta journal and bounded compaction (#102
     // Replacing the spilled entry with a newer generation and appending the delta
     // drains the superseded spill file once the new stub is durable in the journal.
     remember("resp_sp_big", "n".repeat(4_096), { thread: "t-spill", owner: OWNER });
+    await awaitResponseSpillPublicationTailForTests();
     await runPendingResponseStatePersistForTests();
     expect(existsSync(journal)).toBe(true);
     clearResponseStateMemoryForTests();
     const inspectionAfterReplace = inspectResponseSpillStorage();
-    expect(inspectionAfterReplace.files).toBe(1);
-    expect(inspectionAfterReplace.ownedFiles).toBe(1);
+    expect(inspectionAfterReplace.files).toBe(2);
+    expect(inspectionAfterReplace.ownedFiles).toBe(2);
     expect(inspectionAfterReplace.orphanFiles).toBe(0);
     const replayedNew = expandPreviousResponseInput(
       { previous_response_id: "resp_sp_big", input: "after-replace" },
