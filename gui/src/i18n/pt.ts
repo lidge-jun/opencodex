@@ -5,6 +5,7 @@ import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { clientDeliveryCopy } from "./client-delivery-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
+import { remoteLinkChildQuotaCopy } from "./remote-link-child-quota-copy";
 import { gatewayClientsCopy } from "./gateway-clients-copy";
 import { apiKeyPoliciesCopy } from "./api-key-policies-copy";
 import { connectionsCopy } from "./connections-copy";
@@ -172,6 +173,7 @@ export const pt: Record<TKey, string> = {
   ...remoteLinkDiagnosticsCopy("pt"),
   ...clientDeliveryCopy("pt"),
   ...remoteLinkChildCopy("pt"),
+  ...remoteLinkChildQuotaCopy("pt"),
   ...gatewayClientsCopy("pt"),
   ...apiKeyPoliciesCopy("pt"),
   ...connectionsCopy("pt"),

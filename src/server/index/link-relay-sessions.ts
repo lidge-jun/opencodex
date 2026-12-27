@@ -6,6 +6,7 @@ import {
   linkRelayProof, linkRelayProofMatches, LINK_RELAY_WS_STATE_HEADER, LINK_RELAY_WS_STATE_PROOF_HEADER, linkWebsocketStateProof,
 } from "../../link/relay-auth";
 import { parseLinkPeerReport, type LinkPeerObservations } from "../../link/peer-report";
+import { readChildAcpQuota, type ChildAcpQuotaBook } from "../../link/child-quota-advert";
 import { linkActivityCounts, type LinkActivity, type LinkHttpDeliveryOutcome } from "../../link/child-activity";
 import { HOME_UNREACHABLE_CODE } from "../../client/home-unreachable";
 import type { LinkSessionGrant, LinkUpgradeOutcome } from "./link-websocket";
@@ -58,6 +59,8 @@ export interface LinkRelaySessionOptions {
   reservationMs?: number;
   /** Where a verified challenge records the Child's report, and a known link's version mismatch. */
   peers?: LinkPeerObservations;
+  /** Where a verified challenge records the ACP quota its ocx-child advertised; display only. */
+  acpQuotas?: Pick<ChildAcpQuotaBook, "record">;
   /** The current tunnel connection of a Home-initiated link, announced with each proof. */
   connectionGeneration?: (linkId: string) => string | undefined;
   /** Per-link model-traffic book owned by the listener lifecycle (D5); survives rebinds. */
@@ -155,6 +158,11 @@ export function createLinkRelaySessions(options: LinkRelaySessionOptions) {
           linkRelayProofMatches(q.get("proof"), linkRelayProof(candidate, "caller", keyId, linkId, nonce)));
         if (!fingerprint) return refuse();
         options.peers?.observe(linkId, LINK_RELAY_AUTH_VERSION, parseLinkPeerReport(req.headers));
+        // After the caller proof only. An advert that does not verify or parse is dropped alone; the answer stays the same.
+        try {
+          const quota = options.acpQuotas ? readChildAcpQuota(req.headers, fingerprint, keyId, linkId, nonce) : null;
+          if (quota) options.acpQuotas!.record(linkId, quota);
+        } catch { /* display only: a failed observation never refuses a verified challenge */ }
         let generation: string | undefined;
         try { generation = options.connectionGeneration?.(linkId); } catch { generation = undefined; }
         const connectionProof = generation === undefined ? null : linkConnectionProof(fingerprint, keyId, linkId, nonce, generation);

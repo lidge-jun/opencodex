@@ -1,5 +1,6 @@
 import { createLinkRelaySessions, type LinkCatalogServed } from "./link-relay-sessions";
 import { createLinkPeerObservations, type LinkPeerEntry } from "../../link/peer-report";
+import { createChildAcpQuotaBook, type ChildAcpQuotaStatus } from "../../link/child-quota-advert";
 import { createLinkActivity, type LinkActivitySnapshot } from "../../link/child-activity";
 import type { Server, WebSocketHandler } from "bun";
 import type { RequestPolicyView } from "../auth-cors";
@@ -95,6 +96,13 @@ export interface LinkListenerLifecycle<T> {
   notifyAuthenticatedCatalog(apiKeyId: string, routeProofId?: string): void;
   /** What this Home last learned of a Child over the link; empty until it relays a request. */
   peerObservation(linkId: string): LinkPeerEntry;
+  /** The ACP quota an ocx-child last advertised, aged by this Home's clock; display only. */
+  childAcpQuota(linkId: string, now: number): ChildAcpQuotaStatus | null;
+  /**
+   * Drop the advertised quota of every link links.json no longer holds. For a removal that skips closeLinkSockets: a failed
+   * enrollment, or a store write that threw after its rename. An unreadable store changes nothing.
+   */
+  pruneChildAcpQuotas(): void;
   /** Relayed model traffic for one link (D5); legacy key admissions count against every link. */
   linkActivity(linkId: string, now: number): LinkActivitySnapshot;
   /** The Home's own revoke path closes this link's WebSockets (4401) in the same task. */
@@ -138,6 +146,7 @@ export function createLinkListenerLifecycle<T>(deps: LinkListenerDeps = {}): Lin
   const catalogServedListeners = new Set<(served: LinkCatalogServed) => void>();
   let lifecycleStatus: LinkListenerStatus = { state: "off", port: null, reason: null };
   const peers = createLinkPeerObservations();
+  const acpQuotas = createChildAcpQuotaBook(() => (deps.now ?? Date.now)());
   // Lifecycle-owned so a rebind keeps the book.
   // Durable link WebSocket holds (design T4 section 5) live beside links.json. Nothing is read or
   // written unless a crash fence exists or a link upgrade arms one.
@@ -243,7 +252,7 @@ export function createLinkListenerLifecycle<T>(deps: LinkListenerDeps = {}): Lin
     // handler re-resolves the live config per request, so after a live raise without a restart a coded body between the
     // two limits is accepted but releases no hold until the next bind: the safe direction (the link stays in flight).
     const inboundLimit = startContext.maxRequestBodySize;
-    const sessions = createLinkRelaySessions({ peers, activity, traffic, homeFeatures: () => startContext?.homeFeatures?.() ?? buildPeerFeatures(), connectionGeneration: linkId => startContext?.connectionGeneration?.(linkId),
+    const sessions = createLinkRelaySessions({ peers, acpQuotas, activity, traffic, homeFeatures: () => startContext?.homeFeatures?.() ?? buildPeerFeatures(), connectionGeneration: linkId => startContext?.connectionGeneration?.(linkId),
       catalogServed: served => { for (const listener of catalogServedListeners) listener(served); }, fingerprints: fingerprintsFor,
       ...(linkWebsocket ? { upgrade: websocketGate.upgrade, websocketAdvertised: websocketEnabled } : {}),
       observeResponsesRequest: (linkId, req) => {
@@ -424,9 +433,16 @@ export function createLinkListenerLifecycle<T>(deps: LinkListenerDeps = {}): Lin
       for (const listener of authenticatedCatalogListeners) listener(apiKeyId, routeProofId);
     },
     peerObservation: linkId => peers.get(linkId),
+    childAcpQuota: (linkId, now) => acpQuotas.status(linkId, now),
+    pruneChildAcpQuotas() {
+      let ids: ReadonlySet<string>;
+      try { ids = new Set(readStore(storePath).links.map(link => link.id)); } catch { return; }
+      acpQuotas.retain(ids);
+    },
     linkActivity: (linkId, now) => activity.snapshot(linkId, now),
     // Only the Home's link removal calls this: the link's sockets close and its holds go with it.
-    closeLinkSockets: linkId => { const closed = websocketGate.closeLink(linkId); holds.removeLink(linkId); websocketGate.forgetTransport(linkId); return closed; },
+    // The quota goes first: nothing after it can keep a removed link's report alive.
+    closeLinkSockets: linkId => { acpQuotas.forget(linkId); const closed = websocketGate.closeLink(linkId); holds.removeLink(linkId); websocketGate.forgetTransport(linkId); return closed; },
     linkTransport: linkId => websocketGate.transport(linkId),
     linkHolds: linkId => holds.summary(linkId),
     clearLinkHolds: linkId => holds.clear(linkId),
