@@ -16,22 +16,29 @@
 import * as z from "zod/v4";
 import { redactSecretString } from "../lib/redact";
 
+interface CaughtShape {
+  /** The schema puts a substitute, or nothing, in place of a value that does not parse. */
+  readonly caught?: boolean;
+}
+
 export type FieldShape =
   | { readonly kind: "leaf" }
-  | { readonly kind: "array"; readonly element: FieldShape }
-  | {
+  | CaughtShape & { readonly kind: "array"; readonly element: FieldShape }
+  | CaughtShape & {
     readonly kind: "record";
     readonly value: FieldShape;
     /** The load drops a whole row only to retire it, so a missing row never comes back. */
     readonly retiresRows?: boolean;
   }
-  | {
+  | CaughtShape & {
     readonly kind: "object";
     readonly fields: ReadonlyMap<string, FieldShape>;
     /** Unknown keys survive the parse, so memory already carries them. */
     readonly open: boolean;
     /** An unknown key costs at most this block when it is read, so the load leaves it in place. */
     readonly contained?: boolean;
+    /** The schema rejects an unknown key, where zod's default mode only drops it. */
+    readonly strict?: boolean;
     /** The server writes this block by itself, so an edit of it is never refused. */
     readonly serverState?: boolean;
   };
@@ -55,7 +62,7 @@ function mergeObjectShapes(shapes: readonly ObjectShape[]): ObjectShape {
   for (const shape of shapes) for (const [key, field] of shape.fields) {
     if (!fields.has(key) || fields.get(key)!.kind === "leaf") fields.set(key, field);
   }
-  return { kind: "object", open: shapes.some(shape => shape.open), contained: shapes.some(shape => shape.contained), fields };
+  return { kind: "object", open: shapes.some(shape => shape.open), contained: shapes.some(shape => shape.contained), strict: shapes.some(shape => shape.strict), fields };
 }
 
 /** The same shape with every closed object in it marked as contained, or as not contained. */
@@ -81,7 +88,7 @@ export function shapeOfSchema(schema: z.ZodType): FieldShape {
     const catchall = def.catchall as z.ZodType | undefined;
     const open = catchall !== undefined && (catchall as unknown as { _zod: { def: { type: string } } })._zod.def.type !== "never";
     // Without a catchall the parse drops the unknown keys by itself.
-    return { kind: "object", open, contained: catchall === undefined, fields: new Map(Object.entries(def.shape as Record<string, z.ZodType>)
+    return { kind: "object", open, contained: catchall === undefined, strict: catchall !== undefined && !open, fields: new Map(Object.entries(def.shape as Record<string, z.ZodType>)
       .map(([key, field]) => [key, shapeOfSchema(field)])) };
   }
   if (def.type === "array") return { kind: "array", element: shapeOfSchema(def.element as z.ZodType) };
@@ -96,7 +103,7 @@ export function shapeOfSchema(schema: z.ZodType): FieldShape {
   }
   // optional, nullable, default, readonly and the other single-schema wrappers.
   const inner = def.innerType ? shapeOfSchema(def.innerType as z.ZodType) : LEAF;
-  return def.type === "catch" ? withContained(inner, true) : inner;
+  return def.type === "catch" && inner.kind !== "leaf" ? { ...withContained(inner, true), caught: true } as FieldShape : inner;
 }
 
 /** Vendor keys without a rule in the shared redactor, and long mixed-case names with digits. */
@@ -171,13 +178,24 @@ export class ConfigUnreadableBlockError extends Error {
   }
 }
 
-/** Whether an unknown key makes this build read the value as unset. */
-function readsAsUnset(shape: FieldShape, value: unknown): boolean {
-  if (shape.kind === "array") return Array.isArray(value) && value.some(item => readsAsUnset(shape.element, item));
+/** Whether an unknown key that the load leaves in place is somewhere in the value. */
+function holdsContainedField(shape: FieldShape, value: unknown): boolean {
+  if (shape.kind === "array") return Array.isArray(value) && value.some(item => holdsContainedField(shape.element, item));
   if (shape.kind === "leaf" || !isRecord(value) || (shape.kind === "object" && shape.serverState)) return false;
   return Object.keys(value).some(key => {
     const child = childShape(shape, key);
-    return child ? readsAsUnset(child, value[key]) : shape.kind === "object" && !shape.open && shape.contained === true;
+    return child ? holdsContainedField(child, value[key]) : shape.kind === "object" && !shape.open && shape.contained === true;
+  });
+}
+
+/** Whether an unknown key makes the schema reject the value, up to the next place that catches it. */
+function rejectsUnknownField(shape: FieldShape, value: unknown): boolean {
+  if (shape.kind === "array") return Array.isArray(value) && value.some(item => rejectsUnknownField(shape.element, item));
+  if (shape.kind === "leaf" || !isRecord(value)) return false;
+  return Object.keys(value).some(key => {
+    const child = childShape(shape, key);
+    if (!child) return shape.kind === "object" && shape.strict === true && shape.contained === true;
+    return !(child.kind !== "leaf" && child.caught) && rejectsUnknownField(child, value[key]);
   });
 }
 
@@ -205,6 +223,11 @@ function entryWithId(value: unknown, id: string): unknown {
   return Array.isArray(value) ? value.find(item => entryId(item) === id) : undefined;
 }
 
+/** The value at a path, where a list entry is named by its id. */
+export function valueAtPath(root: unknown, path: FieldPath): unknown {
+  return path.reduce((at: unknown, key) => Array.isArray(at) ? entryWithId(at, String(key)) : ownValue(at, String(key)), root);
+}
+
 export interface RestoreUnknownFieldsOptions {
   /** This build's own reading of `raw`, or null when it has none. Called only when needed. */
   loaded: () => unknown;
@@ -212,21 +235,34 @@ export interface RestoreUnknownFieldsOptions {
   deleted?: ReadonlySet<string>;
   /** Top-level keys the writer ever held. A key outside it was added to the file behind its back. */
   held?: ReadonlySet<string>;
+  /** What the writer last loaded or saved, when it is known. A value equal to it is not an edit. */
+  baseline?: unknown;
 }
 
 /**
  * Return `next` with the fields of `raw` this build does not know. Neither input is modified.
  *
  * A block that `next` lacks comes back only when the load dropped it as well: the writer never saw
- * it, so its absence is not a deletion. A new value for such a block is refused, because the kept
- * unknown fields would make the next load drop it again. Entries of a list are matched by `id`.
+ * it, so its absence is not a deletion. A new value for a block the load could not read is refused,
+ * because the kept unknown fields would make the next load drop it again. Entries of a list are matched by `id`.
  */
 export function restoreUnknownFields(
-  shape: FieldShape, raw: unknown, next: unknown, { loaded, deleted, held }: RestoreUnknownFieldsOptions,
+  shape: FieldShape, raw: unknown, next: unknown, { loaded, deleted, held, baseline }: RestoreUnknownFieldsOptions,
 ): unknown {
   let view: { value: unknown } | undefined;
   const root = (): unknown => (view ??= { value: loaded() }).value;
   const unseen = (seen: () => unknown): boolean => root() !== null && seen() === undefined;
+
+  /** The load put nothing, or a substitute, in place of this block because of an unknown field. */
+  const unreadable = (at: FieldShape, before: unknown, seen: () => unknown): boolean =>
+    holdsContainedField(at, before) && root() !== null
+    && (seen() === undefined || (at.kind !== "leaf" && at.caught === true && rejectsUnknownField(at, before)));
+
+  const isEdit = (at: FieldShape, before: unknown, after: unknown, seen: () => unknown, path: FieldPath): boolean => {
+    const same = (value: unknown): boolean => value !== undefined && Bun.deepEquals(after, value);
+    // The last case is a writer that read the block before the unknown fields were added.
+    return !same(seen()) && !same(valueAtPath(baseline, path)) && !same(withoutUnknownFields(at, before));
+  };
 
   const restore = (at: FieldShape, before: unknown, after: unknown, seen: () => unknown, path: FieldPath): unknown => {
     if (!hasUnknownFields(at, before)) return after;
@@ -243,9 +279,8 @@ export function restoreUnknownFields(
         continue;
       }
       const seenChild = (): unknown => ownValue(seen(), key);
-      if (present && readsAsUnset(child, before[key]) && unseen(seenChild)) {
-        // The writer read the block before the unknown fields were added, and did not change it.
-        if (!Bun.deepEquals(after[key], withoutUnknownFields(child, before[key]))) throw new ConfigUnreadableBlockError([...path, key]);
+      if (present && unreadable(child, before[key], seenChild)) {
+        if (isEdit(child, before[key], after[key], seenChild, [...path, key])) throw new ConfigUnreadableBlockError([...path, key]);
         setOwn(result, key, before[key]);
       } else if (present) setOwn(result, key, restore(child, before[key], after[key], seenChild, [...path, key]));
       else if (hasUnknownFields(child, before[key]) && !(at.kind === "record" && at.retiresRows)

@@ -132,6 +132,17 @@ test("a settings change the config file refuses answers 409 with the reason", as
     expect(await put()).toEqual([409, "CONFIG_UNREADABLE_BLOCK"]);
     expect(live.workflowBudget).toBeUndefined();
     expect(readFileSync(getConfigPath(), "utf8")).toBe(unreadable);
+    // A handler that answers its own save errors passes this reason on as well.
+    const at = "2026-01-02T03:04:05.000Z";
+    writeFileSync(getConfigPath(), JSON.stringify({ ...getDefaultConfig(), apiKeys: [{ id: "key-1", name: "ci", key: "ocx_datakey", createdAt: at,
+      pendingRotation: { id: "rot", key: "ocx_next", createdAt: at, expiresAt: at, futureField: 1 } }] }));
+    const keyed = loadConfig();
+    armClaudeCodeBaseline(keyed);
+    const rotate = new URL("http://localhost/api/keys/rotate");
+    const refused = await handleManagementAPI(new Request(rotate, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "key-1" }),
+    }), rotate, keyed);
+    expect([refused?.status, ((await refused?.json()) as { code?: string }).code]).toEqual([409, "CONFIG_UNREADABLE_BLOCK"]);
     writeFileSync(getConfigPath(), JSON.stringify({ ...getDefaultConfig(), openaiProviderTierVersion: 3 }));
     expect(await put()).toEqual([409, "CONFIG_NEWER_VERSION"]);
   } finally {

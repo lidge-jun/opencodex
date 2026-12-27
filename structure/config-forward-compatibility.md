@@ -24,10 +24,13 @@ key list, from `.strict()`, from zod's default strip mode, or from a hand-writte
   `restoreUnknownConfigFields` puts back what this build could not see. A block the writer left as it
   read it keeps the file's own content. In a block the writer changed, the unknown fields are added to
   the new value. Runtime registries receive the typed config without those fields.
-- **Edit of an unreadable block.** A new value for a block that reads as unset would be merged with the
-  unknown fields and read as unset again. The save throws `ConfigUnreadableBlockError` before anything is
-  written, and a live save takes the edit back out of memory so that later saves work. The management API
-  answers 409. State the server writes by itself is exempt: `codexAccountPauseState`,
+- **Edit of an unreadable block.** A new value for a block that reads as unset, or as a substitute like
+  `protocols`, would be merged with the unknown fields and lost at the next load. The save throws
+  `ConfigUnreadableBlockError` before anything is written. A value equal to what the writer last loaded or
+  saved is no edit, so a change made to the file by someone else never stops a running server. A live save
+  takes a refused edit back out of memory so that later saves work. `src/config/write-refusal.ts` names the
+  refusals: the management API answers them with 409, and an account selection stays in memory. State the
+  server writes by itself is exempt: `codexAccountPauseState`,
   `codexQuotaActivationHolds` and a provider's `initialModelSelection`.
 - **Deletion.** A key the build could see and the candidate lacks was deleted, and stays deleted along
   with its unknown children. A block returns only when this build's own reading of the file lacks it, or

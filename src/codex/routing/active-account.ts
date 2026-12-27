@@ -1,4 +1,5 @@
-import { ConfigNewerVersionError, saveConfigPreservingClaudeCode } from "../../config";
+import { saveConfigPreservingClaudeCode } from "../../config";
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { clearCodexAccountPin, pinnedCodexAccountId } from "../account-priority";
 import {
   POOL_KEY_CODEX,
@@ -200,13 +201,13 @@ export function setActiveCodexAccount(config: OcxConfig, accountId: string): voi
 
 let reportedUnsavedSelection = false;
 /**
- * Save a selection a request made. When a later build has replaced the file, the selection stays in
- * memory: the write is refused, and the request must not fail for it.
+ * Save a selection a request made. When the file holds something a later build wrote and the write is
+ * refused for it, the selection stays in memory: the request must not fail.
  */
 export function persistRoutingSelection(config: OcxConfig): void {
   try { saveConfigPreservingClaudeCode(config); }
   catch (error) {
-    if (!(error instanceof ConfigNewerVersionError)) throw error;
+    if (!isConfigWriteRefusal(error)) throw error;
     if (!reportedUnsavedSelection) console.warn(`⚠️  The selected Codex account was not saved. ${error.message}`);
     reportedUnsavedSelection = true;
   }

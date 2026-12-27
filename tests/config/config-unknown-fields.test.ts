@@ -10,6 +10,7 @@ import {
 import { configFieldShape } from "../../src/config/schema/unknown-field-shapes";
 import { ConfigUnknownFieldConflictError, ConfigUnreadableBlockError, type FieldShape } from "../../src/config/unknown-fields";
 import { readClientConnectionState } from "../../src/client/state";
+import { setActiveCodexAccount } from "../../src/codex/routing/active-account";
 import { handleConfigCommand } from "../../src/cli/config-command";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -325,6 +326,117 @@ describe("round trip", () => {
       saveConfigPreservingClaudeCode(live);
       expect(disk()).toMatchObject({ connectTimeoutMs: 1234, workflowBudget: document.workflowBudget });
       expect(disk().providers.custom.requestPacing).toEqual(document.providers.custom.requestPacing);
+    });
+
+    test("is refused exactly when it would not take effect, for every block", () => {
+      const quiet = (["warn", "error"] as const).map(method => spyOn(console, method).mockImplementation(() => {}));
+      const flip = (value: any): any => {
+        if (Array.isArray(value)) return value.map(flip);
+        if (value === null || typeof value !== "object") return typeof value === "boolean" ? !value : typeof value === "number" ? value + 1 : value;
+        return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, ["id", "version"].includes(key) ? item : flip(item)]));
+      };
+      const targets: [string, FieldShape, (document: Json) => Json][] = [
+        ...[...configFieldShape().fields].filter(([key]) => !["providers", "client", "telemetry", "apiKeys", "claudeCode", "combos", "codexAccounts"].includes(key))
+          .map(([key, shape]): [string, FieldShape, (document: Json) => Json] => [key, shape, document => document]),
+        ...[...((configFieldShape().fields.get("providers") as any).value.fields as Map<string, FieldShape>)]
+          .map(([key, shape]): [string, FieldShape, (document: Json) => Json] => [key, shape, document => document.providers.custom]),
+      ];
+      const refused: string[] = [];
+      const lost: unknown[] = [];
+      const needless: string[] = [];
+      let tried = 0;
+      try {
+        for (const [key, shape, owner] of targets) for (const pattern of closedPatterns(shape, key)) {
+          const document = everyBlock();
+          if (owner(document)[key] === undefined) continue;
+          // One unknown field, in one closed object at a time.
+          const only = (at: FieldShape, value: any, name: string): void => {
+            if (!value || typeof value !== "object" || at.kind === "leaf") return;
+            if (at.kind === "array") return value.forEach((item: unknown) => only(at.element, item, `${name}[]`));
+            if (at.kind === "record") return Object.values(value).forEach(item => only(at.value, item, `${name}.*`));
+            for (const [field, child] of at.fields) only(child, value[field], `${name}.${field}`);
+            if (name === pattern) value.futureField = 1;
+          };
+          const edited = flip(owner(document)[key]);
+          if (Bun.deepEquals(edited, owner(document)[key])) continue;
+          const plain = everyBlock();
+          owner(plain)[key] = structuredClone(edited);
+          write(plain);
+          // Leave out the flips that are not a valid setting to begin with.
+          const effective = (owner(loadConfig() as unknown as Json) ?? {})[key];
+          if (effective === undefined || !Bun.deepEquals(effective, edited)) continue;
+          only(shape, owner(document)[key], key);
+          write(document);
+          const config = loadConfig();
+          owner(config as unknown as Json)[key] = structuredClone(edited);
+          tried++;
+          try { saveConfig(config); }
+          catch (error) {
+            expect(error).toBeInstanceOf(ConfigUnreadableBlockError);
+            refused.push(pattern);
+            expect(disk()).toEqual(document);
+            // Written all the same, the edit would not be read back.
+            const forced = structuredClone(edited);
+            only(shape, forced, key);
+            owner(document)[key] = forced;
+            write(document);
+            if (Bun.deepEquals(owner(loadConfig() as unknown as Json)[key], edited)) needless.push(pattern);
+            continue;
+          }
+          const serverState = ["codexAccountPauseState", "codexQuotaActivationHolds", "initialModelSelection"].includes(key);
+          const read = owner(loadConfig() as unknown as Json)[key];
+          if (!serverState && !Bun.deepEquals(read, edited)) lost.push([pattern, read, edited]);
+        }
+      } finally { for (const spy of quiet) spy.mockRestore(); }
+      expect({ lost, needless }).toEqual({ lost: [], needless: [] });
+      expect(tried).toBeGreaterThan(40);
+      expect(refused).toEqual(expect.arrayContaining(["privacy", "protocols", "workflowBudget", "requestPacing"]));
+      expect(refused).not.toContain("codexModelVisibility");
+    });
+
+    for (const salvaged of [false, true]) test(`an outside edit of a block never stops a running server (${salvaged ? "with" : "without"} an unreadable combo)`, async () => {
+      const quiet = (["warn", "error"] as const).map(method => spyOn(console, method).mockImplementation(() => {}));
+      try {
+        const later = { later: { strategy: "future-strategy", targets: [{ provider: "openai", model: "a" }] } };
+        const document = { ...getDefaultConfig(), workflowBudget: { maxConcurrentChildren: 9 }, ...(salvaged ? { combos: later } : {}) } as Json;
+        write(document);
+        const live = loadConfig();
+        armClaudeCodeBaseline(live);
+        const workflowBudget = { maxConcurrentChildren: 8, futureField: 1 };
+        write({ ...document, workflowBudget });
+        for (const timeout of [1001, 1002, 1003]) {
+          live.connectTimeoutMs = timeout;
+          saveConfigPreservingClaudeCode(live);
+          expect(disk()).toMatchObject({ connectTimeoutMs: timeout, workflowBudget, ...(salvaged ? { combos: later } : {}) });
+        }
+        setActiveCodexAccount(live, "b");
+        expect(disk().activeCodexAccountId).toBe("b");
+        // A real edit is still refused, once, and a request that selects an account goes on.
+        live.workflowBudget = { maxConcurrentChildren: 4 };
+        setActiveCodexAccount(live, "c");
+        expect(live.activeCodexAccountId).toBe("c");
+        setActiveCodexAccount(live, "d");
+        expect(disk()).toMatchObject({ activeCodexAccountId: "d", workflowBudget });
+        expect(await handleConfigCommand(["unset", "workflowBudget", "--json"])).toBe(0);
+        expect(disk()).not.toHaveProperty("workflowBudget");
+        if (salvaged) expect(disk().combos).toEqual(later);
+      } finally { for (const spy of quiet) spy.mockRestore(); }
+    });
+
+    test("inside a list row is taken back out as well", () => {
+      const quiet = spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const row = { id: "key-1", name: "ci", key: "ocx_datakey", createdAt: AT, pendingRotation: { id: "rot", key: "ocx_next", createdAt: AT, expiresAt: AT, futureField: 1 } };
+        write({ ...getDefaultConfig(), apiKeys: [row] });
+        const live = loadConfig();
+        expect(live.apiKeys![0]!.pendingRotation).toBeUndefined();
+        armClaudeCodeBaseline(live);
+        live.apiKeys![0]!.pendingRotation = { id: "mine", key: "ocx_mine", createdAt: AT, expiresAt: AT };
+        expect(refusal(() => saveConfigPreservingClaudeCode(live)).message).toContain("apiKeys.key-1.pendingRotation");
+        live.connectTimeoutMs = 1234;
+        saveConfigPreservingClaudeCode(live);
+        expect(disk()).toMatchObject({ connectTimeoutMs: 1234, apiKeys: [row] });
+      } finally { quiet.mockRestore(); }
     });
 
     test("is not confused with a value read before the unknown field was added", () => {

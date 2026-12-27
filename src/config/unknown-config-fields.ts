@@ -55,6 +55,8 @@ export interface ConfigWriterIntent {
   deleted?: ReadonlySet<string>;
   /** Top-level keys the writer ever held, when it knows. */
   held?: ReadonlySet<string>;
+  /** What the writer last loaded or saved, when it knows. */
+  baseline?: object;
 }
 
 interface RestoreOptions extends ConfigWriterIntent {
@@ -109,7 +111,7 @@ export function restoreUnknownConfigFields<T extends object>(
   // The two Batch settings are alternatives, and a file with both turns Batch off.
   if (next.openaiBatchAccess !== undefined) deleted.add("openaiBatch");
   let restored = restoreUnknownFields(configFieldShape(), raw, next, {
-    deleted, held: options.held,
+    deleted, held: options.held, baseline: options.baseline,
     // Without a reading of its own, the load gave the writer defaults, and nothing tells what it saw.
     loaded: () => reading().source === "file" || reading().salvaged ? reading().config : null,
   }) as ConfigRecord;

@@ -7,6 +7,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { hasOwnProvider, isValidProviderName, saveConfigPreservingClaudeCode } from "../../config";
 import { isCodexAppServerProvider } from "../../config/schema/codex-app-server-references";
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { reconcileLiveStateStores } from "../../lib/state-store-registrations";
 import { getKeyCooldownUntil } from "../../providers/api-key-cooldowns";
 import { deriveAccountCircuitState } from "../../providers/account-pool/unified-pool-contract";
@@ -351,7 +352,8 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
       }, next => {
         if (result && !("error" in result)) saveConfigPreservingClaudeCode(next);
       });
-    } catch {
+    } catch (error) {
+      if (isConfigWriteRefusal(error)) throw error;
       return jsonResponse({ error: "Could not save settings" }, 500, req, config);
     }
     if (!result || "error" in result) {
@@ -378,7 +380,8 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
           saveConfigPreservingClaudeCode(next);
         }
       });
-    } catch {
+    } catch (error) {
+      if (isConfigWriteRefusal(error)) throw error;
       return jsonResponse({ error: "Could not save settings" }, 500, req, config);
     }
     if (!result || "error" in result) {
@@ -403,7 +406,8 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
       }, next => {
         if (aborted) saveConfigPreservingClaudeCode(next);
       });
-    } catch {
+    } catch (error) {
+      if (isConfigWriteRefusal(error)) throw error;
       return jsonResponse({ error: "Could not save settings" }, 500, req, config);
     }
     if (!aborted) {
@@ -465,7 +469,8 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
         commitProviderPatch(config, () => {
           config.apiKeys = config.apiKeys!.map(key => key === existing ? entry : key);
         }, next => saveConfigPreservingClaudeCode(next));
-      } catch {
+      } catch (error) {
+        if (isConfigWriteRefusal(error)) throw error;
         return jsonResponse({ error: "Could not save settings" }, 500, req, config);
       }
       reconcileLiveStateStores();

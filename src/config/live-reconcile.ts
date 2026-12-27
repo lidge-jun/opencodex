@@ -24,7 +24,7 @@ import { ConfigWritePublishedError, persistConfigUnlocked, readRawConfigJson } f
 import { configDiagnosticsFromRaw, openaiBatchConfigError, readConfigDiagnostics, validateConfigCandidate } from "./diagnostics";
 import { normalizePersistedClaudeCode } from "./load-degrade";
 import { knownConfigBlock } from "./unknown-config-fields";
-import { ConfigUnreadableBlockError } from "./unknown-fields";
+import { ConfigUnreadableBlockError, valueAtPath } from "./unknown-fields";
 import { assertConfigSavable } from "./newer-version";
 import { reconcileApiKeys } from "./api-key-reconcile";
 import { captureLiveTopologyBaseline, LIVE_TOPOLOGY_KEYS, projectLiveTopology } from "./live-topology";
@@ -634,18 +634,15 @@ function readPersistedServerBinding(
 
 /** Take a refused edit back out of the live config. Left there, it would fail every later save as well. */
 function revertConfigPath(config: OcxConfig, baseline: OcxConfig | undefined, path: readonly (string | number)[]): void {
-  if (!baseline) return;
-  let live: unknown = config;
-  let before: unknown = baseline;
-  for (const segment of path.slice(0, -1)) {
-    live = ownConfigValue(live as Record<string, unknown>, String(segment));
-    before = before && typeof before === "object" ? ownConfigValue(before as Record<string, unknown>, String(segment)) : undefined;
-    if (!live || typeof live !== "object" || Array.isArray(live)) return;
-  }
+  const parent = valueAtPath(config, path.slice(0, -1));
+  if (!baseline || !parent || typeof parent !== "object") return;
   const key = String(path.at(-1));
-  const value = before && typeof before === "object" ? ownConfigValue(before as Record<string, unknown>, key) : undefined;
-  if (value === undefined || value === MISSING_CONFIG_VALUE) delete (live as Record<string, unknown>)[key];
-  else (live as Record<string, unknown>)[key] = structuredClone(value);
+  const before = structuredClone(valueAtPath(baseline, path));
+  if (Array.isArray(parent)) {
+    const index = parent.findIndex(row => (row as { id?: unknown } | null)?.id === key);
+    if (index >= 0) parent.splice(index, 1, ...(before === undefined ? [] : [before]));
+  } else if (before === undefined) delete (parent as Record<string, unknown>)[key];
+  else (parent as Record<string, unknown>)[key] = before;
 }
 
 /**
@@ -683,7 +680,7 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
       const validation = validateConfigCandidate(candidate);
       if (!validation.ok) throw new Error(validation.error);
     }
-    const changed = persistConfigUnlocked(candidate, { deleted, held });
+    const changed = persistConfigUnlocked(candidate, { deleted, held, baseline: armedBaseline });
     published = true;
     if (changed) bumpGenerationForCooperatingConfigWrite();
   };

@@ -1,3 +1,4 @@
+import { isConfigWriteRefusal } from "../config/write-refusal";
 import { remoteWorkspaceEnabled } from "../remote-control/workspace-activation";
 import { randomUUID } from "node:crypto";
 import type { CatalogModel } from "../codex/catalog";
@@ -286,8 +287,6 @@ async function handleClaudeRemoteRoutesOnDemand(ctx: ManagementContext): Promise
   return handleClaudeRemoteRoutes(ctx);
 }
 
-const CONFIG_REFUSAL_CODES: ReadonlySet<string> = new Set(["CONFIG_NEWER_VERSION", "CONFIG_UNKNOWN_FIELD_CONFLICT", "CONFIG_UNREADABLE_BLOCK"]);
-
 export async function handleManagementAPI(
   req: Request,
   url: URL,
@@ -469,9 +468,7 @@ export async function handleManagementAPI(
         headers: { "content-type": "application/json", "Retry-After": "1" },
       });
     }
-    // The save was refused and the file is unchanged. The message says what to do about it.
-    const code = (error as { code?: unknown } | null)?.code;
-    if (typeof code === "string" && CONFIG_REFUSAL_CODES.has(code)) return jsonResponse({ error: (error as Error).message, code }, 409, req, config);
+    if (isConfigWriteRefusal(error)) return jsonResponse({ error: error.message, code: error.code }, 409, req, config);
     if (!(error instanceof CatalogGatherBusyError)) throw error;
     return new Response(JSON.stringify({ error: { type: "server_error", code: "catalog_busy", message: error.message } }), {
       status: 503,

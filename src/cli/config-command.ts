@@ -3,7 +3,7 @@ import { clearCodexAccountPin } from "../codex/account-priority";
 import { providerConfigSeed } from "../providers/derive";
 import { getProviderRegistryEntry } from "../providers/registry";
 import { markReasoningConfigWrite } from "../providers/user-reasoning-ladders";
-import { deleteConfigTopLevelKey, getConfigPath, mutatePersistedConfig, readConfigDiagnostics, sanitizeModelCostsForDisplay, saveConfig, validateConfigCandidate, withConfigMutationLockSync } from "../config";
+import { deleteConfigTopLevelKey, getConfigPath, loadConfig, mutatePersistedConfig, readConfigDiagnostics, sanitizeModelCostsForDisplay, saveConfig, validateConfigCandidate, withConfigMutationLockSync } from "../config";
 import { sanitizeModelPriceReferencesForDisplay } from "../config/schema/leaf-validators";
 import { MALFORMED_CODEX_AUTH_METHOD_WARNING } from "../config/load-degrade";
 import { resolveMultiAgentModeByModel } from "../config/multi-agent-surface";
@@ -328,8 +328,17 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       // `mutatePersistedConfig` reruns this callback against the latest validated disk
       // state, so the operation is applied to what is actually there at commit time.
       let savedValue: unknown = null;
-      readReadableConfigDiagnostics({ passive: true });
-      const outcome = await withConfigDirHardeningSettled(getConfigDir(), () => mutatePersistedConfig(fresh => {
+      const { salvaged } = readReadableConfigDiagnostics({ passive: true });
+      const [unsetBlock, ...unsetRest] = pathSegments(path);
+      // An unreadable combo beside it makes the file invalid for a mutation, but not for this removal.
+      const removesUnreadable = action === "unset" && unsetRest.length === 0 && salvaged !== undefined
+        && configBlocksWithUnknownFields(readRawConfigJson() ?? {}).includes(unsetBlock!);
+      const outcome = await withConfigDirHardeningSettled(getConfigDir(), () => removesUnreadable ? withConfigMutationLockSync(() => {
+        const current = loadConfig();
+        deleteConfigTopLevelKey(current, unsetBlock as keyof OcxConfig);
+        saveConfig(current);
+        return { status: "committed" as const, value: undefined };
+      }) : mutatePersistedConfig(fresh => {
         // Snapshot BEFORE mutating: comparing after the write compares a value with
         // itself and would report every no-op as a change, bumping the generation.
         const before = JSON.stringify(fresh);
