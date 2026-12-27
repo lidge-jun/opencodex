@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { checkCustomCa, customCaProblem } from "../../native/ocx-e2e/drive/custom-ca";
-import { assertTemporaryHome, buildIsolatedEnv, createIsolatedHomes, type IsolatedHomes } from "../../native/ocx-e2e/drive/guards";
+import { assertTemporaryHome, buildIsolatedEnv, createIsolatedHomes, createTemporaryFolder, removeTemporaryFolder, type IsolatedHomes } from "../../native/ocx-e2e/drive/guards";
 import { assertCleanTeardown, launchIsolated, stopAfter, TeardownError } from "../../native/ocx-e2e/drive/launch";
 import { routeDevices } from "../../native/ocx-e2e/drive/loopback";
 import { allRefusedByKernel, namespaceCommand, namespaceUnavailableReason } from "../../native/ocx-e2e/drive/network";
@@ -292,6 +292,22 @@ describe.skipIf(!POSIX)("the user's own OpenCodex", () => {
       expect(await failureOf(writeInto({ ...homes, ocxHome: other.ocxHome }))).toContain(foreign);
       symlinkSync(join(folder, "live"), join(homes.root, "way-out"));
       expect(await failureOf(writeInto({ ...homes, ocxHome: join(homes.root, "way-out", "run") }))).toContain(foreign);
+      // A path stays the same when the folder is replaced.
+      rmSync(other.root, { recursive: true });
+      expect(await failureOf(writeInto(other))).toContain(foreign);
+      mkdirSync(other.ocxHome, { recursive: true });
+      expect(await failureOf(writeInto(other))).toContain(foreign);
+      expect(() => removeTemporaryFolder(other.root)).toThrow("this run did not create it");
+      expect(existsSync(other.ocxHome)).toBe(true);
+      expect(() => removeTemporaryFolder(folder)).toThrow("this run did not create it");
+      // Many file systems give the number of a removed folder to the very next one.
+      const reused = createTemporaryFolder("reused", scratch);
+      rmdirSync(reused);
+      mkdirSync(reused);
+      expect(() => removeTemporaryFolder(reused)).toThrow("this run did not create it");
+      removeTemporaryFolder(homes.root);
+      removeTemporaryFolder(homes.root);
+      expect(existsSync(homes.root)).toBe(false);
       expect(readdirSync(join(folder, "live"))).toEqual(["child"]);
     });
 
@@ -553,6 +569,28 @@ describe.skipIf(!LINUX)("process tree teardown", () => {
     expect(readdirSync(folder)).toHaveLength(1);
     proc.kill("SIGKILL");
     await waitFor(() => processesWith(marker).length === 0 && processesWith(engine).length === 0 && readdirSync(folder).length === 0);
+  }, 30_000);
+
+  test("a folder that took the place of the removed one stays when the harness is killed", async () => {
+    const folder = mkdtempSync(join(scratch, "replaced-"));
+    const harness = writeProgram([
+      "import { launchIsolated } from " + JSON.stringify(repoPath("native/ocx-e2e/drive/launch.ts")) + ";",
+      "import { createIsolatedHomes } from " + JSON.stringify(repoPath("native/ocx-e2e/drive/guards.ts")) + ";",
+      "const homes = createIsolatedHomes('replaced');",
+      "await launchIsolated({ argv: ['sleep', '60'], homes, listenPort: null, allowOpenEgress: true });",
+      "console.log('ready');",
+      "await Bun.sleep(60_000);",
+    ].join("\n"));
+    const proc = Bun.spawn([process.execPath, harness], { env: { ...process.env, TMPDIR: folder }, stdout: "pipe", stderr: "inherit" });
+    expect(new TextDecoder().decode((await proc.stdout.getReader().read()).value)).toContain("ready");
+    const root = join(folder, readdirSync(folder)[0]!);
+    expect(processesWith(root)).toHaveLength(1);
+    rmSync(root, { recursive: true });
+    mkdirSync(root);
+    writeFileSync(join(root, "other"), "");
+    proc.kill("SIGKILL");
+    await waitFor(() => processesWith(root).length === 0);
+    expect(readdirSync(root)).toEqual(["other"]);
   }, 30_000);
 });
 

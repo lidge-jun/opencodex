@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
 import { dirname, join, resolve } from "node:path";
-import { assertSafePort, createIsolatedHomes } from "../drive/guards";
+import { assertSafePort, createIsolatedHomes, removeTemporaryFolder } from "../drive/guards";
 import { assertCleanTeardown, errorText, launchIsolated, stopAfter, TeardownError, type IsolatedProcess } from "../drive/launch";
 import { allocateLoopbackPort } from "../drive/loopback";
 import { assertEgressBlocked } from "../drive/network";
@@ -217,7 +217,7 @@ async function endIsolated(label: string, proc: IsolatedProcess, root: string, a
     problems.push(errorText(err));
   }
   try {
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryFolder(root);
   } catch (err) {
     problems.push(`${label} left a temporary folder that could not be removed: ${errorText(err)}`);
   }
@@ -290,7 +290,7 @@ export async function startUpstream(options: UpstreamLaunchOptions): Promise<Ups
   try {
     proc = await launchIsolated({ argv, cwd, homes, listenPort: null, allowOpenEgress });
   } catch (err) {
-    rmSync(homes.root, { recursive: true, force: true });
+    removeTemporaryFolder(homes.root);
     throw err;
   }
 
@@ -511,7 +511,7 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
       graceMs: options.graceMs,
     });
   } catch (err) {
-    rmSync(homes.root, { recursive: true, force: true });
+    removeTemporaryFolder(homes.root);
     throw err;
   }
   const baseUrl = `http://127.0.0.1:${port}`;

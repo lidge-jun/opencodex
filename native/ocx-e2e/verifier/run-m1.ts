@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, posix, relative, resolve } from "node:path";
 import { checkCustomCa, type CustomCaReport } from "../drive/custom-ca";
-import { createTemporaryFolder } from "../drive/guards";
+import { createTemporaryFolder, removeTemporaryFolder } from "../drive/guards";
 import { errorText, stopAfter, TeardownError } from "../drive/launch";
 import { isInNamespace } from "../drive/loopback";
 import { checkEgress, requireNamespace } from "../drive/network";
@@ -856,7 +856,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
     return finish(result.exitCode, result.rows);
   } finally {
     if (stagedRustDir) {
-      rmSync(stagedRustDir, { recursive: true, force: true });
+      removeTemporaryFolder(stagedRustDir);
     }
   }
 }

@@ -4,7 +4,7 @@
  * its closed channel and ends the tree. Everything below the guard belongs to one start, so nothing else
  * can be hit, and the harness process itself needs no special setting.
  */
-import { rmSync } from "node:fs";
+import { lstatSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { adoptOrphans } from "./linux";
 import { teardownLimitMs, type GuardCommand, type GuardEvent, type SupervisorEvent } from "./protocol";
@@ -14,6 +14,9 @@ if (LINUX) adoptOrphans();
 
 /** Given at the start of the guard, so that the folder is removed even if the harness ends before it sends anything. */
 const root = process.argv[2]!;
+const rootEntry = () => lstatSync(root, { bigint: true, throwIfNoEntry: false });
+/** The guard runs in this folder, so its number cannot go to another one meanwhile. */
+const ownRoot = rootEntry();
 let limitMs = 0;
 /** The harness knows how the start ended, so it removes the temporary homes itself. */
 let answered = false;
@@ -60,7 +63,8 @@ async function finish(): Promise<never> {
       clearTimeout(timer);
     }
     await lost;
-    if (!answered) rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    const current = rootEntry();
+    if (!answered && current !== undefined && current.dev === ownRoot?.dev && current.ino === ownRoot.ino) rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   } finally {
     process.exit(0);
   }

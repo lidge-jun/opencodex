@@ -1,6 +1,5 @@
-import { rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { createIsolatedHomes } from "./guards";
+import { createIsolatedHomes, removeTemporaryFolder } from "./guards";
 import { assertCleanTeardown, launchIsolated, stopAfter, within } from "./launch";
 import { TIMEOUT_MS, type ProbeTarget } from "./probe";
 
@@ -41,6 +40,6 @@ export async function runProbe(
     if (exit.code !== 0) throw new Error("The connection probe failed: " + stderr.trim());
     return JSON.parse(stdout) as string[];
   } finally {
-    rmSync(homes.root, { recursive: true, force: true });
+    removeTemporaryFolder(homes.root);
   }
 }

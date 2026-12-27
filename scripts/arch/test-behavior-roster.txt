@@ -51724,6 +51724,7 @@
 1	a clean engine is reported with its exit status
 1	a crash during startup is reported at once with the exit status and the log
 1	a folder that cannot be removed does not hide the shutdown failure
+1	a folder that took the place of the removed one stays when the harness is killed
 1	a grandchild that ignores SIGTERM in its own session and environment fails and is gone afterwards
 1	a grandchild that outlives the engine but obeys SIGTERM is recorded
 1	a missing program is reported as a start failure

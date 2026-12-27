@@ -1,6 +1,6 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createTemporaryFolder } from "./guards";
+import { createTemporaryFolder, removeTemporaryFolder } from "./guards";
 import { allocateLoopbackPort } from "./loopback";
 import { runProbe } from "./run-probe";
 
@@ -91,7 +91,7 @@ async function probeCustomCa(): Promise<CustomCaReport> {
       await server.stop(true);
     }
   } finally {
-    rmSync(folder, { recursive: true, force: true });
+    removeTemporaryFolder(folder);
   }
 }
 

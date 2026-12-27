@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, type Stats, symlinkSync } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readlinkSync, realpathSync, rmSync, type Stats, symlinkSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 
@@ -154,16 +154,41 @@ export interface IsolatedHomes {
   bin: string;
 }
 
+interface CreatedFolder {
+  dev: bigint;
+  ino: bigint;
+  /** Keeps the folder open, because the kernel gives the number of a removed folder to the next one. Windows cannot open folders. */
+  handle: number | null;
+}
+
 /** Every folder that createTemporaryFolder() made. They were empty and new, so none can hold the user's state. */
-const createdFolders = new Set<string>();
+const createdFolders = new Map<string, CreatedFolder>();
+
+/** "replaced" also means that this run never created a folder at that path. */
+function stateOfCreated(path: string): "created" | "replaced" | "missing" {
+  const entry = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (entry === undefined) return "missing";
+  const created = createdFolders.get(path);
+  return created?.dev === entry.dev && created.ino === entry.ino ? "created" : "replaced";
+}
 
 /** Creates a new folder and returns its path without links. */
 export function createTemporaryFolder(label: string, parent: string = tmpdir()): string {
   // Checked before anything is written.
   assertTemporaryHome(join(parent, label));
   const folder = realpathSync.native(mkdtempSync(join(parent, label + "-")));
-  createdFolders.add(folder);
+  const { dev, ino } = lstatSync(folder, { bigint: true });
+  createdFolders.set(folder, { dev, ino, handle: process.platform === "win32" ? null : openSync(folder, "r") });
   return folder;
+}
+
+/** Removes a folder that createTemporaryFolder() made, and nothing that took its place. It may be gone already. */
+export function removeTemporaryFolder(folder: string): void {
+  if (stateOfCreated(folder) === "replaced") throw new Error("Refusing to remove " + folder + ": this run did not create it");
+  rmSync(folder, { recursive: true, force: true });
+  const handle = createdFolders.get(folder)?.handle ?? null;
+  if (handle !== null) closeSync(handle);
+  createdFolders.delete(folder);
 }
 
 export function createIsolatedHomes(label: string, parent?: string): IsolatedHomes {
@@ -221,7 +246,7 @@ export function assertTemporaryHomes(homes: IsolatedHomes): IsolatedHomes {
     bin: assertTemporaryHome(homes.bin),
   };
   const { root, ...inside } = checked;
-  const foreign = createdFolders.has(root) ? Object.values(inside).find((folder) => !isInside(root, folder)) : root;
+  const foreign = stateOfCreated(root) === "created" ? Object.values(inside).find((folder) => !isInside(root, folder)) : root;
   if (foreign !== undefined) throw new Error("Refusing " + foreign + " as an engine home: this run did not create it");
   return checked;
 }
