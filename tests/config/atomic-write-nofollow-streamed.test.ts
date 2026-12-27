@@ -344,28 +344,91 @@ test.skipIf(process.platform !== "darwin")("one free descriptor suffices for con
   } finally { verifyOpen = undefined; writer.reset(); }
 });
 
-test.skipIf(process.platform !== "darwin")("verification retries only descriptor exhaustion, once, without adopting a replacement", () => {
+test.skipIf(process.platform !== "darwin")("unavailable verification uses a fresh private full write and bounds residue", () => {
+  if (!volumeClones()) return;
+  for (const code of ["EACCES", "EPERM", "EMFILE", "ENFILE"]) {
+    const writer = createAtomicSnapshotWriter();
+    let attempts = 0;
+    let entry = "";
+    verifyOpen = path => {
+      attempts++;
+      entry = path;
+      throw Object.assign(new Error("verification unavailable"), { code });
+    };
+    try {
+      const content = code.repeat(32 * 1024);
+      for (const value of [content, "small", content + "next"]) {
+        writer.write(target, value, {
+          beforeRename: temp => { expect(temp).not.toBe(entry); },
+        });
+        expect(native.readFileSync(target, "utf8")).toBe(value);
+        expect(native.statSync(target).mode & 0o777).toBe(0o600);
+        expect(native.readFileSync(entry, "utf8")).toBe(content);
+        expect(attempts).toBe(code === "EMFILE" || code === "ENFILE" ? 2 : 1);
+      }
+      verifyOpen = undefined;
+      writer.reset();
+      stagedBytes = 0;
+      writer.write(target, content);
+      expect(stagedBytes).toBeGreaterThan(0);
+    } finally { verifyOpen = undefined; writer.reset(); }
+  }
+});
+
+test.skipIf(process.platform !== "darwin")("a failed full-write fallback keeps the prior revision and never replays hooks", () => {
+  if (!volumeClones()) return;
+  const writer = createAtomicSnapshotWriter();
+  let calls = 0;
+  let attempts = 0;
+  const content = "x".repeat(160 * 1024);
+  verifyOpen = () => { attempts++; throw Object.assign(new Error("denied"), { code: "EACCES" }); };
+  try {
+    expect(() => writer.write(target, content, {
+      beforeRename: () => { calls++; throw new Error("cancel publication"); },
+    })).toThrow("cancel publication");
+    expect(calls).toBe(1);
+    expect(native.readFileSync(target, "utf8")).toBe("previous");
+    writer.write(target, content + "retry");
+    expect(attempts).toBe(1);
+    expect(native.readFileSync(target, "utf8")).toBe(content + "retry");
+  } finally { verifyOpen = undefined; writer.reset(); }
+});
+
+test.skipIf(process.platform !== "darwin")("a substituted clone on open retry still aborts without a fallback", () => {
   if (!volumeClones()) return;
   const writer = createAtomicSnapshotWriter();
   const content = "x".repeat(160 * 1024);
+  let attempts = 0;
+  let entry = "";
+  verifyOpen = path => {
+    entry = path;
+    if (++attempts === 1) throw Object.assign(new Error("last slot in use"), { code: "EMFILE" });
+    native.renameSync(path, home.path("moved"));
+    native.writeFileSync(path, "z".repeat(content.length), { mode: 0o600 });
+  };
   try {
-    for (const failure of ["EACCES", "EMFILE", "replacement"]) {
-      let attempts = 0;
-      let entry = "";
-      verifyOpen = path => {
-        entry = path;
-        attempts++;
-        if (failure === "replacement" && attempts === 2) {
-          native.renameSync(path, home.path("moved"));
-          native.writeFileSync(path, "z".repeat(content.length), { mode: 0o600 });
-          return;
-        }
-        throw Object.assign(new Error("verification unavailable"), { code: failure === "EACCES" ? failure : "EMFILE" });
-      };
-      expect(() => writer.write(target, content)).toThrow();
-      expect(attempts).toBe(failure === "EACCES" ? 1 : 2);
-      expect(native.readFileSync(target, "utf8")).toBe("previous");
-      expect(native.readFileSync(entry, "utf8")).toBe(failure === "replacement" ? "z".repeat(content.length) : content);
-    }
+    expect(() => writer.write(target, content)).toThrow();
+    expect(attempts).toBe(2);
+    expect(native.readFileSync(target, "utf8")).toBe("previous");
+    expect(native.readFileSync(entry, "utf8")).toBe("z".repeat(content.length));
+  } finally { verifyOpen = undefined; writer.reset(); }
+});
+
+test.skipIf(process.platform !== "darwin")("a verification refusal cannot redirect the fallback through a changed link", () => {
+  if (!volumeClones()) return;
+  const writer = createAtomicSnapshotWriter();
+  const link = home.path("quota-link");
+  const other = home.path("other");
+  native.writeFileSync(other, "unrelated");
+  native.symlinkSync(target, link);
+  verifyOpen = () => {
+    native.unlinkSync(link);
+    native.symlinkSync(other, link);
+    throw Object.assign(new Error("denied"), { code: "EACCES" });
+  };
+  try {
+    expect(() => writer.write(link, "x".repeat(160 * 1024))).toThrow();
+    expect(native.readFileSync(target, "utf8")).toBe("previous");
+    expect(native.readFileSync(link, "utf8")).toBe("unrelated");
   } finally { verifyOpen = undefined; writer.reset(); }
 });

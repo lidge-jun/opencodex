@@ -330,6 +330,21 @@ async function writePrivateTempFileAsync(
   carryHardenAcrossContentWrite(path);
 }
 
+// Only a refused verification open can select the ordinary writer. Metadata,
+// identity and hook failures must never be retried as another publication.
+class CloneOpenUnavailable extends AtomicWriteSecretResidualError {}
+
+function openCloneForVerification(path: string, retry: boolean): number {
+  try { return openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
+  catch (cause) {
+    const code = (cause as NodeJS.ErrnoException)?.code;
+    if (code === "EACCES" || code === "EPERM" || (retry && (code === "EMFILE" || code === "ENFILE"))) {
+      throw new CloneOpenUnavailable(path, { cause });
+    }
+    throw cause;
+  }
+}
+
 function atomicWriteFileToTarget(
   path: string,
   content: string | ((descriptor: number) => void),
@@ -409,9 +424,8 @@ function atomicWriteFileToTarget(
       // first fstat may be retried on that same descriptor for cleanup only.
       let fd: number | undefined;
       try {
-        const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
         let beforeRetry: BigIntStats | undefined;
-        try { fd = openSync(tmp, flags); }
+        try { fd = openCloneForVerification(tmp, false); }
         catch (error) {
           const code = (error as NodeJS.ErrnoException)?.code;
           if (code !== "EMFILE" && code !== "ENFILE") throw error;
@@ -419,7 +433,7 @@ function atomicWriteFileToTarget(
           // is independent now. Release staging and retry this save just once.
           beforeRetry = lstatSync(tmp, { bigint: true });
           snapshot.reset();
-          fd = openSync(tmp, flags);
+          fd = openCloneForVerification(tmp, true);
         }
         let probeError: Error | undefined;
         try { identity = fstatSync(fd, { bigint: true }); }
@@ -440,6 +454,7 @@ function atomicWriteFileToTarget(
         if (probeError) throw probeError;
         assertPrivateTempDescriptor(tmp, fd, true);
       } catch (cause) {
+        if (cause instanceof CloneOpenUnavailable) throw cause;
         if (!ownsTemp) throw new AtomicWriteSecretResidualError(tmp, { cause });
         throw cause;
       } finally { if (fd !== undefined) closeSync(fd); }
@@ -526,19 +541,29 @@ function atomicWriteFileToTarget(
 /** Single-writer snapshots retain the same private, atomic publication on every platform. */
 export function createAtomicSnapshotWriter() {
   const snapshot = new SnapshotClone();
+  let cloneBlocked = false;
   function write(path: string, content: string, hooks: AtomicWriteHooks = {}): void {
     try {
       const target = resolveWriteTarget(path);
-      const reuse = process.platform === "darwin" && !windowsHardeningApplies() && !hooks.syncBeforeRename
+      const reuse = !cloneBlocked && process.platform === "darwin" && !windowsHardeningApplies() && !hooks.syncBeforeRename
         && content.length >= 128 * 1024 && Buffer.byteLength(content) <= 4 * 1024 * 1024;
       if (!reuse) snapshot.reset();
-      atomicWriteFileToTarget(path, content, target, undefined, hooks, true, false, reuse ? snapshot : undefined);
+      try {
+        atomicWriteFileToTarget(path, content, target, undefined, hooks, true, false, reuse ? snapshot : undefined);
+      } catch (error) {
+        if (!reuse || !(error instanceof CloneOpenUnavailable)) throw error;
+        // Never touch the unverified name. Bound residue even if full writes fail.
+        cloneBlocked = true;
+        snapshot.reset();
+        if (resolveWriteTarget(path) !== target) throw error;
+        atomicWriteFileToTarget(path, content, target, undefined, hooks);
+      }
     } catch (error) {
       snapshot.reset();
       throw error;
     }
   }
-  return { write, reset: () => snapshot.reset() };
+  return { write, reset: () => { snapshot.reset(); cloneBlocked = false; } };
 }
 
 export function atomicWriteFile(

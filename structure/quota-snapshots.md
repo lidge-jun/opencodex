@@ -102,13 +102,25 @@ The writer opens the clone without following links. If that open reports descrip
 exhaustion (`EMFILE` or `ENFILE`), the writer records the entry's identity, closes its
 unnamed staging descriptor and retries the open once. A different device, inode or
 change or modification timestamp aborts publication. Other open errors are not retried.
+
+If verification open is denied (`EACCES` or `EPERM`) or the retry still reports
+descriptor exhaustion, the writer releases staging and checks the resolved target
+again. For an unchanged target it saves the current payload through the ordinary
+exclusive-create writer using a fresh name. It never publishes or removes the
+unverified clone. The writer uses ordinary saves until an explicit quota reset or
+process restart, even if the full write fails or a small snapshot intervenes.
+
 An initial descriptor metadata error allows one retry on that descriptor for cleanup
-only. A failed check aborts publication. Cleanup requires the same device and inode.
-If the clone cannot be opened or identified safely, each failed save can leave a private
-`.ocx.<pid>.<uuid>.tmp` sibling with a logical size of up to 4 MiB. These can accumulate
-across failures. Neither later saves nor a quota clear delete unverified entries.
-The writer checks identity, permissions, link count, size and timestamps again after
-the last destination validation callback.
+only. Other open errors, failed metadata or identity checks and failed publication
+hooks abort the save without a second publication attempt. Cleanup requires the same
+device and inode. The writer checks identity, permissions, link count, size and
+timestamps again after the last destination validation callback.
+
+Each unverified clone can leave a private `.ocx.<pid>.<uuid>.tmp` sibling of up to
+4 MiB logical size. The open-denial and persistent descriptor-exhaustion fallback
+limits this case to one such clone per writer between resets. Residue can still
+accumulate across resets, restarts or other verification failures. Neither later
+saves nor a quota clear delete entries whose ownership could not be established.
 
 A reader always opens the last published snapshot. An exit before rename leaves the prior
 revision authoritative and a later exit leaves the new one. A private unpublished temp may
