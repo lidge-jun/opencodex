@@ -92,6 +92,9 @@ describe("Rust port policy", () => {
     const template = readRepo(".github/PULL_REQUEST_TEMPLATE/port.md");
     const quality = require(repoPath(".github", "scripts", "pr-quality.cjs"));
     expect(quality.assessPrDescription(template).ok).toBe(false);
+    const visible = template.replace(/<!--[\s\S]*?-->/g, "");
+    expect(quality.assessPrDescription(visible).ok).toBe(false);
+    expect(quality.assessPrDescription(visible.replaceAll("[ ]", "[x]")).ok).toBe(false);
     expect(template.match(/^## .+$/gm)).toEqual(["## Summary", "## Verification", "## Checklist"]);
     expect(template.match(/\bS\d\d\b/g)).toEqual(Array.from({ length: 22 }, (_, i) => "S" + String(i + 1).padStart(2, "0")));
     const rows = template.split("\n").filter(line => /^- \[ \] S\d\d /.test(line));
@@ -100,16 +103,14 @@ describe("Rust port policy", () => {
     expect(rows[16]).toContain("CREATE_NO_WINDOW");
     expect(rows[16]).toContain("pre_exec");
     expect(template).toContain("yes or no for each feature");
-    const [implementer, reviewer] = template.split("### Implementer checklist")[1]!.split("### Reviewer checklist");
+    const [implementer, reviewer] = visible.split("### Implementer checklist")[1]!.split("### Reviewer checklist");
     for (const section of [implementer, reviewer]) expect(section?.match(/^- \[ \] .+/gm)).toHaveLength(11);
     expect(implementer).toContain("blockers[]");
     expect(implementer).toContain("turn coordinator");
     expect(reviewer).toContain("M1 and M2");
     expect(reviewer).toContain("NOT RUN");
     const filled = template.replace("## Summary", "## Summary\nPort the TypeScript CLI parser for zero and omitted timeout values into the Rust configuration loader.")
-      .replace("## Verification", "## Verification\nExisting timeout parity cases and the new zero-value case passed on both engines.")
-      .replace(/<!-- Publish both checklists[^\n]*\n([\s\S]*?)-->/, "$1");
-    expect(filled.replace(/<!--[\s\S]*?-->/g, "")).toContain("### Reviewer checklist");
+      .replace("## Verification", "## Verification\nExisting timeout parity cases and the new zero-value case passed on both engines.");
     expect(quality.assessPrDescription(filled).ok).toBe(true);
   });
 });

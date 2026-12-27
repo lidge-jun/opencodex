@@ -142,9 +142,17 @@ function normalizeTemplateLine(line) {
 
 /** Drop stock PR template headings, instructions, and checklist lines. */
 function stripPrTemplateBoilerplate(text) {
+  // The port template's two checklists attest to work. Only the author's
+  // answers should count as a description, even after every box is checked.
+  let portChecklist = false;
   return text
     .split("\n")
     .filter((line) => {
+      if (/^#{1,3}\s+/.test(line)) {
+        portChecklist = /^### (?:Implementer|Reviewer) checklist\s*$/i.test(line);
+        if (portChecklist) return false;
+      }
+      if (portChecklist && /^\s*[-*+]\s+\[[ xX]\]\s+/.test(line)) return false;
       const normalized = normalizeTemplateLine(line);
       if (!normalized) return true;
       if (PR_TEMPLATE_BOILERPLATE_LINES.has(normalized)) return false;

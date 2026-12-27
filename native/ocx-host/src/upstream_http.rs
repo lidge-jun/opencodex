@@ -366,13 +366,14 @@ pub async fn post_responses(
         }
     };
 
+    let driver = async move {
+        let _ = conn.await;
+    };
     #[expect(
         clippy::disallowed_methods,
         reason = "AbortOnDrop owns the upstream driver"
     )]
-    let conn_handle = tokio::spawn(async move {
-        let _ = conn.await;
-    });
+    let conn_handle = tokio::spawn(driver);
     let conn_guard = AbortOnDrop::new(conn_handle);
 
     let mut builder = Request::builder()

@@ -132,14 +132,12 @@ pub async fn start_server(
     state.publish_attestation_secret();
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
-    let server_state = Arc::clone(&state);
+    let serve = serve_loop(listener, Arc::clone(&state), shutdown_rx);
     #[expect(
         clippy::disallowed_methods,
         reason = "RunningServer joins the listener on shutdown"
     )]
-    let task = tokio::spawn(async move {
-        serve_loop(listener, server_state, shutdown_rx).await;
-    });
+    let task = tokio::spawn(serve);
 
     Ok(RunningServer {
         addr,

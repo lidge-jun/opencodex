@@ -85,6 +85,24 @@ describe("assessPrDescription", () => {
     assert.ok(result.reason === "empty" || result.reason === "thin");
   });
 
+  it("does not count port checklist boxes as evidence, checked or unchecked", () => {
+    const boxes = [
+      "## Checklist",
+      "### Implementer checklist",
+      "- [ ] I compared the new implementation with the original code and checked its behavior.",
+      "### Reviewer checklist",
+      "- [x] I verified the test coverage and reviewed changes since the original base commit.",
+    ].join("\n");
+    assert.equal(assessPrDescription(boxes).ok, false);
+    const evidence = [
+      "## Summary",
+      "- [x] Ported the stream cancellation handler and kept the existing usage settlement behavior.",
+      "## Verification",
+      "- [x] Both engines recorded exactly one usage row after the client disconnected.",
+    ].join("\n");
+    assert.equal(assessPrDescription(boxes + "\n" + evidence).ok, true);
+  });
+
   it("accepts two rich markdown sections", () => {
     const body = [
       "## Summary",

@@ -1,7 +1,7 @@
 ## Summary
 
 <!-- P — Scope
-Write your answers outside the comments. Publish both checklists as instructed below.
+Write your answers outside the comments.
 - Work ID (P14-xx)
 - Describe the behavior being ported. Give the TypeScript paths, symbols and base commit SHA.
 - List what stays out of scope and the work ID responsible for each boundary.
@@ -64,7 +64,6 @@ List the files and symbols being deleted, or write none.
 - [ ] Docs or release notes were updated when needed.
 - [ ] Security-sensitive changes were reviewed for secrets, auth, and unsafe defaults.
 
-<!-- Publish both checklists by deleting this entire line and the closing comment line below.
 ### Implementer checklist
 
 - [ ] I matched TypeScript behavior one-to-one before refactoring and listed improvements separately.
@@ -92,4 +91,3 @@ List the files and symbols being deleted, or write none.
 - [ ] I confirmed that this PR deletes the scheduled TypeScript code and that `check:arch` passes.
 - [ ] I verified that rollback covers the impact on state files.
 - [ ] I confirmed that M1 and M2 results come from this PR's exact commit.
--->
