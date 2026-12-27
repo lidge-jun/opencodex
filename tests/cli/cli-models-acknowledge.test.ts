@@ -105,7 +105,7 @@ describe("ocx models acknowledge", () => {
 
   test.each([
     [{ status: "skipped", reason: "busy", retryable: true }, "refresh is pending"],
-    [{ status: "committed", changed: true, degraded: true, notices: ["provider-network"] }, "without current data"],
+    [{ status: "committed", changed: true, degraded: true, notices: ["provider-network"] }, "refresh was degraded"],
   ] as Array<[CatalogDisposition, string]>)("an incomplete catalog refresh %j clears the arrival, says so and exits 1", async (catalog, message) => {
     const p = proxy(catalog);
     expect(await p.run("vendor/new")).toBe(1);

@@ -88,7 +88,7 @@ export async function handleModelsAcknowledgeCommand(argv: string[], deps: Runti
         : `${provider}: the change was accepted, but the list does not confirm it. Read it with: ocx models new-arrivals`,
       ...(refreshFailed ? ["The Codex model catalog refresh did not finish. Run ocx sync after resolving the cause."]
         : refreshPending ? ["The Codex model catalog refresh is pending. Run ocx sync to retry."]
-          : refreshDegraded ? ["The Codex model catalog was saved without current data from every provider. Run ocx sync to retry."] : []),
+          : refreshDegraded ? ["The Codex model catalog was saved, but the refresh was degraded. Run ocx sync to retry."] : []),
     ]);
     // A skip that cannot be retried means this machine has no managed catalog to refresh.
     return verified && !refreshFailed && !refreshPending && !refreshDegraded ? 0 : 1;
