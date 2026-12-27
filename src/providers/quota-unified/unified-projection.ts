@@ -52,7 +52,7 @@ import {
 } from "../quota/account-cache";
 import { refreshHeldClaudeCliReports } from "../quota/vendor-probes-oauth";
 import { listNamedClaudeProfileReadings } from "../quota/claude-cli";
-import { claudeSignedInIdentity, peekClaudeUsageObservation, type ClaudeUsageObservation } from "../claude-cli-usage-state";
+import { activeModelRefusals, claudeSignedInIdentity, peekClaudeUsageObservation, type ClaudeUsageObservation } from "../claude-cli-usage-state";
 import {
   collectProviderCircuitStates,
   isApiKeyPoolProvider,
@@ -533,6 +533,18 @@ function projectClaudeCliAccount(
       usedPercent: 100,
       remainingPercent: 0,
       resetAt: observation.refusalUntil,
+      rejected: true,
+    });
+  }
+  for (const [family, resetAt] of Object.entries(activeModelRefusals([observation], now).modelRefusals ?? {})) {
+    windows.push({
+      id: `claude-cli:refusal:${family}`,
+      kind: "custom",
+      label: `Claude CLI ${family.charAt(0).toUpperCase()}${family.slice(1)} limit`,
+      scope: "model",
+      usedPercent: 100,
+      remainingPercent: 0,
+      resetAt,
       rejected: true,
     });
   }

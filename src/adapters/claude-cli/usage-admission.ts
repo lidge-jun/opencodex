@@ -30,7 +30,7 @@ import {
   isClaudeProfileCooledDown,
   selectClaudeCliCandidateProfiles,
 } from "./account-pool";
-import { computeCanonicalClaudeIdentityKey } from "./profile-identity";
+import { computeCanonicalClaudeIdentityKey, isClaudeProfileCurrent } from "./profile-identity";
 import { acquireClaudeProfileLease } from "./profile-leases";
 import { lookupClaudeToolCallOwner } from "./tool-call-owners";
 
@@ -288,7 +288,9 @@ async function checkAdmission(model: string, deps: AdmissionDeps, now: number): 
   // Respect explicit autoQuotaProbe opt-out (default ON).
   const autoProbeEnabled = deps.autoQuotaProbe ?? readClaudeCliSettings(deps.configDir).autoQuotaProbe;
   if (!autoProbeEnabled) {
-    return cached ? admission(cached, model, now) : { state: "unknown", checkedAt: now };
+    // Active refusals were answered above. A full reading this old cannot be renewed here, so it no longer blocks.
+    const status = cached && admission(cached, model, now);
+    return status && status.state !== "exhausted" ? status : { state: "unknown", checkedAt: cached?.checkedAt ?? now };
   }
 
   const requestKey = `${isNamed ? profilePath : defaultPath}:${profileName}:${identity.key}`;
@@ -529,6 +531,8 @@ export async function recordClaudeUsageRefusal(
   // Read the sign-in again when the dispatching account is known: the cached one may predate a switch.
   const identity = await resolveIdentity(deps, deps.dispatchedAccountKey !== undefined);
   if (!identity || (deps.dispatchedAccountKey ?? identity.key) !== identity.key) return;
+  // The turn may have ended while the sign-in was read, and its profile may have been removed since.
+  if (deps.profile && !isClaudeProfileCurrent(deps.profile)) return;
 
   if (deps.modelFamily) {
     const refusal = { modelRefusals: { [deps.modelFamily.toLowerCase()]: until } };

@@ -451,6 +451,12 @@ test("every named Claude CLI profile has a row, while its reading is of the sign
     expect(await rows()).toEqual([["claude-cli", false, 20], ["Work", true, 60]]);
     expect(JSON.stringify(await projectUnifiedQuotas(config, { requestLogs: [] }))).not.toContain(reading("acct-work", 60).identity);
 
+    saveClaudeProfileUsageSnapshot(claudeProfileUsageStatePath(), profile.name, {
+      ...reading("acct-work", 5), status: "ok", modelRefusals: { opus: now + 3_600_000, sonnet: now - 1 },
+    });
+    const windows = (await projectUnifiedQuotas(config, { requestLogs: [] })).providers[0]!.accounts[1]!.windows;
+    expect(windows.filter(window => window.rejected)).toMatchObject([{ label: "Claude CLI Opus limit", scope: "model", usedPercent: 100, resetAt: now + 3_600_000 }]);
+
     signIn("acct-other");
     expect(await rows()).toEqual([["claude-cli", false, 20]]);
   } finally {

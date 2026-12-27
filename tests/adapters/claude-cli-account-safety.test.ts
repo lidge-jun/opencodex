@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { PassThrough } from "node:stream";
 import type { ChildProcess } from "node:child_process";
 import {
@@ -589,6 +589,23 @@ describe("removing a profile", () => {
     expect(readClaudeCliSettings(configDir)).toMatchObject({ selected: "default", strategy: "pinned" });
   });
 
+  test("keeps a profile that CLAUDE_CONFIG_DIR names, also as a relative path", async () => {
+    const profile = await createClaudeCliProfile({}, store);
+    const inherited = process.env.CLAUDE_CONFIG_DIR;
+    try {
+      for (const dir of [profile.configDir!, relative(process.cwd(), profile.configDir!)]) {
+        process.env.CLAUDE_CONFIG_DIR = dir;
+        await expect(removeClaudeCliProfile(profile.name, { configDir })).rejects.toThrow(/isolated/);
+        expect(existsSync(profile.configDir!)).toBe(true);
+      }
+    } finally {
+      if (inherited === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = inherited;
+    }
+    await removeClaudeCliProfile(profile.name, store);
+    expect(existsSync(profile.configDir!)).toBe(false);
+  });
+
   test("clears its settings when the whole profiles folder is gone", async () => {
     const profile = await createClaudeCliProfile({}, store);
     selectClaudeCliProfile(profile.name, store);
@@ -732,7 +749,37 @@ test.skipIf(process.platform === "win32")("one unreadable profile directory does
   chmodSync(broken.configDir!, 0o700);
 });
 
+test.each(["account", "model"])("a refusal saved late does not bring back a removed profile (%s limit)", async scope => {
+  const profile = signIn(await createClaudeCliProfile({}, store), "acct-1");
+  const signInRead = Promise.withResolvers<{ key: string; access: string }>();
+  const saving = recordClaudeUsageRefusal("limit reached", {
+    profile, configDir, profileStatePath, identity: () => signInRead.promise, ...(scope === "model" ? { modelFamily: "opus" } : {}),
+  }, Date.now() + HOUR);
+  await removeClaudeCliProfile(profile.name, store);
+  signInRead.resolve({ key: accountKey("acct-1"), access: "token" });
+  await saving;
+  expect(peekClaudeProfileUsageObservation(profile.name, { statePath: profileStatePath })).toBeNull();
+});
+
 describe("a measured full window", () => {
+  test("does not block for longer than a minute when automatic checks are off", async () => {
+    const now = Date.now();
+    const state = async (row: { quota?: { fiveHourPercent: number; fiveHourResetAt?: number }; refusalUntil?: number }) => {
+      resetProcessState();
+      const statePath = join(configDir, "claude-usage-admission.json");
+      writeFileSync(statePath, JSON.stringify({
+        identity: accountKey("acct-1"), checkedAt: now - 61_000, ...row, ...(row.quota ? { quota: { ...row.quota, updatedAt: now - 61_000 } } : {}),
+      }));
+      return (await checkClaudeUsageAdmission(SONNET, {
+        now: () => now, configDir, statePath, profileStatePath, autoQuotaProbe: false, identity: () => ({ key: accountKey("acct-1"), access: "token" }),
+      })).state;
+    };
+    expect(await state({ quota: { fiveHourPercent: 100 } })).toBe("unknown");
+    expect(await state({ quota: { fiveHourPercent: 100, fiveHourResetAt: now + HOUR } })).toBe("unknown");
+    expect(await state({ quota: { fiveHourPercent: 40 } })).toBe("available");
+    expect(await state({ refusalUntil: now + HOUR })).toBe("exhausted");
+  });
+
   const fullWindow = (claudeExtraUsage?: "enabled") => ({
     fiveHourPercent: 100, fiveHourResetAt: Date.now() + 4 * HOUR, updatedAt: Date.now(), ...(claudeExtraUsage ? { claudeExtraUsage } : {}),
   });

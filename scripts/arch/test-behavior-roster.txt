@@ -3965,6 +3965,7 @@
 5	a refusal on Main and a %s streak on another account aged %i ms return %i
 1	a refusal on a writable destination stays the ordinary rename error
 1	a refusal recorded once the claim was journaled survives the reset
+2	a refusal saved late does not bring back a removed profile (%s limit)
 7	a refusal that marked no window rejected takes it from the claim %p
 1	a refused Codex injection fails enrollment and rolls back its temporary enable
 1	a refused Codex-config write is reported as pending, whatever the reason
@@ -26546,6 +26547,7 @@
 1	repair brings the proxy back on the first call
 1	restart brings the proxy back on the first call
 # a measured full window
+1	does not block for longer than a minute when automatic checks are off
 1	does not outlast paid extra usage
 1	excludes the profile only until it can be measured again
 1	found before launch is not saved as a refusal
@@ -54910,6 +54912,7 @@
 1	clears its settings when the whole profiles folder is gone
 1	does not hand a pinned pool to the default sign-in
 1	is refused while a process will not close, and leaves the profile usable
+1	keeps a profile that CLAUDE_CONFIG_DIR names, also as a relative path
 1	refuses to pin the pool to a profile whose Keychain item is being deleted
 1	waits for a CLI process that outlives its release
 1	waits for the killed process of a turn that has already ended

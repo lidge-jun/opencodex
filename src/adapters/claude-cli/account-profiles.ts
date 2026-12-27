@@ -207,7 +207,7 @@ function protectedClaudeHomePaths(options: ClaudeCliProfileStoreOptions): string
   } else {
     paths.push(join(homedir(), ".claude"));
     const envDir = process.env.CLAUDE_CONFIG_DIR?.trim();
-    if (envDir && isAbsolute(envDir)) {
+    if (envDir) {
       paths.push(resolve(envDir));
     }
   }
