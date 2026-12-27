@@ -27,7 +27,7 @@ Persisted config, the Codex home it writes into, and the model catalog it publis
 | --- | --- |
 | [`config.md`](config.md) | Persisted config schema, both injection forms, provider validation, and restore. |
 | [`config-forward-compatibility.md`](config-forward-compatibility.md) | Unknown config fields across load and save, refusal of newer config versions, and the gate for one-time migrations. |
-| [`state-formats.md`](state-formats.md) | The table of on-disk stores with format, kind and rollback rule, state-manifest.json, and the registry check. |
+| [`state-formats.md`](state-formats.md) | The table of on-disk stores with format, kind and rollback rule, state-manifest.json, the update contract in the npm package, and the registry check. |
 | [`codex-provider-routing.md`](codex-provider-routing.md) | Explicit provider-ID routing consent, URL-only publication and recovery. |
 | [`codex-home.md`](codex-home.md) | CODEX_HOME resolution, the files opencodex manages there, and Codex-home diagnostics. |
 | [`codex-prompts.md`](codex-prompts.md) | Prompt-layer repair, base import previews and bounded text-probe sources. |
@@ -218,6 +218,7 @@ Background service, docs, release, and design discipline.
 | [`design-methodology.md`](design-methodology.md) | Stage ordering for new GUI, CLI, and user-facing surfaces. |
 | [`ops/cross-platform-ci.md`](ops/cross-platform-ci.md) | Test lanes, platform coverage, aggregate gating, and release CI proof. |
 | [`ops/test-sandbox-cleanup.md`](ops/test-sandbox-cleanup.md) | Test-runner home, case-scoped lifecycle teardown, and Bun test lock generation ownership. |
+| [`ops/release-home-fixtures.md`](ops/release-home-fixtures.md) | Homes written by published releases for update tests: capture safety, manifest, and content rules. |
 
 ## Which doc describes which source
 
@@ -247,7 +248,8 @@ A source area can be described by more than one doc, because these docs are orga
 | `gui/src/quota/` | [`unified-quota.md`](unified-quota.md) |
 | `native/ocx-child/` | [`remote-link.md`](remote-link.md) |
 | `native/ocx-core-wasm/` | [`ocx-wasm-bridge.md`](ocx-wasm-bridge.md) |
-| `scripts/` | [`overview.md`](overview.md)<br>[`cli-management.md`](cli-management.md)<br>[`clients/client-support-matrix.md`](clients/client-support-matrix.md)<br>[`ops/docs-and-release.md`](ops/docs-and-release.md)<br>[`ops/windows-code-signing.md`](ops/windows-code-signing.md)<br>[`ops/test-sandbox-cleanup.md`](ops/test-sandbox-cleanup.md) |
+| `scripts/` | [`overview.md`](overview.md)<br>[`cli-management.md`](cli-management.md)<br>[`clients/client-support-matrix.md`](clients/client-support-matrix.md)<br>[`ops/docs-and-release.md`](ops/docs-and-release.md)<br>[`ops/windows-code-signing.md`](ops/windows-code-signing.md)<br>[`ops/test-sandbox-cleanup.md`](ops/test-sandbox-cleanup.md)<br>[`ops/release-home-fixtures.md`](ops/release-home-fixtures.md) |
+| `scripts/lib/` | [`ops/release-home-fixtures.md`](ops/release-home-fixtures.md) |
 | `services/telemetry-collector/` | [`telemetry.md`](telemetry.md) |
 | `skills/ocx/` | [`cli-management.md`](cli-management.md) |
 | `src/adapters/` | [`runtime.md`](runtime.md)<br>[`transports/byte-accounting.md`](transports/byte-accounting.md)<br>[`transports/anthropic-thinking-recovery.md`](transports/anthropic-thinking-recovery.md)<br>[`transports/native-reasoning-retention.md`](transports/native-reasoning-retention.md)<br>[`transports/responses-wire-shapes.md`](transports/responses-wire-shapes.md)<br>[`transports/inventory.md`](transports/inventory.md)<br>[`data-planes/embeddings.md`](data-planes/embeddings.md)<br>[`data-planes/inbound-compat.md`](data-planes/inbound-compat.md)<br>[`providers/m365-copilot.md`](providers/m365-copilot.md)<br>[`providers/anthropic-progress.md`](providers/anthropic-progress.md)<br>[`providers/anthropic-per-message-effort.md`](providers/anthropic-per-message-effort.md)<br>[`providers/claude-cli-replay.md`](providers/claude-cli-replay.md)<br>[`providers-and-adapters.md`](providers-and-adapters.md)<br>[`providers/anthropic-cache-lifecycle.md`](providers/anthropic-cache-lifecycle.md)<br>[`providers/workbuddy.md`](providers/workbuddy.md)<br>[`providers/dsh-account.md`](providers/dsh-account.md)<br>[`providers/cursor.md`](providers/cursor.md)<br>[`providers/google.md`](providers/google.md)<br>[`providers/chat-compat.md`](providers/chat-compat.md)<br>[`providers/completed-tool-blocks.md`](providers/completed-tool-blocks.md)<br>[`providers/mimo-bare-calls.md`](providers/mimo-bare-calls.md)<br>[`adapters/registry.md`](adapters/registry.md) |
@@ -341,6 +343,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/vision/` | [`runtime.md`](runtime.md)<br>[`gui-and-management-api.md`](gui-and-management-api.md) |
 | `src/web-search/` | [`runtime.md`](runtime.md)<br>[`transports/timeouts.md`](transports/timeouts.md)<br>[`providers/anthropic-progress.md`](providers/anthropic-progress.md)<br>[`providers-and-adapters.md`](providers-and-adapters.md)<br>[`providers/anthropic-cache-lifecycle.md`](providers/anthropic-cache-lifecycle.md) |
 | `tests/` | [`ops/test-sandbox-cleanup.md`](ops/test-sandbox-cleanup.md) |
+| `tests/fixtures/homes/` | [`ops/release-home-fixtures.md`](ops/release-home-fixtures.md) |
 
 Areas are directories and top-level modules. To find the documents that name one file, search this folder for its path.
 

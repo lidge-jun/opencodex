@@ -519,6 +519,28 @@
       "expectedAuthHeader": "none"
     },
     {
+      "id": "get_mgmt_unified_quotas_provider",
+      "method": "GET",
+      "path": "/v1/link-management/api/unified-quotas",
+      "query": "?provider=openai",
+      "hostHeader": "127.0.0.1:10100",
+      "originHeader": null,
+      "upgradeHeader": null,
+      "expectedAction": "relay_management",
+      "expectedAuthHeader": "bearer"
+    },
+    {
+      "id": "reject_mgmt_unified_quotas_refresh_query",
+      "method": "GET",
+      "path": "/v1/link-management/api/unified-quotas",
+      "query": "?refresh=1",
+      "hostHeader": "127.0.0.1:10100",
+      "originHeader": null,
+      "upgradeHeader": null,
+      "expectedAction": "reject_404",
+      "expectedAuthHeader": "none"
+    },
+    {
       "id": "local_healthz",
       "method": "GET",
       "path": "/healthz",

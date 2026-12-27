@@ -1,0 +1,28 @@
+{
+  "fixture-codex-1": {
+    "credential": {
+      "accessToken": "ocx_test_fixture_codex_access_1",
+      "refreshToken": "ocx_test_fixture_codex_refresh_1",
+      "expiresAt": 4070908800000,
+      "chatgptAccountId": "fixture-chatgpt-1"
+    },
+    "generation": 1,
+    "refreshGrantFingerprint": "af937ce62266f427c1819cb53866744bcfa5e6865ae76a21c899a5ea8ba1e20c",
+    "quotaHistoryIdentity": "2aaa0b6c-818d-42ab-8e87-49c5e65be9be",
+    "lastCodexValidatedAt": 1798386203466,
+    "lastCodexValidationStatus": "ok"
+  },
+  "fixture-codex-2": {
+    "credential": {
+      "accessToken": "ocx_test_fixture_codex_access_2",
+      "refreshToken": "ocx_test_fixture_codex_refresh_2",
+      "expiresAt": 4070908800000,
+      "chatgptAccountId": "fixture-chatgpt-2"
+    },
+    "generation": 1,
+    "refreshGrantFingerprint": "ec3bfa19cff92a31955798f2601dc1983029189d7a5a1c8887ddd96ad475e3ab",
+    "quotaHistoryIdentity": "52a06192-afe9-4e0b-acff-a22a97c19442",
+    "lastCodexValidatedAt": 1798386203789,
+    "lastCodexValidationStatus": "ok"
+  }
+}

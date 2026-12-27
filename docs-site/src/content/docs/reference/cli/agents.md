@@ -759,6 +759,22 @@ With no scope, `ocx debug` prints usage and, when the proxy is stopped, the next
 defaults. Provider debug defaults from `OCX_DEBUG=1` (legacy `OCX_DEBUG_FRAMES=1` also works); usage
 debug defaults from `OPENCODEX_USAGE_DEBUG=1`.
 
+### `ocx budget <status|clear> ...`
+
+Shows how much each running workflow has used of its [workflow limits](/reference/configuration/server/#workflow-limits),
+and lets a refused one continue.
+
+```bash
+ocx budget status
+ocx budget status --root <id> --limit 5 --json
+ocx budget clear --root <id>
+```
+
+`status`, also the bare `ocx budget`, lists running turns, sends and subagents per root conversation, then recent
+refusals with the limit that fired. `--limit` takes 1 to 64. `clear` resets the send and subagent counts of that one
+workflow. Running turns, token spend and the lifetime send count stay as they are. The counts live in the running
+proxy, so both commands need it. Exit codes are 2 for a usage error and 4 when `clear` names a root that is not tracked.
+
 ## API access
 
 ### `ocx access <key|endpoints|models|test|audio> ...`

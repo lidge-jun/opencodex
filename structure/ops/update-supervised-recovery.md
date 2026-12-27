@@ -78,6 +78,12 @@ proxy decides whether that backup is still needed.
   service wrapper included, requires it.
 - **Bound.** After a swap at most two backups remain: the oldest restorable one, which predates every
   unproven update, and the new one.
+- **State formats.** The staged version must be able to read the data of the active home. The check is
+  in `src/update/state-compatibility.mjs` and follows the
+  [update contract](../state-formats.md#update-contract). It runs before any code of the staged version
+  and before a rename. A refusal is the `compatibility` phase: the stage is removed, the live package
+  and the home are unchanged, the stopped proxy is recovered, and the output names the stores and
+  formats without offering an install command.
 - **Staged check.** Before the swap the staged version must answer its own service-home probe when it
   declares one. After the swap that probe authorizes every restart, and one refusal is final, so a
   broken Bun or module tree could otherwise be neither started nor rolled back.

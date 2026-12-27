@@ -7,7 +7,8 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileS
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import {
-  CHECKED_BY_CI_YML, CHECK_INPUTS, PACKAGE_INPUTS, REQUIRED_CRATES, discoverCrates, pathDependencies, selectCrates, selectsPackageCheck,
+  CHECKED_BY_CI_YML, CHECKED_WITH_FAMILY, CHECK_INPUTS, PACKAGE_INPUTS, PARITY_INPUTS, REQUIRED_CRATES, discoverCrates, pathDependencies,
+  selectCrates, selectsPackageCheck, selectsParity,
 } from "../../scripts/ci/rust-crates";
 import { withoutGitRepositoryEnv } from "../../scripts/git-repository-env";
 import { fixtureGitEnv } from "../helpers/git-fixture";
@@ -93,6 +94,21 @@ describe("crate selection", () => {
     expect(selectsPackageCheck(["src/router.ts", "docs/native/x.md"])).toBe(false);
     expect(selectsPackageCheck(null)).toBe(true);
   });
+
+  test("the engine comparison follows ocx-host, its dependencies, the harness and its own wiring", () => {
+    const files = ["native/ocx-host/src/main.rs", "native/ocx-host/Cargo.lock", "native/ocx-protocol/src/lib.rs",
+      "native/ocx-e2e/verifier/comparator.ts", "native/ocx-e2e/upstream/server.ts", ".github/actions/setup-project-bun/action.yml"];
+    for (const path of [...files, ...PARITY_INPUTS.filter(input => !input.endsWith("/")), ...CHECK_INPUTS]) {
+      expect(readRepo(path).length, path).toBeGreaterThan(0);
+      expect(selectsParity(crates, [path]), path).toBe(true);
+    }
+    expect(selectsParity(crates, null)).toBe(true);
+    for (const path of ["README.md", "docs-site/index.md", "native/BUILDING.md", "native/ocx-acp/src/lib.rs", "native/ocx-e2e-notes.md", "src/router.ts"]) {
+      expect(selectsParity(crates, [path]), path).toBe(false);
+    }
+    expect(selectsParity(crates, [])).toBe(false);
+    expect(() => selectsParity([], ["README.md"])).toThrow("native/ocx-host");
+  });
 });
 
 describe("crates added later", () => {
@@ -134,8 +150,19 @@ describe("the native/goat2 family", () => {
 
   test("a change anywhere in it selects every member and the crates that depend on it", () => {
     for (const path of ["native/goat2/Cargo.lock", "native/goat2/wire/src/lib.rs"]) {
-      expect(selectCrates(withFamily, [path]), path).toEqual([...family, "native/uses-goat2"]);
+      expect(selectCrates(withFamily, [path]), path).toEqual([...family, ...CHECKED_WITH_FAMILY, "native/uses-goat2"]);
     }
+  });
+
+  test("a change of the real family checks its crates and each ocx crate that is built with it", () => {
+    const members = checked.filter(dir => dir.startsWith("native/goat2/"));
+    expect(members).toContain("native/goat2/crates/goat2-secret-redaction");
+    for (const path of ["native/goat2/family.lock", "native/goat2/packages/secret-redaction/rules.json"]) {
+      expect(select(path), path).toEqual([...members, "native/ocx-acp", "native/ocx-child", "native/ocx-core-wasm"]);
+    }
+    expect(select("native/goat2-notes.md")).toEqual([]);
+    // Together with a file of the check itself, too. ci.yml does not look at native/goat2.
+    for (const path of CHECK_INPUTS) expect(select(path, "native/goat2/family.lock"), path).toEqual([...checked, "native/ocx-child"].sort());
   });
 
   test("a dependency declared in the workspace manifest selects the members", () => {
@@ -158,6 +185,23 @@ describe("the workflow", () => {
     expect(step("changes", "Checkout").with?.["fetch-depth"]).toBe(2);
   });
 
+  test("each run compares native/goat2 with its lock before anything can be skipped", () => {
+    const family = step("changes", "Compare native/goat2 with family.lock");
+    expect(family.if).toBeUndefined();
+    expect(workflow.jobs.changes?.if).toBeUndefined();
+    const [manual, pullRequest] = family.run!.split("\nelse\n");
+    expect(manual).toContain("bun run family:check --release");
+    expect(pullRequest!.trim()).toBe("bun run family:check\nfi");
+  });
+
+  test("a changed lock is compared with the upstream repository itself", () => {
+    const upstream = step("changes", "Compare a changed family.lock with upstream");
+    expect(upstream.if).toBeUndefined();
+    expect(upstream.env).toEqual({ UPSTREAM: "https://github.com/goat-si/goat" });
+    expect(upstream.run).toContain("git diff --quiet 'HEAD^1' HEAD -- native/goat2/family.lock");
+    expect(upstream.run).toContain('bun run family:check --upstream "$clone"');
+  });
+
   test("the package job compiles what it unpacks", () => {
     expect(step("package", "Resolve and compile the packaged crates").env?.OCX_PACKAGED_RUST_CHECK).toBe("1");
     expect(readRepo("tests/ci-workflows/package-native-sources.test.ts")).toContain('process.env.OCX_PACKAGED_RUST_CHECK !== "1"');
@@ -173,10 +217,32 @@ describe("the workflow", () => {
     expect(workflow.env.RUST_VERSION).toBe("1.95");
     const steps = Object.values(workflow.jobs).flatMap(job => job.steps);
     const setups = steps.filter(candidate => candidate.uses?.startsWith("dtolnay/rust-toolchain@"));
-    expect(setups.map(setup => setup.with?.toolchain)).toEqual(["${{ env.RUST_VERSION }}", "${{ env.RUST_VERSION }}"]);
+    expect(setups.map(setup => setup.with?.toolchain)).toEqual(["check", "package", "parity"].map(() => "${{ env.RUST_VERSION }}"));
+    expect(step("parity", "Build ocx-host").env?.RUSTUP_TOOLCHAIN).toBe("${{ env.RUST_VERSION }}");
     for (const name of ["Format, lint and test", "Build ocx-core-wasm for WebAssembly"]) {
       expect(step("check", name).env?.RUSTUP_TOOLCHAIN).toBe("${{ env.RUST_VERSION }}");
     }
+  });
+
+  test("the parity job builds the host from its own checkout and lets nothing pass over a failure", () => {
+    const job = workflow.jobs.parity! as Job & { "runs-on": string; "continue-on-error"?: unknown; permissions?: unknown; env?: unknown };
+    expect(job.needs).toBe("changes");
+    expect(job.if).toBe("needs.changes.outputs.parity == 'true'");
+    // Both engines start here, so the job stays off the pool that keeps its homes and services.
+    expect(job["runs-on"]).toBe("ubuntu-latest");
+    expect([job["continue-on-error"], job.permissions, job.env]).toEqual([undefined, undefined, undefined]);
+    expect(job.steps.map(candidate => candidate.name)).toEqual([
+      "Checkout", "Setup project Bun", "Setup Rust", "Install dependencies", "Build ocx-host", "Compare the TypeScript and Rust engines",
+    ]);
+    for (const candidate of job.steps) expect(candidate, candidate.name).not.toHaveProperty("continue-on-error");
+    expect(step("parity", "Checkout").with).toEqual({ "persist-credentials": false } as never);
+    // The runtime Bun, which users run the proxy with.
+    expect(step("parity", "Setup project Bun").with).toBeUndefined();
+    expect(step("parity", "Build ocx-host").run).toBe("cargo build --locked --manifest-path native/ocx-host/Cargo.toml --bin ocx-host");
+    const compare = step("parity", "Compare the TypeScript and Rust engines");
+    expect(compare.if).toBe("${{ !cancelled() }}");
+    expect(compare.run).toBe("bun scripts/ci/native-parity.ts --rust-bin native/ocx-host/target/debug/ocx-host");
+    expect((workflow.jobs.changes as unknown as { outputs: Record<string, string> }).outputs.parity).toBe("${{ steps.select.outputs.parity }}");
   });
 
   test("ocx-acp gets Bun and ocx-core-wasm gets both WebAssembly builds", () => {
@@ -201,9 +267,9 @@ describe.skipIf(process.platform === "win32")("the shell steps", () => {
 
   test("the result job accepts exactly the outcome the selection asked for", () => {
     expect(workflow.jobs["rust-crates"]?.if).toBe("always()");
-    expect(workflow.jobs["rust-crates"]?.needs).toEqual(["changes", "check", "package"]);
-    const none = { CRATES: "", CHECK_RESULT: "skipped", PACKAGE: "false", PACKAGE_RESULT: "skipped" };
-    const all = { CRATES: "native/ocx-acp", CHECK_RESULT: "success", PACKAGE: "true", PACKAGE_RESULT: "success" };
+    expect(workflow.jobs["rust-crates"]?.needs).toEqual(["changes", "check", "package", "parity"]);
+    const none = { CRATES: "", CHECK_RESULT: "skipped", PACKAGE: "false", PACKAGE_RESULT: "skipped", PARITY: "false", PARITY_RESULT: "skipped" };
+    const all = { CRATES: "native/ocx-acp", CHECK_RESULT: "success", PACKAGE: "true", PACKAGE_RESULT: "success", PARITY: "true", PARITY_RESULT: "success" };
     expect(gate(none)).toBe(true);
     expect(gate(all)).toBe(true);
     for (const result of ["failure", "cancelled", "skipped"]) {
@@ -211,6 +277,19 @@ describe.skipIf(process.platform === "win32")("the shell steps", () => {
       expect(gate({ ...all, PACKAGE_RESULT: result }), "package " + result).toBe(false);
       expect(gate({ ...none, CHANGES_RESULT: result }), "selection " + result).toBe(false);
     }
+  });
+
+  test("the result job requires the parity result that an exact selection asks for", () => {
+    const base = { CRATES: "", CHECK_RESULT: "skipped", PACKAGE: "false", PACKAGE_RESULT: "skipped" };
+    const accepted: string[] = [];
+    for (const PARITY of ["true", "false", "", "True", "1", "success", "skipped", "a selection"]) {
+      for (const PARITY_RESULT of ["success", "skipped", "failure", "cancelled", ""]) {
+        if (gate({ ...base, PARITY, PARITY_RESULT })) accepted.push(PARITY + " " + PARITY_RESULT);
+      }
+    }
+    expect(accepted).toEqual(["true success", "false skipped"]);
+    const env = step("rust-crates", "Require the selected checks").env!;
+    expect([env.PARITY, env.PARITY_RESULT]).toEqual(["${{ needs.changes.outputs.parity }}", "${{ needs.parity.result }}"]);
   });
 
   /** Runs the check script with a cargo that records its arguments and fails when they match FAIL. */
@@ -298,21 +377,25 @@ describe("the selection script on a pull request's merge commit", () => {
   }
 
   test("a changed crate is selected with the tools it needs", () => {
-    expect(outputs(() => write("native/ocx-acp/src/lib.rs", "// changed\n"))).toEqual({ crates: "native/ocx-acp", bun: "true", wasm: "false", package: "true" });
+    expect(outputs(() => write("native/ocx-acp/src/lib.rs", "// changed\n"))).toEqual({ crates: "native/ocx-acp", bun: "true", wasm: "false", package: "true", parity: "false" });
   });
 
   test("a file moved out of a crate selects that crate", () => {
     expect(outputs(() => {
       mkdirSync(join(directory, "repo", "docs"));
       renameSync(join(directory, "repo", "native/ocx-core-wasm/src/lib.rs"), join(directory, "repo", "docs/lib.rs"));
-    })).toEqual({ crates: "native/ocx-core-wasm", bun: "false", wasm: "true", package: "true" });
+    })).toEqual({ crates: "native/ocx-core-wasm", bun: "false", wasm: "true", package: "true", parity: "false" });
   });
 
   test("a crate ci.yml checks starts only the package check", () => {
-    expect(outputs(() => write("native/ocx-child/src/lib.rs", "// changed\n"))).toEqual({ crates: "", bun: "false", wasm: "false", package: "true" });
+    expect(outputs(() => write("native/ocx-child/src/lib.rs", "// changed\n"))).toEqual({ crates: "", bun: "false", wasm: "false", package: "true", parity: "false" });
+  });
+
+  test("a change of the harness starts the engine comparison", () => {
+    expect(outputs(() => write("native/ocx-e2e/verifier/comparator.ts", "export {};\n"))).toEqual({ crates: "", bun: "false", wasm: "false", package: "true", parity: "true" });
   });
 
   test("a change outside native/ starts nothing", () => {
-    expect(outputs(() => write("src/router.ts", "export {};\n"))).toEqual({ crates: "", bun: "false", wasm: "false", package: "false" });
+    expect(outputs(() => write("src/router.ts", "export {};\n"))).toEqual({ crates: "", bun: "false", wasm: "false", package: "false", parity: "false" });
   });
 });

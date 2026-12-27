@@ -9,10 +9,10 @@ import {
   GROK_FOUR_WAY_PROVIDERS,
 } from "../../src/adapters/grok-acp/index";
 import { createRegisteredAdapter, getAdapterDefinition } from "../../src/adapters/registry";
-import { OAUTH_PROVIDERS } from "../../src/oauth";
+import { OAUTH_PROVIDERS, OAuthAccountPausedError, OAuthLoginRequiredError, OAuthTokenRefreshStaleError } from "../../src/oauth";
 import { isApiKeyPoolProvider } from "../../src/providers/account-pool/unified-pool-contract";
 import { deriveInitProviders, deriveKeyLoginMap, deriveProviderPresets } from "../../src/providers/derive";
-import { GROK_LEGACY_OAUTH_DISPLAY_NAME } from "../../src/providers/grok-legacy-oauth";
+import { GROK_LEGACY_OAUTH_DISPLAY_NAME, GrokLegacyOAuthError } from "../../src/providers/grok-legacy-oauth";
 import { getProviderRegistryEntry } from "../../src/providers/registry";
 import { isXaiGrokOAuth, XAI_LEGACY_PRIVACY_MESSAGE } from "../../src/providers/xai-privacy-mode";
 import { resolveProviderTransport, XAI_GROK_CLI_BASE_URL, XAI_GROK_COMPATIBILITY } from "../../src/providers/xai-transport";
@@ -242,6 +242,28 @@ describe("grok-acp, grok-legacy-oauth, and cursor-acp deprecation wiring", () =>
     );
     const reAdded = await reAdd!.json() as { profiles: Array<{ name: string; label: string | null }> };
     expect(reAdded.profiles.find(p => p.name === "grok-work")?.label).toBeNull();
+  });
+
+  test("the grok-legacy-oauth quota route asks for a login only when one is required", async () => {
+    const quota = async (error: Error) => {
+      const response = await handleGrokLegacyOAuthRoutes(
+        makeCtx("http://127.0.0.1:10100/api/grok-legacy-oauth/quota"),
+        { getAccessSnapshot: async () => { throw error; } },
+      );
+      expect(response?.status).toBe(200);
+      return await response!.json() as { status: string; failureCode: string; detail: string };
+    };
+    expect(await quota(new OAuthLoginRequiredError("grok-legacy-oauth"))).toMatchObject({ status: "needs_login" });
+    for (const error of [
+      new GrokLegacyOAuthError("provider_unreachable", "xAI token request failed (503) private detail", 503),
+      new OAuthTokenRefreshStaleError(),
+      new OAuthAccountPausedError(),
+    ]) {
+      const answer = await quota(error);
+      expect(answer).toMatchObject({ status: "error", failureCode: "account_unavailable" });
+      expect(answer.detail).not.toMatch(/sign in|private detail/i);
+      expect(answer.detail.includes("paused")).toBe(error instanceof OAuthAccountPausedError);
+    }
   });
 
   test("handles /api/grok-legacy-oauth/login status and /api/grok-legacy-oauth/quota", async () => {

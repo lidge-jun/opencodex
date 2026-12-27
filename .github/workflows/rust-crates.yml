@@ -1,5 +1,6 @@
 # The native Rust crates that ci.yml does not check: ocx-protocol, ocx-acp, ocx-host, ocx-core-wasm and
-# every crate under native/goat2. ci.yml checks ocx-child and the remote-workspace helper.
+# every crate under native/goat2. ci.yml checks ocx-child and the remote-workspace helper. A change under
+# native/goat2 checks ocx-child here as well, and every run compares native/goat2 with its lock file.
 #
 # The workflow starts on every pull request and picks the crates in its first job. A paths: filter on the
 # trigger would leave a required check pending on the pull requests it skips.
@@ -36,6 +37,7 @@ jobs:
       bun: ${{ steps.select.outputs.bun }}
       wasm: ${{ steps.select.outputs.wasm }}
       package: ${{ steps.select.outputs.package }}
+      parity: ${{ steps.select.outputs.parity }}
     steps:
       - name: Validate dispatch source
         shell: bash
@@ -57,6 +59,37 @@ jobs:
 
       - name: Setup project Bun
         uses: ./.github/actions/setup-project-bun
+
+      # A pull request needs no network for this. A manual run also refuses a pending patch that is older
+      # than the last stable release, and this shallow checkout has no tags, so it asks for them.
+      - name: Compare native/goat2 with family.lock
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            tags="$(git ls-remote --tags --refs origin 'v*')"
+            OCX_FAMILY_LAST_STABLE="$(sed -nE 's#^.*refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$#\1#p' <<< "$tags" | sort -V | tail -n 1)"
+            export OCX_FAMILY_LAST_STABLE
+            bun run family:check --release
+          else
+            bun run family:check
+          fi
+
+      # The check above cannot see a file and its recorded ID that changed together. Upstream can. The clone
+      # holds commits only and reads the few trees it needs. The address is fixed, so a lock cannot move it.
+      - name: Compare a changed family.lock with upstream
+        shell: bash
+        env:
+          UPSTREAM: https://github.com/goat-si/goat
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet 'HEAD^1' HEAD -- native/goat2/family.lock; then
+            echo 'family.lock did not change'
+            exit 0
+          fi
+          clone="$RUNNER_TEMP/goat2.git"
+          git clone --quiet --bare --filter=tree:0 --single-branch --branch goat2 "$UPSTREAM" "$clone"
+          bun run family:check --upstream "$clone"
 
       - name: Select crates
         id: select
@@ -153,10 +186,46 @@ jobs:
           RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
         run: bun test ./tests/ci-workflows/package-native-sources.test.ts
 
+  # The TypeScript proxy and ocx-host answer the same requests against a scripted loopback upstream. It
+  # starts both engines, so it runs on a clean hosted machine and never on the pool, which keeps its state.
+  parity:
+    name: native parity
+    needs: changes
+    if: needs.changes.outputs.parity == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup project Bun
+        uses: ./.github/actions/setup-project-bun
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # The host records the commit it was built from, and the harness refuses any other build.
+      - name: Build ocx-host
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
+        run: cargo build --locked --manifest-path native/ocx-host/Cargo.toml --bin ocx-host
+
+      # After a failed build this still reports each scenario. The job stays failed.
+      - name: Compare the TypeScript and Rust engines
+        if: ${{ !cancelled() }}
+        run: bun scripts/ci/native-parity.ts --rust-bin native/ocx-host/target/debug/ocx-host
+
   # One result for every pull request, including those that change no crate.
   rust-crates:
     name: rust crates
-    needs: [changes, check, package]
+    needs: [changes, check, package, parity]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -169,14 +238,23 @@ jobs:
           CHECK_RESULT: ${{ needs.check.result }}
           PACKAGE: ${{ needs.changes.outputs.package }}
           PACKAGE_RESULT: ${{ needs.package.result }}
+          PARITY: ${{ needs.changes.outputs.parity }}
+          PARITY_RESULT: ${{ needs.parity.result }}
         run: |
           check=success
           if [ -z "$CRATES" ]; then check=skipped; fi
           package=skipped
           if [ "$PACKAGE" = true ]; then package=success; fi
+          # A selection that is neither true nor false matches no result and fails.
+          case "$PARITY" in
+            true) parity=success ;;
+            false) parity=skipped ;;
+            *) parity='a selection' ;;
+          esac
           echo "selection: $CHANGES_RESULT, crates: ${CRATES:-none}"
           echo "checks: $CHECK_RESULT (expected $check), package: $PACKAGE_RESULT (expected $package)"
-          if [ "$CHANGES_RESULT" != success ] || [ "$CHECK_RESULT" != "$check" ] || [ "$PACKAGE_RESULT" != "$package" ]; then
+          echo "parity: $PARITY_RESULT (expected $parity)"
+          if [ "$CHANGES_RESULT" != success ] || [ "$CHECK_RESULT" != "$check" ] || [ "$PACKAGE_RESULT" != "$package" ] || [ "$PARITY_RESULT" != "$parity" ]; then
             echo '::error::the Rust crate checks did not finish as selected'
             exit 1
           fi

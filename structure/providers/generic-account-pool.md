@@ -36,9 +36,10 @@ are excluded. `tests/oauth/generic-session-affinity.test.ts` and
 Providers may retire a refresh token as soon as they answer a refresh. A lost answer must not
 cause the old token to be sent again, and a received token must reach `auth.json`.
 
-- **One send after an unknown outcome.** `xai` and `cursor` refreshes retry only HTTP 429. A dropped
-  connection, timeout, unreadable response or HTTP 5xx ends the refresh with a retryable error and
-  never sets `needsReauth`, even when a 5xx body names `invalid_grant`. The next refresh may try again.
+- **One send after an unknown outcome.** `xai`, `grok-legacy-oauth` and `cursor` refreshes
+  retry only HTTP 429. A dropped connection, timeout, unreadable response or HTTP 5xx ends the
+  refresh with a retryable error and never sets `needsReauth`, even when a 5xx body names
+  `invalid_grant`. The next refresh may try again.
 - **Deadline owned by the refresh.** A Kimi refresh stops after 30 seconds, headers and body
   together. Its signal comes from the shared refresh operation. A client that disconnects never
   cancels a refresh.
@@ -54,7 +55,19 @@ cause the old token to be sent again, and a received token must reach `auth.json
   every 30 seconds, so a live owner is not taken for a dead one after 120 seconds. The GitHub grant
   and the requests after it each have a 30-second deadline, so the lock is held for a limited time.
   A process that loses the lock anyway, for example during system sleep, cannot discard a newer
-  token. A rotated token replaces a stored row that still holds the token it was issued for.
+  token. A rotated token replaces a stored row that still holds the token it was issued for. An early
+  save over another process's finished refresh keeps that access token until it expires. When a
+  process sends the spent token again and is refused, the reauthentication mark it leaves on that row
+  is cleared by the next save of the rotated token. Marks from before the refresh stay until a refresh
+  finishes, and verification holds always stay.
+  A forced refresh does not take the access token that was just rejected from such a row.
+- **Client answer.** A stale refresh, which lost its turn to another owner, answers HTTP 503 with
+  `Retry-After: 1` when a Responses request resolves its first credential or refreshes after a 401,
+  also when that 401 came from its first Copilot Auto negotiation. Later in the request, a stale
+  refresh at dispatch answers 502. A failed account rotation usually keeps the original refusal, and
+  a stream that has started ends with `response.failed`.
+  Anthropic instances answer 401 as before. They keep unknown refresh outcomes on disk, where only a
+  new login may help.
 - **Lock wait.** Saving a refreshed token waits up to 35 seconds for the `auth.json` lock, longer
   than the 30 seconds after which a dead process's lock is taken over. It also waits up to 35
   seconds in the in-process queue. Other `auth.json` writes wait 5 seconds for the lock.
@@ -87,7 +100,7 @@ Reactive rotation (`rotateGenericOAuthAccountOnRefusal`) and `hasEligibleGeneric
 
 ## Account diagnostics
 
-`GET /api/oauth/accounts/diagnostics?provider=<id>` (`src/server/management/account-diagnostics-routes.ts`, loaded on demand by `src/server/management-api.ts`) explains why each account of one OAuth login can or cannot serve now. It runs inside `runPassiveReadSync`, so the credential-store read neither hardens, publishes nor backs up anything. Each row carries the account id, `active`, `paused`, `needsReauth`, `eligible`, `eligibleModels`, `lastRefresh`, `cooldownUntil`, `inFlight` and, for Kiro with `maxConcurrentPerAccount`, `atCapacity`; never an email, label, organization or credential field.
+`GET /api/oauth/accounts/diagnostics?provider=<id>` (`src/server/management/account-diagnostics-routes.ts`, loaded on demand by `src/server/management-api.ts`) explains why each account of one OAuth login can or cannot serve now. It runs inside `runPassiveReadSync`, so the credential-store read neither hardens, publishes nor backs up anything. Each row carries the account id, `active`, `paused`, `needsReauth`, `eligible`, `eligibleModels`, `lastRefresh`, `cooldownUntil`, `inFlight` and, for Kiro with `maxConcurrentPerAccount`, `atCapacity`; never an email, label, organization or credential field. `ocx inspect accounts --provider <id>` (`src/cli/inspect-accounts.ts`) prints it.
 
 Eligibility reuses the selection readers, once per quota family a known model has: Anthropic instances ask their routing (`getEligibleAnthropicAccounts`, grouped by `anthropicModelFamily`), generic pools ask `eligibleFailoverAccounts` with the model's quota family, and Antigravity additionally drops a model its account roster is known to omit (`antigravityAccountModelSupport` reads the credential generation at most once per account, and not at all without roster or denial evidence). A Kiro account holding as many leases as `maxConcurrentPerAccount` is not eligible. Other OAuth providers count an account eligible when it is neither paused nor flagged for reauthentication. The model list is the discovered catalog, else the configured `models`; with neither, `eligibleModels` is `null`. With a known list, `eligible` means at least one model is eligible. `cooldownUntil` is the account-wide hold (`genericAccountCooldownUntil` or the Anthropic health snapshot); family-scoped holds show up as models missing from `eligibleModels`.
 

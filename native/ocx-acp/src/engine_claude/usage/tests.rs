@@ -1,3 +1,4 @@
+// Copy of goat-si/goat@9f94716d7c13f57d13e60858cac709c9449e944a crates/goat2-engine-claude/src/usage/tests.rs (MIT).
 use super::*;
 
 fn no_env(_: &str) -> Option<String> {

@@ -14,6 +14,8 @@ import { prepareWorkerUpdateHome } from "../../src/update/job-update-home";
 import { createSupervisionLatch } from "../../src/service/desktop-supervision.mjs";
 import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate } from "../../src/update/tray-update-plan.mjs";
 import { transactionalNpmUpdate, transactionalNpmUpdateAsync, launcherUsableAfterNpmUpdate } from "../../src/update/transactional-install.mjs";
+import { STATE_STORE_FORMATS } from "../../src/state/formats";
+import { writeStateManifest } from "../../src/state/manifest";
 import { createLegacyUpdateSession } from "../../src/update/orchestrated-session.mjs";
 
 const node = readFileSync(repoPath("bin/ocx.mjs"), "utf8");
@@ -40,11 +42,14 @@ function tree(path: string, version: string) {
 
 // Entire launcher + real transaction. Only registry, installer, home and process I/O change.
 for (const platform of ["win32", "linux"] as const) {
-  for (const changed of ["stable", "home", "owner", "supervision", "liveness", "liveness-home", "package-only-stable", "package-only-changed"] as const) {
+  for (const changed of ["stable", "home", "owner", "supervision", "liveness", "liveness-home", "package-only-stable", "package-only-changed", "state-format"] as const) {
     test(`production ${platform} npm swap rechecks ${changed} after installer completion`, async () => {
       const temp = createTempHome("ocx-swap-authority-");
       try {
         const live = temp.path("scope", "opencodex"); tree(live, "1.0.0");
+        // A newer build raised the config format of this home. The staged fixture ships no contract.
+        if (changed === "state-format") writeStateManifest({ version: "3.0.0", configDir: temp.root,
+          stores: STATE_STORE_FORMATS.map(store => store.id === "config" ? { ...store, format: 3, minReader: 3 } : store) });
         const packageOnly = changed.startsWith("package-only");
         const success = changed === "stable" || changed === "package-only-stable";
         let installed = false, home: UpdateServiceHomeAuthority = { kind: packageOnly ? "unknown" : "absent" };
@@ -106,6 +111,10 @@ for (const platform of ["win32", "linux"] as const) {
         expect(JSON.parse(readFileSync(join(live, "package.json"), "utf8")).version).toBe(success ? "2.0.0" : "1.0.0");
         expect(readdirSync(dirname(live)).filter(name => name.startsWith(".ocx-staging-"))).toEqual([]);
         if (!success) expect(readdirSync(dirname(live)).filter(name => name.startsWith(".ocx-backup-"))).toEqual([]);
+        if (changed === "state-format") {
+          expect(logs.join("\n")).toContain("aborted before touching the live install (compatibility): version 2.0.0 cannot read the data in this OpenCodex home: config is format 3 here");
+          expect(logs.join("\n")).not.toContain("npm install -g");
+        }
       } finally { temp.remove(); }
     });
   }
@@ -121,7 +130,7 @@ for (const outcome of ["false", "throw", "promise"] as const) test(`async transa
   const temp = createTempHome("ocx-swap-refusal-");
   try {
     const live = temp.path("scope", "opencodex"); tree(live, "1.0.0");
-    const result = await transactionalNpmUpdateAsync({ packageDir: live, pkgName: "@fixture/opencodex", tag: "latest",
+    const result = await transactionalNpmUpdateAsync({ packageDir: live, stateHome: live + "-home", pkgName: "@fixture/opencodex", tag: "latest",
       mayReplacePackage: (() => {
         if (outcome === "throw") throw new Error("private authority detail");
         return outcome === "promise" ? Promise.resolve(true) : false;

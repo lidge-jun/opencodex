@@ -61,7 +61,10 @@ export const orchestratedEntryReview: UpdateReviewTable = {
       "import { createUpdatePlanToken } from \"./orchestrated-token.mjs\";", // read-only: bind plan to observed identity
     ],
   },
-  deferredImports: [],
+  deferredImports: [
+    // read-only: compare the linked Children's recorded versions with the downgrade target
+    "src/update/orchestrated-entry.ts:<module>:{ readHomeDowngradeGuard } = await import(\"../link/child-replant\")",
+  ],
   primitive: [
     ["src/update/orchestrated-entry.ts:runOrchestratedUpdate:probeSpawn(exe, args, options)", "ordinary launcher for the orchestrated update child, as job.ts spawnGuiUpdateWorker; the child takes the sync/update mutex, ownership lease, plan-token and attested identity checks and its own home authorization before any mutation"],
     ["src/update/orchestrated-entry.ts:applyOrchestratedBun:deps.spawn(process.execPath, selfLaunchArgv(args), { env: { ...process.env, OCX_UPDATE_ORCHESTRATED_CHILD: \"1\", OCX_UPDATE_RESULT_CAPABILITY: channel.capability }, stdio: [\"ignore\", 2, 2] })", "ordinary launcher for the orchestrated update child, as job.ts spawnGuiUpdateWorker; the child takes the sync/update mutex, ownership lease, plan-token and attested identity checks and its own home authorization before any mutation"],

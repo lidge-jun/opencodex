@@ -866,6 +866,14 @@ const commandRunners: Record<string, CommandRunner> = {
     const { handleAgentCommand } = await import("./agent");
     return await handleAgentCommand(deps.args.slice(1));
   },
+  quota: async deps => {
+    const { handleQuotaCommand } = await import("./quota");
+    return await handleQuotaCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy });
+  },
+  budget: async deps => {
+    const { handleBudgetCommand } = await import("./budget");
+    return await handleBudgetCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy });
+  },
   observe: async deps => {
     const { handleObserveCommand } = await import("./observe");
     return await handleObserveCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy });

@@ -1,0 +1,111 @@
+{
+  "format": 1,
+  "copies": [
+    {
+      "path": "native/ocx-acp/src/claude_launch_parse.rs",
+      "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
+      "source": "crates/goat2-engine-claude/src/launch/parse.rs"
+    },
+    {
+      "path": "native/ocx-acp/src/claude_models.rs",
+      "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
+      "source": "crates/goat2-engine-claude/src/models.rs"
+    },
+    {
+      "path": "native/ocx-acp/src/contracts/ids.rs",
+      "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
+      "source": "crates/goat2-contracts/src/ids.rs"
+    },
+    {
+      "path": "native/ocx-acp/src/contracts/probe.rs",
+      "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
+      "source": "crates/goat2-contracts/src/probe.rs"
+    },
+    {
+      "path": "native/ocx-acp/src/contracts/usage.rs",
+      "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
+      "source": "crates/goat2-contracts/src/usage.rs"
+    },
+    {
+      "path": "native/ocx-acp/src/engine_acp/agents/grok_xai_oauth.rs",
+      "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
+      "source": "crates/goat2-engine-acp/src/agents/grok_xai_oauth.rs"
+    },
+    {
+      "path": "native/ocx-acp/src/engine_acp/agents/grok_xai_oauth_tests.rs",
+      "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
+      "source": "crates/goat2-engine-acp/src/agents/grok_xai_oauth_tests.rs"
+    },
+    {
+      "path": "native/ocx-acp/src/engine_acp/usage_grok.rs",
+      "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
+      "source": "crates/goat2-engine-acp/src/usage_grok.rs"
+    },
+    {
+      "path": "native/ocx-acp/src/engine_api/time.rs",
+      "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
+      "source": "crates/goat2-engine-api/src/time.rs"
+    },
+    {
+      "path": "native/ocx-acp/src/engine_claude/usage.rs",
+      "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
+      "source": "crates/goat2-engine-claude/src/usage.rs"
+    },
+    {
+      "path": "native/ocx-acp/src/engine_claude/usage/tests.rs",
+      "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
+      "source": "crates/goat2-engine-claude/src/usage/tests.rs"
+    },
+    {
+      "path": "native/ocx-acp/src/engine_codex/usage.rs",
+      "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
+      "source": "crates/goat2-engine-codex/src/usage.rs"
+    },
+    {
+      "path": "native/ocx-acp/src/engine_codex/usage_credits_tests.rs",
+      "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
+      "source": "crates/goat2-engine-codex/src/usage_credits_tests.rs"
+    },
+    {
+      "path": "native/ocx-acp/src/engine_sdk/muse/usage.rs",
+      "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
+      "source": "crates/goat2-engine-sdk/src/muse/usage.rs"
+    },
+    {
+      "path": "native/ocx-acp/src/program_path.rs",
+      "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
+      "source": "crates/goat2-engine-acp/src/process.rs"
+    },
+    {
+      "path": "native/ocx-acp/src/stderr_markers.rs",
+      "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
+      "source": "crates/goat2-engine-acp/src/agents/antigravity_recovery.rs"
+    }
+  ],
+  "data": [
+    {
+      "path": "native/ocx-acp/src/engine_claude/data/model-manifest.claudeAgent.json",
+      "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
+      "source": "crates/goat2-engine-claude/data/model-manifest.claudeAgent.json",
+      "sha": "6430af216c92d5d6d962b5262fed1dedfa433dae"
+    }
+  ],
+  "mentions": [
+    {
+      "path": "native/ocx-acp/src/grok_sign_in.rs",
+      "reason": "Rewords messages of the copied sign-in module."
+    },
+    {
+      "path": "native/ocx-acp/src/launch.rs",
+      "reason": "A comment names the project."
+    },
+    {
+      "path": "native/ocx-acp/src/lib.rs",
+      "reason": "Declares the copied modules and says where they come from."
+    },
+    {
+      "path": "native/ocx-acp/src/port_seams.rs",
+      "reason": "Supplies the names that the copied modules import."
+    }
+  ]
+}

@@ -47,7 +47,7 @@ describe("the previous version outlives an unproven update", () => {
   afterEach(() => { removeTreeWithRetry(scopeDir); });
 
   const update = (version: string) => {
-    const result = transactionalNpmUpdate({ packageDir, pkgName: PKG, targetVersion: version, tag: "latest", runNpm: stagingNpm(version) });
+    const result = transactionalNpmUpdate({ packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: version, tag: "latest", runNpm: stagingNpm(version) });
     expect(result.ok).toBe(true);
     return result.backup!;
   };
@@ -138,7 +138,7 @@ describe("the previous version outlives an unproven update", () => {
   test("a record that cannot be written moves no folder", () => {
     const moves: string[] = [];
     const result = transactionalNpmUpdate({
-      packageDir, pkgName: PKG, targetVersion: "2.0.0", tag: "latest", runNpm: stagingNpm("2.0.0"),
+      packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest", runNpm: stagingNpm("2.0.0"),
       deps: { rename: from => { moves.push(from); }, writeRecord: () => { throw Object.assign(new Error("no space left"), { code: "ENOSPC" }); } },
     });
     expect(result).toMatchObject({ ok: false, phase: "swap-backup", code: "ENOSPC" });
@@ -178,7 +178,7 @@ describe("the previous version outlives an unproven update", () => {
   test("a staged version that cannot run is refused before the live tree moves", () => {
     const logs: string[] = [];
     const result = transactionalNpmUpdate({
-      packageDir, pkgName: PKG, targetVersion: "2.0.0", tag: "latest", runNpm: stagingNpm("2.0.0"), log: line => logs.push(line),
+      packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest", runNpm: stagingNpm("2.0.0"), log: line => logs.push(line),
       checkStagedPackage: staged => { expect(versionOf(staged)).toBe("2.0.0"); return "cannot run"; },
     });
     expect(result).toEqual({ ok: false, phase: "verify", error: "cannot run" });

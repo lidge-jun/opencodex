@@ -192,6 +192,25 @@
       "name": "Cursor OAuth core flow > refreshCursorToken retries a transient network error then succeeds",
       "reason": "a refresh no longer resends its token after an unknown outcome, because the server may already have rotated it",
       "replacedBy": "Cursor OAuth core flow > refreshCursorToken never resends after a 503 or a network error"
+    },
+    {
+      "name": "grok-legacy-oauth RFC 8628 Device Flow acquisition and refresh > refreshes token with fallback refresh token, retries transient 503, and classifies invalid_grant as needs_login",
+      "reason": "renamed: a refresh no longer resends its token after a 503, because the server may already have rotated it",
+      "replacedBy": "grok-legacy-oauth RFC 8628 Device Flow acquisition and refresh > refreshes token with fallback refresh token, retries a 429, and classifies invalid_grant as needs_login"
+    },
+    {
+      "name": "observeChild > client-initiated and ephemeral never call SSH",
+      "reason": "renamed: an ocx-child is now asked for the version its relay runs, which the Home downgrade guard needs",
+      "replacedBy": "observeChild > client-initiated never calls SSH; an ocx-child is only asked for its status"
+    },
+    {
+      "name": "update runner > final L3: a succeeded update records the version the Child reports, else the Home target",
+      "reason": "renamed: the Home downgrade guard trusts the recorded version, so a version the Child did not name is no longer assumed",
+      "replacedBy": "update runner > final L3: a succeeded update records the version the Child reports, else none"
+    },
+    {
+      "name": "writer > maxEntries bounds the file",
+      "reason": "the entry cap is gone: the Home downgrade guard may need any linked Child's entry; 'writer > every linked Child keeps its entry, and a write past the size limit is refused' covers the bound that is left"
     }
   ]
 }
