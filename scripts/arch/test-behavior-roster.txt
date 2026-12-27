@@ -8337,6 +8337,7 @@
 1	ocx link status asks for leases and validates them strictly
 1	ocx restore back after a Codex default off keeps Codex on through a full Home sync
 1	ocx restore on an upgraded linked Home with no saved route intent keeps Children on Codex
+1	ocx safety does not wait for a proxy lookup that never ends
 1	ocx safety does not wait for a proxy that never answers
 1	ocx start recovers records an earlier run of its PID left in the same place
 1	ocx start reports an ownership refusal and, only as a service, waits before exiting 1
@@ -26436,8 +26437,10 @@
 1	without the app the detached replacement is unchanged
 # a disabled provider and a subagent turn
 2	a %s task for it is refused, not moved to the fallback chain
+2	a configured %s destination is the same with the switch on and off
 1	an encrypted task outside a spawn is refused before its recovery sends anything
 1	control: with the switch on again, the same encrypted task does reach another provider
+1	the log row of an early refusal names the provider, the model and the reason
 # a disconnect is rolled back only before Claude Desktop is touched (O8)
 1	a receipt whose Desktop restore already ran is kept when the Codex restore is refused
 # a disconnect restart bound to the captured runtime generation

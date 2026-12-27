@@ -10,9 +10,10 @@
  */
 import { codexAppServerTurnPolicyRefusal } from "../../adapters/codex-app-server/policy";
 import { vibeAcpPolicyRefusal } from "../../adapters/vibe-acp/policy";
-import { disabledProviderRefusal, type DisabledProviderRefusal } from "../../features/provider-kill-switch";
+import { disabledProviderRefusal, FEATURE_DISABLED_CODE, type DisabledProviderRefusal } from "../../features/provider-kill-switch";
 import { markProxyError, rememberProxyErrorMessage } from "../../lib/client-error-body";
 import { markLocalRefusalNonReplayable } from "../../lib/upstream-retry";
+import type { RequestLogContext } from "../request-log";
 import { agyAcpPreflightResponse } from "./agy-acp-preflight";
 
 type PreflightInput = Parameters<typeof agyAcpPreflightResponse>[0] & {
@@ -76,6 +77,16 @@ export function codexAppServerPreflightResponse(input: PreflightInput): Response
 export function disabledProviderPreflightResponse(input: Pick<PreflightInput, "adapterName" | "logCtx">): Response | undefined {
   const refusal = disabledProviderRefusal(input.adapterName);
   return refusal && disabledProviderResponse(refusal, input.logCtx);
+}
+
+/** The same refusal while the request is still being prepared, when the log row has no route of its own yet. */
+export function disabledRouteResponse(route: { providerName: string; modelId: string; provider: { adapter: string } }, logCtx: RequestLogContext): Response | undefined {
+  const response = disabledProviderPreflightResponse({ adapterName: route.provider.adapter, logCtx });
+  if (!response) return undefined;
+  logCtx.provider = route.providerName;
+  logCtx.model = route.modelId;
+  logCtx.errorCode = FEATURE_DISABLED_CODE;
+  return response;
 }
 
 export function disabledProviderResponse(refusal: DisabledProviderRefusal, logCtx: PreflightInput["logCtx"]): Response {

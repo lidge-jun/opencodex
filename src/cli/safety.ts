@@ -15,17 +15,21 @@ const USAGE = `Usage:
 
 Features: ${FEATURE_IDS.join(", ")}`;
 
-/** A proxy that accepts the request and then hangs must not hold up the command. */
+/** A proxy that hangs, while it is looked up or after it took the request, must not hold up the command. */
 const STATUS_TIMEOUT_MS = 3_000;
 
 type Snapshot = FeatureSafetyStatus & { source: "proxy" | "local" };
 
 /** The running proxy knows its own environment. Without one, this shell and the file are all there is. */
 async function readSnapshot(deps: RuntimeApiDeps): Promise<Snapshot> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const live = await runtimeRequest("/api/feature-safety", {}, deps, { readTimeoutMs: STATUS_TIMEOUT_MS }) as FeatureSafetyStatus;
+    const live = await Promise.race([
+      runtimeRequest("/api/feature-safety", {}, deps, { readTimeoutMs: STATUS_TIMEOUT_MS }) as Promise<FeatureSafetyStatus>,
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("timed out")), STATUS_TIMEOUT_MS); }),
+    ]);
     if (Array.isArray(live?.features)) return { source: "proxy", ...live };
-  } catch { /* stopped, not answering, or older than this command */ }
+  } catch { /* stopped, not answering, or older than this command */ } finally { clearTimeout(timer); }
   return { source: "local", ...featureSafetyStatus() };
 }
 

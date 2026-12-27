@@ -40,7 +40,9 @@ request that started them, so they read the switches as they are.
 non-replayable, which stops combos and routing profiles from trying their next candidate. This does not depend
 on the [fallback policy](fallback-policy.md): a hop that the policy allows is still not made. Request preparation
 (`src/server/responses/request-prepare.ts`) asks as well, before it chooses a subagent fallback and before it
-recovers an encrypted task, because both can move the turn to another provider or send to one. The models
+recovers an encrypted task, because both can move the turn to another provider or send to one. Shadow call,
+memory and compaction settings are different: they name the destination of a request themselves, whatever the
+switch says, so the disabled provider was never going to answer it and the request goes where it always goes. The models
 stay in the catalog, so a client that saved one gets the refusal and not a different model.
 
 A JEV combo whose decision model belongs to a disabled provider refuses the turn, because its usual fallback to the

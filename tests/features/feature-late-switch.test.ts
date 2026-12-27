@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from "node:path";
 import { writeDesktop3pConfig } from "../../src/claude/desktop-3p";
 import { provisionRemoteHost } from "../../src/claude/remote-provision";
+import type { RuntimeApiDeps } from "../../src/cli/runtime-api";
 import { handleSafetyCommand } from "../../src/cli/safety";
 import { noteSubagentModelFailure, resetSubagentModelFallbackStateForTests } from "../../src/codex/subagent-model-fallback";
 import { acquireConfigWriteLock, releaseConfigWriteLock } from "../../src/codex/config-write-lock";
@@ -14,6 +15,8 @@ import { getConfigPath, loadConfig, saveConfig } from "../../src/config";
 import { setFeaturesDisabled } from "../../src/features/feature-safety-store";
 import { MAX_FILE_BYTES, readFeatureSafetyFile } from "../../src/features/kill-switches";
 import { handleManagementAPI } from "../../src/server/management-api";
+import type { RequestLogContext } from "../../src/server/request-log";
+import { handleResponses } from "../../src/server/responses/core";
 import type { OcxConfig } from "../../src/types";
 import { agentMessage, codexHeaders, encryptedInput, post, providerResponse, recoverySse, routedConfig } from "../helpers/agent-task-recovery";
 import { closeFeatureSafetyHome, disableInFile, openFeatureSafetyHome } from "../helpers/feature-safety-home";
@@ -46,8 +49,19 @@ afterEach(() => {
 
 describe("a disabled provider and a subagent turn", () => {
   let lease: SpendLedgerOwnerLease;
-  beforeEach(() => { lease = acquireSpendLedgerOwner(); resetSubagentModelFallbackStateForTests(); });
-  afterEach(() => { resetSubagentModelFallbackStateForTests(); lease.release(); });
+  let grokBin: string | undefined;
+  beforeEach(() => {
+    lease = acquireSpendLedgerOwner();
+    resetSubagentModelFallbackStateForTests();
+    // Never the Grok that is installed on this machine.
+    grokBin = process.env.OPENCODEX_GROK_ACP_BIN;
+    process.env.OPENCODEX_GROK_ACP_BIN = "/nonexistent/grok";
+  });
+  afterEach(() => {
+    if (grokBin === undefined) delete process.env.OPENCODEX_GROK_ACP_BIN; else process.env.OPENCODEX_GROK_ACP_BIN = grokBin;
+    resetSubagentModelFallbackStateForTests();
+    lease.release();
+  });
 
   function fixture() {
     const sent: string[] = [];
@@ -62,6 +76,11 @@ describe("a disabled provider and a subagent turn", () => {
     routed.providers.local = { adapter: "grok-acp", baseUrl: "https://local.invalid", authMode: "key", keyOptional: true, models: ["grok-4.7"] } as OcxConfig["providers"][string];
     return { sent, routed };
   }
+  const ask = (model: string, turn?: unknown) => new Request("http://localhost/v1/responses", {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(turn ? { "x-codex-turn-metadata": JSON.stringify(turn) } : {}) },
+    body: JSON.stringify({ model, stream: false, input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "hello" }] }, ...(turn ? [{ type: "compaction_trigger" }] : [])] }),
+  });
   const readable = () => agentMessage([{ type: "input_text", text: "do the work" }]);
   const expectRefused = async (response: Response) => {
     expect(await response.json()).toMatchObject({ error: { code: "feature_disabled" } });
@@ -75,6 +94,33 @@ describe("a disabled provider and a subagent turn", () => {
     disableInFile("grok-acp");
     await expectRefused(await post(routed, "local/grok-4.7", input(), codexHeaders()));
     expect(sent).toEqual([]);
+  });
+
+  test("the log row of an early refusal names the provider, the model and the reason", async () => {
+    const { routed } = fixture();
+    disableInFile("grok-acp");
+    const row = { model: "", provider: "" } as RequestLogContext;
+    await expectRefused(await handleResponses(ask("local/grok-4.7"), routed, row, {}));
+    expect(row).toMatchObject({ provider: "local", model: "grok-4.7", errorCode: "feature_disabled" });
+  });
+
+  // These settings name the destination themselves. The switch must neither add a hop nor take one away.
+  test.each([
+    ["shadow call", { shadowCallIntercept: { enabled: true, model: "xai/grok-4.6", sourceModels: ["grok-4.7"] } }, undefined],
+    ["compaction", { compactionRouting: { model: "xai/grok-4.6" } }, { request_kind: "compaction", compaction: { trigger: "manual" } }],
+  ] as const)("a configured %s destination is the same with the switch on and off", async (_name, setting, turn) => {
+    const routes: string[][] = [];
+    for (const disabled of [[], ["grok-acp"]]) {
+      const { sent, routed } = fixture();
+      Object.assign(routed, setting, { defaultProvider: "local" });
+      disableInFile(...disabled);
+      const response = await handleResponses(ask("grok-4.7", turn), routed, { model: "", provider: "" } as RequestLogContext, {});
+      expect(response.status).toBe(200);
+      routes.push(sent);
+    }
+    expect(routes[0]).toHaveLength(1);
+    expect(routes[0]![0]).toContain("api.x.ai");
+    expect(routes[1]).toEqual(routes[0]!);
   });
 
   test("control: with the switch on again, the same encrypted task does reach another provider", async () => {
@@ -229,4 +275,14 @@ test("ocx safety does not wait for a proxy that never answers", async () => {
   expect(Date.now() - started).toBeLessThan(10_000);
   expect(JSON.parse(lines.join("\n"))).toMatchObject({ ok: true, changed: true, source: "local" });
   expect([...readFeatureSafetyFile().disabled]).toEqual(["grok-acp"]);
+});
+
+test("ocx safety does not wait for a proxy lookup that never ends", async () => {
+  const { log } = console;
+  const lines: string[] = [];
+  console.log = (...values: unknown[]) => { lines.push(values.join(" ")); };
+  const started = Date.now();
+  try { expect(await handleSafetyCommand(["status", "--json"], { findLiveProxy: () => new Promise(() => {}) } as RuntimeApiDeps)).toBe(0); } finally { console.log = log; }
+  expect(Date.now() - started).toBeLessThan(10_000);
+  expect(JSON.parse(lines.join("\n")).source).toBe("local");
 });
