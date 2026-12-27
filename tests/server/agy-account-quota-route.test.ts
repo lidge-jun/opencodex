@@ -1,0 +1,88 @@
+/** `/api/antigravity-acp/accounts` returns each account's quota without holding the list for a slow CLI. */
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import parity from "../fixtures/acp-parity/agy-usage-cases.json";
+import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
+import { clearAgyUsageCacheForTests, type AgyUsageDeps } from "../../src/adapters/agy-acp/usage";
+import type { UnifiedAccountQuota } from "../../src/providers/quota-unified/types";
+import { handleAgyAccounts } from "../../src/server/management/agy-account-routes";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
+
+const previousHome = process.env.OPENCODEX_HOME;
+let home = "";
+let profiles = "";
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "ocx-agy-quota-route-"));
+  process.env.OPENCODEX_HOME = home;
+  profiles = join(home, "profiles");
+  mkdirSync(join(profiles, "work", "antigravity-cli"), { recursive: true });
+  for (const dir of [profiles, join(profiles, "work")]) chmodSync(dir, 0o700);
+  writeFileSync(join(profiles, "work", "antigravity-cli", "antigravity-oauth-token"), "fixture", { mode: 0o600 });
+  clearAgyUsageCacheForTests(); clearAgyVersionCacheForTests();
+});
+afterEach(() => {
+  if (previousHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = previousHome;
+  clearAgyUsageCacheForTests(); clearAgyVersionCacheForTests();
+  removeTreeWithRetry(home);
+});
+
+const signedOut = { code: 1, stdout: "", stderr: "Error: Please sign in to view account usage." };
+const signedIn = { code: 0, stdout: JSON.stringify(parity.cases[0]!.stdout), stderr: "" };
+
+function client(usage: (args: string[]) => Promise<typeof signedIn>, provider: Record<string, unknown> = {}) {
+  const launched: string[][] = [];
+  const deps: AgyUsageDeps = {
+    binary: process.execPath, home,
+    run: async (_binary, args) => {
+      if (args[0] === "--version") return { code: 0, stdout: "1.6.4", stderr: "" };
+      if (args[0] === "help") return { code: 0, stdout: "", stderr: "  usage  Show account quota usage" };
+      launched.push(args);
+      return usage(args);
+    },
+  };
+  const call = async (query = "", wait?: number, body?: unknown) => {
+    const url = new URL(`http://localhost:10100/api/antigravity-acp/accounts${query}`);
+    const req = new Request(url, body ? { method: "POST", body: JSON.stringify(body) } : {});
+    const ctx = { req, url, principal: "gui-session", trustedLoopbackIngress: true, config: { port: 10100, providers: { "antigravity-acp": { adapter: "agy-acp", ...provider } } } };
+    const response = await handleAgyAccounts(ctx as unknown as Parameters<typeof handleAgyAccounts>[0], async () => {}, profiles, { deps, wait });
+    return { status: response.status, body: await response.json() as { names: string[]; accounts: Array<{ name: string; quota: UnifiedAccountQuota }> } };
+  };
+  return { call, launched };
+}
+
+test.skipIf(process.platform === "win32")("every account carries its own quota, cached until a refresh", async () => {
+  const { call, launched } = client(async args => args[0] === "--gemini_dir" ? signedOut : signedIn);
+  const first = await call();
+  expect(first.status).toBe(200);
+  expect(first.body.accounts.map(row => [row.name, row.quota.status, row.quota.provider])).toEqual([
+    ["default", "ok", "antigravity-acp"], ["work", "needs_login", "antigravity-acp"],
+  ]);
+  expect(first.body.accounts[0]!.quota.groups as unknown).toEqual(parity.cases[0]!.expected.groups);
+  await call();
+  expect(launched).toHaveLength(2);
+  await call("?refresh=1");
+  expect(launched).toHaveLength(4);
+  // Selecting an account answers from what is known.
+  expect((await call("", undefined, { action: "use", name: "work" })).body.accounts[0]!.quota.status).toBe("ok");
+  expect(launched).toHaveLength(4);
+});
+
+test.skipIf(process.platform === "win32")("a slow CLI does not hold the list, and its answer is there on the next read", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const { call } = client(async () => { await gate; return signedIn; });
+  const waiting = await call("", 5);
+  expect(waiting.body.names).toEqual(["default", "work"]);
+  expect(waiting.body.accounts.map(row => row.quota.detail)).toEqual(["checking", "checking"]);
+  release();
+  expect((await call("", 5_000)).body.accounts.map(row => row.quota.status)).toEqual(["ok", "ok"]);
+});
+
+test.skipIf(process.platform === "win32")("polling off reads only on refresh", async () => {
+  const { call, launched } = client(async () => signedIn, { quotaPolling: false });
+  expect((await call()).body.accounts.map(row => row.quota.detail)).toEqual(["polling_off", "polling_off"]);
+  expect(launched).toHaveLength(0);
+  expect((await call("?refresh=1")).body.accounts.map(row => row.quota.status)).toEqual(["ok", "ok"]);
+});

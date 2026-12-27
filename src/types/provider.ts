@@ -1423,4 +1423,9 @@ export interface OcxProviderConfig {
    * `OCX_AGY_ACP_DELEGATION` set to 0 or 1 in the proxy environment overrides it.
    */
   restrictToLocalInteractive?: boolean;
+  /**
+   * Antigravity ACP adapter only: read each account's quota from the CLI on its own while the
+   * dashboard or account selection needs it. Default true. When false only a manual refresh reads it.
+   */
+  quotaPolling?: boolean;
 }

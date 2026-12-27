@@ -86,7 +86,7 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   and omits the key field for ACP. The login command prints the host sign-in command, and API-key validation
   refuses ACP before any request. Key-optional LiteLLM still accepts a key or an environment reference. Structural config validation
   `src/adapters/agy-acp/binary.ts` honors the absolute override and PATH first. POSIX fallback checks root or effective-user ownership through every link and rejects group or other write access on directories and the executable.
-  The quota dashboard reads selected-profile usage through `src/providers/quota/agy-acp.ts`: CLI 1.5.20 or newer is required before the local `/usage` command runs, and its windows are display-only. Probes for one selected profile and binary run one at a time, and concurrent requests share a flight only for the same proxy route; cached reports are invalidated when that identity changes. An unconfirmed process-tree cleanup keeps the probe workspace. On Windows a probe whose `agy -p` exited by itself keeps its answer without a tree confirmation, because taskkill can only address a live leader.
+  Account quota comes from the CLI's own usage command, described in [account quota](../providers/antigravity-acp.md#account-quota).
   (`src/config/schema/agy-acp-references.ts`) shares the static model roster in `src/providers/registry/agy-acp-models.ts`
   with the registry and refuses keys, pools, account settings and
   non-Gemini/Claude models. Validation masks credential-shaped diagnostic path segments. Requests are open to every

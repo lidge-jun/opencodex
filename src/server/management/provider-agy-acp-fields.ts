@@ -8,7 +8,7 @@
 import { agyAcpConfigIssues, isAgyAcpProvider } from "../../config/schema/agy-acp-references";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 
-const BOOLEAN_FIELDS = ["restrictToLocalInteractive"] as const satisfies readonly (keyof OcxProviderConfig)[];
+const BOOLEAN_FIELDS = ["restrictToLocalInteractive", "quotaPolling"] as const satisfies readonly (keyof OcxProviderConfig)[];
 
 /** Operator settings a same-name provider save keeps when the request omits them. */
 export const AGY_ACP_CARRY_FIELDS = [...BOOLEAN_FIELDS] as const satisfies readonly (keyof OcxProviderConfig)[];
@@ -37,6 +37,6 @@ export function applyAgyAcpPatchFields(
 /** The effective values the provider list reports; empty for every other adapter. */
 export function agyAcpProviderFields(name: string, provider: OcxProviderConfig) {
   return isAgyAcpProvider(name, provider)
-    ? { restrictToLocalInteractive: provider.restrictToLocalInteractive === true }
+    ? { restrictToLocalInteractive: provider.restrictToLocalInteractive === true, quotaPolling: provider.quotaPolling !== false }
     : {};
 }

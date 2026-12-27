@@ -2,8 +2,8 @@
 
 The `agy-acp` adapter (`src/adapters/agy-acp/`) drives the official Antigravity CLI over the Agent Client
 Protocol. Sessions, resume, prompts, usage mapping and process cleanup are described in the
-[adapter registry](../adapters/registry.md). This document covers who may use the provider and which local tools the
-CLI keeps.
+[adapter registry](../adapters/registry.md). This document covers who may use the provider, which local tools the CLI
+keeps and how account quota is read.
 
 ## Use policy
 
@@ -58,6 +58,36 @@ every `session/new` and `session/resume` disables `AGY_CLIENT_TOOL_DISABLED_BUIL
 CLI's file, command and subagent tools. Neither the row, the process override nor a request without client tools changes
 this. Explicit [task delegation](../agy-delegation.md) builds its own frames and keeps the CLI's tools.
 
-Tests: `tests/adapters/agy-acp-policy.test.ts`, `tests/config/agy-acp-config.test.ts`,
-`tests/routing/agy-acp-routing-policy.test.ts`, `tests/server/server-agy-acp.test.ts` and
-`tests/server/server-agy-acp-delegation.test.ts`.
+## Account quota
+
+`src/providers/quota-unified/types.ts` defines `UnifiedAccountQuota`, one account's remaining quota in a shape any provider
+can fill: a closed status (`ok`, `needs_login`, `not_eligible`, `unavailable`, `error`), a source, and groups of models
+that share buckets with a window, a remaining fraction from 0 to 1 and a reset time. It carries fixed detail codes and
+never provider text.
+
+`src/adapters/agy-acp/usage.ts` fills it from the official CLI:
+
+- The command is `agy usage --json`. A named account adds `--gemini_dir <dir> --app_data_dir antigravity-cli` before the
+  subcommand, because top-level `agy` ignores `GEMINI_HOME`, and forces file token storage, as its turns do. The default
+  account always uses the CLI's own storage, because forcing files makes a keychain login look signed out.
+- CLI 1.5.20 or newer is required. The offline `agy help` output decides whether the `usage` subcommand exists, so an older
+  CLI never receives the word as a prompt. Without the subcommand the probe runs `agy -p /usage`.
+- A reading counts only when the command exits zero, names itself `usage` and reports `num_turns: 0`. Error text is matched
+  against fixed sign-in and eligibility patterns and dropped.
+- A probe has a 30 second deadline, a private workspace, the scoped network environment and a confirmed process-tree reap.
+  An unconfirmed cleanup keeps the workspace. On Windows a probe that exited by itself keeps its answer without a tree
+  confirmation, because taskkill can only address a live leader.
+- A reading is reused for 60 seconds. Requests for the same login, binary and proxy route share one probe, and one login is
+  never probed twice at once. A failed attempt keeps the last reading, marked stale, for up to 30 minutes. A sign-out
+  clears it. A replaced login or binary invalidates it.
+- `quotaPolling: false` on the row stops automatic probes. Only an explicit refresh reads then.
+
+`GET /api/antigravity-acp/accounts` (`src/server/management/agy-account-routes.ts`) returns `accounts`, each with its `quota`.
+It waits at most three seconds for a first reading and then answers `checking`. `?refresh=1` waits for new readings. The
+route stays limited to a local dashboard or admin-token caller. `GET /api/provider-quotas` carries the selected account's
+windows through `src/providers/quota/agy-acp.ts`. They are display-only, and a signed-out account removes the row.
+
+Tests: `tests/adapters/agy-acp-usage.test.ts` with `tests/fixtures/acp-parity/agy-usage-cases.json`,
+`tests/providers/provider-agy-acp-quota.test.ts`, `tests/adapters/agy-acp-policy.test.ts`, `tests/config/agy-acp-config.test.ts`,
+`tests/routing/agy-acp-routing-policy.test.ts`, `tests/server/agy-account-quota-route.test.ts`,
+`tests/server/server-agy-acp.test.ts` and `tests/server/server-agy-acp-delegation.test.ts`.

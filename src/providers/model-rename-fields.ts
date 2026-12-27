@@ -174,6 +174,7 @@ export const PROVIDER_MODEL_RENAME_ROLES = {
   forwardAdvisorTool: "none",
   perMessageEffort: "none",
   restrictToLocalInteractive: "none",
+  quotaPolling: "none",
   noVisionModels: "list",
   googleMode: "none",
   googleToolSchemaPolicy: "none",

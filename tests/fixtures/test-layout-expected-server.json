@@ -1,4 +1,5 @@
 {
+  "agy-account-quota-route.test.ts": "server",
   "account-diagnostics-routes.test.ts": "server",
   "account-import-project-fallback.test.ts": "server",
   "account-import.test.ts": "server",

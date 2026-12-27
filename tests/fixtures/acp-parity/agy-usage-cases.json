@@ -1,0 +1,656 @@
+{
+  "description": "Finished `agy usage` commands and the reading each one gives. An object in stdout is the JSON the CLI printed. resetAt is epoch milliseconds.",
+  "cases": [
+    {
+      "name": "both model groups, five-hour window first",
+      "code": 0,
+      "stdout": {
+        "status": "SUCCESS",
+        "num_turns": 0,
+        "command": {
+          "name": "usage",
+          "data": {
+            "groups": [
+              {
+                "name": "Gemini Models",
+                "buckets": [
+                  {
+                    "id": "gemini-weekly",
+                    "window": "weekly",
+                    "remaining_fraction": 0.92,
+                    "reset_time": "2027-01-02T23:37:12Z"
+                  },
+                  {
+                    "id": "gemini-5h",
+                    "window": "5h",
+                    "remaining_fraction": 0.87,
+                    "reset_time": "2026-12-27T10:15:37Z"
+                  }
+                ]
+              },
+              {
+                "name": "Claude and GPT models",
+                "buckets": [
+                  {
+                    "id": "3p-5h",
+                    "window": "5h",
+                    "remaining_fraction": 0,
+                    "reset_time": "2026-12-27T11:00:00Z"
+                  },
+                  {
+                    "id": "3p-weekly",
+                    "window": "weekly",
+                    "remaining_fraction": 1
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "stderr": "",
+      "expected": {
+        "status": "ok",
+        "groups": [
+          {
+            "id": "gemini",
+            "name": "Gemini Models",
+            "buckets": [
+              {
+                "id": "gemini-5h",
+                "window": "5h",
+                "remainingFraction": 0.87,
+                "resetAt": 1798366537000
+              },
+              {
+                "id": "gemini-weekly",
+                "window": "weekly",
+                "remainingFraction": 0.92,
+                "resetAt": 1798933032000
+              }
+            ]
+          },
+          {
+            "id": "3p",
+            "name": "Claude and GPT models",
+            "buckets": [
+              {
+                "id": "3p-5h",
+                "window": "5h",
+                "remainingFraction": 0,
+                "resetAt": 1798369200000
+              },
+              {
+                "id": "3p-weekly",
+                "window": "weekly",
+                "remainingFraction": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "fractions are clamped, an epoch reset and unusable buckets are ignored",
+      "code": 0,
+      "stdout": {
+        "status": "SUCCESS",
+        "num_turns": 0,
+        "command": {
+          "name": "usage",
+          "data": {
+            "groups": [
+              {
+                "name": "Gemini Models",
+                "buckets": [
+                  {
+                    "id": "gemini-5h",
+                    "window": "5h",
+                    "remaining_fraction": 1.2,
+                    "reset_time": "1970-01-01T00:00:00Z"
+                  },
+                  {
+                    "id": "gemini-weekly",
+                    "window": "weekly",
+                    "remaining_fraction": -1,
+                    "reset_time": "not a time"
+                  },
+                  {
+                    "id": "gemini-monthly",
+                    "window": "monthly",
+                    "remaining_fraction": 0.5
+                  },
+                  {
+                    "id": "gemini-x",
+                    "window": "weekly",
+                    "remaining_fraction": "0.5"
+                  },
+                  null
+                ]
+              },
+              null,
+              {
+                "name": "No buckets"
+              }
+            ]
+          }
+        }
+      },
+      "stderr": "",
+      "expected": {
+        "status": "ok",
+        "groups": [
+          {
+            "id": "gemini",
+            "name": "Gemini Models",
+            "buckets": [
+              {
+                "id": "gemini-5h",
+                "window": "5h",
+                "remainingFraction": 1
+              },
+              {
+                "id": "gemini-weekly",
+                "window": "weekly",
+                "remainingFraction": 0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "the first bucket of a repeated window wins",
+      "code": 0,
+      "stdout": {
+        "status": "SUCCESS",
+        "num_turns": 0,
+        "command": {
+          "name": "usage",
+          "data": {
+            "groups": [
+              {
+                "name": "Gemini Models",
+                "buckets": [
+                  {
+                    "id": "gemini-5h",
+                    "window": "5h",
+                    "remaining_fraction": 0.4
+                  },
+                  {
+                    "id": "gemini-5h",
+                    "window": "5h",
+                    "remaining_fraction": 0.9
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "stderr": "",
+      "expected": {
+        "status": "ok",
+        "groups": [
+          {
+            "id": "gemini",
+            "name": "Gemini Models",
+            "buckets": [
+              {
+                "id": "gemini-5h",
+                "window": "5h",
+                "remainingFraction": 0.4
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a group is recognized by name when buckets carry no id",
+      "code": 0,
+      "stdout": {
+        "status": "SUCCESS",
+        "num_turns": 0,
+        "command": {
+          "name": "usage",
+          "data": {
+            "groups": [
+              {
+                "name": "Claude and GPT models",
+                "buckets": [
+                  {
+                    "window": "5h",
+                    "remaining_fraction": 0.5
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "stderr": "",
+      "expected": {
+        "status": "ok",
+        "groups": [
+          {
+            "id": "3p",
+            "name": "Claude and GPT models",
+            "buckets": [
+              {
+                "id": "3p-5h",
+                "window": "5h",
+                "remainingFraction": 0.5
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "an unknown group keeps its own id",
+      "code": 0,
+      "stdout": {
+        "status": "SUCCESS",
+        "num_turns": 0,
+        "command": {
+          "name": "usage",
+          "data": {
+            "groups": [
+              {
+                "name": "Video Models",
+                "buckets": [
+                  {
+                    "window": "weekly",
+                    "remaining_fraction": 0.25
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "stderr": "",
+      "expected": {
+        "status": "ok",
+        "groups": [
+          {
+            "id": "video-models",
+            "name": "Video Models",
+            "buckets": [
+              {
+                "id": "video-models-weekly",
+                "window": "weekly",
+                "remainingFraction": 0.25
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a reply that spent a model turn is rejected",
+      "code": 0,
+      "stdout": {
+        "status": "SUCCESS",
+        "num_turns": 1,
+        "command": {
+          "name": "usage",
+          "data": {
+            "groups": [
+              {
+                "name": "Gemini Models",
+                "buckets": [
+                  {
+                    "id": "gemini-weekly",
+                    "window": "weekly",
+                    "remaining_fraction": 0.92,
+                    "reset_time": "2027-01-02T23:37:12Z"
+                  },
+                  {
+                    "id": "gemini-5h",
+                    "window": "5h",
+                    "remaining_fraction": 0.87,
+                    "reset_time": "2026-12-27T10:15:37Z"
+                  }
+                ]
+              },
+              {
+                "name": "Claude and GPT models",
+                "buckets": [
+                  {
+                    "id": "3p-5h",
+                    "window": "5h",
+                    "remaining_fraction": 0,
+                    "reset_time": "2026-12-27T11:00:00Z"
+                  },
+                  {
+                    "id": "3p-weekly",
+                    "window": "weekly",
+                    "remaining_fraction": 1
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "stderr": "",
+      "expected": {
+        "status": "error",
+        "detail": "invalid_output"
+      }
+    },
+    {
+      "name": "a reply without a turn count is rejected",
+      "code": 0,
+      "stdout": {
+        "status": "SUCCESS",
+        "command": {
+          "name": "usage",
+          "data": {
+            "groups": [
+              {
+                "name": "Gemini Models",
+                "buckets": [
+                  {
+                    "id": "gemini-weekly",
+                    "window": "weekly",
+                    "remaining_fraction": 0.92,
+                    "reset_time": "2027-01-02T23:37:12Z"
+                  },
+                  {
+                    "id": "gemini-5h",
+                    "window": "5h",
+                    "remaining_fraction": 0.87,
+                    "reset_time": "2026-12-27T10:15:37Z"
+                  }
+                ]
+              },
+              {
+                "name": "Claude and GPT models",
+                "buckets": [
+                  {
+                    "id": "3p-5h",
+                    "window": "5h",
+                    "remaining_fraction": 0,
+                    "reset_time": "2026-12-27T11:00:00Z"
+                  },
+                  {
+                    "id": "3p-weekly",
+                    "window": "weekly",
+                    "remaining_fraction": 1
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "stderr": "",
+      "expected": {
+        "status": "error",
+        "detail": "invalid_output"
+      }
+    },
+    {
+      "name": "another command's reply is rejected",
+      "code": 0,
+      "stdout": {
+        "status": "SUCCESS",
+        "num_turns": 0,
+        "command": {
+          "name": "models",
+          "data": {
+            "groups": [
+              {
+                "name": "Gemini Models",
+                "buckets": [
+                  {
+                    "id": "gemini-weekly",
+                    "window": "weekly",
+                    "remaining_fraction": 0.92,
+                    "reset_time": "2027-01-02T23:37:12Z"
+                  },
+                  {
+                    "id": "gemini-5h",
+                    "window": "5h",
+                    "remaining_fraction": 0.87,
+                    "reset_time": "2026-12-27T10:15:37Z"
+                  }
+                ]
+              },
+              {
+                "name": "Claude and GPT models",
+                "buckets": [
+                  {
+                    "id": "3p-5h",
+                    "window": "5h",
+                    "remaining_fraction": 0,
+                    "reset_time": "2026-12-27T11:00:00Z"
+                  },
+                  {
+                    "id": "3p-weekly",
+                    "window": "weekly",
+                    "remaining_fraction": 1
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "stderr": "",
+      "expected": {
+        "status": "error",
+        "detail": "invalid_output"
+      }
+    },
+    {
+      "name": "a reply without groups is rejected",
+      "code": 0,
+      "stdout": {
+        "status": "SUCCESS",
+        "num_turns": 0,
+        "command": {
+          "name": "usage",
+          "data": {
+            "groups": []
+          }
+        }
+      },
+      "stderr": "",
+      "expected": {
+        "status": "error",
+        "detail": "invalid_output"
+      }
+    },
+    {
+      "name": "a model answer that quotes the sign-in text is not a sign-in error",
+      "code": 0,
+      "stdout": {
+        "status": "SUCCESS",
+        "num_turns": 1,
+        "response": "Please sign in to view account usage."
+      },
+      "stderr": "",
+      "expected": {
+        "status": "error",
+        "detail": "invalid_output"
+      }
+    },
+    {
+      "name": "output that is not JSON is rejected",
+      "code": 0,
+      "stdout": "usage: unknown",
+      "stderr": "",
+      "expected": {
+        "status": "error",
+        "detail": "invalid_output"
+      }
+    },
+    {
+      "name": "signed out, reported on stderr",
+      "code": 1,
+      "stdout": "",
+      "stderr": "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.\n",
+      "expected": {
+        "status": "needs_login"
+      }
+    },
+    {
+      "name": "signed out, reported in an error reply",
+      "code": 1,
+      "stdout": {
+        "status": "ERROR",
+        "error": "Please sign in to view account usage."
+      },
+      "stderr": "",
+      "expected": {
+        "status": "needs_login"
+      }
+    },
+    {
+      "name": "account not eligible",
+      "code": 1,
+      "stdout": "",
+      "stderr": "Error: Eligibility check failed: this account is not eligible for Antigravity.\n",
+      "expected": {
+        "status": "not_eligible"
+      }
+    },
+    {
+      "name": "usage data from a failed command is not trusted",
+      "code": 1,
+      "stdout": {
+        "status": "SUCCESS",
+        "num_turns": 0,
+        "command": {
+          "name": "usage",
+          "data": {
+            "groups": [
+              {
+                "name": "Gemini Models",
+                "buckets": [
+                  {
+                    "id": "gemini-weekly",
+                    "window": "weekly",
+                    "remaining_fraction": 0.92,
+                    "reset_time": "2027-01-02T23:37:12Z"
+                  },
+                  {
+                    "id": "gemini-5h",
+                    "window": "5h",
+                    "remaining_fraction": 0.87,
+                    "reset_time": "2026-12-27T10:15:37Z"
+                  }
+                ]
+              },
+              {
+                "name": "Claude and GPT models",
+                "buckets": [
+                  {
+                    "id": "3p-5h",
+                    "window": "5h",
+                    "remaining_fraction": 0,
+                    "reset_time": "2026-12-27T11:00:00Z"
+                  },
+                  {
+                    "id": "3p-weekly",
+                    "window": "weekly",
+                    "remaining_fraction": 1
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "stderr": "",
+      "expected": {
+        "status": "error",
+        "detail": "probe_failed"
+      }
+    },
+    {
+      "name": "any other failure",
+      "code": 2,
+      "stdout": "",
+      "stderr": "flags provided but not defined: -json\n",
+      "expected": {
+        "status": "error",
+        "detail": "probe_failed"
+      }
+    }
+  ],
+  "modelFamilies": [
+    [
+      "gemini-3.8-flash",
+      "gemini"
+    ],
+    [
+      "gemini-pro-orchestrator",
+      "gemini"
+    ],
+    [
+      "claude-opus-5-5",
+      "3p"
+    ],
+    [
+      "claude-sonnet-5-5",
+      "3p"
+    ]
+  ],
+  "arguments": [
+    {
+      "account": "default",
+      "subcommand": true,
+      "args": [
+        "usage",
+        "--json"
+      ]
+    },
+    {
+      "account": "default",
+      "subcommand": false,
+      "args": [
+        "-p",
+        "/usage",
+        "--output-format",
+        "json",
+        "--print-timeout",
+        "25s"
+      ]
+    },
+    {
+      "account": "named",
+      "profileDir": "/profiles/work",
+      "subcommand": true,
+      "args": [
+        "--gemini_dir",
+        "/profiles/work",
+        "--app_data_dir",
+        "antigravity-cli",
+        "usage",
+        "--json"
+      ]
+    },
+    {
+      "account": "named",
+      "profileDir": "/profiles/work",
+      "subcommand": false,
+      "args": [
+        "--gemini_dir",
+        "/profiles/work",
+        "--app_data_dir",
+        "antigravity-cli",
+        "-p",
+        "/usage",
+        "--output-format",
+        "json",
+        "--print-timeout",
+        "25s"
+      ]
+    }
+  ]
+}

@@ -490,7 +490,7 @@ OpenCodex puede usar una suscripción de Google Antigravity a través de la prop
 
 En un chat interactivo de Codex, Gemini puede solicitar las herramientas que ofrece ese chat, incluidas las del proyecto y las aplicaciones conectadas. Codex ejecuta la llamada con sus permisos habituales y devuelve el resultado en el mismo chat. Los adjuntos y las imágenes devueltas por herramientas como `view_image` requieren entrada de imágenes tanto en la configuración del modelo de Codex como en la sesión ACP.
 
-El panel de cuotas puede mostrar las ventanas de uso de la cuenta seleccionada de Antigravity CLI. Requiere `agy` 1.5.20 o posterior; actualiza una CLI anterior con `agy update`.
+El panel de cuotas muestra la cuota restante de 5 horas y semanal de la cuenta seleccionada de Antigravity CLI, y **Cuentas** la muestra para cada cuenta. OpenCodex la lee con el comando propio de la CLI, `agy usage --json`, que no envía ningún turno al modelo. Requiere `agy` 1.5.20 o posterior; actualiza una CLI anterior con `agy update`. La lectura se renueva como máximo una vez por minuto mientras el panel la necesita. Define `"quotaPolling": false` en la fila del proveedor para leerla solo al pulsar **Actualizar**.
 
 Los argumentos de cada llamada a una herramienta pueden ocupar hasta 2 MiB una vez serializados en UTF-8, con un máximo de 64 niveles de profundidad y 10 000 valores JSON. Si se supera cualquiera de estos límites, el turno actual termina con el código `agy_acp_protocol`.
 

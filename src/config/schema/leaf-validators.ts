@@ -406,6 +406,7 @@ export const providerConfigSchema = z.object({
   modelDisplayNames: modelDisplayNamesSchema.optional(),
   defaultAliases: z.boolean().optional(),
   restrictToLocalInteractive: z.boolean().optional(),
+  quotaPolling: z.boolean().optional(),
   initialModelSelection: z.object({
     version: z.literal(1),
     registrationId: z.uuid(),

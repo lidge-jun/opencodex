@@ -5,10 +5,14 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { resolveAgyBinary } from "../../adapters/agy-acp/binary";
 import { profileNames, profileRoot, removeProfile, selectedName, selectProfile, validProfileName } from "../../adapters/agy-acp/profiles";
+import { peekAgyAccountQuota, readAgyAccountQuota, type AgyUsageDeps } from "../../adapters/agy-acp/usage";
 import { getConfigDir } from "../../config/paths";
+import { AGY_ACP_PROVIDER_ID, isAgyAcpProvider } from "../../config/schema/agy-acp-references";
 import { desktopGuiOrigin, hasDesktopForwardingHeaders } from "../../lib/desktop-gui-origin";
 import { selfLaunchArgv } from "../../lib/self-launch-argv";
+import type { UnifiedAccountQuota } from "../../providers/quota-unified/types";
 import { shellQuote } from "../../service/definition";
+import type { OcxProviderConfig } from "../../types";
 import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBodyOr } from "./body";
 import type { ManagementContext } from "./context";
@@ -33,14 +37,47 @@ async function openLoginTerminal(name: string): Promise<void> {
   }
 }
 
-export async function handleAgyAccounts(ctx: ManagementContext, openTerminal = openLoginTerminal, root = profileRoot()): Promise<Response> {
+/** A list request waits this long for a first reading, then answers `checking` while the probe goes on. */
+const QUOTA_WAIT_MS = 3_000;
+
+/** The row whose proxy and polling settings apply: the canonical one, else the first on the same adapter. */
+function agyProviderRow(ctx: ManagementContext): [string, Partial<OcxProviderConfig>] {
+  const rows = Object.entries(ctx.config.providers ?? {}).filter(([id, row]) => isAgyAcpProvider(id, row));
+  return rows.find(([id]) => id === AGY_ACP_PROVIDER_ID) ?? rows[0] ?? [AGY_ACP_PROVIDER_ID, {}];
+}
+
+/** Quota of each listed account. `wait: 0` reads only what is already known and starts nothing. */
+async function accountQuotas(
+  ctx: ManagementContext, names: readonly string[], options: { refresh: boolean; wait: number; deps?: AgyUsageDeps },
+): Promise<UnifiedAccountQuota[]> {
+  const [providerName, provider] = agyProviderRow(ctx);
+  return Promise.all(names.map(async account => {
+    const request = { providerName, account, provider, deps: options.deps };
+    const checking = (): UnifiedAccountQuota => peekAgyAccountQuota(request)
+      ?? { provider: providerName, accountId: account, source: "agy-cli", status: "unavailable", detail: "checking", groups: [], updatedAt: null, stale: false };
+    if (options.wait === 0) return checking();
+    const reading = readAgyAccountQuota(request, options.refresh);
+    if (options.refresh) return reading;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<UnifiedAccountQuota>(resolve => { timer = setTimeout(() => resolve(checking()), options.wait); });
+    return Promise.race([reading, waited]).finally(() => clearTimeout(timer));
+  }));
+}
+
+export async function handleAgyAccounts(
+  ctx: ManagementContext, openTerminal = openLoginTerminal, root = profileRoot(), usage: { deps?: AgyUsageDeps; wait?: number } = {},
+): Promise<Response> {
   const local = ctx.trustedLoopbackIngress && !hasDesktopForwardingHeaders(ctx.req)
     && desktopGuiOrigin(ctx.config, ctx.url.origin) === ctx.url.origin;
   if (!local || (ctx.principal !== "gui-session" && ctx.principal !== "admin-token")) return jsonResponse({ error: "local_only" }, 403);
   if (process.platform === "win32") return jsonResponse({ error: "posix_required" }, 400);
   const canOpenTerminal = process.platform === "darwin" && ctx.principal === "gui-session";
-  const list = () => ({ names: ["default", ...profileNames(root)], selected: selectedName(), canOpenTerminal });
-  if (ctx.req.method === "GET") return jsonResponse(list());
+  const list = async (refresh = false, wait = 0) => {
+    const names = ["default", ...profileNames(root)];
+    const quotas = await accountQuotas(ctx, names, { refresh, wait, deps: { profiles: root, ...usage.deps } });
+    return { names, selected: selectedName(), canOpenTerminal, accounts: names.map((name, index) => ({ name, quota: quotas[index] })) };
+  };
+  if (ctx.req.method === "GET") return jsonResponse(await list(ctx.url.searchParams.get("refresh") === "1", usage.wait ?? QUOTA_WAIT_MS));
   if (ctx.req.method !== "POST") return jsonResponse({ error: "method_not_allowed" }, 405);
   const body = await readManagementJsonBodyOr(ctx.req, null);
   if (!body || typeof body !== "object" || !("name" in body) || typeof body.name !== "string" || !("action" in body))
@@ -49,12 +86,12 @@ export async function handleAgyAccounts(ctx: ManagementContext, openTerminal = o
   if (action === "remove") {
     if (!validProfileName(name)) return jsonResponse({ error: "invalid_request" }, 400);
     removeProfile(name, getConfigDir(), root);
-    return jsonResponse(list());
+    return jsonResponse(await list());
   }
   if (action === "use") {
     if (name !== "default" && (!validProfileName(name) || !profileNames(root).includes(name))) return jsonResponse({ error: "unknown_profile" }, 404);
     selectProfile(name, getConfigDir(), root);
-    return jsonResponse(list());
+    return jsonResponse(await list());
   }
   if (action !== "add" || !validProfileName(name)) return jsonResponse({ error: "invalid_request" }, 400);
   if (!canOpenTerminal) return jsonResponse({ error: "terminal_unavailable" }, 403);

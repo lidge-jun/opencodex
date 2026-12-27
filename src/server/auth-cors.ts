@@ -1460,6 +1460,7 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   forwardAdvisorTool: "editor",
   perMessageEffort: "editor",
   restrictToLocalInteractive: "editor",
+  quotaPolling: "editor",
   noVisionModels: "editor",
   googleMode: "editor",
   project: "editor",

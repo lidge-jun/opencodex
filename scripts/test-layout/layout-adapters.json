@@ -52,6 +52,8 @@
   "anthropic-affinity-store.test.ts": "adapters/anthropic",
   "agy-acp-discovery-resilience.test.ts": "adapters",
   "agy-acp-env-hygiene.test.ts": "adapters",
+  "agy-acp-usage.test.ts": "adapters",
+  "agy-account-quota-route.test.ts": "server",
   "agy-acp-stderr.test.ts": "adapters",
   "agy-acp-lifecycle-hardening.test.ts": "adapters",
   "agy-acp-adapter.test.ts": "adapters",
