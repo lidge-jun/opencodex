@@ -62,6 +62,7 @@ fn detached_foreground_serve_refuses_to_start() {
             ])
             .env("OPENCODEX_HOME", scratch.join("opencodex"))
             .env("CODEX_HOME", scratch.join("codex"))
+            .env("OCX_CHILD_ACP_QUOTA_REPORT", "0")
             .stdout(Stdio::null())
             .stderr(Stdio::piped()),
     )
@@ -179,6 +180,7 @@ fn foreground_startup_waits_for_teardown_gate_before_binding() {
             .args(["serve", "--foreground", "--listen-port", &port.to_string()])
             .env("OPENCODEX_HOME", &ocx_home)
             .env("CODEX_HOME", &codex_home)
+            .env("OCX_CHILD_ACP_QUOTA_REPORT", "0")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
@@ -250,6 +252,7 @@ fn detach_stops_authenticated_foreground_without_recorded_pid() {
             .args(["serve", "--foreground", "--listen-port", &port.to_string()])
             .env("OPENCODEX_HOME", &ocx_home)
             .env("CODEX_HOME", &codex_home)
+            .env("OCX_CHILD_ACP_QUOTA_REPORT", "0")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
@@ -726,6 +729,7 @@ fn full_lifecycle_sse_relay_spoof_rejection_sync_rollover_and_offline_1798_detac
             ])
             .env("OPENCODEX_HOME", &ocx_home)
             .env("CODEX_HOME", &codex_home)
+            .env("OCX_CHILD_ACP_QUOTA_REPORT", "0")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
@@ -765,6 +769,7 @@ fn full_lifecycle_sse_relay_spoof_rejection_sync_rollover_and_offline_1798_detac
             ])
             .env("OPENCODEX_HOME", &ocx_home)
             .env("CODEX_HOME", &codex_home)
+            .env("OCX_CHILD_ACP_QUOTA_REPORT", "0")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),

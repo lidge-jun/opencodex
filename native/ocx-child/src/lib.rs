@@ -1,5 +1,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod acp_fallback;
+mod acp_fallback_wire;
+pub mod acp_quota;
 mod attach_plan;
 pub mod build_identity;
 pub mod cli;

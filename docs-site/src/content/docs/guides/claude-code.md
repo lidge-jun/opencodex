@@ -1347,6 +1347,16 @@ on the schema to reject a malformed argument.
 413 `request_too_large`, 429 `rate_limit_error`, 504 `timeout_error`, 529 `overloaded_error`,
 other 5xx `api_error`. `Retry-After` is sent as whole seconds (an HTTP date becomes the remaining seconds, carrying a month-end `23:59:60` leap second into the following UTC day), capped at eight days.
 
+### Turns that only produce hidden reasoning
+
+Some Responses models return hidden reasoning as an empty signed `thinking` block. OpenCodex delivers
+these blocks and sends them back on the next request so the model keeps its reasoning. If a provider
+streams more than 256 of them in a row, counting `redacted_thinking` blocks too, with no visible text
+or tool call, OpenCodex stops the turn with the
+error code `empty_reasoning_loop_detected`. Claude Code would otherwise show no progress while its
+history kept growing. The error is marked as not retryable. Send a new message to continue, or choose
+another model with `/model` if it happens again.
+
 ## Prompt caching and token usage
 
 **Anthropic-routed requests:** the adapter manages cache breakpoints for tools, system content,
