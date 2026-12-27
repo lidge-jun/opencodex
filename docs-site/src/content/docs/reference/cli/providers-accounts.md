@@ -418,7 +418,7 @@ Without `--refresh` the command shows the readings the proxy already holds and s
 | --- | --- |
 | `5H`, `WEEKLY` | Share of the window left, then used |
 | `CREDITS` | Balance left, then used, in the provider's own unit |
-| `RESETS IN` | Time until each window refills, or until credits expire |
+| `RESETS IN` | Time until the 5h and weekly windows refill, or until credits expire. Other windows show theirs under `OTHER` |
 | `STATUS` | `ok`, `warn` from 70% used, `critical` from 90%, `exhausted` from 99.5%, or `sign in again`, `paused`, `read failed` and `unknown`. An account in cooldown adds `circuit open` or `circuit half-open`. API keys in cooldown show as one combined state on the provider row |
 | `MACHINE` | Only on a Remote Link Child: the Home that answered |
 | `OTHER` | Monthly, model and response-header limits, when there are any |
@@ -427,7 +427,8 @@ A spent credit allowance shows `critical` when a recent routing check says the p
 serve, for example because purchased credit remains. With several keys or an older check it shows `exhausted`.
 
 `*` marks the active account. A `(provider)` or `(pool)` row appears when the provider reports something its account
-rows do not show, such as a newer reading. API keys known only from response headers get one row per key and model.
+rows do not show, such as a newer reading. The combined figure of a Codex pool is normally
+no newer than its accounts, so only `--json` shows it. API keys known only from response headers get one row per key and model.
 
 `--json` prints the `ocx.unified-quotas/1` document of `GET /api/unified-quotas` unchanged. `ocx provider quota` keeps
 its own report. On a Remote Link Child, run `--refresh` on the Home. An unknown option exits 2.
@@ -437,7 +438,7 @@ its own report. On a Remote Link Child, run `--refresh` on the Home. An unknown 
 Explains why automatic selection can or cannot pick each account of one OAuth login: how many known models it is
 eligible for, pause or sign-in state, cooldown, requests in flight and the last token refresh of the running proxy. The command only reads,
 and rows carry the account id without an email or label. An account that automatic selection may not pick can still
-serve requests as the active account when there is no alternative. `--json` adds the eligible model ids.
+serve requests as the active account when there is no alternative, unless it is paused or needs a new sign-in. `--json` adds the eligible model ids.
 
 ```bash
 ocx inspect accounts --provider kiro

@@ -1952,4 +1952,4 @@ State-changing: no. JSON mode: `payload`.
 | `--provider` | string | OAuth provider id, such as anthropic or kiro. |
 | `--json` | boolean | Emit the diagnostics payload, including the eligible model ids. |
 
-- Shows whether automatic selection may pick the account, its cooldown, requests in flight and the last token refresh of this proxy process. An account it may not pick can still serve as the active one when there is no alternative. Rows carry the account id only. Read-only, sends nothing upstream.
+- Shows whether automatic selection may pick the account, its cooldown, requests in flight and the last token refresh of this proxy process. An account it may not pick can still serve as the active one when there is no alternative, unless it is paused or needs a new sign-in. Rows carry the account id only. Read-only, sends nothing upstream.

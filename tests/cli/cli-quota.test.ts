@@ -176,23 +176,27 @@ describe("ocx quota table", () => {
     expect(statusOf(account("a", [expired, claude(20)]))).toBe("[ok]");
   });
 
-  test("a provider report newer than the active account's reading is shown beside it", () => {
-    const active = account("a", [window("weekly", 40)], { active: true });
-    const rows = (updatedAt: number, used: number) => table(snapshot(provider("xai", { updatedAt, windows: [window("weekly", used)], accounts: [active] })));
-    expect(rows(NOW, 95).map(row => [row.ACCOUNT, row["WEEKLY LEFT/USED"], row.READ])).toEqual([
-      ["(provider)", "5% / 95%", "just now"], ["a *", "60% / 40%", "5m ago"],
-    ]);
-    expect(rows(NOW, 40)).toHaveLength(1);
-    expect(rows(NOW - HOUR, 95)).toHaveLength(1);
+  test("a provider reading newer than the active account's always has its own row and age", () => {
+    const weekly = (used: number, resetAt = NOW + 48 * HOUR) => [window("weekly", used, { resetAt })];
+    const rows = (updatedAt: number | undefined, windows: UnifiedQuotaWindow[], extra: Partial<UnifiedAccountQuota> = {}) =>
+      table(snapshot(provider("xai", { updatedAt, windows, accounts: [account("a", weekly(40), { active: true, ...extra }), account("b", weekly(40))] })))
+        .map(row => [row.ACCOUNT, row["WEEKLY LEFT/USED"], row.STATUS, row.READ]);
+    const spare = ["b", "60% / 40%", "[ok]", "5m ago"];
+    const active = ["a *", "60% / 40%", "[ok]", "5m ago"];
+    expect(rows(NOW, weekly(95))).toEqual([["(provider)", "5% / 95%", "[critical]", "just now"], active, spare]);
+    // Same share: the row still carries the newer age, and a moved reset or a failed account read stays visible.
+    expect(rows(NOW, weekly(40))).toEqual([["(provider)", "60% / 40%", "[ok]", "just now"], active, spare]);
+    expect(rows(NOW, weekly(40), { quotaUnavailable: true })).toEqual([["(provider)", "60% / 40%", "[ok]", "just now"], ["a *", "60% / 40%", "[read failed]", "5m ago"], spare]);
+    expect(rows(NOW, weekly(40), { updatedAt: undefined })[0]![0]).toBe("(provider)");
+    expect(rows(NOW, weekly(40), { active: false })[0]![0]).toBe("(provider)");
+    expect(rows(NOW - 5 * 60_000 + 11_000, weekly(95))).toHaveLength(3);
+    // An older reading, one from the same refresh and one without a time add nothing.
+    for (const at of [NOW - HOUR, NOW - 5 * 60_000 + 9_000, undefined]) expect(rows(at, weekly(95))).toEqual([active, spare]);
   });
 
-  test("a refreshed window with the same share and a new reset is shown, a few seconds of drift are not", () => {
-    const rows = (cached: number, fresh: number) => table(snapshot(provider("xai", {
-      updatedAt: NOW, windows: [window("weekly", 100, { resetAt: fresh })],
-      accounts: [account("a", [window("weekly", 100, { resetAt: cached })], { active: true })],
-    }))).map(row => [row.ACCOUNT, row["RESETS IN"], row.STATUS]);
-    expect(rows(NOW - HOUR, NOW + 48 * HOUR)).toEqual([["(provider)", "weekly 2d", "[exhausted]"], ["a *", "weekly due", "[unknown]"]]);
-    expect(rows(NOW + 48 * HOUR + 20_000, NOW + 48 * HOUR + 40_000)).toEqual([["a *", "weekly 2d", "[exhausted]"]]);
+  test("a failed read is named with or without its reason", () => {
+    expect(statusOf(account("a", [], { quotaUnavailable: true }))).toBe("[read failed]");
+    expect(statusOf(account("a", [], { quotaFailure: "timeout" }))).toBe("[read failed: timeout]");
   });
 
   test("a provider window its accounts lack adds a row, labelled as the pool when it is a combined one", () => {

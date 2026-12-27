@@ -166,8 +166,15 @@ function limitKey(window: UnifiedQuotaWindow): string {
   return window.kind === "model_family" || window.kind === "custom" ? `${window.label}|${window.modelId ?? ""}` : window.kind;
 }
 
-/** Whether the provider reports something its account rows do not already say. */
-function needsProviderRow(provider: UnifiedProviderQuota, now: number): boolean {
+/** Two separate reads that started together finish this close to each other. */
+const SAME_READ_MS = 10_000;
+
+/**
+ * Whether the provider's own reading needs a row beside its accounts: it holds something they do not, or it is
+ * newer. A refresh of some providers updates only the provider report. The values are not compared, so each row
+ * keeps its own age and no newer reading is hidden.
+ */
+function needsProviderRow(provider: UnifiedProviderQuota): boolean {
   const accounts = provider.accounts ?? [];
   const windows = provider.windows ?? [];
   if (accounts.length === 0) return windows.length > 0 || !!provider.creditsUsd || !!provider.workbuddyCredits
@@ -175,15 +182,9 @@ function needsProviderRow(provider: UnifiedProviderQuota, now: number): boolean 
   if (provider.creditsUsd || provider.workbuddyCredits) return true;
   const held = new Set(accounts.flatMap(account => (account.windows ?? []).map(limitKey)));
   if (windows.some(window => !held.has(limitKey(window)))) return true;
-  // A refresh can update the provider report and leave the account cache behind. Show both then.
-  const active = accounts.find(account => account.active);
-  const newer = finite(provider.updatedAt) && !(finite(active?.updatedAt) && active.updatedAt >= provider.updatedAt);
-  if (!newer) return false;
-  // Compared as printed, so the same share with a new reset counts and a few seconds of drift do not.
-  const reading = (window: UnifiedQuotaWindow): string =>
-    share(window) + (finite(window.resetAt) ? ` ${compactDuration(window.resetAt - now)}` : "");
-  const activeReadings = new Map((active?.windows ?? []).map(window => [limitKey(window), reading(window)]));
-  return windows.some(window => activeReadings.get(limitKey(window)) !== reading(window));
+  if (windows.length === 0 || !finite(provider.updatedAt)) return false;
+  const activeAt = accounts.find(account => account.active)?.updatedAt;
+  return !finite(activeAt) || provider.updatedAt - activeAt > SAME_READ_MS;
 }
 
 const notClosed = (state: string | undefined): boolean => state !== undefined && state !== "closed";
@@ -232,7 +233,7 @@ export function quotaLines(snapshot: UnifiedQuotaSnapshot, options: { now: numbe
     const accounts = provider.accounts ?? [];
     const circuitHidden = notClosed(provider.circuitState) && !accounts.some(account => notClosed(account.circuitState));
     return [
-      ...(needsProviderRow(provider, now) || circuitHidden ? [providerRow(provider, now)] : []),
+      ...(needsProviderRow(provider) || circuitHidden ? [providerRow(provider, now)] : []),
       ...accounts.map(account => accountRow(provider, account, now)),
       ...(provider.passiveKeyLimits ?? []).map(limit => keyRow(limit, now)),
     ];
