@@ -104,10 +104,15 @@ describe("Ainestra Cloud provider", () => {
           { id: "deepseek-v4-pro", object: "model", owned_by: "deepseek" },
           { id: "glm/glm-5.2", object: "model", owned_by: "zai" },
           { id: "gpt-5.6-sol", object: "model", owned_by: "openai" },
+          { id: "3d/deepseek-v4-pro", object: "model", owned_by: "deepseek" },
+          { id: "tts/gpt-5.6-sol", object: "model", owned_by: "openai" },
           { id: "image-25-sr/gpt-image-2.6-sunburst", object: "model", owned_by: "openai" },
           { id: "video/kling-v3-pro", object: "model", owned_by: "kling" },
           { id: "music/flowmusic-v1", object: "model", owned_by: "flowmusic" },
           { id: "3d/tripo-h-v3.1-text-to-3d", object: "model", owned_by: "tripo" },
+          { id: "3d/trellis", object: "model", owned_by: "trellis" },
+          { id: "audio/gpt-4o-mini-tts", object: "model", owned_by: "openai" },
+          { id: "tts-1", object: "model", owned_by: "openai" },
           { id: "text-embedding-3-large", object: "model", owned_by: "openai" },
         ],
       });
@@ -116,9 +121,11 @@ describe("Ainestra Cloud provider", () => {
     const models = (await gatherRoutedModels(config())).filter(row => row.provider === "ainestra");
     expect(requests).toBe(1);
     expect(models.map(row => row.id).sort()).toEqual([
+      "3d/deepseek-v4-pro",
       "deepseek-v4-pro",
       "glm/glm-5.2",
       "gpt-5.6-sol",
+      "tts/gpt-5.6-sol",
     ]);
   });
 
