@@ -950,10 +950,10 @@ State-changing: yes. JSON mode: `envelope`.
 
 | Flag | Value | Meaning |
 |---|---|---|
-| `--enabled` | string | Stored pool preference; unsupported for Codex. Not equivalent to threshold0. |
-| `--threshold` | number | Auto-switch threshold0–100. |
+| `--enabled` | string | Stored pool preference; unsupported for Codex. Independent of threshold 0. |
+| `--threshold` | number | Auto-switch threshold 0–100. |
 | `--strategy` | string | Use a strategy supported by this provider kind; preserve-long-quota is Codex only, reset-first is Codex or generic OAuth, reset-near-weighted is Codex or Anthropic, and least-loaded is Kiro. |
-| `--sticky` | number | Sticky limit1–100. |
+| `--sticky` | number | Sticky limit 1–100. |
 | `--quota-window` | string | Anthropic only: five-hour, weekly or max-utilization. |
 | `--native-messages` | string | Anthropic native Messages preference, on or off. |
 | `--max-concurrent-per-account` | string | Kiro OAuth concurrent requests per account, 1–100 or clear. |
@@ -961,7 +961,7 @@ State-changing: yes. JSON mode: `envelope`.
 | `--failover-threshold` | number | Codex consecutive transient failures, 0–20. Default 3, 0 disables. |
 | `--json` | boolean | Emit the validated task result as one JSON document. |
 
-- Checks supported fields before one narrow PUT and confirms the saved values with a fresh GET. Codex advertises failover through a numeric upstreamFailoverThreshold. Null/unsupported, stored/effective and generic inert policy stay distinct; disabling does not promise that reactive429 rotation stops.
+- Checks supported fields before one narrow PUT and confirms the saved values with a fresh GET. Codex advertises failover through a numeric upstreamFailoverThreshold. Null/unsupported, stored/effective and generic inert policy stay distinct; disabling does not promise that reactive 429 rotation stops.
 - No local classification/defaults are round-tripped into the live target; supported-field reads are not CAS.
 
 ### `ocx account use-remaining`

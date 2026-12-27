@@ -320,7 +320,7 @@ async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
     const providersRes = await apiJson(deps, baseUrl, "GET", "/api/oauth/providers");
     if (providersRes.status === 0) return wantsJson ? accountJsonFailure(null) : proxyUnreachable(providersRes.transportError);
     if (providersRes.status !== 200) return wantsJson ? accountJsonFailure(providersRes.status) : apiError(providersRes.json, "failed to list OAuth providers", providersRes.status);
-    if (Array.isArray(providersRes.json.providers)) {
+    if (Array.isArray(providersRes.json?.providers)) {
       for (const p of providersRes.json.providers) {
         if (typeof p === "string") push(p, "live-oauth-list");
       }
@@ -598,6 +598,7 @@ export async function cmdAccount(args: string[], deps: AccountDeps = {}): Promis
   } catch (err) {
     // A bounded stdin or option helper can refuse input from inside any handler.
     if (err instanceof CliUsageError) return reportAccountSelectorError("invalid", err.message, args.includes("--json"));
+    if (sub === "list" && args.includes("--json")) return accountJsonFailure(null);
     console.error(`account: ${err instanceof Error ? err.message : String(err)}`);
     return 1;
   }

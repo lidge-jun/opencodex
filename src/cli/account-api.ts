@@ -434,6 +434,15 @@ export function cachedStatusQuota(row: AccountRow): (CodexQuotaDto & Partial<Pro
   return cachedStatusQuotas.get(row);
 }
 
+function validRoster(rows: unknown): rows is { id: string }[] {
+  return Array.isArray(rows) && rows.every(row => row !== null && typeof row === "object"
+    && typeof row.id === "string" && row.id.trim().length > 0);
+}
+
+function malformedRoster(): FamilyRows {
+  return { rows: [], activeId: null, status: 200, errorJson: { error: "Malformed account roster." } };
+}
+
 export async function fetchCodexRows(
   deps: AccountDeps,
   baseUrl: string,
@@ -462,13 +471,16 @@ export async function fetchCodexRows(
       transportError: accountsRes.transportError ?? activeRes.transportError,
     };
   }
+  if (!validRoster(accountsRes.json?.accounts) || !activeRes.json || typeof activeRes.json !== "object" || Array.isArray(activeRes.json)) {
+    return malformedRoster();
+  }
   const activeId = typeof activeRes.json.activeCodexAccountId === "string"
     ? activeRes.json.activeCodexAccountId
     : null;
   const autoSwitchThreshold = typeof activeRes.json.autoSwitchThreshold === "number"
     ? activeRes.json.autoSwitchThreshold
     : undefined;
-  const accounts = Array.isArray(accountsRes.json.accounts) ? accountsRes.json.accounts as CodexAccountDto[] : [];
+  const accounts = accountsRes.json.accounts as CodexAccountDto[];
   const rows = accounts.map(a => {
     const projectedQuota = projectQuota(a.quota);
     const row: AccountRow = {
@@ -563,8 +575,9 @@ async function fetchOAuthRows(
     return { rows: [], activeId: null, status: 0, networkDown: true, transportError: res.transportError };
   }
   if (res.status !== 200) return { rows: [], activeId: null, status: res.status, errorJson: res.json };
+  if (!validRoster(res.json?.accounts)) return malformedRoster();
   const activeId = typeof res.json.activeAccountId === "string" ? res.json.activeAccountId : null;
-  const accounts = Array.isArray(res.json.accounts) ? res.json.accounts as OAuthAccountDto[] : [];
+  const accounts = res.json.accounts as OAuthAccountDto[];
   const rows = accounts.map((a, i) => ({
     provider: name,
     type: "oauth" as const,
@@ -620,8 +633,9 @@ async function fetchKeyRows(deps: AccountDeps, baseUrl: string, name: string, qu
       return { rows: [], activeId: null, status: 200, errorJson: { error: error instanceof Error ? error.message : "Malformed API-key quota response." } };
     }
   }
+  if (!validRoster(res.json?.keys)) return malformedRoster();
   const activeId = typeof res.json.activeId === "string" ? res.json.activeId : null;
-  const keys = Array.isArray(res.json.keys) ? res.json.keys as ApiKeyDto[] : [];
+  const keys = res.json.keys as ApiKeyDto[];
   const rows = keys.map(k => ({
     provider: name,
     type: "api-key" as const,

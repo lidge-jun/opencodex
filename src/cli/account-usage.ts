@@ -74,6 +74,15 @@ export function reportAccountSelectorError(kind: keyof typeof SELECTOR_ERRORS, m
   return exit;
 }
 
+// Only these management reads reject the provider itself. Other 400s can be failed operations.
+function unknownProvider(command: string, error: unknown): boolean {
+  if (!(error instanceof RuntimeApiError) || error.status !== 400 || !error.body || typeof error.body !== "object") return false;
+  const reason = (error.body as { error?: unknown }).error;
+  if (command === "diagnostics") return reason === "unknown oauth provider";
+  return (command === "pool" || command === "auto-switch" || command === "failover")
+    && reason === "pool settings are only available for the codex, anthropic, generic OAuth and api-key pools";
+}
+
 /** Preserve the caller's error boundary for commands without a structured failure contract. */
 export async function runAccountAction(
   command: string, args: readonly string[], action: () => Promise<number | void>,
@@ -84,7 +93,10 @@ export async function runAccountAction(
     try {
       result = (await action()) ?? 0;
     } catch (error) {
-      if (error instanceof AccountOperationError) {
+      if (unknownProvider(command, error)) {
+        result = accountUsage(command, args, "Usage: ocx account " + command + " <provider> ...")(
+          "Unknown or unsupported provider for this command.", { status: 400 });
+      } else if (error instanceof AccountOperationError) {
         console.error(`Error: ${terminalSafeText(error.message)}`);
         result = 1;
       } else if (error instanceof AccountNotFoundError) {

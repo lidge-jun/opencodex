@@ -1343,7 +1343,7 @@ That setting survives logging in, adding an account, and reauthenticating.
 Generic OAuth providers (Google Antigravity, xAI, Cursor, Kimi, GitHub Copilot, Nous, and any
 other OAuth provider outside the Codex and Anthropic pools) also accept `strategy` and
 `autoSwitchThreshold` on the same key, through `GET`/`PUT /api/pool/settings`
-and the `ocx account pool --strategy`, `ocx account auto-switch`, `ocx account pool --sticky` verbs. The response carries
+and the `ocx account pool <provider> --strategy <name>`, `ocx account auto-switch`, `ocx account pool <provider> --sticky <n>` verbs. The response carries
 `"inert"` for those three fields only — `true` while they are stored but not consumed,
 `false` once `pool.kernel` is on and they actually select an account — `enabled` is live and governs the pre-dispatch
 preference. `quotaWindow` is not part of the generic contract. The same endpoint also serves Codex, Anthropic and API-key pools.

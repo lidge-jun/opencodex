@@ -87,6 +87,7 @@
 2	%s carries the 128K output ceiling into native admission
 2	%s change during a bound credential wait preserves the correct authority
 2	%s changed during the paid decision apply to the next request
+3	%s classifies only unknown provider refusals as usage errors
 2	%s clears provisional quota evidence before pool classification
 2	%s clears the previous account's report on a forced refresh
 2	%s cooldown starts SSE before a later 429 rotates to a second account
@@ -4606,6 +4607,7 @@
 1	account display labels omit malformed identities and mask valid addresses
 2	account entitlement 403 fails over and clears sticky eligibility (pool=%s)
 1	account label validation stays linear on adversarial domain labels
+3	account list refuses malformed %s rows in one JSON result
 1	account refresh strips terminal controls from custom window labels
 1	account refresh strips terminal controls from unknown budget labels
 1	account refresh validates pending accounts only for ordinary dashboard sessions

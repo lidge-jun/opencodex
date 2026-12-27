@@ -320,3 +320,33 @@ test.each([[404, 4], [409, 5], [500, 1]])("account runtime HTTP %i exits %i with
     expect(printed() + errors()).not.toContain("private");
   }
 });
+
+test.each(["openai", "anthropic", "deepseek"])("account list refuses malformed %s rows in one JSON result", async provider => {
+  for (const rows of [[null], [{ id: 7 }], [{ id: "" }], null]) {
+    stdout.mockClear();
+    const f = runtime(() => ({ json: { accounts: rows, keys: rows } }));
+    f.deps.loadConfigImpl = () => ({ providers: { deepseek: { authMode: "key" } } }) as never;
+    expect(await cmdAccount(["list", provider, "--json"], f.deps)).toBe(1);
+    expect(JSON.parse(printed())).toMatchObject({ ok: false, status: null, reason: "unconfirmed" });
+    expect(errors()).toBe("");
+  }
+});
+
+test.each(["diagnostics", "auto-switch", "pool"])("%s classifies only unknown provider refusals as usage errors", async command => {
+  const args = [command, "no-such-provider", ...(command === "auto-switch" ? ["on"] : [])];
+  const error = command === "diagnostics" ? "unknown oauth provider"
+    : "pool settings are only available for the codex, anthropic, generic OAuth and api-key pools";
+  for (const json of [true, false]) {
+    stdout.mockClear(); stderr.mockClear();
+    const f = runtime(() => ({ status: 400, json: { error } }));
+    expect(await cmdAccount([...args, ...(json ? ["--json"] : [])], f.deps)).toBe(2);
+    expect(f.calls.map(call => call.key.split(" ")[0])).toEqual(["GET"]);
+    if (json) {
+      expect(JSON.parse(printed())).toMatchObject({ ok: false, status: 400, reason: "invalid_arguments" });
+      expect(errors()).toBe("");
+    } else expect(errors()).toContain("provider");
+  }
+  stdout.mockClear();
+  expect(await cmdAccount([...args, "--json"], runtime(() => ({ status: 400, json: { error: "unrelated" } })).deps)).toBe(1);
+  expect(JSON.parse(printed())).toMatchObject({ ok: false, status: 400, reason: "management_request_failed" });
+});
