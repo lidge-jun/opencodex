@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Readable } from "node:stream";
+import { handleProviderCommand } from "../../src/cli/provider";
 import { handleProviderRuntimeCommand } from "../../src/cli/provider-runtime";
 import type { RuntimeApiDeps } from "../../src/cli/runtime-api";
 import { loadConfig, saveConfig } from "../../src/config";
 import * as destinationPolicy from "../../src/lib/destination-policy";
 import { providerConfigSeed } from "../../src/providers/derive";
+import { setProviderKeychainEntryFactoryForTests } from "../../src/providers/api-key-resolve";
 import { getProviderRegistryEntry } from "../../src/providers/registry";
 import { handleManagementAPI } from "../../src/server/management-api";
 import type { OcxConfig } from "../../src/types";
@@ -171,7 +173,7 @@ describe("provider edit --api-key-stdin", () => {
     expect(await edit(["ark", "--api-key-stdin", "--json"], NEW_KEY + ending)).toBe(0);
     expect(saved("ark").apiKey).toBe(NEW_KEY);
     expect(keyIds().map(entry => entry.key).sort()).toEqual([NEW_KEY, "synthetic-spare-key"].sort());
-    expect(calls.map(call => call.method)).toEqual(["GET", "POST", "GET", "DELETE"]);
+    expect(calls.map(call => call.method)).toEqual(["GET", "POST", "GET", "DELETE", "GET"]);
     expect(jsonOutput()).toMatchObject({ success: true, name: "ark", active: true, previousKeyRemoved: true });
     expect(printed()).not.toContain(NEW_KEY);
     expect(printed()).not.toContain(OLD_KEY);
@@ -196,14 +198,83 @@ describe("provider edit --api-key-stdin", () => {
     expect(await edit(["ark", "--api-key-stdin", "--json"], NEW_KEY)).toBe(1);
     expect(calls.map(call => call.method)).toEqual(["GET", "POST", "GET"]);
     expect(saved("ark").apiKey).toBe(OLD_KEY);
-    expect(jsonOutput()).toMatchObject({ success: false, active: false, previousKeyRemoved: false });
+    expect(jsonOutput()).toMatchObject({ success: false, active: false, previousKeyRemoved: false, problem: "key_paused" });
   });
 
   test("a failed removal is reported and leaves the new key active", async () => {
     expect(await edit(["ark", "--api-key-stdin"], NEW_KEY,
       call => call.method === "DELETE" ? Response.json({ error: NEW_KEY }, { status: 500 }) : undefined)).toBe(1);
     expect(saved("ark").apiKey).toBe(NEW_KEY);
-    expect(printed()).toContain("ocx account remove ark");
+    expect(printed()).toContain("the previous key is still stored");
+    expect(printed()).toContain("ocx account list ark");
+    expect(printed()).not.toContain(NEW_KEY);
+  });
+
+  test("keys kept in the OS keychain are switched and replaced by their stored rows", async () => {
+    const items = new Map<string, string>();
+    setProviderKeychainEntryFactoryForTests((_service, account) => ({
+      getPassword: () => items.get(account) ?? null,
+      setPassword: value => { items.set(account, value); },
+      deletePassword: () => items.delete(account),
+    }));
+    try {
+      await add(NEW_KEY);
+      await add(OLD_KEY);
+      expect((await manage("http://127.0.0.1:10100/api/providers/keychain", { method: "POST", body: JSON.stringify({ name: "ark", action: "store" }) })).status).toBe(200);
+      expect(JSON.stringify(saved("ark"))).not.toContain(NEW_KEY);
+
+      expect(await edit(["ark", "--api-key-stdin", "--json"], NEW_KEY)).toBe(0);
+      expect(calls.map(call => call.method)).toEqual(["GET", "POST", "GET", "PUT", "GET", "DELETE", "GET"]);
+      expect(jsonOutput()).toMatchObject({ success: true, active: true, previousKeyRemoved: true });
+      // The active key is the stored reference again, so the plaintext does not stay in the config.
+      expect(keyIds()).toHaveLength(1);
+      expect(saved("ark").apiKey).toBe(keyIds()[0]!.key);
+      expect(JSON.stringify(saved("ark"))).not.toContain(NEW_KEY);
+
+      expect(await edit(["ark", "--api-key-stdin", "--json"], "synthetic-third-key")).toBe(0);
+      expect(keyIds().map(entry => entry.key)).toEqual(["synthetic-third-key"]);
+    } finally { setProviderKeychainEntryFactoryForTests(null); }
+  });
+
+  test("an old key the target cannot identify is reported, never called replaced", async () => {
+    await add("synthetic-spare-key");
+    live.providers.ark!.apiKey = "synthetic-unlisted-key";
+    saveConfig(live);
+    expect(await edit(["ark", "--api-key-stdin", "--json"], NEW_KEY)).toBe(1);
+    expect(saved("ark").apiKey).toBe(NEW_KEY);
+    expect(jsonOutput()).toMatchObject({ success: false, active: true, previousKeyId: null, problem: "previous_unknown" });
+  });
+
+  test("a failed confirming read keeps the old key and still prints a result", async () => {
+    expect(await edit(["ark", "--api-key-stdin", "--json"], NEW_KEY,
+      call => call.method === "GET" && calls.length > 1 ? Response.json({}, { status: 500 }) : undefined)).toBe(1);
+    expect(calls.map(call => call.method)).toEqual(["GET", "POST", "GET"]);
+    expect(keyIds().map(entry => entry.key)).toEqual([OLD_KEY, NEW_KEY]);
+    expect(jsonOutput()).toMatchObject({ success: false, active: null, previousKeyRemoved: false, problem: "active_unknown" });
+  });
+
+  test("a key chosen by someone else before the removal is not reported as the new one", async () => {
+    const { id } = await (await add("synthetic-spare-key")).json() as { id: string };
+    await add(OLD_KEY);
+    expect(await edit(["ark", "--api-key-stdin", "--json"], NEW_KEY, call => {
+      if (call.method === "DELETE") live.providers.ark!.apiKey = live.providers.ark!.apiKeyPool!.find(entry => entry.id === id)!.key;
+      if (call.method === "DELETE") saveConfig(live);
+      return undefined;
+    })).toBe(1);
+    expect(jsonOutput()).toMatchObject({ success: false, active: false, problem: "not_active" });
+  });
+
+  test.each([
+    [`--api-key-stdin=${NEW_KEY}`, "edit", "ark"], ["add", "ark", `--api-key-stdin=${NEW_KEY}`], ["add", "ark", "--api-key-stdin", NEW_KEY],
+    ["test", "ark", `--api-key-stdin=${NEW_KEY}`], ["test", "ark", "--api-key-stdin", NEW_KEY], ["show", "ark", `--api-key-stdin=${NEW_KEY}`],
+    ["set-default", "ark", "--live", `--api-key-stdin=${NEW_KEY}`], ["pacing", "ark", `--api-key-stdin=${NEW_KEY}`],
+  ])("another provider command never prints a key attached to the flag: %#", async (...argv) => {
+    const exitCode = process.exitCode;
+    const exit = spyOn(process, "exit").mockImplementation((() => { throw new Error("exit"); }) as never);
+    try { await handleProviderCommand(argv, deps("")).catch(() => {}); }
+    finally { exit.mockRestore(); process.exitCode = exitCode ?? 0; }
+    expect(errors).toHaveBeenCalled();
+    expect(calls).toEqual([]);
     expect(printed()).not.toContain(NEW_KEY);
   });
 
@@ -230,7 +301,9 @@ describe("provider edit --api-key-stdin", () => {
     expect(printed()).not.toContain(NEW_KEY);
   });
 
-  test.each([["empty", ""], ["blank", " \n"], ["two lines", `${NEW_KEY}\nsecond`], ["too long", "k".repeat(64 * 1024 + 1)]])(
+  test.each([["empty", ""], ["blank", " \n"], ["two lines", `${NEW_KEY}\nsecond`],
+    ["an environment reference", "${UNSET_VAR}"], ["a short environment reference", "$UNSET_VAR"], ["a keychain reference", "keychain:ark"],
+    ["two credential documents", '{"type":"service_account"}\n{"type":"service_account"}'], ["too long", "k".repeat(64 * 1024 + 1)]])(
     "unusable input sends nothing: %s", async (_name, stdin) => {
       expect(await edit(["ark", "--api-key-stdin"], stdin)).toBe(2);
       expect(calls).toEqual([]);

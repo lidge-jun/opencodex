@@ -192,9 +192,10 @@ uncertain; read back first and preserve the reported limitations.
 {"success":true,"name":"example","keyId":"1a2b3c4d","active":true,"previousKeyId":"5e6f7a8b","previousKeyRemoved":true}
 ```
 
-`previousKeyId: null` means there was no other active key. `success: false` exits 1. Then `active: false`
-means the old key was kept, and `active: true` means the old key is still stored and needs
-`ocx account remove`.
+`previousKeyId: null` on success means there was no other active key. `success: false` exits 1 and adds
+`problem`, one of `key_paused`, `not_active`, `active_unknown`, `previous_unknown` or
+`previous_not_removed`. `active` is `null` when the proxy did not confirm it. Read the stored keys with
+`ocx account list <name>` before you tell the user that an old key is gone.
 
 ## Provider write receipts
 

@@ -344,6 +344,7 @@ State-changing: yes. JSON mode: `payload`.
 | PATCH | `/api/providers` |
 | GET | `/api/providers/keys` |
 | POST | `/api/providers/keys` |
+| PUT | `/api/providers/keys/active` |
 | DELETE | `/api/providers/keys` |
 
 | Flag | Value | Meaning |
@@ -385,8 +386,8 @@ State-changing: yes. JSON mode: `payload`.
 
 - At least one edit is required; only supplied fields are patched. update is an existing alias. Use provider show only for local state, not as proof of the live write.
 - Management errors use safe fixed provider diagnostics; catalog failures retain the saved receipt and a nonzero exit.
-- A value the CLI or the target refuses exits 2 and saves nothing.
-- --api-key-stdin uses the key pool endpoints. It activates the new key, confirms that, then removes the key that was active before; other pool keys stay. If either last step fails it exits 1 and the JSON result has success:false.
+- A field value the CLI or the target refuses exits 2 and saves nothing.
+- --api-key-stdin uses the key pool endpoints. It activates the new key, confirms that, then removes the key that was active before; other pool keys stay. If a step after storing the key does not finish, it exits 1 and the JSON result has success:false with a problem code. It refuses environment and keychain references; use account add-key for those.
 
 ### `ocx provider test`
 

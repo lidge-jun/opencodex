@@ -281,6 +281,13 @@ describe("dashboard settings fields have a CLI option or a dated follow-up", () 
     expect(await sentKeys(entry, entry.via?.endpoint ?? endpoint)).toContain(entry.via?.field ?? field);
   });
 
+  test("only the field the endpoint is proven to refuse goes through another route", () => {
+    // A new entry needs its own proof that the tracked endpoint refuses the field, as apiKey has in cli-provider-edit-fields.test.ts.
+    const rerouted = Object.entries(COVERED).flatMap(([endpoint, rows]) =>
+      Object.entries(rows).filter(([, entry]) => entry.via).map(([field]) => `${endpoint} ${field}`));
+    expect(rerouted).toEqual([`${PROVIDERS} apiKey`]);
+  });
+
   test("the ledger has no row the tables lack, and names every route it owns", () => {
     const rows = [...ledger.matchAll(/^\| `((?:PUT|PATCH) \/api\/[^`]+)` \| `([A-Za-z0-9]+)` \|/gm)].map(match => `${match[1]} ${match[2]}`);
     const expected = Object.entries(OWED).flatMap(([endpoint, fields]) => Object.keys(fields).map(field => `${endpoint} ${field}`));

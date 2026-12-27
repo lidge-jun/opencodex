@@ -290,7 +290,8 @@ printf '%s' "$NEW_KEY" | ocx provider edit ark --api-key-stdin --json
 The key is read only from piped stdin, so it does not appear in shell history or the process list.
 The flag cannot be combined with other edits. The command activates the new key, checks that it is
 active, and then deletes the key it replaced. Other keys in the pool stay. To keep the old key as well,
-use `ocx account add-key` instead.
+use `ocx account add-key` instead. Use that command for an environment reference such as `${MY_KEY}` too.
+If the old key was kept in the OS keychain, its keychain item is not deleted.
 
 The JSON result contains key IDs and never a key.
 
@@ -298,10 +299,16 @@ The JSON result contains key IDs and never a key.
 {"success":true,"name":"ark","keyId":"1a2b3c4d","active":true,"previousKeyId":"5e6f7a8b","previousKeyRemoved":true}
 ```
 
-`success: false` with exit code 1 means one step did not finish. With `active: false`, the new key was
-stored but not activated, usually because the same key is already in the pool and paused, and the old
-key was kept. With `previousKeyRemoved: false` and `active: true`, the new key works but the old one is
-still stored. Remove it with `ocx account remove`.
+`success: false` with exit code 1 means the new key was stored but a later step did not finish. The
+`problem` field says which one, and `ocx account list <name>` shows the stored keys.
+
+| `problem` | Meaning |
+| --- | --- |
+| `key_paused` | The same key is already stored and paused. It was not activated and the old key was kept. |
+| `not_active` | Another key is active, for example because someone else changed it at the same time. |
+| `active_unknown` | The proxy did not confirm which key is active. `active` is `null`. |
+| `previous_unknown` | The new key is active, but the proxy could not say which key it replaced, so no old key was removed. |
+| `previous_not_removed` | The new key is active, but the old one is still stored. Remove it with `ocx account remove`. |
 
 ### Transport settings and request pacing
 

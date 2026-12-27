@@ -10,6 +10,19 @@ export const API_KEY_STDIN_FLAG = "--api-key-stdin";
 /** Room for a pasted Google service account document, which the key endpoint also accepts. */
 const MAX_KEY_BYTES = 64 * 1024;
 const KEYS_PATH = "/api/providers/keys";
+/** Environment, keychain and stored-credential references, which the proxy resolves when it sends. */
+const REFERENCE = /^(?:\$|keychain:|gcp-sa:)/;
+
+interface KeyList { activeId: string | null; enabled: ReadonlySet<string>; paused: ReadonlySet<string> }
+
+/** Why a run exits 1. The text says what is saved now and what to do next. */
+const PROBLEMS = {
+  key_paused: "The same key is already stored and paused, so it was not activated and the previous key was kept.",
+  not_active: "Another key is active now. It may have been changed at the same time.",
+  active_unknown: "The new key is stored, but the target did not confirm which key is active.",
+  previous_unknown: "The target could not say which key was active before, so no old key was removed.",
+  previous_not_removed: "The new key is active, but the previous key is still stored.",
+} as const;
 
 /** True when any spelling of the option is present, so its arguments never reach an echoing parser. */
 export function wantsProviderKeyReplacement(argv: readonly string[]): boolean {
@@ -30,9 +43,15 @@ async function readKey(deps: RuntimeApiDeps): Promise<string> {
     try { key = new TextDecoder("utf-8", { fatal: true }).decode(bytes).trim(); }
     catch { throw new CliUsageError("API key input must be valid UTF-8"); }
     if (!key) throw new CliUsageError("API key input was empty");
-    // Only a credential document may span lines. Anything else would be two values pasted together.
-    if (!key.startsWith("{") && /[\x00-\x1f\x7f]/.test(key)) {
+    if (key.startsWith("{")) {
+      // The endpoint splits several credential documents into several keys, and then "the" new key is ambiguous.
+      try { JSON.parse(key); }
+      catch { throw new CliUsageError("Credential JSON must be one complete document"); }
+    } else if (/[\x00-\x1f\x7f]/.test(key)) {
       throw new CliUsageError("API key input must be a single line without control characters");
+    } else if (REFERENCE.test(key)) {
+      // A reference that does not resolve would be stored and activated, and then the working key deleted.
+      throw new CliUsageError("API key input must be the key itself. Add a reference with ocx account add-key, which keeps the current key");
     }
     return key;
   } finally {
@@ -52,10 +71,19 @@ function keyId(value: unknown, key: string): string {
   return value;
 }
 
+function keyList(value: unknown, key: string): KeyList {
+  const active = field(value, "activeId"), rows = field(value, "keys");
+  if (!Array.isArray(rows)) throw new Error("Invalid API key response");
+  const ids = (paused: boolean) => new Set(rows
+    .filter(row => (field(row, "disabled") === true) === paused).map(row => keyId(field(row, "id"), key)));
+  return { activeId: active === null ? null : keyId(active, key), enabled: ids(false), paused: ids(true) };
+}
+
 /**
- * The provider PATCH refuses keys, so this uses the key pool endpoints. Adding a key activates it,
- * except when the same key is already stored and paused. The previous key is therefore removed only
- * after a second read shows the new one active. Other keys in the pool are left alone.
+ * The provider PATCH refuses keys, so this uses the key pool endpoints. Adding a key usually activates
+ * it, but not when the same key is already stored and paused, or stored as a keychain reference. The
+ * stored row is therefore activated by id when needed, and the previous key is removed only after a
+ * read shows the new one active. A last read covers a change made in between. Other keys stay.
  */
 export async function replaceProviderKey(argv: readonly string[], deps: RuntimeApiDeps): Promise<number> {
   const args = [...argv];
@@ -72,38 +100,53 @@ export async function replaceProviderKey(argv: readonly string[], deps: RuntimeA
   if (!name || !isValidProviderName(name)) throw new CliUsageError("A valid provider name is required");
   const key = await readKey(deps);
   const pinned = { ...deps, baseUrl: await runtimeBaseUrl(deps) };
+  const send = (method: string, path: string, body?: unknown) => runtimeRequest(path, {
+    method, redirect: "error", ...(body === undefined ? {} : { body: serializeManagementJson(body) }),
+  }, pinned);
   const query = `?name=${encodeURIComponent(name)}`;
-  const activeKey = async (): Promise<string | null> => {
-    const active = field(await runtimeRequest(`${KEYS_PATH}${query}`, { redirect: "error" }, pinned), "activeId");
-    return active === null ? null : keyId(active, key);
-  };
+  const read = async () => keyList(await send("GET", `${KEYS_PATH}${query}`), key);
+  /** After the first write, a failed read is a result to report instead of an error. */
+  const readBack = () => read().catch(() => null);
 
-  const previous = await activeKey();
+  const before = await read();
   let added: unknown;
   try {
-    added = await runtimeRequest(KEYS_PATH, { method: "POST", redirect: "error", body: serializeManagementJson({ name, key }) }, pinned);
+    added = await send("POST", KEYS_PATH, { name, key });
   } catch (error) {
     if (!(error instanceof RuntimeApiError) || error.status !== 400) throw error;
-    throw new CliUsageError("The target refused this key and saved nothing. Check the key, and that the provider uses API-key authentication");
+    throw new CliUsageError(`The target refused this key. Check the key, and that the provider uses API-key authentication. Then check the stored keys with: ocx account list ${name}`);
   }
   const id = keyId(field(added, "id"), key);
-  const active = await activeKey() === id;
-  const replaced = previous !== null && previous !== id ? previous : null;
+  let now = await readBack();
+  if (now && now.activeId !== id && now.enabled.has(id)) {
+    try { await send("PUT", `${KEYS_PATH}/active`, { name, id }); } catch { /* The next read decides. */ }
+    now = await readBack();
+  }
+  const previous = before.activeId === id ? null : before.activeId;
   let removed = false;
-  if (active && replaced !== null) {
+  if (now?.activeId === id && previous !== null) {
     try {
-      await runtimeRequest(`${KEYS_PATH}${query}&id=${encodeURIComponent(replaced)}`, { method: "DELETE", redirect: "error" }, pinned);
+      await send("DELETE", `${KEYS_PATH}${query}&id=${encodeURIComponent(previous)}`);
       removed = true;
     } catch (error) {
-      // Already gone is the outcome this step wants. Anything else is reported as a partial result.
+      // Already gone is the outcome this step wants.
       removed = error instanceof RuntimeApiError && error.status === 404;
     }
+    now = await readBack();
   }
-  const complete = active && (replaced === null || removed);
-  printData({ success: complete, name, keyId: id, active, previousKeyId: replaced, previousKeyRemoved: removed }, wantsJson, [
-    active ? `${name}: API key ${id} is active.` : `${name}: API key ${id} is stored but not active, so the previous key was kept. It may be paused.`,
-    ...(removed ? [`Removed the previous key ${replaced}.`] : []),
-    ...(active && !complete ? [`The previous key ${replaced} is still stored. Remove it with: ocx account remove ${name} ${replaced} --yes`] : []),
+
+  const active = now === null || (now.activeId === null && !now.paused.has(id)) ? null : now.activeId === id;
+  const problem: keyof typeof PROBLEMS | null = active === null ? "active_unknown"
+    : !active ? (now!.paused.has(id) ? "key_paused" : "not_active")
+      : before.activeId === null && [...before.enabled].some(other => other !== id) ? "previous_unknown"
+        : previous !== null && !removed ? "previous_not_removed" : null;
+  printData({
+    success: problem === null, name, keyId: id, active, previousKeyId: previous, previousKeyRemoved: removed,
+    ...(problem ? { problem } : {}),
+  }, wantsJson, [
+    active ? `${name}: API key ${id} is active.` : `${name}: API key ${id} is stored.`,
+    ...(removed ? [`Removed the previous key ${previous}.`] : []),
+    ...(problem ? [PROBLEMS[problem], `Check the stored keys with: ocx account list ${name}`] : []),
   ]);
-  return complete ? 0 : 1;
+  return problem === null ? 0 : 1;
 }
