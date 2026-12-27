@@ -81,6 +81,14 @@ const COVERED: Readonly<Record<string, Readonly<Record<string, Covered>>>> = {
     ultraFastTier: system("--ultra-fast-tier", "on"),
     ultraFastAccountIds: system("--ultra-fast-accounts", "all"),
     fastRows: system("--fast-rows", "on"),
+    replayRefusalRetryable: system("--replay-refusal-retryable", "on"),
+    autoSpeed: system("--auto-speed", "on"),
+    codexMainAccountHardLockFallback: system("--main-account-hard-lock-fallback-model", "p/a"),
+    compactionAdditionalInstructions: system("--compaction-instructions", "text"),
+    compactionRecovery: { command: "system settings", option: "--compaction-recovery", argv: ["--compaction-recovery", "on", "--compaction-recovery-model", "p/a", "--json"] },
+    expectedCompactionRecoveryRevision: { command: "system settings", option: "--expected-revision",
+      argv: ["--compaction-recovery", "clear", "--expected-revision", "r1", "--json"] },
+    reasoningRetention: system("--reasoning-retention", "on"),
     codexQuotaAutoRefresh: { command: "account quota-activation", option: "--window", argv: ["openai", "a", "--window", "weekly", "on", "--json"] },
     memoryModels: { command: "agent memory-models set", option: "--extract-model", argv: ["--extract-model", "p/a", "--json"] },
     compactionRouting: { command: "agent compaction-routing set", option: "--model", argv: ["--model", "p/a", "--json"] },
@@ -125,15 +133,7 @@ const COVERED: Readonly<Record<string, Readonly<Record<string, Covered>>>> = {
 const owed = (topic: string, more: Partial<Owed> = {}): Owed => ({ topic, since: "2026-12-27", ...more });
 
 const OWED: Readonly<Record<string, Readonly<Record<string, Owed>>>> = {
-  [SETTINGS]: {
-    replayRefusalRetryable: owed("runtime settings"),
-    autoSpeed: owed("runtime settings"),
-    codexMainAccountHardLockFallback: owed("main account protection"),
-    compactionAdditionalInstructions: owed("compaction and retention"),
-    compactionRecovery: owed("compaction and retention"),
-    expectedCompactionRecoveryRevision: owed("compaction and retention"),
-    reasoningRetention: owed("compaction and retention"),
-  },
+  [SETTINGS]: {},
   [PROVIDERS]: {},
 };
 
@@ -211,7 +211,9 @@ afterAll(() => { for (const server of servers) server.stop(true); });
 /** A loopback proxy stand-in that records bodies and echoes writes, so confirming reads see them. */
 function recorder(): Runtime & { bodies: Array<{ key: string; body: Record<string, unknown> }> } {
   const bodies: Array<{ key: string; body: Record<string, unknown> }> = [];
-  const state: Record<string, unknown> = {};
+  // Partial edits read these blocks first, as the proxy reports them when nothing is stored.
+  const state: Record<string, unknown> = { codexMainAccountHardLockFallback: null, compactionRecovery: null,
+    compactionRecoveryRevision: "r1", reasoningRetention: null };
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,

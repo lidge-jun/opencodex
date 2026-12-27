@@ -2,7 +2,9 @@
   "version": 2,
   "sizeBudgetLines": 600,
   "generatedPaths": [
-    "gui/dist"
+    "gui/dist",
+    "native/native-set.json",
+    "native/ocx_core.wasm"
   ],
   "absentPaths": [
     {

@@ -4095,6 +4095,7 @@
 1	a resolved owner whose resumed cleanup ends uncertain is unresolved again and keeps its link suspended
 1	a resolved unknown revoke whose cleanup then finishes on repeat settles committed without its resolution
 1	a response id cannot be overwritten by another owner
+1	a response that does not confirm the value stays unverified
 1	a response timeout or a mixed reset and connect timeout provides no bind evidence
 4	a response with %s is rejected
 1	a restart is asked for only after this process changed the profile, never after a plain opencodex restart
@@ -5286,6 +5287,7 @@
 1	an untracked installer is fenced before it can start
 2	an untyped guard returning %p cannot authorize commit
 1	an untyped replay terminal supersedes provisional typed evidence and then stays terminal
+1	an unusable answer or argument is not reported as zero retries
 1	an unusable key file fails closed instead of minting a process-local key
 1	an unused PID releases only an owner of this PID space
 1	an unverified adopted tunnel is watched without ever receiving the link key
@@ -8194,6 +8196,7 @@
 1	no command is printed for a path a shell could read differently
 1	no compatible candidate leaves the pin untouched
 1	no cooled account sends nothing
+1	no counters is a normal answer
 1	no exclusions is byte-identical to the old writer
 1	no file doubles quotation marks for PowerShell by hand
 1	no handler reads its request with req.json() or another reader that has no limit
@@ -8902,6 +8905,7 @@
 1	principal and thread tuple encoding is unambiguous
 1	principals bind the admission kind, key id and the exact presented secret
 1	print keeps a row that starts with blanks and leaves only the filler out
+1	prints each writer and code, or the counters as JSON
 2	prior installer marker refuses and remains untouched: %j
 1	priority before routing initialization selects the top tier
 1	priority survives fresh routing state without inventing a manual choice
@@ -26576,9 +26580,11 @@
 1	replaces the live one in a home on the formats of that time
 1	replaces the live one in a home without a manifest
 # a package with an update contract
+1	is not refused for a store added later that is still at format 1
 1	is not refused for data it may recreate or a lock it does not use
 1	is refused for a newer format even when an older reader could use it
 1	is refused for a store only a newer build knew
+1	is refused for a store only a newer build knew once that store is past format 1
 1	is refused when a lock it does use has a newer format
 1	is refused when it does not know a store that holds data
 1	is refused when it no longer reads the older format of the home
@@ -34299,6 +34305,11 @@
 1	multimodal instructions and external task envelopes reset an exhausted task without turn metadata
 1	newest original task stays stable across changing checkpoint text; refusal is nonreplayable
 1	off by default; valid config roundtrips and malformed optional blocks degrade alone
+# compaction recovery writes are conditional
+1	a partial edit reads the block, sends its revision and reports the new one
+1	a proxy that reports no revision is never written to
+1	a save between the read and the write survives, and none of the command's fields are written
+1	an outdated explicit revision is refused before any write
 # compaction routing policy identity
 1	fails closed for a selector that only resolves through the default provider
 1	retains identity for a concrete fast selector on the target provider
@@ -41414,6 +41425,9 @@
 1	detectGrokCliToken returns null when auth.json is absent
 1	parseClaudeOauthPayload coerces a non-finite expiresAt to unknown (0)
 1	parseClaudeOauthPayload coerces a string expiresAt to unknown (0) instead of NaN
+# invalid input exits 2 without a write
+3	%j needs a part that is not stored
+29	%s %s
 # invalid ready matrices never invoke findLive/probe (P1 counters)
 1	every invalid matrix returns exit code 64 (pure parser, no I/O)
 1	valid counterpart reaches runReady and calls find/probe exactly once (single probe)
@@ -43001,6 +43015,11 @@
 1	leaves unrelated commands alone
 1	refuses every mutating launchctl and systemctl call while armed
 1	still allows observation, which is what the diagnostics need
+# live settings write the running proxy's configuration
+1	Auto speed keeps the parts that were not named
+1	reasoning retention keeps limits across a switch change and clears each one
+1	replay refusal retry and compaction instructions save without a preliminary read
+1	the lock fallback pauses, edits and clears without losing other parts
 # live sideband close %s
 2	preserves a graceful close and cancels forced termination
 2	terminates a silent peer before releasing its lease
@@ -47430,6 +47449,17 @@
 1	registry seed does NOT leak into a provider whose transport diverges from its namesake
 1	registry seed syncs into a stale saved config when the transport matches
 1	sparse canonical native custom rows inherit native metadata without leaking to gateways
+# ocx models acknowledge
+8	%j is a usage error before any request
+1	--provider clears that provider and then has nothing left to send
+1	a failed catalog refresh exits 1, and a machine without a catalog exits 0
+1	a model outside the recent arrivals is refused without a write
+1	a provider removed before the read-back has nothing left, so the write counts as confirmed
+1	an accepted write the list does not confirm exits 1
+2	an incomplete catalog refresh %j clears the arrival, says so and exits 1
+1	an unknown provider is refused, and a known one without arrivals has nothing to do
+1	arrivals left behind by a removed provider can still be cleared
+1	clears only the named arrivals, including ids that contain a slash
 # ocx models add --reasoning-efforts parsing
 1	"-" omits the field (inherit) exactly like the API null-clear
 3	%s is not a level: it is rejected and named
@@ -61380,6 +61410,14 @@
 1	a revision-only change requires fresh approval even when the owner is unchanged
 1	a revocation during the internal retry invalidates the approval
 1	managing CLI compatibility is re-observed immediately before the grant
+# the core module is approved by digest and build
+1	a different ABI number is refused before the module is compiled
+1	a manifest and module that match each other but belong to another build are refused
+1	a missing and a truncated module are refused
+1	a working module from another build is refused although its ABI and size match
+1	bytes and paths from outside the package need this build's digest too
+1	the module file is read once and the checked buffer is what runs
+1	the packaged module of this build loads without a configured path
 # the counters and the 503 sequence
 1	each 503 while the tunnel reconnects counts as tunnel_connecting_timeout
 # the credential a loopback-bind self-fetch presents
@@ -61697,7 +61735,9 @@
 1	it outlasts the longest admitted flight plus both quota legs
 # the limits of a package from before the contract
 1	it is refused for a format older than its readers accept
+1	it is refused for a store it never knew once that store is past format 1
 1	it is refused once the home holds a store it never knew, also at format 1
+1	it replaces the live one while every store added later is at format 1
 # the lines for a person
 1	an old report says so, and a status without limits is named
 1	each window with what is left
@@ -61747,6 +61787,31 @@
 1	is only reachable through the ci filter
 1	is published as a changes output
 1	lists exactly the surfaces the native-gated jobs build
+# the native set at startup
+1	a damaged optional program leaves the core module in use
+1	a file installed as a link is accepted by its digest alone
+1	a manifest cannot pass by leaving the core module out or calling it optional
+1	a required program for another target fails the set in strict mode only
+1	a source checkout is silent, and a released package without its manifest is not
+1	a standalone binary has no native set and opens no file to look for one
+1	an optional program for another CPU or operating system is disabled on its own
+1	starting a server's background work checks the set
+1	the host picks its own file when an artifact ships for several targets, whatever its name
+# the native set generator
+1	a missing required artifact fails and a missing optional one is left out
+1	a module and manifest replaced together no longer match the generated digest
+1	a packed tree must list and match everything it ships
+1	a packed tree with a link is refused
+1	the command binds the checkout's commit, loads the module and leaves no manifest after a failure
+1	what it records is what the runtime accepts
+# the native set in a release
+1	npm packs the git-ignored set, and the workflow step accepts only an intact tarball
+1	package-npm builds the module and its manifest from the selected source before packing
+1	publication waits for the check of the packed set
+1	the npm package lists the manifest and every artifact
+# the native set manifest
+1	fields that this release does not know are ignored
+1	incomplete, ambiguous and escaping manifests are refused
 # the native-gated jobs
 5	`${scenario.name} selects macOS=${scenario.macos} desktop-shell=${scenario.desktopShell}`
 1	keep macOS off pull requests and leave desktop-shell on the native filter
@@ -62088,6 +62153,7 @@
 1	a full pass is reported for every check and scenario
 1	a process the harness leaves behind cannot write to the log
 1	each failure fails the script and still leaves the whole report
+1	neither the script nor the harness follows a GIT_DIR to another repository
 1	the runner reads no workflow command from what the harness prints
 1	wrong arguments run nothing
 # the seam (src/server/link-turn.ts)

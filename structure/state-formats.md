@@ -77,7 +77,8 @@ these cases.
 
 - A recorded format is outside the range the package reads. `minReader` is not consulted, because the
   package would also write the store.
-- The package does not list an `authoritative` or `credential` store that the manifest records.
+- The package does not list an `authoritative` or `credential` store that the manifest records, and the
+  store is past format 1 or belongs to the fixed record described below.
 - The contract is damaged, has a later `schema` or names another version than `package.json`.
 - The manifest is damaged, unreadable or has a later `schema`. A manifest without one of the stores that
   every build records counts as damaged. The next start repairs a damaged one, except for a bad row of a
@@ -88,8 +89,13 @@ package does not list. For the stores in the fixed record below, the kind comes 
 not from the manifest. `src/update/pre-contract-stores.mjs` is a fixed record of the stores and formats of
 the last builds without a contract. A package without a contract is taken to know and read exactly
 those, and a home without a manifest is taken to hold them. That includes a connected client, because
-its home gets no manifest. A new authoritative or credential store therefore ends downgrades to
-packages that do not know it, also at format 1.
+its home gets no manifest.
+
+A store added after that record does not stop a downgrade while it is at format 1. An older package
+never opens the file, and the manifest lists every store of the table, whether or not the home has the
+file. If an older build must not ignore a new store, its owner checks the file before a downgrade, as
+`src/link/child-replant.ts` does for linked Children when an update passes `--allow-downgrade`. A store
+that starts at format 2 makes the npm updater refuse such a package, but not the other installers.
 
 Two rules for the table follow from this. The row of a released store stays even when its feature is
 removed, and `oldestReadable` rises only when an update from the older format may be refused.

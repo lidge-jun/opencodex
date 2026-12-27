@@ -425,7 +425,7 @@ copies those same pinned assets into Tauri resources. The loader and packaged-ap
 `src/lib/standalone.ts` recognizes Bun's file-URL virtual roots after one URL decode, including Windows `%7EBUN`, and resolves runtime assets beside the real executable. Invalid/non-file URLs and double-encoded markers remain source paths; `tests/lib/standalone.test.ts` and `tests/service/standalone-service.test.ts` cover this distinction.
 
 The old `dev-version-bump.yml` pre-move is a legacy manual tool and is not required by the new
-source-selection path. The release workflow remains subject to the unresolved cutover gates above.
+source-selection path. The release workflow remains subject to the unresolved cutover gates above. The npm package also carries a [native set](../ocx-wasm-bridge.md#release-steps) that `verify-release` checks.
 
 ### History reconciliation
 
