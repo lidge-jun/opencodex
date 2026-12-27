@@ -1148,9 +1148,9 @@ async function withClientLocksCreatingDirectory(
           io.mkdirp(directory);
         } catch (error) {
           // The write may go to a store elsewhere, so go on. One that does need this directory would be unlocked:
-          // it gets this same error from its commit, even when a later attempt could succeed.
+          // it gets this same error from its commit, even when a later attempt could succeed or the target moved.
           frozen.io = { ...io, mkdirp: path => {
-            if (path === directory && io.statKind(path) === "missing") throw error;
+            if (path === dirname(target()) && io.statKind(path) === "missing") throw error;
             io.mkdirp(path);
           } };
         }

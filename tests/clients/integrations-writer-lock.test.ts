@@ -436,6 +436,28 @@ describe("the files a mutation locks", () => {
     expect((await applyIntegrationCoordinated(input("pi"))).ok).toBe(true);
   });
 
+  test("ZCode does not create a moved data root without the lock after a failed creation", async () => {
+    const data = join(home, ".zcode");
+    const moved = join(root, "moved");
+    mkdirSync(data);
+    mkdirSync(join(moved, ".zcode"), { recursive: true });
+    const base = store.io();
+    let attempts = 0;
+    const io = { ...base, mkdirp: (target: string) => {
+      if (++attempts === 1) throw Object.assign(new Error("busy directory"), { code: "EPERM" });
+      base.mkdirp(target);
+    } };
+    const applied = await applyIntegrationCoordinated(input("zcode", { io }), {
+      revalidate: async () => {
+        mkdirSync(join(data, "v2"), { recursive: true });
+        writeFileSync(join(data, "v2", "setting.json"), JSON.stringify({ dataBaseDir: moved }));
+        return null;
+      },
+    });
+    expect(applied).toMatchObject({ ok: false, reason: "write_failed" });
+    expect(existsSync(join(moved, ".zcode", "v2"))).toBe(false);
+  });
+
   test("ZCode locks the data root its settings name when the write happens", async () => {
     const first = install("zcode");
     const moved = join(root, "moved");

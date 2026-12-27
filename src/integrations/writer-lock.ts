@@ -333,7 +333,7 @@ async function acquireLock(lockPath: string, ownerScope: string, seams: Integrat
     if (elapsedMs >= LOCK_DEADLINE_MS) {
       unreleasedTokens.add(record.token);
       // The typed error carries no path to the client. A person clearing a lock by hand needs one.
-console.warn(`[integrations] still locked: ${describeLockFiles(lockPath)}. If no opencodex or client process is writing, delete every file named here.`);
+      console.warn(`[integrations] still locked: ${describeLockFiles(lockPath)}. If no opencodex or client process is writing, delete every file named here.`);
       throw new IntegrationWriterLockBusyError(lockPath);
     }
     const backoffMs = LOCK_DELAYS_MS[Math.min(delayIndex, LOCK_DELAYS_MS.length - 1)]!;

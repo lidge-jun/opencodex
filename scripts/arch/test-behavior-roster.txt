@@ -60761,6 +60761,7 @@
 1	the exporter counts the recorder's cause rather than re-deriving one
 1	the resend verdict is never persisted
 # the files a mutation locks
+1	ZCode does not create a moved data root without the lock after a failed creation
 1	ZCode locks a relocated store even when its own config directory does not exist
 1	ZCode locks its config file too when an empty relocated store sends the write there
 1	ZCode locks the data root its settings name when the write happens
