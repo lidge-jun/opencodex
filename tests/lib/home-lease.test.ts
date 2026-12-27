@@ -12,9 +12,12 @@ import { setPersistedConfigMutationBeforeCommitForTests } from "../../src/config
 import { CONFIG_UNINSTALL_MANIFEST, removeOwnedConfigState } from "../../src/lib/config-ownership";
 import { selfHolderIdentity, startIdentityOf } from "../../src/lib/process-holder.mjs";
 import { saveCredential } from "../../src/oauth/store";
+import { writeStateManifest } from "../../src/state/manifest";
+import { CodexCredentialRefreshLockTimeoutError, getCodexAccountCredential, readCodexAccountRecord, saveCodexAccountCredential, saveCodexAccountCredentialIfGeneration } from "../../src/codex/account-store";
+import { commitWhenUnlocked } from "../../src/codex/rotated-credential-commit";
 import { mintSpendLedgerStorage, SpendLedgerOwnerError, spendLedgerOwnerSnapshot } from "../../src/lib/spend-ledger-owner";
 import { createOwnedFileSpendJournal, resetSharedSpendLedgerForTest, setSpendJournalFaultForTests, sharedSpendLedger } from "../../src/lib/spend-reservation-ledger";
-import { acquireHomeLease, assertWriterEpoch, HomeLeaseError, homeLeaseSnapshot, holdWriterEpoch, setCliHomeLeaseForTests } from "../../src/runtime/home-lease";
+import { acquireHomeLease, assertWriterEpoch, HomeLeaseError, homeLeaseSnapshot, holdWriterEpoch, isWriterSuperseded, setCliHomeLeaseForTests } from "../../src/runtime/home-lease";
 import { claimNextEpoch, fenceSignature, readFence } from "../../src/runtime/writer-epoch";
 import { acquireSpendLedgerServerLifecycle } from "../../src/server/index/spend-ledger-lifecycle";
 import { helperPath } from "../helpers/repo-root";
@@ -118,7 +121,7 @@ describe("server ownership", () => {
     const self = selfHolderIdentity();
     expect(descriptor()).toMatchObject({
       schema: 1, role: "server", engine: "ts", pid: process.pid, startId: self.startTime ?? null, writerEpoch: 1,
-      buildSha: null, stateRead: { config: [1, 1], auth: [1, 1] },
+      buildSha: null, stateRead: { config: [1, 2], auth: [1, 1] },
     });
     expect(String(descriptor().homeId)).toMatch(/^[0-9a-f-]{36}$/);
     expect(homeLeaseSnapshot()).toEqual({ state: "held", writerEpoch: 1, engineSwitchBlocked: null });
@@ -128,6 +131,20 @@ describe("server ownership", () => {
     expect(leaseRow()).toEqual({ writer_epoch: 1, holder: null });
     serverLease();
     expect(descriptor()).toMatchObject({ homeId, writerEpoch: 2 });
+  });
+
+  test("the lease and the state manifest give a home one id, whichever is written first", () => {
+    const manifestId = () => (JSON.parse(readFileSync(join(process.env.OPENCODEX_HOME!, "state-manifest.json"), "utf8")) as { homeId: string }).homeId;
+    const first = acquireSpendLedgerServerLifecycle(home);
+    writeStateManifest({ version: "1.0.0" });
+    expect(manifestId()).toBe(String(descriptor().homeId));
+    first.release();
+
+    process.env.OPENCODEX_HOME = join(root, "older");
+    writeStateManifest({ version: "1.0.0" });
+    const lease = acquireHomeLease({ role: "server" });
+    releases.push(() => lease.release());
+    expect((JSON.parse(readFileSync(join(root, "older", "home-lease.json"), "utf8")) as { homeId: string }).homeId).toBe(manifestId());
   });
 
   test("a second server is refused at once, and succeeds after the first one stops", async () => {
@@ -251,7 +268,7 @@ describe("recovery", () => {
     await other.holding();
     const self = selfHolderIdentity();
     const claim = {
-      schema: 1, homeId: "home", role: "server", engine: "ts", version: "1", buildSha: null, bootId: null, pid: other.child.pid,
+      schema: 1, homeId: "unlocked-home", role: "server", engine: "ts", version: "1", buildSha: null, bootId: null, pid: other.child.pid,
       startId: startIdentityOf(other.child.pid), ownerScope: self.ownerScope, writerEpoch: 7, stateRead: {}, engineSwitchBlocked: "home-lock-unsupported",
     };
     writeFileSync(descriptorPath(), JSON.stringify(claim));
@@ -383,6 +400,39 @@ describe("writer epoch", () => {
     release();
     expect(claimNextEpoch(home, 1, 50)).toBe(2);
     expect(refusal(() => holdWriterEpoch()).code).toBe("HOME_LEASE_STALE_EPOCH");
+  });
+
+  test("a rotated Codex token waiting to be saved ends when the home was taken over", async () => {
+    const credential = (refreshToken: string) => ({ accessToken: "access", refreshToken, expiresAt: Date.now() + 3_600_000, chatgptAccountId: "account" });
+    saveCodexAccountCredential("pool-1", credential("first"));
+    const { generation } = readCodexAccountRecord("pool-1")!;
+    serverLease();
+    raiseFence(2);
+    // The production retry: contention is retried without end, so anything permanent must not look like it.
+    const failure = await commitWhenUnlocked(
+      () => saveCodexAccountCredentialIfGeneration("pool-1", generation, credential("second")),
+      error => error instanceof CodexCredentialRefreshLockTimeoutError,
+      () => {},
+    ).then(() => null, (error: Error) => error);
+    expect(failure).toBeInstanceOf(ConfigMutationLockError);
+    expect(isWriterSuperseded(failure)).toBe(true);
+    expect(getCodexAccountCredential("pool-1")?.refreshToken).toBe("first");
+  });
+
+  test("a takeover while codex-accounts.json is being written stops it before the file is replaced", () => {
+    const credential = (refreshToken: string) => ({ accessToken: "access", refreshToken, expiresAt: Date.now() + 3_600_000, chatgptAccountId: "account" });
+    saveCodexAccountCredential("pool-1", credential("first"));
+    serverLease();
+    const taken = JSON.stringify({ ...descriptor(), engine: "rust", pid: process.pid + 1, writerEpoch: 9 });
+    const write = JSON.stringify;
+    const stringify = spyOn(JSON, "stringify").mockImplementation(((value: unknown, ...rest: never[]) => {
+      const text = write(value, ...rest);
+      if (text?.includes("pool-1") && text.includes("second")) { stringify.mockRestore(); writeFileSync(descriptorPath(), taken); }
+      return text;
+    }) as typeof JSON.stringify);
+    try { expect(isWriterSuperseded(refusal(() => saveCodexAccountCredential("pool-1", credential("second"))))).toBe(true); }
+    finally { stringify.mockRestore(); }
+    expect(getCodexAccountCredential("pool-1")?.refreshToken).toBe("first");
   });
 
   test("a takeover while auth.json is being written stops it before the file is replaced", async () => {

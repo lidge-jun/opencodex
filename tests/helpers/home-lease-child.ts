@@ -47,7 +47,7 @@ try {
     const lease = new Database(join(home, "home-lease.sqlite"), { create: true });
     lease.exec("PRAGMA busy_timeout = 0; PRAGMA journal_mode = DELETE; BEGIN EXCLUSIVE");
     writeFileSync(join(home, "home-lease.json"), JSON.stringify({
-      schema: 1, homeId: "home", role: "server", engine: "rust", version: "3.0.0", buildSha: "abc", bootId: null,
+      schema: 1, homeId: "other-engine-home", role: "server", engine: "rust", version: "3.0.0", buildSha: "abc", bootId: null,
       pid: process.pid, startId: null, writerEpoch: 41, stateRead: {},
     }));
     hold();

@@ -17,6 +17,7 @@ import { chmodIfDrifted, getConfigDir } from "../config/paths";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { assertPrivateSqliteEntryOrMissing, assertPrivateSqliteSidecars, preparePrivateSqliteDatabase, SQLITE_SIDECAR_SUFFIXES } from "../lib/private-sqlite-path";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
+import { isHomeId, readManifestHomeId } from "../state/home-id";
 import {
   currentHolder, describeHolder, descriptorSignature, HOME_LEASE_DESCRIPTOR_FILENAME, HOME_LEASE_DESCRIPTOR_TEMP_FILENAME,
   HOME_LOCK_UNSUPPORTED, isWriterEpoch, observeHolder, parseHolder, readHomeLeaseDescriptor, removeHomeLeaseDescriptor,
@@ -60,6 +61,7 @@ interface Home {
 
 interface ActiveLease {
   readonly home: Home;
+  readonly homeId: string;
   readonly holder: HomeLeaseHolder;
   readonly writerEpoch: number;
   /** Null when the filesystem cannot lock. */
@@ -171,7 +173,7 @@ function busyError(home: Home): HomeLeaseError {
 
 interface LeaseRecord { homeId: string; writerEpoch: number; holder: HomeLeaseHolder | null }
 
-function readLeaseRecord(database: Database): LeaseRecord {
+function readLeaseRecord(home: Home, database: Database): LeaseRecord {
   database.exec(`CREATE TABLE IF NOT EXISTS home_lease (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     home_id TEXT NOT NULL, writer_epoch INTEGER NOT NULL, holder TEXT)`);
@@ -182,7 +184,8 @@ function readLeaseRecord(database: Database): LeaseRecord {
     try { holder = parseHolder(JSON.parse(row.holder)); } catch { /* an unreadable record names nobody */ }
   }
   return {
-    homeId: typeof row?.home_id === "string" && row.home_id ? row.home_id : randomUUID(),
+    // The manifest first: a home from before the lease already has its id there.
+    homeId: readManifestHomeId(home.directory) ?? (isHomeId(row?.home_id) ? row.home_id : randomUUID()),
     writerEpoch: isWriterEpoch(row?.writer_epoch) ? row.writer_epoch : 0,
     holder,
   };
@@ -192,7 +195,7 @@ type Claim = { kind: "claimed"; homeId: string; writerEpoch: number } | { kind: 
 
 /** With the lock held: check that the previous holder is gone, raise the epoch, record this process. */
 function claimLease(home: Home, database: Database, holder: HomeLeaseHolder, fenceWaitMs: number): Claim {
-  const previous = readLeaseRecord(database);
+  const previous = readLeaseRecord(home, database);
   // A clean release clears the record and a crash leaves it. When the same process is still running, the
   // free lock proves nothing: this filesystem lost it. A holder that cannot be observed does not block
   // the start, or a home used by a crashed container could never be opened again.
@@ -231,15 +234,16 @@ function claimWithoutLock(home: Home, holder: HomeLeaseHolder): ActiveLease {
   const previous = readHomeLeaseDescriptor(home.directory);
   if (previous && !sameHolder(previous, holder) && observeHolder(previous) === "running") throw busyError(home);
   const writerEpoch = (previous?.writerEpoch ?? 0) + 1;
+  const homeId = readManifestHomeId(home.directory) ?? previous?.homeId ?? randomUUID();
   if (holder.role === "server") {
-    publishDescriptor(home, holder, previous?.homeId ?? randomUUID(), writerEpoch, true);
+    publishDescriptor(home, holder, homeId, writerEpoch, true);
     if (!warnedUnsupported) {
       warnedUnsupported = true;
       console.warn("⚠️  The filesystem holding OPENCODEX_HOME does not support file locks, so OpenCodex cannot stop a second process from writing there.");
       console.warn(`   Run one OpenCodex process per home. Switching engines is blocked for this home (${HOME_LOCK_UNSUPPORTED}).`);
     }
   }
-  return { home, holder, writerEpoch, database: null, references: 1, acceptedEvidence: null, lost: false };
+  return { home, homeId, holder, writerEpoch, database: null, references: 1, acceptedEvidence: null, lost: false };
 }
 
 /** True when waiting cannot help: the descriptor names a server that the OS confirms is running. */
@@ -286,7 +290,7 @@ export function acquireHomeLease(options: { configDir?: string; role: HomeLeaseR
       if (claim.kind === "claimed") {
         publishDescriptor(home, holder, claim.homeId, claim.writerEpoch, false);
         const active: ActiveLease = {
-          home, holder, writerEpoch: claim.writerEpoch, database: attempt.database, references: 1,
+          home, homeId: claim.homeId, holder, writerEpoch: claim.writerEpoch, database: attempt.database, references: 1,
           acceptedEvidence: null, lost: false,
         };
         activeLeases.set(home.key, active);
@@ -369,6 +373,14 @@ function evidenceSignature(home: Home): string | null {
 function staleEpochError(): HomeLeaseError {
   return new HomeLeaseError("HOME_LEASE_STALE_EPOCH",
     "Another OpenCodex process took over this OpenCodex home, so this write was refused. Restart this process before using it again.");
+}
+
+/** Whether a write failed because this process no longer owns the home. Retrying it cannot help. */
+export function isWriterSuperseded(error: unknown): boolean {
+  for (let current = error; current instanceof Error; current = current.cause) {
+    if (current instanceof HomeLeaseError && current.code === "HOME_LEASE_STALE_EPOCH") return true;
+  }
+  return false;
 }
 
 /** `fence`: the published epoch when the caller already read it and holds a lock on it. */
@@ -484,6 +496,11 @@ export function withHomeWriteAuthority<T>(configDir: string, write: () => T): T 
   } finally {
     end();
   }
+}
+
+/** The id of a home this process holds, for the state manifest. */
+export function heldHomeId(configDir = getConfigDir()): string | null {
+  return activeLeases.get(homeAt(configDir).key)?.homeId ?? null;
 }
 
 /** For diagnostics and for a later engine switch, which must refuse a home whose lock cannot be trusted. */

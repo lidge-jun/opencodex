@@ -17,7 +17,8 @@ The single row of its `home_lease` table holds `home_id`, `writer_epoch` and `ho
 
 `home-lease.json` repeats this for people and tools and adds `schema: 1`, `homeId`, `version`,
 `buildSha` (null while builds do not embed their commit) and `stateRead`, the oldest and newest format
-this build reads per store. Readers treat a missing, torn or edited file as an unknown holder. A clean
+this build reads for `config` and `auth`. The newest comes from the [state registry](state-formats.md).
+`homeId` is the id in `state-manifest.json`; whichever file is written second takes it from the other. Readers treat a missing, torn or edited file as an unknown holder. A clean
 release removes it.
 
 ## Two locks for a server
@@ -50,6 +51,8 @@ another process with a higher epoch, refuses the write, and the process stays re
 
 - `src/config/mutation-lock.ts` checks inside the transaction, before the work and before COMMIT.
 - `src/config/persist-unlocked.ts` checks before the rename that publishes `config.json`.
+- `src/codex/account-store.ts` checks before the rename that publishes `codex-accounts.json`. A rotated token
+  that waits for a busy config lock stops waiting once the home was taken over.
 - `src/oauth/store.ts` checks before the write and again before the rename that publishes `auth.json`.
 - `src/lib/spend-ledger-owner.ts` checks on every access to the spend journal, its salt and the affinity store, and again before the rename that ends a journal compaction.
 

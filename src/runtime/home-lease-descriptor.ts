@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { packageVersion } from "../lib/package-version";
 import { observeRecordedHolder, ownerScope, samePidSpace, selfHolderIdentity, startIdentityOf } from "../lib/process-holder.mjs";
 import { renameAtomicFile } from "../lib/windows-atomic-replace";
+import { STATE_STORE_FORMATS } from "../state/formats";
+import { isHomeId } from "../state/home-id";
 
 export const HOME_LEASE_DESCRIPTOR_FILENAME = "home-lease.json";
 /** Only the lock holder writes the descriptor, so one fixed temporary name is enough. */
@@ -44,12 +46,17 @@ export interface HomeLeaseDescriptor extends HomeLeaseHolder {
   readonly engineSwitchBlocked?: typeof HOME_LOCK_UNSUPPORTED;
 }
 
+/** The stores another engine must be able to read before it may take this home over. */
+const SHARED_STORES: readonly string[] = ["config", "auth"];
+
 /**
- * Oldest and newest on-disk format this build reads, per store. Neither file carries a version
- * number yet, so today's layout is format 1. The state registry replaces this table (U-03a).
+ * Oldest and newest on-disk format this build reads, per shared store. The newest is the one it writes
+ * (src/state/formats.ts). Startup migrates every earlier layout of these two files, so the oldest is 1.
  */
 export function supportedStateFormats(): Readonly<Record<string, readonly [number, number]>> {
-  return { config: [1, 1], auth: [1, 1] };
+  return Object.fromEntries(STATE_STORE_FORMATS
+    .filter(({ id }) => SHARED_STORES.includes(id))
+    .map(({ id, format }) => [id, [1, format]] as const));
 }
 
 function currentBootId(): string | null {
@@ -103,7 +110,7 @@ export function readHomeLeaseDescriptor(home: string): HomeLeaseDescriptor | nul
     if (!stat.isFile() || stat.size > DESCRIPTOR_MAX_BYTES) return null;
     const value = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
     const holder = parseHolder(value);
-    if (!holder || value.schema !== 1 || typeof value.homeId !== "string" || !isWriterEpoch(value.writerEpoch)) return null;
+    if (!holder || value.schema !== 1 || !isHomeId(value.homeId) || !isWriterEpoch(value.writerEpoch)) return null;
     return { ...(value as unknown as HomeLeaseDescriptor), ...holder };
   } catch {
     return null;
