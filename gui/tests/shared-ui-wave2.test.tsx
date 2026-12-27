@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Window } from "happy-dom";
-import { act, useState } from "react";
+import { act, useRef, useState } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import type { TFn } from "../src/i18n/shared";
@@ -13,9 +13,14 @@ import { ProviderBadge, ProviderMark } from "../src/components/shared/ProviderBa
 import { SettingRow } from "../src/components/shared/SettingRow";
 import { StatusPill } from "../src/components/shared/StatusPill";
 import { buildModelSelectOptions, withStaleSelectOption } from "../src/components/shared/model-picker-options";
+import { useManagedDialog } from "../src/components/shared/use-managed-dialog";
 import { SidebarNav } from "../src/components/sidebar-nav";
 import { StrategySeg } from "../src/components/combo-workspace-controls";
 import { SuggestionExcludeProviders } from "../src/components/route-board/SuggestionExcludeProviders";
+import SubagentDelegationSection from "../src/components/subagents-workspace/SubagentDelegationSection";
+import SubagentSurfaceWarningModal from "../src/components/SubagentSurfaceWarningModal";
+import PlaintextV2ConsentModal from "../src/components/PlaintextV2ConsentModal";
+import type { UltraModePatch, UltraModeState } from "../src/pages/use-subagent-delegation";
 import { COMBO_STRATEGIES, type ComboStrategy } from "../src/combo-workspace-data";
 
 const GUI_ROOT = join(import.meta.dir, "..");
@@ -163,7 +168,7 @@ describe("Phase 100 Wave 2 shared UI cutover", () => {
     expect(todoBtn.className).toContain("focus-visible:outline-highlight");
   });
 
-  test("⌘K SidebarNav sets aria-expanded dynamically, supports Home/End navigation, and wires Fine-tuning aria-controls", async () => {
+  test("⌘K SidebarNav sets aria-expanded dynamically, navigates with ArrowDown/Up without hijacking Home/End, and wires Fine-tuning aria-controls", async () => {
     await renderNode(
       <SidebarNav
         activeGroupId={null}
@@ -191,14 +196,31 @@ describe("Phase 100 Wave 2 shared UI cutover", () => {
     expect(input.getAttribute("aria-expanded")).toBe("true");
     const options = host.querySelectorAll<HTMLElement>('[role="option"]');
     expect(options.length).toBeGreaterThan(1);
+    expect(document.getElementById(input.getAttribute("aria-activedescendant")!)).toBe(options[0]);
 
     await act(async () => {
-      input.dispatchEvent(new win.KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }) as unknown as Event);
+      input.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }) as unknown as Event);
     });
-    expect(document.getElementById(input.getAttribute("aria-activedescendant")!)).toBe(options[options.length - 1]);
+    expect(document.getElementById(input.getAttribute("aria-activedescendant")!)).toBe(options[1]);
+
+    let endEvent!: KeyboardEvent;
+    await act(async () => {
+      endEvent = new win.KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }) as unknown as KeyboardEvent;
+      input.dispatchEvent(endEvent);
+    });
+    expect(endEvent.defaultPrevented).toBe(false);
+    expect(document.getElementById(input.getAttribute("aria-activedescendant")!)).toBe(options[1]);
+
+    let homeEvent!: KeyboardEvent;
+    await act(async () => {
+      homeEvent = new win.KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }) as unknown as KeyboardEvent;
+      input.dispatchEvent(homeEvent);
+    });
+    expect(homeEvent.defaultPrevented).toBe(false);
+    expect(document.getElementById(input.getAttribute("aria-activedescendant")!)).toBe(options[1]);
 
     await act(async () => {
-      input.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }) as unknown as Event);
+      input.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }) as unknown as Event);
     });
     expect(document.getElementById(input.getAttribute("aria-activedescendant")!)).toBe(options[0]);
   });
@@ -304,5 +326,250 @@ describe("Phase 100 Wave 2 shared UI cutover", () => {
     expect(tile.style.height).toBe("24px");
     expect(tile.style.borderRadius).toBe("6px");
     expect(tile.style.background).not.toBe("transparent");
+  });
+
+  test("SubagentDelegationSection surface radiogroup navigates all 4 modes without firing saves, commits on Space/Enter, and restores focus", async () => {
+    const saves: UltraModePatch[] = [];
+    let finishSave: ((mode: UltraModeState["multiAgentMode"]) => void) | null = null;
+
+    function Harness() {
+      const [mode, setMode] = useState<UltraModeState["multiAgentMode"]>("v1");
+      const [saving, setSaving] = useState(false);
+      const [pending, setPending] = useState<"default" | "v2" | "v2-plaintext" | null>(null);
+
+      const ultraMode: UltraModeState = {
+        loaded: true,
+        enabled: false,
+        multiAgentMode: mode,
+        multiAgentV2Enabled: mode === "v2" || mode === "v2-plaintext",
+        keepNativeChatGptOnV1: false,
+        supportsPlaintextV2Mode: true,
+        plaintextAgentMessagesEnabled: mode === "v2-plaintext",
+        hintText: null,
+        recommendation: null,
+      };
+
+      const startSave = (nextMode: UltraModeState["multiAgentMode"]) => {
+        setSaving(true);
+        // Simulate real browser behavior where disabling a focused radio drops focus to body.
+        (document.activeElement as HTMLElement | null)?.blur?.();
+        finishSave = resolvedMode => {
+          setMode(resolvedMode);
+          setSaving(false);
+        };
+        if (nextMode !== "v1" && nextMode !== "v2") return;
+      };
+
+      return (
+        <>
+          <SubagentDelegationSection
+            apiBase=""
+            model=""
+            effort=""
+            efforts={[]}
+            available={[]}
+            guidanceEnabled={false}
+            syncCodexDefaults={false}
+            saving={false}
+            onSave={() => {}}
+            ultraMode={ultraMode}
+            ultraSaving={saving}
+            onUltraModeSave={patch => {
+              saves.push(patch);
+              if (patch.multiAgentMode === "default" || patch.multiAgentMode === "v2" || patch.multiAgentMode === "v2-plaintext") {
+                setPending(patch.multiAgentMode);
+                return;
+              }
+              if (patch.multiAgentMode === "v1") startSave("v1");
+            }}
+            ultraLoadFailed={false}
+            onUltraModeRetry={() => {}}
+            fallback={[]}
+            fallbackPollMs={15000}
+            fallbackBusy={false}
+            availableModels={[]}
+            onFallbackChange={() => {}}
+            onFallbackPollMsChange={() => {}}
+            onFallbackSave={() => {}}
+          />
+          {pending === "v2-plaintext" && (
+            <PlaintextV2ConsentModal
+              busy={saving}
+              onConfirm={() => { setPending(null); startSave("v2-plaintext"); }}
+              onDismiss={() => setPending(null)}
+            />
+          )}
+          {(pending === "default" || pending === "v2") && (
+            <SubagentSurfaceWarningModal
+              reason="selection"
+              mode={pending}
+              docsUrl="https://opencodex.me/guides/sub-agent-surface/"
+              busy={saving}
+              onContinue={() => { const next = pending; setPending(null); startSave(next); }}
+              onChooseV1={() => { setPending(null); if (mode !== "v1") startSave("v1"); }}
+              onDismiss={() => setPending(null)}
+            />
+          )}
+        </>
+      );
+    }
+
+    await renderNode(<Harness />);
+    const details = host.querySelector<HTMLDetailsElement>("details.swi-advanced")!;
+    details.open = true;
+
+    const getRadios = () => [...host.querySelectorAll<HTMLButtonElement>('.models-segmented [role="radio"]')];
+    const [v1, base, v2, v2Plain] = getRadios();
+    expect(getRadios()).toHaveLength(4);
+
+    // Arrow keys traverse all 4 modes moving focus ONLY, never prematurely firing onUltraModeSave.
+    v1!.focus();
+    await act(async () => {
+      v1!.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    expect(document.activeElement).toBe(base);
+    await act(async () => {
+      base!.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    expect(document.activeElement).toBe(v2);
+    await act(async () => {
+      v2!.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    expect(document.activeElement).toBe(v2Plain);
+    await act(async () => {
+      v2Plain!.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    expect(document.activeElement).toBe(v2);
+    expect(saves).toEqual([]);
+
+    // Space commits v2 -> opens SubagentSurfaceWarningModal -> Escape dismiss restores focus to v2 radio.
+    await act(async () => {
+      v2!.dispatchEvent(new win.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    expect(saves).toEqual([{ multiAgentMode: "v2" }]);
+    const warningDialog = host.querySelector<HTMLDialogElement>("dialog[data-subagent-surface-reason='selection']")!;
+    expect(warningDialog).not.toBeNull();
+    await act(async () => {
+      warningDialog.dispatchEvent(new win.Event("cancel", { bubbles: false, cancelable: true }) as unknown as Event);
+    });
+    expect(host.querySelector("dialog[data-subagent-surface-reason='selection']")).toBeNull();
+    expect(document.activeElement).toBe(v2);
+
+    // Move to v2-plaintext via End -> Enter opens PlaintextV2ConsentModal -> backdrop click restores focus to v2-plaintext radio.
+    await act(async () => {
+      v2!.dispatchEvent(new win.KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    expect(document.activeElement).toBe(v2Plain);
+    await act(async () => {
+      v2Plain!.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    expect(saves).toEqual([{ multiAgentMode: "v2" }, { multiAgentMode: "v2-plaintext" }]);
+    const consentDialog = host.querySelector<HTMLDialogElement>("dialog[data-plaintext-v2-consent]")!;
+    expect(consentDialog).not.toBeNull();
+    await act(async () => {
+      consentDialog.querySelector<HTMLButtonElement>(".modal-backdrop-dismiss")!.click();
+    });
+    expect(host.querySelector("dialog[data-plaintext-v2-consent]")).toBeNull();
+    expect(document.activeElement).toBe(v2Plain);
+
+    // Confirm v2, wait for save to finish -> focus restores to v2 radio; then Home -> Space saves v1 and restores focus to v1 radio.
+    await act(async () => {
+      v2Plain!.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    await act(async () => {
+      v2!.dispatchEvent(new win.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    const confirmWarn = host.querySelector<HTMLDialogElement>("dialog[data-subagent-surface-reason='selection']")!;
+    await act(async () => {
+      confirmWarn.querySelector<HTMLButtonElement>(".btn-ghost")!.click();
+    });
+    expect(finishSave).not.toBeNull();
+    await act(async () => { finishSave!("v2"); });
+    expect(document.activeElement).toBe(v2);
+
+    await act(async () => {
+      v2!.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    expect(document.activeElement).toBe(v1);
+    await act(async () => {
+      v1!.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    expect(finishSave).not.toBeNull();
+    await act(async () => { finishSave!("v1"); });
+    expect(document.activeElement).toBe(v1);
+  });
+
+  test("useManagedDialog focuses initialFocusRef past backdrop, handles Escape/backdrop close, and restores focus safely", async () => {
+    function SampleDialog({ onClose, handoffTo }: { onClose: () => void; handoffTo?: () => void }) {
+      const dialogRef = useRef<HTMLDialogElement>(null);
+      const primaryRef = useRef<HTMLButtonElement>(null);
+      useManagedDialog(dialogRef, primaryRef);
+      return (
+        <dialog ref={dialogRef} onCancel={e => { e.preventDefault(); onClose(); }}>
+          <button type="button" className="modal-backdrop-dismiss" tabIndex={-1} onClick={onClose}>Close</button>
+          <div>
+            <button ref={primaryRef} type="button" className="primary-action" onClick={() => { handoffTo?.(); onClose(); }}>
+              Confirm
+            </button>
+          </div>
+        </dialog>
+      );
+    }
+
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      const [handoff, setHandoff] = useState(false);
+      const headingRef = useRef<HTMLHeadingElement>(null);
+      return (
+        <>
+          <button type="button" className="trigger-btn" onClick={() => { setHandoff(false); setOpen(true); }}>Open</button>
+          <button type="button" className="handoff-trigger" onClick={() => { setHandoff(true); setOpen(true); }}>Open Handoff</button>
+          <h2 ref={headingRef} tabIndex={-1} className="post-confirm-target">Detail</h2>
+          {open && (
+            <SampleDialog
+              onClose={() => setOpen(false)}
+              handoffTo={handoff ? () => { headingRef.current?.focus(); } : undefined}
+            />
+          )}
+        </>
+      );
+    }
+
+    await renderNode(<Harness />);
+    const trigger = host.querySelector<HTMLButtonElement>(".trigger-btn")!;
+    const handoffTrigger = host.querySelector<HTMLButtonElement>(".handoff-trigger")!;
+    const heading = host.querySelector<HTMLHeadingElement>(".post-confirm-target")!;
+
+    // 1. Open from trigger -> initialFocusRef gets focus (past backdrop button); Escape restores focus to trigger.
+    trigger.focus();
+    await act(async () => { trigger.click(); });
+    const dialog1 = host.querySelector<HTMLDialogElement>("dialog")!;
+    expect(dialog1.open).toBe(true);
+    expect(document.activeElement).toBe(dialog1.querySelector(".primary-action"));
+    await act(async () => {
+      dialog1.dispatchEvent(new win.Event("cancel", { bubbles: false, cancelable: true }) as unknown as Event);
+    });
+    expect(host.querySelector("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    // 2. Backdrop click closes dialog and restores focus to trigger.
+    trigger.focus();
+    await act(async () => { trigger.click(); });
+    const dialog2 = host.querySelector<HTMLDialogElement>("dialog")!;
+    await act(async () => {
+      dialog2.querySelector<HTMLButtonElement>(".modal-backdrop-dismiss")!.click();
+    });
+    expect(host.querySelector("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    // 3. Intentional focus handoff outside dialog before unmount is NOT stolen back to trigger.
+    handoffTrigger.focus();
+    await act(async () => { handoffTrigger.click(); });
+    const dialog3 = host.querySelector<HTMLDialogElement>("dialog")!;
+    await act(async () => {
+      dialog3.querySelector<HTMLButtonElement>(".primary-action")!.click();
+    });
+    expect(host.querySelector("dialog")).toBeNull();
+    expect(document.activeElement).toBe(heading);
   });
 });

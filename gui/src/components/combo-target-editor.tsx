@@ -175,7 +175,7 @@ export function TargetEditor({
                       type="button"
                       className="btn btn-ghost btn-sm"
                       disabled={disabled || index === 0}
-                      aria-label={t("cws.target.moveUp")}
+                      aria-label={`${t("cws.target.moveUp")} (${targetDescriptor})`}
                       title={`${t("cws.target.moveUp")} (${targetDescriptor})`}
                       data-cwi-move="up"
                       onClick={() => reorder(index, index - 1, "up")}
@@ -186,7 +186,7 @@ export function TargetEditor({
                       type="button"
                       className="btn btn-ghost btn-sm"
                       disabled={disabled || index === targets.length - 1}
-                      aria-label={t("cws.target.moveDown")}
+                      aria-label={`${t("cws.target.moveDown")} (${targetDescriptor})`}
                       title={`${t("cws.target.moveDown")} (${targetDescriptor})`}
                       data-cwi-move="down"
                       onClick={() => reorder(index, index + 1, "down")}
@@ -199,7 +199,7 @@ export function TargetEditor({
                     className="btn btn-ghost btn-sm cwi-target-remove"
                     disabled={disabled || targets.length <= 1}
                     onClick={() => onChange(withTargetSpeedRules(targets.filter((_, i) => i !== index), targetSpeedRules))}
-                    aria-label={t("common.remove")}
+                    aria-label={`${t("common.remove")} (${targetDescriptor})`}
                     title={`${t("common.remove")} (${targetDescriptor})`}
                   >
                     <IconTrash width={14} height={14} aria-hidden="true" />

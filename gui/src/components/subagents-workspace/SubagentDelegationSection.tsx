@@ -6,7 +6,7 @@
  * better next to the roster it affects: the roster picks who may be called, this picks who
  * gets called first.
  */
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Select } from "../../ui";
 import { IconArrowDown, IconArrowUp, IconChevron, IconX } from "../../icons";
 import { useT, type TKey } from "../../i18n/shared";
@@ -92,10 +92,40 @@ export default function SubagentDelegationSection({
   }
   const fallbackControlsRef = useRef<HTMLDivElement>(null);
   const surfaceRadioRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const pendingSurfaceFocusRef = useRef<string | null>(null);
+  const prevUltraSavingRef = useRef(ultraSaving);
   const surfaceModes = subagentSurfaceModes(ultraMode.supportsPlaintextV2Mode === true);
   const tabbableSurfaceIndex = Math.max(0, surfaceModes.indexOf(ultraMode.multiAgentMode));
+
+  const commitSurfaceMode = (mode: (typeof surfaceModes)[number]) => {
+    if (ultraSaving || ultraLoadFailed || ultraMode.multiAgentMode === mode) return;
+    pendingSurfaceFocusRef.current = mode;
+    onUltraModeSave({ multiAgentMode: mode });
+  };
+
+  useEffect(() => {
+    const finishedSaving = prevUltraSavingRef.current && !ultraSaving;
+    prevUltraSavingRef.current = ultraSaving;
+    if (!finishedSaving || ultraLoadFailed) return;
+    const targetMode = pendingSurfaceFocusRef.current;
+    if (!targetMode) return;
+    pendingSurfaceFocusRef.current = null;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === document.documentElement) {
+      const target = surfaceRadioRefs.current.get(ultraMode.multiAgentMode)
+        ?? surfaceRadioRefs.current.get(targetMode);
+      target?.focus();
+    }
+  }, [ultraLoadFailed, ultraMode.multiAgentMode, ultraSaving]);
+
   const onSurfaceRadioKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (ultraSaving || ultraLoadFailed) return;
+    const currentMode = surfaceModes[index];
+    if (event.key === " " || event.key === "Enter") {
+      event.preventDefault();
+      if (currentMode) commitSurfaceMode(currentMode);
+      return;
+    }
     let nextIndex: number | null = null;
     if (event.key === "ArrowRight" || event.key === "ArrowDown") nextIndex = (index + 1) % surfaceModes.length;
     else if (event.key === "ArrowLeft" || event.key === "ArrowUp") nextIndex = (index - 1 + surfaceModes.length) % surfaceModes.length;
@@ -105,8 +135,9 @@ export default function SubagentDelegationSection({
     event.preventDefault();
     const nextMode = surfaceModes[nextIndex];
     if (!nextMode) return;
+    // Move focus only without committing: default/v2/v2-plaintext open consent dialogs
+    // and v1 saves immediately, so auto-committing on arrow keys would block reaching v2.
     surfaceRadioRefs.current.get(nextMode)?.focus();
-    if (ultraMode.multiAgentMode !== nextMode) onUltraModeSave({ multiAgentMode: nextMode });
   };
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [identity, setIdentity] = useState(() => ({
@@ -376,7 +407,7 @@ export default function SubagentDelegationSection({
                       className={`btn btn-sm${selected ? " btn-primary" : " btn-ghost"}`}
                       disabled={ultraSaving || ultraLoadFailed}
                       onKeyDown={event => onSurfaceRadioKeyDown(event, index)}
-                      onClick={() => { if (!selected) onUltraModeSave({ multiAgentMode: mode }); }}
+                      onClick={() => commitSurfaceMode(mode)}
                     >
                       {t(`models.v2Mode_${mode}` as TKey)}
                     </button>
@@ -416,6 +447,7 @@ export default function SubagentDelegationSection({
                 type="button"
                 className={`switch ${ultraOn ? "on" : ""}`}
                 onClick={() => {
+                  pendingSurfaceFocusRef.current = null;
                   if (ultraOn) onUltraModeSave({ multiAgentModeHintText: null });
                   else if (ultraMode.recommendation) {
                     onUltraModeSave({ multiAgentModeHintText: ultraMode.recommendation.text });
@@ -437,7 +469,10 @@ export default function SubagentDelegationSection({
                 key={ultraMode.hintText}
                 initialHint={ultraMode.hintText ?? ""}
                 disabled={saving || ultraSaving}
-                onSave={onUltraModeSave}
+                onSave={patch => {
+                  pendingSurfaceFocusRef.current = null;
+                  onUltraModeSave(patch);
+                }}
                 preset={ultraMode.recommendation?.text ?? null}
                 labels={{
                   text: t("sub.ultraModeText"),

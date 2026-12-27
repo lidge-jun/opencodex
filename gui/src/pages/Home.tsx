@@ -291,7 +291,7 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
                   <StatusPill tone="warn" className="px-1.5 tabular-nums">{row.status}</StatusPill>
                   <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate">
                     {row.provider && (
-                      <ProviderBadge provider={row.provider} label={row.provider} size={14} className="shrink-0 font-medium text-fg" />
+                      <ProviderBadge provider={row.provider} label={row.provider} size={14} className="min-w-0 max-w-[45%] shrink font-medium text-fg" />
                     )}
                     <span className="min-w-0 truncate text-fg-muted">{row.provider ? ` · ${row.model ?? ""}` : (row.model ?? "")}</span>
                   </span>

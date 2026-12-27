@@ -243,12 +243,6 @@ export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       setHighlight(index => (results.length ? (index - 1 + results.length) % results.length : 0));
-    } else if (event.key === "Home" && results.length > 0) {
-      event.preventDefault();
-      setHighlight(0);
-    } else if (event.key === "End" && results.length > 0) {
-      event.preventDefault();
-      setHighlight(results.length - 1);
     } else if (event.key === "Enter") {
       const entry = results[Math.min(highlight, results.length - 1)];
       if (entry) {
