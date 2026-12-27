@@ -1,10 +1,18 @@
 import { isAnthropicInstanceId, type AnthropicInstanceId } from "../providers/anthropic-instance-id";
-import type { OcxAccountPoolRotationStrategy } from "../types";
+import type { OcxAccountPoolRotationStrategy, OcxConfig } from "../types";
 import type { GenerationContext } from "../lib/state-store-sweeper";
 import { generationAlreadyReconciled } from "../lib/generation-fence";
 
 export const POOL_KEY_CODEX = "codex";
 export const POOL_KEY_ANTHROPIC = "anthropic";
+
+/**
+ * Whether generic OAuth pool strategies (`round-robin`, `fill-first`, `reset-first`,
+ * `least-loaded`, `sticky-cache`) are active. Defaults to active unless explicitly set to `false`.
+ */
+export function isPoolKernelActive(config: Pick<OcxConfig, "pool"> | undefined): boolean {
+  return config?.pool?.kernel !== false;
+}
 
 /**
  * Pool key for a generic OAuth provider. Namespaced so a provider can never collide

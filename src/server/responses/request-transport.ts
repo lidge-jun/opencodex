@@ -223,7 +223,7 @@ export async function prepareResponsesTransport(
   const kiroCap = typeof rawKiroCap === "number" && Number.isInteger(rawKiroCap)
     && rawKiroCap >= 1 && rawKiroCap <= 100 ? rawKiroCap : undefined;
   const kiroLoadEnabled = route.providerName === "kiro" && route.provider.authMode === "oauth"
-    && (kiroCap !== undefined || (config.pool?.kernel === true
+    && (kiroCap !== undefined || (config.pool?.kernel !== false
       && config.providers.kiro?.oauthAccountFailover?.strategy === "least-loaded"
       && isProactivePreferenceEnabled(config, "kiro", Date.now())));
   const capacityResponse = () => markProxyError(new Response(JSON.stringify({ error: {

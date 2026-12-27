@@ -50,12 +50,13 @@ export interface OAuthAccount extends AccountQuotaReading {
   priority?: number;
   expiresAt?: number;
   plan?: string | null;
-  health?: { status: "healthy" | "cooldown" | "reauth_required" | "warning"; reason?: string; until?: string };
+  health?: { status: "healthy" | "cooldown" | "reauth_required" | "warning"; reason?: string; until?: string; scope?: "account" | "family" };
   healthLabel?: string;
   healthSummary?: string;
   healthAction?: string;
+  circuitState?: "closed" | "open" | "half-open";
 }
-export interface ApiKeyEntry extends AccountQuotaReading { id: string; label?: string; masked: string; active: boolean; disabled?: boolean; pauseDetails?: { reason: string; pausedAt: number } }
+export interface ApiKeyEntry extends AccountQuotaReading { id: string; label?: string; masked: string; active: boolean; disabled?: boolean; pauseDetails?: { reason: string; pausedAt: number }; cooldownUntil?: number; circuitState?: "closed" | "open" | "half-open" }
 export interface AccountSelectionTarget { provider: string; kind: "oauth" | "api-key" }
 
 function selectionRows<T extends { id: string; active: boolean }>(rows: T[], id: string | null | undefined): T[] {

@@ -21,6 +21,7 @@ import type { OcxConfig } from "../types";
 import { openRequestHistoryIndexSync, reportRequestHistoryCorruption, requestHistoryDb } from "./history/indexer";
 import { NAME_REF_SQL } from "./history/names";
 import { OPENAI_CODEX_PROVIDER_ID } from "../providers/openai-tiers";
+import { nonCodexLivePoolHealthEvidence } from "../providers/account-pool/unified-pool-contract";
 import {
   getCodexAccountCooldownUntil,
   getCodexAccountSoftAvoidUntil,
@@ -191,15 +192,19 @@ export function codexPoolHealthEvidence(
 
 /**
  * Candidate health evidence assembled exactly like the router's policy path:
- * historical evidence plus authoritative live Codex pool state for `openai`
- * targets. Shared by the router and the dry-run management route so the two
- * surfaces cannot drift apart.
+ * historical evidence plus authoritative live pool cooldown state across ALL
+ * providers (Codex, Anthropic OAuth, Generic OAuth, and API-key pools).
+ * Shared by the router and the dry-run management route so the two surfaces
+ * cannot drift apart.
  */
 export function policyCandidateHealthEvidence(
-  config: Parameters<typeof getEffectiveActiveCodexAccountId>[0],
+  config: Parameters<typeof getEffectiveActiveCodexAccountId>[0] & Partial<OcxConfig>,
   candidate: { provider: string; model: string },
   now = Date.now(),
 ): RouteHealthEvidence {
+  const livePool = candidate.provider === OPENAI_CODEX_PROVIDER_ID
+    ? codexPoolHealthEvidence(config, now)
+    : nonCodexLivePoolHealthEvidence(config, candidate.provider, now);
   return {
     ...healthEvidenceForCandidate({
       provider: candidate.provider,
@@ -209,11 +214,8 @@ export function policyCandidateHealthEvidence(
         : undefined,
       now,
     }),
-    // Live pool state stays authoritative for `openai` targets even when no
-    // account reference exists in the candidate evidence.
-    ...(candidate.provider === OPENAI_CODEX_PROVIDER_ID
-      ? (codexPoolHealthEvidence(config, now) ?? {})
-      : {}),
+    // Live pool cooldown state stays authoritative across all providers.
+    ...(livePool ?? {}),
   };
 }
 
