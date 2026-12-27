@@ -97,7 +97,7 @@ cd docs-site && bun install && bun dev
 
 ## 向目錄中新增 provider
 
-所有 provider picker 與 seed 都來自 canonical registry（`data/providers/registry.v1.json`）：
+將預設項目加到 `data/providers/registry.v1.json` 的 `providers` 陣列末尾。多個項目共用相同目的位址時，優先使用第一個相符項目。從 `data/providers/capability-map.json` 查出各欄位對應的能力並列入 `requires`，再將原始資料來源記錄在 `evidence` 中。執行 `bun test tests/providers/provider-registry-data.test.ts`，檢查順序與內容的變更後再更新預期雜湊值。
 
 ```json
 {

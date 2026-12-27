@@ -66,3 +66,12 @@ test("future capabilities and adapters isolate one row without disturbing availa
     expect(loaded.unavailable.get(row.id)?.code).toBe("provider_capability_unsupported");
   }
 });
+
+test("internal model-variant fast wires are invalid even on unavailable presets", async () => {
+  const { loadProviderRegistry } = await import("../../src/providers/registry/load");
+  const data = document();
+  const cursor = data.providers.find(row => row.id === "cursor");
+  cursor.fastWire.kind = "model-variant";
+  cursor.adapter = "future-wire";
+  expect(() => loadProviderRegistry(data)).toThrow();
+});

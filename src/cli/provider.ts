@@ -633,6 +633,11 @@ function handleSetDefault(args: string[]): void {
     process.exit(1);
   }
 
+  const unavailable = providerCapabilityError(name, config.providers[name]);
+  if (unavailable) {
+    console.error(unavailable.message);
+    process.exit(1);
+  }
   if (config.defaultProvider === name) {
     if (wantsJson) {
       console.log(JSON.stringify({ action: "noop", provider: name, defaultProvider: name, needsSync: false }, null, 2));

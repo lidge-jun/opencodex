@@ -146,8 +146,7 @@ sahipliği `.github/CODEOWNERS` dosyasında bildirilmiştir.
 
 ## Kataloğa sağlayıcı ekleme
 
-Tüm sağlayıcı seçicileri ve tohumları kurallı kayıt defterinden
-(`data/providers/registry.v1.json`) türetilir:
+Ön ayarı `data/providers/registry.v1.json` dosyasındaki `providers` dizisinin sonuna ekleyin. Aynı hedef için ilk eşleşme önceliklidir. Her alanın `data/providers/capability-map.json` dosyasındaki karşılığını `requires` listesine ekleyin. Birincil kaynakları `evidence` alanına yazın. `bun test tests/providers/provider-registry-data.test.ts` komutunu çalıştırın ve beklenen özet değerlerini güncellemeden önce sıra ve içerik değişikliklerini inceleyin.
 
 ```json
 {

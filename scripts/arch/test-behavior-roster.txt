@@ -5403,6 +5403,7 @@
 1	arbitrary display reports and direct OAuth key publication never create decision evidence
 1	arbitrary malformed output is never retried without quota
 1	architecture transport notes identify the current bundle and historical runtime
+1	array and package-keyed npm inventories expose the same files
 1	artifact directory rejects an adjacent NTFS-sized identity
 1	artifact references are refused for custom video providers
 1	aside on --accounts none records no target, so a linked Child can persist its Home receipt
@@ -7409,6 +7410,7 @@
 1	internal child flags require the parent environment and an exact pin
 1	internal decision cancellation releases admission while dispatch remains pending
 1	internal errors (deep nesting) fail closed instead of throwing
+1	internal model-variant fast wires are invalid even on unavailable presets
 1	internal terminal continuation replays signed progress instead of unsigned display text
 1	interrupted cleanup prefers the selected opencodex row and reports another owned row as residue
 1	interrupted round: the synthetic closure still flushes collected images
@@ -9420,6 +9422,7 @@
 2	registration becomes %s before cleanup: no stop occurs
 1	registration guidance uses real CLI model commands and preserves exact listed IDs
 1	registration replacement during the final enabled-state probe fails closed
+14	registry capability boundary for %s
 1	registry deadline kills an unresponsive child
 1	registry output is bounded and killed without leaking text
 1	registry owns an immutable copy and releases only its consultation
@@ -11253,6 +11256,7 @@
 1	unsupported platforms never probe; thrown ps or PID readers produce bounded unknown evidence
 2	unsupported process attribute %s fails closed before installer creation
 1	unsupported status is also returned for forwarded or nonlocal ingress
+1	unsupported target preset reports the engine upgrade without sending a write
 5	unsupported/denied link %s never falls back to replacement
 1	untagged malformed history is unchanged
 1	untouched settings reads and unrelated saves retain instance absence and non-Anthropic defaults

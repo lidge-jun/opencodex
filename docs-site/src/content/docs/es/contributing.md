@@ -133,7 +133,7 @@ Los PR de contribuyentes normalmente necesitan aprobación de un mantenedor. Un 
 
 ## Añadir un proveedor al catálogo
 
-Los selectores y valores iniciales de proveedores se derivan del registro canónico (`data/providers/registry.v1.json`):
+Añade el perfil al final de `providers` en `data/providers/registry.v1.json`. Si varias entradas comparten destino, prevalece la primera coincidencia. Para cada campo, incluye en `requires` la capacidad indicada en `data/providers/capability-map.json`. Registra las fuentes primarias en `evidence`. Ejecuta `bun test tests/providers/provider-registry-data.test.ts` y revisa los cambios de orden y contenido antes de actualizar los hashes esperados.
 
 ```json
 {

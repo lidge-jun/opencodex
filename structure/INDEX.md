@@ -231,6 +231,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `.github/` | [`ops/docs-and-release.md`](ops/docs-and-release.md)<br>[`ops/windows-code-signing.md`](ops/windows-code-signing.md) |
 | `app/` | [`overview.md`](overview.md)<br>[`companion.md`](companion.md) |
 | `bin/` | [`runtime.md`](runtime.md)<br>[`codex-cli-update.md`](codex-cli-update.md)<br>[`ops/desktop-supervision.md`](ops/desktop-supervision.md)<br>[`ops/docs-and-release.md`](ops/docs-and-release.md) |
+| `data/providers/` | [`providers/cursor-acp.md`](providers/cursor-acp.md)<br>[`providers-and-adapters.md`](providers-and-adapters.md)<br>[`providers/aimlapi.md`](providers/aimlapi.md)<br>[`providers/mistral-chat.md`](providers/mistral-chat.md) |
 | `desktop/` | [`companion.md`](companion.md)<br>[`desktop-shell.md`](desktop-shell.md) |
 | `desktop/src-tauri/src/` | [`desktop-recovery.md`](desktop-recovery.md)<br>[`desktop-terminal-command.md`](desktop-terminal-command.md)<br>[`desktop-start-at-login.md`](desktop-start-at-login.md)<br>[`ops/desktop-supervision.md`](ops/desktop-supervision.md) |
 | `desktop/ui/` | [`desktop-terminal-command.md`](desktop-terminal-command.md) |

@@ -271,6 +271,17 @@ function providerEditorCandidate(
     }
     const namespaceCollision = codexAccountNamespaceProviderCollisionError(candidate.codexAccountNamespaces, name);
     if (namespaceCollision) return { ok: false, status: 409, error: namespaceCollision, code: "provider_namespace_conflict" };
+    // An exact editor round trip must preserve hidden credentials and
+    // operator fields. Both preview and commit verify the full baseline.
+    const existing = persisted.providers[name];
+    const unavailable = existing && providerCapabilityError(name, existing);
+    if (unavailable) {
+      if (!isDeepStrictEqual(publicProvider, baseline.providers[name])) {
+        return { ok: false, status: 400, error: unavailable.message, code: unavailable.code };
+      }
+      providers[name] = structuredClone(existing);
+      continue;
+    }
     const merged = mergeProviderEditorRow(persisted.providers[name], baseline.providers[name], publicProvider);
     markChangedEditorReasoningLadders(merged, persisted.providers[name]);
     dropStaleEditorProbeProvenance(merged, persisted.providers[name]);
@@ -296,6 +307,10 @@ function providerEditorCandidate(
     return { ok: false, status: 400, error: "defaultProvider cannot be disabled", code: "default_provider_disabled" };
   }
 
+  if (defaultProvider !== persisted.defaultProvider) {
+    const unavailable = providerCapabilityError(defaultProvider, selectedDefault);
+    if (unavailable) return { ok: false, status: 400, error: unavailable.message, code: unavailable.code };
+  }
   candidate.defaultProvider = defaultProvider;
   candidate.providers = providers;
   for (const name of removedProviders) {
@@ -307,6 +322,7 @@ function providerEditorCandidate(
     return { ok: false, status: 400, error: validated.error, code: "invalid_provider_editor_config" };
   }
   for (const [name, provider] of Object.entries(candidate.providers)) {
+    if (providerCapabilityError(name, provider)) continue;
     if (provider.modelPinnedReasoningEfforts !== undefined) {
       provider.modelPinnedReasoningEfforts = validated.config.providers[name]!.modelPinnedReasoningEfforts;
     }
@@ -562,6 +578,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     // synchronous check against a fresh snapshot and rejects a changed baseline, so this awaited
     // phase can never authorize a stale provider set.
     for (const [name, provider] of Object.entries(preview.config.providers)) {
+      if (providerCapabilityError(name, provider)) continue; // unchanged saved row only
       const allowBenchmarkAddresses = name === "openai" && isCanonicalOpenAiForwardProvider(provider);
       const resolvedError = await providerDestinationResolvedError(name, provider, { allowBenchmarkAddresses });
       if (resolvedError) return jsonResponse({ error: resolvedError, code: "invalid_provider_destination" }, 400);
@@ -957,6 +974,8 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       if (keys.length !== 1 || rawBody.setDefault !== true) {
         return jsonResponse({ error: "setDefault must be true and cannot be combined with other patch fields" }, 400);
       }
+      const unavailable = providerCapabilityError(name, config.providers[name]);
+      if (unavailable) return jsonResponse({ error: unavailable.message, code: unavailable.code }, 400);
       if (config.providers[name]!.disabled) {
         return jsonResponse({ error: "cannot set a disabled provider as default", code: "default_provider_disabled" }, 400);
       }
@@ -1372,7 +1391,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     // documented configuration order and is stable through JSON persistence.
     const fallbackDefault = name === config.defaultProvider
       ? Object.entries(config.providers)
-        .find(([provider, providerConfig]) => provider !== name && providerConfig.disabled !== true)
+        .find(([provider, providerConfig]) => provider !== name && providerConfig.disabled !== true && !providerCapabilityError(provider, providerConfig))
         ?.[0]
       : undefined;
     if (name === config.defaultProvider && !fallbackDefault) {

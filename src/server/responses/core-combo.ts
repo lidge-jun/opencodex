@@ -1,3 +1,4 @@
+import { ProviderCapabilityError } from "../../providers/registry";
 import { providerCapabilityRefusal } from "../provider-capability-refusal";
 import { markInternalRequestBody } from "../request-decompress";
 import { advisorPlanRootConfig } from "./advisor-plan-slot";
@@ -193,12 +194,7 @@ export async function executeComboResponses(
       ? (rawBody as { model: string }).model
       : `combo/${comboId}`);
   if (requestedModel !== responseModel) options = { ...options, clientResponseModelLabel: clientModelLabel };
-  Object.assign(logCtx, {
-    requestedModel: responseModel,
-    model: responseModel,
-    provider: "combo",
-    comboId,
-  });
+  Object.assign(logCtx, { requestedModel: responseModel, model: responseModel, provider: "combo", comboId });
   const combo = getCombo(config, comboId);
   if (!combo) return formatErrorResponse(404, "invalid_request_error", "Unknown combo");
   const unsupported = comboCapabilityError(config, combo);
@@ -471,7 +467,10 @@ export async function executeComboResponses(
     }
     return capability;
   };
-  const capability = await admitCombo();
+  const capability = await admitCombo().catch(error => {
+    if (error instanceof ProviderCapabilityError) return providerCapabilityRefusal(error);
+    throw error;
+  });
   if (capability instanceof Response) return capability;
   if (capability.unservable === "image") warnComboImageOmission();
   if (capability.unservable === "context") console.warn("[opencodex] combo has no target whose context window fits; sending to the largest");

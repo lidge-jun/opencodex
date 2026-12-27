@@ -82,19 +82,23 @@ export function providerCapabilityError(name: string, provider?: Destination) {
   if (!endpoint) return;
   const own = catalog.entries.find(row => row.id === name);
   if (own?.adapter === provider.adapter && normalizedProviderEndpoint(own.baseUrl) === endpoint) return;
+  // Availability is stricter than metadata inheritance. A renamed key row
+  // can belong to a fixed OAuth preset with an explicit key override. If a
+  // wire changed, a later supported sibling cannot identify the old row.
+  if (provider.authMode === undefined || provider.authMode === "key") {
+    for (const row of catalog.ordered) {
+      const error = catalog.unavailable.get(row.id);
+      if (!error || row.allowBaseUrlOverride || /\{[^}]*\}/.test(row.baseUrl)) continue;
+      if (row.authKind !== "key" && !(row.authKind === "oauth" && row.allowKeyAuthOverride)) continue;
+      if (row.adapter !== provider.adapter && !error.missing.startsWith("adapter.")) continue;
+      if (normalizedProviderEndpoint(row.baseUrl) === endpoint) return error;
+    }
+  }
   const match = orderedDestination(provider);
   if (match) return catalog.unavailable.get(match.id);
   const choice = catalog.ordered.find(row => row.adapter === provider.adapter &&
     row.baseUrlChoices?.some(item => item.baseUrl && normalizedProviderEndpoint(item.baseUrl) === endpoint));
   if (choice) return catalog.unavailable.get(choice.id);
-  // An older saved row can still name the previous adapter after a wire
-  // change. Only claim fixed key destinations, after all exact matches.
-  if (provider.authMode === undefined || provider.authMode === "key") {
-    const future = catalog.ordered.find(row => catalog.unavailable.get(row.id)?.missing.startsWith("adapter.")
-      && row.authKind === "key" && !row.allowBaseUrlOverride && !/\{[^}]*\}/.test(row.baseUrl)
-      && normalizedProviderEndpoint(row.baseUrl) === endpoint);
-    if (future) return catalog.unavailable.get(future.id);
-  }
 }
 
 export function assertProviderAvailable(name: string, provider?: Destination): void {

@@ -513,6 +513,7 @@ export function captureGatherFlight(
     providerGraphIdentity: keyedGatherIdentity("catalog-gather-provider-graph-v1",
       providers.map(provider => ({
         name: provider.name,
+        effectiveAlias: provider.effectiveAlias,
         metadataConfigDir: provider.metadataConfigDir,
         // `fetch` is a caller-owned transport executor, not admitted state: the
         // outbound transport honors it so a caller can supply its own HTTP path.
@@ -556,9 +557,10 @@ export function materializeCapturedHeaders(
   ]));
 }
 
-function providerCatalogFingerprint(name: string, prov: OcxProviderConfig): Record<string, unknown> {
+function providerCatalogFingerprint(name: string, prov: OcxProviderConfig, config: OcxConfig): Record<string, unknown> {
   return {
     n: name,
+    effectiveAlias: effectiveProviderAliasDecision(name, prov, config),
     // Preserve the persisted tri-state. Registry enrichment may turn an omitted value into
     // `false` while an explicit `true` stays live, so those callers must not share a flight.
     live: prov.liveModels ?? null,
@@ -596,7 +598,7 @@ function providerCatalogFingerprint(name: string, prov: OcxProviderConfig): Reco
 export function gatherFlightKey(config: OcxConfig): string {
   const providers = Object.entries(config.providers)
     .filter(([name, prov]) => prov.disabled !== true && !providerCapabilityError(name, prov))
-    .map(([name, prov]) => providerCatalogFingerprint(name, prov))
+    .map(([name, prov]) => providerCatalogFingerprint(name, prov, config))
     .sort((a, b) => String(a.n).localeCompare(String(b.n)));
   const assembly = stableJson({
     providers,

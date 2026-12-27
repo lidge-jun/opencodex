@@ -32,7 +32,7 @@ let scopeDir: string, live: string, staged: string, port: number, node: string;
 /** A runnable package tree of this checkout under another version. */
 function writePackage(dir: string, version: string, homeKind: string): void {
   mkdirSync(dir, { recursive: true });
-  for (const name of ["src", "bin"]) cpSync(repoPath(name), join(dir, name), { recursive: true });
+  for (const name of ["src", "bin", "data/providers"]) cpSync(repoPath(name), join(dir, name), { recursive: true });
   symlinkSync(repoPath("node_modules"), join(dir, "node_modules"));
   writeFileSync(join(dir, "package.json"), JSON.stringify({ ...JSON.parse(readFileSync(repoPath("package.json"), "utf8")), version }));
   const patch = (file: string, from: string, to: string) => {

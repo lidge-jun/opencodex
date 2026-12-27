@@ -858,6 +858,7 @@ export async function resolveLiveRelay(
       keyed: true,
     };
   }
+  if (candidates.unsupported) return providerCapabilityRefusal(candidates.unsupported);
   return formatErrorResponse(
     401,
     "authentication_error",

@@ -123,7 +123,7 @@ du dépôt et des chemins sensibles du point de vue de la sécurité est déclar
 
 ## Ajout d'un fournisseur au catalogue
 
-Tous les sélecteurs de fournisseurs et les graines proviennent du registre canonique (`data/providers/registry.v1.json`) :
+Ajoutez le préréglage à la fin du tableau `providers` dans `data/providers/registry.v1.json`. Si plusieurs entrées partagent une destination, la première correspondance prévaut. Pour chaque champ, indiquez dans `requires` la capacité définie dans `data/providers/capability-map.json`. Consignez les sources primaires dans `evidence`. Exécutez `bun test tests/providers/provider-registry-data.test.ts` et vérifiez les changements d’ordre et de contenu avant de mettre à jour les empreintes attendues.
 
 ```json
 {

@@ -34,6 +34,7 @@ test.skipIf(process.platform === "win32")("pnpm child reports unchanged active t
   mkdirSync(home); mkdirSync(bin); mkdirSync(pkg, { recursive: true }); mkdirSync(store, { recursive: true });
   try {
     cpSync(repoPath("src"), join(pkg, "src"), { recursive: true }); cpSync(repoPath("bin"), join(pkg, "bin"), { recursive: true });
+    cpSync(repoPath("data", "providers"), join(pkg, "data", "providers"), { recursive: true });
     const launcher = join(pkg, "bin/ocx.mjs"), launcherSource = readFileSync(launcher, "utf8");
     const instrumented = launcherSource.replace('import { existsSync, readFileSync, readdirSync } from "node:fs";',
       'import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";').replace('    // Never replace package files under a live proxy',

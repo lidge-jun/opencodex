@@ -75,7 +75,7 @@ function presetSeed(name: string, payload: unknown): Record<string, unknown> | u
     throw new Error("Invalid provider preset response.");
   }
   if (Array.isArray(payload.unavailable) && payload.unavailable.some(row => record(row) && row.id === name)) {
-    throw new Error("provider_capability_unsupported: the target requires a newer engine");
+    invalid("provider_capability_unsupported: the target requires a newer engine");
   }
   const matches = payload.providers.filter(row => row.id === name);
   if (matches.length > 1) throw new Error("Ambiguous provider preset response.");

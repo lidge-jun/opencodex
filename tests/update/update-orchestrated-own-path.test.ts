@@ -145,6 +145,7 @@ test.skipIf(process.platform !== "linux")("an npm install plans and applies a pi
     // by design; the prefix must look like a real one: owned and writable only by its owner.
     for (const path of [root, join(root, "bin"), join(root, "lib")]) chmodSync(path, 0o755);
     cpSync(repoPath("src"), join(pkg, "src"), { recursive: true });
+    cpSync(repoPath("data", "providers"), join(pkg, "data", "providers"), { recursive: true });
     cpSync(repoPath("bin"), join(pkg, "bin"), { recursive: true });
     const manifest = JSON.parse(readFileSync(repoPath("package.json"), "utf8")); manifest.version = "2.0.0";
     writeFileSync(join(pkg, "package.json"), JSON.stringify(manifest));

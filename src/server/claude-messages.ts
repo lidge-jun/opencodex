@@ -863,8 +863,12 @@ async function handleClaudeMessagesWithBudget(
     const parsed = parseRequest(internalBody);
     let openAiSidecar: import("../providers/openai-sidecar").ResolvedOpenAiForwardSidecar | undefined;
     if (shouldResolveOpenAiWebSearchSidecar(replayConfig, parsed, false)) {
-      const { listOpenAiForwardSidecarCandidates, captureExplicitOpenAiCallerAuth, resolveFirstUsableOpenAiSidecar } = await import("../providers/openai-sidecar");
-      const candidates = listOpenAiForwardSidecarCandidates(replayConfig);
+      const { selectOpenAiForwardSidecar, captureExplicitOpenAiCallerAuth, resolveFirstUsableOpenAiSidecar } = await import("../providers/openai-sidecar");
+      const { forwardCandidates: candidates, unsupported } = selectOpenAiForwardSidecar(replayConfig);
+      if (unsupported) {
+        if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
+        return anthropicErrorResponse(400, unsupported.message, "invalid_request_error", unsupported.code);
+      }
       const headers = new Headers();
       for (const name of FORWARD_HEADERS) {
         if (name === "authorization" || name === "chatgpt-account-id") continue;

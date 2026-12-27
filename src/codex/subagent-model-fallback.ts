@@ -31,6 +31,7 @@ import { isCodexAccountPaused } from "./account-pause";
 import { getEffectiveCodexAutoSwitchThreshold } from "./account-auto-switch";
 import { slugEquals } from "../providers/slug-codec";
 import { isThreadSpawnRequest } from "../server/effort-policy";
+import { providerCapabilityRefusal } from "../server/provider-capability-refusal";
 import { PROVIDER_REGISTRY, ProviderCapabilityError, unavailableProviders } from "../providers/registry";
 import {
   CODEX_FORWARD_BASE_URL,
@@ -373,19 +374,19 @@ export function selectAvailableSubagentModel(
   modelEligibleAccountIdsForModel?: SubagentModelEligibleAccountIds,
   resolvedChain?: readonly string[],
   restrictedRouteEligible?: SubagentFallbackRouteEligibility,
-): { model: string; rewritten: boolean; skipped: string[] } {
-  // A missing engine capability is terminal, not a quota signal. Keep the
-  // primary selector intact so admission returns the original refusal.
-  if (unavailableProviders.size) {
-    try { previewRouteModel(config, primary); }
-    catch (error) {
-      if (error instanceof ProviderCapabilityError) return { model: primary, rewritten: false, skipped: [] };
-      // Other unavailable primaries retain normal quota and health fallback.
-    }
-  }
+): { model: string; rewritten: boolean; skipped: string[]; unsupported?: ProviderCapabilityError } {
   const chain = resolvedChain ?? normalizedChain(primary, config, extraFallback, trailingFallback);
   const skipped: string[] = [];
   for (const candidate of chain) {
+    // Only inspect candidates we actually reach. A capability refusal is
+    // terminal even when an earlier candidate was skipped for quota.
+    if (unavailableProviders.size) {
+      try { previewRouteModel(config, candidate); }
+      catch (error) {
+        if (error instanceof ProviderCapabilityError) return { model: primary, rewritten: false, skipped, unsupported: error };
+        // Ordinary unavailable candidates retain quota and health fallback.
+      }
+    }
     if (nativeFallbackOnly) {
       const route = tryRouteFallbackModel(config, candidate);
       if (
@@ -662,6 +663,7 @@ export function applySubagentModelFallback(
     fallbackChain,
     restrictedRouteEligible,
   );
+  if (selection.unsupported) return { refusal: providerCapabilityRefusal(selection.unsupported) };
   if (!selection.rewritten) return selection.skipped.length > 0
     ? { from: parsed.modelId, to: parsed.modelId, skipped: selection.skipped }
     : null;

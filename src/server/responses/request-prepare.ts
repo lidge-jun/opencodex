@@ -127,10 +127,7 @@ import {
 } from "../../codex/subagent-model-fallback";
 import { codexAccountSelectionForTurn } from "../lifecycle";
 import { isNativeMainTrafficBlocked } from "../../codex/native-profile-startup";
-import type {
-  SubagentPoolAccountPreview,
-  SubagentModelEligibleAccountIds,
-} from "../../codex/subagent-model-fallback";
+import type { SubagentPoolAccountPreview, SubagentModelEligibleAccountIds } from "../../codex/subagent-model-fallback";
 import {
   codexRouteCredentialDomainHeaders,
   codexRouteCredentialOwnership,

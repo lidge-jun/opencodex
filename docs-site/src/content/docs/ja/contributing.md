@@ -85,7 +85,7 @@ Go ネイティブポートを担っていた `dev2-go` は廃止し、2 本の�
 
 ## カタログにプロバイダーを追加
 
-すべてのプロバイダー選択肢と seed は canonical レジストリ(`data/providers/registry.v1.json`)から派生します。
+`data/providers/registry.v1.json` の `providers` 配列の末尾にプリセットを追加します。送信先が同じ場合は、最初に一致した項目が優先されます。`data/providers/capability-map.json` で各フィールドに対応する機能を調べて `requires` に列挙し、一次資料を `evidence` に記録します。`bun test tests/providers/provider-registry-data.test.ts` を実行し、順序と内容の変更を確認してから、期待するハッシュ値を更新します。
 
 ```json
 {

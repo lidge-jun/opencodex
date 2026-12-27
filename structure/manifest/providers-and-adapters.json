@@ -42,6 +42,7 @@
     "title": "Cursor CLI (ACP)",
     "scope": "Official cursor-agent ACP transport, Grok Build refusal, capture-only client tools, and prefix-guarded live session cache.",
     "documents": [
+      "data/providers/",
       "src/adapters/cursor-acp/"
     ]
   },
@@ -217,6 +218,7 @@
     "title": "Providers And Adapters",
     "scope": "Provider and adapter selection, the adapter inventory, live model discovery, and the hosted-search continuation bridge.",
     "documents": [
+      "data/providers/",
       "src/adapters/",
       "src/chat/",
       "src/combos/",
@@ -265,6 +267,7 @@
     "title": "AI/ML API",
     "scope": "Type-filtered Chat discovery, seeded models and attribution headers bound to the preset destination.",
     "documents": [
+      "data/providers/",
       "src/providers/",
       "src/oauth/"
     ]
@@ -491,6 +494,7 @@
     "title": "Canonical Mistral Chat Wire Policy",
     "scope": "Canonical Mistral request-field projection, native effort clamping and typed-content normalization.",
     "documents": [
+      "data/providers/",
       "src/adapters/openai-chat/"
     ]
   },

@@ -1,3 +1,4 @@
+import { providerCapabilityRefusal } from "./provider-capability-refusal";
 import { formatClientRetryAfter } from "../lib/client-retry-after";
 import { isolateCodexPoolClientMetadata, mergeCodexSelectedHeaders } from "../codex/forward-transport-headers";
 import { resolveProviderHeaders } from "../providers/provider-header-resolve";
@@ -13,7 +14,7 @@ import {
 import { getContextSessionOwner, contextSessionOwnerMatches } from "../codex/context-owner";
 import { contextEndpoint, contextRelayActivated } from "../codex/context-compat";
 import { formatCodexProviderForLog } from "../codex/routing";
-import { listOpenAiForwardSidecarCandidates } from "../providers/openai-sidecar";
+import { selectOpenAiForwardSidecar } from "../providers/openai-sidecar";
 import { clearableDeadline, type ClearableDeadline } from "../lib/abort";
 import { readBoundedResponseBytes } from "../lib/bounded-body";
 import type { AdmissionLease } from "../lib/admission";
@@ -101,7 +102,8 @@ async function relayContextHistory(
   if (typeof sessionId !== "string" || !/^[A-Za-z0-9._:-]{1,512}$/.test(sessionId)) {
     return formatErrorResponse(400, "invalid_request_error", "context.session_id must be a bounded nonempty string");
   }
-  const candidate = listOpenAiForwardSidecarCandidates(config)[0];
+  const { forwardCandidates: [candidate], unsupported } = selectOpenAiForwardSidecar(config);
+  if (unsupported) return providerCapabilityRefusal(unsupported);
   if (!candidate) return formatErrorResponse(400, "invalid_request_error", "History and notes require the native ChatGPT forward provider");
   const rootHeader = req.headers.get("x-codex-parent-thread-id")?.trim() || req.headers.get("session-id")?.trim();
   if (rootHeader && rootHeader !== sessionId) {

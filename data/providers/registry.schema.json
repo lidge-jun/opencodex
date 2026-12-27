@@ -384,8 +384,7 @@
           "enum": [
             "service-tier",
             "anthropic-speed",
-            "cursor-variant",
-            "model-variant"
+            "cursor-variant"
           ]
         },
         "canonicalToWire": {
