@@ -115,7 +115,8 @@ tool calls, their endpoint and the account switch rules are described in [parked
   and declared in `src/server/management/route-registry.ts`) expose
   `GET /api/grok-acp/accounts`, `POST /api/grok-acp/accounts`, `GET /api/grok-acp/quota`,
   `GET /api/grok-legacy-oauth/login`, `POST /api/grok-legacy-oauth/login`, and
-  `GET /api/grok-legacy-oauth/quota`.
+  `GET /api/grok-legacy-oauth/quota`. The quota route answers `needs_login` only when a login is
+  required. A paused account or a failed refresh is `error`, because the saved login may be good.
 
 Tests: `tests/adapters/grok-acp-core.test.ts`, `tests/adapters/grok-acp-adapter.test.ts`,
 `tests/providers/grok-legacy-oauth.test.ts`, and `tests/adapters/grok-acp-wiring.test.ts`.

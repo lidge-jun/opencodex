@@ -85,15 +85,31 @@ interface GithubUserResponse {
   email?: string;
 }
 
+function isTimeout(signal: AbortSignal | undefined): boolean {
+  return (signal?.reason as { name?: unknown } | undefined)?.name === "TimeoutError";
+}
+
+/** A refresh deadline keeps its own error. Any other abort is a login that the user cancelled. */
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(new Error("Login cancelled"));
+    const abort = () => reject(isTimeout(signal) ? signal!.reason : new Error("Login cancelled"));
+    if (signal?.aborted) return abort();
     const t = setTimeout(resolve, ms);
     signal?.addEventListener("abort", () => {
       clearTimeout(t);
-      reject(new Error("Login cancelled"));
+      abort();
     }, { once: true });
   });
+}
+
+/** An unreadable body reads as empty, unless the request was aborted while it arrived. */
+async function readJsonOrEmpty<T extends object>(response: Response, signal: AbortSignal | undefined): Promise<Partial<T>> {
+  try {
+    return (await response.json()) as T;
+  } catch {
+    if (signal?.aborted) throw signal.reason;
+    return {};
+  }
 }
 
 /** Status-only errors — never echo response bodies (may contain tokens). */
@@ -260,7 +276,7 @@ async function refreshGithubAccessToken(
     }),
     signal,
   });
-  const payload = (await response.json().catch(() => ({}))) as GithubTokenResponse;
+  const payload = await readJsonOrEmpty<GithubTokenResponse>(response, signal);
   if (!response.ok) {
     // Extract ONLY the allowlisted OAuth error code — never the body or error_description,
     // which can echo credential material. The code lets the shared terminal-refresh
@@ -294,7 +310,7 @@ async function exchangeCopilotToken(host: string, githubAccessToken: string, sig
     signal,
   });
   if (!response.ok) throw githubCopilotHttpError("token exchange", response.status);
-  const payload = (await response.json().catch(() => ({}))) as CopilotTokenResponse;
+  const payload = await readJsonOrEmpty<CopilotTokenResponse>(response, signal);
   if (!payload.token || typeof payload.token !== "string") {
     throw new Error("GitHub Copilot token exchange missing token");
   }
@@ -362,7 +378,7 @@ async function fetchGithubIdentity(host: string, githubAccessToken: string, sign
     if (identity.accountId) return identity;
   } catch {
     // A refresh deadline covers both attempts.
-    if ((signal?.reason as { name?: unknown } | undefined)?.name === "TimeoutError") throw signal!.reason;
+    if (isTimeout(signal)) throw signal!.reason;
   }
   await sleep(IDENTITY_RETRY_DELAY_MS, signal);
   const identity = await fetchGithubIdentityOnce(host, githubAccessToken, signal);

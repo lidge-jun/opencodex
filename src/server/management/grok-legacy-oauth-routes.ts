@@ -18,6 +18,7 @@ import {
   getLoginStatus,
   getValidAccessSnapshotForAccount,
   getValidAccessTokenSnapshot,
+  OAuthAccountPausedError,
   OAuthLoginRequiredError,
   publicOAuthAuthenticationErrorMessage,
   startLoginFlow,
@@ -164,9 +165,12 @@ export async function handleGrokLegacyOAuthQuota(
     } else {
       return jsonResponse({
         provider: GROK_LEGACY_OAUTH_PROVIDER_ID,
-        status: "needs_login",
+        // The saved login may still be good, so this must not ask for a new one.
+        status: "error",
         failureCode: "account_unavailable",
-        detail: "xAI Grok (Legacy OAuth) session could not be refreshed; sign in again.",
+        detail: error instanceof OAuthAccountPausedError
+          ? "This xAI Grok (Legacy OAuth) account is paused. Resume it in account settings."
+          : "The xAI Grok (Legacy OAuth) session could not be refreshed right now. Try again shortly.",
         checkedAtMs: Date.now(),
       } satisfies GrokLegacyQuotaProbeResult);
     }

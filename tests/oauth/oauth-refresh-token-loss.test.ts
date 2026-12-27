@@ -307,7 +307,11 @@ describe("GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange"
         refreshGenericAccountWithLock("github-copilot", id, def, getAccountCredential("github-copilot", id)!, lostLock);
       const aExchanging = gate(), finishA = gate(), bRotated = gate(), answerB = gate();
       const { id, grants } = await start([
-        async () => { aExchanging.open(); await finishA.opened; return { status: 200, json: { token: "copilot-a", refresh_in: 1500 } }; },
+        async () => {
+          aExchanging.open();
+          await finishA.opened;
+          return { status: 200, json: { token: "copilot-a", refresh_in: 1500, endpoints: { api: `https://copilot-proxy.${HOST}` } } };
+        },
         exchange,
       ], async sent => { if (sent === "ghr_2") { bRotated.open(); await answerB.opened; } });
       const a = refresh(id);
@@ -322,6 +326,11 @@ describe("GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange"
       if (name === "finishes") expect(result).toBe("copilot-b");
       else expect(result).not.toBeInstanceOf(OAuthLoginRequiredError);
       expect(onDisk("github-copilot").refresh).toBe("ghr_3");
+      // When B fails, the access token A saved still works, so it must still be there.
+      expect(onDisk("github-copilot").access).toBe(name === "finishes" ? "copilot-b" : "copilot-a");
+      expect(onDisk("github-copilot").expires).toBeGreaterThan(Date.now());
+      // The origin belongs to the access token.
+      expect(onDisk("github-copilot").apiBaseUrl).toBe(`https://copilot-${name === "finishes" ? "api" : "proxy"}.${HOST}`);
       expect(row("github-copilot", id).needsReauth).toBeUndefined();
       expect(grants()).toEqual(["ghr_1", "ghr_2"]);
     });
@@ -347,6 +356,86 @@ describe("GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange"
     answerB.open();
     expect(await b).toBe("copilot-b");
     expect(onDisk("github-copilot")).toMatchObject({ refresh: "ghr_3", access: "copilot-b" });
+  });
+
+  /** A refresh by a process that has lost, or never had, the refresh lock. */
+  const refreshWithoutLock = (id: string) => refreshGenericAccountWithLock("github-copilot", id, OAUTH_PROVIDERS["github-copilot"]!,
+    getAccountCredential("github-copilot", id)!, { intentLock: { acquire: async () => ({ ownerId: "test", keepAlive() {}, release() {} }) } });
+
+  /** Another process finishes with `ghr_2` and `copilot-a` while B rotates `ghr_2`. B's exchange then fails. */
+  async function failAfterAnotherProcess(expires: number) {
+    const rotated = gate(), answer = gate();
+    const started = await start([{ status: 503 }], async sent => { if (sent === "ghr_2") { rotated.open(); await answer.opened; } });
+    const stale = getAccountCredential("github-copilot", started.id)!;
+    await fetch(TOKEN_URL, { method: "POST", body: new URLSearchParams({ refresh_token: "ghr_1" }).toString() });
+    await saveCredential("github-copilot", { ...stale, refresh: "ghr_2", access: "", expires: 0 });
+    const b = refreshWithoutLock(started.id).catch((error: unknown) => error);
+    await rotated.opened;
+    await saveCredential("github-copilot", { ...stale, refresh: "ghr_2", access: "copilot-a", expires });
+    return { id: started.id, finish: async () => { answer.open(); expect(await b).toBeInstanceOf(Error); } };
+  }
+
+  test("an early save does not keep an expired access token of another process", async () => {
+    const { finish } = await failAfterAnotherProcess(Date.now() - 60_000);
+    await finish();
+    expect(onDisk("github-copilot")).toMatchObject({ refresh: "ghr_3", access: "", expires: 0 });
+  });
+
+  test("a rejected access token that an early save kept is not served again", async () => {
+    const { finish } = await failAfterAnotherProcess(Date.now() + 1_500_000);
+    const rejected = await getValidAccessTokenSnapshot("github-copilot");
+    expect(rejected.accessToken).toBe("copilot-a");
+    await finish();
+    expect(onDisk("github-copilot")).toMatchObject({ refresh: "ghr_3", access: "copilot-a" });
+    expect((await forceRefreshOAuthAccessSnapshot(rejected)).accessToken).toBe("copilot-fresh");
+  });
+
+  test("a forced refresh that waited for the lock does not return the rejected access token", async () => {
+    const { id, finish } = await failAfterAnotherProcess(Date.now() + 1_500_000);
+    const caller = getAccountCredential("github-copilot", id)!;
+    // The early save of the other process lands while this caller waits for the lock.
+    const intentLock = { acquire: async () => { await finish(); return { ownerId: "test", keepAlive() {}, release() {} }; } };
+    expect(await refreshGenericAccountWithLock("github-copilot", id, OAUTH_PROVIDERS["github-copilot"]!, caller, { intentLock })).toBe("copilot-fresh");
+  });
+
+  for (const [name, exchange] of [["finishes", COPILOT], ["fails", { status: 503 }]] as const) {
+    test(`a second process that resends the spent token does not log the account out when the exchange ${name}`, async () => {
+      const rotated = gate(), answer = gate();
+      const { id, grants } = await start([exchange], async () => { rotated.open(); await answer.opened; });
+      const a = refreshWithoutLock(id).catch((error: unknown) => error);
+      await rotated.opened;
+      expect(await failure(refreshWithoutLock(id))).toBeInstanceOf(OAuthLoginRequiredError);
+      const marked = row("github-copilot", id).needsReauth;
+      answer.open();
+      await a;
+      expect(marked).toBe(true);
+      expect(grants()).toEqual(["ghr_1", "ghr_1"]);
+      expect(onDisk("github-copilot").refresh).toBe("ghr_2");
+      expect(row("github-copilot", id).needsReauth).toBeUndefined();
+    });
+  }
+
+  test("a third process that resends the spent token does not log the account out", async () => {
+    const rotated = gate(), answer = gate();
+    const { id, grants } = await start([], async sent => { if (sent === "ghr_2") { rotated.open(); await answer.opened; } });
+    await refreshWithoutLock(id);
+    const b = refreshWithoutLock(id).catch((error: unknown) => error);
+    await rotated.opened;
+    expect(await failure(refreshWithoutLock(id))).toBeInstanceOf(OAuthLoginRequiredError);
+    const marked = row("github-copilot", id).needsReauth;
+    answer.open();
+    await b;
+    expect(marked).toBe(true);
+    expect(grants()).toEqual(["ghr_1", "ghr_2", "ghr_2"]);
+    expect(onDisk("github-copilot").refresh).toBe("ghr_3");
+    expect(row("github-copilot", id).needsReauth).toBeUndefined();
+  });
+
+  test("a verification hold that lands during the refresh stays", async () => {
+    const { id } = await start([], async () => { await markAccountNeedsReauth("github-copilot", id, true, "verify_account"); });
+    await getValidAccessTokenForAccount("github-copilot", id);
+    expect(onDisk("github-copilot").refresh).toBe("ghr_2");
+    expect(row("github-copilot", id)).toMatchObject({ needsReauth: true, needsReauthReason: "verify_account" });
   });
 
   test("renewing a lost refresh lock leaves the new owner's lock alone", async () => {
@@ -453,6 +542,45 @@ describe("GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange"
     } finally { deadlines.restore(); }
     expect(idp.requests.filter(request => request.url.endsWith("/user"))).toHaveLength(1);
     expect(onDisk("github-copilot").refresh).toBe("ghr_2");
+  }, 10_000);
+
+  for (const [name, path] of [["GitHub grant", "/login/oauth/access_token"], ["Copilot exchange", "/copilot_internal/v2/token"]] as const) {
+    test(`a ${name} that stalls in the response body reports the deadline`, async () => {
+      const id = await seedExpired("github-copilot", "ghr_1");
+      const deadlines = heldDeadlines();
+      idp = await startFakeIdp(request => {
+        if (request.url.endsWith(path)) return "stall-mid-body";
+        if (request.url.endsWith("/login/oauth/access_token")) return { status: 200, json: { access_token: "ghu_2", refresh_token: "ghr_2" } };
+        return { status: 200, json: { id: 42, login: "octo" } };
+      });
+      const send = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const response = await send(input, init);
+        // Headers have arrived, so the deadline ends the body read.
+        if (String(input).endsWith(path)) setTimeout(deadlines.expire, 0);
+        return response;
+      }) as typeof fetch;
+      try {
+        expect((await failure(getValidAccessTokenForAccount("github-copilot", id))).name).toBe("TimeoutError");
+      } finally { deadlines.restore(); globalThis.fetch = send; }
+      expect(row("github-copilot", id).needsReauth).toBeUndefined();
+    }, 10_000);
+  }
+
+  test("a deadline between two account lookups is not reported as a cancelled login", async () => {
+    const id = await seedExpired("github-copilot", "ghr_1");
+    const deadlines = heldDeadlines();
+    idp = await startFakeIdp(request => {
+      if (request.url.endsWith("/login/oauth/access_token")) return { status: 200, json: { access_token: "ghu_2", refresh_token: "ghr_2" } };
+      if (request.url.endsWith("/copilot_internal/v2/token")) return COPILOT;
+      // The retry waits 500 ms; the deadline ends that wait.
+      setTimeout(deadlines.expire, 150);
+      return { status: 500 };
+    });
+    try {
+      expect((await failure(getValidAccessTokenForAccount("github-copilot", id))).name).toBe("TimeoutError");
+    } finally { deadlines.restore(); }
+    expect(idp.requests.filter(request => request.url.endsWith("/user"))).toHaveLength(1);
   }, 10_000);
 
   test("keepAlive renews at once, with one timer that ends at release", async () => {
