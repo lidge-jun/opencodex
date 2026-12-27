@@ -3097,6 +3097,7 @@
 1	a distinct legacy alias account still blocks an owned CLI identity
 1	a distributed runTurn does not send again after its bound key cools following output
 1	a dotenv-only base URL cannot receive subscription OAuth
+1	a downgrade that would leave a linked Child behind is refused, and stderr says how to go on
 1	a drained child the tick already warned about is not warned again by the drain
 1	a dropped attestation probe retries inside the shared deadline
 1	a due retry that cannot start ssh counts as a failed retry, so the Child's backoff keeps doubling
@@ -26067,6 +26068,13 @@
 # a 429 on the last allowed attempt keeps its body-stated wait
 1	AI Studio returns the raw 429 with Retry-After
 1	Vertex returns the normalized 429 with Retry-After
+# a Child known to be newer keeps blocking a Home downgrade
+1	a check of a disconnected one keeps what is known; only a version it tells replaces that
+1	a damaged record is set aside by the next write, and blocks until an operator has looked at it
+1	a full record does not hide what a Child told: the mark needs no room in it
+1	a mark that could not be synced is taken away, and one from before stays
+1	a record that cannot be read is not replaced by any writer
+1	nothing is asked when the mark cannot be made
 # a Child or Hub client cannot serve from local providers
 1	control: the standalone server does reach provider dispatch, so the walk is not vacuous
 3	entry + " has no load-time path to provider dispatch"
@@ -26113,6 +26121,13 @@
 1	an owned catalog that is missing is reported, and one that exists is not
 1	the commands it names are real
 1	the report names the file and both ways out
+# a Home downgrade never leaves a Child behind
+1	a Child that is newer than the target blocks; one that went first does not
+1	a Child that connects on its own blocks only when it is known to be newer
+1	a Child this Home can check blocks until it answered in the last 15 minutes
+1	the guard reads this Home's own link records and fails when they are damaged
+1	the notice names every place a build is taken from before the cache
+1	the notice names the Children and what to run for each kind
 # a Home that stops advertising, restarts or refuses
 1	a Home that refuses the upgrade (an older Home's 404, a full Home's 426) sends the session to HTTP at once
 1	a Home that switches off mid-session fences the socket; Codex's retry gets 426 and the request completes over HTTP
@@ -46315,13 +46330,17 @@
 1	a Windows Desktop Child stays owner-action and a POSIX npm plan keeps its route (#9172, #9395)
 1	a Windows argv over the budget is failed windows-command-too-long with no SSH
 1	client-initiated and ephemeral never call SSH
+1	client-initiated never calls SSH; an ocx-child is only asked for its status
 1	exit 121 lacks marker → inspect (POSIX) or peer (Windows) and owner-action
 1	invalid peer version stores installedVersion null
+1	an old peer report keeps its age, so it lets no Home go back
 1	malformed child-now line → failed child-output-invalid
 1	peer, ephemeral and legacy observations write updateInFlight null
 1	plan observation copies updateInFlight and runtimeOwner from the classification
 1	plan up-to-date, orchestrated, desktop (no peer-feature route, #9395) and launcher-bypassed rows
 1	the probe is the gated update --plan for the Home version over the pinned alias
+1	the status script asks the planted ocx-child twice, and not while a replant is unsettled
+1	the version of an ocx-child is what the relay of this link says it runs
 # observed Claude Code identity
 1	TypeScript Agent SDK identity retains native feature betas and output_config
 1	TypeScript Agent SDK rejects malformed, duplicate and oversized user agents
@@ -54680,7 +54699,7 @@
 1	an unreadable current record fails closed even when the captured endpoint is dead
 1	the fresh runtime record is read and probed before the captured stop target
 # replant outcomes are closed tokens
-12	exit %d %o
+19	exit %d %o
 1	no report, two reports, an older build and a missing hash tool
 # replay overlap: comparison is bounded
 1	a deeply nested item is not comparable and does not overflow the stack
@@ -56905,9 +56924,15 @@
 1	ready probe exits 0 and prints the ready plain line
 1	the probe receives expectedPid from the discovered live pid
 # runReplantItem
+1	a build whose version is not proven leaves the version unknown, and that blocks a downgrade
 1	a busy link sends nothing unless the operator ignores activity
+1	a lost SSH answer is uncertain, forgets the recorded build and is settled by the next run
+1	a record that cannot be cleared sends nothing, and a lost success write leaves the build unknown
+1	activity and the tunnel are read again after the build is ready, right before it is sent
+1	only an answer that proves the running build records one; a refusal or a rollback leaves it unknown
 1	automatic jobs, Windows Children and a missing build never replant
 1	streams the verified build for the inspected target and records the running build
+1	the clear is on disk or it throws, and it never replaces records it could not read
 # runResolve
 1	a config read failure exits 1 with a structured failure on stdout
 1	a discovery failure is a structured refusal under --json and silent on stdout otherwise (#8318)
@@ -61631,6 +61656,7 @@
 1	a symlinked managed directory or an existing staged name is refused before anything runs
 1	a ~/.cache another user could write is refused before anything is written
 1	arguments are validated before any command is built
+1	the plant does the swap only for a staged build that cannot ask again at the swap
 # the replay horizon is 2 hours (coordinator decision for disposable-machine churn)
 1	the burst refusal counts only entries younger than the floor: 1024 settled three hours ago no longer refuse
 1	the guarantee: a repeat within 2 hours of the answer gets it; pruning waits for 2 hours plus the lock wait and a minute
@@ -61921,6 +61947,10 @@
 5	accepts %s
 1	another command's synopsis does not count
 7	rejects %s
+# the version on record is cleared before a check or an update
+1	a check clears it before it asks, and asks nothing when that fails
+1	a check that gets no answer leaves no version on record, also for a link never marked as an ocx-child
+1	an update clears whatever is on record right before it is sent, and only an answer with a version records one
 # the warm-up budget is derived, not chosen
 1	the hook gets the spawn budget and the child gets what teardown and reap leave
 # the warmed graph is read from the child, not named by hand
@@ -63124,6 +63154,7 @@
 1	deadline-passed carries the clock-skew hint only on the Home-clock fallback
 1	final L2: an SSH spawn failure on the apply sent nothing: failed, no recovery record, no resync
 1	final L3: a succeeded update records the version the Child reports, else the Home target
+1	final L3: a succeeded update records the version the Child reports, else none
 1	security L1: a Child reporting a mutation bound above 900 s cannot hold the update place longer
 1	the identity sync runs first; a mismatch refuses before the plan and the apply
 1	the post-update sync retries once after 30 s when the Child is still updating; a failed one keeps the update
@@ -64656,6 +64687,8 @@
 1	damaged links.json does not prune
 1	entries for removed links are pruned on write
 1	maxEntries bounds the file
+1	every linked Child keeps its entry, and a write past the size limit is refused
+1	files set aside in the same millisecond are all kept
 1	missing links.json prunes every entry
 1	permissions: dir 0700, file 0600
 1	the real home is refused under test

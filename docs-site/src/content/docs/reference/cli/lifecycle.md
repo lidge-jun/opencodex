@@ -1513,7 +1513,7 @@ Desktop app; uncertain serving identity refuses rather than guessing. When no ea
 refusal applies (for example `desktop-app-owned`), a `--version` older than the installed
 one plans as `downgrade-refused` unless `--allow-downgrade` is also given; the flag requires `--version`, never goes below `2.97.0` (the first release with
 this contract), and changes no other refusal. Releases before the one that added the flag reject it
-as invalid usage (64), so pass it only when the target is older than the installed version. A version that is not
+as invalid usage (64), so pass it only when the target is older than the installed version. On a Home, the plan is also `downgrade-refused` while a linked Child runs a build newer than the target, or gave no version to an `ocx link check` or `ocx link update` in the last 15 minutes: downgrade or check the Children first. The message on stderr names them and the steps for each kind, for example `ocx link update --link-id <id> --yes` with the older `ocx-child` build in the Home's build cache. A version that is not
 published plans as `target-unresolved`. A CLI that a Debian
 package owns (the Linux desktop package installs `/usr/bin/ocx`) plans as `installer-unknown`;
 `ocx update` names the package update instead, which needs root
@@ -1779,7 +1779,7 @@ installed versions, its version skew against the Home, its update route, whether
 Home's current catalog, whether a relayed model request is running, and the last operation. Installed
 version and update route come from `ocx link check (--link-id <id> | --all) [--no-wait] [--json]`, which
 runs the Child's `ocx update --plan` over SSH for each Home-initiated link (60 seconds per Child, three at
-a time) and changes no install. A POSIX Child older than 2.97.0 gets one more read-only SSH call for its
+a time) and changes no install. An `ocx-child` on Linux or macOS is asked for its status instead, and the version of its running relay is shown; a source build and a Windows `ocx-child` show none. A POSIX Child older than 2.97.0 gets one more read-only SSH call for its
 version; a Windows Child that old reports the version it sent over the link. The fields are described in
 [Home and Child versions](/guides/remote-link/#child-install-catalog-and-activity).
 

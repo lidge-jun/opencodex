@@ -1048,7 +1048,9 @@ fn handle_client_connection(
                     let body = format!(r#"{{"error":"child_busy","relayInFlight":{in_flight}}}"#);
                     return write_json_response(&mut writer, 409, "Conflict", &[], body.as_bytes());
                 }
-                let _ = write_json_response(&mut writer, 200, "OK", &[], br#"{"ok":true}"#);
+                if !crate::test_hooks::lose_shutdown_reply() {
+                    let _ = write_json_response(&mut writer, 200, "OK", &[], br#"{"ok":true}"#);
+                }
                 shared.signal_shutdown();
                 return Ok(());
             }

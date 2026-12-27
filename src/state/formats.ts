@@ -291,6 +291,10 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   authoritative("link-child-policy", "link/child-policy.json", "src/link/child-policy.ts"),
   // Also holds the updates that must not be retried.
   authoritative("link-child-observations", "link/child-observations.json", "src/link/child-observations.ts"),
+  // A damaged one, kept until an operator deletes it: a Home downgrade is refused while it is there.
+  authoritative("link-child-observations-damaged", "link/child-observations.json.damaged-*", "src/link/child-observations.ts"),
+  // Empty, one per link: an answer of that Child is not stored yet, so a Home downgrade is refused.
+  authoritative("link-child-observations-unsettled", "link/child-observations.json.unsettled-*", "src/link/child-observations.ts"),
   authoritative("link-activity-holds", "link/activity-holds.json", "src/link/ws-activity-holds.ts"),
   authoritative("link-ws-run-state", "link/ws-run-state.json", "src/link/ws-activity-holds.ts"),
   derived("link-diagnostics", "link/diagnostics.jsonl", "src/link/diagnostics.ts"),
