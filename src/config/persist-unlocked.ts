@@ -96,7 +96,7 @@ function failClosedClientPersistenceError(
  * build does not know.
  */
 export function persistConfigUnlocked(
-  config: OcxConfig, { deleted = pendingConfigDeletionKeys(config), held, editsChecked }: ConfigWriterIntent = {},
+  config: OcxConfig, { deleted = pendingConfigDeletionKeys(config), held, removed, editsChecked }: ConfigWriterIntent = {},
 ): boolean {
   const pinError = configReasoningPinsConfigError(config);
   if (pinError) throw new Error(pinError);
@@ -118,7 +118,7 @@ export function persistConfigUnlocked(
   const beforeFingerprints = snapshotAutoPauseFingerprints(rawBeforeWrite ?? {});
   // Only the file gets the fields this build does not know. Runtime registries keep the typed view.
   const document = restoreUnknownConfigFields(rawBeforeWrite, persisted, {
-    deleted, held, editsChecked, read: readQuietly,
+    deleted, held, removed, editsChecked, read: readQuietly,
   });
   const bytes = JSON.stringify(document, null, 2) + "\n";
   let unchanged = false;

@@ -9,7 +9,7 @@ import {
 } from "../../src/config";
 import { configFieldShape } from "../../src/config/schema/unknown-field-shapes";
 import { ConfigUnknownFieldConflictError, ConfigUnreadableBlockError, type FieldShape } from "../../src/config/unknown-fields";
-import { adoptPersistedProviderIntoLiveConfig } from "../../src/config/live-reconcile";
+import { adoptPersistedDesktopCompatibility, adoptPersistedProviderIntoLiveConfig, reconcileLiveConfigFromDisk } from "../../src/config/live-reconcile";
 import { readClientConnectionState } from "../../src/client/state";
 import { setActiveCodexAccount } from "../../src/codex/routing/active-account";
 import { handleConfigCommand } from "../../src/cli/config-command";
@@ -83,7 +83,7 @@ function everyBlock(): Json {
         retryOnReset: { enabled: true, replacements: 1 },
         responsesItemIdRepair: { repairInvalidIds: true },
         webSearchBridge: { enabled: false },
-        modelCosts: { m: { ...RATES, promptLengthPricing: { mode: "custom", thresholdTokens: 1000, comparison: "gt", rates: RATES } } },
+        modelCosts: { m: { ...RATES, promptLengthPricing: { mode: "custom", thresholdTokens: 1000, comparison: "gt", rates: { ...RATES } } } },
         modelPriceReferences: { other: { provider: "openai", modelId: "gpt-5" } },
       },
       openrouter: {
@@ -164,6 +164,34 @@ function closedPatterns(shape: FieldShape, pattern: string): string[] {
   if (shape.kind === "array") return closedPatterns(shape.element, `${pattern}[]`);
   if (shape.kind === "record") return closedPatterns(shape.value, `${pattern}.*`);
   return [...(shape.open ? [] : [pattern]), ...[...shape.fields].flatMap(([key, child]) => closedPatterns(child, `${pattern}.${key}`))];
+}
+
+/** Add the future field to the closed objects of one pattern only. */
+function plantOne(shape: FieldShape, value: any, name: string, pattern: string): void {
+  if (!value || typeof value !== "object" || shape.kind === "leaf") return;
+  if (shape.kind === "array") return value.forEach((item: unknown) => plantOne(shape.element, item, `${name}[]`, pattern));
+  if (shape.kind === "record") return Object.values(value).forEach(item => plantOne(shape.value, item, `${name}.*`, pattern));
+  for (const [field, child] of shape.fields) plantOne(child, value[field], `${name}.${field}`, pattern);
+  if (name === pattern) value.futureField = 1;
+}
+
+type BlockTarget = [key: string, shape: FieldShape, owner: (document: Json) => Json];
+
+/** Every top-level block and every block of a provider row. */
+function blockTargets(): BlockTarget[] {
+  const elsewhere = ["providers", "client", "telemetry", "apiKeys", "claudeCode", "combos", "codexAccounts"];
+  const provider = (configFieldShape().fields.get("providers") as any).value.fields as Map<string, FieldShape>;
+  return [
+    ...[...configFieldShape().fields].filter(([key]) => !elsewhere.includes(key)).map(([key, shape]): BlockTarget => [key, shape, document => document]),
+    ...[...provider].map(([key, shape]): BlockTarget => [key, shape, document => document.providers.custom]),
+  ];
+}
+
+/** The same value with every switch and number changed. */
+function flip(value: any): any {
+  if (Array.isArray(value)) return value.map(flip);
+  if (value === null || typeof value !== "object") return typeof value === "boolean" ? !value : typeof value === "number" ? value + 1 : value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, ["id", "version"].includes(key) ? item : flip(item)]));
 }
 
 /** Every path below the document that ends in the planted field. */
@@ -331,17 +359,7 @@ describe("round trip", () => {
 
     test("is refused exactly when it would not take effect, for every block", () => {
       const quiet = (["warn", "error"] as const).map(method => spyOn(console, method).mockImplementation(() => {}));
-      const flip = (value: any): any => {
-        if (Array.isArray(value)) return value.map(flip);
-        if (value === null || typeof value !== "object") return typeof value === "boolean" ? !value : typeof value === "number" ? value + 1 : value;
-        return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, ["id", "version"].includes(key) ? item : flip(item)]));
-      };
-      const targets: [string, FieldShape, (document: Json) => Json][] = [
-        ...[...configFieldShape().fields].filter(([key]) => !["providers", "client", "telemetry", "apiKeys", "claudeCode", "combos", "codexAccounts"].includes(key))
-          .map(([key, shape]): [string, FieldShape, (document: Json) => Json] => [key, shape, document => document]),
-        ...[...((configFieldShape().fields.get("providers") as any).value.fields as Map<string, FieldShape>)]
-          .map(([key, shape]): [string, FieldShape, (document: Json) => Json] => [key, shape, document => document.providers.custom]),
-      ];
+      const targets = blockTargets();
       const refused: string[] = [];
       const lost: unknown[] = [];
       const needless: string[] = [];
@@ -350,14 +368,6 @@ describe("round trip", () => {
         for (const [key, shape, owner] of targets) for (const pattern of closedPatterns(shape, key)) {
           const document = everyBlock();
           if (owner(document)[key] === undefined) continue;
-          // One unknown field, in one closed object at a time.
-          const only = (at: FieldShape, value: any, name: string): void => {
-            if (!value || typeof value !== "object" || at.kind === "leaf") return;
-            if (at.kind === "array") return value.forEach((item: unknown) => only(at.element, item, `${name}[]`));
-            if (at.kind === "record") return Object.values(value).forEach(item => only(at.value, item, `${name}.*`));
-            for (const [field, child] of at.fields) only(child, value[field], `${name}.${field}`);
-            if (name === pattern) value.futureField = 1;
-          };
           const edited = flip(owner(document)[key]);
           if (Bun.deepEquals(edited, owner(document)[key])) continue;
           const plain = everyBlock();
@@ -366,7 +376,7 @@ describe("round trip", () => {
           // Leave out the flips that are not a valid setting to begin with.
           const effective = (owner(loadConfig() as unknown as Json) ?? {})[key];
           if (effective === undefined || !Bun.deepEquals(effective, edited)) continue;
-          only(shape, owner(document)[key], key);
+          plantOne(shape, owner(document)[key], key, pattern);
           write(document);
           const config = loadConfig();
           owner(config as unknown as Json)[key] = structuredClone(edited);
@@ -378,7 +388,7 @@ describe("round trip", () => {
             expect(disk()).toEqual(document);
             // Written all the same, the edit would not be read back.
             const forced = structuredClone(edited);
-            only(shape, forced, key);
+            plantOne(shape, forced, key, pattern);
             owner(document)[key] = forced;
             write(document);
             if (Bun.deepEquals(owner(loadConfig() as unknown as Json)[key], edited)) needless.push(pattern);
@@ -457,16 +467,17 @@ describe("round trip", () => {
         detached.autoSpeed = { enabled: true };
         refusal(() => saveConfig(detached));
 
-        // Someone else changes the block, and the user sends the value the server started with.
+        // Someone else changes the block while a server runs.
         write({ ...getDefaultConfig(), workflowBudget: { maxConcurrentChildren: 9 }, privacy: { maskEmails: true } });
         const running = loadConfig();
         armClaudeCodeBaseline(running);
         const outside = { workflowBudget: { maxConcurrentChildren: 8, futureField: 1 }, privacy: { maskEmails: true, futureField: 1 } };
         write({ ...disk(), ...outside });
-        running.workflowBudget = { maxConcurrentChildren: 9 };
+        running.workflowBudget = { maxConcurrentChildren: 7 };
         refusal(() => saveConfigPreservingClaudeCode(running));
         expect(running.workflowBudget).toEqual({ maxConcurrentChildren: 9 });
-        // Nobody set these, so other saves go on, whatever the server still holds.
+        // The value the server already had is no change, and the file wins, as in every live save.
+        running.workflowBudget = { maxConcurrentChildren: 9 };
         for (const timeout of [1001, 1002]) {
           running.connectTimeoutMs = timeout;
           saveConfigPreservingClaudeCode(running);
@@ -475,23 +486,141 @@ describe("round trip", () => {
       } finally { quiet.mockRestore(); }
     });
 
-    test("is still told apart after the server adopted a provider row from the file", () => {
+    test("is told apart from a value the server adopted from the file by itself", async () => {
       const quiet = spyOn(console, "warn").mockImplementation(() => {});
       try {
-        const document = everyBlock();
+        const document = { ...everyBlock(), desktopCompatibility: { startOnProxyStart: true } } as Json;
         write(document);
         const live = loadConfig();
+        const before = loadConfig();
         armClaudeCodeBaseline(live);
-        live.workflowBudget = { maxConcurrentChildren: 3 };
-        adoptPersistedProviderIntoLiveConfig(live, "custom", loadConfig().providers.custom!);
-        document.workflowBudget.futureField = 1;
-        document.providers.custom.requestPacing.futureField = 1;
+        // Another process changes the file, and each of these ways to adopt it runs once.
+        document.workflowBudget = { maxConcurrentChildren: 4 };
+        document.providers.custom.requestPacing = { enabled: true, minIntervalMs: 7 };
+        document.providers.vercel.requestPacing = { enabled: true, minIntervalMs: 8 };
+        document.desktopCompatibility = { startOnProxyStart: false };
         write(document);
-        expect(refusal(() => saveConfigPreservingClaudeCode(live)).path).toEqual(["workflowBudget"]);
+        adoptPersistedProviderIntoLiveConfig(live, "custom", loadConfig().providers.custom!);
+        adoptPersistedDesktopCompatibility(live, { startOnProxyStart: false });
+        reconcileLiveConfigFromDisk(live, before);
+        expect(live).toMatchObject({ workflowBudget: { maxConcurrentChildren: 4 }, desktopCompatibility: { startOnProxyStart: false } });
+        for (const block of [document.workflowBudget, document.providers.custom.requestPacing, document.providers.vercel.requestPacing, document.desktopCompatibility]) block.futureField = 1;
+        write(document);
         live.connectTimeoutMs = 1234;
         saveConfigPreservingClaudeCode(live);
-        expect(disk()).toMatchObject({ connectTimeoutMs: 1234, workflowBudget: document.workflowBudget });
+        expect(disk()).toMatchObject({ connectTimeoutMs: 1234, workflowBudget: document.workflowBudget, desktopCompatibility: document.desktopCompatibility });
+        expect(disk().providers.custom.requestPacing).toEqual(document.providers.custom.requestPacing);
+        // Nothing older comes back once the block is gone.
+        const cleared = disk();
+        delete cleared.desktopCompatibility;
+        write(cleared);
+        live.connectTimeoutMs = 1235;
+        saveConfigPreservingClaudeCode(live);
+        expect(disk()).not.toHaveProperty("desktopCompatibility");
       } finally { quiet.mockRestore(); }
+    });
+
+    test("a running server follows the same rules for every block that becomes unreadable under it", () => {
+      const quiet = (["warn", "error"] as const).map(method => spyOn(console, method).mockImplementation(() => {}));
+      const failures: string[] = [];
+      let unreadable = 0;
+      try {
+        for (const [key, shape, owner] of blockTargets()) for (const pattern of closedPatterns(shape, key)) {
+          const document = everyBlock();
+          if (owner(document)[key] === undefined) continue;
+          write(document);
+          const start = (): OcxConfig => { write(everyBlock()); const live = loadConfig(); armClaudeCodeBaseline(live); return live; };
+          plantOne(shape, owner(document)[key], key, pattern);
+          const check = (name: string, run: () => boolean): void => {
+            let result: unknown;
+            try { result = run(); } catch (error) { result = (error as Error).name; }
+            if (result !== true) failures.push(`${pattern}: ${name}: ${String(result)}`);
+          };
+          check("an unrelated save, after the server cloned its own state", () => {
+            const live = start() as unknown as Json;
+            write(document);
+            for (const name of Object.keys(live)) live[name] = structuredClone(live[name]);
+            for (const timeout of [1001, 1002]) { live.connectTimeoutMs = timeout; saveConfigPreservingClaudeCode(live as unknown as OcxConfig); }
+            return disk().connectTimeoutMs === 1002 && Bun.deepEquals(owner(disk())[key], owner(document)[key]);
+          });
+          check("a deletion", () => {
+            const live = start();
+            write(document);
+            delete owner(live as unknown as Json)[key];
+            saveConfigPreservingClaudeCode(live);
+            live.connectTimeoutMs = 1003;
+            saveConfigPreservingClaudeCode(live);
+            return owner(disk())[key] === undefined;
+          });
+          check("an edit", () => {
+            const live = start() as unknown as Json;
+            const original = structuredClone(owner(live)[key]);
+            const edited = flip(original);
+            if (original === undefined || Bun.deepEquals(edited, original)) return true;
+            write(document);
+            owner(live)[key] = edited;
+            try { saveConfigPreservingClaudeCode(live as unknown as OcxConfig); }
+            catch (error) {
+              if (!(error instanceof ConfigUnreadableBlockError)) throw error;
+              unreadable++;
+              if (!Bun.deepEquals(owner(live)[key], original)) return false;
+              live.connectTimeoutMs = 1004;
+              saveConfigPreservingClaudeCode(live as unknown as OcxConfig);
+              return disk().connectTimeoutMs === 1004 && Bun.deepEquals(owner(disk())[key], owner(document)[key]);
+            }
+            return !Bun.deepEquals(owner(disk())[key], owner(document)[key]);
+          });
+        }
+      } finally { for (const spy of quiet) spy.mockRestore(); }
+      expect(failures).toEqual([]);
+      expect(unreadable).toBeGreaterThan(30);
+    });
+
+    test("covers a client key whose whole row became unreadable", () => {
+      const quiet = spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const budget = { id: "b1", metric: "tokens", limit: 100, period: "day" };
+        const row = (extra: Json = {}): Json => ({ id: "key-1", name: "ci", key: "ocx_datakey", createdAt: AT, budgets: [{ ...budget, ...extra }] });
+        const other = { id: "key-2", name: "b", key: "ocx_other", createdAt: AT };
+        const start = (): OcxConfig => {
+          write({ ...getDefaultConfig(), apiKeys: [row(), other] });
+          const live = loadConfig();
+          armClaudeCodeBaseline(live);
+          write({ ...disk(), apiKeys: [row({ futureField: 1 }), other] });
+          return live;
+        };
+        const renamed = start();
+        renamed.apiKeys = renamed.apiKeys!.map(key => key.id === "key-1" ? { ...key, name: "renamed" } : key);
+        expect(refusal(() => saveConfigPreservingClaudeCode(renamed)).path).toEqual(["apiKeys", "key-1"]);
+        expect(renamed.apiKeys!.map(key => key.name)).toEqual(["ci", "b"]);
+        const revoked = start();
+        revoked.apiKeys = revoked.apiKeys!.filter(key => key.id !== "key-1");
+        saveConfigPreservingClaudeCode(revoked);
+        expect(disk().apiKeys).toEqual([other]);
+        const untouched = start();
+        untouched.connectTimeoutMs = 1234;
+        saveConfigPreservingClaudeCode(untouched);
+        expect(disk().apiKeys).toEqual([row({ futureField: 1 }), other]);
+        const emptied = start();
+        emptied.apiKeys = [];
+        saveConfigPreservingClaudeCode(emptied);
+        expect(disk().apiKeys).toEqual([]);
+      } finally { quiet.mockRestore(); }
+    });
+
+    test("covers a combo a running server deletes after its strategy changed in the file", () => {
+      const quiet = (["warn", "error"] as const).map(method => spyOn(console, method).mockImplementation(() => {}));
+      try {
+        const targets = [{ provider: "openai", model: "a" }];
+        write({ ...getDefaultConfig(), combos: { gone: { targets }, kept: { targets } } });
+        const live = loadConfig();
+        armClaudeCodeBaseline(live);
+        const later = { strategy: "future-strategy", targets };
+        write({ ...disk(), combos: { gone: later, kept: later } });
+        delete live.combos!.gone;
+        saveConfigPreservingClaudeCode(live);
+        expect(Object.keys(disk().combos)).toEqual(["kept"]);
+      } finally { for (const spy of quiet) spy.mockRestore(); }
     });
 
     test("never stops state the server writes by itself, which replaces the old one", () => {

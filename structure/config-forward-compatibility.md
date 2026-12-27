@@ -27,17 +27,21 @@ key list, from `.strict()`, from zod's default strip mode, or from a hand-writte
 - **Edit of an unreadable block.** A new value for a block that reads as unset, or as a substitute like
   `protocols`, would be merged with the unknown fields and lost at the next load. So `assertReadableEdits`
   throws `ConfigUnreadableBlockError` before anything is written, unless the value is what this build reads
-  there. A live save checks only the blocks its caller set, before the merge with the file: the caller put a
-  new object there or changed the old one. A change someone else made to the file therefore never stops a
-  running server. A refused edit is taken back out of memory. `src/config/write-refusal.ts` names the
+  there. A live save checks before its merge with the file, and only what differs from its baseline, which
+  is what the server last loaded, saved or adopted. A change someone else made to the file therefore never
+  stops a running server. As in the merge itself, sending the value the server already had is no change,
+  and the file wins. A refused edit is taken back out of memory. `src/config/write-refusal.ts` names the
   refusals: the management API answers them with 409, and an account selection stays in memory.
 - **Server state.** `codexAccountPauseState`, `codexQuotaActivationHolds` and a provider's
   `initialModelSelection` are written by the server itself. Untouched, they keep their unknown fields. A
-  changed record replaces the old one as a whole, because those fields described the old state.
+  changed record replaces the old one as a whole, because those fields described the old state. That
+  includes the rows of other accounts when this build could read none of them, since the new row would
+  otherwise be unreadable too.
 - **Deletion.** A key the build could see and the candidate lacks was deleted, and stays deleted along
   with its unknown children. A block returns only when this build's own reading of the file lacks it, or
   when it was added to the file after a running server armed its baseline. It does not return when this
-  writer deleted it. A deletion an earlier writer recorded does not count. The telemetry block follows
+  writer deleted it. A deletion an earlier writer recorded does not count. For a running server, whatever its
+  baseline has and its config lacks was deleted, also when the file has since become unreadable there. The telemetry block follows
   `carryPersistedTelemetry`, and `openaiBatch` does not return beside `openaiBatchAccess`.
   `ocx config unset <name>` removes a block this build cannot read, and `ocx config import` names the
   blocks it kept.

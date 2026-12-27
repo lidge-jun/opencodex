@@ -85,6 +85,31 @@ function send(url: URL, path: string, method: "PATCH" | "POST", body: unknown): 
   });
 }
 
+test("a running server keeps working beside blocks another build made unreadable, and a deleted key is gone", async () => {
+  const relay = { adapter: "openai-chat", baseUrl: BASE_URL, apiKey: "sk-relay" };
+  await withServer({ relay: { ...relay, requestPacing: { enabled: true, minIntervalMs: 1 }, modelDiscovery: { skipInvalidRows: true }, retryOnReset: { enabled: true, replacements: 1 } } }, async url => {
+    const path = join(home, "config.json");
+    const disk = (): Record<string, any> => JSON.parse(readFileSync(path, "utf8")) as Record<string, any>;
+    const created = await send(url, "/api/keys", "POST", { name: "ci" });
+    expect(created.status).toBeLessThan(300);
+    const { id } = await created.json() as { id: string };
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const outside = disk();
+      for (const field of ["requestPacing", "modelDiscovery", "retryOnReset"]) outside.providers.relay[field].futureField = 1;
+      outside.apiKeys.find((key: { id: string }) => key.id === id).budgets = [{ id: "b1", metric: "tokens", limit: 5, period: "day", futureField: 1 }];
+      writeFileSync(path, JSON.stringify(outside));
+      const removed = await fetch(new URL("/api/keys", url), { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) });
+      expect([removed.status, (disk().apiKeys ?? []).some((key: { id: string }) => key.id === id)]).toEqual([200, false]);
+      for (const note of ["one", "two"]) {
+        const saved = await send(url, "/api/providers", "POST", { name: "relay", provider: { ...relay, note } });
+        expect([saved.status, disk().providers.relay.note]).toEqual([200, note]);
+      }
+      for (const field of ["requestPacing", "modelDiscovery", "retryOnReset"]) expect(disk().providers.relay[field]).toEqual(outside.providers.relay[field]);
+    } finally { warn.mockRestore(); }
+  });
+});
+
 test("the Fast switch follows a renamed official Anthropic API destination", async () => {
   const official: OcxProviderConfig = { adapter: "anthropic", authMode: "key", baseUrl: "https://api.anthropic.com", liveModels: false };
   await withServer({

@@ -229,6 +229,8 @@ export interface RestoreUnknownFieldsOptions {
   deleted?: ReadonlySet<string>;
   /** Top-level keys the writer ever held. A key outside it was added to the file behind its back. */
   held?: ReadonlySet<string>;
+  /** See `removedBlocks`. */
+  removed?: ReadonlySet<string>;
 }
 
 /** This build's reading of a value inside the file. Null at the root means it has none. */
@@ -247,8 +249,8 @@ function isServerState(shape: FieldShape): boolean {
 
 /**
  * Refuse a value for a block of `raw` this build cannot read. The unknown fields stay in the file, so
- * the next load would drop the value again. `touched` tells whether the writer set the value at a
- * path. A writer that does not know is taken to have set all of them.
+ * the next load would drop the value again. `touched` tells whether the writer changed the value at a
+ * path. A writer that does not know is taken to have changed all of them.
  */
 export function assertReadableEdits(
   shape: FieldShape, raw: unknown, next: unknown, loaded: () => unknown, touched: (path: FieldPath, value: unknown) => boolean = () => true,
@@ -262,7 +264,10 @@ export function assertReadableEdits(
       if (Array.isArray(before)) for (const item of before) {
         const id = entryId(item);
         const entry = id === undefined ? undefined : entryWithId(after, id);
-        if (entry !== undefined) walk(at.element, item, entry, () => entryWithId(seen(), id!), [...path, id!]);
+        if (entry === undefined || !holdsContainedField(at.element, item)) continue;
+        // The load left the whole entry out, so no part of it can be edited.
+        if (entryWithId(seen(), id!) === undefined && touched([...path, id!], entry)) throw new ConfigUnreadableBlockError([...path, id!]);
+        walk(at.element, item, entry, () => entryWithId(seen(), id!), [...path, id!]);
       }
       return;
     }
@@ -279,18 +284,27 @@ export function assertReadableEdits(
   walk(shape, raw, next, () => root, []);
 }
 
-/** Every value in a config that the file could hold in a form this build does not read, by path. */
-export function collectBlocks(shape: FieldShape, value: unknown): Map<string, unknown> {
-  const blocks = new Map<string, unknown>();
-  const walk = (at: FieldShape, item: unknown, path: FieldPath): void => {
-    if (at.kind === "leaf" || item === null || typeof item !== "object") return;
-    blocks.set(blockKey(path), item);
-    if (at.kind === "array") {
-      if (Array.isArray(item)) for (const row of item) { const id = entryId(row); if (id !== undefined) walk(at.element, row, [...path, id]); }
-    } else for (const [key, child] of Object.entries(item)) { const inner = childShape(at, key); if (inner) walk(inner, child, [...path, key]); }
+/**
+ * The paths of blocks and list entries with unknown fields that the writer held and then removed. The
+ * load may have left them out of this build's reading, so their absence there says nothing.
+ */
+export function removedBlocks(shape: FieldShape, raw: unknown, held: unknown, next: unknown): Set<string> {
+  const removed = new Set<string>();
+  const walk = (at: FieldShape, before: unknown, had: unknown, has: unknown, path: FieldPath): void => {
+    if (had === undefined || !hasUnknownFields(at, before)) return;
+    if (has === undefined) removed.add(blockKey(path));
+    else if (at.kind === "array") {
+      for (const item of before as unknown[]) {
+        const id = entryId(item);
+        if (id !== undefined) walk(at.element, item, entryWithId(had, id), entryWithId(has, id), [...path, id]);
+      }
+    } else for (const [key, item] of Object.entries(before as JsonRecord)) {
+      const child = childShape(at, key);
+      if (child) walk(child, item, ownValue(had, key), ownValue(has, key), [...path, key]);
+    }
   };
-  walk(shape, value, []);
-  return blocks;
+  walk(shape, raw, held, next, []);
+  return removed;
 }
 
 export function blockKey(path: FieldPath): string {
@@ -306,16 +320,20 @@ export function blockKey(path: FieldPath): string {
  * matched by `id`.
  */
 export function restoreUnknownFields(
-  shape: FieldShape, raw: unknown, next: unknown, { loaded, deleted, held }: RestoreUnknownFieldsOptions,
+  shape: FieldShape, raw: unknown, next: unknown, { loaded, deleted, held, removed }: RestoreUnknownFieldsOptions,
 ): unknown {
   let view: { value: unknown } | undefined;
   const root = (): unknown => (view ??= { value: loaded() }).value;
+  const removedWithin = (path: FieldPath): boolean => {
+    const prefix = blockKey(path).slice(0, -1);
+    return removed !== undefined && [...removed].some(key => key.startsWith(prefix));
+  };
   const unseen = (seen: () => unknown): boolean => root() !== null && seen() === undefined;
 
   const restore = (at: FieldShape, before: unknown, after: unknown, seen: () => unknown, path: FieldPath): unknown => {
     if (!hasUnknownFields(at, before)) return after;
     // The writer left this block as it read it, so the file's own text stays.
-    if (!(at.kind === "object" && at.open) && !(at.kind === "record" && at.retiresRows) && seen() !== undefined && Bun.deepEquals(after, seen())) return before;
+    if (!removedWithin(path) && !(at.kind === "object" && at.open) && !(at.kind === "record" && at.retiresRows) && seen() !== undefined && Bun.deepEquals(after, seen())) return before;
     // The unknown fields described the state that is replaced here.
     if (isServerState(at) && (at.kind === "object" || seen() === undefined)) return after;
     if (at.kind === "array") return restoreList(at.element, before as unknown[], after, seen, path);
@@ -332,7 +350,7 @@ export function restoreUnknownFields(
       if (present && root() !== null && isUnreadable(child, before[key], seenChild)) setOwn(result, key, before[key]);
       else if (present) setOwn(result, key, restore(child, before[key], after[key], seenChild, [...path, key]));
       else if (hasUnknownFields(child, before[key]) && !(at.kind === "record" && at.retiresRows)
-        && !(path.length === 0 && deleted?.has(key))
+        && !(path.length === 0 && deleted?.has(key)) && !removed?.has(blockKey([...path, key]))
         && (unseen(seenChild) || (path.length === 0 && held?.has(key) === false))) {
         setOwn(result, key, before[key]);
       }
@@ -357,7 +375,7 @@ export function restoreUnknownFields(
       const seenEntry = (): unknown => entryWithId(seen(), id);
       if (index >= 0) result[index] = restore(element, item, result[index], seenEntry, [...path, id]);
       // A list this build could not read at all was replaced as a whole.
-      else if (Array.isArray(seen()) && unseen(seenEntry)) result.splice(before.indexOf(item), 0, item);
+      else if (Array.isArray(seen()) && unseen(seenEntry) && !removed?.has(blockKey([...path, id]))) result.splice(before.indexOf(item), 0, item);
     }
     return result;
   };

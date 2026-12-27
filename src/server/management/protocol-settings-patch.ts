@@ -109,8 +109,6 @@ export function snapshotProtocolSettings(config: OcxConfig): ProtocolSettingsSna
 export function restoreProtocolSettings(config: OcxConfig, snapshot: ProtocolSettingsSnapshot): void {
   const target = config as unknown as Rec;
   for (const key of ["apiSurfaces", "protocols", "claudeCode"] as const) {
-    // A block nobody changed keeps its identity, so a later save does not take it for an edit.
-    if (Bun.deepEquals(target[key], snapshot[key])) continue;
     if (snapshot[key] === undefined) delete target[key];
     else target[key] = snapshot[key];
   }

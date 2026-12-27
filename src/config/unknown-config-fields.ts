@@ -1,6 +1,6 @@
 import type { ConfigDiagnostics } from "./diagnostics";
 import { configFieldShape } from "./schema/unknown-field-shapes";
-import { assertReadableEdits, formatFieldPath, hasUnknownFields, restoreUnknownFields, stripUnknownFields, unknownFieldPaths } from "./unknown-fields";
+import { assertReadableEdits, blockKey, formatFieldPath, hasUnknownFields, removedBlocks, restoreUnknownFields, stripUnknownFields, unknownFieldPaths } from "./unknown-fields";
 
 type ConfigRecord = Record<string, unknown>;
 
@@ -55,6 +55,8 @@ export interface ConfigWriterIntent {
   deleted?: ReadonlySet<string>;
   /** Top-level keys the writer ever held, when it knows. */
   held?: ReadonlySet<string>;
+  /** Blocks and entries the writer held and then removed, see `removedConfigBlocks`. */
+  removed?: ReadonlySet<string>;
   /** The writer already ran `assertReadableConfigEdits` with what it knows about its own edits. */
   editsChecked?: boolean;
 }
@@ -74,7 +76,7 @@ function isRecord(value: unknown): value is ConfigRecord {
  * another one, because both now claim the same name, is dropped and named.
  */
 function restoreSalvagedEntries(
-  raw: ConfigRecord, next: ConfigRecord, left: readonly string[], { deleted, read }: RestoreOptions,
+  raw: ConfigRecord, next: ConfigRecord, left: readonly string[], { deleted, removed, read }: RestoreOptions,
 ): ConfigRecord {
   const known = new Set(left);
   const dropped: string[] = [];
@@ -84,7 +86,7 @@ function restoreSalvagedEntries(
     const id = entry.slice(section.length + 1);
     const before = raw[section];
     const after = restored[section] ?? {};
-    if (deleted.has(section) || !isRecord(before) || !Object.hasOwn(before, id) || !isRecord(after) || Object.hasOwn(after, id)) continue;
+    if (deleted.has(section) || removed?.has(blockKey([section, id])) || !isRecord(before) || !Object.hasOwn(before, id) || !isRecord(after) || Object.hasOwn(after, id)) continue;
     const candidate = { ...restored };
     candidate[section] = Object.defineProperty({ ...after }, id, { value: before[id], enumerable: true, configurable: true, writable: true });
     const reading = read(candidate);
@@ -109,6 +111,18 @@ export function assertReadableConfigEdits(
   assertReadableEdits(configFieldShape(), raw, next, () => readable(read(raw)), touched);
 }
 
+/** What the writer held and then removed, among everything a load of `raw` can leave out. */
+export function removedConfigBlocks(raw: ConfigRecord, held: ConfigRecord, next: ConfigRecord): Set<string> {
+  const removed = removedBlocks(configFieldShape(), raw, held, next);
+  for (const section of SALVAGED_SECTIONS) {
+    const [before, had, has] = [raw[section], held[section], next[section]];
+    if (isRecord(before) && isRecord(had)) for (const id of Object.keys(before)) {
+      if (had[id] !== undefined && !(isRecord(has) && has[id] !== undefined)) removed.add(blockKey([section, id]));
+    }
+  }
+  return removed;
+}
+
 /** The document to write: `candidate` plus everything in the file this build could not read. */
 export function restoreUnknownConfigFields<T extends object>(
   raw: ConfigRecord | undefined, candidate: T, options: RestoreOptions,
@@ -123,7 +137,7 @@ export function restoreUnknownConfigFields<T extends object>(
   // The two Batch settings are alternatives, and a file with both turns Batch off.
   if (next.openaiBatchAccess !== undefined) deleted.add("openaiBatch");
   if (!options.editsChecked) assertReadableConfigEdits(raw, next, reading);
-  let restored = restoreUnknownFields(configFieldShape(), raw, next, { deleted, held: options.held, loaded: () => readable(reading()) }) as ConfigRecord;
+  let restored = restoreUnknownFields(configFieldShape(), raw, next, { deleted, held: options.held, removed: options.removed, loaded: () => readable(reading()) }) as ConfigRecord;
   if (SALVAGED_SECTIONS.some(section => raw[section] !== undefined)) {
     const left = reading().salvaged;
     if (left) restored = restoreSalvagedEntries(raw, restored, left, { ...options, deleted });
