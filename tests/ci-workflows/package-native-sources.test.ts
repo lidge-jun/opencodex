@@ -18,7 +18,7 @@ import { rustToolchainEnv } from "../helpers/rust-toolchain-env";
 
 const PACKAGED = ["native/ocx-child/Cargo.toml", "native/remote-workspace-helper/Cargo.toml"];
 /** What may ship. The files list in package.json is the only protection: npm packs target/ despite .npmignore. */
-const SHIPPED = /^native\/(?:(?:ocx-acp|ocx-child|remote-workspace-helper)\/(?:Cargo\.(?:toml|lock)|src\/.+\.rs)|ocx-child\/(?:SHA256SUMS|tests\/link_websocket\.rs))$/;
+const SHIPPED = /^native\/(?:(?:ocx-acp|ocx-child|remote-workspace-helper)\/(?:Cargo\.(?:toml|lock)|build\.rs|src\/.+\.(?:rs|json))|ocx-child\/(?:SHA256SUMS|tests\/link_websocket\.rs))$/;
 const CARGO_MS = 60_000;
 const cargo = rustToolchainEnv("cargo");
 const npm = Bun.which("npm");
@@ -59,6 +59,10 @@ describe.skipIf(skipped)("the Rust sources in the npm package", () => {
     expect(files.length).toBeGreaterThan(0);
     expect(files.filter(path => !SHIPPED.test(path))).toEqual([]);
     expect(SHIPPED.test("native/ocx-acp/target/debug/ocx-acp-probe")).toBe(false);
+    // Cargo builds a crate without its build script in silence when the file is missing.
+    for (const crate of new Set(files.map(path => path.split("/")[1]!))) {
+      if (existsSync(repoPath("native", crate, "build.rs"))) expect(files).toContain("native/" + crate + "/build.rs");
+    }
   });
 
   for (const manifest of PACKAGED) {

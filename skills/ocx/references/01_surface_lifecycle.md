@@ -111,7 +111,7 @@ State-changing: yes. JSON mode: `none`.
 | POST | `/api/system/restart` |
 | POST | `/api/stop` |
 
-- Drains in-flight requests first. If no proxy is running, it uses the normal ocx ensure start policy instead and sends no request.
+- Waits a bounded time for in-flight requests, then restarts even if some have not finished. A successful restart does not show whether an interrupted request took effect upstream. If no proxy is running, it uses the normal ocx ensure start policy instead and sends no request.
 - When the running proxy is older than this CLI and is a standalone macOS or Linux proxy, it stops that proxy through POST /api/stop and starts the current installation.
 
 ### `ocx capabilities`
