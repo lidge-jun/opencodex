@@ -8,13 +8,14 @@
  * its CLI data, its place in the pool and its selection. OpenCodex moves the credential file but never reads it.
  */
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { ConfigMutationLockError, withConfigMutationLockSync } from "../../config/mutation-lock";
-import { observeRecordedHolder, selfHolderIdentity, type RecordedHolder } from "../../lib/process-holder.mjs";
+import { selfHolderIdentity } from "../../lib/process-holder.mjs";
 import {
-  loginMarkerFile, registeredProfile, registeredProfileNames, reloginTicketFile, signedInProfile, validProfileName,
+  loginMarkerFile, registeredProfile, registeredProfileNames, signedInProfile, validProfileName,
 } from "./profiles";
+import { dropTicket, readTicket, replaceFile, signInDir, ticketActive, writeTicket } from "./relogin-ticket";
 
 /** Set on the Terminal the dashboard opens: the reservation its sign-in belongs to. */
 export const RELOGIN_TICKET_ENV = "OPENCODEX_AGY_RELOGIN";
@@ -23,39 +24,17 @@ const RESERVATION_MS = 60_000;
 const COMMIT_WAIT_MS = 5_000;
 const CANCEL_POLL_MS = 500;
 
-interface ReloginTicket {
-  id: string;
-  /** The process that runs the sign-in. Absent while the Terminal is still opening. */
-  holder?: RecordedHolder;
-  reservedUntil?: number;
-}
-
-function readTicket(name: string, root: string): ReloginTicket | undefined {
-  try {
-    const file = reloginTicketFile(name, root);
-    if (!lstatSync(file).isFile()) return undefined;
-    const ticket = JSON.parse(readFileSync(file, "utf8")) as Partial<ReloginTicket> | null;
-    return typeof ticket?.id === "string" ? ticket as ReloginTicket : undefined;
-  } catch { return undefined; }
-}
-
-function replaceFile(file: string, id: string, content: string): void {
-  const temporary = file + "." + id;
-  try {
-    writeFileSync(temporary, content, { mode: 0o600, flag: "wx" });
-    renameSync(temporary, file);
-  } finally { rmSync(temporary, { force: true }); }
-}
-
-const writeTicket = (name: string, root: string, ticket: ReloginTicket): void =>
-  replaceFile(reloginTicketFile(name, root), ticket.id, JSON.stringify(ticket));
-
-/** The sign-in in progress for a label. One whose process is gone no longer counts. */
+/** The sign-in in progress for a label. */
 export function activeRelogin(name: string, root: string, now = Date.now()): string | undefined {
   const ticket = readTicket(name, root);
-  if (!ticket) return undefined;
-  const active = ticket.holder ? observeRecordedHolder(ticket.holder) !== "gone" : (ticket.reservedUntil ?? 0) > now;
-  return active ? ticket.id : undefined;
+  return ticket && ticketActive(ticket, now) ? ticket.id : undefined;
+}
+
+/** Removes what a sign-in left behind when its process was killed or never started. */
+export function clearDeadRelogin(name: string, config: string, root: string): void {
+  if (!readTicket(name, root) || activeRelogin(name, root)) return;
+  try { withConfigMutationLockSync(() => { if (!activeRelogin(name, root)) dropTicket(name, root); }, config); }
+  catch (error) { if (!(error instanceof ConfigMutationLockError)) throw error; /* the next look clears it */ }
 }
 
 /** Whether a label can sign in again: the CLI's default login or a named account that exists. */
@@ -70,14 +49,14 @@ function prepare(name: string, root: string): void {
 }
 
 /** Hold a label for a Terminal that is about to open. Undefined when a sign-in is already running. */
-export function reserveRelogin(name: string, config: string, root: string): string | undefined {
-  return withConfigMutationLockSync(() => {
+export function reserveRelogin(name: string, config: string, root: string): Promise<string | undefined> {
+  return patiently(() => withConfigMutationLockSync(() => {
     prepare(name, root);
     if (activeRelogin(name, root)) return undefined;
     const id = randomUUID();
     writeTicket(name, root, { id, reservedUntil: Date.now() + RESERVATION_MS });
     return id;
-  }, config);
+  }, config));
 }
 
 function claimRelogin(name: string, config: string, root: string, reserved: string | undefined): string {
@@ -90,19 +69,19 @@ function claimRelogin(name: string, config: string, root: string, reserved: stri
       if (ticket?.id !== reserved || ticket.holder) throw new Error("This sign-in was cancelled or replaced.");
     }
     const id = reserved ?? randomUUID();
-    writeTicket(name, root, { id, holder: { pid: process.pid, ...selfHolderIdentity() } });
+    writeTicket(name, root, { id, startedAt: Date.now(), holder: { pid: process.pid, ...selfHolderIdentity() } });
     return id;
   }, config);
 }
 
 /** Drop a label's ticket, or only the one named by `id`. The process that holds it notices and stops its sign-in. */
-export function cancelRelogin(name: string, config: string, root: string, id?: string): void {
-  withConfigMutationLockSync(() => {
-    if (id === undefined || readTicket(name, root)?.id === id) rmSync(reloginTicketFile(name, root), { force: true });
-  }, config);
+export function cancelRelogin(name: string, config: string, root: string, id?: string): Promise<void> {
+  return patiently(() => withConfigMutationLockSync(() => {
+    if (id === undefined || readTicket(name, root)?.id === id) dropTicket(name, root);
+  }, config));
 }
 
-/** The config lock fails at once under contention, and a finished sign-in must not be lost to a short one. */
+/** The config lock fails at once under contention, and neither a finished sign-in nor a click may be lost to a short one. */
 async function patiently<T>(work: () => T): Promise<T> {
   const deadline = Date.now() + COMMIT_WAIT_MS;
   for (;;) {
@@ -116,14 +95,13 @@ async function patiently<T>(work: () => T): Promise<T> {
 
 function commitRelogin(name: string, config: string, root: string, id: string, signedIn: string | undefined): void {
   withConfigMutationLockSync(() => {
-    if (signedIn !== undefined) {
-      if (readTicket(name, root)?.id !== id) throw new Error("This sign-in was cancelled or replaced.");
-      if (!registeredProfile(join(root, name))) throw new Error("Unknown Antigravity account.");
-      const token = join("antigravity-cli", "antigravity-oauth-token");
-      renameSync(join(signedIn, token), join(root, name, token));
-    }
     // The default login is already in the CLI's own storage, so it is recorded even if the ticket is gone.
-    replaceFile(loginMarkerFile(name, root), id, "");
+    if (signedIn === undefined) return replaceFile(loginMarkerFile(name, root), id, "");
+    if (readTicket(name, root)?.id !== id) throw new Error("This sign-in was cancelled or replaced.");
+    if (!registeredProfile(join(root, name))) throw new Error("Unknown Antigravity account.");
+    const token = join("antigravity-cli", "antigravity-oauth-token");
+    // The marker is on disk before the credential moves, so a failed write cannot leave a new login under the old identity.
+    replaceFile(loginMarkerFile(name, root), id, "", () => renameSync(join(signedIn, token), join(root, name, token)));
   }, config);
 }
 
@@ -146,9 +124,9 @@ export async function reloginProfile(
   const id = await patiently(() => claimRelogin(name, config, root, options.reserved));
   const cancelled = new AbortController();
   const watch = setInterval(() => { if (readTicket(name, root)?.id !== id) cancelled.abort(); }, options.cancelPollMs ?? CANCEL_POLL_MS);
-  let pending: string | undefined;
+  const pending = name === "default" ? undefined : signInDir(id, root);
   try {
-    if (name !== "default") pending = mkdtempSync(join(root, ".login-"));
+    if (pending) mkdirSync(pending, { mode: 0o700 });
     await login(pending, cancelled.signal);
     if (pending && !signedInProfile(pending)) throw new Error("agy did not finish signing in to this private account directory.");
     await patiently(() => commitRelogin(name, config, root, id, pending));
@@ -157,6 +135,6 @@ export async function reloginProfile(
   } finally {
     clearInterval(watch);
     if (pending) rmSync(pending, { recursive: true, force: true });
-    await patiently(() => cancelRelogin(name, config, root, id)).catch(() => { /* a ticket whose process has exited no longer counts */ });
+    await cancelRelogin(name, config, root, id).catch(() => { /* a ticket whose process has exited no longer counts */ });
   }
 }

@@ -96,6 +96,51 @@ test("one click signs in to the same label, shows the progress and ends with the
   expect(host.querySelectorAll(".agy-card")).toHaveLength(3);
 });
 
+test("a sign-in that ends while Cancel has focus hands the focus back", async () => {
+  await panel();
+  await press(button("Re-login", card("work")));
+  await act(async () => { card("work").querySelector<HTMLElement>('button[aria-label="Cancel sign-in to work"]')!.focus(); });
+  set("work", { relogin: undefined, quota: quota("work") });
+  // The page follows the sign-in by itself, well before the idle interval of a minute.
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 2_700)); });
+  await settle();
+  expect(card("work").querySelector("[data-health]")?.textContent).toBe("Active");
+  expect(win.document.activeElement).toBe(button("Re-login", card("work")) as never);
+});
+
+test("two open sign-ins are told apart by name", async () => {
+  await panel();
+  await press(button("Re-login", card("home")));
+  await press(button("Re-login", card("work")));
+  expect(["home", "work"].map(name => button("Signing in…", card(name))!.getAttribute("aria-label"))).toEqual(["home: Signing in…", "work: Signing in…"]);
+});
+
+test("a cancel that fails says so and leaves the sign-in running", async () => {
+  await panel();
+  await press(button("Re-login", card("work")));
+  refusal = { status: 500, error: "internal" };
+  await press(button("Cancel", card("work")));
+  expect(host.querySelector("[role=alert]")).not.toBeNull();
+  expect(button("Signing in…", card("work"))).toBeDefined();
+});
+
+test("a slow Refresh does not undo a sign-in that started meanwhile", async () => {
+  await panel();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const answer = globalThis.fetch, old = structuredClone(list);
+  Object.defineProperty(globalThis, "fetch", { configurable: true, writable: true, value: async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input).endsWith("&refresh=1")) return answer(input, init);
+    await gate;
+    return Response.json(old);
+  } });
+  await refresh();
+  await press(button("Re-login", card("work")));
+  await act(async () => { release(); });
+  await settle();
+  expect(button("Signing in…", card("work"))).toBeDefined();
+});
+
 test("cancelling returns focus to Re-login and reports no error", async () => {
   await panel();
   await press(button("Re-login", card("work")));

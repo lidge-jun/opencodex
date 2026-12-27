@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useI18n, type TKey } from "../../i18n/shared";
 import { formatRemainingTime } from "../../intl-formatters";
 import { formatResetFuture } from "../QuotaBars";
@@ -37,6 +37,10 @@ function useRelogin({ account: { name, relogin }, onRelogin, onCancelRelogin, re
   const [starting, setStarting] = useState(false);
   const [refused, setRefused] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
+  /** The Cancel button leaves when the sign-in ends, however it ends. Focus on it returns to the button that opened it. */
+  const cancelButton = useCallback((node: HTMLButtonElement) => () => {
+    if (document.activeElement === node) button.current?.focus();
+  }, []);
   const signingIn = starting || relogin === "running";
   // A sign-in that did open after all replaces the message about one that did not.
   if (refused && relogin === "running") setRefused(false);
@@ -50,16 +54,12 @@ function useRelogin({ account: { name, relogin }, onRelogin, onCancelRelogin, re
     finally { setStarting(false); }
   }
 
-  function cancel() {
-    // The Cancel button goes away, so focus returns to the button that opened the sign-in.
-    button.current?.focus();
-    void onCancelRelogin?.(name);
-  }
+  const cancel = () => void onCancelRelogin?.(name);
 
-  return { button, signingIn, failed: !signingIn && (refused || relogin === "failed"), start, cancel };
+  return { button, cancelButton, signingIn, failed: !signingIn && (refused || relogin === "failed"), start, cancel };
 }
 
-function ReloginButtons({ relogin: { button, signingIn, start, cancel }, nickname, leading, disabled, cancellable }: {
+function ReloginButtons({ relogin: { button, cancelButton, signingIn, start, cancel }, nickname, leading, disabled, cancellable }: {
   relogin: ReturnType<typeof useRelogin>;
   nickname: string;
   leading: boolean;
@@ -71,9 +71,9 @@ function ReloginButtons({ relogin: { button, signingIn, start, cancel }, nicknam
     {/* aria-disabled keeps focus here while the sign-in is open. A disabled button would drop it. */}
     <button ref={button} type="button" className={`btn ${leading ? "btn-primary" : "btn-ghost"}`}
       aria-disabled={signingIn || disabled || undefined} aria-busy={signingIn || undefined}
-      aria-label={signingIn ? undefined : t("acpRelogin.aria", { name: nickname })}
+      aria-label={signingIn ? `${nickname}: ${t("acpRelogin.running")}` : t("acpRelogin.aria", { name: nickname })}
       onClick={() => void start()}>{t(signingIn ? "acpRelogin.running" : "acpRelogin.action")}</button>
-    {cancellable && <button type="button" className="btn btn-ghost"
+    {cancellable && <button ref={cancelButton} type="button" className="btn btn-ghost"
       aria-label={t("acpRelogin.cancelAria", { name: nickname })} onClick={cancel}>{t("common.cancel")}</button>}
   </>;
 }

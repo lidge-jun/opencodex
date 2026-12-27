@@ -132,6 +132,7 @@ export default function AgyAccounts({ apiBase, provider, targetKey, addFocusToke
     if (action === "relogin" && data?.canOpenTerminal === false) { setManualRelogin(label); return; }
     changes.current++;
     setManualRelogin("");
+    setError("");
     try {
       const res = await targetFetch(capture, endpoint, { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, name: label }) });
@@ -188,7 +189,7 @@ export default function AgyAccounts({ apiBase, provider, targetKey, addFocusToke
           {data.accounts.map(account => (
             <AcpAccountCard key={account.name} account={account} current={current.has(account.name)} now={now}
               defaultNickname={t("agyAccounts.default")} noteFor={agyAccountNote} reloginDisabled={!lastAttemptOk}
-              onRelogin={label => relogin("relogin", label)} onCancelRelogin={label => relogin("cancel_relogin", label).catch(() => refresh())}
+              onRelogin={label => relogin("relogin", label)} onCancelRelogin={label => relogin("cancel_relogin", label).catch(() => { setError(t("prov.networkError")); refresh(); })}
               reloginHelp={manualRelogin === account.name && <><p>{t("agyAccounts.manual")}</p><code>ocx account agy login {account.name}</code></>}
               actions={<>
               {canUseAccount(data, account) && <button type="button" className="btn btn-ghost" disabled={busy || !lastAttemptOk}

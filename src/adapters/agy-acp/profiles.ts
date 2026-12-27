@@ -7,6 +7,7 @@ import { getConfigDir } from "../../config/paths";
 export { validProfileName } from "./profile-name";
 import { validProfileName } from "./profile-name";
 import { parseAgyVersion, versionAtLeast } from "./binary";
+import { dropTicket } from "./relogin-ticket";
 
 export function profileRoot(): string {
   return join(homedir(), ".gemini", "opencodex-acp-profiles");
@@ -85,9 +86,6 @@ export function selectionRevision(config = getConfigDir()): string {
 export const loginMarkerFile = (name: string, root: string): string =>
   name === "default" ? join(root, ".default-login") : join(root, name, ".opencodex-login");
 
-/** The sign-in in progress for one label, see ./relogin.ts. */
-export const reloginTicketFile = (name: string, root: string): string => join(root, ".relogin-" + name);
-
 /** Changes when someone signs in to an existing label again; undefined when that never happened. */
 export function loginRevision(name: string, root = profileRoot()): string | undefined {
   const file = lstatSync(loginMarkerFile(name, root), { bigint: true, throwIfNoEntry: false });
@@ -138,7 +136,7 @@ export function removeProfile(name: string, config: string, root: string): void 
     const dir = join(root, name);
     const retired = join(root, ".removing-" + name);
     // Without its ticket, a sign-in still open for this label is discarded when it finishes.
-    rmSync(reloginTicketFile(name, root), { force: true });
+    dropTicket(name, root);
     if (lstatSync(retired, { throwIfNoEntry: false })) {
       rmSync(retired, { recursive: true, force: true });
     }

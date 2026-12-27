@@ -131,6 +131,12 @@ export function chooseAgyAccount(context: AgyPoolContext, request: AgyAccountReq
   return decision;
 }
 
+/** The login a turn on this account starts with. What the turn learns says nothing about one that replaced it meanwhile. */
+export function agyPoolLogin(context: AgyPoolContext, account: string): string | undefined {
+  const { config, root } = resolve(context);
+  return agyAccountAuthority(account, config, root);
+}
+
 /** Record a quota refusal, so the next choices skip this account for this model group until it resets. */
 export function noteAgyQuotaRefusal(context: AgyPoolContext, account: string, model: string, resetAt?: number, now = Date.now()): void {
   const { config, root } = resolve(context);

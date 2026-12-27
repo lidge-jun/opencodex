@@ -8,7 +8,7 @@ import { agyPoolStatus } from "../../adapters/agy-acp/pool";
 import {
   agyAccountAuthority, nextProfileName, profileNames, profileRoot, registeredProfileNames, removeProfile, selectedName, selectProfile, validProfileName,
 } from "../../adapters/agy-acp/profiles";
-import { activeRelogin, cancelRelogin, canRelogin, RELOGIN_TICKET_ENV, reserveRelogin } from "../../adapters/agy-acp/relogin";
+import { activeRelogin, cancelRelogin, clearDeadRelogin, canRelogin, RELOGIN_TICKET_ENV, reserveRelogin } from "../../adapters/agy-acp/relogin";
 import { peekAgyAccountQuota, readAgyAccountQuota, type AgyUsageDeps } from "../../adapters/agy-acp/usage";
 import { getConfigDir } from "../../config/paths";
 import { AGY_ACP_PROVIDER_ID, isAgyAcpProvider } from "../../config/schema/agy-acp-references";
@@ -55,19 +55,29 @@ function generateLabel(root: string, now = Date.now()): string {
   return name;
 }
 
-/** Sign-ins this process opened for existing accounts, by profile directory, with the login each one replaces. */
-const relogins = new Map<string, { login: string | undefined; failedAt?: number }>();
+/** Sign-ins this process opened for existing accounts, by profile directory. */
+const relogins = new Map<string, { ticket: string; failedAt?: number }>();
+/** The login each listed account had when it was last looked at, so a new one is noticed wherever the sign-in ran. */
+const knownLogins = new Map<string, string | undefined>();
 
-/** Where a sign-in to an existing account stands. `done` is reported once, when its new login is in place. */
+/** Where a sign-in to an existing account stands. `done` is reported once, when a new login is in place. */
 function reloginState(name: string, root: string, now = Date.now()): "running" | "failed" | "done" | undefined {
+  const key = join(root, name), login = agyAccountAuthority(name, getConfigDir(), root);
+  if (!knownLogins.has(key)) knownLogins.set(key, login);
   if (activeRelogin(name, root)) return "running";
-  const key = join(root, name), opened = relogins.get(key);
+  clearDeadRelogin(name, getConfigDir(), root);
+  const known = knownLogins.get(key);
+  knownLogins.set(key, login);
+  if (login !== undefined && login !== known) {
+    relogins.delete(key);
+    return "done";
+  }
+  const opened = relogins.get(key);
   if (!opened) return undefined;
-  const login = agyAccountAuthority(name, getConfigDir(), root);
   opened.failedAt ??= now;
-  const done = login !== undefined && login !== opened.login;
-  if (done || now - opened.failedAt > SIGN_IN_WINDOW_MS) relogins.delete(key);
-  return done ? "done" : relogins.has(key) ? "failed" : undefined;
+  if (now - opened.failedAt <= SIGN_IN_WINDOW_MS) return "failed";
+  relogins.delete(key);
+  return undefined;
 }
 
 /** A list request waits this long for a first reading, then answers `checking` while the probe goes on. */
@@ -108,16 +118,17 @@ async function accountQuotas(
 }
 
 export async function handleAgyAccounts(
-  ctx: ManagementContext, openTerminal: typeof openLoginTerminal = openLoginTerminal, root = profileRoot(), usage: { deps?: AgyUsageDeps; wait?: number } = {},
+  ctx: ManagementContext, openTerminal: typeof openLoginTerminal = openLoginTerminal, root = profileRoot(),
+  { platform = process.platform, ...usage }: { deps?: AgyUsageDeps; wait?: number; platform?: NodeJS.Platform } = {},
 ): Promise<Response> {
   const local = ctx.trustedLoopbackIngress && !hasDesktopForwardingHeaders(ctx.req)
     && desktopGuiOrigin(ctx.config, ctx.url.origin) === ctx.url.origin;
   if (!local || (ctx.principal !== "gui-session" && ctx.principal !== "admin-token")) return jsonResponse({ error: "local_only" }, 403);
-  if (process.platform === "win32") return jsonResponse({ error: "posix_required" }, 400);
+  if (platform === "win32") return jsonResponse({ error: "posix_required" }, 400);
   const target = agyProviderRow(ctx);
   if (!target) return jsonResponse({ error: "unknown_provider" }, 404);
   const maskEmails = emailMaskingEnabled(ctx.config);
-  const canOpenTerminal = process.platform === "darwin" && ctx.principal === "gui-session";
+  const canOpenTerminal = platform === "darwin" && ctx.principal === "gui-session";
   const list = async (refresh = false, wait = 0) => {
     const asked = ["default", ...registeredProfileNames(root)];
     const relogin = new Map(asked.map(name => [name, reloginState(name, root)]));
@@ -161,19 +172,19 @@ export async function handleAgyAccounts(
     if (!canRelogin(name, root)) return jsonResponse({ error: "unknown_profile" }, 404);
     const key = join(root, name);
     if (action === "cancel_relogin") {
+      await cancelRelogin(name, getConfigDir(), root);
       relogins.delete(key);
-      cancelRelogin(name, getConfigDir(), root);
       return jsonResponse(await list());
     }
     if (!canOpenTerminal) return jsonResponse({ error: "terminal_unavailable" }, 403);
-    const login = agyAccountAuthority(name, getConfigDir(), root);
-    const ticket = reserveRelogin(name, getConfigDir(), root);
+    if (!knownLogins.has(key)) knownLogins.set(key, agyAccountAuthority(name, getConfigDir(), root));
+    const ticket = await reserveRelogin(name, getConfigDir(), root);
     if (!ticket) return jsonResponse({ error: "relogin_running" }, 409);
-    relogins.set(key, { login });
+    relogins.set(key, { ticket });
     try { await openTerminal(name, ticket); }
     catch {
-      relogins.delete(key);
-      cancelRelogin(name, getConfigDir(), root, ticket);
+      if (relogins.get(key)?.ticket === ticket) relogins.delete(key);
+      await cancelRelogin(name, getConfigDir(), root, ticket);
       return jsonResponse({ error: "terminal_unavailable" }, 503);
     }
     return jsonResponse(await list(), 202);

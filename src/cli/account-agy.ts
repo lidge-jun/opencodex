@@ -27,13 +27,13 @@ export function addProfile(root: string, name: string, login: (dir: string) => v
   }
 }
 
-/** The installed CLI and its scoped environment, once a person can answer it and it supports named accounts. */
-function interactiveCli(): { binary: string; env: Record<string, string> } {
+/** The installed CLI and its scoped environment, once a person can answer it. Only named accounts need a newer CLI. */
+function interactiveCli(name: string): { binary: string; env: Record<string, string> } {
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("Run account sign-in in a local interactive terminal.");
   const binary = resolveAgyBinary();
   if (!binary) throw new Error("Install the Antigravity CLI first.");
   const env = baseScopedEnv();
-  requireProfileVersion(execFileSync(binary, ["--version"], { encoding: "utf8", timeout: 10000, env }).trim());
+  if (name !== "default") requireProfileVersion(execFileSync(binary, ["--version"], { encoding: "utf8", timeout: 10000, env }).trim());
   return { binary, env };
 }
 
@@ -46,9 +46,8 @@ async function signIn({ binary, env }: ReturnType<typeof interactiveCli>, dir: s
     child.kill("SIGTERM");
     force ??= setTimeout(() => child.kill("SIGKILL"), KILL_GRACE_MS);
   };
-  // Ctrl-C reaches the CLI too. This process waits for it, so the temporary directory is always removed.
-  const interrupt = () => {};
-  process.on("SIGINT", interrupt).on("SIGTERM", stop).on("SIGHUP", stop);
+  // Ctrl-C reaches the CLI by itself.
+  process.on("SIGTERM", stop).on("SIGHUP", stop);
   signal.addEventListener("abort", stop, { once: true });
   if (signal.aborted) stop();
   try {
@@ -56,7 +55,7 @@ async function signIn({ binary, env }: ReturnType<typeof interactiveCli>, dir: s
     if (code !== 0) throw new Error("Antigravity account sign-in did not complete.");
   } finally {
     clearTimeout(force);
-    process.off("SIGINT", interrupt).off("SIGTERM", stop).off("SIGHUP", stop);
+    process.off("SIGTERM", stop).off("SIGHUP", stop);
     signal.removeEventListener("abort", stop);
   }
 }
@@ -85,7 +84,7 @@ export async function cmdAgyAccount(args: string[]): Promise<number> {
     return 0;
   }
   if (action === "add" && args.length <= 2 && name) {
-    const { binary, env } = interactiveCli();
+    const { binary, env } = interactiveCli(name);
     addProfile(root, name, dir => {
       const profile = profileLaunch(dir);
       const result = spawnSync(binary, ["acp", "--login", ...profile.args], {
@@ -97,9 +96,13 @@ export async function cmdAgyAccount(args: string[]): Promise<number> {
     return 0;
   }
   if (action === "login" && args.length === 2 && name) {
-    const cli = interactiveCli();
+    const cli = interactiveCli(name);
     const reserved = process.env[RELOGIN_TICKET_ENV] || undefined;
-    await reloginProfile(name, (dir, signal) => signIn(cli, dir, signal), { config: getConfigDir(), root, reserved });
+    // A Terminal closed right after the sign-in must not lose it, so the last steps always run.
+    const finish = () => {};
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, finish);
+    try { await reloginProfile(name, (dir, signal) => signIn(cli, dir, signal), { config: getConfigDir(), root, reserved }); }
+    finally { for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.off(signal, finish); }
     console.log("Signed in to " + name + " again.");
     return 0;
   }

@@ -50,7 +50,7 @@ import { AGY_ACP_MIN_VERSION, AGY_INSTALL_HINT, MAX_AGY_VERSION_OUTPUT_LENGTH, p
 import { AgyAcpCleanupError, AgyAcpTreeCleanupError, agySpawnCreatedNoProcess, createTurnWorkspace, defaultAgyAcpSpawn, reapProcessTree, type AgyAcpChild, type AgyAcpSpawn, type TurnWorkspace } from "./process";
 import type { AttemptRecoveryKind } from "../../usage/telemetry-contract";
 import { rememberQuotaReset, runAcrossAccounts, type PoolRefusal } from "./failover";
-import { chooseAgyAccount, noteAgyAccountServed, noteAgyQuotaRefusal, noteAgySignedOut, type AgyPoolContext } from "./pool";
+import { agyPoolLogin, chooseAgyAccount, noteAgyAccountServed, noteAgyQuotaRefusal, noteAgySignedOut, type AgyPoolContext } from "./pool";
 import { launchForProfile, loginRevision } from "./profiles";
 import { AcpTurnOutput } from "./output-redaction";
 import { AcpInvalidArgumentGate } from "./error-envelope";
@@ -613,14 +613,19 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         }
       };
       const sent = { count: 0 };
+      const logins = new Map<string, string | undefined>();
+      const sameLogin = (account: string) => logins.get(account) === agyPoolLogin(pool, account);
       await runAcrossAccounts({
         emit, signal: incoming.abortSignal, choose,
-        attempt: (account, recovery, emitAttempt) => runOnAccount({
-          account, recovery, sent, binary, initial, version: version.version, parsed, incoming, requested, thoughtWanted, emit: emitAttempt,
-        }),
-        refused: (account, resetAt) => noteAgyQuotaRefusal(pool, account, requested, resetAt),
-        signedOut: account => noteAgySignedOut(pool, account, requested),
-        served: account => noteAgyAccountServed(pool, account, requested),
+        attempt: (account, recovery, emitAttempt) => {
+          logins.set(account, agyPoolLogin(pool, account));
+          return runOnAccount({
+            account, recovery, sent, binary, initial, version: version.version, parsed, incoming, requested, thoughtWanted, emit: emitAttempt,
+          });
+        },
+        refused: (account, resetAt) => { if (sameLogin(account)) noteAgyQuotaRefusal(pool, account, requested, resetAt); },
+        signedOut: account => { if (sameLogin(account)) noteAgySignedOut(pool, account, requested); },
+        served: account => { if (sameLogin(account)) noteAgyAccountServed(pool, account, requested); },
         unavailable: refusal => unusable ? failure("agy_acp_unavailable", ACCOUNT_HINT) : poolUnavailable(refusal),
         withheld: () => incoming.onRecoveryWithheld?.({ reason: "rotation-send-budget" }),
       });

@@ -24,6 +24,8 @@ let home = "", profiles = "";
 let identities: Record<string, string> = {};
 let opened: Array<{ name: string; ticket: string }> = [];
 let terminalFails = false;
+/** A Terminal that has not answered yet. */
+let opening: Promise<void> | undefined;
 /** The CLI answers no usage command before this settles. */
 let cliReady: Promise<void> = Promise.resolve();
 
@@ -40,7 +42,7 @@ beforeEach(() => {
   for (const name of ["home", "work"]) signIn(join(profiles, name), "old");
   for (const dir of [profiles, join(profiles, "home"), join(profiles, "work")]) chmodSync(dir, 0o700);
   identities = { new: "Signed in as fresh@example.com (Google AI Pro)." };
-  opened = []; terminalFails = false; cliReady = Promise.resolve();
+  opened = []; terminalFails = false; opening = undefined; cliReady = Promise.resolve();
   clearAll();
 });
 afterEach(async () => {
@@ -68,7 +70,7 @@ async function call({ method, body, query = "", principal = "gui-session", provi
   const req = new Request(url, body ? { method: method ?? "POST", body: JSON.stringify(body) } : {});
   const config = { port: 10100, ...(maskEmails === undefined ? {} : { privacy: { maskEmails } }), providers: { "antigravity-acp": { adapter: "agy-acp", ...provider } } };
   const response = await handleAgyAccounts({ req, url, principal, trustedLoopbackIngress: true, config } as unknown as Parameters<typeof handleAgyAccounts>[0],
-    async (name, ticket) => { opened.push({ name, ticket: ticket! }); if (terminalFails) throw new Error("no terminal"); }, profiles, { deps, wait });
+    async (name, ticket) => { opened.push({ name, ticket: ticket! }); await opening; if (terminalFails) throw new Error("no terminal"); }, profiles, { deps, wait, platform: "darwin" });
   return { status: response.status, body: await response.json() as Answer["body"] };
 }
 const relogin = (name: unknown, more: Request_ = {}) => call({ body: { action: "relogin", name }, ...more });
@@ -76,7 +78,7 @@ const row = (answer: Answer, name: string) => answer.body.accounts.find(account 
 /** What the Terminal does with its reservation. */
 const finish = (at = opened.length - 1, token = "new") => reloginProfile(opened[at]!.name, async dir => { if (dir) signIn(dir, token); }, { config: home, root: profiles, reserved: opened[at]!.ticket });
 
-describe.skipIf(process.platform !== "darwin")("one-click re-login", () => {
+describe.skipIf(process.platform === "win32")("one-click re-login", () => {
   test("a signed-out account signs in again under the same label, and its new email, plan and quota follow", async () => {
     selectProfile("work", home, profiles);
     noteAgyQuotaRefusal({ provider: {}, profiles }, "work", "gemini-4-argon");
@@ -118,6 +120,30 @@ describe.skipIf(process.platform !== "darwin")("one-click re-login", () => {
     const after = await call({ provider });
     expect(row(after, "work").quota.status).toBe("ok");
     expect(row(after, "home").quota.detail).toBe("polling_off");
+  });
+
+  test("a sign-in from the command line is read once too", async () => {
+    const provider = { quotaPolling: false };
+    expect(row(await call({ provider }), "work").quota.detail).toBe("polling_off");
+    await reloginProfile("work", async dir => signIn(dir!, "new"), { config: home, root: profiles });
+    expect(row(await call({ provider }), "work").quota).toMatchObject({ status: "ok", accountLabel: "f***h@example.com" });
+    expect(row(await call({ provider }), "home").quota.detail).toBe("polling_off");
+  });
+
+  test("a Terminal that fails late does not hide how the next sign-in ended", async () => {
+    let settle!: () => void;
+    opening = new Promise<void>(resolve => { settle = resolve; });
+    const first = relogin("work");
+    while (!opened.length) await Bun.sleep(1);
+    await call({ body: { action: "cancel_relogin", name: "work" } });
+    opening = undefined;
+    expect((await relogin("work")).status).toBe(202);
+    terminalFails = true;
+    settle();
+    expect((await first).status).toBe(503);
+    expect(row(await call(), "work").relogin).toBe("running");
+    await expect(reloginProfile("work", async () => { throw new Error("closed"); }, { config: home, root: profiles, reserved: opened[1]!.ticket })).rejects.toThrow("closed");
+    expect(row(await call(), "work").relogin).toBe("failed");
   });
 
   test("the default login can sign in again too", async () => {

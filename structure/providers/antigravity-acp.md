@@ -139,16 +139,19 @@ command in Terminal:
   file over the old one, so a sign-in that is closed, cancelled or fails changes nothing. OpenCodex never reads the file. The
   default account signs in to the CLI's own storage.
 - One private ticket per label, `.relogin-<name>` in the profile directory, admits a single sign-in. The dashboard reserves it
-  for one minute before the Terminal opens, the command then records its own process in it, and a ticket whose process is gone
-  no longer counts. Deleting the ticket cancels the sign-in, and removing the account deletes it.
+  for one minute before the Terminal opens, and the command then records its own process in it. A ticket whose process is gone
+  no longer counts. One whose process cannot be inspected counts for an hour. Deleting the ticket cancels the sign-in, and
+  removing the account deletes it. The ticket's id names the temporary directory, so clearing the ticket of a killed sign-in
+  also removes the credential it left (`src/adapters/agy-acp/relogin-ticket.ts`).
 - Every completed sign-in rewrites a marker file that is part of the account's login identity. Readings, cooldowns and
   signed-out marks of the old login no longer apply, model discovery runs again, and a kept CLI process is not continued.
+  A turn that started on the old login and is refused after the change records nothing about the new one.
 
 `POST /api/antigravity-acp/accounts` with `action: "relogin"` answers 202 and the list, 409 `relogin_running` while one is open,
 404 for a label that does not exist, and 403 or 503 `terminal_unavailable` when no Terminal can open. `action: "cancel_relogin"`
 stops waiting. Each listed account carries `relogin` as `running` or, after a sign-in the dashboard started did not finish,
-`failed` for ten minutes or until the next one. When a sign-in completes, the next list reads the account's quota, email and
-plan once, also with `quotaPolling: false`.
+`failed` for ten minutes or until the next one. When a listed account gets a new login, from the dashboard or the command line,
+the next list reads its quota, email and plan once, also with `quotaPolling: false`.
 
 The CLI can delete a credential it finds revoked. Such an account stays listed as signed out, because the list holds every
 private profile with CLI data. The pool uses signed-in accounts only.
