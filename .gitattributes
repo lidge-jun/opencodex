@@ -8,3 +8,6 @@
 *.ico binary
 *.zip binary
 *.gz binary
+
+# Captured OpenCodex homes are compared by SHA-256, so git must not change their line endings.
+tests/fixtures/homes/** -text
