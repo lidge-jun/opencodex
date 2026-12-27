@@ -122,7 +122,13 @@ The store counts only delivered batches toward its global limit of 16 parked tur
 `src/server/responses/codex-tool-delivery.ts` checks the translated call ids and confirms normal body
 EOF before the 150-second park begins. Cancellation before delivery interrupts the turn.
 
-Only the exact set of outstanding results can claim a parked turn once. The original RPCs receive
+Only the exact set of outstanding results can claim a parked turn once. A continuation can omit
+history or replay the original user and developer messages. Mixing new messages with current
+results returns 400 without claiming the batch or starting another child. An ordinary terminal
+waits for outstanding calls even if it shares their stdout chunk. A transport failure immediately
+retires the turn and releases its slot. Declined calls return empty `contentItems` and `success: false`.
+
+The original RPCs receive
 `inputText` and validated inline `inputImage` parts. Each write must finish before the resume commits. Up to 32 late calls wait separately and take
 priority over a buffered terminal. Text and reasoning retain their order relative to those calls,
 bounded to 1,024 events and 1,048,576 code units. Each promoted batch goes through delivery and parking again.

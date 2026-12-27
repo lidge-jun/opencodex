@@ -13,6 +13,7 @@ import {
   type CodexAppServerFailureCode, type ErrorEvent,
 } from "./turn-output";
 
+import { MIXED_INPUT_REFUSAL } from "./dynamic-tools";
 import { CodexTurn, parkedTurns } from "./parked-turn";
 import { SendBudgetExhaustedError } from "../../lib/upstream-retry";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../types";
@@ -54,6 +55,7 @@ import {
   MAX_APP_SERVER_FRAME_BYTES,
   RPC_INVALID_PARAMS,
   RPC_INVALID_REQUEST,
+  buildServerRequestDeclineFrame,
   extractConfiguredMcpServerNames,
   extractDiscoveredSkillPaths,
 } from "./protocol";
@@ -176,6 +178,13 @@ export function createCodexAppServerAdapter(
         return;
       }
 
+      // A live RPC never becomes history just because more messages followed its result.
+      const results = plan.tools?.results;
+      if (parsed.context.messages.some(message => message.role === "toolResult"
+        && !results?.has(message.toolCallId) && parkedTurns.hasOutstanding(message.toolCallId))) {
+        emit(invalidRequest("unsupported_capability", MIXED_INPUT_REFUSAL));
+        return;
+      }
       if (plan.tools?.results.size) {
         return parkedTurns.resume(plan.tools, profile.name, incoming, emit);
       }
@@ -226,7 +235,7 @@ export function createCodexAppServerAdapter(
       "The installed Codex CLI did not confirm isolated dynamic tools. Update the CLI or remove tools.");
     // Reject early requests until turn/start has established the authoritative turn id.
     if (tools) client.onToolCall(id => {
-      if (!client.writeFrame({ id, result: { errorMessage: "rejected_tool_call", success: false } })) {
+      if (!client.writeFrame(buildServerRequestDeclineFrame(id, "item/tool/call"))) {
         finish({ event: codexAppServerFailure("codex_app_server_protocol") });
       }
     });

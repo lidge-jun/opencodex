@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { DECLARABLE_HOSTED_TOOL_TYPES } from "../../responses/hosted-tool-policy";
 import type { OcxParsedRequest, OcxToolResultMessage } from "../../types";
 import { toolRestrictsCallers } from "../../types/tools";
-import { canonicalToolsDigest } from "../acp-core/session-keys";
+import { canonicalHistoryPrefixHash, canonicalToolsDigest } from "../acp-core/session-keys";
 import { MAX_APP_SERVER_FRAME_BYTES, type DynamicToolSpec, type RpcId } from "./protocol";
 import { codexTurnDeclaresTools, CODEX_TOOLS_REFUSAL } from "./raw-media";
 import { CodexAppServerInputError, nativeImage, MAX_CODEX_IMAGES, MAX_CODEX_TOTAL_MEDIA_BYTES } from "./media";
@@ -38,6 +38,7 @@ export interface DynamicTools {
   model: string;
   systemHash: string;
   toolsHash: string;
+  conversationHash?: string;
   results: Map<string, DynamicToolCallResult>;
 }
 
@@ -70,13 +71,46 @@ function resultsFor(messages: OcxToolResultMessage[]): DynamicTools["results"] {
   return results;
 }
 
+/** A result-only continuation may include history and the calls the client is answering. */
+function currentResults(parsed: OcxParsedRequest): OcxToolResultMessage[] {
+  const { messages } = parsed.context;
+  const start = parsed._currentInputMessageStart ?? 0;
+  let first = messages.length;
+  while (first > start && messages[first - 1]!.role === "toolResult") first--;
+  const tail = messages.slice(first) as OcxToolResultMessage[];
+  const ids = new Set(tail.map(result => result.toolCallId));
+  // A later assistant response separates historical tool outputs from the current turn.
+  // Newly supplied text on either side of the result cannot be sent over the original RPC.
+  let laterConversation = false;
+  let laterAssistant = false;
+  for (let i = first - 1; i >= start; i--) {
+    const message = messages[i]!;
+    if (message.role === "assistant") {
+      const answers = message.content.some(part => part.type === "toolCall" && ids.has(part.id));
+      if (answers && laterConversation) mixedInput();
+      if (!answers) laterConversation = true;
+      laterAssistant = true;
+    } else if (message.role === "toolResult") {
+      if (typeof message.toolCallId === "string" && message.toolCallId.startsWith("ocx_cas_")
+        && (!laterAssistant || ids.has(message.toolCallId))) mixedInput();
+    } else {
+      laterConversation = true;
+    }
+  }
+  return tail;
+}
+
+export const MIXED_INPUT_REFUSAL = "Return pending Codex tool results separately from new messages.";
+
+function mixedInput(): never {
+  throw new CodexAppServerInputError("unsupported_capability", MIXED_INPUT_REFUSAL);
+}
+
 /** Validate original declarations too. The normalized catalog may have dropped hosted tools. */
 export function dynamicToolsFor(parsed: OcxParsedRequest): DynamicTools | undefined {
   if (parsed._compactionRequest) return;
   const { messages, tools = [] } = parsed.context;
-  let first = messages.length;
-  while (first && messages[first - 1]!.role === "toolResult") first--;
-  const tail = messages.slice(first) as OcxToolResultMessage[];
+  const tail = currentResults(parsed);
   const hasIssuedId = tail.some(message => typeof message.toolCallId === "string" && message.toolCallId.startsWith("ocx_cas_"));
   const body = parsed._rawBody;
   if (!hasIssuedId && (parsed.options.toolChoice === "none" || (!tools.length && !codexTurnDeclaresTools(body)))) return;
@@ -108,9 +142,13 @@ export function dynamicToolsFor(parsed: OcxParsedRequest): DynamicTools | undefi
     }
   }
   const results = resultsFor(tail);
+  // Result-only requests can omit the prefix. If supplied, user and developer input must
+  // match what the live turn already received, even when the client omits the call echo.
+  const conversation = messages.filter(message => message.role === "user" || message.role === "developer");
   try {
     return {
       owner, model: parsed.modelId, specs, results,
+      conversationHash: conversation.length ? canonicalHistoryPrefixHash(conversation) : undefined,
       systemHash: createHash("sha256").update(JSON.stringify(parsed.context.systemPrompt ?? [])).digest("hex"),
       toolsHash: canonicalToolsDigest(parsed),
     };

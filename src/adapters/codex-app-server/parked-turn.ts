@@ -4,7 +4,7 @@ import type { IncomingMeta } from "../base";
 import { retainedEventCodeUnits } from "../run-turn-queue";
 import type { CodexAppServerClient } from "./client";
 import { admitToolCall, externalCallId, type DynamicTools, type PendingRpcCall } from "./dynamic-tools";
-import { MAX_APP_SERVER_FRAME_BYTES, type RpcId } from "./protocol";
+import { buildServerRequestDeclineFrame, MAX_APP_SERVER_FRAME_BYTES, type RpcId } from "./protocol";
 import {
   codexAppServerFailure, invalidRequest, MAX_HELD_OUTPUT_CODE_UNITS, MAX_HELD_OUTPUT_EVENTS, type createTurnOutput,
 } from "./turn-output";
@@ -33,7 +33,7 @@ type TurnEvent =
   | { type: "Output"; event: AdapterEvent }
   | { type: "Seal" | "ResponseDelivered" | "ResponseAbortedBeforeDelivery" | "ResumeAborted" | "Timeout"; response: Sink }
   | { type: "ResumeAttempt"; tools: DynamicTools; key: string; response: Sink }
-  | { type: "WriteFailed" | "WritesComplete" | "OwnerAborted" | "ServerShutdown" }
+  | { type: "TransportFailed" | "WriteFailed" | "WritesComplete" | "OwnerAborted" | "ServerShutdown" }
   | { type: "ParkTimeout"; generation: number };
 
 function binding(tools: DynamicTools, profileName: string): string {
@@ -64,11 +64,16 @@ export class CodexParkedTurnStore {
     this.turns.delete(turn);
   }
 
+  hasOutstanding(id: string): boolean {
+    for (const turn of this.turns) if (turn.hasCall(id)) return true;
+    return false;
+  }
+
   async resume(tools: DynamicTools, profileName: string, incoming: IncomingMeta, emit: Emit): Promise<void> {
     const key = binding(tools, profileName);
     const first = tools.results.keys().next().value;
     for (const turn of this.turns) {
-      if (first && turn.matches(key, first)) {
+      if (first && turn.hasCall(first, key)) {
         const { promise, response } = responseSink(incoming, emit);
         turn.dispatch({ type: "ResumeAttempt", tools, key, response });
         return promise;
@@ -83,6 +88,7 @@ export const parkedTurns = new CodexParkedTurnStore();
 export class CodexTurn {
   private state: State = "streaming";
   private readonly key: string;
+  private readonly conversationHash?: string;
   private readonly ownerSignal: AbortSignal;
   private readonly declaredToolNames: Set<string>;
   private readonly surfacedCalls = new Map<string, PendingRpcCall>();
@@ -111,6 +117,7 @@ export class CodexTurn {
   ) {
     this.key = binding(tools, profileName);
     this.ownerSignal = tools.owner.signal;
+    this.conversationHash = tools.conversationHash;
     this.declaredToolNames = new Set(tools.specs.map(tool => tool.name));
     client.onToolCall((rpcId, params) => this.dispatch({ type: "StdoutToolCall", rpcId, params }));
     client.onNotification((method, params) => {
@@ -118,7 +125,7 @@ export class CodexTurn {
       if (event?.type === "done" || event?.type === "error") this.dispatch({ type: "StdoutTerminal", payload: event });
       else if (event) this.dispatch({ type: "Output", event });
     });
-    client.onDisconnect(() => this.dispatch({ type: "StdoutTerminal", payload: protocolFailure() }));
+    client.onDisconnect(() => this.dispatch({ type: "TransportFailed" }));
     client.onShutdown(() => {
       this.dispatch({ type: "ServerShutdown" });
       return this.closed.promise;
@@ -133,8 +140,8 @@ export class CodexTurn {
     return promise;
   }
 
-  matches(key: string, id: string): boolean {
-    return this.key === key && this.surfacedCalls.has(id);
+  hasCall(id: string, key?: string): boolean {
+    return (key === undefined || this.key === key) && this.surfacedCalls.has(id);
   }
 
   private bind(response: Sink): void {
@@ -193,10 +200,12 @@ export class CodexTurn {
         if (this.state === "parked" && event.generation === this.generation) this.close(true);
         return;
       case "Timeout": return this.close(true, codexAppServerFailure("codex_app_server_timeout"));
+      case "TransportFailed":
       case "WriteFailed": return this.close(true, protocolFailure());
       case "WritesComplete": return this.afterWrites();
       case "StdoutTerminal":
-        if (this.state === "parked" || this.state === "claiming" || this.active?.sealed) {
+        // A call and its terminal can share a stdout chunk, before the Seal microtask.
+        if (this.surfacedCalls.size || this.state === "claiming") {
           if (event.payload.type === "error" && !this.surfacedCalls.size) return this.close(true, event.payload);
           this.bufferedTerminal ??= { kind: event.payload.type === "done" ? "completed" : "error", payload: event.payload };
           return;
@@ -221,8 +230,7 @@ export class CodexTurn {
   private call(rpcId: RpcId, params: unknown): void {
     const call = admitToolCall(rpcId, params, this.threadId, this.turnId, this.declaredToolNames);
     if (this.state === "closed" || !call || this.pendingRpcIds.has(rpcId) || this.pendingCallIds.has(call.callId)) {
-      const errorMessage = this.state === "closed" ? "turn_closed" : "rejected_tool_call";
-      if (!this.client.writeFrame({ id: rpcId, result: { errorMessage, success: false } })) this.close(true, protocolFailure());
+      if (!this.client.writeFrame(buildServerRequestDeclineFrame(rpcId, "item/tool/call"))) this.close(true, protocolFailure());
       return;
     }
     this.pendingRpcIds.add(rpcId);
@@ -264,6 +272,7 @@ export class CodexTurn {
   private claim({ key, tools, response }: Extract<TurnEvent, { type: "ResumeAttempt" }>): void {
     const results = tools.results;
     if (this.state !== "parked" || key !== this.key || this.ownerSignal.aborted || tools.owner.signal.aborted
+      || (tools.conversationHash !== undefined && tools.conversationHash !== this.conversationHash)
       || response.signal?.aborted || results.size !== this.surfacedCalls.size
       || [...this.surfacedCalls.keys()].some(id => !results.has(id))) {
       response.emit(mismatch());

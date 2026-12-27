@@ -130,6 +130,8 @@ Keep the same manually selected profile, model, instructions and tool definition
 
 Return every call ID in the batch exactly once within 150 seconds. Responses clients send
 `function_call_output` with text or inline `input_image` data URLs under the image limits above.
+Send new instructions in a separate turn after the tool exchange finishes. Mixing new messages
+with pending results returns HTTP 400 and leaves the batch available for a corrected request.
 If another batch arrives, return its results in the next request. A partial or mismatched batch
 leaves the original calls pending until expiry. Disconnecting during delivery or resume, revoking
 the key or closing the WebSocket ends the turn.

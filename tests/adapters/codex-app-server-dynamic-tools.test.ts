@@ -13,6 +13,7 @@ import { ensureCodexAppServerProfile, selectCodexAppServerProfile } from "../../
 import { saveConfig } from "../../src/config";
 import { resetOptionalShutdownHooksForTests, runOptionalShutdownHooks } from "../../src/lib/optional-shutdown-hooks";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
+import { parseRequest } from "../../src/responses/parser";
 import { startServer } from "../../src/server";
 import { CodexToolDelivery } from "../../src/server/responses/codex-tool-delivery";
 import type { AdapterEvent, OcxConfig, OcxProviderConfig } from "../../src/types";
@@ -64,6 +65,7 @@ const refused = (events: AdapterEvent[]) => expect(events).toMatchObject([
 
 /** Real stdio framing, with a controllable peer so one stdout chunk and a late chunk never race. */
 function peer(initial: unknown[] = [call(1)], isolation: unknown = true, beforeStart: unknown[] = []) {
+  const removed = Promise.withResolvers<void>();
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const child = Object.assign(new EventEmitter(), { stdin, stdout, stderr: new PassThrough() });
@@ -88,7 +90,10 @@ function peer(initial: unknown[] = [call(1)], isolation: unknown = true, beforeS
     // A different adapter object handles each HTTP request.
     const adapter = createCodexAppServerAdapter(provider, {
       configDir, resolveBinary: () => process.execPath, turnTimeoutMs: 2_000,
-      createWorkspace: () => createCodexAppServerWorkspace(configDir, spaces),
+      createWorkspace: async () => {
+        const workspace = await createCodexAppServerWorkspace(configDir, spaces);
+        return { ...workspace, remove: async () => { await workspace.remove(); removed.resolve(); } };
+      },
       spawn: () => { spawns++; return child as unknown as CodexAppServerChild; },
     });
     const events: AdapterEvent[] = [];
@@ -99,7 +104,7 @@ function peer(initial: unknown[] = [call(1)], isolation: unknown = true, beforeS
     return events;
   };
   return {
-    frames, send, run, stdin, spawns: () => spawns,
+    frames, send, run, stdin, removed: removed.promise, spawns: () => spawns,
     results: () => frames.filter(frame => !frame.method),
     interrupts: () => frames.filter(frame => frame.method === "turn/interrupt"),
     reply: (fn: typeof onResult) => { onResult = fn; },
@@ -123,7 +128,109 @@ function request(lifetime: AbortController, ids: string[] = []): OcxParsedReques
   };
 }
 
+function responses(input: unknown[]): OcxParsedRequest {
+  return { ...parseRequest({ model: "gpt-5.4", input, tools: [{ type: "function", ...tool }] }),
+    _acpResumeOwner: { key: "thread-a", signal: lifetime.signal } };
+}
+
+function continuation(id: string) {
+  return {
+    invocation: { type: "function_call", name: tool.name, call_id: id, arguments: '{"id":1}' },
+    result: { type: "function_call_output", call_id: id, output: "found" },
+    user: { role: "user", content: "new instructions" },
+  };
+}
+
 describe("codex-app-server dynamic tools", () => {
+  test("a terminal in the same stdout chunk waits for the surfaced batch and delivery", async () => {
+    for (const status of ["completed", "failed"]) {
+      const child = peer([call(1), terminal(status)]);
+      let deliver: ((ok: boolean) => void) | undefined;
+      const ids = idsOf(await child.run(undefined, { onToolResponse: (_, finish) => { deliver = finish; } }));
+      expect(ids).toHaveLength(1);
+      expect(deliver).toBeFunction();
+      expect(child.stdin.writableEnded).toBe(false);
+      refused(await child.run(request(lifetime, ids)));
+      deliver!(true);
+      const events = await child.run(request(lifetime, ids));
+      expect(events).toMatchObject([status === "completed" ? { type: "done" } : { type: "error", status: 502 }]);
+      expect(child.results().map(frame => frame.id)).toEqual([1]);
+      expect(child.stdin.writableEnded).toBe(true);
+    }
+  });
+
+  test("a resumed turn keeps a second call when completion shares its stdout chunk", async () => {
+    const child = peer();
+    const first = idsOf(await child.run());
+    const resumed = await child.run(request(lifetime, first), {}, event => {
+      if (event.type === "heartbeat") child.send(call(2), terminal());
+    });
+    const second = idsOf(resumed);
+    expect(second).toHaveLength(1);
+    expect(await child.run(request(lifetime, second))).toEqual([{ type: "done" }]);
+    expect(child.results().map(frame => frame.id)).toEqual([1, 2]);
+  });
+
+  test("early, mismatched, undeclared and duplicate calls receive failed contentItems replies", async () => {
+    const child = peer([call(1), call(2, { turnId: "other" }), call(3, { tool: "unknown" }),
+      call(4, { callId: "private-1" })], true, [call(5)]);
+    const events = await child.run();
+    expect(idsOf(events)).toHaveLength(1);
+    expect(child.results()).toEqual([5, 2, 3, 4].map(id => ({ id, result: { contentItems: [], success: false } })));
+  });
+
+  test("a transport failure retires a parked workspace and rejects a later claim", async () => {
+    const child = peer();
+    const ids = idsOf(await child.run());
+    expect(readdirSync(spaces)).toHaveLength(1);
+    child.stdin.emit("error", new Error("lost pipe"));
+    expect(child.interrupts()).toHaveLength(1);
+    refused(await child.run(request(lifetime, ids)));
+    expect(child.results()).toHaveLength(0);
+    await child.removed;
+    expect(readdirSync(spaces)).toEqual([]);
+  });
+
+  test("a new message following current results cannot start another child", async () => {
+    const child = peer();
+    const id = idsOf(await child.run())[0]!;
+    const { invocation, result, user } = continuation(id);
+    const next = peer([terminal()]);
+    refused(await next.run(responses([invocation, result, user])));
+    expect(next.spawns()).toBe(0);
+    expect(child.results()).toHaveLength(0);
+    child.send(terminal());
+    expect(await child.run(responses([invocation, result]))).toEqual([{ type: "done" }]);
+    expect(child.results()).toHaveLength(1);
+    const history = responses([invocation, result, { role: "assistant", content: "finished" }, user]);
+    expect(await next.run(history)).toEqual([{ type: "done" }]);
+    expect(next.spawns()).toBe(1);
+  });
+
+  test("conversation input between the echoed call and its result cannot consume the batch", async () => {
+    const child = peer();
+    const id = idsOf(await child.run())[0]!;
+    const { invocation, result, user } = continuation(id);
+    child.send(terminal());
+    refused(await child.run(responses([invocation, user, result])));
+    refused(await child.run(responses([invocation, { role: "assistant", content: "new text" }, result])));
+    expect(child.results()).toHaveLength(0);
+    expect(child.spawns()).toBe(1);
+    expect(await child.run(responses([{ role: "user", content: "look up" }, invocation, result])))
+      .toEqual([{ type: "done" }]);
+    expect(child.results()).toHaveLength(1);
+  });
+
+  test("a changed conversation prefix cannot masquerade as replayed history without an echoed call", async () => {
+    const child = peer();
+    const id = idsOf(await child.run())[0]!;
+    const { result, user } = continuation(id);
+    child.send(terminal());
+    refused(await child.run(responses([user, result])));
+    expect(child.results()).toHaveLength(0);
+    expect(await child.run(responses([result]))).toEqual([{ type: "done" }]);
+  });
+
   test("admits an owned function catalog and refuses missing or revoked ownership", () => {
     const lifetime = new AbortController();
     const parsed = request(lifetime);
@@ -164,14 +271,14 @@ describe("codex-app-server dynamic tools", () => {
       ephemeral: true, dynamicTools: [{ type: "function", name: "lookup", inputSchema: tool.parameters }],
     });
     expect(child.results()).toEqual(invalid.map((_, i) => ({
-      id: i + 10, result: { success: false, errorMessage: "rejected_tool_call" },
+      id: i + 10, result: { success: false, contentItems: [] },
     })));
     expect(idsOf(events)).toHaveLength(1);
     expect(idsOf(events)[0]).toMatch(/^ocx_cas_[a-f0-9]{32}$/);
     expect(JSON.stringify(events)).not.toContain("private-");
     expect(events.slice(1)).toEqual([{ type: "tool_call_delta", arguments: '{"id":1}' }, { type: "tool_call_end" }, { type: "done" }]);
     child.send(call(20, { turnId: "wrong" }));
-    expect(child.results().at(-1)?.result.errorMessage).toBe("rejected_tool_call");
+    expect(child.results().at(-1)?.result).toEqual({ contentItems: [], success: false });
     lifetime.abort();
     expect(child.interrupts()).toHaveLength(1);
   });
@@ -376,7 +483,7 @@ describe("codex-app-server dynamic tools", () => {
     child.send(call(34));
     expect(child.interrupts()).toHaveLength(1);
     child.send(call(35));
-    expect(child.results().at(-1)?.result).toEqual({ errorMessage: "turn_closed", success: false });
+    expect(child.results().at(-1)?.result).toEqual({ contentItems: [], success: false });
     refused(await child.run(request(lifetime, ids)));
   });
 
@@ -417,7 +524,7 @@ describe("codex-app-server dynamic tools", () => {
     const events = await child.run();
     expect(events.flatMap(event => event.type === "tool_call_delta" ? [event.arguments] : []))
       .toEqual(args.map(value => JSON.stringify(value)));
-    expect(child.results()).toEqual([{ id: 10, result: { errorMessage: "rejected_tool_call", success: false } }]);
+    expect(child.results()).toEqual([{ id: 10, result: { contentItems: [], success: false } }]);
   });
 
   test("an early completion cannot settle an unrelated or unidentified dynamic turn", async () => {
@@ -523,6 +630,13 @@ createInterface({ input: process.stdin }).on("line", line => {
         const wrong = await post(input, stream, "different");
         expect(await wrong.text()).toContain("unsupported_capability");
         expect(wrong.status).toBe(400);
+        const followUp = { role: "user", content: "another task" };
+        for (const mixed of [[...input, followUp], [input[0], followUp, input[1]]]) {
+          const rejected = await post(mixed, stream);
+          expect(await rejected.text()).toContain("unsupported_capability");
+          expect(rejected.status).toBe(400);
+          expect(JSON.parse(readFileSync(marker, "utf8")).pid).toBe(pid);
+        }
         const resumed = await post(input, stream);
         expect(await resumed.text()).toContain("received image");
         expect(resumed.status).toBe(200);
