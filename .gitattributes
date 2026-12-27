@@ -1,5 +1,8 @@
 * text=auto eol=lf
 
+# Unchanged copies of upstream files: their bytes have to match the object IDs in family.lock.
+native/goat2/** -text
+
 *.png binary
 *.jpg binary
 *.jpeg binary

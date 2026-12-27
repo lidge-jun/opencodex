@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 
 type Finding = {
@@ -7,7 +8,7 @@ type Finding = {
   value: string;
 };
 
-const TEXT_FILE_RE = /\.(?:cjs|css|html|js|json|jsonc|md|mjs|ps1|rs|sh|toml|ts|tsx|txt|yml|yaml)$/;
+const TEXT_FILE_RE = /\.(?:cjs|css|html|js|json|jsonc|md|mjs|patch|ps1|rs|sh|toml|ts|tsx|txt|yml|yaml)$/;
 const EXCLUDED_PREFIXES = [
   "gui/dist/",
   "node_modules/",
@@ -57,9 +58,36 @@ const DEVLOG_PUBLICATION_PROOF_EMAIL = ["stranger", "third-party.example.org"].j
 const SPONSORSHIP_CONTACT_EMAIL = ["jun", "lidgeai.com"].join("@");
 const SPONSORSHIP_CONTACT_FILES = new Set(["SPONSORS.md", "README.md"]);
 
+/** Rust sources, and patches, which carry lines of them for the crates in native/goat2. */
+const hasRustLines = (file: string): boolean => file.endsWith(".rs") || file.endsWith(".patch");
+
+/**
+ * Made-up secrets in the unchanged copies under native/goat2: the fixtures of a redaction library are
+ * strings that look like keys. The file holds the path and the SHA-256 of each value, never the value, and
+ * both have to match. So a new value in the same file is a finding, and so is a known value elsewhere.
+ * scripts/family writes the file when a person passes --accept-privacy-values.
+ */
+export const PRIVACY_ALLOW_FILE = "native/goat2/privacy-allow.json";
+export type PrivacyAllow = ReadonlyMap<string, ReadonlySet<string>>;
+export function parsePrivacyAllow(text: string): PrivacyAllow {
+  const raw = JSON.parse(text) as { format?: unknown; files?: unknown };
+  if (raw.format !== 1 || typeof raw.files !== "object" || raw.files === null) throw new Error(PRIVACY_ALLOW_FILE + " is not a valid list");
+  return new Map(Object.entries(raw.files).map(([path, hashes]) => {
+    if (!path.startsWith("native/goat2/") || path.split("/").includes("..")) throw new Error(PRIVACY_ALLOW_FILE + " names a file outside native/goat2");
+    if (!Array.isArray(hashes) || !hashes.length || !hashes.every(hash => typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash))) {
+      throw new Error(PRIVACY_ALLOW_FILE + " may hold SHA-256 values only");
+    }
+    return [path, new Set(hashes as string[])] as const;
+  }));
+}
+export function privacyAllowText(allow: PrivacyAllow): string {
+  const files = Object.fromEntries([...allow].sort(([a], [b]) => a < b ? -1 : 1).map(([path, hashes]) => [path, [...hashes].sort()]));
+  return JSON.stringify({ format: 1, files }, null, 2) + "\n";
+}
+
 /**
  * Home directory names Rust sources use in examples. Rust keeps unit tests beside the code, so the
- * allowance covers every .rs file. Each entry is a name a human chose as obviously made up, and
+ * allowance covers every .rs file, and patches of them. Each entry is a name a human chose as obviously made up, and
  * adding one is a reviewed change.
  */
 const RUST_PLACEHOLDER_HOME_USERNAMES = new Set([
@@ -123,7 +151,7 @@ function isAllowedEmail(file: string, email: string): boolean {
     return true;
   }
   // Rust tests write URL credentials such as user, at-sign, reserved host, which read as an address.
-  if (file.endsWith(".rs") && RESERVED_EXAMPLE_DOMAIN.test(domain)) return true;
+  if (hasRustLines(file) && RESERVED_EXAMPLE_DOMAIN.test(domain)) return true;
   // devlog records public commit authorship: PR absorption notes, cherry-pick
   // provenance, and `Co-authored-by:` trailers. Those addresses are already public in
   // this repository's git history, so redacting them here protects nothing while
@@ -170,7 +198,7 @@ function isGitAttributionContext(line: string): boolean {
 }
 function isAllowedHomePath(file: string, username: string): boolean {
   if (file === DEVLOG_PUBLICATION_PROOF_FILE && username === DEVLOG_PUBLICATION_PROOF_HOME_USERNAME) return true;
-  if (file.endsWith(".rs") && RUST_PLACEHOLDER_HOME_USERNAMES.has(username)) return true;
+  if (hasRustLines(file) && RUST_PLACEHOLDER_HOME_USERNAMES.has(username)) return true;
   if (file.startsWith("tests/") && (username === "example" || username === "test" || username === "x")) {
     return true;
   }
@@ -294,14 +322,16 @@ function addFindingsForPattern(
  * Safe to import: the repo scan runs only under `import.meta.main`, for the
  * reason documented on `runScan`.
  */
-export function scanText(file: string, text: string): Finding[] {
+export function scanText(file: string, source: string, allow: PrivacyAllow = new Map()): Finding[] {
   const findings: Finding[] = [];
+  // The + or - in front of a changed line is not part of it, and /home counts only where a path starts.
+  const text = file.endsWith(".patch") ? source.replace(/^[+-]/gm, " ") : source;
   addFindingsForPattern(
     findings,
     file,
     text,
     "home-path",
-    file.endsWith(".rs") ? RUST_HOME_PATH : /\/Users\/([A-Za-z0-9_-]+)\//g,
+    hasRustLines(file) ? RUST_HOME_PATH : /\/Users\/([A-Za-z0-9_-]+)\//g,
     match => isAllowedHomePath(file, match[1] ?? ""),
   );
   addFindingsForPattern(
@@ -312,7 +342,7 @@ export function scanText(file: string, text: string): Finding[] {
     /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,
     match =>
       isAllowedEmail(file, match[0])
-      || (file.endsWith(".rs") && RUST_PLACEHOLDER_URL_USERINFO.test(text.slice(0, (match.index ?? 0) + match[0].indexOf("@")).slice(-40)))
+      || (hasRustLines(file) && RUST_PLACEHOLDER_URL_USERINFO.test(text.slice(0, (match.index ?? 0) + match[0].indexOf("@")).slice(-40)))
       || (file.startsWith("devlog/") && isGitAttributionContext(lineAt(text, match.index ?? 0))),
   );
   addFindingsForPattern(
@@ -390,11 +420,8 @@ export function scanText(file: string, text: string): Finding[] {
     /\bLLM\|\d+\|[A-Za-z0-9_-]{10,}\b/g,
     match => isAllowedTokenLooking(file, match[0]),
   );
-  return findings;
-}
-
-function scanFile(file: string): Finding[] {
-  return scanText(file, readFileSync(file, "utf-8"));
+  const allowed = allow.get(file);
+  return allowed ? findings.filter(finding => !allowed.has(createHash("sha256").update(finding.value).digest("hex"))) : findings;
 }
 
 /**
@@ -435,10 +462,11 @@ if (import.meta.main) {
  * nothing but import the same seam this file exports for testing.
  */
 function runScan(): void {
+  const allow = existsSync(PRIVACY_ALLOW_FILE) ? parsePrivacyAllow(readFileSync(PRIVACY_ALLOW_FILE, "utf-8")) : undefined;
   const findings = gitLsFiles()
     .filter(existsSync)
     .filter(shouldScan)
-    .flatMap(scanFile);
+    .flatMap(file => scanText(file, readFileSync(file, "utf-8"), allow));
 
   if (findings.length > 0) {
     console.error("Privacy scan failed:");
