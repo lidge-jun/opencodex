@@ -1353,7 +1353,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
       return prototype === Object.prototype || prototype === null;
     };
     if (!isPlainObject(parsedBody)) return jsonResponse({ error: "body must be an object" }, 400);
-    const body = parsedBody as { enabled?: unknown; cliFirstParty?: unknown; authMode?: unknown; model?: unknown; smallFastModel?: unknown; modelMap?: unknown; classifierModel?: unknown; classifierFallbacks?: unknown; classifierStage1?: unknown; classifierEffort?: unknown; classifierStage1Effort?: unknown; systemEnv?: unknown; fastMode?: unknown; maxContextTokens?: unknown; alwaysEnableEffort?: unknown; tierModels?: unknown; autoContext?: unknown; autoCompactWindow?: unknown; contextAccounting?: unknown; blockedSkills?: unknown; injectAgents?: unknown; nativePassthrough?: unknown; webSearchSidecar?: unknown; visionSidecar?: unknown };
+    const body = parsedBody as { enabled?: unknown; cliFirstParty?: unknown; authMode?: unknown; model?: unknown; smallFastModel?: unknown; modelMap?: unknown; classifierModel?: unknown; classifierFallbacks?: unknown; classifierStage1?: unknown; classifierEffort?: unknown; classifierStage1Effort?: unknown; systemEnv?: unknown; fastMode?: unknown; maxContextTokens?: unknown; alwaysEnableEffort?: unknown; tierModels?: unknown; tierModelEdits?: unknown; autoContext?: unknown; autoCompactWindow?: unknown; contextAccounting?: unknown; blockedSkills?: unknown; injectAgents?: unknown; nativePassthrough?: unknown; webSearchSidecar?: unknown; visionSidecar?: unknown };
     if (body.cliFirstParty !== undefined && typeof body.cliFirstParty !== "boolean")
       return jsonResponse({ error: "cliFirstParty must be a boolean" }, 400);
     if (body.cliFirstParty !== undefined && Object.keys(body).length !== 1)
@@ -1549,7 +1549,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
       }
       const prepared = prepareClaudeCodePatch(config, body);
       if (prepared instanceof Response) return prepared;
-      const { next, nextFastMode } = prepared;
+      const { next, nextFastMode, tierEdits } = prepared;
       // The Claude toggle is this Home's alone: freeze what Children inherit before it moves, and
       // refuse before anything changes when that cannot be saved.
       const captureRefused = body.enabled !== undefined ? captureHomeRouteDefaultsBeforeHomeSwitch() : null;
@@ -1559,7 +1559,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
       try {
         if (body.fastMode !== undefined) config.fastMode = nextFastMode;
         commitClaudeCodeBlock(config, next);
-        saveConfigPreservingClaudeCode(config);
+        saveConfigPreservingClaudeCode(config, tierEdits);
       } catch (error) {
         if (!(error instanceof ConfigWritePublishedError)) rollback();
         throw error;
@@ -1573,7 +1573,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
     // (audit R1 blocker #1/#2, devlog 260720_claude_authmode_persist). Model slots and
     // levers feed the same injection, so a changed or cleared slot must not linger in
     // launchd until the next restart.
-    const systemEnvInputs = ["systemEnv", "authMode", "model", "smallFastModel", "tierModels",
+    const systemEnvInputs = ["systemEnv", "authMode", "model", "smallFastModel", "tierModels", "tierModelEdits",
       "maxContextTokens", "alwaysEnableEffort", "autoContext", "autoCompactWindow", "contextAccounting"] as const;
     if (systemEnvInputs.some(field => body[field] !== undefined)) {
       try {

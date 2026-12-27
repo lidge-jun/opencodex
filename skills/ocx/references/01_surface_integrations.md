@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 48.
+Declared capabilities: 50.
 
 ### `ocx claude intercept start`
 
@@ -197,7 +197,7 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx claude config`
 
-Usage: `ocx claude config status [--json]; ocx claude config set [--enabled <on|off>] [--auth-mode <auto|proxy|subscription>] [--system-env <on|off>] [--fast-mode <on|off>] [--auto-context <on|off>] [--compact-window <tokens|default>] [--context-accounting <1m|200k>] [--inject-agents <on|off>] [--native-passthrough <on|off>] [--small-fast-model <id|->] [--model-map <from=to,...|->] [--classifier-model <id|->] [--classifier-fallbacks <id,id|->] [--classifier-stage1 <id|native|->] [--classifier-effort <none|minimal|low|medium|high|xhigh|max|->] [--classifier-stage1-effort <none|minimal|low|medium|high|xhigh|max|->] [--blocked-skills <name,name|->] [--web-model <id|->] [--web-backend <openai|anthropic|xai|gemini|exa|->] [--vision-model <id|->] [--vision-backend <openai|anthropic|->] [--json]; or ocx claude config set --first-party <on|off> [--json]`
+Usage: `ocx claude config status [--json]; ocx claude config set [--enabled <on|off>] [--auth-mode <auto|proxy|subscription>] [--system-env <on|off>] [--fast-mode <on|off>] [--auto-context <on|off>] [--compact-window <tokens|default>] [--context-accounting <1m|200k>] [--inject-agents <on|off>] [--native-passthrough <on|off>] [--small-fast-model <id|->] [--model-map <from=to,...|->] [--classifier-model <id|->] [--classifier-fallbacks <id,id|->] [--classifier-stage1 <id|native|->] [--classifier-effort <none|minimal|low|medium|high|xhigh|max|->] [--classifier-stage1-effort <none|minimal|low|medium|high|xhigh|max|->] [--blocked-skills <name,name|->] [--web-model <id|->] [--web-backend <openai|anthropic|xai|gemini|exa|->] [--vision-model <id|->] [--vision-backend <openai|anthropic|->] [--json]; or ocx claude config set --first-party <on|off> [--json]; or ocx claude config set --tier-model <opus|sonnet|haiku|fable>=<model|-> [--tier-model ...] [--yes] [--json]`
 
 Read or update Claude Code settings, including independent CLI first-party routing.
 
@@ -232,10 +232,35 @@ State-changing: yes. JSON mode: `payload`.
 | `--vision-model` | string | Model ID; - clears. |
 | `--vision-backend` | string | openai, anthropic or -. |
 | `--first-party` | string | on or off; must be the only setting. |
+| `--tier-model` | string | opus, sonnet, haiku or fable =model, repeatable; - as the model clears. Must be the only setting. |
+| `--yes` | boolean | Save the --tier-model change. Without it the change is only shown. |
 | `--json` | boolean | Emit the result as JSON. |
 
 - At least one setting is required. --first-party must be set alone and writes Claude settings immediately.
 - Clear both helper model and backend with - to restore inheritance. Preserve shared_proxy_retained warnings.
+- --tier-model without --yes sends no write. Its JSON is {saved, changes, warnings}; tiers you do not name keep their value.
+
+### `ocx claude config tier-defaults`
+
+Usage: `ocx claude config tier-defaults [--yes [--plan-fingerprint <token>]] [--json]`
+
+Preview the saved Claude tier defaults against Claude's own settings.json, and write them there with --yes.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/claude-code/model-defaults` |
+| POST | `/api/claude-code/model-defaults` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--yes` | boolean | Apply the change. Without it the command only previews. |
+| `--plan-fingerprint` | string | With --yes: apply only if this preview is still current. |
+| `--json` | boolean | Emit the preview or the apply result as JSON. |
+
+- Save the models first with ocx claude config set --tier-model. Tiers with no saved model are left alone.
+- The write changes settings.json on the machine that runs the proxy and keeps a backup of the previous file. A preview that is out of date exits 5 and applies nothing.
 
 ### `ocx grok status`
 
@@ -965,3 +990,24 @@ Drives no management route.
 
 - Local launcher/PATH wrapper operation on macOS, Linux and Windows; no management API or JSON mode.
 - remove aliases uninstall.
+
+### `ocx integration connections`
+
+Usage: `ocx integration connections [--client <codex|claude-code|claude-desktop>] [--json]`
+
+Show where Codex, Claude Code and Claude Desktop are wanted to go, where their files point now, and why the two differ.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/connections` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--client` | string | Show one client: codex, claude-code or claude-desktop. |
+| `--json` | boolean | Emit the connection rows as JSON. |
+
+- ocx connections is the same command.
+- Each row has desired, observed, owner, driftReasons and, where a switch exists, restorePreview with the keys that switching back would change. Paths are masked and no setting value is returned.
+- Claude Code has one row per registered home. For the file integrations use ocx integration client status, and for the native switches ocx integration native.

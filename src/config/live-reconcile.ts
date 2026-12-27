@@ -27,6 +27,8 @@ import { assertReadableConfigEdits, knownConfigBlock, removedConfigBlocks } from
 import { ConfigUnreadableBlockError, entryId, valueAtPath } from "./unknown-fields";
 import { assertConfigSavable } from "./newer-version";
 import { reconcileApiKeys } from "./api-key-reconcile";
+import { applyClaudeTierEdits, type ClaudeTierEdits } from "../claude/tier-model-edits";
+import { withLaterClaudeCodeFields } from "./claude-code-later-fields";
 import { captureLiveTopologyBaseline, LIVE_TOPOLOGY_KEYS, projectLiveTopology, withLiveTopologyBaseline } from "./live-topology";
 
 // ---------------------------------------------------------------------------
@@ -741,8 +743,11 @@ export function rebaseAdoptedProvider(config: OcxConfig, name: string, field?: k
  * Custom-model rows are merged by their stable `id`, and `disabledModels` by
  * member, preserving independent edits and deletions across stale whole-config
  * saves.
+ *
+ * `claudeTierEdits` are the tiers of `claudeCode.tierModels` this save is about. They are applied to
+ * the tiers on disk under the lock, so every other tier keeps its disk value.
  */
-export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
+export function saveConfigPreservingClaudeCode(config: OcxConfig, claudeTierEdits?: ClaudeTierEdits): void {
   const pinError = configReasoningPinsConfigError(config);
   if (pinError) throw new Error(pinError);
   assertConfigSavable(config);
@@ -855,8 +860,15 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
         const weChanged = !deepEqual(config.claudeCode, baseline);
         if (diskChanged && !weChanged) {
           config.claudeCode = persistedClaudeCode;
+        } else if (diskChanged) {
+          config.claudeCode = withLaterClaudeCodeFields(config.claudeCode, baseline, persistedClaudeCode, reconcileConfigRecord);
         }
       }
+    }
+    if (claudeTierEdits && onDisk !== undefined) {
+      const tierModels = applyClaudeTierEdits(normalizePersistedClaudeCode(knownConfigBlock(onDisk, "claudeCode"))?.tierModels, claudeTierEdits);
+      config.claudeCode = { ...config.claudeCode, tierModels };
+      if (!tierModels) delete config.claudeCode.tierModels;
     }
     const desired = persistedSnapshot && !detachedConfigSnapshots.has(config)
       ? projectLiveTopology(config, persistedSnapshot, reconcileConfigRecord) : config;

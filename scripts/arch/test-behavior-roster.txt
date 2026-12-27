@@ -178,7 +178,7 @@
 3	%s verified install remains applied when recovery fails
 4	%s waits for the config ACL flight before creating intercept secrets
 2	%s writes account-specific access programs into the serialized catalog
-8	%s-only PUT triggers system-env reconciliation
+9	%s-only PUT triggers system-env reconciliation
 2	%s-owned refresh keeps the 401 when the replacement stops before dispatch
 1	%s: %s after the paid decision
 2	%s: a second trigger starts no second termination
@@ -3595,6 +3595,7 @@
 1	a mutation after the stable revision check retains its own pending pass
 1	a named frame without data commits combo preflight before a retryable error
 1	a named provider row answers with its own strategy and polling setting
+1	a named tier wins over the disk, also when the running server already had the value
 1	a namespace-blocked migration remains valid across reload
 1	a namespaced binding remains independent across quota scopes
 1	a native CAS with a matching generation but the wrong txId still conflicts
@@ -4454,6 +4455,9 @@
 1	a throwing shim probe degrades to a warning and authorized recovery continues
 1	a throwing then getter preserves its thrown value and revokes the sync lease
 2	a tie between two %s reports the reset that names its window
+1	a tier edit keeps unknown fields beside it and stays out of a refused later request
+1	a tier edit refused for a newer config file changes neither the file nor the running server
+1	a tier that only a later build knows survives every edit except an explicit reset
 1	a timed-out final marker remains fenced only until the bound when recorded processes are gone
 1	a timed-out macOS ACL probe cannot discard an observed unsafe grant
 1	a timed-out preflight can rotate a later pre-output 429
@@ -5233,6 +5237,7 @@
 1	an unnamed call binds no model, and its rejoin is judged as unnamed
 1	an unnamed live destination stays open to a key without a model list
 1	an unnamed pending call cannot hide text for a later undispatched call
+1	an unnamed tier that changed on disk is kept, on disk and in the running server
 1	an unobservable or unproven organization keeps the historical same-account replacement
 1	an unowned Desktop supervisor receives login credit without install-id matching
 1	an unowned Linux supervisor loses projection when an ownership claim appears during login inspection
@@ -5521,6 +5526,7 @@
 2	both parent stop states require a stopping sync fence (%s)
 1	both pnpm environment prefixes override every case variant without mutating the parent
 1	both runtime records must name the runtime; missing processes are not proven absence
+1	both tier-default methods are declared on the command and carry no exemption
 6	both wrappers preserve thrown value %s and invalidate the lease
 1	both writers refuse an irreplaceable combo shadow when no pristine backup exists
 1	both writers restore pristine native priorities after featured-model transitions
@@ -8196,6 +8202,7 @@
 1	nativeAlias combo disable and catalog omission preserve still-enabled native OpenAI slug
 1	nativePassthrough:false disables the pierce
 1	negative credits survive normalization as unpriceable
+1	neither spelling repairs the Codex shim first, and the other integration commands still do
 1	nested acquisition in the same process is refused rather than silently reentered
 1	nested async holders keep readers excluded until the outer callback ends
 1	nesting deeper than the call stack is copied
@@ -9586,6 +9593,7 @@
 1	request-local exhaustion retains its own code while the workflow still has allowance
 1	request-owned bindings and issuers are never saved or restored, even with an anchor
 1	request-owned credentials cannot change the protected physical login
+1	requests at the same time that name different tiers all land
 1	requests wait on a reconnect only while it lasts and are released when it connects or fails
 1	required directory and empty-file ACL precede the first secret byte
 1	required directory failure prevents the lifecycle callback
@@ -10817,6 +10825,7 @@
 1	the rotator prefers a sibling with room when a cap is configured
 1	the route answers GET for a known OAuth provider and refuses an unknown one
 1	the route endpoints are reachable neither over the Child-readable relay nor on the local control socket
+1	the route has a command and no exemption, and both spellings reach it
 1	the route inventory retains every convergence path after separating subagent routes
 1	the route never calls syncGrokConfig, and the inspector never re-implements the parser
 1	the route probe is pinned and strict: it never trusts a key on first use
@@ -10933,6 +10942,8 @@
 1	threshold: streamed bytes exactly at the cap are accepted; one more is deleted
 1	through the default reader, a Desktop image with malformed evidence keeps desktopSeen; unreadable output does not
 1	tied activity times do not let a new file exceed the disk count
+1	tierModels still replaces every tier, whatever the disk holds
+1	tiers added or removed on disk are kept that way
 1	time spent waiting offline does not make the resend count as a slow attempt
 1	timed-out OAuth replay keeps its reserved dispatch permit until Devin sends
 1	timeline model and account groups keep B separate and hide only selected pool
@@ -11339,6 +11350,7 @@
 1	websocket terminal recorder releases a caller-owned main binding on quota refusal
 1	weekly share follows the raw limits index, including skipped leading rows
 3	weekly-only pool seat after %s
+1	what a later build changes in the file while the server runs survives a Claude settings save
 1	what cannot be read once does not count as missing
 1	when a newer server for another home stops, the surviving server's home gets its cooldowns back
 1	while a reload is stuck stopping one link, another link's probe result starts no tunnel until the reload ends
@@ -46883,12 +46895,14 @@
 1	omits features when none are given and --json prints the plan
 1	posts model, inbound and deduplicated features, and prints the plan
 # ocx api policy
-7	%s is usage (exit 2) and sends nothing
+9	%s is usage (exit 2) and sends nothing
 1	--forced-tool-choice sends each accepted value
+2	--gemini %s sends only the field the dashboard switch sends
 1	--json prints the server's answer
 1	a bare invocation reads and never writes
 1	an unknown or missing api subcommand is usage
 1	setting flags send exactly one PATCH with the matching body
+1	the Gemini surface is shown, and an older proxy without it prints no line
 # ocx api protocols
 1	--provider adds the encoded query and --json prints the payload unchanged
 1	an unexpected argument is usage (exit 2) and sends nothing
@@ -46914,6 +46928,25 @@
 1	POSIX launch is byte-identical to the pre-launcher behavior
 1	exit-9009 hint fires only for win32 non-signal not-found exits
 1	win32 .cmd shim launches through cmd.exe with preserved arg boundaries
+# ocx claude config set --tier-model
+7	%s is usage (exit 2) and sends nothing
+1	--yes saves the named tiers, clears with - and keeps the others
+1	--yes sends every named tier, also one the proxy already uses, because the config file can differ
+1	a proxy that does not report tier models gets no write
+1	a server warning is shown
+2	an unconfirmed write is an error that says it was sent: %s
+1	clearing the last tier removes the setting
+6	the route refuses edits it cannot apply: %s
+1	two commands that name different tiers at the same time both keep their change
+1	without --yes it shows the change and sends no write
+# ocx claude config tier-defaults against the real route
+3	%s is usage (exit 2) and sends nothing
+1	--yes alone applies what it prints, and a second run has nothing to do
+1	a corrupt settings file is refused with what to check
+1	a failed automatic restore names the backup, and other refusals keep their own message
+1	a preview writes nothing, and its fingerprint then applies it with a backup
+1	a reviewed preview that is out of date exits 5 before any write
+1	an edit between the preview and the write is refused by the route and kept
 # ocx claude env assembly
 1	a connected target keeps its admission token even when the local env reads as subscription
 1	a stale admission token is replaced by THIS proxy's key, never carried over
@@ -47032,6 +47065,13 @@
 1	config export carries the real config and stays validate-clean
 1	config get on the blob is omitted too, not printed through a side door
 1	leads with _remoteHub and omits the priorCatalog blob
+# ocx connections
+5	%s is usage (exit 2) and sends nothing
+1	--json prints the payload unchanged, and --client keeps only that client's rows
+1	a failed or unrecognized answer is an error, never an empty success
+1	a word from a newer proxy is printed as sent
+1	every state, owner and drift reason has the dashboard's words
+1	prints every row with its state, owner, reasons and what switching back would change
 # ocx connect|disconnect antigravity|agy
 1	a running proxy gets the POST, and a 409 refusal exits 5 with the message
 1	agy disconnect identifies the profile and repair after manual block removal
@@ -47618,6 +47658,7 @@
 # ocx quota table
 1	a balance without numbers prints unknown instead of failing the table
 1	a failed read is named with or without its reason
+1	a provider reading a few seconds newer is left out only when it says the same
 1	a provider reading newer than the active account's always has its own row and age
 1	a provider window its accounts lack adds a row, labelled as the pool when it is a combined one
 1	a refused window says so beside its percentage, and an idle one is marked
@@ -47632,6 +47673,7 @@
 1	the Kiro bonus pool does not exhaust an account whose monthly window has room
 1	the Kiro trial pool is ignored beside the monthly window and counts without one
 1	thresholds match the dashboard and an exhausted share never shows a remainder
+1	two reset times on either side of now never count as the same reading
 1	windows that do not limit the account now never set its status
 # ocx ready
 1	help ready shows the ready help entry

@@ -5,6 +5,7 @@ import {
   normalizeClassifierStage1Target,
 } from "../../claude/classifier-routing";
 import { isAnthropicInstanceId, type AnthropicInstanceId } from "../../providers/anthropic-instance-id";
+import { applyClaudeTierEdits, CLAUDE_TIERS, type ClaudeTierEdits } from "../../claude/tier-model-edits";
 import { parseClientModelVisibility } from "../../config/client-model-visibility";
 import { jsonResponse } from "../auth-cors";
 
@@ -159,14 +160,31 @@ export function prepareClaudeCodePatch(config: OcxConfig, body: Record<string, u
         if (typeof value !== "string") return jsonResponse({ error: `tierModels.${tier} must be a string` }, 400);
       }
       const tierModels = body.tierModels as Record<string, string>;
-      const tiers: Record<string, string> = {};
-      for (const tier of ["opus", "sonnet", "haiku", "fable"] as const) {
-        const value = tierModels[tier];
-        if (value !== undefined && value.trim() !== "") tiers[tier] = value.trim();
-      }
-      if (Object.keys(tiers).length > 0) next.tierModels = tiers;
+      // Replaces every tier this version knows. The dashboard sends all of them with any change.
+      const tiers = applyClaudeTierEdits(next.tierModels, Object.fromEntries(CLAUDE_TIERS.map(tier => [tier, tierModels[tier]?.trim() || null])));
+      if (tiers) next.tierModels = tiers;
       else delete next.tierModels;
     }
+  }
+  let tierEdits: ClaudeTierEdits | undefined;
+  if (body.tierModelEdits !== undefined) {
+    // Changes only the named tiers. The caller hands tierEdits to the save, which applies them to
+    // the tiers on disk, so a tier another process or request saved meanwhile is kept.
+    if (body.tierModels !== undefined) return jsonResponse({ error: "send tierModels or tierModelEdits, not both" }, 400);
+    if (!isPlainObject(body.tierModelEdits) || Object.keys(body.tierModelEdits).length === 0) {
+      return jsonResponse({ error: "tierModelEdits must be a non-empty object" }, 400);
+    }
+    tierEdits = {};
+    for (const [name, value] of Object.entries(body.tierModelEdits)) {
+      const tier = CLAUDE_TIERS.find(known => known === name);
+      if (!tier) return jsonResponse({ error: "tierModelEdits accepts only opus, sonnet, haiku and fable" }, 400);
+      if (value === null) tierEdits[tier] = null;
+      else if (typeof value === "string" && value.trim() !== "") tierEdits[tier] = value.trim();
+      else return jsonResponse({ error: `tierModelEdits.${tier} must be a non-empty string, or null to clear` }, 400);
+    }
+    const tierModels = applyClaudeTierEdits(next.tierModels, tierEdits);
+    if (tierModels) next.tierModels = tierModels;
+    else delete next.tierModels;
   }
   let nextFastMode = config.fastMode;
   if (body.fastMode !== undefined) {
@@ -252,5 +270,5 @@ export function prepareClaudeCodePatch(config: OcxConfig, body: Record<string, u
     }
   }
 
-  return { next, nextFastMode };
+  return { next, nextFastMode, tierEdits };
 }

@@ -58,6 +58,10 @@ key list, from `.strict()`, from zod's default strip mode, or from a hand-writte
   `carryPersistedTelemetry`, and `openaiBatch` does not return beside `openaiBatchAccess`.
   `ocx config unset <name>` removes a block this build cannot read, and `ocx config import` names the
   blocks it kept.
+- `claudeCode` is saved as one block. A field or Claude tier in it that this version does not know follows the
+  file when both changed (`src/config/claude-code-later-fields.ts`), and only `tierModels: null` clears unknown
+  tiers. For a field this version knows, the running copy still replaces a value another process wrote
+  meanwhile, except the tiers a `tierModelEdits` request does not name.
 - **Salvaged entries.** A combo, routing profile or Claude client setting the load left out is written
   back as it was. If a new entry now claims its alias, only the entry in conflict is dropped, and a warning
   names it.
