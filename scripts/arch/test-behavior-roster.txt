@@ -21462,6 +21462,7 @@
 1	a log-only Muse 429 agrees across OAuth health, roster circuits and account list until cleared
 1	a superseded Muse CLI probe cannot replace newer results
 1	deriveServerMuseLimitObservationsByAccount tracks every non-paused/non-reauth account independently
+2	log-only Muse cooldown stays inline for a %s account outside the pool
 1	manual Muse cooldown clear supersedes retained 429s until another request is limited
 1	projectUnifiedQuotas hydrates disk-persisted SSE quotas and merges multi-account 429 observations + fresher 429 over stale held report
 1	the Muse CLI quota row is visible without stored OAuth accounts
@@ -47940,6 +47941,7 @@
 # ocx quota request
 1	--json prints the payload unchanged and the flags become the query
 1	a failed request exits 1, and an empty answer names the provider
+1	account quota rejects malformed nested readings before JSON or text output
 1	usage errors exit 2 before any request
 # ocx quota table
 1	a balance without numbers prints unknown instead of failing the table
@@ -63675,6 +63677,7 @@
 # unified pool-settings contract (#695 wp5c)
 1	Anthropic native preference defaults true, persists false and rejects unsupported or malformed writes
 1	Codex failover validates the entire edit and persists zero without breaking older supported masks
+1	Codex pool PUT supersedes only the supplied disk deletion records
 1	PUT /api/codex-auth/auto-switch answers exactly { ok: true }
 2	`${endpoint} adopts saved state after real post-rename bookkeeping failure`
 2	`${endpoint} confirms an untyped post-publication mutation failure against disk`

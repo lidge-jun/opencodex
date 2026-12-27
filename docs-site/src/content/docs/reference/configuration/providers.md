@@ -1342,7 +1342,8 @@ That setting survives logging in, adding an account, and reauthenticating.
 
 Read policy with `GET /api/pool/settings?provider=<id>`. Send the provider and changed fields in the JSON body of `PUT /api/pool/settings`.
 For example, `{"provider":"openai","strategy":"round-robin","upstreamFailoverThreshold":3}` sets the Codex strategy and transient failure threshold.
-The threshold accepts 0–20 consecutive failures. It defaults to 3, and 0 disables failover.
+The threshold accepts 0–20 consecutive failures and defaults to 3. Setting it to 0 disables only this threshold.
+The sliding failure window can still steer new threads unless `codexFailureWindow` is `false`. HTTP 429 quota rotation is independent of this threshold.
 
 For generic OAuth, use `ocx account pool <provider> --strategy <name> --sticky <n>` or `ocx account auto-switch <provider> threshold <n>`.
 A JSON `null` clears `strategy`, `stickyLimit` or `autoSwitchThreshold` independently. When `inert` is true, the kernel stores these fields without applying them.

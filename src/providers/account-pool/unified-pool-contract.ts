@@ -145,9 +145,12 @@ function apiKeyIdsForProvider(provider: OcxProviderConfig | undefined): string[]
 export function genericPoolSnapshot(
   config: OcxConfig, provider: string, now: number, set: ReturnType<typeof getAccountSet>,
 ) {
-  const cooldowns = genericPoolCooldowns(config, provider, now, set);
+  // Muse's roster needs the retained 429 even when the row is outside the eligible pool.
+  const cooldowns = genericPoolCooldowns(config, provider, now, set, provider === MUSE_PROVIDER_ID);
   const accountCircuitStates: Record<string, PoolCircuitState> = {};
-  for (const [id, snap] of cooldowns) {
+  for (const { id, paused, needsReauth } of set?.accounts ?? []) {
+    if (paused || needsReauth) continue;
+    const snap = cooldowns.get(id);
     accountCircuitStates[id] = deriveAccountCircuitState({
       cooldownUntilMs: snap?.scope === "account" ? snap.cooldownUntil : null,
       softAvoidUntilMs: snap?.scope === "family" ? snap.cooldownUntil : null,
@@ -160,13 +163,14 @@ export function genericPoolSnapshot(
 
 function genericPoolCooldowns(
   config: Partial<OcxConfig>, provider: string, now: number, set: ReturnType<typeof getAccountSet>,
+  includeUnavailable = false,
 ) {
   const observed = provider === MUSE_PROVIDER_ID
-    ? deriveServerMuseLimitObservationsByAccount(config, getRequestLogEntries(), now, set)
+    ? deriveServerMuseLimitObservationsByAccount(config, getRequestLogEntries(), now, set, { includeUnavailable })
     : undefined;
   const cooldowns = new Map<string, ReturnType<typeof genericAccountEffectiveCooldownSnapshot>>();
   for (const account of set?.accounts ?? []) {
-    if (account.paused === true || account.needsReauth === true) continue;
+    if (!includeUnavailable && (account.paused || account.needsReauth)) continue;
     cooldowns.set(account.id, genericAccountEffectiveCooldownSnapshot(provider, account.id, now, observed?.get(account.id)?.resetAt));
   }
   return cooldowns;

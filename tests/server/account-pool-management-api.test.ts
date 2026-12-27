@@ -683,6 +683,35 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
     expect(await resp!.json()).toEqual({ ok: true });
   });
 
+  test("Codex pool PUT supersedes only the supplied disk deletion records", async () => {
+    const config = loadConfig();
+    armClaudeCodeBaseline(config);
+    const path = join(dir, "config.json");
+    const disk = JSON.parse(readFileSync(path, "utf8"));
+    const deletedTopLevelKeys = ["accountPoolStickyLimit", "accountPoolStrategy", "autoSwitchThreshold", "upstreamFailoverThreshold"];
+    for (const key of deletedTopLevelKeys) delete disk[key];
+    disk.configRebaseProvenance = { version: 1, deletedTopLevelKeys };
+    writeFileSync(path, JSON.stringify(disk));
+    const url = new URL("http://localhost/api/pool/settings");
+    const put = async (patch: Record<string, unknown>) => {
+      const response = await handleManagementAPI(new Request(url, {
+        method: "PUT", headers: { host: "localhost", "content-type": "application/json" },
+        body: JSON.stringify({ provider: "openai", ...patch }),
+      }), url, config, {}, "gui-session");
+      expect(response!.status).toBe(200);
+      expect(await response!.json()).toMatchObject(patch);
+      return JSON.parse(readFileSync(path, "utf8"));
+    };
+    const saved = await put({ upstreamFailoverThreshold: 8 });
+    expect(saved.upstreamFailoverThreshold).toBe(8);
+    expect(saved.configRebaseProvenance.deletedTopLevelKeys).toEqual(deletedTopLevelKeys.slice(0, 3));
+    expect(loadConfig().upstreamFailoverThreshold).toBe(8);
+    const next = await put({ stickyLimit: 4, autoSwitchThreshold: 0, strategy: "round-robin" });
+    expect(next).toMatchObject({ accountPoolStickyLimit: 4, autoSwitchThreshold: 0,
+      accountPoolStrategy: "round-robin", upstreamFailoverThreshold: 8 });
+    expect(next.configRebaseProvenance).toBeUndefined();
+  });
+
   test("pool policy rolls back failed writes, preserves disk edits and keeps published changes", async () => {
     const config = loadConfig();
     armClaudeCodeBaseline(config);

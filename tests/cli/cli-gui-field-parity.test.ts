@@ -234,7 +234,7 @@ function recorder(): Runtime & { bodies: Array<{ key: string; body: Record<strin
       requests.push(`${request.method} ${url.pathname}`);
       if (request.method === "GET") {
         if (url.pathname === "/api/providers") return Response.json([{ name: "openai" }]);
-        if (url.pathname === "/api/unified-quotas") return Response.json({ schema: "ocx.unified-quotas/1", providers: [], passiveKeyLimits: [] });
+        if (url.pathname === "/api/unified-quotas") return Response.json({ schema: "ocx.unified-quotas/1", generatedAt: Date.now(), providers: [], passiveKeyLimits: [] });
         if (url.pathname === "/api/codex-auth/low-quota-events") return Response.json({ events: [] });
         if (url.pathname === "/api/pool/settings") return Response.json({ provider: "openai", kind: "codex", supported: [],
           enabled: null, enabledEffective: true, strategy: "quota", stickyLimit: 1, autoSwitchThreshold: 80,

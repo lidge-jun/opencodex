@@ -747,7 +747,13 @@ export function saveConfigPreservingClaudeCode(
     applyPriceMultiplierReplacement(config);
     // A pool PUT owns only its supplied fields. Apply it after the merge so a null
     // clears even a disk-only value and an omitted sibling keeps its latest value.
-    applyRebasedPoolEdit?.();
+    if (applyRebasedPoolEdit) {
+      // Only a field restored by this edit supersedes a disk deletion. In particular,
+      // live listener bindings retained during reconciliation must stay disk-deleted.
+      const absent = [...diskDeletedKeys].filter(key => !Object.hasOwn(config, key));
+      applyRebasedPoolEdit();
+      for (const key of absent) if (Object.hasOwn(config, key)) diskDeletedKeys.delete(key);
+    }
     if (claudeCodeBaseline.has(config)) {
       if (onDisk !== undefined) {
         const baseline = claudeCodeBaseline.get(config);

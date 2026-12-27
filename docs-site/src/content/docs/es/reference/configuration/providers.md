@@ -914,7 +914,9 @@ Esa configuración sobrevive al inicio de sesión, la adición de una cuenta y l
 Consulte la política del grupo con `GET /api/pool/settings?provider=<id>`. Para modificarla, envíe
 `PUT /api/pool/settings` con el identificador del proveedor y solo los campos que quiera cambiar en el cuerpo JSON.
 Por ejemplo, `{"provider":"openai","strategy":"round-robin","upstreamFailoverThreshold":3}` configura la estrategia
-de Codex y el número de fallos transitorios consecutivos que provocan un cambio de cuenta (0–20, valor predeterminado 3, 0 lo desactiva).
+de Codex y el número de fallos transitorios consecutivos que provocan un cambio de cuenta (0–20, valor predeterminado 3).
+El valor 0 solo desactiva este umbral. La ventana móvil de fallos sigue influyendo en la asignación de hilos nuevos salvo que `codexFailureWindow` sea `false`.
+La rotación de cuentas por errores de cuota HTTP 429 es independiente de este umbral.
 
 Para los grupos OAuth genéricos, use `ocx account pool <provider> --strategy <name> --sticky <n>` y
 `ocx account auto-switch <provider> threshold <n>`. La API acepta `null` para borrar por separado
