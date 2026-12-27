@@ -2,6 +2,7 @@ import { opendirSync, lstatSync, unlinkSync } from "node:fs";
 import { uptime } from "node:os";
 import { dirname, join } from "node:path";
 import { getConfigDir, resolveWriteTarget } from "../../config";
+import { isResponseStateMemoryOnly } from "./persistence-mode";
 
 const STALE_TEMP_GRACE_MS = 15 * 60 * 1_000;
 const STALE_TEMP_MAX_ENTRIES = 4_096;
@@ -249,6 +250,7 @@ export function inspectAbandonedResponseStateTemps(): ResponseStateTempRecoveryR
 
 /** Sweeper adapter: narrows the reclaim to the `() => number` the liveness tick expects. */
 export function sweepAbandonedResponseStateTemps(): number {
+  if (isResponseStateMemoryOnly()) return 0;
   return reclaimAbandonedResponseStateTemps({
     maxEntries: PERIODIC_TEMP_MAX_ENTRIES,
     maxCleanups: PERIODIC_TEMP_MAX_CLEANUPS,

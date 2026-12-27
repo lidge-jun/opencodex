@@ -188,6 +188,9 @@ export function warnDegradedTopLevelOptIns(rawParsed: unknown, validated: OcxCon
   const chatgptDesktop = chatgptDesktopConfigIssue(rawParsed);
   if (chatgptDesktop) console.warn(`⚠️  config.json ${chatgptDesktop} — the whole chatgptDesktop block is ignored, so the ChatGPT desktop integration reads as off`);
   warnDegradedStreamMode(rawParsed, validated);
+  if (rawConfigRecord(rawParsed)?.responseStatePersistence !== undefined && validated.responseStatePersistence === undefined) {
+    console.warn('⚠️  config.json responseStatePersistence is invalid (expected "disk" or "memory-only") — falling back to "disk"');
+  }
   warnDegradedCompactionRouting(rawParsed, validated);
   if (rawConfigRecord(rawParsed)?.compactionAdditionalInstructions !== undefined && validated.compactionAdditionalInstructions === undefined) {
     console.warn("⚠️  invalid compactionAdditionalInstructions ignored; using only the built-in compaction prompt");

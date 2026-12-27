@@ -246,6 +246,10 @@ export const configSchema = z.object({
   // retries 5xx but never 429; enabling this accepts a possible duplicate inference.
   replayRefusalRetryable: z.boolean().optional().catch(undefined),
   upstreamHistorySlim: z.enum(["off", "codex"]).optional().catch(undefined),
+  // Opt-in process-wide memory-only mode for the Responses continuation cache (#10241).
+  // A malformed hand edit degrades to default ("disk") rather than rejecting providers;
+  // live writes and imports are rejected strictly in diagnostics.ts.
+  responseStatePersistence: z.enum(["disk", "memory-only"]).optional().catch(undefined),
   // Opt-in inbound body ceiling (#3573). An invalid hand edit degrades to the 256 MiB default
   // rather than failing the parse, matching the outbound guard above: a malformed number must
   // not change what the proxy admits. The hard ceiling is NOT enforced here — because of that

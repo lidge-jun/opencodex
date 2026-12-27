@@ -1,6 +1,24 @@
 import type { StoredResponseState } from "../state";
 
 /**
+ * Serialize one durable response-state entry in the canonical snapshot wire format.
+ * Returns null for memory-only connection entries and residents past `residentEntryMaxBytes`.
+ */
+export function serializeSnapshotEntryState(
+  state: StoredResponseState,
+  residentEntryMaxBytes: number,
+): string | null {
+  if (state.kind !== "resident") {
+    const { sizeBytes: _sizeBytes, ...smallState } = state;
+    return JSON.stringify(smallState);
+  }
+  if (state.connectionOwned === true) return null;
+  const { sizeBytes: _sizeBytes, serializedBytes: _serializedBytes, kind: _kind, ...resident } = state;
+  const body = JSON.stringify(resident);
+  return Buffer.byteLength(body, "utf8") > residentEntryMaxBytes ? null : body;
+}
+
+/**
  * Pick the snapshot entries that fit the byte budgets, in `states` order, and
  * return them already serialized.
  *
@@ -14,11 +32,11 @@ import type { StoredResponseState } from "../state";
  * UTF-8 bytes are returned instead of the entries: serializing the whole selection
  * again would walk up to the full snapshot budget a second time per write.
  */
-export function selectSnapshotEntries(
+export function selectSnapshotEntriesWithIds(
   states: ReadonlyMap<string, StoredResponseState>,
   totalMaxBytes: number,
   residentEntryMaxBytes: number,
-): Buffer[] {
+): { entries: Buffer[]; ids: string[] } {
   const ordered = [...states].reverse();
   const persisted = new Map<string, Buffer>();
   let total = 0;
@@ -47,11 +65,23 @@ export function selectSnapshotEntries(
   }
   // Emit in map order so reload and count eviction keep the same relative order as `states`.
   const entries: Buffer[] = [];
+  const ids: string[] = [];
   for (const [id] of states) {
     const kept = persisted.get(id);
-    if (kept) entries.push(kept);
+    if (kept) {
+      entries.push(kept);
+      ids.push(id);
+    }
   }
-  return entries;
+  return { entries, ids };
+}
+
+export function selectSnapshotEntries(
+  states: ReadonlyMap<string, StoredResponseState>,
+  totalMaxBytes: number,
+  residentEntryMaxBytes: number,
+): Buffer[] {
+  return selectSnapshotEntriesWithIds(states, totalMaxBytes, residentEntryMaxBytes).entries;
 }
 
 /**

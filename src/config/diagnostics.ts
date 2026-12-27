@@ -212,6 +212,9 @@ function validFileConfigDiagnostics(config: OcxConfig, rawParsed: unknown, repai
   if (rawPoolAliasesError(rawParsed)) {
     warnings.push("spendPoolAliases invalid: configured pool admission is refused until the mapping is corrected");
   }
+  if (responseStatePersistenceError(rawParsed)) {
+    warnings.push('responseStatePersistence ignored: must be "disk" or "memory-only"; defaulting to "disk"');
+  }
   const plaintextWarning = malformedPlaintextV2AgentMessagesWarning(rawParsed);
   if (plaintextWarning) warnings.push(plaintextWarning);
   const modelModeWarning = malformedMultiAgentModeByModelWarning(rawParsed);
@@ -338,6 +341,14 @@ function upstreamHistorySlimConfigError(value: unknown): string | null {
   const mode = raw.upstreamHistorySlim;
   if (mode === undefined || mode === "off" || mode === "codex") return null;
   return "schema_invalid: upstreamHistorySlim: must be \"off\" or \"codex\"";
+}
+
+function responseStatePersistenceError(value: unknown): string | null {
+  const raw = rawConfigRecord(value);
+  if (!raw || !Object.hasOwn(raw, "responseStatePersistence")) return null;
+  const mode = raw.responseStatePersistence;
+  if (mode === undefined || mode === "disk" || mode === "memory-only") return null;
+  return 'schema_invalid: responseStatePersistence: must be "disk" or "memory-only"';
 }
 
 function plaintextV2AgentMessagesError(value: unknown): string | null {
@@ -900,6 +911,7 @@ export function validateConfigCandidate(value: unknown): { ok: true; config: Ocx
     ?? upstreamHostCircuitThresholdError(value)
     ?? upstreamRequestCompressionError(value)
     ?? upstreamHistorySlimConfigError(value)
+    ?? responseStatePersistenceError(value)
     ?? plaintextV2AgentMessagesError(value)
     ?? multiAgentModeByModelError(value)
     ?? agentTaskRecoveryError(value)
