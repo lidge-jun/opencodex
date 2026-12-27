@@ -9,11 +9,10 @@
  * Each takeover raises `writerEpoch`. Authoritative writes check it right before they commit, so a
  * process that slept through a takeover cannot write when it wakes.
  */
-import { constants as sqliteConstants, Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { chmodIfDrifted, getConfigDir } from "../config/paths";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { assertPrivateSqliteEntryOrMissing, assertPrivateSqliteSidecars, preparePrivateSqliteDatabase, SQLITE_SIDECAR_SUFFIXES } from "../lib/private-sqlite-path";
@@ -26,6 +25,7 @@ import {
 } from "./home-lease-descriptor";
 import {
   claimNextEpoch, FENCE_DATABASE_FILENAME, fenceSignature, holdFence, isSqliteBusy, raiseFenceInTransaction, readFence, readFenceInTransaction,
+  readFenceWithoutLock, readWithoutLock,
   type FenceReading,
 } from "./writer-epoch";
 
@@ -189,23 +189,6 @@ function readLeaseRecord(database: Database): LeaseRecord {
 }
 
 /**
- * The last lease taken with a lock, read where the filesystem refuses locks. `immutable` reads the file
- * without asking for one. Null when no lease was recorded or the file cannot be read.
- */
-function readLeaseRecordWithoutLock(home: Home): LeaseRecord | null {
-  let database: Database | undefined;
-  try {
-    database = new Database(`${pathToFileURL(join(home.directory, HOME_LEASE_FILENAME)).href}?immutable=1`,
-      sqliteConstants.SQLITE_OPEN_READONLY | sqliteConstants.SQLITE_OPEN_URI);
-    return readLeaseRecord(database);
-  } catch {
-    return null;
-  } finally {
-    try { database?.close(); } catch { /* nothing was written */ }
-  }
-}
-
-/**
  * The id this home already has, wherever it was recorded, or a new one. The manifest comes first: a home
  * from before the lease has its id there. The descriptor is the only record of a lease taken without a lock.
  */
@@ -260,9 +243,8 @@ function claimWithoutLock(home: Home, holder: HomeLeaseHolder): ActiveLease {
   const previous = readHomeLeaseDescriptor(home.directory);
   if (previous && !sameHolder(previous, holder) && observeHolder(previous) === "running") throw busyError(home);
   // Locks may have worked here before. An epoch below one published then would refuse this server's own writes.
-  const recorded = readLeaseRecordWithoutLock(home);
-  const fence = readFence(home.directory);
-  const writerEpoch = Math.max(previous?.writerEpoch ?? 0, recorded?.writerEpoch ?? 0, typeof fence === "number" ? fence : 0) + 1;
+  const recorded = readWithoutLock(join(home.directory, HOME_LEASE_FILENAME), readLeaseRecord);
+  const writerEpoch = Math.max(previous?.writerEpoch ?? 0, recorded?.writerEpoch ?? 0, readFenceWithoutLock(home.directory)) + 1;
   const homeId = resolveHomeId(home, recorded, previous);
   if (holder.role === "server") {
     publishDescriptor(home, holder, homeId, writerEpoch, true);

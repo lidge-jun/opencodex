@@ -7,9 +7,10 @@
  * Every config write already runs in a write transaction on this database, so there the check and the
  * commit are one atomic step. Releases without the lease ignore the extra table.
  */
-import { Database } from "bun:sqlite";
+import { constants as sqliteConstants, Database } from "bun:sqlite";
 import { closeSync, existsSync, lstatSync, openSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { initializeConfigGeneration } from "../codex/generation";
 import { isWriterEpoch } from "./home-lease-descriptor";
 
@@ -88,6 +89,31 @@ export function readFence(home: string): FenceReading {
   const held = holdFence(home);
   held.release();
   return held.fence;
+}
+
+/**
+ * Query a database on a filesystem that refuses locks. `immutable` reads the file without asking for one.
+ * Null when it is missing or cannot be read.
+ */
+export function readWithoutLock<T>(path: string, read: (database: Database) => T): T | null {
+  let database: Database | undefined;
+  try {
+    database = new Database(`${pathToFileURL(path).href}?immutable=1`, sqliteConstants.SQLITE_OPEN_READONLY | sqliteConstants.SQLITE_OPEN_URI);
+    return read(database);
+  } catch {
+    return null;
+  } finally {
+    try { database?.close(); } catch { /* nothing was written */ }
+  }
+}
+
+/**
+ * The highest epoch published here, for a start that cannot lock; 0 when none can be read. A crash in the
+ * middle of a commit can show the epoch that was being published. That is safe, because it is only higher.
+ */
+export function readFenceWithoutLock(home: string): number {
+  const fence = readFence(home);
+  return typeof fence === "number" ? fence : readWithoutLock(join(home, FENCE_DATABASE_FILENAME), readFenceInTransaction) ?? 0;
 }
 
 /** Create the database private and with the tables a first config write would have given it. */

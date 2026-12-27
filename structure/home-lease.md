@@ -85,8 +85,8 @@ then starts with a warning, unless the descriptor names a server the OS shows ru
 of `GET /api/system/health`, and an engine switch must refuse such a home. Config writes still fail
 there, because the config mutation lock cannot be taken either, so startup migrations apply in memory only.
 If locks work at a later start, that server must be gone first, and the next epoch is above its own.
-If they worked at an earlier start, the server reads `home-lease.sqlite` without a lock (`immutable=1`) and
-continues from the recorded id and the highest published epoch.
+If they worked at an earlier start, the server reads `home-lease.sqlite` and the fence
+without a lock (`immutable=1`) and continues from the recorded id and the highest epoch it finds.
 
 A filesystem that reports a held lock for every attempt cannot be told apart from a busy home and is refused.
 One that grants every lock without excluding anyone is noticed only when the previous holder is still

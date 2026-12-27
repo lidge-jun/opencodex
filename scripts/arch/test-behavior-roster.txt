@@ -54077,6 +54077,7 @@
 1	a home whose file system stops locking keeps its id and epoch, and can still write
 1	a reused PID does not block a start, but the same process still running does
 1	a server that started without locks still counts once locks work
+1	a start that can take no lock at all still counts an epoch only the fence recorded
 1	a truncated journal is recovery_required
 1	an unrecognised store aborts before the config is touched
 1	both targets at post-image: commit by deleting the journal

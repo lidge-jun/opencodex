@@ -245,6 +245,34 @@ describe("recovery", () => {
     expect(readFence(home)).toBe(3);
   }, SPAWN_BUDGET_MS);
 
+  test("a start that can take no lock at all still counts an epoch only the fence recorded", async () => {
+    acquireSpendLedgerServerLifecycle(home).release();
+    for (const epoch of [2, 3]) {
+      const crashed = spawnChild("crash-mid-transition");
+      expect((await crashed.holding()).next).toBe(epoch);
+      crashed.child.kill("SIGKILL");
+      await crashed.child.exited;
+    }
+    expect(leaseRow().writer_epoch).toBe(1);
+    const execute = Database.prototype.exec;
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const exec = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, sql: string, ...rest: never[]) {
+      if (sql.includes("BEGIN")) throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR_LOCK" });
+      return execute.call(this, sql, ...rest);
+    });
+    try {
+      const lease = acquireHomeLease({ role: "server" });
+      releases.push(() => lease.release());
+      expect(readFence(home)).toBeNull();
+      expect(lease.writerEpoch).toBe(4);
+    } finally {
+      exec.mockRestore();
+      warn.mockRestore();
+    }
+    // The fence can be read again, and this server still owns the home.
+    expect(assertWriterEpoch()).toBe(4);
+  }, SPAWN_BUDGET_MS);
+
   test("a reused PID does not block a start, but the same process still running does", async () => {
     acquireSpendLedgerServerLifecycle(home).release();
     const bystander = spawnChild("published-server");
