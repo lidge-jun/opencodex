@@ -168,7 +168,6 @@ interface PoolSessionEntry {
   idleTtlMs: number;
   idleTimer?: ReturnType<typeof setTimeout>;
   live?: LivePoolChild;
-  pendingIdleReap?: Promise<boolean>;
   inFlight: boolean;
   reclaimedIdle: boolean;
   deps: AgyDelegationDeps;
@@ -1056,6 +1055,10 @@ function attachIdleDrain(
   };
 }
 
+// Closing or evicting a session removes it before its child finishes exiting.
+// Track each reap independently, even when multiple sessions share a workspace.
+const pendingIdleReaps = new Map<PoolSessionEntry, Promise<void>>();
+
 /**
  * Create a bounded session pool for whole-task `agy acp --sandbox` delegation.
  */
@@ -1073,10 +1076,11 @@ export function createAgyDelegationSessionPool(poolOptions: {
   const unconfirmedWorkspaces: Array<{ workspacePath: string; platform: NodeJS.Platform }> = [];
   let activeTurnCount = 0;
 
+  const overlapsWorkspace = (workspacePath: string, held: string, platform: NodeJS.Platform): boolean =>
+    isPathWithinRoot(workspacePath, held, platform) || isPathWithinRoot(held, workspacePath, platform);
+
   const isWorkspaceUnconfirmed = (workspacePath: string, platform: NodeJS.Platform): boolean =>
-    unconfirmedWorkspaces.some(held =>
-      isPathWithinRoot(workspacePath, held.workspacePath, platform)
-      || isPathWithinRoot(held.workspacePath, workspacePath, platform));
+    unconfirmedWorkspaces.some(held => overlapsWorkspace(workspacePath, held.workspacePath, platform));
 
   const recordUnconfirmedWorkspace = (workspacePath: string, platform: NodeJS.Platform): void => {
     if (!isWorkspaceUnconfirmed(workspacePath, platform)) {
@@ -1097,20 +1101,17 @@ export function createAgyDelegationSessionPool(poolOptions: {
     taintWorkspaceCleanupUnconfirmed(entry.configDir, entry.workspacePath, entry.deps.lockHooks);
   };
 
-  const handleUnexpectedIdleClose = (entry: PoolSessionEntry, live: LivePoolChild): void => {
-    const reapPromise = reapLiveChild(live, entry.deps, entry.platform, true)
+  const reapIdleChild = (entry: PoolSessionEntry, live: LivePoolChild, immediate: boolean): Promise<void> => {
+    const pending = reapLiveChild(live, entry.deps, entry.platform, immediate)
+      .catch(() => false)
       .then(confirmed => {
         if (!confirmed) taintWorkspaceForEntry(entry);
-        return confirmed;
-      })
-      .catch(() => {
-        taintWorkspaceForEntry(entry);
-        return false;
       })
       .finally(() => {
-        if (entry.pendingIdleReap === reapPromise) entry.pendingIdleReap = undefined;
+        pendingIdleReaps.delete(entry);
       });
-    entry.pendingIdleReap = reapPromise;
+    pendingIdleReaps.set(entry, pending);
+    return pending;
   };
 
   const clearIdleTimer = (entry: PoolSessionEntry): void => {
@@ -1149,10 +1150,7 @@ export function createAgyDelegationSessionPool(poolOptions: {
     const live = entry.live;
     entry.live = undefined;
     entry.reclaimedIdle = true;
-    const confirmed = await reapLiveChild(live, entry.deps, entry.platform, false);
-    if (!confirmed) {
-      taintWorkspaceForEntry(entry);
-    }
+    await reapIdleChild(entry, live, false);
     return true;
   };
 
@@ -1161,17 +1159,12 @@ export function createAgyDelegationSessionPool(poolOptions: {
     if (!entry) return false;
     clearIdleTimer(entry);
     sessions.delete(sessionId);
-    if (entry.pendingIdleReap) {
-      const confirmed = await entry.pendingIdleReap;
-      if (!confirmed) taintWorkspaceForEntry(entry);
-    }
     if (entry.live) {
       const live = entry.live;
       entry.live = undefined;
-      const confirmed = await reapLiveChild(live, entry.deps, entry.platform, false);
-      if (!confirmed) {
-        taintWorkspaceForEntry(entry);
-      }
+      await reapIdleChild(entry, live, false);
+    } else {
+      await pendingIdleReaps.get(entry);
     }
     return true;
   };
@@ -1265,20 +1258,33 @@ export function createAgyDelegationSessionPool(poolOptions: {
           { sessionId: existing.delegationSessionId, executionMode: effectiveMode },
         );
       }
-      if (existing.pendingIdleReap) {
-        await existing.pendingIdleReap;
-      }
     }
 
-    if (isWorkspaceUnconfirmed(ws.workspacePath, platform)) {
-      return failResult(
-        startedAt,
-        "busy",
-        "workspace_busy",
-        "Antigravity child process-tree cleanup was not confirmed for this workspace; overlapping tasks remain blocked until cleared by a human.",
-        { executionMode: effectiveMode, cleanupUnconfirmed: true, retryable: false },
-      );
-    }
+    // Cleanup can also start during async launch or follow-up validation.
+    const cleanupBlock = (): AgyDelegationTaskResult | undefined => {
+      if (isWorkspaceUnconfirmed(ws.workspacePath, platform)) {
+        return failResult(
+          startedAt,
+          "busy",
+          "workspace_busy",
+          "Antigravity child process-tree cleanup was not confirmed for this workspace; overlapping tasks remain blocked until cleared by a human.",
+          { executionMode: effectiveMode, cleanupUnconfirmed: true, retryable: false },
+        );
+      }
+      for (const held of pendingIdleReaps.keys()) {
+        if (overlapsWorkspace(ws.workspacePath, held.workspacePath, platform)) {
+          return failResult(
+            startedAt,
+            "busy",
+            "workspace_busy",
+            "Antigravity child process-tree cleanup is still in progress for this workspace.",
+            { executionMode: effectiveMode, retryable: true },
+          );
+        }
+      }
+    };
+    const blocked = cleanupBlock();
+    if (blocked) return blocked;
 
     const admission = guards.checkAdmission(now());
     if (!admission.allowed) {
@@ -1393,6 +1399,8 @@ export function createAgyDelegationSessionPool(poolOptions: {
             { sessionId: delegationSessionId, sessionReused: reusingSession, executionMode: effectiveMode },
           );
         }
+        const followupBlock = cleanupBlock();
+        if (followupBlock) return followupBlock;
         if (slot.markChildLaunched && !slot.markChildLaunched()) {
           return failResult(
             startedAt,
@@ -1484,10 +1492,12 @@ export function createAgyDelegationSessionPool(poolOptions: {
           }
           pinnedWorkspaceHandle = pin.pinned;
         }
-        if (slot.markChildLaunched && !slot.markChildLaunched()) {
+        const launchBlock = cleanupBlock();
+        if (launchBlock || (slot.markChildLaunched && !slot.markChildLaunched())) {
           await pinnedWorkspaceHandle?.close().catch(() => { /* ignore */ });
           pinnedWorkspaceHandle = undefined;
           await tempWorkspace.remove().catch(() => { /* best effort */ });
+          if (launchBlock) return launchBlock;
           return failResult(
             startedAt,
             "unavailable",
@@ -1588,7 +1598,7 @@ export function createAgyDelegationSessionPool(poolOptions: {
         entry.live = live;
         entry.inFlight = false;
         entry.reclaimedIdle = false;
-        attachIdleDrain(entry, live, handleUnexpectedIdleClose);
+        attachIdleDrain(entry, live, (idle, child) => { void reapIdleChild(idle, child, true); });
         sessions.set(delegationSessionId, entry);
         scheduleIdleReclaim(entry);
       } else {

@@ -173,8 +173,7 @@ import { carryReplayRefusalToClient, isReplayRefusalCode, settleOperatorReplacem
 import { createComboProtocolLanes, dispatchNativeComboChild } from "./core-combo-native";
 import { createJevModelInvoker } from "./jev-model-invoke";
 import { comboRequestedEffortLabel } from "./combo-requested-effort";
-import { isAutoCompactionTurn } from "../../adapters/agy-acp/policy";
-import { isAgyProviderTarget } from "./gpt-compaction-routing";
+import { comboAgyCompactionPolicy, isAgyProviderTarget } from "./gpt-compaction-routing";
 import { checkToolLoopQuotaSwitchToAgy, executeComboAgyDelegation, resolveComboJevDecisionSafe, tryComboAgyActiveFollowup } from "../../task-delegation-combo/combo-agy-delegation";
 import { clientWireOf } from "../inference/client-wire";
 import { resolveContextPrincipal } from "../auth-cors";
@@ -481,12 +480,8 @@ export async function executeComboResponses(
   let omittingImages = capability.unservable === "image";
   const useImageDegradation = (target: (typeof combo.targets)[number]): boolean =>
     payloadEligible(target) && capabilityCandidate(target) && capability.imageDegradationEligible(target);
-  const autoCompactionExcludesAgy = Boolean(
-    options.compactionRoutingOverride?.excludeAgyTargets
-    || isAutoCompactionTurn({ headers: req.headers, body, inboundTransport: options.inboundTransport }),
-  );
-  const agyEligibleForTurn = (target: (typeof combo.targets)[number]): boolean =>
-    !(autoCompactionExcludesAgy && isAgyProviderTarget(selectionConfig, target.provider));
+  const { autoCompactionExcludesAgy, agyEligibleForTurn } = comboAgyCompactionPolicy(selectionConfig,
+    options.compactionRoutingOverride, { headers: req.headers, body, inboundTransport: options.inboundTransport });
   // Recovery can replace unreadable encrypted input, but cannot relax other admission checks.
   const recoveryEligible = (target: (typeof combo.targets)[number]): boolean =>
     capabilityCandidate(target) && agyEligibleForTurn(target) && (omittingImages && capability.unservable !== "image"

@@ -9,8 +9,7 @@
  *   management for `~/.codex/config.toml`.
  */
 import type { OcxConfig, OcxParsedRequest } from "../types";
-import { rootAssignmentKey, sourceText, splitSourceLines, type SourceLine } from "../codex/toml-source-lines";
-import { collabSurface } from "../server/responses/collaboration";
+import { rootSourceLines, sourceText, type SourceLine } from "../codex/toml-source-lines";
 import { resolveAgyDelegationConfig, type ResolvedAgyDelegationConfig } from "./config";
 import { runAgyDelegatedTask, type AgyDelegationDeps } from "./runner";
 import type { AgyDelegationStreamEvent } from "./stream-events";
@@ -21,6 +20,7 @@ export const AGY_DELEGATION_GUIDANCE_CLOSE_TAG = "</opencodex_agy_delegation_gui
 
 export const AGY_TASK_MCP_MARKER_LINE = "# Managed by opencodex (agy-task MCP)";
 export const AGY_TASK_MCP_TABLE_HEADER = "[mcp_servers.opencodex_agy_task]";
+const AGY_TASK_MCP_BODY = ['command = "ocx"', 'args = ["agy-task", "mcp"]'] as const;
 
 export interface InvokeAgySubagentTaskOptions {
   config: ResolvedAgyDelegationConfig | OcxConfig;
@@ -74,11 +74,12 @@ function declaresDelegationTool(parsed: OcxParsedRequest): boolean {
  * when `agyDelegation.enabled` is true on a subagent/collaboration surface or when
  * the delegation MCP tools are declared in the request.
  */
-export function agySubagentDelegationGuidance(
+export async function agySubagentDelegationGuidance(
   parsed: OcxParsedRequest,
   config: Pick<OcxConfig, "agyDelegation" | "taskDelegationCombos">,
-): string | null {
+): Promise<string | null> {
   if (config.agyDelegation?.enabled !== true) return null;
+  const { collabSurface } = await import("../server/responses/collaboration");
   if (collabSurface(parsed) === null && !declaresDelegationTool(parsed)) return null;
 
   const hasTaskCombos = Boolean(
@@ -95,45 +96,29 @@ export function agySubagentDelegationGuidance(
   return `${AGY_DELEGATION_GUIDANCE_OPEN_TAG}${text}${AGY_DELEGATION_GUIDANCE_CLOSE_TAG}`;
 }
 
-function parseStructuralTableHeader(line: SourceLine): Record<string, unknown> | null {
-  if (!line.structural || !/^\s*\[/.test(line.text)) return null;
+function parseMcpServersHeader(text: string): Record<string, unknown> | null {
   try {
-    const parsed = Bun.TOML.parse(`${line.text}\n`);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : null;
-  } catch {
-    return null;
-  }
+    const servers = (Bun.TOML.parse(text) as Record<string, unknown>).mcp_servers;
+    return isPlainRecord(servers) ? servers : null;
+  } catch { return null; }
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function isExactManagedTargetHeader(line: SourceLine): boolean {
-  const parsed = parseStructuralTableHeader(line);
-  if (!parsed || Object.keys(parsed).length !== 1 || !Object.hasOwn(parsed, "mcp_servers")) return false;
-  const mcpServers = parsed.mcp_servers;
-  if (!isPlainRecord(mcpServers) || Object.keys(mcpServers).length !== 1 || !Object.hasOwn(mcpServers, "opencodex_agy_task")) {
-    return false;
-  }
-  const target = mcpServers.opencodex_agy_task;
-  return isPlainRecord(target) && Object.keys(target).length === 0;
-}
+const KEY = String.raw`(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')`;
+const ASSIGNMENT = new RegExp(`^\\s*(${KEY}(?:\\s*\\.\\s*${KEY})*)\\s*=`);
 
-function isAnyTargetHeader(line: SourceLine): boolean {
-  const parsed = parseStructuralTableHeader(line);
-  if (!parsed || !Object.hasOwn(parsed, "mcp_servers")) return false;
-  const mcpServers = parsed.mcp_servers;
-  return isPlainRecord(mcpServers) && Object.hasOwn(mcpServers, "opencodex_agy_task");
-}
-
-function isMcpServersRootHeader(line: SourceLine): boolean {
-  const parsed = parseStructuralTableHeader(line);
-  if (!parsed || Object.keys(parsed).length !== 1 || !Object.hasOwn(parsed, "mcp_servers")) return false;
-  const mcpServers = parsed.mcp_servers;
-  return isPlainRecord(mcpServers) && Object.keys(mcpServers).length === 0;
+/** Decode only the key path. A root inline mcp_servers table cannot be extended. */
+function hasUserAssignment(text: string, root: boolean): boolean {
+  const key = ASSIGNMENT.exec(text)?.[1];
+  if (!key) return false;
+  try {
+    const path = Bun.TOML.parse(`${key} = {}`) as Record<string, unknown>;
+    const servers = root ? path.mcp_servers : path;
+    return isPlainRecord(servers) && (Object.keys(servers).length === 0 || Object.hasOwn(servers, "opencodex_agy_task"));
+  } catch { return false; }
 }
 
 function isStructuralTableHeader(line: SourceLine): boolean {
@@ -147,71 +132,62 @@ function dominantEol(content: string): "\r\n" | "\n" {
   return crlf >= bareLf ? "\r\n" : "\n";
 }
 
-function removeManagedBlock(content: string): { content: string; hadUserTable: boolean; removedManaged: boolean } {
-  const bom = content.startsWith("\uFEFF") ? "\uFEFF" : "";
-  const lines = splitSourceLines(content.slice(bom.length));
-  const kept: SourceLine[] = [];
-  let hadUserTable = false;
-  let removedManaged = false;
+/** A marker proves where the table came from. Only the unchanged generated body is disposable. */
+function managedBlockEnd(lines: SourceLine[], header: number): number | null {
+  const marker = lines[header - 1];
+  if (!marker?.structural || marker.text.trim() !== AGY_TASK_MCP_MARKER_LINE
+    || lines[header]!.hasComment) return null;
+  let end = header + 1;
+  for (const text of AGY_TASK_MCP_BODY) {
+    if (lines[end]?.text !== text) return null;
+    end++;
+  }
+  // Preserve trailing comments (including the next table's marker) and blank lines.
+  for (let i = end; i < lines.length && !isStructuralTableHeader(lines[i]!); i++) {
+    if (!/^\s*(?:#|$)/.test(lines[i]!.text)) return null;
+  }
+  return end;
+}
+
+/** Manage only the generated server. Never replace or duplicate an operator's definition. */
+export function transformManagedAgyTaskMcpServer(content: string, enabled: boolean): string {
+  if (!enabled && !content.includes(AGY_TASK_MCP_MARKER_LINE)) return content;
+  const { bom, lines, rootEnd } = rootSourceLines(content);
+  let managed: { start: number; end: number } | null = null;
   let inMcpServersTable = false;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    if (
-      line.structural
-      && line.text.trim() === AGY_TASK_MCP_MARKER_LINE
-      && i + 1 < lines.length
-      && isExactManagedTargetHeader(lines[i + 1]!)
-    ) {
-      removedManaged = true;
-      inMcpServersTable = false;
-      i += 1;
-      while (i + 1 < lines.length && !isStructuralTableHeader(lines[i + 1]!)) {
-        i += 1;
-      }
-      if (kept.length > 0 && kept[kept.length - 1]!.structural && kept[kept.length - 1]!.text.trim() === "") {
-        kept.pop();
-      }
+    if (!line.structural) continue;
+    if (!isStructuralTableHeader(line)) {
+      if ((i < rootEnd || inMcpServersTable) && hasUserAssignment(line.text, i < rootEnd)) return content;
       continue;
     }
-    if (isStructuralTableHeader(line)) {
-      if (isAnyTargetHeader(line)) {
-        hadUserTable = true;
-        inMcpServersTable = false;
-      } else {
-        inMcpServersTable = isMcpServersRootHeader(line);
-      }
-    } else if (inMcpServersTable && line.structural && rootAssignmentKey(line.text) === "opencodex_agy_task") {
-      hadUserTable = true;
-    }
-    kept.push(line);
+    const servers = parseMcpServersHeader(line.text);
+    inMcpServersTable = servers !== null && Object.keys(servers).length === 0;
+    if (!servers || !Object.hasOwn(servers, "opencodex_agy_task")) continue;
+    // A child table anywhere in the file also customizes the server.
+    const target = servers.opencodex_agy_task;
+    if (enabled || managed || !isPlainRecord(target) || Object.keys(target).length) return content;
+    const end = managedBlockEnd(lines, i);
+    if (end === null) return content;
+    const separator = lines[i - 2];
+    const start = separator?.structural && separator.text === "" ? i - 2 : i - 1;
+    managed = { start, end };
   }
 
-  return {
-    content: bom + sourceText(kept),
-    hadUserTable,
-    removedManaged,
-  };
-}
-
-/**
- * Idempotently manage the marker-owned `[mcp_servers.opencodex_agy_task]` section in
- * Codex's `config.toml`.
- * - When `enabled === false`: removes only the marker-owned block (no-op if absent).
- * - When `enabled === true`: appends the marker-owned block unless a user-owned table exists.
- */
-export function transformManagedAgyTaskMcpServer(content: string, enabled: boolean): string {
-  const cleaned = removeManagedBlock(content);
-  if (!enabled) return cleaned.removedManaged ? cleaned.content : content;
-  if (cleaned.hadUserTable) return cleaned.content;
+  if (!enabled) {
+    if (!managed) return content;
+    lines.splice(managed.start, managed.end - managed.start);
+    return bom + sourceText(lines);
+  }
 
   const eol = dominantEol(content);
-  const base = cleaned.content.replace(/(?:\r?\n)+$/, "");
+  const separator = lines.length === 0 ? "" : content.endsWith("\n") ? eol : eol + eol;
   const block = [
     AGY_TASK_MCP_MARKER_LINE,
     AGY_TASK_MCP_TABLE_HEADER,
-    'command = "ocx"',
-    'args = ["agy-task", "mcp"]',
+    ...AGY_TASK_MCP_BODY,
   ].join(eol);
-  return base.length > 0 ? `${base}${eol}${eol}${block}${eol}` : `${block}${eol}`;
+  return `${content}${separator}${block}${eol}`;
 }

@@ -227,6 +227,8 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
     const { agyAcpPolicyRefusal } = await import(${JSON.stringify(repoPath("src/adapters/agy-acp/policy.ts"))});
     const { vibeAcpPolicyRefusal } = await import(${JSON.stringify(repoPath("src/adapters/vibe-acp/policy.ts"))});
     const { agyAcpPreflightResponse } = await import(${JSON.stringify(repoPath("src/server/responses/agy-acp-preflight.ts"))});
+    const { tryExecuteDirectSubagentAgyDelegation } = await import(${JSON.stringify(repoPath("src/task-delegation-combo/subagent-agy-delegation.ts"))});
+    const { isNonReplayableResponse } = await import(${JSON.stringify(repoPath("src/lib/upstream-retry.ts"))});
     const { agyAcpConfigIssues } = await import(${JSON.stringify(repoPath("src/config/schema/agy-acp-references.ts"))});
     const { sanitizeAgyAcpForLoad } = await import(${JSON.stringify(repoPath("src/config/load-degrade.ts"))});
     const { getConfigPath, getDefaultConfig, loadConfig, validateConfigCandidate } = await import(${JSON.stringify(repoPath("src/config.ts"))});
@@ -295,8 +297,16 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
       memoryModels: { extract: { model: acpRow } },
       compactionRouting: { model: acpRow, triggers: ["auto"] },
       syncCodexSubagentDefaults: true, injectionModel: acpRow,
+      agyDelegation: { enabled: true },
       shadowCallIntercept: { enabled: true, model: acpRow },
     });
+    const disabled = await tryExecuteDirectSubagentAgyDelegation({
+      req: new Request("http://localhost/v1/responses", { headers: { "x-openai-subagent": "collab_spawn" } }),
+      config: { ...config(), agyDelegation: { enabled: false } },
+      route: { provider: config().providers["antigravity-acp"] },
+      parsed: { _rawBody: {} }, logCtx: {}, options: {},
+    });
+    const optOut = disabled && [disabled.status, (await disabled.json()).error.code, isNonReplayableResponse(disabled)];
     const issues = agyAcpConfigIssues(config()).map(issue => issue.path.join("."));
     const repaired = config();
     sanitizeAgyAcpForLoad(repaired, () => {});
@@ -304,7 +314,7 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
     writeFileSync(getConfigPath(), JSON.stringify(config()));
     console.error = () => {};
     const loaded = loadConfig();
-    console.log(JSON.stringify({ runtime, vibe, frames, taskFrame, issues, repaired, writeOk: write.ok, loadedCombos: Object.keys(loaded.combos ?? {}) }));`;
+    console.log(JSON.stringify({ runtime, vibe, frames, taskFrame, optOut, issues, repaired, writeOk: write.ok, loadedCombos: Object.keys(loaded.combos ?? {}) }));`;
   const run = (value?: string) => {
     const root = mkdtempSync(join(tmpdir(), "ocx-agy-delegation-"));
     try {
@@ -316,6 +326,7 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
       expect(result.exitCode, result.stderr.toString()).toBe(0);
       return JSON.parse(result.stdout.toString().trim().split("\n").at(-1)!) as {
         vibe: (string | null)[];
+        optOut: [number, string, boolean] | null;
         runtime: (string | number | null)[]; frames: boolean[]; taskFrame: boolean; issues: string[]; repaired: Record<string, unknown>; writeOk: boolean; loadedCombos: string[];
       };
     } finally {
@@ -324,8 +335,10 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
   };
   const stock = run();
 
-  test("set to 1, every admitted Antigravity request passes except automatic compaction while Vibe stays local and interactive", () => {
+  test("legacy opt-in leaves disabled subagent delegation, automatic compaction and Vibe restrictions intact", () => {
     const enabled = run("1");
+    expect(stock.optOut).toEqual([403, "agy_acp_interactive_only", true]);
+    expect(enabled.optOut).toEqual(stock.optOut);
     const expected = Array(stock.runtime.length).fill(null);
     expected[3] = "agy_acp_interactive_only";
     expect(enabled.runtime).toEqual(expected);

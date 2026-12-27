@@ -6,8 +6,8 @@
  * - Intercepts direct `antigravity-acp/<model>` subagent calls and `subagentModelFallback`
  *   rewrites targeting `agy-acp` BEFORE `prepareResponsesTransport` or `localAcpPreflightResponse`.
  * - Never calls the turn-level raw model proxy (`src/adapters/agy-acp/adapter.ts`).
- * - When `config.agyDelegation.enabled` is false, returns `null` so the stock
- *   `403 agy_acp_interactive_only` refusal runs unchanged.
+ * - Refuses disabled task delegation before transport, including when the legacy
+ *   ACP adapter opt-in would permit unattended turns.
  * - Fails closed on unreadable encrypted Codex V2 `agent_message` payloads and enforces
  *   all Phase 2 multi-layer workspace/session authorization and safe boundary rules.
  */
@@ -16,12 +16,12 @@ import type { RouteResult } from "../router";
 import type { RequestLogContext } from "../server/request-log";
 import type { HandleResponsesOptions } from "../server/responses/core-options";
 import { isThreadSpawnRequest } from "../server/effort-policy";
-import { isAutoCompactionTurn } from "../adapters/agy-acp/policy";
+import { AGY_ACP_INTERACTIVE_ONLY, isAutoCompactionTurn } from "../adapters/agy-acp/policy";
 import { resolveAgyDelegationConfig } from "../agy-delegation/config";
 import { hasUnreadableEncryptedAgentTask } from "../server/responses/encrypted-payload";
 import { sessionLaneIdFromRequest } from "../server/request-log-conversation";
 import { resolveContextPrincipal } from "../server/auth-cors";
-import { markProxyError } from "../lib/client-error-body";
+import { markProxyError, rememberProxyErrorMessage } from "../lib/client-error-body";
 import { markResponseNonReplayable } from "../lib/upstream-retry";
 import { isCodexReasoningEffort } from "../reasoning-effort";
 import { executeComboAgyDelegation } from "./combo-agy-delegation";
@@ -71,7 +71,17 @@ export async function tryExecuteDirectSubagentAgyDelegation(
     return null;
   }
   if (!resolveAgyDelegationConfig(config.agyDelegation).enabled) {
-    return null;
+    const error = {
+      type: "permission_error",
+      code: AGY_ACP_INTERACTIVE_ONLY,
+      param: null,
+      message: "Antigravity subagents require task delegation to be enabled for an authorized workspace.",
+    };
+    const response = Response.json({ error }, { status: 403 });
+    rememberProxyErrorMessage(logCtx, error.message, { status: 403, type: error.type, code: error.code });
+    markProxyError(response);
+    markResponseNonReplayable(response);
+    return response;
   }
 
   const rawBody = parsed._rawBody;

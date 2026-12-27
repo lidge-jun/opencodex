@@ -103,6 +103,53 @@ describe("injection defaults and sidecar parity fields", () => {
     expect(await response?.json()).toMatchObject({ error: expect.stringContaining("injectionModel") });
     expect(config).toEqual(before);
   });
+  test("explicitly opted-in AGY delegation permits its managed subagent default", async () => {
+    const model = "antigravity-acp/gemini-3.8-flash";
+    const config: OcxConfig = {
+      port: 15600, defaultProvider: "fixture",
+      providers: {
+        fixture: { adapter: "openai-chat", baseUrl: "https://fixture.invalid/v1" },
+        "antigravity-acp": { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp" },
+      },
+      agyDelegation: { enabled: true },
+    };
+    const req = new Request("http://127.0.0.1:15600/api/injection-model", {
+      method: "PUT", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model, syncCodexSubagentDefaults: true }),
+    });
+    const response = await handleAgentSettingsRoutes({
+      req, url: new URL(req.url), config, deps: {}, version: "fixture",
+      trustedLoopbackIngress: true, guiSessionIssuance: null,
+      convergeCodexCatalog: async () => { throw new Error("No catalog request expected"); },
+      syncClaudeAgentDefsBestEffort: async () => {},
+    });
+    expect(response?.status).toBe(200);
+    expect(config).toMatchObject({ injectionModel: model, syncCodexSubagentDefaults: true, agyDelegation: { enabled: true } });
+  });
+  test("Vibe remains refused as the managed subagent default", async () => {
+    const model = "mistral-vibe-acp/devstral-2";
+    const config: OcxConfig = {
+      port: 15600, defaultProvider: "fixture",
+      providers: {
+        fixture: { adapter: "openai-chat", baseUrl: "https://fixture.invalid/v1" },
+        "mistral-vibe-acp": { adapter: "vibe-acp", baseUrl: "http://127.0.0.1:1" },
+      },
+    };
+    const before = structuredClone(config);
+    const req = new Request("http://127.0.0.1:15600/api/injection-model", {
+      method: "PUT", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model, syncCodexSubagentDefaults: true }),
+    });
+    const response = await handleAgentSettingsRoutes({
+      req, url: new URL(req.url), config, deps: {}, version: "fixture",
+      trustedLoopbackIngress: true, guiSessionIssuance: null,
+      convergeCodexCatalog: async () => { throw new Error("No catalog request expected"); },
+      syncClaudeAgentDefsBestEffort: async () => {},
+    });
+    expect(response?.status).toBe(400);
+    expect(await response?.json()).toMatchObject({ error: expect.stringContaining("injectionModel") });
+    expect(config).toEqual(before);
+  });
   test.each([true, false])("web stream-only edits do not reset siblings", async enabled => {
     const f = fixture(() => ({ ok: true, webSearch: { ...web, streamRoutedModelOutput: enabled, exaApiKey: "fixture-private-value" }, codexWebSearch: apply }));
     expect(await handleAgentCommand(["sidecar", "web", "--stream-routed-output", enabled ? "on" : "off", "--json"], f.deps)).toBe(0);

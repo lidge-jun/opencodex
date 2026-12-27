@@ -495,6 +495,94 @@ describe("task-delegation combo", () => {
     }
   });
 
+  for (const cleanup of ["idle reclaim", "close", "unexpected exit", "eviction", "close during startup"]) {
+    test(`blocks overlapping workspaces during pending cleanup (${cleanup})`, async () => {
+      const root = makeTempDir("ocx-tdc-cleanup-");
+      const parent = join(root, "repo");
+      const ws = join(parent, "project");
+      const nested = join(ws, "src");
+      const sibling = join(parent, "project-other");
+      mkdirSync(nested, { recursive: true });
+      mkdirSync(sibling);
+      const configDir = join(root, "ocx-home");
+      mkdirSync(configDir);
+      const config = resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [parent] });
+      const pool = createAgyDelegationSessionPool({ maxSessions: 1 });
+      const started = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      const children: FakeAgyChild[] = [];
+      const deps: AgyDelegationDeps = {
+        resolveBinary: () => process.execPath,
+        probeVersion: async () => ({ ok: true, version: "1.6.4" }),
+        createTempWorkspace: async () => makeTempWorkspace(root, String(children.length)),
+        spawn: () => {
+          const child = new FakeAgyChild();
+          children.push(child);
+          attachFakeAgySession(child, "acp-cleanup", (_, id) => {
+            child.emitFrame({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+          });
+          return child as unknown as AgyAcpChild;
+        },
+        reap: async child => {
+          const fake = child as unknown as FakeAgyChild;
+          if (fake === children[0]) {
+            started.resolve();
+            await finish.promise;
+            if (cleanup === "unexpected exit") throw new Error("unconfirmed cleanup");
+          }
+          fake.finishExit();
+        },
+        runGit: async () => null,
+      };
+      const run = (workspace: string, keepSession = false, sessionId?: string, target = pool) =>
+        target.runTurn({ task: "Check cleanup", workspace, keepSession, sessionId }, { config, configDir }, deps);
+      const first = await run(ws, true);
+      expect(first.sessionId).toBeTruthy();
+      const id = first.sessionId!;
+      let pending: Promise<unknown> | undefined;
+      try {
+        if (cleanup === "idle reclaim") pending = pool.reclaimIdle(id);
+        if (cleanup === "close") pending = pool.closeSession(id);
+        if (cleanup === "unexpected exit") children[0]!.finishExit(1);
+        if (cleanup === "eviction") pending = run(sibling, true);
+        if (cleanup === "close during startup") {
+          const probe = deps.probeVersion!;
+          deps.probeVersion = async () => {
+            deps.probeVersion = probe;
+            pending = pool.closeSession(id);
+            return { ok: true, version: "1.6.4" };
+          };
+          expect((await run(ws)).diagnostics.code).toBe("workspace_busy");
+        }
+        await started.promise;
+        for (const workspace of [ws, parent, nested]) {
+          const result = await run(workspace);
+          expect(result.status).toBe("busy");
+          expect(result.diagnostics.code).toBe("workspace_busy");
+          expect(result.diagnostics.cleanupUnconfirmed).toBeUndefined();
+        }
+        if (cleanup === "idle reclaim" || cleanup === "unexpected exit") {
+          expect((await run(ws, false, id)).diagnostics.code).toBe("workspace_busy");
+        }
+        if (cleanup === "unexpected exit") pending = pool.closeSession(id);
+        expect((await run(ws, false, undefined, createAgyDelegationSessionPool())).diagnostics.code).toBe("workspace_busy");
+        if (cleanup !== "eviction") expect((await run(sibling)).status).toBe("completed");
+        expect(children).toHaveLength(2);
+      } finally {
+        finish.resolve();
+        await pending;
+        await pool.closeAll();
+      }
+      if (cleanup === "unexpected exit") {
+        expect((await run(nested)).diagnostics.cleanupUnconfirmed).toBe(true);
+        const state = await Bun.file(join(configDir, "agy-delegation-locks", "active.json")).json();
+        expect(state.entries).toMatchObject([{ status: "unconfirmed_cleanup" }]);
+      } else {
+        expect((await run(ws)).status).toBe("completed");
+      }
+    });
+  }
+
   test("MCP delegate_task_combo executes GPT-first and returns structured result", async () => {
     const root = makeTempDir("ocx-tdc-mcp-");
     const ws = join(root, "repo");
@@ -728,6 +816,36 @@ describe("task-delegation combo", () => {
 });
 
 describe("audit hardening guards", () => {
+  test("fallbackOnGptError=false stops upstream failures but still permits quota failover", async () => {
+    const ws = makeTempDir("ocx-tdc-fallback-");
+    const config = makeConfig(ws);
+    const combo = config.taskDelegationCombos!.default!;
+    combo.fallbackOnGptError = false;
+    combo.gptTargets = [
+      { provider: "openai", model: "gpt-6.1-sol" },
+      { provider: "openai", model: "gpt-6-luna" },
+    ];
+    for (const status of ["failed", "quota_exhausted"] as const) {
+      const attempts: string[] = [];
+      const result = await runTaskDelegationCombo(
+        { task: "Check fallback", workspace: ws },
+        { config, configDir: join(ws, "home") },
+        {
+          quotaDeps: { isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "healthy", usedPercent: 10 }) },
+          runGptTask: async ({ target }) => {
+            attempts.push(target.model);
+            if (attempts.length === 1) return { status, message: "upstream", durationMs: 1 };
+            return { status: "completed", summary: "done", durationMs: 1 };
+          },
+          resolveJevDecision: async () => { throw new Error("Unexpected JEV decision"); },
+        },
+      );
+      expect(attempts).toEqual(status === "failed" ? ["gpt-6.1-sol"] : ["gpt-6.1-sol", "gpt-6-luna"]);
+      expect(result.status).toBe(status === "failed" ? "failed" : "completed");
+      expect(result.jevInvoked).toBe(false);
+    }
+  });
+
   test("tries all gptTargets before falling back to JEV and agy-acp", async () => {
     const root = makeTempDir("ocx-combo-all-gpt-");
     const ws = join(root, "repo");

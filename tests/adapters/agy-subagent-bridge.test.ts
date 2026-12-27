@@ -42,7 +42,7 @@ afterEach(() => {
 });
 
 describe("agy-acp subagent bridge", () => {
-  test("emits guidance only when agyDelegation is enabled on a collab or MCP-declared request", () => {
+  test("emits guidance only when agyDelegation is enabled on a collab or MCP-declared request", async () => {
     const collabParsed = {
       modelId: "gpt-6.1-sol",
       context: {
@@ -65,15 +65,15 @@ describe("agy-acp subagent bridge", () => {
       options: {},
     } as unknown as OcxParsedRequest;
 
-    expect(agySubagentDelegationGuidance(collabParsed, { agyDelegation: { enabled: false } })).toBeNull();
-    expect(agySubagentDelegationGuidance(plainParsed, { agyDelegation: { enabled: true } })).toBeNull();
+    expect(await agySubagentDelegationGuidance(collabParsed, { agyDelegation: { enabled: false } })).toBeNull();
+    expect(await agySubagentDelegationGuidance(plainParsed, { agyDelegation: { enabled: true } })).toBeNull();
 
-    const collabHint = agySubagentDelegationGuidance(collabParsed, { agyDelegation: { enabled: true } });
+    const collabHint = await agySubagentDelegationGuidance(collabParsed, { agyDelegation: { enabled: true } });
     expect(collabHint).toContain(AGY_DELEGATION_GUIDANCE_OPEN_TAG);
     expect(collabHint).toContain("delegate_antigravity_task");
     expect(collabHint).toContain("do not copy full conversation transcripts or chat history");
 
-    const comboHint = agySubagentDelegationGuidance(mcpParsed, {
+    const comboHint = await agySubagentDelegationGuidance(mcpParsed, {
       agyDelegation: { enabled: true },
       taskDelegationCombos: {
         default: {
@@ -108,6 +108,31 @@ describe("agy-acp subagent bridge", () => {
     expect(transformManagedAgyTaskMcpServer(userOwned, false)).toBe(userOwned);
   });
 
+  test("preserves edited or extended AGY tables even when the original marker remains", () => {
+    const managed = transformManagedAgyTaskMcpServer('model = "native"\r\n', true);
+    for (const custom of [
+      managed.replace('"ocx"', '"custom-ocx"'),
+      managed.replace('"mcp"', '"different"'),
+      managed.replace('command = "ocx"\r\n', ""),
+      managed + 'env = { MODE = "custom" }\r\n',
+      managed + 'note = """\r\n[other]\r\n\r\n"""\r\n',
+      managed + '[other]\r\n[mcp_servers."opencodex_agy_task".env]\r\nMODE = "custom"\r\n',
+    ]) {
+      expect(transformManagedAgyTaskMcpServer(custom, false)).toBe(custom);
+      expect(transformManagedAgyTaskMcpServer(custom, true)).toBe(custom);
+    }
+  });
+
+  test("removes only generated lines, preserving BOM, CRLF, trailing comments and the next table", () => {
+    const base = '\uFEFFmodel = "native"\r\n\r\n';
+    const suffix = '# keep this note\r\n\r\n[mcp_servers.other]\r\ncommand = "mine"';
+    const current = transformManagedAgyTaskMcpServer(base, true) + suffix;
+    expect(transformManagedAgyTaskMcpServer(current, true)).toBe(current);
+    const restored = transformManagedAgyTaskMcpServer(current, false);
+    expect(restored).toBe(base + suffix);
+    expect(transformManagedAgyTaskMcpServer(restored, false)).toBe(restored);
+  });
+
   test("recognizes TOML header variants and ignores markers/headers inside multiline strings", () => {
     const baseToml = 'model = "gpt-6.1-sol"\n';
     const variants = [
@@ -115,6 +140,9 @@ describe("agy-acp subagent bridge", () => {
       `${baseToml}\n['mcp_servers'.'opencodex_agy_task']\ncommand = "custom"\n`,
       `${baseToml}\n[mcp_servers.opencodex_agy_task.env]\nFOO = "1"\n`,
       `${baseToml}\n[mcp_servers]\nopencodex_agy_task = { command = "custom" }\n`,
+      `${baseToml}mcp_servers = { opencodex_agy_task = { command = "custom" } }\n`,
+      `${baseToml}mcp_servers."opencodex_agy_task".command = "custom"\n`,
+      `${baseToml}[mcp_servers]\nopencodex_agy_task.command = "custom"\n`,
     ];
     for (const variant of variants) {
       expect(transformManagedAgyTaskMcpServer(variant, true)).toBe(variant);

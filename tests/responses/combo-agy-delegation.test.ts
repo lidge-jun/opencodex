@@ -17,6 +17,7 @@ import { sessionLaneIdFromRequest } from "../../src/server/request-log-conversat
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import {
   authorizeComboAgyWorkspaceAndSession,
+  checkToolLoopQuotaSwitchToAgy,
   executeComboAgyDelegation,
   resolveComboJevDecisionSafe,
 } from "../../src/task-delegation-combo/combo-agy-delegation";
@@ -24,6 +25,7 @@ import {
   buildStructuredAgyHandoffPrompt,
   classifyAgyLaneContinuation,
   evaluateComboAgySwitchBoundary,
+  extractRequestedWorkspaceCwd,
 } from "../../src/task-delegation-combo/combo-agy-handoff";
 import {
   isLaneSwitchedToAgy,
@@ -162,7 +164,237 @@ function makeConfig(workspace: string, extra: Partial<OcxConfig> = {}): OcxConfi
   };
 }
 
+describe("AGY tool handoff confirmation", () => {
+  const call = { type: "function_call", call_id: "c1", name: "write_file", arguments: "{}" };
+  const result = { type: "function_call_output", call_id: "c1", output: "done" };
+  const developer = { role: "developer", content: "context" };
+  const activeSession = { delegationSessionId: "s1", ownerPrincipal: "owner", workspacePath: "repo", lastResponseId: "resp_1" };
+  const boundary = (body: unknown) => evaluateComboAgySwitchBoundary({ body, headers: new Headers(), activeSession });
+  const blocked = { allowed: false, reason: "uncertain_tool_outcome" };
+  const confirmed = { allowed: true, kind: "post_tool_boundary" };
+
+  test("quota failover requires a confirmed computer action before switching to AGY", async () => {
+    const config = makeConfig("repo", {
+      combos: { mix: { strategy: "failover", targets: [
+        { provider: "openai", model: "gpt-6.1-sol" },
+        { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+      ] } },
+    });
+    const combo = getCombo(config, "mix")!;
+    const computer = { type: "computer_call", call_id: "click", action: { type: "click", button: "left", x: 10, y: 20 } };
+    const screenshot = { type: "computer_screenshot", file_id: "file-1" };
+    const check = (output: unknown, call_id = "click") => checkToolLoopQuotaSwitchToAgy({
+      config, combo, headers: new Headers(),
+      body: { input: [computer, { type: "computer_call_output", call_id, output }] },
+    });
+    for (const refusal of [check("failed"), check("permission denied"), check("ok", "other"),
+      check([{ type: "input_text", text: "click failed" }, screenshot])]) {
+      expect(refusal).toBeInstanceOf(Response);
+      if (refusal instanceof Response) {
+        expect(refusal.status).toBe(409);
+        expect(await refusal.json()).toMatchObject({ error: { code: "agy_switch_uncertain_tool_outcome" } });
+      }
+    }
+    expect(check("ok")).toBe("allow");
+    expect(check(screenshot)).toBe("allow");
+  });
+
+  test("pairs statusless Codex results by call_id across parallel calls and commentary", () => {
+    const body = { input: [
+      { role: "user", content: "Finish the edit" },
+      { ...call, id: "fc_1", name: "read_file" },
+      { type: "reasoning", summary: [] },
+      { type: "custom_tool_call", call_id: "c2", name: "apply_patch", input: "patch" },
+      { type: "message", role: "assistant", phase: "commentary", content: "Checking changes" },
+      { type: "custom_tool_call_output", call_id: "c2", output: [{ type: "input_text", text: "Success. Updated files" }] },
+      developer, { ...result, output: "file contents" }, developer,
+    ] };
+    expect(boundary(body)).toEqual(confirmed);
+    const prompt = buildStructuredAgyHandoffPrompt(body, "post_tool_boundary");
+    expect(prompt.parts?.confirmedToolResults).toBe("- apply_patch: Success. Updated files\n- read_file: file contents");
+    expect(prompt.task).toBe("Finish the edit");
+  });
+
+  test("recognizes Codex shell aliases, JSON and text exit envelopes, and tool search", () => {
+    const shell = { type: "local_shell_call", id: "c1", action: { type: "exec", command: ["pwd"] } };
+    expect(boundary({ input: [shell, { ...result, output: ' {"exit_code":0,"output":"ok"}' }] })).toEqual(confirmed);
+    expect(boundary({ input: [shell, { ...result, type: "local_shell_call_output" }] })).toEqual(confirmed);
+    expect(boundary({ input: [{ ...call, name: "exec_command" },
+      { ...result, output: "Chunk ID: abc\nWall time: 0.1 seconds\nProcess exited with code 0\nOutput:\ntimeout handling test passed" },
+    ] })).toEqual(confirmed);
+    expect(boundary({ input: [
+      { type: "tool_search_call", call_id: "q", arguments: { query: "files" } },
+      { type: "tool_search_output", call_id: "q", status: "completed", execution: "client", tools: [] },
+    ] })).toEqual(confirmed);
+  });
+
+  test("checks the helper result inside Codex Code Mode output", () => {
+    const exec = { type: "custom_tool_call", name: "exec", call_id: "c1", input: "text(await tools.exec_command({cmd:'pwd'}))" };
+    const run = (payload: string) => boundary({ input: [exec, {
+      type: "custom_tool_call_output", call_id: "c1",
+      output: [{ type: "input_text", text: "Script completed\nWall time 0.2 seconds\nOutput:\n" + payload }],
+    }] });
+    expect(run('{"output":"timeout handling test passed","exit_code":0}')).toEqual(confirmed);
+    expect(run('{"output":"partial","exit_code":1}')).toMatchObject(blocked);
+    expect(run('{"output":"starting","session_id":123}')).toMatchObject(blocked);
+    expect(run("")).toMatchObject(blocked);
+    expect(run("apply_patch verification failed: missing context")).toMatchObject(blocked);
+  });
+
+  test("keeps mixed Codex content parts without copying image data into the prompt", () => {
+    const body = { input: [{ ...call, name: "view_image" }, { ...result, output: [
+      { type: "input_text", text: "Screenshot" },
+      { type: "input_image", image_url: "data:image/png;base64,AA==" },
+    ] }] };
+    expect(boundary(body)).toEqual(confirmed);
+    expect(buildStructuredAgyHandoffPrompt(body, "post_tool_boundary").parts?.confirmedToolResults)
+      .toBe("- view_image: Screenshot\n[image]");
+  });
+
+  test("requires every shell outcome to be successful and summarizes only the latest batch", () => {
+    const shell = { type: "shell_call", call_id: "sh", action: { commands: ["pwd"] } };
+    const ok = { stdout: "workspace", stderr: "", outcome: { type: "exit", exit_code: 0 } };
+    const body = (output: unknown[]) => ({ input: [
+      call, { ...result, output: "old output" }, shell, { type: "shell_call_output", call_id: "sh", output },
+    ] });
+    expect(boundary(body([ok]))).toEqual(confirmed);
+    expect(buildStructuredAgyHandoffPrompt(body([ok]), "post_tool_boundary").parts?.confirmedToolResults).toBe("- shell: workspace");
+    expect(boundary(body([ok, { ...ok, outcome: { type: "timeout" } }]))).toMatchObject(blocked);
+    expect(boundary(body([ok, { ...ok, outcome: { type: "exit", exit_code: 2 } }]))).toMatchObject(blocked);
+  });
+
+  test.each([
+    ["orphan", [result]],
+    ["missing call ID", [{ ...call, call_id: undefined, id: "c1" }, result]],
+    ["blank result ID", [call, { ...result, call_id: " " }]],
+    ["duplicate call", [call, developer, call, result]],
+    ["duplicate result", [call, result, developer, result]],
+    ["duplicate masking a missing result", [call, { ...call, call_id: "c2" }, result, result]],
+    ["extra result", [call, result, { ...result, call_id: "other" }]],
+    ["wrong result type", [call, { ...result, type: "custom_tool_call_output" }]],
+    ["unknown result type", [call, { ...result, type: "other_output" }]],
+    ["dangling call", [call, developer]],
+    ["missing parallel result", [call, { ...call, call_id: "c2" }, result]],
+    ["missing output", [call, { type: result.type, call_id: "c1", status: "completed" }]],
+    ["null output", [call, { ...result, output: null, status: "completed" }]],
+    ["empty object", [call, { ...result, output: {} }]],
+    ["empty parts", [call, { ...result, output: [] }]],
+    ["blank output", [call, { ...result, output: " " }]],
+    ["unfinished call", [{ ...call, status: "in_progress" }, result]],
+    ["unknown status", [call, { ...result, status: "unverified" }]],
+    ["unsuccessful tool search", [{ type: "tool_search_call", call_id: "q" }, { type: "tool_search_output", call_id: "q", tools: [], status: "failed" }]],
+  ] as const)("blocks %s even on an active lane", (_, input) => {
+    const body = { input, previous_response_id: "resp_1" };
+    expect(boundary(body)).toMatchObject(blocked);
+    expect(classifyAgyLaneContinuation(body, new Headers(), activeSession)).toBe("new_task");
+  });
+
+  test.each([
+    ["top-level error", { error: { message: "write failed" } }],
+    ["nested error", { output: { isError: true, text: "partial" } }],
+    ["nested unsuccessful", { output: { success: false, output: "partial" } }],
+    ["JSON exit", { output: '{"output":"partial","metadata":{"exit_code":2}}' }],
+    ["nonzero exit", { output: { exitCode: 1, output: "partial" } }],
+    ["array error", { output: [{ type: "input_text", text: "ok" }, { type: "input_text", text: "Exit code: 1" }] }],
+    ["process failure", { output: "Process exited with code 1\nOutput:\npartial" }],
+    ["negative exit code", { output: "Process exit code: -1\nOutput:\npartial" }],
+    ["running process", { output: "Process running with session ID 42" }],
+    ["running cell", { output: "Script running with cell ID 42" }],
+    ["failed patch", { output: "apply_patch verification failed: missing context" }],
+    ["interrupted write", { output: "Error: permission denied" }],
+    ["synthetic placeholder", { output: "[ocx] no tool result was recorded for this tool call" }],
+  ] as const)("blocks %s despite completed transport status", (_, fields) => {
+    expect(boundary({ input: [{ ...call, name: "exec_command" }, { ...result, status: "completed", ...fields }] }))
+      .toMatchObject(blocked);
+  });
+
+  test("blocks Chat tool continuations and pending calls but preserves new user turns", () => {
+    const assistant = { role: "assistant", tool_calls: [{ id: "c1", type: "function", function: { name: "write_file", arguments: "{}" } }] };
+    const messages = [assistant, { role: "tool", tool_call_id: "c1", content: "done" }, developer];
+    expect(boundary({ messages })).toMatchObject(blocked);
+    expect(boundary({ messages, input: [] })).toMatchObject(blocked);
+    expect(boundary({ messages: [assistant] })).toMatchObject(blocked);
+    expect(boundary({ messages: [{ role: "function", name: "write_file", content: "done" }] })).toMatchObject(blocked);
+    expect(boundary({ messages: [...messages, { role: "user", content: "new request" }] })).toEqual({ allowed: true, kind: "new_task_entry" });
+  });
+
+  test("rejects an unconfirmed mutation before dispatch and never summarizes it as completed", async () => {
+    const body = { input: [call, { ...result, output: "write failed" }] };
+    const { pool, calls } = makeFakePool();
+    const outcome = await executeComboAgyDelegation({
+      req: new Request("http://localhost/v1/responses", { method: "POST" }),
+      body, comboId: "mix", config: makeConfig("repo"), pool,
+      target: { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+      targetRoute: { providerName: "antigravity-acp", modelId: "gemini-3.8-flash" },
+      responseModel: "combo/mix", lane: "handoff", ownerPrincipal: "owner",
+    });
+    expect(outcome).toMatchObject({ ok: false, status: 409, errorCode: "agy_switch_uncertain_tool_outcome", retryable: false });
+    expect(calls).toHaveLength(0);
+    expect(buildStructuredAgyHandoffPrompt(body, "post_tool_boundary").parts).toBeUndefined();
+  });
+});
+
 describe("Phase 2: AGY inside standard Responses Combos", () => {
+  test("selects the latest environment cwd in a forked or resumed Windows conversation", () => {
+    const oldCwd = "C:\\Users\\developer";
+    const currentCwd = "C:\\Users\\developer\\Desktop\\코딩";
+    const body = {
+      instructions: `<environment_context><cwd>${oldCwd}</cwd></environment_context>`,
+      input: [
+        { role: "user", content: [{ type: "input_text", text: `<environment_context><cwd>${oldCwd}</cwd></environment_context>` }] },
+        { role: "user", content: [{ type: "input_text", text: `<environment_context><cwd>${currentCwd}</cwd><workspace_roots><root>${currentCwd}</root></workspace_roots></environment_context>` }] },
+        { role: "assistant", content: [{ type: "output_text", text: `<environment_context><cwd>${oldCwd}</cwd></environment_context>` }] },
+        { type: "function_call_output", output: `<environment_context><cwd>${oldCwd}</cwd></environment_context>` },
+        { role: "user", content: "Continue the task." },
+      ],
+    };
+    expect(extractRequestedWorkspaceCwd(body, new Headers())).toEqual({ cwd: currentCwd });
+    expect(extractRequestedWorkspaceCwd(body, new Headers({ "x-codex-cwd": oldCwd }))).toEqual({ cwd: oldCwd });
+    expect(extractRequestedWorkspaceCwd({ ...body, metadata: { cwd: currentCwd, executionMode: "plan" } }, new Headers({ "x-codex-cwd": oldCwd }))).toEqual({ cwd: currentCwd, executionMode: "plan" });
+  });
+
+  test("ignores environment tags quoted by the user or returned by tools", () => {
+    const currentCwd = "C:\\Users\\developer\\Desktop\\코딩";
+    const quotedCwd = "C:\\Users\\developer\\quoted";
+    const toolCwd = "C:\\Users\\developer\\tool-output";
+    const actualContext = `<environment_context><cwd>${currentCwd}</cwd><workspace_roots><root>${currentCwd}</root></workspace_roots></environment_context>`;
+    const quotedContext = `<environment_context><cwd>${quotedCwd}</cwd><workspace_roots><root>${quotedCwd}</root></workspace_roots></environment_context>`;
+    const body = {
+      input: [
+        { role: "user", content: [{ type: "input_text", text: actualContext }] },
+        { role: "user", content: [{ type: "input_text", text: `Please inspect this quote: "${quotedContext}"` }] },
+        { role: "user", content: "\x60\x60\x60xml\n" + quotedContext + "\n\x60\x60\x60" },
+        { type: "function_call_output", output: `<environment_context><cwd>${toolCwd}</cwd><workspace_roots><root>${toolCwd}</root></workspace_roots></environment_context>` },
+        { role: "user", content: "Continue." },
+      ],
+    };
+    expect(extractRequestedWorkspaceCwd(body, new Headers())).toEqual({ cwd: currentCwd });
+    expect(extractRequestedWorkspaceCwd({ input: [{ role: "user", content: `<environment_context><cwd>${currentCwd}</cwd></environment_context>` }] }, new Headers())).toEqual({ cwd: currentCwd });
+  });
+
+  test("authorizes only the current environment cwd and never retries a stale allowed cwd", async () => {
+    const root = makeTempDir("ocx-cagy-current-cwd-");
+    const allowed = join(root, "work");
+    const configDir = join(root, "ocx-home");
+    const outside = makeTempDir("ocx-cagy-outside-");
+    mkdirSync(allowed, { recursive: true });
+    mkdirSync(configDir, { recursive: true });
+    const env = (cwd: string) => ({ role: "user", content: `<environment_context><cwd>${cwd}</cwd><workspace_roots><root>${cwd}</root></workspace_roots></environment_context>` });
+    const authorize = (previous: string, current: string) => authorizeComboAgyWorkspaceAndSession({
+      config: makeConfig(allowed),
+      body: { input: [env(previous), env(current)] },
+      headers: new Headers(),
+      ownerPrincipal: "u1",
+      configDir,
+    });
+    expect((await authorize(root, allowed)).ok).toBe(true);
+    const protectedPath = await authorize(allowed, root);
+    expect(protectedPath.ok).toBe(false);
+    const unauthorized = await authorize(allowed, outside);
+    expect(unauthorized.ok).toBe(false);
+    if (!unauthorized.ok) expect(unauthorized.code).toBe("workspace_not_authorized");
+  });
+
   test("allows antigravity-acp as Combo target across all 6 strategies while excluding it from GUI JEV decision models", () => {
     const root = makeTempDir("ocx-cagy-cfg-");
     const ws = join(root, "repo");

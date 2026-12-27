@@ -26,6 +26,7 @@ import { recallComboForLane } from "./combo-session-recall";
 import { sessionLaneIdFromRequest } from "../request-log-conversation";
 import { isLocalCompactionCheckpoint } from "../../responses/compaction-history-framing";
 import { isLaneSwitchedToAgy } from "../../task-delegation-combo/combo-agy-session-registry";
+import { isAutoCompactionTurn, type AgyAcpPolicySignals } from "../../adapters/agy-acp/policy";
 
 const GPT_FAMILY_PATTERN = /^(?:gpt-|o1(?:$|[-.])|o3(?:$|[-.])|o4(?:$|[-.])|chatgpt-)/i;
 const SYNTHETIC_ROW_SUFFIX = /--(?:fast|minimal|low|medium|high|xhigh|max|none)$/i;
@@ -53,6 +54,17 @@ export interface AutoCompactionAbortInfo {
 
 export interface AutoCompactionLunaQuotaDeps {
   isDestinationQuotaExhausted?: (config: OcxConfig, target: { provider: string; model: string }, now: number) => boolean;
+}
+
+export function comboAgyCompactionPolicy(
+  config: OcxConfig,
+  override: { excludeAgyTargets?: boolean } | null | undefined,
+  signals: AgyAcpPolicySignals,
+) {
+  const autoCompactionExcludesAgy = Boolean(override?.excludeAgyTargets || isAutoCompactionTurn(signals));
+  const agyEligibleForTurn = (target: Pick<OcxComboTarget, "provider">): boolean =>
+    !(autoCompactionExcludesAgy && isAgyProviderTarget(config, target.provider));
+  return { autoCompactionExcludesAgy, agyEligibleForTurn };
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -246,6 +258,11 @@ export interface ResolvedCompactionRoutingPlan {
   autoCompactionAbort?: AutoCompactionAbortInfo;
 }
 
+export function hasRemoteCompactionTrigger(body: unknown): boolean {
+  const raw = asRecord(body);
+  return Array.isArray(raw?.input) && raw.input.some(item => asRecord(item)?.type === "compaction_trigger");
+}
+
 /**
  * Extract the verified compaction trigger (`"manual"` or `"auto"`) from request metadata.
  * Enforces the same metadata agreement rules as upstream `applyCompactionRoutingOverride`.
@@ -258,7 +275,7 @@ export function extractCompactionTrigger(
 ): "manual" | "auto" | null {
   const raw = asRecord(body);
   if (!raw) return null;
-  const remoteTrigger = Array.isArray(raw.input) && raw.input.some(item => asRecord(item)?.type === "compaction_trigger");
+  const remoteTrigger = hasRemoteCompactionTrigger(raw);
   const localCheckpoint = options.endpoint !== "compact" && !remoteTrigger
     && config.codexClientCompaction === true && isLocalCompactionCheckpoint(raw.input);
   if (options.endpoint !== "compact" && !remoteTrigger && !localCheckpoint) return null;

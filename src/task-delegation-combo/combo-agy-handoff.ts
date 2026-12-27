@@ -4,7 +4,8 @@
  *
  * Pure module: never spawns processes, never reads disk, never replays raw full history.
  */
-import { isToolLoopContinuation } from "../server/responses/combo-tool-loop-pin";
+import { clientToolOutputType, isClientExecutedCallType, LOCAL_SHELL_CONTINUATION_OUTPUT } from "../responses/client-tool-items";
+import { isCodexMetadataUserText } from "../adapters/agy-acp/acp";
 
 const MAX_SNIPPET_CHARS = 600;
 const MAX_TASK_CHARS = 1_600;
@@ -23,7 +24,11 @@ const MUTATING_TOOL_NAMES = new Set([
   "remove_file",
   "move_file",
   "rename_file",
+  "computer",
   "shell",
+  "shell_command",
+  "exec",
+  "wait",
   "bash",
   "sh",
   "powershell",
@@ -38,19 +43,10 @@ const MUTATING_TOOL_NAMES = new Set([
   "write_stdin",
 ]);
 
-const NON_CONFIRMED_STATUSES = new Set([
-  "incomplete",
-  "in_progress",
-  "pending",
-  "cancelled",
-  "canceled",
-  "failed",
-  "error",
-  "timeout",
-  "timed_out",
-  "aborted",
-  "unknown",
-]);
+const CONFIRMED_STATUSES = new Set(["completed", "success", "succeeded", "ok"]);
+const UNCONFIRMED_RESULT_RE = /(?:Process running with session ID|Script running with cell ID|no tool result was recorded|execution status unknown)/i;
+const EXIT_CODE_RE = /\b(?:process exited with code|(?:process )?exit[ _]code|exit status)\s*[:=]?\s*(-?\d+)\b/ig;
+const FAILED_MUTATION_RE = /\b(?:failed|failure|aborted|cancelled|canceled|permission denied|access denied|not permitted)\b|\berror:|^\s*error\b/im;
 
 const UNCERTAIN_OUTPUT_RE = /\b(?:timed?\s*out|timeout|connection\s+(?:lost|reset|closed|aborted)|econnreset|etimedout|epipe|broken\s+pipe|exit\s+(?:code\s+)?unknown|partial\s+write|ambiguous|interrupted|killed\s+by\s+signal|sigkill|sigterm|side[\s-]effect)\b/i;
 
@@ -116,84 +112,124 @@ function extractTextFromContent(content: unknown): string {
   return parts.join("\n");
 }
 
-function extractOutputText(output: unknown): string {
-  if (typeof output === "string") return output;
-  if (Array.isArray(output)) {
-    const parts: string[] = [];
-    for (const entry of output) {
-      if (typeof entry === "string") {
-        parts.push(entry);
-        continue;
-      }
-      const rec = asRecord(entry);
-      if (!rec) continue;
-      for (const key of ["text", "output", "content", "message"] as const) {
-        if (typeof rec[key] === "string") {
-          parts.push(rec[key] as string);
-          break;
-        }
-      }
-    }
-    return parts.join("\n");
-  }
-  const rec = asRecord(output);
-  if (!rec) return "";
-  for (const key of ["text", "output", "content", "error", "message"] as const) {
-    if (typeof rec[key] === "string") return rec[key] as string;
-  }
-  try {
-    return JSON.stringify(rec);
-  } catch {
-    return "";
-  }
-}
-
 function isToolCallItem(item: Record<string, unknown>): boolean {
-  const type = typeof item.type === "string" ? item.type : "";
-  return type === "function_call" || type === "custom_tool_call" || type === "local_shell_call";
+  return typeof item.type === "string" && isClientExecutedCallType(item.type);
 }
 
 function isToolOutputItem(item: Record<string, unknown>): boolean {
-  const type = typeof item.type === "string" ? item.type : "";
-  return type.endsWith("_output");
+  return typeof item.type === "string" && item.type.endsWith("_output");
 }
 
-function toolItemName(item: Record<string, unknown>): string {
-  if (typeof item.name === "string" && item.name.trim()) return item.name.trim();
-  if (item.type === "local_shell_call") return "shell";
-  return "tool";
+function isBatchContext(item: Record<string, unknown>): boolean {
+  if (item.type === "reasoning") return true;
+  if (item.type && item.type !== "message") return false;
+  return item.role === "developer"
+    || (item.role === "assistant" && item.phase === "commentary" && !item.tool_calls && !item.function_call);
 }
 
-function outputLooksUncertain(item: Record<string, unknown>, toolName: string): boolean {
-  if (typeof item.status === "string" && NON_CONFIRMED_STATUSES.has(item.status.trim().toLowerCase())) {
-    return true;
-  }
-  if (item.is_error === true || item.isError === true || item.success === false) {
-    return true;
-  }
-  const rawOutput = asRecord(item.output);
-  if (rawOutput) {
-    if (rawOutput.timed_out === true || rawOutput.timeout === true || rawOutput.aborted === true) {
-      return true;
-    }
-    if (typeof rawOutput.status === "string" && NON_CONFIRMED_STATUSES.has(rawOutput.status.trim().toLowerCase())) {
-      return true;
-    }
-  }
-  const text = extractOutputText(item.output);
-  if (text && UNCERTAIN_OUTPUT_RE.test(text)) {
-    return true;
-  }
-  if (MUTATING_TOOL_NAMES.has(toolName.toLowerCase()) && !text.trim() && item.status !== "completed") {
-    return true;
+// Pending calls must not take the active-session shortcut, even before a result arrives.
+function hasToolTail(items: unknown): boolean {
+  if (!Array.isArray(items)) return false;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = asRecord(items[i]);
+    if (!item) return false;
+    if (isBatchContext(item)) continue;
+    return isToolCallItem(item) || isToolOutputItem(item) || item.role === "tool" || item.role === "function"
+      || (item.role === "assistant" && (Boolean(item.function_call) || (Array.isArray(item.tool_calls) && item.tool_calls.length > 0)));
   }
   return false;
 }
 
-/**
- * Inspect the trailing tool-call / tool-output batch in `body.input`.
- * Returns `confirmed: false` if any call lacks a confirmed output or shows ambiguous/timeout/side-effect risk.
- */
+function toolItemName(item: Record<string, unknown>): string {
+  if (item.type === "local_shell_call" || item.type === "shell_call") return "shell";
+  if (item.type === "apply_patch_call") return "apply_patch";
+  if (item.type === "tool_search_call") return "tool_search";
+  if (item.type === "computer_call") return "computer";
+  return typeof item.name === "string" ? item.name.trim() : "";
+}
+
+function hasFailure(item: Record<string, unknown>): boolean {
+  if (item.status !== undefined && (typeof item.status !== "string" || !CONFIRMED_STATUSES.has(item.status.trim().toLowerCase()))) return true;
+  return item.is_error === true || item.isError === true || item.success === false || item.ok === false
+    || Boolean(item.error) || item.failed === true || item.aborted === true || item.cancelled === true || item.canceled === true
+    || item.timed_out === true || item.timedOut === true || item.timeout === true || item.session_id != null
+    || item.type === "error" || item.partial === true || item.signal != null
+    || [item.exit_code, item.exitCode].some(code => code !== undefined && code !== 0 && code !== "0");
+}
+
+function uncertainText(text: string, mutating: boolean): boolean {
+  // Code Mode can finish successfully while the helper it printed failed.
+  const payload = text.replace(/^Script completed\r?\n(?:Wall time[^\n]*\n)?Output:\r?\n/i, "").trim();
+  if (mutating && !payload && text.trim()) return true;
+  if (mutating && payload.startsWith("{")) {
+    try {
+      const parsed = asRecord(JSON.parse(payload));
+      if (parsed) {
+        if (failedResult(parsed)) return true;
+        if (hasZeroExit(parsed)) return false;
+      }
+    } catch { /* ordinary command output */ }
+  }
+  // Only an explicit zero exit lets us disregard failure words in command stdout.
+  const header = payload.split(/\r?\nOutput:\r?\n/, 1)[0];
+  let exited = false;
+  for (const match of header.matchAll(EXIT_CODE_RE)) {
+    if (Number(match[1]) !== 0) return true;
+    exited = true;
+  }
+  const evidence = exited ? header : payload;
+  return UNCONFIRMED_RESULT_RE.test(evidence) || UNCERTAIN_OUTPUT_RE.test(evidence)
+    || (mutating && FAILED_MUTATION_RE.test(evidence));
+}
+
+function failedResult(value: Record<string, unknown>): boolean {
+  const metadata = asRecord(value.metadata);
+  const outcome = asRecord(value.outcome);
+  return hasFailure(value) || (metadata !== undefined && hasFailure(metadata))
+    || (value.outcome !== undefined && (outcome?.type !== "exit" || outcome.exit_code !== 0));
+}
+
+function hasZeroExit(value: Record<string, unknown>): boolean {
+  const metadata = asRecord(value.metadata);
+  return value.exit_code === 0 || value.exitCode === 0 || metadata?.exit_code === 0 || metadata?.exitCode === 0
+    || asRecord(value.outcome)?.exit_code === 0;
+}
+
+function confirmedOutput(item: Record<string, unknown>, name: string): string | undefined {
+  if (failedResult(item)) return;
+  if (item.type === "tool_search_output") {
+    if (!Array.isArray(item.tools) || !item.tools.every(tool => asRecord(tool))) return;
+    return `${item.tools.length} tool(s) returned`;
+  }
+  const mutating = MUTATING_TOOL_NAMES.has(name.toLowerCase().split(/__|\.|\//).at(-1)!);
+  const parts = Array.isArray(item.output) ? item.output : [item.output];
+  const texts: string[] = [];
+  for (const part of parts) {
+    if (typeof part === "string") {
+      if (uncertainText(part, mutating)) return;
+      texts.push(part);
+      continue;
+    }
+    const rec = asRecord(part);
+    if (!rec || failedResult(rec)) return;
+    if ((rec.type === "input_image" || rec.type === "computer_screenshot") && (rec.file_id || rec.image_url)) {
+      texts.push("[image]");
+      continue;
+    }
+    if (rec.type === "input_file" && (rec.file_id || rec.file_url || rec.file_data)) {
+      texts.push("[file]");
+      continue;
+    }
+    const text = [rec.text, rec.output, rec.content, rec.message, rec.stdout].find(value => typeof value === "string");
+    if (typeof text === "string" && !hasZeroExit(rec) && uncertainText(text, mutating)) return;
+    if (text) texts.push(text);
+    else if (rec.success === true || rec.ok === true || hasZeroExit(rec)) texts.push("(completed)");
+    else return;
+  }
+  return clipText(stripEnvelopes(texts.join("\n")), 260) || undefined;
+}
+
+/** Match only the latest parallel batch. Older turns cannot supply a missing call or result. */
 function inspectTrailingToolBatch(body: unknown): {
   confirmed: boolean;
   reason?: string;
@@ -201,96 +237,61 @@ function inspectTrailingToolBatch(body: unknown): {
 } {
   const raw = asRecord(body);
   const input = raw?.input;
-  if (!Array.isArray(input) || input.length === 0) {
-    return { confirmed: true, entries: [] };
+  const reject = (reason: string) => ({ confirmed: false, reason, entries: [] });
+  if (!Array.isArray(input) || Array.isArray(raw?.messages)) {
+    return reject("Chat tool continuations cannot be confirmed safely for an automatic switch to Antigravity.");
   }
 
-  let end = input.length - 1;
-  while (end >= 0) {
-    const rec = asRecord(input[end]);
-    if (rec?.role === "developer") {
-      end -= 1;
-      continue;
-    }
-    break;
-  }
-
-  // Collect trailing tool outputs.
   const outputs: Record<string, unknown>[] = [];
-  let cursor = end;
-  while (cursor >= 0) {
-    const rec = asRecord(input[cursor]);
-    if (!rec) break;
-    if (rec.role === "developer") {
-      cursor -= 1;
-      continue;
-    }
-    if (isToolOutputItem(rec)) {
-      outputs.unshift(rec);
-      cursor -= 1;
-      continue;
-    }
-    break;
-  }
-
-  // Collect the immediately preceding tool-call batch.
-  const calls: Record<string, unknown>[] = [];
-  while (cursor >= 0) {
-    const rec = asRecord(input[cursor]);
-    if (!rec) break;
-    if (rec.role === "developer") {
-      cursor -= 1;
-      continue;
-    }
-    if (isToolCallItem(rec)) {
-      calls.unshift(rec);
-      cursor -= 1;
-      continue;
-    }
-    break;
-  }
-
   const callById = new Map<string, Record<string, unknown>>();
-  for (const call of calls) {
-    const callId = typeof call.call_id === "string" && call.call_id.trim()
-      ? call.call_id.trim()
-      : (typeof call.id === "string" ? call.id.trim() : "");
-    if (!callId) {
-      return { confirmed: false, reason: "A preceding tool call has no call_id to confirm its outcome.", entries: [] };
+  for (let i = input.length - 1; i >= 0; i--) {
+    const item = asRecord(input[i]);
+    if (!item) break;
+    if (isBatchContext(item)) continue;
+    if (!callById.size && isToolOutputItem(item)) {
+      outputs.push(item);
+      continue;
     }
-    callById.set(callId, call);
+    if (!isToolCallItem(item)) break;
+    // Only shell and search calls support the Responses item ID as their call ID.
+    const acceptsItemId = item.type === "local_shell_call" || item.type === "shell_call" || item.type === "tool_search_call";
+    const id = item.call_id ?? (acceptsItemId ? item.id : undefined);
+    if (typeof id !== "string" || !id || /\s/.test(id) || callById.has(id) || hasFailure(item)) {
+      return reject("A tool call is unfinished or has a missing or duplicate call ID.");
+    }
+    callById.set(id, item);
   }
 
-  const outputById = new Map<string, Record<string, unknown>>();
+  if (!outputs.length || outputs.length !== callById.size) {
+    return reject("Every tool call requires exactly one confirmed result before switching to Antigravity.");
+  }
   const entries: Array<{ name: string; summary: string }> = [];
-  for (const output of outputs) {
-    const callId = typeof output.call_id === "string" ? output.call_id.trim() : "";
-    const matchedCall = callId ? callById.get(callId) : undefined;
-    const name = matchedCall ? toolItemName(matchedCall) : toolItemName(output);
-    if (callId) outputById.set(callId, output);
-    if (outputLooksUncertain(output, name)) {
-      return {
-        confirmed: false,
-        reason: `Tool "${name}" returned an unconfirmed, failed, or ambiguous outcome; automatic switch to Antigravity is blocked to avoid re-running side effects.`,
-        entries: [],
-      };
+  for (const output of outputs.reverse()) {
+    const id = typeof output.call_id === "string" ? output.call_id : "";
+    const call = callById.get(id);
+    if (!call || typeof call.type !== "string") {
+      return reject("A tool result is duplicated or has no matching preceding call ID.");
     }
-    const snippet = clipText(stripEnvelopes(extractOutputText(output.output)), 260) || "(completed)";
-    entries.push({ name, summary: snippet });
-  }
-
-  for (const callId of callById.keys()) {
-    if (!outputById.has(callId)) {
-      const name = toolItemName(callById.get(callId)!);
-      return {
-        confirmed: false,
-        reason: `Tool call "${name}" has no confirmed output; automatic switch to Antigravity is blocked.`,
-        entries: [],
-      };
+    callById.delete(id);
+    const expected = call.type === "tool_search_call" ? "tool_search_output" : clientToolOutputType(call.type);
+    const shellAlias = (call.type === "local_shell_call" && output.type === LOCAL_SHELL_CONTINUATION_OUTPUT)
+      || (call.type === "shell_call" && output.type === "function_call_output");
+    if (output.type !== expected && !shellAlias) {
+      return reject("A tool result does not match the preceding call type.");
     }
+    const name = toolItemName(call);
+    const summary = confirmedOutput(output, name);
+    if (!name || !summary) {
+      return reject("A tool result is missing, failed, or ambiguous. Switching to Antigravity could repeat side effects.");
+    }
+    entries.push({ name, summary });
   }
-
   return { confirmed: true, entries };
+}
+
+function hasToolContinuation(body: unknown): boolean {
+  const raw = asRecord(body);
+  return hasToolTail(raw?.input) || hasToolTail(raw?.messages);
 }
 
 function getLatestUserText(body: unknown): string {
@@ -339,7 +340,7 @@ export function classifyAgyLaneContinuation(
   activeSession: ComboAgyActiveSessionHint | undefined,
 ): "same_task_followup" | "new_task" {
   if (!activeSession) return "new_task";
-  if (isToolLoopContinuation(body)) return "new_task";
+  if (hasToolContinuation(body)) return "new_task";
   const raw = asRecord(body);
   const metadata = asRecord(raw?.metadata);
   if (metadata?.task_boundary === "new" || headers.get("x-ocx-task-boundary")?.trim().toLowerCase() === "new") {
@@ -385,7 +386,7 @@ export function evaluateComboAgySwitchBoundary(params: {
       message: "Quota exhausted after response output or a tool call was already streamed. Stopping instead of switching to Antigravity mid-response to preserve consistency.",
     };
   }
-  if (isToolLoopContinuation(params.body)) {
+  if (hasToolContinuation(params.body)) {
     const batch = inspectTrailingToolBatch(params.body);
     if (!batch.confirmed) {
       return {
@@ -421,11 +422,9 @@ export function buildStructuredAgyHandoffPrompt(
   if (kind === "post_tool_boundary") {
     const lastCompletedWork = getLastCompletedAssistantText(body) || "No prior assistant summary recorded.";
     const batch = inspectTrailingToolBatch(body);
+    if (!batch.confirmed) return { task: latestUser };
     const toolLines = batch.entries.map(entry => `- ${entry.name}: ${entry.summary}`);
-    const confirmedToolResults = clipText(
-      toolLines.length > 0 ? toolLines.join("\n") : "Confirmed tool execution completed.",
-      MAX_TOOL_SUMMARY_CHARS,
-    );
+    const confirmedToolResults = clipText(toolLines.join("\n"), MAX_TOOL_SUMMARY_CHARS);
     const remainingGoal = latestUser || "Finish the pending task using the confirmed tool results.";
     const contextSummary = [
       `1. Last completed work: ${lastCompletedWork}`,
@@ -473,24 +472,28 @@ export function extractRequestedWorkspaceCwd(body: unknown, headers: Headers): R
   }
 
   const scanText = (text: string): string | undefined => {
-    const match = ENV_CWD_RE.exec(text);
-    return match?.[1]?.trim() || undefined;
+    if (!isCodexMetadataUserText(text)) return undefined;
+    let cwd: string | undefined;
+    for (const context of text.matchAll(/<environment_context(?:\s[^<>]*)?>[\s\S]*?<\/environment_context>/gi)) {
+      const found = ENV_CWD_RE.exec(context[0])?.[1]?.trim();
+      if (found) cwd = found;
+    }
+    return cwd;
   };
-  if (typeof raw?.instructions === "string") {
-    const found = scanText(raw.instructions);
-    if (found) return { cwd: found, ...(executionMode ? { executionMode } : {}) };
-  }
   if (Array.isArray(raw?.input)) {
-    for (const item of raw.input) {
-      const rec = asRecord(item);
-      if (!rec) continue;
+    for (let i = raw.input.length - 1; i >= 0; i--) {
+      const rec = asRecord(raw.input[i]);
+      if (!rec || (rec.role !== "user" && rec.role !== "developer" && rec.role !== "system")) continue;
       const text = extractTextFromContent(rec.content);
-      if (!text.includes("<cwd>")) continue;
       const found = scanText(text);
       if (found) return { cwd: found, ...(executionMode ? { executionMode } : {}) };
     }
-  } else if (typeof raw?.input === "string" && raw.input.includes("<cwd>")) {
+  } else if (typeof raw?.input === "string") {
     const found = scanText(raw.input);
+    if (found) return { cwd: found, ...(executionMode ? { executionMode } : {}) };
+  }
+  if (typeof raw?.instructions === "string") {
+    const found = scanText(raw.instructions);
     if (found) return { cwd: found, ...(executionMode ? { executionMode } : {}) };
   }
 

@@ -189,6 +189,7 @@ import {
 } from "./core-codex-account";
 import { acquireUpstreamHostAdmission } from "../../codex/upstream-host-health";
 import { applyCompactionRoutingOverride, autoCompactionAbortResponse, compactionRoutingKeepsProviderIdentity } from "./compaction-routing";
+import { hasRemoteCompactionTrigger } from "./gpt-compaction-routing";
 import { applyMainHardLockFallbackOverride } from "./main-hard-lock-routing";
 import { rememberSessionInspectorIngress } from "../../session-inspector/request-log-hook";
 import { captureSessionProvenance, recordSessionSelection, requestTurnMetadata } from "./hard-lock-session-provenance";
@@ -312,10 +313,7 @@ export async function prepareResponsesRequest(
       effort: comboEffortRow.effort,
     };
   }
-  const isCompactionTrigger = body !== null && typeof body === "object" && !Array.isArray(body)
-    && Array.isArray((body as { input?: unknown }).input)
-    && ((body as { input: unknown[] }).input).some((item: unknown) =>
-      typeof item === "object" && item !== null && (item as { type?: string }).type === "compaction_trigger");
+  const isCompactionTrigger = hasRemoteCompactionTrigger(body);
   if (hardLockProvenance && !memoryModelApplies) {
     const refusal = await hardLockSideRerouteForResponses(req, config, options, body, hardLockProvenance);
     if (refusal) return refusal;

@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { chmodSync, closeSync, fsyncSync, mkdtempSync, openSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { transformManagedAgyTaskMcpServer } from "../agy-delegation/subagent-bridge";
 import { hardenSecretDir, hardenSecretPath } from "../lib/windows-secret-acl";
 import { isOcxRoutingMarkerLine } from "./injected-marker";
 import { ocxProviderTableIdentity } from "./inject/provider-table";
@@ -193,6 +194,8 @@ function capturedOcxProvider(value: unknown): Record<string, unknown> | null {
 /** Three-way restore: an edited preference stays; an edited routing field blocks hand-back. */
 export function restoreJournalConfigFields(current: string, original: string, journal: Ownership, recoverOwnedEdits = false): string | null {
   try {
+    // Consume the MCP marker before computing any neighboring table's source span.
+    current = transformManagedAgyTaskMcpServer(current, false);
     const defaults = transformManagedSubagentDefaults(current, null, journal.injectedSubagentDefaults);
     if (!defaults.ok) return null;
     current = defaults.content;

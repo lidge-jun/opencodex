@@ -367,7 +367,7 @@ export async function applyFinalRouteRequestNormalization(args: {
     } else if (isInjectionDebugEnabled() && collabSurface(parsed) !== null) {
       injectionDebugLog(`[opencodex] ${route.modelId}: collab surface=${collabSurface(parsed)}, guidance silent (effort=${parsed.options.reasoning ?? "unset"}, injectionModel=${config.injectionModel ?? "unset"})`);
     }
-    const agyGuidance = agySubagentDelegationGuidance(parsed, config);
+    const agyGuidance = await agySubagentDelegationGuidance(parsed, config);
     if (agyGuidance) injectDeveloperMessage(parsed, agyGuidance);
   }
 

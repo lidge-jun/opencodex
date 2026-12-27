@@ -383,8 +383,7 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
         expect(escapeRes.status).toBe(403);
       }
 
-      // Opt-out (agyDelegation.enabled: false) -> stock 403 agy_acp_interactive_only
-      adapterSpy.mockRestore();
+      // Opt-out must stop before transport, even with the legacy adapter opt-in.
       const disabledCfg = makeConfig(allowed, { agyDelegation: { enabled: false, allowedWorkspaces: [allowed] } });
       const optOutRes = await handleResponses(
         new Request("http://localhost/v1/responses", {
@@ -403,6 +402,7 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
       );
       expect(optOutRes.status).toBe(403);
       expect((await optOutRes.json() as { error?: { code?: string } }).error?.code).toBe("agy_acp_interactive_only");
+      expect(adapterSpy).not.toHaveBeenCalled();
       expect(calls).toHaveLength(2);
     } finally {
       adapterSpy.mockRestore();
@@ -485,6 +485,25 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
       );
       expect(comboRes.status).toBe(200);
       expect(calls[1]?.task).toBe("Combo delegated task");
+      const disabled = { ...cfg, agyDelegation: { ...cfg.agyDelegation, enabled: false } };
+      const blocked = await handleResponses(
+        new Request("http://localhost/v1/responses", {
+          method: "POST",
+          headers: spawnHeaders("sub-combo-disabled"),
+          body: JSON.stringify({
+            model: "combo/sub-mix",
+            stream: false,
+            metadata: { cwd: ws },
+            input: [{ role: "user", content: "Do not execute" }],
+          }),
+        }),
+        disabled,
+        { model: "", provider: "" },
+        { replayPrincipal: { clientPrincipalId: "u1" } },
+      );
+      expect(blocked.status).toBe(403);
+      expect(await blocked.json()).toMatchObject({ error: { code: "agy_delegation_disabled" } });
+      expect(calls).toHaveLength(2);
       expect(adapterSpy).not.toHaveBeenCalled();
     } finally {
       adapterSpy.mockRestore();

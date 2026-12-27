@@ -3,6 +3,7 @@ import { isCodexReasoningEffort } from "../../reasoning-effort";
 import { routeComboTargetModel } from "../../router";
 import type { ComboCodexAccountBinding } from "../../combos/target-provider";
 import { supportedLadderFor } from "../effort-policy";
+import { isAgyOrchestratorModel } from "../../agy-delegation/orchestrator-model";
 import type { OcxComboDefaultEffort, OcxConfig } from "../../types";
 
 export interface JevComboChoice {
@@ -75,7 +76,10 @@ export function jevChoiceEfforts(
   let quotaIdentity: JevCandidate["quotaIdentity"] = quotaSignals ? null : undefined;
   try {
     const route = routeComboTargetModel(config, target, codexAccountBinding);
-    ladder = supportedLadderFor({ provider: route.provider, modelId: route.modelId });
+    // Orchestrator has no ACP thought_level, even on a provider with a shared ladder.
+    ladder = route.provider.adapter === "agy-acp" && isAgyOrchestratorModel(route.modelId)
+      ? []
+      : supportedLadderFor({ provider: route.provider, modelId: route.modelId });
     if (quotaSignals) quotaIdentity = {
       provider: route.providerName, model: route.modelId,
       ...(route.codexAccountId !== undefined ? { codexAccountId: route.codexAccountId } : {}),

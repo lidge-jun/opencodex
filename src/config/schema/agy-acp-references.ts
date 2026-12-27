@@ -37,6 +37,7 @@ export interface ConfigLike {
   syncCodexSubagentDefaults?: unknown;
   compactionRouting?: unknown;
   shadowCallIntercept?: unknown;
+  agyDelegation?: unknown;
 }
 export interface AgyAcpConfigIssue { path: (string | number)[]; message: string }
 
@@ -230,7 +231,11 @@ export function agyAcpConfigIssues(config: ConfigLike): AgyAcpConfigIssue[] {
 
 /** Selectors the adapter refuses for unattended helpers and subagents. */
 export function agyAcpUnattendedTargetIssues(config: ConfigLike): AgyAcpConfigIssue[] {
-  return localAcpUnattendedTargetIssues(config, isAgyAcpProvider, AGY_LABEL, { allowSubagentTargets: true });
+  const allowManagedSubagentDefault = isRecord(config.agyDelegation) && config.agyDelegation.enabled === true;
+  return localAcpUnattendedTargetIssues(config, isAgyAcpProvider, AGY_LABEL, {
+    allowSubagentTargets: true,
+    allowManagedSubagentDefault,
+  });
 }
 
 /**
@@ -241,7 +246,7 @@ export function localAcpUnattendedTargetIssues(
   config: ConfigLike,
   isProvider: (name: string, provider: unknown) => boolean,
   label: string,
-  options?: { allowSubagentTargets?: boolean },
+  options?: { allowSubagentTargets?: boolean; allowManagedSubagentDefault?: boolean },
 ): AgyAcpConfigIssue[] {
   const issues: AgyAcpConfigIssue[] = [];
   if (!providerEntries(config).some(([name, provider]) => isProvider(name, provider))) return issues;
@@ -262,9 +267,9 @@ export function localAcpUnattendedTargetIssues(
     if (isRecord(config.subagentModelFallbackByModel)) {
       for (const [model, list] of Object.entries(config.subagentModelFallbackByModel)) checkList(list, ["subagentModelFallbackByModel", model]);
     }
-    if (config.syncCodexSubagentDefaults === true && selectsAcp(config.injectionModel)) {
-      issues.push({ path: ["injectionModel"], message: `The ${label} provider cannot be the managed subagent default: it serves interactive, user-directed turns only.` });
-    }
+  }
+  if (!options?.allowManagedSubagentDefault && config.syncCodexSubagentDefaults === true && selectsAcp(config.injectionModel)) {
+    issues.push({ path: ["injectionModel"], message: `The ${label} provider cannot be the managed subagent default: it serves interactive, user-directed turns only.` });
   }
   const compaction = config.compactionRouting;
   if (isRecord(compaction) && Array.isArray(compaction.triggers) && compaction.triggers.includes("auto") && selectsAcp(compaction.model)) {
