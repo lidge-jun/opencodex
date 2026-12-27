@@ -16,18 +16,20 @@ let failedStage = "";
 let cloneProbe: "path" | "fd" | "replaced" | null = null;
 let failedClone = "";
 let verifyOpen: ((path: string) => void) | undefined;
+let denyStagingRead = false;
 mock.module("node:fs", () => ({
   ...native,
   openSync: (...args: Parameters<typeof fs.openSync>) => {
-    if (verifyOpen && typeof args[1] === "number" && String(args[0]).endsWith(".tmp")) {
-      verifyOpen(String(args[0]));
+    if (typeof args[1] === "number" && String(args[0]).endsWith(".tmp")) {
+      if (denyStagingRead) throw Object.assign(new Error("no verification access"), { code: "EACCES" });
+      if (verifyOpen && native.lstatSync(args[0]).size > 0) verifyOpen(String(args[0]));
     }
     const descriptor = native.openSync(...args);
     descriptors.set(descriptor, String(args[0])); return descriptor;
   },
   fstatSync: (fd: number, options?: fs.StatOptions) => {
     const path = descriptors.get(fd);
-    if (cloneProbe === "fd" && path?.startsWith(target + ".ocx.") && path.endsWith(".tmp")) {
+    if (cloneProbe === "fd" && path?.startsWith(target + ".ocx.") && path.endsWith(".tmp") && native.fstatSync(fd).size > 0) {
       failedClone = path;
       cloneProbe = null;
       throw new Error("clone descriptor probe failed");
@@ -35,7 +37,7 @@ mock.module("node:fs", () => ({
     return native.fstatSync(fd, options);
   },
   lstatSync: (path: fs.PathLike, options?: fs.StatOptions) => {
-    if (cloneProbe && cloneProbe !== "fd" && String(path).startsWith(target + ".ocx.") && String(path).endsWith(".tmp")) {
+    if (cloneProbe && cloneProbe !== "fd" && String(path).startsWith(target + ".ocx.") && String(path).endsWith(".tmp") && native.lstatSync(path).size > 0) {
       failedClone = String(path);
       if (cloneProbe === "replaced") {
         native.unlinkSync(path);
@@ -44,7 +46,7 @@ mock.module("node:fs", () => ({
       cloneProbe = null;
       throw new Error("clone path probe failed");
     }
-    if (probeFailure && String(path).startsWith(target + ".ocx.") && (!failedStage || path === failedStage)) {
+    if (probeFailure && String(path).endsWith(".tmp.stage") && (!failedStage || path === failedStage)) {
       failedStage = String(path);
       if (probeFailure === "replaced") {
         native.unlinkSync(path);
@@ -348,6 +350,7 @@ test.skipIf(process.platform !== "darwin")("unavailable verification uses a fres
   if (!volumeClones()) return;
   for (const code of ["EACCES", "EPERM", "EMFILE", "ENFILE"]) {
     const writer = createAtomicSnapshotWriter();
+    target = home.path(code + ".json");
     let attempts = 0;
     let entry = "";
     verifyOpen = path => {
@@ -366,11 +369,17 @@ test.skipIf(process.platform !== "darwin")("unavailable verification uses a fres
         expect(native.readFileSync(entry, "utf8")).toBe(content);
         expect(attempts).toBe(code === "EMFILE" || code === "ENFILE" ? 2 : 1);
       }
-      verifyOpen = undefined;
       writer.reset();
       stagedBytes = 0;
-      writer.write(target, content);
-      expect(stagedBytes).toBeGreaterThan(0);
+      writer.write(target, content + "after reset");
+      const restarted = createAtomicSnapshotWriter();
+      try { restarted.write(target, content + "after restart"); }
+      finally { restarted.reset(); }
+      expect(native.readFileSync(target, "utf8")).toBe(content + "after restart");
+      expect(stagedBytes).toBe(0);
+      expect(native.readFileSync(entry, "utf8")).toBe(content);
+      expect(attempts).toBe(code === "EMFILE" || code === "ENFILE" ? 2 : 1);
+      expect(native.readdirSync(home.root).filter(name => name.startsWith(code + ".json.ocx."))).toHaveLength(1);
     } finally { verifyOpen = undefined; writer.reset(); }
   }
 });
@@ -431,4 +440,48 @@ test.skipIf(process.platform !== "darwin")("a verification refusal cannot redire
     expect(native.readFileSync(target, "utf8")).toBe("previous");
     expect(native.readFileSync(link, "utf8")).toBe("unrelated");
   } finally { verifyOpen = undefined; writer.reset(); }
+});
+
+test.skipIf(process.platform !== "darwin")("persistent read denial falls back before staging any quota bytes", () => {
+  if (!volumeClones()) return;
+  denyStagingRead = true;
+  verifyOpen = () => { throw Object.assign(new Error("denied"), { code: "EACCES" }); };
+  stagedBytes = 0;
+  try {
+    for (const value of ["a", "b"]) {
+      const writer = createAtomicSnapshotWriter();
+      const content = value.repeat(160 * 1024);
+      try { writer.write(target, content); }
+      finally { writer.reset(); }
+      expect(native.readFileSync(target, "utf8")).toBe(content);
+      expect(native.statSync(target).mode & 0o777).toBe(0o600);
+      expect(native.readdirSync(home.root).filter(name => name.includes(".ocx."))).toEqual([]);
+    }
+    expect(stagedBytes).toBe(0);
+  } finally { denyStagingRead = false; verifyOpen = undefined; }
+});
+
+test.skipIf(process.platform !== "darwin")("a possible sibling only vetoes cloning until a clean preflight", () => {
+  if (!volumeClones()) return;
+  const writer = createAtomicSnapshotWriter();
+  const unrelated = home.path("unrelated");
+  const sibling = target + ".ocx.123." + crypto.randomUUID() + ".tmp";
+  const clock = spyOn(performance, "now").mockReturnValue(0);
+  try {
+    native.writeFileSync(unrelated, "keep");
+    native.symlinkSync(unrelated, sibling);
+    stagedBytes = 0;
+    const content = "x".repeat(160 * 1024);
+    writer.write(target, content);
+    expect(native.lstatSync(sibling).isSymbolicLink()).toBe(true);
+    expect(native.readFileSync(unrelated, "utf8")).toBe("keep");
+    expect(native.readFileSync(target, "utf8")).toBe(content);
+    native.unlinkSync(sibling);
+    writer.write(target, content + "cooldown");
+    expect(stagedBytes).toBe(0);
+    clock.mockReturnValue(61_000);
+    writer.write(target, content + "resumed");
+    expect(stagedBytes).toBeGreaterThan(0);
+    expect(native.readFileSync(target, "utf8")).toBe(content + "resumed");
+  } finally { clock.mockRestore(); writer.reset(); }
 });

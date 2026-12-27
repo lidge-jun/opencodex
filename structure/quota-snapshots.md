@@ -94,7 +94,14 @@ falls back to a complete private write. Its temporary name is distinct from the 
 staging entry. Cleanup only removes a staging name matching the still-open descriptor.
 If identity cannot be confirmed, the empty entry may remain without blocking publication.
 Darwin tests probe the volume directly and require the native path when supported.
-A failed native clone backs off for one minute on the same target. No retry timer runs.
+Before starting a new staging descriptor, the writer looks for a possible clone
+left beside this resolved target, including after a quota reset or process restart.
+It inspects at most 1,024 directory entries. A matching name, an incomplete scan or
+a failed read-open probe on a disposable empty file selects ordinary writes before
+staging any history. The probe and the data-bearing inode are separate. A matching
+name never authorizes reading or removing the file. A busy directory or a concurrent
+writer can therefore temporarily prevent cloning. A failed preflight or native clone
+backs off for one minute on the same target. No retry timer runs.
 All full-write fallbacks use the ordinary sequence suffix, including during cooldown.
 This preserves the filename budget even when a symlink resolves to a long basename.
 
@@ -109,6 +116,7 @@ again. For an unchanged target it saves the current payload through the ordinary
 exclusive-create writer using a fresh name. It never publishes or removes the
 unverified clone. The writer uses ordinary saves until an explicit quota reset or
 process restart, even if the full write fails or a small snapshot intervenes.
+A new writer checks for the residual again before enabling clones.
 
 An initial descriptor metadata error allows one retry on that descriptor for cleanup
 only. Other open errors, failed metadata or identity checks and failed publication
@@ -118,9 +126,10 @@ timestamps again after the last destination validation callback.
 
 Each unverified clone can leave a private `.ocx.<pid>.<uuid>.tmp` sibling of up to
 4 MiB logical size. The open-denial and persistent descriptor-exhaustion fallback
-limits this case to one such clone per writer between resets. Residue can still
-accumulate across resets, restarts or other verification failures. Neither later
-saves nor a quota clear delete entries whose ownership could not be established.
+limits this case to one such clone per writer between resets. The directory check
+prevents another sequential writer from adding a clone while the entry is visible.
+It is not a cross-process lock. Already active writers, moved files or changed targets
+can leave more copies. Neither later saves nor a quota clear delete unverified entries.
 
 A reader always opens the last published snapshot. An exit before rename leaves the prior
 revision authoritative and a later exit leaves the new one. A private unpublished temp may

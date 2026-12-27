@@ -1,4 +1,5 @@
-import { closeSync, fchmodSync, fstatSync, ftruncateSync, lstatSync, openSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, ftruncateSync, lstatSync, openSync, opendirSync, unlinkSync, writeSync } from "node:fs";
+import { basename, dirname } from "node:path";
 
 // Darwin <sys/clonefile.h>. No native binding on other hosts or for small snapshots.
 function bindClone() {
@@ -8,6 +9,22 @@ function bindClone() {
   });
 }
 let library: ReturnType<typeof bindClone> | null | undefined;
+
+// A matching name can veto a new clone, never authorize opening or deleting an old one.
+// Only on cold staging. Bound directory work and prefer a full write if uncertain.
+function clearForCloning(target: string): boolean {
+  const directory = opendirSync(dirname(target));
+  const prefix = basename(target).normalize("NFC").toLowerCase() + ".ocx.";
+  try {
+    for (let i = 0; i < 1024; i++) {
+      const entry = directory.readSync();
+      if (!entry) return true;
+      const name = entry.name.normalize("NFC").toLowerCase();
+      if (name.startsWith(prefix) && /^\d+\.[0-9a-f-]{36}\.tmp$/.test(name.slice(prefix.length))) return false;
+    }
+    return false;
+  } finally { directory.closeSync(); }
+}
 
 /** One unnamed, private staging inode. Never trust or patch the published file. */
 export class SnapshotClone {
@@ -27,7 +44,13 @@ export class SnapshotClone {
     }
   }
 
-  private open(temp: string): number {
+  private defer(target: string): false {
+    this.reset();
+    this.retry = { target, after: performance.now() + 60_000 };
+    return false;
+  }
+
+  private open(temp: string, probe = false): number {
     const fd = openSync(temp, "wx+", 0o000);
     const unlinkOwned = () => {
       const file = fstatSync(fd, { bigint: true });
@@ -38,9 +61,18 @@ export class SnapshotClone {
       unlinkSync(temp);
     };
     try {
-      // A failed probe may leave an empty name. Retry cleanup only with fresh identity evidence.
+      if (probe) {
+        // Test read access on an empty file. This inode never holds history.
+        fchmodSync(fd, 0o600);
+        const check = openSync(temp, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        try {
+          const opened = fstatSync(check, { bigint: true });
+          const original = fstatSync(fd, { bigint: true });
+          if (opened.dev !== original.dev || opened.ino !== original.ino) throw new Error("snapshot probe changed");
+        } finally { closeSync(check); }
+      }
       unlinkOwned();
-      fchmodSync(fd, 0o600);
+      if (!probe) fchmodSync(fd, 0o600);
       return fd;
     } catch (error) {
       try { unlinkOwned(); } catch { /* already unlinked or identity still unverified */ }
@@ -59,8 +91,14 @@ export class SnapshotClone {
     if (!library) return false;
     try {
       this.target = target;
-      // Never let an occupied staging name block the ordinary exclusive full write.
-      const fd = this.fd ??= this.open(temp + ".stage");
+      if (this.fd === undefined) {
+        try {
+          if (!clearForCloning(target)) return this.defer(target);
+          closeSync(this.open(temp, true));
+        } catch { return this.defer(target); }
+        this.fd = this.open(temp + ".stage");
+      }
+      const fd = this.fd;
       const stat = fstatSync(fd);
       if (stat.nlink !== 0 || (stat.mode & 0o7777) !== 0o600 || !stat.isFile()
         || stat.uid !== process.geteuid!() || stat.size !== (this.bytes?.length ?? 0)) {
@@ -86,9 +124,7 @@ export class SnapshotClone {
       }
       // A transient resource failure and an unsupported volume both need a full write
       // now. Bound repeated staging work without disabling cloning for the entire run.
-      this.reset();
-      this.retry = { target, after: performance.now() + 60_000 };
-      return false;
+      return this.defer(target);
     } catch {
       // Never use a partially patched descriptor as the next base.
       this.reset();
