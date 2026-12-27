@@ -32573,7 +32573,9 @@
 1	a child that exits before any output is a non-retryable 502 naming the exit
 1	a child that exits before the turn is sent also names the exit
 1	a rejected effort is a 400 like any other option
+1	an abort while held output is released stops the rest
 1	an invalid-request rejection is a 400 and the turn is never resent
+1	held output is bounded by count and by size
 1	output that arrives before the turn/start result waits for it
 # codex-app-server turn options and tools
 1	forwards only options the protocol names

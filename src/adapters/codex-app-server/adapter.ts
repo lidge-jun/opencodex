@@ -12,6 +12,7 @@ import { debugProviderDiagnostic } from "../../lib/debug";
 import { SendBudgetExhaustedError } from "../../lib/upstream-retry";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig, OcxUsage } from "../../types";
 import type { IncomingMeta, ProviderAdapter } from "../base";
+import { retainedEventCodeUnits } from "../run-turn-queue";
 import {
   CODEX_APP_SERVER_INSTALL_HINT,
   readCodexAppServerExecutable,
@@ -61,6 +62,9 @@ export const CODEX_APP_SERVER_IDENTITY_URL = "https://developers.openai.com/code
 
 const DEFAULT_TURN_TIMEOUT_MS = 10 * 60 * 1000;
 const INTERRUPT_SETTLE_MS = 3_000;
+/** Output kept while turn/start is unanswered. The protocol sends none, so a small bound is enough. */
+export const MAX_HELD_OUTPUT_EVENTS = 1_024;
+export const MAX_HELD_OUTPUT_CODE_UNITS = 1024 * 1024;
 
 type ErrorEvent = Extract<AdapterEvent, { type: "error" }>;
 
@@ -299,8 +303,16 @@ export function createCodexAppServerAdapter(
     let accepted = false;
     let sawOutput = false;
     const heldOutput: AdapterEvent[] = [];
+    let heldCodeUnits = 0;
     const emitOutput = (event: AdapterEvent): void => {
       if (!accepted) {
+        if (settled) return;
+        heldCodeUnits += retainedEventCodeUnits(event);
+        if (heldOutput.length >= MAX_HELD_OUTPUT_EVENTS || heldCodeUnits > MAX_HELD_OUTPUT_CODE_UNITS) {
+          heldOutput.length = 0;
+          finish({ event: codexAppServerFailure("codex_app_server_protocol", "too much output before the turn was accepted") });
+          return;
+        }
         heldOutput.push(event);
         return;
       }
@@ -313,7 +325,11 @@ export function createCodexAppServerAdapter(
       accepted = true;
       // A response held for a start failure can be committed now.
       emit({ type: "heartbeat", preflightReady: true });
-      for (const event of heldOutput.splice(0)) emitOutput(event);
+      for (const event of heldOutput.splice(0)) {
+        // The consumer can abort from inside its callback.
+        if (cancelling || settled) return;
+        emitOutput(event);
+      }
     };
     let outcome: { event?: AdapterEvent; error?: unknown } | undefined;
     let resolveTurn!: () => void;
@@ -366,7 +382,13 @@ export function createCodexAppServerAdapter(
         const completedId = typeof params.turn.id === "string" ? params.turn.id : undefined;
         if (turnId && completedId && completedId !== turnId) return;
         // A turn that ended was accepted, even if its turn/start result has not been read yet.
+        const alreadyCancelling = cancelling;
         acceptTurn({ turn: params.turn });
+        if (cancelling && !alreadyCancelling) {
+          // The consumer aborted while held output was released, so nothing may follow it.
+          finish({});
+          return;
+        }
         const status = params.turn.status;
         if (status === "completed") {
           finish({ event: { type: "done", ...(lastUsage ? { usage: lastUsage } : {}) } });

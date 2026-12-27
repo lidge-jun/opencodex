@@ -51,8 +51,9 @@ never reads, mutates, or falls back into `~/.codex` or OpenCodex's `openai-codex
 ## Native Turn Input, Options and Limits
 
 `src/adapters/codex-app-server/input.ts` builds the chronological `UserInput[]` and the options of
-`turn/start`. Everything it refuses is refused before a child process starts, with fixed wording that
-names no path, URL or payload.
+`turn/start`. `buildCodexTurnPlan` checks the whole request before a child process starts. Two later
+checks need the running child: the selected model's input support and the exact frame size. Every
+refusal uses fixed wording that names no path, URL or payload.
 
 | Input | Sent as | Limit |
 | --- | --- | --- |
@@ -69,11 +70,13 @@ names no path, URL or payload.
   mentions, video and documents. `src/adapters/codex-app-server/raw-media.ts` reads the original Chat
   or Responses body, because the parsers drop some of these blocks before the adapter sees them.
 - The CLI accepts media its model cannot read and replaces it with a text note. A turn with media
-  therefore reads `model/list` first and is refused with 400 `unsupported_input_modality` when the
-  model's `inputModalities` lack it. The CLI treats an unlisted model as reading images and not audio,
-  and so does this check. A listed model without declared modalities accepts no media, and a list that
-  is malformed or longer than four pages ends the turn with 502. `detail: "low"` gets the same replacement, so it is left out and the image is
-  sent at the default detail.
+  therefore reads `model/list` after the child starts and before `thread/start`, and is refused with 400
+  `unsupported_input_modality` when the model's `inputModalities` lack it. A listed model without declared
+  modalities accepts no media. The CLI treats an unlisted model as reading images and not audio, and so
+  does this check, also when the CLI has no `model/list` method. Pages are read until the model is found.
+  A malformed page, or a further page after four without the model, ends the turn with 502.
+- The CLI replaces an image with `detail: "low"` in the same way, so that hint is left out and the image
+  is sent at the default detail.
 - Client tools, hosted declarations included, are refused with 400 `unsupported_capability` unless
   `tool_choice` is `none`, in which case they are not sent. A compaction summary is exempt because it
   never runs them.
@@ -87,14 +90,19 @@ names no path, URL or payload.
   and must leave a 64 KiB margin. After `thread/start`, the exact line is measured with the real id
   before anything is written. Either refusal is a 400, and the second also removes the child and its
   workspace.
-- An app-server that rejects `turn/start` with `-32602` or `-32600` while media or options were sent
-  answers 400 (`unsupported_input_modality` or `unsupported_capability`). One that exits before any
-  output answers 502 naming the exit code. Output that arrives before the `turn/start` result is held
-  until the turn is accepted. Neither is retried, and the turn is never resent without
-  the input or option.
-- `src/server/responses/codex-app-server-refusal.ts` gives these refusals their HTTP status. It checks
-  the input before dispatch, then holds the response for up to 30 seconds until the adapter reports
-  that the turn was accepted. Later errors are delivered in-stream.
+- An app-server that rejects `turn/start` with `-32602` or `-32600` while media or options (the
+  reasoning effort included) were sent is a 400 (`unsupported_input_modality` or `unsupported_capability`). One that exits before any output is a
+  502 naming the exit code. Output that arrives before the `turn/start` result is held until the turn is
+  accepted, up to 1,024 events or 1,048,576 characters, and more is a 502. None of these is retried,
+  and the turn is never resent without the input or option.
+- `src/server/responses/codex-app-server-refusal.ts` gives three error codes an HTTP status:
+  `unsupported_input_modality` and `unsupported_capability` (400) and `codex_app_server_protocol` (502).
+  Input is checked before dispatch, so its 400 is always the response status. For one of these codes
+  after dispatch, it depends on whether the response is already committed. A streaming response is
+  committed with 200 when the turn is accepted, or after 30 seconds without acceptance. Before that
+  point the code's status is the response status, and later the error arrives in-stream. A buffered
+  request answers with the status whenever no output came before the error. Every other adapter error,
+  such as sign-in, quota, timeout or a CLI that cannot start, keeps the shared adapter error delivery.
 - The registry declares `text` and `image` input, so images skip the vision description step. Audio
   depends on the model, so it is accepted and not advertised.
 

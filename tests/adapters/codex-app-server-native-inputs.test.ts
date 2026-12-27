@@ -9,7 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMeta } from "../../src/adapters/base";
-import { createCodexAppServerAdapter } from "../../src/adapters/codex-app-server/adapter";
+import { MAX_HELD_OUTPUT_CODE_UNITS, MAX_HELD_OUTPUT_EVENTS, createCodexAppServerAdapter } from "../../src/adapters/codex-app-server/adapter";
 import {
   CODEX_THREAD_ID_PLACEHOLDER_BYTES,
   MAX_CODEX_AUDIO_BYTES,
@@ -153,7 +153,10 @@ createInterface({ input: process.stdin }).on("line", line => {
   else if (msg.method === "skills/list") send({ id: msg.id, result: { data: [] } });
   else if (msg.method === "model/list") send(${listed});
   else if (msg.method === "thread/start") send({ id: msg.id, result: { thread: { id: threadId } } });
-  else if (msg.method === "turn/start") {
+  else if (msg.method === "turn/interrupt") {
+    send({ id: msg.id, result: {} });
+    send({ method: "turn/completed", params: { threadId, turn: { id: "trn_1", status: "interrupted", error: null, items: [] } } });
+  } else if (msg.method === "turn/start") {
     appendFileSync(${JSON.stringify(lines)}, line + "\\n");
     ${onTurn ?? complete}
   }
@@ -173,7 +176,12 @@ createInterface({ input: process.stdin }).on("line", line => {
   };
 }
 
-async function runAdapter(server: FakeServer, parsed: OcxParsedRequest, meta: Partial<IncomingMeta> = {}): Promise<AdapterEvent[]> {
+async function runAdapter(
+  server: FakeServer,
+  parsed: OcxParsedRequest,
+  meta: Partial<IncomingMeta> = {},
+  onEvent: (event: AdapterEvent) => void = () => {},
+): Promise<AdapterEvent[]> {
   const events: AdapterEvent[] = [];
   const adapter = createCodexAppServerAdapter(provider, {
     configDir,
@@ -187,6 +195,7 @@ async function runAdapter(server: FakeServer, parsed: OcxParsedRequest, meta: Pa
   await adapter.runTurn!(parsed, incoming(meta), event => {
     // A heartbeat only says the turn was accepted.
     if (event.type !== "heartbeat") events.push(event);
+    onEvent(event);
   });
   return events;
 }
@@ -897,6 +906,44 @@ describe("codex-app-server rejects native input it does not know", () => {
       const events = await runAdapter(endedFirst, withImage());
       expect(events.map(event => event.type)).toEqual(["text_delta", last]);
       expect(events[0]).toEqual({ type: "text_delta", text: "early" });
+    }
+  });
+
+  test("an abort while held output is released stops the rest", async () => {
+    // Held output is released by the turn/start result, or by a turn that ends before it.
+    for (const release of [
+      'send({ id: msg.id, result: { turn: { id: "trn_1", status: "inProgress", error: null, items: [] } } });',
+      ...["completed", "failed"].map(status =>
+        `send({ method: "turn/completed", params: { threadId, turn: { id: "trn_1", status: "${status}", error: null, items: [] } } });`),
+    ]) {
+      const server = fakeServer(`
+        for (const delta of ["one", "two"]) send({ method: "item/agentMessage/delta", params: { threadId, turnId: "trn_1", itemId: "i1", delta } });
+        ${release}`);
+      const controller = new AbortController();
+      const events = await runAdapter(server, withImage(), { abortSignal: controller.signal }, event => {
+        if (event.type === "text_delta") controller.abort();
+      });
+      expect(events).toEqual([{ type: "text_delta", text: "one" }]);
+      expect(readdirSync(join(root, "workspaces"))).toEqual([]);
+      expect(() => process.kill(Number(readFileSync(join(root, "spawned"), "utf8")), 0)).toThrow();
+    }
+  });
+
+  test("held output is bounded by count and by size", async () => {
+    const accept = 'send({ id: msg.id, result: { turn: { id: "trn_1", status: "inProgress", error: null, items: [] } } });'
+      + 'send({ method: "turn/completed", params: { threadId, turn: { id: "trn_1", status: "completed", error: null, items: [] } } });';
+    const burst = (count: number, size: number) => fakeServer(`
+      for (let i = 0; i < ${count}; i++) send({ method: "item/agentMessage/delta", params: { threadId, turnId: "trn_1", itemId: "i1", delta: "x".repeat(${size}) } });
+      ${accept}`);
+    for (const [count, size] of [[MAX_HELD_OUTPUT_EVENTS, 1], [1, MAX_HELD_OUTPUT_CODE_UNITS]] as const) {
+      const events = await runAdapter(burst(count, size), request("hi"));
+      expect(events).toHaveLength(count + 1);
+      expect(events.at(-1)).toEqual({ type: "done" });
+    }
+    for (const [count, size] of [[MAX_HELD_OUTPUT_EVENTS + 1, 1], [1, MAX_HELD_OUTPUT_CODE_UNITS + 1]] as const) {
+      const events = await runAdapter(burst(count, size), request("hi"));
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ type: "error", status: 502, code: "codex_app_server_protocol", retryable: false });
     }
   });
 
