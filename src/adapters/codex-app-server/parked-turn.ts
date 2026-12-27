@@ -5,7 +5,9 @@ import { retainedEventCodeUnits } from "../run-turn-queue";
 import type { CodexAppServerClient } from "./client";
 import { admitToolCall, externalCallId, type DynamicTools, type PendingRpcCall } from "./dynamic-tools";
 import { MAX_APP_SERVER_FRAME_BYTES, type RpcId } from "./protocol";
-import { codexAppServerFailure, invalidRequest, type createTurnOutput } from "./turn-output";
+import {
+  codexAppServerFailure, invalidRequest, MAX_HELD_OUTPUT_CODE_UNITS, MAX_HELD_OUTPUT_EVENTS, type createTurnOutput,
+} from "./turn-output";
 
 export const PARK_TTL_MS = 150_000;
 const MAX_PARKED = 16;
@@ -88,8 +90,8 @@ export class CodexTurn {
   private readonly pendingRpcIds = new Set<RpcId>();
   private readonly pendingCallIds = new Set<string>();
   private bufferedTerminal?: { kind: "completed" | "error"; payload: Terminal };
-  private readonly claimOutput: AdapterEvent[] = [];
-  private claimOutputUnits = 0;
+  private readonly pendingOutput: { afterCalls: number; event: AdapterEvent }[] = [];
+  private pendingOutputUnits = 0;
   private readonly turnEventQueue: TurnEvent[] = [];
   private dispatching = false;
   private active?: Sink;
@@ -201,12 +203,14 @@ export class CodexTurn {
         }
         return this.close(false, event.payload);
       case "Output":
-        if (this.state === "claiming") {
-          // A fast peer may answer before the last stdin write callback. Preserve its deltas,
-          // but never commit the response until every result has cleared the pipe.
-          this.claimOutputUnits += retainedEventCodeUnits(event.event);
-          if (this.claimOutput.length >= 1_024 || this.claimOutputUnits > 1024 * 1024) return this.close(true, protocolFailure());
-          this.claimOutput.push(event.event);
+        if (this.state === "claiming" || this.state === "parked" || this.active?.sealed) {
+          // No writable sink between the producer's EOF and confirmation of all result writes.
+          // Keep deltas in arrival order, subject to the same bounds as pre-acceptance output.
+          this.pendingOutputUnits += retainedEventCodeUnits(event.event);
+          if (this.pendingOutput.length >= MAX_HELD_OUTPUT_EVENTS || this.pendingOutputUnits > MAX_HELD_OUTPUT_CODE_UNITS) {
+            return this.close(true, protocolFailure());
+          }
+          this.pendingOutput.push({ afterCalls: this.queuedCalls.size, event: event.event });
         } else if (this.active && !this.active.sealed) {
           this.active.emit(event.event);
         }
@@ -294,13 +298,24 @@ export class CodexTurn {
 
   private afterWrites(): void {
     this.state = "resuming";
-    this.claimOutputUnits = 0;
-    for (const event of this.claimOutput.splice(0)) this.active!.emit(event);
-    if (this.queuedCalls.size) {
-      const calls = [...this.queuedCalls];
-      this.queuedCalls.clear();
-      for (const [id, call] of calls) this.surface(id, call);
-    } else if (this.bufferedTerminal) {
+    // Calls and deltas retain their relative order, even when the peer interleaved them.
+    const calls = [...this.queuedCalls];
+    this.queuedCalls.clear();
+    let cursor = 0;
+    const promoteUntil = (count: number) => {
+      while (cursor < count) {
+        const [id, call] = calls[cursor++]!;
+        this.surface(id, call);
+      }
+    };
+    this.pendingOutputUnits = 0;
+    for (const { afterCalls, event } of this.pendingOutput.splice(0)) {
+      promoteUntil(afterCalls);
+      this.active!.emit(event);
+    }
+    promoteUntil(calls.length);
+    if (calls.length) return;
+    if (this.bufferedTerminal) {
       this.close(false, this.bufferedTerminal.payload);
     } else {
       this.active!.emit({ type: "heartbeat", preflightReady: true });

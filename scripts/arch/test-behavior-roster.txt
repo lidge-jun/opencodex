@@ -32692,6 +32692,8 @@
 1	a non-retrying error terminates only its own turn during streaming or parking
 1	admits an owned function catalog and refuses missing or revoked ownership
 1	admits reentrant stdout while claiming, then routes active stdout to the next response
+1	all JSON argument shapes honor the serialized UTF-8 size limit
+1	an early completion cannot settle an unrelated or unidentified dynamic turn
 1	bounds late calls at 32 and closes on overflow
 1	cancellation before body delivery interrupts instead of parking, even after producer EOF
 1	checks every call before admission, keeps RPC ids private and rejects reserved declarations
@@ -32705,6 +32707,7 @@
 1	promotes queued calls before buffered completion and reparks for a second resume
 1	requires explicit CLI isolation before turn/start, including on an older CLI
 1	restarts the 150 second timer after promotion and ignores the old response signal
+1	retains text and reasoning across delivery and parking through promotion and terminal
 1	validates inline images before consuming a claim and sends exact contentItems to the original RPC
 # codex-app-server input limits
 1	accepts each raster type by its magic bytes and normalizes the declared type

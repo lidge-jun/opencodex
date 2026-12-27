@@ -131,10 +131,10 @@ export function admitToolCall(
 ): PendingRpcCall | undefined {
   if (!isRecord(params) || params.threadId !== threadId || params.turnId !== turnId || params.namespace != null
     || typeof params.callId !== "string" || !params.callId.trim() || !validName(params.tool)
-    || !declaredToolNames.has(params.tool) || !isRecord(params.arguments)) return;
+    || !declaredToolNames.has(params.tool) || !Object.hasOwn(params, "arguments")) return;
   try {
     const args = JSON.stringify(params.arguments);
-    if (Buffer.byteLength(args) > 256 * 1024) return;
+    if (args === undefined || Buffer.byteLength(args) > 256 * 1024) return;
     return { rpcId, callId: params.callId, name: params.tool, args };
   } catch {
     return;

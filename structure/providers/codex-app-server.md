@@ -124,7 +124,8 @@ EOF before the 150-second park begins. Cancellation before delivery interrupts t
 
 Only the exact set of outstanding results can claim a parked turn once. The original RPCs receive
 `inputText` and validated inline `inputImage` parts. Each write must finish before the resume commits. Up to 32 late calls wait separately and take
-priority over a buffered terminal. Each promoted batch goes through delivery and parking again.
+priority over a buffered terminal. Text and reasoning retain their order relative to those calls,
+bounded to 1,024 events and 1,048,576 code units. Each promoted batch goes through delivery and parking again.
 Otherwise the resume streams the remaining output. A failed write, overflow, timeout, cancellation
 or shutdown interrupts the turn, reaps its process tree and removes its workspace.
 

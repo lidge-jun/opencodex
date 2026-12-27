@@ -9,10 +9,10 @@
  *   internal error text never reach the client.
  */
 import {
-  codexAppServerFailure, createTurnOutput, invalidRequest, isRecord,
+  codexAppServerFailure, createTurnOutput, invalidRequest, isRecord, MAX_HELD_OUTPUT_EVENTS, MAX_HELD_OUTPUT_CODE_UNITS,
   type CodexAppServerFailureCode, type ErrorEvent,
 } from "./turn-output";
-export { codexAppServerFailure, type CodexAppServerFailureCode } from "./turn-output";
+
 import { CodexTurn, parkedTurns } from "./parked-turn";
 import { SendBudgetExhaustedError } from "../../lib/upstream-retry";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../types";
@@ -63,9 +63,7 @@ export const CODEX_APP_SERVER_IDENTITY_URL = "https://developers.openai.com/code
 
 const DEFAULT_TURN_TIMEOUT_MS = 10 * 60 * 1000;
 const INTERRUPT_SETTLE_MS = 3_000;
-/** Output kept while turn/start is unanswered. The protocol sends none, so a small bound is enough. */
-export const MAX_HELD_OUTPUT_EVENTS = 1_024;
-export const MAX_HELD_OUTPUT_CODE_UNITS = 1024 * 1024;
+export { codexAppServerFailure, MAX_HELD_OUTPUT_CODE_UNITS, MAX_HELD_OUTPUT_EVENTS, type CodexAppServerFailureCode } from "./turn-output";
 
 /**
  * An app-server that predates a native input or turn option rejects `turn/start` as invalid. The
@@ -241,6 +239,7 @@ export function createCodexAppServerAdapter(
     const readOutput = createTurnOutput();
     // Output waits for the turn/start result, so a rejection is always the first thing reported.
     let accepted = false;
+    let earlyTerminal: { id: string; event: AdapterEvent } | undefined;
     let sawOutput = false;
     const heldOutput: AdapterEvent[] = [];
     let heldCodeUnits = 0;
@@ -308,7 +307,7 @@ export function createCodexAppServerAdapter(
     };
 
     const unsubscribeNotify = client.onNotification((method, params) => {
-      if (settled || !threadId) return;
+      if (settled || !threadId || !turnStarted) return;
       if (!turnId && isRecord(params) && params.threadId === threadId) {
         if (typeof params.turnId === "string" && params.turnId) {
           turnId = params.turnId;
@@ -323,6 +322,13 @@ export function createCodexAppServerAdapter(
       const event = readOutput(method, params, threadId, turnId);
       if (!event) return;
       if (event.type === "done" || event.type === "error") {
+        // An isolated thread requires the authoritative turn/start result. A completion
+        // alone cannot establish which turn may receive later tool results.
+        if (tools && !accepted && !cancelling && isRecord(params)) {
+          const id = isRecord(params.turn) ? params.turn.id : params.turnId;
+          if (typeof id === "string" && id.trim()) earlyTerminal = { id, event };
+          return;
+        }
         if (isRecord(params)) acceptTurn({ turn: params.turn });
         finish(cancelling ? {} : { event });
       } else if (!cancelling) {
@@ -448,6 +454,10 @@ export function createCodexAppServerAdapter(
             onResult: result => {
               acceptTurn(result);
               if (!tools || !accepted || settled || cancelling || !threadId || !turnId) return;
+              if (earlyTerminal?.id === turnId) {
+                finish({ event: earlyTerminal.event });
+                return;
+              }
               // Transfer the listeners synchronously, before the next line in this stdout chunk.
               unsubscribeNotify();
               unsubscribeDisconnect();

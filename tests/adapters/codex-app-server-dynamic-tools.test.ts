@@ -63,7 +63,7 @@ const refused = (events: AdapterEvent[]) => expect(events).toMatchObject([
 ]);
 
 /** Real stdio framing, with a controllable peer so one stdout chunk and a late chunk never race. */
-function peer(initial: unknown[] = [call(1)], isolation: unknown = true) {
+function peer(initial: unknown[] = [call(1)], isolation: unknown = true, beforeStart: unknown[] = []) {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const child = Object.assign(new EventEmitter(), { stdin, stdout, stderr: new PassThrough() });
@@ -77,7 +77,7 @@ function peer(initial: unknown[] = [call(1)], isolation: unknown = true) {
     const { id, method } = frame;
     if (!method) return onResult(id);
     if (method === "initialized") return;
-    if (method === "turn/start") return send({ id, result: { turn: { id: "turn" } } }, ...initial);
+    if (method === "turn/start") return send(...beforeStart, { id, result: { turn: { id: "turn" } } }, ...initial);
     if (method === "thread/start" && isolation === "reject") return send({ id, error: { code: -32602 } });
     const result = method === "thread/start"
       ? { thread: { id: "thread" }, ...(isolation === "missing" ? {} : { isolatedDynamicTools: isolation }) }
@@ -408,6 +408,48 @@ describe("codex-app-server dynamic tools", () => {
     for (const receipt of receipts) receipt(true);
     expect(children.slice(0, 16).every(child => child.interrupts().length === 0)).toBe(true);
     expect(children[16]!.interrupts()).toHaveLength(1);
+  });
+
+  test("all JSON argument shapes honor the serialized UTF-8 size limit", async () => {
+    const args = [null, false, 42, "word", [1, "two"], "x".repeat(256 * 1024 - 2)];
+    const child = peer([...args.map((value, i) => call(i + 1, { arguments: value })),
+      call(10, { arguments: "x".repeat(256 * 1024 - 1) })]);
+    const events = await child.run();
+    expect(events.flatMap(event => event.type === "tool_call_delta" ? [event.arguments] : []))
+      .toEqual(args.map(value => JSON.stringify(value)));
+    expect(child.results()).toEqual([{ id: 10, result: { errorMessage: "rejected_tool_call", success: false } }]);
+  });
+
+  test("an early completion cannot settle an unrelated or unidentified dynamic turn", async () => {
+    const early = [undefined, "", "foreign"].map(id => ({
+      method: "turn/completed", params: { threadId: "thread", turn: { id, status: "completed" } },
+    }));
+    const child = peer([call(1)], true, early);
+    const ids = idsOf(await child.run());
+    expect(ids).toHaveLength(1);
+    child.send(terminal());
+    expect(await child.run(request(lifetime, ids))).toEqual([{ type: "done" }]);
+    const valid = peer([], true, [terminal()]);
+    expect(await valid.run()).toEqual([{ type: "done" }]);
+  });
+
+  test("retains text and reasoning across delivery and parking through promotion and terminal", async () => {
+    const child = peer();
+    let deliver!: (delivered: boolean) => void;
+    const first = idsOf(await child.run(undefined, { onToolResponse: (_, done) => { deliver = done; } }));
+    const params = { threadId: "thread", turnId: "turn", itemId: "m" };
+    child.send({ method: "item/agentMessage/delta", params: { ...params, delta: "late text" } });
+    deliver(true);
+    child.send({ method: "item/reasoning/textDelta", params: { ...params, delta: "late reasoning" } }, call(2),
+      { method: "item/agentMessage/delta", params: { ...params, delta: "after call" } });
+    const next = await child.run(request(lifetime, first));
+    expect(next.at(-2)).toEqual({ type: "text_delta", text: "after call" });
+    expect(next.slice(0, 2)).toEqual([{ type: "text_delta", text: "late text" }, { type: "thinking_delta", thinking: "late reasoning" }]);
+    expect(idsOf(next)).toHaveLength(1);
+    child.send({ method: "item/agentMessage/delta", params: { ...params, delta: "final" } },
+      { method: "item/completed", params: { ...params, item: { id: "m", type: "agentMessage", text: "late textfinal" } } },
+      terminal());
+    expect(await child.run(request(lifetime, idsOf(next)))).toEqual([{ type: "text_delta", text: "final" }, { type: "done" }]);
   });
 
   test("global cap refuses a seventeenth park without eviction and shutdown awaits all reaps", async () => {

@@ -3,6 +3,10 @@ import type { AdapterEvent, OcxUsage } from "../../types";
 import type { CodexInputRefusalCode } from "./media";
 import { mapNotificationToAdapterEvent, parseCompletedAgentMessage, parseTokenUsageNotification } from "./protocol";
 
+/** Bound each interval without a writable sink, during startup and between tool responses. */
+export const MAX_HELD_OUTPUT_EVENTS = 1_024;
+export const MAX_HELD_OUTPUT_CODE_UNITS = 1024 * 1024;
+
 export type ErrorEvent = Extract<AdapterEvent, { type: "error" }>;
 
 export type CodexAppServerFailureCode =
@@ -93,7 +97,7 @@ export function createTurnOutput() {
     }
     if (method === "turn/completed" && isRecord(params) && params.threadId === threadId && isRecord(params.turn)) {
       const completedId = typeof params.turn.id === "string" ? params.turn.id : undefined;
-      if (turnId && completedId !== turnId) return;
+      if (!completedId?.trim() || (turnId && completedId !== turnId)) return;
       const status = params.turn.status;
       if (status === "completed") {
         return { type: "done", ...(lastUsage ? { usage: lastUsage } : {}) };
