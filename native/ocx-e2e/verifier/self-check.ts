@@ -31,6 +31,9 @@ import { createSseSpecParser, parseSseBytes, parseSseText } from "./sse-spec-par
 import { M1_SCENARIOS, type RunsJsonlRow, type ScenarioTrace } from "./types";
 import { assertWave2Checks } from "./wave2-self-check";
 
+/** Passed on to the runs below, for systems without network namespaces. */
+const OPEN_EGRESS = process.argv.includes("--allow-open-egress") ? ["--allow-open-egress"] : [];
+
 function assertSseSpecParser(): void {
   // 1. Mixed CR, LF, CRLF, split CRLF, UTF-8 multibyte + non-BMP split across 1-2 byte chunks,
   //    leading BOM, colonless fields, max-1 leading space removal, spaceless data:{...}, comments.
@@ -1418,6 +1421,7 @@ async function assertRustStaleBinaryRejected(tmpDir: string): Promise<void> {
       outJsonl,
       "--run-id",
       "self-check-rust-stale",
+      ...OPEN_EGRESS,
     ],
     {
       cwd: REPO_ROOT,
@@ -1457,6 +1461,7 @@ async function assertTsVsTsDeterminism(tmpDir: string): Promise<void> {
       outJsonl,
       "--run-id",
       "self-check-ts-vs-ts",
+      ...OPEN_EGRESS,
     ],
     {
       cwd: REPO_ROOT,

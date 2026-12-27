@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { repoRoot } from "../helpers/repo-root";
 
 /**
- * The harness judges the engines from outside, so its schemas and loader must not import the engine.
+ * The harness judges the engines from outside, so its schemas, loader and runner must not import the engine.
  * The shared walker in tests/helpers/import-graph.ts skips type imports, which would still tie the
  * harness to engine types. This scan includes them and reads each file twice, as written and without
  * comments, so a comment inside an import cannot hide it. A commented-out import fails too.
@@ -13,6 +13,8 @@ import { repoRoot } from "../helpers/repo-root";
 const HARNESS = "native/ocx-e2e/";
 const ENTRYPOINT = "native/ocx-e2e/compare/load.ts";
 const SCHEMA = "native/ocx-e2e/schema";
+const DRIVE = "native/ocx-e2e/drive";
+const RUNNER = "native/ocx-e2e/verifier/engine-runner.ts";
 
 function violationsFrom(root: string, entrypoints: readonly string[]): { violations: string[]; visited: string[] } {
   const violations: string[] = [];
@@ -36,7 +38,7 @@ function violationsFrom(root: string, entrypoints: readonly string[]): { violati
       for (const match of source.matchAll(/(["'`])([^"'`\n.][^"'`\n]*\.\.\/[^"'`\n]*)\1/g)) specs.add(match[2]!);
     }
     for (const spec of specs) {
-      if (spec === "zod" || spec.startsWith("node:")) continue;
+      if (spec === "zod" || spec === "bun:ffi" || spec.startsWith("node:")) continue;
       const target = spec.startsWith(".") ? resolve(root, dirname(file), spec) : null;
       const found = target && [target, target + ".ts", join(target, "index.ts")].find((path) => /\.[a-z]+$/.test(path) && existsSync(path));
       const path = found ? relative(root, found).replaceAll("\\", "/") : null;
@@ -63,12 +65,13 @@ function violationsOf(loader: string): string[] {
 }
 
 describe("parity harness imports", () => {
-  test("the schemas and the loader reach nothing outside the harness", () => {
-    const schemas = readdirSync(join(repoRoot(), SCHEMA), { recursive: true, encoding: "utf8" })
-      .filter((name) => name.endsWith(".ts")).map((name) => SCHEMA + "/" + name.replaceAll("\\", "/"));
-    const { violations, visited } = violationsFrom(repoRoot(), [ENTRYPOINT, ...schemas]);
+  test("the schemas, the loader and the runner reach nothing outside the harness", () => {
+    const modules = [SCHEMA, DRIVE].flatMap((folder) => readdirSync(join(repoRoot(), folder), { recursive: true, encoding: "utf8" })
+      .filter((name) => name.endsWith(".ts")).map((name) => folder + "/" + name.replaceAll("\\", "/")));
+    const { violations, visited } = violationsFrom(repoRoot(), [ENTRYPOINT, RUNNER, ...modules]);
     expect(violations).toEqual([]);
     expect(visited).toContain("native/ocx-e2e/verifier/types.ts");
+    expect(visited).toContain(DRIVE + "/supervisor.ts");
     for (const name of ["case", "common", "index", "ledger", "record", "strict-json", "vector"]) {
       expect(visited).toContain(SCHEMA + "/" + name + ".ts");
     }

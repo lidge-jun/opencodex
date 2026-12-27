@@ -1,3 +1,7 @@
+import type { CustomCaReport } from "../drive/custom-ca";
+import type { EgressReport } from "../drive/network";
+import type { TeardownReport } from "../drive/protocol";
+
 export type ScenarioId =
   | "R01"
   | "R02"
@@ -274,4 +278,13 @@ export interface RunsJsonlRow {
   verdict: VerdictState;
   command: string | null;
   evidence: string | null;
+  /** Whether the engines were cut off from the network, and how each engine ended. */
+  isolation?: RunIsolation;
+}
+
+export interface RunIsolation {
+  egress: EgressReport;
+  customCa: CustomCaReport;
+  /** One entry per engine start, in order. */
+  teardowns: ({ engine: EngineKind } & TeardownReport)[];
 }

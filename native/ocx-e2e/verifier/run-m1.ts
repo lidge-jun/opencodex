@@ -2,6 +2,9 @@ import { createHash } from "node:crypto";
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, relative, resolve } from "node:path";
+import { checkCustomCa } from "../drive/custom-ca";
+import { stopAfter } from "../drive/launch";
+import { checkEgress, hasOnlyLoopback, namespaceUnavailableReason, runInNamespace } from "../drive/network";
 import { compareTraces, validateScenarioInvariants } from "./comparator";
 import { R09_DECLARED_PROJECTION } from "./wave2-cooldown";
 import {
@@ -16,6 +19,7 @@ import {
 import {
   M1_SCENARIOS,
   type EngineKind,
+  type RunIsolation,
   type RunsJsonlRow,
   type ScenarioId,
   type ScenarioTrace,
@@ -25,11 +29,13 @@ import {
 const DEFAULT_UPSTREAM_SCRIPT = "native/ocx-e2e/upstream/server.ts";
 const UPSTREAM_DIR_REL = "native/ocx-e2e/upstream";
 const VERIFIER_DIR_REL = "native/ocx-e2e/verifier";
+const DRIVE_DIR_REL = "native/ocx-e2e/drive";
 const KNOWN_CLI_FLAGS = new Set([
   "--engine-a",
   "--engine-b",
   "--rust-bin",
   "--allow-stale-rust-bin",
+  "--allow-open-egress",
   "--upstream-script",
   "--upstream-cmd",
   "--upstream-url",
@@ -45,6 +51,8 @@ export interface CliArgs {
   engineB: EngineKind;
   rustBin?: string;
   allowStaleRustBin: boolean;
+  /** Run without a network namespace, so the engines can reach the public network. */
+  allowOpenEgress: boolean;
   upstreamScript?: string;
   upstreamCmd?: string;
   upstreamUrl?: string;
@@ -98,6 +106,7 @@ export function parseCliArgs(argv: string[]): CliArgs {
   let engineB: EngineKind = "ts";
   let rustBin: string | undefined;
   let allowStaleRustBin = false;
+  let allowOpenEgress = false;
   let upstreamScript: string | undefined;
   let upstreamCmd: string | undefined;
   let upstreamUrl: string | undefined;
@@ -118,6 +127,8 @@ export function parseCliArgs(argv: string[]): CliArgs {
       i++;
     } else if (arg === "--allow-stale-rust-bin") {
       allowStaleRustBin = true;
+    } else if (arg === "--allow-open-egress") {
+      allowOpenEgress = true;
     } else if (arg === "--upstream-script") {
       upstreamScript = requireOperand(argv, i, "--upstream-script");
       i++;
@@ -138,7 +149,7 @@ export function parseCliArgs(argv: string[]): CliArgs {
       i++;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: bun native/ocx-e2e/verifier/run-m1.ts --engine-a ts --engine-b ts|rust [--rust-bin <path>] [--upstream-script <path>|--upstream-cmd <cmd>|--upstream-url <url>] [--out-jsonl <path>] [--cases R01,R02,...] [--run-id <id>]",
+        "Usage: bun native/ocx-e2e/verifier/run-m1.ts --engine-a ts --engine-b ts|rust [--rust-bin <path>] [--allow-stale-rust-bin] [--allow-open-egress] [--upstream-script <path>|--upstream-cmd <cmd>|--upstream-url <url>] [--out-jsonl <path>] [--cases R01,R02,...] [--run-id <id>]",
       );
       process.exit(0);
     } else {
@@ -158,6 +169,7 @@ export function parseCliArgs(argv: string[]): CliArgs {
     engineB,
     rustBin,
     allowStaleRustBin,
+    allowOpenEgress,
     upstreamScript,
     upstreamCmd,
     upstreamUrl,
@@ -235,7 +247,7 @@ function hashFiles(relPaths: string[]): string | null {
 }
 
 export function computeHarnessHash(): string {
-  return hashFiles(listTsFilesSorted(VERIFIER_DIR_REL)) ?? createHash("sha256").digest("hex").slice(0, 16);
+  return hashFiles([...listTsFilesSorted(DRIVE_DIR_REL), ...listTsFilesSorted(VERIFIER_DIR_REL)]) ?? createHash("sha256").digest("hex").slice(0, 16);
 }
 
 type ResolvedUpstreamSource =
@@ -349,6 +361,7 @@ async function runEngineSuite(
   engineOptions: Omit<EngineLaunchOptions, "upstreamBaseUrl">,
   upstreamBaseUrl: string,
   cases: ScenarioId[],
+  teardowns: RunIsolation["teardowns"],
   provenanceCheck?: { candidateSha: string | null; allowStale: boolean },
 ): Promise<{
   traces: Map<ScenarioId, ScenarioTrace>;
@@ -368,6 +381,7 @@ async function runEngineSuite(
       // R10 runs alone and reads back the secret-bearing p3 it adds.
       ...(sessionCases.includes("R10") ? { configVariant: "r10-dashboard" as const } : {}),
     });
+    let failure: unknown;
     try {
       if (engineOptions.kind === "rust") {
         buildSha = engine.buildSha;
@@ -388,19 +402,31 @@ async function runEngineSuite(
         const trace = await executeScenario(engine, upstreamBaseUrl, scenario);
         traces.set(scenario, trace);
       }
+    } catch (err) {
+      failure = err;
+      throw err;
     } finally {
-      await engine.stop();
+      const report = await stopAfter(engine.stop, failure);
+      if (report) teardowns.push({ engine: engineOptions.kind, ...report });
     }
   }
 
   return { traces, buildSha, buildDirty, staleReason: null };
 }
 
-function writeJsonlRows(outPath: string, rows: RunsJsonlRow[]): void {
+function writeJsonlRows(outPath: string, rows: RunsJsonlRow[], isolation?: RunIsolation): void {
   const abs = resolve(REPO_ROOT, outPath);
   mkdirSync(dirname(abs), { recursive: true });
-  const lines = rows.map((r) => JSON.stringify(r)).join("\n") + "\n";
+  const lines = rows.map((r) => JSON.stringify(isolation ? { ...r, isolation } : r)).join("\n") + "\n";
   appendFileSync(abs, lines, "utf8");
+}
+
+function printIsolation({ egress, customCa }: RunIsolation): void {
+  const network = egress.blocked
+    ? `blocked by a network namespace (${egress.probes.map((probe) => `${probe.target}: ${probe.outcome}`).join(", ")})`
+    : `OPEN (${egress.reason ?? "the probes were not refused"})`;
+  console.log(`Public network: ${network}`);
+  console.log(`Custom certificate authority: ${customCa.available ? `trusted through ${customCa.variable}` : `unavailable (${customCa.reason})`}`);
 }
 
 function printSummaryTable(args: CliArgs, rows: RunsJsonlRow[]): void {
@@ -540,7 +566,12 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
       upstreamOpts.upstreamScript = upstreamSource.script;
     }
 
+    const isolation: RunIsolation = { egress: await checkEgress(), customCa: await checkCustomCa(), teardowns: [] };
+    printIsolation(isolation);
+    const { allowOpenEgress } = args;
+
     const upstream = await startUpstream(upstreamOpts);
+    let failure: unknown;
     try {
       let rustBuildSha: string | null = null;
       let rustBuildDirty: boolean | null = null;
@@ -552,12 +583,14 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
           kind: "rust",
           upstreamBaseUrl: upstream.baseUrl,
           rustBin: stagedRustBin,
+          allowOpenEgress,
         });
         try {
           rustBuildSha = probeEngine.buildSha;
           rustBuildDirty = probeEngine.buildDirty;
         } finally {
-          await probeEngine.stop();
+          const report = await probeEngine.stop();
+          if (report) isolation.teardowns.push({ engine: "rust", ...report });
         }
         const prov = evaluateRustProvenance({
           buildSha: rustBuildSha,
@@ -589,16 +622,17 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
             command: args.rawCommand,
             evidence: `STALE rust binary: ${prov.reason}`,
           }));
-          if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
+          if (args.outJsonl) writeJsonlRows(args.outJsonl, rows, isolation);
           printSummaryTable(args, rows);
           return { exitCode: 3, rows };
         }
       }
 
       const suiteA = await runEngineSuite(
-        { kind: args.engineA, rustBin: stagedRustBin ?? undefined },
+        { kind: args.engineA, rustBin: stagedRustBin ?? undefined, allowOpenEgress },
         upstream.baseUrl,
         args.cases,
+        isolation.teardowns,
         { candidateSha: headSha, allowStale: args.allowStaleRustBin },
       );
       if (suiteA.staleReason) {
@@ -625,14 +659,15 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
           command: args.rawCommand,
           evidence: `STALE rust binary: ${suiteA.staleReason}`,
         }));
-        if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
+        if (args.outJsonl) writeJsonlRows(args.outJsonl, rows, isolation);
         printSummaryTable(args, rows);
         return { exitCode: 3, rows };
       }
       const suiteB = await runEngineSuite(
-        { kind: args.engineB, rustBin: stagedRustBin ?? undefined },
+        { kind: args.engineB, rustBin: stagedRustBin ?? undefined, allowOpenEgress },
         upstream.baseUrl,
         args.cases,
+        isolation.teardowns,
         { candidateSha: headSha, allowStale: args.allowStaleRustBin },
       );
       if (suiteB.staleReason) {
@@ -659,7 +694,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
           command: args.rawCommand,
           evidence: `STALE rust binary: ${suiteB.staleReason}`,
         }));
-        if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
+        if (args.outJsonl) writeJsonlRows(args.outJsonl, rows, isolation);
         printSummaryTable(args, rows);
         return { exitCode: 3, rows };
       }
@@ -721,11 +756,14 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
         });
       }
 
-      if (args.outJsonl) writeJsonlRows(args.outJsonl, rows);
+      if (args.outJsonl) writeJsonlRows(args.outJsonl, rows, isolation);
       printSummaryTable(args, rows);
       return { exitCode: anyFail ? 1 : 0, rows };
+    } catch (err) {
+      failure = err;
+      throw err;
     } finally {
-      await upstream.stop();
+      await stopAfter(upstream.stop, failure);
     }
   } finally {
     if (stagedRustDir) {
@@ -737,6 +775,14 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
 if (import.meta.main) {
   try {
     const cliArgs = parseCliArgs(process.argv.slice(2));
+    if (!cliArgs.allowOpenEgress && !hasOnlyLoopback()) {
+      if (cliArgs.upstreamUrl) {
+        throw new Error("--upstream-url names a server outside the run's network namespace. Let the run start the upstream, or pass --allow-open-egress");
+      }
+      const reason = namespaceUnavailableReason();
+      if (reason !== null) throw new Error(`Cannot block the public network: ${reason}. Pass --allow-open-egress to run without the block`);
+      process.exit(await runInNamespace(import.meta.path, process.argv.slice(2)));
+    }
     const { exitCode } = await runM1(cliArgs);
     process.exit(exitCode);
   } catch (err) {

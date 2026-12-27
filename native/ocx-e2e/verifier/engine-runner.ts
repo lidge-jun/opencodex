@@ -1,10 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
-import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { assertSafePort, buildIsolatedEnv, createIsolatedHomes, LIVE_PORT } from "../drive/guards";
+import { assertCleanTeardown, launchIsolated, stopAfter, type IsolatedProcess } from "../drive/launch";
+import { assertEgressBlocked } from "../drive/network";
+import type { ProcessExit, TeardownReport } from "../drive/protocol";
 import { normalizeMediaType } from "./comparator";
 import { createSseSpecParser } from "./sse-spec-parser";
 import { collectDashboardProbe, R10_SECRET_SENTINELS } from "./wave2-dashboard";
@@ -21,22 +24,12 @@ import type {
   UsageTotalsSnapshot,
 } from "./types";
 
-const PROXY_ENV_KEYS = [
-  "HTTP_PROXY",
-  "HTTPS_PROXY",
-  "ALL_PROXY",
-  "NO_PROXY",
-  "http_proxy",
-  "https_proxy",
-  "all_proxy",
-  "no_proxy",
-] as const;
-
 export const REPO_ROOT = resolve(dirname(import.meta.path), "..", "..", "..");
 
 export interface UpstreamHandle {
   baseUrl: string;
-  stop: () => Promise<void>;
+  /** Rejects when a process ignored SIGTERM or ended early. undefined when the harness did not start the upstream. */
+  stop: () => Promise<TeardownReport | undefined>;
 }
 
 export interface EngineHandle {
@@ -47,7 +40,8 @@ export interface EngineHandle {
   homeDir: string;
   buildSha: string | null;
   buildDirty: boolean | null;
-  stop: () => Promise<void>;
+  /** Rejects when a process of the engine ignored SIGTERM, or when the engine ended before this call. */
+  stop: () => Promise<TeardownReport | undefined>;
 }
 
 export interface UpstreamLaunchOptions {
@@ -61,6 +55,14 @@ export interface EngineLaunchOptions {
   upstreamBaseUrl: string;
   rustBin?: string;
   startupTimeoutMs?: number;
+  /** How long the engine may take to end after SIGTERM. */
+  graceMs?: number;
+  /** The port to listen on. Without it the engine gets a free one. The user's own port is refused. */
+  port?: number;
+  /** Where the engine's temporary homes are created: the system's temporary folder or a folder inside it. */
+  homesParent?: string;
+  /** Start the engine even though it could reach the public network. */
+  allowOpenEgress?: boolean;
   /** "r10-dashboard" adds the secret-bearing provider p3 that R10 reads back through the dashboard. */
   configVariant?: EngineConfigVariant;
 }
@@ -81,30 +83,10 @@ export function allocateLoopbackPort(): Promise<number> {
       const port = addr.port;
       srv.close((err) => {
         if (err) reject(err);
-        else resolvePort(port);
+        else resolvePort(port === LIVE_PORT ? allocateLoopbackPort() : port);
       });
     });
   });
-}
-
-/**
- * How a child finds the user's own service manager and unit files despite an isolated HOME. With an
- * installed opencodex service there, the TypeScript engine refuses its startup sync and never gets ready.
- */
-const HOST_SESSION_ENV_KEYS = ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] as const;
-
-export function cleanChildEnv(extra: Record<string, string>): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (v === undefined) continue;
-    if ((PROXY_ENV_KEYS as readonly string[]).includes(k)) continue;
-    if (k === "OPENCODEX_HOME" || k === "OPENCODEX_ADMIN_AUTH_TOKEN" || k === "CODEX_HOME") continue;
-    if ((HOST_SESSION_ENV_KEYS as readonly string[]).includes(k)) continue;
-    env[k] = v;
-  }
-  // The TypeScript engine starts a Bun child that can outlive it. That child would write its transpiler cache
-  // into the temporary home while stop() removes it, and the removal would fail. A new home has no cache to use.
-  return { ...env, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0", ...extra };
 }
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
@@ -131,6 +113,7 @@ export function validateLoopbackUpstreamUrl(rawUrl: string): string {
       `Upstream fixture URL must target loopback (127.0.0.1, localhost, or [::1]), got ${JSON.stringify(rawUrl)}`,
     );
   }
+  assertSafePort(Number(parsed.port || 80));
   return rawUrl.replace(/\/+$/, "");
 }
 
@@ -237,24 +220,26 @@ export function httpRequestJson(
   });
 }
 
-async function waitForProcessExit(proc: ReturnType<typeof Bun.spawn>, graceMs = 3_000): Promise<void> {
+/** Ends the process tree and removes its files, also when the teardown fails. */
+async function stopIsolated(label: string, proc: IsolatedProcess, root: string): Promise<TeardownReport> {
   try {
-    proc.kill("SIGTERM");
-  } catch {
-    return;
+    const report = await proc.stop();
+    assertCleanTeardown(label, report);
+    return report;
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
-  const exited = await Promise.race([
-    proc.exited.then(() => true),
-    new Promise<boolean>((r) => setTimeout(() => r(false), graceMs)),
-  ]);
-  if (!exited) {
+}
+
+/** Stops a process that never became ready. An early exit is already part of that failure and is not reported twice. */
+async function abandonIsolated(label: string, proc: IsolatedProcess, root: string, failure: unknown): Promise<void> {
+  await stopAfter(async () => {
     try {
-      proc.kill("SIGKILL");
-    } catch {
-      /* ignore */
+      assertCleanTeardown(label, { ...(await proc.stop()), exitedBeforeStop: false });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
-    await proc.exited.catch(() => undefined);
-  }
+  }, failure);
 }
 
 async function assertNotListening(baseUrl: string, timeoutMs = 2_000): Promise<void> {
@@ -294,25 +279,30 @@ export async function startUpstream(options: UpstreamLaunchOptions): Promise<Ups
 
   let argv: string[];
   if (options.upstreamCmd) {
-    argv = ["sh", "-lc", options.upstreamCmd];
+    // Not a login shell: that would read profile files, which can export the user's secrets.
+    argv = ["sh", "-c", options.upstreamCmd];
   } else if (options.upstreamScript) {
     const scriptPath = resolve(REPO_ROOT, options.upstreamScript);
     if (!existsSync(scriptPath)) {
       throw new Error(`Upstream script does not exist: ${scriptPath}`);
     }
-    argv = [process.execPath, scriptPath, "--port", "0"];
+    argv = [process.execPath, "--no-env-file", scriptPath, "--port", "0"];
   } else {
     throw new Error("One of --upstream-url, --upstream-script, or --upstream-cmd is required");
   }
 
-  const proc = Bun.spawn(argv, {
-    cwd: REPO_ROOT,
-    env: cleanChildEnv({}),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const homes = createIsolatedHomes("ocx-e2e-upstream");
+  let proc: IsolatedProcess;
+  try {
+    proc = await launchIsolated({ argv, cwd: REPO_ROOT, env: buildIsolatedEnv(homes), listenPort: null });
+  } catch (err) {
+    rmSync(homes.root, { recursive: true, force: true });
+    throw err;
+  }
 
   const stderrChunks: string[] = [];
+  // The supervisor keeps the pipes open after the fixture ends. Stopping it then lets the reads below finish.
+  proc.exited.then(() => proc.stop()).catch(() => undefined);
   const stderrReader = proc.stderr.getReader();
   const stderrDecoder = new TextDecoder();
   (async () => {
@@ -384,15 +374,16 @@ export async function startUpstream(options: UpstreamLaunchOptions): Promise<Ups
       throw new Error(`Upstream health check failed: HTTP ${health.status}`);
     }
   } catch (err) {
-    await waitForProcessExit(proc);
+    await abandonIsolated("The upstream fixture", proc, homes.root, err);
     throw err;
   }
 
   return {
     baseUrl,
     stop: async () => {
-      await waitForProcessExit(proc);
+      const report = await stopIsolated("The upstream fixture", proc, homes.root);
       await assertNotListening(baseUrl);
+      return report;
     },
   };
 }
@@ -402,6 +393,7 @@ export function buildIsolatedConfig(
   upstreamBaseUrl: string,
   variant?: EngineConfigVariant,
 ): Record<string, unknown> {
+  assertSafePort(port);
   const config: Record<string, unknown> & { providers: Record<string, unknown> } = {
     hostname: "127.0.0.1",
     port,
@@ -484,47 +476,41 @@ export function formatEngineStartupLogs(logs: StartupLogs, adminToken: string): 
 }
 
 export async function startEngine(options: EngineLaunchOptions): Promise<EngineHandle> {
-  const adminToken = createEngineAdminToken();
-  const port = await allocateLoopbackPort();
-  const baseUrl = `http://127.0.0.1:${port}`;
-  const rootDir = mkdtempSync(join(tmpdir(), `ocx-e2e-${options.kind}-`));
-  const ocxHome = join(rootDir, "ocx-home");
-  const fakeHome = join(rootDir, "home");
-  const codexHome = join(rootDir, "codex-home");
-  mkdirSync(ocxHome, { recursive: true, mode: 0o700 });
-  mkdirSync(fakeHome, { recursive: true, mode: 0o700 });
-  mkdirSync(codexHome, { recursive: true, mode: 0o700 });
-
-  const config = buildIsolatedConfig(port, options.upstreamBaseUrl, options.configVariant);
-  writeFileSync(join(ocxHome, "config.json"), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-
-  let argv: string[];
+  if (options.port !== undefined) assertSafePort(options.port);
+  let command: string[];
   if (options.kind === "ts") {
-    argv = [process.execPath, "run", "src/cli/index.ts", "start", "--port", String(port)];
+    command = [process.execPath, "--no-env-file", "run", "src/cli/index.ts", "start"];
   } else {
     if (!options.rustBin || !existsSync(options.rustBin)) {
-      rmSync(rootDir, { recursive: true, force: true });
       throw new Error(`BLOCKED: rust binary not found at ${options.rustBin ?? "<unset>"}`);
     }
-    argv = [options.rustBin, "--port", String(port)];
+    command = [options.rustBin];
   }
-
-  const proc = Bun.spawn(argv, {
-    cwd: REPO_ROOT,
-    env: cleanChildEnv({
-      HOME: fakeHome,
-      OPENCODEX_HOME: ocxHome,
-      CODEX_HOME: codexHome,
-      OPENCODEX_ADMIN_AUTH_TOKEN: adminToken,
-      OCX_TELEMETRY: "0",
-      NO_COLOR: "1",
-      // Usage day windows follow the local zone in TS and UTC in Rust; pin both so a
-      // run's /api/usage windows do not depend on the host machine's zone.
-      TZ: "UTC",
-    }),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const label = `The ${options.kind} engine`;
+  const adminToken = createEngineAdminToken();
+  const homes = createIsolatedHomes(`ocx-e2e-${options.kind}`, options.homesParent);
+  let port: number;
+  let proc: IsolatedProcess;
+  try {
+    if (!options.allowOpenEgress) await assertEgressBlocked();
+    port = options.port ?? (await allocateLoopbackPort());
+    const config = buildIsolatedConfig(port, options.upstreamBaseUrl, options.configVariant);
+    // The TypeScript engine otherwise sets up the local Codex before it is ready. For that it takes locks in
+    // /tmp/opencodex-runtime-v1-<uid>, a fixed path that the user's own OpenCodex shares.
+    if (options.kind === "ts") config.clientIntegrations = { codex: false };
+    writeFileSync(join(homes.ocxHome, "config.json"), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+    proc = await launchIsolated({
+      argv: [...command, "--port", String(port)],
+      cwd: REPO_ROOT,
+      env: buildIsolatedEnv(homes, { OPENCODEX_ADMIN_AUTH_TOKEN: adminToken }),
+      listenPort: port,
+      graceMs: options.graceMs,
+    });
+  } catch (err) {
+    rmSync(homes.root, { recursive: true, force: true });
+    throw err;
+  }
+  const baseUrl = `http://127.0.0.1:${port}`;
 
   const logs: StartupLogs = { stdout: [], stderr: [] };
   const startupLogs = () => formatEngineStartupLogs(logs, adminToken);
@@ -548,23 +534,21 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
 
   const startupTimeoutMs = options.startupTimeoutMs ?? 45_000;
   const deadline = Date.now() + startupTimeoutMs;
-  let exitedEarly = false;
-  let exitCode: number | null = null;
-  void proc.exited.then((code) => {
-    exitedEarly = true;
-    exitCode = code;
-  });
+  const early: { exit: ProcessExit | null } = { exit: null };
+  // The promise rejects when the supervisor is lost. stop() reports that.
+  void proc.exited.then((exit) => { early.exit = exit; }, () => undefined);
 
   let healthOk = false;
   let readyOk = false;
   let buildSha: string | null = null;
   let buildDirty: boolean | null = null;
   while (Date.now() < deadline) {
-    if (exitedEarly) {
-      rmSync(rootDir, { recursive: true, force: true });
-      throw new Error(
-        `${options.kind} engine exited early (code=${exitCode}) before /readyz.\n${startupLogs()}`,
+    if (early.exit) {
+      const failure = new Error(
+        `${options.kind} engine exited early (code=${early.exit.code}, signal=${early.exit.signal}) before /readyz.\n${startupLogs()}`,
       );
+      await abandonIsolated(label, proc, homes.root, failure);
+      throw failure;
     }
     try {
       if (!healthOk) {
@@ -601,11 +585,11 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
   }
 
   if (!healthOk || !readyOk) {
-    await waitForProcessExit(proc);
-    rmSync(rootDir, { recursive: true, force: true });
-    throw new Error(
+    const failure = new Error(
       `${options.kind} engine did not become ready (healthOk=${healthOk}, readyOk=${readyOk}) within ${startupTimeoutMs}ms.\n${startupLogs()}`,
     );
+    await abandonIsolated(label, proc, homes.root, failure);
+    throw failure;
   }
 
   return {
@@ -613,13 +597,10 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
     port,
     baseUrl,
     adminToken,
-    homeDir: rootDir,
+    homeDir: homes.root,
     buildSha,
     buildDirty,
-    stop: async () => {
-      await waitForProcessExit(proc);
-      rmSync(rootDir, { recursive: true, force: true });
-    },
+    stop: () => stopIsolated(label, proc, homes.root),
   };
 }
 
