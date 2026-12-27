@@ -1,6 +1,7 @@
 import { useCallback, useId, useState } from "react";
 import { useDataSurface } from "../../data-surface";
 import { DataSurfaceSkeleton } from "../../components/data-surface";
+import { StatusPill, type StatusPillTone } from "../../components/shared/StatusPill";
 import { useT, type TKey } from "../../i18n/shared";
 import { Notice } from "../../ui";
 import {
@@ -22,10 +23,10 @@ import {
  */
 
 /** Badge per state, in the words of the buttons next to it rather than the file tabs' "Applied". */
-const BADGE: Record<GatewayClientState, { key: TKey; className: string }> = {
-  connected: { key: "gatewayClients.connected", className: "badge badge-green" },
-  disconnected: { key: "gatewayClients.notConnected", className: "badge badge-muted" },
-  drifted: { key: "integrations.state.stale", className: "badge badge-amber" },
+const BADGE: Record<GatewayClientState, { key: TKey; tone: StatusPillTone }> = {
+  connected: { key: "gatewayClients.connected", tone: "ok" },
+  disconnected: { key: "gatewayClients.notConnected", tone: "muted" },
+  drifted: { key: "integrations.state.stale", tone: "warn" },
 };
 
 const OVERRIDE_KEYS: Record<GatewayOverrideCode, TKey> = {
@@ -122,7 +123,9 @@ function GatewayClientCard({
     <div className="cursor-card" data-gateway-client={client.id}>
       <h4>
         {client.label}{" "}
-        <span className={badge.className} data-gateway-state={client.state}>{t(badge.key)}</span>
+        <StatusPill surface="legacy" tone={badge.tone} dataAttrs={{ "data-gateway-state": client.state }}>
+          {t(badge.key)}
+        </StatusPill>
       </h4>
 
       {client.overrides.map(override => (
@@ -162,13 +165,20 @@ function GatewayClientCard({
       )}
 
       <div className="row">
-        <button type="button" className="btn btn-primary btn-sm" disabled={pending !== null} onClick={() => void run("connect")}>
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          disabled={pending !== null}
+          aria-label={`${client.label} — ${t(pending === "connect" ? "gatewayClients.working" : "gatewayClients.connect")}`}
+          onClick={() => void run("connect")}
+        >
           {t(pending === "connect" ? "gatewayClients.working" : "gatewayClients.connect")}
         </button>
         <button
           type="button"
           className="btn btn-ghost btn-sm"
           disabled={pending !== null || client.state === "disconnected"}
+          aria-label={`${client.label} — ${t(pending === "disconnect" ? "gatewayClients.working" : "gatewayClients.disconnect")}`}
           onClick={() => void run("disconnect")}
         >
           {t(pending === "disconnect" ? "gatewayClients.working" : "gatewayClients.disconnect")}

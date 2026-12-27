@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useRef } from "react";
 import { useT } from "../i18n/shared";
+import { useManagedDialog } from "./shared/use-managed-dialog";
 
 export function RemoveComboDialog({
   model,
@@ -12,11 +13,9 @@ export function RemoveComboDialog({
 }) {
   const t = useT();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
+  useManagedDialog(dialogRef, cancelRef);
 
   const handleCancel = useCallback((e: React.SyntheticEvent) => {
     e.preventDefault();
@@ -37,7 +36,7 @@ export function RemoveComboDialog({
         </h3>
         <p className="muted pwi-remove-confirm-desc">{t("cws.removeConfirmDesc")}</p>
         <div className="pwi-remove-confirm-actions">
-          <button type="button" className="btn btn-ghost" onClick={onCancel}>{t("common.cancel")}</button>
+          <button ref={cancelRef} type="button" className="btn btn-ghost" onClick={onCancel}>{t("common.cancel")}</button>
           <button type="button" className="btn pwi-remove-confirm-danger" onClick={onConfirm}>{t("common.remove")}</button>
         </div>
       </div>
@@ -54,11 +53,9 @@ export function UnsavedLeaveDialog({
 }) {
   const t = useT();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const keepRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
+  useManagedDialog(dialogRef, keepRef);
 
   const handleCancel = useCallback((e: React.SyntheticEvent) => {
     e.preventDefault();
@@ -78,6 +75,7 @@ export function UnsavedLeaveDialog({
         <p className="muted pwi-json-unsaved-desc">{t("cws.unsavedDesc")}</p>
         <div className="pwi-json-unsaved-actions">
           <button
+            ref={keepRef}
             type="button"
             className="btn btn-ghost"
             data-testid="cwi-unsaved-keep"

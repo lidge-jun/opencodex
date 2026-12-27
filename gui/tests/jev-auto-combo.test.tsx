@@ -86,11 +86,11 @@ test.each([
     return;
   }
   const entries = () => [...dialog.querySelectorAll<HTMLElement>(".cwi-target-entry")];
-  const down = entries()[0]!.querySelector<HTMLButtonElement>('[aria-label="Move down"]')!;
+  const down = entries()[0]!.querySelector<HTMLButtonElement>('[aria-label^="Move down"]')!;
   down.focus();
   await act(async () => { down.click(); });
   expect(entries()[1]!.contains(document.activeElement)).toBe(true);
-  await act(async () => { entries()[1]!.querySelector<HTMLButtonElement>('[aria-label="Move up"]')!.click(); });
+  await act(async () => { entries()[1]!.querySelector<HTMLButtonElement>('[aria-label^="Move up"]')!.click(); });
   await act(async () => { consent.click(); });
   expect(preview.textContent).not.toContain("Paid API calls need permission");
   const sameModel = [...dialog.querySelectorAll<HTMLButtonElement>("[role=switch]")]
@@ -448,7 +448,7 @@ test("configured JEV deep-link opens the shared editable Combo modal and submits
   await chooseOption(selects(targetRows[3]!)[0]!, "anthropic");
   expect(selectValue(selects(targetRows[3]!)[1]!)).toBe("claude-sonnet-5");
 
-  const removeButtons = host.querySelectorAll<HTMLButtonElement>('button[aria-label="Remove"]');
+  const removeButtons = host.querySelectorAll<HTMLButtonElement>('button[aria-label^="Remove"]');
   await act(async () => { removeButtons[2]!.click(); });
   targetRows = host.querySelectorAll<HTMLElement>(".cwi-target-row");
   expect(targetRows).toHaveLength(3);

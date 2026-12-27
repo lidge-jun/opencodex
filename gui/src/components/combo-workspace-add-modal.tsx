@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { useManagedDialog } from "./shared/use-managed-dialog";
 import {
   type ComboItem,
   type ProviderQuotaStates,
@@ -76,10 +77,9 @@ export function AddComboModal({
     || (!!draft.alias?.trim() && existingAliases.includes(draft.alias.trim()))
   );
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
+  const idInputRef = useRef<HTMLInputElement>(null);
+
+  useManagedDialog(dialogRef, idInputRef);
 
   const requestClose = useCallback(() => {
     if (!busy) onClose();
@@ -147,6 +147,7 @@ export function AddComboModal({
           <div className="cwi-field">
             <label htmlFor="cwi-new-id">{t("cws.field.id")}</label>
             <input
+              ref={idInputRef}
               id="cwi-new-id"
               className="input mono"
               value={draft.id}

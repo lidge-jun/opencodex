@@ -3,6 +3,7 @@ import WorkflowBudgetPanel from "../components/WorkflowBudgetPanel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { readJsonOrThrow } from "../fetch-json";
 import { Notice } from "../ui";
+import { RetryNotice } from "../components/shared/FeedbackBanner";
 import { useT } from "../i18n/shared";
 import SubagentsWorkspace, { FEATURED_MAX } from "../components/subagents-workspace/SubagentsWorkspace";
 import { readSessionListCache, writeSessionListCache } from "../session-list-cache";
@@ -373,12 +374,7 @@ export default function Subagents({ apiBase }: { apiBase: string }) {
 
   if (state.kind === "failed-cold") {
     const reason = state.error instanceof Error ? state.error.message : t("sub.loadFail");
-    return (
-      <>
-        <Notice tone="err">{reason}</Notice>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => load()}>{t("common.retry")}</button>
-      </>
-    );
+    return <RetryNotice message={reason} onRetry={() => load()} inline={false} />;
   }
 
   const firstOption = delegation.available.find(option => option.namespaced === delegation.model);
@@ -404,11 +400,16 @@ export default function Subagents({ apiBase }: { apiBase: string }) {
       {status && <Notice tone={ok ? "ok" : "err"}>{status}</Notice>}
       {state.showError && <Notice tone="err">{t("sub.loadFail")}</Notice>}
       {fallbackError && (
-        <Notice tone="err">
-          {t("sub.fallbackLabel")}: {t("sub.loadFail")}
-          {fallbackError !== t("sub.loadFail") && <> {fallbackError}</>}
-          <button type="button" className="btn btn-ghost btn-sm" disabled={fallbackLoading} onClick={() => { setFallbackLoading(true); void loadFallback(); }}>{t("common.retry")}</button>
-        </Notice>
+        <RetryNotice
+          message={
+            <>
+              {t("sub.fallbackLabel")}: {t("sub.loadFail")}
+              {fallbackError !== t("sub.loadFail") && <> {fallbackError}</>}
+            </>
+          }
+          retryDisabled={fallbackLoading}
+          onRetry={() => { setFallbackLoading(true); void loadFallback(); }}
+        />
       )}
       <SubagentsWorkspace
         available={available}

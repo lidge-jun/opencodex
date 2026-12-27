@@ -250,9 +250,14 @@ export function DetailPanel({
         )}
         <h2 tabIndex={-1} className={`combos-workspace-detail-title${isCreate && !draft.id.trim() ? " combos-workspace-detail-title--label" : ""}`}>{headerModel}</h2>
         {!isCreate && (
-          <button type="button" className="chip cwi-copy-chip" onClick={() => { void copyModel(); }} title={t("cws.copyModel")}>
-            {copied ? t("cws.copied") : t("cws.copyModel")}
-          </button>
+          <>
+            <button type="button" className="chip cwi-copy-chip" onClick={() => { void copyModel(); }} title={t("cws.copyModel")}>
+              {copied ? t("cws.copied") : t("cws.copyModel")}
+            </button>
+            <span className="sr-only" role="status" aria-live="polite">
+              {copied ? t("cws.copied") : ""}
+            </span>
+          </>
         )}
         <div className="combos-workspace-detail-actions">
           {!isCreate && onRequestRemove && (

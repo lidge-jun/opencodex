@@ -5,6 +5,7 @@ import { freshQuotaReportsFromResponse } from "../../provider-workspace/report";
 import { buildQuotaSummary } from "../../quota-summary";
 import type { ComboWorkspaceProps } from "../combo-workspace-types";
 import { comboDraftErrorText } from "../combo-workspace-utils";
+import { RetryNotice } from "../shared/FeedbackBanner";
 import { ComboSuggestions } from "./ComboSuggestions";
 import { useSuggestionExclusions } from "./use-suggestion-exclusions";
 
@@ -65,10 +66,12 @@ function ActiveWorkspaceSuggestions(props: Props) {
     return <>
       {conflictAlert}
       {exclusions.failed && (
-        <div className="rb-suggest" role="alert">
-          {t("comboSuggest.exclude.loadFailed")}
-          <button type="button" className="btn btn-ghost btn-sm" onClick={exclusions.retry}>{t("common.retry")}</button>
-        </div>
+        <RetryNotice
+          surface="inline-alert"
+          className="rb-suggest"
+          message={t("comboSuggest.exclude.loadFailed")}
+          onRetry={exclusions.retry}
+        />
       )}
     </>;
   }

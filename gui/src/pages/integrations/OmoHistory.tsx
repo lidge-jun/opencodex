@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { invalidateClientResource } from "../../client-resource";
 import { DataSurfaceSkeleton } from "../../components/data-surface";
+import { InlineEmptyState, RetryNotice } from "../../components/shared/FeedbackBanner";
 import { useDataSurface } from "../../data-surface";
 import { readJsonOrThrow } from "../../fetch-json";
 import { useI18n } from "../../i18n/shared";
@@ -42,6 +43,35 @@ type Warning = { message: string; undoId?: string };
 type Preview = { route?: IntegrationMutationPlan; confirmDrift: boolean; roles: RolePlan };
 
 const historyPath = "/api/codex-agent-roles/history";
+const JSON_HEADERS = { "Content-Type": "application/json" } as const;
+
+function keyedRoleChanges(changes: RolePoint["changes"]) {
+  const counts = new Map<string, number>();
+  return changes.map(change => {
+    const base = `${change.role}:${change.path}:${change.before.model ?? ""}:${change.before.effort ?? ""}:${change.after.model ?? ""}:${change.after.effort ?? ""}`;
+    const seen = counts.get(base) ?? 0;
+    counts.set(base, seen + 1);
+    return { ...change, key: seen === 0 ? base : `${base}#${seen}` };
+  });
+}
+
+async function fetchPointPreview(
+  apiBase: string,
+  endpoint: string,
+  point: RolePoint,
+  route: IntegrationJournalRow | undefined,
+  signal: AbortSignal,
+): Promise<Preview> {
+  if (point.incomplete || route?.snapshot === "expired") throw new Error("expired");
+  const roles = await readJsonOrThrow<RolePlan>(await fetch(endpoint + "/preview", {
+    method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ batch: point.batch }), signal,
+  }));
+  if (roles?.batch !== point.batch || !roles.fingerprint || !Array.isArray(roles.roles)) throw new Error("invalid preview");
+  let plan = route && await previewIntegrationRestore(apiBase, route.opId, false, signal);
+  const confirmDrift = plan?.refusalReason === "drift_requires_confirm";
+  if (route && confirmDrift) plan = await previewIntegrationRestore(apiBase, route.opId, true, signal);
+  return { roles, route: plan, confirmDrift };
+}
 
 // A snapshot contains the state before its write. Use the first retained write
 // at or after this instant in the other journal, never a newer substitute.
@@ -112,8 +142,8 @@ export default function OmoHistory({ apiBase, active, rows, loading, failed, ref
             <strong>{title}</strong>
             <code>{file}{mirror && ", omo.jsonc"}</code>
           </summary>
-          {isBatch ? entry.changes.map(({ role, path, before, after }, index) => (
-            <p key={`${role}-${index}`}><code>{path}</code><br />{describe(before)} → {describe(after)}</p>
+          {isBatch ? keyedRoleChanges(entry.changes).map(({ key, path, before, after }) => (
+            <p key={key}><code>{path}</code><br />{describe(before)} → {describe(after)}</p>
           )) : (
             <p>
               <code>{entry.configPath}</code><br />
@@ -147,17 +177,22 @@ export default function OmoHistory({ apiBase, active, rows, loading, failed, ref
           onClick={() => setSelection({ route: undo, at: undo.at })}>{t("integrations.action.undo")} models.json</button>}
       </Notice>}
       {error && (
-        <Notice tone="warn">
-          {failed ? t("integrations.rollback.failed") : t("integrations.lazycodexRoles.history.unavailable")}
-          <button type="button" className="btn btn-ghost btn-sm" onClick={reload}>{t("common.retry")}</button>
-        </Notice>
+        <RetryNotice
+          tone="warn"
+          message={failed ? t("integrations.rollback.failed") : t("integrations.lazycodexRoles.history.unavailable")}
+          onRetry={reload}
+        />
       )}
       {loading || roles.state.showSkeleton ? <DataSurfaceSkeleton label={t("integrations.rollback.title")} rows={2} />
         : entries.length ? <>
           <p className="page-sub">{t("integrations.lazycodexRoles.history.protected")}</p>
-          <HistoryList rows={entries} pinned={entry => !entry.deletable} render={render} />
+          <HistoryList
+            current={entries.filter(entry => !entry.deletable)}
+            older={entries.filter(entry => entry.deletable)}
+            render={render}
+          />
         </>
-        : !error && <p className="page-sub">{t("integrations.rollback.empty")}</p>}
+        : !error && <InlineEmptyState variant="legacy-sub">{t("integrations.rollback.empty")}</InlineEmptyState>}
       {deleting && (
         <ConsequenceDialog copy={{
           titleKey: "integrations.dialog.deleteEntry.title",
@@ -207,22 +242,12 @@ function PointDialog({ apiBase, point, at, route, later, describe, onClose, onFi
   const [failed, setFailed] = useState(false);
   const [stale, setStale] = useState(false);
   const endpoint = apiBase + historyPath + "/restore";
-  const headers = { "Content-Type": "application/json" };
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    async function load() {
-      if (point.incomplete || route?.snapshot === "expired") throw new Error("expired");
-      const roles = await readJsonOrThrow<RolePlan>(await fetch(endpoint + "/preview", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ batch: point.batch }), signal,
-      }));
-      if (roles?.batch !== point.batch || !roles.fingerprint || !Array.isArray(roles.roles)) throw new Error("invalid preview");
-      let plan = route && await previewIntegrationRestore(apiBase, route.opId, false, signal);
-      const confirmDrift = plan?.refusalReason === "drift_requires_confirm";
-      if (route && confirmDrift) plan = await previewIntegrationRestore(apiBase, route.opId, true, signal);
-      if (!signal.aborted) setPreview({ roles, route: plan, confirmDrift });
-    }
-    void load().catch(() => { if (!signal.aborted) setFailed(true); });
+    void fetchPointPreview(apiBase, endpoint, point, route, signal)
+      .then(next => { if (!signal.aborted) setPreview(next); })
+      .catch(() => { if (!signal.aborted) setFailed(true); });
     return () => controller.abort();
   }, [apiBase, endpoint, point, route]);
 
@@ -251,7 +276,7 @@ function PointDialog({ apiBase, point, at, route, later, describe, onClose, onFi
     }
     try {
       const response = await fetch(endpoint, {
-        method: "POST", headers, body: JSON.stringify({ batch: point.batch, planFingerprint: preview.roles.fingerprint }),
+        method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ batch: point.batch, planFingerprint: preview.roles.fingerprint }),
       });
       if (!response.ok) {
         const conflict = await response.json() as { plan?: RolePlan; rolledBack?: boolean };

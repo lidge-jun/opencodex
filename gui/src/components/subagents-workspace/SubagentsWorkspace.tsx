@@ -32,8 +32,11 @@ import { modelLabel } from "../../model-display";
 import { SectionTabs } from "../section-tabs";
 import { sectionAnchorId } from "../../section-anchors";
 import { cn } from "@/lib/utils";
-import { CountPill, Frame, FrameBody, HelpTip } from "../v2-subagents/frame";
-import { iconButton, stepIndicator } from "../v2-subagents/frame-classes";
+import { CountPill, Frame, FrameBody } from "../v2-subagents/frame";
+import { iconButton, stepIndicator } from "../shared/classes";
+import { InlineEmptyState } from "../shared/FeedbackBanner";
+import { HelpTip } from "../shared/HelpDisclosure";
+import { StatusPill } from "../shared/StatusPill";
 import SubagentDelegationSection from "./SubagentDelegationSection";
 import type { DelegationPatch, DelegationModelOption, UltraModePatch, UltraModeState } from "../../pages/use-subagent-delegation";
 
@@ -192,7 +195,7 @@ export default function SubagentsWorkspace({
         >
           <FrameBody as="ul" className="max-h-[min(30rem,60vh)] overflow-y-auto">
             {availableFiltered.length === 0 ? (
-              <li className="px-4 py-6 text-center text-[13px] text-fg-muted">{t("sub.noModels")}</li>
+              <InlineEmptyState as="li" className="px-4 py-6 text-center text-[13px]">{t("sub.noModels")}</InlineEmptyState>
             ) : (
               availableFiltered.map(m => {
                 const isFeatured = chosenSet.has(m);
@@ -206,9 +209,9 @@ export default function SubagentsWorkspace({
                       {modelLabel(m)}
                     </span>
                     {priority !== null && (
-                      <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-fg-muted tabular-nums">
+                      <StatusPill tone="muted" className="shrink-0 font-medium tabular-nums">
                         {t("subagentsV2.rank", { n: priority })}
-                      </span>
+                      </StatusPill>
                     )}
                     <button
                       type="button"

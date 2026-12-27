@@ -498,12 +498,14 @@ export function EmptyState({ icon, title, children, className, style }: { icon?:
 }
 
 /* Hover/focus tooltip — styled replacement for the native `title` attribute. */
-export function Tooltip({ content, children, side = "top", maxWidth = 280, as: Trigger = "button" }: {
+export function Tooltip({ content, children, side = "top", maxWidth = 280, as: Trigger = "button", triggerClassName, triggerStyle }: {
   content: ReactNode;
   children: ReactNode;
   side?: "top" | "bottom" | "left" | "right";
   maxWidth?: number;
   as?: "button" | "span";
+  triggerClassName?: string;
+  triggerStyle?: CSSProperties;
 }) {
   const [open, setOpen] = useState(false);
   const tipId = useId();
@@ -522,7 +524,7 @@ export function Tooltip({ content, children, side = "top", maxWidth = 280, as: T
   return (
     <Trigger
       {...(Trigger === "button" ? { type: "button" } : { tabIndex: 0 })}
-      className="ocx-tooltip"
+      className={cn("ocx-tooltip", triggerClassName)}
       onMouseEnter={show}
       onMouseLeave={hide}
       onFocus={show}
@@ -531,7 +533,7 @@ export function Tooltip({ content, children, side = "top", maxWidth = 280, as: T
         if (event.key === "Escape") hide();
       }}
       aria-describedby={open ? tipId : undefined}
-      style={{ display: "inline", border: 0, background: "transparent", padding: 0, margin: 0, color: "inherit", font: "inherit", cursor: "inherit" }}
+      style={{ display: "inline", border: 0, background: "transparent", padding: 0, margin: 0, color: "inherit", font: "inherit", cursor: "inherit", ...triggerStyle }}
     >
       {children}
       {open && (

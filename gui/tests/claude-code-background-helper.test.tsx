@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LanguageProvider } from "../src/i18n/provider";
 import { SmallFastModelSetting } from "../src/pages/ClaudeCode";
-import { backgroundHelperOptions } from "../src/pages/claude-code-helper-options";
+import { backgroundHelperOptions } from "../src/components/shared/model-picker-options";
 import { modelLabel } from "../src/model-display";
 import { ClaudeCodeTierDefaults } from "../src/pages/claude-code-tier-defaults";
 import type { ClaudeCodeState } from "../src/pages/claude-code-types";
