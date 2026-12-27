@@ -117,8 +117,11 @@ describe("the previous version outlives an unproven update", () => {
     for (const version of ["3.0.0", "4.0.0", "5.0.0"]) { Bun.sleepSync(2); update(version); }
     const check = createBackupConfirmation({ installer: () => "npm", packageDir, version: () => "5.0.0", pid: 1, runtime: () => ({ port: 1 }),
       identity: async () => ({ pid: 1, version: "5.0.0" }), close: closeSwap, remove: ownedArtifactRmAsync, warn: () => {} })!;
+    writeFileSync(join(scopeDir, ".ocx-recovery.json"), "{}");
     for (let i = 0; i < CONFIRMATION_STREAK; i++) await check();
     expect(versionOf(backup)).toBe("1.0.0");
+    // The marker holds the restore command for what is still there.
+    expect(existsSync(join(scopeDir, ".ocx-recovery.json"))).toBe(true);
     expect(backupsIn(scopeDir)).toHaveLength(1);
   });
 
@@ -255,10 +258,12 @@ describe("the previous version outlives an unproven update", () => {
 
     test("a confirmation that cannot be recorded says so and names the backup", async () => {
       const backup = update("2.0.0"), warnings: string[] = [];
-      // Stands in for a package folder this user may not write: the marker cannot be created.
-      mkdirSync(join(dirname(backup), ".ocx-swap-closed"));
-      expect(closeSwap(dirname(backup), "committed")).toBe(false);
-      rmSync(join(dirname(backup), ".ocx-swap-closed"), { recursive: true });
+      expect(closeSwap(join(scopeDir, "missing"), "committed")).toBe(false);
+      // Closing twice is settled, not a failure.
+      const other = join(scopeDir, "container");
+      mkdirSync(other);
+      expect([closeSwap(other, "cancelled"), closeSwap(other, "committed")]).toEqual([true, true]);
+      expect(readFileSync(join(other, ".ocx-swap-closed"), "utf8")).toBe("cancelled");
       const denied = Object.assign(new Error("denied"), { code: "EACCES" });
       const check = confirmation({ warn: line => { warnings.push(line); }, close: () => false, remove: async () => { throw denied; } });
       expect(await settle(check)).toBe("unsettled");
@@ -322,6 +327,24 @@ describe("the previous version outlives an unproven update", () => {
       expect(rollback(late, { deps: { rename } })).toMatchObject({ ok: false, phase: "swap" });
       expect(versionOf(packageDir)).toBe("2.0.0");
       expect(existsSync(join(packageDir, "bin", "ocx.mjs"))).toBe(true);
+    });
+
+    test("never replaces a version that was installed by hand while the start was awaited", () => {
+      const backup = update("2.0.0");
+      writeTree(packageDir, "3.0.0");
+      expect(rollback(backup)).toMatchObject({ ok: false, phase: "backup" });
+      writeTree(packageDir, "2.0.0");
+      expect(rollback(backup, { mayReplacePackage: () => { writeTree(packageDir, "3.0.0"); return true; } })).toMatchObject({ ok: false, phase: "authorize" });
+      expect(versionOf(packageDir)).toBe("3.0.0");
+      expect(versionOf(backup)).toBe("1.0.0");
+    });
+
+    test("reports a double fault even when its marker cannot be written", () => {
+      const backup = update("2.0.0");
+      mkdirSync(join(scopeDir, ".ocx-recovery.json"));
+      const result = rollback(backup, { deps: { rename: failing(2, 3) } });
+      expect(result.phase).toBe("double-fault");
+      expect(result.error).toContain("could not be written");
     });
 
     test("records the way back when both renames fail", () => {

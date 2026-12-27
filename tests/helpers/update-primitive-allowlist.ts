@@ -234,7 +234,9 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
   ["src/update/transactional-install.mjs:writeRecordDurably:writeFileSync(fd, text)","version record through the descriptor just created"],
   ["src/update/transactional-install.mjs:writeRecordDurably:fsyncSync(fd)","flush the version record before the renames"],
   ["src/update/transactional-install.mjs:writeRecordDurably:closeSync(fd)","close the descriptor this function opened"],
-  ["src/update/transactional-install.mjs:closeSwap:writeFileSync(join(container, SWAP_CLOSED), reason)","settle one backup container; never the live package"],
+  ["src/update/transactional-install.mjs:writeRecordDurably:openSync(directory, \"r\")","open the container or its parent read-only, to flush its entries"],
+  ["src/update/transactional-install.mjs:writeRecordDurably:fsyncSync(handle)","flush the directory entries of the record and its container"],
+  ["src/update/transactional-install.mjs:writeRecordDurably:closeSync(handle)","close the directory descriptor this function opened"],
   ["src/update/npm-cache-preflight.mjs:<module>:process.stdout.write(JSON.stringify({ protocol: PROTOCOL_VERSION, ...result }))","bounded helper protocol output; no successful update publication"],
   ["src/update/npm-install.mjs:runNpmInstall:process.stderr.write(chunk)","bounded helper protocol output; no successful update publication"],
   ["src/update/refresh-scheduler.ts:createRefreshScheduler:deps.write(tag, latest, deps.now())","version badge cache only; no runtime or install authority"]

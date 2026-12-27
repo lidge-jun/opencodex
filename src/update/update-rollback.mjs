@@ -77,8 +77,13 @@ export function rollbackUnhealthyUpdate({ packageDir, backup, previousVersion, m
   const { rename, sleep } = deps;
   const container = dirname(backup);
   const rejected = join(container, "rejected-" + randomBytes(4).toString("hex"));
-  const restorable = () => readSwapState(container).kind === "open" && isPreviousTree(backup, previousVersion);
-  if (!restorable()) return { ok: false, phase: "backup", error: "the backup is incomplete or already settled" };
+  // The live tree must still be the one this swap installed: the wait for the failed start is long
+  // enough for someone to install another version by hand.
+  const restorable = () => {
+    const swap = readSwapState(container);
+    return swap.kind === "open" && installedPackageVersion(packageDir) === swap.installed && isPreviousTree(backup, previousVersion);
+  };
+  if (!restorable()) return { ok: false, phase: "backup", error: "the backup is incomplete or settled, or another version was installed meanwhile" };
   try {
     // Identified again after the authority probes, which take seconds: a healthy proxy of another home
     // that shares this package may have started to remove the backup meanwhile.
@@ -99,8 +104,11 @@ export function rollbackUnhealthyUpdate({ packageDir, backup, previousVersion, m
       renameWithRetry(rename, rejected, packageDir, undefined, sleep);
       return { ok: false, phase: "swap", error: "could not move the previous version back: " + (error?.message ?? String(error)) };
     } catch (secondError) {
-      const marker = writeRecoveryMarker({ packageDir, backup, error: String(error?.message ?? error), rollbackError: secondError });
-      return { ok: false, phase: "double-fault", error: "both renames failed; recovery marker written at " + marker };
+      let marker;
+      try { marker = writeRecoveryMarker({ packageDir, backup, error: String(error?.message ?? error), rollbackError: secondError }); }
+      catch { /* the message below still names the way back */ }
+      return { ok: false, phase: "double-fault", error: "both renames failed, so the package folder is missing; "
+        + (marker ? "recovery marker written at " + marker : "the recovery marker could not be written, so move the backup back by hand") };
     }
   }
   try { ownedArtifactRm(container, { recursive: true, force: true }); } catch { /* holds no restorable tree; a healthy proxy removes it */ }

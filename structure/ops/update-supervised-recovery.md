@@ -61,9 +61,9 @@ proxy decides whether that backup is still needed.
 - **Retention.** `bootRestoreProbe` runs in the launcher before Bun starts, so it never deletes the
   backup of a complete live tree. The launcher skips it while an updater holds the update mutex.
 - **Swap state.** Each backup container records the version that replaced it in `.ocx-swap.json`,
-  written and synced before the first rename, so a full disk moves no folder and a power loss cannot
-  separate the two. The swap is open until
-  `.ocx-swap-closed` exists. A broken or missing tree is restored only while the newest swap is open,
+  written and synced before the first rename, so a full disk moves no folder and a power loss does not
+  separate the two. Directory entries are synced where the platform allows it, which excludes Windows.
+  The swap is open until `.ocx-swap-closed` exists; that file is synced the same way. A broken or missing tree is restored only while the newest swap is open,
   by renames that can be undone. If the version on disk is neither side of the swap, someone installed
   it by hand: the swap is cancelled and the package folder is not touched. A container without a record,
   or with an empty one, stays restorable: an older updater made it. A record this version cannot read is neither
@@ -73,7 +73,7 @@ proxy decides whether that backup is still needed.
 - **Removal.** `src/update/backup-confirmation.ts` runs in every npm-installed proxy, connected
   clients included. After three consecutive `/healthz` answers with its own PID and version, five
   seconds apart, it closes and removes the backups that existed when it started, provided the package on disk
-  still has its version. `opencodex/package.json` goes first, because every restore path, the Windows
+  still has its version. `.ocx-recovery.json` stays while any backup does. `opencodex/package.json` goes first, because every restore path, the Windows
   service wrapper included, requires it.
 - **Bound.** After a swap at most two backups remain: the oldest restorable one, which predates every
   unproven update, and the new one.
@@ -86,8 +86,10 @@ proxy decides whether that backup is still needed.
   is left running and nothing is rolled back. Under the ownership lease the updater then requires the
   same home and owner identity, no Desktop supervision and a dead endpoint. A direct start can also
   exit because a managed proxy already serves, so this comes before anything is stopped. It stops a
-  managed service through the previous version's launcher, judged by `decidePostStopUpdate`, repeats
-  the check, reverses the swap and restarts the previous version. A refusal after the stop starts the
+  running Windows tray, which must be confirmed stopped, and a managed service through the previous
+  version's launcher, judged by `decidePostStopUpdate`. It repeats the check, requires that the package
+  on disk is still the version this swap installed, reverses the swap and restarts the previous
+  version. A refusal after the stop starts the
   installed version's service again, except after a home refusal, which is final for the attempt. The update exits 1 and an orchestrated outcome is `failed` with `rollbackPerformed`. Any
   refusal keeps the new tree and the backup and prints where the backup is.
 

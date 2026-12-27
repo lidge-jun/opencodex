@@ -953,14 +953,14 @@ export function readSwapState(container) {
  */
 export function closeSwap(container, reason) {
   try {
-    writeFileSync(join(container, SWAP_CLOSED), reason);
+    writeRecordDurably(join(container, SWAP_CLOSED), reason);
     return true;
   } catch {
-    return false;
+    return existsSync(join(container, SWAP_CLOSED)); // settled before
   }
 }
 
-/** The record must be on disk before the renames it explains, or a power loss could separate them. */
+/** A record must be on disk before what it explains happens, or a power loss could separate them. */
 function writeRecordDurably(path, text) {
   const fd = openSync(path, "wx");
   try {
@@ -968,6 +968,15 @@ function writeRecordDurably(path, text) {
     fsyncSync(fd);
   } finally {
     closeSync(fd);
+  }
+  // The names of the record and of its container, too. Windows cannot open a directory for this.
+  for (const directory of [dirname(path), dirname(dirname(path))]) {
+    let handle;
+    try {
+      handle = openSync(directory, "r");
+      fsyncSync(handle);
+    } catch { /* the filesystem orders these itself, or not at all */ }
+    if (handle !== undefined) closeSync(handle);
   }
 }
 

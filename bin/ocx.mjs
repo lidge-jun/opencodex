@@ -71,7 +71,7 @@ import {
   resolveNpmCachePath,
   runNpmCachePreflight,
 } from "../src/update/npm-cache-preflight.mjs";
-import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate } from "../src/update/tray-update-plan.mjs";
+import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate, windowsTrayStopConfirmed } from "../src/update/tray-update-plan.mjs";
 import { bootRestoreProbe, launcherUsableAfterNpmUpdate, transactionalNpmUpdate as transactionalNpmUpdateSync, transactionalNpmUpdateAsync } from "../src/update/transactional-install.mjs";
 import { rollbackUnhealthyUpdate, settleFailedStart } from "../src/update/update-rollback.mjs";
 import { dashboardStopMarker, manualUpdateFailureGuidance, npmUpdateFailureGuidance, takeDashboardStopToken } from "../src/update/update-failure-guidance.mjs";
@@ -833,7 +833,10 @@ async function runPackageManagerSelfUpdate(manager, child) {
    * while its files are being moved. A tray that runs from the package goes first.
    */
   function stopServiceForRollback(previousLauncher) {
-    if (trayBeforeUpdate.refreshAfterReplacement) runTrayLifecycle(previousLauncher, "stop", homePolicy.authorizeMutation);
+    if (trayBeforeUpdate.refreshAfterReplacement) {
+      const tray = runTrayLifecycle(previousLauncher, "stop", homePolicy.authorizeMutation);
+      if (trayBeforeUpdate.running && !windowsTrayStopConfirmed(tray.status, trayInstallState().running)) return false;
+    }
     if (!serviceWasInstalled) return true;
     if (!homePolicy.authorizeMutation("service")) return false;
     const stopEnv = mutationChildEnvironment();
@@ -894,7 +897,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
       if (!mayRollBack()) { keep("a proxy or another service may be using the port, or this update may no longer change the installation"); return; }
       const rollback = stopServiceForRollback(join(backup, "bin", "ocx.mjs"))
         ? rollbackUnhealthyUpdate({ packageDir, backup, previousVersion: current === "?" ? undefined : current, mayReplacePackage: mayRollBack })
-        : { ok: false, phase: "service", error: "the background service could not be stopped" };
+        : { ok: false, phase: "service", error: "the background service or the tray could not be stopped" };
       if (rollback.phase === "double-fault") {
         postUpdateLauncherUsable = false;
         childOutcome = { phase: "failed", rollbackPerformed: false };

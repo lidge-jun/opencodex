@@ -65,7 +65,7 @@ export function createBackupConfirmation(deps: BackupConfirmationDeps = defaults
     let kept = 0, unsettled = false;
     for (const name of names) {
       const container = join(scopeDir, name);
-      if (readSwapState(container).kind === "unknown") continue; // a newer format: not ours to judge
+      if (readSwapState(container).kind === "unknown") { kept += 1; continue; } // a newer format: not ours to judge
       // Closed first. A backup that cannot be deleted below must not come back later, for example
       // when Bun goes missing from a version that was confirmed long ago.
       const closed = deps.close(container, "committed");

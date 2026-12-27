@@ -11,6 +11,7 @@ import { createIsolatedTestEnvironment } from "../../scripts/test";
 import { planUpdateRuntimeHandling } from "../../src/update/runtime-ownership.mjs";
 import { createUpdateServiceHomePolicy } from "../../src/update/service-home-policy.mjs";
 import { decidePostStopUpdate } from "../../src/update/stop-decision.mjs";
+import { windowsTrayStopConfirmed } from "../../src/update/tray-update-plan.mjs";
 import { repoPath } from "../helpers/repo-root";
 import { updateSourceFunction } from "../helpers/update-source-body";
 
@@ -198,6 +199,7 @@ async function rollBackManaged(over: Record<string, unknown> = {}) {
       if (!mayReplacePackage()) return { ok: false, phase: "authorize", error: "not authorized" };
       events.push("swap"); restored = true; return { ok: true, phase: "done" };
     },
+    windowsTrayStopConfirmed, trayInstallState: () => ({ running: false }),
     repairCodexShimIfNeeded: () => events.push("shim"), refreshBackgroundServiceOrStartDirect: () => events.push("service"),
     startProxyDirectly: () => events.push("direct"), ...over,
   });
@@ -214,9 +216,11 @@ test("a managed service is stopped through the previous version before the swap 
 test.each([
   ["its process still runs", { settleFailedStart: async () => "running" }, "still running"],
   ["the ownership lease is held", { reacquireUpdateLease: () => { throw new Error("busy"); } }, "holds the runtime ownership"],
-  ["the service does not stop", { spawnSync: () => ({ status: 1 }) }, "service could not be stopped"],
-  ["the stop leaves a runtime record", { existsSync: () => true }, "service could not be stopped"],
-  ["a proxy still answers after the stop", { probeProxyLiveness: () => "live" }, "service could not be stopped"],
+  ["the service does not stop", { spawnSync: () => ({ status: 1 }) }, "could not be stopped"],
+  ["the Windows tray keeps running", { trayBeforeUpdate: { refreshAfterReplacement: true, running: true, installArgs: [] },
+    runTrayLifecycle: () => ({ status: 0 }), trayInstallState: () => ({ running: true }) }, "could not be stopped"],
+  ["the stop leaves a runtime record", { existsSync: () => true }, "could not be stopped"],
+  ["a proxy still answers after the stop", { probeProxyLiveness: () => "live" }, "could not be stopped"],
 ] as [string, Record<string, unknown>, string][])("the new version stays and the backup is named when %s", async (_name, over, reason) => {
   const { state, events, output } = await rollBackManaged(over);
   expect(events).not.toContain("swap");
