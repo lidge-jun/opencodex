@@ -938,3 +938,42 @@ test.each([
   expect(pools.pendingAffinityResets.fixture).toEqual({ kind: "reset", accountId: "b" });
   expect(notices.at(-1)).toEqual({ key: "prov.affinityResetPending", ok: false });
 });
+
+test("a guarded Anthropic no-op preserves an outstanding pause repair across a new pause", async () => {
+  const pending = { kind: "pause", accountId: "b", paused: true } as const;
+  await act(async () => { rememberAffinityResetRetry("/pause-hook", "anthropic", pending); });
+  const writes: unknown[] = [];
+  respond = async (_url, init) => {
+    if (init?.method !== "PUT") return Response.json({ activeAccountId: "a", accounts: [row("a", true), row("b", false, true)] });
+    writes.push(JSON.parse(String(init.body)));
+    return Response.json({ ok: true, provider: "anthropic", accountId: "b", activeAccountChanged: false,
+      ...(writes.length === 1 ? { paused: false, unchanged: true } : { paused: true }) });
+  };
+  try {
+    await act(async () => { await pools.pauseAccount("anthropic", row("b", false, true), false, "ifHealthy"); });
+    expect(pools.pendingAffinityResets.anthropic).toEqual(pending);
+    await act(async () => { await pools.retryAffinityReset("anthropic"); });
+    expect(writes).toEqual([
+      { provider: "anthropic", accountId: "b", paused: false, ifHealthy: true },
+      { provider: "anthropic", accountId: "b", paused: true, retryAffinityReset: true },
+    ]);
+  } finally {
+    await act(async () => clearAffinityResetRetry("/pause-hook", "anthropic"));
+  }
+});
+
+test("a guarded Anthropic no-op keeps pause details and evidence when the roster refresh fails", async () => {
+  const account = { ...row("b", false, true), pauseDetails: { reason: "subscription_expired", pausedAt: 42 },
+    pauseEvidence: { statusCode: 403 } };
+  respond = async () => Response.json({ activeAccountId: "a", accounts: [row("a", true), account] });
+  await act(async () => { await pools.fetchAccountSets(["anthropic"]); });
+  respond = async (_url, init) => init?.method === "PUT"
+    ? Response.json({ ok: true, provider: "anthropic", accountId: "b", paused: false, unchanged: true,
+      activeAccountId: "b", activeAccountChanged: false })
+    : new Response(null, { status: 503 });
+  await act(async () => { await pools.pauseAccount("anthropic", account, false, "ifHealthy"); });
+  expect(pools.accountSets.anthropic.accounts[1]).toMatchObject(account);
+  expect(pools.accountSets.anthropic.activeAccountId).toBe("a");
+  expect(notices).toContainEqual({ key: "accountsV2.unchanged", ok: true });
+  expect(notices.at(-1)).toEqual({ key: "pws.accountsLoadFailed", ok: false });
+});

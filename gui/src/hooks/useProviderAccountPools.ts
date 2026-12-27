@@ -700,8 +700,11 @@ export function useProviderAccountPools(deps: {
           : t(paused ? "codexAuth.pauseFailed" : "codexAuth.resumeFailed", { email: label }), false);
         return;
       }
+      // A no-op neither changes the outstanding repair nor confirms the current roster.
+      const unchanged = guarded && res.ok && result.unchanged === true;
+      if (unchanged) receipt();
       // Replaying a guarded resume could undo a later pause. Repair only the reset debt.
-      if (committedResetFailure) receipt(() => guarded ? { kind: "reset", accountId: account.id }
+      else if (committedResetFailure) receipt(() => guarded ? { kind: "reset", accountId: account.id }
         : { kind: "pause", accountId: account.id, paused }, true, { kind: "unpersisted", accountId: account.id });
       else if (retryAffinityReset || result.activeAccountChanged) receipt(() => undefined, true, { kind: "confirmed" });
       else receipt(pending => pending?.kind === "pause" && pending.accountId === account.id
@@ -711,7 +714,7 @@ export function useProviderAccountPools(deps: {
       const selected = result.activeAccountId === undefined
         ? accountSets[provider]?.activeAccountId ?? null
         : result.activeAccountId;
-      setAccountSets(current => {
+      if (!unchanged) setAccountSets(current => {
         const existing = current[provider];
         if (!existing) return current;
         const accounts = existing.accounts.map(row => row.id === account.id
@@ -740,8 +743,7 @@ export function useProviderAccountPools(deps: {
         if (aliveRef.current && mountedRef.current && serverRef.current === serverIdentity && captureIsCurrent(capture)) setPausingAccounts(current => { const next = { ...current }; delete next[provider]; return next; });
       }
     }
-    // The server persisted the change. A failed follow-up read is not a failed pause: keep
-    // the saved state visible and report only the refresh failure.
+    // Report the receipt separately from any failure to refresh the roster.
     if (!aliveRef.current || !mountedRef.current || serverRef.current !== serverIdentity || !captureIsCurrent(capture)) return;
     notify(guarded && result.unchanged ? t("accountsV2.unchanged", { name: label }) : t(paused ? "codexAuth.pauseSucceeded" : "codexAuth.resumeSucceeded", { email: label }), true);
     try {

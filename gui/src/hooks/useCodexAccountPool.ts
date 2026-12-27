@@ -713,6 +713,11 @@ export function useCodexAccountPool(apiBase: string, enabled = true, targetKey?:
         return { ok: false, reason: "guard", message: resumeFailure(response.status, raw) } as const;
       }
       if (!response.ok) return { ok: false, reason: "request" } as const;
+      // A no-op observed an earlier state. Only the roster can confirm a later pause.
+      if (ifHealthy && raw.unchanged === true) {
+        void load();
+        return { ok: true, unchanged: true } as const;
+      }
       const result = (raw && typeof raw === "object" ? raw : {}) as { activeCodexAccountId?: string | null };
       const affected = new Set<string>(Array.isArray(raw?.affectedAccountIds) ? raw.affectedAccountIds : []);
       affected.add(id);
@@ -735,7 +740,7 @@ export function useCodexAccountPool(apiBase: string, enabled = true, targetKey?:
       // lands last, the client agrees with the server.
       if (paused) setActivePinnedId(current => current === id ? null : current);
       void load();
-      return { ok: true, ...(ifHealthy && raw.unchanged ? { unchanged: true } : {}) } as const;
+      return { ok: true } as const;
     } catch {
       if (targetEpochRef.current !== epoch || !captureIsCurrent(capture)) return { ok: false, reason: "stale" } as const;
       if (ifHealthy) void load();
