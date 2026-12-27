@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { relative, sep } from "node:path";
+import { Readable } from "node:stream";
 import { handleAgentCommand } from "../../src/cli/agent";
 import { cmdAccount } from "../../src/cli/account";
 import { CAPABILITIES } from "../../src/cli/capabilities";
@@ -38,7 +39,7 @@ const PARAMETER_BODIES: readonly ParameterBody[] = [
 /** Files that name a tracked URL outside a request call, with the count. Each is a plain GET. */
 const READ_ONLY_REFERENCES = new Map([["gui/src/pages/dashboard-core-poll.ts", 1]]);
 
-type Runtime = { deps: { baseUrl: string } };
+type Runtime = { deps: { baseUrl: string; stdinImpl?: Readable } };
 type Covered = Readonly<{
   /** Declared capability path. */
   command: string;
@@ -46,6 +47,10 @@ type Covered = Readonly<{
   option?: string;
   /** Arguments after the command path that make the real handler send the field. */
   argv: readonly string[];
+  /** Piped input for an option that never accepts its value as an argument. */
+  stdin?: string;
+  /** The route and field that carry the value when the tracked endpoint always refuses this field. */
+  via?: Readonly<{ endpoint: string; field: string }>;
 }>;
 type Owed = Readonly<{
   topic: string;
@@ -97,6 +102,23 @@ const COVERED: Readonly<Record<string, Readonly<Record<string, Covered>>>> = {
     xaiResponsesOptIn: edit("--xai-chat", "on", "xai"),
     requestPacing: { command: "provider pacing", option: "--rpm", argv: ["ark", "--rpm", "30", "--json"] },
     codexAccountMode: { command: "provider account-mode", argv: ["pool", "--json"] },
+    project: edit("--project", "my-project"),
+    location: edit("--location", "us-central1"),
+    // The dashboard type names apiKey, but the PATCH answers 400 for it and points at the key endpoints.
+    // cli-provider-edit-fields.test.ts pins that refusal, so this entry fails if the server starts accepting it.
+    apiKey: { command: "provider edit", option: "--api-key-stdin", argv: ["ark", "--api-key-stdin", "--json"],
+      stdin: "synthetic-replacement\n", via: { endpoint: "POST /api/providers/keys", field: "key" } },
+    preserveResponsesReasoningContent: edit("--preserve-responses-reasoning", "on"),
+    transientRetryOn5xx: edit("--transient-retry", '{"attempts":3}'),
+    codexDaybreakModel: edit("--daybreak-model", "gpt-5.6", "openai"),
+    modelContextWindows: edit("--model-context-window", "m=200000"),
+    openRouterRouting: edit("--openrouter-routing", '{"order":["anthropic"]}'),
+    modelOpenRouterRouting: edit("--model-openrouter-routing", 'a/b={"only":["anthropic"]}'),
+    autoReviewModel: edit("--auto-review-model", "m"),
+    autoReviewModelOverrides: edit("--auto-review-override", "m=other/reviewer"),
+    restrictToLocalInteractive: edit("--restrict-to-local-interactive", "on", "antigravity-acp"),
+    quotaPolling: edit("--quota-polling", "off", "antigravity-acp"),
+    accountPoolStrategy: edit("--account-pool-strategy", "round-robin", "antigravity-acp"),
   },
 };
 
@@ -112,23 +134,7 @@ const OWED: Readonly<Record<string, Readonly<Record<string, Owed>>>> = {
     expectedCompactionRecoveryRevision: owed("compaction and retention"),
     reasoningRetention: owed("compaction and retention"),
   },
-  [PROVIDERS]: {
-    project: owed("provider connection", { commonWord: true }),
-    location: owed("provider connection", { commonWord: true }),
-    // provider add and the key-pool listing use the word for other requests.
-    apiKey: owed("provider connection", { commonWord: true, otherUses: { "src/cli/account-api.ts": 1, "src/cli/provider-lifecycle-runtime.ts": 1 } }),
-    preserveResponsesReasoningContent: owed("provider behavior"),
-    transientRetryOn5xx: owed("provider behavior"),
-    codexDaybreakModel: owed("provider behavior"),
-    modelContextWindows: owed("provider behavior"),
-    openRouterRouting: owed("OpenRouter routing"),
-    modelOpenRouterRouting: owed("OpenRouter routing"),
-    autoReviewModel: owed("auto-review models"),
-    autoReviewModelOverrides: owed("auto-review models"),
-    restrictToLocalInteractive: owed("Antigravity ACP provider"),
-    quotaPolling: owed("Antigravity ACP provider"),
-    accountPoolStrategy: owed("Antigravity ACP provider"),
-  },
+  [PROVIDERS]: {},
 };
 
 type GateInput = Readonly<{
@@ -158,7 +164,8 @@ function gateProblems(input: GateInput): string[] {
     if (!sent.has(field)) problems.push(`${endpoint} ${field}: covered, but the dashboard no longer sends it`);
     const capability = input.capabilities.find(row => row.command.join(" ") === entry.command);
     if (!capability) { problems.push(`${endpoint} ${field}: no capability ${entry.command}`); continue; }
-    if (!capability.routes.some(route => `${route.method} ${route.path}` === endpoint)) problems.push(`${endpoint} ${field}: ${entry.command} does not declare this route`);
+    const carrier = entry.via?.endpoint ?? endpoint;
+    if (!capability.routes.some(route => `${route.method} ${route.path}` === carrier)) problems.push(`${endpoint} ${field}: ${entry.command} does not declare ${entry.via ? carrier : "this route"}`);
     if (entry.option !== undefined) {
       if (!capability.flags.some(flag => flag.name === entry.option)) problems.push(`${endpoint} ${field}: ${entry.command} does not declare ${entry.option}`);
       if (!entry.argv.includes(entry.option)) problems.push(`${endpoint} ${field}: the example does not use ${entry.option}`);
@@ -212,12 +219,14 @@ function recorder(): Runtime & { bodies: Array<{ key: string; body: Record<strin
       const url = new URL(request.url);
       if (request.method === "GET") {
         if (url.pathname === "/api/codex-auth/accounts") return Response.json({ accounts: [{ id: "a", alias: "a", email: "a@example.test" }] });
+        if (url.pathname === "/api/providers/keys") return Response.json({ activeId: "k1", keys: [] });
         if (url.pathname === "/api/config") return Response.json({ defaultProvider: "ark", providers: { ark: { adapter: "openai-chat", baseUrl: "https://example.test/v1" } } });
         return Response.json(state);
       }
       const body = await request.json() as Record<string, unknown>;
       bodies.push({ key: `${request.method} ${url.pathname}`, body });
       Object.assign(state, body);
+      if (url.pathname === "/api/providers/keys") return Response.json({ ok: true, id: "k1" }, { status: 201 });
       return Response.json({ ok: true, success: true, name: url.searchParams.get("name"), ...body });
     },
   });
@@ -240,7 +249,9 @@ async function sentKeys(entry: Covered, endpoint: string): Promise<string[]> {
   const { bodies, deps } = recorder();
   const quiet = (["log", "error"] as const).map(name => spyOn(console, name).mockImplementation(() => {}));
   const exitCode = process.exitCode;
-  try { await invoke(entry, deps); } finally {
+  try {
+    await invoke(entry, entry.stdin === undefined ? deps : { ...deps, stdinImpl: Readable.from([entry.stdin]) });
+  } finally {
     quiet.forEach(spy => spy.mockRestore());
     process.exitCode = exitCode ?? 0;
   }
@@ -267,7 +278,7 @@ describe("dashboard settings fields have a CLI option or a dated follow-up", () 
 
   test.each(Object.entries(COVERED).flatMap(([endpoint, rows]) =>
     Object.entries(rows).map(([field, entry]) => [endpoint, field, entry] as const)))("%s %s is sent by the recorded command", async (endpoint, field, entry) => {
-    expect(await sentKeys(entry, endpoint)).toContain(field);
+    expect(await sentKeys(entry, entry.via?.endpoint ?? endpoint)).toContain(entry.via?.field ?? field);
   });
 
   test("the ledger has no row the tables lack, and names every route it owns", () => {
@@ -379,6 +390,7 @@ describe("the gate fails for the reason it names", () => {
     ["field in both tables", { covered: { one, two: one } }, "two: both covered and owed"],
     ["missing capability", { capabilities: [] }, "no capability system settings"],
     ["route not declared", { capabilities: [{ ...capability, routes: [] }] }, "does not declare this route"],
+    ["carrier route not declared", { covered: { one: { ...one, via: { endpoint: "POST /api/other", field: "key" } } } }, "does not declare POST /api/other"],
     ["option not declared", { capabilities: [{ ...capability, flags: [] }] }, "does not declare --one"],
     ["example without the option", { covered: { one: { ...one, argv: [] } } }, "the example does not use --one"],
     ["owed without a ledger row", { ledger: "" }, "two: no matching ledger row"],

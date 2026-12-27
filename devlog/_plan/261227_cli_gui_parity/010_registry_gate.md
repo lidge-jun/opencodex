@@ -58,7 +58,7 @@ The scanner transpiles each `gui/src` file with Bun, tokenizes it and finds ever
 
 Each field needs one of two entries.
 
-- **Covered** names a capability, its option and an argv. The test checks the declaration, runs the real handler against a loopback fixture and requires the field in the captured request body.
+- **Covered** names a capability, its option and an argv. The test checks the declaration, runs the real handler against a loopback fixture and requires the field in the captured request body. When the endpoint always refuses a field, the entry names the route and field that carry the value instead. `apiKey` is the only one. The provider PATCH answers 400 for it, so `ocx provider edit --api-key-stdin` uses `POST /api/providers/keys`.
 - **Owed** means no dedicated option sends the field. It names a topic and the date, and needs a row in [020_followups.md](020_followups.md). It fails once the dashboard stops sending the field, or once a CLI module that calls the endpoint uses the field as an object key, an assignment target or a string literal. A module that already uses the same word for something else is listed with its exact number of uses.
 
 | Enforcement field | Value |
