@@ -6,7 +6,7 @@ import { repoPath } from "./repo-root";
 
 const path = repoPath("data/providers/registry.v1.json");
 const doc = JSON.parse(readFileSync(path, "utf8"));
-const unavailable = ["anthropic2", "google-antigravity", "meta-muse", "nanogpt", "openai", "fireworks", process.argv[2]];
+const unavailable = ["xai", "openai-apikey", "anthropic2", "google-antigravity", "meta-muse", "nanogpt", "openai", "fireworks", process.argv[2]];
 for (const row of doc.providers) {
   if (row.id === "groq") row.adapter = "future-adapter";
   if (unavailable.includes(row.id)) row.requires.push("future.feature");
@@ -28,7 +28,7 @@ const custom = { adapter: "openai-chat", baseUrl: "https://custom.invalid/v1", a
 const google = { adapter: "google", baseUrl: "https://daily-cloudcode-pa.googleapis.com", googleMode: "cloud-code-assist" as const,
   authMode: "oauth" as const, models: ["gemini-3.8-flash"], liveModels: false };
 const providers = {
-  custom, groq: { ...custom, alias: "saved" }, "google-antigravity": google,
+  custom, groq: { ...custom, alias: "saved", embeddingModels: ["embed"] }, "google-antigravity": google,
   "alibaba-token-plan": { ...custom, baseUrl: ALIBABA_INTL_TOKEN_PLAN_BASE_URL },
   renamed: { ...custom, baseUrl: "https://nano-gpt.com/api/v1/" },
   renamedGroq: { ...custom, baseUrl: "https://api.groq.com/openai/v1" },
@@ -62,6 +62,46 @@ assert.equal(routedProviderConfig("firepass", { ...custom, baseUrl: sibling.base
 const clientFetch = globalThis.fetch;
 let outbound = 0;
 globalThis.fetch = Object.assign(async () => { outbound++; throw new Error("unexpected outbound request"); }, { preconnect: clientFetch.preconnect });
+// Media and embeddings can select a configured row without going through routeModel.
+const { selectImagesProvider, selectOpenAiImagesProvider } = await import("../../src/providers/openai-sidecar");
+const { planImageBridge, planVideoBridge, resolveVideoProviderRow, resolveStandaloneXaiImageBridgeTarget } = await import("../../src/images/plan");
+const { handleImages } = await import("../../src/server/images");
+const { resolveLiveRelay } = await import("../../src/server/live");
+const { resolveAudioUpstream } = await import("../../src/server/audio-upstream");
+const mediaRow = { ...custom, apiKey: "fixture", adapter: "openai-responses" };
+const xai = { ...custom, apiKey: "fixture", baseUrl: "https://api.x.ai/v1" };
+const bridge = { bridgeEnabled: true, videoBridgeEnabled: true };
+const media = { ...config, images: bridge, providers: { xai, groq: mediaRow,
+  renamed: { ...mediaRow, baseUrl: "https://api.nano-gpt.com/api/v1" } } };
+for (const name of ["groq", "renamed", "xai"]) {
+  const video = resolveVideoProviderRow(media, name, name);
+  assert.ok(!video.ok && video.error.includes(code), name + " video");
+  const selected = selectImagesProvider({ ...media, images: { provider: name } });
+  assert.ok(!selected.keyed && !selected.forwardCandidates.length && selected.error?.includes(code), name + " images");
+}
+const parsed = { options: {}, context: {}, _imageGeneration: { toolNames: [], originalTool: {} } } as unknown as import("../../src/types").OcxParsedRequest;
+for (const providers of [{ xai }, { renamedXai: xai }]) {
+  const target = { ...media, providers };
+  assert.throws(() => resolveStandaloneXaiImageBridgeTarget(target), { code });
+  await assert.rejects(planImageBridge(target, parsed, custom), { code });
+  await assert.rejects(planVideoBridge(target, parsed, custom), { code });
+}
+const api = { ...mediaRow, baseUrl: "https://api.openai.com/v1" };
+const builtin = { ...config, providers: { ...getDefaultConfig().providers, "openai-apikey": api } };
+const builtinSelection = selectOpenAiImagesProvider(builtin);
+assert.ok(!builtinSelection.keyed && !builtinSelection.forwardCandidates.length && builtinSelection.error?.includes(code));
+const request = () => new Request("http://localhost/v1/images/generations", { method: "POST", body: JSON.stringify({ prompt: "test" }) });
+const log = () => ({ model: "test", provider: "unknown" });
+for (const target of [media, { ...media, images: { provider: "renamed" } }, builtin,
+  { ...config, providers: { "openai-apikey": api } }, { ...config, providers: { "google-antigravity": google } }]) {
+  const refusal = await handleImages(request(), target, "generations", log());
+  assert.equal((await refusal.json()).error.code, code);
+}
+for (const refusal of [await resolveLiveRelay(request(), builtin, log()), await resolveAudioUpstream(new Headers(), builtin, log(), { admission: { kind: "loopback", source: "loopback" }, model: undefined })]) {
+  assert.ok(refusal instanceof Response);
+  assert.equal((await refusal.json()).error.code, code);
+}
+
 process.env.OPENCODEX_ADMIN_AUTH_TOKEN = "registry-test-admin";
 const server = startServer(0);
 try {
@@ -75,6 +115,8 @@ try {
   const model = "groq/model";
   const messages = [{ role: "user", content: "hello" }];
   const requests = [
+    ["/v1/embeddings", { model: "groq/embed", input: "hello" }],
+    ["/v1/videos", { model, prompt: "hello" }],
     ["/v1/responses", { model, input: "hello" }],
     ["/v1/chat/completions", { model, messages }],
     ["/v1/messages", { model, messages, max_tokens: 12 }],
@@ -87,6 +129,7 @@ try {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
     });
     const text = await result.text();
+    if (path === "/v1/embeddings" || path === "/v1/videos") assert.equal(JSON.parse(text).error.code, code, path);
     assert.ok(result.status >= 400 && result.status < 500 && text.includes(code), path + " " + result.status + " " + text.slice(0, 250));
   }
   assert.equal(outbound, 0);

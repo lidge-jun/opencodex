@@ -1,3 +1,5 @@
+import { providerCapabilityError, ProviderCapabilityError } from "../providers/registry";
+import { providerCapabilityRefusal } from "./provider-capability-refusal";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { CodexAccountRouteUnavailableError, codexAccountFetch } from "../codex/account-egress-runtime";
 import { isolateCodexPoolClientMetadata, mergeCodexSelectedHeaders } from "../codex/forward-transport-headers";
@@ -103,7 +105,8 @@ export async function handleSearch(
           req.signal,
         );
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof ProviderCapabilityError) return providerCapabilityRefusal(error);
       // Preview is advisory: existing relay/fallback still owns unsupported or unroutable models.
     }
   }
@@ -155,6 +158,9 @@ export async function handleSearch(
     return formatErrorResponse(400, "invalid_request_error",
       "Luna Reserve compatibility is only available as a conversation model, not the standalone search relay. Choose another search model.");
   }
+  const forward = config.providers.openai;
+  const unsupported = forward && !forward.disabled && providerCapabilityError("openai", forward);
+  if (unsupported) return providerCapabilityRefusal(unsupported);
   const candidates = listOpenAiForwardSidecarCandidates(config);
   if (candidates.length === 0) {
     return handleAlphaSearchSidecarFallback(body, config, req.signal, logCtx, admission);

@@ -1,3 +1,4 @@
+import { providerCapabilityRefusal } from "../provider-capability-refusal";
 import { ProviderCapabilityError } from "../../providers/registry";
 import { CodexDaybreakGrantError } from "../../codex/daybreak-model-choice";
 import { applyJevQuotaPacing } from "./jev-quota-pacing-apply";
@@ -1028,7 +1029,7 @@ export async function prepareResponsesRequest(
     logCtx.routeDecision = route.routeDecision;
     logCtx.policyEligibility = route.policyEligibility;
   } catch (err) {
-    if (err instanceof ProviderCapabilityError) return formatErrorResponse(400, "invalid_request_error", err.message, { code: err.code, classified: true, explicitVeto: true });
+    if (err instanceof ProviderCapabilityError) return providerCapabilityRefusal(err);
     if (err instanceof AnthropicSecondaryInstanceUnavailableError) {
       return markProxyError(formatErrorResponse(401, "authentication_error", err.message));
     }
@@ -1036,9 +1037,7 @@ export async function prepareResponsesRequest(
     if (policyRefusal) return policyRefusal;
     if (err instanceof AdmissionModelDeniedError) return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(err, logCtx));
     if (err instanceof ModelDeniedError) return modelDeniedResponse(projectModelDeniedLog(err, logCtx, clientFacingModelText(inboundSelector)));
-    if (err instanceof NoAvailableComboTargetsError) {
-      return comboUnavailable(err.comboId, undefined, err.exclusion);
-    }
+    if (err instanceof NoAvailableComboTargetsError) return comboUnavailable(err.comboId, undefined, err.exclusion);
     if (err instanceof ComboRouteRefusal) return err.response();
     if (err instanceof NoEligiblePolicyCandidateError) {
       // Persist the evaluation trace (per-candidate exclusions + the

@@ -29,7 +29,7 @@ import {
   OPENAI_API_PROVIDER_ID,
   OPENAI_CODEX_PROVIDER_ID,
 } from "./openai-tiers";
-import { getProviderRegistryEntry, providerCodexAccountMode } from "./registry";
+import { getProviderRegistryEntry, providerCapabilityError, providerCodexAccountMode, type ProviderCapabilityError } from "./registry";
 
 export interface OpenAiForwardSidecarCandidate {
   providerName: typeof OPENAI_CODEX_PROVIDER_ID;
@@ -64,13 +64,14 @@ export interface OpenAiImagesProviderSelection {
     provider: OcxProviderConfig;
     apiKey: string;
   };
+  unsupported?: ProviderCapabilityError;
   paused?: boolean;
   error?: string;
 }
 
 export function listOpenAiForwardSidecarCandidates(config: OcxConfig): OpenAiForwardSidecarCandidate[] {
   const provider = config.providers[OPENAI_CODEX_PROVIDER_ID];
-  if (!provider || provider.disabled === true) return [];
+  if (!provider || provider.disabled === true || providerCapabilityError(OPENAI_CODEX_PROVIDER_ID, provider)) return [];
   // The built-in registry defaults an omitted authMode to forward. Normalize only that
   // missing field before the strict adapter/destination check; explicit key mode and
   // noncanonical destinations remain ineligible for ChatGPT credential injection.
@@ -344,10 +345,21 @@ export async function resolveFirstUsableOpenAiSidecar(
   return undefined;
 }
 
-export function selectOpenAiImagesProvider(config: OcxConfig, allowPausedActiveRecovery = false): OpenAiImagesProviderSelection {
+function unsupportedSelection(unsupported: ProviderCapabilityError): OpenAiImagesProviderSelection {
+  return { forwardCandidates: [], error: unsupported.message, unsupported };
+}
+
+export function selectOpenAiImagesProvider(config: OcxConfig, allowPausedActiveRecovery = false, onlyProvider?: string): OpenAiImagesProviderSelection {
+  const forward = config.providers[OPENAI_CODEX_PROVIDER_ID];
+  const allowForward = !onlyProvider || onlyProvider === OPENAI_CODEX_PROVIDER_ID;
+  if (allowForward && forward && !forward.disabled) {
+    const unsupported = providerCapabilityError(OPENAI_CODEX_PROVIDER_ID, forward);
+    if (unsupported) return unsupportedSelection(unsupported);
+  }
   const selection: OpenAiImagesProviderSelection = {
-    forwardCandidates: listOpenAiForwardSidecarCandidates(config),
+    forwardCandidates: allowForward ? listOpenAiForwardSidecarCandidates(config) : [],
   };
+  if (onlyProvider && onlyProvider !== OPENAI_API_PROVIDER_ID) return selection;
   const provider = config.providers[OPENAI_API_PROVIDER_ID];
   if (
     provider
@@ -356,6 +368,8 @@ export function selectOpenAiImagesProvider(config: OcxConfig, allowPausedActiveR
     && provider.authMode !== "forward"
     && provider.baseUrl.replace(/\/+$/, "") === "https://api.openai.com/v1"
   ) {
+    const unsupported = providerCapabilityError(OPENAI_API_PROVIDER_ID, provider);
+    if (unsupported) return selection.forwardCandidates.length ? { ...selection, unsupported } : unsupportedSelection(unsupported);
     const canRecover = allowPausedActiveRecovery && provider.apiKeyPool?.some(entry => !entry.disabled);
     if (isProviderApiKeyPaused(provider) && !canRecover) {
       if (allowPausedActiveRecovery) {
@@ -379,6 +393,8 @@ export function selectImagesProvider(config: OcxConfig): OpenAiImagesProviderSel
   }
   const providerName = configuredProvider.trim();
 
+  const unsupported = providerCapabilityError(providerName, config.providers[providerName]);
+  if (unsupported) return unsupportedSelection(unsupported);
   if (getProviderRegistryEntry(providerName)) {
     return {
       forwardCandidates: [],

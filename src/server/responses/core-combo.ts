@@ -1,3 +1,4 @@
+import { providerCapabilityRefusal } from "../provider-capability-refusal";
 import { markInternalRequestBody } from "../request-decompress";
 import { advisorPlanRootConfig } from "./advisor-plan-slot";
 import { admitsHostedAdvisor, scopedAnthropicServerTools } from "../messages-native-scope";
@@ -203,7 +204,7 @@ export async function executeComboResponses(
   const combo = getCombo(config, comboId);
   if (!combo) return formatErrorResponse(404, "invalid_request_error", "Unknown combo");
   const unsupported = comboCapabilityError(config, combo);
-  if (unsupported) return formatErrorResponse(400, "invalid_request_error", unsupported.message, { code: unsupported.code, classified: true, explicitVeto: true });
+  if (unsupported) return providerCapabilityRefusal(unsupported);
   // Admission reads one detached copy of the request-start config. Mid-request edits to
   // capabilities, sidecars, protocols or the roster apply to the next request. Only spend
   // authority is read live, from the root config that management writes replace.

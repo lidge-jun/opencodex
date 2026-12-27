@@ -1,3 +1,5 @@
+import { ProviderCapabilityError } from "../../providers/registry";
+import { providerCapabilityRefusal } from "../provider-capability-refusal";
 import { carryProxyError, isProxyError } from "../../lib/client-error-body";
 import { expandInferenceSearchSendBudget } from "../inference/context";
 import { clientFacingModelText } from "../../lib/error-destination";
@@ -350,10 +352,18 @@ export async function executeResponsesSidecars(
     restoreSidecarSearchResults(parsed);
   }
   if (routedCompaction) releaseSearchProbeLease();
-  const imgPlan = !routedCompaction ? await planImageBridge(config, parsed, route.provider) : undefined;
-  // Replayed search pairs call the synthetic web_search tool only the sidecar declares (#7269).
-  if (!wsPlan && !summaryWsPlan) stripReplayedSearchPairs(parsed);
-  const vidPlan = !routedCompaction ? await planVideoBridge(config, parsed, route.provider) : undefined;
+  let imgPlan: Awaited<ReturnType<typeof planImageBridge>>;
+  let vidPlan: Awaited<ReturnType<typeof planVideoBridge>>;
+  try {
+    if (!routedCompaction) imgPlan = await planImageBridge(config, parsed, route.provider);
+    // Replayed search pairs call the synthetic web_search tool only the sidecar declares (#7269).
+    if (!wsPlan && !summaryWsPlan) stripReplayedSearchPairs(parsed);
+    if (!routedCompaction) vidPlan = await planVideoBridge(config, parsed, route.provider);
+  } catch (error) {
+    releaseSearchProbeLease();
+    if (error instanceof ProviderCapabilityError) return providerCapabilityRefusal(error);
+    throw error;
+  }
   // Hosted loops rebuild per iteration from spread copies; they share one per-message effort turn (#6895).
   if (wsPlan || imgPlan || vidPlan) shareAnthropicPerMessageEffortTurn(parsed);
   let sidecarOutputStarted = false;

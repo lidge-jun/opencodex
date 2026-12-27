@@ -1,5 +1,7 @@
 # Images Data Plane
 
+Image and video selection checks the [provider registry](../providers-and-adapters.md) before resolving credentials. A selected preset that needs a newer engine returns `provider_capability_unsupported`, including renamed fixed destinations and xAI bridge targets. An unavailable preset cannot become a custom media provider or trigger a fallback to another billed account.
+
 Native result continuations and function-result injection follow [the mode-specific result and control contract](../transports/streaming-health.md#experimental-native-function-result-injection); this surface does not infer upstream support or alter its defaults.
 
 Native steering follows [the shared WebSocket contract](../transports/streaming-health.md#experimental-native-mid-turn-steering); this surface's defaults remain unchanged.
