@@ -2,6 +2,8 @@
 //! End-to-end tests of the `ocx-acp-probe` binary.
 
 mod common;
+#[path = "common/scripted_cli.rs"]
+mod scripted_cli;
 
 use std::fs;
 use std::io::Write;
@@ -14,6 +16,9 @@ fn probe(args: &[&str], envs: &[(&str, &str)], stdin: &str) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_ocx-acp-probe"))
         .args(args)
         .env_remove("OPENCODEX_AGY_BIN")
+        .env_remove("OPENCODEX_CLAUDE_BIN")
+        .env_remove("OPENCODEX_CODEX_BIN")
+        .env_remove("OPENCODEX_MUSE_BIN")
         .envs(envs.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -74,6 +79,98 @@ fn usage_prints_the_quota_of_a_profile() {
 }
 
 #[test]
+fn usage_asks_the_cli_of_each_provider() {
+    let result = |id: u64, result: Value| {
+        scripted_cli::say(&json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+    };
+    let control = |id: &str, response: Value| {
+        scripted_cli::say(&json!({ "type": "control_response",
+            "response": { "subtype": "success", "request_id": id, "response": response } }))
+    };
+    let fixture = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+    let claude = scripted_cli::ScriptedCli::new(
+        "cli-claude",
+        &[
+            ("*initialize*", &control("ocx_init", json!({}))),
+            (
+                "*get_usage*",
+                &control(
+                    "ocx_usage",
+                    fixture(include_str!("fixtures/claude_usage.json")),
+                ),
+            ),
+        ],
+    );
+    let account = json!({ "account": { "type": "chatgpt" }, "requiresOpenaiAuth": true });
+    let codex = scripted_cli::ScriptedCli::new(
+        "cli-codex",
+        &[
+            ("*'\"initialize\"'*", &result(1, json!({}))),
+            ("*account/read*", &result(2, account)),
+            (
+                "*rateLimits/read*",
+                &result(3, fixture(include_str!("fixtures/codex_rate_limits.json"))),
+            ),
+        ],
+    );
+    let usage = json!({ "usage": fixture(include_str!("fixtures/muse_usage.json")) });
+    let muse = scripted_cli::ScriptedCli::new(
+        "cli-muse",
+        &[
+            (
+                "*'\"initialize\"'*",
+                &result(1, json!({ "schema": { "version": 1 } })),
+            ),
+            ("*usage/read*", &result(2, usage)),
+        ],
+    );
+    for (provider, variable, cli, source, family) in [
+        (
+            "claude",
+            "OPENCODEX_CLAUDE_BIN",
+            &claude,
+            "claude_get_usage",
+            "claude_gpt",
+        ),
+        (
+            "codex",
+            "OPENCODEX_CODEX_BIN",
+            &codex,
+            "codex_rate_limits",
+            "claude_gpt",
+        ),
+        (
+            "muse",
+            "OPENCODEX_MUSE_BIN",
+            &muse,
+            "muse_usage_read",
+            "muse",
+        ),
+    ] {
+        let home = cli.env.opencodex_home.to_string_lossy();
+        let binary = cli.binary.to_string_lossy();
+        let envs = [("OPENCODEX_HOME", &*home), (variable, &*binary)];
+        let quota = stdout_json(&probe(&["usage", "--provider", provider], &envs, ""));
+        assert_eq!(quota["provider"], provider);
+        assert_eq!(quota["status"], "ok", "{quota}");
+        assert_eq!(quota["source"], source);
+        assert_eq!(quota["groups"][0]["family"], family);
+    }
+}
+
+#[test]
+fn usage_checks_a_grok_profile_without_a_sign_in() {
+    let env = TestEnv::new("cli-grok");
+    let profile = env.root.to_str().unwrap();
+    let args = ["usage", "--provider", "grok", "--profile", profile];
+    let quota = stdout_json(&probe(&args, &[("XAI_API_KEY", "")], ""));
+    assert_eq!(
+        (&quota["provider"], &quota["status"]),
+        (&json!("grok"), &json!("needs_login"))
+    );
+}
+
+#[test]
 fn select_reads_a_request_and_prints_the_decision() {
     let request = json!({
         "strategy": "round_robin",
@@ -128,6 +225,22 @@ fn invalid_input_exits_2_without_echoing_it() {
             "",
         ),
         (&["usage", "--provider", "antigravity"], &relative[..], ""),
+        (
+            &["usage", "--provider", "claude"],
+            &[("OPENCODEX_CLAUDE_BIN", "canary")][..],
+            "",
+        ),
+        (
+            &["usage", "--provider", "codex"],
+            &[("OPENCODEX_CODEX_BIN", "canary")][..],
+            "",
+        ),
+        (
+            &["usage", "--provider", "muse"],
+            &[("OPENCODEX_MUSE_BIN", "canary")][..],
+            "",
+        ),
+        (&["usage", "--provider", "Claude"], &[], ""),
         (&["select", "canary"], &[], ""),
         (&["select"], &[], ""),
         (&["select"], &[], "{\"strategy\":\"canary\"}"),

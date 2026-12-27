@@ -464,6 +464,16 @@ function normalizeSendAttempts(value: number | undefined, fallback: number): num
 }
 const TRANSIENT_RETRY_BASE_DELAY_MS = 400;
 const TRANSIENT_RETRY_MAX_DELAY_MS = 5_000;
+
+let transientRetryBaseDelayMs = TRANSIENT_RETRY_BASE_DELAY_MS;
+
+/**
+ * Shortens this proxy's own transient backoff only for tests; null restores it. An upstream's
+ * Retry-After and the longer overload waits are not affected.
+ */
+export function setTransientRetryBaseDelayMsForTests(value: number | null): void {
+  transientRetryBaseDelayMs = value ?? TRANSIENT_RETRY_BASE_DELAY_MS;
+}
 // A failed attempt slower than this is the "slow 502" incident shape (191s observed on
 // 2026-07-15): retrying it only duplicates upstream load past client timeouts — return it.
 const TRANSIENT_RETRY_SLOW_ATTEMPT_MS = 15_000;
@@ -1311,7 +1321,7 @@ export async function fetchWithTransientRetry(
       ? OVERLOAD_BACKOFF_MS[Math.min(consecutiveOverloads, OVERLOAD_BACKOFF_MS.length - 1)] : undefined;
     consecutiveOverloads = observation === "overload" ? consecutiveOverloads + 1 : 0;
     const delay = retryBackoffDelayMs(overloadBase === undefined ? attempt : 0, {
-      baseDelayMs: overloadBase ?? TRANSIENT_RETRY_BASE_DELAY_MS,
+      baseDelayMs: overloadBase ?? transientRetryBaseDelayMs,
       maxDelayMs: overloadBase ?? TRANSIENT_RETRY_MAX_DELAY_MS,
       retryAfterMs: instructedDelay,
       retryAfterIsLowerBound: true,

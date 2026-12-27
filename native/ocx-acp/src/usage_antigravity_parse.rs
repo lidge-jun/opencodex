@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::usage_types::{
     ModelFamily, QuotaBucket, QuotaGroup, QuotaSource, QuotaStatus, QuotaWindow,
 };
+use crate::usage_wire::epoch_ms;
 
 /// Longest group name or bucket id taken from the CLI.
 const MAX_LABEL_CHARS: usize = 100;
@@ -89,6 +90,7 @@ fn parse_group(group: &Value) -> Option<QuotaGroup> {
     Some(QuotaGroup {
         family,
         name,
+        informational: false,
         buckets,
     })
 }
@@ -119,57 +121,10 @@ fn label(value: &Value, key: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.chars().take(MAX_LABEL_CHARS).collect())
 }
 
-/// Parse `YYYY-MM-DDTHH:MM:SS[.fraction]Z` into epoch milliseconds. Other offsets and
-/// times before 1970 are not produced by the CLI and read as absent.
+/// Other offsets and the hour 24 are not produced by the CLI and read as absent.
 fn parse_utc_ms(text: &str) -> Option<u64> {
-    let (date, time) = text.trim().strip_suffix('Z')?.split_once('T')?;
-    let (clock, fraction) = match time.split_once('.') {
-        Some((clock, fraction)) => (clock, Some(fraction)),
-        None => (time, None),
-    };
-    let [year, month, day] = fields(date, '-', [4, 2, 2])?;
-    let [hour, minute, second] = fields(clock, ':', [2, 2, 2])?;
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let month_days = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return None,
-    };
-    if year < 1970 || day == 0 || day > month_days || hour > 23 || minute > 59 || second > 59 {
-        return None;
-    }
-    let millis = match fraction {
-        None => 0,
-        Some(digits) if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) => {
-            format!("{digits:0<3}")[..3].parse::<u64>().ok()?
-        }
-        Some(_) => return None,
-    };
-    // Gregorian days since the epoch, counting years from March so a leap day comes last.
-    let shifted_year = if month > 2 { year } else { year - 1 };
-    let shifted_month = (month + 9) % 12;
-    let days = 365 * shifted_year + shifted_year / 4 - shifted_year / 100
-        + shifted_year / 400
-        + (153 * shifted_month + 2) / 5
-        + day
-        - 1
-        - 719_468;
-    Some((((days * 24 + hour) * 60 + minute) * 60 + second) * 1000 + millis)
-}
-
-fn fields(text: &str, separator: char, widths: [usize; 3]) -> Option<[u64; 3]> {
-    let mut parts = text.split(separator);
-    let mut out = [0; 3];
-    for (slot, width) in out.iter_mut().zip(widths) {
-        let part = parts.next()?;
-        if part.len() != width || !part.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        *slot = part.parse().ok()?;
-    }
-    parts.next().is_none().then_some(out)
+    let text = text.trim();
+    (text.ends_with('Z') && !text.contains("T24:")).then(|| epoch_ms(text))?
 }
 
 /// Classify the output of a failed usage command. The result carries only a status, so

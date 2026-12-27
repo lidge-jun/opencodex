@@ -276,14 +276,19 @@ fn preflight(account: &PoolAccount, request: &PoolSelectionRequest) -> Option<Sk
     })
 }
 
-/// `Some` when a target bucket has nothing left, holding the time all of them have reset
-/// if every reset time is known.
+/// `Some` when the provider refuses the account or a target bucket has nothing left, holding
+/// the time all of that has ended if every time is known.
 fn exhausted_until(account: &PoolAccount, request: &PoolSelectionRequest) -> Option<Option<u64>> {
     let quota = answered_quota(account)?;
     quota
         .buckets_for(request.target.family, request.target.window)
         .filter(|bucket| bucket.remaining_at(request.now_ms) <= 0.0)
         .map(|bucket| bucket.reset_at_ms)
+        .chain(
+            quota
+                .refusal_at(request.now_ms)
+                .map(|refused| refused.until_ms),
+        )
         .reduce(|a, b| a.zip(b).map(|(a, b)| a.max(b)))
 }
 

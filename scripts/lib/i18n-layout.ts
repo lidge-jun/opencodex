@@ -284,6 +284,7 @@ export const SHARED_UNTRANSLATABLE_VALUES: ReadonlySet<string> = new Set([
   "URL",
   "MCP",
   "ACP",
+  "ACP / SDK",
   "CLI",
   "GUI",
   "ArrayBuffers",

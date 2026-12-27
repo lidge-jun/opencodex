@@ -161,7 +161,7 @@ async function typeLabel(value: string) {
 test("a card shows the health, both model groups and what is left in each window", async () => {
   account("work", { cooldownUntil: Date.now() + 2 * HOUR });
   account("old", { quota: quota("old", { groups: [], updatedAt: null, status: "needs_login" }) });
-  account("mail", { quota: quota("mail", { accountLabel: "Studio login" }) });
+  account("mail", { quota: quota("mail", { accountLabel: "user@example.com", planLabel: "Google AI Pro" }) });
   await panel();
   const own = card("Default CLI account");
   expect(own.querySelector("[data-health]")?.textContent).toBe("Active");
@@ -177,9 +177,11 @@ test("a card shows the health, both model groups and what is left in each window
   expect(card("old").querySelector("[data-health]")?.textContent).toBe("Needs login");
   expect(button("Use this account", card("old"))).toBeUndefined();
   expect(button("Delete", card("old"))).toBeDefined();
-  // The account's own identity leads, with the nickname under it.
-  expect(card("Studio login").querySelector(".agy-card-label")?.textContent).toBe("mail");
-  expect(card("Studio login").querySelector('button[aria-label="Remove mail"]')).not.toBeNull();
+  // The account's own email leads with its plan tier badge and profile nickname under it.
+  expect(card("user@example.com").querySelector(".agy-card-plan")?.textContent).toBe("Google AI Pro");
+  expect(card("user@example.com").querySelector(".agy-card-label")?.textContent).toBe("mail");
+  expect(card("user@example.com").querySelector('button[aria-label="Remove mail"]')).not.toBeNull();
+  expect(own.querySelector(".agy-card-plan")).toBeNull();
 });
 
 test("Refresh asks the server to read every quota again", async () => {

@@ -38,12 +38,13 @@ import ProviderOverviewDashboard from "./ProviderOverviewDashboard";
 import ProviderJsonEditor, { type JsonEditorState } from "./ProviderJsonEditor";
 import { providerDraftTargetLabel } from "../../provider-workspace/target-drafts";
 
+import type { CatalogTier } from "../provider-catalog/provider-presets";
 import type { ModelRow } from "../../pages/models-shared";
 import { parseModelInventory, countModelInventory, parseModelSelection, parseProviderDiscoveryMap } from "../../provider-workspace/model-inventory";
 import type { ProviderDiscoverySummary } from "../../models-groups";
 import { useProviderModelVisibility, type ProviderModelVisibility } from "../../provider-workspace/use-provider-model-visibility";
 
-export type AddProviderIntent = { tier?: "accounts" | "free" | "paid"; custom?: boolean };
+export type AddProviderIntent = { tier?: CatalogTier; custom?: boolean };
 
 /** Detail-slot data plumbed per selected provider (props-down; no shared hook). */
 export interface DetailSlotData {

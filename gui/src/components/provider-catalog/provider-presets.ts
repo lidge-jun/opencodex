@@ -8,6 +8,7 @@
 
 import { providerTier, type ProviderTier, type WorkspaceProvider, type WorkspaceItem } from "../../provider-workspace/catalog";
 import { isLocalProvider } from "../../provider-workspace/kind";
+import { isSubscriptionCliProvider } from "../../provider-workspace/subscription-cli";
 import type { ProviderPayload } from "../../provider-payload";
 
 /** Row shape returned by GET /api/provider-presets (mirrors DerivedProviderPreset). */
@@ -75,12 +76,13 @@ export function presetTier(preset: CatalogPreset): ProviderTier {
 }
 
 /**
- * Browse tabs in the add-provider catalog. Four-way, and deliberately NOT `ProviderTier`:
- * the workspace keeps a three-way pricing/ownership tier for badges, rail sorting and the
- * Free count, where `isFreeProvider` folds local runtimes into free on purpose. Only the
- * catalog needs Local as a browse destination, so the split stops at this file.
+ * Browse tabs in the add-provider catalog. Five-way (`ACP / SDK` | `Accounts` | `Free API` |
+ * `Paid API` | `Local`), and deliberately NOT `ProviderTier`: the workspace keeps a three-way
+ * pricing/ownership tier for badges, rail sorting and the Free count, where `isFreeProvider`
+ * folds local runtimes into free on purpose. Only the catalog needs dedicated ACP / SDK and
+ * Local browse destinations, so the split stops at this file.
  */
-export type CatalogTier = "accounts" | "free" | "local" | "paid";
+export type CatalogTier = "acp" | "accounts" | "free" | "paid" | "local";
 
 /**
  * A local-runtime row: explicit `local` auth or a loopback base URL. Delegates to the one
@@ -91,22 +93,28 @@ export function isLocalCatalogPreset(preset: CatalogPreset): boolean {
   return isLocalProvider(presetTierInput(preset));
 }
 
-/** Tab buckets for the catalog: accounts / free / local / paid, preserving input order per bucket. */
+/**
+ * Tab buckets for the catalog: acp / accounts / free / paid / local, preserving input order per bucket.
+ *
+ * - ACP / subscription-CLI presets always land in `acp` (never leaking into Free or Paid).
+ * - OAuth presets and canonical forward account presets always land in `accounts` (never leaking
+ *   into Paid API); `ProviderCatalog` drops any whose id is already represented by a login row
+ *   while keeping sibling rows like `kimi-responses` directly reachable under Accounts.
+ * - Local runtimes peel off into `local` after accounts/ACP have spoken.
+ */
 export function bucketPresets(presets: CatalogPreset[]): Record<CatalogTier, CatalogPreset[]> {
-  const buckets: Record<CatalogTier, CatalogPreset[]> = { accounts: [], free: [], local: [], paid: [] };
+  const buckets: Record<CatalogTier, CatalogPreset[]> = { acp: [], accounts: [], free: [], paid: [], local: [] };
   for (const preset of presets) {
-    // Local is peeled off AFTER `presetTier` has spoken, which is what lets `presetTier`
-    // keep returning `"free"` for Ollama and leaves the workspace Free count untouched.
-    //
-    // Accounts is checked first as a forward guard, not because the case can arise today:
-    // `isAccountProvider` requires the exact `https://chatgpt.com/backend-api/codex` base
-    // URL, so no row can be both accounts-tier and loopback. If that classifier is ever
-    // widened, this ordering is what stops a local-looking account row from being pulled
-    // out of the tab where a user logs in.
+    if (isSubscriptionCliProvider(preset)) {
+      buckets.acp.push(preset);
+      continue;
+    }
     const tier = presetTier(preset);
-    const bucket: CatalogTier = tier === "accounts" ? "accounts"
-      : isLocalCatalogPreset(preset) ? "local"
-      : tier;
+    if (tier === "accounts" || preset.auth === "oauth") {
+      buckets.accounts.push(preset);
+      continue;
+    }
+    const bucket: CatalogTier = isLocalCatalogPreset(preset) ? "local" : tier;
     buckets[bucket].push(preset);
   }
   return buckets;
@@ -172,27 +180,6 @@ export function sortCatalogMatches(presets: CatalogPreset[], query: string): Cat
     .map((preset, index) => ({ preset, index }))
     .sort((a, b) => rank(a.preset) - rank(b.preset) || a.index - b.index)
     .map(entry => entry.preset);
-}
-
-/**
- * Account-tab login rows are a different shape from presets and are built elsewhere, so
- * they get their own label/id filter rather than a widened `filterPresets`.
- *
- * `pinnedId` is the provider with a login in flight. It survives a non-matching query on
- * purpose: the row owns the authorization URL and the paste field, and unmounting it
- * mid-login throws away what the user is in the middle of doing.
- */
-export function filterAccountRows<T extends { id: string; label: string }>(
-  rows: readonly T[],
-  query: string,
-  pinnedId?: string | null,
-): T[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return [...rows];
-  return rows.filter(row =>
-    row.id === pinnedId
-    || row.label.toLowerCase().includes(q)
-    || row.id.toLowerCase().includes(q));
 }
 
 /**

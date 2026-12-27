@@ -105,12 +105,12 @@ test("every trigger this workflow declares is one the cases above cover", () => 
 });
 
 test("cross-platform workflows have only PR and manual triggers and reject non-dev dispatches", () => {
-  for (const file of ["ci.yml", "service-lifecycle.yml", "catalog-async-contracts.yml"]) {
+  for (const file of ["ci.yml", "service-lifecycle.yml", "catalog-async-contracts.yml", "rust-crates.yml"]) {
     const parsed = Bun.YAML.parse(readFileSync(repoPath(".github", "workflows", file), "utf8")) as {
       on: Record<string, unknown>; jobs: Record<string, { if?: string; needs?: string | string[]; strategy?: {matrix?: {os?: string}}; steps?: Array<{name?: string; run?: string; env?: Record<string, string>}> }>;
     };
     expect(Object.keys(parsed.on).sort(), file).toEqual(["pull_request", "workflow_dispatch"]);
-    const guard = parsed.jobs[file === "ci.yml" ? "changes" : "validate-source"];
+    const guard = parsed.jobs[file === "ci.yml" || file === "rust-crates.yml" ? "changes" : "validate-source"];
     const step = guard?.steps?.find(s => s.name === "Validate dispatch source");
     expect(step?.env?.EVENT_NAME, file).toBe("${{ github.event_name }}");
     expect(step?.env?.REF, file).toBe("${{ github.ref }}");
