@@ -94,10 +94,16 @@ falls back to a complete private write. Its temporary name is distinct from the 
 staging entry. Cleanup only removes a staging name matching the still-open descriptor.
 If identity cannot be confirmed, the empty entry may remain without blocking publication.
 Darwin tests probe the volume directly and require the native path when supported.
-A failed native clone backs off for one minute
-on the same target, then a later save can try again. No retry timer runs. After a clone
-is created, an identity, permission, link-count, size or timestamp mismatch aborts
-publication. The writer checks again after the last destination validation callback.
+A failed native clone backs off for one minute on the same target. No retry timer runs.
+All full-write fallbacks use the ordinary sequence suffix, including during cooldown.
+This preserves the filename budget even when a symlink resolves to a long basename.
+
+The writer opens the clone without following links before checking its directory entry.
+An initial descriptor metadata error allows one retry on that descriptor for cleanup
+only. A failed check aborts publication. Cleanup requires the same device and inode.
+If the clone cannot be opened or identified safely, an unverified entry may remain.
+The writer checks identity, permissions, link count, size and timestamps again after
+the last destination validation callback.
 
 A reader always opens the last published snapshot. An exit before rename leaves the prior
 revision authoritative and a later exit leaves the new one. A private unpublished temp may

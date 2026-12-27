@@ -346,8 +346,8 @@ function atomicWriteFileToTarget(
     : content;
   if (recordOwnership) recordOwnedConfigPath(getConfigDir(), path);
   assertResolvedTargetAllowed(path, target);
-  const suffix = snapshot ? randomUUID() : nextAtomicTempSequence();
-  const tmp = `${target}.ocx.${process.pid}.${suffix}.tmp`;
+  const ordinaryTemp = () => `${target}.ocx.${process.pid}.${nextAtomicTempSequence()}.tmp`;
+  let tmp = snapshot ? `${target}.ocx.${process.pid}.${randomUUID()}.tmp` : ordinaryTemp();
   const releaseAcl = admitAtomicAclWork(target, tmp, io === undefined);
   let hardened = false;
   let ownsTemp = false;
@@ -405,18 +405,35 @@ function atomicWriteFileToTarget(
     // which still scrubs through `effective.write(tmp, "")` -- is shared with the string form.
     if (typeof payload === "function") writePrivateTempFileWith(tmp, payload, path, created, exclusive);
     else if (snapshot?.stage(target, tmp, payload)) {
-      // A successful clone owns a name, but cleanup must never adopt an unverified entry.
-      try { identity = lstatSync(tmp, { bigint: true }); }
-      catch (cause) { throw new AtomicWriteSecretResidualError(tmp, { cause }); }
-      if (!identity.isFile() || identity.nlink !== 1n || identity.uid !== BigInt(process.geteuid!())
-        || (identity.mode & 0o7777n) !== 0o600n || identity.size !== BigInt(Buffer.byteLength(payload))) {
-        throw new AtomicWriteSecretResidualError(tmp, { cause: new Error("unsafe snapshot clone") });
-      }
-      cloned = true;
-      ownsTemp = true;
-      const fd = openSync(tmp, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      try { assertPrivateTempDescriptor(tmp, fd, true); } finally { closeSync(fd); }
-    } else effective.write(tmp, payload);
+      // Anchor cleanup to a no-follow descriptor before probing the name. A failed
+      // first fstat may be retried on that same descriptor for cleanup only.
+      let fd: number | undefined;
+      try {
+        fd = openSync(tmp, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        let probeError: Error | undefined;
+        try { identity = fstatSync(fd, { bigint: true }); }
+        catch (cause) {
+          probeError = new Error("snapshot clone descriptor probe failed", { cause });
+          identity = fstatSync(fd, { bigint: true });
+        }
+        if (!identity.isFile() || identity.nlink !== 1n || identity.uid !== BigInt(process.geteuid!())
+          || (identity.mode & 0o7777n) !== 0o600n || identity.size !== BigInt(Buffer.byteLength(payload))) {
+          throw new Error("unsafe snapshot clone");
+        }
+        cloned = true;
+        ownsTemp = true;
+        if (probeError) throw probeError;
+        assertPrivateTempDescriptor(tmp, fd, true);
+      } catch (cause) {
+        if (!ownsTemp) throw new AtomicWriteSecretResidualError(tmp, { cause });
+        throw cause;
+      } finally { if (fd !== undefined) closeSync(fd); }
+    } else {
+      // UUID suffixes can exceed NAME_MAX on a resolved symlink target.
+      // Use the original writer's budget on every fallback, including cooldown.
+      if (snapshot) tmp = ordinaryTemp();
+      effective.write(tmp, payload);
+    }
     hooks.afterTempWrite?.(tmp, target);
     if (exclusive) assertIdentity(tmp);
     // The clone already has verified 0600 mode. chmod would change the ctime we guard.

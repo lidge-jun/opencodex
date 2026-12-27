@@ -13,13 +13,33 @@ let stagedBytes = 0;
 let interruptStage = false;
 let probeFailure: "once" | "persist" | "replaced" | null = null;
 let failedStage = "";
+let cloneProbe: "path" | "fd" | "replaced" | null = null;
+let failedClone = "";
 mock.module("node:fs", () => ({
   ...native,
   openSync: (...args: Parameters<typeof fs.openSync>) => {
     const descriptor = native.openSync(...args);
     descriptors.set(descriptor, String(args[0])); return descriptor;
   },
+  fstatSync: (fd: number, options?: fs.StatOptions) => {
+    const path = descriptors.get(fd);
+    if (cloneProbe === "fd" && path?.startsWith(target + ".ocx.") && path.endsWith(".tmp")) {
+      failedClone = path;
+      cloneProbe = null;
+      throw new Error("clone descriptor probe failed");
+    }
+    return native.fstatSync(fd, options);
+  },
   lstatSync: (path: fs.PathLike, options?: fs.StatOptions) => {
+    if (cloneProbe && cloneProbe !== "fd" && String(path).startsWith(target + ".ocx.") && String(path).endsWith(".tmp")) {
+      failedClone = String(path);
+      if (cloneProbe === "replaced") {
+        native.unlinkSync(path);
+        native.writeFileSync(path, "unrelated", { flag: "wx" });
+      }
+      cloneProbe = null;
+      throw new Error("clone path probe failed");
+    }
     if (probeFailure && String(path).startsWith(target + ".ocx.") && (!failedStage || path === failedStage)) {
       failedStage = String(path);
       if (probeFailure === "replaced") {
@@ -258,4 +278,42 @@ test.skipIf(process.platform !== "darwin")("the last rename guard rejects a chan
     writer.write(target, content + "end");
     expect(native.readFileSync(target, "utf8")).toBe(content + "end");
   } finally { writer.reset(); }
+});
+
+test.skipIf(process.platform !== "darwin")("large saves preserve the ordinary writer's symlink name budget", () => {
+  const dest = home.path("q".repeat(220));
+  native.writeFileSync(dest, "initial");
+  native.unlinkSync(target);
+  native.symlinkSync(dest, target);
+  const writer = createAtomicSnapshotWriter();
+  try {
+    atomicWriteFile(target, "ordinary");
+    expect(native.readFileSync(dest, "utf8")).toBe("ordinary");
+    for (const value of ["a", "b"]) {
+      const content = value.repeat(160 * 1024);
+      writer.write(target, content);
+      expect(native.lstatSync(target).isSymbolicLink()).toBe(true);
+      expect(native.readFileSync(dest, "utf8")).toBe(content);
+      expect(native.statSync(dest).mode & 0o777).toBe(0o600);
+    }
+  } finally { writer.reset(); }
+});
+
+test.skipIf(process.platform !== "darwin")("a first clone probe failure cleans only the descriptor's own temporary", () => {
+  if (!volumeClones()) return;
+  const writer = createAtomicSnapshotWriter();
+  const content = "x".repeat(160 * 1024);
+  try {
+    for (const probe of ["path", "fd", "replaced"] as const) {
+      failedClone = "";
+      cloneProbe = probe;
+      expect(() => writer.write(target, content)).toThrow();
+      expect(cloneProbe).toBeNull();
+      expect(native.readFileSync(target, "utf8")).toBe("previous");
+      if (probe === "replaced") expect(native.readFileSync(failedClone, "utf8")).toBe("unrelated");
+      else expect(native.existsSync(failedClone)).toBe(false);
+    }
+    writer.write(target, content);
+    expect(native.readFileSync(target, "utf8")).toBe(content);
+  } finally { cloneProbe = null; writer.reset(); }
 });
