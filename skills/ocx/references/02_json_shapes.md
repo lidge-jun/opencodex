@@ -426,7 +426,9 @@ catalog:{state, pulledAt, homeChangedAt}, codex, activity:{idle, inFlight, lastD
 `unknown` (always `unknown` for an `ocx-child`). `catalog.state` is `current` when the Child's last pulled or
 synced catalog has the Home's current etag, `behind` when not and `unknown` without a pull; a pull proves a fetch,
 not that the Child applied it. `activity.idle` means no relayed model turn for 10 minutes; it is false when the
-Home cannot tell. `codex` is null for now. Times are epoch milliseconds except the ISO `observedAt`. The CLI
+Home cannot tell. `codex` is null for now. `acpQuota` is present once an `ocx-child` reported its own Antigravity quota:
+`{provider, status, source, detail, groups:[{family, name, informational?, buckets:[{id, window, remainingFraction, resetAtMs?}]}],
+receivedAt, ageMs, fresh}`, aged by the Home's clock (`fresh` for 5 minutes) and never used to choose an account or a route. Times are epoch milliseconds except the ISO `observedAt`. The CLI
 drops keys it does not know and reads an unknown enum value as `unknown`.
 
 `ocx link check|update|sync|restart-codex` print an `ocx.link.child-job/1` document:

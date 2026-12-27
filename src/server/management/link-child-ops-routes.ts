@@ -159,6 +159,7 @@ export function attachLinkChildOpsForState(dto: LinkStatusDto, state: LinkRouteS
     activeJob: linkId => childOpsEngineFor(state).activeJob(linkId),
     // D8: present only on a row whose link WebSocket activity holds keep it in flight.
     holds: linkId => state.listener.linkHolds?.(linkId) ?? null,
+    acpQuota: linkId => state.listener.childAcpQuota?.(linkId, now) ?? null,
     manualUpdatesOnly: linkId => childUpdateMode(policy.updates, platformFor(linkId)) === "manual",
   });
 }

@@ -40,6 +40,10 @@ export interface LinkRouteListener {
   onAuthenticatedCatalog(listener: (apiKeyId: string) => void): () => void;
   /** Optional so route fakes stay small; without it every link reports an unknown peer. */
   peerObservation?(linkId: string): import("../../link/peer-report").LinkPeerEntry;
+  /** Optional: the ACP quota an ocx-child last advertised (display only); without it no row shows one. */
+  childAcpQuota?(linkId: string, now: number): import("../../link/child-quota-advert").ChildAcpQuotaStatus | null;
+  /** Optional: drops the advertised quota of a link removed without a revoke. */
+  forgetChildAcpQuota?(linkId: string): void;
   /** Optional: without it every link's activity reads unknown (never idle). */
   linkActivity?(linkId: string, now: number): import("../../link/child-activity").LinkActivitySnapshot;
   /** Optional: closes the link's Responses WebSockets after a revoke commits (route fakes omit it). */
@@ -266,6 +270,7 @@ export async function compensateNewLink(ctx: ManagementContext, state: LinkRoute
       if (filtered.links.length !== current.links.length) {
         writeStoreFor(ctx, filtered);
       }
+      state.listener.forgetChildAcpQuota?.(record.id);
       reconcileHomeRouteDevices(filtered.links.map(link => link.id));
       return filtered;
     });

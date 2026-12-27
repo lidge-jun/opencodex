@@ -102,7 +102,7 @@ export const CAPABILITIES: readonly Capability[] = [
     mutates: false,
     json: "payload",
     usage: "ocx link status [--json]",
-    details: ["Reads live listener/tunnel metadata; when no proxy is found, falls back to the local link store. Always emits JSON.","Home-initiated links report recent authenticated HTTP delivery in relayHealth, with inference readiness reported as unknown."],
+    details: ["Reads live listener/tunnel metadata; when no proxy is found, falls back to the local link store. Always emits JSON on stdout.","An ocx-child row carries child.acpQuota, the Antigravity quota that Child last advertised, with receivedAt, ageMs and fresh from this Home's clock. It is shown only and never used for account selection or routing. In a terminal without --json the same quota also prints as readable lines on stderr.","Home-initiated links report recent authenticated HTTP delivery in relayHealth, with inference readiness reported as unknown."],
   },
   {
     command: ["link","diagnostics"],

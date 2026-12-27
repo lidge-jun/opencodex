@@ -15,6 +15,7 @@ import { type ForceRemovedLink, RemoteLinkDisconnectDialog, RemoteLinkForceRemov
 import { type BoundRefusal, boundRefusal } from "../remote-link-api";
 import { RemoteLinkDiagnostics } from "./RemoteLinkDiagnostics";
 import { type ChildLinkView, RemoteLinkChildDisconnect } from "./RemoteLinkChildDisconnect";
+import { RemoteLinkChildQuota } from "./RemoteLinkChildQuota";
 import { LinkErrorNotice, RemoteLinkSheet, type LinkActionErrorView, type LinkChildStep } from "./RemoteLinkSheet";
 import { getChildJob, jobHoldsLink, type ChildJobView, type ChildOp } from "../remote-link-child-ops-api";
 import { ChildBulkBar, ChildJobProgress, ChildPolicyPanel, ChildRowActions, ChildRowBadges } from "./RemoteLinkChildActions";
@@ -642,9 +643,10 @@ export default function RemoteLink({ apiBase, diagnosticsApiBase = apiBase, sess
                 {statusRows.map(row => {
                   const synced = paritySynced(status?.homeCodexSettingsDigest ?? null, row.appliedCodexSettingsDigest ?? null);
                   return (
-                    <li className="remote-link-row flex min-w-0 items-center gap-3 px-4 py-3" key={row.id}>
+                    <li className="remote-link-row flex min-w-0 flex-wrap items-center gap-3 px-4 py-3" key={row.id}>
                       <Monogram name={row.alias} />
-                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      {/* The floor sends the actions to their own line on a narrow page instead of squeezing the name. */}
+                      <div className="flex min-w-[min(220px,calc(100%-52px))] flex-1 flex-col gap-0.5">
                         <div className="flex min-w-0 flex-wrap items-center gap-2">
                           <span className="truncate text-[14px] font-semibold">{row.alias}</span>
                           {row.childKind && <StateBadge tone={row.childKind === "ephemeral" ? "ok" : "neutral"}>{t(row.childKind === "ephemeral" ? "remoteLink.badge.ephemeral" : "remoteLink.badge.full")}</StateBadge>}
@@ -665,6 +667,7 @@ export default function RemoteLink({ apiBase, diagnosticsApiBase = apiBase, sess
                       <Button variant="ghost" size="sm" className="hover:bg-danger-soft hover:text-danger" onClick={event => { disconnectTriggerRef.current = event.currentTarget; setPurgeOnDisconnect(false); setConfirming({ row, force: false }); }} disabled={busy !== null || row.child?.activeJob != null || heldLinks.has(row.id)} title={row.child?.activeJob || heldLinks.has(row.id) ? t("remoteLink.child.disconnectBlocked") : undefined}>
                         <IconTrash />{t("link.disconnect")}
                       </Button>
+                      {row.child?.acpQuota && <div className="min-w-0 basis-full"><RemoteLinkChildQuota quota={row.child.acpQuota} /></div>}
                     </li>
                   );
                 })}

@@ -69,6 +69,9 @@ export interface OptionalListenerSet<T> {
   onAuthenticatedCatalog(listener: (apiKeyId: string, routeProofId?: string) => void): () => void;
   notifyAuthenticatedCatalog(apiKeyId: string, routeProofId?: string): void;
   peerObservation(linkId: string): import("../../link/peer-report").LinkPeerEntry;
+  /** The ACP quota an ocx-child last advertised over the link; display only. */
+  childAcpQuota(linkId: string, now: number): import("../../link/child-quota-advert").ChildAcpQuotaStatus | null;
+  forgetChildAcpQuota(linkId: string): void;
   linkActivity(linkId: string, now: number): LinkActivitySnapshot;
   /** Close one link's Responses WebSockets with 4401; the revoke route calls it after its commit. */
   closeLinkSockets(linkId: string): number;
@@ -253,6 +256,8 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
     onAuthenticatedCatalog: listener => linkListener.onAuthenticatedCatalog(listener),
     notifyAuthenticatedCatalog: (apiKeyId, routeProofId) => linkListener.notifyAuthenticatedCatalog(apiKeyId, routeProofId),
     peerObservation: linkId => linkListener.peerObservation(linkId),
+    childAcpQuota: (linkId, now) => linkListener.childAcpQuota(linkId, now),
+    forgetChildAcpQuota: linkId => linkListener.forgetChildAcpQuota(linkId),
     linkActivity: (linkId, now) => linkListener.linkActivity(linkId, now),
     closeLinkSockets: linkId => linkListener.closeLinkSockets(linkId),
     linkHolds: linkId => linkListener.linkHolds(linkId),
