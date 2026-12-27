@@ -675,9 +675,11 @@ function advanceAgreedBaseline(baseline: Record<string, unknown>, live: Record<s
  */
 export function rebaseAdoptedKeys(config: OcxConfig, keys: readonly (keyof OcxConfig)[]): void {
   const baseline = liveConfigBaseline.get(config) as Record<string, unknown> | undefined;
-  if (baseline) for (const key of keys) {
-    if (config[key] === undefined) delete baseline[key];
-    else baseline[key] = structuredClone(config[key]);
+  if (!baseline) return;
+  for (const key of keys) {
+    // A known absent key stays present on both sides, so a value someone adds to the file later is adopted.
+    if (config[key] === undefined) (config as unknown as Record<string, unknown>)[key] = undefined;
+    baseline[key] = structuredClone(config[key]);
   }
 }
 

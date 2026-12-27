@@ -249,6 +249,27 @@ describe("atomic provider editor batch", () => {
     expect(saved.providers.beta!.requestPacing).toEqual(outside.providers.beta!.requestPacing);
   });
 
+  test("a list someone adds to the file after the edit is adopted, also when the file had none before", async () => {
+    saveConfig({ ...seededConfig(), disabledModels: ["alpha/a"] });
+    const liveConfig = loadConfig();
+    armClaudeCodeBaseline(liveConfig);
+    const file = (change: (config: OcxConfig) => void): void => {
+      const config = JSON.parse(readFileSync(getConfigPath(), "utf8")) as OcxConfig;
+      change(config);
+      writeFileSync(getConfigPath(), JSON.stringify(config));
+    };
+    file(config => { delete config.disabledModels; });
+    const baseline = providerEditorConfigDTO(loadConfig()) as unknown as EditorConfig;
+    const next = structuredClone(baseline);
+    next.providers.alpha!.defaultModel = "alpha-new";
+    expect((await putBatch(liveConfig, { baseline, next }))?.status).toBe(200);
+    file(config => { config.disabledModels = ["alpha/b"]; });
+    liveConfig.connectTimeoutMs = 1234;
+    saveConfigPreservingClaudeCode(liveConfig);
+    expect(loadConfig()).toMatchObject({ connectTimeoutMs: 1234, disabledModels: ["alpha/b"] });
+    expect(liveConfig.disabledModels).toEqual(["alpha/b"]);
+  });
+
   test("rejects one invalid row with zero persisted or live change", async () => {
     const liveConfig = seededConfig();
     saveConfig(liveConfig);
