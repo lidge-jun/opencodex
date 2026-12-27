@@ -341,12 +341,42 @@ describe.skipIf(!LINUX)("process tree teardown", () => {
     bystander.kill();
   }, 30_000);
 
+  test("a stop that arrives while the supervisor is ending still ends the tree", async () => {
+    const marker = newMarker();
+    const proc = await launch(["sh", "-c", "(setsid sh -c 'sleep 60; :' " + marker + " &); exec sh -c 'sleep 60; :' " + marker]);
+    await waitFor(() => processesWith(marker).length === 2);
+    const supervisor = readProcess(proc.pid)!.parentPid;
+    const guard = readProcess(supervisor)!.parentPid;
+    // The frozen guard finds the closed channel and the stop command at the same time.
+    process.kill(guard, "SIGSTOP");
+    process.kill(supervisor, "SIGKILL");
+    const stopped = failureOf(proc.stop());
+    await Bun.sleep(100);
+    process.kill(guard, "SIGCONT");
+    expect(await stopped).toMatch(/supervisor of sh ended unexpectedly\. Its processes were killed$/);
+    expect(processesWith(marker)).toEqual([]);
+  }, 30_000);
+
+  test("an engine may signal its own process group", async () => {
+    // As a shell script does with "kill 0".
+    const signalGroup = (signal: string) => 'process.removeAllListeners("SIGTERM"); process.on("SIGTERM", () => {}); process.kill(0, "' + signal + '"); process.exit(0);';
+    const clean = await start(fakeEngine({ onTerm: signalGroup("SIGTERM") }));
+    expect(await clean.stop()).toMatchObject({ exit: { code: 0, signal: null }, killed: [], treeGone: true });
+
+    const marker = newMarker();
+    const engine = await start(fakeEngine({ setup: escapedGrandchild(marker, true), onTerm: signalGroup("SIGKILL") }));
+    await waitFor(() => processesWith(marker).length === 1);
+    const error = await engine.stop().catch((reason: unknown) => reason);
+    expect((error as TeardownError).report).toMatchObject({ exit: { code: null, signal: "SIGKILL" }, treeGone: true });
+    expect(processesWith(marker)).toEqual([]);
+  }, 30_000);
+
   test("the supervisor ends the tree when its guard is lost, and the stop fails", async () => {
     const marker = newMarker();
     const proc = await launch(["sh", "-c", "(setsid sh -c 'sleep 60; :' " + marker + " &); exec sh -c 'sleep 60; :' " + marker]);
     await waitFor(() => processesWith(marker).length === 2);
     process.kill(readProcess(readProcess(proc.pid)!.parentPid)!.parentPid, "SIGKILL");
-    expect(await failureOf(proc.stop())).toMatch(/guard of sh ended unexpectedly\. Its supervisor ended the processes, but the result is not known$/);
+    expect(await failureOf(proc.stop())).toMatch(/guard of sh ended unexpectedly\. Whether any of its processes are still running is not known$/);
     expect(processesWith(marker)).toEqual([]);
   }, 30_000);
 
@@ -556,6 +586,12 @@ describe.skipIf(!LINUX)("public network", () => {
       expect(rows[0].isolation.teardowns[2]).toMatchObject({ ignored: [{ command: "sleep" }], killed: [{ command: "sleep" }], treeGone: true });
     }, 60_000);
 
+    test("of an upstream that never became ready is recorded", () => {
+      const { exitCode, rows } = run("upstream", ["--engine-a", "ts", "--engine-b", "ts", "--cases", "R01", "--upstream-cmd", orphan + " exit 5"]);
+      expect(exitCode).toBe(1);
+      expect(rows[0]).toMatchObject({ ts: "NOT_RUN", verdict: "FAIL", isolation: { teardowns: [{ process: "upstream", exit: { code: 5 }, killed: [{ command: "sleep" }] }] } });
+    }, 60_000);
+
     test("still reports a stale binary as stale", () => {
       const engine = fakeEngine({ setup: 'Bun.spawnSync(["sh", "-c", ' + JSON.stringify(orphan) + "]);" });
       const { exitCode, rows } = run("stale", ["--engine-a", "rust", "--engine-b", "rust", "--cases", "R01", "--rust-bin", engine]);
@@ -572,6 +608,14 @@ describe.skipIf(!LINUX)("public network", () => {
       expect(rows[0].evidence).toMatch(/exited early \(code=4[\s\S]*Stopping failed as well/);
     }, 60_000);
   });
+
+  test.skipIf(NAMESPACE !== null)("a results file that cannot be written does not hide the result", () => {
+    const args = ["--engine-a", "rust", "--engine-b", "rust", "--cases", "R01", "--rust-bin", fakeEngine(), "--out-jsonl", scratch];
+    const result = Bun.spawnSync([process.execPath, repoPath("native/ocx-e2e/verifier/run-m1.ts"), ...args]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout.toString().match(/^R01 .*STALE/gm)).toHaveLength(1);
+    expect(result.stderr.toString().match(/EISDIR/g)).toHaveLength(1);
+  }, 60_000);
 
   test("the custom certificate authority check gives a definite answer", async () => {
     const report = await checkCustomCa();

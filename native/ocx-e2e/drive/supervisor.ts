@@ -14,7 +14,7 @@ import {
   type SupervisorEvent,
   type TeardownReport,
 } from "./protocol";
-import { killTree, LINUX, noteOf, processKey, runningTree, treeIsGone, waitUntil } from "./tree";
+import { killTree, LINUX, noteOf, processKey, runningTree, treeIsGone, waitUntil, watchGroup } from "./tree";
 
 if (LINUX) adoptOrphans();
 
@@ -81,7 +81,9 @@ async function tearDown({ proc, note, graceMs }: NonNullable<typeof main>): Prom
 function start(command: Extract<SupervisorCommand, { type: "start" }>): void {
   try {
     // The process writes straight into the harness's pipes, so its output is not copied here.
-    const proc = Bun.spawn(command.argv, { cwd: command.cwd, env: command.env, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
+    // Its own process group keeps a signal that it sends to its group away from the supervisor and the guard.
+    const proc = Bun.spawn(command.argv, { cwd: command.cwd, env: command.env, stdin: "ignore", stdout: "inherit", stderr: "inherit", detached: true });
+    watchGroup(proc.pid);
     const entry = readProcess(proc.pid);
     const note = entry ? noteOf(entry) : { pid: proc.pid, startTime: "", command: "" };
     main = { proc, note, graceMs: command.graceMs };

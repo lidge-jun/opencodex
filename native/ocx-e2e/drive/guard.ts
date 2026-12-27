@@ -8,11 +8,12 @@ import { rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { adoptOrphans } from "./linux";
 import { teardownLimitMs, type GuardCommand, type GuardEvent, type SupervisorEvent } from "./protocol";
-import { killTree, LINUX, treeIsGone } from "./tree";
+import { killTree, LINUX, treeIsGone, watchGroup } from "./tree";
 
 if (LINUX) adoptOrphans();
 
-let root: string | null = null;
+/** Given at the start of the guard, so that the folder is removed even if the harness ends before it sends anything. */
+const root = process.argv[2]!;
 let limitMs = 0;
 /** The harness knows how the start ended, so it removes the temporary homes itself. */
 let answered = false;
@@ -30,6 +31,8 @@ const supervisor = Bun.spawn([process.execPath, join(dirname(import.meta.path), 
   stderr: "inherit",
   serialization: "json",
   ipc(event: SupervisorEvent) {
+    // The process has a group of its own, named after its PID.
+    if (event.type === "started") watchGroup(event.process.pid);
     if (process.connected && (event.type === "stopped" || event.type === "start_failed")) answered = true;
     send(event);
   },
@@ -47,13 +50,17 @@ const lost = supervisor.exited.then(async () => {
 async function finish(): Promise<never> {
   try {
     if (isRunning()) {
-      supervisor.disconnect();
+      try {
+        supervisor.disconnect();
+      } catch {
+        // Its channel is already closed, so it is ending.
+      }
       const timer = setTimeout(() => supervisor.kill("SIGKILL"), limitMs);
       await supervisor.exited;
       clearTimeout(timer);
     }
     await lost;
-    if (root !== null && !answered) rmSync(root, { recursive: true, force: true });
+    if (!answered) rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   } finally {
     process.exit(0);
   }
@@ -64,11 +71,14 @@ process.on("message", (command: GuardCommand) => {
     supervisor.kill("SIGKILL");
     return;
   }
-  if (command.type === "start") {
-    root = command.root;
-    limitMs = teardownLimitMs(command.graceMs) + 1_000;
+  if (command.type === "start") limitMs = teardownLimitMs(command.graceMs) + 1_000;
+  try {
+    if (isRunning()) supervisor.send(command);
+  } catch {
+    // The channel closes shortly before the exit is reported. Without a channel the supervisor is of no use.
+    supervisor.kill("SIGKILL");
   }
-  if (isRunning()) supervisor.send(command);
 });
 process.on("disconnect", () => void finish());
+if (!process.connected) void finish();
 for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(signal, () => void finish());

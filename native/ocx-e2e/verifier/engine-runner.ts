@@ -296,11 +296,11 @@ export async function startUpstream(options: UpstreamLaunchOptions): Promise<Ups
     throw new Error("One of --upstream-url, --upstream-script, or --upstream-cmd is required");
   }
 
+  const { allowOpenEgress = false } = options;
+  if (!allowOpenEgress) await assertEgressBlocked();
   const homes = createIsolatedHomes("ocx-e2e-upstream");
   let proc: IsolatedProcess;
   try {
-    const { allowOpenEgress = false } = options;
-    if (!allowOpenEgress) await assertEgressBlocked();
     proc = await launchIsolated({ argv, cwd, homes, listenPort: null, allowOpenEgress });
   } catch (err) {
     rmSync(homes.root, { recursive: true, force: true });
@@ -501,13 +501,13 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
   }
   const label = `The ${options.kind} engine`;
   const adminToken = createEngineAdminToken();
+  const { allowOpenEgress = false } = options;
+  if (!allowOpenEgress) await assertEgressBlocked();
+  const port = options.port ?? (await allocateLoopbackPort());
+  // Nothing is awaited between here and the start of the guard, which removes the folder if the harness is killed.
   const homes = createIsolatedHomes(`ocx-e2e-${options.kind}`, options.homesParent);
-  let port: number;
   let proc: IsolatedProcess;
   try {
-    const { allowOpenEgress = false } = options;
-    if (!allowOpenEgress) await assertEgressBlocked();
-    port = options.port ?? (await allocateLoopbackPort());
     const config = buildIsolatedConfig(port, options.upstreamBaseUrl, options.configVariant);
     if (options.kind === "ts") Object.assign(config, TS_CONFIG_ADDITIONS);
     writeFileSync(join(homes.ocxHome, "config.json"), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });

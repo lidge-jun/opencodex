@@ -76,9 +76,10 @@ export async function launchIsolated(options: IsolatedProcessOptions): Promise<I
     for (const pending of [ready, started, exited, stopped]) pending.reject(new Error(message));
   };
 
-  const guard = Bun.spawn([process.execPath, GUARD], {
+  const guard = Bun.spawn([process.execPath, GUARD, options.homes.root], {
     cwd: options.homes.root,
-    env: buildIsolatedEnv(options.homes),
+    // Bun must not write its cache into the homes while the guard removes them.
+    env: buildIsolatedEnv(options.homes, { BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" }),
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
@@ -134,22 +135,22 @@ export async function launchIsolated(options: IsolatedProcessOptions): Promise<I
       if (process.platform === "linux") return "Its processes were killed";
       return "Its processes were killed, except for any that had left the process group, which cannot be found on this system";
     } catch {
-      // Without its guard the supervisor ends the tree by itself.
       guard.kill("SIGKILL");
       await guard.exited;
     }
+    // Without its guard the supervisor ends the tree by itself. It gets the time for that, but nobody is left to confirm the result.
     const watched = supervisor;
-    if (watched === null) return "Whether any of its processes are still running is not known";
-    const ended = await waitUntil(() => presenceOf(watched, readProcess(watched.pid)) !== "running", teardownLimitMs(graceMs) + EXIT_LIMIT_MS);
-    if (ended) return "Its supervisor ended the processes, but the result is not known";
-    signalProcess(watched, "SIGKILL");
-    return "Its supervisor did not finish, so some of its processes may still be running";
+    if (watched !== null) {
+      const ended = await waitUntil(() => presenceOf(watched, readProcess(watched.pid)) !== "running", teardownLimitMs(graceMs) + EXIT_LIMIT_MS);
+      if (!ended) signalProcess(watched, "SIGKILL");
+    }
+    return "Whether any of its processes are still running is not known";
   };
 
   let main: ProcessNote;
   try {
     supervisor = await within(ready.promise, START_LIMIT_MS, "Starting the supervisor");
-    send({ type: "start", argv: options.argv, cwd, env, graceMs, root: options.homes.root });
+    send({ type: "start", argv: options.argv, cwd, env, graceMs });
     main = await within(started.promise, START_LIMIT_MS, "Starting " + program);
   } catch (error) {
     await abandon();

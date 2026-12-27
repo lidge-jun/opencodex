@@ -53,7 +53,7 @@ export type SupervisorEvent =
   | { type: "stop_failed"; message: string };
 
 /** The guard passes everything on except "abandon", which makes it kill the supervisor and the tree. */
-export type GuardCommand = (Extract<SupervisorCommand, { type: "start" }> & { root: string }) | { type: "stop" } | { type: "abandon" };
+export type GuardCommand = SupervisorCommand | { type: "abandon" };
 
 /** "lost": the supervisor is gone and the guard has killed what was left. treeGone is false when that did not work. */
 export type GuardEvent = SupervisorEvent | { type: "lost"; treeGone: boolean };

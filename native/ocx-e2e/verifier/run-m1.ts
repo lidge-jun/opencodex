@@ -16,7 +16,6 @@ import {
   startUpstream,
   TS_CONFIG_ADDITIONS,
   validateLoopbackUpstreamUrl,
-  type EngineHandle,
   type EngineLaunchOptions,
   type UpstreamHandle,
   type UpstreamLaunchOptions,
@@ -369,11 +368,11 @@ interface ShutdownLog {
   problems: string[];
 }
 
-async function startRecorded(options: EngineLaunchOptions, log: ShutdownLog): Promise<EngineHandle> {
+async function startRecorded<T>(name: RunIsolation["teardowns"][number]["process"], start: () => Promise<T>, log: ShutdownLog): Promise<T> {
   try {
-    return await startEngine(options);
+    return await start();
   } catch (err) {
-    if (err instanceof TeardownError) log.teardowns.push({ process: options.kind, ...err.report });
+    if (err instanceof TeardownError) log.teardowns.push({ process: name, ...err.report });
     throw err;
   }
 }
@@ -412,12 +411,12 @@ async function runEngineSuite(
   let buildDirty: boolean | null = null;
 
   for (const sessionCases of sessions) {
-    const engine = await startRecorded({
+    const engine = await startRecorded(engineOptions.kind, () => startEngine({
       ...engineOptions,
       upstreamBaseUrl,
       // R10 runs alone and reads back the secret-bearing p3 it adds.
       ...(sessionCases.includes("R10") ? { configVariant: "r10-dashboard" as const } : {}),
-    }, log);
+    }), log);
     let failure: unknown;
     try {
       if (engineOptions.kind === "rust") {
@@ -622,12 +621,13 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
       // Fast E1 provenance preflight when Rust is requested: fail immediately with STALE (exit 3)
       // before burning a full TS run if the binary's /healthz buildSha/buildDirty fails provenance.
       if (needsRust && stagedRustBin) {
-        const probeEngine = await startRecorded({
+        const rustBin = stagedRustBin;
+        const probeEngine = await startRecorded("rust", () => startEngine({
           kind: "rust",
           upstreamBaseUrl: upstream.baseUrl,
-          rustBin: stagedRustBin,
+          rustBin,
           allowOpenEgress,
-        }, log);
+        }), log);
         rustBuildSha = probeEngine.buildSha;
         rustBuildDirty = probeEngine.buildDirty;
         await stopRecorded("rust", probeEngine.stop, undefined, log);
@@ -800,15 +800,16 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
         verdict: row.verdict === "PASS" ? "FAIL" : row.verdict,
         evidence: [row.evidence, ...log.problems].join(" | "),
       }));
-      if (args.outJsonl) writeJsonlRows(args.outJsonl, rows, isolation);
+      // Printed first, so that a results file that cannot be written does not hide the result.
       printSummaryTable(args, rows);
       printTeardowns(isolation);
+      if (args.outJsonl) writeJsonlRows(args.outJsonl, rows, isolation);
       return { exitCode: failed && exitCode === 0 ? 1 : exitCode, rows };
     };
+    let result: { exitCode: number; rows: RunsJsonlRow[] };
     try {
-      const upstream = await startUpstream({ ...upstreamOpts, allowOpenEgress });
+      const upstream = await startRecorded("upstream", () => startUpstream({ ...upstreamOpts, allowOpenEgress }), log);
       let failure: unknown;
-      let result: { exitCode: number; rows: RunsJsonlRow[] };
       try {
         result = await compareEngines(upstream);
       } catch (err) {
@@ -817,12 +818,11 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
       } finally {
         await stopRecorded("upstream", upstream.stop, failure, log);
       }
-      return finish(result.exitCode, result.rows);
     } catch (err) {
       // The run broke off before there was anything to compare.
       const message = err instanceof Error ? err.message : String(err);
       console.error(message);
-      return finish(1, args.cases.map((id): RunsJsonlRow => ({
+      const rows = args.cases.map((id): RunsJsonlRow => ({
         run: args.runId,
         scope: "M1-v1",
         id,
@@ -844,8 +844,10 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
         verdict: "FAIL",
         command: args.rawCommand,
         evidence: message,
-      })));
+      }));
+      result = { exitCode: 1, rows };
     }
+    return finish(result.exitCode, result.rows);
   } finally {
     if (stagedRustDir) {
       rmSync(stagedRustDir, { recursive: true, force: true });

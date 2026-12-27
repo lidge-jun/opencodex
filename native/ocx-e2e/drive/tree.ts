@@ -1,6 +1,6 @@
 /** What the guard and the supervisor share: looking at the processes below them, and ending those. */
 import { collectEndedChildren } from "./linux";
-import { descendantsOf, hasEnded, readProcess, readProcessTable, signalProcess, type ProcessEntry } from "./process-table";
+import { descendantsOf, hasEnded, readProcessTable, signalProcess, type ProcessEntry } from "./process-table";
 import { KILL_WAIT_MS, type ProcessNote } from "./protocol";
 
 export const LINUX = process.platform === "linux";
@@ -13,14 +13,20 @@ export function processKey(entry: ProcessNote): string {
   return entry.pid + "@" + entry.startTime;
 }
 
+const watchedGroups = new Set<number>();
+
+/** Names the process group in which orphans are looked for on systems other than Linux. */
+export function watchGroup(groupId: number): void {
+  watchedGroups.add(groupId);
+}
+
 /** The processes below this one. Elsewhere than on Linux an orphan leaves the tree, but it usually keeps the process group. */
 export function runningTree(): ProcessEntry[] {
   const table = readProcessTable();
   const found = descendantsOf(process.pid, table);
   if (LINUX) return found;
-  const group = readProcess(process.pid)?.groupId;
-  const known = new Set([process.pid, process.ppid, ...found.map((entry) => entry.pid)]);
-  return [...found, ...[...table.values()].filter((entry) => entry.groupId === group && !known.has(entry.pid) && !hasEnded(entry))];
+  const known = new Set(found.map((entry) => entry.pid));
+  return [...found, ...[...table.values()].filter((entry) => watchedGroups.has(entry.groupId) && !known.has(entry.pid) && !hasEnded(entry))];
 }
 
 /**
