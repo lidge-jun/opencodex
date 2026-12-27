@@ -252,8 +252,8 @@ still cover the rule, which is a judgement only review makes.
   Enforced by `tests/claude-integration/claude-cli-picker.test.ts`.
 
 CI enumerates that domain layout through `scripts/ci/run-bun-test-batches.sh`. Its default general
-scope and 12-file/120-second process shape leave the dedicated Linux storage-policy and api-usage
-jobs out of the general shards. The manual Windows matrix selects all-file scope and overrides the
+scope and 12-file/120-second process shape leave the storage-policy and api-usage tests, which the
+Linux `gates` job runs, out of the general shards. The manual Windows matrix selects all-file scope and overrides the
 process shape to six files and 480 seconds, so batching changes process size without changing the
 platform suite's file set. macOS shards select 1/4, 2/4, 3/4 and 4/4; control selects 1/1, all in twelve-file, one-worker
 batches bounded to 300 seconds, with dedicated worker-heavy families kept singleton. These

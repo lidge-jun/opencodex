@@ -177,6 +177,20 @@ describe("the duration table tool", () => {
     expect(samples.get("tests/a/two.test.ts")).toEqual([500]);
   });
 
+  test("ignores a batch with several workers, because its log does not show when a file started", () => {
+    const withWorkers = (count: number) => parseJobLog(apiLog.replace("(2 files)", `(2 files, ${count} workers)`));
+    expect(withWorkers(4).size).toBe(0);
+    // The macOS shards say --parallel=1, which runs one file at a time.
+    expect(withWorkers(1).get("tests/a/one.test.ts")).toEqual([1_500]);
+  });
+
+  test("the batch runner prints the worker count that the tool reads", () => {
+    const header = (env: Record<string, string>) => runShardWithOutput("1/1", { env }).output.match(/^::group::shard 1\/1 batch 1\/\d+ .*$/m)?.[0];
+    expect(header({ BUN_TEST_PARALLEL: "4" })).toMatch(/ files, 4 workers\)$/);
+    // ci.yml passes an empty value on hosted runners.
+    expect(header({ BUN_TEST_PARALLEL: "" })).toMatch(/ files\)$/);
+  }, SPAWN_BUDGET_MS);
+
   test("reads gh run view --log output, keeping each job's timeline separate", () => {
     const prefixed = [
       "test 1/4\tTest in fresh-process batches\t2026-09-23T04:06:19.0000000Z ##[group]shard 1/4 batch 1/1 (1 files)",

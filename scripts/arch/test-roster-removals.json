@@ -123,6 +123,40 @@
       "name": "tests/ layout > every test file resolves to a domain and migrated domains hold no stragglers",
       "reason": "the guard checks directories instead of a per-file map",
       "replacedBy": "tests/ layout > every file sits in a test domain or a support directory, and test file names are unique"
+    },
+    {
+      "name": "Linux shards isolate the storage API runtime family into its own gated job",
+      "reason": "renamed: the job is now a step of gates with its own process and limit",
+      "replacedBy": "Linux shards isolate the storage API runtime family into its own process in a gated job"
+    },
+    {
+      "name": "Linux shards isolate api-usage into its own gated job",
+      "reason": "renamed: the job is now a step of gates with its own process and limit",
+      "replacedBy": "Linux shards isolate api-usage into its own process in a gated job"
+    },
+    {
+      "name": "gui typecheck if-changed gate > ci gates keeps the GUI build step under the gui path filter",
+      "reason": "renamed: the folded storage-policy and api-usage tests need the build on every run",
+      "replacedBy": "gui typecheck if-changed gate > ci gates builds the GUI for every change it runs for"
+    },
+    {
+      "name": "the aggregate ci gate, executed > is green on a pull request that matches no filter only when the privacy gate ran",
+      "reason": "renamed: the scan is a step of static",
+      "replacedBy": "the aggregate ci gate, executed > is green on a pull request that matches no filter only when the privacy scan ran"
+    },
+    {
+      "name": "the aggregate ci gate, executed > requires the privacy gate alongside a narrow job on a docs-only pull request",
+      "reason": "renamed: the scan is a step of static",
+      "replacedBy": "the aggregate ci gate, executed > requires the privacy scan alongside a narrow job on a docs-only pull request"
+    },
+    {
+      "name": "the aggregate ci gate, executed > rejects a second scan on a pull request that gates already scans",
+      "reason": "there is one scanner left; 'the privacy scan selection > runs exactly one scanner for every event and ci scope' covers it"
+    },
+    {
+      "name": "PR gates caller (#7654) > starts the labeler and hygiene only for the pull_request_target actions they used to subscribe to",
+      "reason": "renamed: one job runs all three gates, so a waiting run that a newer pull request event replaces loses nothing",
+      "replacedBy": "PR gates caller (#7654) > every pull request event but a close runs the label, hygiene and target gates in one job"
     }
   ]
 }

@@ -28,6 +28,13 @@ bun_log_has_crash_signature() {
   grep -Eqi "$OCX_BUN_CRASH_SIGNATURE_PATTERN" "$1"
 }
 
+# True when a worker of `bun test --parallel` died. Bun itself then exits 1, as for a failed test, and
+# often prints no banner. This line is the only sign: "(worker crashed: SIGKILL)" or, for a worker that
+# ended early by itself, "(worker crashed: exit code 3)". Without workers either one ends the whole process.
+bun_log_has_worker_crash() {
+  grep -Fq '(worker crashed: ' "$1"
+}
+
 # True for a status that can only be a fatal signal.
 #
 # 128+N for SIGILL/SIGABRT/SIGBUS/SIGKILL/SIGSEGV and neighbours. Windows exit 3 is deliberately
@@ -63,5 +70,5 @@ is_bun_runtime_crash() {
     return 0
   fi
 
-  bun_log_has_crash_signature "$log_file"
+  bun_log_has_crash_signature "$log_file" || bun_log_has_worker_crash "$log_file"
 }
