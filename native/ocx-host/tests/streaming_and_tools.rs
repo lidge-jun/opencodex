@@ -69,7 +69,7 @@ async fn r01_realtime_first_delta_gate_rejects_buffering() {
     let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
         .await
         .unwrap();
-    tokio::spawn(async move {
+    common::spawn_fixture(async move {
         let _ = conn.await;
     });
 

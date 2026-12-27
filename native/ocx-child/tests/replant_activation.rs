@@ -33,7 +33,7 @@ fn replant_args(sha: &str) -> [&str; 6] {
 }
 
 fn replant_command(fx: &Fixture, staged: &Path, args: &[&str]) -> Command {
-    let mut cmd = Command::new(staged);
+    let mut cmd = common::process::command(staged);
     cmd.args(args)
         .env("HOME", &fx.home)
         .env("OPENCODEX_HOME", &fx.ocx)
@@ -428,7 +428,13 @@ fn a_restart_of_the_same_build_that_fails_says_the_relay_is_down() {
     let sha = sha256_hex(&build);
     // The plant already holds this build but no relay runs, so there is only a restart to do.
     let pid = healthz(fx.port)["pid"].to_string();
-    assert!(Command::new("kill").arg(&pid).status().unwrap().success());
+    assert!(
+        common::process::command("kill")
+            .arg(&pid)
+            .status()
+            .unwrap()
+            .success()
+    );
     assert!(wait_until(Duration::from_secs(5), || !serving(fx.port)));
     let staged = stage(&fx, &build);
     let fail = Some(("OCX_CHILD_TEST_REPLANT_FAIL_RESTART", "1"));
@@ -465,7 +471,13 @@ fn a_stop_that_fails_with_no_relay_left_says_so() {
     let old = built_bytes();
     let fx = setup("stop-down", &old);
     let pid = healthz(fx.port)["pid"].to_string();
-    assert!(Command::new("kill").arg(&pid).status().unwrap().success());
+    assert!(
+        common::process::command("kill")
+            .arg(&pid)
+            .status()
+            .unwrap()
+            .success()
+    );
     assert!(wait_until(Duration::from_secs(5), || !serving(fx.port)));
     // Something else holds the port, so neither a stop nor a restart can be confirmed.
     let port = SocketAddr::from(([127, 0, 0, 1], fx.port));
@@ -780,7 +792,13 @@ fn a_swap_to_v2_100_38_that_was_cut_off_is_finished_by_a_build_that_reads_the_st
         newer["fromANewerBuild"] = serde_json::json!(1);
         fs::write(&state, serde_json::to_vec(&newer).unwrap()).unwrap();
         let pid = healthz(fx.port)["pid"].to_string();
-        assert!(Command::new("kill").arg(&pid).status().unwrap().success());
+        assert!(
+            common::process::command("kill")
+                .arg(&pid)
+                .status()
+                .unwrap()
+                .success()
+        );
         assert!(wait_until(Duration::from_secs(5), || !serving(fx.port)));
         let kept = fx.bin_dir.join(".ocx-child.old-cut");
         write_exec(&kept, &old);
@@ -864,7 +882,13 @@ fn a_damaged_old_build_never_goes_back_into_the_plant() {
 
     // Without a relay to prove the plant, the next replant refuses to build on that copy.
     let pid = healthz(fx.port)["pid"].to_string();
-    assert!(Command::new("kill").arg(&pid).status().unwrap().success());
+    assert!(
+        common::process::command("kill")
+            .arg(&pid)
+            .status()
+            .unwrap()
+            .success()
+    );
     assert!(wait_until(Duration::from_secs(5), || !serving(fx.port)));
     let next = variant_bytes("damaged-next");
     let next_sha = sha256_hex(&next);
@@ -894,7 +918,13 @@ fn status_tells_a_relay_of_another_copy_and_one_the_state_does_not_name() {
         attached["build"]["binarySha256"]
     );
     let pid = attached["proxy"]["pid"].to_string();
-    assert!(Command::new("kill").arg(&pid).status().unwrap().success());
+    assert!(
+        common::process::command("kill")
+            .arg(&pid)
+            .status()
+            .unwrap()
+            .success()
+    );
     assert!(wait_until(Duration::from_secs(5), || !serving(fx.port)));
 
     // A state without a relay, as attach --no-daemon leaves it, and a relay of another copy.

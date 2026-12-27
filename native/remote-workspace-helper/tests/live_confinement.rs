@@ -2,11 +2,11 @@
 
 use serde_json::Value;
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 fn run_helper(request: &Value) -> Value {
     let binary = env!("CARGO_BIN_EXE_opencodex-remote-workspace-helper");
-    let mut child = Command::new(binary)
+    let mut child = process::command(binary)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -75,4 +75,14 @@ fn native_helper_keeps_macos_command_execution_fail_closed() {
         })),
         unavailable
     );
+}
+
+mod process {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Launch integration test subprocesses"
+    )]
+    pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+        std::process::Command::new(program)
+    }
 }

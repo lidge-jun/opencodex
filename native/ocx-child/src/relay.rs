@@ -671,6 +671,10 @@ pub fn spawn_commit_watcher(generation: String) -> Arc<AtomicBool> {
             flag.store(true, Ordering::SeqCst);
             return;
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Only the watcher can terminate an uncommitted generation on parent EOF"
+        )]
         std::process::exit(3);
     });
     committed

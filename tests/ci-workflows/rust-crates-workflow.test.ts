@@ -10,6 +10,7 @@ import {
   CHECKED_BY_CI_YML, CHECKED_WITH_FAMILY, CHECK_INPUTS, PACKAGE_INPUTS, PARITY_INPUTS, REQUIRED_CRATES, discoverCrates, pathDependencies,
   selectCrates, selectsPackageCheck, selectsParity,
 } from "../../scripts/ci/rust-crates";
+import { checkPortPolicy, checkPreExec } from "../../scripts/ci/rust-port-policy";
 import { withoutGitRepositoryEnv } from "../../scripts/git-repository-env";
 import { fixtureGitEnv } from "../helpers/git-fixture";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -30,15 +31,96 @@ const step = (job: string, name: string): Step => {
 const tracked = Bun.spawnSync(["git", "ls-files", "-z", "--", "native"], { cwd: repoPath(), env: withoutGitRepositoryEnv(process.env) }).stdout.toString().split("\0").filter(Boolean);
 const readRepo = (path: string): string => readFileSync(repoPath(...path.split("/")), "utf8");
 const crates = discoverCrates(tracked, readRepo);
-const checked = selectCrates(crates, null);
+const all = selectCrates(crates, null);
+const checked = all.filter(dir => !CHECKED_BY_CI_YML.includes(dir));
 const select = (...changed: string[]): string[] => selectCrates(crates, changed);
+
+const copies = ["agents/grok_xai_oauth.rs", "agents/grok_xai_oauth_tests.rs", "usage_grok.rs"]
+  .map(name => "native/ocx-acp/src/engine_acp/" + name);
+
+describe("Rust port policy", () => {
+  const owned = crates.map(crate => crate.dir).filter(dir => !dir.startsWith("native/goat2/"));
+  const check = (files: Record<string, string> = {}) =>
+    checkPortPolicy([...tracked, ...Object.keys(files)], owned, file => files[file] ?? readRepo(file));
+
+  test("the configured workflow and native toolchains must both meet the 1.95 floor", () => {
+    const configured = (version: string) => ({ ".github/workflows/rust-crates.yml": `env: { RUST_VERSION: "${version}" }` });
+    for (const version of ["1.94.0", "0.99", "1.9", "1.95oops", ""]) {
+      expect(() => check(configured(version)), version).toThrow(">= 1.95");
+    }
+    for (const version of ["1.95", "1.95.0", "1.100", "2.0.0"]) check(configured(version));
+    expect(tracked).not.toContain("native/rust-toolchain.toml");
+  });
+
+  test("all owned packages inherit the same rules and upstream packages stay outside the policy", () => {
+    check();
+    check({ "native/goat2/clippy.toml": "", "native/goat2/crates/goat2-secret-redaction/Cargo.toml": "" });
+    for (const name of ["clippy.toml", ".clippy.toml"]) {
+      expect(() => check({ ["native/ocx-host/" + name]: "" })).toThrow("shadows");
+    }
+    expect(() => check({ "native/ocx-protocol/Cargo.toml": '[lints.clippy]\ndisallowed_methods = "allow"' })).toThrow("deny");
+    expect(() => check({ "native/clippy.toml": "disallowed-methods = []" })).toThrow("tokio::spawn");
+  });
+
+  test("module expectations on upstream copies cannot silently cover new calls", () => {
+    for (const file of copies) {
+      expect(() => checkPortPolicy(tracked.filter(path => path !== file), owned, readRepo)).toThrow("review the Clippy exception");
+      const source = readRepo(file);
+      check({ [file]: source.replace(/\r?\n/g, "\r\n") });
+      for (const call of ["tokio::spawn(async {})", "std::process::exit(1)", 'std::process::Command::new("test")', "cmd.pre_exec(|| Ok(()))"]) {
+        expect(() => check({ [file]: source + `\nfn added() { ${call}; }\n` })).toThrow("review the Clippy exception");
+      }
+    }
+  });
+
+  test("the Unix exception covers only the original callback until its expiry", () => {
+    const src = readRepo("native/ocx-child/src/platform.rs");
+    const expiry = Date.parse("2027-06-30T00:00:00Z");
+    checkPreExec(src, expiry - 1);
+    expect(() => checkPreExec(src, expiry)).toThrow("expired");
+    for (const invalid of [
+      src.replace("PH-14 expires", "no expiry"),
+      src.replace("spawn_detached_serve(", "another_function("),
+      src.replace("cmd.pre_exec", "cmd.before_exec"),
+      src.replace("cmd.pre_exec", "cmd.pre_exec(|| Ok(())); cmd.pre_exec"),
+      src.replace("let _ = setsid();", "std::thread::yield_now();"),
+    ]) expect(() => checkPreExec(invalid, expiry - 1)).toThrow("pre_exec");
+    checkPreExec("fn removed() {}", expiry);
+  });
+
+  test("the optional port template needs real answers and lists every semantics ID once", () => {
+    const template = readRepo(".github/PULL_REQUEST_TEMPLATE/port.md");
+    const quality = require(repoPath(".github", "scripts", "pr-quality.cjs"));
+    expect(quality.assessPrDescription(template).ok).toBe(false);
+    const visible = template.replace(/<!--[\s\S]*?-->/g, "");
+    expect(quality.assessPrDescription(visible).ok).toBe(false);
+    expect(quality.assessPrDescription(visible.replaceAll("[ ]", "[x]")).ok).toBe(false);
+    expect(template.match(/^## .+$/gm)).toEqual(["## Summary", "## Verification", "## Checklist"]);
+    expect(template.match(/\bS\d\d\b/g)).toEqual(Array.from({ length: 22 }, (_, i) => "S" + String(i + 1).padStart(2, "0")));
+    const rows = template.split("\n").filter(line => /^- \[ \] S\d\d /.test(line));
+    expect(rows).toHaveLength(22);
+    expect(rows[6]).toContain("UTF-16");
+    expect(rows[16]).toContain("CREATE_NO_WINDOW");
+    expect(rows[16]).toContain("pre_exec");
+    expect(template).toContain("yes or no for each feature");
+    const [implementer, reviewer] = visible.split("### Implementer checklist")[1]!.split("### Reviewer checklist");
+    for (const section of [implementer, reviewer]) expect(section?.match(/^- \[ \] .+/gm)).toHaveLength(11);
+    expect(implementer).toContain("blockers[]");
+    expect(implementer).toContain("turn coordinator");
+    expect(reviewer).toContain("M1 and M2");
+    expect(reviewer).toContain("NOT RUN");
+    const filled = template.replace("## Summary", "## Summary\nPort the TypeScript CLI parser for zero and omitted timeout values into the Rust configuration loader.")
+      .replace("## Verification", "## Verification\nExisting timeout parity cases and the new zero-value case passed on both engines.");
+    expect(quality.assessPrDescription(filled).ok).toBe(true);
+  });
+});
 
 describe("crate discovery", () => {
   test("every native crate is checked here or by ci.yml", () => {
     const packages = tracked.filter(path => path.endsWith("/Cargo.toml") && /^\[package\]/m.test(readRepo(path)))
       .map(path => path.slice(0, -"/Cargo.toml".length));
     expect(packages.length).toBeGreaterThanOrEqual(REQUIRED_CRATES.length + CHECKED_BY_CI_YML.length);
-    expect([...checked, ...CHECKED_BY_CI_YML].sort()).toEqual(packages.sort());
+    expect(all).toEqual(packages.sort());
     const ci = readFileSync(repoPath(".github", "workflows", "ci.yml"), "utf8");
     for (const dir of CHECKED_BY_CI_YML) expect(ci).toContain("cargo test --locked --manifest-path " + dir + "/Cargo.toml");
   });
@@ -67,6 +149,12 @@ describe("crate discovery", () => {
 });
 
 describe("crate selection", () => {
+  test("shared Rust port policy changes reach both CI-owned packages as well", () => {
+    for (const file of ["native/clippy.toml", "scripts/ci/check-port-lints.ts", "scripts/ci/rust-port-policy.ts"]) {
+      expect(select(file), file).toEqual(all);
+    }
+  });
+
   test("a crate selects itself and the crates that depend on it", () => {
     expect(select("native/ocx-acp/src/pool.rs")).toEqual(["native/ocx-acp"]);
     expect(select("native/ocx-host/build.rs")).toEqual(["native/ocx-host"]);
@@ -141,11 +229,11 @@ describe("the native/goat2 family", () => {
   const family = ["native/goat2/core", "native/goat2/wire"];
 
   test("its absence is not an error", () => {
-    expect(selectCrates(discoverCrates(tracked.filter(path => !isFamily(path)), readRepo), null)).toEqual([...REQUIRED_CRATES]);
+    expect(selectCrates(discoverCrates(tracked.filter(path => !isFamily(path)), readRepo), null)).toEqual([...REQUIRED_CRATES, ...CHECKED_BY_CI_YML].sort());
   });
 
   test("each member is checked, and the workspace manifest is not a crate", () => {
-    expect(selectCrates(withFamily, null)).toEqual([...family, ...REQUIRED_CRATES, "native/uses-goat2"]);
+    expect(selectCrates(withFamily, null)).toEqual([...family, ...REQUIRED_CRATES, ...CHECKED_BY_CI_YML, "native/uses-goat2"].sort());
   });
 
   test("a change anywhere in it selects every member and the crates that depend on it", () => {
@@ -304,8 +392,12 @@ describe.skipIf(process.platform === "win32")("the shell steps", () => {
     const log = join(directory, "log");
     mkdirSync(bin, { recursive: true });
     writeFileSync(log, "");
-    writeFileSync(join(bin, "cargo"), '#!/usr/bin/env bash\necho "$*" >> "$LOG"\ncase "$*" in *"$FAIL"*) exit 101 ;; esac\n');
+    writeFileSync(join(bin, "cargo"), '#!/usr/bin/env bash\necho "$*" >> "$LOG"\n[[ "$RUSTC" = "${EXPECTED_RUSTC-rustc}" ]] || exit 42\ncase "$*" in *"$FAIL"*) exit 101 ;; esac\n');
     chmodSync(join(bin, "cargo"), 0o755);
+    writeFileSync(join(bin, "rustc"), '#!/usr/bin/env bash\necho "rustc ${VERSION-1.95.0} (test)"\n');
+    chmodSync(join(bin, "rustc"), 0o755);
+    writeFileSync(join(bin, "alternate"), '#!/usr/bin/env bash\necho "rustc ${ALTERNATE-1.94.0} (test)"\n');
+    chmodSync(join(bin, "alternate"), 0o755);
     const result = Bun.spawnSync(["bash", repoPath("scripts", "ci", "check-rust-crates.sh")], {
       cwd: directory,
       env: { PATH: bin + delimiter + (process.env.PATH ?? "/usr/bin:/bin"), LOG: log, FAIL: "no-such-run", RUNNER_OS: "Linux", RUST_CRATES: names.join(" "), ...env },
@@ -317,6 +409,21 @@ describe.skipIf(process.platform === "win32")("the shell steps", () => {
     "clippy --locked --manifest-path " + crate + "/Cargo.toml --all-targets -- -D warnings",
     "test --locked --no-fail-fast --manifest-path " + crate + "/Cargo.toml",
   ];
+
+  test("the active Rust compiler must be at least 1.95 before Cargo runs", () => {
+    for (const VERSION of ["1.94.0", "1.9.0", "0.99.1", "1.95.0-nightly", "1.95oops", ""]) {
+      expect(check(["native/a"], { VERSION }), VERSION).toMatchObject({ ok: false, runs: [] });
+    }
+    expect(check(["native/a"], { RUSTC: "missing-rustc" })).toMatchObject({ ok: false, runs: [] });
+    expect(check(["native/a"], { CARGO_BUILD_RUSTC: "alternate" })).toMatchObject({ ok: false, runs: [] });
+    expect(check(["native/a"], { CARGO_BUILD_RUSTC: "alternate", RUSTC: "rustc" })).toMatchObject({ ok: true, runs: runs("native/a") });
+    expect(check(["native/a"], {
+      VERSION: "1.94.0", CARGO_BUILD_RUSTC: "alternate", ALTERNATE: "1.95.0", EXPECTED_RUSTC: "alternate",
+    })).toMatchObject({ ok: true, runs: runs("native/a") });
+    for (const VERSION of ["1.95.0", "1.96.1", "1.100.0", "2.0.0"]) {
+      expect(check(["native/a"], { VERSION }), VERSION).toMatchObject({ ok: true, runs: runs("native/a") });
+    }
+  });
 
   test("each crate is formatted, linted and tested", () => {
     expect(check(["native/a", "native/b"])).toMatchObject({ ok: true, runs: [...runs("native/a"), ...runs("native/b")] });
@@ -353,11 +460,13 @@ describe("the selection script on a pull request's merge commit", () => {
     mkdirSync(dirname(join(directory, "repo", path)), { recursive: true });
     writeFileSync(join(directory, "repo", path), text);
   };
-  function outputs(change: () => void): Record<string, string> {
+  function outputs(change: () => void, wired = true): Record<string, string> {
+    for (const file of [".github/workflows/rust-crates.yml", "native/clippy.toml", ...copies]) write(file, readRepo(file));
     for (const dir of [...REQUIRED_CRATES, ...CHECKED_BY_CI_YML]) {
-      write(dir + "/Cargo.toml", "[package]\nname = \"" + dir.split("/")[1] + "\"\n");
+      write(dir + "/Cargo.toml", "[package]\nname = \"" + dir.split("/")[1] + "\"\n[lints.clippy]\ndisallowed_methods = \"deny\"\n");
       write(dir + "/src/lib.rs", "// The source of " + dir + ", long enough for git to recognise a renamed copy.\n");
     }
+    if (!wired) write("native/new/Cargo.toml", '[package]\nname="new"\n');
     git("init", "--quiet", "--initial-branch=dev");
     git("add", "-A");
     git("commit", "--quiet", "-m", "base");
@@ -377,6 +486,15 @@ describe("the selection script on a pull request's merge commit", () => {
     expect(result.exitCode, result.stderr.toString()).toBe(0);
     return Object.fromEntries(readFileSync(file, "utf8").trim().split("\n").map(line => line.split("=") as [string, string]));
   }
+
+  test("the selector refuses an unwired crate even for an unrelated change", () => {
+    expect(() => outputs(() => write("src/router.ts", "// unrelated"), false)).toThrow("disallowed_methods");
+  });
+
+  test("the selector rejects a second toolchain pin even at a supported version", () => {
+    expect(() => outputs(() => write("native/rust-toolchain.toml", '[toolchain]\nchannel = "1.95"\n')))
+      .toThrow("only in .github/workflows/rust-crates.yml");
+  });
 
   test("a changed crate is selected with the tools it needs", () => {
     expect(outputs(() => write("native/ocx-acp/src/lib.rs", "// changed\n"))).toEqual({ crates: "native/ocx-acp", bun: "true", wasm: "false", package: "true", parity: "false" });

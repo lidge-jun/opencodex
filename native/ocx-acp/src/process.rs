@@ -143,7 +143,7 @@ impl ManagedChild {
         let captured_stderr = Arc::new(Mutex::new(Vec::new()));
         let capture = Arc::clone(&captured_stderr);
         let stderr_task = stderr.map(|mut pipe| {
-            tokio::spawn(async move {
+            let scan = async move {
                 let mut scanner = StderrScanner::new();
                 let mut buf = [0u8; 8192];
                 loop {
@@ -166,7 +166,13 @@ impl ManagedChild {
                 if let Ok(mut guard) = stats_clone.lock() {
                     *guard = scanner.stats();
                 }
-            })
+            };
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "ManagedChild owns the stderr reader task"
+            )]
+            let reader = tokio::spawn(scan);
+            reader
         });
 
         Ok(Self {

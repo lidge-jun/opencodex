@@ -24441,6 +24441,12 @@
 1	failed or invalid remote output is a failed apply, never success by exit code alone
 1	generic sync needs route proof and old selected versions are unsupported
 1	the explicit overwrite flag is per request and retains pinned link identity on both platforms
+# Rust port policy
+1	all owned packages inherit the same rules and upstream packages stay outside the policy
+1	module expectations on upstream copies cannot silently cover new calls
+1	the Unix exception covers only the original callback until its expiry
+1	the configured workflow and native toolchains must both meet the 1.95 floor
+1	the optional port template needs real answers and lists every semantics ID once
 # SEC-02 activation on persisted evidence
 1	conformance constructor sanitizes both the event and the assertion report
 1	live constructor sanitizes both the event and the assertion report
@@ -35185,6 +35191,7 @@
 1	refuses a crate directory a shell would split or expand
 # crate selection
 1	a crate selects itself and the crates that depend on it
+1	shared Rust port policy changes reach both CI-owned packages as well
 1	the engine comparison follows ocx-host, its dependencies, the harness and its own wiring
 1	the fake agy fixture selects ocx-acp, whose tests run it
 1	the package check follows native/, which ci.yml's own filter leaves out
@@ -62445,6 +62452,8 @@
 1	a changed crate is selected with the tools it needs
 1	a crate ci.yml checks starts only the package check
 1	a file moved out of a crate selects that crate
+1	the selector refuses an unwired crate even for an unrelated change
+1	the selector rejects a second toolchain pin even at a supported version
 # the self-hosted Linux pool
 7	`${name} uses it for trusted runs only and falls back to a hosted runner`
 1	jobs that need Docker, a credential store or a clean global prefix never use it
@@ -62475,6 +62484,7 @@
 1	a missing manifest or an empty list fails
 1	each crate is formatted, linted and tested
 1	other platforms skip only the formatting
+1	the active Rust compiler must be at least 1.95 before Cargo runs
 1	the result job accepts exactly the outcome the selection asked for
 1	the result job requires the parity result that an exact selection asks for
 # the sibling guard refuses only declared shared-state mutations
