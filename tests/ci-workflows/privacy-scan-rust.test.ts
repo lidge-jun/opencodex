@@ -52,6 +52,15 @@ describe("privacy scan: Rust sources", () => {
     expect(kinds("src/example.ts", mac("alice"))).toEqual(["home-path"]);
   });
 
+  test("made-up URL credentials are allowed, and a person's address in a URL is not", () => {
+    const host = "accounts.real-host.org";
+    for (const user of ["a", "user:pw", "u:p"]) expect(kinds(FILE, '"https://' + [user, host].join("@") + '/x"'), user).toEqual([]);
+    for (const text of [["pw", host], ["https://some.body", host], ["https://somebody:pw", host], ["https://user:some.body", host], ["mailto:a", host]]) {
+      expect(kinds(FILE, text.join("@")), text[0]).toEqual(["email"]);
+    }
+    expect(kinds("src/example.ts", "https://" + ["user:pw", host].join("@"))).toEqual(["email"]);
+  });
+
   test("keys and addresses are findings, and reserved example hosts are not", () => {
     expect(kinds(FILE, ["sk", "live", "a".repeat(24)].join("-"))).toEqual(["token-looking"]);
     expect(kinds(FILE, "Bearer " + "b".repeat(32))).toEqual(["bearer-token"]);
