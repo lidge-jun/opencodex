@@ -60,6 +60,7 @@ calls the pool functions of the core yet, so no request changes.
 | Several quota groups of one family | every bucket counts | a later group adds only windows the earlier ones lack |
 
 An open circuit still blocks a pinned or only account. The live selector has no circuit input to compare.
+Until such an account was tried, its retry time is the circuit's alone, because its other readings do not block it.
 
 ## Differences that stay
 

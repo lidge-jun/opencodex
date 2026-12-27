@@ -343,6 +343,12 @@ fn preflight(
         return Ok(None);
     };
 
+    // Only the circuit blocks an only account that was not tried yet, so its other readings do not delay it.
+    let (refusal, cooldown, exhausted) = if only && reason == SkipReason::CircuitOpen {
+        (None, None, None)
+    } else {
+        (refusal, cooldown, exhausted)
+    };
     let retry_at_ms = match (refusal, circuit_block, exhausted) {
         (Some(_), _, _) | (_, CircuitBlock::UnknownEta, _) | (_, _, Some(None)) => None,
         (_, CircuitBlock::OpenUntil(until), Some(Some(reset))) => {

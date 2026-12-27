@@ -885,7 +885,10 @@ function selectNormalizedPoolAccount(
     else if (exhausted.exhausted && !only) reason = "quota_exhausted";
     if (!reason) { usable.push(account); continue; }
     let retryAtMs: number | undefined;
-    if (
+    if (only && reason === "circuit_open") {
+      // Only the circuit blocks an only account that was not tried yet, so its other readings do not delay it.
+      retryAtMs = circuitUntil;
+    } else if (
       refusal === undefined
       && circuitState !== "unknown_eta"
       && !(exhausted.exhausted && exhausted.resetAtMs === undefined)
