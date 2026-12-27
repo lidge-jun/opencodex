@@ -452,10 +452,16 @@ describe.skipIf(!LINUX)("the R07A gate", () => {
     try {
       await resetUpstream(upstream.baseUrl, "R07A");
       const response = await fetch(upstream.baseUrl + "/p1/v1/responses", { method: "POST", body: "{}" });
+      expect(response.status).toBe(200);
       const reader = response.body!.getReader();
       const decoder = new TextDecoder();
       let text = "";
-      while (!text.includes("before-reset")) text += decoder.decode((await reader.read()).value, { stream: true });
+      while (!text.includes("before-reset")) {
+        const { done, value } = await reader.read();
+        // Reading on after the end never lets a timer run, so the time limit of the test would not help.
+        if (done) throw new Error("The response ended without the expected text: " + text);
+        text += decoder.decode(value, { stream: true });
+      }
       let ended = false;
       const end = reader.read().then(() => { ended = true; }, () => { ended = true; });
       await Bun.sleep(300);
@@ -583,12 +589,6 @@ describe("process identity", () => {
 
 describe.skipIf(!LINUX)("public network", () => {
   test("an engine is refused where the public network is reachable", async () => {
-    // This process may itself run in a container without a network. Then the start is allowed for the same reason.
-    const program = writeProgram([
-      "import { hasOnlyLoopback } from " + JSON.stringify(repoPath("native/ocx-e2e/drive/network.ts")) + ";",
-      "console.log(hasOnlyLoopback());",
-    ].join("\n"));
-    if (Bun.spawnSync([process.execPath, program]).stdout.toString().trim() === "true") return;
     const refused = "could reach the public network";
     expect(await failureOf(start(fakeEngine(), { allowOpenEgress: false }))).toContain(refused);
     expect(await failureOf(startUpstream({ upstreamCmd: "exit 1" }))).toContain(refused);
@@ -609,13 +609,23 @@ describe.skipIf(!LINUX)("public network", () => {
 
   test.skipIf(!PORT_CHOICE)("a computer that is only offline is not taken for a namespace", () => {
     const program = writeProgram([
+      'import { rmSync } from "node:fs";',
       "import { checkEgress } from " + JSON.stringify(repoPath("native/ocx-e2e/drive/network.ts")) + ";",
-      "console.log(JSON.stringify(await checkEgress()));",
+      "import { createIsolatedHomes } from " + JSON.stringify(repoPath("native/ocx-e2e/drive/guards.ts")) + ";",
+      "import { launchIsolated } from " + JSON.stringify(repoPath("native/ocx-e2e/drive/launch.ts")) + ";",
+      "const homes = createIsolatedHomes('offline');",
+      "const launch = await launchIsolated({ argv: ['true'], homes, listenPort: null, allowOpenEgress: false })",
+      "  .then(async (started) => { await started.stop(); return 'started'; }, (error) => error.message);",
+      "rmSync(homes.root, { recursive: true, force: true });",
+      "console.log(JSON.stringify({ report: await checkEgress(), launch }));",
       "process.exit(0);",
     ].join("\n"));
     const offline = ["unshare", "--user", "--map-root-user", "--net", "--", "sh", "-c", 'ip link set lo up && exec "$@"', "sh"];
     const result = Bun.spawnSync([...offline, process.execPath, program]);
-    expect(JSON.parse(result.stdout.toString())).toMatchObject({ mode: "host", blocked: false, probes: [] });
+    expect(result.stderr.toString()).toBe("");
+    const { report, launch: outcome } = JSON.parse(result.stdout.toString());
+    expect(report).toMatchObject({ mode: "host", blocked: false, probes: [] });
+    expect(outcome).toContain("could reach the public network");
   }, 30_000);
 
   test("only a refusal by the kernel counts as blocked", () => {

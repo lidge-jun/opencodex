@@ -1,5 +1,5 @@
 import { createServer, type AddressInfo } from "node:net";
-import { hasOnlyLoopback } from "./loopback";
+import { isInNamespace, NAMESPACE_MARKER } from "./loopback";
 import { runProbe } from "./run-probe";
 
 /** Well-known resolvers. They are contacted only where the kernel has no route to them. */
@@ -29,19 +29,12 @@ export type EgressReport = {
   probes: { target: string; outcome: string }[];
 };
 
-/** Set inside the namespace, because a computer without a network looks the same from within. */
-const MARKER = "OCX_E2E_NETWORK_NAMESPACE";
-
-export function isInNamespace(): boolean {
-  return process.env[MARKER] === "1" && hasOnlyLoopback();
-}
-
 /**
  * Runs a command as the same user in a network namespace that has only loopback. The privileges that
  * bring loopback up are dropped before the command starts, so it cannot change the namespace.
  */
 export function namespaceCommand(argv: readonly string[]): string[] {
-  const enter = 'ip link set lo up && export ' + MARKER + '=1 && exec setpriv --inh-caps=-all --ambient-caps=-all --pdeathsig TERM -- "$@"';
+  const enter = 'ip link set lo up && export ' + NAMESPACE_MARKER + '=1 && exec setpriv --inh-caps=-all --ambient-caps=-all --pdeathsig TERM -- "$@"';
   return ["unshare", "--user", "--map-current-user", "--keep-caps", "--net", "--", "sh", "-c", enter, "sh", ...argv];
 }
 

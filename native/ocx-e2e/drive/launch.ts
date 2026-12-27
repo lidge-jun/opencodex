@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import { assertSafePort, assertTemporaryHomes, buildIsolatedEnv, type IsolatedHomes } from "./guards";
-import { hasOnlyLoopback } from "./loopback";
+import { isInNamespace } from "./loopback";
 import { presenceOf, readProcess, signalProcess } from "./process-table";
 import {
   KILL_WAIT_MS,
@@ -57,7 +57,7 @@ export function errorText(error: unknown): string {
 export async function launchIsolated(options: IsolatedProcessOptions): Promise<IsolatedProcess> {
   if (options.listenPort !== null) assertSafePort(options.listenPort);
   assertTemporaryHomes(options.homes);
-  if (!options.allowOpenEgress && !hasOnlyLoopback()) {
+  if (!options.allowOpenEgress && !isInNamespace()) {
     throw new Error("Refusing to start " + options.argv[0] + ": it could reach the public network");
   }
   const env = buildIsolatedEnv(options.homes, options.env);

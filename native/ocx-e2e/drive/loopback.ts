@@ -30,3 +30,10 @@ export function hasOnlyLoopback(): boolean {
   const devices = routeDevices({ ipv4: readTable("/proc/self/net/route"), ipv6: readTable("/proc/self/net/ipv6_route") });
   return !external && devices.every((device) => device === "lo");
 }
+
+/** Set inside the namespace, because a computer without a network looks the same from within. */
+export const NAMESPACE_MARKER = "OCX_E2E_NETWORK_NAMESPACE";
+
+export function isInNamespace(): boolean {
+  return process.env[NAMESPACE_MARKER] === "1" && hasOnlyLoopback();
+}
