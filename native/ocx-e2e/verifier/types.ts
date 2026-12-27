@@ -27,7 +27,8 @@ export const M1_SCENARIOS: readonly ScenarioId[] = [
   "R10",
 ] as const;
 
-export type EngineKind = "ts" | "rust";
+export const ENGINE_KINDS = ["ts", "rust"] as const;
+export type EngineKind = (typeof ENGINE_KINDS)[number];
 
 export type TargetName = "p1" | "p2";
 
