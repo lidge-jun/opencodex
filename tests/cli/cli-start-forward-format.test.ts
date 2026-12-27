@@ -80,10 +80,10 @@ afterEach(async () => {
   removeTreeWithRetry(root);
 });
 
-async function run(command: string[], extra: Record<string, string> = {}): Promise<string> {
-  const child = Bun.spawn(command, { cwd: root, env: env(extra), stdout: "pipe", stderr: "pipe", timeout: DEADLINE });
+async function run(command: string[]): Promise<{ code: number | null; signal: string | null; out: string; err: string }> {
+  const child = Bun.spawn(command, { cwd: root, env: env(), stdout: "pipe", stderr: "pipe", timeout: DEADLINE });
   const [out, err] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-  return out + err;
+  return { code: child.exitCode, signal: child.signalCode, out, err };
 }
 
 /** Start a server with \`command\`, run \`use\` while it serves, stop it, and return what it printed. */
@@ -124,8 +124,21 @@ async function respond(port: number): Promise<void> {
 
 async function inspect(before: Record<string, string>): Promise<void> {
   for (const command of [["status"], ["status", "--json"], ["tray", "status"], ["service", "status"], ["doctor"]]) {
-    expect(await run([...cli, ...command]), command.join(" ")).not.toBe("");
-    expect(hashes(), command.join(" ")).toEqual(before);
+    const name = command.join(" ");
+    const { code, signal, out, err } = await run([...cli, ...command]);
+    const printed = name + "\n" + out + err;
+    expect(signal, printed).toBeNull();
+    if (name === "service status") {
+      // Nothing is installed here, which some service managers report as a failure on stderr.
+      expect([0, 1], printed).toContain(code);
+      expect(out + err, printed).toMatch(/service|systemd/i);
+    } else {
+      expect(code, printed).toBe(0);
+      expect(out.trim(), printed).not.toBe("");
+    }
+    if (name === "status --json") expect(JSON.parse(out), printed).toBeObject();
+    if (name === "doctor") expect(out).toContain("responses-state was written by a newer OpenCodex");
+    expect(hashes(), name).toEqual(before);
   }
 }
 

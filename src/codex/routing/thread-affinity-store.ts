@@ -281,7 +281,7 @@ function open(s: Scope): void {
       /* no transaction */
     }
     if (db && error instanceof StateStoreForwardFormatError) closeWithoutCheckpoint(db, path);
-    try {
+    else try {
       db?.close();
     } catch {
       /* preserve open failure */

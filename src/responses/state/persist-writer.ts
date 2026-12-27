@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { atomicWriteFileAsync, chmodIfDrifted, resolveWriteTarget } from "../../config";
 import type { StoredResponseState } from "../state";
 import { noteWrittenStoreFile, StateStoreForwardFormatError } from "../../state/format-guard";
-import { refuseResponseStatePersistence } from "./persistence-mode";
+import { isResponseStateMemoryOnly, refuseResponseStatePersistence } from "./persistence-mode";
 import { assertSnapshotFormatSupported, snapshotOnDiskMatches, type SnapshotLoadResult } from "./snapshot-codec";
 import { selectSnapshotEntriesWithIds, snapshotPayload } from "./snapshot-select";
 import {
@@ -141,6 +141,8 @@ export class ResponseStatePersistWriter {
     } = params;
     try {
       for (let attempt = 0; attempt < attemptLimit; attempt += 1) {
+        // A refusal stands until restart, even if a snapshot this build supports is back by now.
+        if (isResponseStateMemoryOnly()) return "failed";
         // A newer build sharing this home may have written these files since they were loaded.
         assertSnapshotFormatSupported(path, snapshotFileMaxBytes);
         const revision = readRevision();
@@ -227,6 +229,9 @@ export class ResponseStatePersistWriter {
           && this.lastSnapshotTarget === resolvedTarget
           && existsSync(path)
           && await snapshotOnDiskMatches(path, payload);
+        // Reading the file back above gave others a turn, this process and a newer build alike.
+        if (isResponseStateMemoryOnly()) return "failed";
+        assertSnapshotFormatSupported(path, snapshotFileMaxBytes);
 
         for (const id of batchDirty) this.dirtyIds.delete(id);
         for (const id of batchDeleted) this.deletedIds.delete(id);

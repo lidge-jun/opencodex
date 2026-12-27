@@ -20,6 +20,12 @@ export type ResponseStatePersistenceMode = "disk" | "memory-only";
 
 let persistenceMode: ResponseStatePersistenceMode = "disk";
 let formatRefusal: StateStoreForwardFormatError | undefined;
+let onRefusal: (() => void) | undefined;
+
+/** The state store drops its scheduled save here, wherever the refusal comes from. */
+export function setResponseStateRefusalHandler(handler: () => void): void {
+  onRefusal = handler;
+}
 
 export function resolveResponseStatePersistence(value: unknown): ResponseStatePersistenceMode {
   return value === "memory-only" ? "memory-only" : "disk";
@@ -34,6 +40,7 @@ export function configureResponseStatePersistence(mode: ResponseStatePersistence
 export function refuseResponseStatePersistence(error: StateStoreForwardFormatError): void {
   if (formatRefusal) return;
   formatRefusal = error;
+  onRefusal?.();
   console.warn(`[responses-state] ${error.message} Continuations stay in memory until restart.`);
 }
 

@@ -28408,10 +28408,14 @@
 1	aborts as soon as any input aborts
 1	cleanup detaches from a parent signal that never aborts
 # api-key-budgets
+3	"a store upgraded unnoticed keeps its WAL when the process ends by " + (ending || "running out of work")
 1	a newer store is neither read as empty nor written
 1	a newer version that exists only in the WAL is refused, and the WAL is not checkpointed
+1	a store upgraded between opening it and its first read is closed without a checkpoint
+1	a store upgraded while a key's budgets are read makes all of them unavailable
 1	a store upgraded while it is being opened keeps the tables this build would rebuild
 1	a store upgraded while it is open is not written, read or checkpointed from then on
+1	a store whose version cannot be read when it closes is not checkpointed either
 # api-key-cooldowns
 1	a file that turned newer after it was loaded is kept, and pending holds land once it is current again
 1	a newer file is neither read nor replaced, and shutdown does not wait for it
@@ -55444,10 +55448,12 @@
 1	uses output_index when backfilling output_item.done id
 # responses-state
 4	"a delta journal with a newer " + name + " is kept, although a save would remove it"
+3	"a refusal ends " + name + ", even if a current snapshot returns first"
 1	a connection-owned response admitted before the first load refuses it too
 1	a newer snapshot is neither read nor replaced, and its spill files stay
 1	a snapshot that turned newer after it was loaded is not replaced by the next save
 1	a snapshot that turned newer after it was loaded keeps its spill files through the sweep
+1	a snapshot that turns newer while a save compares it with its own is not replaced
 1	doctor reports the newer snapshot instead of calling its spill files reclaimable
 1	eviction keeps the spill files of a snapshot that turned newer after it was loaded
 1	the save check finds a newer minimum reader however the file spells it
@@ -61743,12 +61749,16 @@
 1	another command's synopsis does not count
 7	rejects %s
 # the version in the store decides
+2	"a refused database without descriptors set aside is closed at " + ending
+1	a budget store upgraded unnoticed keeps its WAL although no file descriptor is free at exit
 1	a database on a Windows network share gets an address SQLite accepts
 1	a file is judged by its leading version, a later version field, or its minimum reader
 1	a file that replaces the one just read or written is not taken for it, even at the same length
 1	a file that was accepted once is checked again after it changed
 1	a manifest that names a later format or an unknown store does not stop a current store
 1	a manifest that names the current format does not let a newer store through
+1	a refused database keeps its WAL although no file descriptor is ever free again
+1	creating the coordinator sets the descriptors aside as well
 # the warm-up budget is derived, not chosen
 1	the hook gets the spawn budget and the child gets what teardown and reap leave
 # the warmed graph is read from the child, not named by hand

@@ -41,7 +41,7 @@ import type { ResponseSpillWriteFailureCode, ResponseSpillWriteStatus, ResponseS
 export { responseAdmissionCountersForTests } from "./state/spill-failure";
 import { admissionCounters, noteSpillWriteFailure, noteSpillWriteSuccess, resetSpillCountersForTests, spillCounters, spillWriteHealth } from "./state/spill-failure";
 import { loadSnapshotEntries, snapshotFileFingerprint, snapshotFormatRefusal, stageSnapshotEntries, type SnapshotLoadStore } from "./state/snapshot-codec";
-import { clearResponseStateFormatRefusalForTests, isResponseStateMemoryOnly, refuseResponseStatePersistence } from "./state/persistence-mode";
+import { clearResponseStateFormatRefusalForTests, isResponseStateMemoryOnly, refuseResponseStatePersistence, setResponseStateRefusalHandler } from "./state/persistence-mode";
 export { configureResponseStatePersistence, isResponseStateMemoryOnly, resolveResponseStatePersistence, responseStatePersistenceMode, type ResponseStatePersistenceMode } from "./state/persistence-mode";
 import { isBodyNonPersistable } from "./state/body-policy";
 export { isBodyNonPersistable, markBodyNonPersistable } from "./state/body-policy";
@@ -735,9 +735,7 @@ function writeBoundedSnapshot(path: string, attemptLimit: number, forceCompact: 
     onStable: () => {
       // Cancel only the timer whose mutation this stable revision includes,
       // before an awaiting caller's microtask can record a newer revision.
-      if (persistTimer) clearTimeout(persistTimer);
-      persistTimer = null;
-      pendingPersistPath = null;
+      cancelScheduledPersist();
       drainPendingSpillUnlinks();
     },
   });
@@ -762,6 +760,13 @@ function releaseSpill(ref: ResponseSpillRef): void {
   if (diskStateWritable()) deleteResponseSpill(ref);
 }
 
+function cancelScheduledPersist(): void {
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = null;
+  pendingPersistPath = null;
+}
+setResponseStateRefusalHandler(cancelScheduledPersist);
+
 function snapshotDebounceMs(): number {
   return persistWriter.debounceMs(SNAPSHOT_DEBOUNCE_MS, SNAPSHOT_DEBOUNCE_SCALE_FROM_BYTES, SNAPSHOT_DEBOUNCE_MAX_MS);
 }
@@ -782,17 +787,11 @@ async function persistNow(path: string, awaitFollowUp = false): Promise<void> {
   persistGate = new Promise<void>(resolve => { release = resolve; });
   await previous;
   try {
-    if (persistTimer) {
-      clearTimeout(persistTimer);
-      persistTimer = null;
-    }
-    pendingPersistPath = null;
+    cancelScheduledPersist();
     const attemptLimit = awaitFollowUp ? MAX_SNAPSHOT_REWRITE_ATTEMPTS : 1;
     let outcome = await writeBoundedSnapshot(path, attemptLimit, awaitFollowUp);
     if (outcome === "unstable" && awaitFollowUp) {
-      if (persistTimer) clearTimeout(persistTimer);
-      persistTimer = null;
-      pendingPersistPath = null;
+      cancelScheduledPersist();
       outcome = await writeBoundedSnapshot(path, attemptLimit, true);
     }
     if (outcome === "unstable" && !awaitFollowUp) schedulePersistAt(path, true);
@@ -1323,11 +1322,7 @@ export function responseStatePersistMetricsForTests() {
 
 /** Memory-only reset (simulates a process restart: the snapshot file survives). */
 export function clearResponseStateMemoryForTests(): void {
-  if (persistTimer) {
-    clearTimeout(persistTimer);
-    persistTimer = null;
-  }
-  pendingPersistPath = null;
+  cancelScheduledPersist();
   resetSpillQueueForTests();
   resetPeriodicSpillSweepCursorForTests();
   for (const [id, entry] of states) forgetConnectionScopeEntry(id, entry);

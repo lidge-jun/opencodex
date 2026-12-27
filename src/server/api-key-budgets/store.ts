@@ -15,7 +15,7 @@ import { assertPrivateSqliteSidecars, preparePrivateSqliteDatabase, SQLITE_SIDEC
 import { assertNotRealHomeUnderTest } from "../../lib/test-home-guard";
 import { hardenSecretPath } from "../../lib/windows-secret-acl";
 import { assertStoreFormatSupported, StateStoreForwardFormatError } from "../../state/format-guard";
-import { closeWithoutCheckpoint, readSqliteWithoutWriting } from "../../state/sqlite-version-probe";
+import { closeWithoutCheckpoint, readSqliteWithoutWriting, reserveReaderDescriptors } from "../../state/sqlite-version-probe";
 
 export const API_KEY_BUDGETS_DB_FILENAME = "api-key-budgets.sqlite";
 const SCHEMA_VERSION = "1";
@@ -129,8 +129,20 @@ function assertSchemaSupported(db: Database): void {
   if (recorded !== undefined && recorded !== null) assertStoreFormatSupported("api-key-budgets", Number(recorded));
 }
 
+/**
+ * Stores this process has open. Bun closes every database when the process exits, and a close can
+ * checkpoint the WAL of a newer build, so what is still open by then gets its guarded close first.
+ */
+const openStores = new Set<ApiKeyBudgetStore>();
+let closesAtExit = false;
+
 export class ApiKeyBudgetStore {
-  private constructor(private readonly db: Database, readonly path: string) {}
+  private constructor(private readonly db: Database, readonly path: string) {
+    openStores.add(this);
+    if (closesAtExit) return;
+    closesAtExit = true;
+    process.once("exit", () => { for (const store of openStores) store.close(); });
+  }
 
   /**
    * Open the store at `path`. Without `create`, a missing file answers null so a process can ask
@@ -142,6 +154,7 @@ export class ApiKeyBudgetStore {
     if (!existed && !options.create) return null;
     assertNotRealHomeUnderTest(configDir);
     preparePrivateSqliteDatabase(path);
+    reserveReaderDescriptors();
     if (existed) readSqliteWithoutWriting(path, assertSchemaSupported);
     const db = new Database(path, { create: true });
     try {
@@ -194,7 +207,7 @@ export class ApiKeyBudgetStore {
       return new ApiKeyBudgetStore(db, path);
     } catch (error) {
       if (error instanceof StateStoreForwardFormatError) closeWithoutCheckpoint(db, path);
-      try { db.close(); } catch { /* already closed */ }
+      else try { db.close(); } catch { /* already closed */ }
       throw error;
     }
   }
@@ -347,8 +360,10 @@ export class ApiKeyBudgetStore {
   }
 
   close(): void {
+    if (!openStores.delete(this)) return;
     try { assertSchemaSupported(this.db); }
-    catch (error) { if (error instanceof StateStoreForwardFormatError) closeWithoutCheckpoint(this.db, this.path); }
+    // A version that cannot be read may be a newer one as well.
+    catch { return closeWithoutCheckpoint(this.db, this.path); }
     try { this.db.close(); } catch { /* already closed */ }
   }
 }

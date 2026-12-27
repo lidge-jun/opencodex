@@ -1017,6 +1017,7 @@ export function formatResponseSpillLines(result: ResponseSpillDirInspection): st
     return [
       `  !!  ${result.formatRefusal}`,
       `      Its ${result.files} spill file(s), ${mb(result.bytes)}, are kept and were not checked for orphans.`,
+      ...(result.truncated ? ["      Scan stopped at its entry budget; the real total is higher."] : []),
     ];
   }
   // A truncated scan saw only a prefix of the directory, so zero orphans there is

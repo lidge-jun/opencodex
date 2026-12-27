@@ -23,7 +23,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { fileIdentityKey } from "../lib/file-identity";
 import { assertStoreFormatSupported, StateStoreForwardFormatError } from "../state/format-guard";
-import { closeWithoutCheckpoint, readSqliteUserVersion } from "../state/sqlite-version-probe";
+import { closeWithoutCheckpoint, readSqliteUserVersion, reserveReaderDescriptors } from "../state/sqlite-version-probe";
 
 import { Database } from "bun:sqlite";
 
@@ -515,6 +515,7 @@ export function openCodexCoordinatorTransaction(
       publishAdoptionDatabase(finalDatabasePath, adoption);
       databaseWasAbsent = false;
     }
+    reserveReaderDescriptors();
     if (!databaseWasAbsent) assertCoordinatorFileSupported(finalDatabasePath);
     database = new Database(finalDatabasePath, { create: true });
     if (databaseWasAbsent) {
@@ -556,7 +557,7 @@ export function openCodexCoordinatorTransaction(
       try { database?.exec("ROLLBACK"); } catch { /* close releases the transaction */ }
     }
     if (database && cause instanceof StateStoreForwardFormatError) closeWithoutCheckpoint(database, finalDatabasePath);
-    try { database?.close(); } catch { /* acquisition already failed */ }
+    else try { database?.close(); } catch { /* acquisition already failed */ }
     throw cause;
   }
 
@@ -738,7 +739,10 @@ export const updateCodexHistoryTransition: UpdateCodexHistoryTransition = (expec
     if (transactionOpen) {
       try { database?.exec("ROLLBACK"); } catch { /* close releases N */ }
     }
-    if (database && error instanceof StateStoreForwardFormatError) closeWithoutCheckpoint(database, database.filename);
+    if (database && error instanceof StateStoreForwardFormatError) {
+      closeWithoutCheckpoint(database, database.filename);
+      database = undefined;
+    }
     const unavailable = mapUnavailable(error);
     return { kind: "unavailable", reason: unavailable.reason };
   } finally {

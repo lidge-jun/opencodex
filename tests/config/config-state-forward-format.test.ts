@@ -27,10 +27,12 @@ import { responseSpillDirectory, writeResponseSpillDurably } from "../../src/res
 import {
   clearResponseStateForTests, clearResponseStateMemoryForTests, configureResponseStatePersistence, expandPreviousResponseInput,
   flushResponseState, inspectResponseSpillStorage, rememberResponseState, RESPONSE_TTL_MS, responseStatePersistenceMode,
+  responseStatePersistPendingForTests, runPendingResponseStatePersistForTests,
   setResponseStateByteCapForTests, setSpilledResponseByteCapForTests, sweepExpiredResponseStates, sweepOrphanedResponseSpills,
 } from "../../src/responses/state";
 import { connectionReplayScopeOwnerKey, mintConnectionReplayScope } from "../../src/responses/state/connection-scope";
-import { DELTA_JOURNAL_VERSION } from "../../src/responses/state/delta-journal";
+import { DELTA_JOURNAL_VERSION, setResponseStateDeltaCompactionThresholdsForTests } from "../../src/responses/state/delta-journal";
+import { ResponseStatePersistWriter } from "../../src/responses/state/persist-writer";
 import { responseStateFormatRefusal } from "../../src/responses/state/persistence-mode";
 import {
   flushThoughtSignatureReplayForTests, lookupReplayThoughtSignature, rememberThoughtSignatureForReplay,
@@ -46,6 +48,7 @@ import { stateManifestPath, writeStateManifest } from "../../src/state/manifest"
 import type { OcxApiKeyEntry, OcxConfig } from "../../src/types";
 import type { PersistedUsageEntry } from "../../src/usage/log";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { repoPath } from "../helpers/repo-root";
 
 const next = (id: string): number => stateStoreFormat(id).format + 1;
 const sha256 = (path: string): string => Bun.SHA256.hash(readFileSync(path), "hex");
@@ -120,14 +123,20 @@ function leaveCommitInWal(path: string, change: string, withIndex: boolean): voi
  * Upgrade the database at `path` the way a newer build does that crashes right after: a process that
  * is killed leaves its commit in the WAL. Answers the bytes a refusal then has to keep.
  */
-function upgradeAndCrash(id: string, path: string): string[] {
+function upgradeAndCrash(id: string, path: string, upgrade = `PRAGMA user_version = ${next(id)}`): string[] {
   const script = 'const { Database } = require("bun:sqlite"); const db = new Database(process.argv[1]);'
-    + 'db.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; PRAGMA user_version = " + process.argv[2]);'
+    + 'db.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;" + process.argv[2]);'
     + 'process.kill(process.pid, "SIGKILL");';
-  Bun.spawnSync([process.execPath, "-e", script, path, String(next(id))], { env: process.env });
+  Bun.spawnSync([process.execPath, "-e", script, path, upgrade], { env: process.env });
   expect(statSync(path + "-wal").size).toBeGreaterThan(0);
   return [sha256(path), sha256(path + "-wal")];
 }
+
+/** For a child script: its first argument as `path`, and `hashes()` of the database and the WAL there. */
+const hashesSource = `
+  import { existsSync, readFileSync } from "node:fs";
+  const path = process.argv[1];
+  const hashes = () => ["", "-wal"].map(suffix => existsSync(path + suffix) ? Bun.SHA256.hash(readFileSync(path + suffix), "hex") : "absent").join();`;
 
 /** Run `open` with such an upgrade landing after its first version check, right before its transaction. */
 function upgradeBeforeTransaction(id: string, path: string, open: () => void): void {
@@ -294,6 +303,82 @@ describe("api-key-budgets", () => {
     resetApiKeyBudgetRuntime();
     expect([sha256(path()), sha256(path() + "-wal")]).toEqual(before);
   });
+
+  test("a store upgraded between opening it and its first read is closed without a checkpoint", async () => {
+    await writeCurrent();
+    const getMeta = ApiKeyBudgetStore.prototype.getMeta;
+    let before: string[] | undefined;
+    const read = spyOn(ApiKeyBudgetStore.prototype, "getMeta").mockImplementation(function (this: ApiKeyBudgetStore, key: string) {
+      before ??= upgradeAndCrash("api-key-budgets", path(), raise);
+      return getMeta.call(this, key);
+    });
+    const close = spyOn(ApiKeyBudgetStore.prototype, "close");
+    try {
+      expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ exhausted: false, unavailable: "storage" });
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally { read.mockRestore(); close.mockRestore(); }
+    resetApiKeyBudgetRuntime();
+    Bun.gc(true);
+    expect([sha256(path()), sha256(path() + "-wal")]).toEqual(before!);
+  });
+
+  for (const ending of ["process.exit(0)", "throw new Error('stopped')", ""]) {
+    test("a store upgraded unnoticed keeps its WAL when the process ends by " + (ending || "running out of work"), async () => {
+      await writeCurrent();
+      const script = `
+        import { Database } from "bun:sqlite";
+        import { ApiKeyBudgetStore } from ${JSON.stringify(repoPath("src/server/api-key-budgets/store.ts"))};
+        ${hashesSource}
+        globalThis.store = ApiKeyBudgetStore.open(process.env.OPENCODEX_HOME, path, { create: false });
+        store.getMeta("import_state");
+        const newer = new Database(path);
+        newer.exec(${JSON.stringify(raise)});
+        newer.close();
+        console.log(hashes());
+        ${ending}`;
+      const child = Bun.spawnSync([process.execPath, "-e", script, path()], { env: process.env });
+      const before = child.stdout.toString().trim();
+      expect(before, child.stderr.toString()).toMatch(/^[0-9a-f]{64},[0-9a-f]{64}$/);
+      expect([sha256(path()), sha256(path() + "-wal")].join()).toBe(before);
+    });
+  }
+
+  test("a store whose version cannot be read when it closes is not checkpointed either", async () => {
+    await writeCurrent();
+    const store = ApiKeyBudgetStore.open(home, path(), { create: false })!;
+    store.getMeta("import_state");
+    const before = upgradeAndCrash("api-key-budgets", path(), raise);
+    const query = Database.prototype.query;
+    let failed = false;
+    const spy = spyOn(Database.prototype, "query").mockImplementation(function (this: Database, sql: string) {
+      if (!failed && sql.includes("pragma_table_info('meta')")) { failed = true; throw new Error("disk I/O error"); }
+      return query.call(this, sql);
+    } as typeof query);
+    try { store.close(); store.close(); } finally { spy.mockRestore(); }
+    expect(failed).toBe(true);
+    expect([sha256(path()), sha256(path() + "-wal")]).toEqual(before);
+  });
+
+  test("a store upgraded while a key's budgets are read makes all of them unavailable", async () => {
+    await writeCurrent();
+    const two = { ...entry, budgets: [...entry.budgets!, { id: "b2", metric: "requests", limit: 5, period: "day" }] } as OcxApiKeyEntry;
+    const buckets = ApiKeyBudgetStore.prototype.buckets;
+    let reads = 0;
+    const read = spyOn(ApiKeyBudgetStore.prototype, "buckets").mockImplementation(function (this: ApiKeyBudgetStore, ...args: Parameters<typeof buckets>) {
+      if (++reads === 2) {
+        const newer = new Database(path());
+        newer.exec(raise);
+        newer.close();
+      }
+      return buckets.apply(this, args);
+    });
+    try {
+      for (const statuses of [apiKeyBudgetStatuses(two), apiKeyBudgetStatuses(two)]) {
+        expect(statuses.map(status => [status.id, status.used, status.unavailable])).toEqual([["b1", 0, "storage"], ["b2", 0, "storage"]]);
+      }
+      expect(reads).toBe(2);
+    } finally { read.mockRestore(); }
+  });
 });
 
 describe("thought-signature-replay", () => {
@@ -359,7 +444,7 @@ describe("responses-state", () => {
     JSON.stringify(expandPreviousResponseInput({ previous_response_id: id, input: "again" })).includes("hello");
 
   beforeEach(() => { configureResponseStatePersistence("disk"); clearResponseStateForTests(); });
-  afterEach(() => { clearResponseStateForTests(); configureResponseStatePersistence("disk"); });
+  afterEach(() => { setResponseStateDeltaCompactionThresholdsForTests(null); clearResponseStateForTests(); configureResponseStatePersistence("disk"); });
 
   async function writeCurrent(): Promise<void> {
     remember("resp_current");
@@ -431,6 +516,40 @@ describe("responses-state", () => {
     expect(existsSync(spill)).toBe(true);
   });
 
+  for (const [name, queued, append] of [["a scheduled save", false, false], ["a save waiting its turn", true, false], ["a journal append waiting its turn", true, true]] as const) {
+    test("a refusal ends " + name + ", even if a current snapshot returns first", async () => {
+      if (append) setResponseStateDeltaCompactionThresholdsForTests({ enableFromBytes: 1 });
+      await writeCurrent();
+      const current = readFileSync(path());
+      remember("resp_pending");
+      expect(responseStatePersistPendingForTests()).toBe(true);
+      const save = queued ? runPendingResponseStatePersistForTests() : undefined;
+      raiseJson("responses-state", path());
+      sweepOrphanedResponseSpills();
+      expectForward(responseStateFormatRefusal(), "responses-state");
+      if (!queued) expect(responseStatePersistPendingForTests()).toBe(false);
+      writeFileSync(path(), current);
+      await (save ?? runPendingResponseStatePersistForTests());
+      expect(responseStatePersistPendingForTests()).toBe(false);
+      expect(readFileSync(path()).equals(current)).toBe(true);
+      expect(existsSync(journal())).toBe(false);
+      expect(replays("resp_pending")).toBe(true);
+    });
+  }
+
+  test("a snapshot that turns newer while a save compares it with its own is not replaced", async () => {
+    const writer = new ResponseStatePersistWriter();
+    const save = () => writer.write({ path: path(), attemptLimit: 1, forceCompact: true, states: new Map(), snapshotTotalBytes: 1e6, snapshotFileMaxBytes: 1e6,
+      residentEntryMaxBytes: 1e6, nowMs: Date.now, readRevision: () => 0, onStable: () => {} });
+    expect(await save()).toBe("stable");
+    const pending = save();
+    raiseJson("responses-state", path());
+    const before = fingerprint(path());
+    expect(await pending).toBe("failed");
+    expectForward(responseStateFormatRefusal(), "responses-state");
+    expect(fingerprint(path())).toEqual(before);
+  });
+
   test("eviction keeps the spill files of a snapshot that turned newer after it was loaded", async () => {
     setResponseStateByteCapForTests(2_000);
     try {
@@ -457,6 +576,8 @@ describe("responses-state", () => {
     const lines = formatResponseSpillLines(inspectResponseSpillStorage()).join("\n");
     expect(lines).toContain("responses-state was written by a newer OpenCodex");
     expect(lines).not.toContain("reclaimable");
+    expect(lines).not.toContain("entry budget");
+    expect(formatResponseSpillLines({ ...inspectResponseSpillStorage(), truncated: true }).join("\n")).toContain("Scan stopped at its entry budget");
   });
 
   const newer = DELTA_JOURNAL_VERSION + 1;
@@ -816,6 +937,63 @@ describe("the version in the store decides", () => {
     writeFileSync(file(), "{\"version\":1,\"rows\":[],\"minReader\":2}");
     expect(() => assertJsonStoreFileSupported(id, file())).toThrow(StateStoreForwardFormatError);
   });
+
+  /**
+   * Run a child script with few file descriptors, which `exhaust()` uses up and `release()` gives back.
+   * The limit is a POSIX one, and it has to be real: SQLite opens the files itself. The script prints
+   * the hashes that have to survive the end of the process.
+   */
+  function expectKeptWithoutDescriptors(path: string, script: string): void {
+    const child = Bun.spawnSync(["sh", "-c", 'ulimit -n 128 && exec "$0" -e "$1" "$2"', process.execPath, `
+      import { Database } from "bun:sqlite";
+      import { closeSync, openSync } from "node:fs";
+      import { ApiKeyBudgetStore } from ${JSON.stringify(repoPath("src/server/api-key-budgets/store.ts"))};
+      import { closeWithoutCheckpoint, readSqliteUserVersion } from ${JSON.stringify(repoPath("src/state/sqlite-version-probe.ts"))};
+      ${hashesSource}
+      const taken = [];
+      const exhaust = () => { try { for (;;) taken.push(openSync("/dev/null", "r")); } catch (error) { if (error.code !== "EMFILE") throw error; } };
+      const release = () => { for (const descriptor of taken.splice(0)) closeSync(descriptor); };
+      const upgrade = sql => { const newer = new Database(path); newer.exec(sql); newer.close(); console.log(hashes()); };
+      ${script}`, path], { env: process.env });
+    expect(child.exitCode, child.stderr.toString()).toBe(0);
+    expect(child.stdout.toString().trim()).toMatch(/^[0-9a-f]{64},[0-9a-f]{64}$/);
+    expect([sha256(path), sha256(path + "-wal")].join()).toBe(child.stdout.toString().trim());
+  }
+  const refused = `
+    let refused = new Database(path);
+    refused.exec("PRAGMA journal_mode = WAL; CREATE TABLE kept(value TEXT)");
+    upgrade("PRAGMA user_version = 99");
+    exhaust();
+    closeWithoutCheckpoint(refused, path);`;
+
+  test.skipIf(process.platform === "win32")("a refused database keeps its WAL although no file descriptor is ever free again", () => {
+    // Every store reads the version first, which is when the descriptors for this are set aside.
+    expectKeptWithoutDescriptors(join(home, "exhausted.sqlite"), "readSqliteUserVersion(path);" + refused);
+  });
+
+  test.skipIf(process.platform === "win32")("a budget store upgraded unnoticed keeps its WAL although no file descriptor is free at exit", () => {
+    expectKeptWithoutDescriptors(join(home, API_KEY_BUDGETS_DB_FILENAME), `
+      const store = ApiKeyBudgetStore.open(process.env.OPENCODEX_HOME, path, { create: true });
+      upgrade("UPDATE meta SET value = '2' WHERE key = 'schema_version'");
+      exhaust();`);
+  });
+
+  test.skipIf(process.platform === "win32")("creating the coordinator sets the descriptors aside as well", () => {
+    expectKeptWithoutDescriptors(join(home, "coordinator.sqlite"), `
+      const { openCodexCoordinatorTransaction } = await import(${JSON.stringify(repoPath("src/codex/transition-state.ts"))});
+      const created = openCodexCoordinatorTransaction(path);
+      created.commit();
+      created.close();` + refused);
+  });
+
+  for (const [ending, last] of [
+    ["the next refusal", 'const another = new Database(path); another.query("PRAGMA user_version").get(); closeWithoutCheckpoint(another, path);'],
+    ["the exit of the process", ""],
+  ] as const) {
+    test.skipIf(process.platform === "win32")("a refused database without descriptors set aside is closed at " + ending, () => {
+      expectKeptWithoutDescriptors(join(home, "exhausted.sqlite"), refused + "refused = undefined; release(); Bun.gc(true);" + last);
+    });
+  }
 
   test("a database on a Windows network share gets an address SQLite accepts", () => {
     expect(sqliteFileUri("\\\\server\\share\\a b.sqlite", true)).toBe("file:////server/share/a%20b.sqlite");

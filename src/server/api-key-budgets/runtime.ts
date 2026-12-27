@@ -132,8 +132,9 @@ function currentStore(create: boolean): ApiKeyBudgetStore | null {
   if (slot && slot.failedAt === undefined && !create) return null;
   if (slot?.failedAt !== undefined && Date.now() - slot.failedAt < UNAVAILABLE_RETRY_MS) return null;
   const path = join(home, API_KEY_BUDGETS_DB_FILENAME);
+  let store: ApiKeyBudgetStore | null = null;
   try {
-    const store = ApiKeyBudgetStore.open(home, path, { create });
+    store = ApiKeyBudgetStore.open(home, path, { create });
     slot = { home, store };
     if (!store) return null;
     const state = store.getMeta("import_state") as BudgetImportState | undefined;
@@ -159,6 +160,8 @@ function currentStore(create: boolean): ApiKeyBudgetStore | null {
   } catch (error) {
     const refusal = error instanceof StateStoreForwardFormatError ? error : undefined;
     if (refusal && !slot?.refusal) warnRefusal(refusal);
+    // Opened, but not usable. Its own close leaves the WAL of a newer build alone; garbage collection would not.
+    store?.close();
     slot = { home, store: null, failedAt: Date.now(), refusal };
     return null;
   }
@@ -789,11 +792,12 @@ export function apiKeyBudgetStatuses(
   let unavailable = unavailableReason(store, entry.id);
   let aliases: readonly KeyUsageAlias[] | undefined;
   const bucketsBySinceDay = new Map<string | null, readonly KeyUsageBucket[]>();
-  const statuses = budgets.map((budget): ApiKeyBudgetStatus => {
+  const uncountedStatus = (budget: typeof budgets[number], bounds = budgetPeriodBounds(budget.period, now)) => ({
+    ...budget, used: 0, unpricedRequests: 0, periodStart: isoOrNull(bounds.start), resetsAt: isoOrNull(bounds.resetsAt), exhausted: false,
+  });
+  let statuses = budgets.map((budget): ApiKeyBudgetStatus => {
     const bounds = budgetPeriodBounds(budget.period, now);
-    const uncounted = {
-      ...budget, used: 0, unpricedRequests: 0, periodStart: isoOrNull(bounds.start), resetsAt: isoOrNull(bounds.resetsAt), exhausted: false,
-    };
+    const uncounted = uncountedStatus(budget, bounds);
     if (unavailable || !store) return { ...uncounted, unavailable: unavailable ?? "storage" };
     try {
       const keyAliases = aliases ??= store.aliases(entry.id);
@@ -819,6 +823,8 @@ export function apiKeyBudgetStatuses(
       return { ...uncounted, unavailable };
     }
   });
+  // A newer build upgraded the store between two of these reads, so none of them counts any more.
+  if (store && slot?.store !== store) statuses = budgets.map(budget => ({ ...uncountedStatus(budget), unavailable: "storage" }));
   const nextReset = Math.min(...statuses.map(status => status.resetsAt === null ? Infinity : Date.parse(status.resetsAt)));
   const ttl = unavailable ? UNAVAILABLE_RETRY_MS : STATUS_CACHE_TTL_MS;
   statusCache.set(entry.id, { signature, validUntil: Math.min(now + ttl, nextReset), statuses, aliases: aliases ?? [] });
