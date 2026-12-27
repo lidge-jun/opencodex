@@ -54073,6 +54073,7 @@
 1	a corrupt journal is recovery_required, and nothing is written
 1	a crash after the fence moved but before the lease recorded it never reuses the epoch
 1	a crash between the two locks leaves a home the next server can take
+1	a fence that was unreadable at a start without locks refuses writes until a restart
 1	a holder in another PID space does not block a start
 1	a home whose file system stops locking keeps its id and epoch, and can still write
 1	a reused PID does not block a start, but the same process still running does

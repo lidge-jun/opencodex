@@ -273,6 +273,37 @@ describe("recovery", () => {
     expect(assertWriterEpoch()).toBe(4);
   }, SPAWN_BUDGET_MS);
 
+  test("a fence that was unreadable at a start without locks refuses writes until a restart", async () => {
+    acquireSpendLedgerServerLifecycle(home).release();
+    raiseFence(3);
+    const fence = join(home, "config-mutation.sqlite");
+    const intact = readFileSync(fence);
+    writeFileSync(fence, Buffer.alloc(intact.length));
+    const execute = Database.prototype.exec;
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const exec = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, sql: string, ...rest: never[]) {
+      if (sql.includes("BEGIN")) throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR_LOCK" });
+      return execute.call(this, sql, ...rest);
+    });
+    let lease: ReturnType<typeof acquireHomeLease>;
+    // The server starts: without locks nothing can repair the file, so a refusal here would be permanent.
+    try { lease = acquireHomeLease({ role: "server" }); }
+    finally { exec.mockRestore(); warn.mockRestore(); }
+    expect(lease.writerEpoch).toBe(2);
+
+    // Locks work again and SQLite has rolled the file back to its published epoch.
+    writeFileSync(fence, intact);
+    expect(isWriterSuperseded(refusal(() => assertWriterEpoch()))).toBe(true);
+    expect(await saveCredential("xai", { access: "late", refresh: "late", expires: 1 }).then(() => "written", error => error.code)).toBe("HOME_LEASE_STALE_EPOCH");
+    expect(existsSync(join(home, "auth.json"))).toBe(false);
+    lease.release();
+
+    const restarted = acquireHomeLease({ role: "server" });
+    releases.push(() => restarted.release());
+    expect(restarted.writerEpoch).toBe(4);
+    expect(assertWriterEpoch()).toBe(4);
+  });
+
   test("a reused PID does not block a start, but the same process still running does", async () => {
     acquireSpendLedgerServerLifecycle(home).release();
     const bystander = spawnChild("published-server");
