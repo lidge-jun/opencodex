@@ -34,6 +34,7 @@ import {
 } from "../codex/desired-state";
 import type { OcxConfig } from "../types";
 import { siblingOfLivePort, siblingSkipMessage } from "../codex/sibling-start";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 export function grokSyncFailureMessage(err: unknown): string {
   const detail = err instanceof Error ? err.message : String(err);
@@ -107,6 +108,11 @@ export async function ensureGrokFenceMatchesDesired(
   const { log, error } = io(deps);
   if (siblingOfLivePort() !== null) {
     log(`   ${siblingSkipMessage()} ~/.grok/config.toml was left exactly as it is.`);
+    return;
+  }
+  const refusal = clientWriteRefusal();
+  if (refusal !== null && grokIntegrationEnabled(config)) {
+    log(`   ${refusal} ~/.grok/config.toml was left exactly as it is.`);
     return;
   }
   // A hub-gated skip is NOT "the user turned Grok off" (#4236). Stripping the managed block

@@ -159,6 +159,7 @@ import {
   setRootBool, setRootString, setTableBool, setProjection, removeUnownedProjection,
   rootKeyValueForm, UnsupportedTomlForm,
 } from "./prompt-layers/toml-edit";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 /**
  * Instruction documents the prompt probe renders out of CODEX_HOME, in the
@@ -659,11 +660,18 @@ export type WriteError =
    * replace or remove safely (a multi-line string span, an unterminated
    * quote). Refused before the transaction wrote anything.
    */
-  | "unsupported_form";
+  | "unsupported_form"
+  /** The client-writers kill switch is on. Removing something is still allowed. */
+  | "client_writers_disabled";
 
 export type WriteResult =
   | { ok: true; changed: boolean; snapshot: PromptLayerSnapshot }
   | { ok: false; error: WriteError; detail?: string };
+
+function writesOff(): WriteResult | null {
+  const detail = clientWriteRefusal();
+  return detail === null ? null : { ok: false, error: "client_writers_disabled", detail };
+}
 
 function serializeStore(layers: readonly CustomLayer[]): string {
   return `${JSON.stringify({ layers }, null, 2)}\n`;
@@ -679,14 +687,18 @@ interface Mutation {
  * through here so the journal, the lock, and the per-target byte checks cannot
  * be bypassed by a future caller.
  */
+/** Whether a commit only takes something out. A function answers from the store as it is under the lock. */
+type Removing = boolean | ((storeBytes: string | null) => boolean);
+
 function commit(
   opts: Paths | undefined,
   revision: string,
   build: (snapshot: PromptLayerSnapshot, configBytes: string | null, storeBytes: string | null)
     => Mutation | { error: WriteError; detail?: string },
+  removing: Removing = false,
 ): WriteResult {
   for (const path of [activeConfigPath(opts), activeStorePath(opts)]) prepareCodexHome(dirname(path), 0o700);
-  return commitPrepared(opts, revision, build);
+  return commitPrepared(opts, revision, build, removing);
 }
 
 function commitPrepared(
@@ -694,6 +706,7 @@ function commitPrepared(
   revision: string,
   build: (snapshot: PromptLayerSnapshot, configBytes: string | null, storeBytes: string | null)
     => Mutation | { error: WriteError; detail?: string },
+  removing: Removing,
 ): WriteResult {
   const configPath = activeConfigPath(opts);
   const storePath = activeStorePath(opts);
@@ -744,6 +757,10 @@ function commitPrepared(
     if (!configChanged && !storeChanged) {
       return { ok: true, changed: false, snapshot };
     }
+
+    // The switch can change while the locks are awaited, and nothing is written yet.
+    const off = (typeof removing === "function" ? removing(storeBytes) : removing) ? null : writesOff();
+    if (off) return off;
 
     // 3. journal the intent. Its existence is NOT a commit.
     const record: JournalRecord = {
@@ -859,13 +876,15 @@ function rollback(record: JournalRecord, journalPath: string, error: WriteError,
  */
 export function setToggle(id: string, enabled: boolean | null, revision: string, opts?: Paths): WriteResult {
   if (!isToggleId(id)) return { ok: false, error: "unknown_layer" };
+  const off = enabled === null ? null : writesOff();
+  if (off) return off;
   const spec = TOGGLE_KEYS[id];
   return commit(opts, revision, (_snapshot, configBytes, storeBytes) => ({
     nextConfig: spec.table
       ? setTableBool(configBytes ?? "", spec.table, spec.key, enabled)
       : setRootBool(configBytes ?? "", spec.key, enabled),
     nextStore: storeBytes,
-  }));
+  }), enabled === null);
 }
 
 /**
@@ -878,6 +897,8 @@ export function setToggle(id: string, enabled: boolean | null, revision: string,
  */
 export function selectBaseVariant(selection: BaseSelection, revision: string, opts?: Paths): WriteResult {
   if (selection.kind === "external") return { ok: false, error: "unknown_layer", detail: "cannot select the external state" };
+  const off = selection.kind === "default" ? null : writesOff();
+  if (off) return off;
   const dir = activeBaseVariantDir(opts);
   return commit(opts, revision, (snapshot, configBytes, storeBytes) => {
     if (snapshot.baseSelection.kind === "external") {
@@ -894,7 +915,7 @@ export function selectBaseVariant(selection: BaseSelection, revision: string, op
       nextConfig: setRootString(configBytes ?? "", "model_instructions_file", next),
       nextStore: storeBytes,
     };
-  });
+  }, selection.kind === "default");
 }
 
 /** How many authored variants a user may keep. Two plus the default is the ask. */
@@ -919,6 +940,8 @@ export function writeBaseVariant(
   const dir = activeBaseVariantDir(opts);
   const deleting = "delete" in input;
   if (!deleting) {
+    const off = writesOff();
+    if (off) return off;
     const normalized = normalizeBody(input.body);
     const invalid = findInvalidCharacter(normalized);
     if (invalid !== null) {
@@ -972,7 +995,7 @@ export function writeBaseVariant(
       ? setRootString(configBytes ?? "", "model_instructions_file", null)
       : configBytes,
     nextStore: storeBytes,
-  }));
+  }), deleting);
 
   if (!result.ok) {
     // Undo the file half rather than leaving a variant the caller was told was not
@@ -1217,6 +1240,8 @@ export function importBaseVariant(
   revision: string,
   opts?: Paths,
 ): WriteResult {
+  const off = writesOff();
+  if (off) return off;
   const preview = previewBaseImport(opts, input.title);
   if (preview.body === null || preview.serialized === null || preview.previewSha256 === null) {
     return {
@@ -1296,8 +1321,22 @@ export function importBaseVariant(
   return result;
 }
 
+/** Whether `next` is the stored list with layers taken out: nothing added, edited or moved. */
+function onlyRemovesLayers(next: readonly CustomLayer[], storeBytes: string | null): boolean {
+  const stored = (parseStore(storeBytes) ?? []).values();
+  return next.every(layer => {
+    for (const old of stored) {
+      if (old.id === layer.id) return old.title === layer.title && old.enabled === layer.enabled && normalizeBody(old.body) === normalizeBody(layer.body);
+    }
+    return false;
+  });
+}
+
 /** Replace the whole custom-layer list; order is composition order. */
 export function writeCustomLayers(layers: readonly CustomLayer[], revision: string, opts?: Paths): WriteResult {
+  const removing = (storeBytes: string | null) => onlyRemovesLayers(layers, storeBytes);
+  const off = removing(readFileOrNull(activeStorePath(opts))) ? null : writesOff();
+  if (off) return off;
   for (const layer of layers) {
     const normalized = normalizeBody(layer.body);
     const invalid = findInvalidCharacter(normalized);
@@ -1317,7 +1356,7 @@ export function writeCustomLayers(layers: readonly CustomLayer[], revision: stri
       nextConfig: setProjection(configBytes, projection.length > 0 ? projection : null),
       nextStore: serializeStore(normalizedLayers),
     };
-  });
+  }, removing);
 }
 
 // ---------------------------------------------------------------------------
@@ -1392,6 +1431,8 @@ export function previewAdopt(opts?: Paths): AdoptPreview {
 
 /** Import the external value as one custom layer and take ownership of the key. */
 export function adoptDeveloperInstructions(revision: string, opts?: Paths): WriteResult {
+  const off = writesOff();
+  if (off) return off;
   const preview = previewAdopt(opts);
   if (preview.reason !== "ok" || preview.decodedBody === null) {
     return {
@@ -1466,6 +1507,8 @@ export function previewSalvage(opts?: Paths): SalvagePreview {
  * net failed should not proceed.
  */
 export function salvageProjection(revision: string, opts?: Paths): WriteResult {
+  const off = writesOff();
+  if (off) return off;
   const preview = previewSalvage(opts);
   if (preview.reason !== "ok" || preview.body === null) {
     return { ok: false, error: "developer_instructions_not_owned", detail: "no live projection to salvage" };

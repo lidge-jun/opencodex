@@ -30,6 +30,8 @@ import {
 import { grokAcpNetworkEnv, grokAcpProbeEnv } from "./env";
 import { GROK_ACP_DISPLAY_NAME, GROK_ACP_PROVIDER_ID } from "./metadata";
 import { grokProfileStore, launchForGrokProfile } from "./profiles";
+import { disabledFeatures } from "../../features/kill-switches";
+import { disabledProviderMessage } from "../../features/provider-kill-switch";
 
 export type GrokAcpQuotaStatus = "ok" | "needs_login" | "not_eligible" | "unavailable" | "error";
 
@@ -480,6 +482,9 @@ export async function probeGrokAcpQuota(deps: GrokQuotaProbeDeps = {}): Promise<
     groups: [],
     detail,
   });
+
+  // A poller can outlive the request that started it, so this asks for the switches as they are now.
+  if (disabledFeatures().has("grok-acp")) return makeFailure("unavailable", disabledProviderMessage(GROK_ACP_PROVIDER_ID));
 
   const binary = deps.binary ?? resolveGrokBinary(deps.hostEnv);
   const executable = binary ? readGrokExecutable(binary) : undefined;

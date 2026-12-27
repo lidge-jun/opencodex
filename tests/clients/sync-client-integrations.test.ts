@@ -971,6 +971,7 @@ test("already-running ensure leaves Raycast untouched when saved host and listen
       writeFileSync(configPath, "wrong saved destination");
     },
     injectSystemEnv: async () => ({ injected: true }),
+    systemEnvConfigured: () => true,
     reportShellHookFailure: () => {},
     reconcileShellHook: () => ({ state: "installed" }),
     reconcileEnsureDesiredIntegrations: async () => {},

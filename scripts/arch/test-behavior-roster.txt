@@ -556,6 +556,7 @@
 1	Codex receives native retry advice in SSE without a synthetic reasoning item
 1	Codex's lowercase history_initialization is the receipt value
 1	Codex/DSH Responses and Pi Chat retain host-owned tools, inclusive usage and abort cleanup
+1	Codex: attach is skipped, and a config that was attached before goes back byte for byte
 8	Combo %s skip (%i, first=%s) keeps the sent target's %i and attribution
 1	Combo JSON keeps estimated usage out of settlement
 1	Combo SSE with estimation disabled keeps missing usage unresolved
@@ -3106,6 +3107,7 @@
 1	a disabled or API-key instance is never read for
 1	a disabled pool also ignores the order during 429 recovery
 1	a disabled pool ignores the order
+1	a disabled provider starts no process for a quota reading
 1	a disabled registration cannot survive an owner or supervisor change
 1	a disabled registration that changes between reads is unknown
 1	a disabled stall watchdog still gives Devin a finite preflight
@@ -3396,6 +3398,8 @@
 1	a late Part A result preserves known mutation and termination evidence while refusing success
 1	a late UUID-only replacement cannot receive the sender's refusal attribution
 3	a late Vibe %s cannot change a replacement profile
+1	a late client-writers refusal of a first-party apply reports the setting as it is on disk
+1	a late client-writers refusal of the first-party toggle reports the setting as it is on disk
 1	a late continuation cannot rescue an expired tool wait
 1	a late desktop claim stops a supervised connected-client start before publication
 1	a late exit, a crash and a process that survives SIGKILL fail
@@ -4412,6 +4416,7 @@
 1	a standalone realtime socket is judged on the model in its query
 1	a start records this build's formats
 1	a start that answers after the deadline is not rolled back, and a restore that fails to serve says so
+1	a start without network honors the file and the variable when config.json is damaged
 1	a start-up read that cannot be used still reaps a leftover tunnel before the first spawn
 1	a startup split keeps an independently reduced parent intact across a child retry
 1	a startup split with one failed child leaves no unowned parent copy
@@ -5958,6 +5963,8 @@
 1	client-filtered hub usage retains the authenticated key and safe echo
 1	client-owned sidecar distinguishes normal Child initiation; unreadable/mismatched evidence stays unknown
 1	client-role discovery refusal does not imply an uncertain write
+4	client-writers turned on during a dashboard %s in %s mode refuses and says the setting was kept
+1	client-writers turned on during a route sync: Desktop stays unwritten and the receipt says why
 1	close before gate acquisition prevents that worker's later commit
 1	close tears down an h2 SSE stream, HTTP/1.1 upgrade and incomplete ClientHello
 1	close that wins before OS-join settle does not throw a late timeout
@@ -6157,6 +6164,7 @@
 1	connect over an earlier connection's Codex journal warns with the recovery step
 1	connect-refused Home permits one local hop
 3	connected CLI %s applies exact hub IDs without local reconciliation
+1	connected CLI apply with client-writers off saves no intent and never reaches the hub or the store
 2	connected CLI handles %s snapshot without claiming a saved local profile
 1	connected Child keeps the first-party conflict for a device-specific Desktop off
 2	connected Child preserves first-party Desktop on inherited %s off
@@ -6212,6 +6220,7 @@
 1	contributor docs report the test and shipped Bun pins from package.json
 1	control failures are never sampled into the request log or counted as response usage
 1	control: historical user seed does not reactivate historical hosted search
+1	control: with the switch off, the same combo moves on to the paid target when the provider fails
 1	controlled dispatch reports premature settlement instead of orphaning its started barrier
 1	controller enable with pending cleanup does not request trust
 1	convergence clamps clampable rungs but keeps exempt max/ultra on native, routed, and account rows
@@ -6303,6 +6312,7 @@
 1	custom input must not extend beyond authoritative input.done before response completion
 1	custom key B remains key-auth with both OAuth pools populated
 1	custom projection emits only known local labels after stripping control characters
+1	custom prompt layers: taking one out works while client-writers is off, any other change does not
 1	custom whitespace differences remain genuine conflicts
 1	custom, empty and non-string labels remain user-owned across replacement and clearing
 1	custom-catalog convergence reports network degradation without a fallback notice
@@ -7732,6 +7742,8 @@
 1	local CA rejects a descriptor for a different inode before key bytes are read
 1	local CA rejects a key substituted between inspection and pinned read
 1	local CA rejects a symlink directory without modifying its external target
+2	local CLI apply %s stopped by client-writers part way says what was kept
+2	local CLI apply %s with client-writers off leaves the saved Desktop settings alone
 1	local Codex off remains disabled when Home turns Codex on
 1	local account switch reaches the real management handler
 1	local and passive quota responses hide credential-shaped account ids
@@ -8408,6 +8420,8 @@
 1	ocx link status asks for leases and validates them strictly
 1	ocx restore back after a Codex default off keeps Codex on through a full Home sync
 1	ocx restore on an upgraded linked Home with no saved route intent keeps Children on Codex
+1	ocx safety does not wait for a proxy lookup that never ends
+1	ocx safety does not wait for a proxy that never answers
 1	ocx start recovers records an earlier run of its PID left in the same place
 1	ocx start reports an ownership refusal and, only as a service, waits before exiting 1
 1	ocx start settles a change whose process was killed
@@ -8435,6 +8449,7 @@
 1	offline Link cleanup refuses a dangling service record with an unreadable manager
 1	offline Link cleanup refuses an installed Linux unit when its manager is unreadable
 1	offline cleanup reports residual work
+1	offline edits confirm the local file without claiming the running service changed
 2	offline gateway re-enters after discovery: %s
 1	offline positive control confirms acceptance, successor and marker separately
 1	offline status explains why a picker cannot run
@@ -10523,6 +10538,7 @@
 2	the 129th handshake reclaims the least recently used idle socket and reconnects cleanly; close delay=%s
 1	the 200k opt-in pastes no compact window, matching what the runtime injects
 1	the API accepts both supported grace boundaries
+1	the API and the CLI see and change the same switches
 1	the API explicitly opts into short grace and repeated requests retain the accepted grace
 1	the Aside check plans the prepared input, not the configuration that is live when it runs
 1	the Authorization fallback requires Bearer and honors dedicated-header precedence
@@ -10532,6 +10548,7 @@
 1	the CLI catalog provider gates on eligibility, builds on a cold start, and answers from disk after a restart
 1	the CLI decoder accepts route fields and still rejects malformed ones
 6	the CLI key is not adopted for %s
+1	the CLI refuses an unknown feature and an empty list without writing
 1	the Child relay forwards the route proof header and still replaces caller credentials
 3	the Claude Code snapshot fills Fable for CLI version %s
 1	the Claude intercept listener refuses a body it would parse for its model
@@ -10541,6 +10558,7 @@
 1	the Codex WebSocket reuse identity changes with the dialled destination
 1	the DTO and the writer share one threshold constant
 1	the Desktop Code surfaces ccd and code both gain the routes; remote ccr and cowork stay untouched
+2	the Desktop apply route refuses %s before it saves the setting
 1	the Desktop authorization exchange refuses raw tokens, remembered sessions, forged CSRF/origin, proxied ingress and replay
 1	the Fast switch follows a renamed official Anthropic API destination
 1	the Go inference alias identifies renamed destinations while the preset remains pinned
@@ -10879,6 +10897,7 @@
 1	the registered quota path is account-isolated, cached, refreshable, and display-only at zero
 1	the relay accepts only the Anthropic rate-limit header family
 1	the relay still runs when the scope names its destination
+1	the remaining writers refuse before they touch a file
 1	the remote prelude appends ~/.bun/bin after the remote PATH and keeps every argument
 1	the repair is a Windows rule, and a POSIX catalog publication keeps the plain rename
 1	the repair never touches a destination the shared writer does not own
@@ -10968,6 +10987,7 @@
 1	the supervisor's tunnel and link status use the identity file of a keyed route (O7)
 8	the supported workaround does not excuse a protected %s edit
 1	the surrounding test process keeps its environment after each round
+1	the switch is its own skip reason and does not take the ownership fence away
 1	the synchronous restore body is gated on skipHistory
 1	the table states why an account cannot serve
 1	the tests that rename, delete or restore ledger files belong to the Windows release set of CI
@@ -12124,6 +12144,14 @@
 1	keeps unknown reasons, malformed or oversized tags, multi-tag suffixes, and LiteLLM wrappers closed
 1	recovers a zero-output SSE error prelude carrying a relay-suffixed verification rejection
 1	recovers once on HTTP 400 relay-suffixed rejection and strips pre-flight on the next turn
+# $feature off
+3	a caller that skips the pipeline is refused by the adapter itself
+3	a direct request is refused
+3	a failover combo does not move on to its paid target
+3	a routing profile does not try its next candidate
+3	a turn that already runs finishes, also when it runs the adapter again
+3	compaction is refused as well
+3	the other providers keep working
 # %s
 42	%s at every file operation keeps every row exactly once
 # %s developer role
@@ -14609,6 +14637,7 @@
 1	readable rows describe the route OpenCodex serves them through
 # Claude Code shell-hook reconciliation
 1	a marker block this pattern does not own is reported failed, not removed
+1	client-writers off keeps the hook, unless the user's own setting is off
 1	does not create .zshrc when Claude Code is absent
 1	does not treat a non-executable claude file as an installed CLI
 1	ignores empty PATH segments instead of trusting a workspace-local claude file
@@ -16356,6 +16385,7 @@
 1	a staged-path replacement cannot be adopted as the inode created by OpenCodex
 1	an exiting launcher group is checked again before it counts as a background descendant
 1	chmod-lost owned wrapper is unhealthy, respects opt-out, and repairs with opt-in
+1	client-writers turned on during the stability wait leaves the launcher as it is
 1	concurrent marker-bearing publication during probe is never removed
 1	device drift within one inspection is refused even when inode and content match
 1	foreign replacement with identical marker-bearing bytes is preserved by install, repair and uninstall
@@ -26573,6 +26603,12 @@
 1	the deadline path does the same instead of a parent-exit handoff
 1	the marker handleStart took is what the default check reads
 1	without the app the detached replacement is unchanged
+# a disabled provider and a subagent turn
+2	a %s task for it is refused, not moved to the fallback chain
+2	a configured %s destination is the same with the switch on and off
+1	an encrypted task outside a spawn is refused before its recovery sends anything
+1	control: with the switch on again, the same encrypted task does reach another provider
+1	the log row of an early refusal names the provider, the model and the reason
 # a disconnect is rolled back only before Claude Desktop is touched (O8)
 1	a receipt whose Desktop restore already ran is kept when the Codex restore is refused
 # a disconnect restart bound to the captured runtime generation
@@ -26603,6 +26639,16 @@
 1	an unclassified route does not invent a tier
 1	fastMode:false suppresses the intent — the operator switch is not overridable by id
 1	it resolves to the base model on the shared parser every ingress uses
+# a file that cannot be used as it is
+6	%s keeps every feature it names off
+1	a FIFO and symlinks return unreadable without blocking or clearing switches
+1	a cold start retries a replaced file before fixing the wasm-core decision
+1	an oversized safety file keeps the last readable switches
+1	it is reported once, and the next edit repairs it without losing a switch
+1	losing access keeps the last known switches
+1	malformed preceding quotes do not hide an escaped id during repair
+1	repeated replacements stop after two retries and preserve the cached policy
+1	truncated JSON retains escaped known ids without collecting arbitrary strings
 # a file that turns newer after the request started
 3	%s that waited for the credential store saves no credential
 3	PUT %s on a linked Home saves no route policy
@@ -26800,6 +26846,13 @@
 1	a name that is too long is dropped and never shortened to another one
 1	every built-in list is on record, so that a saved copy is recognized later
 1	the same holds for a preset saved under another name
+# a new write is refused and taking it out still works
+1	Claude agent definitions
+1	Codex agent settings: a value is refused, removing one is not
+1	Grok, whose managed block is also left alone by ensure
+1	gateway clients
+1	integration clients, including the automatic refresh
+1	the Advisor registration
 # a package from before the contract
 1	is refused for a later format of a store that was at format 1
 1	is refused once the home holds a later format
@@ -29175,6 +29228,9 @@
 # artifact markdown never leaks OPENCODEX_HOME paths
 1	non-streaming: no home/username path segments in markdown
 1	streaming: no home/username path segments in markdown
+# as the decision model
+3	$feature off: the turn is refused and no target is paid for
+1	control: a decision model that fails for another reason still falls back to the first target
 # assert-mergeable-review
 57	name
 # assertion_only admission
@@ -32172,6 +32228,12 @@
 # client-wire marker
 1	a marked response reports its protocol and returns itself
 1	an unmarked or cloned response carries no mark
+# client-writers turned on while a write is prepared
+1	Claude Desktop: not even the config folder appears
+1	Codex sync: a catalog that was already written is reported
+1	a combined Codex settings request changes neither file
+1	a remote host is not contacted
+1	the Codex question setting answers like the early refusal
 # clientCloseForUpstream
 1	preserves protocol fault close code 1002 while rewriting non-sendable codes to 1000
 1	truncates multibyte close reasons to 123 UTF-8 bytes without splitting surrogate pairs
@@ -35106,6 +35168,7 @@
 1	a regular-to-FIFO swap during a store read is refused and classified unsafe
 1	a sealed key rotates to the replacement, but a sealed profile with an edited managed field still conflicts
 1	an interrupted prepared baseline can resume only while original bytes still match
+1	client-writers off: an apply leaves no trace, while key replacement and restore still work
 2	connected remover refuses another library before remote mutation (tracked=%s)
 1	direct restore retains new-target creation evidence after metadata failures
 1	facade dependencies use the real fixture lock and release it before the next call
@@ -37546,6 +37609,9 @@
 4	hardening: an authorized replacement refusal wins (committed $committed, directive $directive)
 1	publishes a replacement selected before the deadline with its own status and headers
 1	the stall budget narrows the pre-head wait
+# editing the file
+1	an edit that changes nothing writes nothing
+1	keeps other switches and ids this version does not know
 # effective Windows principal integration
 1	a failed identity lookup fails closed, runs no icacls, and never enters the timeout memo
 1	no name-shaped principal reaches icacls when the environment names a plausible account
@@ -38607,6 +38673,9 @@
 1	Responses bodies separate hosted tools from function tools
 1	n=1 is not multiple choices and a text response_format is not structured output
 1	non-object bodies report nothing
+# feature-safety.json near its size limit
+1	an edit stays readable and keeps the unknown names
+1	an edit that cannot fit is refused and leaves the file alone
 # featured roster window
 4	%d featured models all sort ahead of the unfeatured routed rows
 1	a roster longer than the window still leads the unfeatured rows
@@ -39148,6 +39217,7 @@
 # first-party turns picker mode on by default
 1	an explicit picker off is remembered, and picker on from it re-arms
 1	callerAddedTrust reaches the controller: a refused CLI enable has its trust removed under the lock
+6	client-writers turned on during %s to gateway, %s: first-party stays whole or the answer says the picker went
 1	management first-party apply from an explicit gateway marker arms claude.ai, and gateway apply disarms it
 1	native OFF to ON on a server that started with the integration off arms claude.ai; native OFF disarms
 # firstUserText / contentText
@@ -42929,6 +42999,7 @@
 # link Responses WebSocket switched off (characterization)
 4	%s: a verified upgrade gets today's 404 and the 204 carries no WebSocket state
 1	switch on, but the build's release gate closed: today's 404 and no WebSocket state (R1-02)
+1	the link-ws kill switch turns the next upgrade away while the open socket and HTTP keep their turns
 # link Responses WebSocket switched on
 1	a credential that is not the proof's key gets 401 (S2, 11.1-6)
 1	a link response.create never reaches native mode selection, while a local socket with the same config does (R2-01)
@@ -48395,6 +48466,7 @@
 1	every Phase 2 & 3 foundation module is reachable from production entrypoints
 1	falls back deterministically when OCX_WASM_BRAIN=1 and .wasm artifact is absent
 1	preserves 100% parity for circuit-breaker and replay-veto decisions when OCX_WASM_BRAIN=1
+1	the wasm-core kill switch keeps the TypeScript core, also when WASM is required, until the next start
 # ocx-route directive (devlog 072)
 1	absent or malformed directives return null
 1	extracts from string and block-array system; first directive wins
@@ -49587,6 +49659,7 @@
 1	a failed single-target reprobe cannot bypass the same absolute Retry-After again
 1	a provider failure replaces same-expiry reservations for every sibling
 1	a reserved pass does not make cooled targets visible to concurrent requests
+1	an unused pass can be given back, by its owner and only while it is the current one
 1	available targets prevent a reset of siblings
 1	eligibility, disabled providers, and cancellation remain enforced
 1	explicit opt-out preserves cooldowns without consuming a recovery reservation
@@ -61795,6 +61868,10 @@
 3	legacy standalone backup logging rejects %s
 1	scheduler assets are located under the effective OPENCODEX_HOME
 1	the full chain is walked and the homes are extracted
+# the acp-pool kill switch
+3	%s: a turn stays on the selected account and ends with its refusal
+1	a turn that started with the pool may still switch, and the next one may not
+1	the account list shows the pinned account
 # the aggregate ci gate, executed
 1	a hung aggregate child reports its own deadline
 1	is green on a pull request that matches no filter only when the privacy gate ran
@@ -62284,6 +62361,8 @@
 1	an exclusive link with an explicit route round-trips
 1	an existing link without the new fields parses exactly as before
 1	exclusive alone locks the route list to the alias
+# the link-ws kill switch
+1	an open socket keeps working, the next connection gets 426 without network I/O, and turning it on again restores the WebSocket
 # the list of update jobs
 1	64 finished jobs, then a real update that ends in applied
 1	a crash while the shorter list is written leaves the old one
@@ -62402,6 +62481,12 @@
 # the packaged desktop selection
 1	a pull request that changes only package inputs selects desktop-shell and nothing else native
 1	an out-of-scope pull request never selects desktop-shell through the package filter
+# the parked-mcp and acp-pool kill switches
+1	a new turn keeps the capture path, and no parked endpoint can be opened
+1	a request that began before the switch may still open its endpoint
+1	a turn that waits for a tool result finishes on the child it started with
+1	an idle session whose child uses the parked endpoint is not reused
+1	the shared guard allows no switch, and a request keeps the answer it started with
 # the passthrough declared-name catalog applies the same fence
 1	a genuine top-level helper declaration keeps its bare name
 1	a namespaced helper gets canonical and dotted spellings but no bare alias
@@ -62839,6 +62924,10 @@
 1	keeps the second name of the replaced file when the disk does not confirm it
 1	says how large the restored file is, late rows included
 2	the first row of a new usage.jsonl does not run into a row that was cut off before it (%s)
+# the switch is turned on while a write is under way
+1	Claude model defaults: the captured file goes back
+1	Codex settings: an edit that waited for the lock writes nothing
+1	Grok: a refresh that already holds the lock writes nothing
 # the synchronous post-failure hop honors the policy
 1	a last-resort target is not dispatched while a normal target is briefly cooling
 1	a normal target cooling past the wait budget releases the last resort without waiting
@@ -65283,6 +65372,18 @@
 1	a Rust file from outside the crate, once the files it reads are named as well
 1	an executable file with its folder, and not alone
 1	not a file that the scripts write
+# what turns a feature off
+1	%s can be turned off by the file and by the variable
+1	a damaged config.json changes nothing
+1	nothing is off without a file or a variable, and checking creates nothing
+1	text from the variable is shortened and stripped before it is logged
+1	the variable adds to the file and cannot turn a feature on
+1	unknown ids are ignored with one warning each, and no id reaches a security check
+# when a change counts
+2	%s is read again on every use, also inside a request
+1	a running turn keeps %s as it was, and the next turn sees the change
+1	the effect of each feature follows the contract
+1	wasm-core is fixed at the first use, and the status asks for a restart
 # when it runs
 1	a failure is logged once, stays visible and is not tried again by the next append
 1	a list of installs that cannot be trusted stops it as well
@@ -65326,6 +65427,9 @@
 1	PATH order owns the choice between competing directories
 1	POSIX lookup is unchanged and never appends Windows extensions
 1	a same-stem .exe beats the .cmd beside it
+# while every target of the combo cools down
+2	%s does not use up the recovery pass
+2	a disabled target after one that %s
 # who may run Part A: the stopper's ancestry
 1	a stopper under this home's wrapper is detected; one under a plain shell is not
 # who supervises a client restart (real service diagnostics)
@@ -65525,6 +65629,10 @@
 5	the %s wire refuses a caller-restricted declaration
 1	the Anthropic wire is the one that carries it
 1	the unrestricted ["direct"] default is not treated as a restriction
+# with a session pin
+1	a refusal keeps the pin, so later turns neither ask again nor move to another target
+1	per-turn effort: a disabled decision model keeps the pinned target and effort, and a new session is refused
+1	the same code from an upstream is a real failure and ends the pin
 # with real proxies
 1	a new version that crashes on startup is replaced by the previous one, which serves again
 1	a new version that serves keeps the backup until it proved healthy, then removes it
@@ -65539,6 +65647,15 @@
 1	a split row is only excused when a late row was moved between its pieces
 1	random cases keep every row exactly once
 1	what cannot be read once does not count as missing
+# with-build-lease
+1	Windows launcher uses unsigned Win32 sentinels and preserves high exit bits
+1	forwards repeated signals and preserves command exit statuses
+1	keeps the lease with the running command after the wrapper is killed
+1	records holder metadata, propagates the wrapped exit code and rejects invalid usage
+1	refuses before the wrapped command when preflight cannot measure its volume
+1	releases the OS lock after the holder process is killed
+1	serializes commands from separate worktree directories
+1	serializes through the Perl advisory-lock fallback when flock is unavailable
 # withConfigWriteLock
 1	a failed feature transition rolls back while competing scalar writes are refused
 1	a noncooperating synthetic process can write despite the advisory lock

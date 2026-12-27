@@ -44,6 +44,7 @@ import type { ClientConnectionState } from "../client/state";
 import { OCX_NATIVE_REPLAY_RECOVERY_NOTE } from "../responses/compaction";
 import { inspectDesktopSupervision } from "../service/desktop-supervision.mjs";
 import { desktopStopNotice } from "./desktop-runtime-guidance";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 export interface CliDispatchDeps {
   args: string[];
@@ -224,6 +225,7 @@ const commandRunners: Record<string, CommandRunner> = {
           false,
           synced.skippedReason === "hub-gated"
             ? `${HUB_GATED_SKIP_MESSAGE} restore back did not change Codex.`
+            : synced.skippedReason === "client-writers" ? synced.message
             : "Codex integration is OFF; restore back did not change Codex. Retry after the competing integration change finishes.",
           2,
         );
@@ -1022,6 +1024,10 @@ const commandRunners: Record<string, CommandRunner> = {
     const { handleCommandcodeCommand } = await import("./integrations");
     return await handleCommandcodeCommand(deps.args.slice(1));
   },
+  safety: async deps => {
+    const { handleSafetyCommand } = await import("./safety");
+    return await handleSafetyCommand(deps.args.slice(1));
+  },
   telemetry: async deps => {
     const { handleTelemetryCommand } = await import("./telemetry");
     return await handleTelemetryCommand(deps.args.slice(1));
@@ -1127,6 +1133,7 @@ export function decideStartExitTeardown(input: {
  */
 export function startupLeftCodexNativeLine(reason: LocalClientSkipReason, port?: number): string {
   if (reason === "sibling") return `   ${siblingSkipMessage(port)}`;
+  if (reason === "client-writers") return `   ${clientWriteRefusal() ?? "Writing client configs is turned off (client-writers)."}`;
   return reason === "hub-gated"
     ? `   ${HUB_GATED_SKIP_MESSAGE} Startup left Codex native.`
     : "   Codex integration OFF; startup left Codex native.";

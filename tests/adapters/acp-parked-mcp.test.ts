@@ -1,6 +1,11 @@
 /** The nine rules for parked tool calls and account switching, driven against real agent processes. */
-import { afterEach, describe, expect, test } from "bun:test";
-import { AcpAccountSwitchError, acpMaxParkMs } from "../../src/adapters/acp-core";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import {
+  AcpAccountSwitchError, acpAgentSupportsHttpMcp, acpMaxParkMs, createAcpAccountSwitchGuard, createAcpSessionPool, openAcpToolBridge,
+  type AcpLiveChildHandle,
+} from "../../src/adapters/acp-core";
+import { runWithFeatureSnapshot } from "../../src/features/kill-switches";
+import { closeFeatureSafetyHome, disableInFile, openFeatureSafetyHome } from "../helpers/feature-safety-home";
 import {
   QUOTA_ERROR, callsOf, createDriver, followUp, isAlive, newOwner, requestOf, textOf, until, user,
   type AgentStep, type DriverOptions,
@@ -307,5 +312,74 @@ describe("parked tool calls", () => {
     const second = await d.request(owner, followUp(ask(), first.events, () => "late"));
     expect(second.resumption).toBe("rehydrate");
     expect(textOf(second.events)).toBe("continued");
+  });
+});
+
+describe("the parked-mcp and acp-pool kill switches", () => {
+  beforeEach(() => { openFeatureSafetyHome(); });
+  afterEach(() => { closeFeatureSafetyHome(); });
+  const httpAgent = { mcpCapabilities: { http: true } };
+
+  test("a new turn keeps the capture path, and no parked endpoint can be opened", () => {
+    expect(acpAgentSupportsHttpMcp(httpAgent)).toBe(true);
+    disableInFile("parked-mcp");
+    expect(acpAgentSupportsHttpMcp(httpAgent)).toBe(false);
+    expect(() => openAcpToolBridge({ serverName: "opencodex", tools: [] })).toThrow("parked-mcp");
+  });
+
+  test("a turn that waits for a tool result finishes on the child it started with", async () => {
+    const d = driver({ accounts: { a: { prompts: [[readA, { text: "finished" }]] } } });
+    const { owner } = newOwner();
+    const first = await d.request(owner, ask());
+    expect(first.parked?.state()).toBe("parked");
+    disableInFile("parked-mcp");
+    const second = await d.request(owner, followUp(ask(), first.events, () => "contents of a"));
+    expect(second.resumption).toBe("in_place");
+    expect(second.pid).toBe(first.pid!);
+    expect(textOf(second.events)).toBe("<read:contents of a>finished");
+    expect(d.pids).toHaveLength(1);
+  });
+
+  test("a request that began before the switch may still open its endpoint", async () => {
+    await runWithFeatureSnapshot(async () => {
+      disableInFile("parked-mcp");
+      const bridge = openAcpToolBridge({ serverName: "opencodex", tools: [] });
+      bridge.close();
+    });
+  });
+
+  test("an idle session whose child uses the parked endpoint is not reused", () => {
+    const { owner } = newOwner();
+    const keep = (withBridge: boolean) => {
+      const released: string[] = [];
+      const retired: string[] = [];
+      const pool = createAcpSessionPool({ onRetire: (_entry, reason) => retired.push(reason) });
+      const live = {
+        child: { exitCode: null, signalCode: null }, ...(withBridge ? { toolBridge: { setBatchHandler() {}, close: () => released.push("bridge") } } : {}),
+        claim: () => "", release: async () => { released.push("child"); },
+      } as unknown as AcpLiveChildHandle;
+      const identity = { model: "m", systemKey: "s", toolsKey: "t", profileKey: "p", executableIdentity: "e" };
+      pool.keep({ owner, sessionId: "one", workspace: { dir: "", tmp: "", remove: async () => {} } as never, ...identity,
+        prefixMessages: ask().context.messages, supportsResume: true, supportsLoad: true, live });
+      const next = requestOf([...ask().context.messages, user("more")]);
+      return { taken: pool.take({ owner, parsed: next, ...identity }), released, retired };
+    };
+    expect(keep(true).taken?.live).toBeDefined();
+    disableInFile("parked-mcp");
+    const refused = keep(true);
+    expect(refused.taken).toBeUndefined();
+    expect(refused.retired).toEqual(["parked_mcp_disabled"]);
+    expect(refused.released).toContain("child");
+    expect(keep(false).taken?.live).toBeDefined();
+  });
+
+  test("the shared guard allows no switch, and a request keeps the answer it started with", () => {
+    const before = createAcpAccountSwitchGuard({ emit() {} });
+    disableInFile("acp-pool");
+    const after = createAcpAccountSwitchGuard({ emit() {} });
+    before.begin("a");
+    after.begin("a");
+    expect(before.authorizeSwitch("rate_limited")).toEqual({ allowed: true });
+    expect(after.authorizeSwitch("rate_limited")).toEqual({ allowed: false, reason: "pool_disabled" });
   });
 });

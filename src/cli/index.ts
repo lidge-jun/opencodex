@@ -141,7 +141,7 @@ import { assertNotAdminToken, diagnoseService, isServiceOwnershipError, serviceC
 import { completeWindowsServiceStopReceipt } from "../service/cli-windows-stop";
 import { acquireHomeMutationLease, acquireOwnershipMutationLease } from "../service/home-mutation-lease";
 import { formatStartupRoutingDetail, startupHealthSummary } from "../codex/autostart-health";
-import { injectSystemEnv, reconcileShellHook, revertSystemEnv, uninstallShellHook } from "../server/system-env";
+import { injectSystemEnv, reconcileShellHook, revertSystemEnv, systemEnvConfigured, uninstallShellHook } from "../server/system-env";
 import { startTokenGuardian } from "../oauth/token-guardian";
 import { startHistoryMigrationGuardian } from "../codex/history-migration-guardian";
 import { maybeShowStarPrompt } from "./star-prompt";
@@ -743,7 +743,7 @@ async function handleStart(options: { block?: boolean } = {}) {
   // The hook is useful only for an installed Claude Code CLI. Reconcile instead of
   // appending unconditionally so stale OpenCodex-owned hooks are removed as well. A sibling
   // skips it: reconciling to "not injected" would uninstall the live owner's ~/.zshrc hook.
-  if (!siblingStart) reportShellHookFailure(reconcileShellHook(systemEnv.injected));
+  if (!siblingStart) reportShellHookFailure(reconcileShellHook(systemEnv.injected, !systemEnvConfigured(config)));
   await maybeShowStarPrompt(); // once-only Yes/No GitHub-star prompt on first interactive start
   // Codex sync owns the ready/failed verdict, but its successful transition is
   // deferred until the best-effort Claude roster and Desktop registry settle. This
@@ -867,7 +867,7 @@ async function handleEnsure(options: { existingIsSuccess?: boolean; forceStart?:
       // owns catalog refresh; ensure must not overwrite a working destination.
       // Ensure env file exists for already-running proxy (may have been deleted or pre-dates this feature).
       const systemEnv = await injectSystemEnv(live.port, config).catch(() => ({ injected: false }));
-      if (siblingOfLivePort() === null) reportShellHookFailure(reconcileShellHook(systemEnv.injected));
+      if (siblingOfLivePort() === null) reportShellHookFailure(reconcileShellHook(systemEnv.injected, !systemEnvConfigured(config)));
       if (!systemEnv.injected) await syncClaudeAgentDefsAtProxyStartup(config, live.port);
       // Refresh the Grok Build fence too (same contract as start). Keep the observed
       // bind scope for admission and its responding address for the destination.

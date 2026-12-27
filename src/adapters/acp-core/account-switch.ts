@@ -5,6 +5,7 @@
  * nothing for the current request. Otherwise the reply would be stitched together from two sessions.
  * While tool calls wait for their results, the account cannot change at all.
  */
+import { featureDisabled } from "../../features/kill-switches";
 import type { AdapterEvent } from "../../types";
 
 /** The adapter asked for an account change that the rules forbid. */
@@ -12,7 +13,7 @@ export class AcpAccountSwitchError extends Error {}
 
 export type AcpSwitchDecision =
   | { allowed: true }
-  | { allowed: false; reason: "output_emitted" | "awaiting_tool_result" | "no_attempt" };
+  | { allowed: false; reason: "output_emitted" | "awaiting_tool_result" | "no_attempt" | "pool_disabled" };
 
 export interface AcpAccountSwitchGuard {
   /** Start an attempt and get its emitter. Events of an earlier attempt are dropped from then on. */
@@ -44,6 +45,7 @@ export function createAcpAccountSwitchGuard(options: {
   request?: object;
 }): AcpAccountSwitchGuard {
   const requestKey = options.request ?? {};
+  const poolDisabled = featureDisabled("acp-pool");
   let account: string | undefined;
   let attempt = 0;
   let running = false;
@@ -72,6 +74,7 @@ export function createAcpAccountSwitchGuard(options: {
       };
     },
     authorizeSwitch() {
+      if (poolDisabled) return { allowed: false, reason: "pool_disabled" };
       if (locked) return { allowed: false, reason: "awaiting_tool_result" };
       if (!running || approved) return { allowed: false, reason: "no_attempt" };
       if (outputAccount.has(requestKey)) return { allowed: false, reason: "output_emitted" };
