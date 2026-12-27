@@ -267,7 +267,7 @@ pull request:
 2. Delete the old code, its tests, its locale keys and its feature flag.
 3. Pass `bun run check:arch`.
 
-Test-only callers do not count as use, and neither does `gui/classic/`. `check:arch` walks the
+Test-only callers do not count as use. `check:arch` walks the
 imports, type imports included, from `scripts/arch/entrypoints.json` and fails on any module,
 stylesheet or JSON file under `src/` or `gui/src/` that no production entrypoint reaches. Add an
 entrypoint only for a file that something outside the import graph really starts, and name what

@@ -593,6 +593,34 @@
       "name": "codex-auth API > a dead pool grant is probed again after an explicit refresh command or a new credential",
       "reason": "renamed: a grant the token endpoint refused is never sent again, not even by an explicit refresh command",
       "replacedBy": "codex-auth API > a dead pool grant is sent again only after a new credential, never by an explicit refresh command"
+    },
+    {
+      "name": "a directory with its own index.html is served as a separate app with the session bootstrap",
+      "reason": "retired in D15: the Classic dashboard was deleted and legacy routes now redirect to the modern dashboard"
+    },
+    {
+      "name": "check:i18n unified gate > preserves classic baseline entries when shrinking without --include-classic and scans classic when enabled",
+      "reason": "retired in D15: the Classic dashboard and its opt-in i18n scan were deleted"
+    },
+    {
+      "name": "featured roster window > both dashboards offer the slots the proxy keeps",
+      "reason": "renamed in D15: the Classic dashboard was deleted, leaving one dashboard",
+      "replacedBy": "featured roster window > the dashboard offers the slots the proxy keeps"
+    },
+    {
+      "name": "index.html and classic/index.html boot scripts set <html lang> exactly like detectInitial()",
+      "reason": "renamed in D15: the Classic boot page was deleted and the modern boot page now covers the contract",
+      "replacedBy": "index.html boot script sets <html lang> exactly like detectInitial()"
+    },
+    {
+      "name": "reachability > tests and the classic dashboard do not make a module reachable",
+      "reason": "renamed in D15: the Classic dashboard was deleted and the reachability guard now covers tests",
+      "replacedBy": "reachability > tests do not make a module reachable"
+    },
+    {
+      "name": "startup health UI decisions > confirmed absent supervision reaches both dashboard editions and their recovery guidance",
+      "reason": "renamed in D15: the Classic dashboard was deleted and the modern dashboard remains covered",
+      "replacedBy": "startup health UI decisions > confirmed absent supervision reaches the dashboard and its recovery guidance"
     }
   ]
 }

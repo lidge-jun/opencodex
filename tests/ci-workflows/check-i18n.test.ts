@@ -196,41 +196,4 @@ describe("check:i18n unified gate", () => {
     );
   });
 
-  test("preserves classic baseline entries when shrinking without --include-classic and scans classic when enabled", async () => {
-    const root = createFixture({
-      baseline: {
-        "gui/classic/src/ClassicSample.tsx": 1,
-        "gui/src/components/Sample.tsx": 2,
-      },
-    });
-    const classicDir = join(root, "gui/classic/src");
-    mkdirSync(classicDir, { recursive: true });
-    writeFileSync(
-      join(classicDir, "ClassicSample.tsx"),
-      `export function ClassicSample() {\n  return <span>Hardcoded classic text</span>;\n}\n`,
-      "utf8",
-    );
-
-    const shrunk = await runCheckI18n({ rootDir: root, shrinkHardcodedBaseline: true });
-    expect(shrunk.ok).toBe(true);
-    expect(shrunk.summary.hardcodedShrankFiles).toBe(0);
-    const saved = await Bun.file(join(root, "tests/fixtures/i18n-hardcoded-baseline.json")).json();
-    expect(saved.files).toEqual({ "gui/classic/src/ClassicSample.tsx": 1 });
-
-    const withClassicOk = await runCheckI18n({ rootDir: root, includeClassic: true });
-    expect(withClassicOk.ok).toBe(true);
-
-    writeFileSync(
-      join(classicDir, "ClassicSample.tsx"),
-      `export function ClassicSample() {\n  return <span title="Another string">Hardcoded classic text</span>;\n}\n`,
-      "utf8",
-    );
-    const withClassicRed = await runCheckI18n({ rootDir: root, includeClassic: true });
-    expect(withClassicRed.ok).toBe(false);
-    expect(withClassicRed.hardcodedRegressions[0]).toMatchObject({
-      file: "gui/classic/src/ClassicSample.tsx",
-      baseline: 1,
-      actual: 2,
-    });
-  });
 });

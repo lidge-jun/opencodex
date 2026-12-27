@@ -23,7 +23,7 @@ This file applies to `src/` and inherits the repository-wide rules in `/AGENTS.m
 
 The rules in [`/AGENTS.md`](../AGENTS.md#replacement-cutover) apply. In `src/` they mean:
 
-- Every module is reachable from `scripts/arch/entrypoints.json`. An import from a test or from `gui/classic/` does not count. `bun run check:arch` checks this.
+- Every module is reachable from `scripts/arch/entrypoints.json`. An import from a test does not count. `bun run check:arch` checks this.
 - A shared helper replaces the local copies in the same pull request. Do not add the helper and leave the copies for later.
 - A new management route has a live caller in the GUI, the CLI or the desktop app. If only something outside this repository calls it, name that consumer in the route's entry in `src/server/management/route-registry.ts`.
 - A compatibility alias or flag states its removal version beside the code.
