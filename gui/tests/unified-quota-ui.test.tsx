@@ -379,11 +379,14 @@ describe("shared unified quota UI component family", () => {
       },
     });
 
-    let latestRefresh: (() => Promise<boolean>) | undefined;
+    let pending: Promise<boolean> | undefined;
     function Probe({ provider }: { provider: string }) {
       const snap = useUnifiedQuotaSnapshot("", { provider });
-      latestRefresh = snap.refresh;
-      return <div data-probe-provider={snap.data?.providers[0]?.provider ?? "none"} />;
+      return (
+        <div data-probe-provider={snap.data?.providers[0]?.provider ?? "none"}>
+          <button type="button" data-probe-refresh onClick={() => { pending = snap.refresh(); }} />
+        </div>
+      );
     }
 
     try {
@@ -396,12 +399,14 @@ describe("shared unified quota UI component family", () => {
       expect(host.querySelector("[data-probe-provider]")?.getAttribute("data-probe-provider")).toBe("xai");
 
       // Start a slow forced refresh on xai, then switch to openai before it settles.
-      const pending = latestRefresh!();
+      const btn = host.querySelector("[data-probe-refresh]") as unknown as HTMLButtonElement;
+      btn.click();
+      expect(pending).toBeDefined();
       await act(async () => {
         root!.render(<LanguageProvider><Probe provider="openai" /></LanguageProvider>);
       });
       expect(abortedCount).toBe(1);
-      expect(await pending).toBe(false);
+      expect(await pending!).toBe(false);
       // Even if a late resolver ran, openai never sees xai's forced snapshot.
       void resolveSlowRefresh;
       expect(host.querySelector("[data-probe-provider]")?.getAttribute("data-probe-provider")).toBe("openai");

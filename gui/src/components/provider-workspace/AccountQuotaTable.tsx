@@ -183,8 +183,13 @@ export function AccountQuotaTable({ accounts, strategy, onRefresh, renderRowCont
                         </td>
                       );
                     }))}
-                  <td className="aqt-status" title={formatQuotaFlagTitle(row, t, locale, now)}>
-                    <QuotaStatusPill status={FLAG_STATUS[row.flag]} text={flagText(row)} className="aqt-flag" />
+                  <td className="aqt-status">
+                    <QuotaStatusPill
+                      status={FLAG_STATUS[row.flag]}
+                      text={flagText(row)}
+                      title={formatQuotaFlagTitle(row, t, locale, now)}
+                      className="aqt-flag"
+                    />
                   </td>
                   {content && <td className="aqt-actions-cell"><div className="aqt-actions">{content.actions}</div></td>}
                 </tr>

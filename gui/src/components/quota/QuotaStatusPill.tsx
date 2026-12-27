@@ -32,17 +32,20 @@ export interface QuotaStatusPillProps {
   status: QuotaStatusPillVariant;
   /** Optional override text (must already be localized by the caller). */
   text?: string;
+  /** Optional tooltip / hover title for the status pill. */
+  title?: string;
   className?: string;
 }
 
 /** Calm, non-blinking status indicator pill shared by all quota surfaces. */
-export function QuotaStatusPill({ status, text, className }: QuotaStatusPillProps) {
+export function QuotaStatusPill({ status, text, title, className }: QuotaStatusPillProps) {
   const { copy } = useUnifiedQuotaCopy();
   const display = text ?? copy(STATUS_COPY[status]);
   return (
     <span
       className={`uq-pill ${pillToneClass(status)}${className ? ` ${className}` : ""}`}
       data-quota-status={status}
+      title={title}
     >
       <span className="uq-pill-dot" aria-hidden="true" />
       <span>{display}</span>

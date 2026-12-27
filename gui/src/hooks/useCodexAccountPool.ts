@@ -586,7 +586,8 @@ export function useCodexAccountPool(apiBase: string, enabled = true, targetKey?:
   // with a 30s safety floor, and fully paused (no timer, no traffic) while the tab is hidden.
   const pollIntervalMs = useQuotaPollingCadence({ floorSeconds: Math.round(REFRESH_INTERVAL_MS / 1000) });
   useEffect(() => {
-    if (!enabled || pauseCount > 0 || pollIntervalMs === undefined) return;
+    if (!enabled || pauseCount > 0) return;
+    if (pollIntervalMs === undefined) return;
     return startVisibilityPoll(() => { if (pauseTokensRef.current!.size === 0) void load(); }, pollIntervalMs);
   }, [enabled, load, pauseCount, pollIntervalMs]);
 
