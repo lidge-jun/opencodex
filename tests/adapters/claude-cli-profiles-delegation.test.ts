@@ -29,6 +29,13 @@ import {
 } from "../../src/adapters/claude-cli/delegation";
 import { CLAUDE_CLI_PROFILE } from "../../src/adapters/claude-cli/profiles";
 import { handleInboundControlRequest } from "../../src/adapters/claude-cli/stream-control";
+import {
+  resetHardenedStateForTests,
+  setAsyncIcaclsRunnerForTests,
+  setIcaclsRunnerForTests,
+  setPlatformForTests,
+} from "../../src/lib/windows-secret-acl";
+import { setSyntheticWindowsPrincipalForTests } from "../../src/lib/windows-user-principal";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import type { OcxParsedRequest, OcxProviderConfig } from "../../src/types";
 
@@ -173,6 +180,75 @@ describe("Claude Code (SDK) multi-account profile store + zero-friction labels",
         hostClaudeConfigDir: join(workDir, "host-claude"),
       }),
     ).toThrow(/isolated/i);
+  });
+
+  describe("Windows filesystem with a macOS Keychain", () => {
+    const success = { success: true, exitCode: 0, timedOut: false, stdout: "" };
+
+    beforeEach(() => {
+      setPlatformForTests("win32");
+      setSyntheticWindowsPrincipalForTests("*S-1-5-21-1-2-3-1001");
+      setIcaclsRunnerForTests(() => success); // Config mutation lock.
+    });
+
+    afterEach(() => {
+      setAsyncIcaclsRunnerForTests(null);
+      setIcaclsRunnerForTests(null);
+      setPlatformForTests(null);
+      resetHardenedStateForTests();
+    });
+
+    test("hardens both directories and ignores synthetic mode bits on reads and removal", async () => {
+      const root = join(configDir, "claude-cli-profiles");
+      const dir = join(root, "work");
+      const events: string[] = [];
+      setAsyncIcaclsRunnerForTests(async ([path, step]) => {
+        if (step === "/grant:r") events.push(path);
+        return success;
+      });
+      const opts = {
+        configDir, defaultClaudeHome, platform: "darwin" as const,
+        deleteKeychainService: async () => {
+          events.push("keychain");
+          return "absent" as const;
+        },
+      };
+      mkdirSync(root);
+      if (process.platform !== "win32") chmodSync(root, 0o777);
+      await createClaudeCliProfile({ name: "work" }, opts);
+      expect(events).toEqual([root, "keychain", dir]);
+      const file = join(dir, ".credentials.json");
+      writeFileSync(file, JSON.stringify({
+        claudeAiOauth: { accessToken: "tok", refreshToken: "ref", expiresAt: Date.now() + 60_000 },
+      }));
+      if (process.platform !== "win32") {
+        // Mimic the mode bits reported by Windows, even under a restrictive umask.
+        expect(lstatSync(root).mode & 0o777).toBe(0o777);
+        chmodSync(dir, 0o777);
+        chmodSync(file, 0o666);
+      }
+      expect(resolveClaudeCliProfile("work", opts)?.configDir).toBe(dir);
+      expect(readNamedProfileCredentialsFile(dir, opts.platform)?.credentials.access).toBe("tok");
+      await removeClaudeCliProfile("work", opts);
+      expect(lstatSync(dir, { throwIfNoEntry: false })).toBeUndefined();
+    });
+
+    test.each(["root", "profile"])("rejects a failed %s ACL and allows retry", async target => {
+      const root = join(configDir, "claude-cli-profiles");
+      const dir = join(root, "work");
+      const denied = target === "root" ? root : dir;
+      const opts = {
+        configDir, defaultClaudeHome, platform: "darwin" as const,
+        deleteKeychainService: async () => "absent" as const,
+      };
+      setAsyncIcaclsRunnerForTests(async ([path]) =>
+        path === denied ? { ...success, success: false, exitCode: 1 } : success);
+      await expect(createClaudeCliProfile({ name: "work" }, opts)).rejects.toThrow(/EICACLS/);
+      expect(lstatSync(dir, { throwIfNoEntry: false })).toBeUndefined();
+      expect(readClaudeCliSettings(configDir).profiles).not.toHaveProperty("work");
+      setAsyncIcaclsRunnerForTests(async () => success);
+      expect((await createClaudeCliProfile({ name: "work" }, opts)).configDir).toBe(dir);
+    });
   });
 
   test("security: POSIX mode checks reject world-readable credentials file", async () => {
