@@ -32,8 +32,8 @@ test("only producer identity preserves a local sentence", () => {
 });
 test("literal vocabulary covers the writer families without accepting local bypass types", () => {
   expect(ANTHROPIC_ERROR_TYPES.size).toBe(12);
-  expect(ANTHROPIC_ERROR_CODES.size).toBe(83);
-  for (const code of ["translation_buffer_limit", "context_length_exceeded", "unsupported_feature", "send_budget_exhausted", "desktop_model_mapping_unavailable", "thread_unsupported_request", "upstream_reset_replay_refused", "upstream_response_refused", "undeclared_tool_call"]) expect(ANTHROPIC_ERROR_CODES.get(code)).toBe(code);
+  expect(ANTHROPIC_ERROR_CODES.size).toBe(84);
+  for (const code of ["translation_buffer_limit", "context_length_exceeded", "unsupported_feature", "send_budget_exhausted", "desktop_model_mapping_unavailable", "thread_unsupported_request", "upstream_reset_replay_refused", "upstream_response_refused", "undeclared_tool_call", "compaction_loop_detected"]) expect(ANTHROPIC_ERROR_CODES.get(code)).toBe(code);
   expect(OPENAI_ERROR_CODES.get("upstream_response_refused")).toBe("upstream_response_refused");
   expect(ANTHROPIC_ERROR_CODES.has("upstream_response_refused_extra")).toBe(false);
   expect(ownedAnthropicErrorPayload({ status: 429, code: "upstream_response_refused", evidence: { status: 429 } })).toMatchObject({

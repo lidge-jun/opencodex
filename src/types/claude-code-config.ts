@@ -237,6 +237,13 @@ export interface OcxClaudeCodeConfig extends OcxClaudeCodeToolLoadingConfig {
    */
   desktopModelVisibility?: OcxClaudeDesktopModelVisibility;
   /**
+   * Which models Claude Code CLI discovery (`/v1/models?ids=cli` / `claude-code/*` UA) and
+   * `/api/claude-code` expose (src/config/client-model-visibility.ts). Unset lists every
+   * globally available model. Independent of `desktopModelVisibility`, `codexModelVisibility`,
+   * provider-wide `disabledModels`, and inbound routing/alias resolution.
+   */
+  cliModelVisibility?: OcxClientModelVisibility;
+  /**
    * Host-less remote Linux/macOS SSH targets provisioned for 1P Claude intercept
    * via reverse SSH tunnel (`ocx claude remote`).
    */
@@ -244,10 +251,13 @@ export interface OcxClaudeCodeConfig extends OcxClaudeCodeToolLoadingConfig {
 }
 
 /** `include`: only `routes` (new models hidden). `exclude`: all but `routes` (new models listed). */
-export interface OcxClaudeDesktopModelVisibility {
+export interface OcxClientModelVisibility {
   mode: "include" | "exclude";
   routes: string[];
 }
+
+/** Backward-compatible alias for Claude Desktop 3P visibility (#7702). */
+export type OcxClaudeDesktopModelVisibility = OcxClientModelVisibility;
 
 export type OcxClaudeDesktopFamily = "opus" | "fable" | "sonnet" | "haiku";
 
