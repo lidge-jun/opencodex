@@ -18,6 +18,7 @@ import type { OcxConfig } from "../../src/types";
 import { BOUNDED_WS_RUNTIME } from "../helpers/ws-upstream-fixtures";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { setTransientRetryBaseDelayMsForTests } from "../../src/lib/upstream-retry";
 
 /**
  * #6969 end to end: a pooled native Codex turn that the upstream refuses over the WebSocket before
@@ -173,6 +174,7 @@ function clearPoolState(): void {
 }
 
 beforeEach(() => {
+  setTransientRetryBaseDelayMsForTests(10); // retry counts and order are the subject, not the backoff length
   savedProxyEnv = Object.fromEntries(PROXY_ENV_KEYS.map(key => [key, process.env[key]]));
   for (const key of PROXY_ENV_KEYS) delete process.env[key];
   previousHomes = HOME_KEYS.map(key => process.env[key]);
@@ -203,6 +205,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setTransientRetryBaseDelayMsForTests(null);
   releaseSpendHome?.();
   releaseSpendHome = undefined;
   globalThis.WebSocket = RealWebSocket;
@@ -632,6 +635,7 @@ describe("pooled native Codex recovers a pre-output upstream refusal (#6969)", (
   });
 
   test("a caller cancelling during a heartbeat refusal's backoff stops every later send", async () => {
+    setTransientRetryBaseDelayMsForTests(null); // the abort has to land inside the shipped backoff
     const abort = new AbortController();
     FakeWebSocket.plan = ["heartbeat-then-abort", "ok"];
     FakeWebSocket.onAbortStep = () => abort.abort();
@@ -642,6 +646,7 @@ describe("pooled native Codex recovers a pre-output upstream refusal (#6969)", (
   });
 
   test("a caller cancelling during the backoff stops every later send and records the refusal once", async () => {
+    setTransientRetryBaseDelayMsForTests(null); // the abort has to land inside the shipped backoff
     const abort = new AbortController();
     FakeWebSocket.plan = ["refuse-then-abort", "ok"];
     FakeWebSocket.onAbortStep = () => abort.abort();

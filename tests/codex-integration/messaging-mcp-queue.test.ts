@@ -77,7 +77,7 @@ describe.skipIf(process.platform === "win32")("opt-in stored-thread MCP queue", 
   test("deadline after queue write is unknown without resubmission", async () => {
     const f = queueMcpFixture("hang");
     try {
-      expect((await queueMcpSend(f.options, { threadId: QUEUE_MCP_TARGET, message: "fixture" })).status).toBe("unknown");
+      expect((await queueMcpSend(f.options, { threadId: QUEUE_MCP_TARGET, message: "fixture" }, undefined, 3_000)).status).toBe("unknown");
       expect(f.calls().filter(c => c.frame.method === "thread/queue/add")).toHaveLength(1);
     } finally { await f.close(); }
   }, 15000);
