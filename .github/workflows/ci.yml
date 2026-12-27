@@ -860,6 +860,9 @@ jobs:
       - name: Privacy scan
         run: bun run privacy:scan
 
+      - name: Check i18n
+        run: bun run check:i18n
+
       # The ocx skill ships a capability -> route map generated from src/cli/capabilities.ts.
       # `bun run test` already covers this via tests/ci-workflows/skill-ocx.test.ts; this step exists so the
       # failure names the fix instead of surfacing as a byte-comparison diff in a test log.

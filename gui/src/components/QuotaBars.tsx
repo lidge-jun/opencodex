@@ -4,6 +4,12 @@ import { useI18n } from "../i18n/shared";
 import { IconAlert } from "../icons";
 import { formatRemainingTime } from "../intl-formatters";
 import { type AccountQuota, normalizeQuotaForPlan } from "../codex-quota-utils";
+import {
+  bcp47ForLocale,
+  isQuotaPercentExhausted,
+  normalizeResetEpochMs,
+  unifiedBarWidthPercent,
+} from "../quota/unified-model";
 
 /* Helpers are co-located with QuotaBars for overview sorting / stacked layout. */
 /* eslint-disable react-refresh/only-export-components */
@@ -201,41 +207,12 @@ export function maxQuotaUtilisation(quota: AccountQuota | null): number {
 }
 
 function bcp47(locale: Locale): string {
-  switch (locale) {
-    case "en":
-      return "en-GB";
-    case "de":
-      return "de-DE";
-    case "fr":
-      return "fr-FR";
-    case "es":
-      return "es-ES";
-    case "ko":
-      return "ko-KR";
-    case "zh":
-      return "zh-CN";
-    case "zh-TW":
-      return "zh-TW";
-    case "ru":
-      return "ru-RU";
-    case "ja":
-      return "ja-JP";
-    case "tr":
-      return "tr-TR";
-    case "vi":
-      return "vi-VN";
-    case "pt":
-      return "pt-BR";
-    default: {
-      const _exhaustive: never = locale;
-      return _exhaustive;
-    }
-  }
+  return bcp47ForLocale(locale);
 }
 
 /** Display-only exhaustion cutoff (adopted with rationale: rounding shows 100%). */
 export function isQuotaExhausted(percent: number): boolean {
-  return percent >= 99.5;
+  return isQuotaPercentExhausted(percent);
 }
 
 /**
@@ -255,9 +232,7 @@ export function quotaBarTone(percent: number, threshold: number): "bar-green" | 
 
 /** Tiny usage still shows a visible bar (min ~4%) so 0–2% isn't invisible; 0 stays 0. */
 export function barWidth(percent: number): number {
-  const clamped = Math.max(0, Math.min(100, percent));
-  if (clamped <= 0) return 0;
-  return Math.max(4, Math.round(clamped));
+  return unifiedBarWidthPercent(percent, "used");
 }
 
 function barFillStyle(percent: number): CSSProperties {
@@ -546,11 +521,9 @@ function StackedQuotaRow({ row, threshold, t, locale, incomplete }: {
 
 /** Normalize seconds-or-milliseconds epochs and reject values outside JavaScript Date's range. */
 function resetDate(resetAt: number | undefined): { date: Date; ms: number } | null {
-  if (typeof resetAt !== "number" || !Number.isFinite(resetAt)) return null;
-  const ms = resetAt < 10_000_000_000 ? resetAt * 1000 : resetAt;
-  const date = new Date(ms);
-  if (!Number.isFinite(date.getTime())) return null;
-  return { date, ms };
+  const ms = normalizeResetEpochMs(resetAt);
+  if (ms === null) return null;
+  return { date: new Date(ms), ms };
 }
 
 function formatResetAt(resetAt: number | undefined, t: TFn, locale: Locale): { day: string; time: string } {

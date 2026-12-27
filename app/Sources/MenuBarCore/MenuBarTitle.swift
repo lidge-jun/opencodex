@@ -14,7 +14,7 @@ public enum MenuBarTitle {
             "inputTokens": Format.tokens(summary?.inputTokens),
             "outputTokens": Format.tokens(summary?.outputTokens),
             "costUsd": Format.cost(summary?.estimatedCostUsd),
-            "quotaPercent": Format.percent(quotas.compactMap(\.percent).min()),
+            "quotaPercent": Format.percent(quotas.compactMap(\.percent).max()),
         ]
         let rendered: String
         if let template = settings.menuBarTemplate?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -27,7 +27,7 @@ public enum MenuBarTitle {
             case .requests: rendered = Format.count(summary?.requests)
             case .tokens: rendered = Format.tokens(summary?.totalTokens)
             case .cost: rendered = Format.cost(summary?.estimatedCostUsd)
-            case .quota: rendered = Format.percent(quotas.compactMap(\.percent).min())
+            case .quota: rendered = Format.percent(quotas.compactMap(\.percent).max())
             case .none: return nil
             }
         }

@@ -276,11 +276,12 @@ const GENERIC_STATUS: { client: LocalizedInfo; server: LocalizedInfo } = {
 };
 
 function normalizeLocale(locale: string): Locale {
-  if (/^es(?:-|$)/i.test(locale)) return "es";
-  if (locale.toLowerCase().startsWith("fr")) return "fr";
-  if (locale.toLowerCase().startsWith("vi")) return "vi";
-  if (locale.toLowerCase().startsWith("pt")) return "pt";
-  return locale === "de" || locale === "ko" || locale === "zh" || locale === "zh-TW" || locale === "ru" || locale === "ja" || locale === "tr" ? locale : "en";
+  const lower = locale.toLowerCase();
+  if (/^zh(?:-|$)/.test(lower)) {
+    return /tw|hk|mo|hant/.test(lower) ? "zh-TW" : "zh";
+  }
+  const match = /^(de|fr|ko|ru|ja|tr|vi|pt|es)(?:-|$)/.exec(lower);
+  return match ? (match[1] as Locale) : "en";
 }
 
 export function statusCodeInfo(code: number, locale: string): StatusCodeInfo | null {

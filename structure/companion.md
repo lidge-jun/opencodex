@@ -57,10 +57,11 @@ measurements. Active filters need attributable model rows: a missing/malformed r
 an `other/other` aggregate cannot be redistributed and remains unavailable. An intentional empty
 selection is distinct from a read failure. With no filters, the original summary is preserved.
 Whole-count conversion accepts only finite, nonnegative, integral values in range; costs remain
-fractional. Hidden quota reports are excluded before minimum selection or visible-row truncation.
+fractional. Hidden quota reports are excluded before maximum selection or visible-row truncation.
 The quota title takes each provider's most-used window, skipping model-scoped custom windows, and
-then the lowest of those (`desktop/src-tauri/src/tray.rs` and `MenuBarTitle.swift` alike), so a
-provider at 0% of its five-hour window and 83% of its weekly window reads 83%.
+then the highest of those (`desktop/src-tauri/src/tray.rs` and `MenuBarTitle.swift` alike, matching
+`ProxyModels.swift`'s `.max()` semantics), so the menu bar highlights the highest-pressure visible
+provider.
 
 A quota window is listed only when it reports a finite percentage (zero included) or a valid reset
 time. The native panel projection (`desktop/src-tauri/src/native_tray_accounts.rs`), the widget

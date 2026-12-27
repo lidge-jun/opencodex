@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n, type Locale, type TFn, type TKey } from "../../i18n/shared";
 import { IconAlert, IconTicket } from "../../icons";
+import { ResetTicketBadge } from "../quota/ResetTicketBadge";
 import { CreditExpiry } from "../codex-account-pool-helpers";
 import { formatCreditDate } from "../codex-account-pool-utils";
 import { ResetSessionNotice } from "../reset-session-notice";
@@ -52,30 +53,21 @@ export function GrokCouponBadge({ entry, onClick, t }: {
   t: TFn;
 }) {
   if (entry === undefined || entry.status === "loading") {
-    // Reserve the width so the row does not shift when the count lands. Same
-    // aria-hidden placeholder the Codex ticket badge uses.
-    return (
-      <span className="badge badge-muted codex-ticket-badge-slot" aria-hidden="true">
-        <IconTicket width={12} />0
-      </span>
-    );
+    return <ResetTicketBadge status="loading" />;
   }
   const count = entry.status === "ready" ? entry.coupons.length : null;
   const label = count === null
     ? t("grokCoupon.badgeErrorAria")
     : t("grokCoupon.badgeAria", { count: String(count) });
   return (
-    <button
-      type="button"
-      className={`badge ${count ? "badge-amber" : "badge-muted"} badge-clickable`}
-      data-grok-coupon-badge={count === null ? "error" : String(count)}
-      onClick={event => { event.stopPropagation(); onClick(); }}
-      aria-label={label}
-      title={label}
-    >
-      <IconTicket width={12} />
-      {count === null ? <IconAlert width={11} /> : count}
-    </button>
+    <ResetTicketBadge
+      status={count === null ? "error" : "ready"}
+      count={count ?? 0}
+      spendable={Boolean(count)}
+      ariaLabel={label}
+      dataAttributes={{ "data-grok-coupon-badge": count === null ? "error" : String(count) }}
+      onClick={onClick}
+    />
   );
 }
 
