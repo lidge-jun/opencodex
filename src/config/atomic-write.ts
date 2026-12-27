@@ -409,12 +409,27 @@ function atomicWriteFileToTarget(
       // first fstat may be retried on that same descriptor for cleanup only.
       let fd: number | undefined;
       try {
-        fd = openSync(tmp, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+        let beforeRetry: BigIntStats | undefined;
+        try { fd = openSync(tmp, flags); }
+        catch (error) {
+          const code = (error as NodeJS.ErrnoException)?.code;
+          if (code !== "EMFILE" && code !== "ENFILE") throw error;
+          // The private staging descriptor may occupy the last slot. The clone
+          // is independent now. Release staging and retry this save just once.
+          beforeRetry = lstatSync(tmp, { bigint: true });
+          snapshot.reset();
+          fd = openSync(tmp, flags);
+        }
         let probeError: Error | undefined;
         try { identity = fstatSync(fd, { bigint: true }); }
         catch (cause) {
           probeError = new Error("snapshot clone descriptor probe failed", { cause });
           identity = fstatSync(fd, { bigint: true });
+        }
+        if (beforeRetry && (identity.dev !== beforeRetry.dev || identity.ino !== beforeRetry.ino
+          || identity.ctimeNs !== beforeRetry.ctimeNs || identity.mtimeNs !== beforeRetry.mtimeNs)) {
+          throw new Error("snapshot clone changed during open retry");
         }
         if (!identity.isFile() || identity.nlink !== 1n || identity.uid !== BigInt(process.geteuid!())
           || (identity.mode & 0o7777n) !== 0o600n || identity.size !== BigInt(Buffer.byteLength(payload))) {

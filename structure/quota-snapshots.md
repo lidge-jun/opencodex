@@ -98,10 +98,15 @@ A failed native clone backs off for one minute on the same target. No retry time
 All full-write fallbacks use the ordinary sequence suffix, including during cooldown.
 This preserves the filename budget even when a symlink resolves to a long basename.
 
-The writer opens the clone without following links before checking its directory entry.
+The writer opens the clone without following links. If that open reports descriptor
+exhaustion (`EMFILE` or `ENFILE`), the writer records the entry's identity, closes its
+unnamed staging descriptor and retries the open once. A different device, inode or
+change or modification timestamp aborts publication. Other open errors are not retried.
 An initial descriptor metadata error allows one retry on that descriptor for cleanup
 only. A failed check aborts publication. Cleanup requires the same device and inode.
-If the clone cannot be opened or identified safely, an unverified entry may remain.
+If the clone cannot be opened or identified safely, each failed save can leave a private
+`.ocx.<pid>.<uuid>.tmp` sibling with a logical size of up to 4 MiB. These can accumulate
+across failures. Neither later saves nor a quota clear delete unverified entries.
 The writer checks identity, permissions, link count, size and timestamps again after
 the last destination validation callback.
 

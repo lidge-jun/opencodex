@@ -15,9 +15,13 @@ let probeFailure: "once" | "persist" | "replaced" | null = null;
 let failedStage = "";
 let cloneProbe: "path" | "fd" | "replaced" | null = null;
 let failedClone = "";
+let verifyOpen: ((path: string) => void) | undefined;
 mock.module("node:fs", () => ({
   ...native,
   openSync: (...args: Parameters<typeof fs.openSync>) => {
+    if (verifyOpen && typeof args[1] === "number" && String(args[0]).endsWith(".tmp")) {
+      verifyOpen(String(args[0]));
+    }
     const descriptor = native.openSync(...args);
     descriptors.set(descriptor, String(args[0])); return descriptor;
   },
@@ -316,4 +320,52 @@ test.skipIf(process.platform !== "darwin")("a first clone probe failure cleans o
     writer.write(target, content);
     expect(native.readFileSync(target, "utf8")).toBe(content);
   } finally { cloneProbe = null; writer.reset(); }
+});
+
+test.skipIf(process.platform !== "darwin")("one free descriptor suffices for consecutive large saves", () => {
+  if (!volumeClones()) return;
+  const writer = createAtomicSnapshotWriter();
+  const stagingOpen = () => [...descriptors.values()].some(path => path.endsWith(".tmp.stage"));
+  try {
+    for (const code of ["EMFILE", "ENFILE"]) {
+      let attempts = 0;
+      verifyOpen = () => {
+        attempts++;
+        if (stagingOpen()) throw Object.assign(new Error("last slot in use"), { code });
+      };
+      const content = code.repeat(32 * 1024);
+      writer.write(target, content);
+      expect(attempts).toBe(2);
+      expect(stagingOpen()).toBe(false);
+      expect(native.readFileSync(target, "utf8")).toBe(content);
+      expect(native.statSync(target).mode & 0o777).toBe(0o600);
+      expect(native.readdirSync(home.root).filter(name => name.endsWith(".tmp"))).toEqual([]);
+    }
+  } finally { verifyOpen = undefined; writer.reset(); }
+});
+
+test.skipIf(process.platform !== "darwin")("verification retries only descriptor exhaustion, once, without adopting a replacement", () => {
+  if (!volumeClones()) return;
+  const writer = createAtomicSnapshotWriter();
+  const content = "x".repeat(160 * 1024);
+  try {
+    for (const failure of ["EACCES", "EMFILE", "replacement"]) {
+      let attempts = 0;
+      let entry = "";
+      verifyOpen = path => {
+        entry = path;
+        attempts++;
+        if (failure === "replacement" && attempts === 2) {
+          native.renameSync(path, home.path("moved"));
+          native.writeFileSync(path, "z".repeat(content.length), { mode: 0o600 });
+          return;
+        }
+        throw Object.assign(new Error("verification unavailable"), { code: failure === "EACCES" ? failure : "EMFILE" });
+      };
+      expect(() => writer.write(target, content)).toThrow();
+      expect(attempts).toBe(failure === "EACCES" ? 1 : 2);
+      expect(native.readFileSync(target, "utf8")).toBe("previous");
+      expect(native.readFileSync(entry, "utf8")).toBe(failure === "replacement" ? "z".repeat(content.length) : content);
+    }
+  } finally { verifyOpen = undefined; writer.reset(); }
 });
