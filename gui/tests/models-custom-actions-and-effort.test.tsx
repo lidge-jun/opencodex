@@ -417,7 +417,7 @@ test("CustomModelDialog displays translated network error instead of raw browser
   expect(dialog.textContent).not.toContain("Failed to fetch");
 });
 
-test("cached Custom picker order stays pinned across Catalog -> Combos -> Catalog even when a late GET returns another mode (P2 #3)", async () => {
+test("cached Custom picker order stays pinned across Catalog -> Combos -> Catalog even when late GETs return another mode (P2 #3)", async () => {
   const customPickerPayload = {
     pickerAvailable: ["anthropic/claude-custom-1", "anthropic/claude-sonnet-5"],
     pickerOrder: ["anthropic/claude-sonnet-5", "anthropic/claude-custom-1"],
@@ -430,13 +430,13 @@ test("cached Custom picker order stays pinned across Catalog -> Combos -> Catalo
   );
 
   let getCount = 0;
-  let resolveLateGet: ((res: Response) => void) | null = null;
+  const pendingLateGets: Array<(payload: Record<string, unknown>) => void> = [];
   await mountModels([customRow, discoveredRow], {
     pickerResponse: () => {
       getCount++;
       if (getCount === 1) return Response.json(customPickerPayload);
       return new Promise<Response>(resolve => {
-        resolveLateGet = resolve;
+        pendingLateGets.push(payload => resolve(Response.json(payload)));
       });
     },
   });
@@ -457,16 +457,20 @@ test("cached Custom picker order stays pinned across Catalog -> Combos -> Catalo
 
   const triggerBeforeLateGet = container.querySelector<HTMLButtonElement>('button.select-trigger[aria-label="Picker order"]')!;
   expect(triggerBeforeLateGet.textContent).toContain("Custom order");
-  expect(getCount).toBeGreaterThanOrEqual(2);
+  expect(pendingLateGets.length).toBeGreaterThanOrEqual(1);
 
-  // Late GET returns a different mode (changed elsewhere): Custom must stay pinned so the editor does not unmount.
+  // Resolve EVERY pending late GET with a different mode (changed elsewhere): Custom must stay
+  // pinned so the custom order editor does not unmount and lose an unsaved draft.
   await act(async () => {
-    resolveLateGet?.(Response.json({
-      pickerAvailable: ["anthropic/claude-custom-1", "anthropic/claude-sonnet-5"],
-      pickerOrder: ["anthropic/claude-custom-1", "anthropic/claude-sonnet-5"],
-      pickerOrderMode: "alphabetical",
-      chosen: [],
-    }));
+    const resolvers = pendingLateGets.splice(0);
+    for (const resolve of resolvers) {
+      resolve({
+        pickerAvailable: ["anthropic/claude-custom-1", "anthropic/claude-sonnet-5"],
+        pickerOrder: ["anthropic/claude-custom-1", "anthropic/claude-sonnet-5"],
+        pickerOrderMode: "alphabetical",
+        chosen: [],
+      });
+    }
     await new Promise(resolve => testWindow.setTimeout(resolve, 0));
     await Promise.resolve();
   });

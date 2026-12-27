@@ -28,7 +28,7 @@ import {
   type QuotaSummarySeverity,
   type QuotaSummaryWindow,
 } from "../../quota-summary";
-import { formatResetClockTime, isQuotaPercentExhausted } from "../../quota/unified-model";
+import { bcp47ForLocale, formatResetClockTime, isQuotaPercentExhausted } from "../../quota/unified-model";
 import { useQuotaClock, useQuotaPollingCadence } from "../../quota/use-quota-clock";
 import { QuotaStatusPill } from "../quota/QuotaStatusPill";
 import { formatObservedAge, formatResetFuture } from "../QuotaBars";
@@ -76,12 +76,30 @@ function severityText(severity: QuotaSummarySeverity, t: TFn): string {
   return "";
 }
 
+function formatExhaustedResetTime(resetAt: number, locale: Locale, now: number): string {
+  const clock = formatResetClockTime(resetAt, locale);
+  if (resetAt - now <= 24 * 3_600_000) return clock;
+  const date = new Date(resetAt);
+  const nowDate = new Date(now);
+  const includeYear = date.getFullYear() !== nowDate.getFullYear();
+  try {
+    const dateStr = new Intl.DateTimeFormat(bcp47ForLocale(locale), {
+      day: "numeric",
+      month: "short",
+      ...(includeYear ? { year: "numeric" as const } : {}),
+    }).format(date);
+    return `${dateStr}, ${clock}`;
+  } catch {
+    return clock;
+  }
+}
+
 function fullWindowBadgeText(window: QuotaSummaryWindow, t: TFn, locale: Locale, now: number): string {
   const name = perWindowLabel(window, t);
   if (window.resetAt !== undefined && window.resetAt > now) {
     return t("quotaSummary.windowFullReset", {
       window: name,
-      reset: t("hardLockBanner.reset", { time: formatResetClockTime(window.resetAt, locale) }),
+      reset: t("hardLockBanner.reset", { time: formatExhaustedResetTime(window.resetAt, locale, now) }),
     });
   }
   return t("quotaSummary.windowFull", { window: name });
@@ -99,7 +117,7 @@ function multiFamilyExhaustedBadgeText(row: QuotaSummaryRow, t: TFn, locale: Loc
   if (target.resetAt !== undefined && target.resetAt > now) {
     return t("quotaSummary.familyExhaustedReset", {
       family,
-      reset: t("hardLockBanner.reset", { time: formatResetClockTime(target.resetAt, locale) }),
+      reset: t("hardLockBanner.reset", { time: formatExhaustedResetTime(target.resetAt, locale, now) }),
     });
   }
   return t("quotaSummary.familyExhausted", { family });

@@ -620,3 +620,43 @@ test("mounted QuotaSummaryBar recomputes a 95% multi-family Antigravity window b
     globalThis.fetch = previousFetch;
   }
 });
+
+test("multi-family exhausted badge includes the reset date when the blocking reset is more than 24h away", async () => {
+  const fixedNow = Date.UTC(2026, 11, 11, 12, 0, 0);
+  const reset2h = fixedNow + 2 * 3_600_000;
+  const reset95h = fixedNow + 95 * 3_600_000;
+  const enT = ((key: TKey, params?: Record<string, string | number>) => {
+    let text = String(en[key] ?? key);
+    if (params) {
+      for (const [k, v] of Object.entries(params)) text = text.replaceAll(`{${k}}`, String(v));
+    }
+    return text;
+  }) as unknown as TFn;
+
+  const reports = freshQuotaReportsFromResponse([
+    {
+      provider: "google-antigravity",
+      label: "Antigravity (OAuth)",
+      source: "google-antigravity:retrieveUserQuotaSummary",
+      updatedAt: fixedNow,
+      quota: {
+        updatedAt: fixedNow,
+        customWindows: [
+          { label: "Gem", percent: 15, resetAt: reset2h },
+          { label: "Cla", percent: 100, resetAt: reset2h },
+          { label: "Cla (Weekly)", percent: 99.6, resetAt: reset95h },
+        ],
+      },
+    },
+  ], fixedNow);
+
+  const view = await mount(buildQuotaSummary(reports, provider => provider, fixedNow), enT, fixedNow);
+  const chip = view.chip("Antigravity (OAuth)");
+  await act(async () => {
+    chip.dispatchEvent(new testWindow.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }) as unknown as Event);
+  });
+  const popover = view.container.querySelector(".quota-summary-popover")!;
+  // 95h past Dec 11 12:00 UTC lands on Dec 15 (includes date + clock, not bare HH:MM).
+  expect(popover.textContent).toMatch(/Cla full, resets .*Dec.*, \d{2}:\d{2}/);
+  await view.unmount();
+});
