@@ -1,5 +1,6 @@
 /** The re-login actions of `/api/antigravity-acp/accounts`. No Terminal opens and no real agy runs. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -169,6 +170,23 @@ describe.skipIf(process.platform === "win32")("one-click re-login", () => {
     await expect(finish()).rejects.toThrow();
     expect((await call()).body.names).toEqual(["default", "home"]);
   });
+
+  test("a click survives a short config lock, and a cancel that cannot be done is not reported as done", async () => {
+    await call({ body: { action: "use", name: "home" } });
+    const hold = () => {
+      const lock = new Database(join(home, "config-mutation.sqlite"));
+      lock.exec("BEGIN IMMEDIATE");
+      return () => { lock.exec("ROLLBACK"); lock.close(); };
+    };
+    setTimeout(hold(), 150);
+    expect((await relogin("work")).status).toBe(202);
+    const release = hold();
+    try { await expect(call({ body: { action: "cancel_relogin", name: "work" } })).rejects.toThrow("Config mutation already in progress"); }
+    finally { release(); }
+    expect(row(await call(), "work").relogin).toBe("running");
+    setTimeout(hold(), 150);
+    expect(row(await call({ body: { action: "cancel_relogin", name: "work" } }), "work").relogin).toBeUndefined();
+  }, 20_000);
 
   test("a sign-in that was closed is reported until the next one", async () => {
     await relogin("work");

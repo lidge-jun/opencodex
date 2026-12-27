@@ -126,6 +126,8 @@ describe.skipIf(process.platform === "win32")("re-login of an existing agy label
     // A renamed host cannot be inspected, so its sign-in holds the label for an hour only.
     writeFileSync(ticketFile("work"), JSON.stringify({ id: DEAD, startedAt: Date.now(), holder: { pid: Number(gone), ownerScope: { host: "other" } } }), { mode: 0o600 });
     expect([activeRelogin("work", root), activeRelogin("work", root, Date.now() + 61 * 60_000)]).toEqual([DEAD, undefined]);
+    writeFileSync(ticketFile("work"), JSON.stringify({ id: DEAD, startedAt: Date.now(), holder: { pid: process.pid, ownerScope: { host: "other" } } }), { mode: 0o600 });
+    expect([activeRelogin("work", root), activeRelogin("work", root, Date.now() + 61 * 60_000)]).toEqual([DEAD, undefined]);
     rmSync(ticketFile("work"));
     expect(await reserveRelogin("work", config, root)).toBeString();
     writeFileSync(ticketFile("work"), "not json");
@@ -272,6 +274,33 @@ describe.skipIf(process.platform === "win32")("re-login of an existing agy label
     expect(spawned[1]!.map(frame => frame.method)).not.toContain("session/resume");
   });
 
+  test("a late answer from the old login does not end a cooldown of the new one", async () => {
+    selectProfile("work", config, root);
+    const context: AgyPoolContext = { provider: { quotaPolling: false }, configDir: config, profiles: root };
+    const adapter = createAgyAcpAdapter({ ...provider, quotaPolling: false }, {
+      resolveBinary: () => process.execPath,
+      probeVersion: async () => ({ ok: true, version: "1.6.4" }),
+      createWorkspace: async () => ({ dir: "/tmp/ocx-agy-relogin", tmp: "/tmp/ocx-agy-relogin/.tmp", remove: async () => {} }),
+      reap: async () => {},
+      pool: { profiles: root, configDir: config },
+      spawn: () => {
+        const child = new FakeChild();
+        script((frame, api) => {
+          if (frame.method !== "session/prompt") return;
+          void reloginProfile("work", async home => signIn(home!, "new"), { config, root }).then(() => {
+            noteAgyQuotaRefusal(context, "work", parsed().modelId);
+            api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hello" } });
+            api.reply(frame.id, { stopReason: "end_turn" });
+          });
+          return true;
+        })(child, []);
+        return child as unknown as AgyAcpChild;
+      },
+    });
+    await runWithRequestPeer({ local: true }, () => adapter.runTurn!(parsed(), { headers: new Headers(), translatorBudget: undefined as never }, () => {}));
+    expect(agyPoolStatus(context).cooldowns).toEqual({ work: expect.any(Number) });
+  });
+
   test.each([
     ["sign-in", (id: unknown): Frame[] => [{ jsonrpc: "2.0", id, error: { code: -32000, message: "Authentication required" } }]],
     ["quota", (id: unknown): Frame[] => [
@@ -308,7 +337,7 @@ describe.skipIf(process.platform === "win32")("re-login of an existing agy label
   });
 
   test("ocx account agy login signs in through the official CLI in a terminal", async () => {
-    const home = join(dir, "user"), agy = join(dir, "agy"), log = join(dir, "agy.log"), version = join(dir, "version");
+    const home = join(dir, "user"), agy = join(dir, "agy"), log = join(dir, "agy.log"), version = join(dir, "version"), stubborn = join(dir, "stubborn");
     writeFileSync(version, "1.6.4\n");
     const accounts = join(home, ".gemini", "opencodex-acp-profiles");
     mkdirSync(accounts, { recursive: true, mode: 0o700 });
@@ -317,7 +346,7 @@ describe.skipIf(process.platform === "win32")("re-login of an existing agy label
     writeFileSync(agy, [
       "#!/bin/sh", 'if [ "$1" = "--version" ]; then cat "' + version + '"; exit 0; fi',
       'echo "$* force=$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" >> "' + log + '"',
-      'echo "code:"', "read answer", 'if [ "$answer" != ok ]; then exit 1; fi',
+      '[ -f "' + stubborn + '" ] && trap "" TERM', 'echo "code:"', "read answer", 'if [ "$answer" != ok ]; then exit 1; fi',
       'if [ "$3" = "--gemini-dir" ]; then umask 077; mkdir -p "$4/antigravity-cli"; echo new > "$4/antigravity-cli/antigravity-oauth-token"; fi', "",
     ].join("\n"), { mode: 0o755 });
     const login = async (name: string, reply: (send: (text: string) => void, signal: (name: "SIGHUP") => void) => void, ticket?: string) => {
@@ -334,10 +363,23 @@ describe.skipIf(process.platform === "win32")("re-login of an existing agy label
     };
     expect(await login("work", send => send("ok\n"))).toMatchObject({ code: 0, output: expect.stringContaining("Signed in to work again.") });
     expect(readFileSync(tokenFile(join(accounts, "work")), "utf8").trim()).toBe("new");
-    const revision = loginRevision("work", accounts);
+    let revision = loginRevision("work", accounts);
     expect((await login("work", send => send("\n"))).code).not.toBe(0);
     // Closing the Terminal window.
     expect((await login("work", (_send, signal) => signal("SIGHUP"))).code).not.toBe(0);
+    // Closing it right after the sign-in, while the last step still waits for the config lock.
+    expect((await login("work", (send, signal) => {
+      const lock = new Database(join(config, "config-mutation.sqlite"));
+      lock.exec("BEGIN IMMEDIATE");
+      send("ok\n");
+      setTimeout(() => signal("SIGHUP"), 700);
+      setTimeout(() => { lock.exec("ROLLBACK"); lock.close(); }, 1_200);
+    })).code).toBe(0);
+    revision = loginRevision("work", accounts);
+    // A CLI that ignores the request to stop.
+    writeFileSync(stubborn, "");
+    expect((await login("work", (_send, signal) => signal("SIGHUP"))).code).not.toBe(0);
+    rmSync(stubborn);
     // The dashboard cancels by dropping the ticket, which stops the CLI that is still asking.
     const ticket = (await reserveRelogin("work", config, accounts))!;
     expect(await login("work", () => { void cancelRelogin("work", config, accounts); }, ticket)).toMatchObject({ output: expect.stringContaining("The sign-in was cancelled.") });
@@ -347,7 +389,10 @@ describe.skipIf(process.platform === "win32")("re-login of an existing agy label
     // Only named accounts need agy 1.5.18.
     writeFileSync(version, "1.5.10\n");
     expect((await login("default", send => send("ok\n"))).code).toBe(0);
-    expect(await login("work", send => send("ok\n"))).toMatchObject({ output: expect.stringContaining("require agy 1.5.18") });
+    const refused = (await reserveRelogin("work", config, accounts))!;
+    expect(await login("work", send => send("ok\n"), refused)).toMatchObject({ output: expect.stringContaining("require agy 1.5.18") });
+    expect(activeRelogin("work", accounts)).toBeUndefined();
+    expect(await login("../work", send => send("ok\n"))).toMatchObject({ output: expect.stringContaining("Unknown Antigravity account") });
     const calls = readFileSync(log, "utf8").trim().split("\n");
     expect(calls[0]).toMatch(/^acp --login --gemini-dir \S*\.login-\S+ --app-data-dir antigravity-cli force=true$/);
     expect(calls.at(-1)).toBe("acp --login force=");

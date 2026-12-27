@@ -6,7 +6,7 @@
  */
 import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { observeRecordedHolder, type RecordedHolder } from "../../lib/process-holder.mjs";
+import { observeRecordedHolder, ownerScope, samePidSpace, type RecordedHolder } from "../../lib/process-holder.mjs";
 
 /** How long a process that cannot be inspected, for example after the host was renamed, still holds its label. */
 const UNKNOWN_HOLD_MS = 60 * 60_000;
@@ -58,5 +58,8 @@ export function dropTicket(name: string, root: string): void {
 export function ticketActive(ticket: ReloginTicket, now: number): boolean {
   if (!ticket.holder) return (ticket.reservedUntil ?? 0) > now;
   const holder = observeRecordedHolder(ticket.holder);
-  return holder === "unknown" ? now - (ticket.startedAt ?? 0) < UNKNOWN_HOLD_MS : holder === "alive";
+  if (holder === "gone") return false;
+  // A PID recorded elsewhere may name any process here, so an answer to it proves nothing.
+  if (holder === "alive" && samePidSpace(ticket.holder.ownerScope, ownerScope())) return true;
+  return now - (ticket.startedAt ?? 0) < UNKNOWN_HOLD_MS;
 }

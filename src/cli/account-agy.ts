@@ -96,12 +96,12 @@ export async function cmdAgyAccount(args: string[]): Promise<number> {
     return 0;
   }
   if (action === "login" && args.length === 2 && name) {
-    const cli = interactiveCli(name);
     const reserved = process.env[RELOGIN_TICKET_ENV] || undefined;
     // A Terminal closed right after the sign-in must not lose it, so the last steps always run.
     const finish = () => {};
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, finish);
-    try { await reloginProfile(name, (dir, signal) => signIn(cli, dir, signal), { config: getConfigDir(), root, reserved }); }
+    // The CLI is checked once the label is held, so a failed check also ends the wait in the dashboard.
+    try { await reloginProfile(name, async (dir, signal) => signIn(interactiveCli(name), dir, signal), { config: getConfigDir(), root, reserved }); }
     finally { for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.off(signal, finish); }
     console.log("Signed in to " + name + " again.");
     return 0;
