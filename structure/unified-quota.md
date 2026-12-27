@@ -87,7 +87,11 @@ appears as `extensions.openaiPrepaidBalance` in `GET /api/unified-quotas` and as
 - `gui/src/quota/unified-model.ts` owns canonical 3-tier severity thresholds (normal < 70%,
   warn 70–89%, critical >= 90%, exhausted >= 99.5%), consistent used/remaining formatting and
   rounding, seconds/milliseconds timestamp normalization, countdown formatting, and runtime parsing
-  of `ocx.unified-quotas/1`.
+  of `ocx.unified-quotas/1`. Both the unified parser and the legacy report adapter preserve
+  `scope: "model"` and `modelId`. Either marker makes the reading model-specific. Its own bar
+  retains its tier, but it cannot set the card status, provider headline, urgency order or
+  account pool flag. An account with only model limits has no measured shared peak.
+  Antigravity's tagged Argon chip still shows its family usage alongside shared pools.
 - `gui/src/quota/use-quota-clock.ts` owns one shared visibility-aware countdown clock bucket per
   granularity (`useQuotaClock`) and unified polling cadence (`useQuotaPollingCadence`) honoring
   `QuotaLiveRefreshSetting` (`gui/src/quota-live-refresh-pref.ts`).

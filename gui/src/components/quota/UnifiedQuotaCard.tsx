@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useT } from "../../i18n/shared";
 import { useUnifiedQuotaCopy } from "../../i18n/unified-quota-copy";
 import {
   classifyQuotaTier,
@@ -94,6 +95,7 @@ export function UnifiedQuotaCard({
   className,
 }: UnifiedQuotaCardProps) {
   const { locale, copy } = useUnifiedQuotaCopy();
+  const t = useT();
   const hasMuseCountdown = provider.extensions?.museMsp !== undefined || provider.provider === "meta-muse";
   const now = useQuotaClock({
     tickMs: hasMuseCountdown ? 1000 : 30_000,
@@ -105,13 +107,16 @@ export function UnifiedQuotaCard({
   const status = resolveCardStatus(provider, warnThreshold);
   const ext = provider.extensions;
   const antigravityGroups = ext?.antigravityGroups;
-  const visibleWindows = provider.windows.filter(win => win.modelId === undefined);
+  // Grouped projections omit exact-model diagnostics. Keep those available without
+  // repeating family allowances already shown in the groups.
+  const groupedIds = antigravityGroups && new Set(antigravityGroups.flatMap(group => group.windows.map(win => win.id)));
+  const ungrouped = groupedIds ? provider.windows.filter(win => !groupedIds.has(win.id)) : [];
   const claudeExtra = ext?.claudeExtraUsage ?? provider.claudeExtraUsage;
   const prepaid = ext?.openaiPrepaidBalance;
   const grokCredits = ext?.grokCredits;
   const museMsp = ext?.museMsp;
   // A prepaid balance is not a usage window, so without windows there is no severity to report.
-  const balanceOnly = prepaid !== undefined && visibleWindows.length === 0;
+  const balanceOnly = prepaid !== undefined && provider.windows.length === 0;
 
   return (
     <section
@@ -136,7 +141,7 @@ export function UnifiedQuotaCard({
         </div>
       </div>
 
-      {loading && visibleWindows.length === 0 ? (
+      {loading && provider.windows.length === 0 ? (
         <div className="uq-rows" role="status" aria-live="polite">
           <span className="uq-skel" style={{ height: 12, width: "45%" }} aria-hidden="true" />
           <span className="uq-skel" style={{ height: 6, width: "100%" }} aria-hidden="true" />
@@ -161,11 +166,21 @@ export function UnifiedQuotaCard({
               </div>
             ))}
           </div>
+          {ungrouped.length > 0 && (
+            <details>
+              <summary>{t("pws.tab.models")}</summary>
+              <div className="uq-rows">
+                {ungrouped.map(win => (
+                  <QuotaBarRow key={win.id} window={win} now={now} displayMode={displayMode} warnThreshold={warnThreshold} />
+                ))}
+              </div>
+            </details>
+          )}
           {slots?.antigravity}
         </div>
-      ) : visibleWindows.length > 0 ? (
+      ) : provider.windows.length > 0 ? (
         <div className="uq-rows">
-          {visibleWindows.map(win => (
+          {provider.windows.map(win => (
             <QuotaBarRow
               key={win.id}
               window={win}
