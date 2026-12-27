@@ -83,11 +83,9 @@ function Tile({ label, value, caption, mono, muted, on, onClick }: {
           <span className={cn("size-1.5 shrink-0 rounded-full", on ? "bg-success" : "bg-fg-subtle")} aria-hidden="true" />
         )}
         <span className="min-w-0 flex-1">{label}</span>
-        {/* Out of the flow: reserving room for it cut the label while the hint was invisible. */}
-        <span className="absolute top-3.5 right-4 inline-flex items-center gap-0.5 bg-raised pl-2 text-fg-subtle opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
-          {t("subagentsV2.change")}
-          <IconChevron className="size-3" aria-hidden="true" />
-        </span>
+        {/* A chevron with its own space: a hover-only word either cut the label or covered it. */}
+        <span className="sr-only">{t("subagentsV2.change")}</span>
+        <IconChevron className="-mr-2 size-3 shrink-0 self-start mt-[3px] transition-colors group-hover:text-fg group-focus-visible:text-fg" aria-hidden="true" />
       </span>
       <span className={cn(
         "line-clamp-2 text-[16px] leading-6 font-semibold tracking-[-0.01em] wrap-anywhere",

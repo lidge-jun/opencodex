@@ -1,4 +1,9 @@
 import { expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { InEffectSummary } from "../src/components/v2-subagents/InEffectSummary";
+import { LanguageProvider } from "../src/i18n/provider";
+import { DICTS } from "../src/i18n/shared";
 import { effectiveDeclaration, withoutComments } from "./helpers/css-declarations";
 
 /*
@@ -7,6 +12,7 @@ import { effectiveDeclaration, withoutComments } from "./helpers/css-declaration
  * document.scrollWidth still reports a clean page. happy-dom performs no layout, so these
  * assertions hold the rule behind each measured defect; the rendered check is a browser's job.
  */
+const en = DICTS.en;
 const read = (path: string) => Bun.file(new URL("../src/" + path, import.meta.url)).text();
 const css = async (path: string) => withoutComments(await read(path));
 
@@ -90,11 +96,17 @@ test("the pacing override form reflows before its button leaves the panel", asyn
 });
 
 test("fixed wording is not cut to fit a narrow tile", async () => {
-  // A hidden "Change" hint reserved 65px of a 156px tile, so its label ended in an ellipsis.
-  const tile = await read("components/v2-subagents/InEffectSummary.tsx");
-  expect(tile).toMatch(/className="absolute [^"]*opacity-0/);
-  expect(tile).toContain('<span className="min-w-0 flex-1">{label}</span>');
-  expect(tile).toContain('<span className="text-[12px] text-fg-muted">{caption}</span>');
+  // A hidden "Change" hint reserved 65px of a 156px tile, so its label ended in an ellipsis;
+  // floating the hint instead covered the label on hover and focus.
+  const html = renderToStaticMarkup(createElement(LanguageProvider, null, createElement(InEffectSummary, {
+    chosen: ["gpt-fixture"], max: 16, firstModel: "", firstEffort: "", pin: null, onJump: () => {},
+  })));
+  const tiles = html.match(/<button[^]*?<\/button>/g) ?? [];
+  expect(tiles).toHaveLength(3);
+  for (const tile of tiles) {
+    expect(tile).not.toMatch(/class="[^"]*\b(?:absolute|truncate|opacity-0)\b/);
+  }
+  expect(tiles[0]).toContain(">" + en["subagentsV2.nowOrder"] + "</span>");
   const usage = await read("components/v2-usage/usage-metrics.tsx");
   expect(usage).toContain('{foot && <span className="text-xs');
   const dashboard = await css("styles-dashboard-workspace.css");
