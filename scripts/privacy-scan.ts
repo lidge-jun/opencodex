@@ -7,7 +7,7 @@ type Finding = {
   value: string;
 };
 
-const TEXT_FILE_RE = /\.(?:cjs|css|html|js|json|jsonc|md|mjs|ps1|sh|toml|ts|tsx|txt|yml|yaml)$/;
+const TEXT_FILE_RE = /\.(?:cjs|css|html|js|json|jsonc|md|mjs|ps1|rs|sh|toml|ts|tsx|txt|yml|yaml)$/;
 const EXCLUDED_PREFIXES = [
   "gui/dist/",
   "node_modules/",
@@ -57,6 +57,24 @@ const DEVLOG_PUBLICATION_PROOF_EMAIL = ["stranger", "third-party.example.org"].j
 const SPONSORSHIP_CONTACT_EMAIL = ["jun", "lidgeai.com"].join("@");
 const SPONSORSHIP_CONTACT_FILES = new Set(["SPONSORS.md", "README.md"]);
 
+/**
+ * Home directory names Rust sources use in examples. Rust keeps unit tests beside the code, so the
+ * allowance covers every .rs file. Each entry is a name a human chose as obviously made up, and
+ * adding one is a reviewed change.
+ */
+const RUST_PLACEHOLDER_HOME_USERNAMES = new Set([
+  "alice", "dev", "example", "fixture", "private", "test", "tester", "u",
+]);
+/**
+ * Home directories in Rust sources: macOS, Linux, and Windows with plain or escaped backslashes (four
+ * for JSON inside a string). The path may end at the name. /home and a drive letter count only where a
+ * path starts, because /fixture/home/Library names a folder. A path can start after an escape such as
+ * \n, and /home also after the compiler options -I and -L.
+ */
+const RUST_HOME_PATH = /(?:\/Users\/|(?:(?<![\w.-])|(?<=\\[nrt])|(?<=-[IL]))(?:\/var)?\/home\/|(?:(?<!\w)|(?<=\\[nrt]))[A-Za-z]:(?:\\{1,4}|\/)[Uu]sers(?:\\{1,4}|\/))([\p{L}\p{N}_](?:[\p{L}\p{N}_.-]*[\p{L}\p{N}_-])?)/gu;
+/** Names RFC 2606 reserves for examples, including their subdomains. */
+const RESERVED_EXAMPLE_DOMAIN = /(?:^|\.)(?:example|example\.(?:com|net|org))$/;
+
 function gitLsFiles(): string[] {
   const result = Bun.spawnSync(["git", "ls-files"], { stdout: "pipe", stderr: "pipe" });
   if (!result.success) {
@@ -69,7 +87,7 @@ function gitLsFiles(): string[] {
     .filter(Boolean);
 }
 
-function shouldScan(file: string): boolean {
+export function shouldScan(file: string): boolean {
   if (!TEXT_FILE_RE.test(file)) return false;
   if (EXCLUDED_PREFIXES.some(prefix => file.startsWith(prefix))) return false;
   if (EXCLUDED_SUFFIXES.some(suffix => file.endsWith(suffix))) return false;
@@ -99,6 +117,8 @@ function isAllowedEmail(file: string, email: string): boolean {
   if (domain === "example.test" || domain === "example.com" || domain === "test.com" || domain.endsWith(".test")) {
     return true;
   }
+  // Rust tests write URL credentials such as user, at-sign, reserved host, which read as an address.
+  if (file.endsWith(".rs") && RESERVED_EXAMPLE_DOMAIN.test(domain)) return true;
   // devlog records public commit authorship: PR absorption notes, cherry-pick
   // provenance, and `Co-authored-by:` trailers. Those addresses are already public in
   // this repository's git history, so redacting them here protects nothing while
@@ -145,6 +165,7 @@ function isGitAttributionContext(line: string): boolean {
 }
 function isAllowedHomePath(file: string, username: string): boolean {
   if (file === DEVLOG_PUBLICATION_PROOF_FILE && username === DEVLOG_PUBLICATION_PROOF_HOME_USERNAME) return true;
+  if (file.endsWith(".rs") && RUST_PLACEHOLDER_HOME_USERNAMES.has(username)) return true;
   if (file.startsWith("tests/") && (username === "example" || username === "test" || username === "x")) {
     return true;
   }
@@ -275,7 +296,7 @@ export function scanText(file: string, text: string): Finding[] {
     file,
     text,
     "home-path",
-    /\/Users\/([A-Za-z0-9_-]+)\//g,
+    file.endsWith(".rs") ? RUST_HOME_PATH : /\/Users\/([A-Za-z0-9_-]+)\//g,
     match => isAllowedHomePath(file, match[1] ?? ""),
   );
   addFindingsForPattern(

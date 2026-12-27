@@ -428,9 +428,18 @@ async fn r2_08_combo_local_retry_streak_reserves_sends_for_later_targets() {
             strategy: Some("fallback".to_owned()),
             wait_for_cooldown_ms: None,
             targets: vec![
-                ComboTarget { provider: "p1".to_owned(), model: "m1".to_owned() },
-                ComboTarget { provider: "p2".to_owned(), model: "m2".to_owned() },
-                ComboTarget { provider: "p3".to_owned(), model: "m3".to_owned() },
+                ComboTarget {
+                    provider: "p1".to_owned(),
+                    model: "m1".to_owned(),
+                },
+                ComboTarget {
+                    provider: "p2".to_owned(),
+                    model: "m2".to_owned(),
+                },
+                ComboTarget {
+                    provider: "p3".to_owned(),
+                    model: "m3".to_owned(),
+                },
             ],
         },
     );

@@ -199,7 +199,10 @@ impl PreflightAcc {
                     continue;
                 }
                 let parsed = parse_json_lenient(&ev.data);
-                let ev_type = parsed.as_ref().and_then(|v| v.get("type")).and_then(Value::as_str);
+                let ev_type = parsed
+                    .as_ref()
+                    .and_then(|v| v.get("type"))
+                    .and_then(Value::as_str);
                 // CR-R2#4: Never let `event: error` override a conflicting typed Responses event.
                 let is_bare_error = is_bare_error_event(ev.event.as_deref(), ev_type);
 
@@ -388,9 +391,9 @@ pub async fn preflight_sse_stream(
                         };
                     }
                     Ok(true) => {
-                        return PreflightOutcome::Committed(acc.into_ready(
-                            upstream, None, None, false,
-                        ));
+                        return PreflightOutcome::Committed(
+                            acc.into_ready(upstream, None, None, false),
+                        );
                     }
                     Ok(false) => {}
                 }
