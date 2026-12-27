@@ -467,7 +467,7 @@ function printIsolation({ egress, customCa }: RunIsolation): void {
 function printTeardowns({ teardowns }: RunIsolation): void {
   for (const { process: name, leftovers } of teardowns) {
     if (leftovers.length === 0) continue;
-    const list = leftovers.map((note) => `${note.command} (pid ${note.pid})`).join(", ");
+    const list = leftovers.map((note) => `${note.executable ?? "unknown program"} (pid ${note.pid})`).join(", ");
     console.log(`Left over after the ${name} process ended: ${list}`);
   }
 }

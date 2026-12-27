@@ -628,7 +628,7 @@ export async function resetUpstream(upstreamBaseUrl: string, scenario: ScenarioI
   }
 }
 
-export type UpstreamGate = "r01_completion" | "r07c_rst";
+export type UpstreamGate = "r01_completion" | "r07a_close" | "r07c_rst";
 
 export async function releaseUpstreamGate(upstreamBaseUrl: string, gate: UpstreamGate = "r01_completion"): Promise<void> {
   const res = await httpRequestJson(`${upstreamBaseUrl}/control/release`, {
@@ -703,7 +703,8 @@ export function sendResponsesRequest(opts: StreamingRequestOptions): Promise<Tur
         clearTimeout(deadlineTimer);
         deadlineTimer = null;
       }
-      const rawBodyText = Buffer.concat(rawChunks).toString("utf8");
+      const rawBody = Buffer.concat(rawChunks);
+      const rawBodyText = rawBody.toString("utf8");
       let jsonBody: Record<string, unknown> | null = null;
       if (!isSse && rawBodyText.trim().length > 0) {
         try {
@@ -724,6 +725,7 @@ export function sendResponsesRequest(opts: StreamingRequestOptions): Promise<Tur
         sse: isSse ? sseParser.finish() : null,
         jsonBody,
         rawBodyText,
+        rawBodyBase64: rawBody.toString("base64"),
         firstDeltaBeforeRelease: null,
         abortedByClient,
         clientAbortedAtMs,
@@ -1033,6 +1035,9 @@ async function pollUpstreamAborted(upstreamBaseUrl: string, timeoutMs = 3_000): 
   return latest;
 }
 
+/** The R07A text the client must hold before the upstream may close the socket. */
+export const R07A_CLOSE_SENTINEL = "before-reset";
+
 /** The R07C pre-RST text the client must hold before the upstream may inject the RST. */
 export const R07C_RST_SENTINEL = "before-rst";
 
@@ -1070,7 +1075,7 @@ export interface GateRelease {
 }
 
 /**
- * R07C client-side wiring: release `gate` on the event whose deltas complete `sentinel`
+ * R07A and R07C client-side wiring: release `gate` on the event whose deltas complete `sentinel`
  * (recording firstDeltaBeforeRelease), or from the fallback timer without that record.
  */
 export function createSentinelGateRelease(gate: GateRelease, sentinel: string, fallbackMs = 3_000) {
@@ -1132,6 +1137,34 @@ function createGateReleaser(upstreamBaseUrl: string, gate: UpstreamGate) {
   };
   const isIdle = (): boolean => !state.acked && inFlight === null;
   return { state, trigger, settle, isIdle };
+}
+
+/**
+ * One turn whose connection the upstream ends early. The upstream waits until this client has received
+ * `sentinel` through the engine, so the engine has read those bytes before the end can discard them. A
+ * fallback release keeps a buffering engine from hanging. The trace then has firstDeltaBeforeRelease false.
+ */
+async function sendUntilConnectionLoss(
+  engine: EngineHandle,
+  upstreamBaseUrl: string,
+  { scenario, gateName, sentinel, content }: { scenario: ScenarioId; gateName: UpstreamGate; sentinel: string; content: string },
+): Promise<TurnTrace> {
+  const gate = createGateReleaser(upstreamBaseUrl, gateName);
+  const release = createSentinelGateRelease(gate, sentinel);
+  const trace = await sendResponsesRequest({
+    engineBaseUrl: engine.baseUrl,
+    turnIndex: 0,
+    model: "p1/m1",
+    body: { model: "p1/m1", stream: true, input: [{ role: "user", content }] },
+    onEvent: release.onEvent,
+    fallbackReleaseAfterMs: release.fallbackReleaseAfterMs,
+  });
+  await gate.settle();
+  trace.firstDeltaBeforeRelease = release.firstDeltaBeforeRelease();
+  if (gate.state.error !== null) {
+    throw new Error(`${scenario} /control/release failed (firstDeltaBeforeRelease=${trace.firstDeltaBeforeRelease}): ${gate.state.error}`);
+  }
+  return trace;
 }
 
 export async function executeScenario(
@@ -1286,17 +1319,12 @@ export async function executeScenario(
     });
     turns.push(trace);
   } else if (scenario === "R07A") {
-    const trace = await sendResponsesRequest({
-      engineBaseUrl: engine.baseUrl,
-      turnIndex: 0,
-      model: "p1/m1",
-      body: {
-        model: "p1/m1",
-        stream: true,
-        input: [{ role: "user", content: "r07a-tcp-reset" }],
-      },
-    });
-    turns.push(trace);
+    turns.push(await sendUntilConnectionLoss(engine, upstreamBaseUrl, {
+      scenario,
+      gateName: "r07a_close",
+      sentinel: R07A_CLOSE_SENTINEL,
+      content: "r07a-tcp-reset",
+    }));
   } else if (scenario === "R07B") {
     const trace = await sendResponsesRequest({
       engineBaseUrl: engine.baseUrl,
@@ -1310,31 +1338,12 @@ export async function executeScenario(
     });
     turns.push(trace);
   } else if (scenario === "R07C") {
-    // The upstream holds the RST until this client has received the pre-RST delta through
-    // the engine, so the engine has read those bytes before the RST can discard them. A
-    // fallback release keeps a buffering engine from hanging; its trace then fails the
-    // firstDeltaBeforeRelease invariant.
-    const gate = createGateReleaser(upstreamBaseUrl, "r07c_rst");
-    const release = createSentinelGateRelease(gate, R07C_RST_SENTINEL);
-    const trace = await sendResponsesRequest({
-      engineBaseUrl: engine.baseUrl,
-      turnIndex: 0,
-      model: "p1/m1",
-      body: {
-        model: "p1/m1",
-        stream: true,
-        input: [{ role: "user", content: "r07c-tcp-rst" }],
-      },
-      onEvent: release.onEvent,
-      fallbackReleaseAfterMs: release.fallbackReleaseAfterMs,
-    });
-    await gate.settle();
-    const firstDeltaBeforeRelease = release.firstDeltaBeforeRelease();
-    trace.firstDeltaBeforeRelease = firstDeltaBeforeRelease;
-    if (gate.state.error !== null) {
-      throw new Error(`R07C /control/release failed (firstDeltaBeforeRelease=${firstDeltaBeforeRelease}): ${gate.state.error}`);
-    }
-    turns.push(trace);
+    turns.push(await sendUntilConnectionLoss(engine, upstreamBaseUrl, {
+      scenario,
+      gateName: "r07c_rst",
+      sentinel: R07C_RST_SENTINEL,
+      content: "r07c-tcp-rst",
+    }));
   } else if (scenario === "R09") {
     // Turn 1: p1 fails, p2 serves. Turn 2: p1 is cooling, p2 only. Turn 3: p2 fails too.
     // Turn 4: every target is cooling, so nothing is sent and the combo is unavailable.

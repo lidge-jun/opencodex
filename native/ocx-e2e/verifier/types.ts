@@ -134,6 +134,11 @@ export interface UpstreamInspectResponse {
       waiting: boolean;
       released: boolean;
     };
+    /** Held until the client has the delta before the R07A close (absent on older upstreams). */
+    r07a_close?: {
+      waiting: boolean;
+      released: boolean;
+    };
     /** Held until the client has the R07C pre-RST delta (absent on older upstreams). */
     r07c_rst?: {
       waiting: boolean;
@@ -150,7 +155,10 @@ export interface TurnTrace {
   headers: Record<string, string>;
   sse: SseParseResult | null;
   jsonBody: Record<string, unknown> | null;
+  /** Decoded as UTF-8, so different invalid bytes can look the same here. */
   rawBodyText: string;
+  /** The response body exactly as received, as in the client.read events of a record. Absent in traces that are written by hand. */
+  rawBodyBase64?: string;
   firstDeltaBeforeRelease: boolean | null;
   abortedByClient: boolean;
   clientAbortedAtMs: number | null;

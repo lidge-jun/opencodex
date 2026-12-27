@@ -1,15 +1,15 @@
 /** What the guard and the supervisor share: looking at the processes below them, and ending those. */
 import { collectEndedChildren } from "./linux";
-import { descendantsOf, hasEnded, readProcessTable, signalProcess, type ProcessEntry } from "./process-table";
+import { descendantsOf, hasEnded, readProcessTable, signalProcess, type ProcessEntry, type ProcessIdentity } from "./process-table";
 import { KILL_WAIT_MS, type ProcessNote } from "./protocol";
 
 export const LINUX = process.platform === "linux";
 
 export function noteOf(entry: ProcessEntry): ProcessNote {
-  return { pid: entry.pid, startTime: entry.startTime, command: entry.command };
+  return { pid: entry.pid, startTime: entry.startTime, executable: entry.command.trim() || null, ppid: entry.parentPid };
 }
 
-export function processKey(entry: ProcessNote): string {
+export function processKey(entry: ProcessIdentity): string {
   return entry.pid + "@" + entry.startTime;
 }
 

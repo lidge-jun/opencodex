@@ -85,7 +85,7 @@ function start(command: Extract<SupervisorCommand, { type: "start" }>): void {
     const proc = Bun.spawn(command.argv, { cwd: command.cwd, env: command.env, stdin: "ignore", stdout: "inherit", stderr: "inherit", detached: true });
     watchGroup(proc.pid);
     const entry = readProcess(proc.pid);
-    const note = entry ? noteOf(entry) : { pid: proc.pid, startTime: "", command: "" };
+    const note = entry ? noteOf(entry) : { pid: proc.pid, startTime: "", executable: null, ppid: process.pid };
     main = { proc, note, graceMs: command.graceMs };
     void proc.exited.then(() => {
       const signal = proc.signalCode === null ? null : String(proc.signalCode);
@@ -122,4 +122,4 @@ process.on("message", (command: SupervisorCommand) => {
 process.on("disconnect", () => void stopAndExit());
 for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(signal, () => void stopAndExit());
 const self = readProcess(process.pid);
-send({ type: "ready", supervisor: self ? noteOf(self) : { pid: process.pid, startTime: "", command: "" } });
+send({ type: "ready", supervisor: self ? noteOf(self) : { pid: process.pid, startTime: "", executable: null, ppid: process.ppid } });

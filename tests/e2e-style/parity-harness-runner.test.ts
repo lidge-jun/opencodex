@@ -1,5 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { checkCustomCa } from "../../native/ocx-e2e/drive/custom-ca";
@@ -18,8 +20,8 @@ import {
   signalProcess,
 } from "../../native/ocx-e2e/drive/process-table";
 import type { TeardownReport } from "../../native/ocx-e2e/drive/protocol";
-import { recordEntrySchema } from "../../native/ocx-e2e/schema";
-import { buildIsolatedConfig, startEngine, startUpstream, validateLoopbackUpstreamUrl } from "../../native/ocx-e2e/verifier/engine-runner";
+import { rawBytesSchema, recordEventSchema } from "../../native/ocx-e2e/schema";
+import { buildIsolatedConfig, sendResponsesRequest, startEngine, startUpstream, validateLoopbackUpstreamUrl } from "../../native/ocx-e2e/verifier/engine-runner";
 import { repoPath } from "../helpers/repo-root";
 
 const LINUX = process.platform === "linux";
@@ -210,14 +212,12 @@ describe.skipIf(!POSIX)("engine environment", () => {
 });
 
 describe.skipIf(!LINUX)("process tree teardown", () => {
-  test("a clean engine is reported with its exit status and fits a record", async () => {
+  test("a clean engine is reported with its exit status", async () => {
     const engine = await start(fakeEngine());
     const report = (await engine.stop())!;
     expect(report).toMatchObject({ exit: { code: 0, signal: null }, exitedBeforeStop: false, orphanTracking: "subreaper", ignored: [], leftovers: [], killed: [], survivors: [], treeGone: true });
     expect(report.exitMs).toBeLessThanOrEqual(400);
     expect(await engine.stop()).toEqual(report);
-    const entry = { type: "checkpoint" as const, seq: 0, atMs: 0, step: null, name: "teardown", state: report };
-    expect(recordEntrySchema.parse(entry)).toEqual(entry);
   }, 30_000);
 
   test("an engine that crashes while it shuts down fails and keeps its report", async () => {
@@ -259,6 +259,9 @@ describe.skipIf(!LINUX)("process tree teardown", () => {
     const [pid] = processesWith(marker);
     const report = (await engine.stop())!;
     expect(report.leftovers.map((note) => note.pid)).toContain(pid!);
+    // The process lists of a report are what a record's process.tree event takes.
+    const event = { seq: 0, tMonoNs: 0, actor: "engine" as const, kind: "process.tree" as const, moment: "after", processes: report.leftovers, listening: [], sockets: [] };
+    expect(recordEventSchema.parse(event)).toEqual(event);
     expect(report.killed).toEqual([]);
     expect(processesWith(marker)).toEqual([]);
   }, 30_000);
@@ -269,7 +272,7 @@ describe.skipIf(!LINUX)("process tree teardown", () => {
     await waitFor(() => descendantsOf(proc.pid, readProcessTable()).length === 1);
     const report = await proc.stop();
     expect(report).toMatchObject({ exit: { code: null, signal: "SIGTERM" }, killed: [], survivors: [], treeGone: true });
-    expect(report.ignored.map((note) => note.command)).toEqual(["sleep"]);
+    expect(report.ignored.map((note) => note.executable)).toEqual(["sleep"]);
     expect(() => assertCleanTeardown("It", report)).toThrow("these processes ignore SIGTERM: sleep");
   }, 30_000);
 
@@ -427,7 +430,41 @@ test("a late exit, a crash and a process that survives SIGKILL fail", () => {
   expect(() => assertCleanTeardown("It", { ...clean, exit: { code: null, signal: "SIGSEGV" } })).toThrow("signal SIGSEGV after SIGTERM");
   expect(() => assertCleanTeardown("It", { ...clean, exit: { code: null, signal: "SIGKILL" } })).toThrow("something else killed it");
   expect(() => assertCleanTeardown("It", { ...clean, treeGone: false })).toThrow("could not be identified");
-  expect(() => assertCleanTeardown("It", { ...clean, treeGone: false, survivors: [{ pid: 5, startTime: "1", command: "stuck" }] })).toThrow("still running after SIGKILL: stuck (pid 5)");
+  expect(() => assertCleanTeardown("It", { ...clean, treeGone: false, survivors: [{ pid: 5, startTime: "1", executable: "stuck", ppid: 1 }] })).toThrow("still running after SIGKILL: stuck (pid 5)");
+});
+
+describe("captured responses", () => {
+  test("the bytes are kept as they arrived, also where they are not valid UTF-8", async () => {
+    const streams = {
+      "/a/v1/responses": { type: "text/event-stream", parts: [[...Buffer.from('data: {"t":"'), 0xe2, 0x82], [0xff, ...Buffer.from('"}\n\n')]] },
+      "/b/v1/responses": { type: "text/event-stream", parts: [[...Buffer.from('data: {"t":"'), 0xe2], [0x82, 0xfe, ...Buffer.from('"}\n\n')]] },
+      "/json/v1/responses": { type: "application/json", parts: [[0x7b, 0x22, 0xc3], [0x28, 0x22, 0x3a, 0x31, 0x7d]] },
+    };
+    const server = createServer(async (request, response) => {
+      const { type, parts } = streams[request.url as keyof typeof streams];
+      response.writeHead(200, { "content-type": type });
+      for (const part of parts) {
+        response.write(Buffer.from(part));
+        await Bun.sleep(20);
+      }
+      response.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const capture = (name: string) => sendResponsesRequest({ engineBaseUrl: "http://127.0.0.1:" + port + "/" + name, turnIndex: 0, model: "m", body: {} });
+      const [a, b, json] = await Promise.all([capture("a"), capture("b"), capture("json")]);
+      expect(a.rawBodyText).toBe(b.rawBodyText);
+      expect(a.rawBodyBase64).not.toBe(b.rawBodyBase64);
+      for (const [trace, path] of [[a, "/a/v1/responses"], [b, "/b/v1/responses"], [json, "/json/v1/responses"]] as const) {
+        const bytes = { base64: trace.rawBodyBase64! };
+        expect(rawBytesSchema.parse(bytes)).toEqual(bytes);
+        expect([...Buffer.from(bytes.base64, "base64")]).toEqual(streams[path].parts.flat());
+      }
+    } finally {
+      server.close();
+    }
+  });
 });
 
 describe("process identity", () => {
@@ -583,20 +620,20 @@ describe.skipIf(!LINUX)("public network", () => {
       expect(rows[0]).toMatchObject({ ts: "PASS", diff: "PASS", verdict: "FAIL", isolation: { egress: { blocked: true }, tsConfigAdditions: { clientIntegrations: { codex: false } } } });
       expect(rows[0].evidence).toMatch(/dispatches=.* \| The upstream fixture did not shut down cleanly: .*were killed: sleep \(pid /);
       expect(rows[0].isolation.teardowns.map((teardown: { process: string }) => teardown.process)).toEqual(["ts", "ts", "upstream"]);
-      expect(rows[0].isolation.teardowns[2]).toMatchObject({ ignored: [{ command: "sleep" }], killed: [{ command: "sleep" }], treeGone: true });
+      expect(rows[0].isolation.teardowns[2]).toMatchObject({ ignored: [{ executable: "sleep" }], killed: [{ executable: "sleep" }], treeGone: true });
     }, 60_000);
 
     test("of an upstream that never became ready is recorded", () => {
       const { exitCode, rows } = run("upstream", ["--engine-a", "ts", "--engine-b", "ts", "--cases", "R01", "--upstream-cmd", orphan + " exit 5"]);
       expect(exitCode).toBe(1);
-      expect(rows[0]).toMatchObject({ ts: "NOT_RUN", verdict: "FAIL", isolation: { teardowns: [{ process: "upstream", exit: { code: 5 }, killed: [{ command: "sleep" }] }] } });
+      expect(rows[0]).toMatchObject({ ts: "NOT_RUN", verdict: "FAIL", isolation: { teardowns: [{ process: "upstream", exit: { code: 5 }, killed: [{ executable: "sleep" }] }] } });
     }, 60_000);
 
     test("still reports a stale binary as stale", () => {
       const engine = fakeEngine({ setup: 'Bun.spawnSync(["sh", "-c", ' + JSON.stringify(orphan) + "]);" });
       const { exitCode, rows } = run("stale", ["--engine-a", "rust", "--engine-b", "rust", "--cases", "R01", "--rust-bin", engine]);
       expect(exitCode).toBe(3);
-      expect(rows[0]).toMatchObject({ verdict: "STALE", isolation: { teardowns: [{ process: "rust", killed: [{ command: "sleep" }] }, { process: "upstream", killed: [] }] } });
+      expect(rows[0]).toMatchObject({ verdict: "STALE", isolation: { teardowns: [{ process: "rust", killed: [{ executable: "sleep" }] }, { process: "upstream", killed: [] }] } });
       expect(rows[0].evidence).toContain("The rust engine did not shut down cleanly");
     }, 60_000);
 
@@ -604,7 +641,7 @@ describe.skipIf(!LINUX)("public network", () => {
       const engine = writeProgram('Bun.spawnSync(["sh", "-c", ' + JSON.stringify(orphan) + "]); process.exit(4);");
       const { exitCode, rows } = run("early", ["--engine-a", "rust", "--engine-b", "rust", "--cases", "R01", "--rust-bin", engine]);
       expect(exitCode).toBe(1);
-      expect(rows[0]).toMatchObject({ rust: "NOT_RUN", verdict: "FAIL", isolation: { teardowns: [{ process: "rust", exit: { code: 4 }, killed: [{ command: "sleep" }] }, { process: "upstream" }] } });
+      expect(rows[0]).toMatchObject({ rust: "NOT_RUN", verdict: "FAIL", isolation: { teardowns: [{ process: "rust", exit: { code: 4 }, killed: [{ executable: "sleep" }] }, { process: "upstream" }] } });
       expect(rows[0].evidence).toMatch(/exited early \(code=4[\s\S]*Stopping failed as well/);
     }, 60_000);
   });

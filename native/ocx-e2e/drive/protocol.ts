@@ -6,16 +6,16 @@ export interface ProcessExit {
   signal: string | null;
 }
 
+/** One item of "processes" in a record's process.tree event. The command line is left out, because it can contain tokens. */
 export interface ProcessNote extends ProcessIdentity {
-  command: string;
+  /** The program name. null when the system does not tell. */
+  executable: string | null;
+  ppid: number;
 }
 
-/**
- * How a process tree ended. These are type aliases without optional fields, so a report can be stored
- * as the state of a record's checkpoint entry.
- */
-export type TeardownReport = {
-  exit: { code: number | null; signal: string | null };
+/** How a process tree ended. */
+export interface TeardownReport {
+  exit: ProcessExit;
   /** The main process was already gone when stop() was called. */
   exitedBeforeStop: boolean;
   graceMs: number;
@@ -28,16 +28,16 @@ export type TeardownReport = {
    */
   orphanTracking: "subreaper" | "parent_links";
   /** Processes that had SIGTERM set to "ignore" when it was sent to them. They may still have ended by themselves. */
-  ignored: { pid: number; startTime: string; command: string }[];
+  ignored: ProcessNote[];
   /** Processes that outlived the main process or its grace period. Each then got its own SIGTERM. */
-  leftovers: { pid: number; startTime: string; command: string }[];
+  leftovers: ProcessNote[];
   /** Processes that only SIGKILL ended, the main process included. */
-  killed: { pid: number; startTime: string; command: string }[];
+  killed: ProcessNote[];
   /** Processes that are still there after SIGKILL. */
-  survivors: { pid: number; startTime: string; command: string }[];
+  survivors: ProcessNote[];
   /** No process is left. On Linux this is the kernel's answer, so it can be false without a named survivor. */
   treeGone: boolean;
-};
+}
 
 export type SupervisorCommand =
   | { type: "start"; argv: string[]; cwd: string; env: Record<string, string>; graceMs: number }
@@ -71,7 +71,7 @@ export function teardownLimitMs(graceMs: number): number {
 }
 
 function names(notes: readonly ProcessNote[]): string {
-  return notes.map((note) => note.command + " (pid " + note.pid + ")").join(", ");
+  return notes.map((note) => (note.executable ?? "unknown program") + " (pid " + note.pid + ")").join(", ");
 }
 
 /**

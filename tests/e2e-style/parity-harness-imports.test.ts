@@ -65,16 +65,22 @@ function violationsOf(loader: string): string[] {
 }
 
 describe("parity harness imports", () => {
-  test("the schemas, the loader and the runner reach nothing outside the harness", () => {
-    const modules = [SCHEMA, DRIVE].flatMap((folder) => readdirSync(join(repoRoot(), folder), { recursive: true, encoding: "utf8" })
-      .filter((name) => name.endsWith(".ts")).map((name) => folder + "/" + name.replaceAll("\\", "/")));
-    const { violations, visited } = violationsFrom(repoRoot(), [ENTRYPOINT, RUNNER, ...modules]);
+  const modulesIn = (folder: string) => readdirSync(join(repoRoot(), folder), { recursive: true, encoding: "utf8" })
+    .filter((name) => name.endsWith(".ts")).map((name) => folder + "/" + name.replaceAll("\\", "/"));
+
+  test("the schemas and the loader reach nothing outside the harness", () => {
+    const { violations, visited } = violationsFrom(repoRoot(), [ENTRYPOINT, ...modulesIn(SCHEMA)]);
     expect(violations).toEqual([]);
     expect(visited).toContain("native/ocx-e2e/verifier/types.ts");
-    expect(visited).toContain(DRIVE + "/supervisor.ts");
     for (const name of ["case", "common", "index", "ledger", "record", "strict-json", "vector"]) {
       expect(visited).toContain(SCHEMA + "/" + name + ".ts");
     }
+  });
+
+  test("the runner reaches nothing outside the harness", () => {
+    const { violations, visited } = violationsFrom(repoRoot(), [RUNNER, ...modulesIn(DRIVE)]);
+    expect(violations).toEqual([]);
+    expect(visited).toContain(DRIVE + "/supervisor.ts");
   });
 
   test.each([
