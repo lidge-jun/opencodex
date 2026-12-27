@@ -219,34 +219,19 @@ be treated as implemented:
 
 ## API ownership
 
-`PUT /api/codex-auth/accounts/pause` manually pauses or resumes all existing entries whose account
-and workspace identity is confirmed to match, including native main and a pool duplicate. Its
-`affectedAccountIds` response contains only the existing opaque entry handles; emails and physical
-account ids are not serialized. Absent homes and API-key-only main logins allow Pool-only grouping;
-busy/unreadable main identity returns 503. See [OpenAI account operations](providers/openai-accounts.md#manual-account-pause-and-resume).
+The proxy imports the shared handler group in `src/server/management/route-handlers.ts` when a request reaches management dispatch. The dispatcher preserves the ordered fallback chain. Namespace-specific handlers such as Link still load separately. Ingress checks use the Link path predicate without importing its route implementation.
 
-Model rows keep stored custom overrides separate from their effective `exportMetadata` projection.
-`src/server/management/model-row-export-metadata.ts` resolves inherited limits and capabilities;
-the [client export contract](clients/integrations.md#owned-catalog-convergence) prevents picker-only
-default preferences from becoming provider defaults and preserves explicitly empty effort ladders.
+`PUT /api/codex-auth/accounts/pause` manually pauses or resumes all existing entries whose account and workspace identity is confirmed to match, including native main and a pool duplicate. Its `affectedAccountIds` response contains only the existing opaque entry handles; emails and physical account ids are not serialized. Absent homes and API-key-only main logins allow Pool-only grouping; busy/unreadable main identity returns 503. See [OpenAI account operations](providers/openai-accounts.md#manual-account-pause-and-resume).
+
+Model rows keep stored custom overrides separate from their effective `exportMetadata` projection. `src/server/management/model-row-export-metadata.ts` resolves inherited limits and capabilities; the [client export contract](clients/integrations.md#owned-catalog-convergence) prevents picker-only default preferences from becoming provider defaults and preserves explicitly empty effort ladders.
 
 API-key PATCH validates the entire rename/scope patch on a detached entry before replacing live configuration. A rejected field changes neither the existing name nor either scope, including a later unrelated save.
 
+The provider editor admits `googleToolSchemaPolicy` as an editor-safe, non-secret field. Its value is validated as `compatible` or `reject-lossy` before live adoption and persistence; an invalid value changes neither state. Omission remains absent and is resolved by the Google adapter rather than materialized by the management API.
 
-The provider editor admits `googleToolSchemaPolicy` as an editor-safe, non-secret field. Its value
-is validated as `compatible` or `reject-lossy` before live adoption and persistence; an invalid
-value changes neither state. Omission remains absent and is resolved by the Google adapter rather
-than materialized by the management API.
+`GET /api/providers` reports `upstreamWebsocket` as configured rather than coerced, and omits the key when it is unset: on the canonical `openai` row an absent value already means the upstream WebSocket transport, so answering `false` there would let a save that round-trips the row write that disable back to disk.
 
-`GET /api/providers` reports `upstreamWebsocket` as configured rather than coerced, and omits the
-key when it is unset: on the canonical `openai` row an absent value already means the upstream
-WebSocket transport, so answering `false` there would let a save that round-trips the row write
-that disable back to disk.
-
-`src/server/index.ts` authenticates and routes `/api/*`, then delegates to
-`src/server/management-api.ts`, which composes the route modules under `src/server/management/`.
-Codex account routes live in `src/codex/auth-api/routes.ts` because they own the credential store, not
-because they are a different plane. Authenticated GET/PUT `/api/codex-auth/accounts/use-remaining` follows the [main-account policy contract](providers/openai-accounts.md#main-account-policy-observations). Upstream account response reads and OrcaRouter key exchange follow the [bounded ingestion contract](transports/inventory.md#bounded-response-ingestion-and-orcarouter-login).
+`src/server/index.ts` authenticates and routes `/api/*`, then delegates to `src/server/management-api.ts`, which composes the route modules under `src/server/management/`. Codex account routes live in `src/codex/auth-api/routes.ts` because they own the credential store, not because they are a different plane. Authenticated GET/PUT `/api/codex-auth/accounts/use-remaining` follows the [main-account policy contract](providers/openai-accounts.md#main-account-policy-observations). Upstream account response reads and OrcaRouter key exchange follow the [bounded ingestion contract](transports/inventory.md#bounded-response-ingestion-and-orcarouter-login).
 
 The registered route set is larger than the areas described below; the code is the route SOT. What
 this document owns is which module holds which area and what invariant that area must not break.
