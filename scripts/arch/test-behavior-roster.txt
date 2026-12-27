@@ -4086,6 +4086,7 @@
 1	a resolved owner whose resumed cleanup ends uncertain is unresolved again and keeps its link suspended
 1	a resolved unknown revoke whose cleanup then finishes on repeat settles committed without its resolution
 1	a response id cannot be overwritten by another owner
+1	a response that does not confirm the value stays unverified
 1	a response timeout or a mixed reset and connect timeout provides no bind evidence
 4	a response with %s is rejected
 1	a restart is asked for only after this process changed the profile, never after a plain opencodex restart
@@ -5275,6 +5276,7 @@
 1	an untracked installer is fenced before it can start
 2	an untyped guard returning %p cannot authorize commit
 1	an untyped replay terminal supersedes provisional typed evidence and then stays terminal
+1	an unusable answer or argument is not reported as zero retries
 1	an unusable key file fails closed instead of minting a process-local key
 1	an unused PID releases only an owner of this PID space
 1	an unverified adopted tunnel is watched without ever receiving the link key
@@ -8181,6 +8183,7 @@
 1	no command is printed for a path a shell could read differently
 1	no compatible candidate leaves the pin untouched
 1	no cooled account sends nothing
+1	no counters is a normal answer
 1	no exclusions is byte-identical to the old writer
 1	no file doubles quotation marks for PowerShell by hand
 1	no handler reads its request with req.json() or another reader that has no limit
@@ -8888,6 +8891,7 @@
 1	principal and thread tuple encoding is unambiguous
 1	principals bind the admission kind, key id and the exact presented secret
 1	print keeps a row that starts with blanks and leaves only the filler out
+1	prints each writer and code, or the counters as JSON
 2	prior installer marker refuses and remains untouched: %j
 1	priority before routing initialization selects the top tier
 1	priority survives fresh routing state without inventing a manual choice
@@ -34231,6 +34235,11 @@
 1	multimodal instructions and external task envelopes reset an exhausted task without turn metadata
 1	newest original task stays stable across changing checkpoint text; refusal is nonreplayable
 1	off by default; valid config roundtrips and malformed optional blocks degrade alone
+# compaction recovery writes are conditional
+1	a partial edit reads the block, sends its revision and reports the new one
+1	a proxy that reports no revision is never written to
+1	a save between the read and the write survives, and none of the command's fields are written
+1	an outdated explicit revision is refused before any write
 # compaction routing policy identity
 1	fails closed for a selector that only resolves through the default provider
 1	retains identity for a concrete fast selector on the target provider
@@ -41335,6 +41344,9 @@
 1	detectGrokCliToken returns null when auth.json is absent
 1	parseClaudeOauthPayload coerces a non-finite expiresAt to unknown (0)
 1	parseClaudeOauthPayload coerces a string expiresAt to unknown (0) instead of NaN
+# invalid input exits 2 without a write
+3	%j needs a part that is not stored
+29	%s %s
 # invalid ready matrices never invoke findLive/probe (P1 counters)
 1	every invalid matrix returns exit code 64 (pure parser, no I/O)
 1	valid counterpart reaches runReady and calls find/probe exactly once (single probe)
@@ -42919,6 +42931,11 @@
 1	leaves unrelated commands alone
 1	refuses every mutating launchctl and systemctl call while armed
 1	still allows observation, which is what the diagnostics need
+# live settings write the running proxy's configuration
+1	Auto speed keeps the parts that were not named
+1	reasoning retention keeps limits across a switch change and clears each one
+1	replay refusal retry and compaction instructions save without a preliminary read
+1	the lock fallback pauses, edits and clears without losing other parts
 # live sideband close %s
 2	preserves a graceful close and cancels forced termination
 2	terminates a silent peer before releasing its lease
@@ -47331,6 +47348,17 @@
 1	registry seed does NOT leak into a provider whose transport diverges from its namesake
 1	registry seed syncs into a stale saved config when the transport matches
 1	sparse canonical native custom rows inherit native metadata without leaking to gateways
+# ocx models acknowledge
+8	%j is a usage error before any request
+1	--provider clears that provider and then has nothing left to send
+1	a failed catalog refresh exits 1, and a machine without a catalog exits 0
+1	a model outside the recent arrivals is refused without a write
+1	a provider removed before the read-back has nothing left, so the write counts as confirmed
+1	an accepted write the list does not confirm exits 1
+2	an incomplete catalog refresh %j clears the arrival, says so and exits 1
+1	an unknown provider is refused, and a known one without arrivals has nothing to do
+1	arrivals left behind by a removed provider can still be cleared
+1	clears only the named arrivals, including ids that contain a slash
 # ocx models add --reasoning-efforts parsing
 1	"-" omits the field (inherit) exactly like the API null-clear
 3	%s is not a level: it is rejected and named
