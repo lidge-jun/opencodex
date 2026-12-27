@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { queueMcpWaitReply } from "../../src/messaging/mcp-reply-wait";
+import { queueMcpWaitReply, REPLY_WAIT_PAUSE_MS } from "../../src/messaging/mcp-reply-wait";
 import { QUEUE_MCP_TARGET, REPLY_MCP_CLIENT, queueMcpFixture } from "../helpers/messaging-mcp-queue";
 
 const input = { threadId: QUEUE_MCP_TARGET, clientMessageId: REPLY_MCP_CLIENT };
@@ -11,6 +11,10 @@ const payload = (value: unknown) => value as Record<string, any>;
 const methods = (f: ReturnType<typeof queueMcpFixture>) => f.calls().filter(c => !["initialize", "initialized"].includes(c.frame.method));
 
 describe.skipIf(process.platform === "win32")("bounded stored reply waiting", () => {
+  test("the shipped pause between snapshots is 2 seconds", () => {
+    expect(REPLY_WAIT_PAUSE_MS).toBe(2_000);
+  });
+
   test("disabled, invalid budgets and invalid cursors start no helper", async () => {
     const f = queueMcpFixture("reply-success");
     try {

@@ -19,6 +19,7 @@ import {
 } from "../../src/providers/api-key-cooldowns";
 import {
   API_KEY_COOLDOWN_FILE,
+  API_KEY_COOLDOWN_RETRY_TIMING,
   ApiKeyCooldownStore,
   installApiKeyCooldownPersistence,
   isInlineApiKey,
@@ -77,11 +78,15 @@ beforeEach(() => {
   resetLocalApiKeyCooldowns();
 });
 afterEach(() => {
-  uninstallApiKeyCooldownPersistence();
+  try { uninstallApiKeyCooldownPersistence(); }
+  finally { setApiKeyCooldownRetryTimingForTests(null); }
   resetLocalApiKeyCooldowns();
   if (previous === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = previous;
   removeTreeWithRetry(home);
-  setApiKeyCooldownRetryTimingForTests(null);
+});
+
+test("the shipped retry ceiling is 4 s and the shutdown retry 200 ms", () => {
+  expect(API_KEY_COOLDOWN_RETRY_TIMING).toEqual({ maxFlushDelayMs: 4_000, shutdownRetryMs: 200 });
 });
 
 test("a key cooled before a restart stays cooled until its expiry", () => {

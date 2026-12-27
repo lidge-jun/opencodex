@@ -42,6 +42,7 @@ credential per case.
 | New seam | `src/messaging/mcp-reply-wait.ts` | optional `pauseMs` parameter, default 2 000 ms |
 | New seam | `src/messaging/mcp-queue-rpc.ts` | optional `rpcTimeoutMs` parameter, default 12 000 ms |
 | New seam | `src/providers/api-key-cooldown-store.ts` | test timing override for the retry ceiling and the shutdown retry |
+| New seam | `src/lib/upstream-retry.ts` | test override for the 400 ms transient backoff base, used by `chat-native-spend`, `responses-pool-overload-failover`, `compact-transient-alternate`, `server-combo-tool-loop-continuation` and `upstream-failure-diagnostics` |
 | Fixture value | `tests/server/combo-loopback-metered-consent.test.ts` | shorter `minIntervalMs`, the case already holds the send explicitly |
 | Fixture value | `tests/adapters/step-cli-session.test.ts` | the fake child emits `close` when killed, as a real child does |
 | Fixture value | `tests/update/update-restart-lease.test.ts` | explicit short grace where the child never exits by design |

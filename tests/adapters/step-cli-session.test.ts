@@ -44,6 +44,8 @@ class FakeStep {
   scripted = true;
   /** When true only SIGKILL ends the peer, so the escalation has to happen. */
   ignoresSigterm = false;
+  /** When false the peer exits without a `close` event, as Bun can do after an external kill. */
+  reportsClose = true;
 
   constructor() {
     const peer = this;
@@ -60,7 +62,7 @@ class FakeStep {
         if (peer.ignoresSigterm && signal === "SIGTERM") return true;
         this.exitCode = 0;
         // A real child reports its end; without it close() waits out its whole confirmation window.
-        queueMicrotask(() => this.emit("close", 0, signal));
+        if (peer.reportsClose) queueMicrotask(() => this.emit("close", 0, signal));
         return true;
       },
     });
@@ -377,6 +379,25 @@ describe("StepCode session", () => {
     expect(fake.child.killed).toEqual(["SIGTERM", "SIGKILL"]);
     expect(announced).toBe(1);
     expect(session.closed).toBe(true);
+  });
+
+  test("an exited child that never reports close is confirmed at the 2 s deadline", async () => {
+    const fake = new FakeStep();
+    fake.reportsClose = false;
+    const timers = new Map<number, () => void>();
+    const { session } = await openSession(fake, {
+      setTimeout: ((fire: () => void, ms: number) => { timers.set(ms, fire); return ms as never; }) as unknown as typeof setTimeout,
+      clearTimeout: (() => undefined) as unknown as typeof clearTimeout,
+    });
+    let closed = false;
+    const closing = session.close().then(() => { closed = true; });
+    await Bun.sleep(5);
+    expect(closed).toBe(false);
+    const deadline = timers.get(options().killGraceMs! + 2_000);
+    expect(deadline).toBeDefined();
+    deadline!();
+    await closing;
+    expect(closed).toBe(true);
   });
 });
 

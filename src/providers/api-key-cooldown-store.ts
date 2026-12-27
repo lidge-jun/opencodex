@@ -62,12 +62,12 @@ const MAX_FLUSH_DELAY_MS = 4_000;
 const SHUTDOWN_ATTEMPTS = 5;
 const SHUTDOWN_RETRY_MS = 200;
 
-const DEFAULT_RETRY_TIMING = { maxFlushDelayMs: MAX_FLUSH_DELAY_MS, shutdownRetryMs: SHUTDOWN_RETRY_MS };
-let retryTiming = DEFAULT_RETRY_TIMING;
+export const API_KEY_COOLDOWN_RETRY_TIMING = { maxFlushDelayMs: MAX_FLUSH_DELAY_MS, shutdownRetryMs: SHUTDOWN_RETRY_MS };
+let retryTiming = API_KEY_COOLDOWN_RETRY_TIMING;
 
 /** Shortens the waits after a blocked write only for tests; null restores them. */
-export function setApiKeyCooldownRetryTimingForTests(value: typeof DEFAULT_RETRY_TIMING | null): void {
-  retryTiming = value ?? DEFAULT_RETRY_TIMING;
+export function setApiKeyCooldownRetryTimingForTests(value: typeof API_KEY_COOLDOWN_RETRY_TIMING | null): void {
+  retryTiming = value ?? API_KEY_COOLDOWN_RETRY_TIMING;
 }
 
 const holdKey = (row: ApiKeyCooldownHold) => `${row.provider}\0${row.keyId}\0${row.generation}`;

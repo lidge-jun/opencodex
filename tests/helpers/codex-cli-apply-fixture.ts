@@ -1,5 +1,4 @@
 import { spawnSync } from "node:child_process";
-import { afterAll } from "bun:test";
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { createNpmConfigIsolation, isolatedNpmTarget } from "../../src/codex/cli-update-plan";
@@ -64,7 +63,7 @@ export function privateNpm(root: string, args: string[]) {
     ? { PATH: [work, dirname(node), "/usr/bin", "/bin"].join(":"), NODE_COMPILE_CACHE: isolation.env.NODE_COMPILE_CACHE }
     : isolation.env;
   // npm config and package caches stay fresh per command; only compiled Node
-  // code is reused inside this owned fixture, as it is by the launcher below.
+  // code is reused below one root: the template's own commands, or one case's npm and launcher runs.
   const result = spawnSync(bin, target.args, { ...target.options, encoding: "utf8", timeout: 60_000,
     env: { ...env, HOME: root, TMPDIR: root, NODE_COMPILE_CACHE: join(root, "node-compile-cache") } });
   if (result.error || result.status !== 0) throw new Error(`private npm failed: ${result.status} ${result.error?.message ?? ""}\n${result.stderr}`);
@@ -99,10 +98,11 @@ type PackedVersion = {
 /** Real npm output for one package set. Cases never touch it; each receives its own copy. */
 type InstalledTemplate = { root: string; versions: PackedVersion[] };
 const templates = new Map<string, InstalledTemplate>();
-afterAll(() => {
+/** Every file that builds an apply fixture registers this in its own afterAll. */
+export function removeCodexCliApplyTemplates(): void {
   for (const template of templates.values()) removeTreeWithRetry(template.root);
   templates.clear();
-});
+}
 
 const installArgs = (prefix: string, artifacts: PackedVersion["artifacts"], main: string, backing: string) => [
   "install", "-g", "--prefix", prefix, "--package-lock=false",
@@ -114,6 +114,17 @@ function installedTemplate(platform: NodeJS.Platform, arch: string, targetNative
   const known = templates.get(key);
   if (known) return known;
   const root = realpathSync.native(createCodexCliTestRoot("ocx-apply-template-"));
+  try {
+    const template = buildInstalledTemplate(root, platform, arch, targetNativeSource);
+    templates.set(key, template);
+    return template;
+  } catch (error) {
+    removeTreeWithRetry(root);
+    throw error;
+  }
+}
+
+function buildInstalledTemplate(root: string, platform: NodeJS.Platform, arch: string, targetNativeSource?: string): InstalledTemplate {
   const template: InstalledTemplate = { root, versions: [] };
   mkdirSync(join(root, "prefix"));
   template.versions = ["1.0.0", "1.1.0"].map(version => {
@@ -147,7 +158,6 @@ function installedTemplate(platform: NodeJS.Platform, arch: string, targetNative
   });
   const old = template.versions[0]!;
   privateNpm(root, installArgs(join(root, "prefix"), old.artifacts, join(root, old.main.name), join(root, old.backing.name)));
-  templates.set(key, template);
   return template;
 }
 
