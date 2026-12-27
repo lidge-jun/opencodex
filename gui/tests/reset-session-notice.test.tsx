@@ -16,6 +16,7 @@ import { useCodexResetCreditPopup } from "../src/components/use-codex-reset-cred
 import { useAnthropicResetGrants } from "../src/hooks/useAnthropicResetGrants";
 import { useGrokResetCoupons } from "../src/hooks/useGrokResetCoupons";
 import { LanguageProvider } from "../src/i18n/provider";
+import { resetSessionCopy } from "../src/i18n/reset-session-copy";
 import { useT } from "../src/i18n/shared";
 import { parseResetSessionPairing, sshForwardCommand, type ResetSessionPairing } from "../src/reset-session-pairing";
 
@@ -142,6 +143,7 @@ describe("reset session notice", () => {
     open("https://ocx.example.test/");
     await render(<Notice pairing={{ state: "open", origin: ORIGIN }} />);
     expect(commands()[0]).toBe("ssh -L 10100:127.0.0.1:10100 <server>");
+    expect(host.querySelector("ol")?.textContent).toContain("Replace <server> with the SSH address of that computer");
   });
 
   test("a proxy on ::1 gets a tunnel to ::1, quoted for zsh", async () => {
@@ -250,6 +252,12 @@ describe("a connected client whose hub session cannot spend", () => {
     expect(hasApiSession("shared")).toBe(true);
     expect(posts).toEqual([HUB + "/opencodex-session"]);
   });
+});
+
+test("every locale says to replace the SSH placeholder", () => {
+  for (const locale of ["en", "ko", "de", "fr", "zh", "zh-TW", "ru", "ja", "tr", "vi", "pt", "es"] as const) {
+    expect(resetSessionCopy(locale)["resetSession.tunnel"], locale).toContain("<server>");
+  }
 });
 
 const account = { id: "pool-a", email: "a@example.test", isMain: false, upstreamAccountKey: RECEIPT, quota: { resetCredits: 1, updatedAt: 1 } } as unknown as CodexAccountEntry;
