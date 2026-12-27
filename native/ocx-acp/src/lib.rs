@@ -11,6 +11,8 @@
 pub mod account_pool;
 pub mod binary;
 mod bounded_file;
+pub mod capture_catalog;
+pub mod capture_mcp;
 mod codec;
 pub mod env;
 pub mod grok_sign_in;
@@ -79,6 +81,10 @@ pub use binary::{
     AGY_ACP_MIN_VERSION, ExecutableIdentity, MAX_AGY_VERSION_OUTPUT_LENGTH, VersionProbeResult,
     parse_agy_version, read_executable_identity, version_at_least,
 };
+pub use capture_catalog::{
+    CaptureTool, CatalogError, MAX_CATALOG_BYTES, load_catalog, parse_catalog,
+};
+pub use capture_mcp::{CaptureServer, MAX_ARGUMENT_BYTES, serve as serve_capture};
 pub use env::{
     DENIED_ENV_KEYS, EgressError, ProxyConfig, agy_acp_network_env, agy_acp_probe_env,
     current_host_env,

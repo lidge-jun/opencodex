@@ -7,12 +7,18 @@ license = "MIT"
 publish = false
 
 [[bin]]
+name = "ocx-acp-capture-mcp"
+path = "src/bin/ocx-acp-capture-mcp.rs"
+
+[[bin]]
 name = "ocx-acp-probe"
 path = "src/bin/ocx-acp-probe.rs"
 
 [dependencies]
 base64 = "0.22"
 futures = { version = "0.3", default-features = false, features = ["std"] }
+# Without the default features, which fetch remote schema references.
+jsonschema = { version = "0.67", default-features = false }
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl"] }
 # The same release and TLS stack as the desktop shell. Both root stores are loaded, so the
 # request works behind a company certificate and in a container without a system store.

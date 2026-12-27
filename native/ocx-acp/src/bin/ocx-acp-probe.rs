@@ -8,20 +8,30 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use ocx_acp::{ANTIGRAVITY_PROVIDER, AntigravityUsageProbe, PoolSelectionRequest, select_account};
+use ocx_acp::{
+    ANTIGRAVITY_PROVIDER, AntigravityUsageProbe, CLAUDE_PROVIDER, CODEX_PROVIDER, ClaudeUsageProbe,
+    CodexUsageProbe, GROK_PROVIDER, GrokUsageProbe, MUSE_PROVIDER, MuseUsageProbe,
+    PoolSelectionRequest, UnifiedAccountQuota, select_account,
+};
 use serde::Serialize;
 
 const USAGE: &str = "\
 Usage:
-  ocx-acp-probe usage --provider antigravity [--profile <dir>]
+  ocx-acp-probe usage --provider <name> [--profile <dir>]
       Check one account and print its UnifiedAccountQuota. A failed check also exits 0
-      and is reported in \"status\". OPENCODEX_AGY_BIN names another agy executable.
+      and is reported in \"status\". Providers and the directory a profile stands for:
+        antigravity  an Antigravity profile
+        claude       CLAUDE_CONFIG_DIR
+        codex        CODEX_HOME
+        grok         GROK_HOME
+        muse         the home directory Muse runs with
+      OPENCODEX_AGY_BIN, OPENCODEX_CLAUDE_BIN, OPENCODEX_CODEX_BIN and OPENCODEX_MUSE_BIN
+      name another executable by its absolute path.
   ocx-acp-probe select
       Read a PoolSelectionRequest from stdin and print the PoolSelectionDecision.
 
 Exit codes: 0 when JSON was printed, 2 for invalid arguments or input, 1 otherwise.";
 
-const AGY_BIN_ENV: &str = "OPENCODEX_AGY_BIN";
 const MAX_REQUEST_BYTES: u64 = 4 * 1024 * 1024;
 
 enum Failure {
@@ -32,8 +42,68 @@ enum Failure {
 #[derive(Debug, PartialEq)]
 enum Command {
     Help,
-    Usage { profile: Option<PathBuf> },
+    Usage {
+        provider: Provider,
+        profile: Option<PathBuf>,
+    },
     Select,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Provider {
+    Antigravity,
+    Claude,
+    Codex,
+    Grok,
+    Muse,
+}
+
+impl Provider {
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            ANTIGRAVITY_PROVIDER => Some(Self::Antigravity),
+            CLAUDE_PROVIDER => Some(Self::Claude),
+            CODEX_PROVIDER => Some(Self::Codex),
+            GROK_PROVIDER => Some(Self::Grok),
+            MUSE_PROVIDER => Some(Self::Muse),
+            _ => None,
+        }
+    }
+
+    async fn check(self, profile: Option<PathBuf>) -> Result<UnifiedAccountQuota, Failure> {
+        let home = opencodex_home();
+        Ok(match self {
+            Self::Antigravity => {
+                let binary = cli_binary("OPENCODEX_AGY_BIN", "agy")?;
+                let mut probe = AntigravityUsageProbe::new(binary, home);
+                probe.profile = profile;
+                probe.run().await
+            }
+            Self::Claude => {
+                let binary = cli_binary("OPENCODEX_CLAUDE_BIN", "claude")?;
+                let mut probe = ClaudeUsageProbe::new(binary, home);
+                probe.settings.profile = profile;
+                probe.run().await
+            }
+            Self::Codex => {
+                let binary = cli_binary("OPENCODEX_CODEX_BIN", "codex")?;
+                let mut probe = CodexUsageProbe::new(binary, home);
+                probe.settings.profile = profile;
+                probe.run().await
+            }
+            Self::Muse => {
+                let binary = cli_binary("OPENCODEX_MUSE_BIN", "muse")?;
+                let mut probe = MuseUsageProbe::new(binary, home);
+                probe.settings.profile = profile;
+                probe.run().await
+            }
+            Self::Grok => {
+                let mut probe = GrokUsageProbe::new();
+                probe.profile = profile;
+                probe.run().await
+            }
+        })
+    }
 }
 
 fn main() -> ExitCode {
@@ -79,10 +149,12 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<Command, Failu
                     return Err(invalid("a usage flag was given twice"));
                 }
             }
-            if provider.as_deref().and_then(|p| p.to_str()) != Some(ANTIGRAVITY_PROVIDER) {
-                return Err(invalid("usage needs --provider antigravity"));
-            }
+            let provider = provider
+                .as_deref()
+                .and_then(|name| Provider::from_name(name.to_str()?))
+                .ok_or_else(|| invalid("usage needs --provider with a known provider"))?;
             Ok(Command::Usage {
+                provider,
                 profile: profile.map(PathBuf::from),
             })
         }
@@ -93,9 +165,7 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<Command, Failu
 fn run(command: Command) -> Result<(), Failure> {
     match command {
         Command::Help => print_line(USAGE),
-        Command::Usage { profile } => {
-            let mut probe = AntigravityUsageProbe::new(agy_binary()?, opencodex_home());
-            probe.profile = profile;
+        Command::Usage { provider, profile } => {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -106,10 +176,12 @@ fn run(command: Command) -> Result<(), Failure> {
                     // Polled in order, so the signal handlers exist before the CLI starts.
                     biased;
                     () = stop_requested() => Err(Failure::Runtime("interrupted".to_string())),
-                    quota = probe.run() => Ok(quota),
+                    quota = provider.check(profile) => quota,
                 }
-            })?;
-            print_json(&quota)
+            });
+            // A read from a dead network disk must not hold up the answer.
+            runtime.shutdown_background();
+            print_json(&quota?)
         }
         Command::Select => {
             let mut input = Vec::new();
@@ -161,13 +233,14 @@ async fn stop_requested() {
     std::future::pending().await
 }
 
-/// The override has to be absolute, so that it never depends on the working directory.
-fn agy_binary() -> Result<PathBuf, Failure> {
-    match std::env::var_os(AGY_BIN_ENV).filter(|value| !value.is_empty()) {
-        None => Ok(PathBuf::from("agy")),
+/// The CLI called `name`, or the one its variable points to. The override has to be absolute, so
+/// that it never depends on the working directory.
+fn cli_binary(variable: &str, name: &str) -> Result<PathBuf, Failure> {
+    match std::env::var_os(variable).filter(|value| !value.is_empty()) {
+        None => Ok(PathBuf::from(name)),
         Some(path) if PathBuf::from(&path).is_absolute() => Ok(PathBuf::from(path)),
         Some(_) => Err(Failure::Invalid(format!(
-            "{AGY_BIN_ENV} must be an absolute path"
+            "{variable} must be an absolute path"
         ))),
     }
 }
