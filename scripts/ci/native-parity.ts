@@ -103,7 +103,9 @@ function harness(directory: string, limitSeconds: number, program: string, ...ar
   let code: number | null;
   try {
     const result = Bun.spawnSync([process.execPath, join(HARNESS, program), ...args], {
-      cwd: root, stdin: "ignore", stdout: output, stderr: output, timeout: limitSeconds * 1000, killSignal: "SIGKILL",
+      // The harness looks up the commit as well, and an inherited GIT_DIR would show it another repository.
+      cwd: root, env: withoutGitRepositoryEnv(process.env), stdin: "ignore", stdout: output, stderr: output,
+      timeout: limitSeconds * 1000, killSignal: "SIGKILL",
     });
     code = result.signalCode ? null : result.exitCode;
   } finally {
