@@ -1358,6 +1358,7 @@ async function assertRustMissingBinaryBlocked(tmpDir: string): Promise<void> {
       outJsonl,
       "--run-id",
       "self-check-rust-blocked",
+      ...OPEN_EGRESS,
     ],
     {
       cwd: REPO_ROOT,

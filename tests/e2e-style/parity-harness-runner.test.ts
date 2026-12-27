@@ -203,7 +203,7 @@ describe.skipIf(!POSIX)("engine environment", () => {
       expect(cwd).toBe(engine.homeDir);
       // macOS adds __CF_USER_TEXT_ENCODING to every process by itself.
       expect(Object.keys(own).filter((name) => !name.startsWith("__CF_")).sort()).toEqual([
-        "CODEX_HOME", "HOME", "LANG", "NO_COLOR", "OCX_TELEMETRY", "OPENCODEX_ADMIN_AUTH_TOKEN", "OPENCODEX_HOME", "PATH", "TMPDIR", "TZ",
+        "BUN_RUNTIME_TRANSPILER_CACHE_PATH", "CODEX_HOME", "HOME", "LANG", "NO_COLOR", "OCX_TELEMETRY", "OPENCODEX_ADMIN_AUTH_TOKEN", "OPENCODEX_HOME", "PATH", "TMPDIR", "TZ",
       ]);
       for (const name of ["CODEX_HOME", "HOME", "OPENCODEX_HOME", "TMPDIR"]) expect(own[name]).toStartWith(engine.homeDir + "/");
       expect(existsSync(engine.homeDir)).toBe(false);

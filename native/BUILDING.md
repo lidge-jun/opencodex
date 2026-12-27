@@ -110,5 +110,8 @@ sources or another commit:
     RUSTUP_TOOLCHAIN=1.95 cargo build --locked --manifest-path native/ocx-host/Cargo.toml --bin ocx-host
     bun scripts/ci/native-parity.ts --rust-bin native/ocx-host/target/debug/ocx-host
 
+The engines run in a Linux network namespace that has no way to the public network. Without one, for example
+on macOS, the harness refuses to start. Add `--allow-open-egress` to run it without the block.
+
 `ci.yml` checks ocx-child and the remote-workspace helper. See
 [Cross-platform CI](../structure/ops/cross-platform-ci.md).

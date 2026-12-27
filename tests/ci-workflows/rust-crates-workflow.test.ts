@@ -232,7 +232,7 @@ describe("the workflow", () => {
     expect(job["runs-on"]).toBe("ubuntu-latest");
     expect([job["continue-on-error"], job.permissions, job.env]).toEqual([undefined, undefined, undefined]);
     expect(job.steps.map(candidate => candidate.name)).toEqual([
-      "Checkout", "Setup project Bun", "Setup Rust", "Install dependencies", "Build ocx-host", "Compare the TypeScript and Rust engines",
+      "Checkout", "Setup project Bun", "Setup Rust", "Install dependencies", "Allow network namespaces", "Build ocx-host", "Compare the TypeScript and Rust engines",
     ]);
     for (const candidate of job.steps) expect(candidate, candidate.name).not.toHaveProperty("continue-on-error");
     expect(step("parity", "Checkout").with).toEqual({ "persist-credentials": false } as never);
@@ -241,7 +241,9 @@ describe("the workflow", () => {
     expect(step("parity", "Build ocx-host").run).toBe("cargo build --locked --manifest-path native/ocx-host/Cargo.toml --bin ocx-host");
     const compare = step("parity", "Compare the TypeScript and Rust engines");
     expect(compare.if).toBe("${{ !cancelled() }}");
+    // Without --allow-open-egress: the engines run without a way to the public network, or the job fails.
     expect(compare.run).toBe("bun scripts/ci/native-parity.ts --rust-bin native/ocx-host/target/debug/ocx-host");
+    expect(step("parity", "Allow network namespaces").run).toBe("sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0");
     expect((workflow.jobs.changes as unknown as { outputs: Record<string, string> }).outputs.parity).toBe("${{ steps.select.outputs.parity }}");
   });
 

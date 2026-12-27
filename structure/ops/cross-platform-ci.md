@@ -112,6 +112,9 @@ shows the state of every scenario and control. The job starts for a change of `o
 the files the job itself uses, such as `package.json` (`selectsParity` in `scripts/ci/rust-crates.ts`), and for a manual run. Otherwise it is
 skipped, and `rust crates` still reports. A change under `src/` alone does not start it, so a difference that such a change
 causes appears in the next native change or manual run. It uses a hosted runner only, because it starts both engines.
+The harness runs the engines in a network namespace that cannot reach the public network, and refuses to start
+without one. Ubuntu's AppArmor keeps ordinary users from using such a namespace, so the job lifts that restriction on
+its own machine first. It never passes `--allow-open-egress`, which is for developer machines without namespaces.
 `tests/ci-workflows/native-parity.test.ts` and `tests/ci-workflows/rust-crates-workflow.test.ts` pin this.
 
 The npm package contains the source of `ocx-child` and the remote-workspace helper. The `packaged rust

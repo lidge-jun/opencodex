@@ -112,6 +112,8 @@ export function buildIsolatedEnv(homes: IsolatedHomes, extra: Record<string, str
     TZ: "UTC",
     NO_COLOR: "1",
     OCX_TELEMETRY: "0",
+    // Bun must not write its cache into the homes while they are removed. A new home has no cache to use.
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
   };
   for (const name of Object.keys(extra)) {
     if (Object.hasOwn(base, name)) throw new Error("The harness sets " + name + " itself, so it cannot be overridden");

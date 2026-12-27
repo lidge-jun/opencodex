@@ -62130,6 +62130,7 @@
 1	a process the harness leaves behind cannot write to the log
 1	each failure fails the script and still leaves the whole report
 1	neither the script nor the harness follows a GIT_DIR to another repository
+1	only the flag lets the harness run with the public network in reach
 1	the runner reads no workflow command from what the harness prints
 1	wrong arguments run nothing
 # the seam (src/server/link-turn.ts)

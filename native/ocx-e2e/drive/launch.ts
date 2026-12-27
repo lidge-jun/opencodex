@@ -78,8 +78,7 @@ export async function launchIsolated(options: IsolatedProcessOptions): Promise<I
 
   const guard = Bun.spawn([process.execPath, GUARD, options.homes.root], {
     cwd: options.homes.root,
-    // Bun must not write its cache into the homes while the guard removes them.
-    env: buildIsolatedEnv(options.homes, { BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" }),
+    env: buildIsolatedEnv(options.homes),
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
