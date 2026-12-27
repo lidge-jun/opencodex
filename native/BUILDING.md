@@ -27,7 +27,7 @@ preflight, not a reservation or a Cargo hook. It never deletes anything.
 Use `scripts/with-build-lease.mjs` for Cargo builds, tests and clippy runs that may
 compete with another checkout on the same machine:
 
-    node scripts/with-build-lease.mjs -- cargo build --release --locked
+    node scripts/with-build-lease.mjs -- cargo build --release --locked --manifest-path native/ocx-host/Cargo.toml
     bun scripts/with-build-lease.mjs -- cargo test --locked --manifest-path native/ocx-child/Cargo.toml
 
 The wrapper acquires one real OS advisory lock before it runs the existing Rust

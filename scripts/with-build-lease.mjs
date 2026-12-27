@@ -153,9 +153,22 @@ function spawnHolder(command, args, env) {
 
 function signalHolderTree(child, signal) {
   if (process.platform !== "win32" && child.pid) {
-    try { process.kill(-child.pid, signal); return; } catch {}
+    try {
+      process.kill(-child.pid, signal);
+      return;
+    } catch (error) {
+      if (!isExpectedProcessError(error)) throw error;
+    }
   }
-  try { child.kill(signal); } catch {}
+  try {
+    child.kill(signal);
+  } catch (error) {
+    if (!isExpectedProcessError(error)) throw error;
+  }
+}
+
+function isExpectedProcessError(error) {
+  return error?.code === "ESRCH" || error?.code === "EPERM" || error?.code === "EINVAL" || error?.code === "ENOSYS";
 }
 
 function readyHolder(child, label) {
@@ -169,17 +182,18 @@ function readyHolder(child, label) {
       reject(error);
     };
     const readyMarker = Buffer.from(READY_PREFIX);
-    const closeOnBrokenOutput = error => {
+    const closeOnBrokenOutput = (stream, error) => {
       if (error?.code === "EPIPE") {
-        child.stdout.destroy();
-        child.stderr.destroy();
+        stream.destroy();
       }
     };
-    process.stdout.on("error", closeOnBrokenOutput);
-    process.stderr.on("error", closeOnBrokenOutput);
+    const stdoutError = error => closeOnBrokenOutput(child.stdout, error);
+    const stderrError = error => closeOnBrokenOutput(child.stderr, error);
+    process.stdout.on("error", stdoutError);
+    process.stderr.on("error", stderrError);
     child.once("exit", () => {
-      process.stdout.removeListener("error", closeOnBrokenOutput);
-      process.stderr.removeListener("error", closeOnBrokenOutput);
+      process.stdout.removeListener("error", stdoutError);
+      process.stderr.removeListener("error", stderrError);
     });
     child.stdout.on("data", chunk => {
       if (settled) {
@@ -349,7 +363,7 @@ $parsed = ConvertFrom-Json -InputObject $commandJson
       if ([OcxBuildLeaseJob]::GetExitCodeProcess($runnerProcessHandle, [ref]$existingCode) -and $existingCode -eq 259) {
         [OcxBuildLeaseJob]::TerminateProcess($runnerProcessHandle, 127) | Out-Null
       }
-    } catch {}
+    } catch { $alreadyExited = $true }
   }
   [Console]::Error.WriteLine($_.Exception.Message)
   $code = 127
@@ -357,7 +371,7 @@ $parsed = ConvertFrom-Json -InputObject $commandJson
   if ($runnerThreadHandle -ne [IntPtr]::Zero) { [OcxBuildLeaseJob]::CloseHandle($runnerThreadHandle) | Out-Null }
   if ($runnerProcessHandle -ne [IntPtr]::Zero) { [OcxBuildLeaseJob]::CloseHandle($runnerProcessHandle) | Out-Null }
   if ($null -ne $job) { [OcxBuildLeaseJob]::CloseHandle($job) | Out-Null }
-  try { $stream.Unlock(0, [Int64]::MaxValue) } catch {}
+  try { $stream.Unlock(0, [Int64]::MaxValue) } catch { $unlockAlreadyReleased = $true }
   $stream.Dispose()
 }
 exit $code
@@ -458,10 +472,18 @@ async function runLease({ command, preflightDir }) {
     try {
       if (activeHolderPid && process.platform !== "win32") {
         try { process.kill(-activeHolderPid, signal); }
-        catch { process.kill(activeHolderPid, signal); }
+        catch (error) {
+          if (!isExpectedProcessError(error)) throw error;
+          try { process.kill(activeHolderPid, signal); }
+          catch (fallbackError) {
+            if (!isExpectedProcessError(fallbackError)) throw fallbackError;
+          }
+        }
       } else if (activeHolderPid) process.kill(activeHolderPid, signal);
       else if (holderChild) signalHolderTree(holderChild, signal);
-    } catch {}
+    } catch (error) {
+      if (!isExpectedProcessError(error)) throw error;
+    }
   };
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"]) process.on(signal, forwardSignal);
   try {
@@ -480,7 +502,11 @@ async function runLease({ command, preflightDir }) {
     holderChild = holder.child;
     activeHolderPid = holder.pid;
     for (const signal of pendingSignals) {
-      try { process.kill(activeHolderPid, signal); } catch {}
+      try {
+        process.kill(activeHolderPid, signal);
+      } catch (error) {
+        if (!isExpectedProcessError(error)) throw error;
+      }
     }
     metadata.pid = holder.pid;
     holder.child.stdin.on("error", error => {
