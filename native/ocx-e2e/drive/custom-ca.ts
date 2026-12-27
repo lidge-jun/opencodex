@@ -49,6 +49,19 @@ function createCertificates(folder: string): void {
   ]);
 }
 
+const UNKNOWN_ISSUER = /^(?:UNABLE_TO_|SELF_SIGNED_|DEPTH_ZERO_)/;
+const CERTIFICATE_ERROR = /^(?:UNABLE_TO_|SELF_SIGNED_|DEPTH_ZERO_|CERT_|ERR_TLS_CERT_)/;
+
+/** Compares the attempts without and with the authority. null when only the authority made the difference. */
+export function customCaProblem(without: string, withAuthority: string): string | null {
+  if (without === "connected") return "the certificate was accepted without the authority";
+  // A refused connection, for example, would look like a refused certificate.
+  if (!UNKNOWN_ISSUER.test(without)) return "there was no answer about the certificate without the authority: " + without;
+  if (withAuthority === "connected") return null;
+  if (CERTIFICATE_ERROR.test(withAuthority)) return "the certificate was refused with the authority: " + withAuthority;
+  return "there was no answer about the certificate with the authority: " + withAuthority;
+}
+
 /** Rejects when a probe could not be run or stopped. That says nothing about certificates, and a process may be left. */
 async function probeCustomCa(): Promise<CustomCaReport> {
   const report = (reason: string | null): CustomCaReport => ({ available: reason === null, variable: "NODE_EXTRA_CA_CERTS", reason });
@@ -68,10 +81,9 @@ async function probeCustomCa(): Promise<CustomCaReport> {
     });
     try {
       const target = [{ type: "https" as const, url: "https://127.0.0.1:" + server.port + "/" }];
-      const [without] = await runProbe(target);
-      if (without === "connected") return report("the certificate was accepted without the authority");
-      const [withAuthority] = await runProbe(target, { NODE_EXTRA_CA_CERTS: join(folder, "ca.pem") });
-      return report(withAuthority === "connected" ? null : "the certificate was refused with the authority: " + withAuthority);
+      const [without = "missing"] = await runProbe(target);
+      const [withAuthority = "missing"] = await runProbe(target, { NODE_EXTRA_CA_CERTS: join(folder, "ca.pem") });
+      return report(customCaProblem(without, withAuthority));
     } finally {
       await server.stop(true);
     }

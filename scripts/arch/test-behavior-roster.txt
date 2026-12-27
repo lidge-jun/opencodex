@@ -52961,6 +52961,7 @@
 1	an engine is refused where a public address answers in spite of the namespace
 1	an engine is refused where the public network is reachable
 1	only a refusal by the kernel counts as blocked
+1	only a refused certificate shows that the authority made the difference
 1	the TypeScript engine starts there without touching a Codex home
 1	the custom certificate authority check gives a definite answer
 1	the device of every route is read
@@ -62334,6 +62335,7 @@
 # the user's own OpenCodex > a home behind a link
 1	is refused when '..' after the link leads into the user's state
 1	is refused when a link of the user leads to it, even if it does not exist yet
+1	is refused when it ends in a space that the engine would cut off
 1	is refused when the user's state cannot be located
 1	is started with the path that was checked
 # the version on record is cleared before a check or an update

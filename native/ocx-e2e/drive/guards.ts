@@ -112,6 +112,8 @@ export function assertTemporaryHome(path: string): string {
   const followed = followLinks(path);
   if (followed.dangling) throw new Error("Refusing " + path + ": it contains a symbolic link to a path that does not exist");
   const target = storedSpelling(followed.target);
+  // The engines trim OPENCODEX_HOME and CODEX_HOME, so they would use another folder. Rust also trims U+0085.
+  if (/[\s\u0085]$/.test(target)) throw new Error("Refusing " + JSON.stringify(path) + " as an engine home: it ends in white space");
   for (const folder of liveStateFolders()) {
     let places: string[];
     try {

@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
-import { checkCustomCa } from "../../native/ocx-e2e/drive/custom-ca";
+import { checkCustomCa, customCaProblem } from "../../native/ocx-e2e/drive/custom-ca";
 import { assertTemporaryHome, buildIsolatedEnv, createIsolatedHomes, type IsolatedHomes } from "../../native/ocx-e2e/drive/guards";
 import { assertCleanTeardown, launchIsolated, stopAfter, TeardownError } from "../../native/ocx-e2e/drive/launch";
 import { routeDevices } from "../../native/ocx-e2e/drive/loopback";
@@ -34,6 +34,8 @@ if (LINUX && NAMESPACE !== null) console.warn("Network namespace tests are skipp
 const PID_NAMESPACE = ["unshare", "--user", "--map-root-user", "--pid", "--fork", "--mount-proc", "--"];
 /** Lets an ordinary user choose the ports that the kernel hands out. It offers only every other one of these, 10100 included. */
 const PORT_RANGE = ["unshare", "--user", "--map-root-user", "--net", "--", "sh", "-c", 'ip link set lo up && echo "10097 10104" > /proc/sys/net/ipv4/ip_local_port_range && exec "$@"', "sh"];
+/** Has no network and does not say so, like a computer that is only offline. */
+const OFFLINE = ["unshare", "--user", "--map-root-user", "--net", "--", "sh", "-c", 'unset OCX_E2E_NETWORK_NAMESPACE; ip link set lo up && exec "$@"', "sh"];
 const works = (command: string[]) => LINUX && Bun.which("unshare") !== null && Bun.spawnSync(command, { stdin: "ignore" }).exitCode === 0;
 const PID_CHOICE = works([...PID_NAMESPACE, "sh", "-c", "echo 100 > /proc/sys/kernel/ns_last_pid"]);
 const PORT_CHOICE = works([...PORT_RANGE, "true"]);
@@ -235,6 +237,20 @@ describe.skipIf(!POSIX)("the user's own OpenCodex", () => {
         expect(await failureOf(writeInto({ ocxHome: join(folder, "live", ".opencodex") }))).toContain("overlaps the user's own state");
       });
       for (const [name, content] of [["live", "child"], ["safe", "link"], ["user", ".opencodex"]]) expect(readdirSync(join(folder, name!))).toEqual([content!]);
+    });
+
+    test("is refused when it ends in a space that the engine would cut off", async () => {
+      const folder = layout("space");
+      symlinkSync(join(folder, "live "), join(folder, "to-space"));
+      mkdirSync(join(folder, "live "));
+      await withEnv({ HOME: join(folder, "user"), OPENCODEX_HOME: join(folder, "live") }, async () => {
+        // The last one is white space for Rust and not for JavaScript.
+        for (const home of ["live ", "to-space", "live\n", "live\u00a0", "live\u0085"]) {
+          for (const field of ["ocxHome", "codexHome"]) {
+            expect(await failureOf(writeInto({ [field]: join(folder, home) })), field + " " + JSON.stringify(home)).toContain("it ends in white space");
+          }
+        }
+      });
     });
 
     test("is started with the path that was checked", async () => {
@@ -693,9 +709,12 @@ describe("process identity", () => {
 describe.skipIf(!LINUX)("public network", () => {
   test("an engine is refused where the public network is reachable", async () => {
     const refused = "could reach the public network";
-    expect(await failureOf(start(fakeEngine(), { allowOpenEgress: false }))).toContain(refused);
-    expect(await failureOf(startUpstream({ upstreamCmd: "exit 1" }))).toContain(refused);
-    expect(await failureOf(launch(["true"], { allowOpenEgress: false }))).toContain(refused);
+    // The tests themselves may run in a namespace.
+    await withEnv({ OCX_E2E_NETWORK_NAMESPACE: "" }, async () => {
+      expect(await failureOf(start(fakeEngine(), { allowOpenEgress: false }))).toContain(refused);
+      expect(await failureOf(startUpstream({ upstreamCmd: "exit 1" }))).toContain(refused);
+      expect(await failureOf(launch(["true"], { allowOpenEgress: false }))).toContain(refused);
+    });
   }, 30_000);
 
   test.skipIf(!PORT_CHOICE)("an engine is refused where a public address answers in spite of the namespace", () => {
@@ -723,8 +742,7 @@ describe.skipIf(!LINUX)("public network", () => {
       "console.log(JSON.stringify({ report: await checkEgress(), launch }));",
       "process.exit(0);",
     ].join("\n"));
-    const offline = ["unshare", "--user", "--map-root-user", "--net", "--", "sh", "-c", 'ip link set lo up && exec "$@"', "sh"];
-    const result = Bun.spawnSync([...offline, process.execPath, program]);
+    const result = Bun.spawnSync([...OFFLINE, process.execPath, program]);
     expect(result.stderr.toString()).toBe("");
     const { report, launch: outcome } = JSON.parse(result.stdout.toString());
     expect(report).toMatchObject({ mode: "host", blocked: false, probes: [] });
@@ -836,12 +854,12 @@ describe.skipIf(!LINUX)("public network", () => {
     expect(result.stderr.toString().match(/EISDIR/g)).toHaveLength(1);
   }, 60_000);
 
-  test.skipIf(!Bun.which("openssl"))("a certificate check that loses its probe fails the run and keeps the comparison", async () => {
+  test.skipIf(!PORT_CHOICE || !Bun.which("openssl"))("a certificate check that loses its probe fails the run and keeps the comparison", async () => {
     const folder = mkdtempSync(join(scratch, "certificate-"));
     const out = join(folder, "rows.jsonl");
     const args = ["--engine-a", "ts", "--engine-b", "ts", "--cases", "R01", "--allow-open-egress", "--out-jsonl", out];
-    const run = Bun.spawn([process.execPath, repoPath("native/ocx-e2e/verifier/run-m1.ts"), ...args], { env: { ...process.env, TMPDIR: folder }, stdout: "ignore", stderr: "inherit" });
-    // With an open network the certificate check is the first to start a probe.
+    const run = Bun.spawn([...OFFLINE, process.execPath, repoPath("native/ocx-e2e/verifier/run-m1.ts"), ...args], { env: { ...process.env, TMPDIR: folder }, stdout: "ignore", stderr: "inherit" });
+    // Outside of a marked namespace the certificate check is the first to start a probe.
     const guards = () => processesWith(join(folder, "ocx-e2e-probe-")).filter((pid) => readProcess(pid)?.parentPid === run.pid);
     await waitFor(() => guards().length > 0);
     for (const guard of guards()) process.kill(guard, "SIGKILL");
@@ -850,6 +868,17 @@ describe.skipIf(!LINUX)("public network", () => {
     expect(row).toMatchObject({ ts: "PASS", diff: "PASS", verdict: "FAIL", isolation: { customCa: { available: false } } });
     expect(row.evidence).toContain("The certificate check failed: The guard of");
   }, 60_000);
+
+  test("only a refused certificate shows that the authority made the difference", () => {
+    const refusal = "UNABLE_TO_VERIFY_LEAF_SIGNATURE";
+    expect(customCaProblem(refusal, "connected")).toBeNull();
+    expect(customCaProblem("connected", "connected")).toContain("accepted without the authority");
+    expect(customCaProblem(refusal, refusal)).toContain("refused with the authority");
+    for (const transport of ["ECONNREFUSED", "ECONNRESET", "TimeoutError: The operation timed out."]) {
+      expect(customCaProblem(transport, "connected")).toContain("no answer about the certificate without the authority: " + transport);
+      expect(customCaProblem(refusal, transport)).toContain("no answer about the certificate with the authority: " + transport);
+    }
+  });
 
   test("the custom certificate authority check gives a definite answer", async () => {
     const report = await checkCustomCa();
