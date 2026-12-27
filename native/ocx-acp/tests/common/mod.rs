@@ -215,3 +215,26 @@ pub fn interactive_request(prompt: &str, owner: Option<&str>) -> TurnRequest {
         session_owner: owner.and_then(|o| SessionOwnerKey::http(o, Some("thread-1"))),
     }
 }
+
+/// Wait for a script to write its complete PID line.
+pub async fn wait_for_pid(file: &Path) -> u32 {
+    for _ in 0..1000 {
+        if let Ok(text) = fs::read_to_string(file)
+            && text.ends_with('\n')
+        {
+            return text.trim().parse().expect("a PID");
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no PID in {}", file.display());
+}
+
+pub async fn wait_until_gone(pid: u32) {
+    for _ in 0..500 {
+        if !ocx_acp::is_pid_alive(pid) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("process {pid} is still running");
+}

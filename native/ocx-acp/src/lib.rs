@@ -24,6 +24,9 @@ pub mod stderr;
 mod turn;
 mod turn_io;
 pub mod types;
+pub mod usage_antigravity;
+pub mod usage_antigravity_parse;
+pub mod usage_types;
 
 pub use binary::{
     AGY_ACP_MIN_VERSION, ExecutableIdentity, MAX_AGY_VERSION_OUTPUT_LENGTH, VersionProbeResult,
@@ -63,4 +66,12 @@ pub use stderr::{STDERR_LINE_LIMIT, StderrFailureAction, StderrScanner, StderrSt
 pub use types::{
     AGY_ACP_ARGS, AGY_ACP_CANCEL_GRACE, AGY_ACP_IDENTITY_URL, AcpClientConfig, AcpError,
     CleanupStatus, TurnOutcome, TurnRequest, TurnStopReason,
+};
+pub use usage_antigravity::{
+    AGY_USAGE_MIN_VERSION, ANTIGRAVITY_PROVIDER, AntigravityUsageProbe, DEFAULT_USAGE_BUDGET,
+};
+pub use usage_antigravity_parse::{UsageParseError, classify_usage_failure, parse_usage_output};
+pub use usage_types::{
+    ModelFamily, QuotaBucket, QuotaGroup, QuotaSource, QuotaStatus, QuotaWindow,
+    UnifiedAccountQuota,
 };
