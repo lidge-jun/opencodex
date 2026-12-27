@@ -1200,7 +1200,7 @@ describe("GitHub Actions hardening", () => {
       "persist-credentials": false,
       // MAINTAINERS.md rides along so the completion ping reads the canonical
       // maintainer list from the same trusted base revision as the scripts.
-      "sparse-checkout": ".github/scripts\nMAINTAINERS.md\n",
+      "sparse-checkout": ".github/scripts\nMAINTAINERS.md\nscripts/ci\n",
     });
 
     expect(Object.keys(scriptStep).sort()).toEqual(["env", "if", "name", "uses", "with"]);
@@ -2975,6 +2975,7 @@ describe("GitHub Actions hardening", () => {
 
       expect(result.warnings.some((w) => w.startsWith("setFailed:") && w.includes("screenshot"))).toBe(true);
       expect(lastEnforcerCommentBody(result)).toContain("UI screenshot required");
+      expect(lastEnforcerCommentBody(result)).toContain("incomplete_file_list");
     });
 
     test("gui in the body without a screenshot fails when gui/ changed", async () => {
