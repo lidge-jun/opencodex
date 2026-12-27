@@ -269,7 +269,7 @@ Local usage errors retain exit 1; new live usage errors use exit 2.
 
 ## Combo routing
 
-### `ocx combo <list|show|set|remove|stats> ...` · `ocx route combo ...`
+### `ocx combo <list|show|set|remove|test|discover|stats> ...` · `ocx route combo ...`
 
 Manage combo failover and round-robin virtual models. `ocx route combo` is the hierarchical alias;
 combos and routing profiles are distinct resources. Combo targets use

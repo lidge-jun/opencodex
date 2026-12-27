@@ -10,6 +10,48 @@ Non-mutating probes may still contact providers, consume quota or refresh caches
 
 Declared capabilities: 80.
 
+### `ocx combo test`
+
+Usage: `ocx combo test [--combo <id>] [--decision-provider <provider|jev> | --decision-model <route>] [--decision-timeout <ms>] [--json]`
+
+Run one JEV decision probe through a decision method: TypeSafe, a System One row, or an opencodex model.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/combos` |
+| POST | `/api/combos/decision-test` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--combo` | string | Combo id whose saved decision method is probed and whose recursion rules apply. |
+| `--decision-provider` | string | Probe a jev-decision provider row (or jev for TypeSafe) instead of the saved method. |
+| `--decision-model` | string | Probe an opencodex-routed model instead of the saved method. |
+| `--decision-timeout` | number | Decision deadline in milliseconds (1000-120000). |
+| `--json` | boolean | Emit the probe result. |
+
+- --combo without an explicit decision override reads the saved combo first. The synthetic decision probe may spend a backend call; a failed-open receipt is not an applied decision.
+
+### `ocx combo discover`
+
+Usage: `ocx combo discover [--query <text>] [--json]`
+
+List configured System One decision rows and catalog models that look like decision services.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/combos/decision-discovery` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--query` | string | Match catalog rows by this text instead of the built-in decision-model hint. |
+| `--json` | boolean | Emit the discovery payload. |
+
+- Read-only: nothing is probed and no provider row is created.
+
 ### `ocx agent subagents force`
 
 Usage: `ocx agent subagents force <model|-> [--json]`
@@ -108,48 +150,6 @@ State-changing: yes. JSON mode: `payload`.
 - guidance aliases injection. Bare invocation reads; use explicit status before --json. set requires at least one setting and - clears model, effort or prompt.
 - suggest may spend a model call; it writes no settings unless --apply is explicitly supplied. Preserve unsized/unassigned/already-set outcomes.
 - Default-sync edits return actual normalized model/effort/prompt/guidance/default-sync state; they do not promise a client catalog rewrite. Clearing a model also clears dependent settings under server validation.
-
-### `ocx combo test`
-
-Usage: `ocx combo test [--combo <id>] [--decision-provider <provider|jev> | --decision-model <route>] [--decision-timeout <ms>] [--json]`
-
-Run one JEV decision probe through a decision method: TypeSafe, a System One row, or an opencodex model.
-
-State-changing: yes. JSON mode: `payload`.
-
-| Method | Route |
-|---|---|
-| GET | `/api/combos` |
-| POST | `/api/combos/decision-test` |
-
-| Flag | Value | Meaning |
-|---|---|---|
-| `--combo` | string | Combo id whose saved decision method is probed and whose recursion rules apply. |
-| `--decision-provider` | string | Probe a jev-decision provider row (or jev for TypeSafe) instead of the saved method. |
-| `--decision-model` | string | Probe an opencodex-routed model instead of the saved method. |
-| `--decision-timeout` | number | Decision deadline in milliseconds (1000-120000). |
-| `--json` | boolean | Emit the probe result. |
-
-- --combo without an explicit decision override reads the saved combo first. The synthetic decision probe may spend a backend call; a failed-open receipt is not an applied decision.
-
-### `ocx combo discover`
-
-Usage: `ocx combo discover [--query <text>] [--json]`
-
-List configured System One decision rows and catalog models that look like decision services.
-
-State-changing: no. JSON mode: `payload`.
-
-| Method | Route |
-|---|---|
-| GET | `/api/combos/decision-discovery` |
-
-| Flag | Value | Meaning |
-|---|---|---|
-| `--query` | string | Match catalog rows by this text instead of the built-in decision-model hint. |
-| `--json` | boolean | Emit the discovery payload. |
-
-- Read-only: nothing is probed and no provider row is created.
 
 ### `ocx media mcp`
 

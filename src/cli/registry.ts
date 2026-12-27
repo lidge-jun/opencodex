@@ -174,7 +174,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   { name: "ensure", usage: "ocx ensure", summary: "Ensure the proxy is running and Codex config/cache are current." },
   {
     name: "connect",
-    usage: "ocx connect <url> [--management-url <url>] (--pairing-code-stdin | --admin-token-stdin) [--clients codex,claude] [--management-transport direct|relay] [--catalog-timeout <seconds>] [--no-sync]",
+    usage: "ocx connect <url> [--management-url <url>] (--pairing-code-stdin | --admin-token-stdin) [--clients codex,claude] [--management-transport direct|relay] [--catalog-timeout <seconds>] [--no-sync]; ocx connect <status|rotate|revoke|antigravity|agy> ...",
     summary: "Connect this machine to a remote OpenCodex hub without persisting the one-time authority.",
     details: [
       "Status: ocx connect status [--json]",
@@ -187,7 +187,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   },
   {
     name: "link",
-    usage: "ocx link <port|issue|renew|override|status|diagnostics|revoke|reconnect|cleanup|check|update|sync|restart-codex|capture|policy>",
+    usage: "ocx link <probe|add|port|issue|renew|override|status|diagnostics|revoke|recover|reconnect|routes|operations|cleanup|check|update|sync|restart-codex|capture|policy|activity> ...",
     summary: "Allocate and manage a loopback remote home link.",
     details: [
       "Port: ocx link port [--json]",
@@ -227,7 +227,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   },
   {
     name: "disconnect",
-    usage: "ocx disconnect [--keep-catalog] [--recover-config --yes] [--json] [--expect-link <linkId>]",
+    usage: "ocx disconnect [--keep-catalog] [--recover-config --yes] [--json] [--expect-link <linkId>]; ocx disconnect <antigravity|agy> [--json]",
     summary: "Restore local client state offline and clear the remote-hub connection.",
     details: [
       "--expect-link <linkId> disconnects only when this machine is a connected Remote Link Child of that link, or, once its connection is already cleared, finishes the unfinished disconnect. A Home's revoke sends it so a delayed revoke of an old link cannot disconnect a newer one. Any other state (disconnected with no unfinished disconnect, another link or key, a hub client, a pending key rotation or connect, another connection's unfinished disconnect while connected, unreadable state) changes nothing, exits 5, and prints {\"phase\":\"child_link_mismatch\",\"reason\":...} as the last stderr line. A client-initiated link (this machine joined its Home itself, shown by its sidecar or by the marker that outlives a lost sidecar) is refused the same way (reason client_initiated_link); disconnect it without --expect-link. A malformed or repeated flag, or one combined with --orphaned-token or --recover-config, exits 2.",
@@ -360,7 +360,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   },
   {
     name: "provider",
-    usage: "ocx provider <subcommand>",
+    usage: "ocx provider <list|add|edit|pacing|snapshot|apply|test|remove|show|set-default|import-cc-switch|selected|quota|resets|presets|daybreak-models|account-mode|keychain> ...",
     summary: "Non-interactive provider management.",
     details: [
       "Subcommands:",
@@ -382,6 +382,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
       "  presets               List GUI provider presets",
       "  daybreak-models       List confirmed Daybreak Blue models for Codex login",
       "  account-mode <mode>   Set OpenAI Codex pool/direct mode",
+      "  keychain <name>       Read or change where a provider key is stored",
       "",
       "Examples:",
       "  ocx provider list",
@@ -402,7 +403,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   },
   {
     name: "account",
-    usage: "ocx account <list|current|use|refresh|auto-switch|priority|login|reauth|code|cancel|remove|add-key|reset-credits|grok-reset-coupons|main> ...",
+    usage: "ocx account <list|history|current|use|clear|refresh|auto-switch|alias|preserve-signed-in|priority|pause|resume|pause-exhausted|reset-affinity|strategy|sticky|routes|pool|credits|use-remaining|quota-activation|login|reauth|code|cancel|remove|clear-cooldown|probe|add-key|import|import-orca|agy|reset-credits|grok-reset-coupons|anthropic-reset-grants|main> ...",
     summary: "List and switch provider accounts and API-key pools (GUI parity).",
     details: [
       "list [provider]     Codex account pool, OAuth accounts and API keys (identifiers shown masked as the API returns them).",
@@ -429,13 +430,13 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   },
   {
     name: "alias",
-    usage: "ocx alias <list|set|rm|defaults> ...",
+    usage: "ocx alias <list|set|rm|defaults|template> ...",
     summary: "Manage short provider and model names.",
   },
   {
     name: "models",
     aliases: ["model"],
-    usage: "ocx models <list|live|add|edit|remove|enable|disable|provider|selected|preset|context|shadow> ...",
+    usage: "ocx models <list|live|list-custom|add|edit|set|remove|enable|disable|provider|selected|preset|context|price|set-price|display-name|order|new-policy|new-arrivals|discover|auto-review|shadow> ...",
     summary: "List models and manage custom (manually registered) models.",
     details: [
       "List available models: saved and router-known IDs include custom models and the process-local cache; models live reads the running proxy catalog.",
@@ -485,7 +486,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   },
   {
     name: "combo",
-    usage: "ocx combo <list|show|set|remove> ...",
+    usage: "ocx combo <list|show|set|remove|test|discover|stats> ...",
     summary: "Manage combo virtual models and routing strategies.",
     details: ["Alias hierarchy: ocx route combo ...", "Use --targets provider/model[:weight],provider/model[:weight]."],
   },
@@ -520,7 +521,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   },
   {
     name: "agent",
-    usage: "ocx agent <status|injection|effort|subagents|fallback|sidecar> ...",
+    usage: "ocx agent <status|injection|effort|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...",
     summary: "Manage headless multi-agent, roster, effort, injection, and sidecar settings.",
   },
   {
@@ -538,7 +539,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   },
   {
     name: "logs",
-    usage: "ocx logs [filters] [--follow] [--json|--jsonl|--events]; ocx logs history [selectors] [--cursor <token>] [--json|--jsonl]; ocx logs get <request-id> [--json]",
+    usage: "ocx logs [filters] [--follow] [--json|--jsonl|--events]; ocx logs history [selectors] [--cursor <token>] [--json|--jsonl]; ocx logs get <request-id> [--json]; ocx logs <filter|explain|rebuild-index|index-status> ...",
     summary: "Read or follow request logs.",
     details: [
       "Default reads the recent ring. `history` pages the derived index with a resumable cursor; `get` reads one canonical row; `explain` is the route-decision view.",
@@ -554,7 +555,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   },
   {
     name: "storage",
-    usage: "ocx storage <report|cleanup|trash|policy> ...",
+    usage: "ocx storage <report|cleanup|trash|policy|ledger|codex-logs> ...",
     summary: "Storage report, archived-session cleanup, trash restore, and the cleanup policy.",
     details: [
       "A bare `ocx storage` prints the report, as it did when this was an alias of `observe storage`.",
@@ -649,7 +650,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   },
   {
     name: "claude",
-    usage: "ocx claude [claude args...]",
+    usage: "ocx claude [claude args...]; ocx claude <config|desktop|intercept|remote> ...",
     summary: "Launch Claude Code through the proxy, with native fallback when Claude routing is disabled.",
     details: [
       "Ensures the proxy is running, then execs `claude` with ANTHROPIC_BASE_URL/ANTHROPIC_AUTH_TOKEN,",
@@ -781,13 +782,15 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   },
   {
     name: "v2",
-    usage: "ocx v2 <status|on|off|mode <v1|default|v2>|keep-native-v1 <on|off>|threads <n>>",
+    usage: "ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|model-mode <model> <v1|v2|v2-plaintext|default>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>",
     summary: "Toggle the Codex multi_agent_v2 feature (multi-agent surface).",
     details: [
       "status                Show flag, multi-agent mode, and thread limit.",
       "on | off              Enable/disable multi_agent_v2 (catalog resyncs).",
       "mode <v1|default|v2>  Force all models to one surface, or respect upstream pins.",
       "keep-native-v1 <on|off>  Under mode v2, keep ChatGPT-native models on v1.",
+      "model-mode <model> <v1|v2|v2-plaintext|default>  Give one catalog model its own surface.",
+      "mode-hint <text|--clear>  Set or clear the custom multi-agent hint.",
       "threads <n>           Set max_concurrent_threads_per_session (integer >= 1).",
       "Flips preserve the active thread limit while moving between v1/v2 modes.",
     ],

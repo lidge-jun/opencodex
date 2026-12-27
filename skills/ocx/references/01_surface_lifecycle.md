@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 21.
+Declared capabilities: 22.
 
 ### `ocx skills list`
 
@@ -97,6 +97,20 @@ Drives no management route.
 
 - Exit 0 carries a trustworthy verdict (live or proven absent); exit 1 means the CLI could not resolve and a caller must refuse to guess — unknown liveness never reads as absent.
 - Built for embedding shells (desktop app): the liveness budgets stay owned by src/server/proxy-liveness.ts.
+
+### `ocx restart`
+
+Usage: `ocx restart`
+
+Request a graceful restart of the verified running proxy, preserving routing.
+
+State-changing: yes. JSON mode: `none`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/system/restart` |
+
+- Drains in-flight requests first. If no proxy is running, it uses the normal ocx ensure start policy instead and sends no request.
 
 ### `ocx capabilities`
 
