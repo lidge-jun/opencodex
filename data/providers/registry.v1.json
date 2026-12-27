@@ -150,7 +150,9 @@
       "requires": ["provider.id", "provider.label", "provider.adapter", "provider.baseUrl", "provider.authKind", "provider.allowBaseUrlOverride", "provider.featured", "provider.oauthId", "provider.oauthFamily", "provider.jawcodeBundle", "provider.note", "provider.models", "provider.modelContextWindows", "provider.modelInputModalities", "provider.modelReasoningEfforts", "provider.defaultMaxOutputTokens", "provider.modelMaxOutputTokens", "provider.defaultModel", "provider.fastWire", "provider.modelSupportsServiceTier", "provider.fastTierDescription", "provider.fastOptIn"],
       "evidence": ["0b5dda618e:src/providers/registry/entries-core.ts:625",
         "Codex omits max_output_tokens; the fallback 8192 truncates long answers.",
-        "Subscription /fast remains opt-in: it draws usage credits at 2x price."]
+        "Subscription /fast remains opt-in: it draws usage credits at 2x price.",
+        "Claude fast-mode eligibility, 2026-09-23, with the Fable 5.2 and Opus 5.6 updates from 2026-11-10 and 2026-12-22. https://platform.claude.com/docs/en/build-with-claude/fast-mode",
+        "https://platform.claude.com/docs/en/models/overview"]
     },
     {
       "id": "anthropic2", "label": "Anthropic · Pool 2", "adapter": "anthropic", "baseUrl": "https://api.anthropic.com", "authKind": "oauth",
@@ -167,7 +169,9 @@
       "requires": ["provider.id", "provider.label", "provider.adapter", "provider.baseUrl", "provider.authKind", "provider.allowBaseUrlOverride", "provider.featured", "provider.oauthId", "provider.oauthFamily", "provider.jawcodeBundle", "provider.note", "provider.models", "provider.modelContextWindows", "provider.modelInputModalities", "provider.modelReasoningEfforts", "provider.defaultMaxOutputTokens", "provider.modelMaxOutputTokens", "provider.defaultModel", "provider.fastWire", "provider.modelSupportsServiceTier", "provider.fastTierDescription", "provider.fastOptIn"],
       "evidence": ["0b5dda618e:src/providers/registry/entries-core.ts:626",
         "Codex omits max_output_tokens; the fallback 8192 truncates long answers.",
-        "Subscription /fast remains opt-in: it draws usage credits at 2x price."]
+        "Subscription /fast remains opt-in: it draws usage credits at 2x price.",
+        "Claude fast-mode eligibility, 2026-09-23, with the Fable 5.2 and Opus 5.6 updates from 2026-11-10 and 2026-12-22. https://platform.claude.com/docs/en/build-with-claude/fast-mode",
+        "https://platform.claude.com/docs/en/models/overview"]
     },
     {
       "id": "anthropic-apikey", "label": "Anthropic (API key)", "adapter": "anthropic", "baseUrl": "https://api.anthropic.com", "authKind": "key",
@@ -182,7 +186,9 @@
       "fastTierDescription": "Claude fast mode: faster output at 2x price; needs usage credits (subscription) or fast-mode access (API)",
       "fastOptIn": true,
       "requires": ["provider.id", "provider.label", "provider.adapter", "provider.baseUrl", "provider.authKind", "provider.featured", "provider.dashboardUrl", "provider.jawcodeBundle", "provider.extraMetadataAliases", "provider.note", "provider.models", "provider.liveModels", "provider.modelContextWindows", "provider.modelInputModalities", "provider.modelReasoningEfforts", "provider.defaultMaxOutputTokens", "provider.modelMaxOutputTokens", "provider.defaultModel", "provider.fastWire", "provider.modelSupportsServiceTier", "provider.fastTierDescription", "provider.fastOptIn"],
-      "evidence": ["0b5dda618e:src/providers/registry/entries-core.ts:627"]
+      "evidence": ["0b5dda618e:src/providers/registry/entries-core.ts:627",
+        "Claude fast-mode eligibility, 2026-09-23, with the Fable 5.2 and Opus 5.6 updates from 2026-11-10 and 2026-12-22. https://platform.claude.com/docs/en/build-with-claude/fast-mode",
+        "https://platform.claude.com/docs/en/models/overview"]
     },
     {
       "id": "kimi", "label": "Kimi", "adapter": "openai-chat", "baseUrl": "https://api.kimi.com/coding/v1", "authKind": "oauth", "modelSuffixBracketStrip": true,
@@ -365,7 +371,11 @@
       "autoToolChoiceOnlyModels": ["kimi-k2.7-code"], "preserveReasoningContentModels": ["glm-5.3", "glm-5.3-flex", "glm-5.3-flash", "glm-5.3-flash-flex", "deepseek-v4.1-flash", "deepseek-v4.1-flash-flex", "deepseek-v4.1-flash-speed", "nw-flash", "nw-flash-flex", "kimi-k3.1-pro", "kimi-k3.1-pro-flex", "nw-large", "nw-large-flex", "mimo-v2.6-pro", "mimo-v2.6-pro-flex", "qwen-3.8-27b", "qwen-3.8-27b-flex", "nw-small", "nw-small-flex", "qwen3.6-35b", "qwen3.6-35b-flex", "glm-5.3-short", "glm-5.2", "glm-5.2-short", "kimi-k2.6", "kimi-k2.7-code", "qwen3.5-397b"],
       "thinkingBudgetModels": ["qwen3.5-397b", "qwen3.6-35b", "qwen3.5-plus", "qwen3.6-plus", "qwen3.7-max", "qwen3.7-plus"],
       "requires": ["provider.id", "provider.label", "provider.adapter", "provider.baseUrl", "provider.authKind", "provider.dashboardUrl", "provider.defaultModel", "provider.modelDiscovery", "provider.models", "provider.modelContextWindows", "provider.modelMaxOutputTokens", "provider.modelInputModalities", "provider.modelReasoningEfforts", "provider.modelDefaultReasoningEfforts", "provider.noReasoningModels", "provider.noTemperatureModels", "provider.noTopPModels", "provider.noPenaltyModels", "provider.autoToolChoiceOnlyModels", "provider.preserveReasoningContentModels", "provider.thinkingBudgetModels"],
-      "evidence": ["0b5dda618e:src/providers/registry/entries-core.ts:1102"]
+      "evidence": ["0b5dda618e:src/providers/registry/entries-core.ts:1102",
+        "https://api.neuralwatt.com/v1/models",
+        "https://docs.neuralwatt.com/api/chat-completions",
+        "https://docs.neuralwatt.com/api/chat-completions#preserving-reasoning-across-turns",
+        "https://platform.kimi.ai/docs/guide/use-kimi-k2-thinking-model"]
     },
     {
       "id": "openrouter", "label": "OpenRouter", "adapter": "openai-chat", "baseUrl": "https://openrouter.ai/api/v1", "authKind": "key",
@@ -451,7 +461,8 @@
       "requires": ["provider.id", "provider.label", "provider.adapter", "provider.baseUrl", "provider.authKind", "provider.featured", "provider.dashboardUrl", "provider.defaultModel", "provider.models", "provider.modelContextWindows", "provider.modelInputModalities", "provider.modelReasoningEfforts", "provider.modelDefaultReasoningEfforts", "provider.modelReasoningEffortMap", "provider.jawcodeBundle", "provider.extraMetadataAliases"],
       "evidence": ["0b5dda618e:src/providers/registry/entries-core.ts:1257",
         "2026-07-10 Gemini API refresh: Tier-2 ai.google.dev evidence recorded in devlog/_plan/260710_provider_hardening/001_research_frontier.md.",
-        "2026-12-15 (ai.google.dev deprecations): gemini-4-argon is no longer offered in AI Studio and existing projects route it to gemini-4-carbon, so it leaves the picker; its metadata row stays so saved requests keep resolving. Gemini 3.5/3.7 Flash follow the same compatibility posture."]
+        "2026-12-15 (ai.google.dev deprecations): gemini-4-argon is no longer offered in AI Studio and existing projects route it to gemini-4-carbon, so it leaves the picker; its metadata row stays so saved requests keep resolving. Gemini 3.5/3.7 Flash follow the same compatibility posture.",
+        "Gemini 3.7 and 3.8 reject minimal. Gemini 4 Argon uses low, medium and high per ai.google.dev/gemini-api/docs/models/gemini-4-argon. Hydrogen was verified on Vertex AI in #8583 on 2026-11-13. Neon follows the Google Cloud Gemini thinking docs, 2026-11-18."]
     },
     {
       "id": "google-vertex", "label": "Google Vertex AI", "adapter": "google", "baseUrl": "https://aiplatform.googleapis.com", "authKind": "key",
@@ -463,7 +474,8 @@
       "modelDefaultReasoningEfforts": {"gemini-4-neon": "high", "gemini-4-hydrogen": "high", "gemini-helium": "high"}, "modelReasoningEffortMap": {"gemini-helium": {"minimal": "minimal"}},
       "requires": ["provider.id", "provider.label", "provider.adapter", "provider.baseUrl", "provider.authKind", "provider.dashboardUrl", "provider.defaultModel", "provider.googleMode", "provider.jawcodeBundle", "provider.extraMetadataAliases", "provider.modelDiscovery", "provider.modelContextWindows", "provider.modelInputModalities", "provider.modelReasoningEfforts", "provider.modelDefaultReasoningEfforts", "provider.modelReasoningEffortMap"],
       "evidence": ["0b5dda618e:src/providers/registry/entries-core.ts:1272",
-        "2026-07-10: defaultModel is frozen pending Vertex-specific Tier-2 evidence; Gemini API evidence from ai.google.dev does not establish Vertex publisher availability."]
+        "2026-07-10: defaultModel is frozen pending Vertex-specific Tier-2 evidence; Gemini API evidence from ai.google.dev does not establish Vertex publisher availability.",
+        "Gemini 3.7 and 3.8 reject minimal. Gemini 4 Argon uses low, medium and high per ai.google.dev/gemini-api/docs/models/gemini-4-argon. Hydrogen was verified on Vertex AI in #8583 on 2026-11-13. Neon follows the Google Cloud Gemini thinking docs, 2026-11-18."]
     },
     {
       "id": "google-antigravity", "alias": "agy", "label": "Google Antigravity", "adapter": "google", "baseUrl": "https://daily-cloudcode-pa.googleapis.com",
@@ -710,7 +722,9 @@
       "requires": ["provider.id", "provider.label", "provider.baseUrl", "provider.adapter", "provider.authKind", "provider.dashboardUrl", "provider.liveModels", "provider.preserveCustomDestination", "provider.parallelToolCalls", "provider.reasoningEfforts", "provider.modelDiscovery", "provider.note"],
       "evidence": ["0b5dda618e:src/providers/registry/entries-extended.ts:314",
         "The Chat Completions contract documents function calls but not universal parallel support.",
-        "Unknown catalog rows must not inherit Codex's full fallback reasoning ladder."]
+        "Unknown catalog rows must not inherit Codex's full fallback reasoning ladder.",
+        "https://docs.digitalocean.com/products/inference/details/models/",
+        "https://docs.digitalocean.com/reference/api/reference/serverless-inference/"]
     },
     {
       "id": "scaleway", "label": "Scaleway Generative APIs", "baseUrl": "https://api.scaleway.ai/v1", "adapter": "openai-chat", "authKind": "key",
@@ -720,7 +734,8 @@
       "requires": ["provider.id", "provider.label", "provider.baseUrl", "provider.adapter", "provider.authKind", "provider.dashboardUrl", "provider.liveModels", "provider.freeTier", "provider.preserveCustomDestination", "provider.parallelToolCalls", "provider.reasoningEfforts", "provider.modelInputModalities", "provider.modelDiscovery", "provider.note"],
       "evidence": ["0b5dda618e:src/providers/registry/entries-extended.ts:337",
         "Parallel support varies by model; avoid advertising it as a provider-wide capability.",
-        "The generic `/models` rows carry no trustworthy reasoning metadata."]
+        "The generic `/models` rows carry no trustworthy reasoning metadata.",
+        "https://www.scaleway.com/en/docs/generative-apis/reference-content/supported-models/"]
     },
     {
       "id": "featherless", "label": "Featherless AI", "baseUrl": "https://api.featherless.ai/v1", "adapter": "openai-chat", "authKind": "key",
@@ -799,7 +814,11 @@
       "foldDeveloperRoleToSystem": true, "note": "International default (api.moonshot.ai). China accounts: choose China (.cn) or Custom for api.moonshot.cn.",
       "requires": ["provider.id", "provider.label", "provider.baseUrl", "provider.adapter", "provider.authKind", "provider.allowBaseUrlOverride", "provider.baseUrlChoices", "provider.dashboardUrl", "provider.defaultModel", "provider.jawcodeBundle", "provider.models", "provider.modelContextWindows", "provider.modelInputModalities", "provider.noReasoningModels", "provider.modelReasoningEfforts", "provider.modelDefaultReasoningEfforts", "provider.modelReasoningEffortMap", "provider.noTemperatureModels", "provider.noTopPModels", "provider.noPenaltyModels", "provider.autoToolChoiceOnlyModels", "provider.preserveReasoningContentModels", "provider.foldDeveloperRoleToSystem", "provider.note"],
       "evidence": ["0b5dda618e:src/providers/registry/entries-extended.ts:503",
-        "api.moonshot.ai answers `400 Invalid request: role 'developer' is not allowed`. The translated route already folds when nothing is recorded, but the native /v1/chat/completions passthrough only folds on an explicit record, so record it here."]
+        "api.moonshot.ai answers `400 Invalid request: role 'developer' is not allowed`. The translated route already folds when nothing is recorded, but the native /v1/chat/completions passthrough only folds on an explicit record, so record it here.",
+        "https://platform.kimi.ai/docs/api/models-overview.md",
+        "https://platform.kimi.ai/docs/guide/kimi-k3-1-pro-quickstart.md",
+        "https://platform.kimi.ai/docs/models.md",
+        "https://platform.kimi.ai/docs/pricing/chat.md"]
     },
     {
       "id": "morph", "label": "Morph (Ultra plan)", "baseUrl": "https://api.morphllm.com/v1", "adapter": "openai-chat", "authKind": "key",
@@ -1048,7 +1067,13 @@
         "261020 strict schema rejected; json_object unverified. Omit rather than invent a fallback.",
         "Responses replay uses this provider-level flag, not the Chat-path model list above; measured live on this gateway (see the pin comment). The model list still covers a caller who opts back into Chat.",
         "The gateway accepts prompt_cache_key on every Token Plan chat model (probed 260902).",
-        "DashScope compatible-mode answers `400 developer is not one of ['system','assistant','user','tool','function']` (#5664, #8864). The native /v1/chat/completions passthrough folds only on an explicit record."]
+        "DashScope compatible-mode answers `400 developer is not one of ['system','assistant','user','tool','function']` (#5664, #8864). The native /v1/chat/completions passthrough folds only on an explicit record.",
+        "https://docs.qwencloud.com/api-reference/chat/openai-chat",
+        "https://github.com/oliver-mee/alibaba-token-plan-wiki",
+        "https://help.aliyun.com/en/model-studio/token-plan-personal-overview",
+        "https://help.aliyun.com/en/model-studio/token-plan-quickstart",
+        "https://www.alibabacloud.com/help/en/model-studio/qwen4-max",
+        "https://www.qianwenai.com/models/deepseek-v4.1-flash-1017"]
     },
     {
       "id": "alibaba-token-plan-intl", "label": "Alibaba Token Plan (International)", "baseUrl": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
@@ -1069,7 +1094,12 @@
       "evidence": ["0b5dda618e:src/providers/registry/entries-extended.ts:1000",
         "Same 260915 json_schema rejection probe as the Beijing entry.",
         "261020 strict schema rejected; json_object unverified. Omit rather than invent a fallback.",
-        "DashScope compatible-mode answers `400 developer is not one of ['system','assistant','user','tool','function']` (#5664, #8864). The native /v1/chat/completions passthrough folds only on an explicit record."]
+        "DashScope compatible-mode answers `400 developer is not one of ['system','assistant','user','tool','function']` (#5664, #8864). The native /v1/chat/completions passthrough folds only on an explicit record.",
+        "https://docs.qwencloud.com/api-reference/chat/openai-chat",
+        "https://github.com/oliver-mee/alibaba-token-plan-wiki",
+        "https://qwencloud.com/pricing/token-plan",
+        "https://www.alibabacloud.com/help/en/model-studio/token-plan-overview",
+        "https://www.qianwenai.com/models/deepseek-v4.1-flash-1017"]
     },
     {
       "id": "subq", "label": "SubQ (Subquadratic)", "adapter": "openai-responses", "baseUrl": "https://api.subq.ai/v1", "authKind": "key",
