@@ -9,7 +9,7 @@
 # already existed when its first job started.
 #
 # Environment: RELEASE_VERSION, NPM_DIST_TAG, GITHUB_REF, GITHUB_SHA, SOURCE_SHA (required); DRY_RUN, RESUME.
-# Reads the checkout's tags, `gh release view`, and `npm view`.
+# Reads the checkout's tags and source commit, `gh release view`, and `npm view`.
 # Every problem is reported before the script exits, so one run names all of them.
 set -euo pipefail
 
@@ -102,6 +102,11 @@ if [[ ( "$dry_run" == "true" || "$resume" == "true" ) && -n "$existing_tag_sha" 
 fi
 if ! git tag --list 'v*' | bun "$repo_root/scripts/version-line.ts" assert-releasable "$RELEASE_VERSION" ${allow:+"$allow"}; then
   fail "${RELEASE_VERSION} does not outrank the current tag set"
+fi
+
+# Imported crates. The source must not carry a patch that was pending when the previous stable release came out.
+if ! bun "$repo_root/scripts/family/release-gate.ts" --source "$SOURCE_SHA" --before "$RELEASE_VERSION"; then
+  fail "${SOURCE_SHA} did not pass the check of its patches for native/goat2"
 fi
 
 if (( problems > 0 )); then

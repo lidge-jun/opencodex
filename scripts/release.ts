@@ -6,6 +6,8 @@
  */
 import { join } from "node:path";
 import { commandInvocation } from "../src/lib/win-exec";
+import { Git } from "./family/git";
+import { newestStable, requireFreshPatches } from "./family/release-gate";
 
 export { compareVersions as compareReleaseVersions } from "./version-line";
 
@@ -53,6 +55,7 @@ interface ReleaseRun {
 }
 
 const githubRepo = `github.com/${releaseRepository}`;
+const releaseRemote = `https://github.com/${releaseRepository}.git`;
 const runUrlPrefix = `https://github.com/${releaseRepository}/actions/runs/`;
 
 function runIdFromDispatch(output: string): number {
@@ -114,6 +117,19 @@ async function watchLatest(): Promise<void> {
   await watchRun(run.databaseId);
 }
 
+/**
+ * The gate release.yml repeats (scripts/family/release-gate.ts), so that a refusal needs no workflow run.
+ * It asks the release repository for the source and its tags. Neither call changes a ref or tag here.
+ */
+async function refuseStalePatches(sourceSha: string): Promise<void> {
+  const root = join(import.meta.dir, "..");
+  const noPrompt = { GIT_TERMINAL_PROMPT: "0" };
+  await command(["git", "-C", root, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", releaseRemote, sourceSha], "Release source fetch", noPrompt);
+  const listed = await command(["git", "-C", root, "ls-remote", "--tags", "--refs", releaseRemote, "refs/tags/v*"], "Release tag lookup", noPrompt);
+  const tags = listed.split("\n").map(line => /^[0-9a-f]{40}\trefs\/tags\/(\S+)$/.exec(line.trim())?.[1] ?? "");
+  console.log(`Imported crates: ${requireFreshPatches(Git.checkout(root), sourceSha, newestStable(tags))}.`);
+}
+
 async function main(args: string[]): Promise<void> {
   const [channel, ...options] = args;
   if (channel === "watch" && options.length === 0) { await watchLatest(); return; }
@@ -144,6 +160,7 @@ async function main(args: string[]): Promise<void> {
     throw new Error("Evidence resolver returned an invalid source or CI run identity");
   }
   console.log(`Selected source ${evidence.sourceSha} from CI run ${evidence.ciRunId}; ${publish ? "publication requested" : "dry run"}.`);
+  await refuseStalePatches(evidence.sourceSha);
   const workflowIdText = await command(["gh", "api", `repos/${releaseRepository}/actions/workflows/release.yml`, "--hostname", "github.com", "--jq", ".id"], "Release workflow identity lookup");
   const workflowId = Number(workflowIdText);
   if (!/^[1-9][0-9]*$/.test(workflowIdText) || !Number.isSafeInteger(workflowId)) throw new Error("Invalid release workflow identity");

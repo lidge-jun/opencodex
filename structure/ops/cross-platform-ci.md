@@ -97,6 +97,12 @@ pending patch that is older than the last stable release. `native/BUILDING.md` d
 (`gh workflow run rust-crates.yml --ref dev`) checks every crate on Linux, macOS and Windows. Run it after a
 batch that changed `native/`, because `lane=all` does not include it. It is not release evidence.
 
+A release is refused while its source carries a patch of `native/goat2` that was already pending when the
+previous stable release came out. `scripts/family/release-gate.ts` decides that from the source commit and the
+release tags below the version. The `preflight` job runs it before packaging and `publish` runs it again, with
+the code of the workflow revision. `scripts/release.ts` makes the same check before it dispatches.
+`tests/ci-workflows/family-release-gate.test.ts` covers it.
+
 The npm package contains the source of `ocx-child` and the remote-workspace helper. The `packaged rust
 sources` job of the same workflow runs `tests/ci-workflows/package-native-sources.test.ts` for any change under
 `native/`: Cargo has to resolve and compile both crates offline from the packed files alone. A new path

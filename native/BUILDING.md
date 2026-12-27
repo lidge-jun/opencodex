@@ -74,9 +74,9 @@ folder need a clone of the upstream repository outside this checkout:
   A crate the npm package needs also goes into the `files` list of `package.json`.
 - An edit starts as an uncommitted change of imported files and nothing else. `family:export` writes it to
   `patches/`. Send the patch upstream with `git apply`. The next `family:import` removes it once upstream has
-  the change. A patch that is older than the last stable release fails the check wherever that release is known:
-  in a clone with release tags, with `--last-stable <version>`, and in a manual run of `rust-crates.yml`. A
-  pull request has no tags and does not check the age, and the release scripts do not run the check.
+  the change. A release is refused while a patch is older than the previous stable release. `family:check` says
+  so earlier wherever that release is known: in a clone with release tags, with `--last-stable <version>`, and
+  in a manual run of `rust-crates.yml`. A pull request has no tags and does not check the age.
 - `family:import` stops when a patch conflicts and changes nothing.
 - Test data there contains made-up keys. `privacy-allow.json` holds their hashes, each for one file. A new
   value fails `bun run privacy:scan`. Look at it, then repeat the command with `--accept-privacy-values`.

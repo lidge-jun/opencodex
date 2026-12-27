@@ -36175,6 +36175,11 @@
 1	watch command locates the latest dev release without dispatching
 1	watches the dispatched run when dev advances before dispatch
 1	watches the returned ID when an unrelated earlier run is also listed
+# dev release helper: patches of imported crates
+1	a failed lookup stops it, and git's error text stays private
+1	a patch of the current release line does not
+1	a patch older than the last stable release stops it before the dispatch
+1	it asks the release repository about the selected source and changes no ref here
 # dev version bump rule
 1	a malformed version is refused rather than guessed at
 1	a missing or unlocatable desktop source fails with nothing written
@@ -57146,6 +57151,7 @@
 1	does not require a dev pre-move and uses source rather than workflow SHA for tags
 1	passes a release every check can already approve
 1	refuses a resume with nothing on npm to resume from
+1	refuses a source whose patch of an imported crate outlived a stable release
 1	refuses a version npm already has unless the run is a dry run
 1	refuses an exact tag at a different source even when it matches the workflow SHA
 1	refuses an existing GitHub release outside the resume path
@@ -60934,6 +60940,11 @@
 1	a rejected parameter is not a refused prompt
 1	each of the four keeps the decision its remedy implies
 1	rate limit, quota exhaustion, policy refusal and ciphertext refusal never collapse
+# the gate
+1	a patch passes until the next stable release is out
+1	a source without imported crates or without patches passes, whatever the tags say
+1	an environment variable does not change the answer
+1	what cannot be read is a refusal
 # the gate fails for the reason it names
 14	%s
 1	a common word outside endpoint modules is ignored
@@ -61217,6 +61228,8 @@
 1	records the way back when both renames fail
 1	reports a double fault even when its marker cannot be written
 1	restores the previous tree and leaves nothing behind
+# the previous stable release
+1	is the newest stable tag below the release
 # the privacy scan selection
 1	no job or step still reads a privacy filter output
 1	runs exactly one scanner for every event and ci scope
@@ -61301,6 +61314,11 @@
 1	leaves the publish-time ordering gate in place as the final check
 1	runs after dispatch validation with read-only permissions
 1	runs the preflight script with dispatch inputs passed through env
+# the release workflow
+1	the preflight script runs the gate before packaging
+1	the publish job repeats it with fresh tags before npm publish
+1	the publish step, executed, refuses a tag that arrived while the run packaged
+1	the script runs from any folder and fails with a message
 # the replant staging script verifies before it executes
 1	a home under a directory another user can write, or a symlinked home, is refused
 1	a staged build runs only with the expected digest, with exactly the replant arguments, and never stays behind

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { addCrates } from "../../scripts/family/add";
 import type { Lockfile } from "../../scripts/family/assemble";
-import { FAMILY_DIR } from "../../scripts/family/lock";
+import { FAMILY_DIR, serializeLock, sha256 } from "../../scripts/family/lock";
 import { fixtureGit, type GitRunner } from "./git-fixture";
 import { removeTreeWithRetry } from "./remove-tree";
 
@@ -95,4 +95,13 @@ export class FamilyFixture {
   state(): string {
     return [this.git("rev-parse", "HEAD"), this.git("write-tree"), this.git("status", "--porcelain=v1", "--untracked-files=all")].join("|");
   }
+}
+
+/** The least a native/goat2 with one pending patch needs for the release gate. */
+export function pendingFamily(since: string): { lock: string; patch: string } {
+  const patch = "patch\n";
+  return { patch, lock: serializeLock({
+    format: 1, upstream: { repository: "https://example.test/x", branch: "x", commit: "2".repeat(40) }, trees: [], files: [], local: [], provenance: { path: "docs/PROVENANCE.md", sha: "1".repeat(40) },
+    workspace: { resolver: "3", package: {}, dependencies: {}, lints: {} }, pending: [{ patch: "0001-x.patch", sha256: sha256(patch), title: "x", since }],
+  }) };
 }
