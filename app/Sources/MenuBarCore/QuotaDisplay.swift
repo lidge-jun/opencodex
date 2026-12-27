@@ -24,7 +24,8 @@ public enum QuotaDisplay: String, Equatable, Sendable {
     }
 
     /// Whole percent left, or nil for an absent reading: a missing value is never "100% left".
-    /// The consumed share is floored first, so the two displays of one reading add up to 100.
+    /// The consumed share is floored first, so the number stays on the same side of a warning
+    /// threshold as the color.
     public static func percentLeft(used: Double?) -> Int? {
         guard let used = measured(used) else { return nil }
         return used >= exhaustedPercent ? 0 : 100 - Int(used.rounded(.down))

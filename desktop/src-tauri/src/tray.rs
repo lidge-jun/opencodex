@@ -515,7 +515,11 @@ fn limiting_quota<'a>(value: &'a Value, settings: &Value) -> Option<(&'a str, f6
         }
         // Like MenuBarCore's `normalized()`: a provider's most-used window is the one that
         // stops work, so the title takes that per provider and then the highest across providers.
-        if let Some(pressure) = windows.into_iter().reduce(f64::max) {
+        // An invalid reading is unknown, as in `widget.rs`; it must not read as "100% left".
+        let measured = windows
+            .into_iter()
+            .filter(|value| value.is_finite() && *value >= 0.0);
+        if let Some(pressure) = measured.reduce(f64::max) {
             if limiting.is_none_or(|(_, highest)| pressure > highest) {
                 limiting = Some((provider, pressure));
             }
@@ -659,6 +663,8 @@ mod tests {
         // No reading is unknown, never "100% left".
         let missing = json!({"reports":[{"provider":"openai","quota":{"weeklyPercent":null}}]});
         assert_eq!(render_title(&quota, &json!({}), &missing), Some("—".into()));
+        let invalid = json!({"reports":[{"provider":"openai","quota":{"weeklyPercent":-1}}]});
+        assert_eq!(render_title(&quota, &json!({}), &invalid), Some("—".into()));
         // A template's placeholder keeps the consumed share its surrounding text describes.
         let template = json!({"settings":{"menuBarTemplate":"{quotaPercent} used"}});
         assert_eq!(
