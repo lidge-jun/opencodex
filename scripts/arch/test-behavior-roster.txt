@@ -49488,6 +49488,74 @@
 1	%s
 1	account flags use underscores and come before the subcommand
 1	each model spends from its family's group
+# parity harness imports
+6	%s is refused as a form and as a path
+16	%s is reported
+1	an engine import behind another harness file is reported
+1	the schemas and the loader reach nothing outside the harness
+# parity harness: a suite
+1	a ledger entry must fit its cases
+1	a record must fit its case
+1	a suite needs a case and a valid clock
+1	records can have their own directory, and errors name them apart from the other files
+# parity harness: duplicate ids
+1	a suite rejects one id used by two kinds
+1	cases, vectors, records and ledger entries reject an id used twice
+# parity harness: ledger rules
+1	a decision belongs to an intentional change, and to nothing else
+1	a pending Rust entry needs a date, and every other class takes a date or a phase
+1	a side can be empty text
+1	a side is a pattern for one whole string, so it cannot excuse a lost field or an object
+1	a whole body is refused behind an index too
+1	an entry cannot be dated in the future, whatever the author's time zone
+1	an entry names one place that may differ
+1	an entry without an expiry is rejected
+1	an expired entry fails the load, after its last UTC day or its last phase
+1	an expired entry is reported even when another file is invalid
+1	names chosen by an author and single fields are not mistaken for protected places
+1	only one entry may cover a place in a case
+12	the expiry %p is rejected
+# parity harness: one bad value per rule
+1	a case needs a step
+1	a clock can only be moved when it is controlled
+1	a reply that names no credential answers any of them
+1	a snapshot is not a request that a step can wait for
+1	a time zone can be any exact name
+1	cases
+1	every gate in a reply is released, and only those
+1	ledger entries
+1	records
+1	text that explains something is not blank
+1	vectors
+# parity harness: referenced files
+1	a directory that cannot be listed is reported at the field
+1	a directory, a wrong spelling and a path that leaves the root are rejected
+1	a link out of the root is rejected
+1	a missing file is rejected wherever it is named
+1	artifact discovery is sorted and refuses a missing or empty directory
+# parity harness: unknown and missing fields
+1	JSON that serde_json reads differently is rejected
+1	a __proto__ key is rejected instead of being dropped
+1	a missing field is named
+1	a repeated key is rejected, however it is spelled
+1	an unknown field is rejected in every object of every variant
+1	broken JSON, broken UTF-8 and an unreadable artifact name the file
+# parity harness: valid artifacts
+1	a case can use every step kind and optional field
+1	a case keeps every field and lists its files in order
+1	a ledger entry keeps every field
+1	a record keeps every event and raw bytes that are not UTF-8
+1	a suite loads all four kinds, in path order whatever the input order
+1	a vector keeps every field
+# parity harness: whole records
+1	a record starts with run.start, ends with run.end and has each once
+1	a response that sent no byte has no byte times
+1	a run that did not complete says why
+1	an empty, cut off or broken file is rejected at its line
+1	attempts count from 1 for each upstream, and each request ends once
+1	the events of one response cannot contradict each other
+1	the first read of a step starts at offset 0
+1	what an engine did wrong is recorded, not refused
 # parity report routing digest
 1	the five-key report is unchanged; a sixth routing key is accepted on its own or beside route intent
 1	the kept digest is read only through appliedRouting; get() keeps today's shape
