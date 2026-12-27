@@ -23,12 +23,14 @@ import { takeProviderEditSettings } from "./provider-settings";
 import { printProviderReceipt, runProviderAction } from "./provider-result";
 import { redactSecretArgs } from "./secret-args";
 import { providerQuotaLine } from "./account-extended";
+import { openAiPrepaidBalanceLine } from "./openai-prepaid-balance-line";
 import { pinSponsorRows } from "../providers/sponsor-order";
 import type { ProviderQuotaReportDto } from "./account-api";
 
 interface ProviderQuotasDto {
   generatedAt?: number;
   reports?: ProviderQuotaReportDto[];
+  openaiPrepaidBalance?: unknown;
 }
 
 interface QuotaResetEventDto {
@@ -283,10 +285,10 @@ async function quota(argv: string[], deps: RuntimeApiDeps): Promise<void> {
   // collapsed the whole report to a count and made the command useless for its stated purpose
   // (#2565). Render one line per report with the same formatter `ocx account refresh` uses.
   const reports = Array.isArray(result?.reports) ? result.reports : [];
-  const lines = reports.length > 0
-    ? reports.map(report => providerQuotaLine(report.provider, report))
-    : ["no quota reports available"];
-  printData(result, wantsJson, lines);
+  const lines = reports.map(report => providerQuotaLine(report.provider, report));
+  const balance = openAiPrepaidBalanceLine(result?.openaiPrepaidBalance);
+  if (balance) lines.push(balance);
+  printData(result, wantsJson, lines.length > 0 ? lines : ["no quota reports available"]);
 }
 
 

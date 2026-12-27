@@ -10,6 +10,7 @@ import {
   type UnifiedQuotaDisplayMode,
 } from "../../quota/unified-model";
 import { useQuotaClock } from "../../quota/use-quota-clock";
+import { OpenAiPrepaidBalance } from "./OpenAiPrepaidBalance";
 import { QuotaBarRow } from "./QuotaBarRow";
 import { QuotaRefreshControl } from "./QuotaRefreshControl";
 import { QuotaStatusPill, type QuotaStatusPillVariant } from "./QuotaStatusPill";
@@ -109,6 +110,8 @@ export function UnifiedQuotaCard({
   const prepaid = ext?.openaiPrepaidBalance;
   const grokCredits = ext?.grokCredits;
   const museMsp = ext?.museMsp;
+  // A prepaid balance is not a usage window, so without windows there is no severity to report.
+  const balanceOnly = prepaid !== undefined && visibleWindows.length === 0;
 
   return (
     <section
@@ -121,7 +124,7 @@ export function UnifiedQuotaCard({
         <div className="uq-card-identity">
           <h3 className="uq-card-title">{provider.label}</h3>
           {planBadge && <span className="badge badge-green">{planBadge}</span>}
-          <QuotaStatusPill status={status} />
+          {!(balanceOnly && status === "unknown") && <QuotaStatusPill status={status} />}
           {ticketBadge && <ResetTicketBadge {...ticketBadge} />}
         </div>
         <div className="uq-card-actions">
@@ -173,7 +176,7 @@ export function UnifiedQuotaCard({
             />
           ))}
         </div>
-      ) : (
+      ) : balanceOnly ? null : (
         <p className="uq-empty">{copy("noQuotaData")}</p>
       )}
 
@@ -208,15 +211,7 @@ export function UnifiedQuotaCard({
         </div>
       )}
 
-      {prepaid && (
-        <div className="uq-ext-section" data-quota-ext="openai-prepaid">
-          <div className="uq-ext-kv">
-            <span>{copy("extOpenAiPrepaid")}</span>
-            <strong>{prepaid.unlimited ? copy("creditsUnlimited") : formatUsdBalance(prepaid.remaining, locale)}</strong>
-          </div>
-          {slots?.openaiPrepaid}
-        </div>
-      )}
+      {prepaid && <OpenAiPrepaidBalance balance={prepaid} now={now}>{slots?.openaiPrepaid}</OpenAiPrepaidBalance>}
 
       {grokCredits && (
         <div className="uq-ext-section" data-quota-ext="grok-credits">

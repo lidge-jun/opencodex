@@ -626,6 +626,8 @@ Each provider has `windows[]`, `accounts[]` and optional `creditsUsd` and `circu
 `label`, `usedPercent`, `remainingPercent` and `resetAt` in epoch milliseconds. A missing percentage is unknown,
 not zero. Compare `updatedAt` before trusting a value: after `--refresh` a provider report can be newer than the
 reading of its active account. Ignore windows with `notInEffect` when judging whether an account can serve.
+`openai-apikey` can carry `extensions.openaiPrepaidBalance`. With `status: "unavailable"` it has a `reason` and no
+amount, so report the balance as unknown and give the user its `billingUrl`.
 
 ## Workflow budget
 

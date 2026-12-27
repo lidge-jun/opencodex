@@ -134,7 +134,7 @@
     "path": "unified-quota.md",
     "tier": 5,
     "title": "Unified Quota Projection And Shared UI",
-    "scope": "The GET /api/unified-quotas projection (ocx.unified-quotas/1), server-side Meta Muse 429 observation, shared frontend quota model/clock/cadence, and unified component family.",
+    "scope": "The GET /api/unified-quotas projection (ocx.unified-quotas/1), server-side Meta Muse 429 observation, OpenAI API prepaid balance state, shared frontend quota model/clock/cadence, and unified component family.",
     "documents": [
       "src/providers/quota-unified/",
       "src/server/management/",

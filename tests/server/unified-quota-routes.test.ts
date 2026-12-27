@@ -76,8 +76,9 @@ describe("GET /api/unified-quotas management route", () => {
       providers: Array<{ provider: string; extensions?: { grokCredits?: { remaining: number } } }>;
     };
     expect(body.schema).toBe(UNIFIED_QUOTA_SCHEMA);
-    expect(body.providers.map(p => p.provider)).toEqual(["xai"]);
-    expect(body.providers[0]?.extensions?.grokCredits?.remaining).toBe(28);
+    // openai-apikey has no report, but its prepaid balance state is still worth a row (#10201).
+    expect(body.providers.map(p => p.provider)).toEqual(["openai-apikey", "xai"]);
+    expect(body.providers[1]?.extensions?.grokCredits?.remaining).toBe(28);
   });
 
   test("honors ?provider=<name> query filter and returns empty list for unknown provider", async () => {
