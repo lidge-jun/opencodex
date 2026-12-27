@@ -830,7 +830,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
               reason: applied.reason,
               path: applied.path,
               ...(applied.diagnostic ? { diagnostic: applied.diagnostic } : {}),
-            }, applied.reason === "foreign_env" || applied.reason === "intercept_disabled" ? 409 : 500);
+            }, applied.reason === "foreign_env" || applied.reason === "intercept_disabled" || applied.reason === "client_writers_disabled" ? 409 : 500);
           }
           appliedMode = "first-party"; appliedPath = applied.path;
           let gatewayRemoved = false;
@@ -1453,7 +1453,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
             ? { cliFirstParty: false, warnings: ["settings_residual"] } : {}),
           ...(body.cliFirstParty && !settingsRestored
             ? { warnings: ["settings_rollback_incomplete"] } : {}) },
-          code === "intercept_disabled" || code === "foreign_env" ? 409 : 500);
+          code === "intercept_disabled" || code === "foreign_env" || code === "client_writers_disabled" ? 409 : 500);
       }
       const finalDesired = firstPartyDesired(config, observeClaudeDesktopMode(config));
       const residual = !finalDesired.desktop && !finalDesired.cli

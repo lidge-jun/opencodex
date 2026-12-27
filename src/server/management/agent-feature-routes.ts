@@ -4,6 +4,7 @@
  * `/api/v2` and the default-mode request-user-input flag. Other agent
  * settings stay in agent-settings-routes.ts.
  */
+import { clientWriteRefusal } from "../../features/kill-switches";
 import { dirname } from "node:path";
 import { beginCodexCliSelectionParentWriteAsync, withCodexCliSelectionParentWriteAsync,
   CodexCliSelectionMutationBusyError, type CodexCliSelectionAsyncParentWrite } from "../../codex/cli-update-selection-gate";
@@ -239,6 +240,11 @@ if (url.pathname === "/api/v2" && req.method === "PUT") {
    */
   const needsCodexConfigWrites = initialPlan.requestedFlag !== undefined || wantsThreads
     || wantsAgentsEnabled || wantsMaxDepth || wantsSubagentInstructions || wantsModeHintText;
+  // Checked before the first write, so a refusal leaves both configs as they were. null removes a key, which stays allowed.
+  const off = initialPlan.requestedFlag !== undefined || wantsThreads || (wantsAgentsEnabled && body.agentsEnabled !== null)
+    || (wantsMaxDepth && body.agentsMaxDepth !== null) || (wantsSubagentInstructions && body.subagentDeveloperInstructions !== null)
+    || (wantsModeHintText && body.multiAgentModeHintText !== null) ? clientWriteRefusal() : null;
+  if (off) return jsonResponse({ error: off, code: "client_writers_disabled", retryable: false }, 409);
   if (needsCodexConfigWrites && codexHomeIsAbsent(dirname(activeCodexConfigPath()))) {
     return jsonResponse({ error: `config.toml not readable at ${activeCodexConfigPath()}` }, 502);
   }
@@ -408,6 +414,8 @@ if (url.pathname === "/api/codex-auth/features/default-mode-request-user-input" 
   }
   const body = parsedBody as { enabled?: unknown };
   if (typeof body.enabled !== "boolean") return jsonResponse({ error: "body.enabled must be a boolean" }, 400);
+  const off = clientWriteRefusal();
+  if (off) return jsonResponse({ error: off, code: "client_writers_disabled", retryable: false }, 409);
   const { isDefaultModeRequestUserInputEnabled, DEFAULT_MODE_REQUEST_USER_INPUT_FEATURE_KEY, activeCodexConfigPath } = await import("../../codex/features");
   const selectionWrite = await beginCodexCliSelectionParentWriteAsync({ signal: req.signal });
   if (!selectionWrite.entered) return jsonResponse({ error: "codex_cli_selection_busy", retryable: true }, 503);

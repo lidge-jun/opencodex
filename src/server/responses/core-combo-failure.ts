@@ -4,6 +4,7 @@ import { attributeFinalRequest } from "../request-log-failure-attribution";
 import { carryLocalFailureState, recordUpstreamProviderErrorDetail, recordUpstreamValidationDetail, type FailureDetail } from "../request-log-failure-detail";
 import { carryPolicyCandidateRefusal } from "./policy-request-scope";
 import { comboFailureEvidence, carryProxyError, carryProxyErrorContext, carryProxyErrorPresentation, isProxyError, isProxyQuotaExhaustion, proxyErrorPresentation } from "../../lib/client-error-body";
+import { FEATURE_DISABLED_CODE } from "../../features/provider-kill-switch";
 import { carryWorkflowRefusal } from "../workflow-refusal";
 import {
   codexAccountModelRefusal,
@@ -505,6 +506,7 @@ export async function consumeComboFailure(
   const serverError = response.status >= 500 && response.status < 600;
   // A local key-scope refusal is already the client's answer: rebuilding it as an upstream_error
   // would hide the stable model_not_allowed_for_key type clients branch on.
+  // A provider turned off by its kill switch is also answered here, not upstream.
   let scopeRefusalBody: string | undefined;
   let verifiedPlanRefusal = false;
   try {
@@ -598,7 +600,8 @@ export async function consumeComboFailure(
           response.status, normalized.completeMessage ?? normalized.message ?? "", normalized.code ?? normalized.type,
         )) || undefined;
       }
-      if (response.status === 403 && proxyErrorPresentation(response) === "scope" && upstreamType === MODEL_NOT_ALLOWED_FOR_KEY) {
+      if (response.status === 403 && ((proxyErrorPresentation(response) === "scope" && upstreamType === MODEL_NOT_ALLOWED_FOR_KEY)
+        || (isProxyError(response) && upstreamCode === FEATURE_DISABLED_CODE))) {
         scopeRefusalBody = body.text;
       }
     }

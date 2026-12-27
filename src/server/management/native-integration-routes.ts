@@ -65,6 +65,7 @@ import { getConfigDir } from "../../config/paths";
 import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge, readManagementJsonObject } from "./body";
 import { managementInferencePort, type ManagementContext } from "./context";
+import { clientWriteRefusal } from "../../features/kill-switches";
 
 export type NativeIntegrationClientId = "claude" | "grok" | "codex" | "claude-desktop";
 
@@ -307,6 +308,9 @@ async function commitNativeDecision(
   ctx: NativeDecisionContext, clientId: NativeIntegrationClientId, enabled: boolean,
   persist: () => boolean | Response,
 ): Promise<Response | null> {
+  // Claude's switch is OpenCodex's own. The others are saved in order to write a client file next.
+  const off = enabled && clientId !== "claude" ? clientWriteRefusal() : null;
+  if (off) return refusal(409, clientId, "write_failed", off);
   let published = false;
   try {
     return await settleConfigRoot(configRoot(), () => withConfigMutationLockSync(() => {
@@ -728,12 +732,14 @@ async function handleGrokToggle(ctx: NativeDecisionContext): Promise<Response> {
 }
 
 export function firstPartyRefusalMessage(
-  reason: "intercept_disabled" | "ca_unavailable" | "unreadable" | "foreign_env",
+  reason: "intercept_disabled" | "ca_unavailable" | "unreadable" | "foreign_env" | "client_writers_disabled",
   path: string,
 ): string {
   switch (reason) {
     case "intercept_disabled":
       return "First-party mode needs the Claude intercept proxy, which is off in this configuration (claudeCode.intercept.enabled / client role). Use gateway mode instead.";
+    case "client_writers_disabled":
+      return clientWriteRefusal() ?? "Writing client configs was turned off (client-writers), so nothing was changed.";
     case "ca_unavailable":
       return `The local intercept certificate could not be created (${path}).`;
     case "unreadable":

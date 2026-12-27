@@ -19,6 +19,7 @@ const DOMAINS: Record<string, readonly string[]> = {
   "codex-integration": [],
   config: [],
   "e2e-style": [],
+  features: [],
   gui: [],
   images: [],
   integrations: [],

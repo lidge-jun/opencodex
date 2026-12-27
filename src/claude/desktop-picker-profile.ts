@@ -24,6 +24,7 @@ import {
   type Desktop3pMetadata,
   type Desktop3pMetadataEntry,
 } from "./desktop-3p-library";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 // Keep a module-local rollback writer. Tests and callers may replace the public config writer to
 // inject a forward-write failure; rollback must still be able to restore the prior bytes.
@@ -132,7 +133,7 @@ export function pickerEgressUrl(proxyPort: number): string {
 
 type ApplyPickerProfileResult =
   | { ok: true; changed: boolean; path: string }
-  | { ok: false; reason: "gateway_selected" | "foreign_unreadable" | "write_failed" };
+  | { ok: false; reason: "gateway_selected" | "foreign_unreadable" | "write_failed" | "client_writers_disabled" };
 type RemovePickerProfileResult = { ok: true; changed: boolean } | { ok: false; reason: string; residualPaths?: string[] };
 
 /**
@@ -141,6 +142,7 @@ type RemovePickerProfileResult = { ok: true; changed: boolean } | { ok: false; r
  * interleave a gateway or catalog write with the selection.
  */
 export function applyDesktopPickerProfile(options: { proxyPort: number } & DesktopPickerProfileOptions): ApplyPickerProfileResult {
+  if (clientWriteRefusal() !== null) return { ok: false, reason: "client_writers_disabled" };
   try {
     return withClientLifecycleSync(() => withConfigMutationLockSync(() => applyDesktopPickerProfileLocked(options)));
   } catch {

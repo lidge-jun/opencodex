@@ -12,6 +12,7 @@ export type CodexAppServerUsageFailureCode =
   | "needs_login"
   | "unsupported_auth_mode"
   | "binary_missing"
+  | "feature_disabled"
   | "timeout"
   | "protocol_error"
   | "unavailable";

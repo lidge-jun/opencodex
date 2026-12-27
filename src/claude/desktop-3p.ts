@@ -9,6 +9,7 @@ import {
   readOptionalDesktopLibraryBytes, assertDesktopLibraryTextSize, serializeDesktopLibraryJson,
   type Desktop3pConfigLibraryOptions, type Desktop3pMetadata, type Desktop3pMetadataEntry,
 } from "./desktop-3p-library";
+import { clientWriteRefusal } from "../features/kill-switches";
 export { resolveDesktop3pConfigLibraryPath, type Desktop3pConfigLibraryOptions } from "./desktop-3p-library";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, lstatSync, unlinkSync, writeFileSync } from "node:fs";
@@ -785,6 +786,7 @@ export function writeDesktop3pConfig(
   refreshOnly?: { appliedFingerprint: string; admit: () => boolean },
   lifecycleHeld?: ClientLifecycleHeld,
 ): { written: boolean; path: string; reason?: string; fingerprint?: string } {
+  if (clientWriteRefusal() !== null) return { written: false, path: resolveDesktop3pConfigLibraryPath(), reason: "client_writers_disabled" };
   try {
     const write = () => withConfigMutationLockSync(() => {
       const connection = readClientConnectionState();

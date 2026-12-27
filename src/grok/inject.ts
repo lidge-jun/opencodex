@@ -10,6 +10,7 @@ import {
   grokReasoningEffortOption,
   sanitizeGrokReasoningEfforts,
 } from "./effort";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 export interface GrokInjectModel {
   id: string;
@@ -24,7 +25,7 @@ export interface GrokInjectResult {
   ok: boolean;
   changed: boolean;
   message: string;
-  skippedReason?: "no-grok-home" | "orphaned-marker" | "non-loopback" | "refresh-only" | "locked" | "unsafe";
+  skippedReason?: "no-grok-home" | "orphaned-marker" | "non-loopback" | "refresh-only" | "locked" | "unsafe" | "client-writers";
   retryable?: boolean;
 }
 
@@ -1130,6 +1131,8 @@ export function injectGrokConfig(
     comboPublicModelIds?: ReadonlySet<string>;
   } = {},
 ): GrokInjectResult {
+  const off = clientWriteRefusal();
+  if (off) return { ok: false, changed: false, message: off, skippedReason: "client-writers" };
   const grokHome = resolveGrokHome(opts.grokHome);
   if (!isDirectory(grokHome)) {
     return {

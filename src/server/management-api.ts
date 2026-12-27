@@ -237,6 +237,13 @@ async function handleTelemetryRoutesOnDemand(ctx: ManagementContext): Promise<Re
   return handleTelemetryRoutes(ctx);
 }
 
+/** Lazy: feature kill switches. */
+async function handleFeatureSafetyRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/feature-safety")) return null;
+  const { handleFeatureSafetyRoutes } = await import("./management/feature-safety-routes");
+  return handleFeatureSafetyRoutes(ctx);
+}
+
 /** Lazy: Antigravity CLI named-account listing, selection, login launch and removal. */
 async function handleAgyAccountRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
   if (!pathInManagementNamespace(ctx.url.pathname, "/api/antigravity-acp/accounts", false)) return null;
@@ -463,6 +470,7 @@ export async function handleManagementAPI(
     ??     (await routes.handleSystemRoutes(ctx))
     ??     (await handleLabRoutesOnDemand(ctx))
       ?? (await handleTelemetryRoutesOnDemand(ctx))
+      ?? (await handleFeatureSafetyRoutesOnDemand(ctx))
       ?? (await routes.handleUsageTimelineRoutes(ctx))
       ?? (await routes.handleCompanionRoutes(ctx))
       ?? (await routes.handleSidebarRoutes(ctx));

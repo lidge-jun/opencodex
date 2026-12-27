@@ -7,6 +7,7 @@ import { AGY_CONNECTOR } from "./agy";
 import { ANTIGRAVITY_CONNECTOR } from "./antigravity";
 import { GATEWAY_PLACEHOLDER_KEY, clientRefusal, hasStash, removeEmptyStashDirectory } from "./io";
 import type { GatewayClientConnector, GatewayClientContext, GatewayClientId, GatewayClientResult, GatewayClientStatus, GatewayTarget } from "./types";
+import { clientWriteRefusal } from "../../features/kill-switches";
 
 export type * from "./types";
 export { GATEWAY_PLACEHOLDER_KEY } from "./io";
@@ -68,7 +69,8 @@ export function disconnectRecordedGatewayClients(ctx: GatewayClientContext, held
 export function connectGatewayClient(id: GatewayClientId, ctx: GatewayClientContext, config: Pick<OcxConfig, "hostname" | "unauthenticatedLoopbackListener">, port: number, model?: string): GatewayActionOutcome {
   const resolved = resolveGatewayTarget(config, port, model);
   if (!resolved.ok) return { ok: false, id, action: "connect", code: resolved.code, message: resolved.message };
-  const result = withGatewayLifecycle(ctx, () => GATEWAY_CLIENTS[id].connect(ctx, resolved.target));
+  const off = clientWriteRefusal();
+  const result = off ? clientRefusal(off) : withGatewayLifecycle(ctx, () => GATEWAY_CLIENTS[id].connect(ctx, resolved.target));
   return { ...result, id, action: "connect", status: GATEWAY_CLIENTS[id].status(ctx, resolved.target) };
 }
 

@@ -15,6 +15,7 @@ import { jsonUtf8Bytes } from "../../lib/json-byte-size";
 import { didRunOptionalShutdownHooks } from "../../lib/optional-shutdown-hooks";
 import { TRANSLATOR_MAX_CALL_ARGUMENT_BYTES } from "../../lib/translator-budget";
 import type { OcxToolResultMessage } from "../../types";
+import { featureDisabled } from "../../features/kill-switches";
 import {
   ACP_METHOD_NOT_FOUND,
   UnsupportedAcpMediaError,
@@ -181,6 +182,8 @@ interface OpenCall {
 /** Open a tool endpoint for one ACP session. Close it when that session's agent process is gone. */
 export function openAcpToolBridge(options: AcpToolBridgeOptions): AcpToolBridge {
   if (didRunOptionalShutdownHooks()) throw new Error("The proxy is shutting down.");
+  // acpAgentSupportsHttpMcp already said no. This stops an adapter that did not ask.
+  if (featureDisabled("parked-mcp")) throw new Error("Parked MCP tool calls are turned off (parked-mcp).");
   const now = options.now ?? Date.now;
   const quietMs = options.batchQuietMs ?? DEFAULT_BATCH_QUIET_MS;
   const maxBatchMs = options.batchMaxMs ?? DEFAULT_BATCH_MAX_MS;
@@ -462,10 +465,13 @@ export function openAcpToolBridge(options: AcpToolBridgeOptions): AcpToolBridge 
   };
 }
 
-/** ACP requires the agent to announce HTTP MCP support. Without it, keep the adapter's stdio path. */
+/**
+ * Whether a session may use the bridge. ACP requires the agent to announce HTTP MCP support. Without it, or with
+ * the parked-mcp kill switch on, keep the adapter's stdio capture path.
+ */
 export function acpAgentSupportsHttpMcp(agentCapabilities: unknown): boolean {
   const mcp = isRecord(agentCapabilities) ? agentCapabilities.mcpCapabilities : undefined;
-  return isRecord(mcp) && mcp.http === true;
+  return isRecord(mcp) && mcp.http === true && !featureDisabled("parked-mcp");
 }
 
 /** Convert a client tool result. Throws UnsupportedAcpMediaError for an image that is not inline. */

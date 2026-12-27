@@ -1,0 +1,68 @@
+# Feature kill switches
+
+A kill switch turns one feature off without a new release. `src/features/kill-switches.ts` owns the list of
+feature ids, what happens while each one is off, and when a change counts. A feature is off when
+`feature-safety.json` in the OpenCodex home or `OCX_DISABLE_FEATURES` names it.
+
+## Contract
+
+- A switch only turns a listed feature off. The variable adds to the file and neither can turn a feature on.
+- No authentication, admission, peer or ownership check has an id. An id this version does not know is
+  reported once and ignored.
+- `src/features/kill-switches.ts` never imports the config loader and makes no network request, so the
+  switches hold with a damaged `config.json` and on an offline start.
+- A damaged `feature-safety.json` keeps every known feature it names off. A file that can no longer be read
+  keeps the last known switches of the running process.
+- `src/features/feature-safety-store.ts` is the only writer. It takes the config mutation lock, keeps ids it
+  does not know, and replaces a damaged file with a valid one.
+
+| Feature | While it is off | A change counts from |
+| --- | --- | --- |
+| `parked-mcp` | `acpAgentSupportsHttpMcp` in `src/adapters/acp-core/parked-mcp.ts` answers no, so ACP adapters use the capture MCP server | the next turn |
+| `acp-pool` | The Antigravity pool runs as `pinned` (`src/adapters/agy-acp/pool.ts`) and `src/adapters/acp-core/account-switch.ts` allows no switch | the next turn |
+| `wasm-core` | `src/lib/ocx-core-brain.ts` uses the TypeScript implementation, also with `OCX_WASM_BRAIN_REQUIRE=1` | the next start |
+| `codex-app-server`, `claude-cli-sdk`, `grok-acp` | The provider answers 403 `feature_disabled` | the next turn |
+| `link-ws` | The Child answers an upgrade with 426 and the Home offers no link WebSocket, so Codex uses HTTP | the next connection |
+| `client-writers` | New writes into another app's config are refused | the next write |
+
+## Turns that already run
+
+`runWithFeatureSnapshot` wraps each HTTP request (`src/server/index/serve-options.ts`) and each WebSocket
+frame (`src/server/index/websocket-handler.ts`). Next-turn features read that snapshot, so a turn ends on the
+path it started with, including its retries. A parked turn keeps its child until the tool result arrives. An idle
+session whose child uses the parked server is retired before the next turn. Quota readings can outlive the
+request that started them, so they read the switches as they are.
+
+## No other provider takes over
+
+`src/features/provider-kill-switch.ts` refuses twice: in the preflight that every Responses route shares
+(`src/server/responses/vibe-acp-preflight.ts`) and again in the adapter. The preflight marks the refusal as
+non-replayable, which stops combos and routing profiles from trying their next candidate. This does not depend
+on the [fallback policy](fallback-policy.md): a hop that the policy allows is still not made. The models
+stay in the catalog, so a client that saved one gets the refusal and not a different model.
+
+`OCX_AGY_ACP_DELEGATION` is a separate user setting for the [Antigravity bridge](providers/antigravity-acp.md)
+and no switch reads or replaces it.
+
+## What client-writers covers
+
+The guard sits in each writer that adds or refreshes OpenCodex settings in another app: Codex config, catalog,
+prompts, agent roles and launcher shim, Grok, Claude Code, Claude Desktop, the integration and gateway clients,
+Advisor registrations, the shell and system environment, and connecting this machine to a hub. Routes that take
+the Codex config lock themselves check it before the first write.
+
+Disconnect, restore, uninstall, removing a single setting and restoring a recorded agent role do not ask the
+guard. Replacing the credential in an existing hub profile does not either, because a switch must not keep a
+revoked key in use. Settings that only live in `config.json` can still be saved. An ordinary stop still restores Codex, and the next start does
+not attach it again while the switch is on. The native-main ownership fence reads `codexSyncConfigured` in
+`src/codex/desired-state.ts`, which leaves the switch out.
+
+## Surfaces
+
+`GET` and `PUT /api/feature-safety` (`src/server/management/feature-safety-routes.ts`) report and edit the
+switches. `ocx safety` (`src/cli/safety.ts`) asks the running proxy for the status, because the proxy's
+`OCX_DISABLE_FEATURES` can differ from the shell's, and edits the file directly so it works without a proxy.
+
+Tests: `tests/features/`, `tests/adapters/acp-parked-mcp.test.ts`, `tests/adapters/agy-acp-account-pool.test.ts`,
+`tests/clients/link-ws-child-status.test.ts`, `tests/server/link-websocket-upgrade.test.ts` and
+`tests/lib/ocx-wasm-core-brain.test.ts`.

@@ -927,6 +927,17 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
     summary: "Hidden internal: run the GUI update worker.",
   },
   {
+    name: "safety",
+    usage: "ocx safety <status|disable|enable> [feature...] [--json]",
+    summary: "Show the feature kill switches, or turn features off or on again.",
+    details: [
+      "status [--json]                 Show every feature, whether it is off, and what turned it off.",
+      "disable <feature>... [--json]   Turn features off in feature-safety.json. Works while the proxy is stopped and with a damaged config.json.",
+      "enable <feature>... [--json]    Turn features on again. A feature named in OCX_DISABLE_FEATURES stays off.",
+      "Features: parked-mcp, acp-pool, wasm-core, codex-app-server, claude-cli-sdk, grok-acp, link-ws, client-writers.",
+    ],
+  },
+  {
     name: "telemetry",
     usage: "ocx telemetry <status|enable|disable|profile> [--json]",
     summary: "Inspect or change anonymous daily usage telemetry consent and preview the payload.",

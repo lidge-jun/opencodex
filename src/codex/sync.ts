@@ -17,6 +17,7 @@ import { admitCodexWrite, type CodexAdmission } from "./admission";
 import type { CodexCatalogSyncOptions } from "./catalog/sync";
 import { resetCodexAppServerCatalogStateCache } from "./app-server-processes";
 import { providerUsesReasoningMetadata, refreshReasoningMetadata } from "../providers/reasoning-metadata";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 export interface CodexSyncResult {
   /**
@@ -114,7 +115,8 @@ export async function syncModelsToCodex(
   const gateSnapshot = loadConfig();
   const desiredDisabled = !shouldSyncCodexOnStart(gateSnapshot);
   const catalogEvenWhenNotInjected = options.catalogEvenWhenNotInjected === true;
-  if (desiredDisabled && !catalogEvenWhenNotInjected) {
+  // The client-writers kill switch also covers the catalog, which lives in the Codex home.
+  if (desiredDisabled && (!catalogEvenWhenNotInjected || clientWriteRefusal() !== null)) {
     return {
       status: "skipped",
       skippedReason: localClientSkipReason(gateSnapshot),
@@ -311,7 +313,7 @@ export async function syncModelsToCodex(
       status: "skipped",
       // The apply direction's only policy skips are desired OFF, the hub gate and a sibling
       // instance; carry whichever the injector reported so the caller can say the honest thing.
-      skippedReason: result.skippedReason === "hub-gated" || result.skippedReason === "sibling"
+      skippedReason: result.skippedReason === "hub-gated" || result.skippedReason === "sibling" || result.skippedReason === "client-writers"
         ? result.skippedReason
         : "desired_disabled",
       ok: true,

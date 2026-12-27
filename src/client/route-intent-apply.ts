@@ -10,6 +10,7 @@ import { localInferenceDestination } from "../lib/local-destinations";
 import { persistCommittedDesktopGateway } from "../claude/desktop-gateway-state";
 import { captureDesktopAppliedMarker, commitDesktopAppliedMarker } from "../claude/desktop-applied-marker";
 import { localClientSyncAllowed } from "../codex/desired-state";
+import { clientWriteRefusal } from "../features/kill-switches";
 import { materializeRouteIntent, type RouteClientOutcome, type RouteIntentApplyInput, type RouteIntentReceipt } from "../integrations/route-intent";
 import type { HomeRouteIntentDocument, RouteClientId, RouteClientIntent } from "../link/route-intent";
 import type { OcxConfig } from "../types";
@@ -223,6 +224,8 @@ async function applyNative(
   const firstParty = (config: OcxConfig) => desktopMode!.resolveClaudeDesktopMode(config, desktopMode!.observeClaudeDesktopMode(config)) === "first-party";
   const modeConflict: RouteClientOutcome = { client, target, outcome: "conflict", message: "Claude Desktop first-party mode needs its existing mode-switch transaction" };
   if (intent.enabled && state.kind === "connected") {
+    const off = clientWriteRefusal();
+    if (off) return { client, target, outcome: "failed", message: off };
     const { applyRemoteDesktopStore } = await import("../claude/desktop-remote-store");
     const { readServiceApiTokenState } = await import("../lib/service-secrets");
     const models = desktop.generateDesktop3pModels(input.models.filter(model => model.native).map(model => model.id),

@@ -6,6 +6,7 @@ import { hardenSecretDir, hardenSecretPath } from "../lib/windows-secret-acl";
 import { assertNotRealClaudeConfigUnderTest } from "../lib/test-home-guard";
 import { claudeConfigDir } from "./auth-detect";
 import { claudeTierDisplayName, type ClaudeTierModels } from "./context-windows";
+import { assertClientWritesAllowed } from "../features/kill-switches";
 
 const tiers = ["opus", "sonnet", "haiku", "fable"] as const;
 
@@ -90,6 +91,7 @@ export function applyClaudeModelDefaults(
   const preview = previewClaudeModelDefaults(models, configDir);
   if (preview.fingerprint !== fingerprint) throw new Error("settings_changed");
   if (!preview.changes.length) return { changed: false, path: preview.path };
+  assertClientWritesAllowed();
   assertNotRealClaudeConfigUnderTest(configDir, preview.path);
   const current = readSettings(preview.path);
   const check = snapshotFingerprint(current, models);

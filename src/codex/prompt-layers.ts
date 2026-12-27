@@ -159,6 +159,7 @@ import {
   setRootBool, setRootString, setTableBool, setProjection, removeUnownedProjection,
   rootKeyValueForm, UnsupportedTomlForm,
 } from "./prompt-layers/toml-edit";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 /**
  * Instruction documents the prompt probe renders out of CODEX_HOME, in the
@@ -659,11 +660,18 @@ export type WriteError =
    * replace or remove safely (a multi-line string span, an unterminated
    * quote). Refused before the transaction wrote anything.
    */
-  | "unsupported_form";
+  | "unsupported_form"
+  /** The client-writers kill switch is on. Removing something is still allowed. */
+  | "client_writers_disabled";
 
 export type WriteResult =
   | { ok: true; changed: boolean; snapshot: PromptLayerSnapshot }
   | { ok: false; error: WriteError; detail?: string };
+
+function writesOff(): WriteResult | null {
+  const detail = clientWriteRefusal();
+  return detail === null ? null : { ok: false, error: "client_writers_disabled", detail };
+}
 
 function serializeStore(layers: readonly CustomLayer[]): string {
   return `${JSON.stringify({ layers }, null, 2)}\n`;
@@ -859,6 +867,8 @@ function rollback(record: JournalRecord, journalPath: string, error: WriteError,
  */
 export function setToggle(id: string, enabled: boolean | null, revision: string, opts?: Paths): WriteResult {
   if (!isToggleId(id)) return { ok: false, error: "unknown_layer" };
+  const off = enabled === null ? null : writesOff();
+  if (off) return off;
   const spec = TOGGLE_KEYS[id];
   return commit(opts, revision, (_snapshot, configBytes, storeBytes) => ({
     nextConfig: spec.table
@@ -878,6 +888,8 @@ export function setToggle(id: string, enabled: boolean | null, revision: string,
  */
 export function selectBaseVariant(selection: BaseSelection, revision: string, opts?: Paths): WriteResult {
   if (selection.kind === "external") return { ok: false, error: "unknown_layer", detail: "cannot select the external state" };
+  const off = selection.kind === "default" ? null : writesOff();
+  if (off) return off;
   const dir = activeBaseVariantDir(opts);
   return commit(opts, revision, (snapshot, configBytes, storeBytes) => {
     if (snapshot.baseSelection.kind === "external") {
@@ -919,6 +931,8 @@ export function writeBaseVariant(
   const dir = activeBaseVariantDir(opts);
   const deleting = "delete" in input;
   if (!deleting) {
+    const off = writesOff();
+    if (off) return off;
     const normalized = normalizeBody(input.body);
     const invalid = findInvalidCharacter(normalized);
     if (invalid !== null) {
@@ -1217,6 +1231,8 @@ export function importBaseVariant(
   revision: string,
   opts?: Paths,
 ): WriteResult {
+  const off = writesOff();
+  if (off) return off;
   const preview = previewBaseImport(opts, input.title);
   if (preview.body === null || preview.serialized === null || preview.previewSha256 === null) {
     return {
@@ -1298,6 +1314,8 @@ export function importBaseVariant(
 
 /** Replace the whole custom-layer list; order is composition order. */
 export function writeCustomLayers(layers: readonly CustomLayer[], revision: string, opts?: Paths): WriteResult {
+  const off = layers.length === 0 ? null : writesOff();
+  if (off) return off;
   for (const layer of layers) {
     const normalized = normalizeBody(layer.body);
     const invalid = findInvalidCharacter(normalized);
@@ -1392,6 +1410,8 @@ export function previewAdopt(opts?: Paths): AdoptPreview {
 
 /** Import the external value as one custom layer and take ownership of the key. */
 export function adoptDeveloperInstructions(revision: string, opts?: Paths): WriteResult {
+  const off = writesOff();
+  if (off) return off;
   const preview = previewAdopt(opts);
   if (preview.reason !== "ok" || preview.decodedBody === null) {
     return {
@@ -1466,6 +1486,8 @@ export function previewSalvage(opts?: Paths): SalvagePreview {
  * net failed should not proceed.
  */
 export function salvageProjection(revision: string, opts?: Paths): WriteResult {
+  const off = writesOff();
+  if (off) return off;
   const preview = previewSalvage(opts);
   if (preview.reason !== "ok" || preview.body === null) {
     return { ok: false, error: "developer_instructions_not_owned", detail: "no live projection to salvage" };

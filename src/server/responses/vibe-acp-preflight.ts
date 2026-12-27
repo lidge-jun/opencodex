@@ -10,6 +10,7 @@
  */
 import { codexAppServerTurnPolicyRefusal } from "../../adapters/codex-app-server/policy";
 import { vibeAcpPolicyRefusal } from "../../adapters/vibe-acp/policy";
+import { disabledProviderRefusal } from "../../features/provider-kill-switch";
 import { markProxyError, rememberProxyErrorMessage } from "../../lib/client-error-body";
 import { markLocalRefusalNonReplayable } from "../../lib/upstream-retry";
 import { agyAcpPreflightResponse } from "./agy-acp-preflight";
@@ -71,7 +72,19 @@ export function codexAppServerPreflightResponse(input: PreflightInput): Response
   return response;
 }
 
-/** The Antigravity, Mistral Vibe, or Codex App Server preflight refusal for this adapter, if any. */
+/** A provider whose kill switch is on. Like Vibe, the refusal ends the request: no other route may take the turn. */
+export function disabledProviderPreflightResponse(input: Pick<PreflightInput, "adapterName" | "logCtx">): Response | undefined {
+  const refusal = disabledProviderRefusal(input.adapterName);
+  if (!refusal) return undefined;
+  const { status, errorType: type, code, message } = refusal;
+  const response = Response.json({ error: { type, code, param: null, message, retryable: false } }, { status });
+  rememberProxyErrorMessage(input.logCtx, message, { status, type, code });
+  markProxyError(response);
+  markLocalRefusalNonReplayable(response);
+  return response;
+}
+
+/** The kill-switch, Antigravity, Mistral Vibe, or Codex App Server preflight refusal for this adapter, if any. */
 export function localAcpPreflightResponse(input: PreflightInput): Response | undefined {
-  return agyAcpPreflightResponse(input) ?? vibeAcpPreflightResponse(input) ?? codexAppServerPreflightResponse(input);
+  return disabledProviderPreflightResponse(input) ?? agyAcpPreflightResponse(input) ?? vibeAcpPreflightResponse(input) ?? codexAppServerPreflightResponse(input);
 }

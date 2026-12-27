@@ -9,6 +9,7 @@ import { olderClaudeCodeTierLines, type OlderClaudeCodeTier } from "../claude/sh
 import type { OcxConfig } from "../types";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { localAdmissionToken, localInferenceDestination } from "../lib/local-destinations";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 /**
  * Does the opencodex dummy marker belong in the system environment?
@@ -253,6 +254,8 @@ export function reconcileShellHook(systemEnvInjected: boolean): {
   reason?: string;
 } {
   if (process.platform !== "darwin") return { changed: false, state: "absent", reason: "not macOS" };
+  // The kill switch also reports "not injected". That is no reason to take an installed hook away.
+  if (clientWriteRefusal() !== null) return { changed: false, state: "absent", reason: "client writers disabled" };
   if (systemEnvInjected && claudeCodeCliInstalled()) {
     const result = installShellHook();
     if (result.installed) return { changed: true, state: "installed" };

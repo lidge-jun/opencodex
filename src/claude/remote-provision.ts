@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { clientWriteRefusal } from "../features/kill-switches";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { getConfigDir } from "../config/paths";
@@ -499,6 +500,7 @@ export type RemoteProvisionFailureReason =
   | "invalid_host"
   | "ca_unavailable"
   | "foreign_env"
+  | "client_writers_disabled"
   | "unreadable"
   | "runtime_missing"
   | "ssh_timeout"
@@ -521,6 +523,8 @@ export interface ProvisionRemoteHostOptions {
  * Refuses to overwrite foreign proxies or invalid JSON, and never transmits any private key.
  */
 export async function provisionRemoteHost(options: ProvisionRemoteHostOptions): Promise<RemoteProvisionResult> {
+  const off = clientWriteRefusal();
+  if (off) return { ok: false, host: options.host, reason: "client_writers_disabled", message: off };
   let host: string;
   let remotePort: number;
   try {
