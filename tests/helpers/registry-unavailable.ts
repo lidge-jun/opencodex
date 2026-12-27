@@ -48,7 +48,11 @@ for (const name of [...unavailable, "groq", "saved", "agy", "renamed", "renamedG
   assert.throws(() => routeModel(config, name + "/model"), { code }, name);
 }
 assert.throws(() => routeModel({ ...config, defaultProvider: "groq" }, "model"), { code });
-assert.throws(() => routeCompactionModel(config, "gpt-5"), { code });
+const canonical = getDefaultConfig().providers.openai;
+assert.throws(() => routeCompactionModel({ ...config, providers: { ...providers, openai: canonical } }, "gpt-5"), { code });
+assert.throws(() => routeCompactionModel(config, "openai/gpt-5"), { code });
+assert.equal(routeCompactionModel(config, "gpt-5").providerName, "custom");
+assert.equal(routeCompactionModel({ ...config, providers: { ...providers, openai: { ...canonical, disabled: true } } }, "gpt-5").providerName, "custom");
 assert.throws(() => routedProviderConfig("renamed", providers.renamed), { code });
 assert.throws(() => routeModel({ ...config, combos: { chain: { strategy: "failover",
   targets: [{ provider: "groq", model: "m" }, { provider: "custom", model: "paid" }] } } }, "combo/chain"), { code });
@@ -124,6 +128,7 @@ try {
     ["/v1/embeddings", { model: "groq/embed", input: "hello" }],
     ["/v1/videos", { model, prompt: "hello" }],
     ["/v1/responses", { model, input: "hello" }],
+    ["/v1/responses/compact", { model, input: [] }],
     ["/v1/chat/completions", { model, messages }],
     ["/v1/messages", { model, messages, max_tokens: 12 }],
     ["/api/chat", { model, messages }],
@@ -135,7 +140,7 @@ try {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
     });
     const text = await result.text();
-    if (path === "/v1/embeddings" || path === "/v1/videos") assert.equal(JSON.parse(text).error.code, code, path);
+    if (path === "/v1/embeddings" || path === "/v1/videos" || path === "/v1/responses/compact") assert.equal(JSON.parse(text).error.code, code, path);
     assert.ok(result.status >= 400 && result.status < 500 && text.includes(code), path + " " + result.status + " " + text.slice(0, 250));
   }
   assert.equal(outbound, 0);

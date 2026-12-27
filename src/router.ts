@@ -687,7 +687,6 @@ function routeModelInternal(
   }
 
   if (isBareOpenAiFamilyModel(modelId)) {
-    assertProviderAvailable(OPENAI_CODEX_PROVIDER_ID);
     const provider = config.providers[OPENAI_CODEX_PROVIDER_ID];
     if (provider && provider.disabled !== true) {
       return routeResult(config, OPENAI_CODEX_PROVIDER_ID, provider, modelId, "native", "native-family", redirectState);
