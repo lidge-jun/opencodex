@@ -807,6 +807,38 @@ describe("limits with different resets", () => {
   });
 });
 
+test.each([1, 2])("a model's reset in the error text does not block the account after two rejections (%i accounts)", async accounts => {
+  if (accounts === 2) await createClaudeCliProfile({}, store);
+  setClaudeIdentityForTests(() => ({ key: accountKey("acct-1"), access: "token" }));
+  const opusReset = new Date(Date.now() + 50 * HOUR);
+  const day = opusReset.toLocaleString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  const text = "You've hit your limit · resets " + day + ", 8pm (UTC)";
+  const event = (rateLimitType: string, resetsAt?: number): Frame => (
+    { type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType, ...(resetsAt ? { resetsAt } : {}) } }
+  );
+  const { turn } = harness((_dir, run) => run === 1
+    ? [event("seven_day_opus", Math.floor(opusReset.getTime() / 1000)), event("five_hour"), ...limitTurn(text)]
+    : textTurn);
+  await turn(userTurn(OPUS));
+  await Bun.sleep(5);
+  const cooled = (model: string) => isClaudeProfileCooledDown("default", Date.now() + 2 * HOUR, profileStatePath, model);
+  expect([cooled(SONNET), cooled(OPUS)]).toEqual([false, true]);
+});
+
+test("least-used counts a window that has reset since it was read as empty", async () => {
+  const profile = await createClaudeCliProfile({}, store);
+  const save = (name: string, fiveHourPercent: number, fiveHourResetAt: number) => saveClaudeProfileUsageSnapshot(
+    claudeProfileUsageStatePath(profileStatePath), name,
+    { identity: "id-" + name, checkedAt: Date.now() - HOUR, status: "ok", quota: { fiveHourPercent, fiveHourResetAt, updatedAt: Date.now() - HOUR } },
+  );
+  const first = () => selectClaudeCliCandidateProfiles({ ...store, profileStatePath, modelId: SONNET, strategy: "least-used" }).candidates[0]!.name;
+  save("default", 40, Date.now() + HOUR);
+  save(profile.name, 90, Date.now() + HOUR);
+  expect(first()).toBe("default");
+  save(profile.name, 90, Date.now() - 1);
+  expect(first()).toBe(profile.name);
+});
+
 test("the account list hides a reading of the account signed in before", async () => {
   const profile = signIn(await createClaudeCliProfile({}, store), "acct-old");
   await probeClaudeProfileQuota(profile, { configDir, profileStatePath, binary: null, probeUsageEndpoint: async () => ({ fiveHourPercent: 77, updatedAt: Date.now() }) });

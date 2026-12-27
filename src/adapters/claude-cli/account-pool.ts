@@ -153,15 +153,20 @@ function finite(value: unknown): value is number {
 function maxApplicableQuotaUtilization(
   quota: ProviderQuota | undefined,
   modelId: string,
+  now: number,
 ): number | undefined {
   if (!quota) return undefined;
   const family = claudeModelFamily(modelId);
   const values: number[] = [];
-  if (finite(quota.fiveHourPercent)) values.push(quota.fiveHourPercent);
-  if (finite(quota.weeklyPercent)) values.push(quota.weeklyPercent);
+  // A window that has reset since it was read is empty again.
+  const add = (percent: number | undefined, resetAt: number | undefined): void => {
+    if (finite(percent)) values.push(finite(resetAt) && resetAt <= now ? 0 : percent);
+  };
+  add(quota.fiveHourPercent, quota.fiveHourResetAt);
+  add(quota.weeklyPercent, quota.weeklyResetAt);
   for (const w of quota.customWindows ?? []) {
     if (w.scope !== "model" || !family || w.label.toLowerCase() === family) {
-      if (finite(w.percent)) values.push(w.percent);
+      add(w.percent, w.resetAt);
     }
   }
   return values.length > 0 ? Math.max(...values) : undefined;
@@ -507,8 +512,8 @@ export function selectClaudeCliCandidateProfiles(
     ordered = [...pool].sort((a, b) => {
       const qa = currentObservation(a.name, options.profileStatePath, a.accountKey)?.quota;
       const qb = currentObservation(b.name, options.profileStatePath, b.accountKey)?.quota;
-      const ua = maxApplicableQuotaUtilization(qa, modelId);
-      const ub = maxApplicableQuotaUtilization(qb, modelId);
+      const ua = maxApplicableQuotaUtilization(qa, modelId, now);
+      const ub = maxApplicableQuotaUtilization(qb, modelId, now);
       const rankA = ua ?? Number.POSITIVE_INFINITY;
       const rankB = ub ?? Number.POSITIVE_INFINITY;
       if (rankA !== rankB) return rankA - rankB;

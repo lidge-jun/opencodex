@@ -3576,6 +3576,7 @@
 1	a model file recreated after the absence proof keeps its ownership
 2	a model refusal on %s does not mask another account's temporary hold
 1	a model with no native field keeps its emulated path, so a pinned ultra is dropped silently
+2	a model's reset in the error text does not block the account after two rejections (%i accounts)
 1	a models-endpoint fallback naming a family never becomes or restamps family evidence
 1	a modified owned block refuses all writes
 1	a module that does not load by its path is found by name, and a later error says so
@@ -7527,6 +7528,7 @@
 1	least-loaded is inert when proactive preference is off
 1	least-loaded selects the less busy Kiro account on the first physical send
 1	least-loaded skips an account at its cap and picks the fewest in flight
+1	least-used counts a window that has reset since it was read as empty
 1	leaves foreign prefixes and unrelated providers alone
 1	legacy A wrappers retain their names and resolve only A
 1	legacy API cannot read bound entries

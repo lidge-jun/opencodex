@@ -613,6 +613,10 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           return { modelFamily, resetAt: rejectedLimits.get(modelFamily) };
         };
 
+        // The model id is the caller's text, so a reset clock in it says nothing about the account. The
+        // error text itself names one reset. After several rejections it may be that of any of them.
+        const resetTextIsAmbiguous = (): boolean => containsClaudeResetClock(parsed.modelId) || rejectedLimits.size > 1;
+
         const deliverClientEvent = (event: AdapterEvent): void => {
           if (event.type === "done" || event.type === "incomplete" || event.type === "error") {
             deliveredTerminal = event;
@@ -688,11 +692,8 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           const { modelFamily, resetAt: bucketResetAt } = stoppingLimit();
           // The runner's reset is the latest of every rejected bucket, so the bucket's own one wins.
           const rateLimitResetAt = rejectedLimits.size > 0 ? bucketResetAt : runnerResetAt;
-          const modelCarriesClock = containsClaudeResetClock(parsed.modelId);
-          if (modelCarriesClock && rateLimitResetAt === undefined) return;
-          // With several buckets rejected, the text may give the reset of any of them.
-          const ambiguousText = rejectedLimits.size > 1 && rateLimitResetAt !== undefined;
-          const refusalText = modelCarriesClock || ambiguousText ? "" : message;
+          const refusalText = resetTextIsAmbiguous() ? "" : message;
+          if (!refusalText && rateLimitResetAt === undefined) return;
           textResetAt = parseClaudeReset(refusalText) ?? textResetAt;
           if (!accountUnchanged() || (!dispatchedAccountKey && !deps.usageRefusal)) return;
           void Promise.resolve()
@@ -847,9 +848,8 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
             const { modelFamily, resetAt } = failureKind === "quota" ? stoppingLimit() : {};
             // Synchronously record cooldown/auth-failure on this exact profile before trying the next.
             if (accountUnchanged()) recordClaudeProfileFailure(candidate.name, failureKind, {
-              // The model id is the caller's text, so a reset clock in it says nothing about the account.
               resetAt: resetAt ?? textResetAt
-                ?? (containsClaudeResetClock(parsed.modelId) ? undefined : parseClaudeReset(heldFailoverError.message)),
+                ?? (resetTextIsAmbiguous() ? undefined : parseClaudeReset(heldFailoverError.message)),
               identityKey: dispatchedAccountKey,
               profileStatePath: deps.profileStatePath,
               ...(modelFamily ? { modelFamily } : {}),
