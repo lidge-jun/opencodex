@@ -313,8 +313,14 @@ async fn r05_combo_preflight_overload_failover_leaks_zero_bytes() {
     let body = Bytes::from(
         json!({ "model": "combo-fast", "stream": true, "input": "failover please" }).to_string(),
     );
-    let (status, headers, bytes) =
-        send_http(server.port(), Method::POST, "/v1/responses", None, Some(body)).await;
+    let (status, headers, bytes) = send_http(
+        server.port(),
+        Method::POST,
+        "/v1/responses",
+        None,
+        Some(body),
+    )
+    .await;
 
     assert_eq!(status, StatusCode::OK);
     // Winner p2's safe x-ratelimit-* header is forwarded; rejected p1's `0` never leaks!
@@ -400,8 +406,14 @@ async fn r06_post_output_overload_seals_turn_and_synthesizes_failed() {
     let body = Bytes::from(
         json!({ "model": "combo/fast", "stream": true, "input": "post output error" }).to_string(),
     );
-    let (status, _, bytes) =
-        send_http(server.port(), Method::POST, "/v1/responses", None, Some(body)).await;
+    let (status, _, bytes) = send_http(
+        server.port(),
+        Method::POST,
+        "/v1/responses",
+        None,
+        Some(body),
+    )
+    .await;
 
     assert_eq!(status, StatusCode::OK);
     let text = String::from_utf8(bytes.to_vec()).unwrap();
@@ -483,7 +495,9 @@ async fn p1_regressions_non_retryable_sse_error_and_unterminated_eof_completed()
         Method::POST,
         "/v1/responses",
         None,
-        Some(Bytes::from(json!({"model":"combo/fast","stream":true,"input":"bad"}).to_string())),
+        Some(Bytes::from(
+            json!({"model":"combo/fast","stream":true,"input":"bad"}).to_string(),
+        )),
     )
     .await;
     assert_eq!(s1, StatusCode::OK);
@@ -495,7 +509,9 @@ async fn p1_regressions_non_retryable_sse_error_and_unterminated_eof_completed()
         Method::POST,
         "/v1/responses",
         None,
-        Some(Bytes::from(json!({"model":"combo/fast","stream":true,"input":"eof"}).to_string())),
+        Some(Bytes::from(
+            json!({"model":"combo/fast","stream":true,"input":"eof"}).to_string(),
+        )),
     )
     .await;
     assert_eq!(s2, StatusCode::OK);

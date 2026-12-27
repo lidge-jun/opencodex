@@ -4,9 +4,7 @@ use std::env;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use ocx_host::config::{
-    CliArgs, HostConfig, load_or_create_admin_token, resolve_opencodex_home,
-};
+use ocx_host::config::{CliArgs, HostConfig, load_or_create_admin_token, resolve_opencodex_home};
 use ocx_host::{HostState, start_server};
 
 #[tokio::main]
@@ -42,9 +40,7 @@ async fn main() -> ExitCode {
         }
     };
 
-    let hostname = args
-        .hostname
-        .unwrap_or_else(|| config.hostname.clone());
+    let hostname = args.hostname.unwrap_or_else(|| config.hostname.clone());
     let port = args.port.or(config.port).unwrap_or(0);
 
     let state = HostState::new(config, home, admin_token, port);

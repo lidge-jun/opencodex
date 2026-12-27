@@ -325,12 +325,13 @@ impl HostConfig {
             }
             // P1-H7 & CR#23 (CWE-319): Fail closed on unsupported baseUrl schemes and
             // refuse cleartext HTTP with bearer credentials to non-loopback hosts.
-            let parsed_url = crate::upstream_http::build_responses_url(&p.base_url).map_err(|err| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("unsupported in ocx-host M1: provider '{id}' baseUrl: {err}"),
-                )
-            })?;
+            let parsed_url =
+                crate::upstream_http::build_responses_url(&p.base_url).map_err(|err| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("unsupported in ocx-host M1: provider '{id}' baseUrl: {err}"),
+                    )
+                })?;
             let has_key = p.api_key.as_deref().is_some_and(|k| !k.trim().is_empty());
             if has_key && crate::security::resolve_loopback_bind_ip(&parsed_url.host).is_err() {
                 return Err(io::Error::new(
