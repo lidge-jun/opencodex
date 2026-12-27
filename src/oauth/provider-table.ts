@@ -40,6 +40,11 @@ export interface OAuthProviderDef {
     credential?: OAuthCredentials,
     /** Store row being refreshed; passed by the generic lock only. */
     accountId?: string,
+    /**
+     * Saves a rotated refresh token before the refresh has finished; passed by the generic lock
+     * only. A provider that needs another request after the rotation awaits this first.
+     */
+    onRotatedRefresh?: (refreshToken: string) => Promise<void>,
   ): Promise<OAuthCredentials>;
   /** provider entry written into config.json on first login. */
   providerConfig: OcxProviderConfig;
@@ -138,7 +143,7 @@ export const OAUTH_PROVIDERS: Record<string, OAuthProviderDef> = {
   anthropic2: anthropicOAuthDefinition("anthropic2"),
   kimi: {
     login: (ctrl) => loginKimi(ctrl),
-    refresh: refreshKimiToken,
+    refresh: (rt, signal) => refreshKimiToken(rt, { signal }),
     providerConfig: oauthConfig("kimi"),
     defaultModel: oauthDefaultModel("kimi"),
   },
@@ -207,7 +212,8 @@ export const OAUTH_PROVIDERS: Record<string, OAuthProviderDef> = {
   },
   "github-copilot": {
     login: (ctrl, _opts, providerConfig) => loginGithubCopilot(ctrl, providerConfig),
-    refresh: (rt, signal, credential) => refreshGithubCopilotToken(rt, signal, credential),
+    refresh: (rt, signal, credential, _accountId, onRotatedRefresh) =>
+      refreshGithubCopilotToken(rt, signal, credential, onRotatedRefresh),
     providerConfig: oauthConfig("github-copilot"),
     defaultModel: oauthDefaultModel("github-copilot"),
     // Unofficial Copilot bridge — keep proactive traffic lazy-only (no background guardian spam).

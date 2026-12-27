@@ -182,6 +182,16 @@
       "name": "the client registries cannot drift apart > source preservation and cross-process locking are registry capabilities",
       "reason": "renamed: every client takes the writer lock, so locking is no longer a registry capability; the per-client lock is covered in integrations-writer-lock.test.ts",
       "replacedBy": "the client registries cannot drift apart > source preservation and the restore home rule are registry capabilities"
+    },
+    {
+      "name": "Cursor OAuth core flow > refreshCursorToken retries a transient 503 then succeeds",
+      "reason": "a refresh no longer resends its token after an unknown outcome, because the server may already have rotated it",
+      "replacedBy": "Cursor OAuth core flow > refreshCursorToken never resends after a 503 or a network error"
+    },
+    {
+      "name": "Cursor OAuth core flow > refreshCursorToken retries a transient network error then succeeds",
+      "reason": "a refresh no longer resends its token after an unknown outcome, because the server may already have rotated it",
+      "replacedBy": "Cursor OAuth core flow > refreshCursorToken never resends after a 503 or a network error"
     }
   ]
 }

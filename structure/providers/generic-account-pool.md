@@ -31,6 +31,36 @@ are excluded. `tests/oauth/generic-session-affinity.test.ts` and
 
 `src/types/provider.ts` declares the optional `sessionAffinity` mode; omission keeps existing behavior. The OAuth provider table lives in `src/oauth/provider-table.ts` and remains exported from `src/oauth/index.ts`.
 
+## Refresh token safety
+
+Providers may retire a refresh token as soon as they answer a refresh. A lost answer must not
+cause the old token to be sent again, and a received token must reach `auth.json`.
+
+- **One send after an unknown outcome.** `xai` and `cursor` refreshes retry only HTTP 429. A dropped
+  connection, timeout, unreadable response or HTTP 5xx ends the refresh with a retryable error and
+  never sets `needsReauth`, even when a 5xx body names `invalid_grant`. The next refresh may try again.
+- **Deadline owned by the refresh.** A Kimi refresh stops after 30 seconds, headers and body
+  together. Its signal comes from the shared refresh operation. A client that disconnects never
+  cancels a refresh.
+- **Missing refresh token.** A ChatGPT refresh response without a refresh token, or with an empty
+  one, keeps the stored token.
+- **Rotation before a second request.** GitHub Copilot saves a new `ghr_` token before the Copilot
+  token exchange, with an empty access token and `expires: 0`. That save creates a new credential
+  generation, which the final save then expects. It keeps the account's host and does not clear a
+  reauthentication mark. If the save fails, it runs again when the exchange fails too. Account
+  health does not ask for a login while the saved token can still be refreshed. A caller holding a
+  rejected access token joins or runs a refresh when it finds the empty one.
+- **Two processes.** From the rotation until the refresh ends, the process renews its refresh lock
+  every 30 seconds, so a live owner is not taken for a dead one after 120 seconds. The GitHub grant
+  and the requests after it each have a 30-second deadline, so the lock is held for a limited time.
+  A process that loses the lock anyway, for example during system sleep, cannot discard a newer
+  token. A rotated token replaces a stored row that still holds the token it was issued for.
+- **Lock wait.** Saving a refreshed token waits up to 35 seconds for the `auth.json` lock, longer
+  than the 30 seconds after which a dead process's lock is taken over. It also waits up to 35
+  seconds in the in-process queue. Other `auth.json` writes wait 5 seconds for the lock.
+
+`tests/oauth/oauth-refresh-token-loss.test.ts` covers these rules against a loopback token server.
+
 ## Combo sibling probes
 
 Antigravity sibling discovery passes its root/cache authority through `src/oauth/index.ts` to

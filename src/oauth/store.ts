@@ -45,6 +45,7 @@ import {
 import {
   errorCode,
   createOAuthFileLock,
+  type OAuthFileLockOptions,
 } from "./refresh-intent";
 export {
   getAuthRefreshIntentLockPath,
@@ -609,6 +610,14 @@ function normalizeAuthStore(raw: unknown): { store: AuthStore; hadLegacy: boolea
  * active-account switch (lost update). Cross-process races are accepted (single proxy).
  */
 const OAUTH_MUTATION_WAIT_MS = 30_000;
+/** A lock left by a dead process is taken over after this age. */
+const AUTH_STORE_LOCK_STALE_MS = 30_000;
+/**
+ * How long saving a refreshed token waits, first in the queue and then for the file lock. The
+ * provider has already retired the old token, so giving up loses the login. This must be longer
+ * than the stale age above; every other write keeps the 5-second file-lock default.
+ */
+export const REFRESHED_TOKEN_COMMIT_WAIT_MS = 35_000;
 const oauthMutationEncoder = new TextEncoder();
 let mutationTail: Promise<void> = Promise.resolve();
 let pendingMutations = 0;
@@ -713,7 +722,9 @@ function serializeMutation<T>(work: () => Promise<T>, retainedValues: readonly u
   drainOAuthMutations();
   return result;
 }
-export function mutateStore<T>(fn:(store:AuthStore)=>T|Promise<T>, retainedValues: readonly unknown[] = [], options?: { waitMs?: number; assertBeforePersist?: () => void; scrubLegacyBackup?: (result: T) => readonly string[]; finalizeResult?: (result: T, store: AuthStore) => void; afterPersist?: (result: T) => void; withConfigLock?: boolean }):Promise<T>{return serializeMutation(async()=>{const guard=await createOAuthFileLock({path:getAuthStoreLockPath(),staleAfterMs:30000}).acquire();try{
+/** `now` and `sleep` are test seams. */
+export type OAuthStoreLockOptions = Pick<OAuthFileLockOptions, "waitTimeoutMs" | "now" | "sleep">;
+export function mutateStore<T>(fn:(store:AuthStore)=>T|Promise<T>, retainedValues: readonly unknown[] = [], options?: { waitMs?: number; assertBeforePersist?: () => void; scrubLegacyBackup?: (result: T) => readonly string[]; finalizeResult?: (result: T, store: AuthStore) => void; afterPersist?: (result: T) => void; withConfigLock?: boolean; lock?: OAuthStoreLockOptions }):Promise<T>{return serializeMutation(async()=>{const guard=await createOAuthFileLock({...options?.lock,path:getAuthStoreLockPath(),staleAfterMs:AUTH_STORE_LOCK_STALE_MS}).acquire();try{
     const { store, hadLegacy } = loadAuthStoreInternal(true);
     if (hadLegacy) backupLegacyOnce();
     const selections = new Map(Object.entries(store).map(([provider, set]) => [provider, {
@@ -1676,7 +1687,12 @@ export async function markAccountNeedsReauth(
   }, [provider, accountId]);
 }
 
-export async function mergeAccountCredential(provider:string,accountId:string,credential:OAuthCredentials,opts:{expectedGeneration?:string;afterPrePersistRead?:()=>void|Promise<void>;assertOwnership?: (store: AuthStore) => void;keepReauthMarkedAfterDispatch?:boolean}={}):Promise<{superseded:false}|{superseded:true;stored:OAuthCredentials}>{provider=oauthCredentialSlot(provider);const safe=normalizeCredential(credential);if(!safe)throw new Error("Refusing to persist invalid OAuth credential");if(isAnthropicInstanceId(provider))assertAnthropicCredentialSource(provider,safe);return await mutateStore(async store=>{await opts.afterPrePersistRead?.();const account=store[provider]?.accounts.find(x=>x.id===accountId);if(!account)throw new Error(`OAuth account disappeared before persist: ${provider}`);if(opts.expectedGeneration!==undefined&&credentialGeneration(account.credential)!==opts.expectedGeneration)return{superseded:true,stored:account.credential};opts.assertOwnership?.(store);account.credential=safe;delete account.refreshAttentionGeneration;if(account.needsReauthReason!=="verify_account"&&!(opts.keepReauthMarkedAfterDispatch&&account.needsReauth)){delete account.needsReauth;delete account.needsReauthReason;}return{superseded:false};},[provider,accountId,safe,opts.expectedGeneration]);}
+/**
+ * `refreshedToken` marks a credential the provider just issued; see REFRESHED_TOKEN_COMMIT_WAIT_MS.
+ * `spentRefreshToken` is the token it was issued for. The provider has retired that token, so a row
+ * that still holds it is older than this credential, whatever its generation, and is replaced.
+ */
+export async function mergeAccountCredential(provider:string,accountId:string,credential:OAuthCredentials,opts:{expectedGeneration?:string;afterPrePersistRead?:()=>void|Promise<void>;assertOwnership?: (store: AuthStore) => void;keepReauthMarkedAfterDispatch?:boolean;refreshedToken?:boolean;spentRefreshToken?:string;storeLock?:OAuthStoreLockOptions}={}):Promise<{superseded:false}|{superseded:true;stored:OAuthCredentials}>{provider=oauthCredentialSlot(provider);const safe=normalizeCredential(credential);if(!safe)throw new Error("Refusing to persist invalid OAuth credential");if(isAnthropicInstanceId(provider))assertAnthropicCredentialSource(provider,safe);return await mutateStore(async store=>{await opts.afterPrePersistRead?.();const account=store[provider]?.accounts.find(x=>x.id===accountId);if(!account)throw new Error(`OAuth account disappeared before persist: ${provider}`);if(opts.expectedGeneration!==undefined&&credentialGeneration(account.credential)!==opts.expectedGeneration&&(!opts.spentRefreshToken||account.credential.refresh!==opts.spentRefreshToken))return{superseded:true,stored:account.credential};opts.assertOwnership?.(store);account.credential=safe;delete account.refreshAttentionGeneration;if(account.needsReauthReason!=="verify_account"&&!(opts.keepReauthMarkedAfterDispatch&&account.needsReauth)){delete account.needsReauth;delete account.needsReauthReason;}return{superseded:false};},[provider,accountId,safe,opts.expectedGeneration],opts.refreshedToken?{waitMs:REFRESHED_TOKEN_COMMIT_WAIT_MS,lock:{waitTimeoutMs:REFRESHED_TOKEN_COMMIT_WAIT_MS,...opts.storeLock}}:{lock:opts.storeLock});}
 // A late refresh failure must not change an operator-paused account's health. Check under
 // the mutation lock, not before awaiting it, so a concurrent pause cannot be overwritten.
 export async function markAccountNeedsReauthIfGeneration(provider:string,accountId:string,generation:string,writerGeneration=captureConfigGeneration(),reason?:"verify_account"|"tos_violation",isCurrent?:(store:AuthStore)=>boolean):Promise<boolean>{provider=oauthCredentialSlot(provider);const key=oauthAccountKey(provider,accountId);if(generationWriterIsStale(writerGeneration, lastReconciledGeneration,() => liveOAuthAccountKeys.has(key)))return false;return await mutateStore(store=>{const account=store[provider]?.accounts.find(x=>x.id===accountId);if(!account?.credential||account.paused||credentialGeneration(account.credential)!==generation)return false;if(generationWriterIsStale(writerGeneration, lastReconciledGeneration,() => liveOAuthAccountKeys.has(key)))return false;if(isCurrent&&!isCurrent(store))return false;account.needsReauth=true;applyReauthReason(account,reason);return true;},[provider,accountId,generation]);}

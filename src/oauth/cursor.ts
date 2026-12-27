@@ -188,8 +188,24 @@ export async function loginCursor(
   return credentialsFromCursorTokens(accessToken, refreshToken);
 }
 
-function isRetryableRefreshStatus(status: number): boolean {
-  return status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
+/**
+ * The refresh ended without a usable answer: a lost connection, a timeout, an unreadable response or
+ * an HTTP 5xx. Cursor may already have rotated the refresh token, so the same refresh never sends it
+ * again. The failure is retryable by a later refresh and says nothing about the login.
+ */
+export class CursorRefreshAmbiguousError extends Error {
+  readonly retryable = true;
+  readonly status?: number;
+  readonly code?: string;
+
+  constructor(detail: string, evidence: { status?: number; cause?: unknown } = {}) {
+    super(`Cursor token refresh failed: ${detail}`);
+    // Diagnostics classify by name and code. The transport's own message is not kept.
+    const { name, code } = (evidence.cause ?? {}) as { name?: unknown; code?: unknown };
+    this.name = name === "TimeoutError" || name === "AbortError" ? name : "CursorRefreshAmbiguousError";
+    if (typeof code === "string") this.code = code;
+    if (evidence.status !== undefined) this.status = evidence.status;
+  }
 }
 
 function refreshRetryDelayMs(attempt: number): number {
@@ -205,13 +221,13 @@ function refreshTimeoutSignal(parent: AbortSignal | undefined): AbortSignal {
 /**
  * Exchange a refresh token for fresh credentials. Keeps the old refresh if the server omits one.
  *
- * Hardened with a per-attempt timeout and bounded retry on transient failures (network errors and
- * 429/5xx). Non-retryable statuses (e.g. 401/403 from an expired refresh token) fail fast so the
- * caller can surface a re-auth prompt. Errors never include the token value.
+ * Each attempt has its own timeout. Only HTTP 429 is retried: it refuses the request before any
+ * rotation. Any other failure ends the refresh, because the server may have rotated the token (see
+ * {@link CursorRefreshAmbiguousError}). 400/401/403 name a dead grant so the caller can ask for a
+ * new login. Errors never include the token value.
  */
 export async function refreshCursorToken(refresh: string, signal?: AbortSignal): Promise<OAuthCredentials> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt < REFRESH_ATTEMPTS; attempt++) {
+  for (let attempt = 0; ; attempt++) {
     if (signal?.aborted) throw signal.reason ?? new Error("Cursor token refresh aborted");
     let response: Response;
     try {
@@ -222,32 +238,34 @@ export async function refreshCursorToken(refresh: string, signal?: AbortSignal):
         signal: refreshTimeoutSignal(signal),
       });
     } catch (err) {
-      // Network/timeout error: retry unless the caller aborted or we are out of attempts.
       if (signal?.aborted) throw err;
-      lastError = err;
-      if (attempt === REFRESH_ATTEMPTS - 1) break;
-      await new Promise(resolve => setTimeout(resolve, refreshRetryDelayMs(attempt)));
-      continue;
+      throw new CursorRefreshAmbiguousError("no response", { cause: err });
     }
     if (response.ok) {
-      const data = (await response.json()) as { accessToken?: string; refreshToken?: string; shouldLogout?: boolean };
+      let data: { accessToken?: string; refreshToken?: string; shouldLogout?: boolean };
+      try {
+        data = (await response.json()) as typeof data;
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        throw new CursorRefreshAmbiguousError("unreadable response", { cause: err });
+      }
       if (data.shouldLogout === true) {
         throw new Error("Cursor token refresh failed: session logged out (invalid_grant)");
       }
       if (!data.accessToken) throw new Error("Cursor refresh response missing access token");
       return credentialsFromCursorTokens(data.accessToken, data.refreshToken || refresh);
     }
-    if (!isRetryableRefreshStatus(response.status) || attempt === REFRESH_ATTEMPTS - 1) {
-      if (response.status === 400 || response.status === 401 || response.status === 403) {
-        throw new Error(`Cursor token refresh failed: ${response.status} (invalid_grant)`);
-      }
-      throw new Error(`Cursor token refresh failed: ${response.status}`);
-    }
-    lastError = new Error(`Cursor token refresh failed: ${response.status}`);
     await response.body?.cancel().catch(() => {});
-    await new Promise(resolve => setTimeout(resolve, refreshRetryDelayMs(attempt)));
+    if (response.status === 429 && attempt < REFRESH_ATTEMPTS - 1) {
+      await new Promise(resolve => setTimeout(resolve, refreshRetryDelayMs(attempt)));
+      continue;
+    }
+    if (response.status >= 500) throw new CursorRefreshAmbiguousError(String(response.status), { status: response.status });
+    if (response.status === 400 || response.status === 401 || response.status === 403) {
+      throw new Error(`Cursor token refresh failed: ${response.status} (invalid_grant)`);
+    }
+    throw new Error(`Cursor token refresh failed: ${response.status}`);
   }
-  throw lastError instanceof Error ? lastError : new Error("Cursor token refresh failed");
 }
 
 /** Resolve a token's expiry (epoch ms) from its JWT `exp`, minus a 5-minute skew; ~1h fallback. */
