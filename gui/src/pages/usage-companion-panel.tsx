@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { confirmAction } from "../action-dialogs";
 import { useI18n } from "../i18n/shared";
 import { hostOs } from "../lib/desktop-shell";
 import { Button } from "@/components/ui-v2/button";
@@ -26,6 +27,14 @@ function formatSaveTime(value: number, locale: string): string {
 function errorMessage(value: unknown): string {
   if (value instanceof Error && value.message) return value.message;
   return String(value);
+}
+
+async function readResponseError(res: Response): Promise<string> {
+  try {
+    const body = await res.json() as { error?: unknown };
+    if (typeof body?.error === "string" && body.error.trim()) return body.error.trim();
+  } catch { /* fall back to HTTP status */ }
+  return `${res.status} ${res.statusText}`.trim();
 }
 
 function useVisible(ref: RefObject<HTMLElement | null>): boolean {
@@ -66,9 +75,14 @@ export default function UsageCompanionPanel({
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [fetchedAt, setFetchedAt] = useState<number | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [openBrowserFailure, setOpenBrowserFailure] = useState<{ apiBase: string; message: string } | null>(null);
+  const openBrowserError = openBrowserFailure?.apiBase === apiBase ? openBrowserFailure.message : null;
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveBaseline = useRef<CompanionSettings | null>(null);
   const timelineRequest = useRef<AbortController | null>(null);
+  const resetConfirmController = useRef<AbortController | null>(null);
+  const resetConfirmPending = useRef(false);
+  const openBrowserGenerationRef = useRef(0);
   const saveStateRef = useRef(saveState);
   const settingsRef = useRef(settings);
   const knownTotalsRef = useRef(new Map<string, number>());
@@ -220,7 +234,32 @@ export default function UsageCompanionPanel({
     });
   }, [apiBase]);
 
-  const reset = useCallback(async () => {
+  useEffect(() => () => {
+    openBrowserGenerationRef.current += 1;
+    resetConfirmController.current?.abort();
+    resetConfirmController.current = null;
+  }, [apiBase]);
+
+  const reset = async () => {
+    if (resetConfirmPending.current) return;
+    resetConfirmPending.current = true;
+    resetConfirmController.current?.abort();
+    const controller = new AbortController();
+    resetConfirmController.current = controller;
+    let consented = false;
+    try {
+      consented = await confirmAction({
+        message: t("usage.companion.resetConfirm"),
+        confirmLabel: t(response?.corrupt ? "usage.companion.corruptReset" : "usage.companion.reset"),
+        tone: "danger",
+        signal: controller.signal,
+        locale,
+      });
+    } finally {
+      if (resetConfirmController.current === controller) resetConfirmController.current = null;
+      resetConfirmPending.current = false;
+    }
+    if (!consented) return;
     setSaveState("saving");
     setSaveError(null);
     try {
@@ -229,26 +268,30 @@ export default function UsageCompanionPanel({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ reset: true }),
       });
-      if (!result.ok) throw new Error(`${result.status} ${result.statusText}`.trim());
+      if (!result.ok) throw new Error(await readResponseError(result));
       await loadSettings();
       setSaveState("saved");
     } catch (error) {
       setSaveError(errorMessage(error));
       setSaveState("error");
     }
-  }, [apiBase, loadSettings]);
+  };
 
   const openInBrowser = useCallback(async () => {
+    const generation = ++openBrowserGenerationRef.current;
+    setOpenBrowserFailure(null);
     try {
-      const path = location.hash ? `/${location.hash}` : "/#/usage";
+      const path = window.location.hash ? `/${window.location.hash}` : "/#/usage";
       const result = await fetch(`${apiBase}/api/companion/open-in-browser`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ path }),
       });
-      if (!result.ok) throw new Error(`${result.status} ${result.statusText}`.trim());
+      if (!result.ok) throw new Error(await readResponseError(result));
     } catch (error) {
-      setSaveError(errorMessage(error));
+      if (openBrowserGenerationRef.current === generation) {
+        setOpenBrowserFailure({ apiBase, message: errorMessage(error) });
+      }
     }
   }, [apiBase]);
 
@@ -288,6 +331,15 @@ export default function UsageCompanionPanel({
       )}
       <CompanionInstall response={response} fetchedAt={fetchedAt} installOs={installOs} onInstallOs={setInstallOs}
         onOpenInBrowser={() => void openInBrowser()} t={t} />
+      {openBrowserError && (
+        <div className="usage-companion-save-status is-error flex flex-wrap items-center justify-between gap-3 rounded-[12px] bg-danger-soft px-4 py-3 text-[13px] text-danger" role="alert">
+          <span>{t("usage.companion.openBrowserFailed", { error: openBrowserError })}</span>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => void openInBrowser()}>{t("common.retry")}</Button>
+            <Button variant="ghost" size="sm" onClick={() => setOpenBrowserFailure(null)}>{t("common.close")}</Button>
+          </div>
+        </div>
+      )}
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,25rem)]">
         <CompanionCard title={t("usageV2.companionPreview")}>
           <UsageCompanionChart timeline={timeline} chartStyle={current.chartStyle} hours={current.chartHours} loading={timelineLoading} error={timelineError} onRetry={() => void loadTimeline()} locale={locale} t={t} />
