@@ -9,9 +9,10 @@
  * id, and none of them reads this module, so no switch can loosen one.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { readFileSync, statSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { getConfigDir } from "../config/config-dir";
+import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
 import { parseJsonc } from "../lib/jsonc";
 
 export const FEATURE_SAFETY_FILE = "feature-safety.json";
@@ -126,6 +127,15 @@ export function parseFeatureSafetyFile(text: string): FeatureSafetyFileState {
   } catch { /* handled below */ }
   // Someone edited this file to turn a feature off. A stray comma must not turn it back on.
   const disabled = new Set((text.match(/[\w-]+/g) ?? []).map(word => word.toLowerCase()).filter(isFeatureId));
+  // A truncated document can still contain complete strings with escaped feature names.
+  // Consume an unfinished tail once instead of retrying at every escaped quote inside it.
+  for (const [token, closed] of text.matchAll(/"(?:[^"\\]|\\.)*(")?/gs)) {
+    if (!closed || !token.includes("\\u")) continue;
+    try {
+      const id = (JSON.parse(token) as string).trim().toLowerCase();
+      if (isFeatureId(id)) disabled.add(id);
+    } catch { /* A broken escape must not prevent recovery of later strings. */ }
+  }
   // Preserve future ids only when we can still identify the disabled array, never from arbitrary text.
   try {
     const entries = (parseJsonc(text) as { disabled?: unknown } | null)?.disabled;
@@ -142,26 +152,33 @@ export const featureSafetyPath = (dir: string = getConfigDir()): string => join(
 
 let cached: { path: string; signature: string; state: FeatureSafetyFileState } | undefined;
 
+function safetyFileSignature(path: string): string | undefined {
+  const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (!stat) return undefined;
+  if (!stat.isFile() || stat.size > BigInt(MAX_FILE_BYTES)) throw new Error("Expected a bounded regular file");
+  return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+}
+
 /** The file as it is now. Another process may write it, so every read checks it, and parses it only after a change. */
 export function readFeatureSafetyFile(): FeatureSafetyFileState {
   const path = featureSafetyPath();
   try {
-    const stat = statSync(path, { bigint: true });
-    const signature = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+    const signature = safetyFileSignature(path);
+    if (signature === undefined) {
+      cached = undefined;
+      return { status: "missing", disabled: NONE, unknown: [] };
+    }
     if (cached?.path === path && cached.signature === signature) return cached.state;
-    if (stat.size > BigInt(MAX_FILE_BYTES)) throw new Error("too large");
-    const state = parseFeatureSafetyFile(readFileSync(path, "utf8"));
+    const bytes = readBoundedRegularFileSync(path, MAX_FILE_BYTES);
+    if (safetyFileSignature(path) !== signature) throw new Error("Safety file changed during read");
+    const state = parseFeatureSafetyFile(bytes.toString("utf8"));
     if (state.status === "invalid") {
       warnOnce(`invalid:${signature}`, `${FEATURE_SAFETY_FILE} is not valid. Every feature it names stays off: ${[...state.disabled].join(", ") || "none"}.`);
     }
     warnUnknown(FEATURE_SAFETY_FILE, state.unknown);
     cached = { path, signature, state };
     return state;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      cached = undefined;
-      return { status: "missing", disabled: NONE, unknown: [] };
-    }
+  } catch {
     // Keep what was last read: losing access to the file must not turn a feature back on.
     const last = cached?.path === path ? cached.state : undefined;
     warnOnce(`unreadable:${path}`, `${FEATURE_SAFETY_FILE} cannot be read. ${last ? "The last known switches stay in effect." : "Only " + DISABLE_FEATURES_ENV + " applies."}`);

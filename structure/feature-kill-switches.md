@@ -11,9 +11,10 @@ feature ids, what happens while each one is off, and when a change counts. A fea
   reported once and ignored.
 - `src/features/kill-switches.ts` never imports the config loader and makes no network request, so the
   switches hold with a damaged `config.json` and on an offline start.
-- A damaged `feature-safety.json` keeps every known feature it names off. Repair also retains unknown
-  strings when the JSONC reader can recover the `disabled` array. A file that can no longer be read
-  keeps the last known switches of the running process.
+- The reader accepts a regular `feature-safety.json` of at most 64 KiB. Symlinks, special files and
+  oversized files count as unreadable and leave the last known switches in effect.
+- A damaged file keeps every known feature it names off, including escaped ids in complete JSON strings.
+  Repair retains unknown strings only when the JSONC reader can recover the `disabled` array.
 - `src/features/feature-safety-store.ts` is the only writer. It takes the config mutation lock, keeps ids it
   does not know, and replaces a damaged file with a valid one.
 

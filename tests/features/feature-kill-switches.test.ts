@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setFeaturesDisabled } from "../../src/features/feature-safety-store";
 import {
   disabledFeatures, featureDisabled, featureSafetyStatus, FEATURE_IDS, FEATURE_KILL_SWITCHES, parseFeatureSafetyFile,
-  readFeatureSafetyFile, resetFeatureKillSwitchesForTests, runWithFeatureSnapshot,
+  MAX_FILE_BYTES, readFeatureSafetyFile, resetFeatureKillSwitchesForTests, runWithFeatureSnapshot,
 } from "../../src/features/kill-switches";
 import { closeFeatureSafetyHome, disableInFile, openFeatureSafetyHome } from "../helpers/feature-safety-home";
+import { repoRoot } from "../helpers/repo-root";
+import { spawnTestChild } from "../helpers/spawn-test-child";
 
 let home = "";
 let warn: ReturnType<typeof spyOn<Console, "warn">>;
@@ -78,6 +81,54 @@ describe("what turns a feature off", () => {
 });
 
 describe("a file that cannot be used as it is", () => {
+  test("truncated JSON retains escaped known ids without collecting arbitrary strings", () => {
+    writeFileSync(file(), String.raw`{"disabled":["link-ws","future-feature","\u0067rok-acp"`);
+    expect(off()).toEqual(["grok-acp", "link-ws"]);
+    expect(readFeatureSafetyFile().unknown).toEqual([]);
+    expect(setFeaturesDisabled(["link-ws"], false).repaired).toBe(true);
+    expect(off()).toEqual(["grok-acp"]);
+  });
+
+  test("an oversized safety file keeps the last readable switches", () => {
+    writeFileSync(file(), '{"disabled":["grok-acp"]}'.padEnd(MAX_FILE_BYTES));
+    expect(off()).toEqual(["grok-acp"]);
+    writeFileSync(file(), " ".repeat(MAX_FILE_BYTES + 1));
+    expect(readFeatureSafetyFile().status).toBe("unreadable");
+    expect(off()).toEqual(["grok-acp"]);
+    expect(() => setFeaturesDisabled(["link-ws"], true)).toThrow("cannot be read");
+  });
+
+  test.skipIf(process.platform === "win32")("a FIFO and symlinks return unreadable without blocking or clearing switches", async () => {
+    disableInFile("grok-acp");
+    execFileSync("mkfifo", [join(home, "pipe")], { timeout: 2_000 });
+    // A blocking open would also stall an in-process timeout.
+    const child = await spawnTestChild([process.execPath, "--eval", `
+      const { renameSync, symlinkSync, unlinkSync } = require("node:fs");
+      const { featureSafetyPath, readFeatureSafetyFile } = require("./src/features/kill-switches");
+      const path = featureSafetyPath();
+      const pipe = require("node:path").join(process.env.OPENCODEX_HOME, "pipe");
+      function read() {
+        const state = readFeatureSafetyFile();
+        console.log(state.status, ...state.disabled);
+      }
+      read();
+      renameSync(path, path + ".saved");
+      renameSync(pipe, path);
+      read();
+      renameSync(path, pipe);
+      symlinkSync(pipe, path);
+      read();
+      unlinkSync(path);
+      symlinkSync(path + ".saved", path);
+      read();
+    `], { cwd: repoRoot(), env: { ...process.env, OPENCODEX_HOME: home }, deadlineMs: 3_000 });
+    expect(child.timedOut).toBe(false);
+    expect(child.exitCode).toBe(0);
+    expect(child.stdout.trim().split("\n")).toEqual([
+      "ok grok-acp", "unreadable grok-acp", "unreadable grok-acp", "unreadable grok-acp",
+    ]);
+  }, 12_000);
+
   test.each([
     ["a trailing comma", '{"version":1,"disabled":["grok-acp","link-ws",]}', ["grok-acp", "link-ws"]],
     ["a cut-off file", '{"disabled":["client-writers"', ["client-writers"]],

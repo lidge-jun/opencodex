@@ -26548,8 +26548,11 @@
 1	it resolves to the base model on the shared parser every ingress uses
 # a file that cannot be used as it is
 6	%s keeps every feature it names off
+1	a FIFO and symlinks return unreadable without blocking or clearing switches
+1	an oversized safety file keeps the last readable switches
 1	it is reported once, and the next edit repairs it without losing a switch
 1	losing access keeps the last known switches
+1	truncated JSON retains escaped known ids without collecting arbitrary strings
 # a finished child and its observer
 2	policy + ": an observer that does not end in time leaves the state unknown until it has ended"
 2	policy + ": an observer that fails is noted and does not change the result"
