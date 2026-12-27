@@ -28,6 +28,10 @@ import { getConfigDir } from "../config/paths";
 import { markProxyError } from "../lib/client-error-body";
 import { markResponseNonReplayable } from "../lib/upstream-retry";
 import { isAgyProviderTarget } from "../server/responses/gpt-compaction-routing";
+import { contextPrincipalIdOf, isContextPrincipalCurrent, type DataPlaneAdmission } from "../server/auth-cors";
+import { currentRequestIsLocal } from "../lib/request-peer-scope";
+import { AGY_ACP_DELEGATION } from "../adapters/agy-acp/delegation";
+import { AGY_ACP_LOCAL_ONLY } from "../adapters/agy-acp/policy";
 import { isToolLoopContinuation } from "../server/responses/combo-tool-loop-pin";
 import { captureSendAdmission } from "../server/responses/send-admission";
 import { recordCurrentPhysicalSendUsage, type RequestExecutionBudget, type SingleUseDispatchPermit } from "../lib/request-execution-budget";
@@ -500,6 +504,7 @@ export interface ExecuteComboAgyDelegationParams {
   responseModel: string;
   lane: string | undefined;
   ownerPrincipal: string;
+  admission?: DataPlaneAdmission;
   effort?: OcxComboDefaultEffort | null;
   abortSignal?: AbortSignal;
   activeSession?: ComboAgyLaneEntry;
@@ -547,6 +552,17 @@ export async function executeComboAgyDelegation(
     };
   }
 
+  const remoteRefusal = () => {
+    if (currentRequestIsLocal()) return undefined;
+    const principal = contextPrincipalIdOf(params.admission);
+    if (AGY_ACP_DELEGATION && principal && principal === params.ownerPrincipal
+      && isContextPrincipalCurrent(principal, params.config)) return undefined;
+    return errorResponse(403, "permission_error", AGY_ACP_LOCAL_ONLY,
+      "Remote Antigravity delegation requires explicit ACP opt-in and a current authenticated principal.");
+  };
+  const remoteDenied = remoteRefusal();
+  if (remoteDenied) return { ok: false, retryable: false, status: 403, errorCode: AGY_ACP_LOCAL_ONLY, response: remoteDenied };
+
   const auth = await authorizeComboAgyWorkspaceAndSession({
     config: params.config,
     body: params.body,
@@ -590,7 +606,7 @@ export async function executeComboAgyDelegation(
 
   const reusingSession = boundary.kind === "active_agy_followup" && params.activeSession !== undefined;
   if (reusingSession && !pool.hasSession(params.activeSession!.delegationSessionId)) {
-    forgetComboAgyLane(params.lane, params.comboId);
+    forgetComboAgyLane(params.lane, params.comboId, params.ownerPrincipal);
     return {
       ok: false,
       retryable: false,
@@ -635,7 +651,7 @@ export async function executeComboAgyDelegation(
       signal: params.abortSignal,
       beforePrompt: () => {
         sendAdmission.assert();
-        promptRefusal = params.sendRefusal?.();
+        promptRefusal = remoteRefusal() ?? params.sendRefusal?.();
         if (!promptRefusal && permit && !permit.assumeCharge()) promptRefusal = budgetRefusal();
         if (promptRefusal) throw new Error("Antigravity prompt admission refused");
         params.onPrompt?.();
@@ -719,6 +735,7 @@ export async function tryComboAgyActiveFollowup(params: {
   responseModel: string;
   lane: string | undefined;
   ownerPrincipal: string;
+  admission?: DataPlaneAdmission;
   abortSignal?: AbortSignal;
   targetEligible?: (target: NormalizedComboTarget) => boolean;
   resolveTarget?: (target: NormalizedComboTarget) => RouteResult | null;
@@ -730,11 +747,20 @@ export async function tryComboAgyActiveFollowup(params: {
   onSuccess?: (info: { model: string; usage?: OcxUsage; responseId: string; sessionId?: string }) => void;
 }): Promise<Response | null> {
   if (!params.lane || isToolLoopContinuation(params.body)) return null;
-  const active = lookupComboAgyLane(params.lane, params.comboId);
+  const active = lookupComboAgyLane(params.lane, params.comboId, params.ownerPrincipal);
   if (!active) return null;
-  if (classifyAgyLaneContinuation(params.body, params.req.headers, active) !== "same_task_followup") {
+  const continuation = classifyAgyLaneContinuation(params.body, params.req.headers, active);
+  if (continuation === "stale_continuation") {
+    return errorResponse(
+      409,
+      "invalid_request_error",
+      "stale_response_continuation",
+      "This Antigravity continuation does not reference the latest response. Start a new task to continue safely.",
+    );
+  }
+  if (continuation !== "same_task_followup") {
     if (active.ownerPrincipal === params.ownerPrincipal) {
-      forgetComboAgyLane(params.lane, params.comboId);
+      forgetComboAgyLane(params.lane, params.comboId, params.ownerPrincipal);
       await (params.pool ?? getComboAgySessionPool()).reclaimIdle(active.delegationSessionId);
     }
     return null;
@@ -743,7 +769,7 @@ export async function tryComboAgyActiveFollowup(params: {
     target => target.provider === active.provider && target.model === active.model,
   );
   if (!member) {
-    forgetComboAgyLane(params.lane, params.comboId);
+    forgetComboAgyLane(params.lane, params.comboId, params.ownerPrincipal);
     return null;
   }
   if (params.targetEligible && !params.targetEligible(member)) {
@@ -761,6 +787,7 @@ export async function tryComboAgyActiveFollowup(params: {
     responseModel: params.responseModel,
     lane: params.lane,
     ownerPrincipal: params.ownerPrincipal,
+    admission: params.admission,
     abortSignal: params.abortSignal,
     activeSession: active,
     forcedBoundaryKind: "active_agy_followup",

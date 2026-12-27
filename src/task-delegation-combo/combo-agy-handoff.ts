@@ -332,7 +332,7 @@ export function classifyAgyLaneContinuation(
   body: unknown,
   headers: Headers,
   activeSession: ComboAgyActiveSessionHint | undefined,
-): "same_task_followup" | "new_task" {
+): "same_task_followup" | "new_task" | "stale_continuation" {
   if (!activeSession) return "new_task";
   if (hasToolContinuation(body)) return "new_task";
   const raw = asRecord(body);
@@ -345,11 +345,13 @@ export function classifyAgyLaneContinuation(
     return "new_task";
   }
   const prevId = typeof raw?.previous_response_id === "string" ? raw.previous_response_id.trim() : "";
-  if (prevId) return prevId === activeSession.lastResponseId ? "same_task_followup" : "new_task";
+  if (prevId) return prevId === activeSession.lastResponseId ? "same_task_followup" : "stale_continuation";
   if (!activeSession.lastResponseId || !Array.isArray(raw?.input)) return "new_task";
   const latestAssistant = raw.input.findLast(item => asRecord(item)?.role === "assistant");
-  return asRecord(latestAssistant)?.id === agyResponseMessageId(activeSession.lastResponseId)
-    ? "same_task_followup" : "new_task";
+  const latestAssistantId = asRecord(latestAssistant)?.id;
+  if (latestAssistantId === agyResponseMessageId(activeSession.lastResponseId)) return "same_task_followup";
+  return typeof latestAssistantId === "string" && latestAssistantId.startsWith("msg_resp_agy_")
+    ? "stale_continuation" : "new_task";
 }
 
 /**

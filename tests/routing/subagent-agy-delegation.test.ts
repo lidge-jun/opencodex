@@ -28,6 +28,10 @@ import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import type { AgyDelegationSessionPool, AgySessionTurnRequest } from "../../src/task-delegation-combo/agy-session-pool";
 import type { AgyDelegationTaskResult } from "../../src/agy-delegation/types";
 import type { OcxConfig } from "../../src/types";
+import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
+
+const handleResponsesLocal = (...args: Parameters<typeof handleResponses>) =>
+  runWithRequestPeer({ local: true }, () => handleResponses(...args));
 
 const tempDirs: string[] = [];
 
@@ -274,7 +278,7 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
       const cfg = makeConfig(allowed);
 
       // SSE success path
-      const sseRes = await handleResponses(
+      const sseRes = await handleResponsesLocal(
         new Request("http://localhost/v1/responses", {
           method: "POST",
           headers: spawnHeaders("sub-lane-1"),
@@ -299,7 +303,7 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
       expect(isLaneSwitchedToAgy(sessionLaneIdFromRequest(spawnHeaders("sub-lane-1")))).toBe(true);
 
       // Same-task follow-up reuses bound session without history replay
-      const followRes = await handleResponses(
+      const followRes = await handleResponsesLocal(
         new Request("http://localhost/v1/responses", {
           method: "POST",
           headers: spawnHeaders("sub-lane-1"),
@@ -323,7 +327,7 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
       expect(calls[1]?.task).toBe("Add regression test");
 
       // Missing cwd -> 403
-      const missingCwd = await handleResponses(
+      const missingCwd = await handleResponsesLocal(
         new Request("http://localhost/v1/responses", {
           method: "POST",
           headers: spawnHeaders("sub-lane-nocwd"),
@@ -340,7 +344,7 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
       expect(missingCwd.status).toBe(403);
 
       // Outside allowedWorkspaces -> 403
-      const outsideRes = await handleResponses(
+      const outsideRes = await handleResponsesLocal(
         new Request("http://localhost/v1/responses", {
           method: "POST",
           headers: spawnHeaders("sub-lane-outside"),
@@ -365,7 +369,7 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
         created = true;
       } catch { /* host may disallow symlinks */ }
       if (created) {
-        const escapeRes = await handleResponses(
+        const escapeRes = await handleResponsesLocal(
           new Request("http://localhost/v1/responses", {
             method: "POST",
             headers: spawnHeaders("sub-lane-sym"),
@@ -385,7 +389,7 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
 
       // Opt-out must stop before transport, even with the legacy adapter opt-in.
       const disabledCfg = makeConfig(allowed, { agyDelegation: { enabled: false, allowedWorkspaces: [allowed] } });
-      const optOutRes = await handleResponses(
+      const optOutRes = await handleResponsesLocal(
         new Request("http://localhost/v1/responses", {
           method: "POST",
           headers: spawnHeaders("sub-lane-disabled"),
@@ -450,7 +454,7 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
       noteSubagentModelFailure("gpt-6.1-sol", "429", cfg);
       noteSubagentModelFailure("openai/gpt-6.1-sol", "429", cfg);
 
-      const fbRes = await handleResponses(
+      const fbRes = await handleResponsesLocal(
         new Request("http://localhost/v1/responses", {
           method: "POST",
           headers: spawnHeaders("sub-fb-lane"),
@@ -468,7 +472,7 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
       expect(fbRes.status).toBe(200);
       expect(calls[0]?.task).toBe("Fallback delegated task");
 
-      const comboRes = await handleResponses(
+      const comboRes = await handleResponsesLocal(
         new Request("http://localhost/v1/responses", {
           method: "POST",
           headers: spawnHeaders("sub-combo-lane"),
@@ -486,7 +490,7 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
       expect(comboRes.status).toBe(200);
       expect(calls[1]?.task).toBe("Combo delegated task");
       const disabled = { ...cfg, agyDelegation: { ...cfg.agyDelegation, enabled: false } };
-      const blocked = await handleResponses(
+      const blocked = await handleResponsesLocal(
         new Request("http://localhost/v1/responses", {
           method: "POST",
           headers: spawnHeaders("sub-combo-disabled"),

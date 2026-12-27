@@ -193,6 +193,7 @@ export interface AgyDelegationSessionPool {
     deps?: AgyDelegationDeps,
   ): Promise<AgyDelegationTaskResult>;
   reclaimIdle(sessionId: string): Promise<boolean>;
+  reclaimIdleOverlapping(workspacePath: string, platform?: NodeJS.Platform): Promise<boolean>;
   closeSession(sessionId: string): Promise<boolean>;
   closeAll(): Promise<void>;
 }
@@ -1184,6 +1185,18 @@ export function createAgyDelegationSessionPool(poolOptions: {
     return true;
   };
 
+  const reclaimIdleOverlapping = async (workspacePath: string, platform = process.platform): Promise<boolean> => {
+    if (isWorkspaceUnconfirmed(workspacePath, platform)) return false;
+    const overlapping = [...sessions.values()].filter(entry =>
+      overlapsWorkspace(workspacePath, entry.workspacePath, platform));
+    if (overlapping.some(entry => entry.inFlight) || [...pendingIdleReaps.keys()].some(entry =>
+      overlapsWorkspace(workspacePath, entry.workspacePath, platform))) return false;
+    for (const entry of overlapping) {
+      if (entry.live && !await reclaimIdle(entry.delegationSessionId)) return false;
+    }
+    return !isWorkspaceUnconfirmed(workspacePath, platform);
+  };
+
   const closeSession = async (sessionId: string): Promise<boolean> => {
     const entry = sessions.get(sessionId);
     if (!entry) return false;
@@ -1849,6 +1862,7 @@ export function createAgyDelegationSessionPool(poolOptions: {
     guards,
     runTurn,
     reclaimIdle,
+    reclaimIdleOverlapping,
     closeSession,
     closeAll,
   };

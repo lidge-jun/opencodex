@@ -15,6 +15,7 @@ import type { ResolveJevComboDecisionOptions } from "../combos/jev-dispatch";
 import type { JevModelInvoke } from "../combos/jev-model-backend";
 import { getConfigDir } from "../config/paths";
 import { validateAuthorizedWorkspace } from "../agy-delegation/workspace";
+import { acquireCrossProcessSlot } from "../agy-delegation/lock";
 import { isRateLimitOrQuotaFailureMessage } from "../lib/errors";
 import {
   isExecutionModeAllowed,
@@ -545,6 +546,33 @@ export async function runTaskDelegationCombo(
         sessionReused: false,
       };
     }
+    if (!await sessionPool.reclaimIdleOverlapping(workspace.workspacePath)) {
+      return {
+        ...emptyResultBase(startedAt, "busy", "workspace_busy", "An overlapping Antigravity session is active or its cleanup is unconfirmed.", { retryable: true }),
+        backend: "gpt",
+        comboId: activeComboId,
+        selectedModel: "",
+        selectedProvider: "",
+        jevInvoked: false,
+        sessionReused: false,
+      };
+    }
+    const postReclaimAdmission = sessionPool.checkAdmission(now());
+    if (!postReclaimAdmission.allowed) {
+      return {
+        ...emptyResultBase(startedAt, postReclaimAdmission.status, postReclaimAdmission.code, postReclaimAdmission.message, {
+          retryable: postReclaimAdmission.retryable,
+          doNotRetry: postReclaimAdmission.doNotRetry,
+          retryAfterMs: postReclaimAdmission.retryAfterMs,
+        }),
+        backend: "agy-acp",
+        comboId: activeComboId,
+        selectedModel: "",
+        selectedProvider: "antigravity-acp",
+        jevInvoked: false,
+        sessionReused: false,
+      };
+    }
     const gptRequest = { ...request, workspace: workspace.workspacePath };
 
     // Try ALL available GPT targets in priority order before falling back to JEV + agy-acp.
@@ -552,6 +580,45 @@ export async function runTaskDelegationCombo(
     let fallbackReason: TaskDelegationFallbackReason = "gpt_quota_exhausted";
 
     if (quotaPick.candidates.length > 0) {
+      const gptSlot = acquireCrossProcessSlot(
+        options.configDir ?? getConfigDir(),
+        1,
+        workspace.workspacePath,
+        process.platform,
+        deps.agyRunnerDeps?.lockHooks,
+      );
+      if (!gptSlot.ok) {
+        return {
+          ...emptyResultBase(
+            startedAt,
+            gptSlot.reason === "lock_unavailable" ? "unavailable" : "busy",
+            gptSlot.reason === "workspace_busy" ? "workspace_busy" : gptSlot.reason === "lock_unavailable" ? "delegation_lock_unavailable" : "delegation_busy",
+            "Could not acquire the shared Antigravity delegation lock for the GPT task.",
+            { retryable: gptSlot.reason !== "lock_unavailable" },
+          ),
+          backend: "gpt",
+          comboId: activeComboId,
+          selectedModel: "",
+          selectedProvider: "",
+          jevInvoked: false,
+          sessionReused: false,
+        };
+      }
+      if (!gptSlot.markChildLaunched?.()) {
+        gptSlot.markCleanupUnconfirmed?.();
+        gptSlot.release();
+        return {
+          ...emptyResultBase(startedAt, "unavailable", "delegation_lock_unavailable", "Could not confirm the shared delegation lock before GPT execution.", { retryable: false }),
+          backend: "gpt",
+          comboId: activeComboId,
+          selectedModel: "",
+          selectedProvider: "",
+          jevInvoked: false,
+          sessionReused: false,
+        };
+      }
+      let executorSettled = true;
+      try {
       const runGpt = deps.runGptTask ?? runLocalCodexGptTask;
       let sawError = false;
       for (const gptTarget of quotaPick.candidates) {
@@ -586,13 +653,19 @@ export async function runTaskDelegationCombo(
           };
         }
 
-        const gptResult = await runGpt({
-          target: gptTarget,
-          request: gptRequest,
-          timeoutBudgetMs: remaining,
-          signal: options.signal,
-          onEvent: options.onEvent,
-        });
+        let gptResult: TaskDelegationGptResult;
+        try {
+          gptResult = await runGpt({
+            target: gptTarget,
+            request: gptRequest,
+            timeoutBudgetMs: remaining,
+            signal: options.signal,
+            onEvent: options.onEvent,
+          });
+        } catch (error) {
+          executorSettled = false;
+          throw error;
+        }
 
         if (gptResult.status === "completed") {
           return wrapGptSuccess(activeComboId, gptTarget, gptResult);
@@ -660,6 +733,10 @@ export async function runTaskDelegationCombo(
         }
       }
       fallbackReason = sawError ? "gpt_error" : "gpt_quota_exhausted";
+      } finally {
+        if (!executorSettled) gptSlot.markCleanupUnconfirmed?.();
+        gptSlot.release();
+      }
     } else {
       const anyQuota = quotaPick.evaluations.some(
         ev => ev.reason === "quota_exhausted" || ev.reason === "quota_threshold_reached",

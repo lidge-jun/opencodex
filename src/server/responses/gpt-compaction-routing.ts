@@ -113,13 +113,13 @@ export function resolveCompactionComboId(
 ): string | null {
   const trimmed = selector.trim();
   if (!trimmed) return null;
-  // A configured exact bare model keeps the router's provider/model meaning even
-  // when its spelling also happens to be a Combo ID.
-  if (resolveExactBareModelRoute(config, trimmed)) return null;
+  // Public Combo aliases take precedence over concrete model names. Bare Combo IDs
+  // retain their separate meaning and only apply after exact model routing.
   const viaStandard = resolveComboId(config, trimmed);
   if (viaStandard && config.combos && Object.hasOwn(config.combos, viaStandard)) {
-    return viaStandard;
+    if (trimmed.startsWith("combo/") || config.combos[viaStandard]?.alias?.trim() === trimmed) return viaStandard;
   }
+  if (resolveExactBareModelRoute(config, trimmed)) return null;
   if (!trimmed.includes("/") && config.combos && Object.hasOwn(config.combos, trimmed)) {
     return trimmed;
   }
@@ -127,7 +127,7 @@ export function resolveCompactionComboId(
 }
 
 function resolveExactBareModelRoute(config: OcxConfig, selector: string): RouteResult | undefined {
-  if (!selector || selector.includes("/")) return undefined;
+  if (!selector || selector.includes("/") || resolveComboId(config, selector)) return undefined;
   try {
     const route = routeConcreteModel(config, selector);
     if (route.routeReason === "configured-default-model" || route.routeReason === "configured-model-list") return route;

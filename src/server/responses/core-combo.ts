@@ -575,7 +575,7 @@ export async function executeComboResponses(
   // The model that served the lane's last turn is read first, since an unusable pin can forget its lane.
   const overrideRoute = Boolean(options.compactionRoutingOverride || options.mainHardLockFallbackOverride);
   if (!overrideRoute && !autoCompactionExcludesAgy && toolLoopLane) {
-    const activeAgyResponse = await tryComboAgyActiveFollowup({ req, body, comboId, combo, config: selectionConfig, responseModel, lane: toolLoopLane, ownerPrincipal: replayPrincipal.clientPrincipalId ?? "anonymous", abortSignal: options.abortSignal, targetEligible, resolveTarget: target => denial.route(target.provider, target.model), sendRefusal: agySendRefusal, sendBudget: comboSendScope });
+    const activeAgyResponse = await tryComboAgyActiveFollowup({ req, body, comboId, combo, config: selectionConfig, responseModel, lane: toolLoopLane, ownerPrincipal: replayPrincipal.clientPrincipalId ?? "anonymous", admission: options.admission, abortSignal: options.abortSignal, targetEligible, resolveTarget: target => denial.route(target.provider, target.model), sendRefusal: agySendRefusal, sendBudget: comboSendScope });
     if (activeAgyResponse) return activeAgyResponse;
   }
   const recordedServingModel = overrideRoute || !isToolLoopContinuation(body) ? undefined : servingModelForLane(toolLoopLane, comboId);
@@ -1399,7 +1399,7 @@ export async function executeComboResponses(
     if (targetRoute.provider.adapter === "agy-acp" || isAgyProviderTarget(selectionConfig, pick.target.provider)) {
       const agyOutcome = await executeComboAgyDelegation({
         req, body, comboId, config: selectionConfig, target: pick.target, targetRoute, responseModel, lane: toolLoopLane,
-        ownerPrincipal: replayPrincipal.clientPrincipalId ?? "anonymous", effort: jevEffortApplies ? turnEffort?.effort : combo.defaultEffort,
+        ownerPrincipal: replayPrincipal.clientPrincipalId ?? "anonymous", admission: options.admission, effort: jevEffortApplies ? turnEffort?.effort : combo.defaultEffort,
         abortSignal: options.abortSignal,
         sendRefusal: () => agySendRefusal(pick!.target, targetRoute), dispatchPermit: initialSend?.permit, onPrompt: () => noteAttemptSend(attempt, undefined),
         onSuccess: info => { settleServingSuccess(); if (!overrideRoute) { rememberComboForLane(toolLoopLane, comboId, completedTarget, info.model, writerGeneration, jevEffortApplies ? turnEffort : undefined); jevPin?.complete(targetKey(completedTarget), failedPinEffortDecision ? undefined : initialJevDecision, writerGeneration); } },

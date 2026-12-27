@@ -206,11 +206,13 @@ describe("task-delegation combo", () => {
             isDestinationQuotaExhausted: () => false,
             readQuotaSignal: () => ({ tier: "healthy", usedPercent: 20 }),
           },
-          runGptTask: async ({ target }) => ({
-            status: "completed",
-            summary: `Done on ${target.model}`,
-            durationMs: 12,
-          }),
+          runGptTask: async ({ target }) => {
+            const state = await Bun.file(join(configDir, "agy-delegation-locks", "active.json")).json() as {
+              entries: Array<{ status: string; workspacePath: string }>;
+            };
+            expect(state.entries).toMatchObject([{ status: "child_launched", workspacePath: ws }]);
+            return { status: "completed", summary: `Done on ${target.model}`, durationMs: 12 };
+          },
           resolveJevDecision: async () => {
             jevCalls++;
             throw new Error("JEV must not be called");
@@ -230,6 +232,53 @@ describe("task-delegation combo", () => {
       expect(result.jevInvoked).toBe(false);
       expect(jevCalls).toBe(0);
       expect(agySpawns).toBe(0);
+      const releasedState = await Bun.file(join(configDir, "agy-delegation-locks", "active.json")).json() as { entries: unknown[] };
+      expect(releasedState.entries).toEqual([]);
+    } finally {
+      await pool.closeAll();
+    }
+  });
+
+  test("reclaims an overlapping idle pool session before acquiring the GPT workspace lock", async () => {
+    const root = makeTempDir("ocx-tdc-gpt-reclaim-");
+    const ws = join(root, "repo");
+    const configDir = join(root, "ocx-home");
+    mkdirSync(ws, { recursive: true });
+    mkdirSync(configDir, { recursive: true });
+    const pool = createAgyDelegationSessionPool();
+    const config = resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [ws] });
+    const child = new FakeAgyChild();
+    let reapCount = 0;
+    attachFakeAgySession(child, "acp-gpt-reclaim", (_text, id) => {
+      child.emitFrame({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+    });
+    try {
+      const first = await pool.runTurn(
+        { task: "Keep session", workspace: ws, keepSession: true },
+        { config, configDir },
+        {
+          resolveBinary: () => process.execPath,
+          probeVersion: async () => ({ ok: true, version: "1.6.4" }),
+          createTempWorkspace: async () => makeTempWorkspace(root, "gpt-reclaim"),
+          spawn: () => child as unknown as AgyAcpChild,
+          reap: async value => { reapCount++; (value as unknown as FakeAgyChild).finishExit(); },
+          runGit: async () => null,
+        },
+      );
+      expect(first.sessionId).toBeTruthy();
+
+      const gpt = await runTaskDelegationCombo(
+        { task: "New task", workspace: ws },
+        { config: makeConfig(ws), configDir },
+        {
+          sessionPool: pool,
+          quotaDeps: { isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "healthy", usedPercent: 10 }) },
+          runGptTask: async () => ({ status: "completed", summary: "GPT completed", durationMs: 2 }),
+        },
+      );
+      expect(gpt.status).toBe("completed");
+      expect(gpt.backend).toBe("gpt");
+      expect(reapCount).toBe(1);
     } finally {
       await pool.closeAll();
     }
@@ -551,6 +600,18 @@ describe("task-delegation combo", () => {
           pending = pool.closeSession(id);
         }
         await started.promise;
+        let gptCalls = 0;
+        const blocked = await runTaskDelegationCombo(
+          { task: "New task", workspace: ws },
+          { config: makeConfig(ws), configDir },
+          {
+            sessionPool: pool,
+            quotaDeps: { isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "healthy", usedPercent: 10 }) },
+            runGptTask: async () => { gptCalls++; return { status: "completed", summary: "unexpected", durationMs: 1 }; },
+          },
+        );
+        expect(blocked.diagnostics.code).toBe("workspace_busy");
+        expect(gptCalls).toBe(0);
         for (const workspace of [ws, parent, nested]) {
           const result = await run(workspace);
           expect(result.status).toBe("busy");

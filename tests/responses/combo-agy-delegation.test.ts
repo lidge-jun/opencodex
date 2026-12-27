@@ -29,6 +29,7 @@ import {
   extractRequestedWorkspaceCwd,
 } from "../../src/task-delegation-combo/combo-agy-handoff";
 import {
+  forgetComboAgyLane,
   isLaneSwitchedToAgy,
   lookupComboAgyLane,
   rememberComboAgyLane,
@@ -39,6 +40,11 @@ import type { AgyDelegationSessionPool, AgySessionTurnRequest } from "../../src/
 import type { AgyDelegationTaskResult } from "../../src/agy-delegation/types";
 import type { OcxConfig } from "../../src/types";
 import type { RequestLogContext } from "../../src/server/request-log";
+import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
+
+const locally = <T>(run: () => T): T => runWithRequestPeer({ local: true }, run);
+const executeComboAgyDelegationLocal = (...args: Parameters<typeof executeComboAgyDelegation>) => locally(() => executeComboAgyDelegation(...args));
+const executeComboResponsesLocal = (...args: Parameters<typeof executeComboResponses>) => locally(() => executeComboResponses(...args));
 
 const tempDirs: string[] = [];
 
@@ -184,6 +190,10 @@ describe("AGY tool handoff confirmation", () => {
     const instruction = "x".repeat(2_000) + " preserve this requirement";
     const input = [{ role: "assistant", content: "Earlier work" }, { role: "user", content: instruction }];
     expect(boundary({ input, previous_response_id: "resp_stale" })).toMatchObject({ kind: "new_task_entry" });
+    expect(classifyAgyLaneContinuation({ input, previous_response_id: "resp_stale" }, new Headers(), activeSession))
+      .toBe("stale_continuation");
+    expect(classifyAgyLaneContinuation({ input: [{ role: "assistant", id: "msg_resp_agy_old" }] }, new Headers(), activeSession))
+      .toBe("stale_continuation");
     expect(boundary({ input })).toMatchObject({ kind: "new_task_entry" });
     expect(boundary({ input, previous_response_id: "resp_1" })).toMatchObject({ kind: "active_agy_followup" });
     expect(buildStructuredAgyHandoffPrompt({ input }, "active_agy_followup").task).toBe(instruction);
@@ -337,7 +347,7 @@ describe("AGY tool handoff confirmation", () => {
   test("rejects an unconfirmed mutation before dispatch and never summarizes it as completed", async () => {
     const body = { input: [call, { ...result, output: "write failed" }] };
     const { pool, calls } = makeFakePool();
-    const outcome = await executeComboAgyDelegation({
+    const outcome = await executeComboAgyDelegationLocal({
       req: new Request("http://localhost/v1/responses", { method: "POST" }),
       body, comboId: "mix", config: makeConfig("repo"), pool,
       target: { provider: "antigravity-acp", model: "gemini-3.8-flash" },
@@ -351,6 +361,20 @@ describe("AGY tool handoff confirmation", () => {
 });
 
 describe("Phase 2: AGY inside standard Responses Combos", () => {
+  test("rejects remote delegation without an authenticated principal before ACP dispatch", async () => {
+    const { pool, calls } = makeFakePool();
+    const outcome = await runWithRequestPeer({ local: false }, () => executeComboAgyDelegation({
+      req: new Request("https://example.invalid/v1/responses", { method: "POST" }),
+      body: { input: [{ role: "user", content: "do task" }] },
+      comboId: "mix", config: makeConfig("repo"), pool, ownerPrincipal: "anonymous", lane: undefined,
+      target: { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+      targetRoute: { providerName: "antigravity-acp", modelId: "gemini-3.8-flash" },
+      responseModel: "combo/mix",
+    }));
+    expect(outcome).toMatchObject({ ok: false, status: 403, errorCode: "agy_acp_local_only" });
+    expect(calls).toHaveLength(0);
+  });
+
   test("a delegated prompt consumes exactly one budget reservation and a denied prompt refunds it", async () => {
     const root = makeTempDir("ocx-agy-budget-");
     const ws = join(root, "workspace"), configDir = join(root, "config");
@@ -358,7 +382,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     const { pool, calls } = makeFakePool();
     const budget = createRequestExecutionBudget({ maxTotalModelSends: 1, baseSendAllowance: 1, finalRecoveryAllowance: 0, maxAlternateTargetSends: 0, maxTargetTransitions: 0 });
     let refused = true;
-    const dispatch = () => executeComboAgyDelegation({
+    const dispatch = () => executeComboAgyDelegationLocal({
       req: new Request("http://localhost/v1/responses", { method: "POST" }), body: { metadata: { cwd: ws }, input: [{ role: "user", content: "do task" }] },
       comboId: "mix", config: makeConfig(ws), pool, configDir, ownerPrincipal: "owner", lane: undefined,
       target: { provider: "antigravity-acp", model: "gemini-3.8-flash" }, targetRoute: { providerName: "antigravity-acp", modelId: "gemini-3.8-flash" },
@@ -385,7 +409,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     const { pool, calls } = makeFakePool({ beforePrompt: () => { if (removeKey) cfg.apiKeys = []; } });
     setComboAgySessionPoolForTests(pool);
     const headers = { "session-id": "agy-live-scope-fixture" };
-    const dispatch = (input: unknown[], previous_response_id?: string) => executeComboResponses(
+    const dispatch = (input: unknown[], previous_response_id?: string) => executeComboResponsesLocal(
       new Request("http://localhost/v1/responses", { method: "POST", headers }),
       { model: "combo/mix", metadata: { cwd: ws }, input, previous_response_id }, "mix", cfg, { model: "combo/mix", provider: "combo" },
       { translatorBudget: createTranslatorBudget(), admission: { kind: "configured", keyId: "fixture", source: "dedicated" }, replayPrincipal: { clientPrincipalId: "owner" } },
@@ -543,7 +567,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
           input: [{ role: "user", content: `Run task for ${strategy}` }],
         };
         const logCtx: RequestLogContext = { model: "combo/mix", provider: "combo" };
-        const res = await executeComboResponses(req, body, "mix", cfg, logCtx, {
+        const res = await executeComboResponsesLocal(req, body, "mix", cfg, logCtx, {
           translatorBudget: createTranslatorBudget(),
           replayPrincipal: { clientPrincipalId: "user-1" },
         }, {
@@ -651,7 +675,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     });
 
     const laneHeaders = { "content-type": "application/json", "session-id": "lane-reuse" };
-    const first = await executeComboResponses(
+    const first = await executeComboResponsesLocal(
       new Request("http://localhost/v1/responses", { method: "POST", headers: laneHeaders }),
       { model: "combo/mix", metadata: { cwd: ws }, input: [{ role: "user", content: "Initial task" }] },
       "mix",
@@ -664,7 +688,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     const firstJson = await first.json() as { id: string };
     expect(calls[0]?.sessionId).toBeUndefined();
 
-    const followUp = await executeComboResponses(
+    const followUp = await executeComboResponsesLocal(
       new Request("http://localhost/v1/responses", { method: "POST", headers: laneHeaders }),
       {
         model: "combo/mix",
@@ -687,8 +711,29 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     // Only the single new instruction is sent; no full history replay.
     expect(calls[1]?.task).toBe("Now add tests");
 
+    const followJson = await followUp.clone().json() as { id: string };
     const laneId = sessionLaneIdFromRequest(new Headers(laneHeaders));
-    const stored = lookupComboAgyLane(laneId, "mix");
+    const stale = await executeComboResponsesLocal(
+      new Request("http://localhost/v1/responses", { method: "POST", headers: laneHeaders }),
+      {
+        model: "combo/mix",
+        metadata: { cwd: ws },
+        previous_response_id: firstJson.id,
+        input: [{ role: "user", content: "Late continuation from the earlier response" }],
+      },
+      "mix",
+      cfg,
+      { model: "combo/mix", provider: "combo" },
+      { translatorBudget: createTranslatorBudget(), replayPrincipal: { clientPrincipalId: "owner-1" } },
+      { handleResponses: async () => new Response("never", { status: 500 }) } as never,
+    );
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ error: { code: "stale_response_continuation" } });
+    expect(lookupComboAgyLane(laneId, "mix", "owner-1")?.lastResponseId).toBe(followJson.id);
+    expect(calls).toHaveLength(2);
+
+
+    const stored = lookupComboAgyLane(laneId, "mix", "owner-1");
     expect(stored?.lastResponseId).toBeDefined();
     expect(firstJson.id).toContain("resp_agy_");
 
@@ -699,7 +744,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
       stored,
     );
     expect(newTaskKind).toBe("new_task");
-    const third = await executeComboResponses(
+    const third = await executeComboResponsesLocal(
       new Request("http://localhost/v1/responses", { method: "POST", headers: laneHeaders }),
       { model: "combo/mix", metadata: { cwd: ws, task_boundary: "new" }, input: [{ role: "user", content: "Brand new task" }] },
       "mix",
@@ -710,6 +755,27 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     );
     expect(third.status).toBe(200);
     expect(calls[2]?.sessionId).toBeUndefined();
+  });
+
+  test("AGY lane registry isolates principals and forgetting one binding preserves the other", () => {
+    const binding = {
+      lane: "shared-lane",
+      comboId: "mix",
+      provider: "antigravity-acp",
+      model: "gemini-3.8-flash",
+      delegationSessionId: "session-owner-1",
+      workspacePath: "workspace",
+      executionMode: "default" as const,
+    };
+    rememberComboAgyLane({ ...binding, ownerPrincipal: "owner-1", lastResponseId: "resp-owner-1" });
+    rememberComboAgyLane({ ...binding, ownerPrincipal: "owner-2", delegationSessionId: "session-owner-2", lastResponseId: "resp-owner-2" });
+
+    expect(lookupComboAgyLane("shared-lane", "mix", "owner-1")?.delegationSessionId).toBe("session-owner-1");
+    expect(lookupComboAgyLane("shared-lane", "mix", "owner-2")?.delegationSessionId).toBe("session-owner-2");
+    expect(lookupComboAgyLane("shared-lane", "mix", "owner-3")).toBeUndefined();
+    forgetComboAgyLane("shared-lane", "mix", "owner-1");
+    expect(lookupComboAgyLane("shared-lane", "mix", "owner-1")).toBeUndefined();
+    expect(lookupComboAgyLane("shared-lane", "mix", "owner-2")?.delegationSessionId).toBe("session-owner-2");
   });
 
   test("enforces multi-layer workspace and session authorization (missing, disabled, unapproved, symlink, mismatch)", async () => {
@@ -928,7 +994,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
         diagnostics: { code: "agy_acp_cancelled", message: "cancelled", outputTruncated: false },
       }),
     });
-    const cancelled = await executeComboAgyDelegation({
+    const cancelled = await executeComboAgyDelegationLocal({
       req: new Request("http://localhost/v1/responses", { method: "POST" }),
       body: { metadata: { cwd: ws }, input: "task" },
       comboId: "mix",
@@ -956,7 +1022,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
         message: "rate limited",
       }),
     });
-    const rateLimited = await executeComboAgyDelegation({
+    const rateLimited = await executeComboAgyDelegationLocal({
       req: new Request("http://localhost/v1/responses", { method: "POST" }),
       body: { metadata: { cwd: ws }, input: "task" },
       comboId: "mix",
@@ -984,7 +1050,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
         message: "401 circuit open",
       }),
     });
-    const authBlocked = await executeComboAgyDelegation({
+    const authBlocked = await executeComboAgyDelegationLocal({
       req: new Request("http://localhost/v1/responses", { method: "POST" }),
       body: { metadata: { cwd: ws }, input: "task" },
       comboId: "mix",

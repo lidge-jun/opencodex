@@ -20,7 +20,7 @@ import { AGY_ACP_INTERACTIVE_ONLY, isAutoCompactionTurn } from "../adapters/agy-
 import { resolveAgyDelegationConfig } from "../agy-delegation/config";
 import { hasUnreadableEncryptedAgentTask } from "../server/responses/encrypted-payload";
 import { sessionLaneIdFromRequest } from "../server/request-log-conversation";
-import { resolveContextPrincipal } from "../server/auth-cors";
+import { resolveContextPrincipal, type DataPlaneAdmission } from "../server/auth-cors";
 import { markProxyError, rememberProxyErrorMessage } from "../lib/client-error-body";
 import { markResponseNonReplayable } from "../lib/upstream-retry";
 import { isRequestExecutionBudget } from "../lib/request-execution-budget";
@@ -40,6 +40,7 @@ export interface DirectSubagentAgyDelegationParams {
   pool?: AgyDelegationSessionPool;
   configDir?: string;
   platform?: NodeJS.Platform;
+  admission?: DataPlaneAdmission;
 }
 
 function toComboEffort(value: unknown): OcxComboDefaultEffort | undefined {
@@ -107,8 +108,21 @@ export async function tryExecuteDirectSubagentAgyDelegation(
   const ownerPrincipal = options.replayPrincipal?.clientPrincipalId
     ?? resolveContextPrincipal(req, config, options.admission)
     ?? "anonymous";
-  const active = lookupComboAgyLane(lane, scopeId);
-  const isFollowUp = classifyAgyLaneContinuation(rawBody, req.headers, active) === "same_task_followup";
+  const active = lookupComboAgyLane(lane, scopeId, ownerPrincipal);
+  const continuation = classifyAgyLaneContinuation(rawBody, req.headers, active);
+  if (continuation === "stale_continuation") {
+    const response = new Response(JSON.stringify({
+      error: {
+        type: "invalid_request_error",
+        code: "stale_response_continuation",
+        message: "This Antigravity continuation does not reference the latest response. Start a new task to continue safely.",
+      },
+    }), { status: 409, headers: { "content-type": "application/json" } });
+    markProxyError(response);
+    markResponseNonReplayable(response);
+    return response;
+  }
+  const isFollowUp = continuation === "same_task_followup";
 
   const outcome = await executeComboAgyDelegation({
     req,
@@ -120,6 +134,7 @@ export async function tryExecuteDirectSubagentAgyDelegation(
     responseModel: parsed.modelId,
     lane,
     ownerPrincipal,
+    admission: options.admission,
     effort: toComboEffort(parsed.options.reasoning),
     abortSignal: options.abortSignal ?? req.signal,
     sendBudget: isRequestExecutionBudget(options.sendBudget) ? options.sendBudget : undefined,

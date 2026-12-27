@@ -30,8 +30,8 @@ const activeLanes = new Map<string, ComboAgyLaneEntry>();
 const switchedToAgyLanes = new Map<string, number>();
 let sharedPool: AgyDelegationSessionPool | undefined;
 
-function laneMapKey(lane: string, comboId: string): string {
-  return `${lane}\0${comboId}`;
+function laneMapKey(lane: string, comboId: string, ownerPrincipal: string): string {
+  return `${lane}\0${comboId}\0${ownerPrincipal}`;
 }
 
 function sweepExpired(now: number): void {
@@ -59,10 +59,11 @@ export function setComboAgySessionPoolForTests(pool: AgyDelegationSessionPool | 
 export function lookupComboAgyLane(
   lane: string | undefined,
   comboId: string,
+  ownerPrincipal: string,
   now = Date.now(),
 ): ComboAgyLaneEntry | undefined {
   if (!lane || !comboId) return undefined;
-  const key = laneMapKey(lane, comboId);
+  const key = laneMapKey(lane, comboId, ownerPrincipal);
   const entry = activeLanes.get(key);
   if (!entry) return undefined;
   if (now - entry.updatedAt >= LANE_TTL_MS) {
@@ -75,7 +76,7 @@ export function lookupComboAgyLane(
 export function rememberComboAgyLane(entry: Omit<ComboAgyLaneEntry, "updatedAt">, now = Date.now()): void {
   if (!entry.lane || !entry.comboId || !entry.delegationSessionId) return;
   sweepExpired(now);
-  const key = laneMapKey(entry.lane, entry.comboId);
+  const key = laneMapKey(entry.lane, entry.comboId, entry.ownerPrincipal);
   activeLanes.delete(key);
   activeLanes.set(key, { ...entry, updatedAt: now });
   while (activeLanes.size > LANE_CAPACITY) {
@@ -86,13 +87,13 @@ export function rememberComboAgyLane(entry: Omit<ComboAgyLaneEntry, "updatedAt">
   markLaneSwitchedToAgy(entry.lane, now);
 }
 
-export function forgetComboAgyLane(lane: string | undefined, comboId?: string): void {
+export function forgetComboAgyLane(lane: string | undefined, comboId?: string, ownerPrincipal?: string): void {
   if (!lane) return;
-  if (comboId) {
-    activeLanes.delete(laneMapKey(lane, comboId));
+  if (comboId && ownerPrincipal !== undefined) {
+    activeLanes.delete(laneMapKey(lane, comboId, ownerPrincipal));
     return;
   }
-  const prefix = `${lane}\0`;
+  const prefix = comboId ? `${lane}\0${comboId}\0` : `${lane}\0`;
   for (const key of activeLanes.keys()) {
     if (key.startsWith(prefix)) activeLanes.delete(key);
   }

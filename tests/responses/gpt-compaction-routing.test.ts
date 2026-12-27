@@ -103,6 +103,46 @@ describe("compaction routing with AGY-safe GPT fallback", () => {
     expect(body.model).toBe("custom/compact-model-fixture");
   });
 
+  test("gives a public Combo alias precedence over an exact concrete model for overrides", () => {
+    const config = baseConfig({
+      compactionRouting: { model: "shared-selector", triggers: ["manual"] },
+      combos: {
+        "agy-combo": {
+          alias: "shared-selector",
+          targets: [{ provider: "antigravity-acp", model: "gemini-3.8-flash" }],
+        },
+      },
+      providers: {
+        ...baseConfig().providers,
+        custom: { adapter: "openai-responses", baseUrl: "https://example.invalid/v1", models: ["shared-selector"] },
+      },
+    });
+    expect(resolveCompactionComboId(config, "shared-selector")).toBe("agy-combo");
+    const body = { model: "openai/gpt-6.1-sol", input: [{ type: "compaction_trigger" }] };
+    const override = applyCompactionRoutingOverride(body, autoHeaders("manual"), config, { endpoint: "responses" });
+    expect(override?.targetCombo).toBe("agy-combo");
+    expect(body.model).toBe("combo/agy-combo");
+  });
+
+  test("classifies a source through its public Combo alias before its exact concrete model", () => {
+    const config = baseConfig({
+      providers: {
+        ...baseConfig().providers,
+        custom: { adapter: "openai-responses", baseUrl: "https://example.invalid/v1", models: ["shared-source"] },
+      },
+      combos: {
+        "agy-source": {
+          alias: "shared-source",
+          targets: [{ provider: "antigravity-acp", model: "gemini-3.8-flash" }],
+        },
+      },
+    });
+    const body = { model: "shared-source", input: [{ type: "compaction_trigger" }] };
+    const override = applyCompactionRoutingOverride(body, autoHeaders("auto"), config, { endpoint: "responses" });
+    expect(override).toMatchObject({ excludeAgyTargets: true, autoGptFallback: true });
+    expect(body.model).toBe(AUTO_COMPACTION_GPT6_LUNA_MODEL);
+  });
+
   test.each([false, true])("does not classify a bare Google model as AGY with default model set to %s", (withDefault) => {
     const model = "gemini-3.8-flash";
     const config = baseConfig({
