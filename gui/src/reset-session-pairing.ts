@@ -50,7 +50,7 @@ const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 export function sshForwardCommand(origin: string): string | null {
   const url = new URL(origin);
   if (!LOOPBACK_HOSTS.has(url.hostname)) return null;
-  const port = url.port || "80";
+  const port = url.port || (url.protocol === "https:" ? "443" : "80");
   const page = window.location.hostname;
   const server = LOOPBACK_HOSTS.has(page) || !PLAIN_HOST.test(page) ? "<server>" : page.replace(/^\[|\]$/g, "");
   // A proxy on ::1 does not answer on 127.0.0.1. The quotes keep zsh from reading [::1] as a file pattern.

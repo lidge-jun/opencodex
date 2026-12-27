@@ -61157,10 +61157,12 @@
 1	a provider named after a combo child committed still reaches the parent's row
 1	a stale value on the parent is not used when the serving attempt names no provider
 # the reset reads advise only what the server accepts
+1	a dashboard served elsewhere is sent to the standalone proxy's own page, because redemption refuses the other page
 1	a hub opened on an allowed localhost alias is sent to the public origin, because redemption refuses the alias
 1	a hub page on the public origin pairs in place
 1	a hub whose public origin is remote plaintext, or missing, advises nothing
 1	a standalone proxy off its configured port, and a connected client, advise nothing
+1	an IPv6 browser gets no pairing advice when the address the CLI uses is declared as a proxy
 1	an allowed dashboard served elsewhere pairs in place when it talks to the public origin
 # the restart singleton lock
 1	a corrupt lock file does not wedge every future restart

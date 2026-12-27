@@ -348,4 +348,22 @@ describe("the reset reads advise only what the server accepts", () => {
     expect(advice(wildcard({ hostname: "127.0.0.1" }), ORIGIN, undefined, 10200)).toMatchObject({ sessionPairing: { state: "unavailable" } });
     expect(advice(wildcard({ runtimeRole: "client" }), ORIGIN)).toMatchObject({ sessionPairing: { state: "unavailable" } });
   });
+
+  test("a dashboard served elsewhere is sent to the standalone proxy's own page, because redemption refuses the other page", () => {
+    const page = "http://localhost:5173";
+    for (const config of [wildcard({ corsAllowOrigins: [page] }), wildcard({ hostname: "127.0.0.1", corsAllowOrigins: [page] })]) {
+      expect(() => over(LOCAL, config, () => redeems(config, ORIGIN, page))).toThrow();
+      expect(advice(config, ORIGIN, page)).toMatchObject({ sessionPairing: { state: "open", origin: ORIGIN } });
+      expect(advice(config, ORIGIN, ORIGIN)).toMatchObject({ sessionPairing: { state: "here", origin: ORIGIN } });
+    }
+  });
+
+  test("an IPv6 browser gets no pairing advice when the address the CLI uses is declared as a proxy", () => {
+    const config = wildcard({ hostname: "::", dashboardTrustedProxy: { origin: "https://ocx.example.test", proxyAddresses: ["127.0.0.1"] } });
+    const server = "http://[::1]:" + PORT;
+    expect(over({ peer: "::1" }, config, () => resetSessionCapability({
+      req: new Request(server + "/api/grok/reset-coupons", { headers: { Host: new URL(server).host } }),
+      config, principal: "admin-token", guiSessionIssuance: null, deps: {},
+    }))).toMatchObject({ sessionPairing: { state: "unavailable", origin: null } });
+  });
 });

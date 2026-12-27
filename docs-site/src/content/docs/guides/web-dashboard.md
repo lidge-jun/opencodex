@@ -132,8 +132,8 @@ dashboard by pairing one browser over loopback:
    `ocx gui pair --origin http://127.0.0.1:10100`. It prints a code that works once and expires after five minutes.
 4. Enter the code in the dialog, then confirm the reset.
 
-`http://localhost:<port>` and `http://[::1]:<port>` work the same way, but a code belongs to the exact address you
-gave the command. The paired session lasts five minutes and is not extended by use. After that the dashboard asks
+`http://localhost:<port>` works the same way, and so does `http://[::1]:<port>` when `hostname` is `::`. A proxy on
+`0.0.0.0` does not listen on IPv6. A code belongs to the exact address you gave the command. The paired session lasts five minutes and is not extended by use. After that the dashboard asks
 for its usual sign-in again.
 
 The proxy checks where the connection comes from when it issues the code, when you enter it, and on every request
@@ -145,9 +145,13 @@ of the paired session. It accepts only a loopback connection without reverse-pro
 | SSH tunnel to a proxy running directly on the server | Works |
 | Container with host networking | Works |
 | Container with a published port (`-p`) | Refused, because the proxy sees the bridge address. Use host networking |
-| Reverse proxy, or a loopback address listed in `dashboardTrustedProxy` | Refused |
+| Reverse proxy that adds forwarding headers such as `X-Forwarded-For` or `Via` | Refused |
+| Connection from an address listed in `dashboardTrustedProxy` | Refused. With `127.0.0.1` in that list, no browser can be paired |
 | Another machine opening `http://<server>:<port>` | Refused |
 | `hostname` set to one LAN or tailnet address | Not available. Use the [hub role](/guides/remote-hub/) |
+
+A forwarder on the same machine that adds no such headers looks like a local connection, as an SSH tunnel does. A
+code from your terminal is still needed, so enter codes only in your own browser.
 
 The admin token and a remembered device still cannot spend resets.
 

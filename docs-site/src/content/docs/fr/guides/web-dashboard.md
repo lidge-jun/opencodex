@@ -220,7 +220,7 @@ Utilisez le processus d'appairage Remote Hub existant ou une connexion Tailscale
 
 Le formulaire d'appairage local est proposé uniquement sur un tableau de bord autonome de même origine,
 ouvert en HTTP à l'adresse IP littérale `127.0.0.1` ou `[::1]`. L'origine doit correspondre à l'adresse
-IP de bouclage configurée pour l'écoute du serveur. Depuis `localhost` ou un alias, vérifiez cette adresse :
+IP de bouclage configurée pour l'écoute du serveur, ou utiliser son port s'il écoute sur toutes les interfaces. Depuis `localhost` ou un alias, vérifiez cette adresse :
 rouvrez `http://127.0.0.1:<port>` pour une écoute sur `127.0.0.1`, ou `http://[::1]:<port>` pour
 une écoute sur `::1`, puis effectuez l'appairage. Un serveur dont le hostname est `localhost` n'a
 aucune origine admissible pour l'appairage local. Le tableau de bord ne peut pas déduire l'adresse

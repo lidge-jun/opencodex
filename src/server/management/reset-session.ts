@@ -39,26 +39,30 @@ export function resetSessionCapability(
 }
 
 function resetSessionPairing(req: Request, config: OcxConfig, livePort: number): ResetSessionPairing {
+  const server = managementRequestOrigin(req, config);
+  // A relayed or cross-origin dashboard names its own page; otherwise the page is this server.
+  const page = canonicalGuiBrowserOrigin(req.headers.get("x-opencodex-gui-origin") ?? req.headers.get("Origin")) ?? server;
   if (config.runtimeRole === "hub") {
     // A hub grant is redeemed only by a request to the public origin, over HTTPS or loopback.
     const publicOrigin = canonicalHttpOrigin(config.hub?.managementPublicOrigin);
     if (!publicOrigin || !isPairingTransportPermitted(publicOrigin)) return UNAVAILABLE;
-    const server = managementRequestOrigin(req, config);
-    // A relayed or cross-origin dashboard names its own page; otherwise the page is this server.
-    const page = canonicalGuiBrowserOrigin(req.headers.get("x-opencodex-gui-origin") ?? req.headers.get("Origin")) ?? server;
     return server === publicOrigin && page && isRemoteGuiBrowserOriginAllowed(page, config)
       ? { state: "here", origin: page } : { state: "open", origin: publicOrigin };
   }
   // `ocx gui pair` refuses a proxy that is not on its configured port.
   if (livePort !== config.port) return UNAVAILABLE;
-  const page = standaloneGuiPairingOriginFor(config, managementRequestOrigin(req, config));
-  if (page) return { state: standalonePairingPeerAllowed(config) ? "here" : "not-local", origin: page };
+  // The CLI reaches a wildcard listener on 127.0.0.1. Declared as a proxy, that address looks relayed, so
+  // no code can be issued, whichever loopback address the browser uses.
+  if (isWildcardStandalone(config) && !classifyRequestPeer("public", "127.0.0.1", config.dashboardTrustedProxy).local) return UNAVAILABLE;
+  const pairable = standaloneGuiPairingOriginFor(config, server);
+  if (pairable) {
+    // A code is redeemed only from a page this proxy serves, so another page has to open it first.
+    return { state: !standalonePairingPeerAllowed(config) ? "not-local" : page === pairable ? "here" : "open", origin: pairable };
+  }
   if (!isWildcardStandalone(config)) {
     const configured = standaloneGuiPairingOrigin(config);
     return configured ? { state: "open", origin: configured } : UNAVAILABLE;
   }
-  // A proxy declared on 127.0.0.1 makes every loopback peer look relayed, so a tunnel would be refused too.
-  if (!classifyRequestPeer("public", "127.0.0.1", config.dashboardTrustedProxy).local) return UNAVAILABLE;
   const origin = standaloneGuiPairingOriginFor(config, new URL(`http://127.0.0.1:${config.port}`).origin);
   return origin ? { state: "open", origin } : UNAVAILABLE;
 }

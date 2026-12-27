@@ -49,7 +49,7 @@ export function ResetSessionNotice({ id, t, pairing, onPaired }: {
   if (!pairing) {
     return (
       <p id={id} className="pws-status-warn" role="note" data-reset-session-required style={{ marginTop: 12 }}>
-        {t("resetSession.required")}
+        {t("resetSession.required")} {t("resetSession.updateProxy")}
       </p>
     );
   }

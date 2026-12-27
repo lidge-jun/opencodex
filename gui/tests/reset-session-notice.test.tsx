@@ -17,7 +17,7 @@ import { useAnthropicResetGrants } from "../src/hooks/useAnthropicResetGrants";
 import { useGrokResetCoupons } from "../src/hooks/useGrokResetCoupons";
 import { LanguageProvider } from "../src/i18n/provider";
 import { useT } from "../src/i18n/shared";
-import { parseResetSessionPairing, type ResetSessionPairing } from "../src/reset-session-pairing";
+import { parseResetSessionPairing, sshForwardCommand, type ResetSessionPairing } from "../src/reset-session-pairing";
 
 const ORIGIN = "http://127.0.0.1:10100";
 const CODE = "ocx_pair_" + "c".repeat(43);
@@ -26,7 +26,7 @@ const keys = ["window", "document", "navigator", "sessionStorage", "localStorage
 let previous: Record<(typeof keys)[number], unknown>;
 let win: Window;
 let host: HTMLElement;
-let root: Root;
+let root: Root | undefined;
 let paired: boolean;
 let posts: string[];
 let receipt: string;
@@ -82,7 +82,8 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await act(async () => { root.unmount(); });
+  await act(async () => { root?.unmount(); });
+  root = undefined;
   await win.happyDOM.close();
   resetApiAuthFetchForTests();
   for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: previous[key] });
@@ -95,7 +96,7 @@ async function settle(): Promise<void> {
 async function render(node: ReactNode): Promise<void> {
   const { createRoot } = await import("react-dom/client");
   root = createRoot(host);
-  await act(async () => { root.render(<LanguageProvider>{node}</LanguageProvider>); });
+  await act(async () => { root!.render(<LanguageProvider>{node}</LanguageProvider>); });
   await settle();
 }
 
@@ -143,6 +144,12 @@ describe("reset session notice", () => {
     expect(commands()[0]).toBe('ssh -L "10100:[::1]:10100" 192.0.2.10');
   });
 
+  test.each([["http://localhost", 80], ["http://localhost:80", 80], ["https://localhost", 443], ["https://localhost:443", 443]] as const)(
+    "%s is forwarded on port %i", (origin, port) => {
+      open("http://192.0.2.10:10100/");
+      expect(sshForwardCommand(new URL(origin).origin)).toBe("ssh -L " + port + ":127.0.0.1:" + port + " 192.0.2.10");
+    });
+
   test("an address the reader is already on is never offered as the way out", async () => {
     open();
     await render(<Notice pairing={{ state: "open", origin: ORIGIN }} />);
@@ -178,6 +185,7 @@ describe("reset session notice", () => {
     open();
     await render(<Notice />);
     expect(host.querySelector("#why")?.textContent).toContain("ocx gui pair --origin");
+    expect(host.querySelector("#why")?.textContent).toContain("Older versions cannot pair a browser");
   });
 
   test("only an exact http origin reaches the printed command", () => {
