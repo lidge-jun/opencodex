@@ -173,13 +173,14 @@
     "path": "transports/native-reasoning-retention.md",
     "tier": 3,
     "title": "Native Reasoning Retention",
-    "scope": "Optional native reasoning ciphertext forwarding on model/account switches, configuration and management controls.",
+    "scope": "Optional native reasoning ciphertext forwarding on model/account switches, configuration and management controls; the empty reasoning run limit on translated Messages.",
     "documents": [
       "src/config/",
       "src/types/",
       "src/responses/",
       "src/server/",
       "src/adapters/",
+      "src/claude/",
       "gui/"
     ]
   },
