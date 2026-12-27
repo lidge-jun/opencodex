@@ -82,9 +82,9 @@ export function childOpsEnvFor(ctx: ManagementContext, state: LinkRouteState, id
       inspect: inspectRemoteChildRuntime, now: () => new Date(now()) }),
     readObservation: linkId => readChildObservations().children[linkId] ?? null,
     // Never throws into a runner: a cache write failure is logged by error name (ChildOpsEnv contract).
-    writeObservation: (linkId, patch) => {
-      try { updateChildObservations(file => patchChildObservation(file, linkId, patch, new Date(now()))); }
-      catch (error) { console.warn(`[link] child observation write failed linkId=${linkId} error=${errorName(error)}`); }
+    writeObservation: (linkId, patch, at) => {
+      try { updateChildObservations(file => patchChildObservation(file, linkId, patch, at ?? new Date(now()))); return true; }
+      catch (error) { console.warn(`[link] child observation write failed linkId=${linkId} error=${errorName(error)}`); return false; }
     },
     // Revision 4: wp2's monitor on LinkRouteState.catalogRevision (catalogEtag hashing); null when the catalog cannot be read.
     catalogEtag: () => {

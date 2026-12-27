@@ -138,7 +138,7 @@ test("a fresh home is free in plans and sync can acquire its guard", async () =>
     const plan = await observeOrchestratedPlan({ ok: true, mode: "plan" }, {
       install: () => ({ installer: "npm", cliRoot: root, desktopPath: false }), currentVersion: () => "2.0.0",
       identity: async () => ({ kind: "absent" }), ownership: () => ({ runtimeOwner: "none", permits: true }),
-      target: () => "2.1.0", inFlight: () => isUpdateInFlight(fresh),
+      target: () => "2.1.0", inFlight: () => isUpdateInFlight(fresh), children: async () => ({ blocked: false, notice: null }),
     });
     expect(plan.updateInFlight).toBe(false);
     let ran = false;

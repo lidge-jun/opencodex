@@ -617,9 +617,15 @@ fn a_reattach_interrupted_after_its_state_write_never_restores_the_previous_link
 fn an_attach_over_an_unreadable_state_never_restores_the_files_it_snapshotted() {
     let homes = Homes::new("owner-link-unreadable-prior");
     let _home = homes.attach(LINK_B);
-    // Attach reads this as no prior state, yet its rollback snapshot keeps B's files.
-    fs::write(homes.state_path(), b"{not json").unwrap();
     attach_until_barrier(&homes, LINK_A, "attach-before-daemon-start", true);
+    // Up to v2.100.38 an attach read an unreadable state.json as no prior state, yet its rollback
+    // snapshot kept B's files. This build refuses such an attach; the snapshot can still be there.
+    let path = homes.ocx.join("child").join("attach-rollback.json");
+    let mut snapshot: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    snapshot["priorState"] = serde_json::Value::Null;
+    snapshot["stateBytes"] = serde_json::json!(b"{not json".to_vec());
+    fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     assert_eq!(homes.owner()["linkId"], LINK_A);
     let report = assert_refused_untouched(&homes, LINK_A, 5, "conflict");
     assert_eq!(report["record"], "attach-rollback");
