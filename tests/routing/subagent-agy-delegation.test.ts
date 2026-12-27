@@ -91,7 +91,7 @@ function completedResult(summary: string, sessionId = "sess-sub-1", model = "gem
   };
 }
 
-function makeFakePool(): { pool: AgyDelegationSessionPool; calls: AgySessionTurnRequest[] } {
+function makeFakePool(beforePrompt?: () => void): { pool: AgyDelegationSessionPool; calls: AgySessionTurnRequest[] } {
   const calls: AgySessionTurnRequest[] = [];
   const activeSessions = new Set<string>();
   const pool: AgyDelegationSessionPool = {
@@ -101,7 +101,12 @@ function makeFakePool(): { pool: AgyDelegationSessionPool; calls: AgySessionTurn
     getExcludedModels: () => new Set(),
     isModelExcluded: () => false,
     guards: {} as AgyDelegationSessionPool["guards"],
-    runTurn: async req => {
+    runTurn: async (req, opts) => {
+      beforePrompt?.();
+      try { opts.beforePrompt?.(); } catch {
+        const result = completedResult("");
+        return { ...result, status: "failed", diagnostics: { ...result.diagnostics, code: "agy_send_admission_refused", message: "fixture refused", retryable: false } };
+      }
       calls.push(req);
       const res = completedResult(`sub-agy:${req.task}`, req.sessionId ?? "sess-sub-1", req.model ?? "gemini-3.8-flash");
       if (res.sessionId) activeSessions.add(res.sessionId);
@@ -253,6 +258,46 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
     }
   });
 
+  test("direct ACP subagent rechecks the live destination scope at prompt time", async () => {
+    const root = makeTempDir("ocx-sub-live-scope-");
+    const ws = join(root, "workspace"), home = join(root, "ocx-home");
+    mkdirSync(ws); mkdirSync(home);
+    const previousHome = process.env.OPENCODEX_HOME;
+    process.env.OPENCODEX_HOME = home;
+    const releaseSpend = acquireOwnedSpendHome();
+    const cfg = makeConfig(ws, {
+      apiKeys: [{ id: "scope-fixture", name: "fixture", key: "ocx_data_" + "a".repeat(40), createdAt: "2026-01-01T00:00:00.000Z",
+        allowedModels: ["antigravity-acp/gemini-3.8-flash"] }],
+    });
+    let narrow = false;
+    const { pool, calls } = makeFakePool(() => {
+      if (narrow) cfg.apiKeys![0] = { ...cfg.apiKeys![0]!, allowedModels: ["openai/gpt-6-luna"] };
+    });
+    setComboAgySessionPoolForTests(pool);
+    const dispatch = (lane: string) => handleResponsesLocal(
+      new Request("http://localhost/v1/responses", { method: "POST", headers: spawnHeaders(lane),
+        body: JSON.stringify({ model: "antigravity-acp/gemini-3.8-flash", metadata: { cwd: ws },
+          input: [{ role: "user", content: "Inspect parser" }] }) }),
+      cfg, { model: "", provider: "" },
+      { admission: { kind: "configured", keyId: "scope-fixture", source: "dedicated" },
+        replayPrincipal: { clientPrincipalId: "scope-owner" } },
+    );
+    try {
+      const allowed = await dispatch("allowed-scope");
+      expect(allowed.status).toBe(200);
+      expect(calls).toHaveLength(1);
+      narrow = true;
+      const denied = await dispatch("narrowed-scope");
+      expect(denied.status).toBe(403);
+      expect(calls).toHaveLength(1);
+      expect(cfg.apiKeys![0]!.id).toBe("scope-fixture");
+    } finally {
+      releaseSpend();
+      if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = previousHome;
+    }
+  });
+
   test("isThreadSpawnRequest + direct antigravity-acp/<model> runs via ACP session pool, enforces workspace auth, and never invokes raw proxy", async () => {
     const root = makeTempDir("ocx-sub-direct-");
     const allowed = join(root, "allowed");
@@ -300,7 +345,7 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
       expect(adapterSpy).not.toHaveBeenCalled();
       expect(calls).toHaveLength(1);
       expect(calls[0]?.task).toBe("Inspect parser");
-      expect(isLaneSwitchedToAgy(sessionLaneIdFromRequest(spawnHeaders("sub-lane-1")))).toBe(true);
+      expect(isLaneSwitchedToAgy(sessionLaneIdFromRequest(spawnHeaders("sub-lane-1")), "u1")).toBe(true);
 
       // Same-task follow-up reuses bound session without history replay
       const followRes = await handleResponsesLocal(

@@ -281,6 +281,7 @@ function sourceSelectorOf(config: OcxConfig, sourceModel: string): string {
 export interface CompactionRoutingPlanOptions {
   endpoint?: "responses" | "compact";
   transport?: "websocket";
+  ownerPrincipal?: string;
   now?: number;
   quotaDeps?: AutoCompactionLunaQuotaDeps;
 }
@@ -392,7 +393,7 @@ export function resolveCompactionRoutingPlan(
   const agyInvolved = trigger === "auto"
     && (
       selectorTargetsAgy(config, effectiveSelector)
-      || isLaneSwitchedToAgy(lane, options.now)
+      || isLaneSwitchedToAgy(lane, options.ownerPrincipal, options.now)
       || (overrideMatches && selectorTargetsAgy(config, configuredModel))
     );
 

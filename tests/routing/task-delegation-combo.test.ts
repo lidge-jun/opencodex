@@ -410,7 +410,7 @@ describe("task-delegation combo", () => {
           quotaDeps: { isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "healthy", usedPercent: 10 }) },
           runGptTask: async () => {
             controller.abort();
-            return { status: "cancelled", message: "aborted", durationMs: 5 };
+            return { status: "cancelled", message: "aborted before launch", durationMs: 5, executionStarted: false };
           },
           resolveJevDecision: async () => {
             jevCalls++;
@@ -873,7 +873,7 @@ describe("task-delegation combo", () => {
 });
 
 describe("audit hardening guards", () => {
-  test("fallbackOnGptError=false stops upstream failures but still permits quota failover", async () => {
+  test("fallbackOnGptError=false stops upstream failures while preflight quota skips remain eligible", async () => {
     const ws = makeTempDir("ocx-tdc-fallback-");
     const config = makeConfig(ws);
     const combo = config.taskDelegationCombos!.default!;
@@ -891,7 +891,7 @@ describe("audit hardening guards", () => {
           quotaDeps: { isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "healthy", usedPercent: 10 }) },
           runGptTask: async ({ target }) => {
             attempts.push(target.model);
-            if (attempts.length === 1) return { status, message: "upstream", durationMs: 1 };
+            if (attempts.length === 1) return { status, message: "upstream", durationMs: 1, ...(status === "quota_exhausted" ? { executionStarted: false } : {}) };
             return { status: "completed", summary: "done", durationMs: 1 };
           },
           resolveJevDecision: async () => { throw new Error("Unexpected JEV decision"); },
@@ -900,6 +900,130 @@ describe("audit hardening guards", () => {
       expect(attempts).toEqual(status === "failed" ? ["gpt-6.1-sol"] : ["gpt-6.1-sol", "gpt-6-luna"]);
       expect(result.status).toBe(status === "failed" ? "failed" : "completed");
       expect(result.jevInvoked).toBe(false);
+    }
+  });
+
+  test("launched quota and write-capable failures never replay through another target or AGY", async () => {
+    const ws = makeTempDir("ocx-tdc-no-replay-");
+    const config = makeConfig(ws);
+    const combo = config.taskDelegationCombos!.default!;
+    config.agyDelegation!.executionMode = "accept-edits";
+    combo.gptTargets = [
+      { provider: "openai", model: "gpt-6.1-sol" },
+      { provider: "openai", model: "gpt-6-luna" },
+    ];
+    combo.fallbackOnGptError = true;
+    for (const resultValue of [
+      { status: "quota_exhausted" as const, message: "quota after launch", durationMs: 1, executionStarted: true },
+      { status: "failed" as const, message: "partial write", durationMs: 1, localError: true, executionStarted: true },
+    ]) {
+      let calls = 0;
+      let jevCalls = 0;
+      const result = await runTaskDelegationCombo(
+        { task: "Edit", workspace: ws, mode: "accept-edits" },
+        { config, configDir: makeTempDir("ocx-tdc-no-replay-home-") },
+        {
+          quotaDeps: { isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "healthy", usedPercent: 10 }) },
+          runGptTask: async () => { calls++; return resultValue; },
+          resolveJevDecision: async () => { jevCalls++; throw new Error("unexpected JEV"); },
+        },
+      );
+      expect(calls).toBe(1);
+      expect(jevCalls).toBe(0);
+      expect(result.diagnostics.doNotRetry).toBe(true);
+    }
+  });
+
+  test("GPT execution remains available during an ACP circuit cooldown", async () => {
+    const ws = makeTempDir("ocx-tdc-gpt-during-cooldown-");
+    const config = makeConfig(ws);
+    const guards = createAgyDelegationGuards();
+    guards.recordRateLimit(Date.now());
+    const pool = createAgyDelegationSessionPool({ guards });
+    let gptCalls = 0;
+    const result = await runTaskDelegationCombo(
+      { task: "Read-only check", workspace: ws },
+      { config, configDir: makeTempDir("ocx-tdc-cooldown-home-") },
+      {
+        sessionPool: pool,
+        quotaDeps: { isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "healthy", usedPercent: 10 }) },
+        runGptTask: async () => { gptCalls++; return { status: "completed", summary: "GPT ok", durationMs: 1 }; },
+      },
+    );
+    expect(gptCalls).toBe(1);
+    expect(result.status).toBe("completed");
+    await pool.closeAll();
+  });
+
+  test("pre-launch lock recording failure releases without taint", async () => {
+    const ws = makeTempDir("ocx-tdc-launch-record-");
+    const configDir = makeTempDir("ocx-tdc-launch-record-home-");
+    const config = makeConfig(ws);
+    const writes: string[] = [];
+    const result = await runTaskDelegationCombo(
+      { task: "No child started", workspace: ws },
+      { config, configDir },
+      {
+        quotaDeps: { isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "healthy", usedPercent: 10 }) },
+        runGptTask: async () => { throw new Error("executor must not run"); },
+        agyRunnerDeps: { lockHooks: { beforeWrite: op => { writes.push(op); if (op === "launch") throw new Error("record failed"); } } },
+      },
+    );
+    expect(result.diagnostics.code).toBe("delegation_lock_unavailable");
+    expect(writes).toContain("release");
+    expect(writes).not.toContain("taint");
+  });
+
+  test("a subsequent request succeeds after a transient launch-state write failure", async () => {
+    const ws = makeTempDir("ocx-tdc-launch-retry-");
+    const configDir = makeTempDir("ocx-tdc-launch-retry-home-");
+    const config = makeConfig(ws);
+    const writes: string[] = [];
+    let gptCalls = 0;
+    const result = await runTaskDelegationCombo(
+      { task: "Retry lock state", workspace: ws },
+      { config, configDir },
+      {
+        quotaDeps: { isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "healthy", usedPercent: 10 }) },
+        runGptTask: async () => { gptCalls++; return { status: "completed", summary: "ok", durationMs: 1 }; },
+        agyRunnerDeps: { lockHooks: { beforeWrite: op => { writes.push(op); if (op === "launch" && writes.filter(v => v === "launch").length === 1) throw new Error("transient record failure"); } } },
+      },
+    );
+    expect(result.diagnostics.code).toBe("delegation_lock_unavailable");
+    expect(gptCalls).toBe(0);
+    const next = await runTaskDelegationCombo(
+      { task: "Retry lock state", workspace: ws },
+      { config, configDir },
+      {
+        quotaDeps: { isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "healthy", usedPercent: 10 }) },
+        runGptTask: async () => { gptCalls++; return { status: "completed", summary: "ok", durationMs: 1 }; },
+      },
+    );
+    expect(gptCalls).toBe(1);
+    expect(next.status).toBe("completed");
+  });
+
+  test("retains the workspace lock after cancellation or timeout with uncertain child cleanup", async () => {
+    for (const status of ["cancelled", "timed_out"] as const) {
+      const ws = makeTempDir(`ocx-tdc-retained-${status}-`);
+      const config = makeConfig(ws);
+      const configDir = makeTempDir(`ocx-tdc-retained-home-${status}-`);
+      const first = await runTaskDelegationCombo(
+        { task: "May have launched", workspace: ws },
+        { config, configDir },
+        {
+          quotaDeps: { isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "healthy", usedPercent: 10 }) },
+          runGptTask: async () => ({ status, message: "cleanup uncertain", durationMs: 1 }),
+        },
+      );
+      expect(first.diagnostics).toMatchObject({ cleanupUnconfirmed: true, doNotRetry: true });
+      const second = await runTaskDelegationCombo(
+        { task: "Must remain blocked", workspace: ws },
+        { config, configDir },
+        { quotaDeps: { isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "healthy", usedPercent: 10 }) }, runGptTask: async () => { throw new Error("unexpected executor"); } },
+      );
+      expect(second.status).toBe("busy");
+      expect(second.diagnostics.code).toBe("workspace_busy");
     }
   });
 
@@ -943,7 +1067,7 @@ describe("audit hardening guards", () => {
         },
         runGptTask: async ({ target }) => {
           triedModels.push(target.model);
-          return { status: "quota_exhausted", code: "gpt_quota_exhausted", message: "limit", durationMs: 5 };
+          return { status: "quota_exhausted", code: "gpt_quota_exhausted", message: "limit", durationMs: 5, executionStarted: false };
         },
         resolveJevDecision: async ({ fallback }) => {
           jevCalls++;
@@ -1425,7 +1549,7 @@ describe("audit hardening guards", () => {
         runGptTask: async ({ timeoutBudgetMs }) => {
           expect(timeoutBudgetMs).toBe(6_000);
           clock += 2_000;
-          return { status: "quota_exhausted", message: "exhausted", durationMs: 2_000 };
+          return { status: "quota_exhausted", message: "exhausted", durationMs: 2_000, executionStarted: false };
         },
         resolveJevDecision: async ({ fallback, timeoutMs }) => {
           expect(timeoutMs).toBe(4_000);

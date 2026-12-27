@@ -21,6 +21,7 @@ import {
   checkToolLoopQuotaSwitchToAgy,
   executeComboAgyDelegation,
   resolveComboJevDecisionSafe,
+  tryComboAgyActiveFollowup,
 } from "../../src/task-delegation-combo/combo-agy-delegation";
 import {
   buildStructuredAgyHandoffPrompt,
@@ -199,6 +200,24 @@ describe("AGY tool handoff confirmation", () => {
     expect(buildStructuredAgyHandoffPrompt({ input }, "active_agy_followup").task).toBe(instruction);
   });
 
+  test("stale response and AGY assistant ids take precedence over prose task markers", () => {
+    expect(classifyAgyLaneContinuation({
+      previous_response_id: "resp_old",
+      input: [{ role: "user", content: "new task: please do this" }],
+    }, new Headers(), activeSession)).toBe("stale_continuation");
+    expect(classifyAgyLaneContinuation({
+      input: [
+        { role: "assistant", id: "msg_resp_agy_old" },
+        { role: "user", content: "new task: please do this" },
+      ],
+    }, new Headers(), activeSession)).toBe("stale_continuation");
+    expect(classifyAgyLaneContinuation({
+      previous_response_id: "resp_old",
+      metadata: { task_boundary: "new" },
+      input: [{ role: "user", content: "new task: please do this" }],
+    }, new Headers(), activeSession)).toBe("new_task");
+  });
+
   test("quota failover requires a confirmed computer action before switching to AGY", async () => {
     const config = makeConfig("repo", {
       combos: { mix: { strategy: "failover", targets: [
@@ -237,7 +256,7 @@ describe("AGY tool handoff confirmation", () => {
     ] };
     expect(boundary(body)).toEqual(confirmed);
     const prompt = buildStructuredAgyHandoffPrompt(body, "post_tool_boundary");
-    expect(prompt.parts?.confirmedToolResults).toBe("- apply_patch: Success. Updated files\n- read_file: file contents");
+    expect(prompt.parts?.confirmedToolResults).toBe("- apply_patch: (patch) Success. Updated files\n- read_file: ({}) file contents");
     expect(prompt.task).toBe("Finish the edit");
   });
 
@@ -274,7 +293,7 @@ describe("AGY tool handoff confirmation", () => {
     ] }] };
     expect(boundary(body)).toEqual(confirmed);
     expect(buildStructuredAgyHandoffPrompt(body, "post_tool_boundary").parts?.confirmedToolResults)
-      .toBe("- view_image: Screenshot\n[image]");
+      .toBe("- view_image: ({}) Screenshot\n[image]");
   });
 
   test("requires every shell outcome to be successful and summarizes only the latest batch", () => {
@@ -284,9 +303,30 @@ describe("AGY tool handoff confirmation", () => {
       call, { ...result, output: "old output" }, shell, { type: "shell_call_output", call_id: "sh", output },
     ] });
     expect(boundary(body([ok]))).toEqual(confirmed);
-    expect(buildStructuredAgyHandoffPrompt(body([ok]), "post_tool_boundary").parts?.confirmedToolResults).toBe("- shell: workspace");
+    expect(buildStructuredAgyHandoffPrompt(body([ok]), "post_tool_boundary").parts?.confirmedToolResults).toContain("- shell: ({\"commands\":[\"pwd\"]}) workspace");
     expect(boundary(body([ok, { ...ok, outcome: { type: "timeout" } }]))).toMatchObject(blocked);
     expect(boundary(body([ok, { ...ok, outcome: { type: "exit", exit_code: 2 } }]))).toMatchObject(blocked);
+  });
+
+  test("refuses a completed mutating call without its action payload", () => {
+    expect(boundary({ input: [{ ...call, arguments: undefined }, result] })).toMatchObject(blocked);
+  });
+
+  test("refuses handoff when action arguments exceed the complete-payload limit", () => {
+    const oversized = { ...call, arguments: { command: "x".repeat(1_300) } };
+    expect(boundary({ input: [oversized, result] })).toMatchObject(blocked);
+  });
+
+  test("refuses handoff when a many-item batch cannot fit completely", () => {
+    const pairs = Array.from({ length: 4 }, (_, index) => {
+      const callId = `c${index}`;
+      return [
+        { ...call, call_id: callId, arguments: { note: "n".repeat(100) } },
+        { ...result, call_id: callId, output: "o".repeat(250) },
+      ];
+    });
+    const input = [...pairs.map(pair => pair[0]), ...pairs.map(pair => pair[1])];
+    expect(boundary({ input })).toMatchObject(blocked);
   });
 
   test.each([
@@ -719,7 +759,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
         model: "combo/mix",
         metadata: { cwd: ws },
         previous_response_id: firstJson.id,
-        input: [{ role: "user", content: "Late continuation from the earlier response" }],
+        input: [{ role: "user", content: "New task: historical task" }, { role: "assistant", id: `msg_${firstJson.id}`, content: "Earlier result" }],
       },
       "mix",
       cfg,
@@ -755,6 +795,23 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     );
     expect(third.status).toBe(200);
     expect(calls[2]?.sessionId).toBeUndefined();
+  });
+
+  test.each(["ineligible", "unresolved"])("retires the obsolete ACP binding on ordinary routing (%s)", async reason => {
+    const config = makeConfig("repo", { combos: { mix: { strategy: "failover", targets: [{ provider: "antigravity-acp", model: "gemini-3.8-flash" }] } } });
+    const { pool, calls } = makeFakePool();
+    const lane = "fallback-lane";
+    rememberComboAgyLane({ lane, comboId: "mix", provider: "antigravity-acp", model: "gemini-3.8-flash",
+      delegationSessionId: "old-session", workspacePath: "repo", ownerPrincipal: "owner", executionMode: "default", lastResponseId: "resp_agy_old" });
+    const request = {
+      req: new Request("http://localhost/v1/responses"), body: { previous_response_id: "resp_agy_old" },
+      comboId: "mix", combo: getCombo(config, "mix")!, config, responseModel: "combo/mix", lane, ownerPrincipal: "owner", pool,
+      ...(reason === "ineligible" ? { targetEligible: () => false } : { resolveTarget: () => null }),
+    };
+    expect(await tryComboAgyActiveFollowup(request)).toBeNull();
+    expect(lookupComboAgyLane(lane, "mix", "owner")).toBeUndefined();
+    expect(await tryComboAgyActiveFollowup({ ...request, body: { previous_response_id: "resp_gpt_new" } })).toBeNull();
+    expect(calls).toHaveLength(0);
   });
 
   test("AGY lane registry isolates principals and forgetting one binding preserves the other", () => {
@@ -973,7 +1030,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
       ownerPrincipal: "u1",
       executionMode: "default",
     });
-    expect(isLaneSwitchedToAgy("lane-8")).toBe(true);
+    expect(isLaneSwitchedToAgy("lane-8", "u1")).toBe(true);
 
     // 7. Manual /compact remains allowed
     const manualBody = { model: "openai/gpt-6.1-sol", input: [{ type: "compaction_trigger" }] };

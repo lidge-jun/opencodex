@@ -229,7 +229,8 @@ function confirmedOutput(item: Record<string, unknown>, name: string): string | 
     else if (rec.success === true || rec.ok === true || hasZeroExit(rec)) texts.push("(completed)");
     else return;
   }
-  return clipText(stripEnvelopes(texts.join("\n")), 260) || undefined;
+  const summary = stripEnvelopes(texts.join("\n"));
+  return summary && summary.length <= MAX_TOOL_SUMMARY_CHARS ? summary : undefined;
 }
 
 /** Match only the latest parallel batch. Older turns cannot supply a missing call or result. */
@@ -287,7 +288,25 @@ function inspectTrailingToolBatch(body: unknown): {
     if (!name || !summary) {
       return reject("A tool result is missing, failed, or ambiguous. Switching to Antigravity could repeat side effects.");
     }
-    entries.push({ name, summary });
+    const args = call.arguments ?? call.input ?? call.action ?? call.operation;
+    if (args === undefined) return reject("The completed tool action is missing its input payload.");
+    let argumentSummary = "";
+    if (args !== undefined) {
+      try {
+        const serialized = typeof args === "string" ? args : JSON.stringify(args);
+        if (typeof serialized !== "string" || serialized.length > MAX_TOOL_SUMMARY_CHARS) {
+          return reject("A tool action payload exceeds the safe handoff size limit.");
+        }
+        argumentSummary = serialized;
+      } catch {
+        return reject("A tool action payload cannot be represented completely for handoff.");
+      }
+    }
+    entries.push({ name, summary: argumentSummary ? `(${argumentSummary}) ${summary}` : summary });
+  }
+  const completeSummary = entries.map(entry => `- ${entry.name}: ${entry.summary}`).join("\n");
+  if (completeSummary.length > MAX_TOOL_SUMMARY_CHARS) {
+    return reject("The complete tool batch exceeds the safe handoff size limit.");
   }
   return { confirmed: true, entries };
 }
@@ -308,6 +327,20 @@ function getLatestUserText(body: unknown): string {
       const text = stripEnvelopes(extractTextFromContent(rec.content));
       if (text) return text;
     }
+  }
+  return "";
+}
+
+function getCurrentUserText(body: unknown): string {
+  const raw = asRecord(body);
+  if (!raw) return "";
+  if (typeof raw.input === "string") return stripEnvelopes(raw.input);
+  if (!Array.isArray(raw.input)) return "";
+  for (let i = raw.input.length - 1; i >= 0; i -= 1) {
+    const rec = asRecord(raw.input[i]);
+    if (rec?.role === "assistant") return "";
+    if (rec?.role !== "user") continue;
+    return stripEnvelopes(extractTextFromContent(rec.content));
   }
   return "";
 }
@@ -340,11 +373,18 @@ export function classifyAgyLaneContinuation(
   if (metadata?.task_boundary === "new" || headers.get("x-ocx-task-boundary")?.trim().toLowerCase() === "new") {
     return "new_task";
   }
-  const latestUser = getLatestUserText(body);
+  const prevId = typeof raw?.previous_response_id === "string" ? raw.previous_response_id.trim() : "";
+  if (prevId && prevId !== activeSession.lastResponseId) return "stale_continuation";
+  if (!prevId && activeSession.lastResponseId && Array.isArray(raw?.input)) {
+    const latestAssistant = raw.input.findLast(item => asRecord(item)?.role === "assistant");
+    const latestAssistantId = asRecord(latestAssistant)?.id;
+    if (typeof latestAssistantId === "string" && latestAssistantId.startsWith("msg_resp_agy_")
+      && latestAssistantId !== agyResponseMessageId(activeSession.lastResponseId)) return "stale_continuation";
+  }
+  const latestUser = getCurrentUserText(body);
   if (latestUser && NEW_TASK_PREFIX_RE.test(latestUser)) {
     return "new_task";
   }
-  const prevId = typeof raw?.previous_response_id === "string" ? raw.previous_response_id.trim() : "";
   if (prevId) return prevId === activeSession.lastResponseId ? "same_task_followup" : "stale_continuation";
   if (!activeSession.lastResponseId || !Array.isArray(raw?.input)) return "new_task";
   const latestAssistant = raw.input.findLast(item => asRecord(item)?.role === "assistant");
@@ -418,7 +458,7 @@ export function buildStructuredAgyHandoffPrompt(
     const batch = inspectTrailingToolBatch(body);
     if (!batch.confirmed) return { task: latestUser };
     const toolLines = batch.entries.map(entry => `- ${entry.name}: ${entry.summary}`);
-    const confirmedToolResults = clipText(toolLines.join("\n"), MAX_TOOL_SUMMARY_CHARS);
+    const confirmedToolResults = toolLines.join("\n");
     const remainingGoal = latestUser || "Finish the pending task using the confirmed tool results.";
     const contextSummary = [
       `1. Last completed work: ${lastCompletedWork}`,

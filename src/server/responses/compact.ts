@@ -328,7 +328,10 @@ async function handleResponsesCompactInTurn(
   // Compaction forwards client history upstream too; keep local artifact paths out of it.
   redactHostedImageDisplayPaths(body);
   if (!options.compactionRoutingOverride) {
-    options = { ...options, compactionRoutingOverride: applyCompactionRoutingOverride(body, req.headers, config, { endpoint: "compact" }) };
+    options = { ...options, compactionRoutingOverride: applyCompactionRoutingOverride(body, req.headers, config, {
+      endpoint: "compact",
+      ownerPrincipal: resolveContextPrincipal(req, config, admission) ?? "anonymous",
+    }) };
   }
   const abortResponse = autoCompactionAbortResponse(options.compactionRoutingOverride);
   if (abortResponse) return abortResponse;

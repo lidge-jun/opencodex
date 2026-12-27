@@ -559,11 +559,15 @@ describe("compaction routing with AGY-safe GPT fallback", () => {
           compaction: { trigger: "auto", implementation: "responses" },
         }),
       });
-      markLaneSwitchedToAgy(sessionLaneIdFromRequest(agyHeaders));
+      markLaneSwitchedToAgy(sessionLaneIdFromRequest(agyHeaders), "owner-1");
       const switchedBody = { model: "combo/gpt-only", input: [{ type: "compaction_trigger" }] };
-      const switchedOverride = applyCompactionRoutingOverride(switchedBody, agyHeaders, config, { endpoint: "responses" });
+      const switchedOverride = applyCompactionRoutingOverride(switchedBody, agyHeaders, config, { endpoint: "responses", ownerPrincipal: "owner-1" });
       expect(switchedOverride).toMatchObject({ excludeAgyTargets: true, autoGptFallback: true });
       expect(switchedBody.model).toBe(AUTO_COMPACTION_GPT6_LUNA_MODEL);
+      const otherPrincipalBody = { model: "combo/gpt-only", input: [{ type: "compaction_trigger" }] };
+      const otherPrincipalOverride = applyCompactionRoutingOverride(otherPrincipalBody, agyHeaders, config, { endpoint: "responses", ownerPrincipal: "owner-2" });
+      expect(otherPrincipalOverride?.autoGptFallback).toBeUndefined();
+      expect(otherPrincipalBody.model).toBe("openai/gpt-6.1-sol");
 
       const manualHeaders = new Headers({
         "session-id": "switched-agy-lane",

@@ -265,6 +265,9 @@ export async function prepareResponsesRequest(
     options.compactionRoutingOverride = applyCompactionRoutingOverride(body, req.headers, config, {
       endpoint: "responses",
       transport: options.inboundTransport,
+      ownerPrincipal: options.replayPrincipal?.clientPrincipalId
+        ?? resolveContextPrincipal(req, config, options.admission)
+        ?? "anonymous",
     });
     if (options.compactionRoutingOverride?.autoCompactionAbort) return autoCompactionAbortResponse(options.compactionRoutingOverride)!;
   }

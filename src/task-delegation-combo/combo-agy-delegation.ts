@@ -694,7 +694,7 @@ export async function executeComboAgyDelegation(
         lastResponseId: responseId,
       });
     } else {
-      markLaneSwitchedToAgy(params.lane);
+      markLaneSwitchedToAgy(params.lane, params.ownerPrincipal);
     }
   }
   params.onSuccess?.({
@@ -770,13 +770,20 @@ export async function tryComboAgyActiveFollowup(params: {
   );
   if (!member) {
     forgetComboAgyLane(params.lane, params.comboId, params.ownerPrincipal);
+    await (params.pool ?? getComboAgySessionPool()).reclaimIdle(active.delegationSessionId);
     return null;
   }
   if (params.targetEligible && !params.targetEligible(member)) {
+    forgetComboAgyLane(params.lane, params.comboId, params.ownerPrincipal);
+    await (params.pool ?? getComboAgySessionPool()).reclaimIdle(active.delegationSessionId);
     return null;
   }
   const route = params.resolveTarget?.(member);
-  if (params.resolveTarget && (!route || route.provider.adapter !== "agy-acp")) return null;
+  if (params.resolveTarget && (!route || route.provider.adapter !== "agy-acp")) {
+    forgetComboAgyLane(params.lane, params.comboId, params.ownerPrincipal);
+    await (params.pool ?? getComboAgySessionPool()).reclaimIdle(active.delegationSessionId);
+    return null;
+  }
   const outcome = await executeComboAgyDelegation({
     req: params.req,
     body: params.body,

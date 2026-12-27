@@ -34,6 +34,10 @@ function laneMapKey(lane: string, comboId: string, ownerPrincipal: string): stri
   return `${lane}\0${comboId}\0${ownerPrincipal}`;
 }
 
+function switchedLaneKey(lane: string, ownerPrincipal: string): string {
+  return `${lane}\0${ownerPrincipal}`;
+}
+
 function sweepExpired(now: number): void {
   for (const [key, entry] of activeLanes) {
     if (now - entry.updatedAt >= LANE_TTL_MS) {
@@ -84,7 +88,7 @@ export function rememberComboAgyLane(entry: Omit<ComboAgyLaneEntry, "updatedAt">
     if (oldest === undefined || oldest === key) break;
     activeLanes.delete(oldest);
   }
-  markLaneSwitchedToAgy(entry.lane, now);
+  markLaneSwitchedToAgy(entry.lane, entry.ownerPrincipal, now);
 }
 
 export function forgetComboAgyLane(lane: string | undefined, comboId?: string, ownerPrincipal?: string): void {
@@ -99,23 +103,25 @@ export function forgetComboAgyLane(lane: string | undefined, comboId?: string, o
   }
 }
 
-export function markLaneSwitchedToAgy(lane: string | undefined, now = Date.now()): void {
-  if (!lane) return;
-  switchedToAgyLanes.delete(lane);
-  switchedToAgyLanes.set(lane, now);
+export function markLaneSwitchedToAgy(lane: string | undefined, ownerPrincipal: string, now = Date.now()): void {
+  if (!lane || !ownerPrincipal) return;
+  const key = switchedLaneKey(lane, ownerPrincipal);
+  switchedToAgyLanes.delete(key);
+  switchedToAgyLanes.set(key, now);
   while (switchedToAgyLanes.size > SWITCHED_LANE_CAPACITY) {
     const oldest = switchedToAgyLanes.keys().next().value;
-    if (oldest === undefined || oldest === lane) break;
+    if (oldest === undefined || oldest === key) break;
     switchedToAgyLanes.delete(oldest);
   }
 }
 
-export function isLaneSwitchedToAgy(lane: string | undefined, now = Date.now()): boolean {
-  if (!lane) return false;
-  const at = switchedToAgyLanes.get(lane);
+export function isLaneSwitchedToAgy(lane: string | undefined, ownerPrincipal: string | undefined, now = Date.now()): boolean {
+  if (!lane || !ownerPrincipal) return false;
+  const key = switchedLaneKey(lane, ownerPrincipal);
+  const at = switchedToAgyLanes.get(key);
   if (at === undefined) return false;
   if (now - at >= LANE_TTL_MS) {
-    switchedToAgyLanes.delete(lane);
+    switchedToAgyLanes.delete(key);
     return false;
   }
   return true;

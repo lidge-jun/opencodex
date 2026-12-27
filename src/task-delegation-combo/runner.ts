@@ -134,6 +134,7 @@ function emptyResultBase(
     retryable?: boolean;
     doNotRetry?: boolean;
     retryAfterMs?: number;
+    cleanupUnconfirmed?: boolean;
   },
 ): AgyDelegationTaskResult {
   const changedFiles = extra?.changedFiles ?? [];
@@ -169,6 +170,7 @@ function emptyResultBase(
       ...(extra?.retryable !== undefined ? { retryable: extra.retryable } : {}),
       ...(extra?.doNotRetry !== undefined ? { doNotRetry: extra.doNotRetry } : {}),
       ...(extra?.retryAfterMs !== undefined ? { retryAfterMs: extra.retryAfterMs } : {}),
+      ...(extra?.cleanupUnconfirmed !== undefined ? { cleanupUnconfirmed: extra.cleanupUnconfirmed } : {}),
     },
     durationMs: extra?.durationMs ?? Math.max(0, Date.now() - startedAt),
   };
@@ -230,7 +232,7 @@ export const runLocalCodexGptTask: GptTaskExecutor = async ({ target, request, t
   const emitEvent = createSafeEventDispatcher(onEvent);
   const effectiveTimeoutMs = timeoutBudgetMs ?? request.timeoutMs;
   if (signal?.aborted) {
-    return { status: "cancelled", message: "Cancelled before starting GPT task.", durationMs: 0 };
+    return { status: "cancelled", message: "Cancelled before starting GPT task.", durationMs: 0, executionStarted: false };
   }
   if (effectiveTimeoutMs !== undefined && effectiveTimeoutMs <= 0) {
     return {
@@ -238,6 +240,7 @@ export const runLocalCodexGptTask: GptTaskExecutor = async ({ target, request, t
       code: "codex_exec_timeout",
       message: "GPT task timed out before starting.",
       durationMs: 0,
+      executionStarted: false,
     };
   }
   const built = buildCodexExecArgs(target, request);
@@ -248,6 +251,7 @@ export const runLocalCodexGptTask: GptTaskExecutor = async ({ target, request, t
       localError: true,
       message: built.message,
       durationMs: 0,
+      executionStarted: false,
     };
   }
   emitEvent({ type: "phase", phase: "running", toolCallsObserved: 0 });
@@ -267,6 +271,7 @@ export const runLocalCodexGptTask: GptTaskExecutor = async ({ target, request, t
       localError: true,
       message: error instanceof Error ? error.message : String(error),
       durationMs: Math.max(0, Date.now() - startedAt),
+      executionStarted: false,
     };
   }
 
@@ -290,7 +295,7 @@ export const runLocalCodexGptTask: GptTaskExecutor = async ({ target, request, t
     ]);
     const durationMs = Math.max(0, Date.now() - startedAt);
     if (signal?.aborted) {
-      return { status: "cancelled", message: "GPT task cancelled.", durationMs };
+      return { status: "cancelled", message: "GPT task cancelled.", durationMs, executionStarted: true };
     }
     if (timedOut) {
       return {
@@ -298,11 +303,12 @@ export const runLocalCodexGptTask: GptTaskExecutor = async ({ target, request, t
         code: "codex_exec_timeout",
         message: `GPT task exceeded the ${effectiveTimeoutMs} ms timeout.`,
         durationMs,
+        executionStarted: true,
       };
     }
     if (exitCode === 0) {
       emitEvent({ type: "phase", phase: "completed", toolCallsObserved: 0 });
-      return { status: "completed", summary: stdout.trim() || "GPT task completed.", durationMs };
+      return { status: "completed", summary: stdout.trim() || "GPT task completed.", durationMs, executionStarted: true };
     }
     const combined = `${stderr}\n${stdout}`.trim();
     if (isRateLimitOrQuotaFailureMessage(combined)) {
@@ -311,6 +317,7 @@ export const runLocalCodexGptTask: GptTaskExecutor = async ({ target, request, t
         code: "gpt_quota_exhausted",
         message: combined.slice(0, 400) || "GPT quota exhausted.",
         durationMs,
+        executionStarted: true,
       };
     }
     const lowerCombined = combined.toLowerCase();
@@ -321,6 +328,7 @@ export const runLocalCodexGptTask: GptTaskExecutor = async ({ target, request, t
       ...(isLocal ? { localError: true } : {}),
       message: combined.slice(0, 400) || `codex exec failed with exit code ${exitCode}.`,
       durationMs,
+      executionStarted: true,
     };
   } finally {
     if (timeoutTimer) clearTimeout(timeoutTimer);
@@ -557,22 +565,6 @@ export async function runTaskDelegationCombo(
         sessionReused: false,
       };
     }
-    const postReclaimAdmission = sessionPool.checkAdmission(now());
-    if (!postReclaimAdmission.allowed) {
-      return {
-        ...emptyResultBase(startedAt, postReclaimAdmission.status, postReclaimAdmission.code, postReclaimAdmission.message, {
-          retryable: postReclaimAdmission.retryable,
-          doNotRetry: postReclaimAdmission.doNotRetry,
-          retryAfterMs: postReclaimAdmission.retryAfterMs,
-        }),
-        backend: "agy-acp",
-        comboId: activeComboId,
-        selectedModel: "",
-        selectedProvider: "antigravity-acp",
-        jevInvoked: false,
-        sessionReused: false,
-      };
-    }
     const gptRequest = { ...request, workspace: workspace.workspacePath };
 
     // Try ALL available GPT targets in priority order before falling back to JEV + agy-acp.
@@ -604,8 +596,8 @@ export async function runTaskDelegationCombo(
           sessionReused: false,
         };
       }
-      if (!gptSlot.markChildLaunched?.()) {
-        gptSlot.markCleanupUnconfirmed?.();
+      const launchRecorded = gptSlot.markChildLaunched?.();
+      if (!launchRecorded) {
         gptSlot.release();
         return {
           ...emptyResultBase(startedAt, "unavailable", "delegation_lock_unavailable", "Could not confirm the shared delegation lock before GPT execution.", { retryable: false }),
@@ -671,9 +663,12 @@ export async function runTaskDelegationCombo(
           return wrapGptSuccess(activeComboId, gptTarget, gptResult);
         }
         if (gptResult.status === "cancelled" || options.signal?.aborted) {
+          const cleanupUnconfirmed = gptResult.executionStarted !== false;
+          if (cleanupUnconfirmed) gptSlot.markCleanupUnconfirmed?.();
           return {
             ...emptyResultBase(startedAt, "cancelled", "task_cancelled", gptResult.message, {
               durationMs: gptResult.durationMs,
+              ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true, doNotRetry: true } : {}),
             }),
             backend: "gpt",
             comboId: activeComboId,
@@ -685,9 +680,28 @@ export async function runTaskDelegationCombo(
           };
         }
         if (gptResult.status === "timed_out") {
+          const cleanupUnconfirmed = gptResult.executionStarted !== false;
+          if (cleanupUnconfirmed) gptSlot.markCleanupUnconfirmed?.();
           return {
             ...emptyResultBase(startedAt, "timed_out", gptResult.code ?? "codex_exec_timeout", gptResult.message, {
               durationMs: gptResult.durationMs,
+              ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true, doNotRetry: true } : {}),
+            }),
+            backend: "gpt",
+            comboId: activeComboId,
+            selectedModel: gptTarget.model,
+            selectedProvider: gptTarget.provider,
+            ...(gptTarget.reasoningEffort ? { selectedEffort: gptTarget.reasoningEffort } : {}),
+            jevInvoked: false,
+            sessionReused: false,
+          };
+        }
+        if (gptResult.status === "quota_exhausted" && gptResult.executionStarted !== false) {
+          return {
+            ...emptyResultBase(startedAt, "unavailable", gptResult.code ?? "gpt_quota_exhausted", gptResult.message, {
+              durationMs: gptResult.durationMs,
+              retryable: false,
+              doNotRetry: true,
             }),
             backend: "gpt",
             comboId: activeComboId,
@@ -699,11 +713,33 @@ export async function runTaskDelegationCombo(
           };
         }
         if (gptResult.status === "failed" && isLocalGptExecutionError(gptResult)) {
+          const writeCapable = request.mode === "accept-edits" || request.mode === "auto";
           return {
             ...emptyResultBase(startedAt, "failed", gptResult.code ?? "local_execution_error", gptResult.message, {
               durationMs: gptResult.durationMs,
               localError: true,
               retryable: false,
+              ...(writeCapable && gptResult.executionStarted !== false ? { doNotRetry: true } : {}),
+            }),
+            backend: "gpt",
+            comboId: activeComboId,
+            selectedModel: gptTarget.model,
+            selectedProvider: gptTarget.provider,
+            ...(gptTarget.reasoningEffort ? { selectedEffort: gptTarget.reasoningEffort } : {}),
+            jevInvoked: false,
+            sessionReused: false,
+          };
+        }
+        if (
+          gptResult.status === "failed"
+          && gptResult.executionStarted !== false
+          && (request.mode === "accept-edits" || request.mode === "auto")
+        ) {
+          return {
+            ...emptyResultBase(startedAt, "failed", gptResult.code ?? "gpt_task_failed", gptResult.message, {
+              durationMs: gptResult.durationMs,
+              retryable: false,
+              doNotRetry: true,
             }),
             backend: "gpt",
             comboId: activeComboId,

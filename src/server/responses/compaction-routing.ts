@@ -39,6 +39,7 @@ export interface CompactionRoutingOverrideOptions {
   /** Responses accepts remote triggers or opted-in local checkpoints; compact carries neither. */
   endpoint?: "responses" | "compact";
   transport?: "websocket";
+  ownerPrincipal?: string;
 }
 
 export function applyCompactionRoutingOverride(
