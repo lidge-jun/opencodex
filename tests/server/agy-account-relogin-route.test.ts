@@ -24,6 +24,8 @@ let home = "", profiles = "";
 let identities: Record<string, string> = {};
 let opened: Array<{ name: string; ticket: string }> = [];
 let terminalFails = false;
+/** The CLI answers no usage command before this settles. */
+let cliReady: Promise<void> = Promise.resolve();
 
 const tokenFile = (dir: string) => join(dir, "antigravity-cli", "antigravity-oauth-token");
 const signIn = (dir: string, token: string) => {
@@ -38,7 +40,7 @@ beforeEach(() => {
   for (const name of ["home", "work"]) signIn(join(profiles, name), "old");
   for (const dir of [profiles, join(profiles, "home"), join(profiles, "work")]) chmodSync(dir, 0o700);
   identities = { new: "Signed in as fresh@example.com (Google AI Pro)." };
-  opened = []; terminalFails = false;
+  opened = []; terminalFails = false; cliReady = Promise.resolve();
   clearAll();
 });
 afterEach(async () => {
@@ -53,6 +55,7 @@ const deps: AgyUsageDeps = {
   run: async (_binary, args) => {
     if (args[0] === "--version") return { code: 0, stdout: "1.6.4", stderr: "" };
     if (args[0] === "help") return { code: 0, stdout: "", stderr: "  login  Sign in\n  usage  Show account quota usage" };
+    await cliReady;
     const at = args.indexOf("--gemini_dir");
     const token = at < 0 ? "default" : readFileSync(tokenFile(args[at + 1]!), "utf8");
     if (token === "old") return { code: 1, stdout: "", stderr: "Error: Please sign in to view account usage." };
@@ -108,7 +111,10 @@ describe.skipIf(process.platform !== "darwin")("one-click re-login", () => {
     await relogin("work", { provider });
     await finish();
     // Another action may be the first to notice. It must not wait for the CLI, and the reading must still arrive.
+    let answer!: () => void;
+    cliReady = new Promise<void>(resolve => { answer = resolve; });
     expect(row(await call({ provider, body: { action: "use", name: "home" } }), "work")).toMatchObject({ checking: true });
+    answer();
     const after = await call({ provider });
     expect(row(after, "work").quota.status).toBe("ok");
     expect(row(after, "home").quota.detail).toBe("polling_off");
