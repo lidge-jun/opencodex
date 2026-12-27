@@ -431,7 +431,7 @@ impl Drop for KillOnDrop {
         if let Some(pid) = self.0
             && ocx_child::platform::process_is_alive(pid)
         {
-            let _ = std::process::Command::new("kill")
+            let _ = common::process::command("kill")
                 .args(["-9", &pid.to_string()])
                 .status();
         }

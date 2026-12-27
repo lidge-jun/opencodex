@@ -41,7 +41,7 @@ impl Server {
         let base = format!("http://{}", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
         let (log, own_base) = (Arc::clone(&seen), base.clone());
-        tokio::spawn(async move {
+        let serve = async move {
             let mut unanswered = Vec::new();
             while let Ok((mut socket, _)) = listener.accept().await {
                 let Some(request) = read_request(&mut socket).await else {
@@ -53,7 +53,12 @@ impl Server {
                     None => unanswered.push(socket),
                 }
             }
-        });
+        };
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "The per-test Tokio runtime owns this loopback fixture"
+        )]
+        tokio::spawn(serve);
         Self { base, seen }
     }
 

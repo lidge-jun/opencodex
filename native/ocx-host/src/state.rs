@@ -356,8 +356,7 @@ fn report_history_load(loaded: LoadedHistory) -> LogStore {
 }
 
 fn resolve_sse_idle_timeout_ms() -> u64 {
-    std::env::var("OCX_SSE_IDLE_TIMEOUT_MS")
-        .ok()
+    crate::config::sse_idle_timeout_from_env()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|&ms| ms > 0)
         .unwrap_or(DEFAULT_SSE_IDLE_TIMEOUT.as_millis() as u64)

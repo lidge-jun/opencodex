@@ -1,0 +1,8 @@
+# Owned packages opt in through [lints.clippy]. The upstream goat2 workspace does not.
+disallowed-methods = [
+    { path = "tokio::spawn", reason = "Use a tracked task with an explicit shutdown owner" },
+    { path = "std::process::exit", reason = "Return ExitCode from main so cleanup runs" },
+    { path = "std::env::var", reason = "Read the environment at the configuration boundary" },
+    { path = "std::process::Command::new", reason = "Construct commands in a designated process module" },
+    { path = "std::os::unix::process::CommandExt::pre_exec", reason = "Avoid callbacks between fork and exec" },
+]

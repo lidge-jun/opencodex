@@ -133,6 +133,10 @@ pub async fn start_server(
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let server_state = Arc::clone(&state);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "RunningServer joins the listener on shutdown"
+    )]
     let task = tokio::spawn(async move {
         serve_loop(listener, server_state, shutdown_rx).await;
     });
@@ -240,7 +244,7 @@ fn spawn_connection(
     let _ = stream.set_nodelay(true);
     let io = TokioIo::new(stream);
     let conn_guard = tracker.enter();
-    tokio::spawn(async move {
+    let connection = async move {
         let _conn_guard = conn_guard;
         let _permit = permit;
         let svc = service_fn(move |mut req: Request<Incoming>| {
@@ -264,7 +268,12 @@ fn spawn_connection(
                 let _ = tokio::time::timeout(Duration::from_millis(350), conn).await;
             }
         }
-    });
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "ConnectionTracker counts the guard until cancellation and flush"
+    )]
+    tokio::spawn(connection);
 }
 
 async fn route_request(state: Arc<HostState>, req: Request<Incoming>) -> Response<RespBody> {

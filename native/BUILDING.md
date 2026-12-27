@@ -95,6 +95,48 @@ The scripts read that clone as it is. Bring an older one up to date before an im
 
 ocx-acp and ocx-child need Rust 1.95, as the imported crates do.
 
+## Porting Rust code
+
+Use [the port template](../.github/PULL_REQUEST_TEMPLATE/port.md) for a port. Fill in the
+prompts outside their HTML comments so the answers appear in the pull request.
+
+The Rust checks require 1.95 or newer. The selector checks `RUST_VERSION` in
+`rust-crates.yml` and the channel in `native/rust-toolchain.toml` when present.
+`scripts/ci/check-rust-crates.sh` checks the active compiler before invoking Cargo.
+This check leaves the minimum supported Rust version of each library unchanged.
+The separate `ci.yml` job uses stable Rust for the helper and ocx-child.
+
+Clippy finds [clippy.toml](clippy.toml) above each package. Add this to each new
+OpenCodex package, including packages with build scripts and integration tests.
+
+    [lints.clippy]
+    disallowed_methods = "deny"
+
+The selector rejects missing wiring and closer Clippy configurations. The imported
+`goat2/` workspace keeps upstream style and stays outside the port rules. Its license,
+TLS and import integrity checks still apply.
+
+- Give each task a shutdown owner. Existing spawns name the join handle, guard,
+  or test runtime responsible for them. Keep the future body under lint coverage.
+- Return `ExitCode` from main. The child commitment watcher must still terminate
+  the entire uncommitted generation when the parent disappears.
+- Keep environment reads in configuration modules and command construction in
+  process code. In ocx-child, platform.rs owns the detached launcher and Windows
+  cleanup. The build scripts and process fixtures have separate, local boundaries.
+- Use a narrow `#[expect(clippy::disallowed_methods, reason = "...")]` at the
+  boundary. An obsolete expectation fails Clippy. The private upstream ACP
+  copies keep the exceptions on their module declarations to preserve their text.
+- PH-14 permits just the existing Unix `setsid()` callback in
+  `ocx-child/src/platform.rs` in `spawn_detached_serve`. The child must detach
+  before exec and only async-signal-safe operations are valid there. The exception
+  expires at 00:00 UTC on 2027-06-30. Replace the callback with a safe session
+  launcher and verify detached startup and parent-loss cleanup before removing it.
+
+After building ocx-host, run the real lint controls offline. They use its Tokio
+version, build in its local target folder and remove the probe crate on exit.
+
+    RUSTUP_TOOLCHAIN=1.95 CARGO_INCREMENTAL=0 bun scripts/ci/check-port-lints.ts
+
 ## What CI runs
 
 `.github/workflows/rust-crates.yml` formats, lints and tests the crates a pull
@@ -110,5 +152,6 @@ sources or another commit:
     RUSTUP_TOOLCHAIN=1.95 cargo build --locked --manifest-path native/ocx-host/Cargo.toml --bin ocx-host
     bun scripts/ci/native-parity.ts --rust-bin native/ocx-host/target/debug/ocx-host
 
-`ci.yml` checks ocx-child and the remote-workspace helper. See
+`ci.yml` checks ocx-child and the remote-workspace helper. Shared port policy changes
+and manual check runs select those packages in the Rust workflow too. See
 [Cross-platform CI](../structure/ops/cross-platform-ci.md).

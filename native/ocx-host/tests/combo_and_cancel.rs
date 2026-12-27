@@ -71,7 +71,7 @@ async fn r04_client_cancel_aborts_upstream_no_p2_and_clears_active_turns() {
         let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .unwrap();
-        let conn_task = tokio::spawn(async move {
+        let conn_task = common::spawn_fixture(async move {
             let _ = conn.await;
         });
 
@@ -190,12 +190,12 @@ async fn r04_client_cancel_during_preflight_aborts_p1_and_skips_p2() {
     let server = spawn_host(&home, make_host_config(p1, p2)).await;
     let port = server.port();
 
-    let client_task = tokio::spawn(async move {
+    let client_task = common::spawn_fixture(async move {
         let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .unwrap();
-        let conn_task = tokio::spawn(async move {
+        let conn_task = common::spawn_fixture(async move {
             let _ = conn.await;
         });
         let req = Request::builder()

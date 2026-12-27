@@ -642,7 +642,7 @@ fn purge_removes_the_planted_binary_while_the_lifecycle_lock_is_held() {
     copy_executable(env!("CARGO_BIN_EXE_ocx-child"), &planted);
     let _home = homes.attach(LINK_A);
     let barrier = Barrier::new(&homes.scratch.0, "purge");
-    let mut cmd = std::process::Command::new(&planted);
+    let mut cmd = common::process::command(&planted);
     cmd.args(["detach", "--purge", "--json", "--expect-link", LINK_A])
         .env("HOME", &fake_home)
         .env("OPENCODEX_HOME", &homes.ocx)
@@ -753,7 +753,7 @@ fn planted_command(
     port: u16,
     args: &[&str],
 ) -> std::process::Command {
-    let mut cmd = std::process::Command::new(planted);
+    let mut cmd = common::process::command(planted);
     cmd.args(args)
         .env("HOME", fake_home)
         .env("OPENCODEX_HOME", ocx)

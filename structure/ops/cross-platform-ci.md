@@ -97,6 +97,11 @@ pending patch that is older than the last stable release. `native/BUILDING.md` d
 (`gh workflow run rust-crates.yml --ref dev`) checks every crate on Linux, macOS and Windows. Run it after a
 batch that changed `native/`, because `lane=all` does not include it. It is not release evidence.
 
+The selector also checks the configured Rust version and the Clippy policy for every owned
+package on every run. Changes to the shared port rules and manual runs select both
+`ci.yml` packages as well. The check script requires an active Rust compiler of at least 1.95.
+See [the porting rules](../../native/BUILDING.md#porting-rust-code) for scope and exceptions.
+
 A release is refused while its source carries a patch of `native/goat2` that was already pending when the
 previous stable release came out. `scripts/family/release-gate.ts` decides that from the source commit and the
 release tags below the version. The `preflight` job runs it before packaging and `publish` runs it again, with

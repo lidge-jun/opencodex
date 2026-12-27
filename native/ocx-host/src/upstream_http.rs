@@ -366,6 +366,10 @@ pub async fn post_responses(
         }
     };
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "AbortOnDrop owns the upstream driver"
+    )]
     let conn_handle = tokio::spawn(async move {
         let _ = conn.await;
     });

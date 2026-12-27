@@ -554,7 +554,7 @@ pub fn child_command(
     listen_port: u16,
     args: &[&str],
 ) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ocx-child"));
+    let mut cmd = process::command(env!("CARGO_BIN_EXE_ocx-child"));
     #[cfg(all(windows, debug_assertions))]
     cmd.env("OCX_CHILD_TEST_KEEP_JOB", "1");
     cmd.args(args)
@@ -649,4 +649,24 @@ pub fn unique_link_port() -> u16 {
         }
     }
     panic!("no loopback listen port left that this test process has not already used");
+}
+
+pub mod process {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Launch integration test subprocesses"
+    )]
+    pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+        std::process::Command::new(program)
+    }
+}
+
+pub mod config {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Read the process fixture configuration"
+    )]
+    pub fn var(key: &str) -> Result<String, std::env::VarError> {
+        std::env::var(key)
+    }
 }

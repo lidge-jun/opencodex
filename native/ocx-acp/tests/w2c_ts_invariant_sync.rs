@@ -40,7 +40,7 @@ fn only_an_exact_zero_opts_out_of_delegation() {
 #[tokio::test]
 async fn the_process_environment_opts_out() {
     const EXPECTED: &str = "OCX_ACP_TEST_EXPECT_CODE";
-    if let Ok(expected) = std::env::var(EXPECTED) {
+    if let Ok(expected) = common::config::var(EXPECTED) {
         let mut config = AcpClientConfig::new("/nonexistent/agy", "/nonexistent/home");
         config.host_env_override = None;
         let mut req = interactive_request("hi", None);
@@ -56,7 +56,7 @@ async fn the_process_environment_opts_out() {
         (Some("1"), admitted),
         (Some("0"), AGY_ACP_INTERACTIVE_ONLY),
     ] {
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        let mut child = common::process::command(std::env::current_exe().unwrap());
         child
             .args(["--exact", "the_process_environment_opts_out"])
             .env_remove(AGY_ACP_DELEGATION_ENV)
