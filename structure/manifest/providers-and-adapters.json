@@ -54,7 +54,9 @@
     "documents": [
       "src/adapters/acp-core/",
       "src/adapters/grok-acp/",
-      "src/providers/"
+      "src/providers/",
+      "src/providers/registry/",
+      "src/server/management/"
     ]
   },
   {
@@ -99,7 +101,10 @@
     "title": "Codex (App Server)",
     "scope": "Separate codex app-server stdio adapter, multi-CODEX_HOME profile isolation, D8 SIWC no-rotation guard, and 0-turn account/rateLimits quota probe.",
     "documents": [
-      "src/adapters/codex-app-server/"
+      "src/adapters/codex-app-server/",
+      "src/config/schema/",
+      "src/providers/registry/",
+      "src/server/management/"
     ]
   },
   {

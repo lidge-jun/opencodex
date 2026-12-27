@@ -16,7 +16,10 @@ import {
 } from "../codebuddy-models";
 import { QODER_CN_MODELS, QODER_GLOBAL_MODELS, QODER_REASONING_EFFORTS } from "../qoder-models";
 import { AGY_ACP_DEFAULT_MODEL, AGY_ACP_SEED_MODELS } from "./agy-acp-models";
+import { CODEX_APP_SERVER_REGISTRY_ENTRY } from "./codex-app-server-models";
 import { CURSOR_ACP_REGISTRY_ENTRY } from "./cursor-acp-models";
+import { GROK_ACP_REGISTRY_ENTRY } from "./grok-acp-models";
+import { GROK_LEGACY_OAUTH_REGISTRY_ENTRY } from "./grok-legacy-oauth-models";
 import {
   MINIMAX_MODELS,
   MINIMAX_MODEL_CONTEXT_WINDOWS,
@@ -1382,4 +1385,7 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     note: "Drives the official Antigravity CLI (`agy acp`, 1.5.3 or newer) as a local child process over the Agent Client Protocol. The CLI owns its Google sign-in (`agy acp --login`); OpenCodex never reads or stores it, so no key or account belongs on this row. Google permits the unmodified CLI through supported interfaces, including ACP clients and calls to the CLI as a tool or subagent. By default, every client the proxy admits can use this row, including subagent, spawned-thread and Codex memory turns, automatic compaction, combo members and decision calls, subagent-fallback routing and hub-linked clients, and each request spends this account's quota. Set restrictToLocalInteractive on the row, or start the proxy with OCX_AGY_ACP_DELEGATION=0, to serve only local, interactive, user-directed turns. A restricted row judges locality from the observed connection, so an undeclared loopback relay that forwards no recognized forwarding headers can appear local; declare a reverse proxy in dashboardTrustedProxy or keep this port out of the relay. Every new or resumed session disables agy's local built-in tools. OpenCodex serves Gemini and Claude models only. Use a Gemini API key or Gemini Enterprise Agent Platform for programmatic or shared workloads. Each session runs with `--sandbox` in a private workspace that starts empty and can be reused by a matching follow-up turn, and refuses every CLI permission request; host client tools are relayed through the capture-only MCP helper, inline image attachments require ACP image capability, and allow rules in your own agy settings still apply.",
   },
   CURSOR_ACP_REGISTRY_ENTRY,
+  CODEX_APP_SERVER_REGISTRY_ENTRY,
+  GROK_ACP_REGISTRY_ENTRY,
+  GROK_LEGACY_OAUTH_REGISTRY_ENTRY,
 ];

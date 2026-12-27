@@ -6,6 +6,7 @@
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import { hasOwnProvider, isValidProviderName, saveConfigPreservingClaudeCode } from "../../config";
+import { isCodexAppServerProvider } from "../../config/schema/codex-app-server-references";
 import { reconcileLiveStateStores } from "../../lib/state-store-registrations";
 import { getKeyCooldownUntil } from "../../providers/api-key-cooldowns";
 import { deriveAccountCircuitState } from "../../providers/account-pool/unified-pool-contract";
@@ -162,6 +163,9 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     const body = await readManagementJsonFields(req) as { name?: string; key?: string; label?: string };
     const name = (body.name ?? "").trim();
     if (!name || !isValidProviderName(name) || !hasOwnProvider(config.providers, name)) return jsonResponse({ error: "unknown provider" }, 404);
+    if (isCodexAppServerProvider(name, config.providers[name])) {
+      return jsonResponse({ error: "Codex (App Server) uses isolated named CODEX_HOME profiles and does not accept API keys." }, 400);
+    }
     if (typeof body.key !== "string" || !body.key.trim()) return jsonResponse({ error: "key is required" }, 400);
     const { addProviderApiKey } = await import("../../providers/api-keys");
     const result = addProviderApiKey(config, name, body.key, body.label);

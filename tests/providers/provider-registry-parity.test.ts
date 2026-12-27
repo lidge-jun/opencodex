@@ -42,7 +42,7 @@ function nativeTemplate(): Record<string, unknown> {
 }
 
 const EXPECTED_KEY_PROVIDER_IDS = PROVIDER_REGISTRY
-  .filter(entry => entry.authKind === "key" && !entry.deprecated && entry.id !== "antigravity-acp" && entry.id !== "mistral-vibe-acp")
+  .filter(entry => entry.authKind === "key" && !entry.deprecated && entry.id !== "antigravity-acp" && entry.id !== "mistral-vibe-acp" && entry.id !== "codex-app-server")
   .map(entry => entry.id);
 
 describe("provider registry parity", () => {
@@ -1209,7 +1209,7 @@ describe("provider registry parity", () => {
     // claude-cli joins them as the first CLI-backed member: its row is `key` because the turn
     // leaves this machine, and keyless because the Claude Code CLI reads the operator's sign-in.
     // mistral-vibe-acp, antigravity-acp and cursor-acp follow claude-cli for the same reason: the official CLI owns sign-in.
-    expect(optionalKeyProviders).toEqual(["litellm", "mistral-vibe-acp", "mimo-free", "step-cli", "claude-cli", "antigravity-acp", "cursor-acp"]);
+    expect(optionalKeyProviders).toEqual(["litellm", "mistral-vibe-acp", "mimo-free", "step-cli", "claude-cli", "antigravity-acp", "cursor-acp", "codex-app-server", "grok-acp"]);
   });
 
   test("NVIDIA NIM is free-tier priced but still requires an API key", () => {

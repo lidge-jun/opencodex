@@ -523,6 +523,7 @@ export async function getValidAccessTokenSnapshot(
 const FORCE_REFRESH_PROVIDERS = new Set([
   "workbuddy-ai",
   "xai",
+  "grok-legacy-oauth",
   "github-copilot",
   "kiro",
   "google-antigravity",

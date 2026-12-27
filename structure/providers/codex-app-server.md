@@ -74,6 +74,28 @@ never reads, mutates, or falls back into `~/.codex` or OpenCodex's `openai-codex
   `beforePhysicalSend` exceptions directly, maps `TurnError` failures to fixed non-retryable proxy
   messages, and guarantees cleanup.
 
+## Production Wiring, D18 Optional Labels, and Management Routes
+
+- Registered as a first-class separate preset (`src/providers/registry/codex-app-server-models.ts`,
+  `src/providers/registry/entries-gateways.ts`) and live adapter (`src/adapters/registry.ts`),
+  excluded from API-key pools (`src/providers/account-pool/unified-pool-contract.ts`) and HTTP
+  `/models` probing (`src/codex/catalog/provider-models.ts`, `src/server/management/provider-routes.ts`).
+- `src/config/schema/codex-app-server-references.ts` and `src/server/responses/vibe-acp-preflight.ts`
+  enforce D8 at config validation and turn preflight: `codex-app-server` rows accept no API key,
+  key pool, or `codexAccountMode`, cannot appear in failover combos or unattended selectors, and
+  emit a non-replayable `403` (`codex_app_server_siwc_rotation_blocked`) if invoked from a combo,
+  routing profile, or subagent fallback.
+- `src/adapters/acp-core/profile-metadata.ts` persists optional D18 display labels and observed
+  `account/read` email/plan metadata in an atomic `0o600` JSON file under `configDir` without
+  touching `<codexHome>/auth.json`, purging metadata automatically when a profile is removed.
+- `src/server/management/codex-app-server-routes.ts` (mounted lazily in `src/server/management-api.ts`
+  and declared in `src/server/management/route-registry.ts`) serves loopback-only
+  `GET /api/codex-app-server/accounts`, `POST /api/codex-app-server/accounts` (add/use/label/remove
+  with D8 SIWC no-rotation `403` enforcement), and `GET /api/codex-app-server/quota` (0-turn
+  `account/read` + `account/rateLimits/read` probe that persists observed email/plan metadata and
+  projects email through `projectEmail`).
+
 Tests: `tests/adapters/codex-app-server-profiles.test.ts`,
-`tests/adapters/codex-app-server-usage.test.ts`, and
-`tests/adapters/codex-app-server-adapter.test.ts`.
+`tests/adapters/codex-app-server-usage.test.ts`,
+`tests/adapters/codex-app-server-adapter.test.ts`, and
+`tests/adapters/codex-app-server-wiring.test.ts`.

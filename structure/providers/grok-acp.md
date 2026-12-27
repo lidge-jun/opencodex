@@ -95,5 +95,25 @@ tool calls, their endpoint and the account switch rules are described in [parked
   `not_eligible` and stops before any monthly `/v1/billing` fallback; HTTP 401 returns
   `needs_login`.
 
-Tests: `tests/adapters/grok-acp-core.test.ts`, `tests/adapters/grok-acp-adapter.test.ts`, and
-`tests/providers/grok-legacy-oauth.test.ts`.
+## Production Wiring, Management Routes, and `cursor-acp` Deprecation
+
+- `grok-acp` is registered in `src/providers/registry/grok-acp-models.ts`,
+  `src/providers/registry/entries-gateways.ts`, and `src/adapters/registry.ts`, excluded from
+  API-key pools (`src/providers/account-pool/unified-pool-contract.ts`), and supports D18 optional
+  profile labels via `src/adapters/acp-core/profile-metadata.ts` (including `"default"`).
+- `grok-legacy-oauth` is registered in `src/providers/registry/grok-legacy-oauth-models.ts`,
+  `src/providers/registry/entries-gateways.ts`, `src/oauth/provider-table.ts`,
+  `src/providers/xai-transport.ts`, and `src/providers/xai-privacy-mode.ts` with its own isolated
+  credential slot (never sharing credentials with `xai`, `grok-acp`, or `cursor`).
+- `src/providers/registry/cursor-acp-models.ts` marks `cursor-acp` deprecated using
+  `CURSOR_ACP_MIGRATION_METADATA` while preserving `src/adapters/cursor-acp/` for existing saved
+  configs.
+- Lazy management routes (`src/server/management/grok-acp-routes.ts`,
+  `src/server/management/grok-legacy-oauth-routes.ts`, mounted in `src/server/management-api.ts`
+  and declared in `src/server/management/route-registry.ts`) expose
+  `GET /api/grok-acp/accounts`, `POST /api/grok-acp/accounts`, `GET /api/grok-acp/quota`,
+  `GET /api/grok-legacy-oauth/login`, `POST /api/grok-legacy-oauth/login`, and
+  `GET /api/grok-legacy-oauth/quota`.
+
+Tests: `tests/adapters/grok-acp-core.test.ts`, `tests/adapters/grok-acp-adapter.test.ts`,
+`tests/providers/grok-legacy-oauth.test.ts`, and `tests/adapters/grok-acp-wiring.test.ts`.

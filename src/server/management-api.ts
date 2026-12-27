@@ -244,6 +244,27 @@ async function handleAgyAccountRoutesOnDemand(ctx: ManagementContext): Promise<R
   return handleAgyAccountRoutes(ctx);
 }
 
+/** Lazy: standalone Codex (App Server) isolated profiles, D8 SIWC guard, and 0-turn quota routes. */
+async function handleCodexAppServerRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/codex-app-server")) return null;
+  const { handleCodexAppServerRoutes } = await import("./management/codex-app-server-routes");
+  return handleCodexAppServerRoutes(ctx);
+}
+
+/** Lazy: Grok Build (ACP) multi-profile management and 0-turn quota routes. */
+async function handleGrokAcpRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/grok-acp")) return null;
+  const { handleGrokAcpRoutes } = await import("./management/grok-acp-routes");
+  return handleGrokAcpRoutes(ctx);
+}
+
+/** Lazy: xAI Grok (Legacy OAuth) RFC 8628 device login and billing-credits quota routes. */
+async function handleGrokLegacyOAuthRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/grok-legacy-oauth")) return null;
+  const { handleGrokLegacyOAuthRoutes } = await import("./management/grok-legacy-oauth-routes");
+  return handleGrokLegacyOAuthRoutes(ctx);
+}
+
 /** Lazy: the Connections projections read Codex and Claude state no other request needs. */
 async function handleConnectionStatusRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
   if (!pathInManagementNamespace(ctx.url.pathname, "/api/connections", false)) return null;
@@ -412,6 +433,9 @@ export async function handleManagementAPI(
     ??     (await routes.handleRoutingAnalyticsRoutes(ctx))
     ??     (await handleRoutingProfileRoutesOnDemand(ctx))
     ??     (await handleAgyAccountRoutesOnDemand(ctx))
+    ??     (await handleCodexAppServerRoutesOnDemand(ctx))
+    ??     (await handleGrokAcpRoutesOnDemand(ctx))
+    ??     (await handleGrokLegacyOAuthRoutesOnDemand(ctx))
     ??     (await routes.handleProviderRoutes(ctx))
     ??     (await routes.handleModelRoutes(ctx))
     ??     (await routes.handleIntegrationRoutes(ctx))

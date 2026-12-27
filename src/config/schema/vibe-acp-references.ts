@@ -11,6 +11,10 @@ import {
   agyAcpProviderFieldIssues, agyAcpUnattendedTargetIssues, localAcpComboIssues, localAcpUnattendedTargetIssues,
   type AgyAcpConfigIssue, type ConfigLike,
 } from "./agy-acp-references";
+import {
+  codexAppServerProviderFieldIssues,
+  codexAppServerUnattendedTargetIssues,
+} from "./codex-app-server-references";
 
 export const VIBE_ACP_PROVIDER_ID = "mistral-vibe-acp";
 export const VIBE_ACP_ADAPTER = "vibe-acp";
@@ -57,12 +61,14 @@ export function vibeAcpConfigIssues(config: ConfigLike): AgyAcpConfigIssue[] {
   return vibeAcpProviderFieldIssues(config).concat(localAcpComboIssues(config, acp, LABEL), vibeAcpUnattendedTargetIssues(config));
 }
 
-/** Unattended-selector issues for both local ACP providers (Antigravity and Mistral Vibe). */
+/** Unattended-selector issues for local CLI/ACP providers (Antigravity, Mistral Vibe, Codex App Server). */
 export function localAcpProvidersUnattendedTargetIssues(config: ConfigLike): AgyAcpConfigIssue[] {
-  return agyAcpUnattendedTargetIssues(config).concat(vibeAcpUnattendedTargetIssues(config));
+  return agyAcpUnattendedTargetIssues(config)
+    .concat(vibeAcpUnattendedTargetIssues(config), codexAppServerUnattendedTargetIssues(config));
 }
 
-/** Provider-field issues for both local ACP providers. */
+/** Provider-field issues for local CLI/ACP providers. */
 export function localAcpProvidersFieldIssues(config: ConfigLike): AgyAcpConfigIssue[] {
-  return agyAcpProviderFieldIssues(config).concat(vibeAcpProviderFieldIssues(config));
+  return agyAcpProviderFieldIssues(config)
+    .concat(vibeAcpProviderFieldIssues(config), codexAppServerProviderFieldIssues(config));
 }

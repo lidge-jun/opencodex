@@ -94,6 +94,7 @@ import { COMBO_NAMESPACE, comboConfigIssues, lexicalDecisionModelBase } from "..
 import { routingProfileIssues } from "../../routing/profile";
 import { agyAcpConfigIssues } from "./agy-acp-references";
 import { vibeAcpConfigIssues } from "./vibe-acp-references";
+import { codexAppServerConfigIssues } from "./codex-app-server-references";
 import { POLICY_NAMESPACE } from "../../routing/profile-namespace";
 import { providerDestinationConfigError } from "../../lib/destination-policy";
 import { providerTlsProfileConfigError } from "../../lib/provider-tls-profile";
@@ -1119,7 +1120,7 @@ export const configSchema = z.object({
     }
   }
   const acpConfig = config as Parameters<typeof agyAcpConfigIssues>[0];
-  for (const issue of [...agyAcpConfigIssues(acpConfig), ...vibeAcpConfigIssues(acpConfig)]) {
+  for (const issue of [...agyAcpConfigIssues(acpConfig), ...vibeAcpConfigIssues(acpConfig), ...codexAppServerConfigIssues(acpConfig)]) {
     // Preserve non-provider identifiers for load-time salvage; diagnostics mask them at serialization.
     const path = issue.path[0] === "providers"
       ? issue.path.map(segment => typeof segment === "string" ? redactSecretString(segment) : segment)
