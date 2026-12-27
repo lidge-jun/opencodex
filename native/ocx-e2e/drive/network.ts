@@ -1,5 +1,5 @@
-import { createServer, type AddressInfo } from "node:net";
-import { isInNamespace, NAMESPACE_MARKER } from "./loopback";
+import { createServer } from "node:net";
+import { allocateLoopbackPort, isInNamespace, NAMESPACE_MARKER } from "./loopback";
 import { runProbe } from "./run-probe";
 
 /** Well-known resolvers. They are contacted only where the kernel has no route to them. */
@@ -72,12 +72,13 @@ async function probeEgress(): Promise<EgressReport> {
     const reason = namespaceUnavailableReason() ?? "the run was not started inside a network namespace";
     return { mode: "host", blocked: false, reason, probes: [] };
   }
+  const port = await allocateLoopbackPort();
   const server = createServer((socket) => socket.destroy());
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
+    server.listen(port, "127.0.0.1", resolve);
   });
-  const loopback = { type: "tcp", host: "127.0.0.1", port: (server.address() as AddressInfo).port } as const;
+  const loopback = { type: "tcp", host: "127.0.0.1", port } as const;
   let outcomes: string[];
   try {
     outcomes = await runProbe([loopback, ...PUBLIC_TARGETS]);

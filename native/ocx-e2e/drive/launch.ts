@@ -54,6 +54,18 @@ export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+export async function within<T>(promise: Promise<T>, timeoutMs: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(what + " took longer than " + timeoutMs + " ms")), timeoutMs);
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function launchIsolated(options: IsolatedProcessOptions): Promise<IsolatedProcess> {
   if (options.listenPort !== null) assertSafePort(options.listenPort);
   const homes = assertTemporaryHomes(options.homes);
@@ -104,18 +116,6 @@ export async function launchIsolated(options: IsolatedProcessOptions): Promise<I
   });
   const send = (command: GuardCommand) => {
     if (guard.exitCode === null && guard.signalCode === null) guard.send(command);
-  };
-
-  const within = async <T>(promise: Promise<T>, timeoutMs: number, what: string): Promise<T> => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(what + " took longer than " + timeoutMs + " ms")), timeoutMs);
-    });
-    try {
-      return await Promise.race([promise, late]);
-    } finally {
-      clearTimeout(timer);
-    }
   };
 
   const release = async () => {

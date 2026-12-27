@@ -296,5 +296,5 @@ export interface RunIsolation {
   /** Settings that only the TypeScript engine got. */
   tsConfigAdditions: { clientIntegrations: { codex: boolean } };
   /** One entry per process start, in the order in which they were stopped. */
-  teardowns: ({ process: EngineKind | "upstream" } & TeardownReport)[];
+  teardowns: ({ process: EngineKind | "upstream" | "certificate check" } & TeardownReport)[];
 }

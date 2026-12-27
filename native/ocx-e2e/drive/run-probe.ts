@@ -1,13 +1,18 @@
 import { rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createIsolatedHomes } from "./guards";
-import { assertCleanTeardown, launchIsolated, stopAfter } from "./launch";
-import type { ProbeTarget } from "./probe";
+import { assertCleanTeardown, launchIsolated, stopAfter, within } from "./launch";
+import { TIMEOUT_MS, type ProbeTarget } from "./probe";
 
 const HERE = dirname(import.meta.path);
 
 /** One outcome per target: "connected", "timeout" or an error code. Started the same way as an engine. */
-export async function runProbe(targets: ProbeTarget[], env: Record<string, string> = {}): Promise<string[]> {
+export async function runProbe(
+  targets: ProbeTarget[],
+  env: Record<string, string> = {},
+  /** The probe limits each attempt itself. The rest is for its start on a busy computer. */
+  limitMs: number = targets.length * TIMEOUT_MS + 10_000,
+): Promise<string[]> {
   const homes = createIsolatedHomes("ocx-e2e-probe");
   try {
     const probe = await launchIsolated({
@@ -17,12 +22,15 @@ export async function runProbe(targets: ProbeTarget[], env: Record<string, strin
       listenPort: null,
       // The caller sends public targets only where there is no route to them.
       allowOpenEgress: true,
+      // A probe has nothing to finish.
+      graceMs: 2_000,
     });
     const output = Promise.all([new Response(probe.stdout).text(), new Response(probe.stderr).text()]);
     // When the guard is lost, neither of the two promises brings a result.
     output.catch(() => undefined);
-    const exit = await probe.exited.catch(async (error: unknown) => {
-      // The supervisor may still be ending the probe, which uses the folder that is removed below.
+    // A guard that is frozen passes nothing on, not even the end of the probe.
+    const exit = await within(probe.exited, limitMs, "The connection probe").catch(async (error: unknown) => {
+      // The probe may still be running, and it uses the folder that is removed below.
       await stopAfter(probe.stop, error);
       throw error;
     });

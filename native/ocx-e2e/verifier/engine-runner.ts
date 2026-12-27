@@ -4,8 +4,9 @@ import http from "node:http";
 import https from "node:https";
 import net from "node:net";
 import { dirname, join, resolve } from "node:path";
-import { assertSafePort, createIsolatedHomes, LIVE_PORT } from "../drive/guards";
+import { assertSafePort, createIsolatedHomes } from "../drive/guards";
 import { assertCleanTeardown, errorText, launchIsolated, stopAfter, TeardownError, type IsolatedProcess } from "../drive/launch";
+import { allocateLoopbackPort } from "../drive/loopback";
 import { assertEgressBlocked } from "../drive/network";
 import type { ProcessExit, TeardownReport } from "../drive/protocol";
 import { normalizeMediaType } from "./comparator";
@@ -70,26 +71,6 @@ export interface EngineLaunchOptions {
 }
 
 export type EngineConfigVariant = "r10-dashboard";
-
-export function allocateLoopbackPort(): Promise<number> {
-  return new Promise((resolvePort, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.on("error", reject);
-    srv.listen(0, "127.0.0.1", () => {
-      const addr = srv.address();
-      if (!addr || typeof addr === "string") {
-        srv.close(() => reject(new Error("failed to allocate loopback port")));
-        return;
-      }
-      const port = addr.port;
-      srv.close((err) => {
-        if (err) reject(err);
-        else resolvePort(port === LIVE_PORT ? allocateLoopbackPort() : port);
-      });
-    });
-  });
-}
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 

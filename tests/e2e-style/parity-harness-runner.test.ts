@@ -142,7 +142,7 @@ describe.skipIf(!POSIX)("the user's own OpenCodex", () => {
 
   test.skipIf(!PORT_CHOICE)("port 10100 is not used when the kernel offers it as a free port", () => {
     const program = writeProgram([
-      "import { allocateLoopbackPort } from " + JSON.stringify(repoPath("native/ocx-e2e/verifier/engine-runner.ts")) + ";",
+      "import { allocateLoopbackPort } from " + JSON.stringify(repoPath("native/ocx-e2e/drive/loopback.ts")) + ";",
       'import { createServer } from "node:net";',
       "const offered = () => new Promise((resolve) => { const server = createServer().listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)); }); });",
       "const plain = [], safe = [];",
@@ -218,14 +218,23 @@ describe.skipIf(!POSIX)("the user's own OpenCodex", () => {
         expect(await failureOf(writeInto({ ocxHome: escape }))).toContain("overlaps the user's own state");
         for (const field of FIELDS) expect(await failureOf(writeInto({ [field]: escape })), field).toContain("overlaps the user's own state");
       });
-      // The path of the user's state can be written in the same way.
-      await withEnv({ HOME: join(folder, "user"), OPENCODEX_HOME: folder + "/safe/link/../state" }, async () => {
-        expect(await failureOf(writeInto({ ocxHome: join(folder, "live", "state") }))).toContain("overlaps the user's own state");
-      });
+      // The path of the user's state can be written in the same way. OpenCodex shortens it as text, other programs do not.
+      for (const name of ["OPENCODEX_HOME", "CODEX_HOME"]) {
+        await withEnv({ HOME: join(folder, "user"), [name]: folder + "/safe/link/../state" }, async () => {
+          for (const state of ["live/state", "safe/state"]) {
+            expect(await failureOf(writeInto({ ocxHome: join(folder, state) })), name + " " + state).toContain("overlaps the user's own state");
+          }
+        });
+        for (const value of [" ~/state ", "~\\state", "~"]) {
+          await withEnv({ HOME: join(folder, "user"), [name]: value }, async () => {
+            expect(await failureOf(writeInto({ ocxHome: join(folder, "user", "state") })), name + " " + value).toContain("overlaps the user's own state");
+          });
+        }
+      }
       await withEnv({ HOME: folder + "/safe/link/.." }, async () => {
         expect(await failureOf(writeInto({ ocxHome: join(folder, "live", ".opencodex") }))).toContain("overlaps the user's own state");
       });
-      expect(readdirSync(join(folder, "live"))).toEqual(["child"]);
+      for (const [name, content] of [["live", "child"], ["safe", "link"], ["user", ".opencodex"]]) expect(readdirSync(join(folder, name!))).toEqual([content!]);
     });
 
     test("is started with the path that was checked", async () => {
@@ -495,28 +504,28 @@ describe.skipIf(!LINUX)("process tree teardown", () => {
   }, 30_000);
 });
 
-test.skipIf(!LINUX)("a connection probe that loses its guard has ended before its folder is removed", async () => {
+test.skipIf(!LINUX).each(["SIGKILL", "SIGSTOP"] as const)("a connection probe whose guard is lost to %s has ended before its folder is removed", async (signal) => {
   // It accepts the connection and never answers, so the probe is still waiting when its guard is killed.
   const server = createTcpServer(() => undefined).listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   const url = "https://127.0.0.1:" + (server.address() as AddressInfo).port + "/";
   try {
-    const failure = failureOf(runProbe([{ type: "https", url }]));
+    const failure = failureOf(runProbe([{ type: "https", url }], {}, 1_000));
     await waitFor(() => processesWith(url).length === 1);
     const probe = processesWith(url)[0]!;
     const guard = readProcess(readProcess(probe)!.parentPid)!.parentPid;
-    const folder = readFileSync("/proc/" + guard + "/cmdline", "utf8").split(" ").find((argument) => argument.includes("ocx-e2e-probe-"))!;
+    const folder = readFileSync("/proc/" + guard + "/cmdline", "utf8").split("\0").find((argument) => argument.includes("ocx-e2e-probe-"))!;
     expect(existsSync(folder)).toBe(true);
     // A stopped process cannot act on SIGTERM, so the shutdown takes its whole limit.
     process.kill(probe, "SIGSTOP");
-    process.kill(guard, "SIGKILL");
-    expect(await failure).toContain("ended unexpectedly");
+    process.kill(guard, signal);
+    expect(await failure).toContain(signal === "SIGKILL" ? "ended unexpectedly" : "The connection probe took longer than 1000 ms");
     expect(processesWith(url)).toEqual([]);
     expect(existsSync(folder)).toBe(false);
   } finally {
     server.close();
   }
-}, 40_000);
+}, 60_000);
 
 test("a stop failure does not hide the failure before it", async () => {
   const stop = () => Promise.reject(new Error("still running"));
@@ -825,6 +834,21 @@ describe.skipIf(!LINUX)("public network", () => {
     expect(result.exitCode).toBe(1);
     expect(result.stdout.toString().match(/^R01 .*STALE/gm)).toHaveLength(1);
     expect(result.stderr.toString().match(/EISDIR/g)).toHaveLength(1);
+  }, 60_000);
+
+  test.skipIf(!Bun.which("openssl"))("a certificate check that loses its probe fails the run and keeps the comparison", async () => {
+    const folder = mkdtempSync(join(scratch, "certificate-"));
+    const out = join(folder, "rows.jsonl");
+    const args = ["--engine-a", "ts", "--engine-b", "ts", "--cases", "R01", "--allow-open-egress", "--out-jsonl", out];
+    const run = Bun.spawn([process.execPath, repoPath("native/ocx-e2e/verifier/run-m1.ts"), ...args], { env: { ...process.env, TMPDIR: folder }, stdout: "ignore", stderr: "inherit" });
+    // With an open network the certificate check is the first to start a probe.
+    const guards = () => processesWith(join(folder, "ocx-e2e-probe-")).filter((pid) => readProcess(pid)?.parentPid === run.pid);
+    await waitFor(() => guards().length > 0);
+    for (const guard of guards()) process.kill(guard, "SIGKILL");
+    expect(await run.exited).toBe(1);
+    const row = JSON.parse(readFileSync(out, "utf8"));
+    expect(row).toMatchObject({ ts: "PASS", diff: "PASS", verdict: "FAIL", isolation: { customCa: { available: false } } });
+    expect(row.evidence).toContain("The certificate check failed: The guard of");
   }, 60_000);
 
   test("the custom certificate authority check gives a definite answer", async () => {

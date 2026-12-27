@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { allocateLoopbackPort } from "./loopback";
 import { runProbe } from "./run-probe";
 
 /**
@@ -37,21 +38,31 @@ function openssl(cwd: string, args: string[]): void {
   if (result.exitCode !== 0) throw new Error("openssl " + args[0] + " failed: " + result.stderr.toString().trim());
 }
 
+function createCertificates(folder: string): void {
+  writeFileSync(join(folder, "openssl.cnf"), OPENSSL_CONFIG);
+  const newKey = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"];
+  openssl(folder, ["req", "-x509", ...newKey, "-extensions", "authority", "-days", "1", "-keyout", "ca.key", "-out", "ca.pem"]);
+  openssl(folder, ["req", "-new", ...newKey, "-subj", "/CN=127.0.0.1", "-keyout", "server.key", "-out", "server.csr"]);
+  openssl(folder, [
+    "x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial",
+    "-extfile", "openssl.cnf", "-extensions", "server", "-days", "1", "-out", "server.pem",
+  ]);
+}
+
+/** Rejects when a probe could not be run or stopped. That says nothing about certificates, and a process may be left. */
 async function probeCustomCa(): Promise<CustomCaReport> {
   const report = (reason: string | null): CustomCaReport => ({ available: reason === null, variable: "NODE_EXTRA_CA_CERTS", reason });
   const folder = mkdtempSync(join(tmpdir(), "ocx-e2e-ca-"));
   try {
-    writeFileSync(join(folder, "openssl.cnf"), OPENSSL_CONFIG);
-    const newKey = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"];
-    openssl(folder, ["req", "-x509", ...newKey, "-extensions", "authority", "-days", "1", "-keyout", "ca.key", "-out", "ca.pem"]);
-    openssl(folder, ["req", "-new", ...newKey, "-subj", "/CN=127.0.0.1", "-keyout", "server.key", "-out", "server.csr"]);
-    openssl(folder, [
-      "x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial",
-      "-extfile", "openssl.cnf", "-extensions", "server", "-days", "1", "-out", "server.pem",
-    ]);
+    try {
+      createCertificates(folder);
+    } catch (error) {
+      // For example a computer without openssl.
+      return report(error instanceof Error ? error.message : String(error));
+    }
     const server = Bun.serve({
       hostname: "127.0.0.1",
-      port: 0,
+      port: await allocateLoopbackPort(),
       tls: { cert: readFileSync(join(folder, "server.pem"), "utf8"), key: readFileSync(join(folder, "server.key"), "utf8") },
       fetch: () => new Response("ok"),
     });
@@ -64,8 +75,6 @@ async function probeCustomCa(): Promise<CustomCaReport> {
     } finally {
       await server.stop(true);
     }
-  } catch (error) {
-    return report(error instanceof Error ? error.message : String(error));
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

@@ -3,7 +3,8 @@ import { connect } from "node:net";
 
 export type ProbeTarget = { type: "tcp"; host: string; port: number } | { type: "https"; url: string };
 
-const TIMEOUT_MS = 3_000;
+/** For one target. */
+export const TIMEOUT_MS = 3_000;
 
 function errorCode(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;

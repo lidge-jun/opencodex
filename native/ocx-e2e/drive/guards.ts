@@ -1,6 +1,6 @@
 import { lstatSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, type Stats, symlinkSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
-import { basename, dirname, isAbsolute, join, parse, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 
 /** The port of the user's own OpenCodex. The harness must neither listen on it nor connect to it. */
 export const LIVE_PORT = 10100;
@@ -75,18 +75,25 @@ function isInside(parent: string, child: string): boolean {
   return path !== "" && path.split(sep)[0] !== ".." && !isAbsolute(path);
 }
 
-/** The state folders of the user who runs the harness. HOME can be redirected, so the account's own home counts too. */
+/** The state folders of the user who runs the harness, in every spelling that a program may read them in. */
 function liveStateFolders(): string[] {
-  const homes = [process.env.HOME];
+  // HOME can be redirected, so the account's own home counts too.
+  const homes = process.env.HOME ? [process.env.HOME] : [];
   try {
     homes.push(userInfo().homedir);
   } catch {
     // An account without a passwd entry has no other home.
   }
-  // Not join(): it would shorten a home with ".." as text, before its links are followed.
-  const folders = homes.flatMap((home) => (home ? [home + sep + ".opencodex", home + sep + ".codex"] : []));
-  for (const folder of [process.env.OPENCODEX_HOME, process.env.CODEX_HOME]) if (folder) folders.push(folder);
-  return folders;
+  const folders = homes.flatMap((home) => [home + sep + ".opencodex", home + sep + ".codex"]);
+  for (const value of [process.env.OPENCODEX_HOME, process.env.CODEX_HOME]) {
+    const trimmed = value?.trim();
+    if (!value || !trimmed) continue;
+    folders.push(value, trimmed);
+    // OpenCodex accepts both separators here, on every system.
+    if (trimmed === "~" || trimmed.startsWith("~/") || trimmed.startsWith("~\\")) folders.push(...homes.map((home) => home + sep + trimmed.slice(2)));
+  }
+  // OpenCodex shortens ".." as text, other programs leave it to the kernel. After a link the two lead to different folders.
+  return [...new Set(folders.flatMap((folder) => [folder, resolve(folder)]))];
 }
 
 /** Where the user's own state is: the folder as it is named, and the place it leads to when it is a link. */

@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, relative, resolve } from "node:path";
-import { checkCustomCa } from "../drive/custom-ca";
-import { stopAfter, TeardownError } from "../drive/launch";
+import { checkCustomCa, type CustomCaReport } from "../drive/custom-ca";
+import { errorText, stopAfter, TeardownError } from "../drive/launch";
 import { isInNamespace } from "../drive/loopback";
 import { checkEgress, requireNamespace } from "../drive/network";
 import type { TeardownReport } from "../drive/protocol";
@@ -609,8 +609,14 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
       upstreamOpts.upstreamScript = upstreamSource.script;
     }
 
-    const isolation: RunIsolation = { egress: await checkEgress(), customCa: await checkCustomCa(), tsConfigAdditions: TS_CONFIG_ADDITIONS, teardowns: [] };
-    const log: ShutdownLog = { teardowns: isolation.teardowns, problems: [] };
+    const log: ShutdownLog = { teardowns: [], problems: [] };
+    const egress = await checkEgress();
+    const customCa = await startRecorded("certificate check", checkCustomCa, log).catch((err: unknown): CustomCaReport => {
+      const reason = "The certificate check failed: " + errorText(err);
+      log.problems.push(reason);
+      return { available: false, variable: "NODE_EXTRA_CA_CERTS", reason };
+    });
+    const isolation: RunIsolation = { egress, customCa, tsConfigAdditions: TS_CONFIG_ADDITIONS, teardowns: log.teardowns };
     printIsolation(isolation);
     const { allowOpenEgress } = args;
 

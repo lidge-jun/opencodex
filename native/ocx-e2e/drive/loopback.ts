@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { networkInterfaces } from "node:os";
+import { LIVE_PORT } from "./guards";
 
 /** The contents of /proc/self/net/route and /proc/self/net/ipv6_route. */
 export interface RouteTables {
@@ -36,4 +38,25 @@ export const NAMESPACE_MARKER = "OCX_E2E_NETWORK_NAMESPACE";
 
 export function isInNamespace(): boolean {
   return process.env[NAMESPACE_MARKER] === "1" && hasOnlyLoopback();
+}
+
+/** A port that is free right now. The kernel can also offer the user's own port, which is skipped. */
+export function allocateLoopbackPort(): Promise<number> {
+  return new Promise((resolvePort, reject) => {
+    const srv = createServer();
+    srv.unref();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      if (!addr || typeof addr === "string") {
+        srv.close(() => reject(new Error("failed to allocate loopback port")));
+        return;
+      }
+      const port = addr.port;
+      srv.close((err) => {
+        if (err) reject(err);
+        else resolvePort(port === LIVE_PORT ? allocateLoopbackPort() : port);
+      });
+    });
+  });
 }

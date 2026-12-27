@@ -2951,7 +2951,7 @@
 1	a connected client with its own home starts beside an attested owner on an explicit port
 1	a connected tunnel stops relaying when another PID takes its port
 1	a connection generation whose proof does not bind it to this nonce and key is ignored
-1	a connection probe that loses its guard has ended before its folder is removed
+2	a connection probe whose guard is lost to %s has ended before its folder is removed
 1	a connection replaced during model fetch stops route writes and withdraws the old receipt digest
 1	a consistently absent login item is disabled only for a verified live Desktop
 1	a consumed manual choice stays consumed across successive policy edits
@@ -52954,6 +52954,7 @@
 # pruneOldArtifacts > count
 1	maxFiles → oldest deleted until under limit
 # public network
+1	a certificate check that loses its probe fails the run and keeps the comparison
 1	a computer that is only offline is not taken for a namespace
 1	a results file that cannot be written does not hide the result
 1	an engine in the namespace serves loopback and cannot reach a public address
