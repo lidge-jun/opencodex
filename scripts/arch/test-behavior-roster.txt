@@ -30509,6 +30509,27 @@
 1	a turn past its own terminal whose cleanup has not run yet is not cut work
 1	a turn that ended without a terminal leaves no entry behind for a later close
 1	the first hold on a link carries the fingerprint captured at expansion
+# capture isolation
+1	SIGTERM during a capture ends its child and removes the work directory
+1	a path of a real account is found without knowing the capturing machine
+1	clean-up removes created directories and keeps what others put there
+1	machine identity is replaced in every file without moving a byte
+1	the leak check finds a real home in nested JSON and with letters outside ASCII
+1	the leak check reads binary files and reports no values
+1	the release inherits no variable of the caller
+1	the shutdown shim raises SIGTERM on request and ends the release when the script is gone
+# capture refusals
+1	Windows paths compare without case and need a root outside the profile
+1	a real link is resolved before the output is written
+1	links, configured state and the parent of a home are refused
+1	publishing replaces only a fixture, and only when asked to
+1	the account's own home comes first even when HOME is rewritten
+1	the account's recorded home is parsed without guessing
+1	the capture function itself refuses before creating its temporary root
+1	the capture itself applies the output checks before it creates anything
+1	the command exits non-zero and writes nothing for the real home or port 10100
+1	the output directory cannot be real state, reached directly or through a link
+1	unclear arguments are refused
 # captured static catalog policy reuse
 1	a captured static catalog resolves provider policy once, not once per model row
 # carried assignments keep their original bytes
@@ -59642,6 +59663,17 @@
 1	recovery failure keeps the replay 401 and does not send backup
 1	refreshes once, recovers once with the caller bearer, and backups plaintext without storing it
 1	skips another canonical alias before the independently routed backup
+# stored release homes
+1	a changed, missing, added or relabelled file fails verification
+1	a restored home has current records, the captured modes and nothing else changed
+1	a stray entry at any level above the captured files fails verification
+1	every platform copy matches its manifest and the pinned release
+1	git stores the captured bytes without line-ending conversion
+1	no captured file holds personal data, and every credential is made up
+1	no captured file identifies the capturing machine
+1	the captured databases open and pass SQLite's integrity check
+1	the homes carry the state an update test needs
+1	this build keeps the timed records of a restored home and expires those of a plain copy
 # stored-account credit policy at authentication
 1	a below-limit exact account remains usable
 1	a later full window is checked even when materialization options omit config
