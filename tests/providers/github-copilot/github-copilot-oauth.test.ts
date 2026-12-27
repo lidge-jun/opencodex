@@ -96,6 +96,13 @@ describe("github-copilot URL allowlists", () => {
 });
 
 describe("github-copilot login + refresh", () => {
+  test("a login cancelled between two polls says so", async () => {
+    const cancel = new AbortController();
+    routeFetch(() => new Response(JSON.stringify({ user_code: "ABCD-1234", device_code: "device_code_secret", expires_in: 900, interval: 1 }), { status: 200 }));
+    const login = loginGithubCopilot({ signal: cancel.signal, onAuth: () => { setTimeout(() => cancel.abort(), 20); } });
+    await expect(login).rejects.toThrow("Login cancelled");
+  });
+
   test("device flow exchanges for a Copilot token and stores allowlisted apiBaseUrl", async () => {
     const waits = recordPollWaits();
     let poll = 0;

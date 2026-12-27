@@ -35,7 +35,7 @@ import {
   rotateGenericOAuthAccountOn429,
   failoverAccountSnapshot,
 } from "../../oauth/generic-account-failover";
-import { OAuthAccountPausedError, OAuthTokenRefreshBusyError, publicOAuthAuthenticationErrorMessage, type OAuthAccessSnapshot } from "../../oauth/index";
+import { isRetryableOAuthRefreshRefusal, OAuthAccountPausedError, OAuthTokenRefreshStaleError, publicOAuthAuthenticationErrorMessage, type OAuthAccessSnapshot } from "../../oauth/index";
 import { tryAlternateAfterTerminalRefresh } from "../../oauth/kiro-terminal-failover";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import { formatErrorResponse, bridgeToResponsesSSE, buildResponseJSON } from "../../bridge";
@@ -63,6 +63,7 @@ import { WEB_SEARCH_TOOL_NAME } from "../../web-search/synthetic-tool";
 import { orderDevinMessagesOutput } from "../../claude/devin-output-order";
 import { unboundPoolSpendRefusalMessage } from "../workflow-refusal";
 import { claudeUsagePreflight } from "../../adapters/claude-cli/usage-admission";
+import { CODEX_APP_SERVER_START_HOLD_MS, codexAppServerStartRefusal } from "./codex-app-server-refusal";
 import { claudeCliPolicyRefusal } from "../../adapters/claude-cli/delegation";
 import { markProxyError } from "../../lib/client-error-body";
 import { responsesHasInstructionImage } from "../../adapters/claude-cli/instruction-images";
@@ -575,8 +576,9 @@ export async function executeResponsesRunTurn(
     let oauth401ReplayAttempted = false;
     const refuseLocalAuthRecovery = (error: Extract<AdapterEvent, { type: "error" }>, cause: unknown): boolean => {
       const cancelled = runTurnAbort.signal.aborted;
-      if (!cancelled && !(cause instanceof OAuthTokenRefreshBusyError) && !(cause instanceof OAuthAccountPausedError)) return false;
-      const status = cancelled ? 499 : cause instanceof OAuthTokenRefreshBusyError ? 503 : 403;
+      const retryable = isRetryableOAuthRefreshRefusal(cause, route.providerName);
+      if (!cancelled && !retryable && !(cause instanceof OAuthAccountPausedError)) return false;
+      const status = cancelled ? 499 : retryable ? 503 : 403;
       const errorType = cancelled ? "client_cancelled" : status === 503 ? "server_error" : "permission_error";
       const message = cancelled ? "Client cancelled request" : publicOAuthAuthenticationErrorMessage(cause);
       // If a readiness heartbeat already committed SSE, the mapped event remains retryable
@@ -601,7 +603,9 @@ export async function executeResponsesRunTurn(
         try {
           admitted = await applyFailoverSnapshot(await refreshResolvedOAuthSelection(sent));
         } catch (err) {
-          if (refuseLocalAuthRecovery(error, err)) {
+          // A stale refresh concerns this account only, so a surviving sibling is tried first.
+          const trySibling = err instanceof OAuthTokenRefreshStaleError && !runTurnAbort.signal.aborted;
+          if (!trySibling && refuseLocalAuthRecovery(error, err)) {
             hop.permit?.release();
             return false;
           }
@@ -613,7 +617,9 @@ export async function executeResponsesRunTurn(
             : null;
           admitted = alternate ? await applyFailoverSnapshot(alternate) : null;
           if (admitted) transportState.genericFailovers += 1;
-          else Object.assign(error, { errorType: "authentication_error", message: publicOAuthAuthenticationErrorMessage(err) });
+          else if (!refuseLocalAuthRecovery(error, err)) {
+            Object.assign(error, { errorType: "authentication_error", message: publicOAuthAuthenticationErrorMessage(err) });
+          }
         }
         if (!admitted || !adoptRunTurnAccount(admitted)) {
           hop.permit?.release();
@@ -897,6 +903,17 @@ export async function executeResponsesRunTurn(
         retryAfter: resolveClientRetryAfter({ status: httpStatus, message: error.message }),
       });
     };
+    const codexAppServerStart = transportState.runTurnAdapter.name === "codex-app-server";
+    const codexAppServerStartResponse = (preflight: AdapterEventPreflight): Response | undefined => {
+      const refusal = preflight.replayUnsafe ? undefined : codexAppServerStartRefusal(preflight.error, logCtx);
+      if (!refusal) return undefined;
+      cancelResponseCompletion();
+      runTurnAbort.abort();
+      queue.close();
+      cleanupRunTurnAbort();
+      releaseSearchProbeLease();
+      return refusal;
+    };
     // Messages ingress forces internal streaming, including buffered client requests.
     if (parsed.stream) {
       try {
@@ -933,6 +950,12 @@ export async function executeResponsesRunTurn(
         });
         eventSource = preflight.stream;
         const refusal = grokRateLimitResponse(preflight);
+        if (refusal) return refusal;
+      }
+      if (codexAppServerStart) {
+        const preflight = await preflightAdapterEvents(eventSource, undefined, { maxWaitMs: CODEX_APP_SERVER_START_HOLD_MS });
+        eventSource = preflight.stream;
+        const refusal = codexAppServerStartResponse(preflight);
         if (refusal) return refusal;
       }
       if (options.comboAttempt) {
@@ -1100,6 +1123,12 @@ export async function executeResponsesRunTurn(
         (async function* () { yield* runTurnEvents; })(), undefined, { honorReady: false },
       );
       const refusal = grokRateLimitResponse(preflight);
+      if (refusal) return refusal;
+    }
+    if (codexAppServerStart) {
+      const refusal = codexAppServerStartResponse(await preflightAdapterEvents(
+        (async function* () { yield* runTurnEvents; })(), undefined, { honorReady: false },
+      ));
       if (refusal) return refusal;
     }
     let events: AdapterEvent[];

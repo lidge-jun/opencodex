@@ -272,7 +272,10 @@ describe("shared unified quota UI component family", () => {
           fiveHour: { id: "5h", kind: "five_hour", label: "5h", usedPercent: 10 },
           weekly: { id: "wk", kind: "weekly", label: "Weekly", usedPercent: 40 },
         },
-        openaiPrepaidBalance: { used: 10, limit: 50, remaining: 40, percent: 20 },
+        openaiPrepaidBalance: {
+          provider: "openai-apikey", status: "available", currency: "USD", remaining: 40, updatedAt: now,
+          billingUrl: "https://platform.openai.com/settings/organization/billing/overview",
+        },
         grokCredits: { used: 5, limit: 25, remaining: 20, percent: 20 },
         museMsp: { observedAt: now, resetAt: now + 3661_000, source: "meta-muse:rate-limit-observation" },
       },

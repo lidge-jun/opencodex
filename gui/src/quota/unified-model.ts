@@ -9,6 +9,7 @@
  * - Projection from legacy `ProviderQuotaReportView` into the unified card model
  */
 import type { Locale } from "../i18n/shared";
+import { OPENAI_PREPAID_PROVIDER_ID, parseOpenAiPrepaidBalance, type OpenAiPrepaidBalance } from "../../../src/providers/quota-unified/openai-prepaid-balance";
 import { formatRemainingTime } from "../intl-formatters";
 import { accountQuotaFromReport, capacityAggregationFromReport, type ProviderQuotaReportView } from "../provider-workspace/report";
 
@@ -71,7 +72,7 @@ export interface UnifiedProviderExtensionsView {
     fiveHour?: UnifiedQuotaWindowView;
     weekly?: UnifiedQuotaWindowView;
   };
-  openaiPrepaidBalance?: UnifiedQuotaCreditsUsd;
+  openaiPrepaidBalance?: OpenAiPrepaidBalance;
   grokCredits?: UnifiedQuotaCreditsUsd;
   museMsp?: {
     observedAt: number;
@@ -288,10 +289,10 @@ export function formatResetClockTime(timestampMs: number, locale: Locale): strin
 }
 
 /** Format USD currency balance with locale-aware formatting. */
-export function formatUsdBalance(amount: number, locale: Locale): string {
+export function formatUsdBalance(amount: number, locale: Locale, languageTag = bcp47ForLocale(locale)): string {
   if (!Number.isFinite(amount)) return "$0.00";
   try {
-    return new Intl.NumberFormat(bcp47ForLocale(locale), {
+    return new Intl.NumberFormat(languageTag, {
       style: "currency",
       currency: "USD",
       minimumFractionDigits: 2,
@@ -366,7 +367,7 @@ function parseWindow(raw: unknown): UnifiedQuotaWindowView | null {
   };
 }
 
-function parseExtensions(raw: unknown): UnifiedProviderExtensionsView | undefined {
+function parseExtensions(raw: unknown, provider: string): UnifiedProviderExtensionsView | undefined {
   const obj = asRecord(raw);
   if (!obj) return undefined;
   const ext: UnifiedProviderExtensionsView = {};
@@ -395,7 +396,8 @@ function parseExtensions(raw: unknown): UnifiedProviderExtensionsView | undefine
       hasAny = true;
     }
   }
-  const openaiPrepaid = parseCreditsUsd(obj.openaiPrepaidBalance);
+  // The balance belongs to the OpenAI API key provider alone, whatever another row carries.
+  const openaiPrepaid = provider === OPENAI_PREPAID_PROVIDER_ID ? parseOpenAiPrepaidBalance(obj.openaiPrepaidBalance) : undefined;
   if (openaiPrepaid) { ext.openaiPrepaidBalance = openaiPrepaid; hasAny = true; }
   const grokCredits = parseCreditsUsd(obj.grokCredits);
   if (grokCredits) { ext.grokCredits = grokCredits; hasAny = true; }
@@ -447,7 +449,7 @@ export function parseUnifiedQuotaSnapshot(raw: unknown): UnifiedQuotaSnapshotVie
       }
     }
     const creditsUsd = parseCreditsUsd(p.creditsUsd);
-    const extensions = parseExtensions(p.extensions);
+    const extensions = parseExtensions(p.extensions, p.provider);
     const aggregation = capacityAggregationFromReport({ aggregation: p.aggregation as ProviderQuotaReportView["aggregation"] }) ?? undefined;
     providers.push({
       provider: p.provider,

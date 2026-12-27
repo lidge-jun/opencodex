@@ -17,6 +17,7 @@ and `agy-acp` stays distinct from `google-antigravity`).
 - server-side Meta Muse 429 rate-limit observations (`src/providers/quota-unified/muse-observation.ts`),
   which read the in-memory request log by request start time (`timestamp`) for the active enabled
   `meta-muse` OAuth account without browser `/api/logs` scraping. A native Muse report always wins.
+- the OpenAI API prepaid balance state for `openai-apikey` (see below).
 
 `src/server/management/unified-quota-routes.ts` exposes `GET /api/unified-quotas` with optional
 `?provider=<name>` and `?refresh=1` query parameters and `Cache-Control: no-store`.
@@ -25,6 +26,60 @@ and `agy-acp` stays distinct from `google-antigravity`).
 `GET /api/provider-quotas` in `src/server/management/provider-routes.ts` also attaches the
 server-side Meta Muse 429 observation when no native report exists, keeping legacy consumers and
 `gui/src/muse-limit-observation.ts` backwards compatible.
+
+`circuitState` is optional on a provider and on an account. `assembleUnifiedQuotas` fills it from
+`collectProviderCircuitStates` (`src/providers/account-pool/unified-pool-contract.ts`). The pool kind follows
+the sign-in mode: `openai` is a Codex pool only in pool mode, an Anthropic instance is an OAuth pool only
+with `authMode: "oauth"`, and a key provider uses its key cooldowns. `needsReauth` uses
+`accountNeedsReauthForStatus`, the same rule as the account diagnostics route.
+
+The route is on the read-only Remote Link list ([Remote Link](remote-link.md)), where it runs passively and
+`refresh` is refused.
+
+## Command line
+
+`ocx quota` (`src/cli/quota.ts`) prints the payload unchanged with `--json`. `src/cli/quota-table.ts` builds the
+table with the dashboard thresholds. These readings never set a status: model-only windows, windows not in
+effect, windows whose reset has passed, the Kiro bonus and trial pools inside the monthly window, and header
+counters that are stale or older than their own window without a reset time. Antigravity is judged per model
+family, where a family with an expired reading counts as unknown. A spent credit allowance stays `critical`
+while `routingQuota` says the provider is available. A provider row appears beside its accounts when it carries something they do not, including a newer
+reading, because a refresh of some providers updates the report and not the account cache.
+Coverage: `tests/cli/cli-quota.test.ts`.
+
+## OpenAI API prepaid balance
+
+`src/providers/quota-unified/openai-prepaid-balance.ts` is the contract shared by the proxy, the CLI
+and the dashboard. `src/providers/quota-unified/openai-prepaid-projection.ts` builds the row. It
+appears as `extensions.openaiPrepaidBalance` in `GET /api/unified-quotas` and as the top-level
+`openaiPrepaidBalance` in `GET /api/provider-quotas`, which `ocx provider quota --json` returns.
+
+- `status: "available"` carries `remaining` USD and the `updatedAt` of that balance read.
+  `status: "unavailable"` carries a `QuotaUnknownReason` and has no amount field, so a missing
+  balance cannot be read as $0. Rate-limit observations never set or refresh either state, and no
+  amount is derived from local usage.
+- OpenAI documents no endpoint or header for a remaining prepaid balance. The proxy sends no request
+  for it. The organization cost and spend-limit endpoints need an Admin key and report spend, and the
+  dashboard's billing paths are undocumented. The normal state is therefore `no_balance_source`. A
+  future documented reader becomes `available` by publishing `creditsUsd` in its quota report.
+- `organizationId` comes from the documented `openai-organization` response header that
+  `src/providers/passive-key-observation.ts` records per key in memory. `organizationKeyCount` counts
+  the unpaused keys observed in it, so one balance is shown once. The active key's organization is
+  never guessed from another key. Until the active key is observed, a configured
+  `OpenAI-Organization` request header supplies the identifier without a count. An environment
+  reference in that header is resolved as the transport resolves it. Only the `org-` form is accepted
+  from the configured header, so a reference to another secret is never displayed.
+- Remote Link and Hub reads run inside `src/lib/passive-read.ts` and get the balance state without
+  either organization field, in both routes. `projectUnifiedQuotas` reads that scope before it enters
+  its own passive scope, because afterwards every cached read looks relayed.
+- `ocx quota` shows `unknown` in the credits column for an unavailable balance.
+- The row exists only for an enabled `openai-apikey` provider with key authentication, a stored key
+  and the `https://api.openai.com` origin. A gateway under that id, the `openai` ChatGPT login and
+  every other provider have none, and the dashboard drops the field on any other row. The dashboard
+  does not persist the balance in its session cache.
+- `gui/src/components/quota/OpenAiPrepaidBalance.tsx` renders both states for `UnifiedQuotaCard.tsx`
+  and `ProviderCurrentQuota.tsx`. The OpenAI Billing link is a constant and is never taken from the
+  wire. `gui/src/i18n/openai-balance-copy.ts` holds its copy.
 
 ## Shared frontend core and component family
 
@@ -68,5 +123,6 @@ own threshold is off or higher. A missing reading is never "100% left". The macO
 described in [Companion usage](companion.md).
 
 Coverage lives in `tests/providers/unified-quota-projection.test.ts`,
+`tests/providers/provider-openai-prepaid-balance.test.ts`, `gui/tests/openai-prepaid-balance.test.tsx`,
 `tests/server/unified-quota-routes.test.ts`, `gui/tests/unified-quota-ui.test.tsx`,
 `gui/tests/codex-remaining-quota.test.tsx`, and `gui/tests/unified-quota-copy.test.ts`.

@@ -46,13 +46,24 @@ export function manualUpdateFailureGuidance({ bin, args, owner, platform = proce
 }
 
 /** Phases in which the live package was never touched. */
-const UNTOUCHED_PHASES = new Set(["stage", "verify", "authorize", "swap-backup"]);
+const UNTOUCHED_PHASES = new Set(["stage", "verify", "compatibility", "authorize", "swap-backup"]);
 
 /**
  * @param {{ phase?: string; rolledBack?: boolean; code?: string; pkgName: string; version?: string; tag?: string; platform?: NodeJS.Platform }} failure
  * @returns {{ previousVersionKept: boolean; lines: string[] }}
  */
 export function npmUpdateFailureGuidance({ phase, rolledBack, code, pkgName, version, tag, platform = process.platform }) {
+  // No install command here: a manual install of the refused version would skip the check.
+  if (phase === "compatibility") {
+    return {
+      previousVersionKept: true,
+      lines: [
+        "The previous version is still installed, and no data was changed.",
+        "Next: follow the reason above, or update to a version that can read this home's data.",
+        "Do not install the refused version by hand for this home. That skips the check and can lose data.",
+      ],
+    };
+  }
   const manual = manualUpdateFailureGuidance({
     bin: "npm", args: ["install", "-g", "--allow-scripts=bun", pkgName + "@" + (version || tag || "latest")], platform,
   });

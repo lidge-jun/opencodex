@@ -10,13 +10,13 @@ import { SendBudgetExhaustedError } from "../../src/lib/upstream-retry";
 import { resetOptionalShutdownHooksForTests, runOptionalShutdownHooks } from "../../src/lib/optional-shutdown-hooks";
 import { createCodexAppServerAdapter } from "../../src/adapters/codex-app-server/adapter";
 import { readCodexAppServerExecutable, resolveCodexAppServerBinary } from "../../src/adapters/codex-app-server/binary";
+import { buildCodexUserInput } from "../../src/adapters/codex-app-server/input";
 import { CODEX_APP_SERVER_ARGS, CodexAppServerClient } from "../../src/adapters/codex-app-server/client";
 import { ensureCodexAppServerProfile, selectCodexAppServerProfile } from "../../src/adapters/codex-app-server/profiles";
 import { CODEX_APP_SERVER_PROFILE_REQUIRED, CODEX_APP_SERVER_SIWC_ROTATION_BLOCKED } from "../../src/adapters/codex-app-server/policy";
 import {
   CODEX_APP_SERVER_LOCKDOWN_CONFIG,
   RPC_METHOD_NOT_FOUND,
-  buildCodexAppServerPrompt,
   buildServerRequestDeclineFrame,
   classifyRpcFrame,
   rpcIdKey,
@@ -53,6 +53,11 @@ describe("codex-app-server adapter & process lifecycle", () => {
   let rootTmp: string;
   let configDir: string;
   let fakeDefaultCodexHome: string;
+
+  /** Heartbeats only signal that the turn was accepted; these tests assert the content events. */
+  function collect(events: AdapterEvent[], event: AdapterEvent): void {
+    if (event.type !== "heartbeat") events.push(event);
+  }
 
   beforeEach(() => {
     rootTmp = mkdtempSync(join(tmpdir(), "ocx-cas-adapter-"));
@@ -168,7 +173,7 @@ describe("codex-app-server adapter & process lifecycle", () => {
     await adapter.runTurn!(
       makeRequest("Say hi"),
       makeIncoming({ onPhysicalSend: s => sends.push({ ordinal: s.ordinal }) }),
-      ev => events.push(ev),
+      ev => collect(events, ev),
     );
 
     expect(sends).toEqual([{ ordinal: 1 }]);
@@ -234,7 +239,7 @@ describe("codex-app-server adapter & process lifecycle", () => {
     });
 
     const events: AdapterEvent[] = [];
-    await adapter.runTurn!(makeRequest("hello"), makeIncoming(), ev => events.push(ev));
+    await adapter.runTurn!(makeRequest("hello"), makeIncoming(), ev => collect(events, ev));
 
     expect(spawned).toBe(false);
     expect(events).toHaveLength(1);
@@ -296,7 +301,7 @@ describe("codex-app-server adapter & process lifecycle", () => {
       makeRequest("stream forever"),
       makeIncoming({ abortSignal: controller.signal }),
       ev => {
-        events.push(ev);
+        collect(events, ev);
         if (ev.type === "text_delta") controller.abort();
       },
     );
@@ -361,7 +366,7 @@ describe("codex-app-server adapter & process lifecycle", () => {
       resolveBinary: () => fakeBin,
     });
 
-    await adapter.runTurn!(makeRequest("hi"), makeIncoming(), ev => events.push(ev));
+    await adapter.runTurn!(makeRequest("hi"), makeIncoming(), ev => collect(events, ev));
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
       type: "error",
@@ -415,7 +420,7 @@ describe("codex-app-server adapter & process lifecycle", () => {
       profileName: "err-test",
       resolveBinary: () => rateLimitBin,
     });
-    await rlAdapter.runTurn!(makeRequest("hi"), makeIncoming(), ev => rlEvents.push(ev));
+    await rlAdapter.runTurn!(makeRequest("hi"), makeIncoming(), ev => collect(rlEvents, ev));
     expect(rlEvents[0]).toMatchObject({
       type: "error",
       status: 429,
@@ -431,7 +436,7 @@ describe("codex-app-server adapter & process lifecycle", () => {
       defaultCodexHome: fakeDefaultCodexHome,
     });
     const noProfileEvents: AdapterEvent[] = [];
-    await noProfileAdapter.runTurn!(makeRequest("hi"), makeIncoming(), ev => noProfileEvents.push(ev));
+    await noProfileAdapter.runTurn!(makeRequest("hi"), makeIncoming(), ev => collect(noProfileEvents, ev));
     expect(noProfileEvents[0]).toMatchObject({
       type: "error",
       status: 403,
@@ -454,7 +459,7 @@ describe("codex-app-server adapter & process lifecycle", () => {
       },
     );
     const badProxyEvents: AdapterEvent[] = [];
-    await badProxyAdapter.runTurn!(makeRequest("hi"), makeIncoming(), ev => badProxyEvents.push(ev));
+    await badProxyAdapter.runTurn!(makeRequest("hi"), makeIncoming(), ev => collect(badProxyEvents, ev));
     expect(badProxyEvents[0]).toMatchObject({
       type: "error",
       status: 400,
@@ -478,22 +483,15 @@ describe("codex-app-server adapter & process lifecycle", () => {
     expect(buildServerRequestDeclineFrame(3, "item/tool/call")).toEqual({ id: 3, result: { contentItems: [], success: false } });
     expect(buildServerRequestDeclineFrame(4, "unknown/method")).toEqual({ id: 4, error: { code: RPC_METHOD_NOT_FOUND, message: "Method not found" } });
 
-    const bounded = buildCodexAppServerPrompt(
-      {
-        modelId: "gpt-5.4",
-        context: {
-          messages: [
-            { role: "user", content: "old message ".repeat(100) },
-            { role: "user", content: "latest message" },
-          ],
-        },
-        options: {},
-        stream: true,
-      },
+    const [bounded] = buildCodexUserInput(
+      [
+        { role: "user", content: "old message ".repeat(100), timestamp: 0 },
+        { role: "user", content: "latest message", timestamp: 0 },
+      ],
       80,
-    );
-    expect(bounded).toContain("latest message");
-    expect(Buffer.byteLength(bounded, "utf8")).toBeLessThanOrEqual(80);
+    ) as [{ type: "text"; text: string }];
+    expect(bounded.text).toContain("latest message");
+    expect(Buffer.byteLength(bounded.text, "utf8")).toBeLessThanOrEqual(80);
   });
 
   test("locks down local tools/skills, bypasses OpenCodex shims, and preserves symlinked multi-call launcher argv[0]", async () => {
@@ -582,7 +580,7 @@ exec bun -e '
       profileName: profile.name,
       resolveBinary: () => symlinkCodex,
     });
-    await adapter.runTurn!(makeRequest("use $hostskill please"), makeIncoming(), ev => events.push(ev));
+    await adapter.runTurn!(makeRequest("use $hostskill please"), makeIncoming(), ev => collect(events, ev));
     expect(events).toEqual([{ type: "text_delta", text: "ok" }, { type: "done" }]);
     const observed = JSON.parse(readFileSync(observedPath, "utf8")) as {
       shimBypass: string | null;
@@ -630,7 +628,7 @@ exec bun -e '
       profileName: profile.name,
       resolveBinary: () => failClosedBin,
     });
-    await failClosedAdapter.runTurn!(makeRequest("hi"), makeIncoming(), ev => failClosedEvents.push(ev));
+    await failClosedAdapter.runTurn!(makeRequest("hi"), makeIncoming(), ev => collect(failClosedEvents, ev));
     expect(existsSync(threadStartedMarker)).toBe(false);
     expect(failClosedEvents[0]).toMatchObject({
       type: "error",

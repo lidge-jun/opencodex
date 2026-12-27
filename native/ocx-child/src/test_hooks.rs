@@ -57,6 +57,11 @@ pub fn strip_barrier_env(cmd: &mut std::process::Command) {
 #[inline(always)]
 pub fn strip_barrier_env(_cmd: &mut std::process::Command) {}
 
+/// The relay's answer to a shutdown it accepted never reaches the caller.
+pub(crate) fn lose_shutdown_reply() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("OCX_CHILD_TEST_LOSE_SHUTDOWN_REPLY").is_some()
+}
+
 pub(crate) fn sync_fault() -> Option<crate::journal::JournalWriteFault> {
     #[cfg(debug_assertions)]
     {

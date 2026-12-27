@@ -48,7 +48,7 @@ import {
 import { anthropicProvenWindowFailoverLimit as computeAnthropicProvenWindowFailoverLimit } from "../../oauth/anthropic-rate-limit-policy";
 import {
   OAuthAccountPausedError,
-  OAuthTokenRefreshBusyError,
+  isRetryableOAuthRefreshRefusal,
   getValidAccessSnapshotForAccount,
   forceRefreshOAuthAccessSnapshot,
   getValidAccessTokenSnapshot,
@@ -1640,9 +1640,9 @@ export async function prepareResponsesTransport(
           `${redactSecretString(err.message)}. Remove or reconfigure provider '${safeProviderName}' in the OpenCodex configuration.`,
         ), "config");
       }
-      if (err instanceof OAuthTokenRefreshBusyError) {
+      if (isRetryableOAuthRefreshRefusal(err, route.providerName)) {
         return options.abortSignal?.aborted || req.signal.aborted ? clientCancelledResponse()
-          : markProxyError(formatErrorResponse(503, "server_error", err.message, { retryAfter: "1" }));
+          : markProxyError(formatErrorResponse(503, "server_error", publicOAuthAuthenticationErrorMessage(err), { retryAfter: "1" }));
       }
       if (err instanceof OAuthAccountPausedError) {
         return markProxyError(formatErrorResponse(403, "permission_error", publicOAuthAuthenticationErrorMessage(err)), publicOAuthErrorPresentation(err));
@@ -1699,6 +1699,8 @@ export async function prepareResponsesTransport(
     if ((options.abortSignal ?? req.signal).aborted) return clientCancelledResponse();
     const refusal = copilotRefusalResponse(error);
     if (refusal) return refusal;
+    if (isRetryableOAuthRefreshRefusal(error, route.providerName))
+      return markProxyError(formatErrorResponse(503, "server_error", publicOAuthAuthenticationErrorMessage(error), { retryAfter: "1" }));
     return markProxyError(formatErrorResponse(502, "provider_error", "GitHub Copilot Auto negotiation failed; retry or check your Copilot account permissions."));
   }
   let adapterProvider = resolveWireProtocolOverride(route.providerName, route.modelId, route.provider, inboundWire, route.staticPolicy);

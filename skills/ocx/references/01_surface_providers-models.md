@@ -428,6 +428,7 @@ State-changing: no. JSON mode: `payload`.
 | `--json` | boolean | Emit the quota report. |
 
 - Reads quota observations without changing operator settings. Cache misses may probe upstream even without --refresh; --refresh bypasses the cache and updates observations. This GET is not the POST account-refresh operation.
+- With an openai-apikey key, openaiPrepaidBalance reports the OpenAI API prepaid balance: status available with remaining USD and updatedAt, or status unavailable with a reason and no amount. billingUrl opens OpenAI Billing. Never read unavailable as zero.
 
 ### `ocx provider daybreak-models`
 

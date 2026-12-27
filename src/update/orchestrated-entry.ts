@@ -38,6 +38,8 @@ export interface OrchestratedPlanDeps {
   ownership(identity: ServingIdentity): { runtimeOwner: PlanInputs["runtimeOwner"]; permits: boolean };
   target(selector: string, installer: PlanInputs["installer"]): string | null;
   inFlight(): boolean;
+  /** Whether going down to target would leave linked Children behind; asked only for an explicit downgrade. */
+  children(current: string, target: string): Promise<{ blocked: boolean; notice: string | null }>;
 }
 
 export function classifyPlanRuntimeOwner(identity: ServingIdentity, owner: ServiceOwnershipResolution,
@@ -105,6 +107,10 @@ const defaultDeps: OrchestratedPlanDeps = {
     finally { rmSync(cache, { recursive: true, force: true }); }
   },
   inFlight: () => isUpdateInFlight(getConfigDir()),
+  children: async (current, target) => {
+    const { readHomeDowngradeGuard } = await import("../link/child-replant");
+    return readHomeDowngradeGuard(current, target);
+  },
 };
 
 /** Passive identity and plan-bound fields for a Node update child. */
@@ -156,8 +162,16 @@ export async function observeOrchestratedPlan(request: Request, deps: Orchestrat
     const resolved = deps.target(selector, installer);
     targetVersion = request.version && resolved !== request.version ? null : resolved;
   } catch { targetVersion = null; }
-  const plan = buildOrchestratedPlan({ currentVersion, targetVersion, installer, runtimeOwner, cliRoot: install.cliRoot,
-    identity, ownershipPermits: permits, updateInFlight, allowDowngrade: request.allowDowngrade === true });
+  const inputs = { currentVersion, targetVersion, installer, runtimeOwner, cliRoot: install.cliRoot, identity, ownershipPermits: permits, updateInFlight };
+  let plan = buildOrchestratedPlan({ ...inputs, allowDowngrade: request.allowDowngrade === true });
+  if (request.allowDowngrade === true && plan.canApply && targetVersion) {
+    try {
+      const children = await deps.children(currentVersion, targetVersion);
+      if (children.notice) console.error(children.notice);
+      // The plan document keeps its closed reasons, which older Homes parse; stderr names the Children.
+      if (children.blocked) plan = buildOrchestratedPlan({ ...inputs, allowDowngrade: false });
+    } catch { unavailable = true; }
+  }
   return unavailable ? { ...plan, canApply: false, reason: "plan-unavailable" as const } : plan;
 }
 

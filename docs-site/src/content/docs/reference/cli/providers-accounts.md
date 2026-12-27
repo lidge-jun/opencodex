@@ -133,6 +133,10 @@ In Codex Pool mode, `ocx provider quota --json` excludes a fresh contributing se
 its current quota observation confirms it has no short limit. Paused seats still count as missing coverage. Unknown or unreadable five-hour
 quota still counts as missing coverage when the pool reports a five-hour window.
 
+When the `openai-apikey` provider has a key, `ocx provider quota` also prints the OpenAI API prepaid balance state, and
+`--json` returns it as `openaiPrepaidBalance`. The [providers guide](/guides/providers/#rate-limits-in-the-providers-overview)
+describes the fields and explains why the state is normally `unavailable`.
+
 `--jsonl` writes only configured providers, one JSON object per line, and omits the
 `registryCount` summary from `--json`. Each object has the same fields as an item in the `configured` array.
 Use it for scripts that process one configured provider object per line.
@@ -397,6 +401,55 @@ ocx provider import-cc-switch --restore
 - **Preview (default):** requires `--source <FILE>`, writes nothing, and reports discovered, eligible, conflicting, and invalid entries.
 - **Apply (`--apply`):** requires `--source <FILE>` and a stopped proxy (`ocx stop`), and is refused on a Remote Link Child. Repeat `--provider <id>` to import only selected entries, or pass `--allow-private-network` to permit loopback or private-network base URLs. Even without a prior preview, `--apply` prints every imported provider ID, default model, and destination URL before writing keyless provider entries and recording a rollback journal at `$OPENCODEX_HOME/cc-switch-provider-import-journal.json` (`stdout` in text mode, `stderr` in `--json` mode); a second apply is refused while an active journal exists. Verify the printed entries, start the proxy (`ocx start` in another terminal or `ocx ensure`), and add credentials with `printf '%s\n' "$API_KEY" | ocx account add-key <provider>` (piped stdin) or `ocx login <provider>`.
 - **Restore (`--restore`):** separate rollback path (not a continuation of adding credentials) that requires a stopped proxy (`ocx stop`), is refused on a Remote Link Child, and takes no `--source`, `--provider`, or `--allow-private-network`. It inspects `auth.json` read-only at the byte level (failing closed if unreadable or malformed) and removes only providers from the active journal that still match their imported keyless state and are not selected as `defaultProvider` or referenced by routing, combos, fallback policy, OAuth accounts, or API keys.
+
+## Remaining quota
+
+### `ocx quota [--provider <id>] [--refresh] [--json]`
+
+Shows what each provider and account that reports quota has left, one row per account. A provider with no reading
+and no listed account has no row. Where each account has its own quota, an account whose reading is missing or
+failed keeps its row. A `claude-cli` login appears after its first reading.
+
+```bash
+ocx quota
+ocx quota --provider anthropic
+ocx quota --refresh
+ocx quota --json
+```
+
+Without `--refresh` the command shows the readings the proxy already holds and sends nothing upstream. The
+`READ` column gives the age of each reading. `--refresh` asks the providers first.
+
+| Column | Meaning |
+| --- | --- |
+| `5H`, `WEEKLY` | Share of the window left, then used |
+| `CREDITS` | Balance left, then used, in the provider's own unit |
+| `RESETS IN` | Time until the 5h and weekly windows refill, or until credits expire. Other windows show theirs under `OTHER` |
+| `STATUS` | `ok`, `warn` from 70% used, `critical` from 90%, `exhausted` from 99.5%, or `sign in again`, `paused`, `read failed` and `unknown`. An account in cooldown adds `circuit open` or `circuit half-open`. API keys in cooldown show as one combined state on the provider row |
+| `MACHINE` | Only on a Remote Link Child: the Home that answered |
+| `OTHER` | Monthly, model and response-header limits, when there are any |
+
+A spent credit allowance shows `critical` when a recent routing check says the provider's single API key can still
+serve, for example because purchased credit remains. With several keys or an older check it shows `exhausted`.
+
+`*` marks the active account. A `(provider)` or `(pool)` row appears when the provider reports something its account
+rows do not show, such as a newer reading. The combined figure of a Codex pool is normally
+no newer than its accounts, so only `--json` shows it. API keys known only from response headers get one row per key and model.
+
+`--json` prints the `ocx.unified-quotas/1` document of `GET /api/unified-quotas` unchanged. `ocx provider quota` keeps
+its own report. On a Remote Link Child, run `--refresh` on the Home. An unknown option exits 2.
+
+### `ocx inspect accounts --provider <id> [--json]`
+
+Explains why automatic selection can or cannot pick each account of one OAuth login: how many known models it is
+eligible for, pause or sign-in state, cooldown, requests in flight and the last token refresh of the running proxy. The command only reads,
+and rows carry the account id without an email or label. An account that automatic selection may not pick can still
+serve requests as the active account when there is no alternative, unless it is paused or needs a new sign-in. `--json` adds the eligible model ids. On a Remote Link Child the command is
+refused. Run it on the Home.
+
+```bash
+ocx inspect accounts --provider kiro
+```
 
 ## Authentication
 

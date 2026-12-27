@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 101.
+Declared capabilities: 102.
 
 ### `ocx update`
 
@@ -1934,3 +1934,22 @@ State-changing: yes. JSON mode: `envelope`.
 
 - Always permitted, including in agent-driven sessions and while anonymous telemetry is off.
 - Uses the running proxy when available and otherwise deletes directly; an unreachable telemetry service leaves the deletion pending for the proxy to retry.
+
+### `ocx inspect accounts`
+
+Usage: `ocx inspect accounts --provider <id> [--json]`
+
+Explain why automatic selection can or cannot pick each account of one OAuth login.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/oauth/accounts/diagnostics` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--provider` | string | OAuth provider id, such as anthropic or kiro. |
+| `--json` | boolean | Emit the diagnostics payload, including the eligible model ids. |
+
+- Shows whether automatic selection may pick the account, its cooldown, requests in flight and the last token refresh of this proxy process. An account it may not pick can still serve as the active one when there is no alternative, unless it is paused or needs a new sign-in. Rows carry the account id only. Read-only, sends nothing upstream. Refused on a Remote Link Child; run it on the Home.

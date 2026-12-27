@@ -373,6 +373,7 @@ fn untrusted_health_pid_never_authorizes_signalling_an_unrelated_process() {
         pending_operation: None,
         applied_settings: None,
         daemon_generation: None,
+        unknown: Default::default(),
     };
 
     let result = stop_owned_daemon(&state);
@@ -1259,6 +1260,7 @@ fn child_state_debug_redacts_the_shutdown_secret_and_keeps_the_wire_format() {
         pending_operation: None,
         applied_settings: None,
         daemon_generation: None,
+        unknown: Default::default(),
     };
     let debug = format!("{state:?}");
     assert!(
