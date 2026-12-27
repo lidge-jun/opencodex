@@ -146,7 +146,7 @@ export interface CodexWriteCommitContext {
  * reporting that as "integration is OFF" sent operators hunting for a toggle they never set
  * (#4236). `sibling` is a second instance beside a live proxy that owns the routing.
  */
-export type CodexWriteLockSkipReason = "desired_disabled" | "desired_enabled" | "hub-gated" | "sibling";
+export type CodexWriteLockSkipReason = "desired_disabled" | "desired_enabled" | "hub-gated" | "sibling" | "client-writers";
 
 /** A synchronous under-lock policy re-read proved the requested apply stale. */
 export class CodexWriteLockSkipped extends Error {

@@ -67,6 +67,7 @@ import {
   legacyShimManualRestoreMessage,
   setLegacyShimMutationGuard,
 } from "./shim-legacy-record";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 export { buildUnixCodexShim, buildWindowsCodexShim, buildWindowsPowerShellCodexShim } from "./shim-templates";
 export { isVersionManagerOwnedCodexPath } from "./shim-fingerprint";
@@ -1003,6 +1004,8 @@ function installCodexShimFromState(options: InstallCodexShimInternalOptions, exi
 }
 
 export function installCodexShim(deps: RuntimePreflightDeps = {}): { installed: boolean; message: string; refused?: boolean; runnable?: boolean } {
+  const off = clientWriteRefusal();
+  if (off) return { installed: false, refused: true, message: off };
   if (process.platform !== "win32") return installUnixOverlay(findCodexOnPath, lastCodexDiscoveryError);
   const gate = beginCodexCliSelectionParentWrite();
   if (!gate.entered) return { installed: false, refused: true, message: "codex_cli_selection_busy" };
@@ -1033,6 +1036,8 @@ export async function uninstallCodexShimAsync(): Promise<ReturnType<typeof unins
 }
 
 export function autoRestoreCodexShim(options: Parameters<typeof autoRestoreWindowsCodexShim>[0]): CodexShimAutoRestoreResult {
+  const off = clientWriteRefusal();
+  if (off) return { status: "deferred", message: off };
   if (process.platform !== "win32") return autoRestoreUnixOverlay(options);
   const gate = beginCodexCliSelectionParentWrite();
   if (!gate.entered) return { status: "deferred", message: "codex_cli_selection_busy" };
@@ -1125,6 +1130,8 @@ function autoRestoreWindowsCodexShim(options: RuntimePreflightDeps & {
   try {
     options.afterRestoreLockAcquired?.();
     (options.stabilitySleep ?? Bun.sleepSync)(CODEX_SHIM_REPLACEMENT_STABLE_MS);
+    const off = clientWriteRefusal();
+    if (off) return { status: "deferred", message: off };
     if (obsoleteShimProbes.size > 0) {
       for (const [path, firstProbe] of obsoleteShimProbes) {
         const secondProbe = stableShimPathProbe(path);

@@ -25,7 +25,7 @@ These answer in the CLI head and never reach the proxy, so they work with nothin
 
 | Chapter | Declared capabilities |
 |---|---|
-| [lifecycle](01_surface_lifecycle.md) | 22 |
+| [lifecycle](01_surface_lifecycle.md) | 25 |
 | [providers-models](01_surface_providers-models.md) | 62 |
 | [accounts](01_surface_accounts.md) | 50 |
 | [agents-routing](01_surface_agents-routing.md) | 80 |
@@ -1555,6 +1555,18 @@ Original invocation order. These headings preserve links to the previous single-
 
 [Read-oriented task](01_surface_observe-system.md#ocx-companion-timeline)
 
+### `ocx safety status`
+
+[Read-oriented task](01_surface_lifecycle.md#ocx-safety-status)
+
+### `ocx safety disable`
+
+[State-changing task](01_surface_lifecycle.md#ocx-safety-disable)
+
+### `ocx safety enable`
+
+[State-changing task](01_surface_lifecycle.md#ocx-safety-enable)
+
 ### `ocx telemetry status`
 
 [Read-oriented task](01_surface_observe-system.md#ocx-telemetry-status)
@@ -1829,6 +1841,6 @@ Original invocation order. These headings preserve links to the previous single-
 
 ## Counts
 
-- declared capabilities: 445
-- of those, state-changing: 271
+- declared capabilities: 448
+- of those, state-changing: 273
 - head-resolved invocations: 2

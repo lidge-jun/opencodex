@@ -27,7 +27,7 @@ Codex 쪽 쓰기(`--json`에서는 `codexWebSearch`, 그 밖에는 마지막
 `Codex config:` 줄)를 보고하고, 쓰기가 불가능했다면 `ocx sync`를 안내합니다.
 이 플래그는 `vision`에도 동작합니다.
 
-### `ocx effort [status|<level>|set|clear|model]`
+### `ocx effort [status|<level>|set|clear|model <provider/model|model>]`
 
 실행 중인 프록시를 통해 메인·서브에이전트의 reasoning-effort 상한을 조회하거나 변경하며,
 프록시가 없으면 로컬 설정을 사용합니다. 상한은 `low`, `medium`, `high`, `xhigh`, `max`,

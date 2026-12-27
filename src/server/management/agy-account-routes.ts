@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { resolveAgyBinary } from "../../adapters/agy-acp/binary";
-import { agyPoolStatus } from "../../adapters/agy-acp/pool";
+import { agyPoolStatus, poolProvider } from "../../adapters/agy-acp/pool";
 import {
   agyAccountAuthority, nextProfileName, profileNames, profileRoot, registeredProfileNames, removeProfile, selectedName, selectProfile, validProfileName,
 } from "../../adapters/agy-acp/profiles";
@@ -138,7 +138,7 @@ export async function handleAgyAccounts(
     const left = new Set(["default", ...registeredProfileNames(root)]);
     const names = asked.filter(name => left.has(name));
     const [provider, row] = target;
-    const { strategy, current, cooldowns } = agyPoolStatus({ provider: row, profiles: root });
+    const { strategy, current, cooldowns } = agyPoolStatus({ provider: poolProvider(row), profiles: root });
     return {
       names, selected: selectedName(), canOpenTerminal, provider, strategy, ...(current ? { current } : {}),
       accounts: names.map(name => {

@@ -154,7 +154,7 @@ Writes add `catalogRefreshPending`: false exits 0 without promising every client
 applied, true exits 1 after saving. Missing/malformed pending evidence is null with
 `verification:"unverified"` and exit 1. Read back before recovery.
 
-### `ocx effort [status|<level>|set|clear|model]`
+### `ocx effort [status|<level>|set|clear|model <provider/model|model>]`
 
 Inspect or change main and subagent reasoning-effort caps through the live proxy, or the local
 configuration when no proxy is available. Cap values are `low`, `medium`, `high`, `xhigh`, `max`,

@@ -12,6 +12,7 @@ import { readClientConnectionState, assertClientConnectionUnchanged, assertNoCli
 import { downloadDesktop3pModels, HubClientError, normalizeHubOrigin } from "../client/hub-client";
 import { readServiceApiTokenState } from "../lib/service-secrets";
 import { applyRemoteDesktopStore, type DesktopStoreResult } from "../claude/desktop-remote-store";
+import { clientWriteRefusal, desktopApplyStoppedMessage } from "../features/kill-switches";
 import { assertClientLifecycleHeld, withClientLifecycle, withClientLifecycleSync, type ClientLifecycleHeld, type ClientLifecycleLockDeps } from "../client/lifecycle-lock";
 import {
   DESKTOP_FAMILIES,
@@ -286,6 +287,9 @@ async function applyConnectedDesktopProfile(
         baseUrl, apiKey: currentToken.token, mode, models: snapshot.models,
       });
     }), deps.lifecycleLockDeps));
+    if (!result.ok && result.reason === "client_writers_disabled") {
+      return { ok: false, path: "", reason: desktopApplyStoppedMessage(), desiredEnabled: claudeDesktopIntegrationEnabledNow(), applied: false };
+    }
     if (!result.ok) return { ok: false, path: "", reason: `desktop_lifecycle_${result.reason}`,
       desiredEnabled: true, applied: false, warning: "Desktop enable intent was saved; the remote gateway was not applied." };
     gatewayApplied = true;
@@ -424,6 +428,8 @@ export function gatewayModeExplanation(input: {
 async function applyFirstPartyDesktop(
   deps: ApplyProfileDeps,
 ): Promise<DesktopApplyResult> {
+  const refusal = clientWriteRefusal();
+  if (refusal !== null) return { ok: false, path: "", reason: refusal };
   try { assertNoClientDisconnectPending(); } catch { return { ok: false, path: "", reason: "client_disconnect_pending" }; }
   const connection = readClientConnectionState();
   if (connection.kind === "connected") return { ok: false, path: "", reason: "first_party_requires_local_hub" };
@@ -462,7 +468,7 @@ async function applyFirstPartyDesktopOffline(deps: ApplyProfileDeps, held: Clien
   const applied = await withFirstPartySecretsSettled(getConfigDir(), () => {
     const fresh = readConfigForAdmittedMutation(); rollback = captureDesktopFirstPartyRollback(fresh); return applyDesktopFirstParty(fresh);
   }).catch(() => ({ ok: false, path: "", reason: "unreadable" } as const));
-  if (!applied.ok) return { ok: false, path: applied.path, reason: applied.reason, desiredEnabled: true, applied: false,
+  if (!applied.ok) return { ok: false, path: applied.path, reason: applied.reason === "client_writers_disabled" ? desktopApplyStoppedMessage() : applied.reason, desiredEnabled: claudeDesktopIntegrationEnabledNow(), applied: false,
     ...("diagnostic" in applied && applied.diagnostic ? { diagnostic: applied.diagnostic } : {}) };
   let gatewayRemoved = false, modeCommitted = false;
   try {
@@ -532,6 +538,9 @@ export async function applyProfile(
   mode: Desktop3pConfigMode,
   deps: ApplyProfileDeps = {},
 ): Promise<DesktopApplyResult> {
+  // Before the enable intent is saved, or Desktop would be written once the switch is cleared.
+  const refusal = clientWriteRefusal();
+  if (refusal !== null) return { ok: false, path: "", reason: refusal };
   try { assertNoClientDisconnectPending(); } catch { return { ok: false, path: "", reason: "client_disconnect_pending" }; }
   const connection = readClientConnectionState();
   if (connection.kind === "connected") return applyConnectedDesktopProfile(mode, connection, deps);
@@ -597,6 +606,9 @@ export async function applyProfile(
         fresh.apiKeys?.[0]?.key, mode, fresh.claudeCode?.desktopProfile, nativeContextLimits(fresh), deps.lifecycleLockDeps);
     });
     if (result === null) return { ok: false, path: "", reason: "desktop_config_changed" };
+    if (result.reason === "client_writers_disabled") {
+      return { ok: false, path: result.path, reason: desktopApplyStoppedMessage(), desiredEnabled: claudeDesktopIntegrationEnabledNow(), saved: true, applied: false };
+    }
     gatewayApplied = result.written;
     let stateWarning: string | undefined;
     if (result.written) {

@@ -16,7 +16,7 @@ const PREAMBLE = `<!-- ${OWNER}. Do not edit by hand. -->\n<!-- Regenerate: bun 
 
 // Navigation groups, not command dispatch. New roots require an explicit assignment.
 const DOMAINS = [
-  { name: "lifecycle", roots: ["codex-provider", "chatgpt", "status", "resolve", "capabilities", "skills", "sync", "start", "stop", "restart", "service", "gui", "tray"] },
+  { name: "lifecycle", roots: ["codex-provider", "chatgpt", "status", "resolve", "capabilities", "skills", "sync", "start", "stop", "restart", "service", "gui", "tray", "safety"] },
   { name: "providers-models", roots: ["provider", "models", "alias", "batch"] },
   { name: "accounts", roots: ["account", "auth", "login", "logout", "quota"] },
   { name: "agents-routing", roots: ["agent", "budget", "agy-task", "combo", "route", "fallback", "v2", "effort", "memory", "message", "media", "advisor"] },

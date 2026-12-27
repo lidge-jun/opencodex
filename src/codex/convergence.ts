@@ -126,6 +126,7 @@ import type {
   ConvergeRequest,
 } from "./convergence-types";
 import { observedUltraFastModelsBySelector } from "./catalog/native-ultrafast";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 export interface CatalogWriteReceipt {
   readonly keyedBackup: "written" | "preserved" | "not-requested";
@@ -141,9 +142,9 @@ export type CodexCatalogCommitResult =
   /**
    * `unbacked-routed-removal`: the candidate drops routed namespaces config.json does not back, or
    * clears every routed row while config.json is unreadable. `foreign-owner`: this Codex home is
-   * bound to another OPENCODEX_HOME (#6529).
+   * bound to another OPENCODEX_HOME (#6529). `client-writers`: the kill switch was turned on meanwhile.
    */
-  | { readonly kind: "refused"; readonly reason: "source-unreadable" | "source-ambiguous" | "target-unsafe" | "unbacked-routed-removal" | "foreign-owner" | "owner-unknown" }
+  | { readonly kind: "refused"; readonly reason: "source-unreadable" | "source-ambiguous" | "target-unsafe" | "unbacked-routed-removal" | "foreign-owner" | "owner-unknown" | "client-writers" }
   | { readonly kind: "failed"; readonly surface: "disk"; readonly writes: CatalogWriteReceipt };
 
 declare const catalogCandidateBrand: unique symbol;
@@ -720,6 +721,7 @@ export async function commitCodexCatalogCandidate(
     const acquired = withCatalogWriteSerialization(state.home, permit => {
       state.consumed = true;
       const guarded = withExpectedConfigGenerationSync(state.generation, () => {
+        if (clientWriteRefusal() !== null) return { kind: "refused", reason: "client-writers" } as const;
         const invalid = revalidateCandidate(state);
         if (invalid) return invalid;
         if (lifecycle.expectedCatalogPath !== undefined && compareCatalogHealPaths(state.catalog.path, lifecycle.expectedCatalogPath) !== "same") {

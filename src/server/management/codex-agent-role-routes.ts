@@ -9,6 +9,7 @@
 import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge, isJsonObject } from "./body";
 import type { ManagementContext } from "./context";
+import { clientWriteRefusal } from "../../features/kill-switches";
 
 const ROLE_PATH_PREFIX = "/api/codex-agent-roles/";
 const AUTO_ASSIGN_PATH = "/api/codex-agent-roles/auto-assign";
@@ -122,6 +123,8 @@ export async function handleCodexAgentRoleRoutes(ctx: ManagementContext): Promis
   if (body?.model === undefined && body?.effort === undefined) {
     return jsonResponse({ error: "send a model, an effort, or both", code: "empty_update" }, 400, req, config);
   }
+  const off = body.restores === undefined ? clientWriteRefusal() : null;
+  if (off) return jsonResponse({ error: off, code: "client_writers_disabled" }, 409, req, config);
   if (body.batch !== undefined && !history.isRoleHistoryBatch(body.batch)) {
     return jsonResponse({ error: "batch must be 1 to 64 letters, digits or dashes", code: "invalid_batch" }, 400, req, config);
   }

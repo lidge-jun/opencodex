@@ -24,6 +24,7 @@ import {
   type CodexAppServerUsageFailureCode,
   type CodexAppServerUsageResult,
 } from "./usage-parse";
+import { disabledFeatures } from "../../features/kill-switches";
 
 export {
   mergeRateLimitsUpdate,
@@ -111,6 +112,10 @@ function parseAccountInfo(raw: unknown): {
 export async function probeCodexAppServerUsage(
   options: ProbeCodexAppServerUsageOptions,
 ): Promise<CodexAppServerUsageResult> {
+  // A poller can outlive the request that started it, so this asks for the switches as they are now.
+  if (disabledFeatures().has("codex-app-server")) {
+    return { status: "unavailable", profileName: options.profile.name, quota: null, failureCode: "feature_disabled", updatedAt: Date.now() };
+  }
   const started = Date.now();
   const budgetMs = Math.max(50, options.timeoutMs ?? DEFAULT_USAGE_TIMEOUT_MS);
   const remainingMs = (): number => Math.max(1, budgetMs - (Date.now() - started));

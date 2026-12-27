@@ -7,7 +7,7 @@ export type DesktopStoreResult =
       baselineKind?: "known" | "standard_fallback";
       restoration?: "owned_projection" | "standard_fallback" | "selection_preserved";
       retainedForeignData?: boolean; restartRequired: boolean; path?: string; fingerprint?: string }
-  | { ok: false; changed: boolean; reason: "busy" | "conflict" | "unsafe" | "recovery_required" | "cleanup_pending" | "desired_disabled" };
+  | { ok: false; changed: boolean; reason: "busy" | "conflict" | "unsafe" | "recovery_required" | "cleanup_pending" | "desired_disabled" | "client_writers_disabled" };
 export type StoreReason = Extract<DesktopStoreResult, { ok: false }>["reason"];
 export class DesktopStoreError extends Error {
   constructor(readonly reason: StoreReason) { super(`desktop_store_${reason}`); }

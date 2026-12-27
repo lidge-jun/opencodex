@@ -22,6 +22,7 @@ import type { AcpConfigOption } from "./framing";
 import type { AcpToolBridge } from "./parked-mcp";
 import { createAcpParkedStore, type AcpParkParams, type AcpParkedResumption, type AcpResumeParkedParams } from "./parked-store";
 import { releaseAcpLiveChild } from "./parked-turn";
+import { featureDisabled } from "../../features/kill-switches";
 import type { AcpChildProcess, AcpTurnWorkspace } from "./process";
 import { canonicalHistoryPrefixHash } from "./session-keys";
 
@@ -368,6 +369,12 @@ export function createAcpSessionPool(hooks: AcpParkedSessionHooks = {}): AcpSess
         && entry.toolsKey === params.toolsKey
         && entry.profileKey === params.profileKey
         && entry.executableIdentity === params.executableIdentity;
+
+      // This child was started with the parked tool server. A new turn needs one with the capture server.
+      if (entry.live?.toolBridge && featureDisabled("parked-mcp")) {
+        retire(entry, "parked_mcp_disabled");
+        return undefined;
+      }
 
       if (!matchesMeta || messages.length <= entry.prefixMessageCount) {
         retire(entry, "meta_or_length_drift");
