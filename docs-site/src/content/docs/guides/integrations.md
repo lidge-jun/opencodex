@@ -457,6 +457,19 @@ undoable. The switch itself stays locked, because the switch cannot know which e
 you meant to keep — only you can say so. Nothing else is relaxed: a file we cannot
 parse, or one whose structure we cannot reason about, still refuses.
 
+## Writes from more than one process
+
+The proxy, the `ocx` command and a client's own writer can all change the same file. Before opencodex
+connects, refreshes, disconnects or restores a client, it creates `<config>.lock` next to the config and
+removes it when the change is done, so two opencodex processes never make these changes to one client at the
+same time. Advisor edits only its own MCP entry and does not take this lock. If another process holds the lock for
+longer than two seconds, the change is not made and opencodex reports that the integration is busy. Try again.
+
+A lock left behind by a process that crashed is recovered automatically. In a few cases opencodex cannot
+prove that the process is gone, for example after a container restart or a host rename. It then keeps
+reporting busy and names the lock files in its log. Check that nothing is writing the config, then delete
+every file it names.
+
 ## Hermes session affinity
 
 The generated `providers.opencodex` block includes `session_affinity_header: session-id` for all

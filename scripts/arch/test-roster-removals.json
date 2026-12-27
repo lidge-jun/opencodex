@@ -162,6 +162,16 @@
       "name": "PR gates caller (#7654) > starts the labeler and hygiene only for the pull_request_target actions they used to subscribe to",
       "reason": "renamed: one job runs all three gates, so a waiting run that a newer pull request event replaces loses nothing",
       "replacedBy": "PR gates caller (#7654) > every pull request event but a close runs the label, hygiene and target gates in one job"
+    },
+    {
+      "name": "DSH sibling writer lock > uses wx, 0600, the PID line, bounded backoff, and releases only its own lock",
+      "reason": "renamed: the lock now holds one JSON record instead of a bare PID line; every other assertion is unchanged",
+      "replacedBy": "DSH sibling writer lock > uses wx, 0600, one record line, bounded backoff, and releases only its own lock"
+    },
+    {
+      "name": "the client registries cannot drift apart > source preservation and cross-process locking are registry capabilities",
+      "reason": "renamed: every client takes the writer lock, so locking is no longer a registry capability; the per-client lock is covered in integrations-writer-lock.test.ts",
+      "replacedBy": "the client registries cannot drift apart > source preservation and the restore home rule are registry capabilities"
     }
   ]
 }

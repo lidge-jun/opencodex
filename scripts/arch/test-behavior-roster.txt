@@ -18064,6 +18064,7 @@
 1	non-EEXIST acquisition and release failures are typed internal errors
 1	releases after the protected operation throws
 1	times out as typed busy without deleting a contender
+1	uses wx, 0600, one record line, bounded backoff, and releases only its own lock
 1	uses wx, 0600, the PID line, bounded backoff, and releases only its own lock
 # DSH source preservation
 1	a sibling added below a container we created survives disable
@@ -26194,6 +26195,8 @@
 1	while dropping parts for the size limit
 6	while restoring: %s %d
 2	while rows keep arriving in the old files: %s, %s %d
+# a create that fails after it made the lock
+2	`${code} is not contention when the lock carries our token`
 # a credential hop is settled by whichever layer dispatches its replay
 1	a retry helper's report settles the booking instead of charging again
 1	an adapter that reserves for itself takes the booking over rather than adding to it
@@ -26357,6 +26360,18 @@
 1	server.upgrade returning false answers 426, counts no close and no request, and frees the slot once the Home closed
 1	server.upgrade throwing after Bun opened Codex's socket closes both legs and counts the socket once
 1	server.upgrade throwing does the same and leaves no leg behind
+# a lock found in place
+3	`${name}: held while it may still be written, recovered once it is too old for that`
+1	a bare PID is recovered only when it is unused and past the grace period
+1	a version 1 record without a PID space is not trusted to release a live PID
+1	is held by a live process with the recorded start time, however old it is
+1	is held when a live PID has no recorded start time
+1	is held when a newer version wrote it
+1	is held when another user owns it
+1	is held when the PID was issued in another PID space
+1	is recovered at once when its PID no longer exists
+1	is recovered when its PID now names a process with another start time
+1	something that is not a regular file is never removed
 # a manual bootout still tearing down is waited out (#8362)
 4	`the teardown shape ${shape[0]} "${shape[1]}" is waited out`
 1	a refused bootstrap (EPERM) is reported at once, never retried
@@ -27592,6 +27607,9 @@
 # an abandoned direct plan hands its translator budget back
 1	a malformed envelope the bridge retries leaves the budget as it found it
 1	a plan the ingress leaves releases what its decode retained
+# an abandoned lock between processes
+1	a holder killed inside its critical section does not block the next writer
+1	several contenders recover it and still enter one at a time
 # an absence is not a drift
 1	a file that appeared where absence was recorded IS a drift
 1	undoing an apply that created the file needs no drift confirmation
@@ -60097,6 +60115,11 @@
 1	refuses unsafe candidates before stop
 1	start maps an unconfirmed stop to exit 1, not the stay-out code
 1	stops only the old process: no /api/stop request reaches its service stop route
+# taking over an abandoned lock
+1	a claim left by a dead contender is recovered like any other lock
+1	a contender that decided before another one recovered the lock leaves the new holder alone
+1	a live contender's claim keeps everyone else from removing the lock
+1	a lock this process failed to remove does not block it for the rest of its life
 # target resolution and actions
 1	a bind that needs an admission token is refused before any file is written
 1	loopback resolves to a placeholder key and actions return status
@@ -60602,6 +60625,7 @@
 1	every list of clients holds exactly the same registered ids
 1	every managed path the server can publish is one the dashboard accepts
 1	source preservation and cross-process locking are registry capabilities
+1	source preservation and the restore home rule are registry capabilities
 # the client runtime under the desktop app
 1	link mode waits for its port inside the app's 30-second startup deadline
 1	publishes an attestation secret, so the app can authenticate the runtime it started
@@ -60764,6 +60788,25 @@
 1	every cause the recorder can derive has a dashboard label
 1	the exporter counts the recorder's cause rather than re-deriving one
 1	the resend verdict is never persisted
+# the files a mutation locks
+1	ZCode does not create a moved data root without the lock after a failed creation
+1	ZCode locks a relocated store even when its own config directory does not exist
+1	ZCode locks its config file too when an empty relocated store sends the write there
+1	ZCode locks the data root its settings name when the write happens
+1	ZCode writes an established store although its own config directory cannot be created
+1	`${clientId} takes its config lock for apply and disable`
+1	a client installed while its apply is validated is still written under the lock
+1	a config directory that could not be created once is not created later without the lock
+1	a directory another writer cleans up while this one waits is created again
+1	a directory that never stays reports busy instead of writing without the lock
+1	a guarded directory that changes while the lock is contended gets no lock file
+1	a read-only config directory keeps its answers: a no-op succeeds and a change is refused
+1	a refused first apply leaves no empty config directory
+1	an undo does not bring back a home that went away while it waited, for a client that requires one
+1	an undo into a removed home is still validated under the lock, as the confirmation saw it
+1	an undo locks the file it writes when the client now resolves another one
+1	an undo that brings back a removed client home does it under the lock
+1	two spellings of one ZCode config are one lock
 # the fill is always given its Home
 1	a call without opencodexHome is refused before anything is read or written, whatever OPENCODEX_HOME says
 # the fill lock's temp file
@@ -60947,6 +60990,9 @@
 1	a persisted OFF observed under N skips the real injector without writing
 1	a provenance append failure does not undo an admitted transaction
 1	irreducible ledger extension overhead refuses the append without rewriting
+# the lock record
+1	a lock someone replaced by hand is not released by its former holder
+1	names its holder by PID, start time and PID space, and is gone after the transaction
 # the loopback-only set is one fact, read through one seam
 1	identifies exactly the registered loopback-only clients
 1	the registry restates nothing — it reads the export spec
@@ -62106,6 +62152,8 @@
 1	the status read reflects the persisted switch after a toggle with a stale server config
 1	turning it off twice is honest about the second one changing nothing
 1	without a config file the status read keeps the request's in-memory intent
+# two processes toggling one client config
+8	`${clientId}: every mutation runs alone and nothing is lost`
 # two real processes contend for one lock
 3	`one OS user and one home take ONE lock, case ${index}`
 1	a contender with a deadline waits for the holder instead of failing immediately

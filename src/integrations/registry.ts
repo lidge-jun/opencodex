@@ -151,8 +151,8 @@ export interface IntegrationClientSpec {
   sourcePreservingYaml?: { path: readonly string[] };
   /** Replace only the owned TOML tables; never re-render the shared file (#9152). */
   sourcePreservingToml?: true;
-  /** Coordinate the complete mutation through a sibling config lock. */
-  writerLock?: { suffix: ".lock" };
+  /** Undo never creates this client's home: a restore into a missing one is refused. */
+  restoreRequiresHome?: true;
   /**
    * Derive the config path AND the detect directory from one resolution, for a
    * client whose paths depend on mutable state rather than only env and home.
@@ -359,7 +359,7 @@ export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientS
     configPath: (env = process.env, home = homedir()) => dshConfigPath(env, home),
     detectDir: (env = process.env, home = homedir()) => dshHomeDir(env, home),
     sourcePreservingYaml: { path: ["llm-pi-ai", "providers", "opencodex"] },
-    writerLock: { suffix: ".lock" },
+    restoreRequiresHome: true,
     /*
      * DSH 0.1.7+ imports `settings.yaml` once into the first profile that boots
      * and renames it; what it reads afterwards is the Desktop profile's patch.
@@ -387,7 +387,7 @@ export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientS
     id: "mcode",
     configPath: (env = process.env, home = homedir()) => mcodeConfigPath(env, home),
     detectDir: (env = process.env, home = homedir()) => mcodeHomeDir(env, home),
-    writerLock: { suffix: ".lock" },
+    restoreRequiresHome: true,
   },
   zcode: {
     id: "zcode",
@@ -425,7 +425,7 @@ export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientS
     id: "commandcode",
     configPath: (env = process.env, home = homedir()) => commandCodeConfigPath(env, home),
     detectDir: (env = process.env, home = homedir()) => commandCodeHomeDir(env, home),
-    writerLock: { suffix: ".lock" },
+    restoreRequiresHome: true,
   },
   prime: {
     id: "prime",
@@ -490,7 +490,7 @@ export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientS
      * that will never read it. Prime's agent directory and Aside's account
      * directory are the same shape; Pi's parent-directory check is the odd one.
      *
-     * No `sourcePreservingYaml` (JSON), no `writerLock` (single writer), and no
+     * No `sourcePreservingYaml` (JSON) and no
      * `resolvePaths` -- unlike Aside, both omo paths are a pure function of env
      * and home, so reading them in sequence cannot straddle a state change.
      */
@@ -500,7 +500,7 @@ export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientS
     id: "cline",
     configPath: (env = process.env, home = homedir()) => clineConfigPath(env, home),
     detectDir: (env = process.env, home = homedir()) => clineSettingsDir(env, home),
-    writerLock: { suffix: ".lock" },
+    restoreRequiresHome: true,
   },
   kilo: {
     id: "kilo",
