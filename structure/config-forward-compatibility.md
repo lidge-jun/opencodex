@@ -17,9 +17,17 @@ key list, from `.strict()`, from zod's default strip mode, or from a hand-writte
   field. An opt-in therefore stays off when a later build added a condition this one cannot honour.
   Where one unknown key would cost more than its block, `ignoreUnknownConfigFields` in
   `src/config/unknown-config-fields.ts` removes it from the parsed copy first. That covers strict
-  provider blocks without a fallback, combo sub-blocks, the Claude client settings, pool-account egress,
-  the telemetry decision, the Codex model visibility list and the client link. One warning per distinct set names the key paths, with
-  secret-shaped names redacted. Values are never logged.
+  provider blocks without a fallback, combo sub-blocks, the Claude client settings,
+  the telemetry decision, the Codex model visibility list and the client link.
+- **Account routes.** An unknown field in a pool account's `egress` can restrict where its credential may
+  go. The rest of the config loads, but that route loads as `{ unreadable: <the block> }`, and
+  `resolveProviderEgress` refuses every send with it. Every write and `ocx config export` put the block itself back,
+  `ocx config import` reads it the same way, and `config show` does not print it.
+- **Messages.** One warning per distinct set names the key paths. Values are never logged, and names shaped
+  like a secret, a UUID or an email address are redacted. A list row is named by its position. A map row shows as
+  `*` unless its map is in `PRINTABLE_ROW_NAMES` of `src/config/schema/unknown-field-shapes.ts`, which holds only maps named
+  by provider, model or combo. So a map keyed by account or device never prints an id, and a new one is hidden
+  until someone lists it. The refusal errors use the same names and keep the real path out of what a logger prints.
 - **Save.** `persistConfigUnlocked` reads the file under the mutation lock, and
   `restoreUnknownConfigFields` puts back what this build could not see. A block the writer left as it
   read it keeps the file's own content. In a block the writer changed, the unknown fields are added to
@@ -33,6 +41,11 @@ key list, from `.strict()`, from zod's default strip mode, or from a hand-writte
   stops a running server. As in the merge itself, sending the value the server already had is no change,
   and the file wins. A refused edit is taken back out of memory. `src/config/write-refusal.ts` names the
   refusals: the management API answers them with 409, and an account selection stays in memory.
+- **Refused management request.** `withConfigRefusalBoundary` encloses every management route. It takes the
+  request's edits back out of the live config, pending deletions included, because most handlers edit before they
+  save. `src/config/live-undo.ts` goes back to what the file has if that was saved since the baseline, and to the baseline
+  otherwise, because some writers save a setting without moving the baseline. Edits that were unsaved
+  before the request stay. A proxied request that changes a selection in memory meanwhile calls `keepUnsavedEdits`.
 - **Server state.** `codexAccountPauseState`, `codexQuotaActivationHolds` and a provider's
   `initialModelSelection` are written by the server itself. Untouched, they keep their unknown fields. A
   changed row replaces the old one as a whole, because those fields described the old state. The rows of
@@ -48,7 +61,7 @@ key list, from `.strict()`, from zod's default strip mode, or from a hand-writte
 - **Salvaged entries.** A combo, routing profile or Claude client setting the load left out is written
   back as it was. If a new entry now claims its alias, only the entry in conflict is dropped, and a warning
   names it.
-- **Lists.** Entries are matched by `id`, and an unchanged list is kept as it is. Emptying a list removes the
+- **Lists.** Entries are matched by `id`, trimmed as the schemas trim it, and an unchanged list is kept as it is. Emptying a list removes the
   entries this build could read. The ones the load left out stay. Only when an entry that
   holds unknown fields has no unique `id` and the list was edited does the save throw
   `ConfigUnknownFieldConflictError`, before anything is written.
@@ -74,11 +87,15 @@ with `newerVersion` set. The write boundary checks the bytes again.
 Two readers get an answer from `src/config/newer-config-view.ts` instead, and neither may write:
 
 - A server that was running when the file changed keeps its own config, so its requests finish. An
-  account or API key it selects for a request stays in memory. A server that starts reads the file itself.
+  account or API key it selects for a request stays in memory. A server that starts reads the file itself,
+  and if that start fails, a server already running in the same process keeps its config.
 - `ocx stop`, `uninstall`, `update` and the service stop commands read the settings this build's schema
   understands. A provider row or setting whose format changed is left out, and defaults stand in for it.
   Going back to an older build must not leave the newer one's proxy unstoppable. A connected client's
-  link is still verified from the file, and a link this build cannot verify is refused.
+  link is still verified from the readable part of the file, and a link this build cannot verify is refused.
+  The permission ends with the command. A Link client that runs when the file changes takes the same permission
+  for its own teardown. Every other reader of the client state, such as `ocx sync`, gets "invalid"
+  for a newer file, before it changes anything it could not record.
 
 A config returned either way is marked and can never be saved, even after the file changes back.
 `ocx restore` records a switch in the file, so it is refused and names `ocx stop` as the way to restore Codex.

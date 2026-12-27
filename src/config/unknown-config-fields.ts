@@ -91,7 +91,7 @@ function restoreSalvagedEntries(
     candidate[section] = Object.defineProperty({ ...after }, id, { value: before[id], enumerable: true, configurable: true, writable: true });
     const reading = read(candidate);
     if (reading.source === "file" || reading.salvaged?.every(path => known.has(path))) restored = candidate;
-    else dropped.push(formatFieldPath([section, id]));
+    else dropped.push(formatFieldPath(configFieldShape(), raw, [section, id]));
   }
   if (dropped.length > 0) {
     console.warn(`⚠️  config.json no longer holds ${dropped.join(", ")}. This OpenCodex cannot read ${dropped.length > 1 ? "them" : "it"}, and another entry now conflicts with ${dropped.length > 1 ? "them" : "it"}.`);

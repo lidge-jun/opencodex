@@ -342,11 +342,11 @@ async function commitNativeDecision(
         "The native switch was saved, but Home route intent or configuration bookkeeping did not complete. Repair configuration storage if needed, then retry the same switch to reconcile Home intent and apply it.",
         { desiredEnabled: enabled, diagnostic: configFailureDiagnostic(error) });
     }
+    if (isConfigWriteRefusal(error)) return refusal(409, clientId, "write_failed", error.message);
     const busy = isConfigLockError(error) && isConfigMutationContention(error);
     return refusal(busy ? 409 : 500, clientId, busy ? "config_busy" : "write_failed",
       busy ? "Another process is saving the configuration right now. Nothing was written; retry in a moment."
-        : isConfigWriteRefusal(error) ? error.message
-          : "The native decision could not be saved. Inspect and repair configuration storage, then retry.",
+        : "The native decision could not be saved. Inspect and repair configuration storage, then retry.",
       busy ? {} : { diagnostic: configFailureDiagnostic(error) });
   }
 }

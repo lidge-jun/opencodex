@@ -21,6 +21,7 @@ import { buildApiAccessEndpoints } from "./api-access";
 import {
   abortApiKeyRotation,
   commitApiKeyRotation,
+  hasExpiredApiKeyRotation,
   removeExpiredApiKeyRotations,
   startApiKeyRotation,
 } from "./api-key-rotation";
@@ -276,9 +277,14 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
   // API Keys management
   // ---------------------------------------------------------------------------
   if (url.pathname === "/api/keys" && req.method === "GET") {
-    if (removeExpiredApiKeyRotations(config)) {
-      saveConfigPreservingClaudeCode(config);
-      reconcileLiveStateStores();
+    if (hasExpiredApiKeyRotation(config)) {
+      try {
+        commitProviderPatch(config, () => { removeExpiredApiKeyRotations(config); }, saveConfigPreservingClaudeCode);
+        reconcileLiveStateStores();
+      } catch (error) {
+        // The list is readable without this cleanup, and an expired rotation no longer authenticates.
+        if (!isConfigWriteRefusal(error)) throw error;
+      }
     }
     const keys = config.apiKeys ?? [];
     const endpoints = buildApiAccessEndpoints(config, {

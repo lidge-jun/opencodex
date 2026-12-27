@@ -2,6 +2,8 @@ import type { OcxConfig } from "../types";
 import { projectPersistedConfigMigrations } from "./persisted-projections";
 import { readConfigFileSnapshot, type ConfigFileSnapshot } from "./diagnostics";
 import { bumpGenerationForCooperatingConfigWrite, withConfigMutationLockSync } from "./mutation-lock";
+import { ConfigNewerVersionError } from "./newer-version";
+import { getConfigPath } from "./paths";
 import { persistConfigUnlocked } from "./persist-unlocked";
 import { pendingConfigDeletionKeys, projectConfigRebaseProvenance } from "./rebase-provenance";
 
@@ -13,6 +15,16 @@ export type PersistedConfigMutation<T> = {
 export type PersistedConfigMutationOutcome<T> =
   | { status: "committed" | "unchanged"; value: T }
   | { status: "unavailable"; reason: "missing" | "invalid" | "conflict" };
+
+/**
+ * Throw the refusal the user has to read when a scoped write found no usable file because a later build
+ * wrote it. Every other reason stays with the caller.
+ */
+export function throwNewerVersionRefusal(outcome: PersistedConfigMutationOutcome<unknown>): void {
+  if (outcome.status !== "unavailable" || outcome.reason !== "invalid") return;
+  const { newerVersion } = readConfigFileSnapshot({ passive: true }).diagnostics;
+  if (newerVersion) throw new ConfigNewerVersionError(newerVersion, getConfigPath());
+}
 
 const CONFIG_MUTATION_MAX_REBASE_ATTEMPTS = 3;
 let persistedConfigMutationBeforeCommitForTests: (() => void) | null = null;

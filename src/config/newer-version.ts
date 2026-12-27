@@ -43,7 +43,7 @@ export function assertConfigNotNewer(raw: unknown, configPath = getConfigPath())
 
 const running = new Map<string, OcxConfig>();
 const newerViews = new WeakMap<OcxConfig, ConfigNewerVersionError>();
-let readOnlyView = false;
+let readOnlyViews = 0;
 
 /**
  * A server that already runs keeps its own config when a later build replaces the file under it.
@@ -53,9 +53,17 @@ export function keepRunningConfig(config: OcxConfig, configPath = getConfigPath(
   running.set(configPath, config);
 }
 
-/** A new server starts for this file and has to read it itself. */
-export function forgetRunningConfig(configPath: string): void {
+/**
+ * A new server starts for this file and has to read it itself. Returns what puts the entry back when
+ * that start fails, because another server of this process may still run on it.
+ */
+export function forgetRunningConfig(configPath: string): () => void {
+  const previous = running.get(configPath);
   running.delete(configPath);
+  return () => {
+    if (previous) running.set(configPath, previous);
+    else running.delete(configPath);
+  };
 }
 
 export function runningConfig(configPath: string): OcxConfig | undefined {
@@ -79,10 +87,14 @@ export function assertConfigSavable(config: OcxConfig): void {
  * unstoppable. Writes are refused all the same. Returns a function that ends the permission.
  */
 export function allowReadOnlyViewOfNewerConfig(): () => void {
-  readOnlyView = true;
-  return () => { readOnlyView = false; };
+  let active = true;
+  readOnlyViews += 1;
+  return () => {
+    if (active) readOnlyViews -= 1;
+    active = false;
+  };
 }
 
 export function readOnlyViewOfNewerConfigAllowed(): boolean {
-  return readOnlyView;
+  return readOnlyViews > 0;
 }

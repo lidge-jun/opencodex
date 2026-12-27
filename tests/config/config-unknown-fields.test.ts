@@ -277,7 +277,8 @@ describe("round trip", () => {
         expect([field, config.providers.custom[field]]).toEqual([field, known.providers.custom[field]]);
       }
       expect(config.providers.openrouter.openRouterRouting).toEqual({ only: ["a"] });
-      expect(config.codexAccounts[0].egress).toEqual({ proxy: "direct" });
+      // The unknown key could restrict the route, so the account reads as having no usable one.
+      expect(Object.keys(config.codexAccounts[0].egress)).toEqual(["unreadable"]);
       expect(readConfigDiagnostics()).toMatchObject({ source: "file", error: null });
       // A write that carries an unknown field itself is still refused as a typo.
       expect(validateConfigCandidate({ ...getDefaultConfig(), metricsExport: { enabled: true, typo: 1 } }).ok).toBe(false);
@@ -446,7 +447,7 @@ describe("round trip", () => {
         expect(live.apiKeys![0]!.pendingRotation).toBeUndefined();
         armClaudeCodeBaseline(live);
         live.apiKeys![0]!.pendingRotation = { id: "mine", key: "ocx_mine", createdAt: AT, expiresAt: AT };
-        expect(refusal(() => saveConfigPreservingClaudeCode(live)).message).toContain("apiKeys.key-1.pendingRotation");
+        expect(refusal(() => saveConfigPreservingClaudeCode(live)).message).toContain("apiKeys.0.pendingRotation");
         live.connectTimeoutMs = 1234;
         saveConfigPreservingClaudeCode(live);
         expect(disk()).toMatchObject({ connectTimeoutMs: 1234, apiKeys: [row] });

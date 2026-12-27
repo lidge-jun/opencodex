@@ -11,7 +11,7 @@
  *   stays deleted.
  *
  * Open objects (the document root, a provider row) carry unknown keys in memory and need no help.
- * Messages name key paths, never values.
+ * Messages name key paths, never values and never the account, device or list row a path goes through.
  */
 import * as z from "zod/v4";
 import { redactSecretString } from "../lib/redact";
@@ -29,6 +29,8 @@ export type FieldShape =
     readonly value: FieldShape;
     /** The load drops a whole row only to retire it, so a missing row never comes back. */
     readonly retiresRows?: boolean;
+    /** Rows are named by provider, model or combo. Other row names can be account ids and are never printed. */
+    readonly printsRowNames?: boolean;
   }
   | CaughtShape & {
     readonly kind: "object";
@@ -41,6 +43,8 @@ export type FieldShape =
     readonly strict?: boolean;
     /** The server writes this block by itself. A changed one replaces the block of the file as a whole. */
     readonly serverState?: boolean;
+    /** On load, a block with an unknown key moves as a whole under this key, where ignoring the unknown key is unsafe. */
+    readonly unreadableUnder?: string;
   };
 export type ObjectShape = Extract<FieldShape, { kind: "object" }>;
 type FieldPath = readonly (string | number)[];
@@ -50,6 +54,14 @@ const LEAF: FieldShape = { kind: "leaf" };
 
 function isRecord(value: unknown): value is JsonRecord {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * The same shape, but a block with an unknown key loads as `{ [key]: block }`. The reader has to refuse
+ * that, an edit of it is refused, and a save keeps the block of the file.
+ */
+export function unreadableUnder(shape: ObjectShape, key: string): ObjectShape {
+  return { ...shape, contained: true, strict: true, caught: true, unreadableUnder: key };
 }
 
 /** An object with a fixed key list that a hand-written validator enforces. */
@@ -108,19 +120,42 @@ export function shapeOfSchema(schema: z.ZodType): FieldShape {
 
 /** Vendor keys without a rule in the shared redactor, and long mixed-case names with digits. */
 const KEY_LIKE_NAME = /^(?=.{20})(?:AIza|xai-|gsk_)|^(?=.{24})(?=.*\d)(?=.*[a-z])(?=.*[A-Z])[\w-]+$/;
+/** A UUID or an email address, which is what accounts are called. */
+const IDENTITY_LIKE_NAME = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
+const HIDDEN_ROW = "*";
 
-/** A key name comes from the file and can be a pasted secret or hold control characters. */
-export function formatFieldPath(path: FieldPath): string {
-  return path.map(segment => {
-    const text = redactSecretString(String(segment));
-    const safe = KEY_LIKE_NAME.test(text) ? "[REDACTED]" : text;
-    return /^[\w@/:+\[\]-]+$/.test(safe) ? safe : JSON.stringify(safe);
-  }).join(".");
+/** A key name comes from the file and can be a pasted secret, an identity or hold control characters. */
+function formatName(name: string): string {
+  const text = redactSecretString(name);
+  const safe = KEY_LIKE_NAME.test(text) || IDENTITY_LIKE_NAME.test(text) ? "[REDACTED]" : text;
+  return /^[\w@/:+\[\]-]+$/.test(safe) ? safe : JSON.stringify(safe);
 }
 
 function childShape(shape: FieldShape, key: string): FieldShape | undefined {
   if (shape.kind === "record") return shape.value;
   return shape.kind === "object" ? shape.fields.get(key) : undefined;
+}
+
+/**
+ * A path of `raw` for a message. A list entry shows as its position, and a row shows its name only in a
+ * map that says its names are printable.
+ */
+export function formatFieldPath(shape: FieldShape, raw: unknown, path: FieldPath): string {
+  let at: FieldShape | undefined = shape;
+  let value = raw;
+  return path.map(segment => {
+    if (at?.kind === "array") {
+      const index: number = typeof segment === "number" ? segment : Array.isArray(value) ? value.findIndex(item => entryId(item) === segment) : -1;
+      at = at.element;
+      value = Array.isArray(value) ? value[index] : undefined;
+      return index < 0 ? HIDDEN_ROW : String(index);
+    }
+    const key = String(segment);
+    const hidden = at?.kind === "record" && !at.printsRowNames;
+    at = at && childShape(at, key);
+    value = ownValue(value, key);
+    return hidden ? HIDDEN_ROW : formatName(key);
+  }).join(".");
 }
 
 export function hasUnknownFields(shape: FieldShape, value: unknown): boolean {
@@ -133,15 +168,20 @@ export function hasUnknownFields(shape: FieldShape, value: unknown): boolean {
   });
 }
 
-/** The path of every unknown key of a closed object. */
-export function unknownFieldPaths(shape: FieldShape, value: unknown, path: FieldPath = []): string[] {
-  if (!hasUnknownFields(shape, value)) return [];
-  if (shape.kind === "array") return (value as unknown[]).flatMap((item, index) => unknownFieldPaths(shape.element, item, [...path, index]));
-  return Object.entries(value as JsonRecord).flatMap(([key, item]) => {
-    const child = childShape(shape, key);
-    if (child) return unknownFieldPaths(child, item, [...path, key]);
-    return shape.kind === "object" && !shape.open ? [formatFieldPath([...path, key])] : [];
-  });
+/** The printable path of every unknown key of a closed object. Rows with a hidden name share one path. */
+export function unknownFieldPaths(shape: FieldShape, raw: unknown): string[] {
+  const found = new Set<string>();
+  const walk = (at: FieldShape, value: unknown, path: FieldPath): void => {
+    if (!hasUnknownFields(at, value)) return;
+    if (at.kind === "array") (value as unknown[]).forEach((item, index) => walk(at.element, item, [...path, index]));
+    else for (const [key, item] of Object.entries(value as JsonRecord)) {
+      const child = childShape(at, key);
+      if (child) walk(child, item, [...path, key]);
+      else if (at.kind === "object" && !at.open) found.add(formatFieldPath(shape, raw, [...path, key]));
+    }
+  };
+  walk(shape, raw, []);
+  return [...found];
 }
 
 /** Remove the unknown keys that are not contained from a parsed document, in place. */
@@ -151,6 +191,12 @@ export function stripUnknownFields(shape: FieldShape, value: unknown): void {
     return;
   }
   if (shape.kind === "leaf" || !isRecord(value)) return;
+  if (shape.kind === "object" && shape.unreadableUnder && hasUnknownFields(shape, value)) {
+    const block = { ...value };
+    for (const key of Object.keys(value)) delete value[key];
+    value[shape.unreadableUnder] = block;
+    return;
+  }
   for (const key of Object.keys(value)) {
     const child = childShape(shape, key);
     if (child) stripUnknownFields(child, value[key]);
@@ -170,12 +216,16 @@ export class ConfigUnknownFieldConflictError extends Error {
 /** The edit would be saved into a block this build then reads as unset, so it would not take effect. */
 export class ConfigUnreadableBlockError extends Error {
   readonly code = "CONFIG_UNREADABLE_BLOCK";
-  constructor(readonly path: FieldPath) {
-    const name = formatFieldPath(path);
+  readonly #path: FieldPath;
+  /** `name` is the printable form of `path`, see `formatFieldPath`. */
+  constructor(path: FieldPath, name: string) {
     super(`config write refused: ${name} holds fields this OpenCodex does not know, so a change to it would not take effect. Nothing was saved. `
       + (path.length === 1 ? `To replace the block, first remove it with: ocx config unset ${name}` : "To replace the block, first remove it from config.json."));
     this.name = "ConfigUnreadableBlockError";
+    this.#path = path;
   }
+  /** The real keys, which can be account ids. Private, so that printing the error does not show them. */
+  get path(): FieldPath { return this.#path; }
 }
 
 /** Whether an unknown key that the load leaves in place is somewhere in the value. */
@@ -208,9 +258,10 @@ function ownValue(value: unknown, key: string): unknown {
   return isRecord(value) && Object.hasOwn(value, key) ? value[key] : undefined;
 }
 
-function entryId(value: unknown): string | undefined {
+/** The id of a list entry. The schemas trim ids, so an id in the file is compared in the same form. */
+export function entryId(value: unknown): string | undefined {
   const id = ownValue(value, "id");
-  return typeof id === "string" && id.length > 0 ? id : undefined;
+  return typeof id === "string" ? id.trim() || undefined : undefined;
 }
 
 function entryWithId(value: unknown, id: string): unknown {
@@ -253,6 +304,7 @@ export function assertReadableEdits(
   if (!holdsContainedField(shape, raw)) return;
   const root = loaded();
   if (root === null) return;
+  const refuse = (path: FieldPath): never => { throw new ConfigUnreadableBlockError(path, formatFieldPath(shape, raw, path)); };
   const walk = (at: FieldShape, before: unknown, after: unknown, seen: Reading, path: FieldPath): void => {
     if (!holdsContainedField(at, before)) return;
     if (at.kind === "array") {
@@ -261,7 +313,7 @@ export function assertReadableEdits(
         const entry = id === undefined ? undefined : entryWithId(after, id);
         if (entry === undefined || !holdsContainedField(at.element, item)) continue;
         // The load left the whole entry out, so no part of it can be edited.
-        if (entryWithId(seen(), id!) === undefined && touched([...path, id!], entry)) throw new ConfigUnreadableBlockError([...path, id!]);
+        if (entryWithId(seen(), id!) === undefined && touched([...path, id!], entry)) refuse([...path, id!]);
         walk(at.element, item, entry, () => entryWithId(seen(), id!), [...path, id!]);
       }
       return;
@@ -273,7 +325,7 @@ export function assertReadableEdits(
       if (!child || value === undefined) continue;
       const seenChild = (): unknown => ownValue(seen(), key);
       if (!isUnreadable(child, before[key], seenChild)) walk(child, before[key], value, seenChild, [...path, key]);
-      else if (!Bun.deepEquals(value, seenChild()) && touched([...path, key], value)) throw new ConfigUnreadableBlockError([...path, key]);
+      else if (!Bun.deepEquals(value, seenChild()) && touched([...path, key], value)) refuse([...path, key]);
     }
   };
   walk(shape, raw, next, () => root, []);
@@ -293,7 +345,7 @@ export function removedBlocks(shape: FieldShape, raw: unknown, held: unknown, ne
       const known = new Set(rows.map(entryId));
       const gone = (Array.isArray(had) ? had : []).some(row => !known.has(entryId(row)) && entryWithId(has, entryId(row) ?? "") === undefined);
       // The load gives a row without an id one of its own, so nothing says which row of the file it was.
-      if (gone && rows.some(item => entryId(item) === undefined && hasUnknownFields(at.element, item))) throw new ConfigUnknownFieldConflictError(formatFieldPath(path));
+      if (gone && rows.some(item => entryId(item) === undefined && hasUnknownFields(at.element, item))) throw new ConfigUnknownFieldConflictError(formatFieldPath(shape, raw, path));
       for (const item of rows) {
         const id = entryId(item);
         if (id !== undefined) walk(at.element, item, entryWithId(had, id), entryWithId(has, id), [...path, id]);
@@ -366,7 +418,7 @@ export function restoreUnknownFields(
     const carriers = before.filter(item => hasUnknownFields(element, item));
     const ids = before.map(entryId);
     if (!carriers.every(item => ids.filter(id => id === entryId(item)).length === 1 && entryId(item) !== undefined)) {
-      throw new ConfigUnknownFieldConflictError(formatFieldPath(path));
+      throw new ConfigUnknownFieldConflictError(formatFieldPath(shape, raw, path));
     }
     const result = [...after];
     for (const item of carriers) {

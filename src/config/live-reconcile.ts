@@ -24,7 +24,7 @@ import { ConfigWritePublishedError, persistConfigUnlocked, readQuietly, readRawC
 import { configDiagnosticsFromRaw, openaiBatchConfigError, readConfigDiagnostics, validateConfigCandidate } from "./diagnostics";
 import { normalizePersistedClaudeCode } from "./load-degrade";
 import { assertReadableConfigEdits, knownConfigBlock, removedConfigBlocks } from "./unknown-config-fields";
-import { ConfigUnreadableBlockError, valueAtPath } from "./unknown-fields";
+import { ConfigUnreadableBlockError, entryId, valueAtPath } from "./unknown-fields";
 import { assertConfigSavable } from "./newer-version";
 import { reconcileApiKeys } from "./api-key-reconcile";
 import { captureLiveTopologyBaseline, LIVE_TOPOLOGY_KEYS, projectLiveTopology, withLiveTopologyBaseline } from "./live-topology";
@@ -260,6 +260,15 @@ const persistedLiveServerBinding = new WeakMap<OcxConfig, PersistedServerBinding
  * long-lived server config.
  */
 const detachedConfigSnapshots = new WeakSet<OcxConfig>();
+
+/** What the live config was when it last matched the file: the state an unsaved edit is measured against. */
+export function liveConfigSavedState(config: OcxConfig): Record<string, unknown> | undefined {
+  const armed = liveConfigBaseline.get(config);
+  if (!armed) return undefined;
+  const state = withLiveTopologyBaseline(config, armed);
+  if (claudeCodeBaseline.has(config)) state.claudeCode = claudeCodeBaseline.get(config);
+  return state;
+}
 
 /**
  * Arm the baseline for a long-lived config. MANDATORY at `startServer`, not lazy on
@@ -642,7 +651,7 @@ function revertLiveEdit(config: OcxConfig, baseline: Record<string, unknown>, pa
   const key = String(path.at(-1));
   const before = structuredClone(valueAtPath(baseline, path));
   if (Array.isArray(parent)) {
-    const index = parent.findIndex(row => (row as { id?: unknown } | null)?.id === key);
+    const index = parent.findIndex(row => entryId(row) === key);
     if (index >= 0) parent.splice(index, 1, ...(before === undefined ? [] : [before]));
   } else if (before === undefined) delete (parent as Record<string, unknown>)[key];
   else (parent as Record<string, unknown>)[key] = before;
@@ -663,8 +672,13 @@ function advanceAgreedBaseline(baseline: Record<string, unknown>, live: Record<s
       else baseline[key] = structuredClone(ours);
     } else if (record(before) && record(ours) && record(theirs)) advanceAgreedBaseline(before, ours, theirs);
     else if (Array.isArray(before) && Array.isArray(ours) && Array.isArray(theirs)) {
-      const ids = new Set([...ours, ...theirs].map(row => (row as { id?: unknown } | null)?.id));
-      baseline[key] = before.filter(row => { const id = (row as { id?: unknown } | null)?.id; return id === undefined || ids.has(id); });
+      const ids = new Set([...ours, ...theirs].map(entryId));
+      baseline[key] = before.filter(row => entryId(row) === undefined || ids.has(entryId(row)));
+      for (const row of baseline[key] as unknown[]) {
+        const same = (other: unknown): boolean => entryId(other) === entryId(row);
+        const [local, saved] = entryId(row) === undefined ? [] : [ours.find(same), theirs.find(same)];
+        if (record(row) && record(local) && record(saved)) advanceAgreedBaseline(row, local, saved);
+      }
     }
   }
 }
@@ -680,6 +694,19 @@ export function rebaseAdoptedKeys(config: OcxConfig, keys: readonly (keyof OcxCo
     // A known absent key stays present on both sides, so a value someone adds to the file later is adopted.
     if (config[key] === undefined) (config as unknown as Record<string, unknown>)[key] = undefined;
     baseline[key] = structuredClone(config[key]);
+  }
+}
+
+/** The same for one value inside nested objects that the baseline has as well. */
+export function rebaseAdoptedValue(config: OcxConfig, path: readonly string[], value: unknown): void {
+  const key = path.at(-1)!;
+  const roots = [liveConfigBaseline.get(config), path[0] === "claudeCode" && claudeCodeBaseline.has(config) ? { claudeCode: claudeCodeBaseline.get(config) } : undefined];
+  for (const root of roots) {
+    const parent = root && valueAtPath(root, path.slice(0, -1));
+    if (!parent || typeof parent !== "object") continue;
+    if (value === undefined) delete (parent as Record<string, unknown>)[key];
+    else (parent as Record<string, unknown>)[key] = structuredClone(value);
+    if (path.length === 1 && root !== roots[0]) claudeCodeBaseline.set(config, structuredClone(value));
   }
 }
 
@@ -735,7 +762,7 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
     }
     const changed = persistConfigUnlocked(candidate, { deleted, held, removed, editsChecked: writerBaseline !== undefined });
     published = true;
-    if (changed) bumpGenerationForCooperatingConfigWrite();
+      if (changed) bumpGenerationForCooperatingConfigWrite();
   };
   const save = () => withConfigMutationLockSync(() => {
     const childDeletions = prepareConfigObjectChildDeletionRebase(config);

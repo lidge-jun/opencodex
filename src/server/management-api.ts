@@ -1,4 +1,4 @@
-import { isConfigWriteRefusal } from "../config/write-refusal";
+import { withConfigRefusalBoundary } from "./management/config-refusal-boundary";
 import { remoteWorkspaceEnabled } from "../remote-control/workspace-activation";
 import { randomUUID } from "node:crypto";
 import type { CatalogModel } from "../codex/catalog";
@@ -287,7 +287,12 @@ async function handleClaudeRemoteRoutesOnDemand(ctx: ManagementContext): Promise
   return handleClaudeRemoteRoutes(ctx);
 }
 
-export async function handleManagementAPI(
+export function handleManagementAPI(...args: Parameters<typeof routeManagementRequest>): Promise<Response | null> {
+  const [req, , config] = args;
+  return withConfigRefusalBoundary(req, config, () => routeManagementRequest(...args));
+}
+
+async function routeManagementRequest(
   req: Request,
   url: URL,
   config: OcxConfig,
@@ -468,7 +473,6 @@ export async function handleManagementAPI(
         headers: { "content-type": "application/json", "Retry-After": "1" },
       });
     }
-    if (isConfigWriteRefusal(error)) return jsonResponse({ error: error.message, code: error.code }, 409, req, config);
     if (!(error instanceof CatalogGatherBusyError)) throw error;
     return new Response(JSON.stringify({ error: { type: "server_error", code: "catalog_busy", message: error.message } }), {
       status: 503,

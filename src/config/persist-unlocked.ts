@@ -1,3 +1,4 @@
+import { withUnreadableEgressRestored } from "../lib/provider-egress";
 import { publishCredentialSync } from "../local-credentials/generation";
 import { osStoreAccounts } from "../local-credentials/references";
 import { normalizeAccountAutoPauseRevisions, observeAccountAutoPauseRevisions, snapshotAutoPauseFingerprints } from "./account-auto-pause-revisions";
@@ -117,9 +118,9 @@ export function persistConfigUnlocked(
   normalizeAccountAutoPauseRevisions(rawBeforeWrite, persisted);
   const beforeFingerprints = snapshotAutoPauseFingerprints(rawBeforeWrite ?? {});
   // Only the file gets the fields this build does not know. Runtime registries keep the typed view.
-  const document = restoreUnknownConfigFields(rawBeforeWrite, persisted, {
+  const document = withUnreadableEgressRestored(restoreUnknownConfigFields(rawBeforeWrite, persisted, {
     deleted, held, removed, editsChecked, read: readQuietly,
-  });
+  }), rawBeforeWrite);
   const bytes = JSON.stringify(document, null, 2) + "\n";
   let unchanged = false;
   try {

@@ -76,6 +76,7 @@
 4	%j from the %OS% probe is not Windows
 10	%s %j neither starts nor waits for the flight
 4	%s %s config enables supports1m only with long-window opt-in
+8	%s %s on a file from a later build
 4	%s %s requires a dashboard session; admin tokens and remembered-admin sessions are refused
 6	%s %s response restores a freeform call whose structured arguments are %s
 2	%s Chat responses preserve namespaced JSON markup when exec dispatches its cmd field
@@ -2679,6 +2680,7 @@
 1	a Hub Bearer without validated bearer admission retains the forwarding guard
 1	a JEV combo whose only allowlist is unsupported names that target in its 503
 1	a Kiro account at its concurrency cap is reported at capacity and not eligible
+1	a Link client whose config a later build replaced still restores its routes and exits
 1	a Link stop keeps a file integration that was owned before connection
 1	a Linux host without systemd admits a detached runtime restart and never runs a manager
 1	a Linux plugin directory with a named write ACL is refused
@@ -2834,6 +2836,8 @@
 1	a child refused by a full body queue, or cancelled in it, is not counted
 1	a child that never reads stdin fails the parent's write with EPIPE instead of aborting an unrelated test
 1	a child whose work started stays counted when the work fails
+1	a choice a proxied request keeps in memory survives a refusal that was already on its way
+1	a choice held in memory is forgotten once a later one is saved
 1	a chosen target that collapses to a model-locked Combo keeps the model-change refusal
 1	a classified child failure keeps its verdict without displacing the formatter's own refusals
 2	a clean completion with %s that misses a required tool stays on the first Combo target
@@ -2845,6 +2849,7 @@
 1	a client authorize proof captured on one socket is rejected on a second socket replaying the same hello
 1	a client caller's invalid-sidecar child overrides the record, and only in the client role
 1	a client kind field cannot reclassify a real message item
+1	a client link in a newer file is verified for teardown only
 1	a client runtime record built for another pid never borrows this process's creation identity
 1	a client that cancels a pending sideband join keeps admission until the upstream closes
 1	a client that cancels during credential resolution releases admission before any dial
@@ -3254,6 +3259,7 @@
 1	a grok surface survives the usage-log round trip
 1	a group- or world-writable plugin is refused
 1	a hand edit made while the service holds memory survives a guarded save
+1	a hand-written marker is no way around the route rules
 1	a handle opens for the principal that sealed it, under a key persisted with mode 0600
 1	a handshake event after open cannot replace the validated connection default
 1	a hanging discovery on a cold start relays unchanged within the wait bound
@@ -3421,6 +3427,7 @@
 1	a links.json edit of the explicit route on a running Home restarts the tunnel on the new route
 1	a links.json edit that only drops exclusive does not restart the tunnel: exclusive alone does not change its argv
 1	a list failure closes the still-open operation before reporting it
+2	a list id is compared in the form the schema gives it (live %p)
 1	a list that never ends stops at the page cap and falls back to price
 1	a listener that cannot prove this home's attestation secret is sent no token and keeps its wrappers
 1	a listener whose stop rejects still stops the rest and still returns the directory
@@ -3503,6 +3510,7 @@
 1	a malformed credentialGroups entry costs the list, not the rest of pool (#4546)
 1	a malformed credentialGroups warning never includes operator-supplied identifiers
 1	a malformed delegated baseline fails closed for every check
+1	a malformed file keeps its own answer
 1	a malformed frame from a child that never exits surfaces the error and is reaped
 1	a malformed identity field is unknown, and an older marker keeps its probe rule
 1	a malformed identity field makes the record unreadable, which keeps the lock
@@ -3969,15 +3977,22 @@
 1	a refused apply prints the JSON result on stdout and the reason on stderr
 1	a refused apply whose key will not revoke stores no link and starts nothing
 1	a refused catalog clear publishes no observer event
+1	a refused deletion puts a combo back in its place, in the object routing holds
+1	a refused edit does not stay because one field of an unreadable block matches it
 1	a refused first route falls through to the second without waiting for the clock
 1	a refused foreign or absent baseline cannot acquire service authority from a new matching observation
 1	a refused gateway cleanup restores the previous settings env
 1	a refused helper gives back only its seed and preserves a pending parent booking
 3	a refused image_gen iteration stops and meters usage: %j
 1	a refused or reparse prefix-local Node is not treated as absent for PATH fallback
+1	a refused port change leaves the port of the open socket
 1	a refused rename elsewhere, and any other error on Windows, is not retried
 1	a refused replay owner never reaches the link observer, while the owner does
 1	a refused reporter cannot abandon a seed that already started
+2	a refused request does not bring back a setting that was switched off while it ran (version %p)
+1	a refused request does not undo what happened while it ran
+2	a refused request goes back to what the file has, where that is newer than the baseline (version %p)
+1	a refused request keeps settings that another writer saved without moving the baseline
 1	a refused retry and a measured send total the measured cost on the summary
 1	a refused second stop after wrapper cleanup says the proxy is unsupervised and starts nothing
 1	a refused service restart reports the service's own reason, not its log path
@@ -4219,6 +4234,7 @@
 1	a second procfs failure retains desktopSeen after observing Desktop
 1	a second selected Pool account gets a distinct session identity
 1	a second server that cannot own the home leaves the owner's manifest alone
+1	a second server that refuses the file leaves the first one its config
 1	a second service mutation is refused while another process holds the lock
 1	a secondary ensure parent preserves shared Grok, Codex and Claude agent bytes
 1	a secondary start preserves shared client bytes and records the sibling owner
@@ -4232,6 +4248,7 @@
 1	a selection that hides every model falls back to the full list instead of an empty picker
 1	a selection that is compatible when re-checked after the stamp is not replaced
 1	a selection that leaves the revoked account and returns to it before the 401 still refreshes it
+1	a selection the refused request made itself goes with it
 1	a selection written by another process during final confirmation survives rejection
 1	a self-named namespace declared by the current turn is preserved
 1	a self-named namespace on a passthrough bare function_call is scrubbed
@@ -4492,7 +4509,9 @@
 1	a validate-only preflight passes without creating config.toml
 1	a validated rebase remains admissible after alternate-target spend and refunds exactly
 1	a validated suffix emits a new occurrence even when its full row equals a retained occurrence
+1	a value adopted inside a list row is not taken for an edit later
 1	a value opencodex changed after startup is its own and survives
+1	a value taken from the file is not an edit when the file changes again
 1	a value that is not a later version is still ordinary invalid config
 1	a verified executable digest change advances the same-version consent fence
 1	a verified same-user workspace rollover observes the current workspace, so the earlier workspace's pool entry stays usable
@@ -4789,6 +4808,7 @@
 1	an account namespace collision warns without backing up or saving
 2	an account paused during 401 refresh returns 403 (stream=%s)
 1	an account proxy outranks the provider's, and an account without one inherits it
+1	an account route with an unknown field sends nothing, and the file keeps the route
 1	an account switch while discovery is pending cannot publish the old B roster
 1	an account whose credential the CLI removed stays listed as signed out
 1	an account's token refresh leaves through that account's route
@@ -5224,6 +5244,7 @@
 1	an unqualified search model is checked as the destination it becomes
 1	an unreachable upstream logs the fetch failure as the reason
 1	an unreadable Windows Claude policy stays unknown and degrades health
+1	an unreadable account route leaves this build whole, by export and by a save without the file
 2	an unreadable asset snapshot refuses %s before anything is stopped
 1	an unreadable budget probes as not exhausted while reserve stays authoritative
 1	an unreadable census falls through without stderr noise (#8359)
@@ -6014,6 +6035,8 @@
 1	config set refuses a malformed Ultra Fast account list before saving
 1	config set rejects invalid cache affinity without changing the provider
 1	config show --source explicitly reports fallback with a warning and exit 0
+1	config show and get print nothing of a route with an unknown field
+1	config unset removes an unreadable agyDelegation block, and only that
 1	config unset without a path requests only the path
 2	config validate JSON=%s returns exit 1 for an invalid saved file
 1	config validate explicit file returns exit 1 with one JSON failure
@@ -10616,6 +10639,7 @@
 1	the journal keeps a process owner's identity and drops a malformed one
 1	the journal lists and reads operations
 1	the journal runner refuses a home its parent did not create, and writes nothing
+1	the key list stays readable when an expired rotation cannot be cleaned up
 1	the keyed probe reports an unauthorized key or an unreachable Home for display only
 1	the landing documentation map band still exists and keeps its curated links
 1	the largest claims the create admits still seal into an openable handle
@@ -10708,6 +10732,7 @@
 1	the pending-spill intake refuses a connection-owned candidate reached directly
 1	the per-account catalogue joins concurrent refreshes and reads cache only
 1	the per-model settings route converges the Codex catalog once
+1	the permission to read a newer file ends with the command
 1	the permitted root exists and does import the writer
 1	the persistent cookie alone grants no management access, and a derived token needs its cookie
 1	the physical HTTP send rewrites once, even through a nested override pass
@@ -34279,6 +34304,11 @@
 1	oversized snapshots are rejected rather than truncated into proof
 1	phase-aware proof
 1	selector groups contain a flat value list
+# config paths in messages
+1	a refused edit names the setting without the row's id
+1	a selection that cannot be saved is logged without an account id
+1	loading and saving a later build's fields prints no account or device id
+1	only maps named by provider, model or combo print their row names
 # config-root ACL admission (#7815)
 1	a joined refresh reports the shared failure instead of a coalesced success
 1	a refresh publishes its snapshot only after an in-flight config-root ACL flight settles

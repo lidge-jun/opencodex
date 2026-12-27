@@ -13,7 +13,8 @@ import { activateAdvisor } from "../../lib/advisor-activation";
 import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBodyOr } from "./body";
 import type { ManagementContext } from "./context";
-import { getConfigDir, withConfigDirHardeningSettled } from "../../config/paths";
+import { ConfigNewerVersionError } from "../../config/newer-version";
+import { getConfigDir, getConfigPath, withConfigDirHardeningSettled } from "../../config/paths";
 import { readConfigDiagnostics } from "../../config/diagnostics";
 import { adoptPersistedAdvisor, armDetachedConfigBaseline } from "../../config/live-reconcile";
 import {
@@ -283,6 +284,7 @@ async function putAdvisorSettings(ctx: ManagementContext): Promise<Response> {
   try {
     return await withConfigDirHardeningSettled(getConfigDir(), () => {
       const disk = ctx.deps.saveConfigPreservingClaudeCode ? undefined : readConfigDiagnostics();
+      if (disk?.newerVersion) throw new ConfigNewerVersionError(disk.newerVersion, getConfigPath());
       if (disk?.source === "fallback" || disk?.error) throw new Error("config_unavailable");
       const candidate = disk?.source === "file" ? disk.config : config;
       // This fresh authority owns no live socket. Arm the same object passed to the

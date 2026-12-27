@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mutatePersistedConfig, readConfigDiagnostics } from "../config";
 import { publishAccountSelection } from "../lib/account-selection-events";
 import { rebaseAdoptedProvider } from "../config/live-reconcile";
+import { keepUnsavedEdits } from "../config/live-undo";
 import { clearModelCache } from "../codex/model-cache";
 import type { OcxConfig, OcxProviderConfig } from "../types";
 import type { ProviderApiKeySelection } from "../types/provider";
@@ -207,6 +208,7 @@ export function commitProviderApiKeySelection<T>(
     config.providers[name] = structuredClone(committed.provider);
     // A choice that holds in memory only is a pending edit until the file can be written again.
     if (outcome.status !== "unavailable") rebaseAdoptedProvider(config, name);
+    else keepUnsavedEdits(config, [["providers", name]]);
   }
   if (committed.status === "committed" && committed.notify) {
     clearModelCache(name);

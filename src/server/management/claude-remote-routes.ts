@@ -1,5 +1,6 @@
 import { adoptPersistedClaudeCode, mutatePersistedConfig } from "../../config";
 import { getConfigDir } from "../../config/paths";
+import { throwNewerVersionRefusal } from "../../config/persisted-mutation";
 import {
   claudeInterceptProxyPort,
   ensureClaudeRemoteProxy,
@@ -173,6 +174,7 @@ export async function handleClaudeRemoteRoutes(ctx: ManagementContext): Promise<
       persisted.claudeCode = { ...currentClaude, remoteHosts: next };
       return { changed: true, value: structuredClone(persisted.claudeCode) };
     });
+    throwNewerVersionRefusal(outcome);
     if (outcome.status === "unavailable") {
       return jsonResponse({ ok: false, error: "Could not persist remote host configuration." }, 500, ctx.req, ctx.config);
     }
@@ -212,6 +214,7 @@ export async function handleClaudeRemoteRoutes(ctx: ManagementContext): Promise<
       persisted.claudeCode = { ...currentClaude, remoteHosts: next };
       return { changed: true, value: structuredClone(persisted.claudeCode) };
     });
+    throwNewerVersionRefusal(outcome);
     if (outcome.status === "unavailable") {
       return jsonResponse({ ok: false, error: "Could not persist remote host removal." }, 500, ctx.req, ctx.config);
     }

@@ -4,7 +4,7 @@ import { handleCodexFeatureRoutes, isCodexFeatureRoute } from "./agent-feature-r
 import { prepareClaudeCodePatch } from "./claude-code-settings-patch";
 import { beginCodexCliSelectionParentWriteAsync, withCodexCliSelectionParentWriteAsync,
   CodexCliSelectionMutationBusyError, type CodexCliSelectionAsyncParentWrite } from "../../codex/cli-update-selection-gate";
-import { readConfigForAdmittedMutation } from "../../config/persisted-mutation";
+import { readConfigForAdmittedMutation, throwNewerVersionRefusal } from "../../config/persisted-mutation";
 import { mirrorDesiredEnabledOntoSnapshot, persistDesktopModeField, persistDesktopProfileField } from "./claude-desktop-config-writers";
 import { getConfigDir as configRoot, withConfigDirHardeningSettled as settleConfigRoot } from "../../config/paths";
 import { WindowsSecretAclSettleTimeoutError } from "../../lib/windows-secret-acl";
@@ -742,6 +742,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
         }
         return outcome;
       });
+      throwNewerVersionRefusal(outcome);
       if (outcome.status === "unavailable" && outcome.reason !== "conflict") {
         return jsonResponse({ error: "Claude Desktop profile could not be saved (config " + outcome.reason + ")" }, 500);
       }
@@ -752,6 +753,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
       const runtimePort = managementInferencePort(ctx);
       return jsonResponse({ ok: true, ...saved, port: runtimePort });
     } catch (error) {
+      if (isConfigWriteRefusal(error)) throw error;
       if (error instanceof WindowsSecretAclSettleTimeoutError) return jsonResponse({ error: "Could not save settings", code: "write_failed", diagnostic: { stage: "ca", cause: "ETIMEDOUT" } }, 500);
       return jsonResponse({ error: error instanceof Error ? error.message : String(error) }, 400);
     }
@@ -1163,11 +1165,13 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
         return outcome;
       });
       if (rejection) return jsonResponse({ error: rejection }, 400);
+      throwNewerVersionRefusal(outcome);
       if (outcome.status === "unavailable") {
         return jsonResponse({ error: `First-party bindings could not be saved (config ${outcome.reason})` }, outcome.reason === "conflict" ? 409 : 500);
       }
       return jsonResponse({ ok: true, modelBindings: readInterceptBindings(config.claudeCode) });
     } catch (error) {
+      if (isConfigWriteRefusal(error)) throw error;
       if (error instanceof WindowsSecretAclSettleTimeoutError) return jsonResponse({ error: "Could not save settings", code: "write_failed", diagnostic: { stage: "ca", cause: "ETIMEDOUT" } }, 500);
       return jsonResponse({ error: error instanceof Error ? error.message : String(error) }, 400);
     }
@@ -1414,6 +1418,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
       });
       } catch (error) { if (isConfigWriteRefusal(error)) throw error; return jsonResponse({ error: "Could not save Claude settings", code: "write_failed",
         ...(error instanceof WindowsSecretAclSettleTimeoutError ? { diagnostic: { stage: "ca", cause: "ETIMEDOUT" } } : {}) }, 500); }
+      throwNewerVersionRefusal(outcome);
       if (outcome.status === "unavailable") return jsonResponse({ error: "Could not save Claude settings", code: "write_failed" }, 500);
       const committed = outcome.value;
       if ("refusal" in committed) return jsonResponse(committed.refusal, 409);

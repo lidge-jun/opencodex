@@ -10,8 +10,9 @@ import { resolveMultiAgentModeByModel } from "../config/multi-agent-surface";
 import { readClientConnectionState } from "../client/state";
 import { ConfigNewerVersionError } from "../config/newer-version";
 import { readRawConfigJson } from "../config/persist-unlocked";
-import { configBlocksWithUnknownFields } from "../config/unknown-config-fields";
+import { configBlocksWithUnknownFields, knownConfigBlock } from "../config/unknown-config-fields";
 import { ConfigUnreadableBlockError } from "../config/unknown-fields";
+import { withUnreadableEgressRestored } from "../lib/provider-egress";
 import { getConfigDir, withConfigDirHardeningSettled } from "../config/paths";
 import { readCliConfigForMutation } from "./config-mutation";
 import { VISION_REASONING_EFFORTS, isVisionReasoningEffort } from "../reasoning-effort";
@@ -137,6 +138,8 @@ function redact(value: unknown, key = ""): unknown {
   if (key === "priorCatalog" && typeof value === "string") {
     return value ? `<omitted: ${Buffer.byteLength(value)} bytes>` : value;
   }
+  // A pool account's route with a field this build does not know. Which parts of it are secret is unknown too.
+  if (key === "unreadable") return "<omitted: this OpenCodex does not know every field of this route>";
   // modelCosts rows are keyed by model id; a pasted API key in a key position
   // must not be echoed back by config show/get (values are already redacted).
   if (key === "modelCosts") return sanitizeModelCostsForDisplay(value);
@@ -227,6 +230,15 @@ function visionReasoningError(value: unknown): string | null {
   return `schema_invalid: visionSidecar.reasoning: must be one of ${VISION_REASONING_EFFORTS.join(", ")}`;
 }
 
+/**
+ * An export holds a pool account's route as the file has it. One with a field this build does not know is
+ * read as config.json itself is: the account sends nothing, and the route is written back unchanged.
+ */
+function withAccountRoutesAsLoaded(input: unknown): unknown {
+  if (!input || typeof input !== "object" || Array.isArray(input) || !Object.hasOwn(input, "codexAccounts")) return input;
+  return { ...input, codexAccounts: knownConfigBlock(input as Record<string, unknown>, "codexAccounts") };
+}
+
 function validateCandidate(value: unknown): ReturnType<typeof validateConfigCandidate> {
   const error = visionReasoningError(value);
   return error ? { ok: false, error } : validateConfigCandidate(value);
@@ -315,7 +327,10 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
         console.error(`Warning: Config at ${getConfigPath()} is invalid or unreadable; defaults are being shown for invalid settings. Run: ocx config validate. Inspect: ocx config show --source.`);
         outcome = 1;
       }
-      const value = redact(getPath(diagnostics.config, path), pathSegments(path).at(-1));
+      const segments = pathSegments(path);
+      const hidden = segments[0] === "codexAccounts" ? segments.indexOf("unreadable") : -1;
+      const value = hidden < 0 ? redact(getPath(diagnostics.config, path), segments.at(-1))
+        : redact(getPath(diagnostics.config, segments.slice(0, hidden + 1).join(".")), "unreadable");
       if (wantsJson || typeof value === "object") console.log(JSON.stringify(value, null, 2));
       else console.log(String(value));
       return;
@@ -329,7 +344,9 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       if (pathSegments(path)[0] === "telemetry") {
         throw new CliUsageError("telemetry cannot be modified via ocx config; use `ocx telemetry enable` or `ocx telemetry disable`", USAGE);
       }
-      if (pathSegments(path)[0] === "agyDelegation") {
+      // A block this build cannot read is off for every agy-task command, so only its removal is left.
+      if (pathSegments(path)[0] === "agyDelegation"
+        && !(action === "unset" && pathSegments(path).length === 1 && isUnreadableConfigBlock(loadConfig(), "agyDelegation"))) {
         throw new CliUsageError("agyDelegation cannot be modified via ocx config; use `ocx agy-task enable`, `ocx agy-task disable`, or `ocx agy-task config`", USAGE);
       }
       // #1835/#1838: the read used to happen OUTSIDE the mutation lock, so a concurrent
@@ -353,7 +370,7 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
         const before = JSON.stringify(fresh);
         // A block with a field this build does not know reads as unset, but it is in the file.
         if (isUnreadableConfigBlock(fresh, block!)) {
-          if (action !== "unset" || rest.length > 0) throw new ConfigUnreadableBlockError([block!]);
+          if (action !== "unset" || rest.length > 0) throw new ConfigUnreadableBlockError([block!], block!);
           deleteConfigTopLevelKey(fresh, block as keyof OcxConfig);
           return { changed: true, value: undefined };
         }
@@ -402,7 +419,7 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       const diagnostics = path ? undefined : readConfigDiagnostics();
       const result = diagnostics?.error
         ? { ok: false as const, error: diagnostics.error }
-        : validateCandidate(path ? loadInput(path) : diagnostics?.config);
+        : validateCandidate(path ? withAccountRoutesAsLoaded(loadInput(path)) : diagnostics?.config);
       // General diagnostics can include file contents. Validate emits only the fixed policy warning.
       const warnings = diagnostics?.warnings?.includes(MALFORMED_CODEX_AUTH_METHOD_WARNING)
         ? [MALFORMED_CODEX_AUTH_METHOD_WARNING] : [];
@@ -420,7 +437,7 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       const path = args.shift();
       if (!path) throw new CliUsageError("export path is required", USAGE);
       rejectArgs(args, USAGE);
-      const content = `${JSON.stringify(readReadableConfigDiagnostics().config, null, 2)}\n`;
+      const content = `${JSON.stringify(withUnreadableEgressRestored(readReadableConfigDiagnostics().config), null, 2)}\n`;
       if (path === "-") process.stdout.write(content);
       else {
         writeFileSync(path, content, { encoding: "utf8", mode: 0o600 });
@@ -447,7 +464,7 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
           delete (rawInput as Record<string, unknown>).agyDelegation;
           console.warn("Note: ignored agyDelegation block during config import; use `ocx agy-task` to manage Antigravity task delegation consent.");
         }
-        const imported = validate(rawInput);
+        const imported = validate(withAccountRoutesAsLoaded(rawInput));
         const importedKeys = new Set(Object.keys(imported));
         // Do not hold the shared lock while reading stdin. Recheck the live mode and
         // the active client connection, then save in the same synchronous transaction;

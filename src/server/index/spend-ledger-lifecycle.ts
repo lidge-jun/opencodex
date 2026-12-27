@@ -43,7 +43,7 @@ export function acquireSpendLedgerServerLifecycle(configDir: string): SpendLedge
   // at startup instead of being discovered from a 502. The nlink guard itself is unchanged.
   warnIfSyncedStateDirectory(configDir);
   // Startup reads the file itself. A stopped server keeps its config, because its teardown still reads it.
-  forgetRunningConfig(join(configDir, "config.json"));
+  const restoreRunningConfig = forgetRunningConfig(join(configDir, "config.json"));
   // Each entry returns whatever the listener's own stop returned. Typed as void-or-promise
   // because the rollback below has to WAIT on it: declaring it `() => void` let the call site
   // compile while statically erasing the promise it needs to await.
@@ -71,6 +71,7 @@ export function acquireSpendLedgerServerLifecycle(configDir: string): SpendLedge
     },
     release,
     releaseAfterFailedStart(): Promise<void> {
+      restoreRunningConfig();
       // Every listener that came up is stopped, newest first, and the lease is held until those
       // stops have actually SETTLED. Bun's Server.stop(true) returns a promise that resolves
       // once connections are closed, so discarding it handed the state directory back while a

@@ -6,6 +6,7 @@
  * runs on the Home only: a Child's relay and CLI refuse writes before sending.
  */
 import { rebaseAdoptedKeys } from "../../config/live-reconcile";
+import { throwNewerVersionRefusal } from "../../config/persisted-mutation";
 import type { ManagementContext } from "./context";
 import { jsonResponse } from "../auth-cors";
 import { mutatePersistedConfig } from "../../config";
@@ -67,6 +68,7 @@ async function writeFallback(ctx: ManagementContext): Promise<Response> {
     for (const write of parsed.writes) changed = applyFallbackWrite(persisted, write) || changed;
     return { changed, value: persisted.fallback === undefined ? undefined : structuredClone(persisted.fallback) };
   });
+  throwNewerVersionRefusal(outcome);
   if (outcome.status === "unavailable") {
     return jsonResponse({ error: "config.json is " + outcome.reason + "; fallback settings were not saved", code: "config_unavailable" }, 409, req, config);
   }

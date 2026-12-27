@@ -9,7 +9,7 @@ import { COST4_RATE_KEYS, PROMPT_LENGTH_PRICING_KEYS } from "../../usage/user-co
 import { clientModelVisibilitySchema } from "../client-model-visibility";
 import { DASHBOARD_TRUSTED_PROXY_KEYS } from "../dashboard-trusted-proxy";
 import { MODEL_CAPABILITY_AXES, MODEL_CAPABILITY_PROBE_KEYS, MODEL_CAPABILITY_VIDEO_KEYS } from "../provider-validation";
-import { closedShape, shapeOfSchema, withContained, withServerState, type FieldShape, type ObjectShape } from "../unknown-fields";
+import { closedShape, shapeOfSchema, unreadableUnder, withContained, withServerState, type FieldShape, type ObjectShape } from "../unknown-fields";
 import { configSchema } from "./config-schema";
 import { apiKeyEntrySchema, MODEL_PRICE_REFERENCE_KEYS } from "./leaf-validators";
 
@@ -20,6 +20,24 @@ const open = (fields: Readonly<Record<string, FieldShape>>): ObjectShape =>
 const extend = (shape: ObjectShape, fields: Readonly<Record<string, FieldShape>>): ObjectShape =>
   ({ ...shape, fields: new Map([...shape.fields, ...Object.entries(fields)]) });
 const contained = (shape: FieldShape): FieldShape => withContained(shape, true);
+
+/**
+ * The maps whose row names messages may print, because a row is named by provider, model or combo. The
+ * names in any other map are hidden: they can be account or device ids, which must not reach a log.
+ */
+const PRINTABLE_ROW_NAMES: ReadonlySet<string> = new Set([
+  "providers",
+  ...["modelCapabilities", "modelCapabilityProbes", "modelCosts", "modelOpenRouterRouting", "modelPriceReferences",
+    "modelVercelGatewayRouting", "requestPacing.models"].map(field => `providers.*.${field}`),
+  "fallback.providers", "fallback.routes", "combos", "claudeCode.desktopProfile.assignments",
+]);
+
+function withPrintableRowNames(shape: FieldShape, path = ""): FieldShape {
+  if (shape.kind === "leaf") return shape;
+  if (shape.kind === "array") return { ...shape, element: withPrintableRowNames(shape.element, `${path}[]`) };
+  if (shape.kind === "record") return { ...shape, printsRowNames: PRINTABLE_ROW_NAMES.has(path), value: withPrintableRowNames(shape.value, `${path}.*`) };
+  return { ...shape, fields: new Map([...shape.fields].map(([key, field]) => [key, withPrintableRowNames(field, path ? `${path}.${key}` : key)])) };
+}
 
 function objectShape(shape: FieldShape | undefined): ObjectShape {
   if (shape?.kind !== "object") throw new Error("config schema shape changed");
@@ -55,7 +73,8 @@ function buildConfigFieldShape(): ObjectShape {
     dashboardTrustedProxy: contained(closedShape(DASHBOARD_TRUSTED_PROXY_KEYS)),
     // A model list, read the same way in every client: an edit of it must take effect.
     codexModelVisibility: visibility,
-    codexAccounts: list(open({ egress: closedShape(POOL_ACCOUNT_EGRESS_KEYS) })),
+    // An unknown key can restrict the route, so the account sends nothing instead of using the rest of it.
+    codexAccounts: list(open({ egress: unreadableUnder(closedShape(POOL_ACCOUNT_EGRESS_KEYS), "unreadable") })),
     combos: record(open({
       cooldownReprobe: closedShape(COMBO_COOLDOWN_REPROBE_KEYS),
       decisionQuotaTiers: closedShape(JEV_QUOTA_TIER_KEYS),
@@ -92,5 +111,5 @@ function buildConfigFieldShape(): ObjectShape {
 let shape: ObjectShape | undefined;
 /** Built on first use: the schema modules import one another. */
 export function configFieldShape(): ObjectShape {
-  return shape ??= buildConfigFieldShape();
+  return shape ??= objectShape(withPrintableRowNames(buildConfigFieldShape()));
 }

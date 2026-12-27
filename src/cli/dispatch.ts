@@ -1201,7 +1201,7 @@ export async function dispatchCommand(head: CliHead, deps: CliDispatchDeps): Pro
     printUnknownCommand(command);
     return 1;
   }
-  if (readsNewerConfig(command, deps.args)) allowReadOnlyViewOfNewerConfig();
+  const endNewerConfigView = readsNewerConfig(command, deps.args) ? allowReadOnlyViewOfNewerConfig() : undefined;
   try {
     return await runner(deps);
   } catch (error) {
@@ -1209,6 +1209,8 @@ export async function dispatchCommand(head: CliHead, deps: CliDispatchDeps): Pro
     if ((error as { code?: unknown } | null)?.code !== "CONFIG_NEWER_VERSION") throw error;
     console.error(`❌ ${(error as Error).message}`);
     return 1;
+  } finally {
+    endNewerConfigView?.();
   }
 }
 

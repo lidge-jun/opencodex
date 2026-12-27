@@ -1,4 +1,5 @@
 import { rebaseAdoptedKeys } from "../../config/live-reconcile";
+import { throwNewerVersionRefusal } from "../../config/persisted-mutation";
 import { canonicalAutoReviewModelKey, carryModelCapabilityProbes, contextTierRecordConfigError, dropPatchedModelCapabilityProbes, mergeModelCapabilities, modelCapabilitiesConfigError } from "../../config/provider-validation";
 import { preserveOmittedLiveProviderFields } from "./provider-omitted-fields";
 import { carryUserReasoningLadders, markChangedEditorReasoningLadders } from "../../providers/user-reasoning-ladders";
@@ -604,6 +605,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
         },
       };
     });
+    throwNewerVersionRefusal(outcome);
     if (outcome.status === "unavailable") {
       const code = outcome.reason === "conflict" ? "provider_config_conflict" : "provider_config_unavailable";
       return jsonResponse({ error: "provider config changed before it could be saved", code }, 409);

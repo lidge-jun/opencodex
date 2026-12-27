@@ -1,5 +1,6 @@
 import { saveConfigPreservingClaudeCode } from "../../config";
 import { isConfigWriteRefusal } from "../../config/write-refusal";
+import { keepUnsavedEdits } from "../../config/live-undo";
 import { clearCodexAccountPin, pinnedCodexAccountId } from "../account-priority";
 import {
   POOL_KEY_CODEX,
@@ -208,6 +209,7 @@ export function persistRoutingSelection(config: OcxConfig): void {
   try { saveConfigPreservingClaudeCode(config); }
   catch (error) {
     if (!isConfigWriteRefusal(error)) throw error;
+    keepUnsavedEdits(config, [["activeCodexAccountId"], ["activeCodexAccountPinned"]]);
     if (!reportedUnsavedSelection) console.warn(`⚠️  The selected Codex account was not saved. ${error.message}`);
     reportedUnsavedSelection = true;
   }

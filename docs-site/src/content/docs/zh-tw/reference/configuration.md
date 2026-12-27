@@ -28,7 +28,9 @@ opencodex 把持久化設定存放在 `$OPENCODEX_HOME/config.json`，通常是
 
 由較新版本的 opencodex 寫入的檔案會以不同方式處理。目前版本不認識的設定會在 console 警告中依名稱列出，
 並在您修改其他內容時保留在檔案中。包含未知設定的區塊（例如 `metricsExport`）在更新之前可能會被讀取為未設定，
-而且對它的變更會被拒絕。要取代該區塊，請先用 `ocx config unset <name>` 將其移除。如果整個檔案使用
+而且對它的變更會被拒絕。如果某個 Codex 帳戶的 `egress` 包含未知設定，
+在您更新或移除該欄位之前，該帳戶不會送出任何請求。遙測選擇是例外：如果目前版本無法讀取它，下次儲存時會將其移除。
+要取代某個區塊，請先用 `ocx config unset <name>` 將其移除。如果整個檔案使用
 較新的格式（`openaiProviderTierVersion` 大於 2），opencodex 會拒絕啟動，顯示原因與路徑，並保持檔案不變。
 請更新 opencodex 後再使用該檔案。
 

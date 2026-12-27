@@ -23,7 +23,7 @@ function removeUnreadable(document: ConfigRecord, [key, row]: readonly PropertyK
  * readable beside a provider row that is not. Whether this machine is a connected client is not decided
  * here: `readClientConnectionState` reads that from the file and refuses a link it cannot verify.
  */
-function readableConfig(parsed: object, newer: NewerConfigVersion): OcxConfig | null {
+export function readableNewerConfig(parsed: object, newer: NewerConfigVersion): OcxConfig | null {
   const document = { ...structuredClone(parsed), [newer.field]: newer.supported } as ConfigRecord;
   ignoreUnknownConfigFields(document, () => {});
   for (;;) {
@@ -49,7 +49,7 @@ export function newerConfigView(parsed: object, newer: NewerConfigVersion, confi
     try { copy = structuredClone(live); } catch { copy = { ...live }; }
     return asNewerConfigView(copy, refusal);
   }
-  const readable = readOnlyViewOfNewerConfigAllowed() ? readableConfig(parsed, newer) : null;
+  const readable = readOnlyViewOfNewerConfigAllowed() ? readableNewerConfig(parsed, newer) : null;
   if (readable) return asNewerConfigView(readable, refusal);
   throw refusal;
 }
