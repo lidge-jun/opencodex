@@ -63,13 +63,13 @@ export function classifyRpcFrame(value: unknown): ClassifiedRpcFrame {
   };
 }
 
-export function initializeRequest(id: RpcId, clientVersion: string): Record<string, unknown> {
+export function initializeRequest(id: RpcId, clientVersion: string, experimentalApi = false): Record<string, unknown> {
   return {
     id,
     method: "initialize",
     params: {
       clientInfo: { name: "opencodex", title: "OpenCodex", version: clientVersion },
-      capabilities: { experimentalApi: false, requestAttestation: false },
+      capabilities: { experimentalApi, requestAttestation: false },
     },
   };
 }
@@ -177,6 +177,13 @@ export function extractDiscoveredSkillPaths(skillsListResult: unknown): string[]
   return out;
 }
 
+export interface DynamicToolSpec {
+  type: "function";
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
 export function threadStartRequest(
   id: RpcId,
   params: {
@@ -185,6 +192,7 @@ export function threadStartRequest(
     developerInstructions?: string;
     disabledMcpServers?: readonly string[];
     disabledSkillPaths?: readonly string[];
+    dynamicTools?: readonly DynamicToolSpec[];
   },
 ): Record<string, unknown> {
   const config: Record<string, unknown> = { ...CODEX_APP_SERVER_LOCKDOWN_CONFIG };
@@ -207,7 +215,14 @@ export function threadStartRequest(
       sandbox: "read-only",
       ephemeral: true,
       config,
-      ...(params.developerInstructions ? { developerInstructions: params.developerInstructions } : {}),
+      // Isolation requires both instruction fields and an explicit opt-out of default environments.
+      ...(params.dynamicTools ? {
+        isolatedDynamicTools: true,
+        dynamicTools: params.dynamicTools,
+        environments: [],
+        baseInstructions: "",
+        developerInstructions: params.developerInstructions ?? "",
+      } : params.developerInstructions ? { developerInstructions: params.developerInstructions } : {}),
     },
   };
 }
@@ -289,7 +304,7 @@ function finiteNonNeg(value: unknown): number | undefined {
 /** Extract `OcxUsage` from a `thread/tokenUsage/updated` notification payload. */
 export function parseTokenUsageNotification(params: unknown, threadId: string, turnId?: string): OcxUsage | undefined {
   if (!isRecord(params) || params.threadId !== threadId) return undefined;
-  if (turnId && typeof params.turnId === "string" && params.turnId !== turnId) return undefined;
+  if (turnId && params.turnId !== turnId) return undefined;
   const tokenUsage = isRecord(params.tokenUsage) ? params.tokenUsage : undefined;
   const bucket = isRecord(tokenUsage?.last) ? tokenUsage.last : isRecord(tokenUsage?.total) ? tokenUsage.total : undefined;
   if (!bucket) return undefined;
@@ -316,7 +331,7 @@ export function mapNotificationToAdapterEvent(
   turnId?: string,
 ): AdapterEvent | undefined {
   if (!isRecord(params) || params.threadId !== threadId) return undefined;
-  if (turnId && typeof params.turnId === "string" && params.turnId !== turnId) return undefined;
+  if (turnId && params.turnId !== turnId) return undefined;
   const delta = typeof params.delta === "string" ? params.delta : "";
   if (!delta) return undefined;
 
@@ -339,7 +354,7 @@ export function parseCompletedAgentMessage(
   turnId?: string,
 ): { itemId?: string; text: string } | undefined {
   if (!isRecord(params) || params.threadId !== threadId) return undefined;
-  if (turnId && typeof params.turnId === "string" && params.turnId !== turnId) return undefined;
+  if (turnId && params.turnId !== turnId) return undefined;
   const item = params.item;
   if (!isRecord(item) || item.type !== "agentMessage" || item.phase === "commentary") return undefined;
   if (typeof item.text !== "string" || !item.text) return undefined;

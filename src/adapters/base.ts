@@ -18,6 +18,8 @@ export interface IncomingMeta {
   completedToolBlocks?: boolean;
   translatorBudget: TranslatorBudget;
   abortSignal?: AbortSignal;
+  /** Settle custody of tool calls only when their response body ends or is cancelled. */
+  onToolResponse?: (ids: readonly string[], finish: (delivered: boolean) => void) => void;
   /** Lease acquired before the response is committed; the physical send transfers it to its body. */
   pacingSlot?: ProviderRequestSlot;
   /** Internal queued rebuild already owns the outer provider fetch admission. */

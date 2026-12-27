@@ -200,6 +200,7 @@ jobs:
           sparse-checkout: |
             .github/scripts
             MAINTAINERS.md
+            scripts/ci
 
       # Each step reports its own failure and none hides the next one, as when they were separate jobs.
       - name: Apply type label from PR title
@@ -876,6 +877,7 @@ jobs:
               ...failures,
               ...collectDeterministicHygieneFailures({
                 files: changedFiles,
+                filesTruncated,
                 labels: labelNames,
                 authorHasPushPermission:
                   !permissionLookupFailed &&

@@ -10,6 +10,7 @@ import { inspectPackageRuntimeLiveness, planUpdateRuntimeHandling, planStoppedRu
 import { decidePostStopUpdate, readStopSettlement, canRecoverServiceAfterStop, stopFailedWithProxyDown, stoppedProxyGuidance } from "../../src/update/stop-decision.mjs";
 import { dashboardStopMarker } from "../../src/update/update-failure-guidance.mjs";
 import { npmUpdateFailureGuidance } from "../../src/update/update-failure-guidance.mjs";
+import { mayLowerVersion } from "../../src/update/plain-downgrade-guard.mjs";
 import { prepareWorkerUpdateHome } from "../../src/update/job-update-home";
 import { createSupervisionLatch } from "../../src/service/desktop-supervision.mjs";
 import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate } from "../../src/update/tray-update-plan.mjs";
@@ -78,6 +79,7 @@ for (const platform of ["win32", "linux"] as const) {
           console: { log: (line: string) => logs.push(line), warn: (line: string) => logs.push(line), error: (line: string) => logs.push(line) },
           PKG: "@bitkyc08/opencodex", here: join(live, "bin"), dirname, join, resolve, fileURLToPath,
           currentPackageVersion: () => "1.0.0", updateTag: () => "latest",
+          mayLowerVersion,
           npmInvocation: (args: string[]) => ({ file: "fixture-npm", args }),
           spawnSync: (_bin: string, args: string[]) => args[0] === "view" ? { status: 0, stdout: "2.0.0\n" } : stage(args),
           checkRegistryPackageIntegrity: () => ({ ok: true, integrity: "sha512-fixture" }),

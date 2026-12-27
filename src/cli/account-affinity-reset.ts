@@ -1,5 +1,6 @@
 import { isAnthropicOAuthInstance } from "../providers/anthropic-instance";
 import { apiJson, LINK_HOME_BASE, resolveBaseUrl, type AccountDeps } from "./account-api";
+import { accountUsage } from "./account-usage";
 
 /** Provider-only recovery remains available after the last account was removed. */
 export async function cmdResetAffinity(args: string[], deps: AccountDeps): Promise<number> {
@@ -12,7 +13,7 @@ export async function cmdResetAffinity(args: string[], deps: AccountDeps): Promi
     return exit;
   };
   if (positional.length !== 1 || !isAnthropicOAuthInstance(provider) || args.filter(arg => arg === "--json").length > 1) {
-    return fail("invalid_arguments", "Usage: ocx account reset-affinity <anthropic|anthropic2> [--json]");
+    return accountUsage("reset-affinity", args, "Usage: ocx account reset-affinity <anthropic|anthropic2> [--json]")(undefined, { retryable: false });
   }
   if (!deps.baseUrl || deps.baseUrl === LINK_HOME_BASE) {
     const refusal = (await import("./link-child")).linkChildProviderChangeRefusal("ocx account reset-affinity");

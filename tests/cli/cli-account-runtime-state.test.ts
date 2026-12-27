@@ -1,0 +1,242 @@
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { cmdAccount } from "../../src/cli/account";
+import { reserveRelogin } from "../../src/adapters/agy-acp/relogin";
+import { cmdAgyStatus } from "../../src/cli/account-agy-status";
+import { LINK_HOME_BASE, type AccountDeps } from "../../src/cli/account-api";
+import { repoPath } from "../helpers/repo-root";
+import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
+import { createTempHome, type TempHome } from "../helpers/temp-home";
+
+let home: TempHome;
+let stdout: ReturnType<typeof spyOn>, stderr: ReturnType<typeof spyOn>;
+beforeEach(() => {
+  home = createTempHome("ocx-account-state-");
+  stdout = spyOn(console, "log").mockImplementation(() => {});
+  stderr = spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => { stdout.mockRestore(); stderr.mockRestore(); home.remove(); });
+const printed = () => stdout.mock.calls.map(call => String(call[0])).join("\n");
+const errors = () => stderr.mock.calls.map(call => String(call[0])).join("\n");
+
+function runtime(reply: (key: string, body: unknown) => { status?: number; json: unknown }) {
+  const calls: Array<{ key: string; body?: unknown }> = [];
+  const deps: AccountDeps = {
+    baseUrl: "http://127.0.0.1:1",
+    fetchImpl: (async (input, init) => {
+      const url = new URL(String(input));
+      const key = `${init?.method ?? "GET"} ${url.pathname}${url.search}`;
+      const body = init?.body ? JSON.parse(String(init.body)) as unknown : undefined;
+      calls.push({ key, ...(body === undefined ? {} : { body }) });
+      const { status = 200, json } = reply(key, body);
+      return Response.json(json, { status });
+    }) as typeof fetch,
+  };
+  return { calls, deps };
+}
+
+describe("ocx account quota", () => {
+  const quotas = {
+    __main__: { shortPercent: 4, shortResetAt: 2_000_000_100, weeklyPercent: 61, updatedAt: 1_800_000_000_000 },
+    "removed\u001b[31m": { monthlyPercent: 12, customWindows: [{ label: "Spark", percent: 9 }], updatedAt: 1_800_000_000_000 },
+  };
+
+  test("prints one row per stored reading, escaped, from one GET", async () => {
+    const f = runtime(() => ({ json: { quotas } }));
+    expect(await cmdAccount(["quota"], f.deps)).toBe(0);
+    expect(f.calls).toEqual([{ key: "GET /api/codex-auth/quota" }]);
+    expect(printed()).toMatch(/^main +4% \(resets 2033-05-18T03:35:00\.000Z\) +61% +- +- +2027-01-15T08:00:00\.000Z$/m);
+    expect(printed()).toContain("Spark 9%");
+    expect(printed()).not.toContain("\u001b");
+  });
+
+  test("--json is the stored snapshot, and an empty or malformed one is said plainly", async () => {
+    expect(await cmdAccount(["quota", "openai", "--json"], runtime(() => ({ json: { quotas } })).deps)).toBe(0);
+    expect(JSON.parse(printed())).toEqual({ quotas });
+    stdout.mockClear();
+    expect(await cmdAccount(["quota"], runtime(() => ({ json: { quotas: {} } })).deps)).toBe(0);
+    expect(printed()).toContain("no stored quota readings");
+    expect(await cmdAccount(["quota"], runtime(() => ({ json: { quotas: [] } })).deps)).toBe(1);
+  });
+});
+
+describe("ocx account failover", () => {
+  const proxy = (start: number, apply = true) => {
+    let value = start;
+    return runtime((key, body) => {
+      if (key.startsWith("PUT")) { if (apply) value = (body as { threshold: number }).threshold; return { json: { ok: true } }; }
+      return { json: { upstreamFailoverThreshold: value } };
+    });
+  };
+
+  test("a write is confirmed by reading the running value back", async () => {
+    const f = proxy(3);
+    expect(await cmdAccount(["failover", "openai", "5", "--json"], f.deps)).toBe(0);
+    expect(f.calls).toEqual([{ key: "PUT /api/codex-auth/failover", body: { threshold: 5 } }, { key: "GET /api/codex-auth/active" }]);
+    expect(JSON.parse(printed())).toEqual({ ok: true, provider: "openai", upstreamFailoverThreshold: 5, enabled: true });
+  });
+
+  test("a read sends no write, and 0 reads as off", async () => {
+    const f = proxy(0);
+    expect(await cmdAccount(["failover", "openai"], f.deps)).toBe(0);
+    expect(f.calls).toEqual([{ key: "GET /api/codex-auth/active" }]);
+    expect(printed()).toBe("openai: failover after transient failures is off");
+  });
+
+  test("a value the proxy did not take is a failure", async () => {
+    expect(await cmdAccount(["failover", "openai", "5"], proxy(3, false).deps)).toBe(1);
+    expect(errors()).toContain("reports failover threshold 3 after saving 5");
+    expect(printed()).toBe("");
+  });
+});
+
+describe("ocx account agy status and list", () => {
+  const report = {
+    names: ["default", "account-2", "account-3"], selected: "default", provider: "antigravity-acp", strategy: "sticky-cache", current: ["account-2"],
+    accounts: [
+      { name: "default", cooldownUntil: 1_800_000_000_000, quota: { status: "ok", stale: true, accountLabel: "p***n@example.test", planLabel: "Google AI Pro", groups: [
+        { id: "gemini", name: "Gemini", buckets: [{ id: "g", window: "5h", remainingFraction: 0, resetAt: 1_800_000_000_000 }, { id: "w", window: "weekly", remainingFraction: 0.615 }] }] } },
+      { name: "account-2", relogin: "running", quota: { status: "needs_login", planLabel: "Pay-as-you-go", groups: [] } },
+      { name: "account-3", relogin: "failed", checking: true, quota: { status: "unavailable", detail: "checking", groups: [] } },
+    ],
+  };
+
+  test.each([["agy"], ["agy", "status"], ["agy", "list"]])("%s %s shows strategy, use, cooldown and quota", async (...args) => {
+    const f = runtime(() => ({ json: report }));
+    expect(await cmdAccount(args.filter(Boolean), f.deps)).toBe(0);
+    expect(f.calls).toEqual([{ key: "GET /api/antigravity-acp/accounts" }]);
+    expect(printed()).toContain("antigravity-acp: strategy sticky-cache, in use account-2");
+    expect(printed()).toMatch(/^default +p\*\*\*n@example\.test \(Google AI Pro\) +selected, cooldown until 2027-01-15T08:00:00\.000Z +Gemini: 5h 0% left \(resets 2027-01-15T08:00:00\.000Z\), weekly 62% left \[old reading\]$/m);
+    expect(printed()).toMatch(/^account-2 +Pay-as-you-go +in-use, signing in +sign-in needed$/m);
+    expect(printed()).toMatch(/^account-3 +- +sign-in not finished +checking$/m);
+  });
+
+  test("options reach the route and --json is the report", async () => {
+    const f = runtime(() => ({ json: report }));
+    expect(await cmdAccount(["agy", "status", "--provider", "agy work", "--refresh", "--json"], f.deps)).toBe(0);
+    expect(f.calls).toEqual([{ key: "GET /api/antigravity-acp/accounts?provider=agy+work&refresh=1" }]);
+    expect(JSON.parse(printed())).toEqual(report);
+  });
+
+  test.each([[403, "local_only", 1, "machine that runs the proxy"], [404, "unknown_provider", 4, "no Antigravity CLI provider"], [400, "posix_required", 1, "macOS or Linux"]] as const)(
+    "refusal %i %s is explained", async (status, error, code, text) => {
+      expect(await cmdAccount(["agy", "status"], runtime(() => ({ status, json: { error } })).deps)).toBe(code);
+      expect(errors()).toContain(text);
+    });
+
+  test("without a proxy, list prints local names and says what is missing, while status fails", async () => {
+    // Port 1 keeps discovery away from a proxy that happens to run on the developer's machine.
+    writeFileSync(home.path("config.json"), JSON.stringify({ port: 1, defaultProvider: "openai", providers: {} }));
+    const local = () => ({ names: ["default", "account-2", "account-3"], selected: "account-2", signedOut: ["account-2", "account-3"] });
+    const network = spyOn(globalThis, "fetch").mockImplementation(async () => { throw new Error("Network denied"); });
+    try {
+      expect(await cmdAgyStatus([], {}, () => 2, local)).toBe(0);
+      expect(printed()).toBe("default\naccount-2 (selected) (signed out)\naccount-3 (signed out)");
+      expect(errors()).toContain("No proxy is running");
+      stdout.mockClear();
+      expect(await cmdAgyStatus(["--json"], {}, () => 2, local)).toBe(0);
+      expect(JSON.parse(printed())).toEqual({ source: "local", ...local() });
+      expect(await cmdAgyStatus([], {}, () => 2)).toBe(1);
+      expect(await cmdAgyStatus(["--refresh"], {}, () => 2, local)).toBe(1);
+    } finally { network.mockRestore(); }
+  });
+
+  test("a listener that does not serve the route leaves list its local names and fails status", async () => {
+    const local = () => ({ names: ["default"], selected: "default", signedOut: [] });
+    const client = () => runtime(() => ({ status: 404, json: { error: "not_found", method: "GET", path: "/api/antigravity-acp/accounts" } })).deps;
+    expect(await cmdAgyStatus([], client(), () => 2, local)).toBe(0);
+    expect(printed()).toBe("default (selected)");
+    expect(errors()).toContain("does not serve Antigravity CLI accounts");
+    expect(await cmdAgyStatus([], client(), () => 2)).toBe(1);
+    const remote = () => runtime(() => ({ status: 403, json: { error: "local_only" } })).deps;
+    stdout.mockClear();
+    expect(await cmdAgyStatus([], remote(), () => 2, local)).toBe(0);
+    expect(printed()).toBe("default (selected)");
+    expect(await cmdAgyStatus([], remote(), () => 2)).toBe(1);
+    const link = { baseUrl: LINK_HOME_BASE, fetchImpl: (async () => { throw new Error("must not be called"); }) as unknown as typeof fetch };
+    expect(await cmdAgyStatus([], link, () => 2, local)).toBe(0);
+    expect(errors()).toContain("over Remote Link");
+  });
+
+  test.skipIf(process.platform === "win32")("a taken label exits 5, a missing one 4, and an interrupted removal is finished", async () => {
+    const profiles = join(home.root, ".gemini", "opencodex-acp-profiles");
+    const token = join(profiles, "work", "antigravity-cli");
+    mkdirSync(token, { recursive: true, mode: 0o700 });
+    for (const dir of [profiles, join(profiles, "work"), token]) chmodSync(dir, 0o700);
+    writeFileSync(join(token, "antigravity-oauth-token"), "fixture", { mode: 0o600 });
+    mkdirSync(join(profiles, ".removing-old"), { mode: 0o700 });
+    const account = JSON.stringify(pathToFileURL(repoPath("src", "cli", "account.ts")).href);
+    const run = async (...args: string[]) => {
+      const script = `import {cmdAccount} from ${account}; process.exitCode = await cmdAccount(["agy", ...${JSON.stringify(args)}]);`;
+      const child = Bun.spawn([process.execPath, "--eval", script], { cwd: home.root, stdin: "ignore", stdout: "pipe", stderr: "pipe",
+        env: { ...process.env, HOME: home.root, OPENCODEX_HOME: home.configDir } });
+      const [out, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+      return { out, code };
+    };
+    writeFileSync(home.path("config.json"), JSON.stringify({ port: 1, defaultProvider: "openai", providers: {} }));
+    mkdirSync(join(profiles, "unfinished"), { mode: 0o700 });
+    for (const dir of ["signed-out", "signed-out/antigravity-cli"]) mkdirSync(join(profiles, dir), { mode: 0o700 });
+    expect((await run("add", "work")).code).toBe(5);
+    expect((await run("add", "unfinished")).code).toBe(5);
+    expect((await run("add", "signed-out")).code).toBe(5);
+    expect(await run("list")).toEqual({ out: "default (selected)\nsigned-out (signed out)\nwork\n", code: 0 });
+    // Only a signed-in account can be selected. Signing in again and removal need one that exists.
+    expect((await run("use", "signed-out")).code).toBe(4);
+    for (const action of ["use", "login", "remove"]) expect((await run(action, "gone")).code).toBe(4);
+    // An existing account gets as far as the terminal check.
+    expect((await run("login", "signed-out")).code).toBe(1);
+    expect(await reserveRelogin("work", home.configDir, profiles)).toBeString();
+    expect((await run("login", "work")).code).toBe(5);
+    expect((await run("remove", "signed-out")).code).toBe(0);
+    expect(await run("remove", "old")).toEqual({ out: "Removed old from Antigravity ACP accounts.\n", code: 0 });
+    expect(existsSync(join(profiles, ".removing-old"))).toBe(false);
+    // A killed sign-in whose account directory is gone may have left a credential behind its ticket.
+    const ticket = "11111111-1111-4111-8111-111111111111";
+    mkdirSync(join(profiles, ".login-" + ticket), { mode: 0o700 });
+    writeFileSync(join(profiles, ".relogin-old"), JSON.stringify({ id: ticket }), { mode: 0o600 });
+    expect((await run("remove", "old")).code).toBe(0);
+    expect(existsSync(join(profiles, ".login-" + ticket))).toBe(false);
+    expect((await run("remove", "old")).code).toBe(4);
+    expect((await run("remove", "work")).code).toBe(0);
+  }, SPAWN_BUDGET_MS);
+});
+
+describe("ocx account main without a label", () => {
+  const profile = (label: string) => ({ id: "11111111-1111-4111-8111-111111111111", label, identityHint: "account-12345678", state: "active", email: "p***n@example.test" });
+
+  test.each([[[]], [[""]], [["  "]]])("register %j sends no label and prints the one the proxy chose", async operand => {
+    const f = runtime(() => ({ json: { effectiveCodexHome: "/codex", profile: profile("account-1") } }));
+    expect(await cmdAccount(["main", "register", ...operand], f.deps)).toBe(0);
+    expect(f.calls).toEqual([{ key: "POST /api/native-main-profiles/register", body: {} }]);
+    expect(printed()).toBe("Registered 'account-1' (p***n@example.test) for /codex.");
+  });
+
+  test("add starts the login at once and sends no label", async () => {
+    const f = runtime(key => key.endsWith("/finish") ? { json: { effectiveCodexHome: "/codex", profile: profile("account-2") } }
+      : { json: { stageId: "s", writerToken: "w", stagingCodexHome: home.root, leaseExpiresAt: Date.now() + 3_600_000, heartbeatIntervalMs: 60_000 } });
+    let logins = 0;
+    expect(await cmdAccount(["main", "add"], { ...f.deps, runCodexLoginImpl: async () => { logins++; return 0; } })).toBe(0);
+    expect(logins).toBe(1);
+    expect(f.calls.find(call => call.key.endsWith("/finish"))?.body).toEqual({ stageId: "s", writerToken: "w" });
+    expect(printed()).toBe("Added encrypted native profile 'account-2' (p***n@example.test) for /codex.");
+  });
+
+  test("a failed login exits 1 whatever code the Codex CLI used", async () => {
+    const f = runtime(() => ({ json: { stageId: "s", writerToken: "w", stagingCodexHome: home.root, leaseExpiresAt: Date.now() + 3_600_000, heartbeatIntervalMs: 60_000 } }));
+    for (const code of [2, 4, 5]) {
+      expect(await cmdAccount(["main", "add"], { ...f.deps, runCodexLoginImpl: async () => code })).toBe(1);
+      expect(errors()).toContain(`(exit ${code})`);
+    }
+  });
+
+  test("list shows the address, and a dash when the proxy has none", async () => {
+    const { email: _email, ...hidden } = profile("work");
+    const f = runtime(() => ({ json: { effectiveCodexHome: "/codex", activeProfileId: null, profiles: [profile("account-1"), hidden] } }));
+    expect(await cmdAccount(["main", "list"], f.deps)).toBe(0);
+    expect(printed()).toMatch(/^ +LABEL +EMAIL +PROFILE ID +IDENTITY$/m);
+    expect(printed()).toMatch(/account-1 +p\*\*\*n@example\.test +11111111/);
+    expect(printed()).toMatch(/work +- +11111111/);
+  });
+});

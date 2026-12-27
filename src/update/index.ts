@@ -20,6 +20,7 @@ import { unprivilegedOwnershipMutationEnvironment } from "../service/ownership-m
 import { withUpdateOwnershipLease, readUpdateRuntimeTarget } from "./ownership-transaction";
 import { createUpdateServiceHomePolicy, parseUpdateWorkerHome, UPDATE_PACKAGE_ONLY_EXIT_CODE } from "./service-home-policy.mjs";
 import { npmInvocation } from "./npm-invocation.mjs";
+import { mayLowerVersion } from "./plain-downgrade-guard.mjs";
 import { probeInstallDirectoryWritable } from "./install-dir-access.mjs";
 import { detectWindowsPathShadowing } from "./windows-path-shadow.mjs";
 import { pnpmInvocation, pnpmInvocationForPath, resolvePnpmCommands } from "./pnpm-invocation.mjs";
@@ -547,6 +548,12 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
     console.log(`Already on the latest ${tag} version (v${latest}).`);
     if (child) process.exitCode = 1;
     return;
+  }
+  // An orchestrated child was planned with this guard; a plain update asks it here, before anything stops.
+  if (!child && mayLowerVersion(current, latest)) {
+    const guard = (await import("./home-downgrade-probe-entry")).readPlainDowngradeGuard(current, latest);
+    if (guard.notice) console.error(guard.notice);
+    if (guard.blocked) { process.exitCode = 1; return; }
   }
 
   // Pre-flight integrity metadata check — runs BEFORE the proxy is stopped so an

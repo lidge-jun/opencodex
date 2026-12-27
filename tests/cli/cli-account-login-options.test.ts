@@ -61,9 +61,10 @@ describe("account argument redaction", () => {
       test(`${target.join(" ")} redacts leftover ${option} values`, async () => {
         const f = fixture();
         for (const args of [[`${option}=${SECRET}`], [option, SECRET], [option, `--${SECRET}`], [option, "--", SECRET]]) {
-          error.mockClear();
-          expect(await cmdAccount([...target, ...args, "--json"], { ...f.deps, baseUrl: "http://127.0.0.1:32100" })).toBe(1);
-          const printed = JSON.stringify(error.mock.calls);
+          error.mockClear(); log.mockClear();
+          expect(await cmdAccount([...target, ...args, "--json"], { ...f.deps, baseUrl: "http://127.0.0.1:32100" })).toBe(2);
+          expect(error).not.toHaveBeenCalled();
+          const printed = output().error;
           expect(printed).toContain(option);
           expect(printed).toContain("<redacted>");
           expect(printed).not.toContain(SECRET);
@@ -83,7 +84,7 @@ describe("account argument redaction", () => {
     test(`${args.join(" ")} never prints a credential operand`, async () => {
       const f = fixture();
       error.mockClear();
-      expect(await cmdAccount([...args, "--json"], { ...f.deps, baseUrl: "http://127.0.0.1:32100" })).toBe(1);
+      expect(await cmdAccount([...args, "--json"], { ...f.deps, baseUrl: "http://127.0.0.1:32100" })).toBe(2);
       expect(JSON.stringify(error.mock.calls)).not.toContain(SECRET);
       expect(f.calls).toEqual([]);
     });
@@ -162,7 +163,7 @@ describe("login flow-specific options", () => {
     const f = fixture();
     expect(await handleAccountAuthCommand("login", ["xai", "--device", "--json"], f.deps)).toBe(2);
     expect(f.probes()).toBe(0); expect(f.calls).toEqual([]); expect(f.reads()).toBe(0);
-    expect(JSON.stringify(error.mock.calls)).toContain("--no-wait");
+    expect(error).not.toHaveBeenCalled(); expect(output()).toMatchObject({ ok: false, code: "invalid_arguments", error: expect.stringContaining("--no-wait") });
   });
   for (const flags of [["--no-wait"], ["--no-wait", "--json"], []]) test(`xAI rejects an old proxy handoff ${flags.join(" ")}`, async () => {
     const f = fixture([{ url: "https://example.test/callback", instructions: "callback" }, { ok: true }]);
@@ -298,7 +299,8 @@ describe("login flow-specific options", () => {
 describe("login terminal and code boundaries", () => {
   for (const state of ["done", "failed", "expired", "cancelled"]) test(`Kiro terminal ${state} preserves flow and does not restart`, async () => {
     const f = fixture([{ flowId: "flow-k", method: "github", state: "pending" }, { flowId: "flow-k", method: "github", state, warning: "duplicate_profile_arn", deviceCode: SECRET, error: SECRET }]);
-    expect(await handleAccountAuthCommand("login", ["kiro", "--method", "github", "--json"], f.deps)).toBe(state === "done" ? 0 : 2);
+    expect(await handleAccountAuthCommand("login", ["kiro", "--method", "github", "--json"], f.deps)).toBe(state === "done" ? 0 : 1);
+    if (state !== "done") expect(JSON.stringify(error.mock.calls)).toContain(`Kiro device login ${state}`);
     expect(f.calls).toHaveLength(2); expect(f.probes()).toBe(1);
     expect(f.calls[1]).toEqual({ url: "http://127.0.0.1:32001/api/oauth/status?provider=kiro&flowId=flow-k", method: "GET", redirect: "error" });
     if (state === "done") expect(output()).toEqual({ flowId: "flow-k", method: "github", state, warning: "duplicate_profile_arn" });
@@ -414,7 +416,7 @@ describe("xAI device CLI subprocess contract", () => {
         const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
         expect(stdout + stderr).not.toContain(SECRET);
         if (scenario === "reject") {
-          expect(code).toBe(2); expect(stdout).toBe(""); expect(stderr).toContain("--no-wait"); expect(calls).toEqual([]);
+          expect(code).toBe(2); expect(JSON.parse(stdout).error).toContain("--no-wait"); expect(stderr).toBe(""); expect(calls).toEqual([]);
         } else if (scenario === "no-wait") {
           expect(code).toBe(0); expect(JSON.parse(stdout)).toMatchObject({ flowId: handoff.flowId, url: handoff.url, deviceCode: handoff.deviceCode, instructions: handoff.instructions });
           expect(calls).toEqual(["POST /api/oauth/login"]);
@@ -440,8 +442,8 @@ describe("Google Antigravity login acknowledgement", () => {
     expect(f.calls).toHaveLength(0); expect(f.probes()).toBe(0); expect(f.reads()).toBe(0);
     const printed = JSON.stringify(error.mock.calls);
     expect(printed).toContain("This service has been disabled in this account for violation of Terms of Service.");
-    expect(printed).toContain("antigravity_risk_not_acknowledged");
-    expect(printed).toContain("--accept-antigravity-risk");
+    expect(output().error).toContain("antigravity_risk_not_acknowledged");
+    expect(output().error).toContain("--accept-antigravity-risk");
   });
 
   test("the explicit flag still prints the warning and sends the acknowledgement for login and reauth", async () => {
@@ -474,10 +476,10 @@ describe("Google Antigravity login acknowledgement", () => {
     for (const [args, stdin] of [[["--accept-antigravity-risk"], undefined], [[], tty("y\n")]] as const) {
       const f = fixture([START]);
       const deps = { ...f.deps, antigravityRisk: { agentDriven: () => true, promptVisible: () => true }, ...(stdin ? { stdinImpl: stdin } : {}) };
-      error.mockClear();
+      log.mockClear();
       expect(await handleAccountAuthCommand("login", ["google-antigravity", ...args, "--no-wait", "--json"], deps)).toBe(2);
       expect(f.calls).toHaveLength(0);
-      expect(JSON.stringify(error.mock.calls)).toContain("coding agent or CI runner");
+      expect(output().error).toContain("coding agent or CI runner");
     }
   });
 
@@ -486,7 +488,7 @@ describe("Google Antigravity login acknowledgement", () => {
     const deps = { ...f.deps, antigravityRisk: { agentDriven: () => false, promptVisible: () => false }, stdinImpl: tty("y\n") };
     expect(await handleAccountAuthCommand("login", ["google-antigravity", "--no-wait", "--json"], deps)).toBe(2);
     expect(f.calls).toHaveLength(0);
-    expect(JSON.stringify(error.mock.calls)).toContain("no interactive terminal");
+    expect(output().error).toContain("no interactive terminal");
   });
 
   test("the flag is refused for other providers, and other providers never prompt", async () => {
@@ -520,7 +522,7 @@ describe("Google Antigravity import acknowledgement", () => {
       // --stdin: the document owns stdin, so nothing can answer a prompt; only the flag accepts.
       const piped = fixture([IMPORTED]);
       const pipedStdin = input(DOCUMENT, false);
-      expect(await cmdAccount(importArgs("--stdin"), { ...piped.deps, baseUrl: "http://127.0.0.1:32100", stdinImpl: pipedStdin })).toBe(1);
+      expect(await cmdAccount(importArgs("--stdin"), { ...piped.deps, baseUrl: "http://127.0.0.1:32100", stdinImpl: pipedStdin })).toBe(2);
       expect(piped.calls).toHaveLength(0);
       expect(pipedStdin.readableEnded).toBe(false);
       const refusal = JSON.stringify(error.mock.calls);
@@ -531,7 +533,7 @@ describe("Google Antigravity import acknowledgement", () => {
       // --file on a terminal asks; only y proceeds, and the request carries the acknowledgement.
       const declined = fixture([IMPORTED]);
       error.mockClear();
-      expect(await cmdAccount(importArgs("--file", path), { ...declined.deps, baseUrl: "http://127.0.0.1:32100", stdinImpl: input("n\n", true) })).toBe(1);
+      expect(await cmdAccount(importArgs("--file", path), { ...declined.deps, baseUrl: "http://127.0.0.1:32100", stdinImpl: input("n\n", true) })).toBe(2);
       expect(declined.calls).toHaveLength(0);
       expect(JSON.stringify(error.mock.calls)).toContain("the risk was not accepted");
 
@@ -545,7 +547,7 @@ describe("Google Antigravity import acknowledgement", () => {
       const agent = fixture([IMPORTED]);
       error.mockClear();
       const agentDeps = { ...agent.deps, baseUrl: "http://127.0.0.1:32100", antigravityRisk: { agentDriven: () => true } };
-      expect(await cmdAccount(importArgs("--accept-antigravity-risk", "--file", path), agentDeps)).toBe(1);
+      expect(await cmdAccount(importArgs("--accept-antigravity-risk", "--file", path), agentDeps)).toBe(2);
       expect(agent.calls).toHaveLength(0);
       expect(JSON.stringify(error.mock.calls)).toContain("coding agent or CI runner");
     } finally {

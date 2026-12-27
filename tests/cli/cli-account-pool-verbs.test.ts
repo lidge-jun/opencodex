@@ -93,7 +93,7 @@ describe("ocx account reset-affinity", () => {
     const calls: Captured[] = [];
     const out = capture();
     try {
-      expect(await cmdAccount(["reset-affinity", ...args, "--json"], deps(() => ({ json: {} }), calls))).toBe(1);
+      expect(await cmdAccount(["reset-affinity", ...args, "--json"], deps(() => ({ json: {} }), calls))).toBe(2);
       expect(calls).toHaveLength(0);
       expect(JSON.parse(out.lines.join(""))).toMatchObject({ ok: false, code: "invalid_arguments" });
     } finally { out.restore(); }
@@ -113,7 +113,7 @@ describe("ocx account pause / resume", () => {
       }) as typeof fetch,
     };
     try {
-      expect(await cmdPause(["anthropic", "reserve"], d, true)).toBe(1);
+      expect(await cmdPause(["anthropic", "reserve"], d, true)).toBe(2);
       expect(writes).toEqual([]);
       expect(await cmdPause(["anthropic", "a"], d, true)).toBe(0);
       expect(writes).toEqual([{ provider: "anthropic", accountId: "a", paused: true }]);
@@ -287,7 +287,7 @@ describe("ocx account clear-cooldown", () => {
         fetchImpl: (async () => { calls.push({ method: "GET", path: "unexpected", body: undefined }); return Response.json({}); }) as typeof fetch,
       });
     } finally { out.restore(); }
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(calls).toHaveLength(0);
     expect(out.errors.join("\n")).toContain("no operator-clearable account cooldown");
   });
@@ -698,7 +698,7 @@ describe("ocx account routes anthropic", () => {
       expect(calls[1]?.body).toEqual({ provider: "anthropic", routes });
       expect(calls[2]?.body).toEqual({ provider: "anthropic", routes: null });
       writeFileSync(file, "not-json");
-      expect(await cmdRoutes(["anthropic", "--file", file], d)).toBe(1);
+      expect(await cmdRoutes(["anthropic", "--file", file], d)).toBe(2);
       expect(calls).toHaveLength(3);
       // PowerShell 5.1 and Notepad save "UTF-8" with a byte-order mark.
       writeFileSync(file, `\uFEFF${JSON.stringify(routes)}`);

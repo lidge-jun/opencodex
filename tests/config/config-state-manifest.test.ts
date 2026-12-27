@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { CODEX_COORDINATOR_SCHEMA_VERSION } from "../../src/codex/transition-state";
+import { PENDING_OPERATION_VERSION } from "../../src/integrations/journal";
 import { LAB_SQLITE_SCHEMA_VERSION } from "../../src/lab/projection/schema";
 import { acquireSpendLedgerOwner } from "../../src/lib/spend-ledger-owner";
 import { RESPONSE_SPILL_VERSION } from "../../src/responses/spill-store";
@@ -83,6 +84,9 @@ describe("state store table", () => {
     expect(formats["codex-coordinator"]).toBe(CODEX_COORDINATOR_SCHEMA_VERSION);
     expect(formats["responses-state-delta"]).toBe(DELTA_JOURNAL_VERSION);
     expect(formats["responses-state-spill"]).toBe(RESPONSE_SPILL_VERSION);
+    for (const id of ["integration-pending", "aside-profile-pending", "hermes-profile-pending"]) {
+      expect(formats[id], id).toBe(PENDING_OPERATION_VERSION);
+    }
   });
 });
 

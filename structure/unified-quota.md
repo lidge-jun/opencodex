@@ -12,7 +12,8 @@ and `agy-acp` stays distinct from `google-antigravity`).
 - Codex OAuth accounts and windows (`listCodexAuthAccountsSnapshot` / `StoredAccountQuota`);
 - held provider quota reports (`heldProviderQuotaReports` + `refreshHeldClaudeCliReports`, or
   explicit active refresh only when `refresh=1` is requested outside a passive read);
-- cached per-account OAuth quotas and Claude CLI usage admission state;
+- cached per-account OAuth quotas and Claude CLI usage admission state, plus one row per named
+  Claude CLI profile whose saved reading matches the account its files name;
 - passive API-key response-header limits (`listPassiveKeyLimits`);
 - server-side Meta Muse 429 rate-limit observations (`src/providers/quota-unified/muse-observation.ts`),
   which read the in-memory request log by request start time (`timestamp`) for the active enabled

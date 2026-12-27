@@ -756,9 +756,9 @@ describe("headless GUI parity CLI", () => {
     const runtime = fakeRuntime(() => ({ accounts: [{ id: "acct1", alias: "work" }, { id: "acct2", alias: "Work" }] }));
     const errors = spyOn(console, "error").mockImplementation(() => {});
     try {
-      expect(await cmdAccount(["probe", "anthropic"], runtime.deps)).toBe(1);
+      expect(await cmdAccount(["probe", "anthropic"], runtime.deps)).toBe(2);
       expect(runtime.requests).toEqual([]);
-      expect(await cmdAccount(["probe", "google-antigravity", "work"], runtime.deps)).toBe(1);
+      expect(await cmdAccount(["probe", "google-antigravity", "work"], runtime.deps)).toBe(2);
       expect(runtime.requests.map(request => request.method)).toEqual(["GET"]);
     } finally { errors.mockRestore(); }
   });

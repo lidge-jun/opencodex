@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, saveConfig } from "../../src/config";
 import { startServer } from "../../src/server";
-import { resetApiKeyBudgetRuntime } from "../../src/server/api-key-budgets/runtime";
+import { apiKeyBudgetStatuses, resetApiKeyBudgetRuntime, waitForApiKeyBudgetImportForTests } from "../../src/server/api-key-budgets/runtime";
 import { clearRequestLogsForTests, getRequestLogEntries } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -264,6 +264,9 @@ describe("Gemini-compatible inbound routes", () => {
       budgets: [{ id: "b1", metric: "requests", limit: 1, period: "total", model: "fx/m2" }] }];
     saveConfig(fixture);
     try {
+      // The first budget read imports this file's earlier usage. Admission fails closed until it finishes.
+      apiKeyBudgetStatuses(fixture.apiKeys[0]);
+      await waitForApiKeyBudgetImportForTests();
       await withServer(async base => {
         const headers = { "x-goog-api-key": key };
         const spent = await post(base, "/v1beta/models/fx/m2:generateContent", request(), headers);

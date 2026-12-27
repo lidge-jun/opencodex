@@ -158,8 +158,8 @@ describe("account discovery follows actual family-specific workflows", () => {
     expect(await cmdNativeMainAccount(["switch", "profile", "--json"], deps)).not.toBe(0);
     expect(await cmdNativeMainAccount(["recover", "--rollback", "--json"], deps)).not.toBe(0);
     expect(await cmdNativeMainAccount(["add", "profile", "--json"], deps)).not.toBe(0);
-    expect(await cmdNativeMainAccount(["register"], deps)).not.toBe(0);
-    expect(capability("account main register").usage).toBe("ocx account main register <label> [--json]");
+    expect(await cmdNativeMainAccount(["register", "--bogus"], deps)).not.toBe(0);
+    expect(capability("account main register").usage).toBe("ocx account main register [label] [--json]");
     expect(calls).toEqual([]);
   });
 

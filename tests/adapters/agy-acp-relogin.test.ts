@@ -399,7 +399,8 @@ describe.skipIf(process.platform === "win32")("re-login of an existing agy label
     const refused = (await reserveRelogin("work", config, accounts))!;
     expect(await login("work", send => send("ok\n"), refused)).toMatchObject({ output: expect.stringContaining("require agy 1.5.18") });
     expect(activeRelogin("work", accounts)).toBeUndefined();
-    expect(await login("../work", send => send("ok\n"))).toMatchObject({ output: expect.stringContaining("Unknown Antigravity account") });
+    expect(await login("../work", send => send("ok\n"))).toMatchObject({ code: 2, output: expect.stringContaining("Use a lowercase account label") });
+    expect(await login("gone", send => send("ok\n"))).toMatchObject({ code: 4, output: expect.stringContaining("Unknown Antigravity account") });
     const calls = readFileSync(log, "utf8").trim().split("\n");
     expect(calls[0]).toMatch(/^acp --login --gemini-dir \S*\.login-\S+ --app-data-dir antigravity-cli force=true$/);
     expect(calls.at(-1)).toBe("acp --login force=");
