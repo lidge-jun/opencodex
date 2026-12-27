@@ -1,7 +1,9 @@
 import { closeSync, constants as fsConstants, existsSync, fstatSync, openSync, readSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { atomicWriteFile, getConfigDir } from "../config";
+import { atomicWriteFileAsync, getConfigDir } from "../config";
 import { withConfigDirHardeningSettled } from "../config/paths";
+import { trackBackgroundWork } from "../lib/background-work";
+import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { validResetAtToMs, type StoredAccountQuota } from "./quota-types";
 import type { CodexQuotaHistory } from "./quota-history";
 import { RESET_AT_FIELDS, withoutInvalidResetTimes, withoutRetiredCodexQuota } from "./quota-parse";
@@ -31,8 +33,10 @@ type QuotaDiskFile = {
 let diskHydrated = false;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let persistStartedAt: number | null = null;
-/** The latest admitted snapshot write; settles even when admission times out. */
+/** The chain of snapshot writes, one at a time; settles even when admission times out. */
 let persistWrite: Promise<void> = Promise.resolve();
+/** Counts fired callbacks: of the writes waiting behind a slow one, only the newest still runs. */
+let persistTurn = 0;
 /** Bumped by a full clear so a fired callback still waiting for ACL admission writes nothing. */
 let persistGeneration = 0;
 /** Test seam: wait for a fired persistence callback's admitted write. */
@@ -130,8 +134,10 @@ export function schedulePersistAccountQuotas(): void {
     // taken inside the callback, and a timed-out admission skips this best-effort write.
     const dir = getConfigDir();
     const generation = persistGeneration;
-    persistWrite = withConfigDirHardeningSettled(dir, () => {
-      if (generation !== persistGeneration) return;
+    const turn = ++persistTurn;
+    const path = join(dir, QUOTA_CACHE_FILENAME);
+    const snapshot = () => withConfigDirHardeningSettled(dir, () => {
+      if (generation !== persistGeneration) return null;
       const quotas: Record<string, StoredAccountQuota> = {};
       const shortEvidence: Record<string, PoolShortWindowEvidence> = {};
       const topologyUnknownAt: Record<string, number> = {};
@@ -150,10 +156,22 @@ export function schedulePersistAccountQuotas(): void {
         ...(mainPolicyQuota ? { mainPolicyQuota } : {}),
         history: quotaHistory.serialize(),
       };
-      atomicWriteFile(join(dir, QUOTA_CACHE_FILENAME), `${JSON.stringify(body)}\n`);
+      recordOwnedConfigPath(dir, path); // the asynchronous writer does not do this itself
+      return `${JSON.stringify(body)}\n`;
+    });
+    // icacls must not hold the event loop, so the write is asynchronous and waits for the one before
+    // it: an older snapshot can then never replace a newer one. It stays outside the callback above,
+    // which has to be synchronous; the writer orders its own icacls runs.
+    persistWrite = trackBackgroundWork("codex-quota-cache-save", persistWrite.then(async () => {
+      if (turn !== persistTurn) return;
+      const content = await snapshot();
+      if (content === null) return;
+      await atomicWriteFileAsync(path, content);
+      // A full clear during the write had already removed the file; do not bring its rows back.
+      if (generation !== persistGeneration) unlinkSync(path);
     }).catch(() => {
       // Best-effort persistence only.
-    });
+    }));
   }, delay);
 }
 

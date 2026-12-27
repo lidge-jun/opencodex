@@ -1,13 +1,18 @@
 import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { capturePoolQuotaWriter, readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
 import { applyAccountQuotaFromUpstreamHeaders, clearAccountQuota, flushQuotaObservationsForTests, getAccountQuota, getAccountQuotaHistory, hasCurrentMainShortWindowAbsence, hasCurrentPoolShortWindowAbsence, parseUsageQuota, peekAccountQuotaHistory, poolQuotaRefreshObservedAt, poolWhamPolicyObservation, setAccountQuotaFromParsed, settleQuotaPersistenceForTests } from "../../src/codex/quota";
 import type { WhamUsageResponse } from "../../src/codex/quota-types";
 import { codexQuotaHasFreshUsage } from "../../src/codex/quota-observation-freshness";
-import { flushConfigDirHardeningForTests } from "../../src/config/paths";
-import { setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
+import { atomicWriteFileAsync } from "../../src/config";
+import { setWindowsHardeningForTests } from "../../src/config/atomic-write";
+import { flushConfigDirHardeningForTests, withConfigDirHardeningSettled } from "../../src/config/paths";
+import { pendingBackgroundWork } from "../../src/lib/background-work";
+import { configPathOwnership } from "../../src/lib/config-ownership";
+import { hardenSecretDirAsync, resetHardenedStateForTests, setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests, setPlatformForTests, type IcaclsResult } from "../../src/lib/windows-secret-acl";
+import { setSyntheticWindowsPrincipalForTests } from "../../src/lib/windows-user-principal";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const previousHome = process.env.OPENCODEX_HOME;
@@ -43,6 +48,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   clearAccountQuota();
+  await settleWithTimers();
   await flushQuotaObservationsForTests();
   restoreClock();
   jest.clearAllTimers();
@@ -54,6 +60,17 @@ afterEach(async () => {
   else process.env.OPENCODEX_HOME = previousHome;
   for (const path of homes) removeTreeWithRetry(path);
 });
+
+/** Settle a write that itself waits on timers, which are fake here. */
+async function settleWithTimers(stepMs = 25, work: Promise<unknown>[] = []) {
+  let settled = false;
+  void Promise.all([...work, settleQuotaPersistenceForTests()]).then(() => { settled = true; });
+  for (let i = 0; i < 500 && !settled; i++) {
+    for (let k = 0; k < 100; k++) await Promise.resolve();
+    if (!settled) advance(stepMs);
+  }
+  expect(settled).toBe(true);
+}
 
 describe("Codex quota snapshot persistence", () => {
   test("a persisted Main absence without in-process evidence fails closed", () => {
@@ -208,27 +225,29 @@ describe("Codex quota snapshot persistence", () => {
     expect(codexQuotaHasFreshUsage(retained, "team", Date.now(), 300_000)).toBe(true);
   });
 
-  test("a short burst keeps the 250 ms idle debounce and writes the latest quota", () => {
+  test("a short burst keeps the 250 ms idle debounce and writes the latest quota", async () => {
     setAccountQuotaFromParsed("pool-a", { weeklyPercent: 10 });
     advance(100);
     setAccountQuotaFromParsed("pool-a", { weeklyPercent: 20 });
     advance(249);
     expect(existsSync(join(home, FILE))).toBe(false);
     advance(1);
+    await settleQuotaPersistenceForTests();
     expect(snapshot()["pool-a"]?.weeklyPercent).toBe(20);
   });
 
-  test("sustained updates persist the latest quota at each one-second deadline", () => {
+  test("sustained updates persist the latest quota at each one-second deadline", async () => {
     for (let batch = 0; batch < 2; batch++) {
       for (let update = 1; update <= 10; update++) {
         setAccountQuotaFromParsed("pool-a", { weeklyPercent: batch * 10 + update });
         advance(100);
       }
+      await settleQuotaPersistenceForTests();
       expect(snapshot()["pool-a"]?.weeklyPercent).toBe((batch + 1) * 10);
     }
   });
 
-  test("clearing one account keeps the pending deadline and excludes its row", () => {
+  test("clearing one account keeps the pending deadline and excludes its row", async () => {
     setAccountQuotaFromParsed("removed", { weeklyPercent: 75 });
     for (let update = 1; update <= 9; update++) {
       setAccountQuotaFromParsed("kept", { weeklyPercent: update });
@@ -236,10 +255,11 @@ describe("Codex quota snapshot persistence", () => {
     }
     clearAccountQuota("removed");
     advance(100);
+    await settleQuotaPersistenceForTests();
     expect(snapshot()).toEqual({ kept: expect.objectContaining({ weeklyPercent: 9 }) });
   });
 
-  test("clearing all accounts cancels the old write and resets the deadline for a new home", () => {
+  test("clearing all accounts cancels the old write and resets the deadline for a new home", async () => {
     const oldHome = home;
     for (let update = 0; update < 9; update++) {
       setAccountQuotaFromParsed("old-account", { weeklyPercent: update });
@@ -254,19 +274,159 @@ describe("Codex quota snapshot persistence", () => {
     expect(existsSync(join(home, FILE))).toBe(false);
     expect(existsSync(join(oldHome, FILE))).toBe(false);
     advance(1);
+    await settleQuotaPersistenceForTests();
     expect(snapshot()).toEqual({ "new-account": expect.objectContaining({ weeklyPercent: 15 }) });
   });
 
-  test("a failed write remains best-effort and the next update gets a fresh debounce", () => {
+  test("a failed write remains best-effort and the next update gets a fresh debounce", async () => {
     mkdirSync(join(home, FILE));
     setAccountQuotaFromParsed("pool-a", { weeklyPercent: 10 });
     expect(() => advance(250)).not.toThrow();
+    await settleWithTimers(); // Windows retries the refused rename on a timer
     rmdirSync(join(home, FILE));
     advance(1_000);
     setAccountQuotaFromParsed("pool-a", { weeklyPercent: 20 });
     advance(249);
     expect(existsSync(join(home, FILE))).toBe(false);
     advance(1);
+    await settleQuotaPersistenceForTests();
     expect(snapshot()["pool-a"]?.weeklyPercent).toBe(20);
+  });
+});
+
+/** The write runs icacls three times. These stand-ins decide how long each run takes. */
+describe("Codex quota snapshot writes on Windows", () => {
+  const ok: IcaclsResult = { success: true, exitCode: 0, timedOut: false, stdout: "" };
+  let onThread: string[];
+  let running: string[];
+  let clashes: string[];
+  let writes: Set<string>;
+  const isQuotaTemp = (path: string) => path.includes(`${sep}${FILE}.ocx.`);
+  const observe = (weeklyPercent: number) => { setAccountQuotaFromParsed("pool-a", { weeklyPercent }); advance(250); };
+  const saved = () => snapshot()["pool-a"]?.weeklyPercent;
+  /** Let promises run without moving the fake clock. */
+  async function until(reached: () => boolean) {
+    for (let i = 0; i < 2_000 && !reached(); i++) await Promise.resolve();
+    expect(reached()).toBe(true);
+  }
+  const noteClash = (path: string) => clashes.push(...running
+    .filter(other => other === path || path.startsWith(other + sep) || other.startsWith(path + sep))
+    .map(other => `${path} during ${other}`));
+  function asyncIcacls(work: (path: string, timeoutMs: number) => Promise<IcaclsResult>) {
+    setAsyncIcaclsRunnerForTests(async (args, timeoutMs) => {
+      const path = args[0]!;
+      if (isQuotaTemp(path)) writes.add(path);
+      noteClash(path);
+      running.push(path);
+      try { return await work(path, timeoutMs); } finally { running.splice(running.indexOf(path), 1); }
+    });
+  }
+
+  beforeEach(() => {
+    onThread = []; running = []; clashes = []; writes = new Set();
+    setPlatformForTests("win32");
+    setWindowsHardeningForTests(true);
+    setSyntheticWindowsPrincipalForTests("*S-1-5-21-1-2-3-1001");
+    resetHardenedStateForTests();
+    setIcaclsRunnerForTests(args => { onThread.push(args[0]!); noteClash(args[0]!); return ok; });
+    asyncIcacls(async () => ok);
+  });
+  afterEach(() => {
+    setPlatformForTests(null);
+    setWindowsHardeningForTests(null);
+    setSyntheticWindowsPrincipalForTests(null);
+    resetHardenedStateForTests();
+  });
+
+  test("a save waits for the one before it and the file ends with the newest figures", async () => {
+    const first = Promise.withResolvers<void>();
+    asyncIcacls(async () => { await first.promise; return ok; });
+    observe(10);
+    await until(() => writes.size === 1);
+    observe(20);
+    observe(30);
+    for (let i = 0; i < 200; i++) await Promise.resolve();
+    expect({ started: writes.size, file: existsSync(join(home, FILE)) }).toEqual({ started: 1, file: false });
+    // Whoever removes the folder has to be able to wait for the save.
+    expect(pendingBackgroundWork()).toContain("codex-quota-cache-save");
+    first.resolve();
+    await settleQuotaPersistenceForTests();
+    // Two saves were waiting; the newest covers both.
+    expect({ started: writes.size, saved: saved() }).toEqual({ started: 2, saved: 30 });
+  });
+
+  test("an icacls that hangs for 5 s is not waited for on the event loop, and saving goes on", async () => {
+    const child = Promise.withResolvers<void>();
+    let hung = false;
+    asyncIcacls(async path => {
+      if (isQuotaTemp(path) && !hung) { hung = true; await child.promise; }
+      return ok;
+    });
+    observe(10);
+    await until(() => hung);
+    advance(5_000);
+    for (let i = 0; i < 200; i++) await Promise.resolve();
+    expect(existsSync(join(home, FILE))).toBe(false);
+    child.resolve();
+    await settleQuotaPersistenceForTests();
+    expect(saved()).toBe(10);
+    observe(20);
+    await settleQuotaPersistenceForTests();
+    expect(saved()).toBe(20);
+    expect(onThread.filter(isQuotaTemp)).toEqual([]);
+  });
+
+  test("an icacls that outlives its whole time limit costs that save only", async () => {
+    const child = Promise.withResolvers<void>();
+    asyncIcacls(async path => { if (isQuotaTemp(path)) await child.promise; return ok; });
+    observe(10);
+    await until(() => writes.size === 1);
+    await settleWithTimers(1_000);
+    expect(existsSync(join(home, FILE))).toBe(false);
+    child.resolve();
+    asyncIcacls(async () => ok);
+    observe(20);
+    await settleQuotaPersistenceForTests();
+    expect(saved()).toBe(20);
+  });
+
+  test.each(["save first", "folder first"])("permission work on the folder and its other files stays apart (%s)", async order => {
+    // Long enough for the other work to start meanwhile.
+    asyncIcacls(async () => { for (let i = 0; i < 300; i++) await Promise.resolve(); return ok; });
+    const neighbour = join(home, "neighbour.json"), blocking = join(home, "blocking.json");
+    let ranDuring: string[] | undefined;
+    const others = () => [
+      hardenSecretDirAsync(home, { required: true }),
+      atomicWriteFileAsync(neighbour, "neighbour"),
+      // What providers/account-quota-disk.ts does: a write on the thread, only while no icacls runs.
+      withConfigDirHardeningSettled(home, () => { ranDuring = [...running]; writeFileSync(blocking, "blocking"); }),
+    ];
+    const work: Promise<unknown>[] = [];
+    if (order === "folder first") work.push(...others());
+    observe(10);
+    if (order === "save first") { await until(() => writes.size === 1); work.push(...others()); }
+    await settleWithTimers(5, work);
+    expect({ clashes, ranDuring }).toEqual({ clashes: [], ranDuring: [] });
+    expect({ saved: saved(), neighbour: readFileSync(neighbour, "utf8"), blocking: readFileSync(blocking, "utf8") })
+      .toEqual({ saved: 10, neighbour: "neighbour", blocking: "blocking" });
+    expect(readdirSync(home).filter(name => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  test("a full clear during a save does not bring the old figures back", async () => {
+    const child = Promise.withResolvers<void>();
+    asyncIcacls(async () => { await child.promise; return ok; });
+    observe(10);
+    await until(() => writes.size === 1);
+    clearAccountQuota();
+    child.resolve();
+    await settleQuotaPersistenceForTests();
+    expect(existsSync(join(home, FILE))).toBe(false);
+    expect(getAccountQuota("pool-a")).toBeNull();
+  });
+
+  test("uninstall still knows the file", async () => {
+    observe(10);
+    await settleQuotaPersistenceForTests();
+    expect(configPathOwnership(home, join(home, FILE))).toBe("listed");
   });
 });
