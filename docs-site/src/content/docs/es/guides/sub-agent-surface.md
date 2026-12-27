@@ -232,7 +232,7 @@ ocx v2 mode v2
 ocx v2 threads 8
 ```
 
-Utilice `ocx agent` para la configuración de delegación, lista, límite de esfuerzo y reserva:
+Utilice `ocx agent` para configurar la delegación, la lista de agentes y las alternativas. Ajuste los límites de esfuerzo con `ocx effort`.
 
 ```bash
 ocx agent status

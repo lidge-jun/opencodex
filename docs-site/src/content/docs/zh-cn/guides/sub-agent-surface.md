@@ -149,7 +149,7 @@ ocx v2 mode v2
 ocx v2 threads 8
 ```
 
-使用 `ocx agent` 管理委派、roster、effort 上限和 fallback 设置：
+使用 `ocx agent` 管理委派、代理列表和回退设置。使用 `ocx effort` 设置推理强度上限。
 
 ```bash
 ocx agent status

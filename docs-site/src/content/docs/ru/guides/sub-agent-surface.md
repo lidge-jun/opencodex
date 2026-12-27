@@ -201,7 +201,7 @@ ocx v2 mode v2-plaintext --acknowledge-plaintext-agent-messages
 ocx v2 threads 8
 ```
 
-Для делегирования, ростера, effort cap и fallback settings используйте `ocx agent`:
+Для настройки делегирования, списка агентов и резервных моделей используйте `ocx agent`. Лимиты усилий задавайте командой `ocx effort`.
 
 ```bash
 ocx agent status

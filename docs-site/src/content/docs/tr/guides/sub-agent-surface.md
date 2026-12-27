@@ -244,8 +244,7 @@ ocx v2 mode v2
 ocx v2 threads 8
 ```
 
-Yetkilendirme, kadro, çaba sınırı ve geri dönüş ayarları için `ocx agent`
-kullanın:
+Yetkilendirme, kadro ve geri dönüş ayarları için `ocx agent` kullanın. Çaba sınırlarını `ocx effort` ile ayarlayın.
 
 ```bash
 ocx agent status

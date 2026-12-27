@@ -361,7 +361,7 @@ ocx v2 mode v2
 ocx v2 threads 8
 ```
 
-Use `ocx agent` for delegation, roster, effort-cap, and fallback settings:
+Use `ocx agent` for delegation, roster, and fallback settings. Set effort caps with `ocx effort`.
 
 ```bash
 ocx agent status

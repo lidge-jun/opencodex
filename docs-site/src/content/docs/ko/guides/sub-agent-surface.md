@@ -153,7 +153,7 @@ ocx v2 mode v2
 ocx v2 threads 8
 ```
 
-위임, 로스터, 추론 상한, 폴백 설정에는 `ocx agent`를 사용합니다.
+위임, 로스터, 폴백 설정에는 `ocx agent`를 사용합니다. 추론 상한은 `ocx effort`로 설정합니다.
 
 ```bash
 ocx agent status

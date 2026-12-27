@@ -227,7 +227,7 @@ ocx v2 keep-native-v1 off
 ocx v2 threads 8
 ```
 
-Utilisez `ocx agent` pour les paramètres de délégation, de liste, de plafond d'effort et de secours :
+Utilisez `ocx agent` pour régler la délégation, la liste des agents et les solutions de secours. Définissez les plafonds d’effort avec `ocx effort`.
 
 ```bash
 ocx agent status

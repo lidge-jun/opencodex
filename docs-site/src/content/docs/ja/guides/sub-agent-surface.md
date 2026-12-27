@@ -152,7 +152,7 @@ ocx v2 mode v2-plaintext --acknowledge-plaintext-agent-messages
 ocx v2 threads 8
 ```
 
-委任、ロスター、エフォートキャップ、およびフォールバック設定には `ocx agent` を使用します。
+委任、ロスター、フォールバックの設定には `ocx agent` を使用します。エフォートの上限は `ocx effort` で設定します。
 
 ```bash
 ocx agent status
