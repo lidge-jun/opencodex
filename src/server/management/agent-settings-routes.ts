@@ -4,7 +4,7 @@ import { handleCodexFeatureRoutes, isCodexFeatureRoute } from "./agent-feature-r
 import { prepareClaudeCodePatch } from "./claude-code-settings-patch";
 import { beginCodexCliSelectionParentWriteAsync, withCodexCliSelectionParentWriteAsync,
   CodexCliSelectionMutationBusyError, type CodexCliSelectionAsyncParentWrite } from "../../codex/cli-update-selection-gate";
-import { readConfigForAdmittedMutation, throwNewerVersionRefusal } from "../../config/persisted-mutation";
+import { assertPersistedConfigNotNewer, readConfigForAdmittedMutation, throwNewerVersionRefusal } from "../../config/persisted-mutation";
 import { mirrorDesiredEnabledOntoSnapshot, persistDesktopModeField, persistDesktopProfileField } from "./claude-desktop-config-writers";
 import { getConfigDir as configRoot, withConfigDirHardeningSettled as settleConfigRoot } from "../../config/paths";
 import { WindowsSecretAclSettleTimeoutError } from "../../lib/windows-secret-acl";
@@ -815,6 +815,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
           if (result.ok) mirrorDesiredEnabledOntoSnapshot(config, "claude-desktop", true);
           return result;
         });
+        if (!desired.ok) assertPersistedConfigNotNewer();
         if (!desired.ok) return "path" in desired ? jsonResponse({ ...desired, code: desired.reason }, 500)
           : jsonResponse({ error: desired.message }, desired.retryable ? 409 : 500);
         committedIntent = true;
@@ -907,6 +908,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
           if (result.ok) mirrorDesiredEnabledOntoSnapshot(config, "claude-desktop", true);
           return result;
         });
+      if (!desired.ok) assertPersistedConfigNotNewer();
       if (!desired.ok) return jsonResponse({ error: desired.message }, desired.retryable ? 409 : 500);
       committedIntent = true;
       // Disk now says ON; the reused server snapshot must agree, or the native
@@ -1011,6 +1013,8 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
       });
     } catch (error) {
       rethrowManagementBodyTooLarge(error);
+      // Once the intent is saved, the answer has to say what was applied.
+      if (!committedIntent && isConfigWriteRefusal(error)) throw error;
       if (committedIntent || error instanceof WindowsSecretAclSettleTimeoutError) return jsonResponse({
         error: error instanceof WindowsSecretAclSettleTimeoutError ? "Config-directory ACL settlement timed out" : "Desktop apply did not complete", code: "write_failed",
         ...(error instanceof WindowsSecretAclSettleTimeoutError ? { diagnostic: { stage: "ca", cause: "ETIMEDOUT" } } : {}),

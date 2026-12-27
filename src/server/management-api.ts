@@ -1,4 +1,4 @@
-import { withConfigRefusalBoundary } from "./management/config-refusal-boundary";
+import { assertConfigWriteAllowed, withConfigRefusalBoundary } from "./management/config-refusal-boundary";
 import { remoteWorkspaceEnabled } from "../remote-control/workspace-activation";
 import { randomUUID } from "node:crypto";
 import type { CatalogModel } from "../codex/catalog";
@@ -409,6 +409,7 @@ async function routeManagementRequest(
   if (siblingRefusesManagementRequest(req.method, url.pathname)) {
     return jsonResponse({ error: siblingSkipMessage(), code: "sibling_instance" }, 409, req, config);
   }
+  assertConfigWriteAllowed(req.method, url.pathname, principal);
   let routed: Response | null | undefined;
   try {
     const routes = await import("./management/route-handlers");

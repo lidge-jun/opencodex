@@ -237,3 +237,25 @@ test("config unset removes an unreadable agyDelegation block, and only that", as
   expect(await handleConfigCommand(["unset", "agyDelegation"])).not.toBe(0);
   expect(disk().agyDelegation.enabled).toBe(true);
 });
+
+test("a provider row whose name looks like a secret does not hide the listener of a newer file", () => {
+  const read = (name: string) => {
+    write({
+      ...getDefaultConfig(), port: 23456, openaiProviderTierVersion: 3,
+      providers: { ...getDefaultConfig().providers, [name]: { adapter: "openai-chat", baseUrl: "not a url" } },
+    });
+    const end = allowReadOnlyViewOfNewerConfig();
+    try { return loadConfig(); } finally { end(); }
+  };
+  for (const name of ["future", "sk-proj-" + "a".repeat(40)]) {
+    const config = read(name);
+    expect(config.port).toBe(23456);
+    expect(Object.keys(config.providers)).toEqual(Object.keys(getDefaultConfig().providers));
+  }
+});
+
+test("a provider list in a new format does not hide the listener of a newer file", () => {
+  write({ ...getDefaultConfig(), port: 23456, openaiProviderTierVersion: 3, providers: [{ name: "openai", baseUrl: "not a url" }] });
+  const end = allowReadOnlyViewOfNewerConfig();
+  try { expect(loadConfig().port).toBe(23456); } finally { end(); }
+});

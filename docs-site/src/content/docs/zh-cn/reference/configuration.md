@@ -26,10 +26,13 @@ opencodex 会把持久化配置存放在 `$OPENCODEX_HOME/config.json`，通常�
 一个 `openai` forward provider。
 
 由更新版本的 opencodex 写入的文件会以不同方式处理。当前版本不认识的设置会在控制台警告中按名称列出，
-并在您修改其他内容时保留在文件中。包含未知设置的块（例如 `metricsExport`）在更新之前可能会被读取为未设置，
-并且对它的更改会被拒绝。如果某个 Codex 账户的 `egress` 包含未知设置，
+并在您修改其他内容时保留在文件中。大于 9007199254740991 的未知整数在该次保存时可能会被舍入。
+某些包含未知设置的块（例如 `metricsExport`）在更新之前会被读取为未设置，并且对它们的更改会被拒绝。
+`protocols` 也是如此，它会使用默认值。
+其他块会继续生效，更改它们时会保留未知设置。如果某个 Codex 账户的 `egress` 包含未知设置，
 在您更新或删除该字段之前，该账户不会发送任何请求。遥测选择是例外：如果当前版本无法读取它，下次保存时会将其删除。
-要替换某个块，请先用 `ocx config unset <name>` 将其删除。如果整个文件使用
+要替换被读取为未设置的顶层块，请先用 `ocx config unset <name>` 将其删除。
+嵌套的块（例如 `providers.<name>.requestPacing`）需要您手动从 `config.json` 中删除。如果整个文件使用
 更新的格式（`openaiProviderTierVersion` 大于 2），opencodex 会拒绝启动，显示原因和路径，并保持文件不变。
 请更新 opencodex 后再使用该文件。
 

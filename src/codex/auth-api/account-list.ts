@@ -1,3 +1,4 @@
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
 import { cachedCodexUltraFastModelsByAccount } from "../model-entitlements";
 import { getMainAccountExternalUsageWarning, type MainAccountExternalUsageWarning } from "../main-account-external-usage";
 import { codexCreditsDtoField, hasCodexCreditsObservation, pruneCodexCredits } from "../credits";
@@ -649,6 +650,7 @@ export async function pauseExhaustedCodexAccounts(
         }
       }
 
+      if (exhaustedIds.length > 0) assertPersistedConfigNotNewer();
       for (const id of exhaustedIds) {
         setCodexAccountPaused(config, id, true);
         clearThreadAccountMapForAccount(id);

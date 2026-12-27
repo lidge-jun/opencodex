@@ -5,6 +5,8 @@ import { rawAnthropicAccountPool, resolveAnthropicAccountPoolConfig } from "../.
 import { readConfigFileSnapshot, validateConfigCandidate } from "../../config/diagnostics";
 import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { mutatePersistedConfig } from "../../config";
+import { throwNewerVersionRefusal } from "../../config/persisted-mutation";
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { reconcileLiveStateStores } from "../../lib/state-store-registrations";
 import { jsonResponse } from "../auth-cors";
 
@@ -47,9 +49,12 @@ export function persistAnthropicPoolPatch(
       }
       return patch(target);
     });
+    throwNewerVersionRefusal(saved);
     if (saved.status === "unavailable") return unknown();
     durable = saved.value;
   } catch (error) {
+    // Refused before anything was written, so the state is known.
+    if (isConfigWriteRefusal(error)) throw error;
     const persisted = readConfigFileSnapshot();
     if (persisted.diagnostics.source !== "file" || persisted.raw === undefined) return unknown();
     // File reads may salvage hand edits; recovery success requires a strict, authoritative document.

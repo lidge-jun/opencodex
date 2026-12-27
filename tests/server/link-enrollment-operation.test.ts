@@ -7,6 +7,7 @@ import type { ManagementContext } from "../../src/server/management/context";
 import { enrollOperationDigest, openEnrollJournal } from "../../src/server/management/link-operation";
 import { acquireAliasLock, type AliasLockDeps } from "../../src/link/alias-lock";
 import { OPERATION_JOURNAL_MAX_SETTLED, OPERATION_JOURNAL_MAX_UNSETTLED, OPERATION_PRUNE_FLOOR_MS, readOperationsJournal, updateOperationsJournal, writeOperationsJournal, type LinkOperation } from "../../src/link/operations-journal";
+import { getConfigPath, getDefaultConfig } from "../../src/config";
 import type { OcxConfig } from "../../src/types";
 import type { LinkRecord, LinkStore } from "../../src/link/store";
 import type { SshRunner, SshRunResult } from "../../src/link/ssh-runner";
@@ -182,6 +183,23 @@ describe("a live enrollment with an operation id", () => {
     const replay = await h.call("apply", { alias: ALIAS, fingerprint, operationId: OP });
     expect(replay).toEqual({ status: 202, body: applied.body });
     expect(h.ssh.length).toBe(calls);
+  });
+
+  test("beside a config file from a later build a recorded outcome replays, and nothing new starts", async () => {
+    const h = harness();
+    const applied = await h.enroll();
+    const calls = h.ssh.length;
+    writeFileSync(getConfigPath(), JSON.stringify({ ...getDefaultConfig(), openaiProviderTierVersion: 3 }));
+    expect(await h.call("apply", { alias: ALIAS, fingerprint, operationId: OP })).toEqual({ status: 202, body: applied.body });
+    await expect(h.call("apply", { alias: "another", fingerprint, operationId: "attach-0002" })).rejects.toThrow("written by newer version");
+    // An interrupted enrollment would be undone, which revokes its key in the config.
+    const path = h.journalPath, journal = readOperationsJournal(path);
+    const open = { ...journal.operations[0]!, state: "open" as const, effects: journal.operations[0]!.effects.filter(mark => mark.effect !== "relay_verified") };
+    delete (open as { finishedAt?: string }).finishedAt;
+    writeOperationsJournal(path, { ...journal, operations: [open] });
+    await expect(h.call("apply", { alias: ALIAS, fingerprint, operationId: OP })).rejects.toThrow("written by newer version");
+    expect(readOperationsJournal(path).operations[0]!.state).toBe("open");
+    expect([h.ssh.length, h.store.links.length, h.config.apiKeys!.length]).toEqual([calls, 1, 1]);
   });
 
   test("the same id with other parameters is refused before anything runs", async () => {

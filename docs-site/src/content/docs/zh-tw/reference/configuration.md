@@ -27,10 +27,13 @@ opencodex 把持久化設定存放在 `$OPENCODEX_HOME/config.json`，通常是
 警告，並以預設值啟動。檔案缺失時也使用全新安裝的預設：一個 `openai` forward provider。
 
 由較新版本的 opencodex 寫入的檔案會以不同方式處理。目前版本不認識的設定會在 console 警告中依名稱列出，
-並在您修改其他內容時保留在檔案中。包含未知設定的區塊（例如 `metricsExport`）在更新之前可能會被讀取為未設定，
-而且對它的變更會被拒絕。如果某個 Codex 帳戶的 `egress` 包含未知設定，
+並在您修改其他內容時保留在檔案中。大於 9007199254740991 的未知整數在該次儲存時可能會被捨入。
+某些包含未知設定的區塊（例如 `metricsExport`）在更新之前會被讀取為未設定，而且對它們的變更會被拒絕。
+`protocols` 也是如此，它會使用預設值。
+其他區塊會繼續生效，變更它們時會保留未知設定。如果某個 Codex 帳戶的 `egress` 包含未知設定，
 在您更新或移除該欄位之前，該帳戶不會送出任何請求。遙測選擇是例外：如果目前版本無法讀取它，下次儲存時會將其移除。
-要取代某個區塊，請先用 `ocx config unset <name>` 將其移除。如果整個檔案使用
+要取代被讀取為未設定的頂層區塊，請先用 `ocx config unset <name>` 將其移除。
+巢狀的區塊（例如 `providers.<name>.requestPacing`）需要您手動從 `config.json` 中移除。如果整個檔案使用
 較新的格式（`openaiProviderTierVersion` 大於 2），opencodex 會拒絕啟動，顯示原因與路徑，並保持檔案不變。
 請更新 opencodex 後再使用該檔案。
 

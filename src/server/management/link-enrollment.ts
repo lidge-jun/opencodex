@@ -1,3 +1,4 @@
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
 import { seedRouteDeviceClients } from "../../routing/home-route-intent";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -278,6 +279,8 @@ export async function apply(ctx: ManagementContext, state: LinkRouteState): Prom
     const replay = await replayOperation(ctx, state, operation, "enroll");
     if (replay) return replay;
   }
+  // Before anything runs on the Child: the link key is saved in config.json.
+  assertPersistedConfigNotNewer();
   const open = openEnrollmentConflict(ctx, alias, operation?.id);
   if (open) return open;
   return serialized(state, alias, async () => {

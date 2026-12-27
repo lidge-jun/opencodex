@@ -1,5 +1,5 @@
 import { isConfigWriteRefusal } from "../../config/write-refusal";
-import { readConfigForAdmittedMutation } from "../../config/persisted-mutation";
+import { assertPersistedConfigNotNewer, readConfigForAdmittedMutation } from "../../config/persisted-mutation";
 import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { getConfigDir as configRoot, withConfigDirHardeningSettled as settleConfigRoot } from "../../config/paths";
 import { WindowsSecretAclSettleTimeoutError } from "../../lib/windows-secret-acl";
@@ -316,6 +316,9 @@ async function commitNativeDecision(
       // process may have changed the switches since this server loaded its snapshot. A Home with
       // no link has no Child to protect, so the toggle changes only the switch.
       const linked = homeHasLinks();
+      // Before anything is saved. It also keeps a newer file from being called malformed. The Claude
+      // switch is compared in memory, so a request for the state it already has does not need the file.
+      if (clientId !== "claude" || claudeCodeEnabled(ctx.config) !== enabled) assertPersistedConfigNotNewer();
       if (linked) initializeHomeRouteIntentDefaults(withDurableRouteNativeSettings(ctx.config), ctx.version);
       const result = persist();
       if (result instanceof Response) return result;

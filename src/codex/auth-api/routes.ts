@@ -1,3 +1,4 @@
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
 import { readManagementJsonBody, readManagementJsonBodyOr, rethrowManagementBodyTooLarge, readManagementJsonFields, readManagementJsonObject } from "../../server/management/body";
 import { hasHumanDashboardSession } from "../../server/management/consent-session";
 import { resetSessionCapability } from "../../server/management/reset-session";
@@ -137,6 +138,8 @@ export async function handleCodexAuthAPI(
       if (verdict.ok) healthPauseRevision = verdict.pauseRevision;
     }
 
+    // Before the pause moves any thread to another account.
+    assertPersistedConfigNotNewer();
     const paused = body.paused;
     return withCodexAccountPauseGroup(runtimeConfig, id, accountIds => {
       if (body.ifHealthy === true) {

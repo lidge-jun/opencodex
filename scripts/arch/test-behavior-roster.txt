@@ -75,10 +75,12 @@
 4	%j from the %OS% probe is Windows (#8972)
 4	%j from the %OS% probe is not Windows
 10	%s %j neither starts nor waits for the flight
+1	%s %s changes nothing beside a newer file
 4	%s %s config enables supports1m only with long-window opt-in
-8	%s %s on a file from a later build
+14	%s %s on a file from a later build
 4	%s %s requires a dashboard session; admin tokens and remembered-admin sessions are refused
 6	%s %s response restores a freeform call whose structured arguments are %s
+1	%s %s when the file turns newer while the request arrives
 2	%s Chat responses preserve namespaced JSON markup when exec dispatches its cmd field
 4	%s account 403 rotation records oauth-account-403
 5	%s against either recorded shape still refuses field restoration
@@ -2922,6 +2924,7 @@
 1	a concurrent writer's manual enable and unrelated edit survive mutation rebasing
 1	a conditional rename onto a live combo is a revision conflict, an unconditional one stays a 400
 1	a conditional rename refuses a destination that exists only in the stored config
+1	a config file from a later build is refused before the remote host changes, and again at the save
 1	a config hand-edited into invalid JSON does not throw on the boot path
 1	a config removed between loadConfig() and reconcile does not throw on the boot path
 1	a config restore that compensates emits no native release or catalog publication
@@ -3512,6 +3515,7 @@
 1	a malformed credentialGroups entry costs the list, not the rest of pool (#4546)
 1	a malformed credentialGroups warning never includes operator-supplied identifiers
 1	a malformed delegated baseline fails closed for every check
+1	a malformed file is still reported as malformed, not as a newer one
 1	a malformed file keeps its own answer
 1	a malformed frame from a child that never exits surfaces the error and is reaped
 1	a malformed identity field is unknown, and an older marker keeps its probe rule
@@ -3855,9 +3859,11 @@
 1	a provider deletion from a newer disk snapshot survives an unrelated live save
 1	a provider deletion from a newer disk snapshot wins over a stale edit to that provider
 1	a provider key added and removed through central config persistence ends at zero with a new generation
+1	a provider list in a new format does not hide the listener of a newer file
 1	a provider named like an Object.prototype member keeps its holds across a restart
 1	a provider outside the scope cannot serve a voice call
 1	a provider proxy route resolved by the egress authority is refused the same way
+1	a provider row whose name looks like a secret does not hide the listener of a newer file
 1	a provider with more than one registered account has no single-account projection
 1	a provider with no custom models is a no-op that leaves the array identical
 1	a provider-only scope still creates a call that names no model
@@ -4118,6 +4124,7 @@
 1	a resumed intent whose write fails leaves no live mark behind, so the link stays suspended
 1	a resumed removal that skips a recorded cleanup still runs as an open revoke, so a failed commit leaves the owner unresolved and suspended
 1	a resumed retirement settles its entry before clearing the receipt, so a failed settle is resumed again
+2	a resumed revoke is refused beside a config file from a later build before anything stops, receipt held by %s
 8	a retained child deadline refuses %s without publishing or losing cleanup ownership
 1	a retained command delays a later overlapping step
 1	a retained stop defers periodic sync while Home requests keep their original result
@@ -5496,6 +5503,7 @@
 1	before this Home ever journalled, a plain revoke takes no lock
 1	behavior-child runner preserves argv and a complete environment allowlist
 1	below the lock threshold the caller's main serves the request itself
+1	beside a config file from a later build a lease is issued and revoked, and a link with a config key is refused before its tunnel stops
 1	bigint timestamps match numeric stat timestamps
 1	billing prose without an accepted code, malformed JSON and unrelated refusals stay terminal
 1	billing wrapper is key/Anthropic/multi-key only
@@ -8341,6 +8349,7 @@
 1	ocx claude and Remote Workspace only discover Claude on PATH while the shim is inactive
 1	ocx claude desktop apply after a captured Desktop default off keeps its profile through a full Home sync
 1	ocx config unset beside an unreadable combo removes only a block that reads as unset
+1	ocx config unset refuses a nested block this build cannot read, and still removes a readable one
 1	ocx config validates, stores and displays the subscription reserve policy
 1	ocx gui and local CLI management retain loopback sessions on Hub management ingress
 1	ocx link issue --ephemeral --authless sends the new generation's override
@@ -8460,6 +8469,7 @@
 1	only automatic moves keep a selection on the same line
 1	only closed xAI error vocabulary is returned
 1	only construction identity can carry a local frame or echo flag
+1	only declared config writes are refused, and reads and process control are not
 1	only directories representable as one PATH entry qualify for discovery
 1	only dispatched attempts participate in credit completeness
 1	only drive-absolute images are evidence: relative, UNC, device and rooted forms prove nothing
@@ -15325,6 +15335,7 @@
 # Codex Log Guard protection
 1	Disable still works after the Codex schema moves out from under us
 1	a Disable that lands during Repair is not silently undone
+1	a refused config save gives its reason and leaves the triggers as they were
 1	a schema change between inspection and the locked write is refused
 1	compat suppresses descendant targets, matching upstream Targets prefix semantics
 1	compat suppresses only the pinned upstream noisy set and preserves unrelated TRACE
@@ -26422,6 +26433,11 @@
 1	an unclassified route does not invent a tier
 1	fastMode:false suppresses the intent — the operator switch is not overridable by id
 1	it resolves to the base model on the shared parser every ingress uses
+# a file that turns newer after the request started
+3	PUT %s on a linked Home saves no route policy
+1	a sign-in does not start, and one that already ran stores no credential
+1	an Aside change gives the reason
+1	the keychain keeps no copy of a key whose reference could not be saved
 # a finished child and its observer
 2	policy + ": an observer that does not end in time leaves the state unknown until it has ended"
 2	policy + ": an observer that fails is noted and does not change the result"
@@ -26532,6 +26548,7 @@
 1	a late journal write failure preserves live scoped recovery and the original error
 1	a plain full enrollment leaves a readable and resolvable receipt after losing its relay
 1	an alias with an open entry refuses any other enrollment; a held alias lock refuses past its wait
+1	beside a config file from a later build a recorded outcome replays, and nothing new starts
 1	reserves the ids before any effect, marks every Home effect, commits and replays without SSH
 1	the same id with other parameters is refused before anything runs
 # a local upgrade that never opened
@@ -55398,6 +55415,14 @@
 1	a compaction turn keeps working when the session forced a tool
 1	a compaction turn on a combo keeps working too
 1	a forced hosted web search is not a client tool
+# requests that write the config only sometimes
+1	PUT /api/v2 leaves Codex alone when it would also save a mode
+1	a capability probe that saves its result sends nothing
+1	a decision for a Child is saved once the Home's defaults are, and never freezes defaults from memory
+1	a picker change is refused only when it is saved
+1	a request for the state it already has works, and a real change is refused
+1	the Children's Aside default follows the file, never a policy only this server remembers
+1	what does not touch the config still works
 # required tool contract
 1	a forced video_read selector is a mandatory tool choice
 1	tool_choice required stays enforced beside video_read and either video call satisfies it

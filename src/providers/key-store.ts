@@ -1,3 +1,4 @@
+import { isConfigWriteRefusal } from "../config/write-refusal";
 import { resolveEnvValue, saveConfigPreservingClaudeCode } from "../config";
 import type { OcxConfig, OcxProviderConfig } from "../types";
 import type { ProviderRegistryEntry } from "./registry";
@@ -81,8 +82,24 @@ export function storeProviderKeyInKeychain(config: OcxConfig, name: string): { o
   const probe = probeProviderKeychain();
   if (!probe.available) return { ok: false, error: `OS keychain unavailable: ${probe.reason}`, status: 503 };
 
-  const written: string[] = [];
+  const written: { account: string; previous: string | null }[] = [];
+  const store = (account: string, secret: string): void => {
+    written.push({ account, previous: providerKeychainEntry(account).getPassword() });
+    writeVerified(account, secret);
+  };
+  /** Another OpenCodex home can use the same entry, so an earlier value is put back. */
+  const undoKeychain = (): void => {
+    let left = 0;
+    for (const { account, previous } of written) {
+      try {
+        if (previous === null) providerKeychainEntry(account).deletePassword();
+        else providerKeychainEntry(account).setPassword(previous);
+      } catch { left += 1; }
+    }
+    if (left > 0) console.warn(`⚠️  ${left} new key(s) of a provider could not be removed from the OS keychain. config.json still holds them too.`);
+  };
   const planned: Array<() => void> = [];
+  const [activeBefore, poolBefore] = [provider.apiKey, (provider.apiKeyPool ?? []).map(entry => entry.key)];
   const pool = provider.apiKeyPool ?? [];
   try {
     for (const entry of pool) {
@@ -90,8 +107,7 @@ export function storeProviderKeyInKeychain(config: OcxConfig, name: string): { o
       const secret = resolveEnvValue(entry.key);
       if (!secret) continue; // unresolved env reference stays as-is
       const account = `${name}/${entry.id}`;
-      writeVerified(account, secret);
-      written.push(account);
+      store(account, secret);
       planned.push(() => { entry.key = `${KEYCHAIN_REFERENCE_PREFIX}${account}`; });
     }
     if (provider.apiKey && !provider.apiKey.startsWith(GCP_CREDENTIAL_MARKER_PREFIX) && !isKeychainReference(provider.apiKey)) {
@@ -102,21 +118,29 @@ export function storeProviderKeyInKeychain(config: OcxConfig, name: string): { o
           // Mirror the pool reference so failover keeps comparing equal strings.
           planned.push(() => { provider.apiKey = `${KEYCHAIN_REFERENCE_PREFIX}${name}/${active.id}`; });
         } else {
-          writeVerified(name, secret);
-          written.push(name);
+          store(name, secret);
           planned.push(() => { provider.apiKey = `${KEYCHAIN_REFERENCE_PREFIX}${name}`; });
         }
       }
     }
   } catch (error) {
-    for (const account of written) {
-      try { providerKeychainEntry(account).deletePassword(); } catch { /* best effort */ }
-    }
+    undoKeychain();
     return { ok: false, error: `OS keychain write failed: ${error instanceof Error ? error.message : "unknown"}`, status: 503 };
   }
   for (const apply of planned) apply();
   invalidateResolvedProviderKeyCache({ preservePassiveKeychainProofs: true });
-  saveConfigPreservingClaudeCode(config);
+  try {
+    saveConfigPreservingClaudeCode(config);
+  } catch (error) {
+    // Refused before anything was written: config.json still holds the keys, so no copy may stay behind.
+    if (isConfigWriteRefusal(error)) {
+      provider.apiKey = activeBefore;
+      pool.forEach((entry, index) => { entry.key = poolBefore[index]!; });
+      undoKeychain();
+      invalidateResolvedProviderKeyCache({ preservePassiveKeychainProofs: true });
+    }
+    throw error;
+  }
   return { ok: true, moved: written.length };
 }
 

@@ -33,11 +33,14 @@ olarak yedekler, konsolda uyarır ve varsayılanlarla başlar. Eksik bir dosya d
 yeni yükleme varsayılanını kullanır: bir `openai` iletme sağlayıcısı.
 
 Daha yeni bir opencodex sürümünün yazdığı dosya farklı ele alınır. Bu sürümün tanımadığı ayarlar
-konsol uyarısında adlarıyla listelenir ve başka bir şeyi değiştirdiğinizde dosyada kalır. Böyle bir ayar
-içeren blok, örneğin `metricsExport`, güncelleyene kadar ayarlanmamış olarak okunabilir ve değiştirilmesi
-reddedilir. `egress` alanında böyle bir ayar bulunan Codex hesabı, siz güncelleyene veya
+konsol uyarısında adlarıyla listelenir ve başka bir şeyi değiştirdiğinizde dosyada kalır. Bu kayıt,
+9007199254740991 değerinden büyük bilinmeyen bir tam sayıyı yuvarlayabilir. Bilinmeyen ayar içeren bazı
+bloklar, örneğin `metricsExport`, güncelleyene kadar ayarlanmamış olarak okunur ve değiştirilmeleri
+reddedilir. Aynısı, varsayılan değerlerine dönen `protocols` için de geçerlidir. Diğer bloklar kullanılmaya devam eder ve değiştirildiklerinde bilinmeyen ayar korunur. `egress` alanında böyle bir ayar bulunan Codex hesabı, siz güncelleyene veya
 o alanı kaldırana kadar hiçbir şey göndermez. Telemetri seçimi istisnadır: bu sürüm onu okuyamazsa
-sonraki kayıt onu siler. Bir bloğu değiştirmek için önce `ocx config unset <name>` ile kaldırın.
+sonraki kayıt onu siler. Ayarlanmamış olarak okunan bir üst düzey bloğu
+değiştirmek için önce `ocx config unset <name>` ile kaldırın. `providers.<name>.requestPacing` gibi iç içe bir
+bloğu `config.json` dosyasından kendiniz kaldırın.
 Dosyanın tamamı daha yeni bir biçim kullanıyorsa (`openaiProviderTierVersion` 2'den büyükse) opencodex
 başlamaz, nedeni ve yolu gösterir ve dosyayı değiştirmez. Kullanmak için opencodex'i güncelleyin.
 

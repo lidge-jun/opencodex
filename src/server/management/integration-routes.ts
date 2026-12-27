@@ -8,6 +8,7 @@
  *
  * Design of record: devlog/_fin/260802_client_toggle_api/040_wp4_management_api.md.
  */
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { LinkApplyBusyError, withLinkApply } from "../../client/link-home";
@@ -566,6 +567,8 @@ function stalePlanGuard(
 }
 
 function internalErrorResponse(error: unknown, ctx: ManagementContext): Response {
+  // The management boundary answers it with 409 and the reason.
+  if (isConfigWriteRefusal(error)) throw error;
   // A selected Hermes profile whose boundary stopped holding is a refusal, not a server fault.
   if (error instanceof HermesProfileError) {
     return jsonResponse({ error: error.message, code: error.code, clientId: "hermes" }, error.status, ctx.req, ctx.config);

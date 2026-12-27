@@ -9,8 +9,8 @@ import { MALFORMED_CODEX_AUTH_METHOD_WARNING } from "../config/load-degrade";
 import { resolveMultiAgentModeByModel } from "../config/multi-agent-surface";
 import { readClientConnectionState } from "../client/state";
 import { ConfigNewerVersionError } from "../config/newer-version";
-import { readRawConfigJson } from "../config/persist-unlocked";
-import { configBlocksWithUnknownFields, knownConfigBlock } from "../config/unknown-config-fields";
+import { readQuietly, readRawConfigJson } from "../config/persist-unlocked";
+import { assertReadableConfigEdits, configBlocksWithUnknownFields, knownConfigBlock } from "../config/unknown-config-fields";
 import { ConfigUnreadableBlockError } from "../config/unknown-fields";
 import { withUnreadableEgressRestored } from "../lib/provider-egress";
 import { getConfigDir, withConfigDirHardeningSettled } from "../config/paths";
@@ -283,6 +283,33 @@ function isUnreadableConfigBlock(config: OcxConfig, block: string): boolean {
     && configBlocksWithUnknownFields(readRawConfigJson() ?? {}).includes(block);
 }
 
+/** Whether the file itself holds a value there, whatever this build reads. */
+function storedInFile(path: string): boolean {
+  let value: unknown = readRawConfigJson();
+  for (const segment of pathSegments(path)) {
+    if (!value || typeof value !== "object" || !Object.hasOwn(value, segment)) return false;
+    value = (value as Record<string, unknown>)[segment];
+  }
+  return true;
+}
+
+/**
+ * Refuse to unset something inside a nested block this build cannot read. It reads as unset already, so
+ * the save would keep the file's block while the command reports success.
+ */
+function assertRemovable(config: OcxConfig, path: string): void {
+  const raw = readRawConfigJson() ?? {};
+  if (!storedInFile(path)) return;
+  const [stored, probe] = [structuredClone(raw), structuredClone(config) as unknown as Record<string, unknown>];
+  // Writing the file's own value there is an edit of the block, which is refused with its name.
+  let [target, source] = [probe, stored];
+  for (const segment of pathSegments(path)) {
+    if (!target[segment] || typeof target[segment] !== "object") { target[segment] = source[segment]; break; }
+    [target, source] = [target[segment] as Record<string, unknown>, source[segment] as Record<string, unknown>];
+  }
+  assertReadableConfigEdits(raw, probe, readQuietly);
+}
+
 /** The saved config for display or export. A later build's file has no reading here, only a reason. */
 function readReadableConfigDiagnostics(options: { passive?: boolean } = {}): ReturnType<typeof readConfigDiagnostics> {
   const diagnostics = readConfigDiagnostics(options);
@@ -374,6 +401,7 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
           deleteConfigTopLevelKey(fresh, block as keyof OcxConfig);
           return { changed: true, value: undefined };
         }
+        if (action === "unset") assertRemovable(fresh, path);
         const candidate = structuredClone(fresh) as unknown as Record<string, unknown>;
         setPath(candidate, path, raw === undefined ? undefined : parseValue(raw), action === "unset");
         markReasoningConfigWrite(candidate, pathSegments(path), action === "unset", fresh.providers, name => {
@@ -399,12 +427,16 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
           }
         }
         Object.assign(fresh, config);
-        return { changed: JSON.stringify(fresh) !== before, value: undefined };
+        // A malformed value reads as unset, so the reading alone does not show that it goes away.
+        return { changed: JSON.stringify(fresh) !== before || (action === "unset" && storedInFile(path)), value: undefined };
       }));
       if (outcome.status === "unavailable") {
         throw new CliUsageError(outcome.reason === "conflict"
           ? "config changed while applying this update; retry"
           : `config is ${outcome.reason}`);
+      }
+      if (action === "unset" && rest.length > 0 && storedInFile(path)) {
+        throw new Error(`${path} is still in config.json, because this OpenCodex cannot read all of it. Remove it from the file.`);
       }
       printData({ ok: true, path, value: redact(savedValue, pathSegments(path).at(-1)) }, wantsJson,
         [

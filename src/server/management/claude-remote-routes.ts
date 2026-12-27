@@ -1,6 +1,7 @@
 import { adoptPersistedClaudeCode, mutatePersistedConfig } from "../../config";
 import { getConfigDir } from "../../config/paths";
-import { throwNewerVersionRefusal } from "../../config/persisted-mutation";
+import { assertPersistedConfigNotNewer, throwNewerVersionRefusal } from "../../config/persisted-mutation";
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import {
   claudeInterceptProxyPort,
   ensureClaudeRemoteProxy,
@@ -143,13 +144,15 @@ export async function handleClaudeRemoteRoutes(ctx: ManagementContext): Promise<
       return jsonResponse({ ok: false, error: "remotePort must be an integer between 1 and 65535." }, 400, ctx.req, ctx.config);
     }
     const shouldProvision = body.provision !== false;
+    // The body and the proxy start above can take a while, and so can provisioning, so the save checks again.
+    assertPersistedConfigNotNewer();
     const localPort = await (ctx.deps.ensureClaudeRemoteProxy ?? ensureClaudeRemoteProxy)().catch(() => null);
     if (localPort === null) {
       return jsonResponse({ ok: false, error: "Restricted remote Claude proxy is unavailable." }, 503, ctx.req, ctx.config);
     }
     let provisionResult: Awaited<ReturnType<typeof provisionRemoteHost>> | null = null;
     if (shouldProvision) {
-      provisionResult = await provisionRemoteHost({
+      provisionResult = await (ctx.deps.provisionRemoteHost ?? provisionRemoteHost)({
         host: body.host,
         remotePort,
         configDir: getConfigDir(),
@@ -174,7 +177,12 @@ export async function handleClaudeRemoteRoutes(ctx: ManagementContext): Promise<
       persisted.claudeCode = { ...currentClaude, remoteHosts: next };
       return { changed: true, value: structuredClone(persisted.claudeCode) };
     });
-    throwNewerVersionRefusal(outcome);
+    try { throwNewerVersionRefusal(outcome); }
+    catch (error) {
+      if (!shouldProvision || !isConfigWriteRefusal(error)) throw error;
+      return jsonResponse({ ok: false, code: error.code, provisioned: true,
+        error: `${error.message} The remote host ${body.host} was already set up, but it was not saved here and has no tunnel.` }, 409, ctx.req, ctx.config);
+    }
     if (outcome.status === "unavailable") {
       return jsonResponse({ ok: false, error: "Could not persist remote host configuration." }, 500, ctx.req, ctx.config);
     }

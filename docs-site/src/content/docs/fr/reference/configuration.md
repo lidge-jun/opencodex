@@ -29,12 +29,16 @@ la valeur par défaut d'une nouvelle installation est également utilisée : un
 
 Un fichier écrit par une version plus récente d'opencodex est traité autrement. Les réglages inconnus de
 cette version sont nommés dans un avertissement de la console et conservés dans le fichier lorsque vous
-modifiez autre chose. Un bloc qui en contient un, comme `metricsExport`, peut être lu comme non défini
-jusqu'à la mise à jour, et sa modification est refusée. Un compte Codex dont `egress` en contient un
+modifiez autre chose. Cet enregistrement peut arrondir un nombre entier inconnu supérieur à
+9007199254740991. Certains blocs qui contiennent un réglage inconnu, comme `metricsExport`, sont lus comme
+non définis jusqu'à la mise à jour, et leur modification est refusée. Il en va
+de même pour `protocols`, qui reprend ses valeurs par défaut. Les autres blocs restent utilisés, et
+leur modification conserve le réglage inconnu. Un compte Codex dont `egress` en contient un
 n'envoie rien tant que vous n'avez pas mis à jour ou retiré ce champ. Le choix de télémétrie est une
 exception : si cette version ne peut pas le lire, l'enregistrement suivant le supprime. Pour remplacer un
-bloc, supprimez-le d'abord avec
-`ocx config unset <name>`. Si le fichier entier utilise un format plus récent (`openaiProviderTierVersion`
+bloc de premier niveau lu comme non défini, supprimez-le d'abord avec
+`ocx config unset <name>`. Un bloc imbriqué, comme `providers.<name>.requestPacing`, doit être retiré
+manuellement de `config.json`. Si le fichier entier utilise un format plus récent (`openaiProviderTierVersion`
 supérieur à 2), opencodex refuse de démarrer, affiche la raison et le chemin, et laisse le fichier inchangé.
 Mettez opencodex à jour pour l'utiliser.
 

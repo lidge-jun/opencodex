@@ -1,3 +1,4 @@
+import { redactSecretString } from "../lib/redact";
 import type { OcxConfig } from "../types";
 import { configDiagnosticsFromRaw, mergeConfigDefaults } from "./diagnostics";
 import { asNewerConfigView, ConfigNewerVersionError, readOnlyViewOfNewerConfigAllowed, runningConfig, type NewerConfigVersion } from "./newer-version";
@@ -10,9 +11,12 @@ type ConfigRecord = Record<string, unknown>;
 function removeUnreadable(document: ConfigRecord, [key, row]: readonly PropertyKey[]): boolean {
   if (typeof key !== "string" || !Object.hasOwn(document, key)) return false;
   const rows = document[key];
-  if (key === "providers" && typeof row === "string" && rows && typeof rows === "object") {
-    // One row can raise several issues. The first one removes it.
-    return Object.hasOwn(rows, row) && delete (rows as ConfigRecord)[row];
+  if (key === "providers" && typeof row === "string" && rows && typeof rows === "object" && !Array.isArray(rows)) {
+    // The schema hides a name shaped like a secret, because its issues are printed. One row can raise
+    // several issues, and the first one removes it.
+    const names = Object.keys(rows).filter(name => name === row || redactSecretString(name) === row);
+    for (const name of names) delete (rows as ConfigRecord)[name];
+    return names.length > 0;
   }
   return delete document[key];
 }

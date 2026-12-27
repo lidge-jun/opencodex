@@ -28,12 +28,16 @@ If the file cannot be parsed, opencodex backs it up as
 uses the fresh-install default: one `openai` forward provider.
 
 A file written by a newer opencodex is treated differently. Settings this version does not know are
-listed by name in a console warning and kept in the file when you change something else. A block that
-contains one, such as `metricsExport`, may read as unset until you update, and changing it is refused.
+listed by name in a console warning and kept in the file when you change something else. An unknown
+whole number above 9007199254740991 can be rounded by that save. Some blocks that contain an unknown
+setting, such as `metricsExport`, read as unset until you update, and changing such a block is refused.
+The same applies to `protocols`, which falls back to its defaults.
+Other blocks stay in use, and changing them keeps the unknown setting.
 A Codex account whose `egress` contains one sends nothing until you update or remove that field.
 The telemetry choice is an exception: if this version cannot read it, the next save removes it.
-To replace a block, first remove it with `ocx config unset <name>`. If the whole file uses a newer
-format (`openaiProviderTierVersion` above 2), opencodex refuses to start, prints the reason and the path,
+To replace a top-level block that reads as unset, first remove it with `ocx config unset <name>`.
+Remove a nested one, such as `providers.<name>.requestPacing`, from `config.json` yourself. If the whole
+file uses a newer format (`openaiProviderTierVersion` above 2), opencodex refuses to start, prints the reason and the path,
 and leaves the file unchanged. Update opencodex to use it.
 
 Local `ocx config set`, `unset`, `import`, offline `ocx effort`, custom-model add/remove, and

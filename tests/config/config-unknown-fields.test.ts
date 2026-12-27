@@ -965,6 +965,45 @@ test("ocx config unset beside an unreadable combo removes only a block that read
   } finally { for (const spy of quiet) spy.mockRestore(); }
 });
 
+test("ocx config unset refuses a nested block this build cannot read, and still removes a readable one", async () => {
+  const errors: string[] = [];
+  const quiet = [spyOn(console, "error").mockImplementation((...values: unknown[]) => { errors.push(values.join(" ")); }),
+    ...(["log", "warn"] as const).map(method => spyOn(console, method).mockImplementation(() => {}))];
+  try {
+    const document = everyBlock();
+    document.providers.custom.requestPacing.futureField = 1;
+    document.providers.custom.transientRetryOn5xx.futureField = 1;
+    write(document);
+    const bytes = readFileSync(getConfigPath());
+    for (const path of ["providers.custom.requestPacing", "providers.custom.requestPacing.enabled"]) {
+      errors.length = 0;
+      expect(await handleConfigCommand(["unset", path])).toBe(1);
+      expect(errors.join("\n")).toContain("providers.custom.requestPacing holds fields");
+      expect(errors.join("\n")).toContain("first remove it from config.json");
+      expect(readFileSync(getConfigPath()).equals(bytes)).toBe(true);
+    }
+    expect(await handleConfigCommand(["unset", "providers.custom.transientRetryOn5xx"])).toBe(0);
+    expect(disk().providers.custom).not.toHaveProperty("transientRetryOn5xx");
+    expect(disk().providers.custom.requestPacing).toEqual(document.providers.custom.requestPacing);
+    // A malformed value reads as unset as well, and is really removed.
+    const malformed = everyBlock();
+    malformed.providers.custom.requestPacing = "bad";
+    write(malformed);
+    expect(await handleConfigCommand(["unset", "providers.custom.requestPacing"])).toBe(0);
+    expect(disk().providers.custom).not.toHaveProperty("requestPacing");
+    write({ ...everyBlock(), metricsExport: { enabled: "maybe" } });
+    expect(await handleConfigCommand(["unset", "metricsExport"])).toBe(0);
+    expect(disk()).not.toHaveProperty("metricsExport");
+    // State the server keeps itself is put back by the save, and the command says so.
+    const kept = everyBlock();
+    kept.providers.custom.initialModelSelection = { status: "all-off", futureField: 1 };
+    write(kept);
+    errors.length = 0;
+    expect(await handleConfigCommand(["unset", "providers.custom.initialModelSelection"])).toBe(1);
+    expect(errors.join("\n")).toContain("is still in config.json");
+  } finally { for (const spy of quiet) spy.mockRestore(); }
+});
+
 describe("lists", () => {
   test("ordinary list edits are written as given", () => {
     const document = everyBlock();

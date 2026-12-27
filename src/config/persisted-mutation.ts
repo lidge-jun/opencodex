@@ -2,9 +2,8 @@ import type { OcxConfig } from "../types";
 import { projectPersistedConfigMigrations } from "./persisted-projections";
 import { readConfigFileSnapshot, type ConfigFileSnapshot } from "./diagnostics";
 import { bumpGenerationForCooperatingConfigWrite, withConfigMutationLockSync } from "./mutation-lock";
-import { ConfigNewerVersionError } from "./newer-version";
-import { getConfigPath } from "./paths";
-import { persistConfigUnlocked } from "./persist-unlocked";
+import { assertConfigNotNewer } from "./newer-version";
+import { persistConfigUnlocked, readRawConfigJson } from "./persist-unlocked";
 import { pendingConfigDeletionKeys, projectConfigRebaseProvenance } from "./rebase-provenance";
 
 export type PersistedConfigMutation<T> = {
@@ -17,13 +16,16 @@ export type PersistedConfigMutationOutcome<T> =
   | { status: "unavailable"; reason: "missing" | "invalid" | "conflict" };
 
 /**
- * Throw the refusal the user has to read when a scoped write found no usable file because a later build
- * wrote it. Every other reason stays with the caller.
+ * Throw the refusal the user has to read when a later build wrote the file. Also for a request that
+ * changes something outside the file first, such as a remote host, and could not save the result.
  */
+export function assertPersistedConfigNotNewer(): void {
+  assertConfigNotNewer(readRawConfigJson());
+}
+
+/** The same for a scoped write that found no usable file. Every other reason stays with the caller. */
 export function throwNewerVersionRefusal(outcome: PersistedConfigMutationOutcome<unknown>): void {
-  if (outcome.status !== "unavailable" || outcome.reason !== "invalid") return;
-  const { newerVersion } = readConfigFileSnapshot({ passive: true }).diagnostics;
-  if (newerVersion) throw new ConfigNewerVersionError(newerVersion, getConfigPath());
+  if (outcome.status === "unavailable" && outcome.reason === "invalid") assertPersistedConfigNotNewer();
 }
 
 const CONFIG_MUTATION_MAX_REBASE_ATTEMPTS = 3;

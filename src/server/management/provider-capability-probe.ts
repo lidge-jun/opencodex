@@ -8,6 +8,7 @@
  * "Accepted" means the upstream did not refuse the request, not that it honored the field: a
  * gateway that silently ignores `reasoning_effort` reads as accepting every effort.
  */
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
 import { isConfigWriteRefusal } from "../../config/write-refusal";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { PROVIDER_REGISTRY } from "../../providers/registry";
@@ -207,6 +208,7 @@ export async function handleProviderCapabilityProbeRoute(
   if (metered && !parsed.confirmMetered) {
     return jsonResponse({ applicable: true, sent: false, requiresConfirmation: true, metered: true, plannedRequests });
   }
+  if (apply) assertPersistedConfigNotNewer();
   if (inFlight.has(name)) return jsonResponse({ error: "capability probe already running for this provider" }, 409);
   inFlight.add(name);
   try {

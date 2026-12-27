@@ -1,7 +1,19 @@
 import { withUnsavedEditUndo } from "../../config/live-undo";
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
 import { isConfigWriteRefusal } from "../../config/write-refusal";
 import type { OcxConfig } from "../../types";
 import { jsonResponse } from "../auth-cors";
+import type { ManagementPrincipal } from "../management-auth";
+import { writesConfigFile } from "./config-write-routes";
+
+/**
+ * Refuse a config write on a file from a later build before its handler runs. The save checks again. A
+ * principal limited to one capability is left to the handler, which rejects what it may not do.
+ */
+export function assertConfigWriteAllowed(method: string, pathname: string, principal?: ManagementPrincipal): void {
+  const unlimited = principal === undefined || principal === "admin-token" || principal === "gui-session";
+  if (unlimited && writesConfigFile(method, pathname)) assertPersistedConfigNotNewer();
+}
 
 /**
  * Answer a refused config write with 409 and its reason, and take the request's edits back out of the

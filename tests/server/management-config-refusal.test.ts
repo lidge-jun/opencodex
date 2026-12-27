@@ -23,12 +23,16 @@ const AT = "2026-01-02T03:04:05.000Z";
 
 let home = "";
 let previousHome: string | undefined;
+let previousGrokHome: string | undefined;
 let spies: { mockRestore(): void }[] = [];
 
 beforeEach(() => {
   previousHome = process.env.OPENCODEX_HOME;
   home = mkdtempSync(join(tmpdir(), "ocx-config-refusal-"));
   process.env.OPENCODEX_HOME = home;
+  // Installed, so that its switch gets as far as the save.
+  previousGrokHome = process.env.GROK_HOME;
+  process.env.GROK_HOME = home;
   spies = (["warn", "error"] as const).map(method => spyOn(console, method).mockImplementation(() => {}));
 });
 
@@ -36,6 +40,8 @@ afterEach(() => {
   for (const spy of spies) spy.mockRestore();
   if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
   else process.env.OPENCODEX_HOME = previousHome;
+  if (previousGrokHome === undefined) delete process.env.GROK_HOME;
+  else process.env.GROK_HOME = previousGrokHome;
   removeTreeWithRetry(home);
 });
 
@@ -70,7 +76,7 @@ async function send(live: OcxConfig, method: string, path: string, body?: Json):
   return [response?.status, await response?.json() as Json];
 }
 
-test.each([
+const CHANGES: [string, string, Json | undefined][] = [
   ["PUT", "/api/disabled-models", { models: ["openai/after"] }],
   ["DELETE", "/api/combos?id=mine", undefined],
   ["PUT", "/api/grok/selection", { excluded: ["openai/after"] }],
@@ -79,7 +85,14 @@ test.each([
   ["PUT", "/api/native-integrations/claude", { enabled: false }],
   ["PUT", "/api/claude-code", { cliFirstParty: false }],
   ["PUT", "/api/fallback", { scope: "global", setting: "model", value: false }],
-] as [string, string, Json | undefined][])("%s %s on a file from a later build", async (method, path, body) => {
+  ["PUT", "/api/native-integrations/codex", { enabled: false }],
+  ["PUT", "/api/native-integrations/grok", { enabled: false }],
+  ["PUT", "/api/native-integrations/claude-desktop", { enabled: false }],
+  ["POST", "/api/claude-desktop/apply", { mode: "gateway" }],
+  ["PUT", "/api/pool/settings", { provider: "anthropic", enabled: true }],
+  ["PUT", "/api/oauth/accounts/pool", { provider: "anthropic", enabled: true }],
+];
+test.each(CHANGES)("%s %s on a file from a later build", async (method, path, body) => {
   const live = running(document());
   // A choice a proxied request made earlier is kept in memory on purpose, and survives the refusal.
   write(document({ openaiProviderTierVersion: 3 }));
@@ -98,11 +111,11 @@ test.each([
   const saved = JSON.parse(readFileSync(getConfigPath(), "utf8")) as Json;
   expect(saved).toMatchObject({ connectTimeoutMs: 4321, disabledModels: ["openai/before"], accountPoolStrategy: "quota" });
   expect(saved.combos).toEqual(document().combos);
-  for (const key of ["grokExcludedModels", "fallback", "advisor", "claudeCode"]) expect([key, saved[key]]).toEqual([key, document()[key]]);
+  for (const key of ["grokExcludedModels", "fallback", "advisor", "claudeCode", "clientIntegrations", "anthropicAccountPool"]) expect([key, saved[key]]).toEqual([key, document()[key]]);
 });
 
 /** Send a request whose body arrives only after `meanwhile` ran, on a file that refuses the change. */
-async function refuseWhile(live: OcxConfig, method: string, path: string, body: Json, meanwhile: () => unknown): Promise<void> {
+async function refuseWhile(live: OcxConfig, method: string, path: string, body: Json, meanwhile: () => unknown): Promise<Json> {
   let release = (): void => {};
   const held = new Promise<void>(resolve => { release = resolve; });
   const stream = new ReadableStream({ async start(controller) {
@@ -114,8 +127,23 @@ async function refuseWhile(live: OcxConfig, method: string, path: string, body: 
   const slow = handleManagementAPI(new Request(url, { method, headers: { "content-type": "application/json", host: "localhost" }, body: stream, duplex: "half" } as RequestInit), url, live);
   await meanwhile();
   release();
-  expect((await slow)?.status).toBe(409);
+  const response = await slow;
+  expect(response?.status).toBe(409);
+  return await response!.json() as Json;
 }
+
+test.each(CHANGES.filter(change => change[2]))("%s %s when the file turns newer while the request arrives", async (method, path, body) => {
+  const live = running(document());
+  const before = structuredClone(live);
+  let bytes = "";
+  const answer = await refuseWhile(live, method, path, body!, () => {
+    write(document({ openaiProviderTierVersion: 3 }));
+    bytes = readFileSync(getConfigPath(), "utf8");
+  });
+  expect(JSON.stringify(answer)).toContain("written by newer version");
+  expect(live).toEqual(before);
+  expect(readFileSync(getConfigPath(), "utf8")).toBe(bytes);
+});
 
 const disk = (): Json => JSON.parse(readFileSync(getConfigPath(), "utf8")) as Json;
 
@@ -225,8 +253,8 @@ test.each([2, 3])("a refused request does not bring back a setting that was swit
 test("a value taken from the file is not an edit when the file changes again", async () => {
   const { disabledModels: _, ...plain } = document();
   const live = running(plain);
-  write({ ...plain, disabledModels: ["openai/a", "openai/b"], openaiProviderTierVersion: 3 });
-  expect((await send(live, "PUT", "/api/disabled-models", { models: ["openai/mine"] }))[0]).toBe(409);
+  await refuseWhile(live, "PUT", "/api/disabled-models", { models: ["openai/mine"] },
+    () => write({ ...plain, disabledModels: ["openai/a", "openai/b"], openaiProviderTierVersion: 3 }));
   write({ ...plain, disabledModels: ["openai/a"] });
   live.connectTimeoutMs = 4321;
   saveConfigPreservingClaudeCode(live);
@@ -310,4 +338,11 @@ test("a malformed file keeps its own answer", async () => {
   writeFileSync(getConfigPath(), "{ not json");
   const [status, answer] = await send(live, "PUT", "/api/advisor/settings", { enabled: true });
   expect([status, answer.error?.code]).toEqual([500, "write_failed"]);
+});
+
+test("a malformed file is still reported as malformed, not as a newer one", async () => {
+  const live = running(document());
+  writeFileSync(getConfigPath(), "{ not json");
+  const [status, answer] = await send(live, "PUT", "/api/native-integrations/codex", { enabled: false });
+  expect([status, answer.message]).toEqual([500, expect.stringContaining("malformed")]);
 });
