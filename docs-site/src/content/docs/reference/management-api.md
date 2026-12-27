@@ -278,7 +278,7 @@ See [Codex prompt layers](/guides/codex-prompt/) for the layer model and the key
 | --- | --- | --- |
 | `GET /api/config` | Return the redacted, management-safe configuration DTO | — |
 | `PUT /api/config` | Disabled full-config replacement guard | 405; use focused endpoints instead |
-| `GET, PUT /api/settings` | Read runtime/startup settings or update auto-start, stream mode, app-owned memory budget, and `codexAccountPickerEnabled` | 400 invalid, non-object, or empty update |
+| `GET, PUT /api/settings` | Read runtime/startup settings or update auto-start, stream mode, app-owned memory budget, and `codexAccountPickerEnabled`. See [CLI version freshness](#cli-version-freshness). | 400 invalid, non-object, or empty update |
 | `GET, PUT /api/native-reasoning-retention` | Read resolved model/account reasoning-retention booleans; partial PUT preserves omitted fields, JSON `null` restores defaults. See [native reasoning retention](/reference/configuration/server/#native-reasoning-retention). | 400 unknown field, invalid type or non-object/non-null body |
 | `GET, PUT /api/workflow-budget/settings` | Read the effective per-task workflow ceilings with defaults and allowed ranges; partial PUT preserves omitted fields, JSON `null` restores defaults. See [workflow limits](/reference/configuration/server/#workflow-limits). | 400 unknown field, non-integer or out-of-range value, or non-object/non-null body |
 | `GET /api/startup-health` | Read cached service/shim startup health | — |
@@ -291,6 +291,19 @@ See [Codex prompt layers](/guides/codex-prompt/) for the layer model and the key
 | `GET /api/update/status` | Poll an update job by id | 404 unknown job |
 | `GET, PUT /api/sidecar-settings` | Read or update web-search and vision sidecar model/backend settings | 400 invalid shape, backend, or limit |
 | `GET, PUT /api/shadow-call-settings` | Read or update shadow-call interception settings, including `sourceModels` and the `followConversation` provider → helper-model map (`null` clears it); GET also returns the runtime-owned `sourceModelOptions` inventory | 400 invalid shape or value, including an empty, duplicate, whitespace-bearing, or provider-qualified source prefix, or more than 32 prefixes / 128 characters per prefix; source-list failures carry `code: shadow_call_source_invalid`, target conflicts `code: shadow_call_target_invalid`, an invalid or unresolvable `followConversation` entry `code: shadow_call_follow_invalid` |
+
+### CLI version freshness
+
+With the same CLI selection, `GET /api/settings` reuses a known CLI version for five minutes.
+An unknown version uses a 15-second interval. The next active read after either interval starts
+an asynchronous refresh and can still return the previous value. Passive reads start no probe.
+Changing the selection or successfully updating the CLI from the dashboard invalidates the
+cached version. If you replace the executable externally at the same path, the new version
+may appear only after the next refresh completes.
+
+When Desktop Authless or Client Compaction would affect existing paginated OpenAI conversations,
+OpenCodex checks the selected CLI separately. If it cannot verify the version, it defers the
+change to preserve conversation access. Check the selected CLI and retry.
 
 ### Logs, usage, and storage
 

@@ -146,6 +146,15 @@ const INJECT_SCRIPT = [
   "console.log(JSON.stringify(result));",
 ].join("\n");
 
+// Supply the selected CLI explicitly so a fixture never inherits the host CLI version.
+function withRuntime(version: string | null, script = INJECT_SCRIPT): string {
+  return [
+    'const rt = require("./src/codex/runtime");',
+    'rt.setCodexRuntimeResolveCacheForTests({ runtime: { command: "codex", source: "installed", version: ' + JSON.stringify(version) + ' }, failures: [] });',
+    script,
+  ].join("\n");
+}
+
 const RESTORE_SCRIPT = [
   'const { restoreNativeCodex } = require("./src/codex/inject");',
   "console.log(JSON.stringify(restoreNativeCodex()));",
@@ -186,7 +195,7 @@ describe("paginated transition destinations (#5321)", () => {
     ]);
     const before = readThreads(codexHome);
 
-    const applied = runJson(codexHome, ocxHome, INJECT_SCRIPT, {
+    const applied = runJson(codexHome, ocxHome, withRuntime("0.165.0"), {
       TEST_OCX_CONFIG: JSON.stringify({ codexDesktopAuthless: true }),
     });
     expect(applied).toMatchObject({
@@ -213,6 +222,64 @@ describe("paginated transition destinations (#5321)", () => {
     expect(readThreads(codexHome)).toEqual(before);
   });
 
+  for (const mode of ["codexDesktopAuthless", "codexClientCompaction"]) {
+    test(mode + " rechecks expired settings evidence before switching a paginated home", () => {
+      const original = 'model = "gpt-5.5"\n';
+      const rollouts = seedHome(codexHome, original, [{ id: "openai", provider: "openai" }]);
+      const before = readThreads(codexHome);
+      const command = join(ocxHome, process.platform === "win32" ? "codex.cmd" : "codex");
+      writeFileSync(command, process.platform === "win32"
+        ? "@echo off\r\necho codex-cli 0.180.0\r\n"
+        : "#!/bin/sh\necho codex-cli 0.180.0\n", { mode: 0o755 });
+      if (mode === "codexClientCompaction") {
+        writeFileSync(join(ocxHome, "codex-runtime.json"), JSON.stringify({
+          version: 1, command, source: "installed", selectedVersion: "0.165.0",
+          updatedAt: "2026-11-10T00:00:00.000Z",
+        }));
+      }
+      const script = [
+        'const rt = require("./src/codex/runtime");',
+        'const now = Date.now();',
+        'rt.setCodexRuntimeResolveCacheForTests({ runtime: { command: process.env.CODEX_CLI_PATH, source: "environment", version: "0.165.0" }, failures: [] });',
+        'Date.now = () => now + 30_000;',
+        'if (rt.getCodexRuntimeSnapshot("settings").runtime.version !== "0.165.0") throw Error("expected display cache");',
+        INJECT_SCRIPT,
+      ].join("\n");
+      const result = runJson(codexHome, ocxHome, script, {
+        CODEX_CLI_PATH: command, TEST_OCX_CONFIG: JSON.stringify({ [mode]: true }),
+      });
+      expect(result).toMatchObject({ success: false, historyPreflightFailureReason: HISTORY_PAGINATED_OPENAI_PROVIDER_LOCKED });
+      expect(readFileSync(join(codexHome, "config.toml"), "utf8")).toBe(original);
+      expect(readThreads(codexHome)).toEqual(before);
+      for (const [path, bytes] of rollouts) expect(readFileSync(path, "utf8")).toBe(bytes);
+    });
+  }
+
+  for (const change of ["unknown", "selection", "update", "expired", "invalidated after publication"]) {
+    test("preserves paginated history when CLI evidence is " + change, () => {
+      const original = 'model = "gpt-5.5"\n';
+      const rollouts = seedHome(codexHome, original, [{ id: "keep", provider: "openai" }]);
+      const before = readThreads(codexHome);
+      const mutation = change === "selection" ? 'process.env.CODEX_CLI_PATH = "changed";'
+        : change === "update" ? "rt.clearCodexRuntimeResolveCache();"
+        : "const now = Date.now(); Date.now = () => now + 16_000;";
+      const script = change === "unknown" ? withRuntime(null) : withRuntime("0.165.0", [
+        change === "invalidated after publication"
+          ? 'require("./src/codex/inject").setHistoryArtifactStageForTests(stage => { if (stage === "after-artifacts") rt.clearCodexRuntimeResolveCache(); });'
+          : 'require("./src/codex/inject").setBeforeHistoryArtifactCommitForTests(() => { ' + mutation + ' });',
+        INJECT_SCRIPT,
+      ].join("\n"));
+      const result = runJson(codexHome, ocxHome, script, {
+        TEST_OCX_CONFIG: JSON.stringify({ codexDesktopAuthless: true }),
+      });
+      expect(result).toMatchObject({ success: false, historyPreflightFailureReason: "history_paginated_openai_version_unverified" });
+      expect(readFileSync(join(codexHome, "config.toml"), "utf8")).toBe(original);
+      expect(existsSync(join(codexHome, "opencodex.config.toml"))).toBe(false);
+      expect(readThreads(codexHome)).toEqual(before);
+      for (const [path, bytes] of rollouts) expect(readFileSync(path, "utf8")).toBe(bytes);
+    });
+  }
+
   test("#8191: on Codex 0.166 or later the same home is refused and nothing changes", () => {
     const catalogPath = join(codexHome, "opencodex-catalog.json");
     writeFileSync(catalogPath, JSON.stringify({ models: [{ slug: "vendor/routed-model" }] }));
@@ -222,13 +289,13 @@ describe("paginated transition destinations (#5321)", () => {
     ]);
     const beforeThreads = readThreads(codexHome);
     const beforeConfig = readFileSync(join(codexHome, "config.toml"), "utf8");
-    // The persisted runtime selection is the passive version source a fresh process reads.
+    // A fresh version agrees with the selection on disk.
     writeFileSync(join(ocxHome, "codex-runtime.json"), JSON.stringify({
       version: 1, command: "codex", source: "installed", selectedVersion: "0.166.0-alpha.6",
       updatedAt: "2026-11-10T00:00:00.000Z",
     }));
 
-    const applied = runJson(codexHome, ocxHome, INJECT_SCRIPT, {
+    const applied = runJson(codexHome, ocxHome, withRuntime("0.166.0-alpha.6"), {
       TEST_OCX_CONFIG: JSON.stringify({ codexDesktopAuthless: true }),
     });
     expect(applied).toMatchObject({
@@ -256,7 +323,7 @@ describe("paginated transition destinations (#5321)", () => {
     }));
 
     // This form never relabels history, so its preflight scans no rows; the lock must still see them.
-    const refused = runJson(codexHome, ocxHome, INJECT_SCRIPT, {
+    const refused = runJson(codexHome, ocxHome, withRuntime("0.166.0-alpha.6"), {
       TEST_OCX_CONFIG: JSON.stringify({ codexClientCompaction: true }),
     });
     expect(refused).toMatchObject({
@@ -268,7 +335,7 @@ describe("paginated transition destinations (#5321)", () => {
     for (const [path, bytes] of rollouts) expect(readFileSync(path, "utf8")).toBe(bytes);
 
     // The documented opt-out still switches, and still touches no conversation.
-    const applied = runJson(codexHome, ocxHome, INJECT_SCRIPT, {
+    const applied = runJson(codexHome, ocxHome, withRuntime("0.166.0-alpha.6"), {
       TEST_OCX_CONFIG: JSON.stringify({ codexClientCompaction: true, syncResumeHistory: false }),
     });
     expect(applied).toMatchObject({ success: true });
@@ -285,7 +352,7 @@ describe("paginated transition destinations (#5321)", () => {
       "",
     ].join("\n"), [{ id: "already-openai", provider: "openai" }]);
 
-    const applied = runJson(codexHome, ocxHome, INJECT_SCRIPT, {
+    const applied = runJson(codexHome, ocxHome, withRuntime("0.165.0"), {
       TEST_OCX_CONFIG: JSON.stringify({ codexDesktopAuthless: true }),
     });
     expect(applied.success).toBe(true);

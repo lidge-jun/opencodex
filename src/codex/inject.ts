@@ -48,7 +48,7 @@ import {
 } from "./journal";
 import { HISTORY_RELABEL_STANDS_DOWN } from "./history-provider";
 import { formatApplyHistoryFailure } from "./inject/history-failure";
-import { passiveCodexVersion } from "./inject/paginated-openai-compat";
+import { HISTORY_VERSION_UNVERIFIED } from "./inject/paginated-openai-compat";
 import {
   deriveCodexHistoryOperation,
   resolveCodexHistoryJobTarget,
@@ -81,7 +81,8 @@ import {
 import { prepareInjectedV1SurfaceReconcile } from "./inject/multi-agent-v2";
 import {
   deriveCodexInjectionPlan,
-  type CodexInjectionPlanContext,
+  prepareCodexInjectionPlan,
+  type CodexInjectionPlan,
   type CodexInjectionPlanOk,
   readCodexProfileSource,
 } from "./inject/plan";
@@ -166,7 +167,7 @@ export interface CodexInjectResult {
 class CodexHistoryPreflightRefusal extends Error {}
 
 /**
- * A refusal raised inside the write boundary. The caller's catch has already
+ * A refusal at admission or inside the write boundary. On write failure the caller has
  * restored the captured preimages — a landed v1-surface reconcile included —
  * so the carried result is returned verbatim by the outer wrapper.
  */
@@ -175,6 +176,15 @@ class CodexInjectRefusal extends Error {
     super(result.message);
     this.name = "CodexInjectRefusal";
   }
+}
+
+function requirePlan(plan: CodexInjectionPlan): CodexInjectionPlanOk {
+  if (plan.kind === "ok") return plan;
+  const { historyPreflightFailureReason, message } = plan;
+  throw new CodexInjectRefusal({
+    success: false, message,
+    ...(historyPreflightFailureReason ? { historyPreflightFailureReason } : {}),
+  });
 }
 
 let historyArtifactStageForTests: ((stage: string) => void) | undefined;
@@ -293,23 +303,13 @@ async function injectCodexConfigImpl(
    * original candidate for stale input; publication fingerprints the rederived
    * candidate so the transition describes the bytes actually committed.
    */
-  const planContext: CodexInjectionPlanContext = {
+  const prepared = await prepareCodexInjectionPlan(rawContent, {
     config,
     routingTarget,
     catalogPathOption: options.catalogPath,
     journalReadOnly: !!options.beforeClientWrite,
-    codexVersion: passiveCodexVersion(),
-  };
-  const admittedPlan = deriveCodexInjectionPlan(rawContent, planContext);
-  if (admittedPlan.kind === "refused") {
-    return {
-      success: false,
-      ...(admittedPlan.historyPreflightFailureReason
-        ? { historyPreflightFailureReason: admittedPlan.historyPreflightFailureReason }
-        : {}),
-      message: admittedPlan.message,
-    };
-  }
+  });
+  const admittedPlan = requirePlan(prepared.plan);
 
   /*
    * The admission witness hashes the planned bytes before the native toggle.
@@ -415,6 +415,13 @@ async function injectCodexConfigImpl(
     return observed;
   };
 
+  const verifyHistoryVersion = (): void => {
+    if (prepared.versionIsCurrent && !prepared.versionIsCurrent()) throw new CodexInjectRefusal({
+      success: false, retryable: true, historyPreflightFailureReason: HISTORY_VERSION_UNVERIFIED,
+      message: "Codex CLI selection changed or expired before the routing change. Retry with the current CLI.",
+    });
+  };
+
   /*
    * The half of the injection that only exists inside the write boundary: the
    * v1-surface reconcile first, then the plan re-derived from whatever bytes
@@ -442,6 +449,7 @@ async function injectCodexConfigImpl(
     }
     // The profile carries unmanaged root keys from the bytes the plan read; a profile edit since then would be overwritten.
     if (readCurrentProfile() !== admittedPlan.profileSource) throw new CodexInjectRefusal({ success: false, retryable: true, message: "Codex config injection refused: opencodex.config.toml changed while the write lock was being acquired. Retry to inject on the latest bytes." });
+    verifyHistoryVersion();
     if (missingConfig) publishCodexArtifact(CODEX_CONFIG_PATH, heldConfigWriteLock, (_path, hooks) => { hooks.validateBeforeRename?.(CODEX_CONFIG_PATH); createEmptyCodexConfigInBoundary(); hooks.afterRename?.(CODEX_CONFIG_PATH); });
     let nativeInput = rawContent;
     let plan = admittedPlan;
@@ -452,17 +460,7 @@ async function injectCodexConfigImpl(
       }
       nativeInput = reconciled.content;
       if (reconciled.content !== rawContent) {
-        const rederived = deriveCodexInjectionPlan(reconciled.content, planContext);
-        if (rederived.kind === "refused") {
-          throw new CodexInjectRefusal({
-            success: false,
-            ...(rederived.historyPreflightFailureReason
-              ? { historyPreflightFailureReason: rederived.historyPreflightFailureReason }
-              : {}),
-            message: rederived.message,
-          });
-        }
-        plan = rederived;
+        plan = requirePlan(deriveCodexInjectionPlan(reconciled.content, prepared.context));
       }
       // Seam for the mutual-exclusion regression: the feature transition has
       // landed and the artifact commit has not — the window a competing writer
@@ -489,6 +487,7 @@ async function injectCodexConfigImpl(
     // A native snapshot may have been refreshed above. An older hashless routed snapshot
     // must not gain the new injection's hash and later overwrite preserved user edits.
     if (hasUnverifiedJournalBaseline(plan.baselineContent, readCurrentProfile())) throw new Error(unverifiedJournalMessage);
+    verifyHistoryVersion();
     publishCodexConfigIfUnchanged(heldConfigWriteLock!, "inject", nativeInput, plan.content);
     historyArtifactStageForTests?.("after-config");
     assertCodexHomeOwner(getCodexHome());
@@ -522,6 +521,7 @@ async function injectCodexConfigImpl(
       injectedCatalogBinding: plan.injectedCatalogBinding,
     }, hooks));
     historyArtifactStageForTests?.("after-artifacts");
+    verifyHistoryVersion();
     // Detect migration throughout the artifact transaction, not just at entry.
     plan.historyRelabelRefusal = observeHistoryRefusalOrThrow(plan);
   };

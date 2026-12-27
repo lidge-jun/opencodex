@@ -1301,6 +1301,18 @@ async function resolveCodexRuntimeObservationAsync(deps: ResolveCodexRuntimeDeps
   return promise;
 }
 
+/** A routing change needs a current selection, even when settings can still display an old one. */
+export async function observeCodexRuntimeForHistory() {
+  if (isPassiveRead()) return null;
+  const { result, epoch, inputs } = await resolveCodexRuntimeObservationAsync({});
+  const version = result.runtime.version;
+  if (!version || epoch === null) return null;
+  const isCurrent = () => resolveCache?.epoch === epoch
+    && Date.now() - resolveCache.at < RESOLVE_CACHE_MS
+    && codexRuntimeSelectionIdentity() === inputs;
+  return isCurrent() ? { version, isCurrent } : null;
+}
+
 /**
  * Stale-while-revalidate runtime read for hot UI paths; never waits on a probe.
  *
