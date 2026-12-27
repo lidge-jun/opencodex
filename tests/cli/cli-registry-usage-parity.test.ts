@@ -30,7 +30,6 @@ const LISTED_BY_ROOT_ONLY: Readonly<Record<string, readonly string[]>> = {
   "codex-provider": ["status", "allow", "revoke"],
   chatgpt: ["launch", "restore", "status"],
   catalog: ["pull"],
-  update: ["preview"],
   mmx: ["text"],
   zcode: ["status", "enable", "disable", "history", "restore"],
   cmd: ["status", "show", "list", "enable", "disable", "history", "journal", "restore"],
@@ -61,6 +60,8 @@ function listedSubcommands(name: string, usage: string): Set<string> {
     if (words[0] !== "ocx" || words[1] !== name || words[2] === undefined) continue;
     const operand = words[2];
     const grouped = operand.startsWith("<") || operand.startsWith("[");
+    // `[--tag one|two]` lists option values.
+    if (grouped && operand[1] === "-") continue;
     const choices = splitTop(grouped ? operand.slice(1, -1) : operand, "|");
     // `<subcommand>`, `<url>` and `[filters]` name an operand, not a subcommand.
     if (grouped && choices.length === 1) continue;
@@ -138,6 +139,7 @@ describe("the usage check fails for the reason it names", () => {
   test.each<[string, string, Record<string, string>, string[]]>([
     ["missing name", "ocx demo <one> ...; ocx demo one", {}, ["demo: usage omits two"]],
     ["name only in a flag", "ocx demo one [--mode <two|x>]", {}, ["demo: usage omits two"]],
+    ["option values", "ocx demo [--tag one|two]", {}, ["demo: usage omits one", "demo: usage omits two"]],
     ["undeclared name", "ocx demo <one|two|three>", {}, ["demo: usage lists three, which has no capability"]],
     ["placeholder", "ocx demo <subcommand>", {}, ["demo: usage omits one", "demo: usage omits two"]],
     ["stale exception", "ocx demo <one|two>", { three: "gone" }, ["demo: stale exception three"]],

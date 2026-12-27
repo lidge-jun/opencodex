@@ -71,7 +71,7 @@ Each field needs one of two entries.
 
 ## Usage gate
 
-For each visible command, the test reads the first operand of every synopsis in `usage` and compares it with the second token of the declared capabilities. A declared subcommand missing from the usage fails. For commands that declare subcommands, a listed name that is not declared fails unless it is in an exact table that says why. A lone placeholder such as `<subcommand>` counts as listing nothing. The `ocx account` help must contain every declared account subcommand and the exact `account agy` synopsis.
+For each visible command, the test reads the first operand of every synopsis in `usage` and compares it with the second token of the declared capabilities. A declared subcommand missing from the usage fails. For commands that declare subcommands, a listed name that is not declared fails unless it is in an exact table that says why. A command that declares no subcommands is compared with a recorded exact list. A lone placeholder such as `<subcommand>` counts as listing nothing. The `ocx account` help must contain every declared account subcommand and the exact `account agy` synopsis.
 
 ## Audit
 
