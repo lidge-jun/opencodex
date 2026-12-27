@@ -56,7 +56,7 @@ const NON_STORE_GROUPS: Record<string, readonly string[]> = {
   ],
   "browser certificate database (NSS)": ["cert8.db", "cert9.db", "key3.db", "key4.db", "secmod.db"],
   "package metadata": [
-    ".package-lock.json", "codex-package.json", "index.db", "npm-shrinkwrap.json", "package-lock.json", "package.json", "tauri.conf.json",
+    ".package-lock.json", "codex-package.json", "index.db", "native-set.json", "npm-shrinkwrap.json", "package-lock.json", "package.json", "tauri.conf.json",
   ],
   "release asset or remote document": ["*.capabilities.json", "*.signatures.json", "*.tree.json", "api.json", "latest.json"],
   "data file shipped with the program": [

@@ -87,6 +87,10 @@ go/
 
 # Rust native helpers keep their reproducible sources and lockfile in git, never local artifacts.
 native/**/target/
+# The native set of one build: scripts/generate-native-set.ts writes the manifest and stages the artifacts.
+/native/native-set.json
+/native/ocx_core.wasm
+/native/bin/
 dist/macos/
 dist/release/
 desktop/src-tauri/binaries/

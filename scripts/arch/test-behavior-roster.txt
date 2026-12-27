@@ -61089,6 +61089,14 @@
 1	a revision-only change requires fresh approval even when the owner is unchanged
 1	a revocation during the internal retry invalidates the approval
 1	managing CLI compatibility is re-observed immediately before the grant
+# the core module is approved by digest and build
+1	a different ABI number is refused before the module is compiled
+1	a manifest and module that match each other but belong to another build are refused
+1	a missing and a truncated module are refused
+1	a working module from another build is refused although its ABI and size match
+1	bytes and paths from outside the package need this build's digest too
+1	the module file is read once and the checked buffer is what runs
+1	the packaged module of this build loads without a configured path
 # the counters and the 503 sequence
 1	each 503 while the tunnel reconnects counts as tunnel_connecting_timeout
 # the credential a loopback-bind self-fetch presents
@@ -61449,6 +61457,31 @@
 1	is only reachable through the ci filter
 1	is published as a changes output
 1	lists exactly the surfaces the native-gated jobs build
+# the native set at startup
+1	a damaged optional program leaves the core module in use
+1	a file installed as a link is accepted by its digest alone
+1	a manifest cannot pass by leaving the core module out or calling it optional
+1	a required program for another target fails the set in strict mode only
+1	a source checkout is silent, and a released package without its manifest is not
+1	a standalone binary has no native set and opens no file to look for one
+1	an optional program for another CPU or operating system is disabled on its own
+1	starting a server's background work checks the set
+1	the host picks its own file when an artifact ships for several targets, whatever its name
+# the native set generator
+1	a missing required artifact fails and a missing optional one is left out
+1	a module and manifest replaced together no longer match the generated digest
+1	a packed tree must list and match everything it ships
+1	a packed tree with a link is refused
+1	the command binds the checkout's commit, loads the module and leaves no manifest after a failure
+1	what it records is what the runtime accepts
+# the native set in a release
+1	npm packs the git-ignored set, and the workflow step accepts only an intact tarball
+1	package-npm builds the module and its manifest from the selected source before packing
+1	publication waits for the check of the packed set
+1	the npm package lists the manifest and every artifact
+# the native set manifest
+1	fields that this release does not know are ignored
+1	incomplete, ambiguous and escaping manifests are refused
 # the native-gated jobs
 5	`${scenario.name} selects macOS=${scenario.macos} desktop-shell=${scenario.desktopShell}`
 1	keep macOS off pull requests and leave desktop-shell on the native filter
