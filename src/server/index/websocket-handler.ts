@@ -106,6 +106,8 @@ import type { ServeOptionsContext } from "./serve-options";
 import type { RequestMetricsRecorder } from "../request-metrics";
 import { attachParsedRequestBody, markInternalRequestBody, resolveInboundBodyLimitBytes } from "../request-decompress";
 import { countJsonContainers, jsonContainerLimitMessage } from "../../lib/json-container-count";
+import { detachJson } from "../../lib/detached-json";
+import { noteSettledRequestBytes } from "../memory-watchdog";
 import { responseToolOwnership } from "../responses/response-tool-ownership";
 import { runTurnStateCallerScope } from "../turn-state-handles";
 import { runWithRequestPeer } from "../../lib/request-peer-scope";
@@ -440,19 +442,20 @@ export function createWebsocketHandler(
               isSubsequentTurn,
               previousModel,
             });
-            // A Remote Link socket hands the pipeline the create it parsed (#8600): serializing it into the request and
-            // parsing it back would hold two more request-sized copies for the turn. Local sockets keep the request body.
-            // turnBody is a shallow copy: preparation's in-place edits to nested input reach frame.input too, which the
-            // socket's activity book reads again later, for the array's identity and each result's type and ids only.
+            // The pipeline gets the create this socket parsed (#8600, #10279): serializing it into the request and
+            // parsing it back would allocate several more request-sized copies and hold two of them for the turn.
+            // On a Remote Link turnBody is a shallow copy: preparation's in-place edits to nested input reach frame.input
+            // too, which the socket's activity book reads again later, for the array's identity and each result's type and
+            // ids only. A local socket's native control channel keeps the frame, so its turn gets containers of its own;
+            // the strings, which are where the image bytes are, stay shared.
             const turnBody = { ...payload, stream: true };
             const linkSocket = ws.data.link !== undefined;
             const req = new Request("http://localhost/v1/responses", {
               method: "POST",
               headers: fwd,
-              ...(linkSocket ? {} : { body: JSON.stringify(turnBody) }),
             });
             markInternalRequestBody(req);
-            if (linkSocket) attachParsedRequestBody(req, turnBody);
+            attachParsedRequestBody(req, linkSocket ? turnBody : detachJson(turnBody));
             requestBuilt = true;
             const charge = requestContainerBudget.tryCharge(containers);
             if (!charge) {
@@ -466,6 +469,7 @@ export function createWebsocketHandler(
               return;
             }
             turnAdmissionLease.attach(charge);
+            turnAdmissionLease.attach({ release: () => noteSettledRequestBytes(rawBytes) });
             // A socket can be the first ingress for a root. Admit every inference frame,
             // then keep its workflow lease with the turn until terminal output or cancellation.
             const workflow = admitHttpWorkflowTurn(req.headers);

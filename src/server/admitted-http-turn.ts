@@ -6,6 +6,7 @@ import { bindRequestContainerOwner, RequestContainerCapacityError } from "./requ
 import { tryAdmitTurn, type ActiveTurnLease } from "./lifecycle";
 import { addFinalRequestLog } from "./request-log";
 import { requestBodyFactsHolder } from "./request-body-facts";
+import { noteSettledRequestBytes } from "./memory-watchdog";
 import { sessionLaneIdFromRequest } from "./request-log-conversation";
 import { admitHttpWorkflowTurn, workflowDecisionRefusalResponse, type WorkflowRefusalLog } from "./workflow-refusal";
 
@@ -68,6 +69,9 @@ export function createAdmittedHttpTurn(
     }
     if (workflow?.admitted) lease.attach(workflow.lease);
     bindRequestContainerOwner(req, lease);
+    // The lease ends with the turn, streamed or not. The holder is captured, never the Request and its body.
+    const bodyHolder = requestBodyFactsHolder(req);
+    lease.attach({ release: () => noteSettledRequestBytes(bodyHolder.facts?.decodedBytes ?? 0) });
     // Set once the request is accepted. Until then its child thread is only counted provisionally.
     let accepted = false;
     try {

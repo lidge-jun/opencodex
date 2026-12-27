@@ -53,6 +53,7 @@ The wire surfaces a client actually talks to.
 | [`local-messaging.md`](local-messaging.md) | Loaded-session Unix messaging and opt-in stored-queue MCP tools, explicit final-turn reads, receipts and owned helper bounds. |
 | [`transports/byte-accounting.md`](transports/byte-accounting.md) | Request-copy and stream-buffer byte accounting shared by parsing, SSE rewriting, the adapters, and the translator budget, plus durable spill admission. |
 | [`transports/request-container-budget.md`](transports/request-container-budget.md) | The shared limit on JSON objects and arrays of large client requests in progress, its owner, release and refusal. |
+| [`transports/settled-request-reclaim.md`](transports/settled-request-reclaim.md) | The collection that runs once finished turns carried enough request body, even while other turns are active, and the request copies a running turn still holds. |
 | [`transports/anthropic-thinking-recovery.md`](transports/anthropic-thinking-recovery.md) | One-shot exact signature-binding recovery before output, and successful-retry memo boundaries. |
 | [`transports/response-turn-membership.md`](transports/response-turn-membership.md) | Embedding-owned signing material, dedicated authenticated caller/own-thread scope and pre-parser structural normalization. |
 | [`transports/response-citations.md`](transports/response-citations.md) | OpenAI-operated outbound citation repair and generated JSON/SSE annotation titles. |
@@ -661,6 +662,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/server/management/system-routes.ts` | [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md)<br>[`transports/upload-reduction.md`](transports/upload-reduction.md) |
 | `src/server/management/telemetry-routes.ts` | [`telemetry.md`](telemetry.md) |
 | `src/server/management/usage-aggregate-cache.ts` | [`usage-client-attribution.md`](usage-client-attribution.md) |
+| `src/server/memory-watchdog.ts` | [`transports/settled-request-reclaim.md`](transports/settled-request-reclaim.md) |
 | `src/server/messages-native-eligibility.ts` | [`advisor.md`](advisor.md) |
 | `src/server/messages-native-tool-guard.ts` | [`data-planes/error-detail.md`](data-planes/error-detail.md) |
 | `src/server/messages-native.ts` | [`data-planes/error-detail.md`](data-planes/error-detail.md) |

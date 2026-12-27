@@ -85,6 +85,15 @@
     ]
   },
   {
+    "path": "transports/settled-request-reclaim.md",
+    "tier": 3,
+    "title": "Settled Request Reclaim",
+    "scope": "The collection that runs once finished turns carried enough request body, even while other turns are active, and the request copies a running turn still holds.",
+    "documents": [
+      "src/server/memory-watchdog.ts"
+    ]
+  },
+  {
     "path": "transports/anthropic-thinking-recovery.md",
     "tier": 3,
     "title": "Anthropic Thinking-Signature Recovery",

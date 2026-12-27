@@ -87,6 +87,7 @@
   "inbound-json-container-limit.test.ts": "server",
   "management-body-limit.test.ts": "server",
   "inbound-container-budget.test.ts": "server",
+  "image-turn-memory-reclaim.test.ts": "server",
   "inbound-body-admission.test.ts": "server",
   "inbound-body-budget.test.ts": "server",
   "inbound-encoded-body-budget.test.ts": "server",
