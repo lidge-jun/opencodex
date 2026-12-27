@@ -11,11 +11,25 @@ let failure: "temp" | "directory" | null = null;
 let events: string[] = [];
 let stagedBytes = 0;
 let interruptStage = false;
+let probeFailure: "once" | "persist" | "replaced" | null = null;
+let failedStage = "";
 mock.module("node:fs", () => ({
   ...native,
   openSync: (...args: Parameters<typeof fs.openSync>) => {
     const descriptor = native.openSync(...args);
     descriptors.set(descriptor, String(args[0])); return descriptor;
+  },
+  lstatSync: (path: fs.PathLike, options?: fs.StatOptions) => {
+    if (probeFailure && String(path).startsWith(target + ".ocx.") && (!failedStage || path === failedStage)) {
+      failedStage = String(path);
+      if (probeFailure === "replaced") {
+        native.unlinkSync(path);
+        native.writeFileSync(path, "unrelated", { flag: "wx" });
+      }
+      if (probeFailure !== "persist") probeFailure = null;
+      throw new Error("staging identity unavailable");
+    }
+    return native.lstatSync(path, options);
   },
   closeSync: (descriptor: number) => { descriptors.delete(descriptor); native.closeSync(descriptor); },
   writeSync: (fd: number, bytes: Uint8Array, offset: number, length: number, position: number) => {
@@ -121,6 +135,43 @@ test.skipIf(process.platform === "win32")("a symlinked final entry is replaced w
   expect(native.readFileSync(other, "utf8")).toBe("untouched");
 });
 
+// Probe the test volume independently. A broken production stage() must never select fallback coverage.
+function volumeClones(): boolean {
+  const { dlopen } = require("bun:ffi") as typeof import("bun:ffi");
+  const lib = dlopen("/usr/lib/libSystem.B.dylib", {
+    fclonefileat: { args: ["i32", "i32", "cstring", "u32"], returns: "i32" },
+  });
+  const source = home.path("clone-source");
+  const fd = native.openSync(source, "wx+", 0o600);
+  try {
+    native.unlinkSync(source);
+    native.writeFileSync(fd, "probe");
+    return lib.symbols.fclonefileat(fd, -2, Buffer.from(home.path("clone-check") + "\0"), 2) === 0;
+  } finally {
+    native.closeSync(fd);
+    lib.close();
+  }
+}
+
+test.skipIf(process.platform !== "darwin")("failed pre-unlink probes cannot occupy the fallback name", () => {
+  const writer = createAtomicSnapshotWriter();
+  try {
+    for (const failure of ["once", "persist", "replaced"] as const) {
+      failedStage = "";
+      probeFailure = failure;
+      const content = failure.repeat(160 * 1024);
+      writer.write(target, content);
+      probeFailure = null;
+      expect(failedStage).not.toBe("");
+      expect(native.readFileSync(target, "utf8")).toBe(content);
+      expect(native.statSync(target).mode & 0o777).toBe(0o600);
+      if (failure === "once") expect(native.existsSync(failedStage)).toBe(false);
+      else if (failure === "persist") expect(native.statSync(failedStage).size).toBe(0);
+      else expect(native.readFileSync(failedStage, "utf8")).toBe("unrelated");
+    }
+  } finally { probeFailure = null; writer.reset(); }
+});
+
 test.skipIf(process.platform !== "darwin")("a snapshot retries short writes and discards a partially patched staging file", () => {
   const writer = createAtomicSnapshotWriter();
   const base = "a".repeat(160 * 1024);
@@ -132,11 +183,12 @@ test.skipIf(process.platform !== "darwin")("a snapshot retries short writes and 
     const staged = () => [...descriptors].some(([fd, path]) =>
       path.startsWith(target + ".ocx.") && native.fstatSync(fd).nlink === 0);
     // A non-cloning volume must still publish the full result.
-    if (!staged()) {
+    if (!volumeClones()) {
       writer.write(target, next);
       expect(native.readFileSync(target, "utf8")).toBe(next);
       return;
     }
+    expect(staged()).toBe(true);
     expect(stagedBytes).toBe(base.length);
     stagedBytes = 0;
     writer.write(target, next);
@@ -167,7 +219,8 @@ test.skipIf(process.platform !== "darwin")("a transient clone failure backs off 
   const base = "a".repeat(160 * 1024);
   const clock = spyOn(performance, "now").mockReturnValue(100);
   try {
-    if (!stage.stage(target, temp, base)) return; // Volume does not support clones.
+    if (!volumeClones()) return;
+    expect(stage.stage(target, temp, base)).toBe(true);
     // An occupied destination refuses the clone without touching the published bytes.
     expect(stage.stage(target, temp, "b".repeat(base.length))).toBe(false);
     expect(native.readFileSync(temp, "utf8")).toBe(base);
@@ -185,7 +238,9 @@ test.skipIf(process.platform !== "darwin")("the last rename guard rejects a chan
   const content = "x".repeat(160 * 1024);
   try {
     writer.write(target, content);
-    if (![...descriptors].some(([fd]) => native.fstatSync(fd).nlink === 0)) return;
+    if (!volumeClones()) return;
+    expect([...descriptors].some(([fd, path]) =>
+      path.startsWith(target + ".ocx.") && native.fstatSync(fd).nlink === 0)).toBe(true);
     let tmp = "";
     let checks = 0;
     expect(() => writer.write(target, "y".repeat(content.length), {

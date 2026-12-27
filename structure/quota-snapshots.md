@@ -90,7 +90,11 @@ writer. Only the unnamed descriptor is cloned. The writer never clones a publish
 A changed length within history can shift subsequent blocks and increase the write cost.
 The descriptor and previous buffer are released on reset, a destination change or failure.
 Small snapshots and other platforms use ordinary atomic writes. A failed staging write
-falls back to a complete private write. A failed native clone backs off for one minute
+falls back to a complete private write. Its temporary name is distinct from the empty
+staging entry. Cleanup only removes a staging name matching the still-open descriptor.
+If identity cannot be confirmed, the empty entry may remain without blocking publication.
+Darwin tests probe the volume directly and require the native path when supported.
+A failed native clone backs off for one minute
 on the same target, then a later save can try again. No retry timer runs. After a clone
 is created, an identity, permission, link-count, size or timestamp mismatch aborts
 publication. The writer checks again after the last destination validation callback.

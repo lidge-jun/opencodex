@@ -29,17 +29,21 @@ export class SnapshotClone {
 
   private open(temp: string): number {
     const fd = openSync(temp, "wx+", 0o000);
-    try {
-      // Remove the name while still empty. The descriptor alone owns the staging bytes.
+    const unlinkOwned = () => {
       const file = fstatSync(fd, { bigint: true });
       const linked = lstatSync(temp, { bigint: true });
       if (!file.isFile() || file.dev === 0n || file.ino === 0n || file.dev !== linked.dev || file.ino !== linked.ino) {
         throw new Error("snapshot staging identity changed");
       }
       unlinkSync(temp);
+    };
+    try {
+      // A failed probe may leave an empty name. Retry cleanup only with fresh identity evidence.
+      unlinkOwned();
       fchmodSync(fd, 0o600);
       return fd;
     } catch (error) {
+      try { unlinkOwned(); } catch { /* already unlinked or identity still unverified */ }
       closeSync(fd);
       throw error;
     }
@@ -55,7 +59,8 @@ export class SnapshotClone {
     if (!library) return false;
     try {
       this.target = target;
-      const fd = this.fd ??= this.open(temp);
+      // Never let an occupied staging name block the ordinary exclusive full write.
+      const fd = this.fd ??= this.open(temp + ".stage");
       const stat = fstatSync(fd);
       if (stat.nlink !== 0 || (stat.mode & 0o7777) !== 0o600 || !stat.isFile()
         || stat.uid !== process.geteuid!() || stat.size !== (this.bytes?.length ?? 0)) {
