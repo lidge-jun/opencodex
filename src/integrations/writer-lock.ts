@@ -260,7 +260,7 @@ async function releaseLock(lockPath: string, token: string, seams: IntegrationWr
 }
 
 /**
- * Remove a lock whose holder is gone. True when this call removed it.
+ * Remove a lock whose holder is gone. True when this call removed it, or an abandoned claim that was in the way.
  *
  * Deciding and removing are two steps, and another process can recover the lock between them. So the removal happens
  * only while holding "<lock>.takeover", and only if the same file is still there and still abandoned. A gone holder
@@ -286,8 +286,8 @@ async function removeAbandonedLock(
     if (!claimed) unreleasedTokens.add(claim.token);
   }
   if (!claimed) {
-    await removeAbandonedLock(claimPath, ownerScope, seams);
-    return false;
+    // One abandoned file fewer is progress: the caller looks at the lock again before it waits or gives up.
+    return removeAbandonedLock(claimPath, ownerScope, seams);
   }
   try {
     const current = abandonedLock(lockPath, seams.holder);

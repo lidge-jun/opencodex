@@ -26412,16 +26412,6 @@
 1	a quota refusal never becomes a transient trial, so no request pays two permits
 1	a usable sibling still wins over the trial
 1	exactly one request probes the held account; the next is withheld with a future retry time
-# a home whose formats are unknown
-1	a bad row of a store this updater does not know is not said to be repaired by a start
-1	a home without a manifest counts as one on the formats before the contract
-1	a home without a manifest stops a package that does not know one of the stores of that time
-1	a home without a manifest stops a package that dropped those formats
-1	a row cannot declare a store that holds data to be expendable
-1	a row this updater does not know may have another shape if it can be recreated
-1	stops the update when a newer OpenCodex wrote the manifest
-1	stops the update when the manifest cannot be read
-1	stops the update when the manifest is damaged, and says how to repair it
 # a history file that ends in a torn row
 1	a finished change whose pending file stayed does not take back what followed it
 1	a row an earlier version glued to a torn one stays uncertain
@@ -26432,6 +26422,16 @@
 1	not even when another client tears its row while this one is being written
 1	only a complete row counts as the commit, and a damaged line does not hold recovery up
 1	the next row is not swallowed by it
+# a home whose formats are unknown
+1	a bad row of a store this updater does not know is not said to be repaired by a start
+1	a home without a manifest counts as one on the formats before the contract
+1	a home without a manifest stops a package that does not know one of the stores of that time
+1	a home without a manifest stops a package that dropped those formats
+1	a row cannot declare a store that holds data to be expendable
+1	a row this updater does not know may have another shape if it can be recreated
+1	stops the update when a newer OpenCodex wrote the manifest
+1	stops the update when the manifest cannot be read
+1	stops the update when the manifest is damaged, and says how to repair it
 # a hop is recorded as taken only after its dispatch is admitted
 1	a later target refused by the send budget leaves no taken event
 1	a proactive hop whose first reservation is refused leaves no taken event
@@ -47586,6 +47586,7 @@
 # ocx quota table
 1	a balance without numbers prints unknown instead of failing the table
 1	a failed read is named with or without its reason
+1	a provider reading a few seconds newer is left out only when it says the same
 1	a provider reading newer than the active account's always has its own row and age
 1	a provider window its accounts lack adds a row, labelled as the pool when it is a combined one
 1	a refused window says so beside its percentage, and an idle one is marked
@@ -47600,6 +47601,7 @@
 1	the Kiro bonus pool does not exhaust an account whose monthly window has room
 1	the Kiro trial pool is ignored beside the monthly window and counts without one
 1	thresholds match the dashboard and an exhausted share never shows a remainder
+1	two reset times on either side of now never count as the same reading
 1	windows that do not limit the account now never set its status
 # ocx ready
 1	help ready shows the ready help entry
@@ -60802,6 +60804,7 @@
 1	a claim left by a dead contender is recovered like any other lock
 1	a contender that decided before another one recovered the lock leaves the new holder alone
 1	a live contender's claim keeps everyone else from removing the lock
+1	a lock and its claims left by dead processes are recovered without any waiting time
 1	a lock this process failed to remove does not block it for the rest of its life
 # target resolution and actions
 1	a bind that needs an admission token is refused before any file is written
