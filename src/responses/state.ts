@@ -610,6 +610,7 @@ bindConnectionScopeStore({ deleteEntry, currentEntry: id => states.get(id) });
 // once. It records the boundary whether the proxy prepended the history or the client already
 // carried it — the boundary is the same either way, and only its provenance differs.
 const replayedInputPrefixLengths = new WeakMap<object, number>();
+const restoredReplayBytes = new WeakMap<object, number>();
 const clientCarriedReplays = new WeakSet<object>(); // overlap skip: the client resent the window itself
 const replayFailures = new WeakMap<object, PreviousResponseReplayFailure>();
 let loaded = false;
@@ -1104,7 +1105,11 @@ export function expandPreviousResponseInput(body: unknown, clientThreadId?: stri
     replayOverlapSkips += 1;
     clientCarriedReplays.add(expanded.body);
   }
-  if (expanded.body !== request) replayedInputPrefixLengths.set(expanded.body, expanded.prefixLength);
+  if (expanded.body !== request) {
+    replayedInputPrefixLengths.set(expanded.body, expanded.prefixLength);
+    // An overlap adds nothing to the request, but a spilled entry was still read back to find it.
+    if (!expanded.overlap || previous.kind === "spill") restoredReplayBytes.set(expanded.body, materialized.state.serializedBytes);
+  }
   return expanded.body;
 }
 
@@ -1117,6 +1122,11 @@ export function previousResponseReplayFailure(body: unknown): PreviousResponseRe
 export function previousResponseReplayPrefixLength(body: unknown): number {
   if (!body || typeof body !== "object" || Array.isArray(body)) return 0;
   return replayedInputPrefixLengths.get(body) ?? 0;
+}
+
+/** Serialized size of the stored history this expansion brought into memory for the request. */
+export function previousResponseRestoredBytes(body: unknown): number {
+  return body && typeof body === "object" ? restoredReplayBytes.get(body) ?? 0 : 0;
 }
 
 /** Leading items the PROXY prepended; 0 when the client resent the stored window itself (overlap skip). */

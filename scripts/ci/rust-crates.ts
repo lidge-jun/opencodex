@@ -43,7 +43,7 @@ export function pathDependencies(dir: string, manifest: Table): string[] {
   const sections = [manifest, manifest.workspace, ...tables(manifest.target)].filter(isTable)
     .flatMap(holder => [holder.dependencies, holder["dev-dependencies"], holder["build-dependencies"]]);
   const found = [...sections, ...tables(manifest.patch)].flatMap(tables)
-    .flatMap(dependency => typeof dependency.path === "string" ? [posix.join(dir, dependency.path)] : []);
+    .flatMap(dependency => typeof dependency.path === "string" ? [posix.join(dir, dependency.path).replace(/\/+$/, "")] : []);
   return [...new Set(found)].sort();
 }
 
@@ -93,9 +93,11 @@ export function selectCrates(crates: readonly Crate[], changed: readonly string[
     .map(crate => crate.dir);
 }
 
+/** What decides the package check besides native/. ci.yml runs that test too, but without compiling. */
+export const PACKAGE_INPUTS: readonly string[] = ["package.json", "tests/ci-workflows/package-native-sources.test.ts"];
 /** Whether the npm package's Rust sources need their check: ci.yml's own filter leaves out native/. */
 export function selectsPackageCheck(changed: readonly string[] | null): boolean {
-  return changed === null || changed.some(path => path.startsWith("native/") || CHECK_INPUTS.includes(path));
+  return changed === null || changed.some(path => path.startsWith("native/") || CHECK_INPUTS.includes(path) || PACKAGE_INPUTS.includes(path));
 }
 
 function git(args: string[]): string[] {
