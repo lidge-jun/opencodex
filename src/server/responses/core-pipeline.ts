@@ -29,6 +29,7 @@ import { InvalidRetainedCompactionSummary, prepareCompactionRetention } from "./
 import { responsesHasInstructionImage } from "../../adapters/claude-cli/instruction-images";
 import { markResponseNonReplayable } from "../../lib/upstream-retry";
 import { localAcpPreflightResponse } from "./vibe-acp-preflight";
+import { codexAppServerInputRefusal } from "./codex-app-server-refusal";
 import { commandCodeDecisionRouteRefusal } from "./command-code-decision-refusal";
 import { runTurnAdapterSseResponses } from "./core-lifetime";
 import { wrapSessionInspectorResponse } from "../../session-inspector/request-log-hook";
@@ -84,6 +85,10 @@ export async function handleResponsesInner(
       policyRoute: requestState.route.routeKind === "policy" || options.policyFallbackCandidate !== undefined,
     });
     if (agyAcpRefusal) return agyAcpRefusal;
+    if (transportState.runTurnAdapter.name === "codex-app-server") {
+      const inputRefusal = codexAppServerInputRefusal(requestState.parsed, requestState.route.provider, logCtx);
+      if (inputRefusal) return inputRefusal;
+    }
     const hostedAdvisorRefusal = initialHostedAdvisorSpendRefusal(requestContext, requestState, transportState);
     if (hostedAdvisorRefusal) return hostedAdvisorRefusal;
     if (transportState.runTurnAdapter.name === "claude-cli") {

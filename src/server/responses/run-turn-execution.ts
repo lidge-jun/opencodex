@@ -63,6 +63,7 @@ import { WEB_SEARCH_TOOL_NAME } from "../../web-search/synthetic-tool";
 import { orderDevinMessagesOutput } from "../../claude/devin-output-order";
 import { unboundPoolSpendRefusalMessage } from "../workflow-refusal";
 import { claudeUsagePreflight } from "../../adapters/claude-cli/usage-admission";
+import { CODEX_APP_SERVER_START_HOLD_MS, codexAppServerStartRefusal } from "./codex-app-server-refusal";
 import { responsesHasInstructionImage } from "../../adapters/claude-cli/instruction-images";
 import { prepareClaudeStructuredOutput } from "../../adapters/claude-cli/structured-output";
 import { recordSessionInspectorPayload } from "../../session-inspector/request-log-hook";
@@ -871,6 +872,17 @@ export async function executeResponsesRunTurn(
         retryAfter: resolveClientRetryAfter({ status: httpStatus, message: error.message }),
       });
     };
+    const codexAppServerStart = transportState.runTurnAdapter.name === "codex-app-server";
+    const codexAppServerStartResponse = (preflight: AdapterEventPreflight): Response | undefined => {
+      const refusal = preflight.replayUnsafe ? undefined : codexAppServerStartRefusal(preflight.error, logCtx);
+      if (!refusal) return undefined;
+      cancelResponseCompletion();
+      runTurnAbort.abort();
+      queue.close();
+      cleanupRunTurnAbort();
+      releaseSearchProbeLease();
+      return refusal;
+    };
     // Messages ingress forces internal streaming, including buffered client requests.
     if (parsed.stream) {
       try {
@@ -907,6 +919,12 @@ export async function executeResponsesRunTurn(
         });
         eventSource = preflight.stream;
         const refusal = grokRateLimitResponse(preflight);
+        if (refusal) return refusal;
+      }
+      if (codexAppServerStart) {
+        const preflight = await preflightAdapterEvents(eventSource, undefined, { maxWaitMs: CODEX_APP_SERVER_START_HOLD_MS });
+        eventSource = preflight.stream;
+        const refusal = codexAppServerStartResponse(preflight);
         if (refusal) return refusal;
       }
       if (options.comboAttempt) {
@@ -1074,6 +1092,12 @@ export async function executeResponsesRunTurn(
         (async function* () { yield* runTurnEvents; })(), undefined, { honorReady: false },
       );
       const refusal = grokRateLimitResponse(preflight);
+      if (refusal) return refusal;
+    }
+    if (codexAppServerStart) {
+      const refusal = codexAppServerStartResponse(await preflightAdapterEvents(
+        (async function* () { yield* runTurnEvents; })(), undefined, { honorReady: false },
+      ));
       if (refusal) return refusal;
     }
     let events: AdapterEvent[];
