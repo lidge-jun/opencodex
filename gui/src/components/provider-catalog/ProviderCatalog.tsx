@@ -394,16 +394,16 @@ export default function ProviderCatalog({
           // The reveal control is a SIBLING of the row button, never a child of it: the row
           // is already a <button>, and a button inside a button is invalid HTML that the
           // parser may hoist out of the row -- at which point `stopPropagation` never runs.
-          <button type="button" className="list-row" onClick={() => onSelectPreset(p)}>
+          <button type="button" className="list-row provider-catalog-preset-row" onClick={() => onSelectPreset(p)}>
             <ProviderIcon name={p.id} adapter={p.adapter} cls="provider-icon provider-icon-sm" />
-            <div>
+            <div className="provider-catalog-preset-info">
               <div className="title">{p.label}</div>
               <div className="sub"><code className="chip">{p.adapter}</code>{p.note ? ` · ${p.note}` : ""}</div>
-              {p.id === "anthropic-apikey" && (
-                <div className="provider-catalog-credit-hint">{t("modal.anthropicMonthlyCreditHint")}</div>
-              )}
             </div>
             <div className="provider-catalog-badges">{badges(p)}</div>
+            {p.id === "anthropic-apikey" && (
+              <div className="provider-catalog-credit-hint">{t("modal.anthropicMonthlyCreditHint")}</div>
+            )}
           </button>
         )}
         {onShowNote && noteNeedsReveal(p.note) && (

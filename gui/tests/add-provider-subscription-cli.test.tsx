@@ -218,14 +218,34 @@ test("ACP / SDK shows an accurate 1-time dismissible notice banner and restores 
   expect(win.document.querySelector("[data-acp-first-connect-notice]")).toBeNull();
 });
 
-test("Anthropic Paid API card shows the localized monthly API credit badge and claimable tier breakdown", async () => {
+test("Anthropic Paid API card shows the localized monthly API credit badge, Max/Ultra/Team eligibility, and wrapping preset layout", async () => {
   await mount("paid");
   const row = [...win.document.querySelectorAll(".provider-catalog-row-wrap > button")]
     .find(el => el.textContent?.includes("Anthropic (API key)"));
   expect(row).toBeDefined();
+  expect(row?.className).toContain("provider-catalog-preset-row");
+  expect(row?.firstElementChild?.classList.contains("provider-icon")).toBe(true);
+  const info = row?.querySelector(":scope > .provider-catalog-preset-info");
+  const badges = row?.querySelector(":scope > .provider-catalog-badges");
+  const hint = row?.querySelector(":scope > .provider-catalog-credit-hint");
+  expect(info).not.toBeNull();
+  expect(badges).not.toBeNull();
+  expect(hint).not.toBeNull();
   expect(row?.textContent).toContain("Monthly API credits");
-  expect(row?.textContent).toContain("Max $100 · Ultra $200 · Team up to $500");
-  expect(row?.textContent).toContain("Console organization");
+  expect(hint?.textContent).toContain("Claude Max, Ultra, and Team plans");
+  expect(hint?.textContent).toContain("Max $100 · Ultra $200 · Team up to $500");
+  expect(hint?.textContent).toContain("Console organization");
+
+  // Guard both modern and classic stylesheets so narrow viewports (360px) never crush the card text column.
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const modernCss = readFileSync(join(import.meta.dir, "../src/styles/provider-catalog.css"), "utf8");
+  const classicCss = readFileSync(join(import.meta.dir, "../classic/src/styles/provider-catalog.css"), "utf8");
+  expect(classicCss).toBe(modernCss);
+  expect(modernCss).toMatch(/\.list-row\.provider-catalog-preset-row\s*\{[^}]*flex-wrap:\s*wrap;/);
+  expect(modernCss).toMatch(/\.provider-catalog-badges\s*\{[^}]*flex-wrap:\s*wrap;/);
+  expect(modernCss).toMatch(/provider-catalog-preset-info\s*\{[^}]*flex:\s*1 1 160px;/);
+  expect(modernCss).toMatch(/\.provider-catalog-credit-hint\s*\{[^}]*flex:\s*1 0 100%;/);
 });
 
 test("buildAddModalAccountRows omits duplicate agy-acp rows and oauthLabel resolves all newly added labels", () => {
@@ -327,12 +347,15 @@ test("the Antigravity ACP row is a subscription CLI with its own warning, never 
   expect(win.document.querySelector('input[type="password"]')).toBeNull();
 });
 
-test("Cursor CLI (ACP) shows its subscription warning without pointing to experimental OAuth cursor as API-key billing", async () => {
+test("Cursor CLI (ACP) accurately documents cursor-agent login default and optional CURSOR_API_KEY override without pointing to experimental OAuth", async () => {
   await mount("acp");
   await act(async () => { acpAction("cursor-acp", "+ Add account").click(); });
   const note = warning();
   expect(note?.textContent).toContain("Cursor CLI");
   expect(note?.textContent).toContain("cursor-agent --disable-auto-update acp");
+  expect(note?.textContent).toContain("cursor-agent login");
+  expect(note?.textContent).toContain("CURSOR_API_KEY");
+  expect(note?.textContent).not.toContain("never used");
   expect(note?.textContent).not.toContain("For API-key billing");
   expect(win.document.body.textContent).not.toContain("Free tier");
   expect(win.document.querySelector('input[type="password"]')).toBeNull();

@@ -183,27 +183,6 @@ export function sortCatalogMatches(presets: CatalogPreset[], query: string): Cat
 }
 
 /**
- * Account-tab login rows are a different shape from presets and are built elsewhere, so
- * they get their own label/id filter rather than a widened `filterPresets`.
- *
- * `pinnedId` is the provider with a login in flight. It survives a non-matching query on
- * purpose: the row owns the authorization URL and the paste field, and unmounting it
- * mid-login throws away what the user is in the middle of doing.
- */
-export function filterAccountRows<T extends { id: string; label: string }>(
-  rows: readonly T[],
-  query: string,
-  pinnedId?: string | null,
-): T[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return [...rows];
-  return rows.filter(row =>
-    row.id === pinnedId
-    || row.label.toLowerCase().includes(q)
-    || row.id.toLowerCase().includes(q));
-}
-
-/**
  * Drop presets that a matched login row already represents. A login row and a preset can
  * share an id (`openai`); the login row is the one that can actually be acted on, so it
  * wins rather than the same provider appearing twice under two different tiers.

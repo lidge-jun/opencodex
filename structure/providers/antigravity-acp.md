@@ -72,10 +72,10 @@ never provider text.
   account always uses the CLI's own storage, because forcing files makes a keychain login look signed out.
 - CLI 1.5.20 or newer is required. The offline `agy help` output decides whether the `usage` and `login` subcommands exist, so an older
   CLI never receives an unknown word as a prompt. Without the `usage` subcommand the probe runs `agy -p /usage`.
-- When `usage` succeeds and `agy help` lists `login`, the probe also runs `agy [--gemini_dir <dir> --app_data_dir antigravity-cli] login --status`
+- When `usage` succeeds on CLI 1.5.28 or newer and `agy help` lists `login`, the probe also runs `agy [--gemini_dir <dir> --app_data_dir antigravity-cli] login --status`
   (0-turn, best-effort, never reads token files) to extract the signed-in email (`accountLabel`, projected through `privacy.maskEmails` at read time)
-  and optional plan tier (`planLabel`, omitting `"Google OAuth"` because that is the sign-in method rather than a plan tier). A failed or unrecognized
-  `login --status` reply never downgrades a valid quota reading.
+  and optional plan tier (`planLabel`, omitting `"Google OAuth"` and any value containing `@` so raw emails never bypass masking). A failed or unrecognized
+  `login --status` reply never downgrades a valid quota reading and does not carry stale email/plan across a refresh.
 - A reading counts only when the command exits zero, names itself `usage` and reports `num_turns: 0`. Error text is matched
   against fixed sign-in and eligibility patterns and dropped.
 - A probe has a 30 second deadline, a private workspace, the scoped network environment and a confirmed process-tree reap.

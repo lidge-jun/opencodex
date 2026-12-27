@@ -21,6 +21,7 @@ import { AgyAcpCleanupError, createTurnWorkspace, defaultAgyAcpSpawn, reapProces
 import { agyAccountAuthority, namedProfileDir, profileRoot } from "./profiles";
 
 export const MIN_USAGE_VERSION = [1, 5, 20] as const;
+export const MIN_LOGIN_STATUS_VERSION = [1, 5, 28] as const;
 export const AGY_USAGE_TTL_MS = 60_000;
 /** A failed attempt keeps showing the last reading, marked stale, up to this age. */
 const LAST_GOOD_MAX_AGE_MS = 30 * 60_000;
@@ -77,7 +78,7 @@ export function parseAgyUsageGroups(value: unknown): QuotaGroup[] | undefined {
 
 export interface AgyCommandResult { code: number | null; stdout: string; stderr: string }
 type Reading =
-  | { status: "ok"; groups: QuotaGroup[]; email?: string; planLabel?: string; loginStatusKnown?: boolean }
+  | { status: "ok"; groups: QuotaGroup[]; email?: string; planLabel?: string }
   | { status: Exclude<QuotaStatus, "ok">; detail?: QuotaDetail };
 
 export interface AgyLoginStatusInfo {
@@ -111,6 +112,7 @@ export function parseAgyLoginStatus(result: AgyCommandResult): AgyLoginStatusInf
     const rawPlan = emailMatch[2]?.trim();
     const planLabel = rawPlan
       && !/^google\s+oauth$/i.test(rawPlan)
+      && !rawPlan.includes("@")
       && rawPlan.length <= MAX_PLAN_LABEL_LEN
       && !CONTROL_OR_FORMAT_RE.test(rawPlan)
       ? rawPlan
@@ -273,7 +275,7 @@ export async function probeAgyUsage(
     const scopedEnv = { ...network, ...storageEnv(name) };
     const result = await command(agyUsageArgs(profileDir, support.supported), scopedEnv, PROBE_BUDGET_MS);
     const reading = result ? classifyAgyUsage(result) : failed;
-    if (reading.status !== "ok" || !support.loginStatus) return reading;
+    if (reading.status !== "ok" || !support.loginStatus || !versionAtLeast(version, MIN_LOGIN_STATUS_VERSION)) return reading;
     // Best-effort 0-turn account email/plan probe: never downgrades a valid quota reading.
     try {
       const statusResult = await command(agyLoginStatusArgs(profileDir), scopedEnv, 5_000);
@@ -281,13 +283,9 @@ export async function probeAgyUsage(
       if (identity) {
         return {
           ...reading,
-          loginStatusKnown: true,
           ...(identity.email ? { email: identity.email } : {}),
           ...(identity.planLabel ? { planLabel: identity.planLabel } : {}),
         };
-      }
-      if (statusResult && /\bnot signed in\b/i.test(`${statusResult.stdout}\n${statusResult.stderr}`)) {
-        return { ...reading, loginStatusKnown: true };
       }
     } catch {
       // `command()` already records `retainWorkspace = true` on AgyAcpCleanupError.
@@ -328,10 +326,13 @@ function quotaKeys({ account, provider, configDir = getConfigDir(), deps }: AgyQ
 }
 
 function shape(request: AgyQuotaRequest, reading: Reading, checkedAt: number | null): UnifiedAccountQuota {
+  const safePlanLabel = reading.status === "ok" && reading.planLabel && !reading.planLabel.includes("@")
+    ? reading.planLabel
+    : undefined;
   return {
     provider: request.providerName, accountId: request.account, source: "agy-cli", status: reading.status,
     ...("detail" in reading && reading.detail ? { detail: reading.detail } : {}),
-    ...(reading.status === "ok" && reading.planLabel ? { planLabel: reading.planLabel } : {}),
+    ...(safePlanLabel ? { planLabel: safePlanLabel } : {}),
     groups: reading.status === "ok" ? reading.groups : [], updatedAt: reading.status === "ok" ? checkedAt : null, checkedAt, stale: false,
   };
 }
@@ -385,14 +386,11 @@ export async function readAgyAccountQuota(request: AgyQuotaRequest, refresh = fa
       // A failed attempt says nothing about the account, so the last reading stays, marked stale.
       const keep = (reading.status === "error" || reading.status === "unavailable") && sameGood
         && now - (last.quota.updatedAt ?? 0) < LAST_GOOD_MAX_AGE_MS;
-      // A transient `login --status` failure while `usage` succeeded should not drop a previously
-      // known email/plan for the exact same login identity.
-      const retainIdentity = reading.status === "ok" && !reading.loginStatusKnown && sameGood;
-      const baseQuota = keep ? { ...last.quota, checkedAt: now, stale: true } : shape(request, reading, now);
-      const quota = retainIdentity && last.quota.planLabel && !baseQuota.planLabel
-        ? { ...baseQuota, planLabel: last.quota.planLabel }
-        : baseQuota;
-      const rawEmail = keep || retainIdentity ? last.rawEmail : (reading.status === "ok" ? reading.email : undefined);
+      // When a fresh `usage` probe succeeds without confirming `login --status` identity, do not
+      // carry previous email/plan forward — the underlying CLI login (especially `default`) may
+      // have switched accounts outside OpenCodex.
+      const quota = keep ? { ...last.quota, checkedAt: now, stale: true } : shape(request, reading, now);
+      const rawEmail = keep ? last.rawEmail : (reading.status === "ok" ? reading.email : undefined);
       const entry: CacheEntry = { identity, quota, ...(rawEmail ? { rawEmail } : {}) };
       // A login replaced while the probe ran keeps nothing from it.
       if (quotaKeys(request).identity === identity) cache.set(slot, entry);

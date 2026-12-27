@@ -184,3 +184,35 @@ test.skipIf(process.platform === "win32")("GET /api/antigravity-acp/accounts pro
     ["work", "work@example.com", undefined],
   ]);
 });
+
+test.skipIf(process.platform === "win32")("GET /api/antigravity-acp/accounts omits planLabel containing @ so privacy.maskEmails never leaks raw email", async () => {
+  const deps: AgyUsageDeps = {
+    binary: process.execPath,
+    run: async (_binary, args) => {
+      if (args[0] === "--version") return { code: 0, stdout: "1.6.4", stderr: "" };
+      if (args[0] === "help") return { code: 0, stdout: "", stderr: "  login  Sign in\n  usage  Show account quota usage" };
+      if (args.includes("login")) {
+        return { code: 0, stdout: "Signed in as leak@example.com (leak@example.com).\n", stderr: "" };
+      }
+      return signedIn;
+    },
+  };
+  const url = new URL("http://localhost:10100/api/antigravity-acp/accounts");
+  const req = new Request(url);
+  const ctx = {
+    req,
+    url,
+    principal: "gui-session",
+    trustedLoopbackIngress: true,
+    config: {
+      port: 10100,
+      privacy: { maskEmails: true },
+      providers: { "antigravity-acp": { adapter: "agy-acp" } },
+    },
+  };
+  const response = await handleAgyAccounts(ctx as unknown as Parameters<typeof handleAgyAccounts>[0], async () => {}, profiles, { deps });
+  const body = await response.json() as { accounts: Array<{ name: string; quota: UnifiedAccountQuota }> };
+  expect(JSON.stringify(body)).not.toContain("leak@example.com");
+  expect(body.accounts[0]?.quota.accountLabel).toBe("l***k@example.com");
+  expect(body.accounts[0]?.quota.planLabel).toBeUndefined();
+});

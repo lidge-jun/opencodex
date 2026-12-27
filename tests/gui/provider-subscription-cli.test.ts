@@ -131,4 +131,26 @@ describe("subscription CLI warning copy", () => {
       "always disables agy's built-in file, command and subagent tools here, even without client tools",
     );
   });
+
+  test("Cursor CLI warning, Anthropic credit copy, and ACP accessible names stay accurate across all 12 locales", () => {
+    for (const [locale, dict] of Object.entries(DICTS)) {
+      const cursorWarning = dict["modal.subscriptionCliWarningNoApi"];
+      expect(cursorWarning.match(/\{[^{}]+\}/g)?.sort(), `${locale} cursor placeholders`).toEqual([
+        "{cli}", "{cmd}", "{plan}",
+      ]);
+      expect(cursorWarning, `${locale} cursor CURSOR_API_KEY`).toContain("CURSOR_API_KEY");
+      expect(cursorWarning, `${locale} cursor login`).toMatch(/cursor-agent[ -]login/);
+
+      const creditHint = dict["modal.anthropicMonthlyCreditHint"];
+      expect(creditHint, `${locale} credit hint`).toContain("Max");
+      expect(creditHint, `${locale} credit hint`).toContain("Ultra");
+      expect(creditHint, `${locale} credit hint`).toContain("Team");
+
+      // WCAG 2.5.3 Label in Name: accessible names contain their visible labels.
+      const manageVisible = dict["modal.accountManage"].toLowerCase();
+      expect(dict["modal.acpManageAria"].toLowerCase(), `${locale} manage aria`).toContain(manageVisible);
+      const addVisible = dict["modal.acpAddAccount"].replace(/^\+\s*/, "").toLowerCase();
+      expect(dict["modal.acpAddAccountAria"].toLowerCase(), `${locale} add aria`).toContain(addVisible);
+    }
+  });
 });
