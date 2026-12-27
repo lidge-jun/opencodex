@@ -1,3 +1,4 @@
 {
-  "docs-spanish-localization.test.ts": "ci-workflows"
+  "check-i18n.test.ts": "ci-workflows",
+  "docs-contracts.test.ts": "ci-workflows"
 }

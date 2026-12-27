@@ -991,3 +991,20 @@ describe("a repeated new-history marker within one Codex turn (#9734)", () => {
     expect(data.acpResumeConnection).not.toBe(fresh);
   });
 });
+
+test("Responses admission treats empty dedicated headers as absent and rejects nonempty invalid credentials", () => {
+  const config = {
+    hostname: "0.0.0.0",
+    providers: {},
+    port: 10100,
+    apiKeys: [{ id: "docs-key", name: "docs", key: "docs-secret", createdAt: "2026-11-04T00:00:00Z" }],
+  } as Parameters<typeof resolveResponsesApiAuth>[1];
+  const resolve = (dedicated: string) => resolveResponsesApiAuth(new Request("https://proxy.test/v1/responses", {
+    headers: { authorization: "Bearer docs-secret", "x-opencodex-api-key": dedicated },
+  }), config);
+  for (const empty of ["", " ", "\t  "]) {
+    expect(resolve(empty)).toMatchObject({ kind: "configured", keyId: "docs-key", source: "bearer" });
+  }
+  expect(resolve(" invalid-secret ")).toBeNull();
+  expect(resolve(" docs-secret ")).toMatchObject({ kind: "configured", keyId: "docs-key", source: "dedicated" });
+});
