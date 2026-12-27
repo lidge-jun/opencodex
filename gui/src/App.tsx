@@ -553,6 +553,7 @@ export default function App() {
       </div>
       <SidebarGithubRow
         apiBase={sharedBase}
+        updateBadge={updateBadge}
         onOpenUpdate={() => {
           setNavOpen(false);
           if (openDesktopUpdatePage()) return;
