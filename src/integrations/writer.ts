@@ -87,6 +87,7 @@ import {
 import { isMissingPathError } from "../config/atomic-write";
 import { withConfigDirHardeningSettled } from "../config/paths";
 import { WindowsSecretAclSettleTimeoutError } from "../lib/windows-secret-acl";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 /**
  * Owned by the planner so a plan can report a refusal without depending on the writer, and
@@ -333,6 +334,8 @@ function applyOrRefreshIntegration(
   const pre = preflight(input, "apply");
   if (pre.failed) return pre.failed;
   const { store, io, clientId, spec, target, configPath, detectDir, before, parsed, contribution, record, classified } = pre;
+  const off = clientWriteRefusal();
+  if (off) return refuse(clientId, "write_failed", classified.state, off);
 
   // The detect directory preflight already resolved, so it cannot name a
   // different account than the config path this operation is about to write.

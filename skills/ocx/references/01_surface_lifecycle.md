@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 22.
+Declared capabilities: 25.
 
 ### `ocx skills list`
 
@@ -373,3 +373,56 @@ Drives no management route.
 
 - Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
 - remove aliases uninstall.
+
+### `ocx safety status`
+
+Usage: `ocx safety status [--json]`
+
+Show the feature kill switches and what turned each feature off.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/feature-safety` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the switches as JSON. |
+
+- Reads the running proxy, whose OCX_DISABLE_FEATURES can differ from this shell's, and falls back to feature-safety.json and this shell when none answers. source says which.
+- restartRequired is true when the running proxy still uses the earlier setting.
+
+### `ocx safety disable`
+
+Usage: `ocx safety disable <feature>... [--json]`
+
+Turn features off in feature-safety.json.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the result and the switches as JSON. |
+
+- Features: parked-mcp, acp-pool, wasm-core, codex-app-server, claude-cli-sdk, grok-acp, link-ws, client-writers.
+- Edits the file directly, so it works while the proxy is stopped and with a damaged config.json. A running turn finishes on the path it started with. wasm-core needs a restart.
+- Turning a provider off never moves its turns to another provider. client-writers stops new writes only: disconnect, restore and uninstall still work.
+
+### `ocx safety enable`
+
+Usage: `ocx safety enable <feature>... [--json]`
+
+Turn features on again in feature-safety.json.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the result and the switches as JSON. |
+
+- A feature named in the proxy's OCX_DISABLE_FEATURES stays off until the variable changes and the proxy restarts.

@@ -9,6 +9,7 @@ import {
   readOptionalDesktopLibraryBytes, assertDesktopLibraryTextSize, serializeDesktopLibraryJson,
   type Desktop3pConfigLibraryOptions, type Desktop3pMetadata, type Desktop3pMetadataEntry,
 } from "./desktop-3p-library";
+import { clientWriteRefusal } from "../features/kill-switches";
 export { resolveDesktop3pConfigLibraryPath, type Desktop3pConfigLibraryOptions } from "./desktop-3p-library";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, lstatSync, unlinkSync, writeFileSync } from "node:fs";
@@ -785,6 +786,7 @@ export function writeDesktop3pConfig(
   refreshOnly?: { appliedFingerprint: string; admit: () => boolean },
   lifecycleHeld?: ClientLifecycleHeld,
 ): { written: boolean; path: string; reason?: string; fingerprint?: string } {
+  if (clientWriteRefusal() !== null) return { written: false, path: resolveDesktop3pConfigLibraryPath(), reason: "client_writers_disabled" };
   try {
     const write = () => withConfigMutationLockSync(() => {
       const connection = readClientConnectionState();
@@ -905,7 +907,6 @@ function writeDesktop3pConfigWithGenerator(
     if (refreshOnly && !desktopRefreshPathsSafe(libraryPath)) {
       return { written: false, path: libraryPath, reason: "desktop_refresh_only_skipped" };
     }
-    if (!refreshOnly) mkdirSync(libraryPath, { recursive: true, mode: 0o700 });
     const metadata = parseMetadata(metadataPath);
     const selected = metadata.entries.find(entry => entry?.id === metadata.appliedId && isOwnedDesktopGatewayEntry(entry));
     // A refresh may reuse only the applied entry; fallback allocation would silently enroll again.
@@ -924,6 +925,9 @@ function writeDesktop3pConfigWithGenerator(
     const previous = readDesktopProfileSnapshot(configPath);
     const configJson = serializeDesktopLibraryJson({ ...previous.foreign, ...generated });
     const fingerprint = createHash("sha256").update(configJson).digest("hex").slice(0, 16);
+    // Again under the locks, right before the first write.
+    if (clientWriteRefusal() !== null) return { written: false, path: configPath, reason: "client_writers_disabled" };
+    if (!refreshOnly) mkdirSync(libraryPath, { recursive: true, mode: 0o700 });
     if (refreshOnly) {
       atomicWriteFileNoFollow(configPath, configJson, undefined, {
         validateBeforeRename: () => {
