@@ -9,6 +9,7 @@ import {
 
 const root = resolve("/Applications/ChatGPT.app");
 const binary = join(root, "Contents", "Resources", "codex-cli", "CodexCLI.app", "Contents", "MacOS", "codex");
+const wrapper = join(root, "Contents", "Resources", "codex-cli", "bin", "codex");
 const shell = join(root, "Contents", "MacOS", "ChatGPT");
 type Stat = NonNullable<ReturnType<BundleTrustDeps["stat"]>>;
 type Reply = ReturnType<BundleTrustDeps["codesign"]>;
@@ -24,7 +25,7 @@ function fixture(overrides = new Map<string, Partial<Stat> | null>(), adminGroup
       observed.push(path);
       const change = overrides.get(path);
       if (change === null) return null;
-      const isFile = path === binary || path === shell;
+      const isFile = path === binary || path === shell || path === wrapper;
       return { uid: isFile || path === root ? 501 : 0, gid: 80, mode: 0o755,
         isFile, isDirectory: !isFile, isSymbolicLink: false, ...change };
     },
@@ -46,6 +47,62 @@ describe("async bundle trust policy", () => {
     expect(f.syncCalls).toEqual(expected);
     expect(f.asyncCalls).toEqual(expected);
     expect(f.observed).toContain(dirname(dirname(root)));
+  });
+
+  test("an unsigned small CLI wrapper fails before reading the enclosing app", async () => {
+    const f = fixture(new Map([[wrapper, { size: 328 }]]), 80, args =>
+      args.at(-1) === wrapper ? { status: 1, output: "code object is not signed at all" } : trustedReply(args));
+    const reason = untrustedChatgptBundleReason(root, wrapper, f.sync);
+    expect(reason).toContain("code-signature");
+    expect(await untrustedChatgptBundleReasonAsync(root, wrapper, f.async)).toBe(reason);
+    expect(f.syncCalls).toEqual([["--verify", "--strict", wrapper]]);
+    expect(f.asyncCalls).toEqual(f.syncCalls);
+  });
+
+  test("a successful wrapper precheck never replaces either full trust check", async () => {
+    const f = fixture(new Map([[wrapper, { size: 328 }]]));
+    expect(untrustedChatgptBundleReason(root, wrapper, f.sync)).toBeNull();
+    expect(await untrustedChatgptBundleReasonAsync(root, wrapper, f.async)).toBeNull();
+    expect(f.syncCalls).toEqual([
+      ["--verify", "--strict", wrapper],
+      ["--verify", "--strict", root], ["-dv", "--verbose=2", root],
+      ["--verify", "--strict", wrapper], ["-dv", "--verbose=2", wrapper],
+    ]);
+    expect(f.asyncCalls).toEqual(f.syncCalls);
+  });
+
+  test("a wrapper precheck cannot authorize a damaged bundle or changed executable", async () => {
+    for (const rejected of [root, wrapper]) {
+      const f = fixture(new Map([[wrapper, { size: 328 }]]), 80, args =>
+        args.at(-1) === rejected && args[0] === "-dv" ? { status: 0, output: "TeamIdentifier=OTHER" } : trustedReply(args));
+      expect(untrustedChatgptBundleReason(root, wrapper, f.sync)).toContain("not signed by OpenAI");
+      expect(await untrustedChatgptBundleReasonAsync(root, wrapper, f.async)).toContain("not signed by OpenAI");
+    }
+  });
+
+  test("large or unsized wrappers go straight to full verification", async () => {
+    for (const size of [4097, undefined]) {
+      const f = fixture(new Map([[wrapper, { size }]]));
+      expect(untrustedChatgptBundleReason(root, wrapper, f.sync)).toBeNull();
+      expect(await untrustedChatgptBundleReasonAsync(root, wrapper, f.async)).toBeNull();
+      expect(f.syncCalls[0]).toEqual(["--verify", "--strict", root]);
+      expect(f.syncCalls).toHaveLength(4);
+      expect(f.asyncCalls).toEqual(f.syncCalls);
+    }
+  });
+
+  test("cancelling the wrapper precheck cannot start the bundle scan", async () => {
+    const f = fixture(new Map([[wrapper, { size: 4096 }]]));
+    const controller = new AbortController();
+    const reason = new Error("cancel precheck");
+    f.async.codesign = async args => {
+      f.asyncCalls.push([...args]);
+      controller.abort(reason);
+      return trustedReply(args);
+    };
+    const result = untrustedChatgptBundleReasonAsync(root, wrapper, f.async, controller.signal);
+    expect(await result.catch(error => error)).toBe(reason);
+    expect(f.asyncCalls).toEqual([["--verify", "--strict", wrapper]]);
   });
 
   test("root ownership retains the same trusted result as current-user ownership", async () => {

@@ -10,6 +10,7 @@ import * as requestPacing from "../../../src/providers/request-pacing";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { OAUTH_PROVIDERS, OAuthTokenRefreshBusyError, OAuthTokenRefreshStaleError } from "../../../src/oauth";
 import { getAccountSet, saveCredential, setActiveAccount } from "../../../src/oauth/store";
 import type { RequestLogContext } from "../../../src/server/request-log";
 import { handleResponses } from "../../../src/server/responses";
@@ -957,6 +958,21 @@ describe("Copilot Auto through the Responses pipeline", () => {
     expect(sent.filter(call => call.path === "/models/session")).toHaveLength(2);
     expect(sent.filter(call => call.path === "/chat/completions")).toHaveLength(0);
   });
+  for (const [name, refusal] of [["stale", OAuthTokenRefreshStaleError], ["busy", OAuthTokenRefreshBusyError]] as const) {
+    test(`a ${name} refresh after a negotiation 401 answers a retryable 503`, async () => {
+      await accounts();
+      const { config, sent } = fixture({ negotiationRefusal: 401 });
+      const refresh = spyOn(OAUTH_PROVIDERS["github-copilot"]!, "refresh").mockImplementation(async () => { throw new refusal(); });
+      try {
+        const response = await handleResponses(request("hello"), config, { model: "", provider: "" });
+        expect(response.status).toBe(503);
+        expect(response.headers.get("retry-after")).toBe("1");
+        expect(await response.text()).toContain("server_error");
+        expect(refresh).toHaveBeenCalledTimes(1);
+        expect(sent.filter(call => ["/chat/completions", "/responses"].includes(call.path))).toHaveLength(0);
+      } finally { refresh.mockRestore(); }
+    });
+  }
   test("OAuth rotation followed by negotiation 401 keeps the renewed account snapshot", async () => {
     await accounts();
     const { config, sent } = fixture({ rotate: true, negotiationRefusal: 401, negotiationRefusalAt: 2 });

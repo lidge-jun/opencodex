@@ -57,6 +57,18 @@ El modo de enlace o un aliasing de inicio Pi se niega con un remedio de integrac
 
 "omo" nombra tres productos que comparten la carpeta `~/.omo`. La pestaña **omo** administra el omo basado en Pi (el motor senpi) a través de `~/.omo/agent/models.json`, como en la tabla anterior. El omo basado en Codex (LazyCodex) tiene su propia sección en la misma pestaña, mostrada solo cuando se detecta LazyCodex, descrita en [omo ( Codex / LazyCodex) modelos de rol](#omo-codex--lazycodex-role-models). OpenCode-based omo (oh-my-opencode) mantiene su propia configuración bajo OpenCode; opencodex no lo lee ni lo escribe.
 
+Si la pestaña **omo** indica que falta la CLI, revisa primero el directorio del agente. Su valor predeterminado es
+`~/.omo/agent`. Si defines `OMO_CODING_AGENT_DIR`, `SENPI_CODING_AGENT_DIR` o
+`PI_CODING_AGENT_DIR` (en ese orden de prioridad), usa la misma ruta absoluta en la shell
+y en el proxy. Evita `~` porque los clientes pueden resolverlo de forma distinta. Reinicia el proxy después de
+cambiar su entorno.
+
+Cuando las rutas coincidan, ejecuta `omo --help` como el usuario que ejecuta opencodex y luego actualiza la pestaña.
+El lanzador puede responder a `omo --version` antes de que el motor cree el directorio que comprueba OpenCodex.
+Comprueba la ruta resuelta con `ocx integration client status --client omo --json`.
+Un resultado con `installed: true` y `state: "absent"` significa que se encontró el directorio del motor
+y que el bloque de proveedor administrado está ausente. Habilita la ruta si deseas añadirlo.
+
 El bloque administrado de omo basado en Pi usa Chat (`api: "openai-completions"`) de forma predeterminada. Chat descarta el razonamiento del paso anterior entre llamadas a herramientas, algo que se nota en los bucles largos de omo. Para que la habilitación y cada actualización escriban el protocolo Responses, añade esta clave al archivo de configuración de opencodex; no está disponible en el dashboard:
 
 ```json
@@ -253,6 +265,23 @@ Desactivar elimina únicamente las entradas que opencodex registró como propias
 **OMP, DSH, Hermes y Kimi Code** también conservan las ediciones ajenas al bloque: sus escritores modifican únicamente los rangos de proveedor que administran, byte a byte, sin reescribir el resto del archivo. En los demás formatos que admiten comentarios (OpenClaw, gjc, MiniMax Code y Raycast: JSON5 reescrito como documento completo, o YAML genérico sin preservación del original), o si se han editado las propias entradas administradas, el interruptor se bloquea y la desactivación se rechaza. El bloque administrado permanece en el archivo; opencodex no intenta adivinar qué cambios pertenecen al usuario.
 
 Esa cerradura ya no es un callejón sin salida. Un cliente en conflicto muestra **Sustituir** al lado de su interruptor, tanto en la tarjeta de visión general como en la propia página del cliente. Reemplaza lo que contiene nuestra configuración con el bloque opencodex que escribiría, y pregunta primero: el diálogo nombra el archivo, dice lo que se pierde y señala la instantánea que permite deshacer el reemplazo. El switch en sí permanece bloqueado, porque el switch no puede saber qué ediciones pretende mantener, solo usted puede decirlo. Nada más está relajado: un archivo que no podemos analizar, o uno cuya estructura no podemos razonar, todavía se niega.
+
+<a id="interrupted-changes"></a>
+
+## Cambios interrumpidos
+
+Si opencodex se cierra a la fuerza o el equipo se queda sin corriente mientras modifica la configuración de un cliente, queda un registro de ese cambio en la carpeta `integrations` del directorio de configuración de opencodex. El siguiente `ocx start`, el siguiente cambio en ese cliente o `ocx uninstall` lo usa para completar o deshacer el cambio. Se conservan las ediciones que hayas hecho en el archivo entretanto.
+
+`ocx uninstall` se detiene antes de borrar el directorio de configuración de opencodex cuando no puede resolver ese cambio, porque el registro puede ser la única prueba de que un bloque del archivo del cliente procede de opencodex. En ese momento el servicio y el proxy pueden estar ya detenidos y eliminados. El mensaje indica el cliente, el motivo y, cuando hace falta, el registro.
+
+| Motivo en el mensaje | Qué hacer |
+| --- | --- |
+| Falta el directorio del cliente (**is missing**) | Vuelve a conectar la unidad o restaura el directorio y ejecuta `ocx uninstall` otra vez. Solo si el cliente se ha eliminado definitivamente, borra el registro que indica el mensaje y repite el comando. Si el directorio reaparece después, tendrás que quitar tú mismo el bloque de opencodex. |
+| Lo escribió una versión más reciente (**a newer opencodex version wrote it**) | Instala esa versión o una posterior y ejecuta `ocx uninstall` con ella. No borres el registro: una versión anterior no puede saber qué hizo el cambio. |
+| La configuración actual no nombra ese archivo (**is not a file this configuration names**) | Vuelve a definir la variable que se usó para el cambio, por ejemplo `CLINE_DIR` u `OPENCODE_CONFIG`, o permite escribir en el directorio. Después ejecuta `ocx uninstall` otra vez. |
+| `integration_mutation_busy` | Otro proceso está modificando el cliente. Espera a que termine y ejecuta `ocx uninstall` otra vez. |
+
+Un registro contiene copias de la configuración del cliente y puede incluir credenciales, así que no lo compartas. Un registro dañado se conserva junto a los demás con `.corrupt` al final del nombre y no detiene nada. Cline es la excepción, porque su cambio abarca dos archivos: un registro dañado, o una edición de uno de los archivos después de la interrupción, detiene la desinstalación. Cierra Cline y sigue el mensaje.
 
 <a id="hermes-session-affinity"></a>
 

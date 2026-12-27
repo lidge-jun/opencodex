@@ -25,7 +25,7 @@ import { JOURNAL_KIND_KEY } from "./overview-clients";
 /** Matches LANE_PAGE in claude-desktop-lane.ts, the local precedent. */
 const PAGE = 6;
 
-export function RollbackRow({
+function RollbackRow({
   row,
   showClient,
   onRestore,
@@ -90,23 +90,28 @@ export function RollbackHistory({
   onDelete?: (row: IntegrationJournalRow) => void;
 }) {
   return (
-    <HistoryList rows={rows} render={row => (
-      <RollbackRow key={row.opId} row={row} showClient={showClient} onRestore={onRestore} onDelete={onDelete} />
-    )} />
+    <HistoryList
+      current={rows.slice(0, 1)}
+      older={rows.slice(1)}
+      render={row => (
+        <RollbackRow key={row.opId} row={row} showClient={showClient} onRestore={onRestore} onDelete={onDelete} />
+      )}
+    />
   );
 }
 
-export function HistoryList<T>({ rows, render, pinned = (_, index) => index === 0 }: {
-  rows: readonly T[];
+export function HistoryList<T>({
+  current,
+  older,
+  render,
+}: {
+  current: readonly T[];
+  older: readonly T[];
   render: (row: T) => ReactNode;
-  pinned?: (row: T, index: number) => boolean;
 }) {
   const t = useT();
   const [shown, setShown] = useState(PAGE);
-  const current: T[] = [];
-  const older: T[] = [];
-  rows.forEach((row, index) => (pinned(row, index) ? current : older).push(row));
-  if (!rows.length) return null;
+  if (current.length === 0 && older.length === 0) return null;
 
   const visible = older.slice(0, shown);
   const remaining = older.length - visible.length;

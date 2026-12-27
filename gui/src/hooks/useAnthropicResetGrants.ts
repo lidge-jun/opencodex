@@ -15,6 +15,7 @@ import type { AnthropicInstanceId } from "../../../src/providers/anthropic-insta
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createBoundedFetch } from "../bounded-fetch";
+import { parseResetSessionPairing, type ResetSessionPairing } from "../reset-session-pairing";
 
 export type AnthropicResetWindow = "five_hour" | "seven_day" | "seven_day_overage_included";
 
@@ -46,6 +47,8 @@ export interface AnthropicResetGrantSnapshot {
   journalAvailable: boolean;
   /** False only when the proxy says this sign-in cannot spend; older proxies omit it. */
   sessionCanSpend: boolean;
+  /** How to get a sign-in that can; absent on older proxies and when this one already can. */
+  sessionPairing?: ResetSessionPairing;
 }
 
 export type AnthropicGrantEntry =
@@ -126,6 +129,7 @@ export function parseAnthropicGrantSnapshot(value: unknown): AnthropicResetGrant
     pendingOperation,
     journalAvailable: value.journalAvailable !== false,
     sessionCanSpend: value.sessionCanSpend !== false,
+    sessionPairing: parseResetSessionPairing(value),
   };
 }
 

@@ -6,6 +6,7 @@ import { AccountCreditsToggle, CreditsOnBadge } from "./CodexCreditSpend";
 import CodexCreditsRow from "./CodexCreditsRow";
 import { useI18n } from "../i18n/shared";
 import { CodexPauseToggleLabel, CodexPinnedBadge, CodexTicketBadge } from "./codex-account-pool-helpers";
+import CircuitBreakerPill from "./pool/CircuitBreakerPill";
 import type { CodexAccountEntry, CodexAccountLoadState } from "./codex-account-pool-types";
 import type { CodexAccountModeState } from "../codex-multi-state";
 import type { TFn } from "../i18n/shared";
@@ -166,6 +167,9 @@ export function CodexAccountPoolMainCard({
         {healthLabel && (
           <span className={oauthHealthBadgeClass(main?.health?.status)}>{healthLabel}</span>
         )}
+        {inCooldown && (
+          <CircuitBreakerPill state="open" until={main?.health?.until} showClosed={false} />
+        )}
         {showReauth && !healthLabel && <span className="badge badge-amber">{t("codexAuth.needsReauth")}</span>}
         {!main?.paused && !hardLocked && !isMainActive && (
           <span className="badge badge-muted">{t("codexAuth.current")}</span>
@@ -310,6 +314,7 @@ export function CodexAccountPoolMainCard({
             quota={main?.quota ?? null}
             plan={main?.plan}
             threshold={mainSwitchEntry.autoSwitchThresholdOverride ?? threshold}
+            displayMode="remaining"
             t={t}
             pending={main != null && main.quota == null && (loading || !showCredits)}
             afterWeekly={showCredits && !loading ? <CodexCreditsRow credits={main?.credits} t={t} locale={locale} /> : undefined}

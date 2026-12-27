@@ -158,6 +158,10 @@ function config(): OcxConfig {
       openrouter: { adapter: "openai-chat", baseUrl: "https://openrouter.ai/api/v1", apiKey: "fixture-openrouter-key", liveModels: false, models: ["openrouter/auto"] },
       // Canonical OpenAI: the sidecar reads then ask whether native main may be used.
       openai: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" },
+      "openai-apikey": {
+        adapter: "openai-responses", baseUrl: "https://api.openai.com/v1", authMode: "key", apiKey: "fixture-openai-api-key",
+        liveModels: false, models: ["gpt-6-sol"], headers: { "OpenAI-Organization": "org-fixture-home" },
+      },
     },
     // A Codex pool account whose token has expired: reading its quota would refresh the token first.
     codexAccounts: [{ id: "pool-expired", email: "pool-expired@example.test", plan: "plus", isMain: false }],
@@ -512,6 +516,42 @@ describe("Remote Link management relay on the Home", () => {
     expect(admitHubRelayRead(owner, signedRead(wallTime + expiredAt), live, token, expiredAt, wallTime + expiredAt)).toBeNull();
   });
 
+  test("a disabled or expired key is issued no relay lease and its live lease stops at the next read", async () => {
+    const owner = {};
+    const live = config();
+    const entry = live.apiKeys![0]!;
+    const issue = () => issueHubRelayCredential(owner, new Request("http://hub.test/api/hub-relay/credential", {
+      method: "POST",
+      headers: {
+        "x-opencodex-hub-enrollment-id": "other-key",
+        "x-opencodex-hub-enrollment-proof": hubRelayEnrollmentProof(OTHER_KEY, "other-key", "issue", ""),
+      },
+    }), live, 0);
+    const response = issue();
+    expect(response.status).toBe(201);
+    const { token } = await response.json() as { token: string };
+    const target = "/api/hub-relay/read/api/usage";
+    const wallTime = 1_780_000_000_000;
+    const read = () => {
+      const at = String(wallTime);
+      return admitHubRelayRead(owner, new Request("http://hub.test" + target, { headers: {
+        "x-opencodex-hub-enrollment-id": "other-key",
+        "x-opencodex-hub-proof-time": at,
+        "x-opencodex-hub-enrollment-proof": hubRelayEnrollmentProof(OTHER_KEY, "other-key", "read", token, { at, method: "GET", target }),
+      } }), live, token, 1, wallTime);
+    };
+    expect(read()).toBe("other-key");
+    entry.disabled = true;
+    expect(read()).toBeNull();
+    expect(issue().status).toBe(401);
+    delete entry.disabled;
+    entry.expiresAt = new Date(Date.now() - 1).toISOString();
+    expect(read()).toBeNull();
+    expect(issue().status).toBe(401);
+    delete entry.expiresAt;
+    expect(read()).toBe("other-key");
+  });
+
   test("Hub dashboard relay reads a cold quota cache without starting a provider probe", async () => {
     const base = `http://127.0.0.1:${server!.url.port}`;
     externalCalls.length = 0;
@@ -522,6 +562,26 @@ describe("Remote Link management relay on the Home", () => {
     expect(passiveEffects).toEqual([]);
   });
 
+  test("linked and Hub quota reads omit the OpenAI organization the Home itself can see", async () => {
+    const homeBase = `http://127.0.0.1:${server!.url.port}`;
+    const link = await linkBase();
+    for (const path of ["/api/provider-quotas", "/api/unified-quotas"]) {
+      const own = await get(homeBase, path, ADMIN_KEY);
+      expect(own.status).toBe(200);
+      expect(await own.text()).toContain("org-fixture-home");
+      const linked = await get(link, `/v1/link-management${path}`, LINKED_KEY);
+      expect(linked.status).toBe(200);
+      const text = await linked.text();
+      expect(text).toContain("openaiPrepaidBalance");
+      expect(text).not.toContain("org-fixture-home");
+    }
+    const hub = await get(homeBase, "/api/hub-relay/read/api/provider-quotas", ADMIN_KEY);
+    expect(hub.status).toBe(200);
+    const text = await hub.text();
+    expect(text).toContain("openaiPrepaidBalance");
+    expect(text).not.toContain("org-fixture-home");
+  });
+
   test("the linked account list omits the Anthropic organization name", async () => {
     writeFileSync(home.path("auth.json"), JSON.stringify({ anthropic: {
       activeAccountId: "fixture-row",
@@ -530,11 +590,13 @@ describe("Remote Link management relay on the Home", () => {
         organizationName: "Synthetic Workspace",
       } }],
     } }), { mode: 0o600 });
-    const response = await get(await linkBase(), "/v1/link-management/api/oauth/accounts?provider=anthropic", LINKED_KEY);
+    const response = await get(await linkBase(), "/v1/link-management/api/oauth/accounts?provider=anthropic", LINKED_KEY,
+      { headers: { "X-OpenCodex-Pool-Circuits": "1" } });
     expect(response.status).toBe(200);
     const body = await response.json() as { accounts: Array<{ id: string }> };
     expect(body.accounts.map(account => account.id)).toEqual(["fixture-row"]);
     expect(body.accounts[0]).not.toHaveProperty("organizationName");
+    expect(body).not.toHaveProperty("pool");
   });
 
   test("new source filters stay bound to the admitted link key for GET and HEAD", async () => {
@@ -690,6 +752,9 @@ describe("Remote Link management relay on the Home", () => {
     const base = await linkBase();
     const refused: Array<[string, string]> = [
       ["PUT", "/v1/link-management/api/settings"],
+      ["PUT", "/v1/link-management/api/pool/settings"],
+      ["GET", "/v1/link-management/api/pool/settings?provider=openai"],
+      ["PUT", "/v1/link-management/api/codex-auth/active"],
       ["POST", "/v1/link-management/api/providers"],
       ["DELETE", "/v1/link-management/api/providers"],
       ["GET", "/v1/link-management/api/logs"],

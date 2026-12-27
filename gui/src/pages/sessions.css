@@ -1,5 +1,15 @@
 /* Session Manager & Prompt/Cache Inspector layout and surface styles.
-   Uses OpenCodex v2 semantic tokens (--ocx-*) so light and dark themes match natively. */
+   Uses OpenCodex v2 semantic tokens (--ocx-*) so light and dark themes match natively.
+   Imported by its page, so it sits in the `legacy` cascade layer itself (ADR 0006):
+   unlayered CSS would outrank design/bridge.css and every Tailwind utility. */
+@layer legacy {
+
+.sessions-page {
+  --si-role-system: light-dark(#4f46e5, #818cf8);
+  --si-role-tools: light-dark(#7c3aed, #a78bfa);
+  --si-role-tool-call: light-dark(#0891b2, #22d3ee);
+  --si-role-tool-result: light-dark(#0d9488, #2dd4bf);
+}
 
 .main-inner:has(.sessions-page) {
   max-width: 1280px;
@@ -381,11 +391,11 @@
 
 .si-block--system,
 .si-block--developer {
-  border-left-color: #6366f1;
+  border-left-color: var(--si-role-system);
 }
 
 .si-block--tool-definitions {
-  border-left-color: #8b5cf6;
+  border-left-color: var(--si-role-tools);
 }
 
 .si-block--user {
@@ -402,11 +412,11 @@
 }
 
 .si-block--tool-call {
-  border-left-color: #06b6d4;
+  border-left-color: var(--si-role-tool-call);
 }
 
 .si-block--tool-result {
-  border-left-color: #14b8a6;
+  border-left-color: var(--si-role-tool-result);
 }
 
 .si-block--cached-bp {
@@ -701,13 +711,13 @@
 }
 
 .si-outline-dot--system,
-.si-outline-dot--developer { background: #6366f1; }
-.si-outline-dot--tool-definitions { background: #8b5cf6; }
+.si-outline-dot--developer { background: var(--si-role-system); }
+.si-outline-dot--tool-definitions { background: var(--si-role-tools); }
 .si-outline-dot--user { background: var(--ocx-highlight); }
 .si-outline-dot--assistant { background: var(--ocx-success); }
 .si-outline-dot--thinking { background: var(--ocx-warning); }
-.si-outline-dot--tool-call { background: #06b6d4; }
-.si-outline-dot--tool-result { background: #14b8a6; }
+.si-outline-dot--tool-call { background: var(--si-role-tool-call); }
+.si-outline-dot--tool-result { background: var(--si-role-tool-result); }
 
 .si-outline-label {
   flex: 1 1 auto;
@@ -737,7 +747,7 @@
 
 .si-outline-badge--danger {
   background: var(--ocx-danger);
-  color: #ffffff;
+  color: var(--ocx-on-accent);
 }
 
 .si-outline-tok {
@@ -1218,13 +1228,13 @@
 }
 
 .si-sticky-guide--block-system,
-.si-sticky-guide--block-developer { width: 3px; background: #6366f1; }
-.si-sticky-guide--block-tool-definitions { width: 3px; background: #8b5cf6; }
+.si-sticky-guide--block-developer { width: 3px; background: var(--si-role-system); }
+.si-sticky-guide--block-tool-definitions { width: 3px; background: var(--si-role-tools); }
 .si-sticky-guide--block-user { width: 3px; background: var(--ocx-highlight); }
 .si-sticky-guide--block-assistant { width: 3px; background: var(--ocx-success); }
 .si-sticky-guide--block-thinking { width: 3px; background: var(--ocx-warning); }
-.si-sticky-guide--block-tool-call { width: 3px; background: #06b6d4; }
-.si-sticky-guide--block-tool-result { width: 3px; background: #14b8a6; }
+.si-sticky-guide--block-tool-call { width: 3px; background: var(--si-role-tool-call); }
+.si-sticky-guide--block-tool-result { width: 3px; background: var(--si-role-tool-result); }
 
 .si-sticky-row-btn {
   position: absolute;
@@ -1252,13 +1262,13 @@
 }
 
 .si-sticky-row-btn--block-system,
-.si-sticky-row-btn--block-developer { border-left-color: #6366f1; }
-.si-sticky-row-btn--block-tool-definitions { border-left-color: #8b5cf6; }
+.si-sticky-row-btn--block-developer { border-left-color: var(--si-role-system); }
+.si-sticky-row-btn--block-tool-definitions { border-left-color: var(--si-role-tools); }
 .si-sticky-row-btn--block-user { border-left-color: var(--ocx-highlight); }
 .si-sticky-row-btn--block-assistant { border-left-color: var(--ocx-success); }
 .si-sticky-row-btn--block-thinking { border-left-color: var(--ocx-warning); }
-.si-sticky-row-btn--block-tool-call { border-left-color: #06b6d4; }
-.si-sticky-row-btn--block-tool-result { border-left-color: #14b8a6; }
+.si-sticky-row-btn--block-tool-call { border-left-color: var(--si-role-tool-call); }
+.si-sticky-row-btn--block-tool-result { border-left-color: var(--si-role-tool-result); }
 
 .si-sticky-row-btn--xml {
   border-left: 2.5px solid var(--si-xml-accent);
@@ -1571,4 +1581,5 @@
 
 .si-block--jump-flash {
   animation: siJumpPulse 1.7s ease-out;
+}
 }

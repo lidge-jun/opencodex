@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { withStaleSelectOption } from "../components/shared/model-picker-options";
+import { SettingRow } from "../components/shared/SettingRow";
 import { IconList, IconCheck } from "../icons";
 import { useT } from "../i18n/shared";
 import { readJsonOrThrow } from "../fetch-json";
@@ -54,12 +56,22 @@ export function ClaudeCodeTierDefaults({ state, options, onChange, apiBase, dirt
   return <>
     {tiers.map(tier => {
       const value = state.tierModels?.[tier] ?? "";
-      const choices = value && !tierOptions.some(option => option.value === value) ? [...tierOptions, { value, label: value }] : tierOptions;
-      return <div className="setting-row" key={tier}>
-        <span className="setting-label">{t(`claudeDesktop.family.${tier}`)}</span>
-        <Select value={value} options={choices} label={t(`claudeDesktop.family.${tier}`)}
-          onChange={model => { setPreview(null); onChange({ ...state, tierModels: { ...state.tierModels, [tier]: model } }); }} />
-      </div>;
+      const choices = withStaleSelectOption(tierOptions, value);
+      return (
+        <SettingRow
+          key={tier}
+          variant="legacy"
+          label={t(`claudeDesktop.family.${tier}`)}
+          control={
+            <Select
+              value={value}
+              options={choices}
+              label={t(`claudeDesktop.family.${tier}`)}
+              onChange={model => { setPreview(null); onChange({ ...state, tierModels: { ...state.tierModels, [tier]: model } }); }}
+            />
+          }
+        />
+      );
     })}
     <div className="btn-row">
       <button type="button" className="btn btn-ghost" disabled={busy || dirty} onClick={() => void request(false)}>

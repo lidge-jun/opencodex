@@ -1,0 +1,59 @@
+{
+  "v": 1,
+  "id": "pool.d12.after_text_may_not_be_sent_again",
+  "kernel": "protocol.evaluate_turn",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/lib/ocx-wasm-bridge.ts#evaluateTurnSequenceFallback",
+      "src/lib/turn-replay-gate.ts#turnReplayRefusal"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "events": [
+      {
+        "event": "response.created",
+        "data": "{\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"status\":\"in_progress\",\"output\":[]}}"
+      },
+      {
+        "event": "response.output_text.delta",
+        "data": "{\"type\":\"response.output_text.delta\",\"delta\":\"Hello\"}"
+      },
+      {
+        "event": "response.failed",
+        "data": "{\"type\":\"response.failed\",\"response\":{\"output\":[],\"error\":{\"code\":\"rate_limit_exceeded\"}}}"
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "sealed": true,
+      "sealReason": "committed_output",
+      "outputCommitted": true,
+      "canReplay": false,
+      "decisions": [
+        {
+          "kind": "hold"
+        },
+        {
+          "kind": "committed",
+          "reason": {
+            "code": "output_event",
+            "eventType": "response.output_text.delta"
+          }
+        },
+        {
+          "kind": "committed",
+          "reason": {
+            "code": "output_event",
+            "eventType": "response.output_text.delta"
+          }
+        }
+      ]
+    }
+  }
+}

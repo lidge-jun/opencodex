@@ -27,6 +27,11 @@ const RESTRICTED_PREFIXES = [
 ];
 
 const RESTRICTED_FILES = new Set([
+  // Gate logic that workflow files hold no longer inline, and the script that may cancel runs.
+  ".github/scripts/pr-close-cancel.cjs",
+  ".github/scripts/pr-hygiene-gate.cjs",
+  ".github/scripts/pr-labeler.cjs",
+  "scripts/ci/assert-requested-jobs.sh",
   // Release and packaging automation executed by the release workflow.
   "scripts/release.ts",
   "scripts/release-notes.ts",

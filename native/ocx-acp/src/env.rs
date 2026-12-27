@@ -127,7 +127,10 @@ pub fn is_denied_env_key(key: &str) -> bool {
         .any(|denied| key.eq_ignore_ascii_case(denied))
 }
 
-fn host_lookup<'a>(host_env: &'a BTreeMap<String, String>, key: &str) -> Option<&'a str> {
+pub(crate) fn host_lookup<'a>(
+    host_env: &'a BTreeMap<String, String>,
+    key: &str,
+) -> Option<&'a str> {
     if let Some(val) = host_env.get(key) {
         return Some(val.as_str());
     }
@@ -184,10 +187,7 @@ fn invalid_proxy_err() -> EgressError {
 }
 
 fn validate_no_proxy(entries: &[String]) -> Result<(), EgressError> {
-    if entries
-        .iter()
-        .any(|s| s.chars().any(|c| c.is_control()))
-    {
+    if entries.iter().any(|s| s.chars().any(|c| c.is_control())) {
         return Err(invalid_proxy_err());
     }
     Ok(())

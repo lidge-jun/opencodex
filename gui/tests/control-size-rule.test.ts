@@ -46,7 +46,7 @@ test("v2 code sizes its buttons and fields from the tokens, never h-7/h-8/h-9", 
   // A class string that makes something clickable or typeable (cursor-pointer, an input or a
   // select class) must not carry a Tailwind fixed height of its own: that is how a 28px chip,
   // a 32px toolbar button and a 36px field ended up side by side.
-  const roots = ["src/components/ui-v2", "src/components/v2-accounts", "src/components/v2-logs",
+  const roots = ["src/components/shared", "src/components/ui-v2", "src/components/v2-accounts", "src/components/v2-logs",
     "src/components/v2-models", "src/components/v2-subagents", "src/components/v2-usage",
     "src/components/v2-connect", "src/components/v2-startup", "src/components/v2-proxy"];
   const offenders: string[] = [];

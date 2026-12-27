@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "codexHome": "C:\\Users\\example\\.codex",
+  "opencodexHome": "C:\\Users\\example\\.opencodex",
+  "codexSqliteHome": "C:\\Users\\example\\.codex",
+  "bunPath": "C:\\Users\\example\\AppData\\Roaming\\npm\\node_modules\\@bitkyc08\\opencodex\\node_modules\\@oven\\bun-windows-x64\\bin\\bun.exe",
+  "cliPath": "C:\\Users\\example\\AppData\\Roaming\\npm\\node_modules\\@bitkyc08\\opencodex\\src\\cli\\index.ts",
+  "ownershipProtocolVersion": 1,
+  "launcherPath": "C:\\Users\\example\\.opencodex\\opencodex-service-launcher.vbs",
+  "backend": "scheduler",
+  "revision": 1
+}

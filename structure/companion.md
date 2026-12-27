@@ -57,10 +57,20 @@ measurements. Active filters need attributable model rows: a missing/malformed r
 an `other/other` aggregate cannot be redistributed and remains unavailable. An intentional empty
 selection is distinct from a read failure. With no filters, the original summary is preserved.
 Whole-count conversion accepts only finite, nonnegative, integral values in range; costs remain
-fractional. Hidden quota reports are excluded before minimum selection or visible-row truncation.
+fractional. Hidden quota reports are excluded before maximum selection or visible-row truncation.
 The quota title takes each provider's most-used window, skipping model-scoped custom windows, and
-then the lowest of those (`desktop/src-tauri/src/tray.rs` and `MenuBarTitle.swift` alike), so a
-provider at 0% of its five-hour window and 83% of its weekly window reads 83%.
+then the highest of those (`desktop/src-tauri/src/tray.rs` and `MenuBarTitle.swift` alike, matching
+`ProxyModels.swift`'s `.max()` semantics), so the menu bar highlights the highest-pressure visible
+provider.
+
+OpenAI (Codex login) shows what is left on the macOS surfaces: the quota title reads "10% left", and
+native panel and widget bars start full and shrink. Wire percentages stay consumed; the host adds
+`quotaDisplay: "remaining"` to the panel's provider row (`native_tray_accounts.rs`) and to widget
+rows (`widget.rs`), and an absent or unknown value means consumed. Window choice and severity use the
+consumed share. `app/Sources/MenuBarCore/QuotaDisplay.swift`, `NativeTrayFormat.percentLeft` and
+`formatting::quota_left` round alike: floor the consumed share, and 99.5% or more leaves 0%. The
+panel is compiled without MenuBarCore, hence its own copy. The `{quotaPercent}` template placeholder
+stays the consumed share, because a template supplies its own words around it.
 
 A quota window is listed only when it reports a finite percentage (zero included) or a valid reset
 time. The native panel projection (`desktop/src-tauri/src/native_tray_accounts.rs`), the widget
@@ -92,7 +102,7 @@ when an older server supplies a legacy email; raw account IDs remain available f
 Codex and API-key account labels retain their existing projection. Rust inline tests cover these
 selection and compatibility rules.
 
-The web tray (`gui/src/pages/Tray.tsx`, the Windows and Linux popup) shows the same account state. `gui/src/pages/tray-data.ts` mirrors the native projection: `providerSources` names each provider's switch kind from the same config rules, `parseAccounts` derives `switchState`, `blockedReason` and `exhausted` with the same rules, and `accountSwitchRequest` builds the same route and body. The popup sends it with the dashboard session instead of the desktop capability, then reloads. The popup is its own entry point, so before its first request `gui/src/pages/tray-targets.ts` runs App's target sequence (discover, configure, bootstrap the hub's shared session on a connected client) and every read and switch goes to the shared-plane base (the hub origin or the local relay prefix) instead of the local client runtime; nothing is polled until that resolves, and a failed discovery shows a retryable error. `gui/tests/tray-targets.test.ts` and `gui/tests/tray-hub-routing-dom.test.tsx` pin that routing. Provider headings use the dashboard's `ProviderIcon`, and bars use `quotaSeverity` (warn 70%, critical 90%). `gui/tests/tray-data.test.ts` pins the parity.
+The web tray (`gui/src/pages/Tray.tsx`, the Windows and Linux popup) uses the same account switching rules. In `gui/src/pages/tray-data.ts`, `providerSources` names each provider's switch kind, `parseAccounts` derives `switchState` and `blockedReason`, and `accountSwitchRequest` builds the same route and body. Its `exhausted` indicator follows the [dashboard display cutoff](unified-quota.md#shared-frontend-core-and-component-family) of 99.5% on the governing windows. This rounding has no effect on switching. The popup sends it with the dashboard session instead of the desktop capability, then reloads. The popup is its own entry point, so before its first request `gui/src/pages/tray-targets.ts` runs App's target sequence (discover, configure, bootstrap the hub's shared session on a connected client) and every read and switch goes to the shared-plane base (the hub origin or the local relay prefix) instead of the local client runtime; nothing is polled until that resolves, and a failed discovery shows a retryable error. `gui/tests/tray-targets.test.ts` and `gui/tests/tray-hub-routing-dom.test.tsx` pin that routing. Provider headings use the dashboard's `ProviderIcon`, and bars use `quotaSeverity` (warn 70%, critical 90%). `gui/tests/tray-data.test.ts` pins the parity.
 
 The Tauri title reads `usage_today()`, matching the widget and retained Swift client. Every refresh
 applies the resulting optional title so icon-only clears an old counter. A nonblank custom template

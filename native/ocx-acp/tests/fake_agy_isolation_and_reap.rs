@@ -47,7 +47,10 @@ async fn scenario_5_keyed_resume_cross_key_isolation_and_keyless_isolation() {
         .expect("keyed A turn 1");
     assert_eq!(turn1_a.text, "fake acp answer for gemini-4-argon");
     assert!(!turn1_a.reused_live_process);
-    assert!(is_pid_alive(turn1_a.child_pid), "live kept child should stay running");
+    assert!(
+        is_pid_alive(turn1_a.child_pid),
+        "live kept child should stay running"
+    );
     assert_eq!(acp_spawn_count(&env), 1);
 
     let history_for_turn2 = vec![
@@ -72,7 +75,10 @@ async fn scenario_5_keyed_resume_cross_key_isolation_and_keyless_isolation() {
         )
         .await
         .expect("keyed B turn");
-    assert!(!turn_b.reused_live_process, "caller B must never reuse caller A's live process");
+    assert!(
+        !turn_b.reused_live_process,
+        "caller B must never reuse caller A's live process"
+    );
     assert!(!turn_b.resumed_cold_session);
     assert_ne!(turn_b.child_pid, turn1_a.child_pid);
     assert_eq!(acp_spawn_count(&env), 2);
@@ -93,14 +99,24 @@ async fn scenario_5_keyed_resume_cross_key_isolation_and_keyless_isolation() {
         )
         .await
         .expect("keyed A turn 2");
-    assert!(turn2_a.reused_live_process, "caller A must reuse its live fake-agy process");
+    assert!(
+        turn2_a.reused_live_process,
+        "caller A must reuse its live fake-agy process"
+    );
     assert_eq!(turn2_a.child_pid, turn1_a.child_pid);
-    assert_eq!(acp_spawn_count(&env), 2, "live reuse must not spawn a new acp child");
+    assert_eq!(
+        acp_spawn_count(&env),
+        2,
+        "live reuse must not spawn a new acp child"
+    );
 
     // --- Part B: Planned idle reclaim -> cold `session/resume` on fresh child ---
     let reclaimed_pids = runtime.reclaim_idle_live(true).await;
     assert!(reclaimed_pids.contains(&turn1_a.child_pid));
-    assert!(!is_pid_alive(turn1_a.child_pid), "idle-reclaimed child must be reaped");
+    assert!(
+        !is_pid_alive(turn1_a.child_pid),
+        "idle-reclaimed child must be reaped"
+    );
     assert_eq!(runtime.live_process_count().await, 0);
     assert!(runtime.kept_session_count().await >= 1);
 
@@ -126,7 +142,10 @@ async fn scenario_5_keyed_resume_cross_key_isolation_and_keyless_isolation() {
         .await
         .expect("keyed A turn 3 cold resume");
     assert!(!turn3_a.reused_live_process);
-    assert!(turn3_a.resumed_cold_session, "must cold-resume via session/resume");
+    assert!(
+        turn3_a.resumed_cold_session,
+        "must cold-resume via session/resume"
+    );
     assert_eq!(turn3_a.session_id, turn1_a.session_id);
     assert_ne!(turn3_a.child_pid, turn1_a.child_pid);
 
@@ -218,12 +237,19 @@ process.stdin.on("data", (c: string) => {
     let bin = env.install_custom_bun_script(
         "idle-notice",
         script,
-        &[("RESUME_PROMPT_FILE", prompt_log.to_string_lossy().into_owned())],
+        &[(
+            "RESUME_PROMPT_FILE",
+            prompt_log.to_string_lossy().into_owned(),
+        )],
     );
     let runtime = AcpRuntime::new(env.config_with_binary(&bin));
 
     let t1 = runtime
-        .run_turn(interactive_request("first", Some("owner-idle")), None, |_| {})
+        .run_turn(
+            interactive_request("first", Some("owner-idle")),
+            None,
+            |_| {},
+        )
         .await
         .expect("turn 1");
     assert_eq!(t1.text, "first-ok");
@@ -299,7 +325,10 @@ process.stdin.on("data", (c: string) => {
         hang_script,
         &[
             ("PIDS_FILE", cancel_pids_file.to_string_lossy().into_owned()),
-            ("CANCEL_SEEN", cancel_seen_file.to_string_lossy().into_owned()),
+            (
+                "CANCEL_SEEN",
+                cancel_seen_file.to_string_lossy().into_owned(),
+            ),
         ],
     );
     let runtime_hang = Arc::new(AcpRuntime::new(env.config_with_binary(&hang_bin)));
@@ -308,15 +337,19 @@ process.stdin.on("data", (c: string) => {
     let mut started_tx = Some(started_tx);
 
     let rt_task = Arc::clone(&runtime_hang);
-    let turn_handle = tokio::spawn(async move {
+    let turn_handle = common::spawn_fixture(async move {
         rt_task
-            .run_turn(interactive_request("hang forever", None), Some(cancel_rx), |ev| {
-                if matches!(ev, ocx_acp::TurnEvent::TextDelta(_))
-                    && let Some(tx) = started_tx.take()
-                {
-                    let _ = tx.send(());
-                }
-            })
+            .run_turn(
+                interactive_request("hang forever", None),
+                Some(cancel_rx),
+                |ev| {
+                    if matches!(ev, ocx_acp::TurnEvent::TextDelta(_))
+                        && let Some(tx) = started_tx.take()
+                    {
+                        let _ = tx.send(());
+                    }
+                },
+            )
             .await
     });
 
@@ -329,8 +362,14 @@ process.stdin.on("data", (c: string) => {
         serde_json::from_str(&fs::read_to_string(&cancel_pids_file).expect("read pids")).unwrap();
     let child_pid = pids["childPid"].as_u64().unwrap() as u32;
     let grandchild_pid = pids["grandchildPid"].as_u64().unwrap() as u32;
-    assert!(is_pid_alive(child_pid), "child should be alive before cancel");
-    assert!(is_pid_alive(grandchild_pid), "grandchild should be alive before cancel");
+    assert!(
+        is_pid_alive(child_pid),
+        "child should be alive before cancel"
+    );
+    assert!(
+        is_pid_alive(grandchild_pid),
+        "grandchild should be alive before cancel"
+    );
 
     // Cancel the turn -> must send session/cancel, wait cancel_grace, then reap entire group!
     cancel_tx.send(true).expect("send cancel");
@@ -338,17 +377,32 @@ process.stdin.on("data", (c: string) => {
         .await
         .expect("turn must terminate promptly after cancel")
         .expect("join ok");
-    assert!(matches!(res, Err(AcpError::Cancelled { .. })), "got {res:?}");
-    assert_eq!(fs::read_to_string(&cancel_seen_file).unwrap_or_default(), "yes");
+    assert!(
+        matches!(res, Err(AcpError::Cancelled { .. })),
+        "got {res:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(&cancel_seen_file).unwrap_or_default(),
+        "yes"
+    );
 
     // Confirm BOTH child and grandchild are dead (0 process leaks).
     let deadline = Instant::now() + Duration::from_secs(2);
     while (is_pid_alive(child_pid) || is_pid_alive(grandchild_pid)) && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert!(!is_pid_alive(child_pid), "child PID {child_pid} leaked after cancel!");
-    assert!(!is_pid_alive(grandchild_pid), "grandchild PID {grandchild_pid} leaked after cancel!");
-    assert!(!is_process_group_alive(child_pid), "process group {child_pid} still alive!");
+    assert!(
+        !is_pid_alive(child_pid),
+        "child PID {child_pid} leaked after cancel!"
+    );
+    assert!(
+        !is_pid_alive(grandchild_pid),
+        "grandchild PID {grandchild_pid} leaked after cancel!"
+    );
+    assert!(
+        !is_process_group_alive(child_pid),
+        "process group {child_pid} still alive!"
+    );
 
     // 6b: Child crashes immediately after spawning an orphan `sleep 60` grandchild.
     let crash_pids_file = env.root.join("crash-pids.json");
@@ -390,23 +444,41 @@ process.stdin.on("data", (c: string) => {
     assert_eq!(crash_err.code(), AcpFailureCode::Protocol.as_str());
 
     let cpids: Value =
-        serde_json::from_str(&fs::read_to_string(&crash_pids_file).expect("read crash pids")).unwrap();
+        serde_json::from_str(&fs::read_to_string(&crash_pids_file).expect("read crash pids"))
+            .unwrap();
     let c_pid = cpids["childPid"].as_u64().unwrap() as u32;
     let gc_pid = cpids["grandchildPid"].as_u64().unwrap() as u32;
-    assert!(!is_pid_alive(c_pid), "crashed child PID {c_pid} still alive!");
-    assert!(!is_pid_alive(gc_pid), "orphan grandchild PID {gc_pid} leaked after crash!");
-    assert!(!is_process_group_alive(c_pid), "process group {c_pid} still alive after crash!");
+    assert!(
+        !is_pid_alive(c_pid),
+        "crashed child PID {c_pid} still alive!"
+    );
+    assert!(
+        !is_pid_alive(gc_pid),
+        "orphan grandchild PID {gc_pid} leaked after crash!"
+    );
+    assert!(
+        !is_process_group_alive(c_pid),
+        "process group {c_pid} still alive after crash!"
+    );
 }
 
 /// Regression guard: nested `spawn_locked` panics cleanly & `resolve_program` pre-resolves to absolute path.
 #[test]
-fn goat2_spawn_guard_and_absolute_program_resolution() {
+fn spawn_guard_and_absolute_program_resolution() {
     let nested = std::panic::catch_unwind(|| spawn_locked(|| spawn_locked(|| ())));
     assert!(nested.is_err(), "nested spawn_locked must panic");
     assert_eq!(spawn_locked(|| 42), 42, "lock guard resets after unwind");
 
-    let resolved = resolve_program(Path::new("sh"), Some(std::ffi::OsStr::new("/bin:/usr/bin")), None)
-        .expect("resolve /bin/sh");
-    assert!(resolved.is_absolute(), "resolved path must be absolute: {}", resolved.display());
+    let resolved = resolve_program(
+        Path::new("sh"),
+        Some(std::ffi::OsStr::new("/bin:/usr/bin")),
+        None,
+    )
+    .expect("resolve /bin/sh");
+    assert!(
+        resolved.is_absolute(),
+        "resolved path must be absolute: {}",
+        resolved.display()
+    );
     assert!(resolved.ends_with("sh"));
 }

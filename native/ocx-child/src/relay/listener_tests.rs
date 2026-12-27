@@ -88,6 +88,7 @@ fn noncanonical_data_targets_never_contact_home() {
         pending_operation: None,
         applied_settings: None,
         daemon_generation: None,
+        unknown: Default::default(),
     };
     write_child_state(&paths.state_file, &state).unwrap();
     let shared = SharedServerState {

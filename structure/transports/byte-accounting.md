@@ -174,11 +174,11 @@ flushes the unchanged span. Full opening-tag candidates keep the bounded lookahe
 hold limit. Output, held-byte accounting and Chat/Messages passthrough remain unchanged.
 `tests/responses/citation-markers.test.ts` bounds slice counts and covers bridge delta/done parity.
 
-Kiro tool-input collection in `src/adapters/kiro/stream.ts` keeps a per-call UTF-8 byte
-total, measuring only the arriving fragment instead of remeasuring retained chunks.
-Each new call starts at zero; transient replacement admission, per-call limits and
-close/cancellation release remain unchanged. `tests/providers/kiro/kiro-tool-byte-accounting.test.ts`
-bounds measurement work and covers Unicode byte limits and consecutive-call reset.
+Kiro (`src/adapters/kiro/stream.ts`) and Anthropic (`src/adapters/anthropic.ts`) tool-input collection keeps a per-call
+UTF-8 byte total, measuring only the arriving fragment. Anthropic counts a surrogate pair split across fragments at its joined
+size. Each new call starts at zero; transient replacement admission, per-call limits and close/cancellation release remain
+unchanged. `tests/providers/kiro/kiro-tool-byte-accounting.test.ts` and `tests/adapters/anthropic/anthropic-stream-hardening.test.ts`
+bound measurement work and cover Unicode byte limits and consecutive-call reset.
 
 Command Code NDJSON in `src/adapters/command-code.ts` holds one `live_transient` charge for
 its decoded buffer. Growth reserves only the positive byte delta; draining releases only the
@@ -368,7 +368,7 @@ and processing failure. Buffered bridging keeps ciphertext charged through outpu
 releases all source leases on success or failure. Output retention remains independently charged.
 `tests/responses/compaction-event-ownership.test.ts` covers those transitions and unrelated owners.
 
-Translated media admission follows the [final-adapter input contract](../adapters/registry.md#untranslated-input-media). Supported inline WAV/MP3 audio is admitted on the Chat wire and charged by decoded payload size at the conservative 256-bytes-per-token proxy; remote or unsupported media and wires without a lossless carrier are refused. Native raw passthrough remains separate.
+Translated media admission follows the [final-adapter input contract](../adapters/registry.md#untranslated-input-media). Supported inline WAV/MP3 audio is admitted on the Chat wire, and in user content on the Codex (App Server) wire, and charged by decoded payload size at the conservative 256-bytes-per-token proxy; remote or unsupported media and wires without a lossless carrier are refused. Native raw passthrough remains separate.
 Canonical Responses identity sanitation and narrowly scoped pre-output combo recovery follow [request-local target compatibility](../runtime.md#request-local-target-compatibility); other adapter contracts remain unchanged.
 
 Hosted Responses image display uses the allocation-free JSON byte counter to admit retained

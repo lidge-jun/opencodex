@@ -74,6 +74,18 @@ This integration retains Pi’s loopback-only export policy and stores no real A
 [omo (Codex / LazyCodex) role models](#omo-codex--lazycodex-role-models). OpenCode-based omo
 (oh-my-opencode) keeps its own config under OpenCode; opencodex does not read or write it.
 
+If the **omo** tab says the CLI is missing, check the agent directory first. It defaults to
+`~/.omo/agent`. If you set `OMO_CODING_AGENT_DIR`, `SENPI_CODING_AGENT_DIR`, or
+`PI_CODING_AGENT_DIR` (in that order of precedence), use the same absolute path in the shell
+and the proxy. Avoid `~` because the clients can resolve it differently. Restart the proxy after
+changing its environment.
+
+Once the paths agree, run `omo --help` as the user who runs opencodex, then refresh the tab.
+The launcher can answer `omo --version` before the engine creates the directory OpenCodex checks.
+Check the resolved path with `ocx integration client status --client omo --json`.
+A result of `installed: true` with `state: "absent"` means the engine directory was found
+and the managed provider block is absent. Enable the route if you want to add it.
+
 The managed Pi-based omo block uses the Chat dialect (`api: "openai-completions"`) by default. Chat
 drops the previous step's reasoning across tool calls, which long omo tool loops notice. To have
 enable and every refresh write the Responses dialect instead, set this config-file-only key in
@@ -444,6 +456,40 @@ dialog names the file, says what is lost, and points at the snapshot that makes 
 undoable. The switch itself stays locked, because the switch cannot know which edits
 you meant to keep — only you can say so. Nothing else is relaxed: a file we cannot
 parse, or one whose structure we cannot reason about, still refuses.
+
+## Writes from more than one process
+
+The proxy, the `ocx` command and a client's own writer can all change the same file. Before opencodex
+connects, refreshes, disconnects or restores a client, it creates `<config>.lock` next to the config and
+removes it when the change is done, so two opencodex processes never make these changes to one client at the
+same time. Advisor edits only its own MCP entry and does not take this lock. If another process holds the lock for
+longer than two seconds, the change is not made and opencodex reports that the integration is busy. Try again.
+
+A lock left behind by a process that crashed is recovered automatically. In a few cases opencodex cannot
+prove that the process is gone, for example after a container restart or a host rename. It then keeps
+reporting busy and names the lock files in its log. Check that nothing is writing the config, then delete
+every file it names.
+
+## Interrupted changes
+
+If opencodex is killed or the machine loses power while it changes a client's config, a record of that change
+stays in the `integrations` folder of the opencodex config directory. The next `ocx start`, change to the same client
+or `ocx uninstall` uses it to finish or undo the change. Edits you made to the file in the meantime are kept.
+
+`ocx uninstall` stops before it deletes the opencodex config directory when such a change cannot be settled, because the
+record may be the only proof that a block in the client's file came from opencodex. The service and proxy can already be
+stopped and removed at that point. The message names the client, the reason and, where it matters, the record.
+
+| Reason in the message | What to do |
+| --- | --- |
+| The client's directory **is missing** | Reconnect the drive or put the directory back, then run `ocx uninstall` again. If the client is gone for good, delete the record named in the message and run it again. If the directory comes back after that, you have to remove the opencodex block from it yourself. |
+| **A newer opencodex version wrote it** | Install that version or a later one and run `ocx uninstall` with it. Do not delete the record: an older version cannot tell what the change did. |
+| The file **is not a file this configuration names** | Set the variable that was used for the change again, for example `CLINE_DIR` or `OPENCODE_CONFIG`, or make the directory writable. Then run `ocx uninstall` again. |
+| `integration_mutation_busy` | Another process is changing the client. Wait for it, then run `ocx uninstall` again. |
+
+A record holds copies of the client's config and can contain credentials, so do not share it. A damaged record is kept
+beside the others with `.corrupt` at the end of its name and stops nothing. Cline is the exception, because its change covers two files:
+a damaged record, or an edit to one of the files after the interruption, stops the uninstall. Close Cline and follow the message.
 
 ## Hermes session affinity
 

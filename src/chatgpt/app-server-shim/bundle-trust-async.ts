@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import { SUBPROCESS_KILL_GRACE_MS, waitForSubprocessExit } from "../../lib/bounded-subprocess";
-import { bundleSignatureDetailsReason, bundleTrustStat, untrustedBundleFilesystemReason, type AsyncBundleTrustDeps } from "./bundle-trust-policy";
+import { bundleSignatureDetailsReason, bundleTrustStat, precheckCliWrapper, untrustedBundleFilesystemReason, type AsyncBundleTrustDeps } from "./bundle-trust-policy";
 
 export type { AsyncBundleTrustDeps } from "./bundle-trust-policy";
 
@@ -97,6 +97,12 @@ export async function untrustedChatgptBundleReasonAsync(
   const filesystemProblem = untrustedBundleFilesystemReason(bundleRoot, binary, checks);
   if (filesystemProblem) return filesystemProblem;
   binary ??= join(bundleRoot, "Contents", "MacOS", "ChatGPT");
+  if (precheckCliWrapper(bundleRoot, binary, checks)) {
+    signal?.throwIfAborted();
+    const preflight = await checks.codesign(["--verify", "--strict", binary], signal);
+    signal?.throwIfAborted();
+    if (preflight.status !== 0) return `${binary} failed code-signature verification`;
+  }
   for (const target of [bundleRoot, binary]) {
     signal?.throwIfAborted();
     const verified = await checks.codesign(["--verify", "--strict", target], signal);

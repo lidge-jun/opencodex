@@ -27,3 +27,6 @@ windows-sys = { version = "0.61", features = [
 # Tests inherit this profile. Avoid debug bundles and incremental state per worktree.
 debug = false
 incremental = false
+
+[lints.clippy]
+disallowed_methods = "deny"

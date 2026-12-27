@@ -20,6 +20,9 @@ import { selfLaunchArgv } from "../lib/self-launch-argv";
 import { isBunTestFileProcess } from "../lib/test-home-guard";
 import type { OcxConfig } from "../types";
 import {
+  codexAdvisorPaths, inspectCodexAdvisorRegistration, syncCodexAdvisorRegistration, syncCodexAdvisorRegistrationWithRecord,
+} from "./codex-mcp-config";
+import {
   ADVISOR_MCP_CLIENT_IDS,
   advisorRunnable,
   isAdvisorMcpClientId,
@@ -57,6 +60,7 @@ export interface AdvisorMcpClientStatus {
   hooksMounted: boolean;
   skillMounted: boolean;
   trustStatus: AdvisorMcpTrustStatus;
+  registrationOwner?: "opencodex" | "operator";
   configPath: string;
   hookConfigPath?: string;
   skillPath?: string;
@@ -94,11 +98,11 @@ interface ClientSpec {
   id: AdvisorMcpClientId;
   label: string;
   defaultAutoMount: boolean;
-  mcpContainer: "mcpServers" | "mcp";
-  entryFormat: "workbuddy" | "qoder" | "commandcode" | "cline" | "opencode" | "claude";
+  mcpContainer: "mcpServers" | "mcp" | "mcp_servers";
+  entryFormat: "workbuddy" | "qoder" | "commandcode" | "cline" | "opencode" | "claude" | "codex";
   supportsHooks: boolean;
   supportsSkills: boolean;
-  resolvePaths: (home: string, env: NodeJS.ProcessEnv) => ResolvedClientPaths;
+  resolvePaths: (home: string, env: NodeJS.ProcessEnv, explicitHome: boolean) => ResolvedClientPaths;
   trustNoteZh: string;
   trustNoteEn: string;
 }
@@ -149,6 +153,18 @@ function opencodeConfigFile(home: string, env: NodeJS.ProcessEnv): string {
 }
 
 const CLIENT_SPECS: Record<AdvisorMcpClientId, ClientSpec> = {
+  codex: {
+    id: "codex",
+    label: "Codex",
+    defaultAutoMount: false,
+    mcpContainer: "mcp_servers",
+    entryFormat: "codex",
+    supportsHooks: false,
+    supportsSkills: false,
+    resolvePaths: codexAdvisorPaths,
+    trustNoteZh: "已注册的服务器仍需 Codex 允许工具调用。请在新会话中检查工具状态及本地权限。",
+    trustNoteEn: "Registration does not confirm permission to call the tool. Check its availability and local permissions in a new Codex session.",
+  },
   workbuddy: {
     id: "workbuddy",
     label: "WorkBuddy (CN)",
@@ -390,6 +406,7 @@ function buildMcpEntry(spec: ClientSpec, configDir: string, options?: AdvisorMcp
         env,
       };
     case "commandcode":
+    case "codex":
       return { command, args, env };
     case "cline":
       return {
@@ -868,6 +885,12 @@ function reconcilePendingCleanup(
       // Another client still records this exact entry in this file: it is in use, not left over.
       if (Object.values(mcpRecords).some(record => canonicalClientPath(record.configPath) === target && record.entry === item.entry)) return;
       if (protectedPaths?.mcpPaths.has(target)) { keep.push(item); return; }
+      if (clientId === "codex") {
+        const result = syncCodexAdvisorRegistration(item.configPath, ADVISOR_MCP_SERVER_NAME, configDir, undefined, item.entry);
+        changed ||= result.changed;
+        if (!result.ok) throw new Error(`Could not verify Advisor cleanup in Codex config.toml. ${result.error}`);
+        return;
+      }
       if (!existsSync(item.configPath)) return;
       const read = readJsonObject(item.configPath);
       if (read.parseError || !read.doc) {
@@ -1123,12 +1146,13 @@ export function inspectAdvisorMcpClientStatus(
     };
   }
   const configDir = resolveOpencodeConfigDir(options);
-  const paths = spec.resolvePaths(home, env);
+  const paths = spec.resolvePaths(home, env, options?.homeDir !== undefined);
   const routed = (routedSet ?? readRoutedClientSet(configDir)).has(clientId);
-  const read = readJsonObject(paths.mcpConfigPath);
-  const container = read.doc && isPlainObject(read.doc[spec.mcpContainer]) ? (read.doc[spec.mcpContainer] as JsonObj) : undefined;
+  const codex = clientId === "codex" ? inspectCodexAdvisorRegistration(paths.mcpConfigPath, ADVISOR_MCP_SERVER_NAME, configDir) : undefined;
+  const read = codex ? null : readJsonObject(paths.mcpConfigPath);
+  const container = read?.doc && isPlainObject(read.doc[spec.mcpContainer]) ? (read.doc[spec.mcpContainer] as JsonObj) : undefined;
   const mcpEntry = container?.[ADVISOR_MCP_SERVER_NAME];
-  const mounted = isPlainObject(mcpEntry);
+  const mounted = codex?.mounted ?? isPlainObject(mcpEntry);
   const detected = mounted || routed || existsSync(paths.rootDir) || existsSync(paths.mcpConfigPath);
 
   let hooksMounted = false;
@@ -1166,7 +1190,8 @@ export function inspectAdvisorMcpClientStatus(
     supportsSkills: spec.supportsSkills,
     hooksMounted,
     skillMounted,
-    trustStatus: readTrustStatus(spec, paths, mcpEntry),
+    trustStatus: codex ? (codex.mounted || codex.unreadable ? "action_required" : "not_mounted") : readTrustStatus(spec, paths, mcpEntry),
+    ...(codex?.registrationOwner ? { registrationOwner: codex.registrationOwner } : {}),
     configPath: paths.mcpConfigPath,
     ...(paths.hookConfigPath ? { hookConfigPath: paths.hookConfigPath } : {}),
     ...(paths.skillPath ? { skillPath: paths.skillPath } : {}),
@@ -1187,7 +1212,7 @@ export function listAdvisorMcpClientStatuses(
 const ADVISOR_MCP_OWNERSHIP_FILE = "advisor-mcp-entries.json";
 type OwnedAdvisorEntries = Record<string, { configPath: string; entry: string }>;
 
-/** The exact `opencodex-advisor` entries this computer wrote, so an entry a user created under that name is never replaced or removed. */
+/** Store the exact JSON entry, or the path- and owner-bound digest of the managed Codex TOML block. */
 function readOwnedAdvisorEntries(configDir: string): OwnedAdvisorEntries {
   try {
     const parsed = JSON.parse(readFileSync(join(configDir, ADVISOR_MCP_OWNERSHIP_FILE), "utf8")) as unknown;
@@ -1236,7 +1261,37 @@ export function mountAdvisorMcpForClient(
   const spec = CLIENT_SPECS[clientId];
   const env = advisorClientEnv(options);
   const configDir = resolveOpencodeConfigDir(options);
-  const paths = spec.resolvePaths(home, env);
+  const explicitHome = options?.homeDir !== undefined;
+  const paths = spec.resolvePaths(home, env, explicitHome);
+
+  if (clientId === "codex") {
+    const { record, ...result } = syncCodexAdvisorRegistrationWithRecord(
+      paths.mcpConfigPath, ADVISOR_MCP_SERVER_NAME, configDir, advisorCommandArgs(configDir, options),
+    );
+    if (!result.ok && !result.changed) return result;
+    const status = inspectAdvisorMcpClientStatus(clientId, {}, options);
+    // A failed verification or status read does not undo the confirmed rename.
+    if (!result.ok && !record) return { ...result, status };
+    try {
+      // Only hand off a previous home after the new destination accepted the registration.
+      // An equivalent operator entry is usable but must never acquire an ownership record.
+      queueRecordedArtifacts(spec, paths, configDir, !!record);
+      if (record) {
+        const owned = readOwnedAdvisorEntries(configDir);
+        if (owned.codex?.configPath !== record.configPath || owned.codex.entry !== record.entry) {
+          writeOwnedAdvisorEntries(configDir, { ...owned, codex: record });
+        }
+      }
+      if (!result.ok) return { ...result, status };
+      const protection = cleanupProtection ?? collectProtectedPaths([clientId], home, env, explicitHome);
+      const cleanup = reconcilePendingCleanup(configDir, protection, clientId);
+      const changed = result.changed || cleanup.changed;
+      if (cleanup.errors.length) return { ok: false, changed, error: cleanup.errors[0]!.message, status };
+      return { ok: true, changed, status };
+    } catch (error) {
+      return { ok: false, changed: result.changed, error: error instanceof Error ? error.message : String(error), status };
+    }
+  }
 
   const read = readJsonObject(paths.mcpConfigPath);
   if (read.parseError || !read.doc) {
@@ -1319,7 +1374,7 @@ export function mountAdvisorMcpForClient(
 
   const hookSkillRes = mountHooksAndSkill(spec, paths, configDir, options);
   changed = changed || hookSkillRes.changed;
-  const cleanup = reconcilePendingCleanup(configDir, cleanupProtection ?? collectProtectedPaths(new Set([clientId]), home, env), clientId);
+  const cleanup = reconcilePendingCleanup(configDir, cleanupProtection ?? collectProtectedPaths(new Set([clientId]), home, env, explicitHome), clientId);
   changed = changed || cleanup.changed;
   return { ok: true, changed, status: inspectAdvisorMcpClientStatus(clientId, {}, options) };
 }
@@ -1334,12 +1389,30 @@ export function unmountAdvisorMcpForClient(
   const spec = CLIENT_SPECS[clientId];
   const env = advisorClientEnv(options);
   const configDir = resolveOpencodeConfigDir(options);
-  const paths = spec.resolvePaths(home, env);
+  const paths = spec.resolvePaths(home, env, options?.homeDir !== undefined);
 
-  // Everything this client recorded, wherever it was recorded, goes through the cleanup queue; nothing unrecorded does.
   queueRecordedArtifacts(spec, paths, configDir, false);
+  let unreadable = false;
+  if (clientId === "codex") {
+    // A crash after publication can leave only the previous home in the ledger.
+    // An existing receipt for this path must keep its original digest, however.
+    const target = canonicalClientPath(paths.mcpConfigPath);
+    const queued = readPendingCleanup(configDir).some(item =>
+      item.clientId === clientId && item.kind === "mcp" && canonicalClientPath(item.configPath) === target);
+    if (!queued && !protectedPaths?.mcpPaths.has(target)) {
+      const registration = inspectCodexAdvisorRegistration(paths.mcpConfigPath, ADVISOR_MCP_SERVER_NAME, configDir);
+      unreadable = registration.unreadable;
+      if (registration.record) {
+        queuePendingCleanup(configDir, [{ kind: "mcp", clientId, container: spec.mcpContainer, ...registration.record }]);
+      }
+    }
+  }
+
   const cleanup = reconcilePendingCleanup(configDir, protectedPaths, clientId);
   if (cleanup.errors.length > 0) return { ok: false, changed: cleanup.changed, error: cleanup.errors[0]!.message };
+  if (unreadable) {
+    return { ok: false, changed: cleanup.changed, error: "Could not verify Advisor cleanup in Codex config.toml. Check the file and retry MCP sync." };
+  }
   return { ok: true, changed: cleanup.changed };
 }
 
@@ -1367,6 +1440,7 @@ function collectProtectedPaths(
   targets: Iterable<AdvisorMcpClientId>,
   home: string,
   env: NodeJS.ProcessEnv,
+  explicitHome: boolean,
 ): ProtectedClientPaths {
   const protectedPaths: ProtectedClientPaths = {
     mcpPaths: new Set(),
@@ -1375,7 +1449,7 @@ function collectProtectedPaths(
     skillPaths: new Set(),
   };
   for (const id of targets) {
-    const paths = CLIENT_SPECS[id].resolvePaths(home, env);
+    const paths = CLIENT_SPECS[id].resolvePaths(home, env, explicitHome);
     protectedPaths.mcpPaths.add(canonicalClientPath(paths.mcpConfigPath));
     if (paths.hookConfigPath) protectedPaths.hookConfigPaths.add(canonicalClientPath(paths.hookConfigPath));
     if (paths.hookScriptPath) protectedPaths.hookScriptPaths.add(canonicalClientPath(paths.hookScriptPath));
@@ -1413,7 +1487,7 @@ export function reconcileAdvisorMcpForRoutedClient(
   const routedSet = readRoutedClientSet(configDir);
   routedSet.delete(clientId);
   const remainingTargets = computeDesiredAdvisorMcpTargets(config, routedSet);
-  const protectedPaths = collectProtectedPaths(remainingTargets, home, env);
+  const protectedPaths = collectProtectedPaths(remainingTargets, home, env, options?.homeDir !== undefined);
   return unmountAdvisorMcpForClient(clientId, options, protectedPaths);
 }
 
@@ -1438,7 +1512,8 @@ export function syncAdvisorMcpClients(
   const configDir = resolveOpencodeConfigDir(options);
   const routedSet = readRoutedClientSet(configDir);
   const desiredTargets = computeDesiredAdvisorMcpTargets(config, routedSet);
-  const protectedPaths = collectProtectedPaths(desiredTargets, home, env);
+  const explicitHome = options?.homeDir !== undefined;
+  const protectedPaths = collectProtectedPaths(desiredTargets, home, env, explicitHome);
 
   const mounted: AdvisorMcpClientId[] = [];
   const unmounted: AdvisorMcpClientId[] = [];
@@ -1461,7 +1536,7 @@ export function syncAdvisorMcpClients(
   for (const id of ADVISOR_MCP_CLIENT_IDS) {
     if (desiredTargets.has(id)) continue;
     try {
-      const paths = CLIENT_SPECS[id].resolvePaths(home, env);
+      const paths = CLIENT_SPECS[id].resolvePaths(home, env, explicitHome);
       const status = inspectAdvisorMcpClientStatus(id, config, options, routedSet);
       const recordedPath = readOwnedAdvisorEntries(configDir)[id]?.configPath;
       const artifactRecord = readOwnedArtifacts(configDir)[id] ?? {};
@@ -1472,12 +1547,15 @@ export function syncAdvisorMcpClients(
         || (!!artifactRecord.hookConfigPath && !protectedPaths.hookConfigPaths.has(canonicalClientPath(artifactRecord.hookConfigPath)))
         || (!!artifactRecord.hookScriptPath && !protectedPaths.hookScriptPaths.has(canonicalClientPath(artifactRecord.hookScriptPath)))
         || (!!artifactRecord.skillPath && !protectedPaths.skillPaths.has(canonicalClientPath(artifactRecord.skillPath)));
-      const hasUnprotectedMounted =
+      // Retry old Codex homes even when the currently selected home has no registration.
+      const verifyCodexEntry = id === "codex" && status.trustStatus === "action_required";
+      const needsCleanup =
         recordedUnprotected
-        || (status.mounted && !protectedPaths.mcpPaths.has(canonicalClientPath(paths.mcpConfigPath)))
+        || (id === "codex" && readPendingCleanup(configDir).some(item => item.clientId === id))
+        || ((status.mounted || verifyCodexEntry) && !protectedPaths.mcpPaths.has(canonicalClientPath(paths.mcpConfigPath)))
         || (status.hooksMounted && (!paths.hookConfigPath || !protectedPaths.hookConfigPaths.has(canonicalClientPath(paths.hookConfigPath))))
         || (status.skillMounted && (!paths.skillPath || !protectedPaths.skillPaths.has(canonicalClientPath(paths.skillPath))));
-      if (hasUnprotectedMounted) {
+      if (needsCleanup) {
         const res = unmountAdvisorMcpForClient(id, options, protectedPaths);
         if (!res.ok && res.error) errors.push({ clientId: id, message: res.error });
         else if (res.changed) unmounted.push(id);

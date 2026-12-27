@@ -111,7 +111,7 @@ test("policy failures also emit only their fixed reason code", async () => {
   setDebugSettings({ debug: true });
   resetDebugLogBufferForTests();
   try {
-    const result = await run(script(), { local: false });
+    const result = await run(script(), { local: false, provider: { restrictToLocalInteractive: true } });
     const code = (terminal(result)[0] as { code: string }).code;
     const entry = getDebugLogEntries().find(e => e.line.includes(":failure]"));
     expect(JSON.parse(entry!.line.split("] ")[1]!)).toEqual({ code });

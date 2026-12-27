@@ -1,7 +1,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use std::fs;
-use std::path::PathBuf;
+mod common;
+use std::{fs, path::PathBuf};
 
 use serde::Deserialize;
 
@@ -1209,7 +1209,7 @@ fn assert_surgical_detach_keeps_unresolved_catalog(
         expected_error
     );
 
-    let detached = std::process::Command::new(env!("CARGO_BIN_EXE_ocx-child"))
+    let detached = common::process::command(env!("CARGO_BIN_EXE_ocx-child"))
         .args(["detach", "--json"])
         .env("OPENCODEX_HOME", &paths.opencodex_home)
         .env("CODEX_HOME", &paths.codex_home)
@@ -1610,7 +1610,7 @@ fn detach_recovers_a_durable_incomplete_attach_snapshot() {
     fs::create_dir(paths.codex_config_path()).unwrap();
     assert!(snapshot.restore(&detach_guard(&paths)).is_err());
     assert!(paths.rollback_file.is_file());
-    let wrong_home = std::process::Command::new(env!("CARGO_BIN_EXE_ocx-child"))
+    let wrong_home = common::process::command(env!("CARGO_BIN_EXE_ocx-child"))
         .arg("detach")
         .env("OPENCODEX_HOME", &other.opencodex_home)
         .env("CODEX_HOME", &other.codex_home)
@@ -1621,7 +1621,7 @@ fn detach_recovers_a_durable_incomplete_attach_snapshot() {
     assert!(paths.codex_config_path().is_dir());
     fs::remove_dir(paths.codex_config_path()).unwrap();
 
-    let result = std::process::Command::new(env!("CARGO_BIN_EXE_ocx-child"))
+    let result = common::process::command(env!("CARGO_BIN_EXE_ocx-child"))
         .arg("detach")
         .env("OPENCODEX_HOME", &paths.opencodex_home)
         .env("CODEX_HOME", &paths.codex_home)
@@ -1658,7 +1658,7 @@ fn rollback_recovery_refuses_a_replaced_codex_home_directory() {
     fs::rename(&paths.codex_home, &saved).unwrap();
     fs::create_dir(&paths.codex_home).unwrap();
 
-    let result = std::process::Command::new(env!("CARGO_BIN_EXE_ocx-child"))
+    let result = common::process::command(env!("CARGO_BIN_EXE_ocx-child"))
         .arg("detach")
         .env("OPENCODEX_HOME", &paths.opencodex_home)
         .env("CODEX_HOME", &paths.codex_home)
@@ -1675,7 +1675,7 @@ fn detach_preserves_orphaned_key_when_the_journal_is_missing() {
     let (_guard, paths, _other, _settings) = homes_fixture();
     fs::create_dir_all(&paths.child_dir).unwrap();
     fs::write(&paths.key_file, b"fixture-key").unwrap();
-    let result = std::process::Command::new(env!("CARGO_BIN_EXE_ocx-child"))
+    let result = common::process::command(env!("CARGO_BIN_EXE_ocx-child"))
         .arg("detach")
         .env("OPENCODEX_HOME", &paths.opencodex_home)
         .env("CODEX_HOME", &paths.codex_home)

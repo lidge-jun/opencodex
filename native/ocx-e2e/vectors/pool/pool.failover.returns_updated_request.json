@@ -1,0 +1,71 @@
+{
+  "v": 1,
+  "id": "pool.failover.returns_updated_request",
+  "kernel": "pool.fail_over_after_429",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/providers/account-pool/selector.ts#selectPoolAccount",
+      "src/adapters/agy-acp/failover.ts#runAcrossAccounts"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "request": {
+      "target": {
+        "family": "gemini"
+      },
+      "strategy": "sticky_cache",
+      "stickyAccountId": "z",
+      "accounts": [
+        {
+          "id": "z"
+        },
+        {
+          "id": "a"
+        }
+      ]
+    },
+    "failedAccountId": "z",
+    "cooldownUntilMs": 1798329660000
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "decision": {
+        "accountId": "a",
+        "reason": "next_in_order",
+        "skipped": [
+          {
+            "accountId": "z",
+            "reason": "attempted",
+            "retryAtMs": 1798329660000
+          }
+        ]
+      },
+      "request": {
+        "strategy": "sticky_cache",
+        "nowMs": 1798329600000,
+        "target": {
+          "family": "gemini"
+        },
+        "accounts": [
+          {
+            "id": "z",
+            "cooldownUntilMs": 1798329660000
+          },
+          {
+            "id": "a"
+          }
+        ],
+        "stickyAccountId": "z",
+        "attemptedAccountIds": [
+          "z"
+        ],
+        "maxFailovers": 5
+      }
+    }
+  }
+}

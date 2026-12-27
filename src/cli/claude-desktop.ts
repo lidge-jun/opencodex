@@ -926,7 +926,7 @@ export async function handleClaudeDesktopCommand(argv: string[], deps: ApplyProf
       const flags = argv.slice(2);
       if (!source || flags.some(flag => flag !== "--apply")) throw new CliUsageError("Usage: ocx claude desktop import <path> [--apply]");
       let raw: unknown;
-      try { raw = JSON.parse(readFileSync(resolve(source), "utf8")); }
+      try { raw = JSON.parse(readFileSync(resolve(source), "utf8").replace(/^\uFEFF/, "")); }
       catch (error) { throw profileFileError("import", error); }
       const profile = parseDesktopProfile(raw);
       const reconciled = (await buildClaudeDesktopState(config, profile)).profile;

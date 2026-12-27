@@ -86,10 +86,11 @@ export type OAuthAccountRow = AccountQuotaReading & {
   plan?: string | null;
   /** Anthropic: display-only name of the organization the grant serves. */
   organizationName?: string;
-  health?: { status: OAuthAccountHealthStatus; reason?: string; until?: string };
+  health?: { status: OAuthAccountHealthStatus; reason?: string; until?: string; scope?: "account" | "family" };
   healthLabel?: string;
   healthSummary?: string;
   healthAction?: string;
+  circuitState?: "closed" | "open" | "half-open";
 };
 
 export type ApiKeyRow = AccountQuotaReading & {
@@ -99,6 +100,8 @@ export type ApiKeyRow = AccountQuotaReading & {
   label?: string;
   masked: string;
   active: boolean;
+  cooldownUntil?: number;
+  circuitState?: "closed" | "open" | "half-open";
 };
 
 export type LoginHint = {
@@ -174,6 +177,10 @@ export type ProviderUpdatePatch = {
   openRouterRouting?: OpenRouterProviderRouting | null;
   /** Merged per model: an entry replaces that model's rule, a null entry removes it. */
   modelOpenRouterRouting?: Record<string, OpenRouterProviderRouting | null> | null;
+  /** Antigravity CLI (ACP) rows: serve only local, interactive requests. */
+  restrictToLocalInteractive?: boolean;
+  /** Antigravity CLI (ACP) rows: read account quota automatically. */
+  quotaPolling?: boolean;
   /** Provider-wide auto-review reviewer selector; null clears it and keeps the per-model entries. */
   autoReviewModel?: string | null;
   /** Merged per model: an entry sets that model's reviewer, a null entry removes only that model. */

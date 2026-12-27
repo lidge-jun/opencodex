@@ -293,6 +293,24 @@ describe("link Responses WebSocket switched on", () => {
     expect(upstreamRequests).toHaveLength(1);
   });
 
+  test("disabling a link's key through PATCH /api/keys fences its open socket at the next frame, like a deleted key", async () => {
+    const port = await startHome();
+    const a = await openSocket(port, identityA, KEY_A);
+    const b = await openSocket(port, identityB, KEY_B);
+    const disabled = await fetch(new URL("/api/keys", server!.url), {
+      method: "PATCH",
+      headers: { authorization: "Bearer " + ADMIN, "content-type": "application/json" },
+      body: JSON.stringify({ id: KEY_A_ID, disabled: true }),
+    });
+    expect(disabled.status).toBe(200);
+    a.sendJson(create("after disable"));
+    expect(await a.nextMessage()).toMatchObject({ type: "close", code: 4401 });
+    expect(upstreamRequests).toHaveLength(0);
+    const turn = await runTurn(b);
+    expect(turn.map(frameType)).toContain("response.completed");
+    expect(upstreamRequests).toHaveLength(1);
+  });
+
   test("an external links.json edit with the same size and mtime refuses the next frame (11.1-3)", async () => {
     const port = await startHome();
     const wire = await openSocket(port);
@@ -456,7 +474,7 @@ describe("link Responses WebSocket switched on", () => {
 });
 
 describe("a link create reaches the pipeline once (#8600)", () => {
-  test("the pipeline takes the frame the socket parsed instead of reading it back from a request body; a local socket still reads one", async () => {
+  test("the pipeline takes the frame the socket parsed instead of reading it back from a request body, on a link and on a local socket (#10279)", async () => {
     const port = await startHome();
     const read = spyOn(requestDecompress, "readJsonRequestBody");
     try {
@@ -468,7 +486,7 @@ describe("a link create reaches the pipeline once (#8600)", () => {
       const done = new Promise<void>(resolve => { local.onmessage = event => { if (String(event.data).includes("response.completed")) resolve(); }; });
       local.send(JSON.stringify(create("from the local socket")));
       await done;
-      expect(read).toHaveBeenCalledTimes(1);
+      expect(read).not.toHaveBeenCalled();
       local.close();
     } finally { read.mockRestore(); }
     // Both turns reached the upstream with their own input.

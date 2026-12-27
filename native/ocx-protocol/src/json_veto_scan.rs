@@ -11,10 +11,8 @@ const MAX_REPLAY_ENVELOPE_DEPTH: usize = 12;
 
 /// Matches `isReplayRefusalCode` in `src/lib/upstream-retry.ts:207-209`
 /// and `HINTS` in `src/lib/turn-replay-receipt.ts:22`.
-pub(crate) const REPLAY_REFUSAL_CODES: &[&str] = &[
-    "upstream_response_refused",
-    "upstream_reset_replay_refused",
-];
+pub(crate) const REPLAY_REFUSAL_CODES: &[&str] =
+    &["upstream_response_refused", "upstream_reset_replay_refused"];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct VetoVerdict {
@@ -302,13 +300,9 @@ fn scan_veto_verdict(input: &str, include_legacy_error_last_error: bool) -> Opti
                         CarrierRole::Generic => &[4, 5],
                     };
                     let verdict = VetoVerdict {
-                        explicit_veto: retryable == Some(false)
-                            || sub_explicit.iter().any(|&v| v),
-                        refusal_code: own_refusal_code.or_else(|| {
-                            slot_order
-                                .iter()
-                                .find_map(|&idx| sub_refusal[idx])
-                        }),
+                        explicit_veto: retryable == Some(false) || sub_explicit.iter().any(|&v| v),
+                        refusal_code: own_refusal_code
+                            .or_else(|| slot_order.iter().find_map(|&idx| sub_refusal[idx])),
                     };
                     propagate(&mut stack, &mut root_verdict, parent_slot, verdict);
                     continue;
@@ -399,7 +393,11 @@ fn clear_primitive_field(stack: &mut [VetoFrame], spec: ChildSpec) {
     }
 }
 
-fn scan_value(cursor: &mut JsonCursor<'_>, stack: &mut Vec<VetoFrame>, spec: ChildSpec) -> Option<()> {
+fn scan_value(
+    cursor: &mut JsonCursor<'_>,
+    stack: &mut Vec<VetoFrame>,
+    spec: ChildSpec,
+) -> Option<()> {
     let b = cursor.peek()?;
     let parent_is_details_array = matches!(stack.last(), Some(VetoFrame::DetailsArray { .. }));
     match b {

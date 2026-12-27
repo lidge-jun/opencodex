@@ -731,6 +731,9 @@ describe("Home filter index APFS reboot device drift", () => {
       const next = `${join(testDir, "usage.jsonl")}.next`;
       const content = Array.from({ length: rows }, (_, i) => `${JSON.stringify(syntheticRow(offset + i))}\n`).join("");
       writeFileSync(next, content);
+      // The hook runs while the reader holds the ledger. Windows refuses to rename over an open file,
+      // but it lets that file move aside first, which is how a replacement happens there.
+      if (process.platform === "win32") renameSync(join(testDir, "usage.jsonl"), `${next}.replaced`);
       renameSync(next, join(testDir, "usage.jsonl"));
       resetUsageReadCacheForTests();
     };

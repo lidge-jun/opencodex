@@ -249,8 +249,10 @@ The shared Responses path follows the [bounded multipart recovery contract](../s
 - **Two-lock refresh transaction:** per-provider+account intent lock held across the IdP
   exchange plus a short global store-write lock + async mutation funnel around every
   `auth.json` load-merge-persist (`src/oauth/store.ts`); generation-guarded persist
-  (`expectedGeneration` ??superseded adoption), conditional `needsReauth`, bounded jittered
-  retry for transient token-endpoint failures.
+  (`expectedGeneration` ??superseded adoption), conditional `needsReauth`. A refresh retries
+  HTTP 429 with bounded jitter and sends its token once for every other failure, as the
+  [refresh token safety contract](generic-account-pool.md#refresh-token-safety) requires. Device
+  polling and the code exchange carry no refresh token and keep their own retry rules.
   Newly created legacy-store recovery copies follow the [backup ownership contract](../config.md#restore);
   an ownership-registration failure (a `false` return or thrown error) warns without discarding downgrade recovery.
 - **Reactive 401 replay:** both the adapter recovery loop and native Responses passthrough branch

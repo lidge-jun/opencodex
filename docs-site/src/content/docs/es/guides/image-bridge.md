@@ -3,6 +3,41 @@ title: "Puente de imágenes"
 description: "Enruta las llamadas a la herramienta alojada image_generation hacia xAI Grok Imagine al usar un proveedor distinto de OpenAI."
 ---
 
+<a id="optional-image-tools-for-mcp-clients"></a>
+
+## Herramientas de imagen opcionales para clientes MCP
+
+Estas herramientas utilizan el endpoint de imágenes de forma independiente del puente de herramientas alojadas.
+El proxy debe escuchar en el puerto configurado explícitamente en un archivo de configuración válido.
+
+Inicia primero el proxy local y configura su ruta de imágenes. En un cliente MCP
+stdio, sustituye `IMAGE_MODEL_ID` por un ID admitido por esa ruta.
+
+```json
+{
+  "mcpServers": {
+    "ocx-media": {
+      "command": "ocx",
+      "args": ["media", "mcp", "--model", "IMAGE_MODEL_ID"]
+    }
+  }
+}
+```
+
+Repite `--model` para permitir más ID. `list_media_models` devuelve esta lista
+sin comprobar disponibilidad ni precios. `generate_image` recibe un prompt,
+un modelo permitido y un tamaño opcional, y devuelve una imagen en línea.
+El proxy local debe pertenecer al directorio OpenCodex actual y la generación se
+rechaza antes del envío si el puente de imágenes activo o la ruta alternativa
+sustituirían el modelo solicitado por otro diferente.
+El modelo de chat no cambia. No se admiten hubs remotos ni proxies que requieran
+una clave de cliente independiente.
+
+El proxy controla el enrutamiento y la facturación. Exige aprobación de la
+herramienta en tu cliente si deseas confirmar cada cargo. La herramienta envía
+un único POST y espera hasta 180 segundos. Comprueba el uso antes de reintentar
+una solicitud cancelada o agotada porque el proveedor puede completarla igualmente.
+
 <a id="overview"></a>
 
 ## Descripción general

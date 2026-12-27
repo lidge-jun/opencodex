@@ -74,6 +74,7 @@ opencodex state root does not undo those writes. Putting native Codex back is th
 | Path | Owner | Notes |
 | --- | --- | --- |
 | `~/.opencodex/config.json` | opencodex | Init creates via private temp plus no-replace hard link; dashboard and explicit updates use atomic replacement. |
+| `~/.opencodex/state-manifest.json` | opencodex | Format, kind and rollback rule of each store as of the last start. The full store list is in [`state-formats.md`](state-formats.md). |
 | `~/.opencodex/auth.json` | opencodex | OAuth tokens; not committed. Multiauth shape: `provider -> { activeAccountId, accounts[] }` (legacy single-credential values normalize on load; a one-time `auth.json.pre-multiauth` backup guards downgrades). ChatGPT scratch OAuth stays separate from the Codex account store. Logout, account deletion and provider deletion remove that provider from it and delete the file once empty; failed updates warn without becoming fatal. For multi-slot providers, credentials without `accountId`/email replace the active slot on a normal login; an explicit add-account login preserves the prior slot and appends a distinct one. Single-slot providers such as ChatGPT remain replacement-only. |
 | `~/.opencodex/codex-accounts.json` | opencodex | Hardened main-plus-added credential store used by `openai` in Pool mode. |
 | `~/.opencodex/catalog-backup.json` | opencodex | One-time pristine Codex catalog backup for restore; per-catalog copies are hashed variants (see [`catalog.md`](catalog.md)). |
@@ -152,12 +153,12 @@ still cover the rule, which is a judgement only review makes.
   pre-rename comparison is refused, never overwritten (one landing between that comparison and the
   rename is not detectable); see [codex-home.md](codex-home.md#codex-home).
   Enforced by `tests/codex-integration/codex-restore-later-edits.test.ts`.
-- **INV-TESTS-01** — `tests/` is organised by domain (`tests/<domain>/`, mirroring `src/`); the explicit map
-  is `scripts/test-layout/layout.json` plus its `explicitShards` sibling maps, with regex seeds and migration state in
-  `scripts/test-layout/seeds.json`, and `tests/test-layout.test.ts` rejects a test outside its
-  domain. Only the two layout guards sit at the root. Source-oracle tests reach the repository
-  through `tests/helpers/repo-root.ts`, never `import.meta.dir + "/.."`. Provider additions register
-  their focused test in both the explicit layout map and its expected-map fixture.
+- **INV-TESTS-01** — `tests/` is organised by domain (`tests/<domain>/`, mirroring `src/`).
+  `tests/test-layout.test.ts` holds the list of domain directories and rejects a test at the root,
+  in an unknown or deeper directory, under `tests/helpers/` or `tests/fixtures/`, or with a file
+  name used in another domain. No list names individual test files, so files can merge and move
+  freely inside the convention. Source-oracle tests reach the repository through
+  `tests/helpers/repo-root.ts`, never `import.meta.dir + "/.."`.
   Enforced by `tests/test-layout.test.ts`.
 - **INV-START-01** — `ocx start` never answers a busy preferred port by starting on another one. It
   identifies the holder first and stops either way: refused as a duplicate when an opencodex answers
@@ -252,8 +253,8 @@ still cover the rule, which is a judgement only review makes.
   Enforced by `tests/claude-integration/claude-cli-picker.test.ts`.
 
 CI enumerates that domain layout through `scripts/ci/run-bun-test-batches.sh`. Its default general
-scope and 12-file/120-second process shape leave the dedicated Linux storage-policy and api-usage
-jobs out of the general shards. The manual Windows matrix selects all-file scope and overrides the
+scope and 12-file/120-second process shape leave the storage-policy and api-usage tests, which the
+Linux `gates` job runs, out of the general shards. The manual Windows matrix selects all-file scope and overrides the
 process shape to six files and 480 seconds, so batching changes process size without changing the
 platform suite's file set. macOS shards select 1/4, 2/4, 3/4 and 4/4; control selects 1/1, all in twelve-file, one-worker
 batches bounded to 300 seconds, with dedicated worker-heavy families kept singleton. These
@@ -262,7 +263,8 @@ processes are one logical runner, while each process still installs its own isol
 guards. The workflow contract and process bounds live in
 [`ops/cross-platform-ci.md`](ops/cross-platform-ci.md).
 
-`structure/manifest.json` declares both source-review coverage and cross-cutting contract authority.
+`structure/manifest.json`, with the per-tier doc files it lists, declares both source-review coverage
+and cross-cutting contract authority.
 `scripts/structure-ssot.ts` validates that topology, and generated `structure/INDEX.md` publishes it.
 The [structure rules](AGENTS.md#the-source-to-doc-map) define when review requires a content edit;
 contract authority never reduces the source map's many-to-many review fan-out.

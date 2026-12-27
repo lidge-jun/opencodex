@@ -12,7 +12,7 @@ const MAX_CODEX_CONFIG_BYTES = 1024 * 1024;
  * then undetermined rather than negative: the caller must not report a config the probe
  * watched disappear as simply not there.
  */
-export function readBoundedCodexConfig(path: string): string | null {
+export function readBoundedCodexConfig(path: string, options: { strictUtf8?: boolean } = {}): string | null {
   let fd: number | undefined;
   try {
     let namedBefore: BigIntStats;
@@ -56,6 +56,13 @@ export function readBoundedCodexConfig(path: string): string | null {
       || !namedAfter.isFile()
       || !sameFileIdentity(namedAfter, before)) {
       throw new Error("config.toml changed while it was read");
+    }
+    if (options.strictUtf8) {
+      try {
+        return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buffer.subarray(0, bytesRead));
+      } catch {
+        throw new Error("Codex config.toml could not be decoded safely as UTF-8");
+      }
     }
     return buffer.toString("utf8", 0, bytesRead);
   } catch (error) {

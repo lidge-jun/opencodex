@@ -8,7 +8,49 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 79.
+Declared capabilities: 82.
+
+### `ocx combo test`
+
+Usage: `ocx combo test [--combo <id>] [--decision-provider <provider|jev> | --decision-model <route>] [--decision-timeout <ms>] [--json]`
+
+Run one JEV decision probe through a decision method: TypeSafe, a System One row, or an opencodex model.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/combos` |
+| POST | `/api/combos/decision-test` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--combo` | string | Combo id whose saved decision method is probed and whose recursion rules apply. |
+| `--decision-provider` | string | Probe a jev-decision provider row (or jev for TypeSafe) instead of the saved method. |
+| `--decision-model` | string | Probe an opencodex-routed model instead of the saved method. |
+| `--decision-timeout` | number | Decision deadline in milliseconds (1000-120000). |
+| `--json` | boolean | Emit the probe result. |
+
+- --combo without an explicit decision override reads the saved combo first. The synthetic decision probe may spend a backend call; a failed-open receipt is not an applied decision.
+
+### `ocx combo discover`
+
+Usage: `ocx combo discover [--query <text>] [--json]`
+
+List configured System One decision rows and catalog models that look like decision services.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/combos/decision-discovery` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--query` | string | Match catalog rows by this text instead of the built-in decision-model hint. |
+| `--json` | boolean | Emit the discovery payload. |
+
+- Read-only: nothing is probed and no provider row is created.
 
 ### `ocx agent subagents force`
 
@@ -109,47 +151,21 @@ State-changing: yes. JSON mode: `payload`.
 - suggest may spend a model call; it writes no settings unless --apply is explicitly supplied. Preserve unsized/unassigned/already-set outcomes.
 - Default-sync edits return actual normalized model/effort/prompt/guidance/default-sync state; they do not promise a client catalog rewrite. Clearing a model also clears dependent settings under server validation.
 
-### `ocx combo test`
+### `ocx media mcp`
 
-Usage: `ocx combo test [--combo <id>] [--decision-provider <provider|jev> | --decision-model <route>] [--decision-timeout <ms>] [--json]`
+Usage: `ocx media mcp --model <id> [--model <id> ...]`
 
-Run one JEV decision probe through a decision method: TypeSafe, a System One row, or an opencodex model.
+Serve list_media_models and generate_image over stdio on the local proxy.
 
-State-changing: yes. JSON mode: `payload`.
+State-changing: yes. JSON mode: `none`.
 
-| Method | Route |
-|---|---|
-| GET | `/api/combos` |
-| POST | `/api/combos/decision-test` |
+Drives no management route.
 
 | Flag | Value | Meaning |
 |---|---|---|
-| `--combo` | string | Combo id whose saved decision method is probed and whose recursion rules apply. |
-| `--decision-provider` | string | Probe a jev-decision provider row (or jev for TypeSafe) instead of the saved method. |
-| `--decision-model` | string | Probe an opencodex-routed model instead of the saved method. |
-| `--decision-timeout` | number | Decision deadline in milliseconds (1000-120000). |
-| `--json` | boolean | Emit the probe result. |
+| `--model` | string | Allowed image model ID. Repeat to allow additional models. |
 
-- --combo without an explicit decision override reads the saved combo first. The synthetic decision probe may spend a backend call; a failed-open receipt is not an applied decision.
-
-### `ocx combo discover`
-
-Usage: `ocx combo discover [--query <text>] [--json]`
-
-List configured System One decision rows and catalog models that look like decision services.
-
-State-changing: no. JSON mode: `payload`.
-
-| Method | Route |
-|---|---|
-| GET | `/api/combos/decision-discovery` |
-
-| Flag | Value | Meaning |
-|---|---|---|
-| `--query` | string | Match catalog rows by this text instead of the built-in decision-model hint. |
-| `--json` | boolean | Emit the discovery payload. |
-
-- Read-only: nothing is probed and no provider row is created.
+- Generation uses the existing image route and can incur charges. Returns inline images only. No automatic retries.
 
 ### `ocx message sessions`
 
@@ -1160,7 +1176,7 @@ State-changing: no. JSON mode: `payload`.
 
 ### `ocx combo set`
 
-Usage: `ocx combo set <id> [--targets <provider/model[:weight],...> | --targets-file <FILE|->] [--strategy <failover|round-robin|random|least-used|reset-window|jev>] [--sticky <1-100|->] [--cooldown-reprobe <on|off>] [--cooldown-reprobe-interval <ms>] [--effort <low|medium|high|xhigh|max|ultra|->] [--effort-mode <fallback|force|->] [--alias <name|->] [--native-alias [on|off]] [--allow-metered-targets <on|off>] [--quota-only-fallback <on|off>] [--preserve-fallback-model <on|off>] [--display-name <label|->] [--description <text|->] [--decision-provider <provider|-> | --decision-model <route|->] [--decision-timeout <ms|->] [--decision-quota-signals <on|off|->] [--decision-quota-tiers <JSON|->] [--session-pin <duration|->] [--session-pin-effort <pinned|per-turn>] [--rename-from <id>] [--image-input <auto|disabled>] [--reasoning-effort-mode <strict|adaptive>] [--context-window-policy <min|max|->] [--jev-effort-mode <decide|client>] [--json]`
+Usage: `ocx combo set <id> [--targets <provider/model[:weight],...> | --targets-file <FILE|->] [--strategy <failover|round-robin|random|least-used|reset-window|jev>] [--sticky <1-100|->] [--cooldown-reprobe <on|off>] [--cooldown-reprobe-interval <ms>] [--effort <low|medium|high|xhigh|max|ultra|->] [--effort-mode <fallback|force|->] [--alias <name|->] [--native-alias [on|off]] [--allow-metered-targets <on|off>] [--quota-only-fallback <on|off>] [--preserve-fallback-model <on|off>] [--display-name <label|->] [--description <text|->] [--decision-provider <provider|-> | --decision-model <route|->] [--decision-timeout <ms|->] [--decision-quota-signals <on|off|->] [--decision-quota-tiers <JSON|->] [--jev-subscription-fallback <on|off|->] [--jev-quota-pacing <on|off|->] [--session-pin <duration|->] [--session-pin-effort <pinned|per-turn>] [--rename-from <id>] [--image-input <auto|disabled>] [--reasoning-effort-mode <strict|adaptive>] [--context-window-policy <min|max|->] [--jev-effort-mode <decide|client>] [--json]`
 
 Create, update or rename a combo.
 
@@ -1191,6 +1207,8 @@ State-changing: yes. JSON mode: `payload`.
 | `--decision-timeout` | string | JEV deadline 1000-120000 ms; - clears. |
 | `--decision-quota-signals` | string | JEV advisory quota on/off; - clears. |
 | `--decision-quota-tiers` | string | Partial JSON thresholds; - clears. |
+| `--jev-subscription-fallback` | string | JEV only: on offers paid API targets only after matching subscription exhaustion is confirmed; - clears. |
+| `--jev-quota-pacing` | string | JEV only: on chooses the fastest permitted speed forecast to last through each reset; - clears. |
 | `--session-pin` | string | JEV session pin idle window 1m-24h (90s, 20m, 1h); - clears. |
 | `--session-pin-effort` | string | pinned reuses the pinned effort; per-turn asks JEV for the pinned target's effort each turn. |
 | `--rename-from` | string | Existing combo ID to rename. |
@@ -1595,3 +1613,42 @@ State-changing: yes. JSON mode: `payload`.
 - No conflict retry or implicit overwrite. Child sync calls its local materializer and sends no Home management write.
 - Home sync never changes the Home's native switches for codex, claude, grok or claude-desktop; it refreshes what each switch says.
 - On a Home whose Aside ownership is unresolved, sync applies every other client, leaves Aside unchanged, reports it unresolved and prints the warning; that alone does not fail the sync.
+
+### `ocx budget status`
+
+Usage: `ocx budget status [--root <id>] [--limit <1-64>] [--json]`
+
+Show what each running workflow has used of its fan-out ceilings.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/workflow-budget` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--root` | string | Show one workflow by its root id. |
+| `--limit` | number | Newest workflows and events to show, 1-64; the server default is 20. |
+| `--json` | boolean | Emit the management payload. |
+
+- A bare ocx budget is equivalent. The counts are memory of the running proxy. An untracked --root is a normal empty answer with exit 0. Refused on a Remote Link Child; run it on the Home.
+
+### `ocx budget clear`
+
+Usage: `ocx budget clear --root <id> [--json]`
+
+Let one refused workflow continue by clearing its windowed send and subagent counts.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/workflow-budget/clear` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--root` | string | Root id from ocx budget status. |
+| `--json` | boolean | Emit the receipt with the counts from before the clear. |
+
+- Clears one workflow only. Running turns, token spend and the lifetime send count stay. An untracked root exits 4. Refused on a Remote Link Child; run it on the Home.

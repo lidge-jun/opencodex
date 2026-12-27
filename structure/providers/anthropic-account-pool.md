@@ -258,9 +258,8 @@ the provider row for Pool 2) and never recreates a deleted Pool 2 row.
 `persistAnthropicPoolPatch` takes a required instance for the durable mutation, the
 uncertain-save comparison and live publication; an unknown outcome returns 409
 `config_save_state_unknown`. `src/server/management/oauth-account-routes.ts` serves
-`/api/oauth/accounts/pool` and `/api/pool/settings` for both instances with DTO kind
-`anthropic` and the actual provider. An unconfigured Pool 2 is refused: 409 from
-`/api/oauth/accounts/pool` and 400 from `/api/pool/settings`, which has no pool kind for it.
+`GET/PUT /api/pool/settings` for both instances with DTO kind `anthropic` and the actual provider.
+An unconfigured Pool 2 has no pool kind and returns 400.
 
 `src/cli/account.ts` and its siblings accept `anthropic2` for pool, auto-switch, routes
 and account selection; `ocx account anthropic-reset-grants` keeps its syntax and adds
@@ -437,9 +436,9 @@ its unified reset or the sixty-second default; Retry-After retains precedence. F
 rejection does not assert shared exhaustion. A transient Retry-After pauses account admission
 without clearing affinity; a request gets one same-account wait up to one second and at most
 one eligible sibling detour. Timer rounding at the captured retry deadline permits that
-retry, while a concurrent admission-pause extension still blocks it. Headerless/invalid-hint
-refusals get at most one short same-account retry and never cool the roster or invent a
-client Retry-After. Main, pre-output continuation and sidecars share the request-local
+retry, while a concurrent admission-pause extension still blocks it. Headerless/invalid-hint refusals get at most one short same-account retry plus one eligible sibling
+detour (preserving conversation affinity, excluding already-tried accounts) without cooling the
+roster or inventing Retry-After. Main, pre-output continuation and sidecars share the request-local
 allowance and physical-send budget. Cancellation, ambiguous-send markers, replaced credentials
 and committed streaming output forbid replay. Inline retries add a send to the current attempt.
 Native Messages, translated Responses, continuations and sidecars split the attempt on a credential change.

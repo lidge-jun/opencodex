@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { invalidateClientResource, setClientResourceData } from "../../client-resource";
 import ClientMark from "../../components/ClientMark";
 import { INTEGRATION_MARKS } from "../../components/integration-marks";
+import { StatusPill } from "../../components/shared/StatusPill";
 import { useDataSurface } from "../../data-surface";
 import { useT } from "../../i18n/shared";
 import { Switch } from "../../ui";
@@ -70,7 +71,7 @@ export default function OrcaRoute({ apiBase, active, onOpen }: Props) {
       </button>
     </>}
     {onOpen && (
-      <button type="button" className="btn btn-ghost" onClick={open} tabIndex={-1}>
+      <button type="button" className="btn btn-ghost" onClick={open} tabIndex={-1} aria-hidden="true">
         {t("integrations.action.settings")}
       </button>
     )}
@@ -96,10 +97,13 @@ export default function OrcaRoute({ apiBase, active, onOpen }: Props) {
             {t("integrations.tab.orca")}
           </button>
         </h4>
-        <span className={enabled ? "badge badge-green" : "badge badge-muted"}
-          data-integration-state={enabled === null ? undefined : enabled ? "current" : "absent"}>
+        <StatusPill
+          surface="legacy"
+          tone={enabled ? "ok" : "muted"}
+          dataState={enabled === null ? undefined : enabled ? "current" : "absent"}
+        >
           {enabled === null ? t("integrations.orca.shared") : t(enabled ? "startup.enabled" : "startup.disabled")}
-        </span>
+        </StatusPill>
       </div>
       <p className="integration-meta">{detail ?? t("integrations.orca.detail")}</p>
       <div className="integration-card-actions">{actions}</div>

@@ -8,7 +8,39 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 19.
+Declared capabilities: 22.
+
+### `ocx skills list`
+
+Usage: `ocx skills list [--json]`
+
+List the operating guides bundled with this CLI version.
+
+State-changing: no. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the CLI version and skill names as JSON. |
+
+### `ocx skills get`
+
+Usage: `ocx skills get ocx [--references | --reference <name>] [--json]`
+
+Read a bundled guide or one reference without contacting the proxy.
+
+State-changing: no. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--references` | boolean | List available reference files instead of printing the guide. |
+| `--reference` | string | Print one reference by filename or short name. |
+| `--json` | boolean | Emit the selected Markdown or reference list as JSON. |
+
+- Reads version-matched content. Does not install a skill in the agent harness.
 
 ### `ocx codex-provider`
 
@@ -65,6 +97,22 @@ Drives no management route.
 
 - Exit 0 carries a trustworthy verdict (live or proven absent); exit 1 means the CLI could not resolve and a caller must refuse to guess — unknown liveness never reads as absent.
 - Built for embedding shells (desktop app): the liveness budgets stay owned by src/server/proxy-liveness.ts.
+
+### `ocx restart`
+
+Usage: `ocx restart`
+
+Request a graceful restart of the verified running proxy, preserving routing.
+
+State-changing: yes. JSON mode: `none`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/system/restart` |
+| POST | `/api/stop` |
+
+- Waits a bounded time for in-flight requests, then restarts even if some have not finished. A successful restart does not show whether an interrupted request took effect upstream. If no proxy is running, it uses the normal ocx ensure start policy instead and sends no request.
+- When the running proxy is older than this CLI and is a standalone macOS or Linux proxy, it stops that proxy through POST /api/stop and starts the current installation.
 
 ### `ocx capabilities`
 

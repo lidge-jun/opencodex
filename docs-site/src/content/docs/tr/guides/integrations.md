@@ -182,6 +182,30 @@ size ait olduğunu tahmin etmek yerine devre dışı bırakmayı reddeder.
 
 Hermes istisnası: yönetilen bloğa yalnızca `session_affinity_header: session-id` eklenmişse **Apply** ile benimsenebilir; diğer yönetilen alan değişiklikleri çakışma olarak kalır. Uygulanana kadar arka plandaki model listesi güncellemeleri de bekletilir. Ayar provider içindeki tüm modeller için geçerlidir ve bu özelliği destekleyen bir Hermes sürümü gerektirir; önbellek isabet oranı garanti edilmez. [İngilizce yükseltme açıklamasına](/guides/integrations/#hermes-session-affinity) bakın.
 
+<a id="interrupted-changes"></a>
+
+## Yarıda kalan değişiklikler
+
+opencodex bir istemcinin yapılandırmasını değiştirirken zorla kapatılırsa veya makinenin gücü kesilirse, bu değişikliğin kaydı
+opencodex yapılandırma dizinindeki `integrations` klasöründe kalır. Sonraki `ocx start`, aynı istemcideki sonraki değişiklik
+veya `ocx uninstall` bu kayıtla değişikliği tamamlar ya da geri alır. Bu arada dosyada yaptığınız düzenlemeler korunur.
+
+Böyle bir değişiklik sonuçlandırılamazsa `ocx uninstall`, opencodex yapılandırma dizinini silmeden önce durur. Çünkü istemci
+dosyasındaki bir bloğun opencodex'e ait olduğunun tek kanıtı bu kayıt olabilir. Servis ve proxy bu noktada zaten durdurulmuş ve
+kaldırılmış olabilir. İleti istemciyi, nedeni ve gerektiğinde kayıt dosyasını belirtir.
+
+| İletideki neden | Yapılacak işlem |
+| --- | --- |
+| İstemcinin dizini yok (**is missing**) | Sürücüyü yeniden bağlayın veya dizini geri koyun, ardından `ocx uninstall` komutunu yeniden çalıştırın. İstemci kalıcı olarak kaldırıldıysa iletide belirtilen kaydı silip komutu yeniden çalıştırın. Dizin daha sonra geri gelirse opencodex bloğunu kendiniz kaldırmanız gerekir. |
+| Kaydı daha yeni bir sürüm yazmış (**a newer opencodex version wrote it**) | O sürümü veya daha yenisini kurup `ocx uninstall` komutunu onunla çalıştırın. Kaydı silmeyin: eski bir sürüm değişikliğin ne yaptığını bilemez. |
+| Geçerli yapılandırma bu dosyayı göstermiyor (**is not a file this configuration names**) | Değişiklik sırasında kullanılan değişkeni, örneğin `CLINE_DIR` veya `OPENCODE_CONFIG`, yeniden ayarlayın ya da dizini yazılabilir yapın. Ardından `ocx uninstall` komutunu yeniden çalıştırın. |
+| `integration_mutation_busy` | Başka bir işlem istemciyi değiştiriyor. Bitmesini bekleyip `ocx uninstall` komutunu yeniden çalıştırın. |
+
+Kayıt, istemci yapılandırmasının kopyalarını içerir ve kimlik bilgileri barındırabilir, bu yüzden paylaşmayın. Hasarlı bir kayıt,
+adının sonunda `.corrupt` ile diğerlerinin yanında kalır ve hiçbir işlemi engellemez. Cline istisnadır, çünkü değişikliği
+iki dosyayı kapsar: hasarlı bir kayıt veya kesintiden sonra dosyalardan birinde yapılan bir düzenleme kaldırma işlemini durdurur.
+Cline'ı kapatın ve iletiyi izleyin.
+
 ## Değişiklikleri önizleyin ve onaylayın
 
 Uygula, Değiştir, Devre dışı bırak ve Geri yükle işlemleri artık bir önizlemeyle başlar. İletişim

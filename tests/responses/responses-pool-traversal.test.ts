@@ -27,7 +27,8 @@ import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routin
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { daybreakAlias, daybreakEntitlements } from "../helpers/codex-daybreak-roster";
 import { installHarness, restorePool401Fetch } from "../helpers/pool-401-fetch";
-import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { drainAndRemoveFixtureRoots } from "../helpers/fixture-teardown";
+import { BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS, removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../src/codex/main-account";
 import {
   getMainAccountExternalUsageWarning, observeMainAccountUsage, resetMainAccountExternalUsageForTests,
@@ -71,9 +72,8 @@ beforeEach(() => {
   release = acquireOwnedSpendHome();
 });
 
-afterEach(() => {
+afterEach(async () => {
   release();
-  restorePool401Fetch();
   clearResponseStateForTests();
   clearThreadAccountMap();
   clearCodexUpstreamHealth();
@@ -83,12 +83,16 @@ afterEach(() => {
   clearComboSelectionState();
   forgetCodexFailureWindows();
   resetCodexModelEntitlementCacheForTests();
-  if (previousOcxHome === undefined) delete process.env.OPENCODEX_HOME;
-  else process.env.OPENCODEX_HOME = previousOcxHome;
-  if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
-  else process.env.CODEX_HOME = previousCodexHome;
-  removeTreeWithRetry(home);
-});
+  // Two owners can still hold files in this home: routing-history.sqlite, opened by the first policy
+  // fallback, and the directory ACL child. Windows cannot remove the home until both have let go.
+  await drainAndRemoveFixtureRoots({ roots: [{ path: home, remove: removeTreeAfterBackgroundWork }], restoreEnvironment: () => {
+    restorePool401Fetch();
+    if (previousOcxHome === undefined) delete process.env.OPENCODEX_HOME;
+    else process.env.OPENCODEX_HOME = previousOcxHome;
+    if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = previousCodexHome;
+  } });
+}, BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS);
 
 function config(): OcxConfig {
   return { port: 0, defaultProvider: "openai", activeCodexAccountId: "a", autoSwitchThreshold: 80,

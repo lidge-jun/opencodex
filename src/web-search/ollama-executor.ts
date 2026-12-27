@@ -20,6 +20,7 @@ import { readBoundedResponseBytes } from "../lib/bounded-body";
 import { sidecarEnter } from "../lib/sidecar-tracker";
 import { redactSecretString } from "../lib/redact";
 import { MAX_SIDECAR_RESPONSE_BYTES, type WebSearchSource } from "./parse";
+import { safePrefix } from "./format-result";
 import type { SidecarOutcome } from "./executor";
 
 /** Documented ceiling for the API's own `max_results`; a larger value is rejected upstream. */
@@ -118,7 +119,7 @@ export function mapOllamaSearchResponse(payload: unknown): SidecarOutcome {
     seen.add(result.url);
     const title = typeof result.title === "string" && result.title.length > 0 ? result.title : result.url;
     sources.push({ url: result.url, ...(title !== result.url ? { title } : {}) });
-    const snippet = typeof result.content === "string" ? result.content.trim().slice(0, OLLAMA_SNIPPET_CHARS) : "";
+    const snippet = typeof result.content === "string" ? safePrefix(result.content.trim(), OLLAMA_SNIPPET_CHARS) : "";
     lines.push(`- ${title}: ${snippet || "(no excerpt)"} [${result.url}]`);
   }
   if (lines.length === 0) return { text: "", sources: [], error: "ollama web-search returned no results" };

@@ -1,6 +1,6 @@
 # Explicit Antigravity Task Delegation
 
-`src/agy-delegation/` implements opt-in, local-only task delegation from Codex (via stdio MCP or `ocx agy-task`) to the unmodified official Antigravity CLI (`agy acp --sandbox`). It is separate from the `antigravity-acp` model-inference provider (`src/adapters/agy-acp/adapter.ts`) and leaves `agy_acp_interactive_only` and `agy_acp_local_only` (`src/adapters/agy-acp/policy.ts`) unchanged.
+`src/agy-delegation/` implements opt-in, local-only task delegation from Codex (via stdio MCP or `ocx agy-task`) to the unmodified official Antigravity CLI (`agy acp --sandbox`). It is separate from the `antigravity-acp` model-inference provider (`src/adapters/agy-acp/adapter.ts`) and is unaffected by that provider's [use policy](providers/antigravity-acp.md#use-policy) (`src/adapters/agy-acp/policy.ts`).
 
 ## Opt-in configuration and consent boundary
 

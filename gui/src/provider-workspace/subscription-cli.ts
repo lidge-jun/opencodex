@@ -13,18 +13,88 @@
  */
 import type { TKey } from "../i18n/shared";
 
-type SubscriptionCliWarning = { key: TKey; cmd: string; apiProvider: string; vars?: { cli: string; plan: string } };
-
-/** Per adapter: the warning shown in place of a key field, its CLI command, and the key-billed preset to use instead. */
-const SUBSCRIPTION_CLI_WARNINGS: Readonly<Record<string, SubscriptionCliWarning>> = {
-  "claude-cli": { key: "modal.subscriptionCliWarning", cmd: "claude -p", apiProvider: "anthropic-apikey", vars: { cli: "Claude Code CLI", plan: "Claude" } },
-  "step-cli": { key: "modal.subscriptionCliWarning", cmd: "step --sdk-stdio", apiProvider: "stepfun", vars: { cli: "StepCode CLI", plan: "Step Plan" } },
-  "agy-acp": { key: "modal.subscriptionCliWarningAgy", cmd: "agy acp", apiProvider: "google" },
-  "vibe-acp": { key: "modal.subscriptionCliWarning", cmd: "vibe-acp", apiProvider: "mistral", vars: { cli: "Mistral Vibe agent", plan: "Mistral Vibe" } },
+type SubscriptionCliWarning = {
+  key: TKey;
+  cmd: string;
+  /** Optional API-key provider alternative; omitted when no separate API-key preset exists (e.g. Cursor). */
+  apiProvider?: string;
+  vars?: { cli: string; plan: string };
+  /** Terminal command the user runs locally to sign in or switch accounts on this vendor CLI. */
+  loginCmd: string;
+  /** Human-readable CLI name for local sign-in instructions. */
+  cliName: string;
 };
 
+/** Per adapter: the warning shown in place of a key field, its CLI command, optional key-billed alternative, and local sign-in command. */
+const SUBSCRIPTION_CLI_WARNINGS: Readonly<Record<string, SubscriptionCliWarning>> = {
+  "claude-cli": {
+    key: "modal.subscriptionCliWarning",
+    cmd: "claude -p",
+    apiProvider: "anthropic-apikey",
+    vars: { cli: "Claude Code CLI", plan: "Claude" },
+    loginCmd: "claude auth login",
+    cliName: "Claude Code CLI",
+  },
+  "step-cli": {
+    key: "modal.subscriptionCliWarning",
+    cmd: "step --sdk-stdio",
+    apiProvider: "stepfun",
+    vars: { cli: "StepCode CLI", plan: "Step Plan" },
+    loginCmd: "step login",
+    cliName: "StepCode CLI",
+  },
+  "agy-acp": {
+    key: "modal.subscriptionCliWarningAgy",
+    cmd: "agy acp",
+    apiProvider: "google",
+    loginCmd: "ocx account agy add",
+    cliName: "Antigravity CLI",
+  },
+  "vibe-acp": {
+    key: "modal.subscriptionCliWarning",
+    cmd: "vibe-acp",
+    apiProvider: "mistral",
+    vars: { cli: "Mistral Vibe agent", plan: "Mistral Vibe" },
+    loginCmd: "vibe",
+    cliName: "Mistral Vibe CLI",
+  },
+  "cursor-acp": {
+    key: "modal.subscriptionCliWarningNoApi",
+    cmd: "cursor-agent --disable-auto-update acp",
+    vars: { cli: "Cursor CLI", plan: "Cursor" },
+    loginCmd: "cursor-agent login",
+    cliName: "Cursor CLI",
+  },
+  "grok-acp": {
+    key: "modal.subscriptionCliWarning",
+    cmd: "grok agent --no-leader stdio",
+    apiProvider: "xai",
+    vars: { cli: "Grok Build CLI", plan: "Grok" },
+    loginCmd: "grok login",
+    cliName: "Grok Build CLI",
+  },
+  "codex-app-server": {
+    key: "modal.subscriptionCliWarning",
+    cmd: "codex app-server",
+    apiProvider: "openai-apikey",
+    vars: { cli: "Codex CLI", plan: "ChatGPT / Codex" },
+    loginCmd: "codex login",
+    cliName: "Codex CLI",
+  },
+};
+
+/**
+ * True for any known subscription-CLI / SDK adapter or future `*-acp` adapter as it registers,
+ * so newly registered ACP presets land directly in the ACP / SDK tab instead of leaking into Free/Paid.
+ */
+export function isAcpSdkAdapter(adapter: string | null | undefined): boolean {
+  const normalized = (adapter ?? "").trim();
+  if (!normalized) return false;
+  return Object.hasOwn(SUBSCRIPTION_CLI_WARNINGS, normalized) || normalized.endsWith("-acp");
+}
+
 export function isSubscriptionCliProvider(provider: { adapter?: string | null }): boolean {
-  return Object.hasOwn(SUBSCRIPTION_CLI_WARNINGS, (provider.adapter ?? "").trim());
+  return isAcpSdkAdapter(provider.adapter);
 }
 
 /** The add-provider warning for a subscription CLI row, or undefined for any other row. */

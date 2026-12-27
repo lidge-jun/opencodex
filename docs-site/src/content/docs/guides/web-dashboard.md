@@ -44,7 +44,7 @@ the browser or password manager's decision.
 
 **Remember this device** is off by default. On a direct HTTPS dashboard (or local loopback), it exchanges the admin token for a server-issued HttpOnly, SameSite=Strict device cookie plus a separate device proof stored in this site's localStorage. HTTPS cookies are Secure and host-only. Neither the cookie nor the proof is the admin token, and neither works alone. Cookies are shared across ports of the same hostname; the origin-scoped proof binds the remembered device to this dashboard origin. Still prefer a dedicated hostname. The admin token is never written to localStorage or sessionStorage. If browser storage is unavailable or cannot save the proof, Remember reports unavailable. On a standalone dashboard behind a TLS-terminating reverse proxy, OpenCodex sees a plain HTTP request, so by default it refuses Remember for that address; the sign-in dialog says so and turns the option off, and signing in without Remember still works. To allow it, name that one proxy with `dashboardTrustedProxy` (see [Remember behind a reverse proxy](#remember-behind-a-reverse-proxy)). A trusted Hub management listener can also remember devices.
 
-The private dashboard-sessions.json stores hashes of the cookie, proof, admin credential and browser identity, the server origin and a fixed 30-day expiry. Relaunching the Safari home-screen app resumes a short-lived GUI session while that device record is valid. Remembered sessions cannot approve consent actions: GitHub stars, reset-credit consumption, prompt-layer edits, Meta Muse sign-in, desktop compatibility changes or quota validation. Use a fresh local or paired session for those actions. The reset dialogs disable spending and say so when the current sign-in cannot do it. A standalone proxy bound to a non-loopback address such as `0.0.0.0` issues neither session, so its dashboard can show resets but not spend them. Use the [hub role](/guides/remote-hub/) with HTTPS pairing or Tailscale sign-in there. On a shared host, do not switch to a loopback bind just for this: a loopback bind does not check proxy API keys, so every local user could use the proxy. Cross-origin/relayed dashboards and remote plaintext HTTP do not support Remember. Expiry, a browser identity change, or rotating the admin token and restarting the server requires sign-in again.
+The private dashboard-sessions.json stores hashes of the cookie, proof, admin credential and browser identity, the server origin and a fixed 30-day expiry. Relaunching the Safari home-screen app resumes a short-lived GUI session while that device record is valid. Remembered sessions cannot approve consent actions: GitHub stars, reset-credit consumption, prompt-layer edits, Meta Muse sign-in, desktop compatibility changes or quota validation. Use a fresh local or paired session for those actions. The reset dialogs disable spending and say so when the current sign-in cannot do it. A standalone proxy that listens on every interface (`0.0.0.0` or `::`) starts no such session by itself; see [Use resets when the proxy listens on every interface](#use-resets-when-the-proxy-listens-on-every-interface). One bound to a single non-loopback address cannot issue either session, so use the [hub role](/guides/remote-hub/) with HTTPS pairing or Tailscale sign-in there. On a shared host, do not switch to a loopback bind just for this: a loopback bind does not check proxy API keys, so every local user could use the proxy. Cross-origin/relayed dashboards and remote plaintext HTTP do not support Remember. Expiry, a browser identity change, or rotating the admin token and restarting the server requires sign-in again.
 
 Successful **Forget this device** in the sidebar or mobile action bar (and session logout) immediately revokes the record and all sessions resumed from it, and removes the browser proof. Failed logout keeps the proof so you can retry. The server syncs the record contents before publishing the change; directory-entry durability after a crash is best effort. Older remembered bearer-token keys are removed without being read or migrated. Use only on a device you trust. This does not make Safari offer password AutoFill.
 
@@ -119,6 +119,47 @@ missing credential — the proxy did not recognise the request as loopback. Open
 the address the proxy prints on startup (usually `http://127.0.0.1:<port>`), and prefer that exact
 host and port over a LAN IP or an alias.
 
+### Use resets when the proxy listens on every interface
+
+A standalone proxy with `hostname` set to `0.0.0.0` or `::` accepts connections from other machines, so it never
+signs a browser in by itself. You can still spend a Claude reset, a Codex reset credit or a Grok coupon from its
+dashboard by pairing one browser over loopback:
+
+1. If the proxy runs on another computer, forward its port from the computer you are using. Keep the same port
+   number on both sides: `ssh -L 10100:127.0.0.1:10100 my-server`.
+2. Open `http://127.0.0.1:10100` and open the reset dialog of the account.
+3. In your own terminal on the computer that runs the proxy, run
+   `ocx gui pair --origin http://127.0.0.1:10100`. It prints a code that works once and expires after five minutes.
+4. Enter the code in the dialog, then confirm the reset.
+
+`http://localhost:<port>` works the same way, and so does `http://[::1]:<port>` when `hostname` is `::`. A proxy on
+`0.0.0.0` does not listen on IPv6. A code belongs to the exact address you gave the command. The paired session lasts five minutes and is not extended by use. After that the dashboard asks
+for its usual sign-in again.
+
+The proxy checks where the connection comes from when it issues the code, when you enter it, and on every request
+of the paired session. It accepts only a loopback connection without reverse-proxy headers, whatever the `Host`,
+`Origin` or `X-Forwarded-For` header says. This has consequences for some setups:
+
+| Setup | Result |
+|---|---|
+| SSH tunnel to a proxy running directly on the server | Works |
+| Container with host networking | Works |
+| Container with a published port (`-p`) | Refused, because the proxy sees the bridge address. Use host networking |
+| Reverse proxy that adds forwarding headers such as `X-Forwarded-For` or `Via` | Refused |
+| Connection from an address listed in `dashboardTrustedProxy` | Refused. With `127.0.0.1` in that list, no browser can be paired |
+| Another machine opening `http://<server>:<port>` | Refused |
+| `hostname` set to one LAN or tailnet address | Not available. Use the [hub role](/guides/remote-hub/) |
+
+A forwarder on the same machine that adds no such headers looks like a local connection, as an SSH tunnel does. A
+code from your terminal is still needed, so enter codes only in your own browser.
+
+The admin token and a remembered device still cannot spend resets.
+
+While it lasts, the paired session counts as you being present, so it can also do the other things that need a
+human session: show stored API key values, join this machine to another one through Remote Link, change telemetry
+consent and star the repository. It cannot apply a Codex CLI update or change Desktop compatibility, which need a
+proxy bound to loopback.
+
 ## Classic dashboard
 
 The current dashboard opens on **Home**. Its sidebar groups pages into **Everyday** and
@@ -171,6 +212,10 @@ is visible) and never forces an upstream refresh.
 - Critical prepaid credits (90% or more used) take the headline when the preferred regular window
   is not critical. If that window is also critical, it remains the headline.
 - A chip turns amber at 70% used and red at 90% used.
+- A row marked **Model** shows usage against that model’s own limit. For example, Opus can reach
+  100% while the account has used 20% of its weekly allowance. The account card and provider
+  summary use the shared allowance. If only model limits are available, the card shows those
+  readings without claiming the account is exhausted.
 - Hover or keyboard-focus a chip to see each reported window, its observation time and any
   reported reset time. The details stay open as the pointer moves from the chip into the popover,
   including across the small visual gap. On a touch screen, the first tap shows those details.
@@ -204,13 +249,13 @@ is visible) and never forces an upstream refresh.
 | **Native reasoning retention** | Independently opt into reasoning ciphertext forwarding on native model or account changes. Both default off; account retention is experimental. See [the configuration scope](/reference/configuration/server/#native-reasoning-retention). |
 | **Sub-agent delegation** | Choose a native or routed model and optional reasoning effort shared by OpenCodex delegation guidance and the separate native-default opt-in. This is not a proxy-side per-spawn router; see below. |
 | **Sidecars** | Choose the web-search model and effort plus the vision-description model. Changes apply on the next request. |
-| **Maintenance** | Resync the Codex model catalog, inspect project-local config bypass warnings, check the latest or preview release, and run an update with optional proxy restart. With restart on, Codex routing and its model catalog stay in place while the package is replaced, so a Codex app that loads them during the update still sees your routed models; the restarted proxy takes them over, and `ocx stop` restores native Codex if it never comes back. In the desktop shell, its update entry opens the native app update page instead of running the package updater. |
+| **Maintenance** | Resync the Codex model catalog, inspect project-local config bypass warnings, check the latest or preview release, and run an update with optional proxy restart. In **Update opencodex**, select **Release notes** beside **Latest** to open the GitHub release for the displayed version in a new tab. With restart on, Codex routing and its model catalog stay in place while the package is replaced, so a Codex app that loads them during the update still sees your routed models; the restarted proxy takes them over, and `ocx stop` restores native Codex if it never comes back. In the desktop shell, its update entry opens the native app update page instead of running the package updater. |
 | **Startup safety** | Show whether injected Codex routing survives a restart, with separate service and launcher-shim health plus exact repair commands. |
 | **Windows tray** | Install a per-user login tray for one-click proxy start, stop, restart, dashboard access, and status. The tray is a controller, not a proxy restart service. A healthy connected Remote Link client appears Online even when restart-safety diagnostics are unavailable and shown with a warning icon; Stop and Restart report completion from the CLI result within bounded watchdogs. |
 | **Codex autostart** | Allow an already-installed Codex launcher shim to run `ocx ensure`. This toggle does not install a shim or background service. |
 | **Telemetry** | Toggle **Share anonymous usage statistics** and inspect **Preview the JSON** under **Proxy details** (`#proxy-telemetry`). On first run or after an update while undecided, the consent popup saves a choice only when **Continue** is clicked (`PUT /api/telemetry`); dismissing it records nothing. See [Telemetry and Privacy](/guides/telemetry/). |
 | **Providers** | Add, edit, set the default (enabled providers only), enable/disable, and remove providers; manage OAuth account pools and API-key pools where supported. Removing the current default switches to the first remaining enabled provider when one exists; otherwise deletion is refused and the current default is kept. Provider Settings can disable live model discovery for endpoints with missing, slow, or oversized `/models` catalogs. For Claude (Anthropic) OAuth pools, each logged-in account shows its own 5-hour and weekly rate-limit bars (usage is per credential); a failed probe keeps the last-known bars and marks them unavailable until the next successful refresh. An account pool settings card (Claude, Claude Pool 2, and Codex usage-based switching) shows only its title and on/off switch; select the title to show its other settings, and the dashboard remembers which cards you opened. Each account's quota lists the pool name, then its 5-hour bar, then its weekly bar, each on its own line with the percentage used and the reset countdown. Refreshing quota skips paused OAuth accounts and disabled API keys; skipped rows without a cached reading remain unavailable but do not affect the refresh result. Refreshing reports failure when an unpaused OAuth account or enabled API key that supports quota reads has an unavailable reading. The Provider Overview shown when no provider is selected carries a **Refresh all quotas** control that forces one server-side re-read of every configured provider; a provider whose upstream probe fails keeps its last-good row, so the status line reports that the check completed rather than claiming every value is fresh, and each row's own age stays the per-provider freshness signal. Unsaved Settings and JSON edits are kept in memory per logical dashboard server: switching servers parks the draft, saving writes only to the server where editing began, and a changed saved configuration asks you to keep your draft or use the saved values. Keeping a JSON draft merges only your changes into the latest config and names any field changed on both sides; Settings saves only the fields you changed. On a relay that predates target-bound saves, the dashboard checks the target immediately before sending but cannot verify it atomically, and says so once; update the proxy for the stronger guarantee. Closing or reloading the dashboard discards these drafts. |
-| **Add provider** | One search above the tabs reaches all four at once — Accounts, Free, Local, Paid. While a query is live the results are grouped by tab with a count each, and the selected tab stays put rather than jumping. Press ArrowDown in the search box to focus the first available result action, skipping disabled buttons; if no action is available, focus stays in the search box. Local runtimes (Ollama, vLLM, LM Studio, oMLX, Rapid-MLX, LiteLLM) have their own tab, and a long provider note clamps to two lines with the full text one click away. Claude Code CLI (subscription) sits under Paid with a Subscription CLI badge, and selecting it warns that it bills the signed-in Claude subscription through `claude -p` and never uses an API key (use `anthropic-apikey` for key billing). |
+| **Add provider** | One search above the tabs reaches all five at once — ACP / SDK, Accounts, Free API, Paid API, Local. While a query is live the results are grouped by tab with a count each, and the selected tab stays put rather than jumping. Press ArrowDown in the search box to focus the first available result action, skipping disabled buttons; if no action is available, focus stays in the search box. Subscription CLI and ACP presets (Antigravity CLI, Claude Code CLI, Cursor CLI, Mistral Vibe, StepCode CLI) live under **ACP / SDK** with consistent **Manage** and **+ Add account** actions and a one-time delegation/ToS notice; selecting one warns that it bills the locally signed-in subscription CLI and never uses an API key (for Claude key billing, use `anthropic-apikey` under **Paid API**, which notes claimable monthly API credits included with Claude plans). Local runtimes (Ollama, vLLM, LM Studio, oMLX, Rapid-MLX, LiteLLM) sit in the **Local** tab at the end, and a long provider note clamps to two lines with the full text one click away. |
 | **Codex Auth** | Add ChatGPT/Codex pool accounts, select the next-session account, refresh 5h / weekly / 30d quotas, enable or disable quota auto-switch, set its 1–100% threshold, and configure transient-failure failover. |
 | **Subagents** | Set the first 16 `spawn_agent` priorities through `subagentModels`, using bare native or namespaced routed models. This is not an allowlist: unused positions may be filled from visible catalog rows. A saved model that is turned off or missing from the catalog keeps its position and carries a note saying so. The **Workflow limits for subagents** panel sets how many turns one task may run in parallel and how many model requests and distinct subagents it may use per 10-minute window. See [workflow limits](/reference/configuration/server/#workflow-limits). |
 | **Models** | Toggle native GPT and routed models, set provider allowlists and context caps, choose v1/base/v2, and configure the v2 thread limit. The page distinguishes a catalog saved on the hub, a catalog fetched by this client, and activation in a running client. A fetch timestamp does not prove it includes the latest hub save, and runtime activation is shown as unverified. Configured providers stay visible as zero-model groups when discovery is off or returns no rows. |
@@ -535,7 +580,9 @@ they have been synchronized. See
 
 ## Remote Hub sessions, keys, and usage
 
-In **Connect → API Keys**, every row of the key table has its own delete button, which asks for confirmation in place. Clicking a key can show its full value with a **Copy** button only from an independently authorized session.
+In **Route → API Keys**, the key table marks a disabled or expired key and, for a key with budgets, shows its most used budget. Every row of the key table has its own delete button, which asks for confirmation in place. Clicking a key can show its full value with a **Copy** button only from an independently authorized session.
+
+The selected key's header has **Disable** (or **Enable**) beside **Rename** and **Delete key**. A disabled or expired key is refused like an unknown key until it is enabled again or its expiry is moved. **Consumption** shows the key's requests, input and output tokens and estimated cost over 7 days, 30 days or all time, with a table by model and provider, followed by the date the key was last used and the date attribution began. **Budgets** lists each budget with its progress, limit and reset date and adds one by measure (estimated cost, tokens or requests), limit, UTC period and the provider or model it applies to. When a budget runs out, the requests it covers are refused until it resets, and a combo moves on to its next target. **Access** chooses the models and providers the key may reach and whether a combo may use targets marked as metered. The **Expires** row of **Key details** sets or clears the expiry date. Each section saves its own change. The CLI equivalents are under [Limit what a shared key may reach and spend](/reference/cli/agents/#limit-what-a-shared-key-may-reach-and-spend).
 
 ### Applying a Codex CLI update from the dashboard
 
@@ -543,7 +590,7 @@ In **Connect → API Keys**, every row of the key table has its own delete butto
 
 The apply route requires a current explicitly paired browser session on trusted loopback ingress, matching Origin and CSRF headers, and `confirmed: true`. Automatic local sign-in, a remembered admin session, an admin token or Tailscale sign-in alone cannot authorize this action; when apply is refused for that reason the tab shows the local pairing form and the equivalent `ocx system codex-cli-update apply` command.
 
-For standalone local pairing, open the dashboard at its configured literal `http://127.0.0.1:<port>` or `http://[::1]:<port>` origin. Use the existing local pairing form in **Connect → API Keys** or Remote Link setup: run the displayed `ocx gui pair --origin "<browser-origin>"` command locally, then redeem its one-time code in that form. Pairing does not apply an update; a subsequent confirmed API request is still required. A server configured with hostname `localhost`, a wildcard bind, or a connected-client role cannot issue this local pairing authority. Remote pairing does not remove the apply route's trusted-loopback requirement.
+For standalone local pairing, open the dashboard at its configured literal `http://127.0.0.1:<port>` or `http://[::1]:<port>` origin. Use the existing local pairing form in **Connect → API Keys** or Remote Link setup: run the displayed `ocx gui pair --origin "<browser-origin>"` command locally, then redeem its one-time code in that form. Pairing does not apply an update; a subsequent confirmed API request is still required. A server configured with hostname `localhost` or a connected-client role cannot issue this local pairing authority. A wildcard bind can [pair a loopback browser](#use-resets-when-the-proxy-listens-on-every-interface), but that session does not satisfy the apply route. Remote pairing does not remove the apply route's trusted-loopback requirement.
 
 Without an eligible HTTP pairing path, use `ocx system codex-cli-update plan` followed by `ocx system codex-cli-update apply --plan-id <32-hex> --yes` locally. This uses the same durable job owner without a GUI session. Pairing proves authority to write the protected configuration home, not human identity or protection from unrestricted same-user processes.
 
@@ -556,7 +603,7 @@ Use the existing [dashboard pairing flow](/guides/remote-hub/#pairing-this-brows
 operator-authorized session before requesting a stored value; a refused reveal states the requirement
 on the page. The local pairing form is offered only by a same-origin standalone dashboard opened
 over HTTP at the literal `127.0.0.1` or `[::1]` address. The origin must match the server's
-configured literal loopback bind. On `http://localhost:<port>` (or another localhost alias),
+configured literal loopback bind, or use its port when the server listens on every interface. On `http://localhost:<port>` (or another localhost alias),
 check the server's bind: reopen `http://127.0.0.1:<port>` for a `127.0.0.1` bind or
 `http://[::1]:<port>` for a `::1` bind, then pair there. A server configured with hostname
 `localhost` has no eligible local pairing origin. The dashboard cannot infer the configured
@@ -584,6 +631,11 @@ catalog entry.
 ## Codex Auth and account pools
 
 The **Codex Auth** page manages the native ChatGPT/Codex route:
+
+Each account's 5-hour and weekly rows show what is left of the quota, as Codex does. A bar is full at
+`100% left` after a reset and shrinks with use, so 90% used reads `10% left` on a one-tenth bar in the
+warning color. The reset time is listed separately. The provider's **Overview** and **Usage** tabs and
+the quota summary bar show the used percentage.
 
 Pool mode selects across the main and added Codex accounts; Direct uses only the caller/main login.
 In-flight requests keep their captured credentials, and a 401/403 reauthentication or 429 cooldown
@@ -706,7 +758,7 @@ The GUI is a thin client over the proxy's JSON management API. Useful endpoints 
 | `GET /api/oauth/accounts?provider=...&quota=1` · `GET /api/providers/keys?name=...&quota=1` | Read each account or key's quota where supported, without changing the active credential. Add `refresh=1` to bypass settled quota cache; an in-flight same-credential read can be shared. Omit `quota=1` for a cheap local list with each row's `quotaMode`: `probe`, `passive`, or `unsupported`. Passive reads return existing observations without a network probe. No reading is not the same as 0% used, and quotas for multiple keys are not summed. |
 | `POST /api/oauth/login` · `GET /api/oauth/status` | Start a provider OAuth flow and poll for completion. |
 | `GET /api/codex-auth/accounts?refresh=1` | List main and pool accounts, force quota refresh, and report main-account `hasCredential` / terminal `needsReauth` state. |
-| `PUT /api/codex-auth/active` · `PUT /api/codex-auth/auto-switch` · `PUT /api/codex-auth/failover` | Select the account for the next request and configure pool routing. |
+| `PUT /api/codex-auth/active` · `PUT /api/codex-auth/auto-switch` · `PUT /api/pool/settings` | Select the account for the next request and configure pool routing. |
 | `GET /api/codex-auth/active` · `PUT /api/codex-auth/accounts/priority` | Read the effective account (including `pinned` and which account is `pinnedAccountId`) and set one account's selection order. |
 | `POST /api/codex-auth/login` · `GET /api/codex-auth/login-status` | Add a pool account through browser login. |
 | `GET /api/logs?tail=50&limit=20&offset=0&provider=...&status=5xx` | Read recent request metadata with optional tail, provider, and exact/class status filters. With `limit`/`offset`, paging walks backward from the newest row (`offset=0` returns the latest page). Response shape: `{ timeZone, generatedAt, total, logs }` where `total` is the filtered row count before pagination. |

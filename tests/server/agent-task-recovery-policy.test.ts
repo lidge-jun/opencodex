@@ -15,8 +15,9 @@ import type { OcxConfig } from "../../src/types";
 import {
   codexHeaders, encryptedInput, fakeChatGptJwt, FERNET_TASK, originalFetch, post, recoverySse, routedConfig, SECOND_FERNET_TASK,
 } from "../helpers/agent-task-recovery";
+import { drainAndRemoveFixtureRoots } from "../helpers/fixture-teardown";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
-import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS, removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 
 // #10082: a policy route keeps the right to read the request's encrypted task when it moves to the next
 // candidate, without handing the ChatGPT login to that candidate.
@@ -39,16 +40,19 @@ beforeEach(() => {
   resetAgentTaskRecoveryState();
   sent = [];
 });
-afterEach(() => {
+afterEach(async () => {
   Date.now = realNow;
-  globalThis.fetch = originalFetch;
   resetAgentTaskRecoveryState();
   clearResponseStateForTests();
   releaseSpend?.();
-  if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
-  else process.env.OPENCODEX_HOME = previousHome;
-  removeTreeWithRetry(home);
-});
+  // The first policy fallback of the process opens routing-history.sqlite in this home. Windows cannot
+  // remove the home until the drain has closed that database.
+  await drainAndRemoveFixtureRoots({ roots: [{ path: home, remove: removeTreeAfterBackgroundWork }], restoreEnvironment: () => {
+    globalThis.fetch = originalFetch;
+    if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+    else process.env.OPENCODEX_HOME = previousHome;
+  } });
+}, BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS);
 
 const recovered = () => new Response(recoverySse(TASK), { headers: { "content-type": "text/event-stream" } });
 /** Records every outgoing request. `down` hosts answer 503. */

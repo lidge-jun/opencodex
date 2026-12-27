@@ -113,7 +113,7 @@ Los valores predeterminados sirven para la mayoría de las instalaciones. Súbel
 }
 ```
 
-La página **Subagentes** del dashboard muestra los límites efectivos y permite editarlos. `GET /api/workflow-budget/settings` devuelve sus valores efectivos, predeterminados y rangos permitidos. Un `PUT` parcial actualiza los campos indicados y JSON `null` restablece los predeterminados. Los cambios del dashboard o la API se aplican a la siguiente solicitud sin reiniciar y nunca restablecen el consumo acumulado de una tarea; para perdonar ese consumo se mantiene `POST /api/workflow-budget/clear`. Un bloque mal formado en el archivo se ignora con una advertencia y conserva los límites integrados. Los cambios locales mediante `ocx config set/unset` requieren reiniciar el proxy. La ventana de 10 minutos, el espacio reservado para la conversación interactiva y el máximo de 512 tareas registradas no son configurables.
+La página **Subagentes** del dashboard muestra los límites efectivos y permite editarlos. `GET /api/workflow-budget/settings` devuelve sus valores efectivos, predeterminados y rangos permitidos. Un `PUT` parcial actualiza los campos indicados y JSON `null` restablece los predeterminados. Los cambios del dashboard o la API se aplican a la siguiente solicitud sin reiniciar y nunca restablecen el consumo acumulado de una tarea; para perdonar ese consumo se usa `ocx budget clear --root <id>` (`POST /api/workflow-budget/clear`), y `ocx budget status` muestra las tareas y su consumo. Un bloque mal formado en el archivo se ignora con una advertencia y conserva los límites integrados. Los cambios locales mediante `ocx config set/unset` requieren reiniciar el proxy. La ventana de 10 minutos, el espacio reservado para la conversación interactiva y el máximo de 512 tareas registradas no son configurables.
 
 <a id="upstream-transport-recovery"></a>
 
@@ -281,9 +281,12 @@ x-opencodex-api-key: your-secret-token
 | `/v1/messages/count_tokens` | aceptado | aceptado | aceptado |
 | `/v1/models` | aceptado | aceptado | aceptado |
 | `/v1/usage/windows` | aceptado | aceptado | no aceptado |
+| `/v1/key/info` | aceptado | aceptado | no aceptado |
 | `/v1/upstream-account` | no aceptado | aceptado | no aceptado |
 
 Las ventanas de cuota requieren una clave configurada para un solo proveedor y todos sus modelos. Consulta [Uso desde un cliente conectado](/es/guides/remote-hub/#usage-from-a-connected-client).
+
+`/v1/key/info` devuelve la política de la propia clave presentada y solo responde a una clave de `config.apiKeys`; el token de datos compartido o una solicitud sin clave reciben 401 `key_info_unauthorized`. Consulta [Limitar lo que una clave compartida puede alcanzar y gastar](/es/reference/cli/agents/#limit-what-a-shared-key-may-reach-and-spend).
 
 En un hub, `GET /v1/upstream-account` devuelve `upstreamAccountKey`, `observedAt` y `resetAt` de la cuenta del pool de Codex detrás de los encabezados de cuota que se reenviaron por última vez a la clave configurada que llama, mientras esos tiempos de reinicio sigan en el futuro; si no, responde 404. No admite parámetros, y un hijo enlazado la reenvía con su clave de enlace.
 

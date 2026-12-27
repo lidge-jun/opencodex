@@ -3,6 +3,8 @@
  * No network — transforms GET /api/combos rows into rail groups + attention.
  */
 
+import { normalizeJevQuotaTiers } from "../../src/combos/jev-quota-config";
+import { type ComboPolicies, comboPolicyPatch, invalidReprobe, parseComboPolicies } from "./combo-policies";
 import { SUPPORTED_NATIVE_OPENAI_SLUGS } from "../../src/codex/catalog/native-models";
 import { PROVIDER_QUOTA_MAX_AGE_MS } from "../../src/providers/quota-types";
 import { normalizeJevSessionPin, type JevSessionPinConfig } from "../../src/combos/jev-session-pin-config";
@@ -106,6 +108,19 @@ export function intersectComboEfforts(
   return COMBO_EFFORTS.filter((effort) => commonSet.has(effort));
 }
 
+/** Adaptive union combines the advertised ladders. Strict mode always intersects. */
+export function comboDefaultEfforts(
+  draft: Pick<ComboItem, "targets" | "reasoningEffortMode" | "capabilityPolicy">,
+  modelEfforts: ReadonlyMap<string, readonly string[] | undefined>,
+): ComboEffort[] {
+  if (draft.capabilityPolicy !== "union" || draft.reasoningEffortMode !== "adaptive") {
+    return intersectComboEfforts(draft.targets, modelEfforts, draft.reasoningEffortMode);
+  }
+  const available = new Set(draft.targets.flatMap(target =>
+    modelEfforts.get(`${target.provider.trim()}/${target.model.trim()}`) ?? []));
+  return COMBO_EFFORTS.filter(effort => available.has(effort));
+}
+
 export interface ComboTarget {
   metered?: boolean;
   provider: string;
@@ -164,7 +179,7 @@ function normalizeReasoningEffortMode(value: unknown): "strict" | "adaptive" {
   return value === "adaptive" ? "adaptive" : "strict";
 }
 
-export interface ComboItem {
+export interface ComboItem extends ComboPolicies {
   id: string;
   revision?: string;
   /** Wire id shown to clients, e.g. combo/free */
@@ -341,6 +356,7 @@ export function parseComboList(payload: unknown): ComboItem[] {
       ...(r.preserveFallbackModel === true ? { preserveFallbackModel: true } : {}),
       displayName: normalizeAlias(r.displayName),
       strategy: normalizeStrategy(r.strategy),
+      ...parseComboPolicies(r),
       stickyLimit: normalizeStickyLimit(r.stickyLimit),
       defaultEffort: normalizeDefaultEffort(r.defaultEffort),
       imageInput: normalizeImageInput(r.imageInput),
@@ -522,6 +538,7 @@ export function draftEquals(a: ComboItem, b: ComboItem): boolean {
     || a.nativeAlias !== b.nativeAlias
     || a.displayName !== b.displayName
     || a.strategy !== b.strategy
+    || Object.keys(comboPolicyPatch(a, b)).length > 0
     || Boolean(a.allowMeteredTargets) !== Boolean(b.allowMeteredTargets)
     || (a.strategy === "failover" && (Boolean(a.quotaOnlyFallback) !== Boolean(b.quotaOnlyFallback)
       || Boolean(a.preserveFallbackModel) !== Boolean(b.preserveFallbackModel)))
@@ -574,7 +591,7 @@ export function toPutBody(
   ifAbsent?: true;
   renameFrom?: string;
   visionSidecarTargets?: Array<{ provider: string; model: string }>;
-  combo: {
+  combo: ComboPolicies & {
     targets: ComboTarget[];
     strategy: ComboStrategy;
     stickyLimit?: number;
@@ -608,6 +625,7 @@ export function toPutBody(
     ...(options.renameFrom ? { renameFrom: options.renameFrom } : {}),
     ...(options.visionSidecarTargets?.length ? { visionSidecarTargets: options.visionSidecarTargets } : {}),
     combo: {
+      ...comboPolicyPatch(item, stored),
       targets: item.targets.map((target) => ({
         provider: target.provider.trim(),
         model: target.model.trim(),
@@ -680,6 +698,8 @@ export type ComboDraftError =
   | "invalidWeight"
   | "invalidReasoningEfforts"
   | "invalidModelProfile"
+  | "invalidReprobe"
+  | "invalidQuotaTiers"
   | "invalidDecisionTimeout"
   | "invalidSessionPin"
   | "invalidDecisionProvider"
@@ -765,6 +785,10 @@ export function validateComboDraft(
     }
   }
 
+  if (invalidReprobe(item.cooldownReprobe)) return "invalidReprobe";
+  if (item.strategy === "jev" && item.decisionQuotaTiers != null && !normalizeJevQuotaTiers(item.decisionQuotaTiers)) {
+    return "invalidQuotaTiers";
+  }
   if (item.strategy === "jev" && item.sessionPin != null && !normalizeJevSessionPin(item.sessionPin)) {
     return "invalidSessionPin";
   }

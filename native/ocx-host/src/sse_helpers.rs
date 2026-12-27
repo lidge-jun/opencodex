@@ -199,7 +199,10 @@ fn classify_terminal_error_status(error_type: Option<&str>, error_code: Option<&
         return 429;
     }
     if ty == "authentication_error"
-        || matches!(code.as_str(), "invalid_api_key" | "authentication_error" | "unauthorized")
+        || matches!(
+            code.as_str(),
+            "invalid_api_key" | "authentication_error" | "unauthorized"
+        )
     {
         return 401;
     }
@@ -256,7 +259,10 @@ pub fn extract_bare_error_evidence(
     if !is_bare_error_event(event_name, ev_type) {
         return None;
     }
-    let err_obj = parsed.get("error").filter(|v| v.is_object()).unwrap_or(&parsed);
+    let err_obj = parsed
+        .get("error")
+        .filter(|v| v.is_object())
+        .unwrap_or(&parsed);
     let code = extract_error_code_from_json(&parsed).unwrap_or_else(|| "upstream_error".to_owned());
     let error_type = err_obj
         .get("type")
@@ -485,7 +491,8 @@ mod tests {
         assert_eq!(pre.code.as_deref(), Some("server_is_overloaded"));
 
         let non_retryable = r#"{"type":"response.failed","response":{"status":"failed","output":[],"error":{"code":"invalid_request_error","message":"bad"}}}"#;
-        let pre_bad = classify_pre_output_sse_error(Some("response.failed"), non_retryable).unwrap();
+        let pre_bad =
+            classify_pre_output_sse_error(Some("response.failed"), non_retryable).unwrap();
         assert!(!pre_bad.retryable);
         assert_eq!(pre_bad.status, 400);
 
@@ -511,7 +518,9 @@ mod tests {
         .unwrap();
         assert!(reset.contains("event: response.failed\n"));
         assert!(reset.contains("upstream_reset"));
-        assert!(reset.contains("Upstream stream terminated unexpectedly: connection reset by peer"));
+        assert!(
+            reset.contains("Upstream stream terminated unexpectedly: connection reset by peer")
+        );
         assert_eq!(reset.matches("data: [DONE]\n\n").count(), 1);
 
         let redacted = String::from_utf8(

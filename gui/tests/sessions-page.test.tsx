@@ -94,8 +94,17 @@ describe("Sessions page", () => {
       expect(button?.disabled).toBe(false);
       button!.click();
     });
+    const confirmDialog = (label: string) => act(async () => {
+      const dialog = testWindow.document.querySelector("dialog");
+      expect(dialog).not.toBeNull();
+      const accept = [...dialog!.querySelectorAll("button")].find(b => b.textContent?.trim() === label);
+      expect(accept).toBeDefined();
+      accept!.click();
+      await Promise.resolve();
+    });
     await click("Settings");
     await click("Clear all");
+    await confirmDialog("Clear all");
     // A failed directory read can also hide the remaining file from the next storage count.
     settings.storageBytes = 0;
     settings.hasStoredSnapshots = false;
@@ -116,6 +125,7 @@ describe("Sessions page", () => {
       expect(host.textContent).toContain("x64");
     }
     await click(ko["sessions.clearAll"]);
+    await confirmDialog(ko["sessions.clearAll"]);
     expect(clears).toBe(2);
     expect(host.textContent).not.toContain(localized);
   });

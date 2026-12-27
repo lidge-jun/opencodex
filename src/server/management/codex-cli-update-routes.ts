@@ -1,5 +1,6 @@
 import { admitCodexCliUpdateJob, readCodexCliUpdateJob, runCodexCliUpdateJob } from "../../codex/cli-update-job";
 import { runCodexCliUpdateApplyInWorker, runCodexCliUpdatePlanInWorker } from "../../codex/cli-update-job-worker";
+import { clearCodexRuntimeResolveCache } from "../../codex/runtime";
 import { jsonResponse } from "../auth-cors";
 import { trackBackgroundWork } from "../../lib/background-work";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
@@ -42,8 +43,12 @@ export async function handleCodexCliUpdateRoutes(ctx: ManagementContext): Promis
   try {
     const admitted = await admitCodexCliUpdateJob({ requestId: value.requestId, planId: value.planId, confirmed: true });
     if (admitted.kind === "accepted") {
-      const work = runCodexCliUpdateJob(admitted.job.jobId, admitted.generation,
-        () => runCodexCliUpdateApplyInWorker(value.planId as string, { jobId: admitted.job.jobId }));
+      const work = runCodexCliUpdateJob(admitted.job.jobId, admitted.generation, async () => {
+        const result = await runCodexCliUpdateApplyInWorker(admitted.job.planId, { jobId: admitted.job.jobId });
+        // The worker may replace the CLI in place without changing the selection key.
+        if (result.outcome === "applied") clearCodexRuntimeResolveCache();
+        return result;
+      });
       trackBackgroundWork(`codex-cli-update:${admitted.job.jobId}`, work).catch(() => undefined);
     }
     return jsonResponse({ job: admitted.job }, 202, ctx.req, ctx.config);

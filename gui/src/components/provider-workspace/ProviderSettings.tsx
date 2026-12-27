@@ -29,6 +29,7 @@ import { ProviderProtocolPanel } from "./ProviderProtocolPanel";
 import ProviderModelDiscovery from "./ProviderModelDiscovery";
 import OpenRouterRoutingPanel from "./OpenRouterRoutingPanel";
 import ProviderAutoReviewPanel from "./ProviderAutoReviewPanel";
+import AgyProviderSettings from "./AgyProviderSettings";
 import { isCanonicalOpenRouterTarget } from "../../../../src/providers/openrouter-routing-contract";
 import { ProviderKeyPacing, type KeyPacingDraft, type KeyPacingStatus } from "./ProviderKeyPacing";
 import type { WorkspaceItem, ProviderUpdateCallback } from "./types";
@@ -768,6 +769,15 @@ function ProviderSettingsForm({
       {apiBase !== undefined && item.name !== "openai" && (
         <ProviderAutoReviewPanel
           key={JSON.stringify(["auto-review", targetKey, apiBase, item.name])}
+          item={item}
+          apiBase={apiBase}
+          targetKey={targetKey}
+          onUpdateProvider={onUpdateProvider}
+        />
+      )}
+      {apiBase !== undefined && item.adapter === "agy-acp" && (
+        <AgyProviderSettings
+          key={JSON.stringify(["agy-settings", targetKey, apiBase, item.name])}
           item={item}
           apiBase={apiBase}
           targetKey={targetKey}

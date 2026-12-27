@@ -34,6 +34,7 @@
 - placeholder는 `--faint`, 값은 `--text`, 오류는 `--red`를 사용한다.
 - focus는 border와 `--accent-soft` ring을 함께 사용한다.
 - 네이티브 select를 새로 만들기보다 `ui.tsx`의 `Select`를 우선한다.
+- 값이 비어 있고 맞는 옵션도 없으면 `Select`는 빈 버튼 대신 `—`를 표시한다.
 
 ## Cards and panels
 
@@ -65,6 +66,8 @@
 - 버튼형: `ui.tsx`의 `Switch`, `.switch`, `.knob`
 - label/input형: `.toggle`, `.slider`
 
+`.switch` 마크업을 페이지에서 직접 다시 그리지 않고 `Switch`를 쓴다(`tests/switch-rule.test.ts`). 저장 중에도 포커스를 유지해야 하면 `disabled` 대신 `busy`를 넘긴다.
+
 `Switch`의 이진 상태는 `role="switch"`와 `aria-checked`로 제공한다. 일부만 선택된 상태를 표현할 수 있는 일괄 제어는 세 상태 모두 토글 버튼의 `aria-pressed`를 유지한다.
 
 켜짐은 `--toggle-on-bg`, 꺼짐은 `--toggle-off-bg`, 핸들은 `--toggle-dot-color`를 사용한다.
@@ -83,6 +86,9 @@
 - 640px 이하: dashboard stat 2열
 - 데이터 표와 heatmap은 정보 손실보다 가로 스크롤을 우선한다.
 - 모바일에서 제목/본문 크기를 임의 축소하지 않는다. 같은 역할은 같은 type token을 유지한다.
+- `body`는 `overflow-x: clip`이므로 오른쪽으로 넘친 요소는 스크롤해도 볼 수 없고 `document.scrollWidth`에도 나타나지 않는다. 넘침은 요소의 `getBoundingClientRect()`로 확인한다.
+- 한 열 grid는 `1fr`이 아니라 `minmax(0, 1fr)`로 적는다. `1fr`은 내용의 최소 폭 아래로 줄지 않는다.
+- 좁은 폭에서는 이름을 줄이지 말고 이름 옆의 동작 버튼을 다음 줄로 내린다.
 
 ## Provider workspace
 

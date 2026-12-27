@@ -9,6 +9,7 @@ import type { OcxLinkHomeConfig, OcxLinkTransportConfig } from "./link";
 import type { OcxRoutingProfileConfig } from "./routing-profile";
 import type { OcxComboSpeedTier } from "./combo-speed-tier";
 import type { OcxWebSearchSidecarConfig } from "./web-search-sidecar";
+import type { OcxApiKeyPolicy } from "./api-key-policy";
 import type { OcxAgyDelegationConfig } from "../agy-delegation/types";
 export type { AnthropicAccountPoolConfig, AnthropicModelRoute, OcxAccountPoolRotationStrategy, OcxAccountPoolQuotaWindow } from "./anthropic-account-pool";
 export type { OcxFallbackConfig, OcxFallbackDeviceConfig, OcxFallbackKind, OcxFallbackSwitches } from "./fallback";
@@ -28,6 +29,7 @@ import type {
   OcxClaudeDesktopFamily,
   OcxClaudeDesktopModelVisibility,
   OcxClaudeDesktopProfile,
+  OcxClientModelVisibility,
 } from "./claude-code-config";
 export type {
   OcxClaudeCodeConfig,
@@ -35,6 +37,7 @@ export type {
   OcxClaudeDesktopFamily,
   OcxClaudeDesktopModelVisibility,
   OcxClaudeDesktopProfile,
+  OcxClientModelVisibility,
 } from "./claude-code-config";
 
 /** Public inference API exposure. Responses and Chat Completions are always served. */
@@ -137,7 +140,7 @@ export interface OcxCustomModel {
  * the server except in the one-time POST /api/keys response; every other surface
  * sees only the masked prefix.
  */
-export interface OcxApiKeyEntry {
+export interface OcxApiKeyEntry extends OcxApiKeyPolicy {
   id: string;
   name: string;
   key: string;
@@ -713,6 +716,9 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * left out, the remedy codex-rs applies to local compaction. Runs before `compactionRecovery`.
    */
   compactionOverflowShrink?: boolean;
+  /** Opt-in outbound old-user-history budget and rapid-compaction circuit breaker for routed Responses.
+   * OpenAI-operated destinations, checkpoints, current tasks and canonical session history are unchanged. */
+  compactionProtection?: { sourceModels: string[]; historyMaxTokens: number; maxRapidCompactions?: number };
   /** Explicit opt-in (enabled === true), default off, for routed v1/v2 readable reasoning retention.
    * Defaults: 20% of the compacting model's context window and 100,000 tokens (the smaller limit).
    * Unknown windows use maxTokens alone; overflow is archived locally with a path notice.
@@ -1132,6 +1138,13 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    */
   codexAccountPickerEnabled?: boolean;
   /**
+   * Per-client routed model visibility for the Codex catalog and picker
+   * (`src/config/client-model-visibility.ts`). Unset lists every globally visible routed
+   * model. Narrowing this hides routes from Codex without hiding them from Claude Code or
+   * other clients; global `disabledModels` and `providers.<name>.selectedModels` apply first.
+   */
+  codexModelVisibility?: OcxClientModelVisibility;
+  /**
    * Opt-in auto-redemption of a main-account Codex reset credit shortly before it expires
    * (#822). Default off. `leadTimeMinutes` (1–60, default 10) is how long before
    * `expires_at` the redeem is attempted; the credit list is re-read upstream right before
@@ -1261,6 +1274,15 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   replayRefusalRetryable?: boolean;
   /** Optional lossy shortening of historical native Codex images/tool text. */
   upstreamHistorySlim?: "off" | "codex";
+  /**
+   * Process-wide persistence policy for the Responses continuation cache (#10241).
+   *
+   * Omitted or `"disk"` (default) persists snapshots and spill files under `$OPENCODEX_HOME`.
+   * `"memory-only"` keeps continuation state strictly in bounded RAM, skips reading or writing
+   * snapshots, spill files, and temporary copies (including on pressure, eviction, sweeps, and
+   * shutdown), and leaves pre-existing files on disk untouched. Takes effect on restart.
+   */
+  responseStatePersistence?: "disk" | "memory-only";
   /**
    * Opt-in ceiling, in bytes, on a decompressed INBOUND data-plane request body (#3573).
    *
@@ -1492,6 +1514,10 @@ export interface OcxComboConfig {
   decisionTimeoutMs?: number;
   /** JEV-only advisory loaded quota evidence; off/unset leaves request bytes unchanged. */
   decisionQuotaSignals?: boolean | null;
+  /** JEV-only: offer paid API targets only after matching subscription exhaustion is confirmed. */
+  jevSubscriptionFallback?: boolean | null;
+  /** JEV-only: pick the fastest permitted speed forecast to last until every applicable reset. */
+  jevQuotaPacing?: boolean | null;
   /** Partial 0..100 tier overrides; defaults limited 70/nearlyExhausted 90. null clears. */
   decisionQuotaTiers?: import("../combos/jev-quota-config").JevQuotaTiers | null;
   /**

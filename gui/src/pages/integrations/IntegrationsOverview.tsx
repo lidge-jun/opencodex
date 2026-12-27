@@ -5,7 +5,8 @@ import { navigateHash } from "../../hash-routing";
 import { useT } from "../../i18n/shared";
 import { Notice, Switch, type NoticeTone } from "../../ui";
 import ClientMark from "../../components/ClientMark";
-import { useHelpToggle } from "../../components/v2-connect/help-toggle";
+import { InlineEmptyState, RetryNotice } from "../../components/shared/FeedbackBanner";
+import { useHelpDisclosure } from "../../components/shared/use-help-disclosure";
 import { markFor } from "../../components/integration-marks";
 import IntegrationStateBadge from "./IntegrationStateBadge";
 import OrcaRoute from "./OrcaRoute";
@@ -222,6 +223,7 @@ function OverviewCard({
           installed={row.installed}
           onActivate={activateReapply}
           activateLabel={onReapply ? t("integrations.action.reapply") : undefined}
+          clientLabel={t(row.labelKey)}
           busy={pending}
         />
       </div>
@@ -250,14 +252,14 @@ function OverviewCard({
                 || ((row.state === "conflict" || row.state === "unsafe") && !removableKiloIssue)
                 || toggleBlocked
                 || pending}
-              label={toggleOn
+              label={`${t(row.labelKey)} — ${toggleOn
                 ? t("integrations.action.disable")
-                : t("integrations.action.apply")}
+                : t("integrations.action.apply")}`}
             />
             {blockedText && <p className="integration-toggle-blocked">{blockedText}</p>}
           </div>
         )}
-        <button type="button" className="btn btn-ghost" onClick={() => onOpen(row.hash)} tabIndex={-1}>
+        <button type="button" className="btn btn-ghost" onClick={() => onOpen(row.hash)} tabIndex={-1} aria-hidden="true">
           {t("integrations.action.settings")}
         </button>
         {/*
@@ -266,7 +268,7 @@ function OverviewCard({
           conflict the server permits replacing.
         */}
         {onOverwrite && (
-          <button type="button" className="btn btn-danger" onClick={onOverwrite} disabled={pending}>
+          <button type="button" className="btn btn-danger" onClick={onOverwrite} disabled={pending} aria-label={`${t(row.labelKey)} — ${t("integrations.action.overwrite")}`}>
             {t("integrations.action.overwrite")}
           </button>
         )}
@@ -277,7 +279,7 @@ function OverviewCard({
           instead of opening a dialog that could never load a plan.
         */}
         {onChooseProfile && (
-          <button type="button" className="btn btn-ghost" onClick={onChooseProfile} disabled={pending}>
+          <button type="button" className="btn btn-ghost" onClick={onChooseProfile} disabled={pending} aria-label={`${t(row.labelKey)} — ${t("integrations.action.chooseProfile")}`}>
             {t("integrations.action.chooseProfile")}
           </button>
         )}
@@ -322,7 +324,7 @@ export default function IntegrationsOverview({
   onOpen?: (hash: string) => void;
 }) {
   const t = useT();
-  const help = useHelpToggle(t("integrations.catalog.title"));
+  const help = useHelpDisclosure(t("integrations.catalog.title"), { surface: "panel" });
   const [bulkPending, setBulkPending] = useState(false);
   const [bulkResult, setBulkResult] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
   const [restoring, setRestoring] = useState<IntegrationJournalRow | null>(null);
@@ -970,10 +972,10 @@ export default function IntegrationsOverview({
         </>
       )}
       {clientsSettled && installedFileClients.length === 0 && (
-        <div className="integration-empty">
+        <InlineEmptyState as="div" variant="legacy-box">
           <h4>{t("integrations.empty.title")}</h4>
           <p>{t("integrations.empty.body")}</p>
-        </div>
+        </InlineEmptyState>
       )}
 
       <GatewayClientsOverview apiBase={apiBase} active={active} />
@@ -996,17 +998,15 @@ export default function IntegrationsOverview({
       {historyResource.state.showSkeleton ? (
         <DataSurfaceSkeleton label={t("integrations.rollback.title")} rows={2} />
       ) : historyResource.state.kind === "failed-cold" ? (
-        <Notice tone="err">
-          {t("integrations.rollback.failed")}{" "}
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void historyResource.refresh()}>
-            {t("common.retry")}
-          </button>
-        </Notice>
+        <RetryNotice
+          message={t("integrations.rollback.failed")}
+          onRetry={() => void historyResource.refresh()}
+        />
       ) : history.length === 0 ? (
-        <div className="integration-empty">
+        <InlineEmptyState as="div" variant="legacy-box">
           <p>{t("integrations.rollback.empty")}</p>
           <p className="page-sub">{t("integrations.rollback.emptyBody")}</p>
-        </div>
+        </InlineEmptyState>
       ) : (
         <RollbackHistory rows={history} showClient onRestore={setRestoring} onDelete={setDeleting} />
       )}

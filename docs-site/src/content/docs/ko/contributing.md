@@ -47,7 +47,7 @@ bun run prepare:package           # 패키지 런처/asset 갱신
 로컬 테스트를 생략하는 일괄 면제는 없습니다. 병합 전에는 현재 PR 헤드의 정확한 커밋에서
 모든 필수 CI 검사가 통과해야 합니다.
 
-테스트는 `src/`를 따라 나눈 도메인 디렉터리(`tests/<domain>/`)에 놓인 Bun 테스트이며, 지도는 `scripts/test-layout/layout.json`입니다. 공용 fixture는
+테스트는 `src/`를 따라 나눈 도메인 디렉터리(`tests/<domain>/`)에 놓인 Bun 테스트이며, 디렉터리 목록은 `tests/test-layout.test.ts`에 있습니다. 공용 fixture는
 `tests/helpers/`, 범위가 넓은 네이티브 동등성 시나리오는 `tests/e2e-style/`에 있습니다. 바꾼
 subsystem의 기존 테스트 근처에 집중된 회귀 테스트를 추가하세요.
 

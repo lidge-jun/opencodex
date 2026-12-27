@@ -55,7 +55,7 @@ describe("reset-credit safe DTO", () => {
     const req = new Request("http://localhost/api/codex-auth/reset-credits?accountId=dto-pool");
     const resp = await handleCodexAuthAPI(req, new URL(req.url), config);
     expect(resp?.status).toBe(200);
-    expect(await resp?.json()).toEqual({ available_count: 3, total_earned_count: 4, sessionCanSpend: false, credits: [
+    expect(await resp?.json()).toEqual({ available_count: 3, total_earned_count: 4, sessionCanSpend: false, sessionPairing: { state: "open", origin: "http://127.0.0.1:10100" }, credits: [
       { id: "fixture-credit-1", granted_at: granted, expires_at: null, reset_type: "weekly", status: "available", title: "x".repeat(200), description: "Reset detail" },
       { id: "fixture-credit-2", granted_at: granted, expires_at: expires },
       { granted_at: granted, expires_at: null },

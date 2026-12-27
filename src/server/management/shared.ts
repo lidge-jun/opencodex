@@ -120,7 +120,7 @@ export type CostResult =
   | { kind: "partial"; subtotalUsd: number; unpricedAttempts: number }
   | { kind: "unavailable"; reason: MetricUnavailableReason };
 
-export type MetricSource = Pick<RequestLogEntry, "provider" | "model" | "durationMs" | "firstOutputMs" | "genStartMs" | "lastOutputMs" | "protocolTrace" | "usageStatus" | "usage" | "totalTokens" | "requestedServiceTier" | "configuredServiceTier" | "responseServiceTier" | "tierOutcome" | "routeDecision" | "cacheProvenance" | "droppedAttempts"> & Pick<PersistedUsageAttempt, "merged"> & {
+export type MetricSource = Pick<RequestLogEntry, "provider" | "model" | "durationMs" | "firstOutputMs" | "genStartMs" | "lastOutputMs" | "protocolTrace" | "usageStatus" | "usage" | "totalTokens" | "requestedServiceTier" | "configuredServiceTier" | "responseServiceTier" | "tierOutcome" | "routeDecision" | "cacheProvenance" | "droppedAttempts" | "priceReferenceSnapshot"> & Pick<PersistedUsageAttempt, "merged"> & {
   /** Request time; selects dated tier prices such as the Ultrafast schedule. */
   timestamp?: number;
   attempts?: readonly PersistedUsageAttempt[];
@@ -253,12 +253,22 @@ export function costResult(entry: MetricSource): CostResult {
   const attempts = entry.attempts?.map(attempt => ({
     ...attempt,
     ...usageModelPriceOptions(entry, attempt),
+    allowUserPriceReferences: false,
     cacheProvenance: attempt.cacheProvenance ?? entry.cacheProvenance,
   }));
   // Dropped attempts have no price of their own, and one such attempt makes the whole list unpriced.
   const estimate = entry.droppedAttempts?.length || entry.merged ? null : attempts?.length
     ? estimateComboCost(attempts, undefined, tier)
-    : estimateRequestCost({ provider: entry.provider, model: entry.model, usage: entry.usage, usageStatus: entry.usageStatus, serviceTier: tier, ...usageModelPriceOptions(entry, entry) });
+    : estimateRequestCost({
+      provider: entry.provider,
+      model: entry.model,
+      usage: entry.usage,
+      usageStatus: entry.usageStatus,
+      serviceTier: tier,
+      allowUserPriceReferences: false,
+      ...(entry.priceReferenceSnapshot ? { priceReferenceSnapshot: entry.priceReferenceSnapshot } : {}),
+      ...usageModelPriceOptions(entry, entry),
+    });
   if (!estimate) {
     // Keep the shared request-total contract. Native Gemini credential replays can show a
     // separate subtotal from the attempts for which we do have a price.

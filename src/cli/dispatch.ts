@@ -179,6 +179,7 @@ const commandRunners: Record<string, CommandRunner> = {
     return await deps.handleResolve(deps.head.resolveArgs);
   },
   batch: async deps => (await import("./openai-batch")).handleOpenAiBatchCommand(deps.args.slice(1)),
+  media: async deps => (await import("./media-mcp")).runMediaMcp(deps.args.slice(1)),
   message: async deps => (await import("./message-command")).runMessageCommand(deps.args.slice(1)),
   "agy-task": async deps => (await import("./agy-task-command")).runAgyTaskCommand(deps.args.slice(1)),
   restore: async deps => {
@@ -630,6 +631,10 @@ const commandRunners: Record<string, CommandRunner> = {
     await windowsTrayCommand(deps.args.slice(1));
     return Number(process.exitCode ?? 0);
   },
+  "claude-shim": async deps => {
+    const { manageClaudeShim } = await import("../claude/command-shim");
+    return manageClaudeShim(deps.args.slice(1));
+  },
   "codex-shim": async deps => {
     const { codexShimStatus, diagnoseCodexShim, installCodexShimAsync, uninstallCodexShimAsync } = await import("../codex/shim");
     switch (deps.args[1]) {
@@ -750,6 +755,10 @@ const commandRunners: Record<string, CommandRunner> = {
     const { runCapabilities } = await import("./capabilities-command");
     return await runCapabilities(deps.args.slice(1));
   },
+  skills: async deps => {
+    const { runBundledSkills } = await import("./bundled-skills");
+    return runBundledSkills(deps.args.slice(1));
+  },
   health: async deps => {
     const healthArgs = deps.args.slice(1);
     if (healthArgs.length > 1 || (healthArgs.length === 1 && healthArgs[0] !== "--json")) {
@@ -849,6 +858,14 @@ const commandRunners: Record<string, CommandRunner> = {
     const { handleAgentCommand } = await import("./agent");
     return await handleAgentCommand(deps.args.slice(1));
   },
+  quota: async deps => {
+    const { handleQuotaCommand } = await import("./quota");
+    return await handleQuotaCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy });
+  },
+  budget: async deps => {
+    const { handleBudgetCommand } = await import("./budget");
+    return await handleBudgetCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy });
+  },
   observe: async deps => {
     const { handleObserveCommand } = await import("./observe");
     return await handleObserveCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy });
@@ -914,10 +931,17 @@ const commandRunners: Record<string, CommandRunner> = {
     } else if (integration === "client") {
       const { handleClientIntegrationCommand } = await import("./integrations");
       return await handleClientIntegrationCommand(deps.args.slice(2), { findLiveProxy: deps.findLiveProxy });
+    } else if (integration === "connections") {
+      const { handleConnectionsCommand } = await import("./connections");
+      return await handleConnectionsCommand(deps.args.slice(2), { findLiveProxy: deps.findLiveProxy });
     } else {
-      console.error("Usage: ocx integration <claude|grok|client|native> <subcommand>\nSee: ocx help integration");
+      console.error("Usage: ocx integration <claude|grok|client|native|connections> <subcommand>\nSee: ocx help integration");
       return 2;
     }
+  },
+  connections: async deps => {
+    const { handleConnectionsCommand } = await import("./connections");
+    return await handleConnectionsCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy });
   },
   system: async deps => {
     const { handleSystemCommand } = await import("./system-command");

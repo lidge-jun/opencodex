@@ -131,6 +131,35 @@ export function parseSpendJournalRecord(line: string): JournalRecord | undefined
   }
 }
 
+/** Record kinds that carry accounting. `satisfies` keeps this complete as the union grows. */
+const ACCOUNTING_KINDS = {
+  reserve: true, dispatch: true, settle: true, lost: true, abandon: true, forget: true, drop: true, checkpoint: true,
+} satisfies Record<JournalRecord["kind"], true>;
+
+/**
+ * Whether a line `parseSpendJournalRecord` rejected may be skipped without weakening accounting.
+ *
+ * A newer build marks a record `"ignorable": true` to promise that no total depends on it. Only a
+ * complete record with a version, an unknown kind and that exact flag qualifies. A kind that moves
+ * a counter never does, at any version: a `reserve` this build cannot read is spend it cannot see,
+ * whatever its flag says. Compaction drops skipped records, so a writer must not mark anything it
+ * needs to read back later.
+ */
+export function isIgnorableSpendJournalRecord(line: string): boolean {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(line);
+  } catch {
+    return false;
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return false;
+  const { v, kind, ignorable } = raw as Record<string, unknown>;
+  return ignorable === true
+    && Number.isSafeInteger(v) && (v as number) >= 1
+    && typeof kind === "string" && kind.length > 0
+    && !Object.hasOwn(ACCOUNTING_KINDS, kind);
+}
+
 /**
  * Append-mostly persistence. `read` returns raw lines so replay can tell a torn TAIL write
  * from corruption earlier in the file; only the former is safe to drop quietly. `append`

@@ -676,7 +676,7 @@ test("order conflict blocks save and saved values resolve the target order", asy
   try {
     await act(async () => { render(loaded); });
     await act(async () => { railButton(container, "combo/alpha").click(); });
-    await act(async () => { container.querySelectorAll<HTMLButtonElement>('[aria-label="Move down"]')[0]!.click(); });
+    await act(async () => { container.querySelectorAll<HTMLButtonElement>('[aria-label^="Move down"]')[0]!.click(); });
     await act(async () => { render({ ...loaded, targets: [a!, c!, b!] }); });
     await flushTimers();
     expect(container.textContent).toContain("Target order");
@@ -734,7 +734,7 @@ test("using the saved order after a conflict keeps a local target edit", async (
   try {
     await act(async () => { render(loaded); });
     await act(async () => { railButton(container, "combo/alpha").click(); });
-    await act(async () => { container.querySelectorAll<HTMLButtonElement>('[aria-label="Move down"]')[0]!.click(); });
+    await act(async () => { container.querySelectorAll<HTMLButtonElement>('[aria-label^="Move down"]')[0]!.click(); });
     await act(async () => { paidSwitches()[2]!.click(); });
     await act(async () => { render({ ...loaded, targets: [a!, c!, b!] }); });
     await flushTimers();
@@ -774,6 +774,99 @@ test("save adopts the server combo when refresh does not arrive", async () => {
     expect(container.querySelector<HTMLButtonElement>("#cwi-edit-save")!.disabled).toBe(true);
   } finally {
     await act(async () => { root.unmount(); });
+    container.remove();
+  }
+});
+
+test("advanced combo controls validate the draft, save all policies and clear stored overrides", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const providers = [{ name: "openai" }];
+  const models = [{ provider: "openai", id: "gpt-5" }];
+  const writes: ReturnType<typeof toPutBody>[] = [];
+  const click = (selector: string) => act(async () => { container.querySelector<HTMLButtonElement>(selector)!.click(); });
+  const input = (selector: string, value: string) => act(async () => {
+    setInputValue(container.querySelector<HTMLInputElement>(selector)!, value);
+  });
+  const toggle = (index: number) => act(async () => {
+    container.querySelectorAll<HTMLButtonElement>(".cwi-policies [role=switch]")[index]!.click();
+  });
+  try {
+    await act(async () => root.render(<LanguageProvider>
+      <AddComboModal existingIds={[]} existingAliases={[]} providerMap={{ openai: {} }}
+        providerQuotaStates={{}} providers={providers} models={models}
+        initialDraft={combos[0]} onClose={() => {}} onSubmit={async item => {
+          writes.push(toPutBody(item, { stored: null }));
+          return { ok: true };
+        }} />
+    </LanguageProvider>));
+    expect(container.querySelector(".cwi-policies")?.hasAttribute("open")).toBe(false);
+    await click(".cwi-policies summary");
+    expect(container.querySelector("#cwi-new-jev-effort")).toBeNull();
+    expect(selectTrigger(container, "#cwi-new-window").disabled).toBe(true);
+    await chooseOption(selectTrigger(container, "#cwi-new-capability"), "union");
+    await chooseOption(selectTrigger(container, "#cwi-new-window"), "max");
+    await toggle(0);
+    await input("#cwi-new-reprobe", "999");
+    await click(".cwi-modal-actions .btn-primary");
+    expect(writes).toHaveLength(0);
+    expect(container.querySelector("#cwi-new-reprobe-error")?.textContent).toContain("1000");
+    await input("#cwi-new-reprobe", "1500");
+    await toggle(0);
+    await toggle(0);
+    expect(container.querySelector<HTMLInputElement>("#cwi-new-reprobe")?.value).toBe("1500");
+    const strategy = (name: string) => act(async () => {
+      [...container.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(row => row.textContent === name)!.click();
+    });
+    await strategy("JEV");
+    await chooseOption(selectTrigger(container, "#cwi-new-jev-effort"), "client");
+    await toggle(1);
+    await toggle(2);
+    await input("#cwi-new-moderate", "70");
+    await click(".cwi-modal-actions .btn-primary");
+    expect(writes).toHaveLength(0);
+    expect(container.querySelector("#cwi-new-tiers-error")?.textContent).toContain("higher");
+    await input("#cwi-new-moderate", "45.5");
+    await strategy("Failover");
+    expect(container.querySelector("#cwi-new-moderate")).toBeNull();
+    await strategy("JEV");
+    await click(".cwi-modal-actions .btn-primary");
+    expect(writes[0]?.combo).toMatchObject({
+      capabilityPolicy: "union", contextWindowPolicy: "max", cooldownReprobe: { enabled: true, intervalMs: 1500 },
+      decisionQuotaSignals: true, decisionQuotaTiers: { moderate: 45.5 }, jevSubscriptionFallback: true, jevEffortMode: "client",
+    });
+    const saved = parseComboList({ combos: [{ id: "alpha", ...writes[0]!.combo }] });
+    await act(async () => root.render(<LanguageProvider>
+      <ComboWorkspace combos={saved} providerQuotaStates={{}} providers={providers} models={models}
+        onRefresh={() => {}} onAdd={() => {}} adding={false} onCloseAdd={() => {}} onCreated={() => {}}
+        onRemove={async () => ({ ok: true })} onSave={async (item, _isCreate, _renameFrom, stored) => {
+          writes.push(toPutBody(item, { stored }));
+          return { ok: true };
+        }} />
+    </LanguageProvider>));
+    await act(async () => { railButton(container, "combo/alpha").click(); });
+    await flushTimers();
+    await click(".cwi-policies summary");
+    expect(container.querySelector<HTMLInputElement>("#cwi-edit-moderate")?.value).toBe("45.5");
+    await toggle(0);
+    await toggle(0);
+    expect(container.querySelector<HTMLInputElement>("#cwi-edit-reprobe")?.value).toBe("1500");
+    expect(container.querySelector<HTMLButtonElement>("#cwi-edit-save")?.disabled).toBe(true);
+    await chooseOption(selectTrigger(container, "#cwi-edit-window"), "min");
+    await chooseOption(selectTrigger(container, "#cwi-edit-jev-effort"), "decide");
+    await toggle(0);
+    await toggle(1);
+    await toggle(2);
+    await click(".cwi-policy-tiers button");
+    await click("#cwi-edit-save");
+    expect(writes[1]?.combo).toMatchObject({
+      contextWindowPolicy: "min", cooldownReprobe: { enabled: false }, decisionQuotaSignals: false,
+      decisionQuotaTiers: null, jevSubscriptionFallback: false, jevEffortMode: "decide",
+    });
+  } finally {
+    await act(async () => root.unmount());
     container.remove();
   }
 });

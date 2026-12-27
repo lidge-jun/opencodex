@@ -588,7 +588,7 @@ malformed, which is safe because each of its defaults is the conservative one.
 `runtimeRequest` in `src/cli/runtime-api.ts`: `ocx api protocols [--provider <name>]` reads
 `GET /api/protocols`, `ocx api explain --model --inbound [--feature ...]` posts
 `POST /api/protocols/plan`, and `ocx api policy` reads the same GET when given no setting flag and
-sends one `PATCH /api/protocols/settings` built from `--messages`, `--unrepresentable` and repeated
+sends one `PATCH /api/protocols/settings` built from `--messages`, `--gemini`, `--unrepresentable` and repeated
 `--rollout <switch>=<on|off>` otherwise. The CLI rejects only malformed argv (exit 2, nothing sent)
 and checks feature names and the inbound against the leaf vocabulary; switch names and the OAuth
 dependency are validated by the route, so the two cannot drift. Nothing invokes `ocx api policy`

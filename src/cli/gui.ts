@@ -1,6 +1,6 @@
 import type { OcxConfig } from "../types";
 import { desktopGuiOrigin } from "../lib/desktop-gui-origin";
-import { canonicalGuiBrowserOrigin, standaloneGuiPairingOrigin } from "../lib/gui-pair-capability";
+import { canonicalGuiBrowserOrigin, isWildcardStandalone, standaloneGuiPairingOriginFor } from "../lib/gui-pair-capability";
 import { findLiveProxy, type LiveProxy } from "../server/proxy-liveness";
 import {
   requestBoundGuiPairingGrant,
@@ -24,7 +24,7 @@ export interface GuiCommandDeps extends RuntimeApiDeps {
 }
 
 function allowedPairingOrigin(origin: string, config: OcxConfig): boolean {
-  if (config.runtimeRole !== "hub") return standaloneGuiPairingOrigin(config) === origin;
+  if (config.runtimeRole !== "hub") return standaloneGuiPairingOriginFor(config, origin) !== null;
   if (canonicalGuiBrowserOrigin(config.hub?.managementPublicOrigin) === origin) return true;
   return (config.corsAllowOrigins ?? []).some(value => canonicalGuiBrowserOrigin(value) === origin);
 }
@@ -66,7 +66,9 @@ export async function runGuiCommand(args: string[], deps: GuiCommandDeps): Promi
   const config = deps.loadConfig();
   if (!(parsed.desktop ? desktopGuiOrigin(config, canonicalOrigin) === canonicalOrigin : allowedPairingOrigin(canonicalOrigin, config))) {
     console.error(parsed.desktop ? "Desktop authorization requires the standalone local dashboard origin and its exact listening port."
-      : "Pairing requires the standalone configured literal loopback origin, or an allowed hub origin.");
+      : isWildcardStandalone(config)
+        ? `Pairing on this address requires a literal loopback origin, for example http://127.0.0.1:${config.port}. Reach it from another computer through an SSH tunnel.`
+        : "Pairing requires the standalone configured literal loopback origin, or an allowed hub origin.");
     return 1;
   }
   const target = await (deps.findLiveProxy ?? findLiveProxy)();
@@ -76,7 +78,7 @@ export async function runGuiCommand(args: string[], deps: GuiCommandDeps): Promi
   }
   if ((config.runtimeRole ?? "standalone") === "standalone"
     && (target.port !== config.port || (target.hostname ?? "127.0.0.1") !== (config.hostname ?? "127.0.0.1"))) {
-    console.error("Standalone pairing requires the running proxy to use its configured loopback address and port.");
+    console.error("Standalone pairing requires the running proxy to use its configured address and port.");
     return 1;
   }
   const result = await (deps.requestPairingGrant ?? requestBoundGuiPairingGrant)(target, canonicalOrigin, {
@@ -87,7 +89,8 @@ export async function runGuiCommand(args: string[], deps: GuiCommandDeps): Promi
   if (result.kind !== "created") {
     console.error(result.reason === "local-intent"
       ? "GUI pairing requires write access to the private OpenCodex home; no code was issued."
-      : `GUI pairing failed (${result.reason}).`);
+      : `GUI pairing failed (${result.reason}).${result.reason === "origin-refused" && isWildcardStandalone(config)
+        ? " Restart the proxy if its configuration changed, and check that dashboardTrustedProxy does not list a loopback address." : ""}`);
     return 1;
   }
   if (parsed.json) {

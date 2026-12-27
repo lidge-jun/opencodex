@@ -5,6 +5,7 @@ import { subscribeAccountSelections } from "../lib/account-selection-events";
 import type { OcxConfig } from "../types";
 import { classifyModelFamilyForQuota } from "./account-quota-rank";
 import { eligibleFailoverAccounts, isGenericFailoverProvider, preferKiroModelSupport, preferredInitialAccount } from "./generic-account-failover";
+import { isPoolKernelActive } from "./pool-kernel";
 import type { OAuthAccessSnapshot } from "./index";
 import { captureOAuthAccountSelection, credentialGeneration, getAccountCredentialWithStatus } from "./store";
 import type { OAuthAccountSelection } from "./types";
@@ -128,7 +129,7 @@ export function bindGenericSessionAccount(
     bindings.set(id, { accountId, lastUsedAt: now, selection });
   };
   const hit = session && genericSessionAccount(config, provider, session, model, now) === accountId;
-  if (!hit && config.pool?.kernel === true && config.providers[provider]?.oauthAccountFailover?.strategy === "fill-first")
+  if (!hit && isPoolKernelActive(config) && config.providers[provider]?.oauthAccountFailover?.strategy === "fill-first")
     keep(cursorKey(provider));
   const family = classifyModelFamilyForQuota(provider, model);
   if (session) {

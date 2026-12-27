@@ -4,11 +4,15 @@ use std::path::Path;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use serde::{Deserialize, Serialize};
 
 use crate::codex_home::{CodexHomeGuard, RestoreStepError};
 use crate::codex_routing::{self, Routing, RoutingCommit};
 use crate::codex_settings::{CodexRoutingDocument, CodexRoutingMode, HomeCodexSettings};
+use crate::journal_record::encode_journal;
+pub use crate::journal_record::{
+    CHILD_JOURNAL_SCHEMA, ChildJournalV1, read_journal, write_journal,
+};
+use crate::persisted::UnknownFields;
 use crate::platform::{
     DirectoryIdentity, directory_identity, ensure_private_dir, reject_symlink, sha256_hex,
     write_private_atomic, write_regular_atomic,
@@ -17,47 +21,9 @@ use crate::state::{CATALOG_FILENAME, ChildPaths};
 use crate::state::{StateReadOutcome, read_child_state};
 use crate::toml_surgeon::StripPolicy;
 use crate::toml_surgeon::{
-    CatalogPathMatch, ChildInjectedLedger, apply_design_b_config, config_catalog_reference,
+    CatalogPathMatch, apply_design_b_config, config_catalog_reference,
     detect_unowned_root_routing_conflict, surgical_detach_config,
 };
-
-pub const CHILD_JOURNAL_SCHEMA: &str = "ocx.child.journal/1";
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ChildJournalV1 {
-    pub schema: String,
-    pub link_id: String,
-    pub api_key_id: String,
-    pub opencodex_home: String,
-    pub codex_home: String,
-    #[serde(default)]
-    pub opencodex_home_identity: Option<DirectoryIdentity>,
-    #[serde(default)]
-    pub codex_home_identity: Option<DirectoryIdentity>,
-    pub catalog_path: String,
-    pub pre_attach_config_existed: bool,
-    pub pre_attach_config_bytes_b64: Option<String>,
-    pub pre_attach_config_sha256: Option<String>,
-    pub first_injected_config_sha256: String,
-    pub latest_injected_config_sha256: String,
-    #[serde(default)]
-    pub previous_injected_config_sha256: Option<String>,
-    pub untouched_by_external_writer: bool,
-    pub pre_attach_catalog_existed: bool,
-    pub pre_attach_catalog_bytes_b64: Option<String>,
-    pub latest_catalog_sha256: String,
-    #[serde(default)]
-    pub previous_catalog_sha256: Option<String>,
-    pub pre_attach_models_cache_existed: bool,
-    pub pre_attach_models_cache_bytes_b64: Option<String>,
-    pub latest_models_cache_sha256: Option<String>,
-    #[serde(default)]
-    pub previous_models_cache_sha256: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub retained_external_cache_entries: bool,
-    pub ledger: ChildInjectedLedger,
-}
 
 /// Deterministic fault-injection points for write-ahead crash-recovery tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,32 +45,6 @@ pub enum DetachOutcome {
 pub enum DetachError {
     Conflict(String),
     Io(String),
-}
-
-pub fn read_journal(path: &Path) -> Result<Option<ChildJournalV1>, String> {
-    reject_symlink(path)?;
-    let bytes = match fs::read(path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("failed reading journal {}: {e}", path.display())),
-    };
-    let parsed: ChildJournalV1 =
-        serde_json::from_slice(&bytes).map_err(|e| format!("corrupt child journal: {e}"))?;
-    if parsed.schema != CHILD_JOURNAL_SCHEMA {
-        return Err(format!("unsupported journal schema: {}", parsed.schema));
-    }
-    Ok(Some(parsed))
-}
-
-fn encode_journal(journal: &ChildJournalV1) -> Result<Vec<u8>, String> {
-    let mut bytes = serde_json::to_vec_pretty(journal)
-        .map_err(|e| format!("failed serializing journal: {e}"))?;
-    bytes.push(b'\n');
-    Ok(bytes)
-}
-
-pub fn write_journal(path: &Path, journal: &ChildJournalV1) -> Result<(), String> {
-    write_private_atomic(path, &encode_journal(journal)?)
 }
 
 fn validate_journal_paths(paths: &ChildPaths, journal: &ChildJournalV1) -> Result<(), String> {
@@ -334,6 +274,18 @@ fn read_input(path: &Path) -> Result<Option<Vec<u8>>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("failed reading {}: {e}", path.display())),
     }
+}
+
+/// The identity of `path`, as the journal already records it when that is still the same directory.
+fn recorded_or_read(
+    recorded: Option<&DirectoryIdentity>,
+    path: &Path,
+) -> Result<DirectoryIdentity, String> {
+    let current = directory_identity(path)?;
+    Ok(recorded
+        .filter(|r| **r == current)
+        .cloned()
+        .unwrap_or(current))
 }
 
 struct InputHashes {
@@ -608,8 +560,18 @@ pub(crate) fn prepare_attach_or_sync<'a>(
             .to_str()
             .ok_or("canonical Codex home is not UTF-8")?
             .to_owned(),
-        opencodex_home_identity: Some(directory_identity(&canonical_ocx)?),
-        codex_home_identity: Some(directory_identity(&canonical_codex)?),
+        opencodex_home_identity: Some(recorded_or_read(
+            existing_journal
+                .as_ref()
+                .and_then(|j| j.opencodex_home_identity.as_ref()),
+            &canonical_ocx,
+        )?),
+        codex_home_identity: Some(recorded_or_read(
+            existing_journal
+                .as_ref()
+                .and_then(|j| j.codex_home_identity.as_ref()),
+            &canonical_codex,
+        )?),
         catalog_path: catalog_path_str,
         pre_attach_config_existed: pre_cfg_existed,
         pre_attach_config_bytes_b64: pre_cfg_b64,
@@ -628,6 +590,9 @@ pub(crate) fn prepare_attach_or_sync<'a>(
         previous_models_cache_sha256: prev_cache_sha,
         retained_external_cache_entries,
         ledger: next_ledger,
+        unknown: existing_journal
+            .as_ref()
+            .map_or_else(UnknownFields::default, |j| j.unknown.clone()),
     };
     Ok(PreparedApply {
         inputs,

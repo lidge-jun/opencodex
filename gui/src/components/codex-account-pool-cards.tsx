@@ -16,6 +16,7 @@ import { AccountMore, AccountRow, AccountSetting } from "./v2-accounts/account-r
 import { InlineBanner } from "./v2-accounts/surface";
 import CodexCreditsRow from "./CodexCreditsRow";
 import { CodexPauseToggleLabel, CodexPinnedBadge, CodexTicketBadge } from "./codex-account-pool-helpers";
+import CircuitBreakerPill from "./pool/CircuitBreakerPill";
 import {
   doctorCopyButtonLabel,
   formatOAuthHealthLabel,
@@ -146,6 +147,9 @@ export function CodexAccountPoolCards({
               {healthLabel && (
                 <span className={oauthHealthBadgeClass(healthStatus)}>{healthLabel}</span>
               )}
+              {inCooldown && (
+                <CircuitBreakerPill state="open" until={a.health?.until} showClosed={false} />
+              )}
               {showReauth && !healthLabel && <span className="badge badge-amber">{t("codexAuth.needsReauth")}</span>}
             </>}
             actions={<>
@@ -272,6 +276,7 @@ export function CodexAccountPoolCards({
                   quota={a.quota}
                   plan={a.plan}
                   threshold={a.autoSwitchThresholdOverride ?? threshold}
+                  displayMode="remaining"
                   t={t}
                   pending={a.quota == null && (loading || !showCredits)}
                   afterWeekly={showCredits && !loading ? <CodexCreditsRow credits={a.credits} t={t} locale={locale} /> : undefined}
