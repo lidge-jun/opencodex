@@ -48,6 +48,17 @@
     ]
   },
   {
+    "path": "providers/grok-acp.md",
+    "tier": 4,
+    "title": "Grok Build (ACP), ACP Core, and Legacy xAI Grok OAuth",
+    "scope": "Shared ACP v1 framing/process/profile/session primitives, multi-profile Grok Build (ACP) adapter and quota probe, cursor-acp migration metadata, and standalone Legacy xAI Grok OAuth RFC 8628 device flow and billing credits probe.",
+    "documents": [
+      "src/adapters/acp-core/",
+      "src/adapters/grok-acp/",
+      "src/providers/grok-legacy-oauth.ts"
+    ]
+  },
+  {
     "path": "providers/mistral-vibe-acp.md",
     "tier": 4,
     "title": "Mistral Vibe (ACP, local)",
