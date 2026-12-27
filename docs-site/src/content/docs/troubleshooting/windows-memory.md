@@ -34,7 +34,8 @@ Bounded mitigation and visibility help diagnose retention; they do not establish
   reclaimed reserve does not sit idle between bursts.
 - **Reclaim while other turns run** — overlapping sessions may never leave a
   moment with zero active turns, so the watchdog also counts the decoded request
-  bodies of turns that ended. Once they add up to 32 MiB, which one turn with many
+  bodies of turns that ended, including history restored for
+  `previous_response_id`. Once they add up to 32 MiB, which one turn with many
   screenshots can reach, it runs one `Bun.gc(true)` even if other turns are still
   active ([#10279](https://github.com/lidge-jun/opencodex/issues/10279)). A full
   collection briefly pauses the proxy. The next one therefore waits at least one

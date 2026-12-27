@@ -61,7 +61,7 @@ export type JscHeapReserveStats = {
 export type MemoryWatchdog = {
   stop(): void;
   snapshot(): MemoryWatchdogState;
-  /** Count the request body of a turn that ended, and collect once enough of them have. */
+  /** Count request bytes that are no longer needed, and collect once there are enough of them. */
   noteSettledRequestBytes(bytes: number): void;
 };
 
@@ -125,7 +125,7 @@ export function getActiveMemoryWatchdog(): MemoryWatchdog | null {
   return active;
 }
 
-/** Report a finished turn's decoded request size to the running watchdog, if any. */
+/** Report request bytes that are no longer needed to the running watchdog, if any. */
 export function noteSettledRequestBytes(bytes: number): void {
   active?.noteSettledRequestBytes(bytes);
 }
@@ -192,6 +192,22 @@ export function startMemoryWatchdog(opts?: {
     return typeof bunGc === "function" ? () => bunGc(true) : null;
   };
 
+  /** Either rule's collection does the other's work, so both share the byte count and the rest. */
+  const collect = (runGc: () => void): void => {
+    clearTimeout(reclaimTimer);
+    reclaimTimer = undefined;
+    settledRequestBytes = 0;
+    const startedAt = now();
+    try {
+      runGc();
+      gcRuns += 1;
+    } finally {
+      const endedAt = now();
+      reclaimRestUntil = endedAt + Math.min(SETTLED_RECLAIM_MAX_REST_MS,
+        Math.max(SETTLED_RECLAIM_MIN_REST_MS, (endedAt - startedAt) * SETTLED_RECLAIM_REST_FACTOR));
+    }
+  };
+
   const maybeRunIdleGc = (statsFn: () => JscHeapReserveStats): void => {
     if (stopped || !opts?.getActiveTurnCount) return;
     try {
@@ -205,8 +221,7 @@ export function startMemoryWatchdog(opts?: {
       const runGc = resolveGcRunner();
       if (!runGc) return;
       lastGcAt = tnow;
-      runGc();
-      gcRuns += 1;
+      collect(runGc);
     } catch {
       // GC must never break the server
     }
@@ -258,19 +273,14 @@ export function startMemoryWatchdog(opts?: {
 
   const reclaimSettledRequests = (): void => {
     reclaimTimer = undefined;
-    settledRequestBytes = 0;
-    const startedAt = now();
     try {
       const runGc = resolveGcRunner();
       if (!runGc) return;
-      runGc();
-      gcRuns += 1;
+      // The idle rule waits its own interval after this one too: the heap was just collected.
+      lastGcAt = now();
+      collect(runGc);
     } catch {
       // GC must never break the server
-    } finally {
-      const endedAt = now();
-      reclaimRestUntil = endedAt + Math.min(SETTLED_RECLAIM_MAX_REST_MS,
-        Math.max(SETTLED_RECLAIM_MIN_REST_MS, (endedAt - startedAt) * SETTLED_RECLAIM_REST_FACTOR));
     }
   };
 

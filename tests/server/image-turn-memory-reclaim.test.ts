@@ -72,6 +72,34 @@ describe("reclaim after settled turns", () => {
     expect(collections).toBe(3);
   });
 
+  test("shares one count and one rest with the idle collection", () => {
+    jest.useFakeTimers();
+    const clock = { now: 1_000 };
+    let collections = 0, turns = 0;
+    const watchdog = startMemoryWatchdog({
+      intervalMs: 1_000, now: () => clock.now, getActiveTurnCount: () => turns, forceGc: () => { collections++; }, warn: () => {},
+      heapStats: () => ({ heapSize: 0, heapCapacity: 64 * MIB }),
+    });
+    const advance = (ms: number) => { clock.now += ms; jest.advanceTimersByTime(ms); };
+    advance(950);
+    watchdog.noteSettledRequestBytes(55 * MIB);
+    // The idle rule fires first and takes the settled bytes with it.
+    advance(50);
+    expect(collections).toBe(1);
+    advance(30_000);
+    expect(collections).toBe(1);
+    turns = 1;
+    watchdog.noteSettledRequestBytes(55 * MIB);
+    advance(100);
+    expect(collections).toBe(2);
+    // And the other way round: the idle interval counts from the settled collection.
+    turns = 0;
+    advance(59_900);
+    expect(collections).toBe(2);
+    advance(1_000);
+    expect(collections).toBe(3);
+  });
+
   test("ignores sizes that are not a size, survives a failing collection and stops with the watchdog", () => {
     let collections = 0;
     const { watchdog, advance } = watch(() => { collections++; throw new Error("gc failed"); }, { now: 1_000 });
@@ -220,6 +248,36 @@ describe("image turns that overlap", () => {
     image.close();
   }, 30_000);
 
+  test.each(["websocket", "http"] as const)("a small %s message that continues an image conversation counts the history it restores", async transport => {
+    const running = await openSocket(), socket = await openSocket();
+    const runningDone = completed(running);
+    running.send(JSON.stringify({ type: "response.create", ...create(0) }));
+    await settled(() => held.length === 1);
+    const turn = async (body: Record<string, unknown>) => {
+      const count = received.length;
+      const done = transport === "websocket" ? completed(socket) : undefined;
+      if (done) socket.send(JSON.stringify({ type: "response.create", ...body }));
+      const response = done ? undefined : await fetch(new URL("/v1/responses", server.url), {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+      });
+      await settled(() => held.length === 2);
+      expect(received).toHaveLength(count + 1);
+      held.pop()!();
+      if (done) await done; else expect(await response!.text()).toContain("response.completed");
+    };
+    await turn({ ...create(36 * MIB), store: true });
+    await settled(() => collections === 1);
+    const id = "resp_" + received.length;
+    await turn({ model: "fixture/fixture", stream: true, store: true, previous_response_id: id, input: [{ type: "message", role: "user", content: "and now?" }] });
+    expect(received.at(-1)).toBeGreaterThan(36 * MIB);
+    await settled(() => collections === 2);
+    expect(getActiveTurnCount()).toBe(1);
+    held.pop()!();
+    await runningDone;
+    running.close();
+    socket.close();
+  }, 30_000);
+
   test("a running WebSocket turn holds its images and the outbound body, and no serialized copy between them", async () => {
     const socket = await openSocket();
     const warm = completed(socket);
@@ -233,7 +291,7 @@ describe("image turns that overlap", () => {
     const done = completed(socket);
     socket.send(JSON.stringify({ type: "response.create", ...create(body) }));
     await settled(() => held.length === 1);
-    // The parsed strings and the outbound JSON are two copies. The consumed internal request body was a third.
+    // The parsed strings and the outbound JSON are two copies. Serializing the turn into its own request held two more.
     let copies = Infinity;
     for (let i = 0; i < 40 && copies >= 2.5; i++) { await Bun.sleep(25); copies = (live() - before) / body; }
     expect(copies).toBeLessThan(2.5);

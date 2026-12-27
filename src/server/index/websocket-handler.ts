@@ -108,6 +108,7 @@ import { attachParsedRequestBody, markInternalRequestBody, resolveInboundBodyLim
 import { countJsonContainers, jsonContainerLimitMessage } from "../../lib/json-container-count";
 import { detachJson } from "../../lib/detached-json";
 import { noteSettledRequestBytes } from "../memory-watchdog";
+import { handledRequestBytes, requestBodyFactsHolder } from "../request-body-facts";
 import { responseToolOwnership } from "../responses/response-tool-ownership";
 import { runTurnStateCallerScope } from "../turn-state-handles";
 import { runWithRequestPeer } from "../../lib/request-peer-scope";
@@ -313,6 +314,8 @@ export function createWebsocketHandler(
             }));
             return;
           } finally {
+            // A steered turn can run for hours, so its frames count as they arrive.
+            if (accepted) noteSettledRequestBytes(rawBytes);
             if (charge && accepted && ws.data.nativeControlTurn) ws.data.nativeControlTurn.attach(charge);
             else charge?.release();
           }
@@ -457,6 +460,9 @@ export function createWebsocketHandler(
             markInternalRequestBody(req);
             attachParsedRequestBody(req, linkSocket ? turnBody : detachJson(turnBody));
             requestBuilt = true;
+            // Before any refusal below: the frame is parsed by now, whether or not the turn runs.
+            const bodyHolder = requestBodyFactsHolder(req);
+            turnAdmissionLease.attach({ release: () => noteSettledRequestBytes(rawBytes + handledRequestBytes(bodyHolder)) });
             const charge = requestContainerBudget.tryCharge(containers);
             if (!charge) {
               // The client repeats a refused frame, and that one is still the turn this frame would have been.
@@ -469,7 +475,6 @@ export function createWebsocketHandler(
               return;
             }
             turnAdmissionLease.attach(charge);
-            turnAdmissionLease.attach({ release: () => noteSettledRequestBytes(rawBytes) });
             // A socket can be the first ingress for a root. Admit every inference frame,
             // then keep its workflow lease with the turn until terminal output or cancellation.
             const workflow = admitHttpWorkflowTurn(req.headers);

@@ -52,7 +52,8 @@ corregidos:
   liberada quede retenida entre ráfagas.
 - **Recuperación mientras otros turnos siguen activos**: con sesiones superpuestas puede
   no haber nunca un momento sin turnos activos. Por eso el supervisor también suma los
-  cuerpos de solicitud descodificados de los turnos terminados. Cuando alcanzan 32 MiB,
+  cuerpos de solicitud descodificados de los turnos terminados, incluido el historial
+  restaurado para `previous_response_id`. Cuando alcanzan 32 MiB,
   algo posible con un solo turno con muchas capturas de pantalla, ejecuta un `Bun.gc(true)`
   aunque otros turnos sigan activos
   ([#10279](https://github.com/lidge-jun/opencodex/issues/10279)). Una recolección completa
