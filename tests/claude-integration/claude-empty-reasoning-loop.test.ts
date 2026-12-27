@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { responsesSseToAnthropicSse } from "../../src/claude/outbound";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
+import { encodeReasoningEnvelope } from "../../src/responses/reasoning-envelope";
 import { deferFinalRequestLogUntilTranslated } from "../../src/server/client-delivery";
 import { addFinalRequestLog, getRequestLogEntries, type RequestLogContext } from "../../src/server/request-log";
 import { blocksOf, reasoningItems, sendTurn, sseEvents, upstreamTurn, type Step } from "../helpers/native-reasoning-flood";
@@ -16,6 +17,13 @@ const LIMIT = 256;
 const CODE = "empty_reasoning_loop_detected";
 const GO = [{ role: "user", content: "go" }];
 const empty = (count: number) => reasoningItems(count, count * 3900);
+const frame = (event: Record<string, unknown>) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+const emptyFrames = (count: number) => empty(count).map(item => frame({ type: "response.output_item.done", item })).join("");
+
+function translator(source: ReadableStream<Uint8Array>, onEmptyReasoningLoop?: () => void) {
+  return responsesSseToAnthropicSse(source, "m", { translatorBudget: createTranslatorBudget(), pingIntervalMs: 0,
+    nativeReasoningTagFor: () => "tag", onEmptyReasoningLoop });
+}
 
 let previousHome: string | undefined;
 let home = "";
@@ -110,6 +118,55 @@ describe("a runaway stream of empty signed thinking blocks", () => {
     expect(JSON.parse(turn.text)).toMatchObject({ type: "error", error: { type: "api_error", code: CODE } });
     expect(turn.text).not.toContain("signature");
     expect(await finalRow(requestId)).toMatchObject({ status: 502, errorCode: CODE });
+  });
+
+  // The unfinished blank item is closed while the turn is ending; the guard must not replace that ending.
+  const endings: Array<[string, Record<string, unknown> | "eof" | "reset", string]> = [
+    ["completes", { type: "response.completed", response: { status: "completed", output: [] } }, "message_stop"],
+    ["reaches the output limit", { type: "response.incomplete", response: { status: "incomplete", incomplete_details: { reason: "max_output_tokens" } } }, "message_stop"],
+    ["fails", { type: "response.failed", response: { status: "failed", error: { code: "server_error", message: "boom" } } }, "error"],
+    ["ends early", "eof", "error"],
+    ["resets", "reset", "error"],
+  ];
+  test.each(endings)("a provider that %s at the limit with an unfinished blank item keeps its terminal frame", async (_name, ending, terminal) => {
+    const body = emptyFrames(LIMIT)
+      + frame({ type: "response.reasoning_summary_text.delta", item_id: "rs_open", summary_index: 0, delta: " " })
+      + (typeof ending === "string" ? "" : frame(ending));
+    let sent = false;
+    const out = translator(new ReadableStream({ pull(controller) {
+      if (!sent) { sent = true; controller.enqueue(new TextEncoder().encode(body)); }
+      else if (ending === "reset") controller.error(new Error("socket reset"));
+      else controller.close();
+    } }));
+    const last = sseEvents(await new Response(out).text()).at(-1)!;
+    expect(last.type).toBe(terminal);
+    expect(last.error?.code).not.toBe(CODE);
+  });
+
+  test("visible reasoning in an item that also carries redacted blocks is kept", async () => {
+    const out = translator(new Response(emptyFrames(LIMIT)
+      + frame({ type: "response.reasoning_summary_text.delta", item_id: "rs_mixed", summary_index: 0, delta: "Checking" })
+      + frame({ type: "response.output_item.done", item: { id: "rs_mixed", type: "reasoning", summary: [],
+        encrypted_content: encodeReasoningEnvelope({ sig: "sig", red: ["redacted"] }) } })
+      + frame({ type: "response.completed", response: { status: "completed", output: [] } })).body!);
+    const events = sseEvents(await new Response(out).text());
+    expect(events.at(-1)!.type).toBe("message_stop");
+    expect(events.some(event => event.delta?.thinking === "Checking")).toBe(true);
+  });
+
+  test.each([[0, LIMIT + 1], [LIMIT, 1]])("a client that cancels first is not reported as a stopped loop (%i items before, %i in flight)", async (before, inFlight) => {
+    let stopped = false;
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const out = translator(new ReadableStream({ start(controller) { source = controller; } }), () => { stopped = true; });
+    if (before > 0) {
+      source.enqueue(new TextEncoder().encode(emptyFrames(before)));
+      await Bun.sleep(0);
+    }
+    // The translator's pending read already owns this chunk when the client leaves.
+    source.enqueue(new TextEncoder().encode(emptyFrames(inFlight)));
+    await out.cancel("client went away");
+    await Bun.sleep(0);
+    expect(stopped).toBe(false);
   });
 
   test("cancels its source without waiting for the cancellation to finish", async () => {

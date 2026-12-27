@@ -51,7 +51,8 @@ with `x-should-retry: false`. The translator cancels its source without waiting.
 keep their existing drain of at most 15 seconds or 32 MiB before they abort the provider request, so the
 final row can be delayed by that time. `src/server/client-delivery.ts` writes that row as a failed 502
 with the same code, because the core only sees a cancelled body. The guard does not apply to native
-Messages passthrough or the Responses and Chat endpoints, and it never edits replayed history.
+Messages passthrough, the Responses and Chat endpoints, or a provider answer that arrives as one JSON
+body, which is already finished when it is translated. It never edits replayed history.
 `tests/claude-integration/claude-empty-reasoning-loop.test.ts` covers both sides of the limit, and
 `tests/claude-integration/claude-native-reasoning-flood.test.ts` covers replay of longer histories.
 

@@ -1350,8 +1350,8 @@ other 5xx `api_error`. `Retry-After` is sent as whole seconds (an HTTP date beco
 ### Turns that only produce hidden reasoning
 
 Some Responses models return hidden reasoning as an empty signed `thinking` block. OpenCodex delivers
-these blocks and sends them back on the next request so the model keeps its reasoning. If a turn
-produces more than 256 of them in a row with no text or tool call, OpenCodex stops the turn with the
+these blocks and sends them back on the next request so the model keeps its reasoning. If a provider
+streams more than 256 of them in a row with no text or tool call, OpenCodex stops the turn with the
 error code `empty_reasoning_loop_detected`. Claude Code would otherwise show no progress while its
 history kept growing. The error is marked as not retryable. Send a new message to continue, or choose
 another model with `/model` if it happens again.

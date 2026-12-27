@@ -40,8 +40,9 @@ test.each([[2132, 8_260_040], [4388, 17_000_312]])("%i opaque reasoning items be
   expect(thinking.every(block => block.thinking === "")).toBe(true);
   expect(new Set(thinking.map(block => block.signature)).size).toBe(count);
 
-  const history = [{ role: "user", content: "go" }, { role: "assistant", content: blocks }, { role: "user", content: "continue" }];
-  for (const stream of [true, false]) {
+  // Histories saved before the run limit existed hold every block without a break, so replay that shape too.
+  for (const [content, stream] of [[blocks, true], [thinking, true], [thinking, false]] as const) {
+    const history = [{ role: "user", content: "go" }, { role: "assistant", content }, { role: "user", content: "continue" }];
     const second = await sendTurn(history, upstreamTurn([{ text: "ok" }]), { stream });
     expect(second.status).toBe(200);
     expect(second.wires.length).toBe(1);

@@ -580,7 +580,8 @@ export function responsesSseToAnthropicSse(
             return;
           }
           if (open.thinkingBuf?.trim()) emptyReasoning.progress();
-          else emptyReasoning.emptyBlock();
+          // A turn that is already ending must still deliver its terminal frame.
+          else if (!terminated) emptyReasoning.emptyBlock();
           // Delay the index and all thinking frames until closure so a matching
           // done envelope can put its redacted blocks first. The existing buffer
           // remains charged through signature emission, including queued frames.
@@ -719,6 +720,7 @@ export function responsesSseToAnthropicSse(
           case "response.reasoning_summary_text.delta":
           case "response.reasoning_text.delta": {
             if (typeof data.delta !== "string" || data.delta.length === 0) break;
+            emptyReasoning.text(data.delta);
             const itemKey = boundedReasoningIdentity(data.item_id);
             if (open?.kind === "thinking" && open.reasoningItemKey !== itemKey) closeOpenBlock();
             ensureBlock("thinking");
@@ -1113,7 +1115,9 @@ export function responsesSseToAnthropicSse(
           // with a mid-stream Anthropic error event so the client can retry.
           if (!cancelled) fail(502, "upstream stream ended before a terminal frame (truncated response)", true, undefined, true);
         } catch (err) {
-          if (isTranslatorBudgetExceededError(err)) {
+          if (cancelled) {
+            // A chunk already read when the client left can still fail here; no frame can reach it.
+          } else if (isTranslatorBudgetExceededError(err)) {
             try { await reader.cancel(err); } catch { /* already closed */ }
             fail(413, "upstream translation buffer exceeded the safe limit", false, "translation_buffer_limit", true);
           } else if (err instanceof EmptyReasoningLoopError) {
