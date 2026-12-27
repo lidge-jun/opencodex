@@ -1,4 +1,4 @@
-import { providerCapabilityError, ProviderCapabilityError } from "../providers/registry";
+import { ProviderCapabilityError } from "../providers/registry";
 import { providerCapabilityRefusal } from "./provider-capability-refusal";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { CodexAccountRouteUnavailableError, codexAccountFetch } from "../codex/account-egress-runtime";
@@ -46,7 +46,7 @@ import { ExplicitProxyExemptedError } from "../lib/proxy-env";
 import { sidecarEnter } from "../lib/sidecar-tracker";
 import type { OcxConfig } from "../types";
 import {
-  listOpenAiForwardSidecarCandidates,
+  selectOpenAiForwardSidecar,
   resolveFirstUsableOpenAiSidecar,
   type ExactOpenAiSidecarAccount,
 } from "../providers/openai-sidecar";
@@ -158,10 +158,8 @@ export async function handleSearch(
     return formatErrorResponse(400, "invalid_request_error",
       "Luna Reserve compatibility is only available as a conversation model, not the standalone search relay. Choose another search model.");
   }
-  const forward = config.providers.openai;
-  const unsupported = forward && !forward.disabled && providerCapabilityError("openai", forward);
+  const { forwardCandidates: candidates, unsupported } = selectOpenAiForwardSidecar(config);
   if (unsupported) return providerCapabilityRefusal(unsupported);
-  const candidates = listOpenAiForwardSidecarCandidates(config);
   if (candidates.length === 0) {
     return handleAlphaSearchSidecarFallback(body, config, req.signal, logCtx, admission);
   }

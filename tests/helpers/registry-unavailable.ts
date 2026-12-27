@@ -6,7 +6,9 @@ import { repoPath } from "./repo-root";
 
 const path = repoPath("data/providers/registry.v1.json");
 const doc = JSON.parse(readFileSync(path, "utf8"));
-const unavailable = ["xai", "openai-apikey", "anthropic2", "google-antigravity", "meta-muse", "nanogpt", "openai", "fireworks", process.argv[2]];
+const unavailable = ["xai", "anthropic2", "google-antigravity", "meta-muse", "nanogpt", "openai", "fireworks", process.argv[2]];
+const unavailableApiKey = process.argv[2] === "alibaba-token-plan";
+if (unavailableApiKey) unavailable.push("openai-apikey");
 for (const row of doc.providers) {
   if (row.id === "groq") row.adapter = "future-adapter";
   if (unavailable.includes(row.id)) row.requires.push("future.feature");
@@ -90,10 +92,14 @@ const api = { ...mediaRow, baseUrl: "https://api.openai.com/v1" };
 const builtin = { ...config, providers: { ...getDefaultConfig().providers, "openai-apikey": api } };
 const builtinSelection = selectOpenAiImagesProvider(builtin);
 assert.ok(!builtinSelection.keyed && !builtinSelection.forwardCandidates.length && builtinSelection.error?.includes(code));
+const customOpenAi = { ...builtin, providers: { ...builtin.providers, openai: mediaRow } };
+const eligible = selectOpenAiImagesProvider(customOpenAi);
+if (unavailableApiKey) assert.equal(eligible.unsupported?.providerId, "openai-apikey");
+else assert.equal(eligible.keyed?.providerName, "openai-apikey");
 const request = () => new Request("http://localhost/v1/images/generations", { method: "POST", body: JSON.stringify({ prompt: "test" }) });
 const log = () => ({ model: "test", provider: "unknown" });
 for (const target of [media, { ...media, images: { provider: "renamed" } }, builtin,
-  { ...config, providers: { "openai-apikey": api } }, { ...config, providers: { "google-antigravity": google } }]) {
+  ...(unavailableApiKey ? [customOpenAi] : []), { ...config, providers: { "google-antigravity": google } }]) {
   const refusal = await handleImages(request(), target, "generations", log());
   assert.equal((await refusal.json()).error.code, code);
 }
