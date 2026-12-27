@@ -8,6 +8,7 @@
  * restore discipline used by PATCH /api/protocols/settings — a refused or failed write never
  * leaves the live config serving a state the file does not hold.
  */
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { activateAdvisor } from "../../lib/advisor-activation";
 import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBodyOr } from "./body";
@@ -303,7 +304,7 @@ async function putAdvisorSettings(ctx: ManagementContext): Promise<Response> {
       return jsonResponse(advisorInfo(config, mcpSync), 200, req, config);
     });
   } catch (error) {
-    if (published) throw error;
+    if (published || isConfigWriteRefusal(error)) throw error;
     return isConfigLockContention(error)
       ? jsonResponse({ error: { code: "config_busy", message: "Another process is saving the configuration. Try again in a moment." } }, 409, req, config)
       : jsonResponse({ error: { code: "write_failed", message: "The configuration could not be saved." } }, 500, req, config);

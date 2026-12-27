@@ -1,3 +1,4 @@
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { clientRouteVisible, filterClientVisibleModels, readCliModelVisibility } from "../../config/client-model-visibility";
 import { handleCodexFeatureRoutes, isCodexFeatureRoute } from "./agent-feature-routes";
 import { prepareClaudeCodePatch } from "./claude-code-settings-patch";
@@ -1411,7 +1412,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
         }
         return outcome;
       });
-      } catch (error) { return jsonResponse({ error: "Could not save Claude settings", code: "write_failed",
+      } catch (error) { if (isConfigWriteRefusal(error)) throw error; return jsonResponse({ error: "Could not save Claude settings", code: "write_failed",
         ...(error instanceof WindowsSecretAclSettleTimeoutError ? { diagnostic: { stage: "ca", cause: "ETIMEDOUT" } } : {}) }, 500); }
       if (outcome.status === "unavailable") return jsonResponse({ error: "Could not save Claude settings", code: "write_failed" }, 500);
       const committed = outcome.value;

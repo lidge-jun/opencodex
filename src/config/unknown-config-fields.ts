@@ -1,6 +1,6 @@
 import type { ConfigDiagnostics } from "./diagnostics";
 import { configFieldShape } from "./schema/unknown-field-shapes";
-import { formatFieldPath, hasUnknownFields, restoreUnknownFields, stripUnknownFields, unknownFieldPaths } from "./unknown-fields";
+import { assertReadableEdits, formatFieldPath, hasUnknownFields, restoreUnknownFields, stripUnknownFields, unknownFieldPaths } from "./unknown-fields";
 
 type ConfigRecord = Record<string, unknown>;
 
@@ -55,8 +55,8 @@ export interface ConfigWriterIntent {
   deleted?: ReadonlySet<string>;
   /** Top-level keys the writer ever held, when it knows. */
   held?: ReadonlySet<string>;
-  /** What the writer last loaded or saved, when it knows. */
-  baseline?: object;
+  /** The writer already ran `assertReadableConfigEdits` with what it knows about its own edits. */
+  editsChecked?: boolean;
 }
 
 interface RestoreOptions extends ConfigWriterIntent {
@@ -97,6 +97,18 @@ function restoreSalvagedEntries(
   return restored;
 }
 
+/** Without a reading of its own, the load gave the writer defaults, and nothing tells what it saw. */
+function readable(reading: ConfigDiagnostics): unknown {
+  return reading.source === "file" || reading.salvaged ? reading.config : null;
+}
+
+/** See `assertReadableEdits`. */
+export function assertReadableConfigEdits(
+  raw: ConfigRecord, next: object, read: (document: ConfigRecord) => ConfigDiagnostics, touched?: (path: readonly (string | number)[], value: unknown) => boolean,
+): void {
+  assertReadableEdits(configFieldShape(), raw, next, () => readable(read(raw)), touched);
+}
+
 /** The document to write: `candidate` plus everything in the file this build could not read. */
 export function restoreUnknownConfigFields<T extends object>(
   raw: ConfigRecord | undefined, candidate: T, options: RestoreOptions,
@@ -110,11 +122,8 @@ export function restoreUnknownConfigFields<T extends object>(
   if (next.telemetry === undefined) deleted.add("telemetry");
   // The two Batch settings are alternatives, and a file with both turns Batch off.
   if (next.openaiBatchAccess !== undefined) deleted.add("openaiBatch");
-  let restored = restoreUnknownFields(configFieldShape(), raw, next, {
-    deleted, held: options.held, baseline: options.baseline,
-    // Without a reading of its own, the load gave the writer defaults, and nothing tells what it saw.
-    loaded: () => reading().source === "file" || reading().salvaged ? reading().config : null,
-  }) as ConfigRecord;
+  if (!options.editsChecked) assertReadableConfigEdits(raw, next, reading);
+  let restored = restoreUnknownFields(configFieldShape(), raw, next, { deleted, held: options.held, loaded: () => readable(reading()) }) as ConfigRecord;
   if (SALVAGED_SECTIONS.some(section => raw[section] !== undefined)) {
     const left = reading().salvaged;
     if (left) restored = restoreSalvagedEntries(raw, restored, left, { ...options, deleted });

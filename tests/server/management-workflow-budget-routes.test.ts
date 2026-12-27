@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
-import { armClaudeCodeBaseline, getConfigPath, getDefaultConfig, loadConfig } from "../../src/config";
+import { armClaudeCodeBaseline, getConfigPath, getDefaultConfig, loadConfig, saveConfigPreservingClaudeCode } from "../../src/config";
 import { handleManagementAPI } from "../../src/server/management-api";
 import { ManagementRequest as Request } from "../helpers/management-auth";
 import type { OcxConfig } from "../../src/types";
@@ -143,6 +143,17 @@ test("a settings change the config file refuses answers 409 with the reason", as
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "key-1" }),
     }), rotate, keyed);
     expect([refused?.status, ((await refused?.json()) as { code?: string }).code]).toEqual([409, "CONFIG_UNREADABLE_BLOCK"]);
+    writeFileSync(getConfigPath(), JSON.stringify({ ...getDefaultConfig(), protocols: { unrepresentable: "legacy", futureField: 1 } }));
+    const surfaced = loadConfig();
+    armClaudeCodeBaseline(surfaced);
+    const protocols = new URL("http://localhost/api/protocols/settings");
+    const patched = await handleManagementAPI(new Request(protocols, {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ rollout: { managedMessagesNative: true } }),
+    }), protocols, surfaced);
+    expect([patched?.status, ((await patched?.json()) as { error?: string }).error]).toEqual([409, expect.stringContaining("ocx config unset protocols")]);
+    // The rollback of that handler leaves nothing behind that a later save would take for an edit.
+    surfaced.connectTimeoutMs = 1234;
+    saveConfigPreservingClaudeCode(surfaced);
     writeFileSync(getConfigPath(), JSON.stringify({ ...getDefaultConfig(), openaiProviderTierVersion: 3 }));
     expect(await put()).toEqual([409, "CONFIG_NEWER_VERSION"]);
   } finally {

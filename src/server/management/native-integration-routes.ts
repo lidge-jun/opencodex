@@ -1,3 +1,4 @@
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { readConfigForAdmittedMutation } from "../../config/persisted-mutation";
 import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { getConfigDir as configRoot, withConfigDirHardeningSettled as settleConfigRoot } from "../../config/paths";
@@ -344,7 +345,8 @@ async function commitNativeDecision(
     const busy = isConfigLockError(error) && isConfigMutationContention(error);
     return refusal(busy ? 409 : 500, clientId, busy ? "config_busy" : "write_failed",
       busy ? "Another process is saving the configuration right now. Nothing was written; retry in a moment."
-        : "The native decision could not be saved. Inspect and repair configuration storage, then retry.",
+        : isConfigWriteRefusal(error) ? error.message
+          : "The native decision could not be saved. Inspect and repair configuration storage, then retry.",
       busy ? {} : { diagnostic: configFailureDiagnostic(error) });
   }
 }

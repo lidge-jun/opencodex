@@ -20,11 +20,12 @@ import {
   projectConfigRebaseProvenance,
 } from "./rebase-provenance";
 import { withConfigMutationLockSync, bumpGenerationForCooperatingConfigWrite } from "./mutation-lock";
-import { ConfigWritePublishedError, persistConfigUnlocked, readRawConfigJson } from "./persist-unlocked";
+import { ConfigWritePublishedError, persistConfigUnlocked, readQuietly, readRawConfigJson } from "./persist-unlocked";
 import { configDiagnosticsFromRaw, openaiBatchConfigError, readConfigDiagnostics, validateConfigCandidate } from "./diagnostics";
 import { normalizePersistedClaudeCode } from "./load-degrade";
-import { knownConfigBlock } from "./unknown-config-fields";
-import { ConfigUnreadableBlockError, valueAtPath } from "./unknown-fields";
+import { assertReadableConfigEdits, knownConfigBlock } from "./unknown-config-fields";
+import { blockKey, collectBlocks, ConfigUnreadableBlockError, valueAtPath } from "./unknown-fields";
+import { configFieldShape } from "./schema/unknown-field-shapes";
 import { assertConfigSavable } from "./newer-version";
 import { reconcileApiKeys } from "./api-key-reconcile";
 import { captureLiveTopologyBaseline, LIVE_TOPOLOGY_KEYS, projectLiveTopology } from "./live-topology";
@@ -268,6 +269,7 @@ const detachedConfigSnapshots = new WeakSet<OcxConfig>();
  */
 export function armClaudeCodeBaseline(config: OcxConfig): void {
   liveConfigBaseline.set(config, structuredClone(config));
+  rememberHeldBlocks(config);
   claudeCodeBaseline.set(config, structuredClone(config.claudeCode));
   captureLiveTopologyBaseline(config);
 }
@@ -299,7 +301,10 @@ export function adoptPersistedProviderIntoLiveConfig(
   config.providers[name] = structuredClone(provider);
   observeAccountAutoPauseRevisions(config, persistedConfig ?? readRawConfigJson() ?? { accountAutoPausePolicyRevisions: null }, pauseBefore);
   const baseline = liveConfigBaseline.get(config);
-  if (baseline) baseline.providers[name] = structuredClone(provider);
+  if (baseline) {
+    baseline.providers[name] = structuredClone(provider);
+    rememberHeldProvider(config, name);
+  }
   if (persistedConfig) refreshPreservedProviderOwner(config, persistedConfig);
 }
 
@@ -632,17 +637,47 @@ function readPersistedServerBinding(
   return { port, ...(hostname !== undefined ? { hostname } : {}) };
 }
 
+/**
+ * The blocks of a live config as they were when it last agreed with its writers. A caller that sets a
+ * block puts a new object there, which tells its edit from a value that merely differs from the file.
+ */
+const heldBlocks = new WeakMap<OcxConfig, { blocks: Map<string, unknown>; copy: OcxConfig }>();
+
+function rememberHeldBlocks(config: OcxConfig): void {
+  heldBlocks.set(config, { blocks: collectBlocks(configFieldShape(), config), copy: structuredClone(config) });
+}
+
+/** The same for one adopted row. An edit elsewhere that is not saved yet has to stay recognizable. */
+function rememberHeldProvider(config: OcxConfig, name: string): void {
+  const held = heldBlocks.get(config);
+  if (!held) return;
+  const row = config.providers[name]!;
+  held.copy.providers[name] = structuredClone(row);
+  const prefix = blockKey(["providers", name]).slice(0, -1);
+  for (const [key, block] of collectBlocks(configFieldShape(), { providers: { [name]: row } })) if (key.startsWith(prefix)) held.blocks.set(key, block);
+}
+
+function isLiveEdit(config: OcxConfig, path: readonly (string | number)[], value: unknown): boolean {
+  const held = heldBlocks.get(config);
+  return !held || held.blocks.get(blockKey(path)) !== value || !Bun.deepEquals(value, valueAtPath(held.copy, path));
+}
+
 /** Take a refused edit back out of the live config. Left there, it would fail every later save as well. */
-function revertConfigPath(config: OcxConfig, baseline: OcxConfig | undefined, path: readonly (string | number)[]): void {
+function revertLiveEdit(config: OcxConfig, path: readonly (string | number)[]): void {
+  const held = heldBlocks.get(config);
   const parent = valueAtPath(config, path.slice(0, -1));
-  if (!baseline || !parent || typeof parent !== "object") return;
+  if (!held || !parent || typeof parent !== "object") return;
   const key = String(path.at(-1));
-  const before = structuredClone(valueAtPath(baseline, path));
+  const copy = valueAtPath(held.copy, path);
+  const original = held.blocks.get(blockKey(path));
+  const before = Bun.deepEquals(original, copy) ? original : structuredClone(copy);
   if (Array.isArray(parent)) {
     const index = parent.findIndex(row => (row as { id?: unknown } | null)?.id === key);
     if (index >= 0) parent.splice(index, 1, ...(before === undefined ? [] : [before]));
   } else if (before === undefined) delete (parent as Record<string, unknown>)[key];
   else (parent as Record<string, unknown>)[key] = before;
+  if (before === undefined) held.blocks.delete(blockKey(path));
+  else held.blocks.set(blockKey(path), before);
 }
 
 /**
@@ -680,7 +715,7 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
       const validation = validateConfigCandidate(candidate);
       if (!validation.ok) throw new Error(validation.error);
     }
-    const changed = persistConfigUnlocked(candidate, { deleted, held, baseline: armedBaseline });
+    const changed = persistConfigUnlocked(candidate, { deleted, held, editsChecked: armedBaseline !== undefined });
     published = true;
     if (changed) bumpGenerationForCooperatingConfigWrite();
   };
@@ -690,6 +725,8 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
     // One authoritative pre-write read feeds both the live-config reconciliation and
     // custom-model deletion migration. A second read could observe different bytes.
     const onDisk = readRawConfigJson(true);
+    // Before the merge, which would take a value the file no longer has in readable form for untouched.
+    if (armedBaseline && onDisk) assertReadableConfigEdits(onDisk, config, readQuietly, (path, value) => isLiveEdit(config, path, value));
     const pauseBefore = snapshotAutoPauseFingerprints(config);
     const baseline = liveConfigBaseline.get(config);
     let diskDeletedKeys = new Set<string>();
@@ -813,6 +850,7 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
       if (projectedConfig.configRebaseProvenance === undefined) delete config.configRebaseProvenance;
       else config.configRebaseProvenance = structuredClone(projectedConfig.configRebaseProvenance);
       liveConfigBaseline.set(config, structuredClone(projectedConfig));
+      rememberHeldBlocks(config);
     }
     clearPendingConfigObjectChildDeletions(config);
     clearPendingConfigTopLevelDeletions(config);
@@ -820,7 +858,7 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
   try {
     save();
   } catch (error) {
-    if (!published && error instanceof ConfigUnreadableBlockError) revertConfigPath(config, armedBaseline, error.path);
+    if (!published && error instanceof ConfigUnreadableBlockError) revertLiveEdit(config, error.path);
     // Generation/baseline updates and the lock's COMMIT run after publication.
     // They may fail, but the file replacement cannot be undone by a live rollback.
     if (published && !(error instanceof ConfigWritePublishedError)) {

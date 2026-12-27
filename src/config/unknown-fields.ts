@@ -39,7 +39,7 @@ export type FieldShape =
     readonly contained?: boolean;
     /** The schema rejects an unknown key, where zod's default mode only drops it. */
     readonly strict?: boolean;
-    /** The server writes this block by itself, so an edit of it is never refused. */
+    /** The server writes this block by itself. A changed one replaces the block of the file as a whole. */
     readonly serverState?: boolean;
   };
 export type ObjectShape = Extract<FieldShape, { kind: "object" }>;
@@ -199,12 +199,6 @@ function rejectsUnknownField(shape: FieldShape, value: unknown): boolean {
   });
 }
 
-function withoutUnknownFields(shape: FieldShape, value: unknown): unknown {
-  const copy = structuredClone(value);
-  stripUnknownFields(withContained(shape, false), copy);
-  return copy;
-}
-
 /** Assigning `__proto__` would call its setter, so every restored key is defined instead. */
 function setOwn(target: JsonRecord, key: string, value: unknown): void {
   Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
@@ -235,39 +229,95 @@ export interface RestoreUnknownFieldsOptions {
   deleted?: ReadonlySet<string>;
   /** Top-level keys the writer ever held. A key outside it was added to the file behind its back. */
   held?: ReadonlySet<string>;
-  /** What the writer last loaded or saved, when it is known. A value equal to it is not an edit. */
-  baseline?: unknown;
+}
+
+/** This build's reading of a value inside the file. Null at the root means it has none. */
+type Reading = () => unknown;
+
+/** The load put nothing, or a substitute, in place of this block because of an unknown field. */
+function isUnreadable(shape: FieldShape, before: unknown, seen: Reading): boolean {
+  return holdsContainedField(shape, before)
+    && (seen() === undefined || (shape.kind !== "leaf" && shape.caught === true && rejectsUnknownField(shape, before)));
+}
+
+/** Whether the server writes this value, or every row of it, by itself. */
+function isServerState(shape: FieldShape): boolean {
+  return shape.kind === "record" ? isServerState(shape.value) : shape.kind === "object" && shape.serverState === true;
+}
+
+/**
+ * Refuse a value for a block of `raw` this build cannot read. The unknown fields stay in the file, so
+ * the next load would drop the value again. `touched` tells whether the writer set the value at a
+ * path. A writer that does not know is taken to have set all of them.
+ */
+export function assertReadableEdits(
+  shape: FieldShape, raw: unknown, next: unknown, loaded: () => unknown, touched: (path: FieldPath, value: unknown) => boolean = () => true,
+): void {
+  if (!holdsContainedField(shape, raw)) return;
+  const root = loaded();
+  if (root === null) return;
+  const walk = (at: FieldShape, before: unknown, after: unknown, seen: Reading, path: FieldPath): void => {
+    if (!holdsContainedField(at, before)) return;
+    if (at.kind === "array") {
+      if (Array.isArray(before)) for (const item of before) {
+        const id = entryId(item);
+        const entry = id === undefined ? undefined : entryWithId(after, id);
+        if (entry !== undefined) walk(at.element, item, entry, () => entryWithId(seen(), id!), [...path, id!]);
+      }
+      return;
+    }
+    if (!isRecord(before) || !isRecord(after)) return;
+    for (const key of Object.keys(before)) {
+      const child = childShape(at, key);
+      const value = ownValue(after, key);
+      if (!child || value === undefined) continue;
+      const seenChild = (): unknown => ownValue(seen(), key);
+      if (!isUnreadable(child, before[key], seenChild)) walk(child, before[key], value, seenChild, [...path, key]);
+      else if (!Bun.deepEquals(value, seenChild()) && touched([...path, key], value)) throw new ConfigUnreadableBlockError([...path, key]);
+    }
+  };
+  walk(shape, raw, next, () => root, []);
+}
+
+/** Every value in a config that the file could hold in a form this build does not read, by path. */
+export function collectBlocks(shape: FieldShape, value: unknown): Map<string, unknown> {
+  const blocks = new Map<string, unknown>();
+  const walk = (at: FieldShape, item: unknown, path: FieldPath): void => {
+    if (at.kind === "leaf" || item === null || typeof item !== "object") return;
+    blocks.set(blockKey(path), item);
+    if (at.kind === "array") {
+      if (Array.isArray(item)) for (const row of item) { const id = entryId(row); if (id !== undefined) walk(at.element, row, [...path, id]); }
+    } else for (const [key, child] of Object.entries(item)) { const inner = childShape(at, key); if (inner) walk(inner, child, [...path, key]); }
+  };
+  walk(shape, value, []);
+  return blocks;
+}
+
+export function blockKey(path: FieldPath): string {
+  return JSON.stringify(path.map(String));
 }
 
 /**
  * Return `next` with the fields of `raw` this build does not know. Neither input is modified.
  *
  * A block that `next` lacks comes back only when the load dropped it as well: the writer never saw
- * it, so its absence is not a deletion. A new value for a block the load could not read is refused,
- * because the kept unknown fields would make the next load drop it again. Entries of a list are matched by `id`.
+ * it, so its absence is not a deletion. `assertReadableEdits` comes first, so a value for a block the
+ * load could not read is not an edit here, and the block of the file stays. Entries of a list are
+ * matched by `id`.
  */
 export function restoreUnknownFields(
-  shape: FieldShape, raw: unknown, next: unknown, { loaded, deleted, held, baseline }: RestoreUnknownFieldsOptions,
+  shape: FieldShape, raw: unknown, next: unknown, { loaded, deleted, held }: RestoreUnknownFieldsOptions,
 ): unknown {
   let view: { value: unknown } | undefined;
   const root = (): unknown => (view ??= { value: loaded() }).value;
   const unseen = (seen: () => unknown): boolean => root() !== null && seen() === undefined;
 
-  /** The load put nothing, or a substitute, in place of this block because of an unknown field. */
-  const unreadable = (at: FieldShape, before: unknown, seen: () => unknown): boolean =>
-    holdsContainedField(at, before) && root() !== null
-    && (seen() === undefined || (at.kind !== "leaf" && at.caught === true && rejectsUnknownField(at, before)));
-
-  const isEdit = (at: FieldShape, before: unknown, after: unknown, seen: () => unknown, path: FieldPath): boolean => {
-    const same = (value: unknown): boolean => value !== undefined && Bun.deepEquals(after, value);
-    // The last case is a writer that read the block before the unknown fields were added.
-    return !same(seen()) && !same(valueAtPath(baseline, path)) && !same(withoutUnknownFields(at, before));
-  };
-
   const restore = (at: FieldShape, before: unknown, after: unknown, seen: () => unknown, path: FieldPath): unknown => {
     if (!hasUnknownFields(at, before)) return after;
     // The writer left this block as it read it, so the file's own text stays.
     if (!(at.kind === "object" && at.open) && !(at.kind === "record" && at.retiresRows) && seen() !== undefined && Bun.deepEquals(after, seen())) return before;
+    // The unknown fields described the state that is replaced here.
+    if (isServerState(at) && (at.kind === "object" || seen() === undefined)) return after;
     if (at.kind === "array") return restoreList(at.element, before as unknown[], after, seen, path);
     if (!isRecord(before) || !isRecord(after)) return after;
     const result: JsonRecord = { ...after };
@@ -279,10 +329,8 @@ export function restoreUnknownFields(
         continue;
       }
       const seenChild = (): unknown => ownValue(seen(), key);
-      if (present && unreadable(child, before[key], seenChild)) {
-        if (isEdit(child, before[key], after[key], seenChild, [...path, key])) throw new ConfigUnreadableBlockError([...path, key]);
-        setOwn(result, key, before[key]);
-      } else if (present) setOwn(result, key, restore(child, before[key], after[key], seenChild, [...path, key]));
+      if (present && root() !== null && isUnreadable(child, before[key], seenChild)) setOwn(result, key, before[key]);
+      else if (present) setOwn(result, key, restore(child, before[key], after[key], seenChild, [...path, key]));
       else if (hasUnknownFields(child, before[key]) && !(at.kind === "record" && at.retiresRows)
         && !(path.length === 0 && deleted?.has(key))
         && (unseen(seenChild) || (path.length === 0 && held?.has(key) === false))) {

@@ -9,6 +9,7 @@ import {
 } from "../../src/config";
 import { configFieldShape } from "../../src/config/schema/unknown-field-shapes";
 import { ConfigUnknownFieldConflictError, ConfigUnreadableBlockError, type FieldShape } from "../../src/config/unknown-fields";
+import { adoptPersistedProviderIntoLiveConfig } from "../../src/config/live-reconcile";
 import { readClientConnectionState } from "../../src/client/state";
 import { setActiveCodexAccount } from "../../src/codex/routing/active-account";
 import { handleConfigCommand } from "../../src/cli/config-command";
@@ -383,9 +384,8 @@ describe("round trip", () => {
             if (Bun.deepEquals(owner(loadConfig() as unknown as Json)[key], edited)) needless.push(pattern);
             continue;
           }
-          const serverState = ["codexAccountPauseState", "codexQuotaActivationHolds", "initialModelSelection"].includes(key);
           const read = owner(loadConfig() as unknown as Json)[key];
-          if (!serverState && !Bun.deepEquals(read, edited)) lost.push([pattern, read, edited]);
+          if (!Bun.deepEquals(read, edited)) lost.push([pattern, read, edited]);
         }
       } finally { for (const spy of quiet) spy.mockRestore(); }
       expect({ lost, needless }).toEqual({ lost: [], needless: [] });
@@ -439,25 +439,90 @@ describe("round trip", () => {
       } finally { quiet.mockRestore(); }
     });
 
-    test("is not confused with a value read before the unknown field was added", () => {
-      write({ ...getDefaultConfig(), workflowBudget: { maxConcurrentChildren: 9 } });
-      const stale = loadConfig();
-      write({ ...disk(), workflowBudget: { maxConcurrentChildren: 9, futureField: 1 } });
-      stale.port = 23999;
-      saveConfig(stale);
-      expect(disk()).toMatchObject({ port: 23999, workflowBudget: { maxConcurrentChildren: 9, futureField: 1 } });
+    test("is told apart from a value that merely differs from the file", () => {
+      const quiet = spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        // The user turns on a setting the file already holds, in a form this build does not read.
+        const document = everyBlock();
+        document.autoSpeed = { enabled: true, futureField: 1 };
+        document.providers.custom.requestPacing = { enabled: true, futureField: 1 };
+        write(document);
+        const live = loadConfig();
+        armClaudeCodeBaseline(live);
+        live.autoSpeed = { enabled: true };
+        refusal(() => saveConfigPreservingClaudeCode(live));
+        live.providers.custom = { ...live.providers.custom!, requestPacing: { enabled: true } };
+        refusal(() => saveConfigPreservingClaudeCode(live));
+        const detached = loadConfig();
+        detached.autoSpeed = { enabled: true };
+        refusal(() => saveConfig(detached));
+
+        // Someone else changes the block, and the user sends the value the server started with.
+        write({ ...getDefaultConfig(), workflowBudget: { maxConcurrentChildren: 9 }, privacy: { maskEmails: true } });
+        const running = loadConfig();
+        armClaudeCodeBaseline(running);
+        const outside = { workflowBudget: { maxConcurrentChildren: 8, futureField: 1 }, privacy: { maskEmails: true, futureField: 1 } };
+        write({ ...disk(), ...outside });
+        running.workflowBudget = { maxConcurrentChildren: 9 };
+        refusal(() => saveConfigPreservingClaudeCode(running));
+        expect(running.workflowBudget).toEqual({ maxConcurrentChildren: 9 });
+        // Nobody set these, so other saves go on, whatever the server still holds.
+        for (const timeout of [1001, 1002]) {
+          running.connectTimeoutMs = timeout;
+          saveConfigPreservingClaudeCode(running);
+          expect(disk()).toMatchObject({ connectTimeoutMs: timeout, ...outside });
+        }
+      } finally { quiet.mockRestore(); }
     });
 
-    test("never stops state the server writes by itself", () => {
-      const document = { ...everyBlock(), codexQuotaActivationHolds: { acct: { weekly: 5, futureField: 1 } } } as Json;
-      document.providers.custom.initialModelSelection.futureField = 1;
-      write(document);
-      const config = loadConfig();
-      config.codexQuotaActivationHolds = { acct: { weekly: 6 } };
-      config.providers.custom!.initialModelSelection = { version: 1, registrationId: "7f9d0c3e-3b1a-4c55-9b7e-0d3a5a1f2b3c", status: "all-off" };
-      saveConfig(config);
-      expect(disk().codexQuotaActivationHolds).toEqual({ acct: { weekly: 6, futureField: 1 } });
-      expect(disk().providers.custom.initialModelSelection).toMatchObject({ status: "all-off", futureField: 1 });
+    test("is still told apart after the server adopted a provider row from the file", () => {
+      const quiet = spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const document = everyBlock();
+        write(document);
+        const live = loadConfig();
+        armClaudeCodeBaseline(live);
+        live.workflowBudget = { maxConcurrentChildren: 3 };
+        adoptPersistedProviderIntoLiveConfig(live, "custom", loadConfig().providers.custom!);
+        document.workflowBudget.futureField = 1;
+        document.providers.custom.requestPacing.futureField = 1;
+        write(document);
+        expect(refusal(() => saveConfigPreservingClaudeCode(live)).path).toEqual(["workflowBudget"]);
+        live.connectTimeoutMs = 1234;
+        saveConfigPreservingClaudeCode(live);
+        expect(disk()).toMatchObject({ connectTimeoutMs: 1234, workflowBudget: document.workflowBudget });
+      } finally { quiet.mockRestore(); }
+    });
+
+    test("never stops state the server writes by itself, which replaces the old one", () => {
+      const quiet = spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const document = { ...everyBlock(), codexQuotaActivationHolds: { acct: { weekly: 5, futureField: 1 } } } as Json;
+        document.providers.custom.initialModelSelection.futureField = 1;
+        document.codexAccountPauseState.acct.details.futureField = 1;
+        write(document);
+        const live = loadConfig();
+        armClaudeCodeBaseline(live);
+        live.connectTimeoutMs = 1234;
+        saveConfigPreservingClaudeCode(live);
+        expect(disk().codexAccountPauseState).toEqual(document.codexAccountPauseState);
+        // A resume writes a new revision without details, and an automatic pause after it writes new ones.
+        const paused = { revision: "r3", details: { reason: "oauth_organization_disabled", pausedAt: 9 } } as never;
+        for (const state of [{ revision: "r2" }, paused]) {
+          live.codexAccountPauseState = { ...live.codexAccountPauseState, acct: state };
+          saveConfigPreservingClaudeCode(live);
+          expect(disk().codexAccountPauseState).toEqual({ acct: state });
+        }
+        write(document);
+        expect(mutatePersistedConfig(fresh => {
+          fresh.codexAccountPauseState = { ...fresh.codexAccountPauseState, acct: paused };
+          fresh.codexQuotaActivationHolds = { acct: { weekly: 6 } };
+          fresh.providers.custom!.initialModelSelection = { version: 1, registrationId: "7f9d0c3e-3b1a-4c55-9b7e-0d3a5a1f2b3c", status: "all-off" };
+          return { changed: true, value: null };
+        }).status).toBe("committed");
+        expect(loadConfig()).toMatchObject({ codexAccountPauseState: { acct: paused }, codexQuotaActivationHolds: { acct: { weekly: 6 } } });
+        expect(loadConfig().providers.custom!.initialModelSelection!.status).toBe("all-off");
+      } finally { quiet.mockRestore(); }
     });
   });
 
@@ -634,6 +699,29 @@ describe("ocx config", () => {
     await run("set", "workflowBudget", '{"maxConcurrentChildren":4}');
     expect(loadConfig().workflowBudget).toEqual({ maxConcurrentChildren: 4 });
   });
+});
+
+test("ocx config unset beside an unreadable combo removes only a block that reads as unset", async () => {
+  const quiet = (["log", "warn", "error"] as const).map(method => spyOn(console, method).mockImplementation(() => {}));
+  try {
+    const document = everyBlock();
+    document.combos = { later: { strategy: "future-strategy", targets: [{ provider: "openai", model: "a" }] } };
+    document.providers.custom.requestPacing.futureField = 1;
+    document.workflowBudget.futureField = 1;
+    write(document);
+    const bytes = readFileSync(getConfigPath());
+    expect(await handleConfigCommand(["unset", "providers"])).not.toBe(0);
+    expect(readFileSync(getConfigPath()).equals(bytes)).toBe(true);
+    expect(await handleConfigCommand(["unset", "workflowBudget"])).toBe(0);
+    expect(disk()).not.toHaveProperty("workflowBudget");
+    expect(disk().providers).toEqual(document.providers);
+    expect(disk().combos).toEqual(document.combos);
+    // The client link and the runtime role go together, which is what disconnect does.
+    write({ ...getDefaultConfig(), runtimeRole: "client", client: { serverUrl: 5, futureField: 1 }, combos: document.combos });
+    const client = readFileSync(getConfigPath());
+    expect(await handleConfigCommand(["unset", "client"])).not.toBe(0);
+    expect(readFileSync(getConfigPath()).equals(client)).toBe(true);
+  } finally { for (const spy of quiet) spy.mockRestore(); }
 });
 
 describe("lists", () => {

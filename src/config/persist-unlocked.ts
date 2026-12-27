@@ -15,6 +15,9 @@ import { configDiagnosticsFromRaw } from "./diagnostics";
 import { assertConfigNotNewer } from "./newer-version";
 import { knownConfigBlock, restoreUnknownConfigFields, type ConfigWriterIntent } from "./unknown-config-fields";
 
+export const readQuietly = (document: object): ReturnType<typeof configDiagnosticsFromRaw> =>
+  configDiagnosticsFromRaw(JSON.stringify(document), { warn: () => {} });
+
 /** The requested bytes are current; callers must not roll back only live state. */
 export class ConfigWritePublishedError extends Error {
   constructor(cause: unknown) {
@@ -93,7 +96,7 @@ function failClosedClientPersistenceError(
  * build does not know.
  */
 export function persistConfigUnlocked(
-  config: OcxConfig, { deleted = pendingConfigDeletionKeys(config), held, baseline }: ConfigWriterIntent = {},
+  config: OcxConfig, { deleted = pendingConfigDeletionKeys(config), held, editsChecked }: ConfigWriterIntent = {},
 ): boolean {
   const pinError = configReasoningPinsConfigError(config);
   if (pinError) throw new Error(pinError);
@@ -115,7 +118,7 @@ export function persistConfigUnlocked(
   const beforeFingerprints = snapshotAutoPauseFingerprints(rawBeforeWrite ?? {});
   // Only the file gets the fields this build does not know. Runtime registries keep the typed view.
   const document = restoreUnknownConfigFields(rawBeforeWrite, persisted, {
-    deleted, held, baseline, read: document => configDiagnosticsFromRaw(JSON.stringify(document), { warn: () => {} }),
+    deleted, held, editsChecked, read: readQuietly,
   });
   const bytes = JSON.stringify(document, null, 2) + "\n";
   let unchanged = false;

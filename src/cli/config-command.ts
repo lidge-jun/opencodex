@@ -262,6 +262,15 @@ function requireDedicatedPlaintextTransition(current: OcxConfig, candidate: OcxC
   }
 }
 
+/**
+ * A block with a field this build does not know that reads as unset although it is in the file. The
+ * client link is left to `ocx disconnect`, because it only goes together with the runtime role.
+ */
+function isUnreadableConfigBlock(config: OcxConfig, block: string): boolean {
+  return block !== "client" && config[block as keyof OcxConfig] === undefined
+    && configBlocksWithUnknownFields(readRawConfigJson() ?? {}).includes(block);
+}
+
 /** The saved config for display or export. A later build's file has no reading here, only a reason. */
 function readReadableConfigDiagnostics(options: { passive?: boolean } = {}): ReturnType<typeof readConfigDiagnostics> {
   const diagnostics = readConfigDiagnostics(options);
@@ -329,13 +338,13 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       // state, so the operation is applied to what is actually there at commit time.
       let savedValue: unknown = null;
       const { salvaged } = readReadableConfigDiagnostics({ passive: true });
-      const [unsetBlock, ...unsetRest] = pathSegments(path);
+      const [block, ...rest] = pathSegments(path);
       // An unreadable combo beside it makes the file invalid for a mutation, but not for this removal.
-      const removesUnreadable = action === "unset" && unsetRest.length === 0 && salvaged !== undefined
-        && configBlocksWithUnknownFields(readRawConfigJson() ?? {}).includes(unsetBlock!);
-      const outcome = await withConfigDirHardeningSettled(getConfigDir(), () => removesUnreadable ? withConfigMutationLockSync(() => {
+      const removesBlock = action === "unset" && rest.length === 0 && salvaged !== undefined && isUnreadableConfigBlock(loadConfig(), block!);
+      const outcome = await withConfigDirHardeningSettled(getConfigDir(), () => removesBlock ? withConfigMutationLockSync(() => {
         const current = loadConfig();
-        deleteConfigTopLevelKey(current, unsetBlock as keyof OcxConfig);
+        if (!isUnreadableConfigBlock(current, block!)) return { status: "unavailable" as const, reason: "conflict" as const };
+        deleteConfigTopLevelKey(current, block as keyof OcxConfig);
         saveConfig(current);
         return { status: "committed" as const, value: undefined };
       }) : mutatePersistedConfig(fresh => {
@@ -343,8 +352,7 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
         // itself and would report every no-op as a change, bumping the generation.
         const before = JSON.stringify(fresh);
         // A block with a field this build does not know reads as unset, but it is in the file.
-        const [block, ...rest] = pathSegments(path);
-        if (fresh[block as keyof OcxConfig] === undefined && configBlocksWithUnknownFields(readRawConfigJson() ?? {}).includes(block!)) {
+        if (isUnreadableConfigBlock(fresh, block!)) {
           if (action !== "unset" || rest.length > 0) throw new ConfigUnreadableBlockError([block!]);
           deleteConfigTopLevelKey(fresh, block as keyof OcxConfig);
           return { changed: true, value: undefined };

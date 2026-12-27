@@ -25,13 +25,15 @@ key list, from `.strict()`, from zod's default strip mode, or from a hand-writte
   read it keeps the file's own content. In a block the writer changed, the unknown fields are added to
   the new value. Runtime registries receive the typed config without those fields.
 - **Edit of an unreadable block.** A new value for a block that reads as unset, or as a substitute like
-  `protocols`, would be merged with the unknown fields and lost at the next load. The save throws
-  `ConfigUnreadableBlockError` before anything is written. A value equal to what the writer last loaded or
-  saved is no edit, so a change made to the file by someone else never stops a running server. A live save
-  takes a refused edit back out of memory so that later saves work. `src/config/write-refusal.ts` names the
-  refusals: the management API answers them with 409, and an account selection stays in memory. State the
-  server writes by itself is exempt: `codexAccountPauseState`,
-  `codexQuotaActivationHolds` and a provider's `initialModelSelection`.
+  `protocols`, would be merged with the unknown fields and lost at the next load. So `assertReadableEdits`
+  throws `ConfigUnreadableBlockError` before anything is written, unless the value is what this build reads
+  there. A live save checks only the blocks its caller set, before the merge with the file: the caller put a
+  new object there or changed the old one. A change someone else made to the file therefore never stops a
+  running server. A refused edit is taken back out of memory. `src/config/write-refusal.ts` names the
+  refusals: the management API answers them with 409, and an account selection stays in memory.
+- **Server state.** `codexAccountPauseState`, `codexQuotaActivationHolds` and a provider's
+  `initialModelSelection` are written by the server itself. Untouched, they keep their unknown fields. A
+  changed record replaces the old one as a whole, because those fields described the old state.
 - **Deletion.** A key the build could see and the candidate lacks was deleted, and stays deleted along
   with its unknown children. A block returns only when this build's own reading of the file lacks it, or
   when it was added to the file after a running server armed its baseline. It does not return when this
