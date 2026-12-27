@@ -28,6 +28,8 @@ export interface ProvidersConfig {
     discovery?: import("../models-groups").ProviderDiscoverySummary;
     note?: string;
     codexAccountMode?: "direct" | "pool";
+    restrictToLocalInteractive?: boolean;
+    quotaPolling?: boolean;
     xaiResponsesOptInState?: boolean | "mixed";
   }>;
 }

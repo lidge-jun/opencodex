@@ -1208,7 +1208,7 @@ turns on the same live WebSocket can reuse the retained CLI process:
 
 In an interactive Codex chat, Gemini can request tools advertised by that chat, including project tools and connected apps. Codex executes the call with its usual approvals and returns the result in the same chat. Inline attachments and images returned by tools such as `view_image` require image input in both the selected Codex model entry and the ACP session.
 
-The quota dashboard shows the 5-hour and weekly quota left on the selected Antigravity CLI account, and **Accounts** shows it for each account. OpenCodex reads it with the CLI's own `agy usage --json` command, which sends no model turn. This requires `agy` 1.5.20 or later; update an older CLI with `agy update`. A reading is renewed at most once a minute while the dashboard needs it. Set `"quotaPolling": false` on the provider row to read it only when you choose **Refresh**.
+The quota dashboard shows the 5-hour and weekly quota left on the selected Antigravity CLI account, and **Accounts** shows it for each account. OpenCodex reads it with the CLI's own `agy usage --json` command, which sends no model turn. This requires `agy` 1.5.20 or later; update an older CLI with `agy update`. A reading is renewed at most once a minute while the dashboard needs it. To read it only when you choose **Refresh**, turn off **Check account quota automatically** in the provider settings, or set `"quotaPolling": false` on the provider row.
 
 Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep and 10,000 JSON values. A call that exceeds a limit ends the current turn with `agy_acp_protocol`.
 
@@ -1261,7 +1261,8 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   **Warning:** every client the proxy admits, including hub links and holders of a proxy API key, can spend the quota on
   your Google account. This setting does not change Google's terms. Keep the provider to one person's own clients, and do
   not use it to share, pool or resell an entitlement across users.
-- **Restrict it to local, interactive turns:** set `restrictToLocalInteractive` on the provider row:
+- **Restrict it to local, interactive turns:** turn on **Allow only local, interactive requests** in the provider settings, or
+  set `restrictToLocalInteractive` on the provider row:
 
   ```json
   {

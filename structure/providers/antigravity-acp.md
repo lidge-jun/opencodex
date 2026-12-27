@@ -123,7 +123,16 @@ quota row keep using the selected account.
 
 `GET /api/antigravity-acp/accounts` adds `strategy`, the accounts in `current` use and each account's `cooldownUntil`.
 
-Tests: `tests/providers/provider-account-pool-selector.test.ts` with `tests/fixtures/acp-parity/account-pool-cases.json`,
+## Dashboard
+
+`gui/src/components/provider-workspace/AgyAccounts.tsx` is the provider's Accounts tab, in the current and the classic
+dashboard. `agy-account-view.ts` beside it derives each card's state from that response. A signed-out or not eligible account
+wins over a cooldown, and an account without a reading, or with no quota left in any model group, is never shown as active. **Use this account** is hidden for an account
+that cannot serve, and while the strategy lets each conversation choose. **Refresh** sends `?refresh=1`. The strategy and the two
+switches in `AgyProviderSettings.tsx` (`restrictToLocalInteractive`, `quotaPolling`) are saved by `PATCH /api/providers` as
+one field each, outside the settings draft.
+
+Tests: `gui/tests/agy-accounts-panel.test.tsx`, `tests/providers/provider-account-pool-selector.test.ts` with `tests/fixtures/acp-parity/account-pool-cases.json`,
 `tests/adapters/agy-acp-account-pool.test.ts`, `tests/adapters/agy-acp-usage.test.ts` with `tests/fixtures/acp-parity/agy-usage-cases.json`,
 `tests/providers/provider-agy-acp-quota.test.ts`, `tests/adapters/agy-acp-policy.test.ts`, `tests/config/agy-acp-config.test.ts`,
 `tests/routing/agy-acp-routing-policy.test.ts`, `tests/server/agy-account-quota-route.test.ts`,
