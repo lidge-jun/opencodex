@@ -166,9 +166,10 @@ export function schedulePersistAccountQuotas(): void {
       if (turn !== persistTurn) return;
       const content = await snapshot();
       if (content === null) return;
-      await atomicWriteFileAsync(path, content);
-      // A full clear during the write had already removed the file; do not bring its rows back.
-      if (generation !== persistGeneration) unlinkSync(path);
+      // A full clear during the write has already removed the file; do not bring its rows back.
+      await atomicWriteFileAsync(path, content, undefined, { validateBeforeRename: () => {
+        if (generation !== persistGeneration) throw new Error("quota cache cleared during its save");
+      } });
     }).catch(() => {
       // Best-effort persistence only.
     }));

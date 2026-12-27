@@ -419,7 +419,15 @@ describe("Codex quota snapshot writes on Windows", () => {
     await until(() => writes.size === 1);
     clearAccountQuota();
     child.resolve();
+    // A reader between publishing and a later removal would load the old rows again, so look after every microtask.
+    let published = false;
+    for (let tick = 0; tick < 2_000; tick += 1) {
+      await Promise.resolve();
+      published ||= existsSync(join(home, FILE));
+    }
     await settleQuotaPersistenceForTests();
+    expect(published).toBe(false);
+    expect(readdirSync(home).filter(name => name.endsWith(".tmp"))).toEqual([]);
     expect(existsSync(join(home, FILE))).toBe(false);
     expect(getAccountQuota("pool-a")).toBeNull();
   });
