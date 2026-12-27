@@ -300,9 +300,10 @@ describe("antigravity-acp configuration", () => {
     expect([...selectorCandidateProviders(config({ defaultProvider: "antigravity-acp" }) as never, "mystery-model")]).toEqual(["antigravity-acp"]);
   });
 
-  test("allows ACP subagent defaults while refusing auto compaction and allowing manual compaction", () => {
+  test("requires opt-in for ACP managed subagent defaults while refusing auto compaction and allowing manual compaction", () => {
     const model = "antigravity-acp/gemini-3.8-flash";
-    expect(validateConfigCandidate(config({ injectionModel: model, syncCodexSubagentDefaults: true })).ok).toBe(true);
+    expect(messages(validateConfigCandidate(config({ injectionModel: model, syncCodexSubagentDefaults: true })))).toContain("managed subagent default");
+    expect(validateConfigCandidate(config({ injectionModel: model, syncCodexSubagentDefaults: true, agyDelegation: { enabled: true } })).ok).toBe(true);
     expect(validateConfigCandidate(config({ injectionModel: model, syncCodexSubagentDefaults: false })).ok).toBe(true);
     expect(validateConfigCandidate(config({ injectionModel: "google/gemini-4-argon", syncCodexSubagentDefaults: true })).ok).toBe(true);
     expect(messages(validateConfigCandidate(config({ compactionRouting: { model, triggers: ["manual", "auto"] } })))).toContain("compactionRouting.model");
@@ -320,6 +321,7 @@ describe("antigravity-acp configuration", () => {
       const model = "antigravity-acp/gemini-3.8-flash";
       const raw = config({
         injectionModel: model, injectionEffort: "high", syncCodexSubagentDefaults: true,
+        agyDelegation: { enabled: true },
         compactionRouting: { model, triggers: ["auto", "manual"], reasoningEffort: "medium" },
       });
       const original = JSON.stringify(raw);
