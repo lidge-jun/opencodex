@@ -114,12 +114,15 @@ function heldDeadlines() {
 }
 
 const XAI_TOKEN_URL = "https://auth.x.ai/oauth2/token";
+const XAI_VENDOR = {
+  tokenUrl: XAI_TOKEN_URL,
+  success: { access_token: "fresh", refresh_token: "rt-rotated", expires_in: 3600 },
+  sentToken: (request: FakeIdpRequest) => new URLSearchParams(request.body).get("refresh_token"),
+};
 const VENDORS = {
-  xai: {
-    tokenUrl: XAI_TOKEN_URL,
-    success: { access_token: "fresh", refresh_token: "rt-rotated", expires_in: 3600 },
-    sentToken: (request: FakeIdpRequest) => new URLSearchParams(request.body).get("refresh_token"),
-  },
+  xai: XAI_VENDOR,
+  // Same token endpoint, separate refresh code.
+  "grok-legacy-oauth": XAI_VENDOR,
   cursor: {
     tokenUrl: "https://api2.cursor.sh/auth/exchange_user_api_key",
     success: { accessToken: "fresh", refreshToken: "rt-rotated" },
@@ -127,7 +130,7 @@ const VENDORS = {
   },
 };
 
-for (const provider of ["xai", "cursor"] as const) {
+for (const provider of ["xai", "grok-legacy-oauth", "cursor"] as const) {
   const vendor = VENDORS[provider];
 
   /** Token requests receive `replies` in order; anything after the list succeeds. */
@@ -135,7 +138,11 @@ for (const provider of ["xai", "cursor"] as const) {
     const id = await seedExpired(provider, "rt-old");
     idp = await startFakeIdp(request => {
       if (request.url === XAI_OAUTH_DISCOVERY_URL) {
-        return { status: 200, json: { authorization_endpoint: "https://auth.x.ai/oauth2/authorize", token_endpoint: XAI_TOKEN_URL } };
+        return { status: 200, json: {
+          authorization_endpoint: "https://auth.x.ai/oauth2/authorize",
+          token_endpoint: XAI_TOKEN_URL,
+          device_authorization_endpoint: "https://auth.x.ai/oauth2/device/authorize",
+        } };
       }
       const reply = replies.shift() ?? { status: 200, json: vendor.success };
       return typeof reply === "function" ? reply() : reply;

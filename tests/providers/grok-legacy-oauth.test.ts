@@ -229,14 +229,14 @@ describe("grok-legacy-oauth RFC 8628 Device Flow acquisition and refresh", () =>
     expect(pollCalls).toBe(1);
   });
 
-  test("refreshes token with fallback refresh token, retries transient 503, and classifies invalid_grant as needs_login", async () => {
+  test("refreshes token with fallback refresh token, retries a 429, and classifies invalid_grant as needs_login", async () => {
     const accessToken = makeSyntheticJwt({ sub: "usr-ref-1" });
     let tokenCalls = 0;
     const retryFetch = (async (input: string | URL | Request) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (url === GROK_LEGACY_OAUTH_DISCOVERY_URL) return jsonResponse(DISCOVERY_PAYLOAD);
       tokenCalls++;
-      if (tokenCalls === 1) return jsonResponse({ error: "server_error" }, 503, { "Retry-After": "1" });
+      if (tokenCalls === 1) return jsonResponse({}, 429, { "Retry-After": "1" });
       return jsonResponse({ access_token: accessToken, expires_in: 3600 });
     }) as typeof globalThis.fetch;
 

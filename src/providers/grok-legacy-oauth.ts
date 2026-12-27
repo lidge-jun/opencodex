@@ -568,9 +568,13 @@ function jitterDelay(attempt: number, random: () => number): number {
 }
 
 /**
- * Refresh a legacy xAI OAuth token against `https://auth.x.ai` with bounded transient retries
- * (429/5xx), strict `redirect: "error"`, terminal `needs_login` classification, and fallback
- * refresh-token retention when the issuer omits a rotated refresh token.
+ * Refresh a legacy xAI OAuth token against `https://auth.x.ai` with strict `redirect: "error"`,
+ * terminal `needs_login` classification, and fallback refresh-token retention when the issuer omits
+ * a rotated refresh token.
+ *
+ * Only HTTP 429 is retried, a bounded number of times: it refuses the request before any rotation.
+ * After a lost connection, an unreadable response or a 5xx, xAI may already have rotated the token,
+ * and sending the old one again can revoke the grant. The refresh ends and a later one may try again.
  */
 export async function refreshGrokLegacyOAuthToken(
   refreshToken: string,
@@ -586,9 +590,8 @@ export async function refreshGrokLegacyOAuthToken(
   const maxAttempts = deps.maxAttempts ?? 3;
 
   const endpoints = await discoverGrokLegacyOAuthEndpoints({ fetch: fetchFn, signal: deps.signal });
-  let lastError: unknown;
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  for (let attempt = 1; ; attempt++) {
     let response: Response;
     try {
       response = await fetchFn(endpoints.tokenEndpoint, {
@@ -610,7 +613,7 @@ export async function refreshGrokLegacyOAuthToken(
       if (isRedirectRefusal(error)) throw new GrokLegacyOAuthRedirectError();
       const name = (error as { name?: string } | undefined)?.name;
       if (name === "AbortError" || name === "TimeoutError") throw error;
-      lastError = new GrokLegacyOAuthError(
+      throw new GrokLegacyOAuthError(
         "provider_unreachable",
         "xAI token refresh failed: network error",
         undefined,
@@ -618,9 +621,6 @@ export async function refreshGrokLegacyOAuthToken(
         undefined,
         { cause: error },
       );
-      if (attempt === maxAttempts) throw lastError;
-      await sleepAbortable(jitterDelay(attempt, random), sleep, deps.signal);
-      continue;
     }
 
     if (response.ok) {
@@ -632,18 +632,13 @@ export async function refreshGrokLegacyOAuthToken(
     }
 
     const err = await readOAuthError(response, now());
-    lastError = err;
-    const retryable = response.status === 429 || response.status >= 500;
-    if (!retryable || attempt === maxAttempts || deps.signal?.aborted) {
-      throw err;
-    }
+    if (response.status !== 429 || attempt >= maxAttempts || deps.signal?.aborted) throw err;
     const waitMs = err.retryAfterMs !== undefined
       ? (err.retryAfterMs <= RETRY_AFTER_MAX_DELAY_MS ? err.retryAfterMs : undefined)
       : jitterDelay(attempt, random);
     if (waitMs === undefined) throw err;
     await sleepAbortable(waitMs, sleep, deps.signal);
   }
-  throw lastError;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
