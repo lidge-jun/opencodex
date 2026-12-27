@@ -1,5 +1,6 @@
 /** Pure validation at the two boundaries of a client-executed function call. */
 import { createHash, randomBytes } from "node:crypto";
+import { DECLARABLE_HOSTED_TOOL_TYPES } from "../../responses/hosted-tool-policy";
 import type { OcxParsedRequest, OcxToolResultMessage } from "../../types";
 import { toolRestrictsCallers } from "../../types/tools";
 import { canonicalToolsDigest } from "../acp-core/session-keys";
@@ -8,9 +9,10 @@ import { codexTurnDeclaresTools, CODEX_TOOLS_REFUSAL } from "./raw-media";
 import { CodexAppServerInputError, nativeImage, MAX_CODEX_IMAGES, MAX_CODEX_TOTAL_MEDIA_BYTES } from "./media";
 
 const RESERVED = new Set([
-  "shell", "local_shell", "shell_command", "exec", "exec_command", "write_stdin", "apply_patch",
-  "view_image", "web_search", "web_search_preview", "image_generation", "computer", "computer_use",
-  "browser", "browser_use", "code_interpreter", "file_search", "tool_search", "parallel", "multi_tool_use",
+  ...DECLARABLE_HOSTED_TOOL_TYPES,
+  "shell", "shell_command", "exec", "exec_command", "write_stdin", "apply_patch",
+  "view_image", "computer",
+  "browser", "browser_use", "parallel", "multi_tool_use",
   "request_user_input", "request_permissions", "update_plan", "spawn_agent", "send_input", "resume_agent",
   "wait", "wait_agent", "close_agent", "list_agents", "send_message", "interrupt_agent", "sleep",
   "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource", "get_goal", "create_goal", "update_goal",
@@ -49,7 +51,7 @@ function resultsFor(messages: OcxToolResultMessage[]): DynamicTools["results"] {
   let bytes = 0;
   for (const message of messages) {
     const id = message.toolCallId;
-    if (!/^ocx_cas_[a-f0-9]{32}$/.test(id) || results.has(id) || message.containsEncryptedContent) unsupported();
+    if (typeof id !== "string" || !/^ocx_cas_[a-f0-9]{32}$/.test(id) || results.has(id) || message.containsEncryptedContent) unsupported();
     const parts = typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;
     const contentItems = parts.map((part): ContentItem => {
       if (part.type === "text") return { type: "inputText", text: part.text };
@@ -75,7 +77,7 @@ export function dynamicToolsFor(parsed: OcxParsedRequest): DynamicTools | undefi
   let first = messages.length;
   while (first && messages[first - 1]!.role === "toolResult") first--;
   const tail = messages.slice(first) as OcxToolResultMessage[];
-  const hasIssuedId = tail.some(message => message.toolCallId?.startsWith("ocx_cas_"));
+  const hasIssuedId = tail.some(message => typeof message.toolCallId === "string" && message.toolCallId.startsWith("ocx_cas_"));
   const body = parsed._rawBody;
   if (!hasIssuedId && (parsed.options.toolChoice === "none" || (!tools.length && !codexTurnDeclaresTools(body)))) return;
   const owner = parsed._acpResumeOwner;

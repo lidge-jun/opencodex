@@ -32687,7 +32687,9 @@
 # codex-app-server client disconnects while the response is held
 4	`an abort during ${method} leaves no child and no workspace`
 # codex-app-server dynamic tools
+1	a delayed pipe failure cannot promote a queued call or commit a success heartbeat
 1	a failed result write closes the claim with 502 and cannot be replayed
+1	a non-retrying error terminates only its own turn during streaming or parking
 1	admits an owned function catalog and refuses missing or revoked ownership
 1	admits reentrant stdout while claiming, then routes active stdout to the next response
 1	bounds late calls at 32 and closes on overflow
@@ -32696,6 +32698,10 @@
 1	disconnect during initial emission or after claim interrupts and closes custody
 1	exact batch and D8 binding survive mismatches and allow just one racing claim
 1	global cap refuses a seventeenth park without eviction and shutdown awaits all reaps
+1	late calls during translation stay private until the delivered batch is claimed
+1	missing turn ids cannot contribute text, reasoning, completed items or usage
+1	only delivered batches use park capacity and simultaneous delivery overflow interrupts the last turn
+1	owner revocation interrupts a parked turn and a claimed turn without another request
 1	promotes queued calls before buffered completion and reparks for a second resume
 1	requires explicit CLI isolation before turn/start, including on an older CLI
 1	restarts the 150 second timer after promotion and ignores the old response signal

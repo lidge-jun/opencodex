@@ -304,7 +304,7 @@ function finiteNonNeg(value: unknown): number | undefined {
 /** Extract `OcxUsage` from a `thread/tokenUsage/updated` notification payload. */
 export function parseTokenUsageNotification(params: unknown, threadId: string, turnId?: string): OcxUsage | undefined {
   if (!isRecord(params) || params.threadId !== threadId) return undefined;
-  if (turnId && typeof params.turnId === "string" && params.turnId !== turnId) return undefined;
+  if (turnId && params.turnId !== turnId) return undefined;
   const tokenUsage = isRecord(params.tokenUsage) ? params.tokenUsage : undefined;
   const bucket = isRecord(tokenUsage?.last) ? tokenUsage.last : isRecord(tokenUsage?.total) ? tokenUsage.total : undefined;
   if (!bucket) return undefined;
@@ -331,7 +331,7 @@ export function mapNotificationToAdapterEvent(
   turnId?: string,
 ): AdapterEvent | undefined {
   if (!isRecord(params) || params.threadId !== threadId) return undefined;
-  if (turnId && typeof params.turnId === "string" && params.turnId !== turnId) return undefined;
+  if (turnId && params.turnId !== turnId) return undefined;
   const delta = typeof params.delta === "string" ? params.delta : "";
   if (!delta) return undefined;
 
@@ -354,7 +354,7 @@ export function parseCompletedAgentMessage(
   turnId?: string,
 ): { itemId?: string; text: string } | undefined {
   if (!isRecord(params) || params.threadId !== threadId) return undefined;
-  if (turnId && typeof params.turnId === "string" && params.turnId !== turnId) return undefined;
+  if (turnId && params.turnId !== turnId) return undefined;
   const item = params.item;
   if (!isRecord(item) || item.type !== "agentMessage" || item.phase === "commentary") return undefined;
   if (typeof item.text !== "string" || !item.text) return undefined;

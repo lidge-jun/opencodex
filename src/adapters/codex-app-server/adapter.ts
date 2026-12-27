@@ -262,6 +262,10 @@ export function createCodexAppServerAdapter(
     const acceptTurn = (result: Record<string, unknown>): void => {
       const turn = isRecord(result) && isRecord(result.turn) ? result.turn : undefined;
       if (accepted || settled || cancelling || typeof turn?.id !== "string" || !turn.id) return;
+      if (turnId && turnId !== turn.id) {
+        finish({ event: codexAppServerFailure("codex_app_server_protocol", "inconsistent turn id") });
+        return;
+      }
       accepted = true;
       turnId = turn.id;
       // A response held for a start failure can be committed now.
@@ -314,6 +318,8 @@ export function createCodexAppServerAdapter(
           if (cancelling) sendInterrupt();
         }
       }
+      // Output cannot be attributed until either a notification or turn/start identifies the turn.
+      if (!turnId && method !== "turn/completed") return;
       const event = readOutput(method, params, threadId, turnId);
       if (!event) return;
       if (event.type === "done" || event.type === "error") {

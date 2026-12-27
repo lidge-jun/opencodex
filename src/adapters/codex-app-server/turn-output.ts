@@ -82,6 +82,10 @@ export function createTurnOutput() {
   const streamedItems = new Set<string>();
   let streamedWithoutItemId = false;
   return (method: string, params: unknown, threadId: string, turnId?: string): AdapterEvent | undefined => {
+    if (method === "error" && isRecord(params) && params.threadId === threadId && turnId
+      && params.turnId === turnId && params.willRetry === false) {
+      return codexAppServerFailure(classifyTurnError(params.error));
+    }
     if (method === "thread/tokenUsage/updated") {
       const usage = parseTokenUsageNotification(params, threadId, turnId);
       if (usage) lastUsage = usage;

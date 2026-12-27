@@ -106,7 +106,6 @@ function peer(initial: unknown[] = [call(1)], isolation: unknown = true) {
   };
 }
 
-
 const tool = { name: "lookup", description: "Look up a record", parameters: { type: "object", properties: {} } };
 function request(lifetime: AbortController, ids: string[] = []): OcxParsedRequest {
   return {
@@ -147,7 +146,7 @@ describe("codex-app-server dynamic tools", () => {
   });
 
   test("checks every call before admission, keeps RPC ids private and rejects reserved declarations", async () => {
-    for (const name of ["", "bad.name", "mcpThing", "MCP__x", "exec_command", "apply_patch", "x".repeat(129)]) {
+    for (const name of ["", "bad.name", "mcpThing", "MCP__x", "exec_command", "apply_patch", "image_gen", "computer_use_preview", "video_read", "x_search", "x".repeat(129)]) {
       const parsed = request(lifetime);
       parsed.context.tools = [{ ...tool, name }];
       expect(() => buildCodexTurnPlan(parsed)).toThrow();
@@ -251,6 +250,22 @@ describe("codex-app-server dynamic tools", () => {
     ] } }]);
   });
 
+  test("a non-retrying error terminates only its own turn during streaming or parking", async () => {
+    const failure = (turnId: string, willRetry: boolean) => ({
+      method: "error", params: { threadId: "thread", turnId, willRetry, error: { message: "private detail" } },
+    });
+    const active = peer([failure("turn", false)]);
+    expect(await active.run()).toMatchObject([{ type: "error", status: 502, code: "codex_app_server_protocol" }]);
+    const child = peer([failure("turn", true), failure("other", false), call(1)]);
+    const ids = idsOf(await child.run());
+    expect(ids).toHaveLength(1);
+    child.send(failure("turn", false));
+    const events = await child.run(request(lifetime, ids));
+    expect(events).toMatchObject([{ type: "error", status: 502, code: "codex_app_server_protocol" }]);
+    expect(JSON.stringify(events)).not.toContain("private detail");
+    expect(readdirSync(spaces)).toEqual([]);
+  });
+
   test("a failed result write closes the claim with 502 and cannot be replayed", async () => {
     const child = peer([call(1), call(2)]);
     const parsed = request(lifetime, idsOf(await child.run()));
@@ -258,6 +273,18 @@ describe("codex-app-server dynamic tools", () => {
     expect(await child.run(parsed)).toMatchObject([{ type: "error", status: 502 }]);
     expect(child.results()).toHaveLength(1);
     refused(await child.run(parsed));
+    expect(readdirSync(spaces)).toEqual([]);
+  });
+
+  test("a delayed pipe failure cannot promote a queued call or commit a success heartbeat", async () => {
+    const child = peer();
+    const first = idsOf(await child.run());
+    child.send(call(2));
+    const observed: AdapterEvent[] = [];
+    child.stdin._write = (_chunk, _encoding, callback) => queueMicrotask(() => callback(new Error("pipe closed")));
+    const result = await child.run(request(lifetime, first), {}, event => observed.push(event));
+    expect(result).toMatchObject([{ type: "error", status: 502 }]);
+    expect(observed).toEqual(result);
     expect(readdirSync(spaces)).toEqual([]);
   });
 
@@ -291,6 +318,39 @@ describe("codex-app-server dynamic tools", () => {
     expect(readdirSync(spaces)).toEqual([]);
   });
 
+  test("owner revocation interrupts a parked turn and a claimed turn without another request", async () => {
+    for (const claiming of [false, true]) {
+      const controller = new AbortController();
+      const child = peer();
+      const ids = idsOf(await child.run(request(controller)));
+      const parsed = request(controller, ids);
+      const pending = claiming ? child.run(parsed) : undefined;
+      controller.abort();
+      expect(child.interrupts().map(frame => frame.params)).toEqual([{ threadId: "thread", turnId: "turn" }]);
+      await pending;
+      refused(await child.run(request(lifetime, ids)));
+      expect(child.results()).toHaveLength(claiming ? 1 : 0);
+    }
+  });
+
+  test("late calls during translation stay private until the delivered batch is claimed", async () => {
+    const child = peer();
+    const delivery = new CodexToolDelivery();
+    const ids = idsOf(await child.run(undefined, { onToolResponse: delivery.register }));
+    child.send(call(2));
+    const first = request(lifetime, ids);
+    refused(await child.run(first));
+    delivery.translated({ output: ids.map(call_id => ({ type: "function_call", call_id })) });
+    const body = delivery.track(new Response("tools").body!);
+    expect(await new Response(body).text()).toBe("tools");
+    const follow = idsOf(await child.run(first));
+    expect(follow).toHaveLength(1);
+    expect(follow[0]).not.toBe(ids[0]);
+    child.send(terminal());
+    expect(await child.run(request(lifetime, follow))).toEqual([{ type: "done" }]);
+    expect(child.results().map(frame => frame.id)).toEqual([1, 2]);
+  });
+
   test("restarts the 150 second timer after promotion and ignores the old response signal", async () => {
     jest.useFakeTimers();
     const child = peer();
@@ -318,6 +378,36 @@ describe("codex-app-server dynamic tools", () => {
     child.send(call(35));
     expect(child.results().at(-1)?.result).toEqual({ errorMessage: "turn_closed", success: false });
     refused(await child.run(request(lifetime, ids)));
+  });
+
+  test("missing turn ids cannot contribute text, reasoning, completed items or usage", async () => {
+    const child = peer();
+    const ids = idsOf(await child.run());
+    const pending = child.run(request(lifetime, ids));
+    for (const turnId of [undefined, null, "", "another"]) {
+      const params = {
+        threadId: "thread", turnId, delta: "wrong", item: { type: "agentMessage", text: "wrong" },
+        tokenUsage: { last: { inputTokens: 100, outputTokens: 200 } },
+      };
+      for (const method of ["item/agentMessage/delta", "item/reasoning/textDelta", "item/completed", "thread/tokenUsage/updated"]) {
+        child.send({ method, params });
+      }
+    }
+    child.send(terminal());
+    expect(await pending).toEqual([{ type: "done" }]);
+  });
+
+  test("only delivered batches use park capacity and simultaneous delivery overflow interrupts the last turn", async () => {
+    const children = Array.from({ length: 17 }, () => peer());
+    const receipts: ((ok: boolean) => void)[] = [];
+    for (const child of children) {
+      const events = await child.run(undefined, { onToolResponse: (_ids, finish) => { receipts.push(finish); } });
+      expect(idsOf(events)).toHaveLength(1);
+    }
+    expect(receipts).toHaveLength(17);
+    for (const receipt of receipts) receipt(true);
+    expect(children.slice(0, 16).every(child => child.interrupts().length === 0)).toBe(true);
+    expect(children[16]!.interrupts()).toHaveLength(1);
   });
 
   test("global cap refuses a seventeenth park without eviction and shutdown awaits all reaps", async () => {

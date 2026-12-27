@@ -15,7 +15,6 @@ import {
   type CodexUserInput,
 } from "./protocol";
 import { CODEX_INPUT_REFUSALS, codexTurnRawMediaRefusal } from "./raw-media";
-
 import { dynamicToolsFor, type DynamicTools } from "./dynamic-tools";
 import { nativeImage, nativeAudio, refuseInput, MAX_CODEX_IMAGES, MAX_CODEX_TOTAL_MEDIA_BYTES, type NativeMedia } from "./media";
 export {
@@ -27,6 +26,7 @@ type Segment = string | NativeMedia;
 
 /** UTF-8 text budget of one turn. History beyond it is dropped oldest first. */
 export const MAX_CODEX_PROMPT_BYTES = 180_000;
+
 /**
  * The thread id is assigned after the child starts, so the pre-spawn check measures the frame with
  * a placeholder this long and keeps a margin. The exact frame is measured again before it is written.

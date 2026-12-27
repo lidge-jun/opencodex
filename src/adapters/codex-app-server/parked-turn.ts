@@ -1,6 +1,7 @@
 /** Custody of a single accepted app-server turn across HTTP response boundaries. */
 import type { AdapterEvent } from "../../types";
 import type { IncomingMeta } from "../base";
+import { retainedEventCodeUnits } from "../run-turn-queue";
 import type { CodexAppServerClient } from "./client";
 import { admitToolCall, externalCallId, type DynamicTools, type PendingRpcCall } from "./dynamic-tools";
 import { MAX_APP_SERVER_FRAME_BYTES, type RpcId } from "./protocol";
@@ -30,7 +31,7 @@ type TurnEvent =
   | { type: "Output"; event: AdapterEvent }
   | { type: "Seal" | "ResponseDelivered" | "ResponseAbortedBeforeDelivery" | "ResumeAborted" | "Timeout"; response: Sink }
   | { type: "ResumeAttempt"; tools: DynamicTools; key: string; response: Sink }
-  | { type: "WritesComplete" | "OwnerAborted" | "ServerShutdown" }
+  | { type: "WriteFailed" | "WritesComplete" | "OwnerAborted" | "ServerShutdown" }
   | { type: "ParkTimeout"; generation: number };
 
 function binding(tools: DynamicTools, profileName: string): string {
@@ -47,8 +48,12 @@ function responseSink(incoming: IncomingMeta, emit: Emit) {
 export class CodexParkedTurnStore {
   private readonly turns = new Set<CodexTurn>();
 
-  reserve(turn: CodexTurn): boolean {
-    if (this.turns.size >= MAX_PARKED && !this.turns.has(turn)) return false;
+  get full(): boolean {
+    return this.turns.size >= MAX_PARKED;
+  }
+
+  park(turn: CodexTurn): boolean {
+    if (this.full) return false;
     this.turns.add(turn);
     return true;
   }
@@ -80,7 +85,11 @@ export class CodexTurn {
   private readonly declaredToolNames: Set<string>;
   private readonly surfacedCalls = new Map<string, PendingRpcCall>();
   private readonly queuedCalls = new Map<string, PendingRpcCall>();
+  private readonly pendingRpcIds = new Set<RpcId>();
+  private readonly pendingCallIds = new Set<string>();
   private bufferedTerminal?: { kind: "completed" | "error"; payload: Terminal };
+  private readonly claimOutput: AdapterEvent[] = [];
+  private claimOutputUnits = 0;
   private readonly turnEventQueue: TurnEvent[] = [];
   private dispatching = false;
   private active?: Sink;
@@ -164,6 +173,8 @@ export class CodexTurn {
       case "Seal": return this.seal(event.response);
       case "ResponseDelivered": {
         if (!event.response.sealed || !this.surfacedCalls.size) return;
+        // Concurrent deliveries compete for capacity here. Undelivered responses own no slot.
+        if (!parkedTurns.park(this)) return this.close(true);
         event.response.detach?.();
         this.active = undefined;
         this.state = "parked";
@@ -180,6 +191,7 @@ export class CodexTurn {
         if (this.state === "parked" && event.generation === this.generation) this.close(true);
         return;
       case "Timeout": return this.close(true, codexAppServerFailure("codex_app_server_timeout"));
+      case "WriteFailed": return this.close(true, protocolFailure());
       case "WritesComplete": return this.afterWrites();
       case "StdoutTerminal":
         if (this.state === "parked" || this.state === "claiming" || this.active?.sealed) {
@@ -189,26 +201,36 @@ export class CodexTurn {
         }
         return this.close(false, event.payload);
       case "Output":
-        if (this.active && !this.active.sealed && this.state !== "claiming") this.active.emit(event.event);
+        if (this.state === "claiming") {
+          // A fast peer may answer before the last stdin write callback. Preserve its deltas,
+          // but never commit the response until every result has cleared the pipe.
+          this.claimOutputUnits += retainedEventCodeUnits(event.event);
+          if (this.claimOutput.length >= 1_024 || this.claimOutputUnits > 1024 * 1024) return this.close(true, protocolFailure());
+          this.claimOutput.push(event.event);
+        } else if (this.active && !this.active.sealed) {
+          this.active.emit(event.event);
+        }
         return;
     }
   }
 
   private call(rpcId: RpcId, params: unknown): void {
     const call = admitToolCall(rpcId, params, this.threadId, this.turnId, this.declaredToolNames);
-    if (this.state === "closed" || !call || [this.surfacedCalls, this.queuedCalls].some(batch =>
-      [...batch.values()].some(other => other.rpcId === rpcId || other.callId === call.callId))) {
+    if (this.state === "closed" || !call || this.pendingRpcIds.has(rpcId) || this.pendingCallIds.has(call.callId)) {
       const errorMessage = this.state === "closed" ? "turn_closed" : "rejected_tool_call";
       if (!this.client.writeFrame({ id: rpcId, result: { errorMessage, success: false } })) this.close(true, protocolFailure());
       return;
     }
+    this.pendingRpcIds.add(rpcId);
+    this.pendingCallIds.add(call.callId);
     const id = externalCallId();
     if (this.state === "parked" || this.state === "claiming" || this.active?.sealed) {
       if (this.queuedCalls.size >= MAX_QUEUED) return this.close(true, protocolFailure());
       this.queuedCalls.set(id, call);
       return;
     }
-    if (!parkedTurns.reserve(this)) return this.close(true, protocolFailure());
+    // Refuse a known overflow before exposing a call the client cannot answer.
+    if (!this.surfacedCalls.size && parkedTurns.full) return this.close(true, protocolFailure());
     this.surface(id, call);
   }
 
@@ -251,18 +273,29 @@ export class CodexTurn {
       return;
     }
     this.state = "claiming";
+    parkedTurns.remove(this);
     clearTimeout(this.timer);
+    for (const call of this.surfacedCalls.values()) {
+      this.pendingCallIds.delete(call.callId);
+      this.pendingRpcIds.delete(call.rpcId);
+    }
     this.surfacedCalls.clear();
     this.bind(response);
+    let remaining = frames.length;
+    const written = (error?: Error | null) => {
+      if (error) this.dispatch({ type: "WriteFailed" });
+      else if (--remaining === 0) this.dispatch({ type: "WritesComplete" });
+    };
     for (const frame of frames) {
       if (response.signal?.aborted || this.ownerSignal.aborted) return this.close(true);
-      if (!this.client.writeFrame(frame)) return this.close(true, protocolFailure());
+      if (!this.client.writeFrame(frame, written)) return this.close(true, protocolFailure());
     }
-    this.dispatch({ type: "WritesComplete" });
   }
 
   private afterWrites(): void {
     this.state = "resuming";
+    this.claimOutputUnits = 0;
+    for (const event of this.claimOutput.splice(0)) this.active!.emit(event);
     if (this.queuedCalls.size) {
       const calls = [...this.queuedCalls];
       this.queuedCalls.clear();
@@ -270,7 +303,6 @@ export class CodexTurn {
     } else if (this.bufferedTerminal) {
       this.close(false, this.bufferedTerminal.payload);
     } else {
-      parkedTurns.remove(this);
       this.active!.emit({ type: "heartbeat", preflightReady: true });
     }
   }

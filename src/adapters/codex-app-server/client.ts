@@ -341,7 +341,7 @@ export class CodexAppServerClient {
     }
   }
 
-  writeFrame(frame: Record<string, unknown>): boolean {
+  writeFrame(frame: Record<string, unknown>, written?: (error?: Error | null) => void): boolean {
     if (this.closed) return false;
     const stdin = this.child.stdin;
     if (!stdin || stdin.destroyed || stdin.writableEnded) return false;
@@ -349,7 +349,7 @@ export class CodexAppServerClient {
     if (Buffer.byteLength(encoded, "utf8") > MAX_APP_SERVER_FRAME_BYTES) return false;
     try {
       // A false stream return means backpressure, not a failed write.
-      stdin.write(encoded);
+      stdin.write(encoded, written);
       return true;
     } catch {
       return false;

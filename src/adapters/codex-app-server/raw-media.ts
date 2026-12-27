@@ -99,6 +99,7 @@ export function codexTurnRawMediaRefusal(body: unknown, results?: ReadonlyMap<st
       // An `agent_message` reaches the model as a user turn. A bare block has no role to carry it.
       const user = item.role === "user" || item.type === "agent_message";
       const result = item.type === "function_call_output" && typeof item.call_id === "string" && results?.has(item.call_id);
+      if (result && typeof item.output !== "string" && !Array.isArray(item.output)) return CODEX_INPUT_REFUSALS.otherPart;
       if (result && Array.isArray(item.output)) {
         for (const part of item.output) {
           if (!isRec(part) || !(part.type === "input_image" && !part.file_id && RESPONSES_FORMAT.imageUrl(part)

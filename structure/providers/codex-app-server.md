@@ -118,12 +118,12 @@ and absent or false isolation confirmation produce 400 `unsupported_capability`.
 `src/adapters/codex-app-server/parked-turn.ts` serializes events for each accepted turn. A request
 must match the thread and turn, carry a nonempty call id, name a declared non-reserved function and
 have at most 256 KiB of JSON arguments. The client sees only `ocx_cas_` plus 16 random bytes in hex.
-The store reserves one of 16 slots before surfacing a batch.
+The store counts only delivered batches toward its global limit of 16 parked turns.
 `src/server/responses/codex-tool-delivery.ts` checks the translated call ids and confirms normal body
 EOF before the 150-second park begins. Cancellation before delivery interrupts the turn.
 
 Only the exact set of outstanding results can claim a parked turn once. The original RPCs receive
-`inputText` and validated inline `inputImage` parts. Up to 32 late calls wait separately and take
+`inputText` and validated inline `inputImage` parts. Each write must finish before the resume commits. Up to 32 late calls wait separately and take
 priority over a buffered terminal. Each promoted batch goes through delivery and parking again.
 Otherwise the resume streams the remaining output. A failed write, overflow, timeout, cancellation
 or shutdown interrupts the turn, reaps its process tree and removes its workspace.
