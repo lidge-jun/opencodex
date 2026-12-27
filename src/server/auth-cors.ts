@@ -1461,6 +1461,7 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   perMessageEffort: "editor",
   restrictToLocalInteractive: "editor",
   quotaPolling: "editor",
+  accountPoolStrategy: "editor",
   noVisionModels: "editor",
   googleMode: "editor",
   project: "editor",

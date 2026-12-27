@@ -3,7 +3,7 @@
 The `agy-acp` adapter (`src/adapters/agy-acp/`) drives the official Antigravity CLI over the Agent Client
 Protocol. Sessions, resume, prompts, usage mapping and process cleanup are described in the
 [adapter registry](../adapters/registry.md). This document covers who may use the provider, which local tools the CLI
-keeps and how account quota is read.
+keeps, how account quota is read and which account serves a turn.
 
 ## Use policy
 
@@ -87,7 +87,44 @@ It waits at most three seconds for a first reading and then answers `checking`. 
 route stays limited to a local dashboard or admin-token caller. `GET /api/provider-quotas` carries the selected account's
 windows through `src/providers/quota/agy-acp.ts`. They are display-only, and a signed-out account removes the row.
 
-Tests: `tests/adapters/agy-acp-usage.test.ts` with `tests/fixtures/acp-parity/agy-usage-cases.json`,
+## Account pool
+
+The accounts are the CLI's default login and every signed-in named profile (`src/adapters/agy-acp/profiles.ts`; named
+profiles are POSIX only). `src/providers/account-pool/selector.ts` chooses one per request. It is pure, so another provider
+with several accounts can use the same rules. `accountPoolStrategy` on the row names the strategy:
+
+| Strategy | Choice |
+| --- | --- |
+| `sticky-cache` (default) | The account in use, which starts as the selected one. It moves only when that account is out of quota, and stays on the new one, so the prompt cache is kept. |
+| `round-robin` | The next account in list order for each new conversation. |
+| `least-used` | The account with the most quota left in its tightest window for each new conversation. An unread account ranks last. |
+| `pinned` | The selected account only. |
+
+Under `round-robin` and `least-used`, a conversation whose session is retained stays on the account that owns it. An account is
+skipped when a window of the model's group is empty, when it is cooling down after a quota refusal, or when it is signed out
+or not eligible. Gemini models and third-party models are separate groups with separate quotas, so the account in use,
+the rotation position and cooldowns are kept per group. List order breaks ties. A window past its reset time counts as
+refilled, and a signed-out answer, from a reading or from a turn, is trusted for five minutes. With one account, or `pinned`, there is nothing to switch
+to, so readings do not block the turn and the CLI answers for the account itself.
+
+`src/adapters/agy-acp/pool.ts` keeps this state in process memory and reads quota from the cache only. A missing or old
+reading is fetched in the background, so a choice never delays a turn. Selecting an account again starts the sticky state
+over and drops its cooldowns and signed-out mark. A quota refusal starts a cooldown until the reset time the CLI or the last
+reading reports, or for five minutes. A served turn ends it. A newer reading that shows quota left cuts it to five minutes
+from the refusal, because the CLI can refuse a model while its windows still have quota.
+
+`src/adapters/agy-acp/failover.ts` moves a turn that hits `agy_acp_quota_exhausted` or `agy_login_required` to another
+account while the client has seen no text, reasoning or tool call. Each account is tried once and at most six per request.
+Every further prompt spends the request's send budget as a credential recovery and is logged as `rate-limit-429`, or as
+`oauth-401` after a sign-in refusal alone. An account refused before its prompt counts no send. When no account is left the
+client gets the last 429, or the sign-in error when there was none. A refusal after visible output ends the turn and is only
+recorded. Model discovery and the provider
+quota row keep using the selected account.
+
+`GET /api/antigravity-acp/accounts` adds `strategy`, the accounts in `current` use and each account's `cooldownUntil`.
+
+Tests: `tests/providers/provider-account-pool-selector.test.ts` with `tests/fixtures/acp-parity/account-pool-cases.json`,
+`tests/adapters/agy-acp-account-pool.test.ts`, `tests/adapters/agy-acp-usage.test.ts` with `tests/fixtures/acp-parity/agy-usage-cases.json`,
 `tests/providers/provider-agy-acp-quota.test.ts`, `tests/adapters/agy-acp-policy.test.ts`, `tests/config/agy-acp-config.test.ts`,
 `tests/routing/agy-acp-routing-policy.test.ts`, `tests/server/agy-account-quota-route.test.ts`,
 `tests/server/server-agy-acp.test.ts` and `tests/server/server-agy-acp-delegation.test.ts`.

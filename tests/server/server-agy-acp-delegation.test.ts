@@ -110,6 +110,23 @@ describe.skipIf(process.platform === "win32")("antigravity-acp default-open rout
     } finally { await server.stop(true); }
   });
 
+  test("the management API saves the pool strategy and the polling switch", async () => {
+    saveConfig(config());
+    const server = startServer(0);
+    const patch = (body: unknown) => managementFetch(new URL(`/api/providers?name=${name}`, server.url), {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const row = async () => (await (await managementFetch(new URL("/api/providers", server.url))).json() as Array<Record<string, unknown>>).find(item => item.name === name);
+    try {
+      expect(await row()).toMatchObject({ accountPoolStrategy: "sticky-cache", quotaPolling: true });
+      expect((await patch({ accountPoolStrategy: "random" })).status).toBe(400);
+      expect((await patch({ accountPoolStrategy: "least-used", quotaPolling: false })).status).toBe(200);
+      expect(loadConfig().providers[name]).toMatchObject({ accountPoolStrategy: "least-used", quotaPolling: false });
+      expect((await patch({ accountPoolStrategy: null, quotaPolling: null })).status).toBe(200);
+      expect(await row()).toMatchObject({ accountPoolStrategy: "sticky-cache", quotaPolling: true });
+    } finally { await server.stop(true); }
+  });
+
   test("the opt-out is refused while a combo still names the provider, and no other provider accepts it", async () => {
     saveConfig(config({
       combos: { mix: { targets: [{ provider: name, model: "gemini-4-argon" }] } },

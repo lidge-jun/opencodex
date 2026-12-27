@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { resolveAgyBinary } from "../../adapters/agy-acp/binary";
+import { agyPoolStatus } from "../../adapters/agy-acp/pool";
 import { profileNames, profileRoot, removeProfile, selectedName, selectProfile, validProfileName } from "../../adapters/agy-acp/profiles";
 import { peekAgyAccountQuota, readAgyAccountQuota, type AgyUsageDeps } from "../../adapters/agy-acp/usage";
 import { getConfigDir } from "../../config/paths";
@@ -46,21 +47,23 @@ function agyProviderRow(ctx: ManagementContext): [string, Partial<OcxProviderCon
   return rows.find(([id]) => id === AGY_ACP_PROVIDER_ID) ?? rows[0] ?? [AGY_ACP_PROVIDER_ID, {}];
 }
 
+interface AccountReading { quota: UnifiedAccountQuota; /** A probe is still running, so a newer reading follows soon. */ checking?: true }
+
 /** Quota of each listed account. `wait: 0` reads only what is already known and starts nothing. */
 async function accountQuotas(
   ctx: ManagementContext, names: readonly string[], options: { refresh: boolean; wait: number; deps?: AgyUsageDeps },
-): Promise<UnifiedAccountQuota[]> {
+): Promise<AccountReading[]> {
   const [providerName, provider] = agyProviderRow(ctx);
   return Promise.all(names.map(async account => {
     const request = { providerName, account, provider, deps: options.deps };
     const checking = (): UnifiedAccountQuota => peekAgyAccountQuota(request)
-      ?? { provider: providerName, accountId: account, source: "agy-cli", status: "unavailable", detail: "checking", groups: [], updatedAt: null, stale: false };
-    if (options.wait === 0) return checking();
+      ?? { provider: providerName, accountId: account, source: "agy-cli", status: "unavailable", detail: "checking", groups: [], updatedAt: null, checkedAt: null, stale: false };
+    if (options.wait === 0) return { quota: checking() };
     const reading = readAgyAccountQuota(request, options.refresh);
-    if (options.refresh) return reading;
+    if (options.refresh) return { quota: await reading };
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const waited = new Promise<UnifiedAccountQuota>(resolve => { timer = setTimeout(() => resolve(checking()), options.wait); });
-    return Promise.race([reading, waited]).finally(() => clearTimeout(timer));
+    const waited = new Promise<AccountReading>(resolve => { timer = setTimeout(() => resolve({ quota: checking(), checking: true }), options.wait); });
+    return Promise.race([reading.then(quota => ({ quota })), waited]).finally(() => clearTimeout(timer));
   }));
 }
 
@@ -73,9 +76,17 @@ export async function handleAgyAccounts(
   if (process.platform === "win32") return jsonResponse({ error: "posix_required" }, 400);
   const canOpenTerminal = process.platform === "darwin" && ctx.principal === "gui-session";
   const list = async (refresh = false, wait = 0) => {
-    const names = ["default", ...profileNames(root)];
-    const quotas = await accountQuotas(ctx, names, { refresh, wait, deps: { profiles: root, ...usage.deps } });
-    return { names, selected: selectedName(), canOpenTerminal, accounts: names.map((name, index) => ({ name, quota: quotas[index] })) };
+    const asked = ["default", ...profileNames(root)];
+    const readings = await accountQuotas(ctx, asked, { refresh, wait, deps: { profiles: root, ...usage.deps } });
+    // An account deleted while the CLI answered must not come back.
+    const left = new Set(["default", ...profileNames(root)]);
+    const names = asked.filter(name => left.has(name));
+    const [provider, row] = agyProviderRow(ctx);
+    const { strategy, current, cooldowns } = agyPoolStatus({ provider: row, profiles: root });
+    return {
+      names, selected: selectedName(), canOpenTerminal, provider, strategy, ...(current ? { current } : {}),
+      accounts: names.map(name => ({ name, ...readings[asked.indexOf(name)]!, ...(cooldowns[name] ? { cooldownUntil: cooldowns[name] } : {}) })),
+    };
   };
   if (ctx.req.method === "GET") return jsonResponse(await list(ctx.url.searchParams.get("refresh") === "1", usage.wait ?? QUOTA_WAIT_MS));
   if (ctx.req.method !== "POST") return jsonResponse({ error: "method_not_allowed" }, 405);

@@ -14,7 +14,7 @@ import type { OcxConfig } from "../../src/types";
 
 const quota = (extra: Partial<UnifiedAccountQuota> = {}): UnifiedAccountQuota => ({
   provider: "antigravity-acp", accountId: "default", source: "agy-cli", status: "ok",
-  groups: parity.cases[0]!.expected.groups as UnifiedAccountQuota["groups"], updatedAt: 1, stale: false, ...extra,
+  groups: parity.cases[0]!.expected.groups as UnifiedAccountQuota["groups"], updatedAt: 1, checkedAt: 1, stale: false, ...extra,
 });
 
 describe("agy provider quota row", () => {

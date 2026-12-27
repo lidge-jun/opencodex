@@ -56,6 +56,12 @@ export function selectedName(config = getConfigDir()): string {
   }
 }
 
+/** Changes every time an account is selected, including when the same one is selected again. */
+export function selectionRevision(config = getConfigDir()): string {
+  const file = lstatSync(join(config, selectedFile), { bigint: true, throwIfNoEntry: false });
+  return file ? [file.ino, file.mtimeNs, file.ctimeNs].join(":") : "none";
+}
+
 /** Identity of one account's login. A label that is deleted and registered again gets a new one; undefined when signed out. */
 export function agyAccountAuthority(name: string, config = getConfigDir(), root = profileRoot()): string | undefined {
   try {
@@ -122,6 +128,7 @@ function writeSelected(name: string, config: string): void {
   }
 }
 
+/** Launch options of the selected account, for discovery. Turns choose their account in ./pool.ts. */
 export function selectedLaunch(version: string, config = getConfigDir(), root = profileRoot()) {
   return launchForProfile(selectedName(config), version, root);
 }

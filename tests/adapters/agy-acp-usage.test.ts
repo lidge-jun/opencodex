@@ -204,7 +204,7 @@ describe("cache", () => {
     const { deps } = stub(() => answer);
     const good = await readAgyAccountQuota(request(deps));
     answer = { code: 2, stderr: "network" };
-    expect(await readAgyAccountQuota(request(deps), true)).toEqual({ ...good, stale: true });
+    expect(await readAgyAccountQuota(request(deps), true)).toEqual({ ...good, checkedAt: expect.any(Number), stale: true });
     answer = { code: 1, stderr: "Error: Please sign in to view account usage." };
     expect(await readAgyAccountQuota(request(deps), true)).toMatchObject({ status: "needs_login", groups: [], updatedAt: null, stale: false });
   });

@@ -1237,11 +1237,22 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   Choose **Delete** beside a named account and confirm to remove its local login and CLI data, or run
   `ocx account agy remove work`. Removing the selected account restores the default CLI account for new requests.
   List them with `ocx account agy list` and select one with `ocx account agy use work`.
-  Selection applies to subsequent ACP turns, including turns in an existing chat. An in-flight turn
-  keeps its original login. Use `ocx account agy use default` to return to the host CLI sign-in.
+  An in-flight turn keeps its original login. Use `ocx account agy use default` to return to the host CLI sign-in.
   Each named login has a private, separate agy settings and file-token directory under
   `~/.gemini/opencodex-acp-profiles/`. OpenCodex stores only the selected label in its own home.
-  Switching is local and manual. Quota and request failures never change the selection.
+- **Several accounts:** with more than one signed-in account, `accountPoolStrategy` on the provider row, or **Account
+  strategy** under **Accounts**, decides which one serves a turn:
+  - `sticky-cache` (default) starts on the selected account and stays there until its quota runs out, which keeps the
+    prompt cache.
+  - `round-robin` gives each new conversation the next account.
+  - `least-used` gives each new conversation the account with the most quota left.
+  - `pinned` uses the selected account only.
+
+  Accounts without quota for the requested model, signed out or not eligible are skipped. Gemini models and Claude and GPT
+  models have separate quotas. If an account runs out before any output reached you, OpenCodex repeats the turn on the next
+  account. Once output has started, the turn ends with the quota error. The saved selection never changes by itself.
+  To keep every turn on one account, choose `pinned`. Use only accounts that belong to you: Google's terms prohibit
+  sharing, pooling or reselling an individual entitlement across users.
 - **Google account use:** Google's terms permit running the unmodified Antigravity CLI through its supported interfaces, including wrapping it in an ACP client, calling it as a tool or subagent from another harness, and headless mode. They prohibit using Antigravity entitlements or credentials outside the official Antigravity runtime, modifying or bypassing that runtime, repurposing the harness as a raw model proxy for an external agent loop or inference backend, and sharing, pooling or reselling an individual entitlement across users. To connect a third-party coding agent directly to Gemini models outside Antigravity, Google's FAQ points to a Gemini API key from Google AI Studio or Gemini Enterprise Agent Platform. [Antigravity terms, section 6](https://antigravity.google/terms/) · [Google FAQ](https://antigravity.google/docs/faq/).
 - **Who can use it:** by default, every request that the proxy's authentication and admission accept can use this
   provider. That includes Codex subagent and spawned-thread turns, memory turns, automatic compaction, combo members
@@ -1320,7 +1331,8 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   process and that stop fails, the follow-up returns an error. Repeated failures can leave multiple workspaces.
 - **Quota errors and CLI conversation history:** When Antigravity CLI reports an upstream quota-exhausted error as a
   standalone `⚠` warning banner on `end_turn`, OpenCodex returns HTTP 429 `agy_acp_quota_exhausted` (`rate_limit_error`)
-  with fixed text rather than streaming the warning as a normal assistant reply, and never switches accounts automatically.
+  with fixed text rather than streaming the warning as a normal assistant reply. With several accounts it first tries another
+  one, as described above.
   A follow-up can reuse a CLI session while the same WebSocket connection and conversation remain active, or, over HTTP,
   when the request carries the same current OpenCodex API key and nonblank `thread-id` header as the earlier turn.
   Keyless HTTP requests, reconnects, and explicit branches start a fresh session with the history supplied in the request,

@@ -25,6 +25,7 @@
   "agy-acp-session-meta.test.ts": "adapters",
   "agy-acp-session-resume.test.ts": "adapters",
   "agy-acp-usage.test.ts": "adapters",
+  "agy-acp-account-pool.test.ts": "adapters",
   "agy-acp-stderr.test.ts": "adapters",
   "anthropic-429-policy.test.ts": "adapters/anthropic",
   "anthropic-account-metadata.test.ts": "adapters/anthropic",

@@ -1,3 +1,4 @@
+import { ACCOUNT_POOL_STRATEGIES } from "../../providers/account-pool/selector";
 import * as z from "zod/v4";
 import { isConcreteCodexDaybreakModelId } from "../../providers/model-discovery-limits";
 import { ROUTE_CLIENT_IDS } from "../../clients/client-ids";
@@ -407,6 +408,7 @@ export const providerConfigSchema = z.object({
   defaultAliases: z.boolean().optional(),
   restrictToLocalInteractive: z.boolean().optional(),
   quotaPolling: z.boolean().optional(),
+  accountPoolStrategy: z.enum(ACCOUNT_POOL_STRATEGIES).optional(),
   initialModelSelection: z.object({
     version: z.literal(1),
     registrationId: z.uuid(),

@@ -1428,4 +1428,9 @@ export interface OcxProviderConfig {
    * dashboard or account selection needs it. Default true. When false only a manual refresh reads it.
    */
   quotaPolling?: boolean;
+  /**
+   * Antigravity ACP adapter only: which signed-in account serves a turn. Default `sticky-cache`,
+   * which stays on one account until its quota runs out (src/providers/account-pool/selector.ts).
+   */
+  accountPoolStrategy?: import("../providers/account-pool/selector").AccountPoolStrategy;
 }

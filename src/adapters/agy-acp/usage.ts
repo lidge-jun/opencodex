@@ -222,7 +222,7 @@ export async function probeAgyUsage(
   }
 }
 
-interface CacheEntry { identity: string; checkedAt: number; quota: UnifiedAccountQuota }
+interface CacheEntry { identity: string; quota: UnifiedAccountQuota }
 /** Latest result per OpenCodex home and account. */
 const cache = new Map<string, CacheEntry>();
 const flights = new Map<string, Promise<UnifiedAccountQuota>>();
@@ -247,11 +247,11 @@ function quotaKeys({ account, provider, configDir = getConfigDir(), deps }: AgyQ
   return { authority, slot: JSON.stringify([configDir, account]), owner, identity: JSON.stringify([owner, provider.proxy ?? null, provider.noProxy ?? null]) };
 }
 
-function shape(request: AgyQuotaRequest, reading: Reading, updatedAt: number | null, stale = false): UnifiedAccountQuota {
+function shape(request: AgyQuotaRequest, reading: Reading, checkedAt: number | null): UnifiedAccountQuota {
   return {
     provider: request.providerName, accountId: request.account, source: "agy-cli", status: reading.status,
     ...("detail" in reading && reading.detail ? { detail: reading.detail } : {}),
-    groups: reading.status === "ok" ? reading.groups : [], updatedAt, stale,
+    groups: reading.status === "ok" ? reading.groups : [], updatedAt: reading.status === "ok" ? checkedAt : null, checkedAt, stale: false,
   };
 }
 
@@ -275,7 +275,7 @@ export async function readAgyAccountQuota(request: AgyQuotaRequest, refresh = fa
   if (running) return { ...await running, provider: request.providerName };
   if (!refresh) {
     const entry = cache.get(slot);
-    const fresh = entry?.identity === identity && Date.now() - entry.checkedAt < AGY_USAGE_TTL_MS;
+    const fresh = entry?.identity === identity && Date.now() - (entry.quota.checkedAt ?? 0) < AGY_USAGE_TTL_MS;
     if (fresh || request.provider.quotaPolling === false) {
       return peekAgyAccountQuota(request) ?? shape(request, { status: "unavailable", detail: "polling_off" }, null);
     }
@@ -289,9 +289,9 @@ export async function readAgyAccountQuota(request: AgyQuotaRequest, refresh = fa
       // A failed attempt says nothing about the account, so the last reading stays, marked stale.
       const keep = (reading.status === "error" || reading.status === "unavailable") && last?.identity === identity
         && last.quota.status === "ok" && now - (last.quota.updatedAt ?? 0) < LAST_GOOD_MAX_AGE_MS;
-      const quota = keep ? { ...last.quota, stale: true } : shape(request, reading, reading.status === "ok" ? now : null);
+      const quota = keep ? { ...last.quota, checkedAt: now, stale: true } : shape(request, reading, now);
       // A login replaced while the probe ran keeps nothing from it.
-      if (quotaKeys(request).identity === identity) cache.set(slot, { identity, checkedAt: now, quota });
+      if (quotaKeys(request).identity === identity) cache.set(slot, { identity, quota });
       return quota;
     })
     .finally(() => {

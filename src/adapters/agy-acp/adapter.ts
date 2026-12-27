@@ -2,7 +2,8 @@
  * Antigravity CLI over the Agent Client Protocol (`agy acp`): one ACP session per turn (plan 080).
  *
  * The official binary owns its own sign-in; this adapter never reads, stores or forwards a Google
- * credential. One account (the CLI's), no rotation, and Gemini and Claude models only. An operator can
+ * credential. The turn's account comes from ./pool.ts, and a quota refusal before any output moves the
+ * turn to another signed-in account (./failover.ts). Gemini and Claude models only. An operator can
  * restrict it to local, interactive turns (see ./policy.ts). runTurn-only: a JSON-RPC session over a child process has no
  * fetch-shaped request, so buildRequest is an identity placeholder and parseStream is disabled.
  *
@@ -45,9 +46,12 @@ import {
   currentSelection, effortLabels, findSelector, matchValue, parseConfigOptions, proveModel,
   type AcpConfigOption, type AcpSelectValue,
 } from "./options";
-import { AGY_ACP_MIN_VERSION, AGY_INSTALL_HINT, MAX_AGY_VERSION_OUTPUT_LENGTH, probeAgyVersion, readAgyExecutable, resolveAgyBinary, type AgyVersionProbe } from "./binary";
+import { AGY_ACP_MIN_VERSION, AGY_INSTALL_HINT, MAX_AGY_VERSION_OUTPUT_LENGTH, probeAgyVersion, readAgyExecutable, resolveAgyBinary, type AgyExecutable, type AgyVersionProbe } from "./binary";
 import { AgyAcpCleanupError, AgyAcpTreeCleanupError, agySpawnCreatedNoProcess, createTurnWorkspace, defaultAgyAcpSpawn, reapProcessTree, type AgyAcpChild, type AgyAcpSpawn, type TurnWorkspace } from "./process";
-import { selectedLaunch } from "./profiles";
+import type { AttemptRecoveryKind } from "../../usage/telemetry-contract";
+import { rememberQuotaReset, runAcrossAccounts, type PoolRefusal } from "./failover";
+import { chooseAgyAccount, noteAgyAccountServed, noteAgyQuotaRefusal, noteAgySignedOut, type AgyPoolContext } from "./pool";
+import { launchForProfile } from "./profiles";
 import { AcpTurnOutput } from "./output-redaction";
 import { AcpInvalidArgumentGate } from "./error-envelope";
 import { AGY_ACP_QUOTA_EXHAUSTED_CODE, AGY_ACP_QUOTA_EXHAUSTED_MESSAGE, AcpQuotaBannerGate } from "./quota-banner";
@@ -70,6 +74,7 @@ const REAP_TIMEOUT_MS = 5_000;
 
 type ErrorEvent = Extract<AdapterEvent, { type: "error" }>;
 
+const ACCOUNT_HINT = "Check the selected account with ocx account agy list and use agy 1.5.18+ for named accounts.";
 const LOGIN_MESSAGE = "Antigravity CLI is not signed in. Run `agy acp --login` (or `agy`) and sign in.";
 const FAILURE_MESSAGES: Record<Exclude<AcpFailureCode, "agy_login_required">, string> = {
   agy_acp_harness_failed: "The Antigravity CLI harness failed during the turn.",
@@ -103,7 +108,7 @@ function invalidRequest(code: "agy_acp_model_not_gemini" | "agy_acp_effort_not_o
 
 function quotaExhausted(resetAt?: string): ErrorEvent {
   debugProviderDiagnostic("agy-acp", "failure", { code: AGY_ACP_QUOTA_EXHAUSTED_CODE });
-  return {
+  return rememberQuotaReset({
     type: "error",
     status: 429,
     errorType: "rate_limit_error",
@@ -111,7 +116,22 @@ function quotaExhausted(resetAt?: string): ErrorEvent {
     message: resetAt
       ? `${AGY_ACP_QUOTA_EXHAUSTED_MESSAGE} (resets at ${resetAt})`
       : AGY_ACP_QUOTA_EXHAUSTED_MESSAGE,
-  };
+  }, resetAt);
+}
+
+/** Prompts sent for one request, across accounts. An account refused before its prompt adds none. */
+interface PromptCount { count: number }
+
+/** No account can take the turn, and none was tried. */
+function poolUnavailable(refusal: PoolRefusal): ErrorEvent {
+  if (refusal.reason === "exhausted") {
+    const event = quotaExhausted();
+    const next = refusal.retryAt === undefined ? "" : ` The next one is retried after ${new Date(refusal.retryAt).toISOString()}.`;
+    return { ...event, message: `Every signed-in Antigravity account is out of quota for this model.${next}` };
+  }
+  return refusal.reason === "not_eligible"
+    ? failure("agy_acp_unavailable", "no signed-in account is eligible for Antigravity")
+    : failure("agy_login_required");
 }
 
 export interface AgyAcpDeps {
@@ -123,6 +143,8 @@ export interface AgyAcpDeps {
   clientVersion?: string;
   turnTimeoutMs?: number;
   reap?: (child: AgyAcpChild) => Promise<void>;
+  /** Where the turn's accounts and their usage come from. */
+  pool?: Omit<AgyPoolContext, "provider">;
 }
 
 /** Run `agy --version` with no shell, a scoped env, a private cwd, bounded output and a timeout. */
@@ -224,6 +246,8 @@ type KeptSession = {
   systemKey: string;
   profileKey: string;
   prefixHash?: string;
+  /** Label of the account that owns the session. */
+  account: string;
   timer: ReturnType<typeof setTimeout>;
   live?: LiveAgy;
   reaping?: Promise<void>;
@@ -342,6 +366,7 @@ function keepSession(
   profileKey: string,
   live?: LiveAgy,
   prefixHash?: string,
+  account = "default",
 ): void {
   if (owner.signal.aborted) {
     const released = live?.release() ?? Promise.resolve();
@@ -379,7 +404,7 @@ function keepSession(
     else void workspace.remove().catch(() => { /* best-effort workspace removal */ });
   }, RESUME_TTL_MS);
   timer.unref?.();
-  const entry: KeptSession = { lifetime: owner.signal, sessionId, workspace, model, systemKey, profileKey, prefixHash, timer };
+  const entry: KeptSession = { lifetime: owner.signal, sessionId, workspace, model, systemKey, profileKey, prefixHash, account, timer };
   if (live) {
     const lives = [...keptSessions.values()].filter(other => other.live);
     for (let i = 0; i <= lives.length - MAX_LIVE; i++) void dropLive(lives[i]!, true);
@@ -419,6 +444,22 @@ function claimKept(kept: KeptSession): { live?: LiveAgy; liveTail?: string; reap
     return { reaping };
   }
   return { live, liveTail };
+}
+
+/** The account whose kept session continues this conversation. The entry stays in place. */
+function conversationAccount(parsed: OcxParsedRequest, model: string): string | undefined {
+  const owner = parsed._acpResumeOwner;
+  const messages = parsed.context.messages;
+  const at = messages.findLastIndex(message => message.role === "assistant");
+  const last = messages[at];
+  if (!owner || !last || last.role !== "assistant") return undefined;
+  const calls = typeof last.content === "string" ? [] : last.content.flatMap(part => part.type === "toolCall" ? [part.id] : []);
+  const keys = calls.length ? calls : [endTurnSessionKey(model, canonicalMessages(messages.slice(0, at + 1)))];
+  for (const key of keys) {
+    const kept = key === undefined ? undefined : keptSessions.get(JSON.stringify([owner.key, key]));
+    if (kept?.model === model) return kept.account;
+  }
+  return undefined;
 }
 
 /** The kept session that produced the latest assistant tool call or end_turn reply, plus the messages that came after it. */
@@ -560,95 +601,124 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       if (!binary) { emit(failure("agy_acp_unavailable", AGY_INSTALL_HINT)); return; }
       const initial = readAgyExecutable(binary);
       if (!initial) { emit(failure("agy_acp_unavailable", AGY_INSTALL_HINT)); return; }
-      let version = await probeVersion(initial.path, incoming.abortSignal);
+      const version = await probeVersion(initial.path, incoming.abortSignal);
       if (incoming.abortSignal?.aborted) return;
       if (!version.ok) { emitVersionFailure(version, emit); return; }
-      let kept = takeKeptSession(parsed, requested);
-      if (kept?.reaping) {
-        try { await kept.reaping; } catch {
-          // Retain the workspace and fall back to a fresh session when the prior child could not be reaped.
-          kept = undefined;
+      const pool: AgyPoolContext = { provider, ...deps.pool };
+      let unusable = false;
+      const choose = (tried: readonly string[]) => {
+        try { return chooseAgyAccount(pool, { model: requested, tried, conversation: () => conversationAccount(parsed, requested) }); } catch {
+          unusable = true;
+          return { ok: false, reason: "none" } as const;
         }
-      }
-      const toolsKey = toolsKeyOf(parsed);
-      // The live process's MCP bridge serves the catalog and binary it started with; a change needs a fresh process.
-      if (kept?.live && (kept.live.toolsKey !== toolsKey || kept.live.executableIdentity !== initial.identity)) {
-        const reaping = kept.live.release();
-        kept.live = undefined;
-        kept.liveTail = undefined;
-        try { await reaping; } catch {
-          // Retain the workspace and fall back to a fresh session when the prior child could not be reaped.
-          kept = undefined;
-        }
-      }
-      let workspace: TurnWorkspace;
-      try { workspace = kept?.workspace ?? await makeWorkspace(); } catch {
-        emit(failure("agy_acp_unavailable", "no private workspace could be created outside the OpenCodex home"));
-        return;
-      }
-
-      try {
-        let tools: Awaited<ReturnType<typeof stageClientTools>>;
-        try {
-          // A resumed workspace already holds the previous turn's catalog (written with flag "wx").
-          const toolDir = kept && parsed.context.tools?.length ? await mkdtemp(join(workspace.tmp, "turn-")) : workspace.tmp;
-          tools = await stageClientTools(parsed, toolDir);
-        } catch (error) {
-          if (kept?.live) await kept.live.release();
-          await cleanup(workspace);
-          emit(invalidRequest("agy_acp_tool_catalog", error instanceof AgyToolCatalogError ? error.message : "The client tool catalog could not be prepared."));
-          return;
-        }
-        // Fit retained images to the ACP caps for the prompt only; session keys keep using the raw request.
-        const imageWorkBudget = createAcpImageWorkBudget();
-        let prompt: OcxParsedRequest | undefined;
-        let promptDelta: OcxParsedRequest | undefined;
-        try {
-          if (kept) promptDelta = await fitImages(kept.delta, incoming.abortSignal, { workBudget: imageWorkBudget });
-          else prompt = await fitImages(parsed, incoming.abortSignal, { workBudget: imageWorkBudget });
-        } catch (error) {
-          if (kept?.live) await kept.live.release();
-          await cleanup(workspace);
-          if (!incoming.abortSignal?.aborted) {
-            emit(invalidRequest("unsupported_input_modality", error instanceof UnsupportedAcpMedia ? error.message : "The inline images could not be prepared for the ACP prompt."));
-          }
-          return;
-        }
-        const executable = readAgyExecutable(binary);
-        if (incoming.abortSignal?.aborted || !executable) {
-          if (kept?.live) await kept.live.release();
-          await cleanup(workspace);
-          if (!incoming.abortSignal?.aborted) emit(failure("agy_acp_unavailable", AGY_INSTALL_HINT));
-          return;
-        }
-        if (executable.identity !== initial.identity) {
-          if (kept?.live) {
-            await kept.live.release();
-            kept.live = undefined;
-            kept.liveTail = undefined;
-          }
-          const refreshed = await probeVersion(executable.path, incoming.abortSignal);
-          if (incoming.abortSignal?.aborted || !refreshed.ok || readAgyExecutable(binary)?.identity !== executable.identity) {
-            await cleanup(workspace);
-            if (!incoming.abortSignal?.aborted) {
-              if (!refreshed.ok) emitVersionFailure(refreshed, emit);
-              else emit(failure("agy_acp_unavailable", "the Antigravity CLI changed during startup"));
-            }
-            return;
-          }
-          version = refreshed;
-        }
-        const resumeFrom = kept && promptDelta ? { ...kept, delta: promptDelta } : kept;
-        await driveTurn({ version: version.version, binary: executable.path, executableIdentity: executable.identity, tools, workspace, parsed, prompt, imageWorkBudget, incoming, emit, requested, thoughtWanted, resumeFrom, toolsKey });
-      } catch (error) {
-        if (!(error instanceof AgyAcpCleanupError)) throw error;
-        emit({ type: "error", status: 502, errorType: "upstream_error", code: "agy_acp_protocol", message: error.message });
-      }
+      };
+      const sent = { count: 0 };
+      await runAcrossAccounts({
+        emit, signal: incoming.abortSignal, choose,
+        attempt: (account, recovery, emitAttempt) => runOnAccount({
+          account, recovery, sent, binary, initial, version: version.version, parsed, incoming, requested, thoughtWanted, emit: emitAttempt,
+        }),
+        refused: (account, resetAt) => noteAgyQuotaRefusal(pool, account, requested, resetAt),
+        signedOut: account => noteAgySignedOut(pool, account, requested),
+        served: account => noteAgyAccountServed(pool, account, requested),
+        unavailable: refusal => unusable ? failure("agy_acp_unavailable", ACCOUNT_HINT) : poolUnavailable(refusal),
+        withheld: () => incoming.onRecoveryWithheld?.({ reason: "rotation-send-budget" }),
+      });
     },
   };
 
+  /** One attempt at the turn on one account. */
+  async function runOnAccount(turn: {
+    account: string; recovery: AttemptRecoveryKind | undefined; sent: PromptCount; binary: string; initial: AgyExecutable; version: string; parsed: OcxParsedRequest;
+    incoming: IncomingMeta; requested: string; thoughtWanted: readonly string[] | undefined; emit: (event: AdapterEvent) => void;
+  }): Promise<void> {
+    const { account, recovery, sent, binary, initial, parsed, incoming, requested, thoughtWanted, emit } = turn;
+    let { version } = turn;
+    let kept = takeKeptSession(parsed, requested);
+    if (kept?.reaping) {
+      try { await kept.reaping; } catch {
+        // Retain the workspace and fall back to a fresh session when the prior child could not be reaped.
+        kept = undefined;
+      }
+    }
+    const toolsKey = toolsKeyOf(parsed);
+    // The live process's MCP bridge serves the catalog and binary it started with; a change needs a fresh process.
+    if (kept?.live && (kept.live.toolsKey !== toolsKey || kept.live.executableIdentity !== initial.identity)) {
+      const reaping = kept.live.release();
+      kept.live = undefined;
+      kept.liveTail = undefined;
+      try { await reaping; } catch {
+        // Retain the workspace and fall back to a fresh session when the prior child could not be reaped.
+        kept = undefined;
+      }
+    }
+    let workspace: TurnWorkspace;
+    try { workspace = kept?.workspace ?? await makeWorkspace(); } catch {
+      emit(failure("agy_acp_unavailable", "no private workspace could be created outside the OpenCodex home"));
+      return;
+    }
+
+    try {
+      let tools: Awaited<ReturnType<typeof stageClientTools>>;
+      try {
+        // A resumed workspace already holds the previous turn's catalog (written with flag "wx").
+        const toolDir = kept && parsed.context.tools?.length ? await mkdtemp(join(workspace.tmp, "turn-")) : workspace.tmp;
+        tools = await stageClientTools(parsed, toolDir);
+      } catch (error) {
+        if (kept?.live) await kept.live.release();
+        await cleanup(workspace);
+        emit(invalidRequest("agy_acp_tool_catalog", error instanceof AgyToolCatalogError ? error.message : "The client tool catalog could not be prepared."));
+        return;
+      }
+      // Fit retained images to the ACP caps for the prompt only; session keys keep using the raw request.
+      const imageWorkBudget = createAcpImageWorkBudget();
+      let prompt: OcxParsedRequest | undefined;
+      let promptDelta: OcxParsedRequest | undefined;
+      try {
+        if (kept) promptDelta = await fitImages(kept.delta, incoming.abortSignal, { workBudget: imageWorkBudget });
+        else prompt = await fitImages(parsed, incoming.abortSignal, { workBudget: imageWorkBudget });
+      } catch (error) {
+        if (kept?.live) await kept.live.release();
+        await cleanup(workspace);
+        if (!incoming.abortSignal?.aborted) {
+          emit(invalidRequest("unsupported_input_modality", error instanceof UnsupportedAcpMedia ? error.message : "The inline images could not be prepared for the ACP prompt."));
+        }
+        return;
+      }
+      const executable = readAgyExecutable(binary);
+      if (incoming.abortSignal?.aborted || !executable) {
+        if (kept?.live) await kept.live.release();
+        await cleanup(workspace);
+        if (!incoming.abortSignal?.aborted) emit(failure("agy_acp_unavailable", AGY_INSTALL_HINT));
+        return;
+      }
+      if (executable.identity !== initial.identity) {
+        if (kept?.live) {
+          await kept.live.release();
+          kept.live = undefined;
+          kept.liveTail = undefined;
+        }
+        const refreshed = await probeVersion(executable.path, incoming.abortSignal);
+        if (incoming.abortSignal?.aborted || !refreshed.ok || readAgyExecutable(binary)?.identity !== executable.identity) {
+          await cleanup(workspace);
+          if (!incoming.abortSignal?.aborted) {
+            if (!refreshed.ok) emitVersionFailure(refreshed, emit);
+            else emit(failure("agy_acp_unavailable", "the Antigravity CLI changed during startup"));
+          }
+          return;
+        }
+        version = refreshed.version;
+      }
+      const resumeFrom = kept && promptDelta ? { ...kept, delta: promptDelta } : kept;
+      await driveTurn({ account, recovery, sent, version, binary: executable.path, executableIdentity: executable.identity, tools, workspace, parsed, prompt, imageWorkBudget, incoming, emit, requested, thoughtWanted, resumeFrom, toolsKey });
+    } catch (error) {
+      if (!(error instanceof AgyAcpCleanupError)) throw error;
+      emit({ type: "error", status: 502, errorType: "upstream_error", code: "agy_acp_protocol", message: error.message });
+    }
+  }
+
   async function driveTurn(turn: {
-    version: string; tools: Awaited<ReturnType<typeof stageClientTools>>; binary: string; executableIdentity: string;
+    account: string; recovery: AttemptRecoveryKind | undefined; sent: PromptCount; version: string; tools: Awaited<ReturnType<typeof stageClientTools>>; binary: string; executableIdentity: string;
     workspace: TurnWorkspace; parsed: OcxParsedRequest; prompt?: OcxParsedRequest; imageWorkBudget: AcpImageWorkBudget; incoming: IncomingMeta;
     emit: (event: AdapterEvent) => void; requested: string; thoughtWanted: readonly string[] | undefined;
     resumeFrom?: ResumeFrom; toolsKey: string;
@@ -656,13 +726,13 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     const { tools, workspace, parsed, incoming, emit, requested, thoughtWanted } = turn;
     const owner = parsed._acpResumeOwner;
     let resumeFrom = turn.resumeFrom;
-    let profile: ReturnType<typeof selectedLaunch>;
+    let profile: ReturnType<typeof launchForProfile>;
     try {
-      profile = selectedLaunch(turn.version);
+      profile = launchForProfile(turn.account, turn.version, deps.pool?.profiles);
     } catch {
       if (resumeFrom?.live) await resumeFrom.live.release();
       await cleanup(workspace);
-      emit(failure("agy_acp_unavailable", "Check the selected account with ocx account agy list and use agy 1.5.18+ for named accounts."));
+      emit(failure("agy_acp_unavailable", ACCOUNT_HINT));
       return;
     }
     let baseEnv: Record<string, string>;
@@ -851,7 +921,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           const endKey = !aborted && !incoming.abortSignal?.aborted
             ? endTurnSessionKey(requested, [...canonicalMessages(parsed.context.messages), { role: "assistant", text: emittedText }])
             : undefined;
-          if (endKey) keepSession(owner, endKey, sessionId!, workspace, requested, systemKey, profileKey, endLive);
+          if (endKey) keepSession(owner, endKey, sessionId!, workspace, requested, systemKey, profileKey, endLive, undefined, turn.account);
           else if (endLive) void endLive.release().then(() => workspace.remove().catch(() => { /* best-effort workspace removal */ }), () => { /* reaper retains workspace */ });
           else void workspace.remove().catch(() => { /* best-effort workspace removal */ });
         }
@@ -1029,13 +1099,13 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       if (!owner || owner.signal.aborted) return cleanup(workspace, child);
       const lv = replied ? goLive(tail) : undefined;
       const prefixHash = prefixHashOf(parsed.context.messages);
-      if (lv) return keepSession(owner, callId, sessionId!, workspace, requested, systemKey, profileKey, lv, prefixHash);
+      if (lv) return keepSession(owner, callId, sessionId!, workspace, requested, systemKey, profileKey, lv, prefixHash, turn.account);
       try { stdout?.destroy(); } catch { /* already closed */ }
       try { await reap(child); } catch (error) {
         if (!(error instanceof AgyAcpCleanupError)) await workspace.remove().catch(() => { /* best-effort workspace removal */ });
         throw error;
       }
-      keepSession(owner, callId, sessionId!, workspace, requested, systemKey, profileKey, undefined, prefixHash);
+      keepSession(owner, callId, sessionId!, workspace, requested, systemKey, profileKey, undefined, prefixHash, turn.account);
     }
 
     function emitOutput(type: "text_delta" | "thinking_delta", text: string): void {
@@ -1129,7 +1199,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
         if (Buffer.byteLength(promptLine, "utf8") > MAX_ACP_LINE_BYTES) {
           return finish(invalidRequest("unsupported_input_modality", "The ACP prompt exceeds the maximum frame size."));
         }
-        const decision = incoming.sendBudget?.reserveDispatch({ sendClass: "transient", targetKey: AGY_ACP_IDENTITY_URL });
+        const decision = incoming.sendBudget?.reserveDispatch({ sendClass: turn.sent.count > 0 ? "auth-recovery" : "transient", targetKey: AGY_ACP_IDENTITY_URL });
         if (decision && !decision.allowed) return refuse(new SendBudgetExhaustedError());
         const permit = decision?.permit;
         const dispatch = async (): Promise<void> => {
@@ -1143,7 +1213,8 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
             incoming.beforePhysicalSend?.();
             if (permit && !permit.use()) return refuse(new SendBudgetExhaustedError());
             prompting = true;
-            incoming.onPhysicalSend?.({ ordinal: 1 });
+            const ordinal = ++turn.sent.count;
+            incoming.onPhysicalSend?.(ordinal > 1 && turn.recovery ? { ordinal, recovery: turn.recovery } : { ordinal });
             outstanding.set(promptId, "prompt");
             stdin.write(promptLine);
           } catch (error) {

@@ -175,6 +175,7 @@ export const PROVIDER_MODEL_RENAME_ROLES = {
   perMessageEffort: "none",
   restrictToLocalInteractive: "none",
   quotaPolling: "none",
+  accountPoolStrategy: "none",
   noVisionModels: "list",
   googleMode: "none",
   googleToolSchemaPolicy: "none",

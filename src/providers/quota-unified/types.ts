@@ -64,6 +64,8 @@ export interface UnifiedAccountQuota {
   groups: QuotaGroup[];
   /** When `groups` was read, in epoch milliseconds. Null when there is no reading. */
   updatedAt: number | null;
+  /** When the last attempt finished, in epoch milliseconds. Null when none has. */
+  checkedAt: number | null;
   /** The reading is older than the refresh interval, or a newer attempt failed. */
   stale: boolean;
 }
