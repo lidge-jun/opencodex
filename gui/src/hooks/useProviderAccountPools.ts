@@ -50,7 +50,7 @@ export interface OAuthAccount extends AccountQuotaReading {
   priority?: number;
   expiresAt?: number;
   plan?: string | null;
-  health?: { status: "healthy" | "cooldown" | "reauth_required" | "warning"; reason?: string; until?: string };
+  health?: { status: "healthy" | "cooldown" | "reauth_required" | "warning"; reason?: string; until?: string; scope?: "account" | "family" };
   healthLabel?: string;
   healthSummary?: string;
   healthAction?: string;

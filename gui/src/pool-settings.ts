@@ -56,7 +56,7 @@ export interface PoolSettings {
 /** Fields a caller may write. Named in GUI terms; mapped to the wire below. */
 export interface PoolSettingsWrite {
   enabled?: boolean;
-  strategy?: string;
+  strategy?: string | null;
   stickyLimit?: number;
   /** GUI callers say "threshold"; the contract says autoSwitchThreshold. */
   threshold?: number;

@@ -16,8 +16,11 @@ import { getAccountSet, saveCredential, setActiveAccount } from "../../src/oauth
 import {
   aggregateProviderCircuitState,
   deriveAccountCircuitState,
+  isApiKeyPoolProvider,
   isPoolKernelActive,
+  nonCodexLivePoolHealthEvidence,
 } from "../../src/providers/account-pool/unified-pool-contract";
+import { poolSettingsCapability } from "../../src/oauth/pool-settings-capability";
 import { clearKeyCooldowns, setKeyCooldown } from "../../src/providers/api-key-cooldowns";
 import { startServer } from "../../src/server";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
@@ -123,12 +126,21 @@ describe("Unified multi-account pool contract", () => {
         supported: ["strategy", "cacheAffinity"],
         enabled: null,
         enabledEffective: true,
-        strategy: "fill-first",
+        strategy: null,
         cacheAffinity: "auto",
         circuitState: "closed",
         accountCircuitStates: { k1: "closed", k2: "closed" },
         inert: false,
       });
+
+      const writeFillFirst = await fetch(new URL("/api/pool/settings", server.url), {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: "deepseek", strategy: "fill-first" }),
+      });
+      expect(writeFillFirst.status).toBe(200);
+      expect(await writeFillFirst.json()).toMatchObject({ provider: "deepseek", kind: "api-key", strategy: "fill-first" });
+      expect(loadConfig().providers.deepseek?.apiKeyPoolStrategy).toBe("fill-first");
 
       const write = await fetch(new URL("/api/pool/settings", server.url), {
         method: "PUT",
@@ -144,6 +156,16 @@ describe("Unified multi-account pool contract", () => {
       });
       expect(loadConfig().providers.deepseek?.apiKeyPoolStrategy).toBe("round-robin");
       expect(loadConfig().providers.deepseek?.cacheAffinity).toBe("session");
+
+      // Clearing strategy back to null disables proactive selection honestly.
+      const clearStrategy = await fetch(new URL("/api/pool/settings", server.url), {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: "deepseek", strategy: null }),
+      });
+      expect(clearStrategy.status).toBe(200);
+      expect(await clearStrategy.json()).toMatchObject({ provider: "deepseek", kind: "api-key", strategy: null });
+      expect(loadConfig().providers.deepseek?.apiKeyPoolStrategy).toBeUndefined();
 
       // Invalid fields for api-key pool return 400.
       const badStrategy = await fetch(new URL("/api/pool/settings", server.url), {
@@ -259,6 +281,18 @@ describe("Unified multi-account pool contract", () => {
       expect(before.circuitState).toBe("half-open");
       expect(before.accountCircuitStates).toEqual({ [a]: "half-open", [b]: "closed" });
 
+      const accountsBefore = await (await fetch(new URL("/api/oauth/accounts?provider=google-antigravity", server.url))).json() as {
+        accounts: Array<{ id: string; circuitState?: string; health?: { status: string; scope?: string } }>;
+      };
+      expect(accountsBefore.accounts.find(row => row.id === a)).toMatchObject({
+        circuitState: "half-open",
+        health: { status: "cooldown", scope: "family" },
+      });
+      expect(accountsBefore.accounts.find(row => row.id === b)).toMatchObject({
+        circuitState: "closed",
+        health: { status: "healthy" },
+      });
+
       const clearRes = await fetch(new URL("/api/oauth/accounts/clear-cooldown", server.url), {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -270,6 +304,46 @@ describe("Unified multi-account pool contract", () => {
       const after = await (await fetch(new URL("/api/pool/settings?provider=google-antigravity", server.url))).json() as Record<string, unknown>;
       expect(after.circuitState).toBe("closed");
       expect(after.accountCircuitStates).toEqual({ [a]: "closed", [b]: "closed" });
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("rejects single-account ACP, subscription-CLI, keyless keyOptional, and loopback local providers from api-key pools", async () => {
+    const excludedProviders: Record<string, OcxProviderConfig> = {
+      "antigravity-acp": { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", authMode: "key", keyOptional: true },
+      "agy-acp": { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", authMode: "key", keyOptional: true },
+      "cursor-acp": { adapter: "cursor-acp", baseUrl: "https://cursor.com/cli", authMode: "key", keyOptional: true },
+      "mistral-vibe-acp": { adapter: "vibe-acp", baseUrl: "https://docs.mistral.ai/vibe/code/use-vibe-in-other-ides", authMode: "key", keyOptional: true },
+      "vibe-acp": { adapter: "vibe-acp", baseUrl: "https://docs.mistral.ai/vibe/code/use-vibe-in-other-ides", authMode: "key", keyOptional: true },
+      "claude-cli": { adapter: "claude-cli", baseUrl: "https://api.anthropic.com", authMode: "key", keyOptional: true },
+      "step-cli": { adapter: "step-cli", baseUrl: "https://api.stepfun.com/step_plan", authMode: "key", keyOptional: true },
+      "mimo-free": { adapter: "mimo-free", baseUrl: "https://api.xiaomimimo.com/api/free-ai/openai/chat", authMode: "key", keyOptional: true },
+      "litellm-keyless": { adapter: "openai-chat", baseUrl: "https://litellm.example.test/v1", authMode: "key", keyOptional: true },
+      ollama: { adapter: "openai-chat", baseUrl: "http://localhost:11434/v1", authMode: "local" },
+      "local-loopback": { adapter: "openai-chat", baseUrl: "http://127.0.0.1:8080/v1", authMode: "key", apiKey: "test-local-key" },
+    };
+
+    const config = {
+      port: 0,
+      hostname: "127.0.0.1",
+      defaultProvider: "claude-cli",
+      providers: excludedProviders,
+    } as OcxConfig;
+    saveConfig(config);
+
+    for (const [name, prov] of Object.entries(excludedProviders)) {
+      expect(isApiKeyPoolProvider(name, prov), `${name} must not be an api-key pool`).toBe(false);
+      expect(poolSettingsCapability(name, prov), `${name} must have null pool capability`).toBeNull();
+      expect(nonCodexLivePoolHealthEvidence(config, name), `${name} must emit no live pool evidence`).toBeUndefined();
+    }
+
+    const server = startServer(0);
+    try {
+      for (const name of Object.keys(excludedProviders)) {
+        const res = await fetch(new URL(`/api/pool/settings?provider=${encodeURIComponent(name)}`, server.url));
+        expect(res.status, `/api/pool/settings?provider=${name} should be 400`).toBe(400);
+      }
     } finally {
       await server.stop(true);
     }

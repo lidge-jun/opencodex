@@ -119,4 +119,28 @@ describe("routing/health multi-provider live cooldown awareness", () => {
     expect(evidence.cooldownUntilMs).toBe(now + 50_000);
     expect(healthScore(evidence, now + 1)).toBe(0);
   });
+
+  test("ignores ACP, subscription-CLI, keyless free, and loopback local providers in live cooldown evidence", () => {
+    const now = Date.now();
+    const config = {
+      port: 0,
+      defaultProvider: "claude-cli",
+      providers: {
+        "antigravity-acp": { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", authMode: "key", keyOptional: true, apiKey: "unused-12345678" },
+        "cursor-acp": { adapter: "cursor-acp", baseUrl: "https://cursor.com/cli", authMode: "key", keyOptional: true, apiKey: "unused-12345678" },
+        "mistral-vibe-acp": { adapter: "vibe-acp", baseUrl: "https://docs.mistral.ai/vibe/code/use-vibe-in-other-ides", authMode: "key", keyOptional: true, apiKey: "unused-12345678" },
+        "claude-cli": { adapter: "claude-cli", baseUrl: "https://api.anthropic.com", authMode: "key", keyOptional: true, apiKey: "unused-12345678" },
+        "step-cli": { adapter: "step-cli", baseUrl: "https://api.stepfun.com/step_plan", authMode: "key", keyOptional: true, apiKey: "unused-12345678" },
+        "mimo-free": { adapter: "mimo-free", baseUrl: "https://api.xiaomimimo.com/api/free-ai/openai/chat", authMode: "key", keyOptional: true, apiKey: "unused-12345678" },
+        ollama: { adapter: "openai-chat", baseUrl: "http://localhost:11434/v1", authMode: "local", apiKey: "ollama-12345678" },
+      },
+    } as unknown as OcxConfig;
+
+    for (const provider of Object.keys(config.providers)) {
+      setKeyCooldown(provider, "k1", now + 60_000);
+      const evidence = policyCandidateHealthEvidence(config, { provider, model: "test-model" }, now + 1);
+      expect(evidence.cooldownUntilMs, `${provider} must not be treated as an api-key pool`).toBeUndefined();
+      expect(evidence.softAvoidUntilMs, `${provider} must not be soft-avoided as an api-key pool`).toBeUndefined();
+    }
+  });
 });

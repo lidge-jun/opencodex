@@ -17,10 +17,8 @@ import {
 } from "../../codex/routing";
 import { runPassiveReadSync } from "../../lib/passive-read";
 import { anthropicRoutingFor } from "../../oauth/anthropic-routing";
-import {
-  genericAccountEffectiveCooldownSnapshot,
-  isGenericFailoverProvider,
-} from "../../oauth/generic-account-failover";
+import { isGenericFailoverProvider } from "../../oauth/generic-account-failover";
+import { genericAccountEffectiveCooldownSnapshot } from "../../oauth/generic-account-health-store";
 import { isPoolKernelActive } from "../../oauth/pool-kernel";
 import { getAccountSet } from "../../oauth/store";
 import type { RouteHealthEvidence } from "../../routing/trace";
@@ -48,11 +46,63 @@ export function parseApiKeyCacheAffinity(value: unknown): ApiKeyCacheAffinityMod
   return value === "auto" || value === "session" || value === "turn" || value === "off" ? value : null;
 }
 
+/**
+ * Single-account ACP, subscription-CLI, and keyless free adapters that carry `authKind: "key"`
+ * + `keyOptional: true` in the registry only so they are not classified as local servers.
+ * They own their own external sign-in (or no key at all) and must never be treated as
+ * multi-API-key pools or live key-pool cooldown targets.
+ */
+const NON_KEY_POOL_ADAPTERS = new Set([
+  "agy-acp",
+  "cursor-acp",
+  "vibe-acp",
+  "claude-cli",
+  "step-cli",
+  "mimo-free",
+]);
+
+const NON_KEY_POOL_PROVIDER_IDS = new Set([
+  "openai",
+  "antigravity-acp",
+  "agy-acp",
+  "cursor-acp",
+  "mistral-vibe-acp",
+  "vibe-acp",
+  "claude-cli",
+  "step-cli",
+  "mimo-free",
+  "ollama",
+  "vllm",
+  "lm-studio",
+  "omlx",
+  "rapid-mlx",
+]);
+
+function isLoopbackBaseUrl(baseUrl: string | undefined): boolean {
+  if (!baseUrl) return false;
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    return host === "localhost"
+      || host.endsWith(".localhost")
+      || host === "::1"
+      || host === "0.0.0.0"
+      || host === "::"
+      || /^127(?:\.\d{1,3}){3}$/.test(host);
+  } catch {
+    return false;
+  }
+}
+
 export function isApiKeyPoolProvider(name: string, provider: OcxProviderConfig | undefined): boolean {
   if (!provider || provider.disabled === true) return false;
-  if (name === "openai") return false;
+  const normalizedName = name.trim().toLowerCase();
+  if (NON_KEY_POOL_PROVIDER_IDS.has(normalizedName)) return false;
+  if (typeof provider.adapter === "string" && NON_KEY_POOL_ADAPTERS.has(provider.adapter)) return false;
   if (provider.authMode === "local") return false;
-  return isKeyAuthProvider(provider);
+  if (!isKeyAuthProvider(provider)) return false;
+  if (isLoopbackBaseUrl(provider.baseUrl)) return false;
+  if (provider.keyOptional === true && apiKeyIdsForProvider(provider).length === 0) return false;
+  return true;
 }
 
 /**

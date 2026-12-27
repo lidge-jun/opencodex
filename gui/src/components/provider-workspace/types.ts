@@ -86,7 +86,7 @@ export type OAuthAccountRow = AccountQuotaReading & {
   plan?: string | null;
   /** Anthropic: display-only name of the organization the grant serves. */
   organizationName?: string;
-  health?: { status: OAuthAccountHealthStatus; reason?: string; until?: string };
+  health?: { status: OAuthAccountHealthStatus; reason?: string; until?: string; scope?: "account" | "family" };
   healthLabel?: string;
   healthSummary?: string;
   healthAction?: string;

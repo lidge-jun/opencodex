@@ -4,7 +4,7 @@ import type { MainAccountExternalUsageWarning } from "../codex/main-account-exte
 import { getCodexAccountHealthSnapshot, type CodexCooldownSource } from "../codex/routing";
 import { runPassiveReadSync } from "../lib/passive-read";
 import { anthropicRoutingFor } from "./anthropic-routing";
-import { genericAccountEffectiveCooldownSnapshot } from "./generic-account-failover";
+import { genericAccountEffectiveCooldownSnapshot } from "./generic-account-health-store";
 import { isAccountNeedsReauth } from "../codex/account-runtime-state";
 import { getCodexAccountCredential, listCodexAccountIds, readCodexAccountRecord } from "../codex/account-store";
 import { MAIN_CODEX_ACCOUNT_ID } from "../codex/main-account";
@@ -19,7 +19,7 @@ import type { ProviderAccount } from "./types";
 
 export type OAuthAccountHealth =
   | { status: "healthy" }
-  | { status: "cooldown"; until: string; reason: "rate_limit" | "quota" }
+  | { status: "cooldown"; until: string; reason: "rate_limit" | "quota"; scope?: "account" | "family" }
   | { status: "reauth_required"; reason: OAuthReauthReason }
   | { status: "warning"; reason: "refresh_conflict" | "metadata_mismatch" | "stale_credentials" | "validation_pending" };
 
@@ -85,6 +85,7 @@ export function projectOAuthAccountHealth(input: {
   reauthReason?: OAuthReauthReason;
   cooldownUntilMs?: number;
   cooldownReason?: "rate_limit" | "quota";
+  cooldownScope?: "account" | "family";
   warningReason?: OAuthWarningReason;
   now?: number;
 }): OAuthAccountHealth {
@@ -101,6 +102,7 @@ export function projectOAuthAccountHealth(input: {
       status: "cooldown",
       until: new Date(input.cooldownUntilMs).toISOString(),
       reason: input.cooldownReason ?? "quota",
+      ...(input.cooldownScope ? { scope: input.cooldownScope } : {}),
     };
   }
   if (input.warningReason) {
@@ -239,6 +241,7 @@ export function projectStoredOAuthAccountHealth(
       : genericSnap
         ? (genericSnap.cooldownSource === "retry-after" || genericSnap.cooldownSource === "default" ? "rate_limit" : "quota")
         : undefined,
+    cooldownScope: genericSnap?.scope,
     warningReason: detectOAuthWarning(provider, account, opts.observeOnly === true, now),
     now,
   });

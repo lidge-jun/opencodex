@@ -122,18 +122,28 @@ describe("Unified Pool UI components", () => {
 
     const toggle = host.querySelector<HTMLButtonElement>("button.toggle")!;
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.getAttribute("title")).toBeTruthy();
     await act(async () => { toggle.click(); await flush(); });
     expect(puts[0]).toEqual({ provider: "xai", enabled: true });
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
   });
 
-  test("AccountPoolBar wires Multi-API-Key pool strategy and cacheAffinity", async () => {
-    globalThis.fetch = (async () => Response.json({
-      provider: "deepseek", kind: "api-key", supported: ["strategy", "cacheAffinity"],
-      enabled: null, enabledEffective: true, strategy: "round-robin", stickyLimit: null, autoSwitchThreshold: null,
-      quotaWindow: null, maxConcurrentPerAccount: null, routes: null, nativeMessages: null,
-      cacheAffinity: "session", circuitState: "open", accountCircuitStates: { k1: "open", k2: "open" }, inert: false,
-    })) as typeof fetch;
+  test("AccountPoolBar wires Multi-API-Key pool strategy honestly (default/null -> fill-first -> null) and cacheAffinity", async () => {
+    const puts: Array<Record<string, unknown>> = [];
+    let currentStrategy: string | null = null;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        puts.push(body);
+        if (Object.hasOwn(body, "strategy")) currentStrategy = (body.strategy as string | null) ?? null;
+      }
+      return Response.json({
+        provider: "deepseek", kind: "api-key", supported: ["strategy", "cacheAffinity"],
+        enabled: null, enabledEffective: true, strategy: currentStrategy, stickyLimit: null, autoSwitchThreshold: null,
+        quotaWindow: null, maxConcurrentPerAccount: null, routes: null, nativeMessages: null,
+        cacheAffinity: "session", circuitState: "open", accountCircuitStates: { k1: "open", k2: "open" }, inert: false,
+      });
+    }) as typeof fetch;
 
     const host = await mount(<AccountPoolBar apiBase="http://proxy" provider="deepseek" kind="api-key" accountCount={2} />);
     expect(host.querySelector('[data-testid="unified-pool-bar-api-key"]')).not.toBeNull();
@@ -142,8 +152,26 @@ describe("Unified Pool UI components", () => {
     const disclosure = host.querySelector<HTMLButtonElement>(".pool-disclosure__toggle")!;
     await act(async () => { disclosure.click(); await flush(); });
     expect(host.querySelectorAll("select")).toHaveLength(0);
-    expect(host.querySelector("#pool-strategy-api-key-deepseek")).not.toBeNull();
+    const strategyTrigger = host.querySelector<HTMLButtonElement>("#pool-strategy-api-key-deepseek")!;
+    expect(strategyTrigger).not.toBeNull();
+    expect(strategyTrigger.textContent).toContain("Default (active key, 429 failover)");
     expect(host.querySelector("#pool-affinity-deepseek")).not.toBeNull();
+
+    // Selecting Fill-first from unset default triggers PUT with strategy: "fill-first".
+    await act(async () => { strategyTrigger.click(); await flush(); });
+    const fillFirstOption = [...win.document.querySelectorAll<HTMLElement>('[role="option"]')]
+      .find(el => el.textContent?.includes("Fill-first"))!;
+    expect(fillFirstOption).toBeTruthy();
+    await act(async () => { fillFirstOption.click(); await flush(); });
+    expect(puts[0]).toEqual({ provider: "deepseek", strategy: "fill-first" });
+
+    // Selecting Default clears apiKeyPoolStrategy with strategy: null.
+    await act(async () => { strategyTrigger.click(); await flush(); });
+    const defaultOption = [...win.document.querySelectorAll<HTMLElement>('[role="option"]')]
+      .find(el => el.textContent?.includes("Default (active key, 429 failover)"))!;
+    expect(defaultOption).toBeTruthy();
+    await act(async () => { defaultOption.click(); await flush(); });
+    expect(puts[1]).toEqual({ provider: "deepseek", strategy: null });
   });
 
   test("AccountRowActions posts POST /api/oauth/accounts/clear-cooldown and refreshes on success", async () => {
@@ -210,7 +238,13 @@ describe("Unified Pool UI components", () => {
 
   test("ProviderAuthPanel deduplicates Codex pool UI by omitting duplicate AccountQuotaTable", async () => {
     globalThis.fetch = (async () => Response.json({ accounts: [], activeAccountId: "__main__" })) as typeof fetch;
-    const codexItem = { name: "openai", adapter: "openai-responses", authMode: "oauth", hasApiKey: false } as unknown as WorkspaceItem;
+    const codexItem = {
+      name: "openai",
+      adapter: "openai-responses",
+      authMode: "forward",
+      baseUrl: "https://chatgpt.com/backend-api/codex",
+      hasApiKey: false,
+    } as unknown as WorkspaceItem;
     const handlers: ProviderAuthHandlers = {
       onLogin: () => {}, onLogout: () => {}, onReauth: () => {}, onSwitchAccount: () => {},
       onPauseAccount: () => {}, onRemoveAccount: () => {}, onAddApiKey: async () => true,
@@ -218,8 +252,14 @@ describe("Unified Pool UI components", () => {
     };
     const fakeController = {
       accounts: [
-        { id: "__main__", isMain: true, email: "main@example.test", active: true },
-        { id: "extra-1", isMain: false, email: "extra@example.test", active: false },
+        { id: "__main__", isMain: true, email: "main@example.test", active: true, health: { status: "healthy" } },
+        {
+          id: "extra-1",
+          isMain: false,
+          email: "extra@example.test",
+          active: false,
+          health: { status: "cooldown", reason: "rate_limit", until: new Date(Date.now() + 60_000).toISOString() },
+        },
       ],
       activeId: "__main__",
       loadState: "ready",
@@ -259,6 +299,52 @@ describe("Unified Pool UI components", () => {
       />,
     );
     expect(host.querySelector('[data-testid="account-quota-table"]')).toBeNull();
+    // Codex pool header renders aggregate half-open pill and cooled extra card renders open pill.
+    expect(host.querySelector(".acc-accounts")).not.toBeNull();
+    expect(host.querySelector('[data-circuit-state="half-open"]')).not.toBeNull();
+    expect(host.querySelector('[data-circuit-state="open"]')).not.toBeNull();
+  });
+
+  test("ProviderAuthPanel keeps family-scoped cooldown rows selectable while displaying half-open pill", async () => {
+    const switched: string[] = [];
+    globalThis.fetch = (async () => Response.json({
+      provider: "google-antigravity", kind: "generic", supported: ["enabled", "strategy"],
+      enabled: true, enabledEffective: true, strategy: "round-robin", stickyLimit: 1, autoSwitchThreshold: 80,
+      quotaWindow: null, maxConcurrentPerAccount: null, routes: null, nativeMessages: null,
+      cacheAffinity: null, circuitState: "half-open", accountCircuitStates: { "ag-1": "closed", "ag-2": "half-open", "ag-3": "open" }, inert: false,
+    })) as typeof fetch;
+
+    const agItem = { name: "google-antigravity", adapter: "google", authMode: "oauth", hasApiKey: false } as unknown as WorkspaceItem;
+    const handlers: ProviderAuthHandlers = {
+      onLogin: () => {}, onLogout: () => {}, onReauth: () => {},
+      onSwitchAccount: (_provider, account) => { switched.push(account.id); },
+      onPauseAccount: () => {}, onRemoveAccount: () => {}, onAddApiKey: async () => true,
+      onSwitchApiKey: () => {}, onRemoveApiKey: () => {}, onEditAlias: () => {},
+    };
+    const until = new Date(Date.now() + 120_000).toISOString();
+    const host = await mount(
+      <ProviderAuthPanel
+        item={agItem}
+        apiBase="http://proxy"
+        authHandlers={handlers}
+        oauthStatus={{ loggedIn: true, activeAccountId: "ag-1" }}
+        accounts={[
+          { id: "ag-1", accountLabel: "ag-alpha", active: true, health: { status: "healthy" }, circuitState: "closed" },
+          { id: "ag-2", accountLabel: "ag-beta", active: false, health: { status: "cooldown", reason: "rate_limit", until, scope: "family" }, circuitState: "half-open" },
+          { id: "ag-3", accountLabel: "ag-gamma", active: false, health: { status: "cooldown", reason: "rate_limit", until, scope: "account" }, circuitState: "open" },
+        ]}
+      />,
+    );
+
+    const rowButtons = [...host.querySelectorAll<HTMLButtonElement>("button.aqt-account-main")];
+    const familyBtn = rowButtons.find(btn => btn.textContent?.includes("ag-beta"))!;
+    const accountWideBtn = rowButtons.find(btn => btn.textContent?.includes("ag-gamma"))!;
+    expect(familyBtn.disabled).toBe(false);
+    expect(accountWideBtn.disabled).toBe(true);
+    await act(async () => { familyBtn.click(); await flush(); });
+    expect(switched).toEqual(["ag-2"]);
+    expect(host.querySelector('[data-circuit-state="half-open"]')).not.toBeNull();
+    expect(host.querySelector('[data-circuit-state="open"]')).not.toBeNull();
   });
 
   test("AccountPoolBar hides itself when server pool kind mismatches requested kind (defense-in-depth)", async () => {

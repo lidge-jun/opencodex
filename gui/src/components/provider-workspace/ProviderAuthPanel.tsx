@@ -701,14 +701,15 @@ export default function ProviderAuthPanel({
                   const organizationName = isAnthropicPool ? account.organizationName : undefined;
                   const showReauth = accountShowsReauth(account);
                   const inCooldown = oauthHealthIsCooldown(account.health?.status);
+                  const accountWideCooldown = inCooldown && account.health?.scope !== "family";
                   const kiroReason = kiroSkipReasonKey(account, item.name);
                   const accountCell = (
                     <button type="button" className="aqt-account-main"
-                      onClick={() => { if (!account.active && !account.paused && !showReauth && !inCooldown && !controlsLocked) void authHandlers.onSwitchAccount(item.name, account); }}
+                      onClick={() => { if (!account.active && !account.paused && !showReauth && !accountWideCooldown && !controlsLocked) void authHandlers.onSwitchAccount(item.name, account); }}
                       aria-current={account.active ? "true" : undefined}
                       aria-label={`${row.account.label}${organizationName ? ` — ${organizationName}` : ""}${row.plan ? ` — ${row.plan}` : ""}${account.active ? ` — ${t("pws.accountCurrent")}` : ""}`}
                       title={account.paused && account.pauseDetails ? formatAccountPauseTooltip(t, locale, account.pauseDetails) : undefined}
-                      disabled={Boolean(account.paused || showReauth || inCooldown || controlsLocked)}>
+                      disabled={Boolean(account.paused || showReauth || accountWideCooldown || controlsLocked)}>
                       <span className={`pwi-auth-dot ${showReauth || row.flag === "quotaExhausted" || row.flag === "quotaFull" || row.flag === "quotaLimited" || row.flag === "rateLimited" ? "pwi-auth-dot--warn" : account.active && !account.paused ? "pwi-auth-dot--ok" : "pwi-auth-dot--off"}`} aria-hidden="true" />
                       <span className="aqt-account-copy">
                         <span className="aqt-account-label">{row.account.label}</span>
@@ -721,7 +722,7 @@ export default function ProviderAuthPanel({
                       {switchingAccountId === account.id && <span className="badge badge-muted">{t("pws.accountSwitching")}</span>}
                     </button>
                   );
-                  const rowCircuitState = account.circuitState ?? (inCooldown ? "open" : "closed");
+                  const rowCircuitState = account.circuitState ?? (inCooldown ? (account.health?.scope === "family" ? "half-open" : "open") : "closed");
                   const actions = <>
                     <AccountRowActions
                       apiBase={apiBase}
@@ -922,11 +923,11 @@ export default function ProviderAuthPanel({
                       </span>
                       {entry.disabled && <span className="badge badge-muted" title={entry.pauseDetails ? formatAccountPauseTooltip(t, locale, entry.pauseDetails) : undefined}>{t("codexAuth.paused")} · {t("codexAuth.resume")}</span>}
                       {entry.active && !entry.disabled && <span className="badge badge-primary">{t("prov.accountActive")}</span>}
-                      {entry.circuitState && entry.circuitState !== "closed" && (
-                        <CircuitBreakerPill state={entry.circuitState} until={entry.cooldownUntil} showClosed={false} />
-                      )}
                       {switching && <span className="badge badge-muted">{t("pws.accountSwitching")}</span>}
                     </button>
+                    {entry.circuitState && entry.circuitState !== "closed" && (
+                      <CircuitBreakerPill state={entry.circuitState} until={entry.cooldownUntil} showClosed={false} />
+                    )}
                     {authHandlers.onPauseApiKey && (
                       <button type="button" className="btn btn-ghost btn-sm"
                         aria-label={`${t(entry.disabled ? "codexAuth.resume" : "codexAuth.pause")} — ${entry.label ?? entry.masked}`}

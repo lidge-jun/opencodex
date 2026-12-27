@@ -37,7 +37,7 @@ type BarState = {
 };
 
 const GENERIC_STRATEGIES = ["quota", "round-robin", "fill-first", "reset-first", "sticky-cache"] as const;
-const API_KEY_STRATEGIES = ["fill-first", "round-robin", "quota"] as const;
+const API_KEY_STRATEGIES = ["default", "fill-first", "round-robin", "quota"] as const;
 const CACHE_AFFINITY_MODES: readonly ApiKeyCacheAffinityMode[] = ["auto", "session", "turn", "off"] as const;
 
 export default function AccountPoolBar({
@@ -96,7 +96,7 @@ export default function AccountPoolBar({
         setKindMismatch(false);
         setState({
           enabled: settings.enabledEffective,
-          strategy: settings.rawStrategy ?? (kind === "api-key" ? "fill-first" : "quota"),
+          strategy: settings.rawStrategy ?? (kind === "api-key" ? "default" : "quota"),
           stickyLimit: nextSticky,
           threshold: nextThreshold,
           maxConcurrentPerAccount: nextCap,
@@ -145,7 +145,7 @@ export default function AccountPoolBar({
       const nextCap = saved.maxConcurrentPerAccount ?? null;
       setState({
         enabled: saved.enabledEffective,
-        strategy: saved.rawStrategy ?? (kind === "api-key" ? "fill-first" : "quota"),
+        strategy: saved.rawStrategy ?? (kind === "api-key" ? "default" : "quota"),
         stickyLimit: nextSticky,
         threshold: nextThreshold,
         maxConcurrentPerAccount: nextCap,
@@ -169,11 +169,12 @@ export default function AccountPoolBar({
   const loading = state === null && !loadError;
   const controlsDisabled = loading || saving || loadError;
   const enabled = state?.enabled === true;
-  const strategy = state?.strategy ?? (kind === "api-key" ? "fill-first" : "quota");
+  const strategy = state?.strategy ?? (kind === "api-key" ? "default" : "quota");
   const circuitState: PoolCircuitState = state?.circuitState ?? "closed";
   const toggleDisabled = controlsDisabled || (!enabled && accountCount < 2);
 
   const strategyLabel = (value: string): string => {
+    if (value === "default") return tp("strategyApiKeyDefault");
     if (value === "round-robin") return tp("strategyRoundRobin");
     if (value === "fill-first") return tp("strategyFillFirst");
     if (value === "reset-first") return tp("strategyResetFirst");
@@ -257,6 +258,7 @@ export default function AccountPoolBar({
                 disabled={toggleDisabled}
                 aria-pressed={enabled}
                 aria-label={tp("genericPoolTitle")}
+                title={enabled ? t("anthropicPool.on") : t("anthropicPool.off")}
                 onClick={() => { void save({ enabled: !enabled }); }}
               >
                 <span className="toggle-knob" />
@@ -290,7 +292,12 @@ export default function AccountPoolBar({
                 disabled={controlsDisabled}
                 label={tp("strategyLabel")}
                 onChange={next => {
-                  if (next !== strategy) void save({ strategy: next });
+                  if (next === strategy) return;
+                  if (kind === "api-key" && next === "default") {
+                    void save({ strategy: null });
+                    return;
+                  }
+                  void save({ strategy: next });
                 }}
               />
             </div>

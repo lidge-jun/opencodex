@@ -6,6 +6,7 @@ import { AccountCreditsToggle, CreditsOnBadge } from "./CodexCreditSpend";
 import CodexCreditsRow from "./CodexCreditsRow";
 import { useI18n } from "../i18n/shared";
 import { CodexPauseToggleLabel, CodexPinnedBadge, CodexTicketBadge } from "./codex-account-pool-helpers";
+import CircuitBreakerPill from "./pool/CircuitBreakerPill";
 import type { CodexAccountEntry, CodexAccountLoadState } from "./codex-account-pool-types";
 import type { CodexAccountModeState } from "../codex-multi-state";
 import type { TFn } from "../i18n/shared";
@@ -165,6 +166,9 @@ export function CodexAccountPoolMainCard({
         {main && <CodexTicketBadge t={t} account={{ ...main, id: "__main__" } as CodexAccountEntry} onClick={() => onOpenReset({ ...main, id: "__main__" } as CodexAccountEntry)} />}
         {healthLabel && (
           <span className={oauthHealthBadgeClass(main?.health?.status)}>{healthLabel}</span>
+        )}
+        {inCooldown && (
+          <CircuitBreakerPill state="open" until={main?.health?.until} showClosed={false} />
         )}
         {showReauth && !healthLabel && <span className="badge badge-amber">{t("codexAuth.needsReauth")}</span>}
         {!main?.paused && !hardLocked && !isMainActive && (

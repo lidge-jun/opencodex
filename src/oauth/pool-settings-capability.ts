@@ -236,7 +236,7 @@ export function unifiedPoolSettingsDto(
       ...base,
       enabled: null,
       enabledEffective: keyCount >= 2,
-      strategy: parseApiKeyPoolStrategy(row?.apiKeyPoolStrategy) ?? "fill-first",
+      strategy: parseApiKeyPoolStrategy(row?.apiKeyPoolStrategy),
       stickyLimit: null,
       autoSwitchThreshold: null,
       quotaWindow: null,

@@ -508,7 +508,9 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
           const maskedLabel = maskedAccountLabel(full?.credential.email);
           // `maskedLabel` stays masked for tray surfaces; `accountLabel` follows privacy.maskEmails.
           const accountLabel = accountDisplayLabel(full?.credential.email, maskEmails);
-          const circuitState = health.status === "cooldown" ? "open" as const : "closed" as const;
+          const circuitState = health.status === "cooldown"
+            ? (health.scope === "family" ? "half-open" as const : "open" as const)
+            : "closed" as const;
           return { ...summary, ...(maskedLabel ? { maskedLabel } : {}), ...(accountLabel ? { accountLabel } : {}),
             ...(showOrganizationName && organizationName ? { organizationName } : {}),
             ...oauthAccountHealthFields(provider, summary.id, health), circuitState, quotaMode,
@@ -747,22 +749,26 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       cacheAffinity = parsed;
     }
     // Validate the strategy for this pool kind before any write.
-    let strategy: string | undefined;
+    let strategy: string | null | undefined;
     if (fields.strategy !== undefined) {
-      const parsed = kind === "codex" ? parseCodexAccountPoolStrategy(fields.strategy)
-        : kind === "generic" ? parseGenericPoolStrategy(fields.strategy, provider)
-        : kind === "api-key" ? parseApiKeyPoolStrategy(fields.strategy)
-        : parseAccountPoolStrategy(fields.strategy);
-      if (parsed === null) {
-        if (kind === "api-key") {
-          return jsonResponse({ error: "strategy must be one of: round-robin, fill-first, quota" }, 400);
+      if (kind === "api-key" && fields.strategy === null) {
+        strategy = null;
+      } else {
+        const parsed = kind === "codex" ? parseCodexAccountPoolStrategy(fields.strategy)
+          : kind === "generic" ? parseGenericPoolStrategy(fields.strategy, provider)
+          : kind === "api-key" ? parseApiKeyPoolStrategy(fields.strategy)
+          : parseAccountPoolStrategy(fields.strategy);
+        if (parsed === null) {
+          if (kind === "api-key") {
+            return jsonResponse({ error: "strategy must be one of: round-robin, fill-first, quota, or null" }, 400);
+          }
+          const extra = kind === "anthropic" ? "reset-near-weighted"
+            : kind === "codex" ? "reset-first, reset-near-weighted, preserve-long-quota"
+            : provider === "kiro" ? "reset-first, sticky-cache, least-loaded" : "reset-first, sticky-cache";
+          return jsonResponse({ error: `strategy must be one of: quota, round-robin, fill-first, ${extra}` }, 400);
         }
-        const extra = kind === "anthropic" ? "reset-near-weighted"
-          : kind === "codex" ? "reset-first, reset-near-weighted, preserve-long-quota"
-          : provider === "kiro" ? "reset-first, sticky-cache, least-loaded" : "reset-first, sticky-cache";
-        return jsonResponse({ error: `strategy must be one of: quota, round-robin, fill-first, ${extra}` }, 400);
+        strategy = parsed;
       }
-      strategy = parsed;
     }
     let stickyLimit: number | undefined;
     if (fields.stickyLimit !== undefined) {
@@ -828,7 +834,8 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
         return jsonResponse({ ...unifiedPoolSettingsDto(config, provider, kind), ...(saved.warning ? { warning: saved.warning } : {}) });
       } else if (kind === "api-key") {
         const prov = config.providers[provider]!;
-        if (strategy !== undefined) prov.apiKeyPoolStrategy = strategy as "round-robin" | "fill-first" | "quota";
+        if (strategy === null) delete prov.apiKeyPoolStrategy;
+        else if (strategy !== undefined) prov.apiKeyPoolStrategy = strategy as "round-robin" | "fill-first" | "quota";
         if (cacheAffinity !== undefined) prov.cacheAffinity = cacheAffinity;
       } else {
         const prov = config.providers[provider]!;

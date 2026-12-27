@@ -117,11 +117,13 @@ export default function AnthropicAccountPoolSettings({
   const apiBaseRef = useRef(apiBase);
   const providerRef = useRef(provider);
   const saveAbortRef = useRef<AbortController | null>(null);
+  const saveRequestIdRef = useRef(0);
 
   useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      saveRequestIdRef.current += 1;
       saveAbortRef.current?.abort();
       saveAbortRef.current = null;
     };
@@ -201,8 +203,7 @@ export default function AnthropicAccountPoolSettings({
     saveAbortRef.current?.abort();
     const controller = new AbortController();
     saveAbortRef.current = controller;
-    const currentRequest = () => mountedRef.current && apiBaseRef.current === requestApiBase && providerRef.current === requestProvider
-      && saveAbortRef.current === controller && !controller.signal.aborted;
+    const requestId = ++saveRequestIdRef.current;
     const previousState = state;
     setSaving(true);
     setError(null);
@@ -219,7 +220,14 @@ export default function AnthropicAccountPoolSettings({
         nativeMessages: next.nativeMessages,
         ...(next.routes !== undefined ? { routes: next.routes } : {}),
       }, (input, init) => targetFetch(capture, input, init), { signal: controller.signal });
-      if (!currentRequest() || !isApiTargetCaptureCurrent(capture)) return;
+      if (
+        requestId !== saveRequestIdRef.current
+        || !mountedRef.current
+        || apiBaseRef.current !== requestApiBase
+        || providerRef.current !== requestProvider
+        || controller.signal.aborted
+        || !isApiTargetCaptureCurrent(capture)
+      ) return;
       if (!json) throw new Error("save");
       const savedThreshold = typeof json.autoSwitchThreshold === "number" ? json.autoSwitchThreshold : next.threshold;
       const savedStrategy = normalizeAccountPoolStrategy(json?.strategy ?? next.strategy);
@@ -241,7 +249,13 @@ export default function AnthropicAccountPoolSettings({
       setStickyDraft(String(savedSticky));
       setWarning(json.warning === "config_bookkeeping_failed");
     } catch (failure) {
-      if (!currentRequest()) return;
+      if (
+        requestId !== saveRequestIdRef.current
+        || !mountedRef.current
+        || apiBaseRef.current !== requestApiBase
+        || providerRef.current !== requestProvider
+        || controller.signal.aborted
+      ) return;
       if (failure instanceof PoolSettingsSaveStateUnknownError) {
         setState(null);
         setReloadRequired(true);
@@ -256,7 +270,7 @@ export default function AnthropicAccountPoolSettings({
         setStickyDraft(String(previousState.stickyLimit));
       }
     } finally {
-      const ownsSave = saveAbortRef.current === controller;
+      const ownsSave = saveRequestIdRef.current === requestId && saveAbortRef.current === controller;
       if (ownsSave) saveAbortRef.current = null;
       if (ownsSave && mountedRef.current && apiBaseRef.current === requestApiBase && providerRef.current === requestProvider) setSaving(false);
     }
@@ -502,12 +516,23 @@ export default function AnthropicAccountPoolSettings({
               {state.routesError && (
                 <p role="alert" className="card-sub anthropic-routes-box__error">{tp("anthropicRoutesError")}</p>
               )}
-              {state.routes && state.routes.length > 0 ? (
+              {state.routes && state.routes.length > 0 ? (() => {
+                const seenKeys = new Map<string, number>();
+                const routeRows = state.routes.map((route, pos) => {
+                  const ruleLabel = route.name || `#${pos + 1}`;
+                  const baseKey = `${route.name ?? "rule"}:${route.models.join(",")}:${route.accounts.join(",")}:${route.fallback ? "1" : "0"}`;
+                  const occurrence = (seenKeys.get(baseKey) ?? 0) + 1;
+                  seenKeys.set(baseKey, occurrence);
+                  return {
+                    key: occurrence === 1 ? baseKey : `${baseKey}#${occurrence}`,
+                    ruleLabel,
+                    route,
+                  };
+                });
+                return (
                 <ul className="anthropic-routes-box__list">
-                  {state.routes.map((route, index) => {
-                    const ruleLabel = route.name || `#${index + 1}`;
-                    return (
-                      <li key={`${ruleLabel}-${index}`} className="anthropic-routes-box__item">
+                  {routeRows.map(({ key, ruleLabel, route }) => (
+                      <li key={key} className="anthropic-routes-box__item">
                         <span className="mono">
                           {tp("anthropicRoutesRuleSummary", {
                             label: ruleLabel,
@@ -519,10 +544,10 @@ export default function AnthropicAccountPoolSettings({
                           <span className="badge badge-muted">{tp("anthropicRoutesFallbackTag")}</span>
                         )}
                       </li>
-                    );
-                  })}
+                  ))}
                 </ul>
-              ) : !state.routesError ? (
+                );
+              })() : !state.routesError ? (
                 <div className="card-sub">{tp("anthropicRoutesEmpty")}</div>
               ) : null}
             </div>
