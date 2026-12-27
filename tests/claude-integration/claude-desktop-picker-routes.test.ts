@@ -40,7 +40,7 @@ function persisted(): OcxConfig {
   return JSON.parse(readFileSync(join(root, "config.json"), "utf8")) as OcxConfig;
 }
 
-const keychain = { trusted: false, calls: [] as string[] };
+const keychain = { trusted: false, keepTrust: false, calls: [] as string[] };
 const security: SecurityRunner = async args => {
   keychain.calls.push(args[0]!);
   switch (args[0]) {
@@ -52,7 +52,7 @@ const security: SecurityRunner = async args => {
     case "verify-cert": return { code: keychain.trusted ? 0 : 1, stdout: "", stderr: "" };
     case "trust-settings-export": writeFileSync(args[1]!, "<plist><dict></dict></plist>"); return { code: 0, stdout: "", stderr: "" };
     case "add-trusted-cert": keychain.trusted = true; return { code: 0, stdout: "", stderr: "" };
-    case "remove-trusted-cert": keychain.trusted = false; return { code: 0, stdout: "", stderr: "" };
+    case "remove-trusted-cert": if (keychain.keepTrust) return { code: 1, stdout: "", stderr: "denied" }; keychain.trusted = false; return { code: 0, stdout: "", stderr: "" };
     default: return { code: 0, stdout: "", stderr: "" };
   }
 };
@@ -134,6 +134,7 @@ beforeEach(() => {
   process.env.OPENCODEX_CLAUDE_DESKTOP_CONFIG_DIR = join(root, "desktop-library");
   process.env.CLAUDE_CONFIG_DIR = join(root, "claude");
   keychain.trusted = false;
+  keychain.keepTrust = false;
   keychain.calls = [];
 });
 
@@ -178,6 +179,7 @@ describe("first-party turns picker mode on by default", () => {
   test.each([
     ["apply", "while models load"], ["apply", "after the picker is gone"],
     ["toggle", "while models load"], ["toggle", "after the picker is gone"],
+    ["apply", "after a failed picker cleanup"], ["toggle", "after a failed picker cleanup"],
   ] as const)("client-writers turned on during %s to gateway, %s: first-party stays whole or the answer says the picker went", async (surface, when) => {
     await startPicker(config({ claudeCode: { desktopMode: "gateway" } }));
     expect((await dispatch("/api/claude-desktop/apply", { method: "POST", body: JSON.stringify({ mode: "first-party" }) })).status).toBe(200);
@@ -193,6 +195,7 @@ describe("first-party turns picker mode on by default", () => {
     const settings = readFileSync(join(root, "claude", "settings.json"), "utf8");
     const turnOff = () => writeFileSync(join(root, "feature-safety.json"), JSON.stringify({ version: 1, disabled: ["client-writers"] }));
     const early = when === "while models load";
+    keychain.keepTrust = when === "after a failed picker cleanup";
     const deps: Parameters<typeof dispatch>[2] = {
       fetchAllModels: async () => { if (early) turnOff(); return []; },
       writeDesktop3pConfig: (...args) => { turnOff(); return writeDesktop3pConfig(...args); },
@@ -206,7 +209,7 @@ describe("first-party turns picker mode on by default", () => {
     ).finally(() => saving.mockRestore());
     expect(refused.status).toBe(409);
     const message = String(surface === "apply" ? refused.body.error : refused.body.message);
-    expect(message).toContain("Claude Desktop profile was not written");
+    expect(message).toContain("the requested Claude Desktop change was not made");
     expect(readFileSync(join(root, "claude", "settings.json"), "utf8")).toBe(settings);
     if (early) {
       expect(files()).toEqual(before);
@@ -217,7 +220,13 @@ describe("first-party turns picker mode on by default", () => {
     } else {
       expect(decision()).toEqual(BLIND);
       expect(inspectDesktopPickerProfile().kind).toBe("absent");
-      expect(message).toContain("ocx claude desktop picker on");
+      expect(keychain.trusted).toBe(keychain.keepTrust);
+      if (keychain.keepTrust) {
+        expect(message).toContain("cleanup is incomplete (trust)");
+        expect(message).toContain("ocx claude desktop picker off");
+        expect(message).not.toContain("it is off now");
+      } else expect(message).toContain("ocx claude desktop picker on");
+      if (surface === "apply") expect(refused.body.picker.residual).toEqual(keychain.keepTrust ? ["trust"] : undefined);
     }
   });
 

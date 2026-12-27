@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { applyProfile as applyProfileProduction, handleClaudeDesktopCommand as handleClaudeDesktopCommandProduction, type ApplyProfileDeps } from "../../src/cli/claude-desktop";
+import * as firstParty from "../../src/claude/desktop-first-party";
+import { applyDesktop, applyProfile as applyProfileProduction, handleClaudeDesktopCommand as handleClaudeDesktopCommandProduction, type ApplyProfileDeps } from "../../src/cli/claude-desktop";
 import * as managementApi from "../../src/server/management-api";
 import { buildClaudeDesktopState } from "../../src/server/management-api";
 import { getConfigDir, getConfigPath, loadConfig, saveConfig } from "../../src/config";
@@ -238,6 +239,17 @@ test.each(["--gateway", "--first-party"])("local CLI apply %s with client-writer
   } finally { error.mockRestore(); }
   expect(readFileSync(getConfigPath(), "utf8")).toBe(configBefore);
   expect(existsSync(join(dir, "desktop"))).toBe(false);
+});
+
+test("a late client-writers refusal of a first-party apply reports the setting as it is on disk", async () => {
+  const lateSwitch = spyOn(firstParty, "applyDesktopFirstParty").mockImplementation(() => {
+    expect(setIntegrationEnabled("claude-desktop", false).ok).toBe(true);
+    return { ok: false, reason: "client_writers_disabled", path: "" };
+  });
+  try {
+    const result = await applyDesktop(undefined, { kind: "first-party" }, { lifecycleLockDeps: fixtureLock(), findLiveProxyImpl: async () => null });
+    expect(result).toMatchObject({ ok: false, desiredEnabled: false, applied: false, reason: expect.stringContaining("client-writers") });
+  } finally { lateSwitch.mockRestore(); }
 });
 
 test.each(["--gateway", "--first-party"])("local CLI apply %s stopped by client-writers part way says what was kept", async flag => {

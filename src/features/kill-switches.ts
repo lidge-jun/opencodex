@@ -216,16 +216,17 @@ export function clientWriteRefusal(): string | null {
 /**
  * For a Claude Desktop write that client-writers stopped after the on/off setting may have been saved. That setting is
  * not taken back: ON is stored as an absent key, so an undo could cancel an enable another process made meanwhile.
- * A route receipt carries this text, and it rejects a message over 256 characters.
+ * A route receipt carries this text without the picker part, and it rejects a message over 256 characters.
+ * `pickerOff` is what turning picker mode off reported, for a switch to gateway mode that had come that far.
  */
-export function desktopApplyStoppedMessage(): string {
-  return "Writing client configs is turned off (client-writers), so the Claude Desktop profile was not written. "
+export function desktopApplyStoppedMessage(pickerOff?: { residual?: readonly string[] }): string {
+  const message = "Writing client configs is turned off (client-writers), so the requested Claude Desktop change was not made. "
     + `The saved Claude Desktop on/off setting was left as it is. ${featureDisabledHint("client-writers")}`;
+  if (!pickerOff) return message;
+  return pickerOff.residual?.length
+    ? `${message} Picker mode was being turned off for this change and its cleanup is incomplete (${pickerOff.residual.join(", ")}). Finish it with: ocx claude desktop picker off`
+    : `${message} If picker mode was on, it is off now. Turn it back on with: ocx claude desktop picker on`;
 }
-
-/** The same stop, after a switch to gateway mode had already turned picker mode off. */
-export const PICKER_OFF_BEFORE_STOP = "If picker mode was on, it was already turned off and Claude Desktop's settings were updated for that. "
-  + "Turn it back on with: ocx claude desktop picker on";
 
 export class ClientWritersDisabledError extends Error {
   readonly code = "client_writers_disabled";

@@ -8,7 +8,7 @@ import { mirrorDesiredEnabledOntoSnapshot, persistDesktopModeField, persistDeskt
 import { getConfigDir as configRoot, withConfigDirHardeningSettled as settleConfigRoot } from "../../config/paths";
 import { WindowsSecretAclSettleTimeoutError } from "../../lib/windows-secret-acl";
 import { ensureManagementClaudeIntercept, interceptStartRefusal, interceptStatus } from "./claude-intercept-routes";
-import { clientWriteRefusal, desktopApplyStoppedMessage, PICKER_OFF_BEFORE_STOP } from "../../features/kill-switches";
+import { clientWriteRefusal, desktopApplyStoppedMessage } from "../../features/kill-switches";
 import { persistCommittedDesktopGateway } from "../../claude/desktop-gateway-state";
 import { captureDesktopAppliedMarker, commitDesktopAppliedMarker } from "../../claude/desktop-applied-marker";
 import { isPassiveRead } from "../../lib/passive-read";
@@ -952,10 +952,11 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
             applied: false,
           }, 409) };
         }
-        const stopped = (error: string, path?: string) => ({ response: jsonResponse({ error, code: "client_writers_disabled", retryable: false,
-          desiredEnabled: claudeDesktopIntegrationEnabled(loadConfig()), saved: true, applied: false, ...(path ? { path } : {}) }, 409) });
+        const stopped = (picker?: Awaited<ReturnType<typeof ops.disableLocked>>) => ({ response: jsonResponse({
+          error: desktopApplyStoppedMessage(picker), code: "client_writers_disabled", retryable: false,
+          desiredEnabled: claudeDesktopIntegrationEnabled(loadConfig()), saved: true, applied: false, ...(picker ? { picker } : {}) }, 409) });
         // Before the picker goes: with the gateway refused, first-party would be left without it.
-        if (clientWriteRefusal() !== null) return stopped(desktopApplyStoppedMessage());
+        if (clientWriteRefusal() !== null) return stopped();
         // Picker mode belongs to first-party: stop terminating claude.ai before the gateway lands.
         const pickerOff = await ops.disableLocked({ persist: false });
         pickerDisabled = true;
@@ -972,7 +973,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
           nativeContextLimits(latest),
         ); });
         if (result === null) return { response: jsonResponse({ error: "Desktop configuration changed during apply", code: "config_changed", saved: true, applied: false }, 409) };
-        if (result.reason === "client_writers_disabled") return stopped(`${desktopApplyStoppedMessage()} ${PICKER_OFF_BEFORE_STOP}`, result.path);
+        if (result.reason === "client_writers_disabled") return stopped(pickerOff);
         if (!result.written) return { response: jsonResponse({ error: result.reason ?? "Claude Desktop apply failed", saved: true, path: result.path }, 500) };
         appliedMode = "gateway"; appliedPath = result.path;
         const committed = await settleConfigRoot(configRoot(), () => persistCommittedDesktopGateway(config, state.profile, result.fingerprint)).catch(() => {

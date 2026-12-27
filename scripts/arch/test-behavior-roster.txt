@@ -3368,6 +3368,8 @@
 1	a late LF after a dropped CR-delimited block matches the tee relay byte for byte
 1	a late Part A result preserves known mutation and termination evidence while refusing success
 1	a late UUID-only replacement cannot receive the sender's refusal attribution
+1	a late client-writers refusal of a first-party apply reports the setting as it is on disk
+1	a late client-writers refusal of the first-party toggle reports the setting as it is on disk
 1	a late continuation cannot rescue an expired tool wait
 1	a late desktop claim stops a supervised connected-client start before publication
 1	a late exit, a crash and a process that survives SIGKILL fail
@@ -38980,7 +38982,7 @@
 # first-party turns picker mode on by default
 1	an explicit picker off is remembered, and picker on from it re-arms
 1	callerAddedTrust reaches the controller: a refused CLI enable has its trust removed under the lock
-4	client-writers turned on during %s to gateway, %s: first-party stays whole or the answer says the picker went
+6	client-writers turned on during %s to gateway, %s: first-party stays whole or the answer says the picker went
 1	management first-party apply from an explicit gateway marker arms claude.ai, and gateway apply disarms it
 1	native OFF to ON on a server that started with the integration off arms claude.ai; native OFF disarms
 # firstUserText / contentText

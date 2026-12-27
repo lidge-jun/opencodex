@@ -468,7 +468,7 @@ async function applyFirstPartyDesktopOffline(deps: ApplyProfileDeps, held: Clien
   const applied = await withFirstPartySecretsSettled(getConfigDir(), () => {
     const fresh = readConfigForAdmittedMutation(); rollback = captureDesktopFirstPartyRollback(fresh); return applyDesktopFirstParty(fresh);
   }).catch(() => ({ ok: false, path: "", reason: "unreadable" } as const));
-  if (!applied.ok) return { ok: false, path: applied.path, reason: applied.reason === "client_writers_disabled" ? desktopApplyStoppedMessage() : applied.reason, desiredEnabled: true, applied: false,
+  if (!applied.ok) return { ok: false, path: applied.path, reason: applied.reason === "client_writers_disabled" ? desktopApplyStoppedMessage() : applied.reason, desiredEnabled: claudeDesktopIntegrationEnabledNow(), applied: false,
     ...("diagnostic" in applied && applied.diagnostic ? { diagnostic: applied.diagnostic } : {}) };
   let gatewayRemoved = false, modeCommitted = false;
   try {

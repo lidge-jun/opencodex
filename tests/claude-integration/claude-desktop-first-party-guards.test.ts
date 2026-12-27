@@ -262,6 +262,23 @@ test("roster update auto-apply never writes behind an explicit first-party marke
   expect(writes).toEqual([]);
 });
 
+test("a late client-writers refusal of the first-party toggle reports the setting as it is on disk", async () => {
+  const live = config({ clientIntegrations: { grok: false, "claude-desktop": false }, claudeCode: { desktopMode: "first-party" } });
+  writeFileSync(join(root, "config.json"), JSON.stringify(live));
+  const result = await dispatch("/api/native-integrations/claude-desktop", { method: "PUT", body: JSON.stringify({ enabled: true }) }, live, {
+    ensureClaudeIntercept: async () => {
+      // Another process turns the integration off again while the intercept starts.
+      const now = persisted();
+      writeFileSync(join(root, "config.json"), JSON.stringify({ ...now, clientIntegrations: { ...now.clientIntegrations, "claude-desktop": false } }));
+      writeFileSync(join(root, "feature-safety.json"), JSON.stringify({ version: 1, disabled: ["client-writers"] }));
+      return { ok: true, state: { proxyPort: 10200, caCertPath: join(root, "claude-intercept", "ca.pem"), pickerProxyPort: null } };
+    },
+  });
+  expect(result.status).toBe(409);
+  expect(result.body.desiredEnabled).toBe(false);
+  expect(result.body.message).toContain("client-writers");
+});
+
 test.each([
   ["apply", "gateway"], ["apply", "first-party"], ["toggle", "gateway"], ["toggle", "first-party"],
 ] as const)("client-writers turned on during a dashboard %s in %s mode refuses and says the setting was kept", async (surface, mode) => {
