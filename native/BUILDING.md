@@ -47,3 +47,13 @@ preflight, not a reservation or a Cargo hook. It never deletes anything.
 
 CI and contributor builds must work without kache. No project config should
 force a wrapper, change release stripping or silently install tools.
+
+## What CI runs
+
+`.github/workflows/rust-crates.yml` formats, lints and tests the crates a pull
+request reaches, on Linux with Rust 1.95. To run the same checks here:
+
+    RUSTUP_TOOLCHAIN=1.95 RUST_CRATES="native/ocx-acp native/ocx-host" bash scripts/ci/check-rust-crates.sh
+
+`ci.yml` checks ocx-child and the remote-workspace helper. See
+[Cross-platform CI](../structure/ops/cross-platform-ci.md).
