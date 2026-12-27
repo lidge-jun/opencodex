@@ -43,7 +43,7 @@ bun run prepare:package           # 重新整理 package launcher/asset
 `bun run test:changed` 可以補充涵蓋範圍，但無法找出所有間接相依性。不存在僅依賴 CI 或完全略過
 本機測試的一概豁免。合併前，所有必要的 CI 檢查必須在目前 PR 頂端的確切提交上通過。
 
-測試是按 `src/` 劃分的領域目錄（`tests/<domain>/`）下的 Bun test，對應表在 `scripts/test-layout/layout.json`。`tests/helpers/` 存放共享 fixture，
+測試是按 `src/` 劃分的領域目錄（`tests/<domain>/`）下的 Bun test，目錄清單在 `tests/test-layout.test.ts`。`tests/helpers/` 存放共享 fixture，
 `tests/e2e-style/` 存放範圍更廣的原生一致性場景。請在對應 subsystem 的現有測試附近加入聚焦的
 迴歸測試。
 

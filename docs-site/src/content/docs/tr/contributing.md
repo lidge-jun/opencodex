@@ -54,7 +54,7 @@ bağımlılıkları bulamaz. Yalnızca CI sonucuna güvenmek veya yerel testleri
 muafiyet yoktur. Birleştirmeden önce tüm zorunlu CI denetimleri PR’ın mevcut başındaki tam commit
 için başarılı olmalıdır.
 
-Bun testleri `src/` yapısını yansıtan alan dizinlerinde (`tests/<domain>/`) bulunur; harita `scripts/test-layout/layout.json` dosyasıdır. `tests/helpers/`
+Bun testleri `src/` yapısını yansıtan alan dizinlerinde (`tests/<domain>/`) bulunur; dizin listesi `tests/test-layout.test.ts` dosyasındadır. `tests/helpers/`
 paylaşılan test ortamlarını (fixtures) ve `tests/e2e-style/` daha geniş yerel
 parite senaryolarını içerir. Değiştirdiğiniz alt sistemin mevcut testlerinin
 yakınında odaklanmış bir regresyon testi bulundurun.

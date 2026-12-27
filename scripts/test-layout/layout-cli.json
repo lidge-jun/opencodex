@@ -1,9 +1,0 @@
-{
-  "cli-gui-field-parity.test.ts": "cli",
-  "cli-registry-usage-parity.test.ts": "cli",
-  "cli-media-mcp.test.ts": "cli",
-  "cli-openai-batch-jobs.test.ts": "cli",
-  "cli-desktop-runtime-skew.test.ts": "cli",
-  "cli-agy-task.test.ts": "cli",
-  "cli-stop-shared-teardown.test.ts": "cli"
-}

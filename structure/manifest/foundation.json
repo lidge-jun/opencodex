@@ -54,8 +54,7 @@
       "src/update/",
       "src/usage/",
       "src/vision/",
-      "src/web-search/",
-      "src/config/persisted-mutation.ts"
+      "src/web-search/"
     ]
   },
   {
@@ -65,10 +64,9 @@
     "scope": "Frozen ResolvedModelPolicy attached to each route, the virtual model identity transition, the hard denylist, blockedModelRedirects and alias resolution.",
     "documents": [
       "src/router.ts",
-      "src/cli/alias.ts",
-      "src/providers/default-aliases.ts",
-      "src/server/index/serve-models-route.ts",
-      "src/server/index/serve-options.ts"
+      "src/cli/",
+      "src/providers/",
+      "src/server/index/"
     ]
   }
 ]

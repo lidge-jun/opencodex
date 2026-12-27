@@ -92,10 +92,9 @@ describe.skipIf(process.platform === "win32")("pull-request test lane", () => {
     }
   });
 
-  test("the generated maps of a new test file keep the fast lane, alone and beside its source", () => {
-    const maps = ["tests/fixtures/test-layout-expected.json", "tests/fixtures/test-layout-expected-providers.json",
-      "tests/fixtures/file-size-baseline.json"];
-    for (const path of maps) {
+  test("the size baseline keeps the fast lane, alone and beside a source file", () => {
+    const baselines = ["tests/fixtures/file-size-baseline.json"];
+    for (const path of baselines) {
       expect(`${path}:${select({ path }).fast}`).toBe(`${path}:true`);
       expect(`${path}:${select({ path, also: "src/router.ts" }).fast}`).toBe(`${path}:true`);
       // They excuse only themselves. Another fixture or a harness file still selects the full lane.

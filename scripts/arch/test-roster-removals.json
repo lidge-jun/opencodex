@@ -1,0 +1,128 @@
+{
+  "removals": [
+    {
+      "name": "a link create reaches the pipeline once (#8600) > the pipeline takes the frame the socket parsed instead of reading it back from a request body; a local socket still reads one",
+      "reason": "renamed in #10324, which made a local socket use the parsed frame too",
+      "replacedBy": "a link create reaches the pipeline once (#8600) > the pipeline takes the frame the socket parsed instead of reading it back from a request body, on a link and on a local socket (#10279)"
+    },
+    {
+      "name": "every test that loads the layout map or the size baseline always runs",
+      "reason": "renamed, because the layout maps it mentioned are gone",
+      "replacedBy": "every test that loads the size baseline always runs, and so does the layout guard"
+    },
+    {
+      "name": "expected layout fixture shards > merges base and sharded fixtures with parity to a single-file map",
+      "reason": "the per-file layout manifests were deleted; tests/test-layout.test.ts checks directories and unique file names instead"
+    },
+    {
+      "name": "expected layout fixture shards > rejects %s",
+      "count": 8,
+      "reason": "eight malformed layout fixture shards; the per-file layout manifests were deleted; tests/test-layout.test.ts checks directories and unique file names instead"
+    },
+    {
+      "name": "explicit layout shards > inline and sharded entries resolve together without changing legacy maps",
+      "reason": "the per-file layout manifests were deleted; tests/test-layout.test.ts checks directories and unique file names instead"
+    },
+    {
+      "name": "explicit layout shards > names are local to each object and key-like text in a string is just data",
+      "reason": "the per-file layout manifests were deleted; tests/test-layout.test.ts checks directories and unique file names instead"
+    },
+    {
+      "name": "explicit layout shards > rejects %s before resolving membership",
+      "count": 7,
+      "reason": "the per-file layout manifests were deleted; tests/test-layout.test.ts checks directories and unique file names instead"
+    },
+    {
+      "name": "explicit layout shards > rejects duplicate keys before an inline map or shard can hide a target",
+      "reason": "the per-file layout manifests were deleted; tests/test-layout.test.ts checks directories and unique file names instead"
+    },
+    {
+      "name": "files that no module imports > a comment is not a dependency, and the layout maps reach only their guards",
+      "reason": "renamed, because the layout maps it mentioned are gone",
+      "replacedBy": "files that no module imports > a comment is not a dependency, and guard data reaches only its guards"
+    },
+    {
+      "name": "membership oracle > a file that only the regex seeds know still resolves (new test files before they are mapped)",
+      "reason": "the per-file layout manifests were deleted; tests/test-layout.test.ts checks directories and unique file names instead"
+    },
+    {
+      "name": "membership oracle > the fixture histogram never drops below the inventory in devlog 001 §2.B",
+      "reason": "the minimum file count blocked merging test files; this roster protects the cases instead"
+    },
+    {
+      "name": "membership oracle > the live tree and the fixture agree entry by entry",
+      "reason": "the per-file layout manifests were deleted; tests/test-layout.test.ts checks directories and unique file names instead"
+    },
+    {
+      "name": "membership oracle > the merged regression tests are classified explicitly, not by seed",
+      "reason": "the per-file layout manifests were deleted; tests/test-layout.test.ts checks directories and unique file names instead"
+    },
+    {
+      "name": "move end to end > domain verification distinguishes interrupted checks from completed diagnostics",
+      "reason": "the test mover scripts/test-layout/ was deleted together with the layout manifests"
+    },
+    {
+      "name": "move end to end > domain verification preserves the configured runner role: %s",
+      "count": 3,
+      "reason": "scripts/test-layout/verify.ts was deleted; tests/ci-workflows/test-runner-bun.test.ts covers the choice of the pinned runner"
+    },
+    {
+      "name": "move end to end > moves, rewrites, appends migrated, and refuses a dirty write set",
+      "reason": "the test mover scripts/test-layout/ was deleted together with the layout manifests"
+    },
+    {
+      "name": "pull-request test lane > the generated maps of a new test file keep the fast lane, alone and beside its source",
+      "reason": "renamed, because the layout maps it mentioned are gone",
+      "replacedBy": "pull-request test lane > the size baseline keeps the fast lane, alone and beside a source file"
+    },
+    {
+      "name": "resolver > currentPath is the root before migration and the target after",
+      "reason": "the per-file layout manifests were deleted; tests/test-layout.test.ts checks directories and unique file names instead"
+    },
+    {
+      "name": "resolver > explicit beats child regex beats domain regex; unknown is null",
+      "reason": "the per-file layout manifests were deleted; tests/test-layout.test.ts checks directories and unique file names instead"
+    },
+    {
+      "name": "rewriteSpecifier > every declared prefix is rewritten for depth 1 and 2 in every syntax form",
+      "reason": "the test mover scripts/test-layout/ was deleted together with the layout manifests"
+    },
+    {
+      "name": "rewriteSpecifier > non-relative and depth-0 specifiers are untouched",
+      "reason": "the test mover scripts/test-layout/ was deleted together with the layout manifests"
+    },
+    {
+      "name": "rewriteSpecifier > the bare ../ rule does not swallow longer prefixes",
+      "reason": "the test mover scripts/test-layout/ was deleted together with the layout manifests"
+    },
+    {
+      "name": "scanEscapes > a local repoRoot binding is rebound through an aliased import; other helper-named locals stop the rewrite",
+      "reason": "the test mover scripts/test-layout/ was deleted together with the layout manifests"
+    },
+    {
+      "name": "scanEscapes > a partial repo-root import is augmented and a semicolonless import does not swallow the next statement",
+      "reason": "the test mover scripts/test-layout/ was deleted together with the layout manifests"
+    },
+    {
+      "name": "scanEscapes > file-local uses pass, escapes fail, the marker suppresses and is reported",
+      "reason": "the test mover scripts/test-layout/ was deleted together with the layout manifests"
+    },
+    {
+      "name": "scanEscapes > resolve/dirname/fileURLToPath and multi-line import blocks are handled",
+      "reason": "the test mover scripts/test-layout/ was deleted together with the layout manifests"
+    },
+    {
+      "name": "scanEscapes > rewriteMetaDirEscapes converts the documented shapes and adds the helper import once",
+      "reason": "the test mover scripts/test-layout/ was deleted together with the layout manifests"
+    },
+    {
+      "name": "scanEscapes > rewrites never touch string, template, or comment payloads",
+      "reason": "the test mover scripts/test-layout/ was deleted together with the layout manifests"
+    },
+    {
+      "name": "tests/ layout > every test file resolves to a domain and migrated domains hold no stragglers",
+      "reason": "the guard checks directories instead of a per-file map",
+      "replacedBy": "tests/ layout > every file sits in a test domain or a support directory, and test file names are unique"
+    }
+  ]
+}

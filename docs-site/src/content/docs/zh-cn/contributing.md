@@ -43,7 +43,7 @@ bun run prepare:package           # 刷新 package launcher/asset
 `bun run test:changed` 可以补充覆盖，但无法发现所有间接依赖。不存在仅依赖 CI 或完全跳过本地测试
 的一概豁免。合并前，所有必需的 CI 检查必须在当前 PR 头部的确切提交上通过。
 
-测试是按 `src/` 划分的领域目录（`tests/<domain>/`）下的 Bun test，映射表在 `scripts/test-layout/layout.json`。`tests/helpers/` 存放共享 fixture，
+测试是按 `src/` 划分的领域目录（`tests/<domain>/`）下的 Bun test，目录列表在 `tests/test-layout.test.ts`。`tests/helpers/` 存放共享 fixture，
 `tests/e2e-style/` 存放范围更广的原生一致性场景。请在对应 subsystem 的现有测试附近加入聚焦的
 回归测试。
 

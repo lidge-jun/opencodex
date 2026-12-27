@@ -152,12 +152,12 @@ still cover the rule, which is a judgement only review makes.
   pre-rename comparison is refused, never overwritten (one landing between that comparison and the
   rename is not detectable); see [codex-home.md](codex-home.md#codex-home).
   Enforced by `tests/codex-integration/codex-restore-later-edits.test.ts`.
-- **INV-TESTS-01** — `tests/` is organised by domain (`tests/<domain>/`, mirroring `src/`); the explicit map
-  is `scripts/test-layout/layout.json` plus its `explicitShards` sibling maps, with regex seeds and migration state in
-  `scripts/test-layout/seeds.json`, and `tests/test-layout.test.ts` rejects a test outside its
-  domain. Only the two layout guards sit at the root. Source-oracle tests reach the repository
-  through `tests/helpers/repo-root.ts`, never `import.meta.dir + "/.."`. Provider additions register
-  their focused test in both the explicit layout map and its expected-map fixture.
+- **INV-TESTS-01** — `tests/` is organised by domain (`tests/<domain>/`, mirroring `src/`).
+  `tests/test-layout.test.ts` holds the list of domain directories and rejects a test at the root,
+  in an unknown or deeper directory, under `tests/helpers/` or `tests/fixtures/`, or with a file
+  name used in another domain. No list names individual test files, so files can merge and move
+  freely inside the convention. Source-oracle tests reach the repository through
+  `tests/helpers/repo-root.ts`, never `import.meta.dir + "/.."`.
   Enforced by `tests/test-layout.test.ts`.
 - **INV-START-01** — `ocx start` never answers a busy preferred port by starting on another one. It
   identifies the holder first and stops either way: refused as a duplicate when an opencodex answers

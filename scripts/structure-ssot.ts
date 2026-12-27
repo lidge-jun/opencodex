@@ -72,6 +72,17 @@ const toPosix = (p: string) => p.split("\\").join("/");
 const trimSlash = (p: string) => p.replace(/\/+$/, "");
 
 /**
+ * The area a `documents` entry stands for. Ownership is per directory, so a file inside one counts
+ * as its directory and may be moved, merged or deleted there without a manifest edit. Top-level
+ * modules such as `src/router.ts` and files at the repository root are areas of their own.
+ */
+export function documentedArea(entry: string): string {
+  if (entry.endsWith("/")) return entry;
+  const slash = entry.lastIndexOf("/");
+  return slash === -1 || entry.slice(0, slash) === "src" ? entry : entry.slice(0, slash + 1);
+}
+
+/**
  * Parse and validate the manifest, so a malformed file is an actionable failure, not a stack trace.
  * `readDocFile` returns the body of a `docFiles` entry, or undefined when that file does not exist.
  * `docSources` names, for each entry of `manifest.docs`, the file under structure/ that holds it.
@@ -341,12 +352,14 @@ export function renderIndex(manifest: Manifest): string {
   lines.push("| --- | --- |");
   const byPath = new Map<string, string[]>();
   for (const doc of manifest.docs) {
-    for (const area of doc.documents) byPath.set(area, [...(byPath.get(area) ?? []), doc.path]);
+    for (const area of new Set(doc.documents.map(documentedArea))) byPath.set(area, [...(byPath.get(area) ?? []), doc.path]);
   }
   for (const area of [...byPath.keys()].sort()) {
     const docs = byPath.get(area)!.map((d) => "[" + BT + d + BT + "](" + d + ")").join("<br>");
     lines.push("| " + BT + area + BT + " | " + docs + " |");
   }
+  lines.push("");
+  lines.push("Areas are directories and top-level modules. To find the documents that name one file, search this folder for its path.");
   lines.push("");
   lines.push("### Not described by any doc");
   lines.push("");
@@ -696,9 +709,11 @@ export function runStructureChecks(repoRoot: string): string[] {
   }
   for (const doc of manifest.docs) {
     const own = new Set<string>();
-    for (const area of doc.documents) {
-      if (own.has(area)) fail("structure/" + doc.path + " lists " + area + " twice");
-      own.add(area);
+    for (const entry of doc.documents) {
+      if (own.has(entry)) fail("structure/" + doc.path + " lists " + entry + " twice");
+      own.add(entry);
+    }
+    for (const area of new Set(doc.documents.map(documentedArea))) {
       described.set(area, [...(described.get(area) ?? []), doc.path]);
       const verdict = pathIsReal(area);
       if (verdict === "missing") fail("structure/" + doc.path + " claims " + area + ", which this tree does not have");
