@@ -623,7 +623,7 @@ export async function handleManagementAPI(
     const { ConfigMutationLockError } = await import("../config");
     const { CodexCredentialRefreshLockTimeoutError } = await import("../codex/account-store");
     try {
-      return await handleCodexAuthAPI(req, url, config, convergeCodexCatalog, principal, ctx.guiSessionIssuance);
+      return await handleCodexAuthAPI(req, url, config, convergeCodexCatalog, principal, ctx.guiSessionIssuance, deps);
     } catch (error) {
       const tooLarge = managementBodyTooLargeResponse(error, req, config);
       if (tooLarge) return tooLarge;

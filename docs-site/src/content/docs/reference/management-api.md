@@ -115,6 +115,16 @@ without moving the weekly reset day. When a claim does not answer, the dialog ke
 Claude Code client itself recovers; a new operation on that account, for any grant, is refused
 until then. Spending is dashboard-only: the admin token alone gets `403 session_required`.
 The three reset dialogs read `sessionCanSpend` first, so a sign-in that cannot spend sees a disabled button and the reason.
+When `sessionCanSpend` is false, each of the three reads also returns `sessionPairing: { state, origin }`, which says how this browser can get a session that may spend:
+
+| `state` | Meaning |
+|---|---|
+| `here` | Run `ocx gui pair --origin <origin>` and enter the code on the page already open |
+| `open` | Open the dashboard at `origin` first, then pair there |
+| `not-local` | The page is on a pairable loopback origin, but the connection is not from loopback, carries reverse-proxy headers or comes from an address in `dashboardTrustedProxy`, so pairing is refused |
+| `unavailable` | No address of this proxy can be paired. `origin` is null |
+
+These fields are advice. The consume routes and the pairing exchange make their own checks. See [Use resets when the proxy listens on every interface](/guides/web-dashboard/#use-resets-when-the-proxy-listens-on-every-interface).
 
 For the concepts behind the model roster and encrypted worker-task behavior, see
 [Sub-agent Surface](/guides/sub-agent-surface/).

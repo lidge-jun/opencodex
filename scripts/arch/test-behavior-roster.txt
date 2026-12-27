@@ -2599,6 +2599,7 @@
 1	a --persistent selector on an opted-in routed model sends Codex Persistent to the base model
 1	a .wslconfig ignoredPorts entry is matched by port, and an unparsable one is not clear (#9416)
 1	a .wslconfig is decoded the way WSL reads it, and anything undecodable is not clear (#9416)
+1	a 0.0.0.0 server pairs a loopback browser from the CLI and refuses the same code and session elsewhere
 1	a 0600 Linux plugin with a named write ACL is refused
 1	a 151-tool call/result continuation retains the catalog and result
 1	a 200k draft drops automatic 1M marks and keeps one explicit marker
@@ -47930,6 +47931,7 @@
 1	a later command removes records abandoned by interrupted runs
 1	a mismatched origin refuses before consuming local intent
 1	client roles and wildcard binds do not become pairing targets
+1	client roles, and a wildcard bind without a recorded loopback peer, are refused before the intent is spent
 1	disk readers obtain only a hash, not a usable verifier
 1	dispose removes an unused commitment and is idempotent
 1	foreign entries count toward the stale cleanup work limit
@@ -48877,6 +48879,9 @@
 1	the Windows service lock can be taken
 1	the installation secret keeps its identity
 1	the stored service token is read and replaced
+# other sign-ins on a wildcard bind
+3	the %s read says how this browser can get a session that redeems
+3	the admin token and a remembered device cannot redeem a %s reset
 # outbound body guard
 1	a self-referential body cannot hang the diagnostic walk
 1	an explicit 0 disables the guard
@@ -61174,6 +61179,14 @@
 # the request row follows the attempt that served it
 1	a provider named after a combo child committed still reaches the parent's row
 1	a stale value on the parent is not used when the serving attempt names no provider
+# the reset reads advise only what the server accepts
+1	a dashboard served elsewhere is sent to the standalone proxy's own page, because redemption refuses the other page
+1	a hub opened on an allowed localhost alias is sent to the public origin, because redemption refuses the alias
+1	a hub page on the public origin pairs in place
+1	a hub whose public origin is remote plaintext, or missing, advises nothing
+1	a standalone proxy off its configured port, and a connected client, advise nothing
+1	an IPv6 browser gets no pairing advice when the address the CLI uses is declared as a proxy
+1	an allowed dashboard served elsewhere pairs in place when it talks to the public origin
 # the restart singleton lock
 1	a corrupt lock file does not wedge every future restart
 1	a lock whose owner is gone is reclaimed
@@ -63800,6 +63813,18 @@
 1	the packaged keyring addons are Developer ID signed before the bundler copies them
 1	the release build hands the widget a signing identity and forbids an ad-hoc fallback
 1	the script selects binaries by Mach-O magic bytes rather than by name
+# wildcard standalone pairing issues a human session on loopback
+1	a code works once and only for the loopback name it was issued for
+1	a long-lived request keeps its session after its handler returns; another request does not inherit that
+3	a paired browser redeems a %s reset through %s
+6	hostname + " pairs " + origin
+# wildcard standalone pairing stays on loopback
+6	%s cannot mint, exchange or use a pairing
+1	a caller outside a recorded request is refused
+1	a loopback address declared as the reverse proxy is not a local peer
+1	a specific address, a localhost bind and other roles gain nothing
+1	remote, TLS, other-port and look-alike origins are refused
+1	the browser still gets no automatic session on a wildcard bind
 # window mapping
 1	a declared short primary maps to burst_5h and the secondary to weekly, via the header parser
 1	a weekly-only reading yields no burst window at all

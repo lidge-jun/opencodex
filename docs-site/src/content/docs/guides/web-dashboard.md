@@ -44,7 +44,7 @@ the browser or password manager's decision.
 
 **Remember this device** is off by default. On a direct HTTPS dashboard (or local loopback), it exchanges the admin token for a server-issued HttpOnly, SameSite=Strict device cookie plus a separate device proof stored in this site's localStorage. HTTPS cookies are Secure and host-only. Neither the cookie nor the proof is the admin token, and neither works alone. Cookies are shared across ports of the same hostname; the origin-scoped proof binds the remembered device to this dashboard origin. Still prefer a dedicated hostname. The admin token is never written to localStorage or sessionStorage. If browser storage is unavailable or cannot save the proof, Remember reports unavailable. On a standalone dashboard behind a TLS-terminating reverse proxy, OpenCodex sees a plain HTTP request, so by default it refuses Remember for that address; the sign-in dialog says so and turns the option off, and signing in without Remember still works. To allow it, name that one proxy with `dashboardTrustedProxy` (see [Remember behind a reverse proxy](#remember-behind-a-reverse-proxy)). A trusted Hub management listener can also remember devices.
 
-The private dashboard-sessions.json stores hashes of the cookie, proof, admin credential and browser identity, the server origin and a fixed 30-day expiry. Relaunching the Safari home-screen app resumes a short-lived GUI session while that device record is valid. Remembered sessions cannot approve consent actions: GitHub stars, reset-credit consumption, prompt-layer edits, Meta Muse sign-in, desktop compatibility changes or quota validation. Use a fresh local or paired session for those actions. The reset dialogs disable spending and say so when the current sign-in cannot do it. A standalone proxy bound to a non-loopback address such as `0.0.0.0` issues neither session, so its dashboard can show resets but not spend them. Use the [hub role](/guides/remote-hub/) with HTTPS pairing or Tailscale sign-in there. On a shared host, do not switch to a loopback bind just for this: a loopback bind does not check proxy API keys, so every local user could use the proxy. Cross-origin/relayed dashboards and remote plaintext HTTP do not support Remember. Expiry, a browser identity change, or rotating the admin token and restarting the server requires sign-in again.
+The private dashboard-sessions.json stores hashes of the cookie, proof, admin credential and browser identity, the server origin and a fixed 30-day expiry. Relaunching the Safari home-screen app resumes a short-lived GUI session while that device record is valid. Remembered sessions cannot approve consent actions: GitHub stars, reset-credit consumption, prompt-layer edits, Meta Muse sign-in, desktop compatibility changes or quota validation. Use a fresh local or paired session for those actions. The reset dialogs disable spending and say so when the current sign-in cannot do it. A standalone proxy that listens on every interface (`0.0.0.0` or `::`) starts no such session by itself; see [Use resets when the proxy listens on every interface](#use-resets-when-the-proxy-listens-on-every-interface). One bound to a single non-loopback address cannot issue either session, so use the [hub role](/guides/remote-hub/) with HTTPS pairing or Tailscale sign-in there. On a shared host, do not switch to a loopback bind just for this: a loopback bind does not check proxy API keys, so every local user could use the proxy. Cross-origin/relayed dashboards and remote plaintext HTTP do not support Remember. Expiry, a browser identity change, or rotating the admin token and restarting the server requires sign-in again.
 
 Successful **Forget this device** in the sidebar or mobile action bar (and session logout) immediately revokes the record and all sessions resumed from it, and removes the browser proof. Failed logout keeps the proof so you can retry. The server syncs the record contents before publishing the change; directory-entry durability after a crash is best effort. Older remembered bearer-token keys are removed without being read or migrated. Use only on a device you trust. This does not make Safari offer password AutoFill.
 
@@ -118,6 +118,47 @@ reports that it could not start a session, the cause is the address you are usin
 missing credential — the proxy did not recognise the request as loopback. Open the dashboard at
 the address the proxy prints on startup (usually `http://127.0.0.1:<port>`), and prefer that exact
 host and port over a LAN IP or an alias.
+
+### Use resets when the proxy listens on every interface
+
+A standalone proxy with `hostname` set to `0.0.0.0` or `::` accepts connections from other machines, so it never
+signs a browser in by itself. You can still spend a Claude reset, a Codex reset credit or a Grok coupon from its
+dashboard by pairing one browser over loopback:
+
+1. If the proxy runs on another computer, forward its port from the computer you are using. Keep the same port
+   number on both sides: `ssh -L 10100:127.0.0.1:10100 my-server`.
+2. Open `http://127.0.0.1:10100` and open the reset dialog of the account.
+3. In your own terminal on the computer that runs the proxy, run
+   `ocx gui pair --origin http://127.0.0.1:10100`. It prints a code that works once and expires after five minutes.
+4. Enter the code in the dialog, then confirm the reset.
+
+`http://localhost:<port>` works the same way, and so does `http://[::1]:<port>` when `hostname` is `::`. A proxy on
+`0.0.0.0` does not listen on IPv6. A code belongs to the exact address you gave the command. The paired session lasts five minutes and is not extended by use. After that the dashboard asks
+for its usual sign-in again.
+
+The proxy checks where the connection comes from when it issues the code, when you enter it, and on every request
+of the paired session. It accepts only a loopback connection without reverse-proxy headers, whatever the `Host`,
+`Origin` or `X-Forwarded-For` header says. This has consequences for some setups:
+
+| Setup | Result |
+|---|---|
+| SSH tunnel to a proxy running directly on the server | Works |
+| Container with host networking | Works |
+| Container with a published port (`-p`) | Refused, because the proxy sees the bridge address. Use host networking |
+| Reverse proxy that adds forwarding headers such as `X-Forwarded-For` or `Via` | Refused |
+| Connection from an address listed in `dashboardTrustedProxy` | Refused. With `127.0.0.1` in that list, no browser can be paired |
+| Another machine opening `http://<server>:<port>` | Refused |
+| `hostname` set to one LAN or tailnet address | Not available. Use the [hub role](/guides/remote-hub/) |
+
+A forwarder on the same machine that adds no such headers looks like a local connection, as an SSH tunnel does. A
+code from your terminal is still needed, so enter codes only in your own browser.
+
+The admin token and a remembered device still cannot spend resets.
+
+While it lasts, the paired session counts as you being present, so it can also do the other things that need a
+human session: show stored API key values, join this machine to another one through Remote Link, change telemetry
+consent and star the repository. It cannot apply a Codex CLI update or change Desktop compatibility, which need a
+proxy bound to loopback.
 
 ## Classic dashboard
 
@@ -545,7 +586,7 @@ The selected key's header has **Disable** (or **Enable**) beside **Rename** and 
 
 The apply route requires a current explicitly paired browser session on trusted loopback ingress, matching Origin and CSRF headers, and `confirmed: true`. Automatic local sign-in, a remembered admin session, an admin token or Tailscale sign-in alone cannot authorize this action; when apply is refused for that reason the tab shows the local pairing form and the equivalent `ocx system codex-cli-update apply` command.
 
-For standalone local pairing, open the dashboard at its configured literal `http://127.0.0.1:<port>` or `http://[::1]:<port>` origin. Use the existing local pairing form in **Connect → API Keys** or Remote Link setup: run the displayed `ocx gui pair --origin "<browser-origin>"` command locally, then redeem its one-time code in that form. Pairing does not apply an update; a subsequent confirmed API request is still required. A server configured with hostname `localhost`, a wildcard bind, or a connected-client role cannot issue this local pairing authority. Remote pairing does not remove the apply route's trusted-loopback requirement.
+For standalone local pairing, open the dashboard at its configured literal `http://127.0.0.1:<port>` or `http://[::1]:<port>` origin. Use the existing local pairing form in **Connect → API Keys** or Remote Link setup: run the displayed `ocx gui pair --origin "<browser-origin>"` command locally, then redeem its one-time code in that form. Pairing does not apply an update; a subsequent confirmed API request is still required. A server configured with hostname `localhost` or a connected-client role cannot issue this local pairing authority. A wildcard bind can [pair a loopback browser](#use-resets-when-the-proxy-listens-on-every-interface), but that session does not satisfy the apply route. Remote pairing does not remove the apply route's trusted-loopback requirement.
 
 Without an eligible HTTP pairing path, use `ocx system codex-cli-update plan` followed by `ocx system codex-cli-update apply --plan-id <32-hex> --yes` locally. This uses the same durable job owner without a GUI session. Pairing proves authority to write the protected configuration home, not human identity or protection from unrestricted same-user processes.
 
@@ -558,7 +599,7 @@ Use the existing [dashboard pairing flow](/guides/remote-hub/#pairing-this-brows
 operator-authorized session before requesting a stored value; a refused reveal states the requirement
 on the page. The local pairing form is offered only by a same-origin standalone dashboard opened
 over HTTP at the literal `127.0.0.1` or `[::1]` address. The origin must match the server's
-configured literal loopback bind. On `http://localhost:<port>` (or another localhost alias),
+configured literal loopback bind, or use its port when the server listens on every interface. On `http://localhost:<port>` (or another localhost alias),
 check the server's bind: reopen `http://127.0.0.1:<port>` for a `127.0.0.1` bind or
 `http://[::1]:<port>` for a `::1` bind, then pair there. A server configured with hostname
 `localhost` has no eligible local pairing origin. The dashboard cannot infer the configured
