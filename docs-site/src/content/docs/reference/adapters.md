@@ -103,10 +103,10 @@ service tier, and hidden reasoning summaries are forwarded for the turn.
 
 These requests return HTTP 400 before the CLI starts:
 
-- `unsupported_input_modality` for remote or file-backed images, attachments outside user messages,
+- `unsupported_input_modality` for remote or file-backed images, attachments outside user messages or a pending function result,
   documents, video, local file paths, and requests over a size limit.
-- `unsupported_capability` for requests that declare tools, unless `tool_choice` is `none`. Compaction
-  requests are exempt, because a summary never runs tools.
+- `unsupported_capability` for tools without a resumable caller identity or for unsupported declarations
+  such as hosted tools. Compaction and `tool_choice: "none"` omit tools.
 
 For a request with attachments, OpenCodex then reads the model list of the installed CLI. A listed
 model must declare the attachment's type. A model that is not in the list can receive images, and audio
@@ -116,6 +116,23 @@ OpenCodex does not resend the turn without the attachment.
 These later refusals are also 400 errors. A streaming request receives them as the HTTP status until the
 CLI accepts the turn, for at most 30 seconds. After that the response has started, and the error arrives
 in the stream.
+
+### Client functions
+
+Use plain function tools with automatic tool choice. The installed CLI must confirm
+`isolatedDynamicTools` or the request fails with `unsupported_capability`. Function names can use
+up to 128 letters, digits, underscores or hyphens. Built-in names and names starting with `mcp`
+are reserved. OpenCodex forwards the calls to your client for execution.
+
+For HTTP, send an OpenCodex API key and a stable `thread-id` header. Omit `previous_response_id`,
+`conversation` and `stream_id`. For WebSocket requests, stay on the same connection and thread.
+Keep the same manually selected profile, model, instructions and tool definitions.
+
+Return every call ID in the batch exactly once within 150 seconds. Responses clients send
+`function_call_output` with text or inline `input_image` data URLs under the image limits above.
+If another batch arrives, return its results in the next request. A partial or mismatched batch
+leaves the original calls pending until expiry. Disconnecting during delivery or resume, revoking
+the key or closing the WebSocket ends the turn.
 
 ## Checkpoint continuation after routed compaction
 

@@ -63,13 +63,13 @@ export function classifyRpcFrame(value: unknown): ClassifiedRpcFrame {
   };
 }
 
-export function initializeRequest(id: RpcId, clientVersion: string): Record<string, unknown> {
+export function initializeRequest(id: RpcId, clientVersion: string, experimentalApi = false): Record<string, unknown> {
   return {
     id,
     method: "initialize",
     params: {
       clientInfo: { name: "opencodex", title: "OpenCodex", version: clientVersion },
-      capabilities: { experimentalApi: false, requestAttestation: false },
+      capabilities: { experimentalApi, requestAttestation: false },
     },
   };
 }
@@ -177,6 +177,13 @@ export function extractDiscoveredSkillPaths(skillsListResult: unknown): string[]
   return out;
 }
 
+export interface DynamicToolSpec {
+  type: "function";
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
 export function threadStartRequest(
   id: RpcId,
   params: {
@@ -185,6 +192,7 @@ export function threadStartRequest(
     developerInstructions?: string;
     disabledMcpServers?: readonly string[];
     disabledSkillPaths?: readonly string[];
+    dynamicTools?: readonly DynamicToolSpec[];
   },
 ): Record<string, unknown> {
   const config: Record<string, unknown> = { ...CODEX_APP_SERVER_LOCKDOWN_CONFIG };
@@ -207,7 +215,14 @@ export function threadStartRequest(
       sandbox: "read-only",
       ephemeral: true,
       config,
-      ...(params.developerInstructions ? { developerInstructions: params.developerInstructions } : {}),
+      // Isolation requires both instruction fields and an explicit opt-out of default environments.
+      ...(params.dynamicTools ? {
+        isolatedDynamicTools: true,
+        dynamicTools: params.dynamicTools,
+        environments: [],
+        baseInstructions: "",
+        developerInstructions: params.developerInstructions ?? "",
+      } : params.developerInstructions ? { developerInstructions: params.developerInstructions } : {}),
     },
   };
 }

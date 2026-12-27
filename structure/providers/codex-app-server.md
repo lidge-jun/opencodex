@@ -66,7 +66,7 @@ refusal uses fixed wording that names no path, URL or payload.
   history from the newest back. History leaves as whole messages. An oversized current message is cut
   on a character boundary and keeps its media. History that is left out is still validated.
 - Refused with 400 `unsupported_input_modality`: SVG and mismatched image types, remote or
-  file-backed images, images or audio outside user messages, tool-output audio, local paths, skills,
+  file-backed images, media outside user messages or an active tool reply, tool-output audio, local paths, skills,
   mentions, video and documents. `src/adapters/codex-app-server/raw-media.ts` reads the original Chat
   or Responses body, because the parsers drop some of these blocks before the adapter sees them.
 - The CLI accepts media its model cannot read and replaces it with a text note. A turn with media
@@ -77,9 +77,8 @@ refusal uses fixed wording that names no path, URL or payload.
   A malformed page, or a further page after four without the model, ends the turn with 502.
 - The CLI replaces an image with `detail: "low"` in the same way, so that hint is left out and the image
   is sent at the default detail.
-- Client tools, hosted declarations included, are refused with 400 `unsupported_capability` unless
-  `tool_choice` is `none`, in which case they are not sent. A compaction summary is exempt because it
-  never runs them.
+- Client functions require [isolated tool custody](#isolated-tool-custody). A compaction summary and
+  `tool_choice: "none"` omit the catalog.
 - `outputSchema` carries a `json_schema` text format, `serviceTierForTurn` carries `flex`,
   `default` or `priority` (also for `fast`, a name the CLI ignores), and `summary` is `none` when the caller hides reasoning summaries. Other
   tiers and `json_object` have no counterpart and are not sent. `src/providers/fastwire.ts` lets a caller's
@@ -106,6 +105,29 @@ refusal uses fixed wording that names no path, URL or payload.
 - The registry declares `text` and `image` input, so images skip the vision description step. Audio
   depends on the model, so it is accepted and not advertised.
 
+## Isolated Tool Custody
+
+`src/adapters/codex-app-server/dynamic-tools.ts` admits plain client functions with automatic choice
+and a live `_acpResumeOwner` from `src/server/responses/replay-owner.ts`. The binding includes its key,
+the manually selected profile (D8), model, system prompt digest and tool catalog digest. The owner
+signal cancels the turn on revocation or connection close. Missing ownership, unsupported declarations
+and absent or false isolation confirmation produce 400 `unsupported_capability`. The experimental
+`thread/start` carries `dynamicTools`, `isolatedDynamicTools: true`, both instruction fields and
+`environments: []`. All 13 launch overrides and the thread lockdown config remain in effect.
+
+`src/adapters/codex-app-server/parked-turn.ts` serializes events for each accepted turn. A request
+must match the thread and turn, carry a nonempty call id, name a declared non-reserved function and
+have at most 256 KiB of JSON arguments. The client sees only `ocx_cas_` plus 16 random bytes in hex.
+The store reserves one of 16 slots before surfacing a batch.
+`src/server/responses/codex-tool-delivery.ts` checks the translated call ids and confirms normal body
+EOF before the 150-second park begins. Cancellation before delivery interrupts the turn.
+
+Only the exact set of outstanding results can claim a parked turn once. The original RPCs receive
+`inputText` and validated inline `inputImage` parts. Up to 32 late calls wait separately and take
+priority over a buffered terminal. Each promoted batch goes through delivery and parking again.
+Otherwise the resume streams the remaining output. A failed write, overflow, timeout, cancellation
+or shutdown interrupts the turn, reaps its process tree and removes its workspace.
+
 ## Process Bridge, Tool Lockdown, and Teardown
 
 - `src/adapters/codex-app-server/binary.ts` resolves an absolute `OPENCODEX_CODEX_APP_SERVER_BIN`
@@ -117,7 +139,7 @@ refusal uses fixed wording that names no path, URL or payload.
   line/total output sizes, passes `approvalPolicy: "untrusted"`, `sandbox: "read-only"`,
   `CODEX_APP_SERVER_LOCKDOWN_CONFIG`, explicit per-server `mcp_servers.<name>.enabled=false` entries,
   and explicit per-skill `skills.config` disables to `thread/start`, and immediately declines any
-  server-initiated approval or tool request and cancels `mcpServer/elicitation/request`. A completed
+  server-initiated approval or unhandled tool request and cancels `mcpServer/elicitation/request`. A completed
   `agentMessage` item supplies the answer text only when no delta arrived for it, and commentary items
   never do.
 - `src/adapters/codex-app-server/workspace.ts` and `src/adapters/codex-app-server/client.ts` spawn
@@ -157,5 +179,6 @@ refusal uses fixed wording that names no path, URL or payload.
 Tests: `tests/adapters/codex-app-server-profiles.test.ts`,
 `tests/adapters/codex-app-server-usage.test.ts`,
 `tests/adapters/codex-app-server-adapter.test.ts`,
-`tests/adapters/codex-app-server-native-inputs.test.ts`, and
+`tests/adapters/codex-app-server-native-inputs.test.ts`,
+`tests/adapters/codex-app-server-dynamic-tools.test.ts`, and
 `tests/adapters/codex-app-server-wiring.test.ts`.

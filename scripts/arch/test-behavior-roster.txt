@@ -7446,6 +7446,7 @@
 1	keychain store/restore leaves GCP markers and their stored JSON intact in mixed pools
 1	keychain write ABA fences the affected account but preserves its sibling
 1	keychain-backed Responses account reports its wire limits without additional OS reads
+1	keyed HTTP Responses deliver buffered and streamed calls and reap each real child after resume
 1	keyed baseUrl with a /v1 suffix is normalized (no double /v1)
 1	keyed body cap rejects a large response without exposing content
 1	keyed compact passes final-wire ownership through an identity rewriter
@@ -32685,6 +32686,20 @@
 1	streams thinking/text deltas, declines server approval requests, reports usage, and tears down child cleanly
 # codex-app-server client disconnects while the response is held
 4	`an abort during ${method} leaves no child and no workspace`
+# codex-app-server dynamic tools
+1	a failed result write closes the claim with 502 and cannot be replayed
+1	admits an owned function catalog and refuses missing or revoked ownership
+1	admits reentrant stdout while claiming, then routes active stdout to the next response
+1	bounds late calls at 32 and closes on overflow
+1	cancellation before body delivery interrupts instead of parking, even after producer EOF
+1	checks every call before admission, keeps RPC ids private and rejects reserved declarations
+1	disconnect during initial emission or after claim interrupts and closes custody
+1	exact batch and D8 binding survive mismatches and allow just one racing claim
+1	global cap refuses a seventeenth park without eviction and shutdown awaits all reaps
+1	promotes queued calls before buffered completion and reparks for a second resume
+1	requires explicit CLI isolation before turn/start, including on an older CLI
+1	restarts the 150 second timer after promotion and ignores the old response signal
+1	validates inline images before consuming a claim and sends exact contentItems to the original RPC
 # codex-app-server input limits
 1	accepts each raster type by its magic bytes and normalizes the declared type
 1	cuts an oversized current message on a character boundary and keeps its media

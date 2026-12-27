@@ -84,7 +84,7 @@ function contentRefusal(content: unknown, user: boolean, format: MediaFormat): s
 }
 
 /** A refusal for a Chat (`messages`) or Responses (`input`) body, or `undefined` when nothing is lost. */
-export function codexTurnRawMediaRefusal(body: unknown): string | undefined {
+export function codexTurnRawMediaRefusal(body: unknown, results?: ReadonlyMap<string, unknown>): string | undefined {
   if (!isRec(body)) return undefined;
   if (Array.isArray(body.messages)) {
     for (const message of body.messages) {
@@ -98,9 +98,18 @@ export function codexTurnRawMediaRefusal(body: unknown): string | undefined {
       if (!isRec(item)) continue;
       // An `agent_message` reaches the model as a user turn. A bare block has no role to carry it.
       const user = item.role === "user" || item.type === "agent_message";
+      const result = item.type === "function_call_output" && typeof item.call_id === "string" && results?.has(item.call_id);
+      if (result && Array.isArray(item.output)) {
+        for (const part of item.output) {
+          if (!isRec(part) || !(part.type === "input_image" && !part.file_id && RESPONSES_FORMAT.imageUrl(part)
+            || (part.type === "input_text" || part.type === "text" || part.type === "output_text") && typeof part.text === "string")) {
+            return CODEX_INPUT_REFUSALS.otherPart;
+          }
+        }
+      }
       const refusal = partRefusal(item, false, RESPONSES_FORMAT)
         ?? contentRefusal(item.content, user, RESPONSES_FORMAT)
-        ?? contentRefusal(item.output, false, RESPONSES_FORMAT);
+        ?? (result ? undefined : contentRefusal(item.output, false, RESPONSES_FORMAT));
       if (refusal) return refusal;
     }
   }
@@ -127,7 +136,10 @@ export interface CodexRawRefusal {
 
 /** Everything a Chat body loses when it is projected for this provider. */
 export function codexTurnRawRefusal(body: unknown): CodexRawRefusal | undefined {
-  if (codexTurnDeclaresTools(body)) return { code: "unsupported_capability", message: CODEX_TOOLS_REFUSAL };
+  if (codexTurnDeclaresTools(body) && isRec(body) && (declaresAny(body.functions)
+    || !Array.isArray(body.tools) || body.tools.some(tool => !isRec(tool) || tool.type !== "function" || !isRec(tool.function)))) {
+    return { code: "unsupported_capability", message: CODEX_TOOLS_REFUSAL };
+  }
   const media = codexTurnRawMediaRefusal(body);
   return media ? { code: "unsupported_input_modality", message: media } : undefined;
 }
