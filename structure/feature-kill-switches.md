@@ -59,6 +59,9 @@ completed or rolled back as a whole. Applying a Claude Desktop profile, from the
 refused before the integration is marked as enabled when the switch is already on. If the switch turns on while
 an apply runs, the config is still not written, but the enabled setting that was saved first stays saved and the
 answer says so. It is not taken back, because that could undo an enable another process made in the meantime.
+A switch to gateway mode asks the guard once more before it turns picker mode off, so a refusal there leaves
+first-party mode complete. Only a switch that turns on while the picker is being removed stops in between, and the
+answer then says that the picker is off and how to turn it on again.
 
 Disconnect, restore, uninstall, removing a single setting and restoring a recorded agent role do not ask the
 guard. Replacing the credential in an existing hub profile does not either, because a switch must not keep a

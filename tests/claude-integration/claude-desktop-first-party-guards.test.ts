@@ -281,7 +281,7 @@ test.each([
     : await dispatch("/api/native-integrations/claude-desktop", { method: "PUT", body: JSON.stringify({ enabled: true }) }, live, deps);
   expect(result.status).toBe(409);
   const message = String(surface === "apply" ? result.body.error : result.body.message);
-  expect(message).toContain("Claude Desktop stays marked as enabled");
+  expect(message).toContain("on/off setting was left as it is");
   expect(message).toContain("ocx safety enable client-writers");
   expect(persisted().clientIntegrations?.["claude-desktop"]).toBeUndefined();
   expect(existsSync(library)).toBe(false);

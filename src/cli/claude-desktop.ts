@@ -288,7 +288,7 @@ async function applyConnectedDesktopProfile(
       });
     }), deps.lifecycleLockDeps));
     if (!result.ok && result.reason === "client_writers_disabled") {
-      return { ok: false, path: "", reason: desktopApplyStoppedMessage(), desiredEnabled: true, applied: false };
+      return { ok: false, path: "", reason: desktopApplyStoppedMessage(), desiredEnabled: claudeDesktopIntegrationEnabledNow(), applied: false };
     }
     if (!result.ok) return { ok: false, path: "", reason: `desktop_lifecycle_${result.reason}`,
       desiredEnabled: true, applied: false, warning: "Desktop enable intent was saved; the remote gateway was not applied." };
@@ -607,7 +607,7 @@ export async function applyProfile(
     });
     if (result === null) return { ok: false, path: "", reason: "desktop_config_changed" };
     if (result.reason === "client_writers_disabled") {
-      return { ok: false, path: result.path, reason: desktopApplyStoppedMessage(), desiredEnabled: true, saved: true, applied: false };
+      return { ok: false, path: result.path, reason: desktopApplyStoppedMessage(), desiredEnabled: claudeDesktopIntegrationEnabledNow(), saved: true, applied: false };
     }
     gatewayApplied = result.written;
     let stateWarning: string | undefined;

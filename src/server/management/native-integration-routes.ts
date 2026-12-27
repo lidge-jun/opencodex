@@ -65,7 +65,7 @@ import { getConfigDir } from "../../config/paths";
 import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge, readManagementJsonObject } from "./body";
 import { managementInferencePort, type ManagementContext } from "./context";
-import { clientWriteRefusal, desktopApplyStoppedMessage } from "../../features/kill-switches";
+import { clientWriteRefusal, desktopApplyStoppedMessage, PICKER_OFF_BEFORE_STOP } from "../../features/kill-switches";
 
 export type NativeIntegrationClientId = "claude" | "grok" | "codex" | "claude-desktop";
 
@@ -937,6 +937,10 @@ async function handleClaudeDesktopToggle(ctx: NativeDecisionContext): Promise<Re
           return postCommitRefusal(409, "claude-desktop", "desired_state_changed",
             "Claude Desktop enable was cancelled because the desired state changed to off.", { desiredEnabled: latestDesiredEnabled });
         }
+        const stopped = (message: string) => postCommitRefusal(409, "claude-desktop", "write_failed", message,
+          { desiredEnabled: loadConfig().clientIntegrations?.["claude-desktop"] !== false });
+        // Before the picker goes: with the gateway refused, first-party would be left without it.
+        if (clientWriteRefusal() !== null) return stopped(desktopApplyStoppedMessage());
         // Picker mode belongs to first-party: stop terminating claude.ai before the gateway lands.
         const pickerOff = await ops.disableLocked({ persist: false });
         let writtenProfile: NonNullable<ManagementContext["config"]["claudeCode"]>["desktopProfile"];
@@ -950,7 +954,7 @@ async function handleClaudeDesktopToggle(ctx: NativeDecisionContext): Promise<Re
             [...desktopVisibleNativeSlugs(latest)], routed, latest.apiKeys?.[0]?.key, "static", writtenProfile, nativeContextLimits(latest));
         });
         if (result === null) return postCommitRefusal(409, "claude-desktop", "desired_state_changed", "Desktop enable was cancelled because desired state changed to off.", { desiredEnabled: false });
-        if (result.reason === "client_writers_disabled") return postCommitRefusal(409, "claude-desktop", "write_failed", desktopApplyStoppedMessage(), { desiredEnabled: latestDesiredEnabled });
+        if (result.reason === "client_writers_disabled") return stopped(`${desktopApplyStoppedMessage()} ${PICKER_OFF_BEFORE_STOP}`);
         if (!result.written) return postCommitRefusal(500, "claude-desktop", "write_failed", "Claude Desktop apply failed.", { desiredEnabled: latestDesiredEnabled });
         const committed = await settleConfigRoot(configRoot(), () => persistCommittedDesktopGateway(ctx.config, writtenProfile, result.fingerprint)).catch(() => {
           return { ok: false, reason: "unavailable" } as const;

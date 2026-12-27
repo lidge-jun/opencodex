@@ -1,9 +1,10 @@
 import { memoryPickerCaStore } from "../helpers/picker-ca-store";
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyDesktopPickerProfile, inspectDesktopPickerProfile } from "../../src/claude/desktop-picker-profile";
+import { writeDesktop3pConfig } from "../../src/claude/desktop-3p";
 import { startConnectProxy } from "../../src/claude/intercept/connect-proxy";
 import { createCertificateAuthority } from "../../src/claude/intercept/local-ca";
 import { PICKER_CA_COMMON_NAME, PICKER_HOST } from "../../src/claude/intercept/picker-ca";
@@ -13,6 +14,7 @@ import { createPickerRuntime } from "../../src/claude/intercept/picker-runtime";
 import type { SecurityRunner } from "../../src/claude/intercept/picker-trust";
 import { getClaudePickerRuntime, startClaudeIntercept, type ClaudeInterceptHandle } from "../../src/claude/intercept/runtime";
 import { handleManagementAPI } from "../../src/server/management-api";
+import * as desktopConfigWriters from "../../src/server/management/claude-desktop-config-writers";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { isolateClientLifecycleLock } from "../helpers/client-lifecycle-lock";
@@ -171,6 +173,52 @@ describe("first-party turns picker mode on by default", () => {
     expect(keychain.trusted).toBe(false);
     // Mode-transition cleanup never writes the preference: returning to first-party re-enables.
     expect(persisted().claudeCode?.intercept?.picker).toBeUndefined();
+  });
+
+  test.each([
+    ["apply", "while models load"], ["apply", "after the picker is gone"],
+    ["toggle", "while models load"], ["toggle", "after the picker is gone"],
+  ] as const)("client-writers turned on during %s to gateway, %s: first-party stays whole or the answer says the picker went", async (surface, when) => {
+    await startPicker(config({ claudeCode: { desktopMode: "gateway" } }));
+    expect((await dispatch("/api/claude-desktop/apply", { method: "POST", body: JSON.stringify({ mode: "first-party" }) })).status).toBe(200);
+    expect(decision()).toEqual(INTERCEPT);
+    // The toggle has no mode in its body: it follows the saved one.
+    if (surface === "toggle") {
+      const saved = persisted();
+      writeFileSync(join(root, "config.json"), JSON.stringify({ ...saved, claudeCode: { ...saved.claudeCode, desktopMode: "gateway" } }));
+    }
+    const library = join(root, "desktop-library");
+    const files = () => readdirSync(library).sort().map(name => [name, readFileSync(join(library, name), "utf8")]);
+    const before = files();
+    const settings = readFileSync(join(root, "claude", "settings.json"), "utf8");
+    const turnOff = () => writeFileSync(join(root, "feature-safety.json"), JSON.stringify({ version: 1, disabled: ["client-writers"] }));
+    const early = when === "while models load";
+    const deps: Parameters<typeof dispatch>[2] = {
+      fetchAllModels: async () => { if (early) turnOff(); return []; },
+      writeDesktop3pConfig: (...args) => { turnOff(); return writeDesktop3pConfig(...args); },
+    };
+    // The apply route has no discovery hook. It saves the profile after the models load and before the picker lock.
+    const saveProfile = desktopConfigWriters.persistDesktopProfileField;
+    const saving = spyOn(desktopConfigWriters, "persistDesktopProfileField").mockImplementation((...args) => { if (early) turnOff(); return saveProfile(...args); });
+    const refused = await (surface === "apply"
+      ? dispatch("/api/claude-desktop/apply", { method: "POST", body: JSON.stringify({ mode: "gateway" }) }, deps)
+      : dispatch("/api/native-integrations/claude-desktop", { method: "PUT", body: JSON.stringify({ enabled: true }) }, deps)
+    ).finally(() => saving.mockRestore());
+    expect(refused.status).toBe(409);
+    const message = String(surface === "apply" ? refused.body.error : refused.body.message);
+    expect(message).toContain("Claude Desktop profile was not written");
+    expect(readFileSync(join(root, "claude", "settings.json"), "utf8")).toBe(settings);
+    if (early) {
+      expect(files()).toEqual(before);
+      expect(decision()).toEqual(INTERCEPT);
+      expect(inspectDesktopPickerProfile().kind).toBe("applied");
+      expect(keychain.trusted).toBe(true);
+      expect(message).not.toContain("picker");
+    } else {
+      expect(decision()).toEqual(BLIND);
+      expect(inspectDesktopPickerProfile().kind).toBe("absent");
+      expect(message).toContain("ocx claude desktop picker on");
+    }
   });
 
   test("native OFF to ON on a server that started with the integration off arms claude.ai; native OFF disarms", async () => {

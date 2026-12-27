@@ -220,7 +220,7 @@ test("connected CLI apply with client-writers off saves no intent and never reac
     return { version: 1, models: remoteModels };
   } });
   // The setting was saved before the download and stays saved, and the answer says both.
-  expect(late).toMatchObject({ ok: false, applied: false, desiredEnabled: true, reason: expect.stringContaining("stays marked as enabled") });
+  expect(late).toMatchObject({ ok: false, applied: false, desiredEnabled: true, reason: expect.stringContaining("on/off setting was left as it is") });
   expect(late.reason).toContain("ocx safety enable client-writers");
   expect(claudeDesktopIntegrationEnabledNow()).toBe(true);
   expect(readdirSync(join(dir, "desktop"))).toEqual(["existing.json"]);
@@ -249,7 +249,7 @@ test.each(["--gateway", "--first-party"])("local CLI apply %s stopped by client-
       return null;
     } })).toBe(1);
     const output = error.mock.calls.flat().join(" ");
-    expect(output).toContain("Claude Desktop stays marked as enabled");
+    expect(output).toContain("on/off setting was left as it is");
     expect(output).toContain("ocx safety enable client-writers");
   } finally { error.mockRestore(); }
   expect(claudeDesktopIntegrationEnabledNow()).toBe(true);

@@ -38980,6 +38980,7 @@
 # first-party turns picker mode on by default
 1	an explicit picker off is remembered, and picker on from it re-arms
 1	callerAddedTrust reaches the controller: a refused CLI enable has its trust removed under the lock
+4	client-writers turned on during %s to gateway, %s: first-party stays whole or the answer says the picker went
 1	management first-party apply from an explicit gateway marker arms claude.ai, and gateway apply disarms it
 1	native OFF to ON on a server that started with the integration off arms claude.ai; native OFF disarms
 # firstUserText / contentText
