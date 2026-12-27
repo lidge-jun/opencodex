@@ -457,6 +457,17 @@ test("every named Claude CLI profile has a row, while its reading is of the sign
     const windows = (await projectUnifiedQuotas(config, { requestLogs: [] })).providers[0]!.accounts[1]!.windows;
     expect(windows.filter(window => window.rejected)).toMatchObject([{ label: "Claude CLI Opus limit", scope: "model", usedPercent: 100, resetAt: now + 3_600_000 }]);
 
+    // A model limit of the default sign-in stays out of the provider-wide windows, which stand for the whole account.
+    const opus = { label: "Opus", scope: "model" as const, percent: 100, resetAt: now + 3_600_000 };
+    const fable = { label: "Fable", scope: "model" as const, percent: 30 };
+    saveClaudeUsageSnapshot(claudeUsageStatePath(), {
+      ...reading("acct-default", 20), quota: { fiveHourPercent: 20, customWindows: [opus, { ...opus, label: "Claude Opus 5" }, fable], updatedAt: now }, modelRefusals: { opus: now + 3_600_000 },
+    });
+    const provider = (await projectUnifiedQuotas(config, { requestLogs: [] })).providers[0]!;
+    expect(provider.windows.map(window => window.label)).toEqual(["5h", "Fable"]);
+    expect(provider.accounts[0]!.windows.map(window => window.label)).toEqual(["5h", "Opus", "Claude Opus 5", "Fable", "Claude CLI Opus limit"]);
+    saveClaudeUsageSnapshot(claudeUsageStatePath(), reading("acct-default", 20));
+
     signIn("acct-other");
     expect(await rows()).toEqual([["claude-cli", false, 20]]);
   } finally {

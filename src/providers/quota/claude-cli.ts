@@ -9,11 +9,13 @@
 import type { OcxConfig } from "../../types";
 import type { ProviderQuota } from "../quota-types";
 import {
+  activeModelRefusals,
   claudeSignedInIdentity,
   listClaudeProfileUsageObservations,
   peekClaudeProfileUsageObservation,
   peekClaudeUsageObservation,
   type ClaudeProfileUsageObservation,
+  type ClaudeUsageObservation,
 } from "../claude-cli-usage-state";
 import type {
   ProviderQuotaProbeResult,
@@ -25,6 +27,18 @@ export interface ClaudeCliQuotaReportPrimitives {
   accountReportCurrent: WeakMap<ProviderQuotaReport, () => boolean>;
   AUTHORITATIVE_EMPTY_QUOTA: Extract<ProviderQuotaProbeResult, symbol>;
   TERMINAL_QUOTA_FAILURE: Extract<ProviderQuotaProbeResult, symbol>;
+}
+
+/**
+ * The quota for the provider-wide report. Its readers take the fullest window as the state of the whole
+ * account, so the window of a model the CLI refuses is left out. The account rows still show that limit.
+ */
+function accountWideQuota(observation: ClaudeUsageObservation & { quota: ProviderQuota }): ProviderQuota {
+  const refused = Object.keys(activeModelRefusals([observation], Date.now()).modelRefusals ?? {});
+  const { customWindows, ...quota } = observation.quota;
+  const kept = customWindows?.filter(window => window.scope !== "model"
+    || !refused.some(family => window.label.toLowerCase().includes(family)));
+  return kept?.length ? { ...quota, customWindows: kept } : quota;
 }
 
 /**
@@ -40,7 +54,8 @@ export function createClaudeCliObservedQuotaHelpers(getPrimitives: () => ClaudeC
     if (!identity) return AUTHORITATIVE_EMPTY_QUOTA;
     const observation = peekClaudeUsageObservation({ identity });
     if (!observation?.quota) return AUTHORITATIVE_EMPTY_QUOTA;
-    const built = report(provider, `${provider}:subscription-observation`, observation.quota);
+    const quota = accountWideQuota({ ...observation, quota: observation.quota });
+    const built = report(provider, `${provider}:subscription-observation`, quota);
     if (!built) return AUTHORITATIVE_EMPTY_QUOTA;
     // Tagged here rather than inside report(), which every probed path shares.
     const row = { ...built, observed: true };
