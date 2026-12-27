@@ -46,15 +46,15 @@ export function inPagePairingTarget(origin: string): ApiTarget | null {
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
-/** An SSH forward that puts a loopback origin on the reader's own computer, or null for any other origin. */
+/**
+ * An SSH forward that puts a loopback origin on the reader's own computer, or null for any other origin.
+ * The host stays a placeholder: behind a reverse proxy, the address in the browser can name another machine.
+ */
 export function sshForwardCommand(origin: string): string | null {
   const url = new URL(origin);
   if (!LOOPBACK_HOSTS.has(url.hostname)) return null;
   const port = url.port || (url.protocol === "https:" ? "443" : "80");
-  // The proxy may run on another host than the one that serves this page.
-  const host = new URL(captureApiTarget("shared").origin).hostname;
-  const server = LOOPBACK_HOSTS.has(host) || !PLAIN_HOST.test(host) ? "<server>" : host.replace(/^\[|\]$/g, "");
   // A proxy on ::1 does not answer on 127.0.0.1. The quotes keep zsh from reading [::1] as a file pattern.
   const forward = url.hostname === "[::1]" ? '"' + port + ":[::1]:" + port + '"' : port + ":127.0.0.1:" + port;
-  return "ssh -L " + forward + " " + server;
+  return "ssh -L " + forward + " <server>";
 }

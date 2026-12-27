@@ -134,27 +134,26 @@ describe("reset session notice", () => {
   test("on a remote page it gives the tunnel, the address and the command, and no form", async () => {
     open("http://192.0.2.10:10100/");
     await render(<Notice pairing={{ state: "open", origin: ORIGIN }} />);
-    expect(commands()).toEqual(["ssh -L 10100:127.0.0.1:10100 192.0.2.10", ORIGIN, 'ocx gui pair --origin "' + ORIGIN + '"']);
+    expect(commands()).toEqual(["ssh -L 10100:127.0.0.1:10100 <server>", ORIGIN, 'ocx gui pair --origin "' + ORIGIN + '"']);
     expect(host.querySelector("form")).toBeNull();
   });
 
-  test("a dashboard hosted apart from its proxy tunnels to the proxy, not to the dashboard host", async () => {
-    open("http://dashboard.example.test/");
-    configureApiTargets(standaloneApiTargets("http://proxy.example.test:10100"));
+  test("the SSH host stays a placeholder, because the address in the browser may belong to a reverse proxy", async () => {
+    open("https://ocx.example.test/");
     await render(<Notice pairing={{ state: "open", origin: ORIGIN }} />);
-    expect(commands()[0]).toBe("ssh -L 10100:127.0.0.1:10100 proxy.example.test");
+    expect(commands()[0]).toBe("ssh -L 10100:127.0.0.1:10100 <server>");
   });
 
   test("a proxy on ::1 gets a tunnel to ::1, quoted for zsh", async () => {
     open("http://192.0.2.10:10100/");
     await render(<Notice pairing={{ state: "open", origin: "http://[::1]:10100" }} />);
-    expect(commands()[0]).toBe('ssh -L "10100:[::1]:10100" 192.0.2.10');
+    expect(commands()[0]).toBe('ssh -L "10100:[::1]:10100" <server>');
   });
 
   test.each([["http://localhost", 80], ["http://localhost:80", 80], ["https://localhost", 443], ["https://localhost:443", 443]] as const)(
     "%s is forwarded on port %i", (origin, port) => {
       open("http://192.0.2.10:10100/");
-      expect(sshForwardCommand(new URL(origin).origin)).toBe("ssh -L " + port + ":127.0.0.1:" + port + " 192.0.2.10");
+      expect(sshForwardCommand(new URL(origin).origin)).toBe("ssh -L " + port + ":127.0.0.1:" + port + " <server>");
     });
 
   test("an address the reader is already on is never offered as the way out", async () => {
@@ -162,12 +161,6 @@ describe("reset session notice", () => {
     await render(<Notice pairing={{ state: "open", origin: ORIGIN }} />);
     expect(commands()).toEqual([]);
     expect(host.querySelector("#why")?.textContent).toContain("no address where a browser can be paired");
-  });
-
-  test("a page address that is not a plain host name stays out of the printed SSH command", async () => {
-    open("http://a$(id).test:10100/");
-    await render(<Notice pairing={{ state: "open", origin: ORIGIN }} />);
-    expect(commands()[0]).toBe("ssh -L 10100:127.0.0.1:10100 <server>");
   });
 
   test("a hub page that cannot be paired in place names its public origin without a tunnel", async () => {
