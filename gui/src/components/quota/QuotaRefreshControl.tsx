@@ -16,11 +16,20 @@ export interface QuotaRefreshControlProps {
   showCadence?: boolean;
   /** Disable the button (e.g. unsupported provider). */
   disabled?: boolean;
+  /** Optional localized copy overrides for caller-specific wording contracts. */
+  labels?: {
+    action?: string;
+    refreshing?: string;
+    succeeded?: string;
+    failed?: string;
+  };
   className?: string;
 }
 
 /**
  * Unified manual refresh trigger + live-cadence readout honoring `QuotaLiveRefreshSetting`.
+ * Keeps its `role="status"` live region permanently mounted so assistive technologies reliably
+ * announce transitions from idle to settled.
  */
 export function QuotaRefreshControl({
   onRefresh,
@@ -28,6 +37,7 @@ export function QuotaRefreshControl({
   cadenceFloorSeconds,
   showCadence = true,
   disabled = false,
+  labels,
   className,
 }: QuotaRefreshControlProps) {
   const { locale, copy } = useUnifiedQuotaCopy();
@@ -56,6 +66,16 @@ export function QuotaRefreshControl({
     ? copy("updatedAt", { time: formatResetClockTime(updatedAt, locale) })
     : null;
 
+  const statusText = outcome === null
+    ? ""
+    : outcome
+      ? (labels?.succeeded ?? copy("refreshSucceeded"))
+      : (labels?.failed ?? copy("refreshFailed"));
+
+  const statusClass = outcome === null
+    ? "sr-only"
+    : `uq-refresh-status ${outcome ? "uq-refresh-status--ok pws-status-ok" : "uq-refresh-status--warn pws-status-warn"}`;
+
   return (
     <div className={`uq-refresh${className ? ` ${className}` : ""}`}>
       {showCadence && (
@@ -64,15 +84,9 @@ export function QuotaRefreshControl({
         </span>
       )}
       {updatedText && <span className="uq-refresh-updated">{updatedText}</span>}
-      {outcome !== null && (
-        <span
-          role="status"
-          aria-live="polite"
-          className={`uq-refresh-status ${outcome ? "uq-refresh-status--ok" : "uq-refresh-status--warn"}`}
-        >
-          {copy(outcome ? "refreshSucceeded" : "refreshFailed")}
-        </span>
-      )}
+      <span role="status" aria-live="polite" className={statusClass}>
+        {statusText}
+      </span>
       {onRefresh && (
         <button
           type="button"
@@ -81,7 +95,7 @@ export function QuotaRefreshControl({
           onClick={() => { void handleClick(); }}
         >
           <IconRefresh width={14} height={14} aria-hidden="true" />
-          <span>{copy(refreshing ? "refreshingAction" : "refreshAction")}</span>
+          <span>{refreshing ? (labels?.refreshing ?? copy("refreshingAction")) : (labels?.action ?? copy("refreshAction"))}</span>
         </button>
       )}
     </div>

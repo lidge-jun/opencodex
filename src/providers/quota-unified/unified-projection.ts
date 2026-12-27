@@ -33,7 +33,7 @@ import { effectiveCodexAuthAccountId, listCodexAuthAccountsSnapshot } from "../.
 import { oauthAccountLogLabel } from "../../codex/account-label";
 import { getAccountSet } from "../../oauth/store";
 import { isPassiveRead, runPassiveRead } from "../../lib/passive-read";
-import { OPENAI_CODEX_PROVIDER_ID } from "../openai-tiers-destination";
+import { OPENAI_API_PROVIDER_ID, OPENAI_CODEX_PROVIDER_ID } from "../openai-tiers-destination";
 import {
   hasCodexPoolProvider,
   heldProviderQuotaReports,
@@ -193,7 +193,9 @@ function classifyAntigravityFamily(label: string, modelId?: string): Antigravity
 }
 
 function isAntigravityProvider(provider: string, cfg: OcxProviderConfig): boolean {
-  return provider === "google-antigravity" || cfg.adapter === "agy-acp";
+  return provider === "google-antigravity"
+    || cfg.adapter === "google-antigravity"
+    || cfg.adapter === "agy-acp";
 }
 
 /** Normalize a `ProviderQuota` into unified display windows without mutating the source object. */
@@ -420,7 +422,7 @@ function buildProviderExtensions(
     hasAny = true;
   }
 
-  if (provider === OPENAI_CODEX_PROVIDER_ID || cfg.adapter === "openai-responses") {
+  if (provider === OPENAI_CODEX_PROVIDER_ID) {
     const fiveHour = windows.find(window => window.kind === "five_hour");
     const weekly = windows.find(window => window.kind === "weekly");
     if (fiveHour || weekly) {
@@ -430,10 +432,11 @@ function buildProviderExtensions(
       };
       hasAny = true;
     }
-    if (report?.quota.creditsUsd && cfg.authMode !== "oauth") {
-      extensions.openaiPrepaidBalance = report.quota.creditsUsd;
-      hasAny = true;
-    }
+  }
+
+  if (provider === OPENAI_API_PROVIDER_ID && report?.quota.creditsUsd && cfg.authMode !== "oauth") {
+    extensions.openaiPrepaidBalance = report.quota.creditsUsd;
+    hasAny = true;
   }
 
   if (provider === "xai" && report?.quota.creditsUsd) {

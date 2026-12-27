@@ -27,6 +27,11 @@ export interface QuotaBarRowProps {
   criticalThreshold?: number;
   /** Render live HH:MM:SS countdown instead of compact countdown (e.g. Muse MSP). */
   preciseCountdown?: boolean;
+  /** Layout variant: `"card"` (default stacked card row) or `"table"` (compact account table cell). */
+  variant?: "card" | "table";
+  /** Optional localized label overrides for table cells (e.g. from caller's `t()`). */
+  usedLabelOverride?: string;
+  resetLabelOverride?: string;
   className?: string;
 }
 
@@ -40,6 +45,9 @@ export function QuotaBarRow({
   warnThreshold,
   criticalThreshold,
   preciseCountdown = false,
+  variant = "card",
+  usedLabelOverride,
+  resetLabelOverride,
   className,
 }: QuotaBarRowProps) {
   const { locale, copy } = useUnifiedQuotaCopy();
@@ -51,18 +59,49 @@ export function QuotaBarRow({
   const title = win.displayLabel ?? win.label;
   const resetMs = normalizeResetEpochMs(win.resetAt);
 
-  let resetLabel = "";
-  if (resetMs !== null) {
+  let resetLabel = resetLabelOverride ?? "";
+  if (resetLabelOverride === undefined && resetMs !== null) {
     if (preciseCountdown) {
       resetLabel = formatCountdownHms(resetMs, now);
     } else if (resetMs > now) {
-      const compact = formatCompactCountdown(resetMs, now);
+      const compact = formatCompactCountdown(resetMs, now, locale);
       resetLabel = compact
         ? copy("resetsIn", { time: compact })
         : copy("resetsAtClock", { time: formatResetClockTime(resetMs, locale) });
     } else {
       resetLabel = copy("resetsAtClock", { time: formatResetClockTime(resetMs, locale) });
     }
+  }
+
+  if (variant === "table" && win.usedPercent !== undefined) {
+    const tier = classifyQuotaTier(win.usedPercent, { warnThreshold, criticalThreshold });
+    const share = formatQuotaSharePercent(win.usedPercent, { mode: displayMode }) ?? 0;
+    const barTone = tier === "warn" || tier === "critical" || tier === "exhausted" ? "bar-warn" : "bar-green";
+    const scale = share / 100;
+    const shareText = usedLabelOverride
+      ?? copy(displayMode === "remaining" ? "remainingPercent" : "usedPercent", { pct: share });
+    return (
+      <div
+        className={`aqt-bar${className ? ` ${className}` : ""}`}
+        data-quota-tier={tier}
+        title={resetMs === null ? undefined : new Date(resetMs).toLocaleString()}
+      >
+        <span className="aqt-bar-label">{title}</span>
+        <div
+          className="bar"
+          role="progressbar"
+          aria-label={title}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={share}
+          aria-valuetext={shareText}
+        >
+          <div className={`bar-fill ${barTone}`} style={{ "--bar-scale": scale } as CSSProperties} />
+        </div>
+        <span className="aqt-bar-value">{shareText}</span>
+        <span className="aqt-bar-reset">{resetLabel}</span>
+      </div>
+    );
   }
 
   if (win.unknownBudget || win.usedPercent === undefined) {
@@ -82,9 +121,10 @@ export function QuotaBarRow({
   const tier = classifyQuotaTier(win.usedPercent, { warnThreshold, criticalThreshold });
   const share = formatQuotaSharePercent(win.usedPercent, { mode: displayMode }) ?? 0;
   const widthPct = unifiedBarWidthPercent(win.usedPercent, displayMode);
-  const shareText = tier === "exhausted" && displayMode === "remaining"
-    ? copy("statusExhausted")
-    : copy(displayMode === "remaining" ? "remainingPercent" : "usedPercent", { pct: share });
+  const shareText = usedLabelOverride
+    ?? (tier === "exhausted" && displayMode === "remaining"
+      ? copy("statusExhausted")
+      : copy(displayMode === "remaining" ? "remainingPercent" : "usedPercent", { pct: share }));
 
   const localeTag = bcp47ForLocale(locale);
   const creditSummary = win.creditPair

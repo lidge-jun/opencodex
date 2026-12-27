@@ -201,10 +201,10 @@ export function UnifiedQuotaCard({
         </div>
       )}
 
-      {(ext?.codexWindows || slots?.codex) && (
+      {slots?.codex && (
         <div className="uq-ext-section" data-quota-ext="codex-windows">
           {ext?.codexWindows && <span className="uq-ext-heading">{copy("extCodexHorizon")}</span>}
-          {slots?.codex}
+          {slots.codex}
         </div>
       )}
 

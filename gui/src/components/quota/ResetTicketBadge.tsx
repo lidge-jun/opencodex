@@ -53,6 +53,7 @@ export function ResetTicketBadge({
   if (!onClick) {
     return (
       <span
+        role="img"
         className={`badge ${toneClass} uq-ticket-badge${className ? ` ${className}` : ""}`}
         data-reset-ticket-badge={testAttr ?? (isError ? "error" : String(count))}
         {...dataAttributes}
@@ -60,7 +61,8 @@ export function ResetTicketBadge({
         title={label}
       >
         <IconTicket width={12} aria-hidden="true" />
-        {isError ? <IconAlert width={11} aria-hidden="true" /> : count}
+        <span aria-hidden="true">{isError ? <IconAlert width={11} /> : count}</span>
+        <span className="sr-only">{label}</span>
       </span>
     );
   }

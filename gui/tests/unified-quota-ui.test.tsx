@@ -11,6 +11,7 @@ import {
   normalizeResetEpochMs,
   parseUnifiedQuotaSnapshot,
   remainingPercentFromUsed,
+  unifiedBarWidthPercent,
   UNIFIED_QUOTA_SCHEMA,
   type UnifiedProviderQuotaView,
 } from "../src/quota/unified-model";
@@ -22,6 +23,7 @@ import {
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import { writeQuotaLiveRefreshPref } from "../src/quota-live-refresh-pref";
 import { UnifiedQuotaCard } from "../src/components/quota/UnifiedQuotaCard";
+import { UnifiedProviderQuotasSection } from "../src/components/quota/UnifiedProviderQuotasSection";
 import { QuotaBarRow } from "../src/components/quota/QuotaBarRow";
 import { QuotaStatusPill } from "../src/components/quota/QuotaStatusPill";
 import { QuotaRefreshControl } from "../src/components/quota/QuotaRefreshControl";
@@ -79,8 +81,18 @@ describe("unified quota model & polling cadence", () => {
     expect(classifyQuotaTier(99.4)).toBe("critical");
     expect(classifyQuotaTier(99.5)).toBe("exhausted");
 
-    // Used + remaining always sum cleanly to 100%.
-    for (const sample of [0, 12.4, 33.6, 70, 99.4, 100]) {
+    // Used + remaining always sum cleanly to 100%, and displayed integer stays on the
+    // same side of 70/90 severity thresholds as classifyQuotaTier (no "70%" green mismatch).
+    expect(formatQuotaSharePercent(69.6, { mode: "used" })).toBe(69);
+    expect(classifyQuotaTier(69.6)).toBe("normal");
+    expect(formatQuotaSharePercent(89.9, { mode: "used" })).toBe(89);
+    expect(classifyQuotaTier(89.9)).toBe("warn");
+    expect(formatQuotaSharePercent(99.5, { mode: "used" })).toBe(100);
+    expect(formatQuotaSharePercent(99.5, { mode: "remaining" })).toBe(0);
+    expect(unifiedBarWidthPercent(99.5, "remaining")).toBe(0);
+    expect(unifiedBarWidthPercent(100, "remaining")).toBe(0);
+
+    for (const sample of [0, 12.4, 33.6, 69.6, 70, 89.9, 99.4, 99.5, 100]) {
       const used = formatQuotaSharePercent(sample, { mode: "used" })!;
       const rem = formatQuotaSharePercent(sample, { mode: "remaining" })!;
       expect(used + rem).toBe(100);
@@ -88,15 +100,16 @@ describe("unified quota model & polling cadence", () => {
     expect(remainingPercentFromUsed(35)).toBe(65);
   });
 
-  test("timestamp normalization and countdown formatters handle seconds, ms, and elapsed resets", () => {
+  test("timestamp normalization and locale-aware countdown formatters handle seconds, ms, and elapsed resets", () => {
     const base = Date.parse("2026-11-01T12:00:00Z");
     expect(normalizeResetEpochMs(Math.floor(base / 1000))).toBe(base);
     expect(normalizeResetEpochMs(base)).toBe(base);
     expect(normalizeResetEpochMs(-5)).toBeNull();
     expect(formatCountdownHms(base + 3661_000, base)).toBe("01:01:01");
     expect(formatCountdownHms(base - 1000, base)).toBe("00:00:00");
-    expect(formatCompactCountdown(base + 90 * 60_000, base)).toBe("1h 30m");
-    expect(formatCompactCountdown(base - 1000, base)).toBe("");
+    expect(formatCompactCountdown(base + 90 * 60_000, base, "en")).toMatch(/1\s*hr.*30\s*min/i);
+    expect(formatCompactCountdown(base + 90 * 60_000, base, "ko")).toContain("시간");
+    expect(formatCompactCountdown(base - 1000, base, "en")).toBe("");
   });
 
   test("resolveQuotaPollIntervalMs honors QuotaLiveRefreshSetting enabled toggle, interval, and safety floor", () => {
@@ -158,14 +171,30 @@ describe("shared unified quota UI component family", () => {
           now={now}
           displayMode="remaining"
         />
+        <QuotaBarRow
+          variant="table"
+          window={{ id: "tbl-rem", kind: "five_hour", label: "5h", usedPercent: 20, resetAt: now + 3_600_000 }}
+          now={now}
+          displayMode="remaining"
+        />
+        <QuotaBarRow
+          variant="table"
+          window={{ id: "tbl-exh", kind: "weekly", label: "Weekly", usedPercent: 100, resetAt: now + 86_400_000 }}
+          now={now}
+          displayMode="remaining"
+        />
       </div>,
     );
     expect(host.textContent).toContain("72% used");
     expect(host.textContent).toContain("28% left");
     const bars = host.querySelectorAll('[role="progressbar"]');
-    expect(bars).toHaveLength(2);
+    expect(bars).toHaveLength(4);
     expect(bars[0]?.getAttribute("aria-valuenow")).toBe("72");
     expect(bars[1]?.getAttribute("aria-valuenow")).toBe("28");
+    expect(bars[2]?.getAttribute("aria-valuenow")).toBe("80");
+    expect((bars[2]?.querySelector(".bar-fill") as unknown as HTMLElement | null)?.style.getPropertyValue("--bar-scale")).toBe("0.8");
+    expect(bars[3]?.getAttribute("aria-valuenow")).toBe("0");
+    expect((bars[3]?.querySelector(".bar-fill") as unknown as HTMLElement | null)?.style.getPropertyValue("--bar-scale")).toBe("0");
   });
 
   test("QuotaRefreshControl reflects QuotaLiveRefreshSetting and settles refresh outcome", async () => {
@@ -181,6 +210,8 @@ describe("shared unified quota UI component family", () => {
       />,
     );
     expect(host.textContent).toContain("Live · every 25s");
+    // Live status region is permanently mounted before any click so screen readers announce updates.
+    expect(host.querySelector('[role="status"][aria-live="polite"]')).not.toBeNull();
     const btn = host.querySelector("button") as unknown as HTMLButtonElement;
     await act(async () => { btn.click(); });
     expect(called).toBe(1);
@@ -212,7 +243,10 @@ describe("shared unified quota UI component family", () => {
     expect(btn.className).toContain("badge-amber");
     await act(async () => { btn.click(); });
     expect(clicks).toBe(1);
-    expect(host.querySelector('[data-reset-ticket-badge="error"]')).not.toBeNull();
+    const errBadge = host.querySelector('[data-reset-ticket-badge="error"]');
+    expect(errBadge).not.toBeNull();
+    expect(errBadge?.getAttribute("role")).toBe("img");
+    expect(errBadge?.querySelector(".sr-only")?.textContent).toContain("Could not load reset tickets");
   });
 
   test("UnifiedQuotaCard renders all provider-specific typed extension slots cleanly", async () => {
@@ -247,10 +281,65 @@ describe("shared unified quota UI component family", () => {
     expect(host.querySelector('[data-antigravity-group="gemini"]')).not.toBeNull();
     expect(host.querySelector('[data-antigravity-group="claude_gpt"]')).not.toBeNull();
     expect(host.querySelector('[data-quota-ext="claude-extra-usage"]')?.textContent).toContain("Enabled");
-    expect(host.querySelector('[data-quota-ext="codex-windows"]')).not.toBeNull();
+    // Without slots.codex, no empty orphan codex-windows section is rendered.
+    expect(host.querySelector('[data-quota-ext="codex-windows"]')).toBeNull();
     expect(host.querySelector('[data-quota-ext="openai-prepaid"]')?.textContent).toContain("40.00");
     expect(host.querySelector('[data-quota-ext="grok-credits"]')?.textContent).toContain("20.00");
     expect(host.querySelector('[data-quota-ext="muse-msp"]')?.textContent).toContain("01:01:01");
+
+    // When slots.codex is provided, the codex-windows extension section renders with its content.
+    await act(async () => {
+      root!.render(
+        <LanguageProvider>
+          <UnifiedQuotaCard provider={agProvider} now={now} slots={{ codex: <span data-codex-slot>Codex extra</span> }} />
+        </LanguageProvider>,
+      );
+    });
+    expect(host.querySelector('[data-quota-ext="codex-windows"] [data-codex-slot]')?.textContent).toBe("Codex extra");
+  });
+
+  test("UnifiedProviderQuotasSection renders non-excluded providers from /api/unified-quotas", async () => {
+    clearClientResourceStoresForTests();
+    const prevFetch = Object.getOwnPropertyDescriptor(globalThis, "fetch");
+    Object.defineProperty(globalThis, "fetch", {
+      configurable: true,
+      writable: true,
+      value: async () => Response.json({
+        schema: UNIFIED_QUOTA_SCHEMA,
+        generatedAt: now,
+        providers: [
+          {
+            provider: "openai",
+            label: "OpenAI",
+            adapter: "openai-responses",
+            observed: false,
+            windows: [{ id: "wk", kind: "weekly", label: "Weekly", usedPercent: 30 }],
+            accounts: [],
+            passiveKeyLimits: [],
+          },
+          {
+            provider: "anthropic",
+            label: "Anthropic",
+            adapter: "anthropic",
+            observed: false,
+            windows: [{ id: "5h", kind: "five_hour", label: "5h", usedPercent: 45 }],
+            accounts: [],
+            passiveKeyLimits: [],
+          },
+        ],
+        passiveKeyLimits: [],
+      }),
+    });
+    try {
+      const host = await mount(<UnifiedProviderQuotasSection apiBase="" excludeProviders={["openai"]} />);
+      expect(host.querySelector('[data-unified-quota-provider="openai"]')).toBeNull();
+      expect(host.querySelector('[data-unified-quota-provider="anthropic"]')).not.toBeNull();
+      expect(host.textContent).toContain("Other provider limits");
+    } finally {
+      clearClientResourceStoresForTests();
+      if (prevFetch) Object.defineProperty(globalThis, "fetch", prevFetch);
+      else Reflect.deleteProperty(globalThis, "fetch");
+    }
   });
 
   test("useUnifiedQuotaSnapshot scopes forcedData by provider key and aborts superseded refreshes", async () => {

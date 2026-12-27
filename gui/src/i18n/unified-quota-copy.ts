@@ -5,7 +5,8 @@
  * conflict-free while shipping complete, natural copy across all 12 supported locales:
  * en, ko, de, fr, zh, zh-TW, ru, ja, tr, vi, pt, es.
  */
-import { interpolate, useI18n, type Locale, type Vars } from "./shared";
+import { useContext } from "react";
+import { getActiveLocale, I18nContext, interpolate, type Locale, type Vars } from "./shared";
 
 export const UNIFIED_QUOTA_LOCALES: readonly Locale[] = [
   "en",
@@ -595,6 +596,20 @@ const ROWS = {
     "{used} / {limit} créditos",
     "{used} / {limit} créditos",
   ],
+  otherProviderLimits: [
+    "Other provider limits",
+    "다른 공급자 한도",
+    "Weitere Anbieter-Limits",
+    "Autres limites de fournisseurs",
+    "其他提供商额度",
+    "其他供應商額度",
+    "Лимиты других провайдеров",
+    "その他のプロバイダー上限",
+    "Diğer sağlayıcı limitleri",
+    "Hạn mức nhà cung cấp khác",
+    "Limites de outros provedores",
+    "Límites de otros proveedores",
+  ],
 } as const satisfies Record<string, CopyRow>;
 
 export type UnifiedQuotaCopyKey = keyof typeof ROWS;
@@ -618,7 +633,8 @@ export function formatUnifiedQuotaCopy(
 }
 
 export function useUnifiedQuotaCopy() {
-  const { locale } = useI18n();
+  const ctx = useContext(I18nContext);
+  const locale: Locale = ctx?.locale ?? getActiveLocale();
   return {
     locale,
     copy: (key: UnifiedQuotaCopyKey, vars?: Vars) => formatUnifiedQuotaCopy(locale, key, vars),

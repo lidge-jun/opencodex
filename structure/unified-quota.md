@@ -36,10 +36,17 @@ server-side Meta Muse 429 observation when no native report exists, keeping lega
   granularity (`useQuotaClock`) and unified polling cadence (`useQuotaPollingCadence`) honoring
   `QuotaLiveRefreshSetting` (`gui/src/quota-live-refresh-pref.ts`).
 - `gui/src/components/quota/` provides the shared component family (`UnifiedQuotaCard.tsx`,
-  `QuotaBarRow.tsx`, `QuotaStatusPill.tsx`, `QuotaRefreshControl.tsx`, `ResetTicketBadge.tsx`, and
-  `unified-quota.css`) with typed provider-specific extension slots (Antigravity 2 model-family
-  groups, Claude extra-usage/reset-grant, Codex 5h/7d, OpenAI prepaid balance, Grok credits, and
-  Muse MSP).
+  `UnifiedProviderQuotasSection.tsx`, `QuotaBarRow.tsx`, `QuotaStatusPill.tsx`,
+  `QuotaRefreshControl.tsx`, `ResetTicketBadge.tsx`, and `unified-quota.css`) with typed
+  provider-specific extension slots (Antigravity 2 model-family groups, Claude
+  extra-usage/reset-grant, Codex 5h/7d, OpenAI prepaid balance, Grok credits, and Muse MSP).
+- Live production wiring: `gui/src/pages/codex-set-multiauth.tsx` (`#codex-set` / Accounts & limits)
+  mounts `UnifiedProviderQuotasSection` via `useUnifiedQuotaSnapshot`; `AccountQuotaTable.tsx`
+  renders `QuotaBarRow` and `QuotaStatusPill`; `ProviderCurrentQuota.tsx` delegates refresh state
+  to `QuotaRefreshControl`; `AnthropicResetGrants.tsx` and `GrokResetCoupons.tsx` delegate ticket
+  badges to `ResetTicketBadge`; `QuotaSummaryBar.tsx` uses `QuotaStatusPill`, `useQuotaClock`, and
+  `useQuotaPollingCadence`, with browser `/api/logs` Muse scraping removed now that server-side
+  `muse-observation.ts` populates `/api/provider-quotas` and `/api/unified-quotas`.
 - `gui/src/i18n/unified-quota-copy.ts` carries all 12 locales in one self-contained module without
   modifying the per-locale catalog files.
 - `gui/src/components/QuotaBars.tsx` stays a classic-compatible wrapper delegating core formatting,

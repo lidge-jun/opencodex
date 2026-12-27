@@ -266,6 +266,39 @@
   font-variant-numeric: tabular-nums;
 }
 
+.uq-ticket-badge:focus-visible {
+  outline: 2px solid var(--ocx-highlight, var(--accent, #0369a1));
+  outline-offset: 2px;
+}
+
+.uq-provider-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.uq-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.uq-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.uq-section-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text, var(--ocx-fg, inherit));
+}
+
 .uq-skel {
   display: inline-block;
   border-radius: 999px;

@@ -12,14 +12,16 @@
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { useDataSurface } from "../../data-surface";
-import { formatMuseResetCountdown, museObservationResetAt, withMuseLimitObservation, withoutExpiredMuseObservation } from "../../muse-limit-observation";
+import { formatMuseResetCountdown, museObservationResetAt, withoutExpiredMuseObservation } from "../../muse-limit-observation";
 import { useI18n, type Locale, type TFn } from "../../i18n/shared";
 import { formatProviderDisplayName } from "../../provider-icons";
 import { parsePassiveQuotaRows, passiveDimensionKeys, type PassiveQuotaRow, type PassiveQuotaWindow } from "../../passive-quota-summary";
 import { freshQuotaReportsFromResponse, type ProviderQuotaReportView } from "../../provider-workspace/report";
 import { openProviderAccounts, providerAccountsHash } from "../../protocol-deep-links";
 import { buildQuotaSummary, formatQuotaPercent, isActiveFullStandardWindow, type QuotaSummaryRow, type QuotaSummarySeverity, type QuotaSummaryWindow } from "../../quota-summary";
+import { formatResetClockTime } from "../../quota/unified-model";
 import { useQuotaClock, useQuotaPollingCadence } from "../../quota/use-quota-clock";
+import { QuotaStatusPill } from "../quota/QuotaStatusPill";
 import { formatObservedAge, formatResetFuture } from "../QuotaBars";
 import { publishStickyTop } from "./sticky-top";
 import "./quota-summary-bar.css";
@@ -38,11 +40,7 @@ const VIEWPORT_MARGIN = 8;
 const PAGE_FRACTION = 0.8;
 
 function formatClock(ms: number, locale: Locale): string {
-  try {
-    return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hour12: false }).format(ms);
-  } catch {
-    return new Date(ms).toTimeString().slice(0, 5);
-  }
+  return formatResetClockTime(ms, locale);
 }
 
 function windowLabel(window: QuotaSummaryWindow, t: TFn): string {
@@ -305,7 +303,13 @@ function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSumm
         <div ref={popoverRef} id={popoverId} className="quota-summary-popover" role="group" aria-label={row.label}>
           <div className="quota-summary-popover-head">
             <strong>{row.label}</strong>
-            {warning && <span className={`quota-summary-badge quota-summary-badge--${row.severity}`}>{warning}</span>}
+            {warning && (
+              <QuotaStatusPill
+                status={row.severity}
+                text={warning}
+                className={`quota-summary-badge quota-summary-badge--${row.severity}`}
+              />
+            )}
           </div>
           <table id={`${popoverId}-table`} className={`quota-summary-table${row.passive ? " quota-summary-table--passive" : ""}`}>
             <tbody>
@@ -455,7 +459,9 @@ export default function QuotaSummaryBar({ apiBase }: { apiBase: string }) {
     const response = await fetch(`${apiBase}/api/provider-quotas`, { signal });
     if (!response.ok) throw new Error("quota summary load failed");
     const body = await response.json() as { reports?: unknown; passiveKeyLimits?: unknown } | null;
-    const reports = await withMuseLimitObservation(freshQuotaReportsFromResponse(body?.reports), apiBase, signal);
+    // Server-side `muse-observation.ts` now projects Meta Muse 429 observations directly on
+    // `/api/provider-quotas` and `/api/unified-quotas`; no browser `/api/logs` scraping needed.
+    const reports = freshQuotaReportsFromResponse(body?.reports);
     return { fetchedAt: Date.now(), reports, passive: parsePassiveQuotaRows(body?.passiveKeyLimits) };
   }, [apiBase]);
   const resource = useDataSurface<QuotaSummaryData>(

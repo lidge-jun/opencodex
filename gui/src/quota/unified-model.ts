@@ -9,6 +9,7 @@
  * - Projection from legacy `ProviderQuotaReportView` into the unified card model
  */
 import type { Locale } from "../i18n/shared";
+import { formatRemainingTime } from "../intl-formatters";
 import { accountQuotaFromReport, capacityAggregationFromReport, type ProviderQuotaReportView } from "../provider-workspace/report";
 
 export type UnifiedCapacityAggregationView = NonNullable<ReturnType<typeof capacityAggregationFromReport>>;
@@ -204,8 +205,9 @@ export function classifyQuotaTier(
 }
 
 /**
- * Format a utilization share in either `"used"` or `"remaining"` mode with consistent rounding.
- * In `"remaining"` mode, uses `100 - round(used)` so paired used/remaining numbers always sum to 100%.
+ * Format a utilization share in either `"used"` or `"remaining"` mode so the displayed
+ * integer always stays on the same side of the 70/90 severity thresholds as `classifyQuotaTier`
+ * (e.g. 69.6% displays 69% normal rather than 70% green; >= 99.5% displays 100% used / 0% left).
  */
 export function formatQuotaSharePercent(
   usedPercent: number | undefined,
@@ -213,12 +215,21 @@ export function formatQuotaSharePercent(
 ): number | null {
   if (!isFiniteNumber(usedPercent)) return null;
   const clamped = clampQuotaPercent(usedPercent);
-  const usedDisplay = options.rounding === "floor" ? Math.floor(clamped) : Math.round(clamped);
+  const usedDisplay = isQuotaPercentExhausted(clamped)
+    ? 100
+    : options.rounding === "round"
+      ? Math.round(clamped)
+      : Math.floor(clamped);
   return options.mode === "remaining" ? Math.max(0, 100 - usedDisplay) : usedDisplay;
 }
 
-/** Visible bar width (0 stays 0; tiny positive usage gets a 4% floor so 1–2% stays legible). */
+/**
+ * Visible bar width (0 stays 0; tiny positive usage gets a 4% floor so 1–2% stays legible).
+ * In `"remaining"` mode, an exhausted quota (>= 99.5% used) always returns 0% width so an
+ * exhausted meter never paints a 4% filled bar.
+ */
 export function unifiedBarWidthPercent(usedPercent: number, mode: UnifiedQuotaDisplayMode = "used"): number {
+  if (mode === "remaining" && isQuotaPercentExhausted(usedPercent)) return 0;
   const share = mode === "remaining" ? remainingPercentFromUsed(usedPercent) : clampQuotaPercent(usedPercent);
   if (share <= 0) return 0;
   return Math.max(4, Math.round(share));
@@ -243,21 +254,15 @@ export function formatCountdownHms(resetAt: number | undefined, now = Date.now()
   return [hours, minutes, seconds].map(part => String(part).padStart(2, "0")).join(":");
 }
 
-/** Format a compact countdown ("2d 4h", "3h 15m", "12m", "<1m"); empty once elapsed. */
-export function formatCompactCountdown(resetAt: number | undefined, now = Date.now()): string {
+/** Locale-aware countdown via `Intl.NumberFormat` (`formatRemainingTime`); empty once elapsed. */
+export function formatCompactCountdown(
+  resetAt: number | undefined,
+  now = Date.now(),
+  locale: Locale = "en",
+): string {
   const ms = normalizeResetEpochMs(resetAt);
   if (ms === null) return "";
-  const remainingMs = ms - now;
-  if (remainingMs <= 0) return "";
-  const totalMinutes = Math.floor(remainingMs / 60_000);
-  if (totalMinutes < 1) return "<1m";
-  if (totalMinutes < 60) return `${totalMinutes}m`;
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  if (hours < 24) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
-  const days = Math.floor(hours / 24);
-  const remHours = hours % 24;
-  return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
+  return formatRemainingTime(ms, bcp47ForLocale(locale), now) ?? "";
 }
 
 /** Format an epoch timestamp as a localized clock time (24h). */
