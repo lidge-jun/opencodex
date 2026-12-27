@@ -19,6 +19,7 @@
     "bin",
     "src",
     "skills/ocx",
+    "update-contract.json",
     "gui/dist",
     "assets/banner.png",
     "assets/architecture.png",

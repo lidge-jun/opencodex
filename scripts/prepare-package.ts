@@ -2,6 +2,7 @@ import { chmodSync, existsSync, lstatSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { generateCompatibilityVersionManifest } from "./generate-compatibility-version";
+import { writeUpdateContract } from "./update-contract";
 
 const root = dirname(fileURLToPath(new URL("../package.json", import.meta.url)));
 
@@ -39,5 +40,6 @@ export function normalizePackageModes(packageRoot: string): void {
 // package.json already ships src/** so the generated artifact is embedded.
 if (import.meta.main) {
   generateCompatibilityVersionManifest(root);
+  writeUpdateContract(root);
   normalizePackageModes(root);
 }

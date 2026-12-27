@@ -26,7 +26,7 @@ Persisted config, the Codex home it writes into, and the model catalog it publis
 | Doc | Scope |
 | --- | --- |
 | [`config.md`](config.md) | Persisted config schema, both injection forms, provider validation, and restore. |
-| [`state-formats.md`](state-formats.md) | The table of on-disk stores with format, kind and rollback rule, state-manifest.json, and the registry check. |
+| [`state-formats.md`](state-formats.md) | The table of on-disk stores with format, kind and rollback rule, state-manifest.json, the update contract in the npm package, and the registry check. |
 | [`codex-provider-routing.md`](codex-provider-routing.md) | Explicit provider-ID routing consent, URL-only publication and recovery. |
 | [`codex-home.md`](codex-home.md) | CODEX_HOME resolution, the files opencodex manages there, and Codex-home diagnostics. |
 | [`codex-prompts.md`](codex-prompts.md) | Prompt-layer repair, base import previews and bounded text-probe sources. |

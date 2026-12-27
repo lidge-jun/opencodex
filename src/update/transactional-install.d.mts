@@ -53,6 +53,8 @@ type NpmUpdateOptions = {
   runNpm: (args: string[]) => NpmInstallResult;
   /** npm cache root the pre-flight resolved and checked; pinned with `--cache` for staging. */
   cachePath?: string;
+  /** The OpenCodex home whose recorded formats the staged package has to read. */
+  stateHome: string;
   /** Synchronous authorization after staging/verification, immediately before the live swap. */
   mayReplacePackage?: () => boolean;
   /** Asks the verified staged package to prove it can run; a returned reason aborts before the swap. */
@@ -62,7 +64,7 @@ type NpmUpdateOptions = {
 };
 type NpmUpdateResult = {
   ok: boolean;
-  phase: "stage" | "verify" | "authorize" | "swap-backup" | "swap-live" | "post-verify" | "double-fault" | "done";
+  phase: "stage" | "verify" | "compatibility" | "authorize" | "swap-backup" | "swap-live" | "post-verify" | "double-fault" | "done";
   error?: string;
   rolledBack?: boolean;
   code?: string;

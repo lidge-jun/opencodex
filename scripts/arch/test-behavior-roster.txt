@@ -2339,7 +2339,7 @@
 9	`production ${lane} rechecks ${changed} home after final ownership await`
 5	`production ${lane} refresh preserves home refusal over ownership veto`
 2	`production ${lane} refused post-stop decision terminates before package replacement`
-16	`production ${platform} npm swap rechecks ${changed} after installer completion`
+18	`production ${platform} npm swap rechecks ${changed} after installer completion`
 8	`production Bun certified stop never recovers when unsafe: ${name}`
 10	`production Node certified stop never recovers when unsafe: ${name}`
 7	`production Node failed stop with the proxy ${liveness} (service ${serviceInstalled}, dashboard ${dashboard}) restarts nothing`
@@ -10486,6 +10486,7 @@
 1	the census reader prints only the first record's command (#8359)
 12	the census reader rejects %s (#8359)
 1	the check above recognizes each kind of direct read
+1	the check runs under Node, as the launcher needs
 1	the check starts the installed Node in its own folder
 1	the checked path agrees with the kernel's resolution of links and dot-dot
 3	the claim follows the account that reopens first, and a spent %s family names its own window
@@ -10741,6 +10742,7 @@
 1	the recorded ::1 owner is found beside an IPv4 listener on the same port
 1	the recorded one-route process itself is still signalled
 1	the recorded process, identified by boot-qualified identity in its own PID space, is signalled
+1	the refusal advice names no command that would install the refused version
 1	the refused startup fixture proves absence across both loopback families
 1	the registered quota path is account-isolated, cached, refreshable, and display-only at zero
 1	the relay accepts only the Anthropic rate-limit header family
@@ -26268,6 +26270,11 @@
 1	a document that is literally null is not treated as absent
 1	disable refuses a blocked container instead of throwing
 1	openclaw: a collision in the NESTED container is refused too
+# a contract the updater cannot use
+1	a contract that exists but cannot be read does not count as a package without one
+1	extra fields of the same schema are accepted
+1	stops the update when it is not JSON, whatever the home holds
+12	stops the update: %s
 # a conversation that changes effort keeps its prefix
 1	top-level effort stays at the first turn's value and each change is an effort-only system message
 # a crash at any step
@@ -26383,6 +26390,16 @@
 1	a quota refusal never becomes a transient trial, so no request pays two permits
 1	a usable sibling still wins over the trial
 1	exactly one request probes the held account; the next is withheld with a future retry time
+# a home whose formats are unknown
+1	a bad row of a store this updater does not know is not said to be repaired by a start
+1	a home without a manifest counts as one on the formats before the contract
+1	a home without a manifest stops a package that does not know one of the stores of that time
+1	a home without a manifest stops a package that dropped those formats
+1	a row cannot declare a store that holds data to be expendable
+1	a row this updater does not know may have another shape if it can be recreated
+1	stops the update when a newer OpenCodex wrote the manifest
+1	stops the update when the manifest cannot be read
+1	stops the update when the manifest is damaged, and says how to repair it
 # a hop is recorded as taken only after its dispatch is admitted
 1	a later target refused by the send budget leaves no taken event
 1	a proactive hop whose first reservation is refused leaves no taken event
@@ -26495,6 +26512,22 @@
 1	a name that is too long is dropped and never shortened to another one
 1	every built-in list is on record, so that a saved copy is recognized later
 1	the same holds for a preset saved under another name
+# a package from before the contract
+1	is refused for a later format of a store that was at format 1
+1	is refused once the home holds a later format
+1	replaces the live one in a home on the formats of that time
+1	replaces the live one in a home without a manifest
+# a package with an update contract
+1	is not refused for data it may recreate or a lock it does not use
+1	is refused for a newer format even when an older reader could use it
+1	is refused for a store only a newer build knew
+1	is refused when a lock it does use has a newer format
+1	is refused when it does not know a store that holds data
+1	is refused when it no longer reads the older format of the home
+1	is refused when the home holds a newer format than it reads
+1	may raise a format, because it still reads the older one
+1	names at most five stores
+1	replaces the live one when it reads every recorded format
 # a parsed body bound to its own request (#8600)
 1	goes only with that request, once; a request built from it, as a policy fallback or a compaction recovery builds one, reads its own body
 # a passthrough openai-model header is kept only as a known model id
@@ -61485,6 +61518,9 @@
 1	the Codex account hint extends the shared notice instead of holding its own copy
 # the lease is derived from what it covers
 1	it outlasts the longest admitted flight plus both quota legs
+# the limits of a package from before the contract
+1	it is refused for a format older than its readers accept
+1	it is refused once the home holds a store it never knew, also at format 1
 # the lines for a person
 1	an old report says so, and a status without limits is named
 1	each window with what is left
@@ -61963,6 +61999,10 @@
 1	recording a new command deadline clears an armed stop phase
 # the store's own root stays tidy
 1	a full lifecycle leaves exactly records, journal and snapshots
+# the stores of published builds
+1	a home of v2.100.38 can move to this build and back
+1	a store counts as data or as a lock, like in the table
+1	this build can still replace the last ones without a contract
 # the streaming boundary the report actually crossed
 1	an unresolvable dotted name ends the turn instead of reaching the client
 1	the streamed Muse callback keeps its declared namespace identity
@@ -62026,6 +62066,18 @@
 1	a history with no legacy name is returned by reference
 1	a mixed replay repairs only the damaged item and preserves the rest by reference
 1	the caller's tool catalog is never rewritten
+# the update contract in the npm tarball
+1	a contract for another version, commit or schema is not released
+1	a contract that disagrees with the packed table is not released
+1	a package without it is not released
+1	a source with another table is reported as not compared
+1	npm packs it although git ignores it, and the release check accepts it
+1	the release job runs the check on the package it is about to publish
+# the update contract of this checkout
+1	a table the updater would refuse cannot be turned into a contract
+1	it ships in the package and stays out of git
+1	lists every store of the table with the formats it reads and writes
+1	preparing the package writes it beside package.json with the version and commit of the checkout
 # the updater's authorizer guards each manager stop
 1	a refusal right before /end sends no /end and changes nothing
 1	a refusal right before the WinSW stop sends no stop and changes nothing
