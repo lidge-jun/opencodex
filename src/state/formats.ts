@@ -91,6 +91,8 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   authoritative("config-owner", ".opencodex-owner.json", "src/lib/config-ownership-create.mjs"),
   authoritative("config-uninstall", ".opencodex-uninstall.json", "src/lib/config-ownership-create.mjs"),
   authoritative("companion-settings", "companion.json", "src/companion/settings.ts"),
+  // Kept on a rollback: an older copy could turn a feature back on that someone switched off.
+  authoritative("feature-safety", "feature-safety.json", "src/features/feature-safety-store.ts"),
 
   // Credentials and secrets.
   credential("auth", "auth.json", "src/oauth/store.ts"),
