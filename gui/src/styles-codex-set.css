@@ -135,6 +135,12 @@
     margin-left: 28px;
     text-align: left;
   }
+
+  /* Last, below the key: on the first line it took the width the name needs. */
+  .codex-set-prompt__row > .codex-set-prompt__reset {
+    order: 2;
+    margin-left: 28px;
+  }
 }
 
 .codex-set-prompt__extensions {

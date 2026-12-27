@@ -70,6 +70,7 @@ test("prompt layer notes wrap, and take their own line on a phone", async () => 
   expect(effectiveDeclaration(phone, ".codex-set-prompt__row > " + under, "flex")).toBe("1 1 100%");
   // After the switch in order, so the switch stays on the name's line.
   expect(effectiveDeclaration(phone, ".codex-set-prompt__row > " + under, "order")).toBe("1");
+  expect(effectiveDeclaration(phone, ".codex-set-prompt__row > .codex-set-prompt__reset", "order")).toBe("2");
 });
 
 test("Claude Desktop model names keep the first line, and its status bar clears the app header", async () => {
