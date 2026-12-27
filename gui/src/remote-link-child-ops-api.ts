@@ -52,6 +52,9 @@ const num = (v: unknown): number | null => typeof v === "number" && Number.isFin
 const bool = (v: unknown): boolean | null => typeof v === "boolean" ? v : null;
 const member = <T extends string>(all: readonly T[], v: unknown): T | null => (all as readonly unknown[]).includes(v) ? v as T : null;
 
+/** The Home admits 160 characters, which can take 320 UTF-16 units: more than `text` lets through. */
+const quotaDetail = (v: unknown): string | null => typeof v === "string" && v.length > 0 && [...v].length <= 256 ? v : null;
+
 /** Null for an absent block or one this build cannot read whole, so a row never shows part of a quota as all of it. */
 function parseChildQuota(value: unknown): ChildQuotaView | null {
   if (!isRecord(value) || !Array.isArray(value.groups)) return null;
@@ -71,7 +74,7 @@ function parseChildQuota(value: unknown): ChildQuotaView | null {
     }
     groups.push({ name: group.name, informational: group.informational === true, buckets });
   }
-  return { provider, status, detail: text(value.detail), groups, receivedAt, ageMs, fresh };
+  return { provider, status, detail: quotaDetail(value.detail), groups, receivedAt, ageMs, fresh };
 }
 
 /** Tolerant: absent, or any key this build cannot type, yields null so the row renders exactly as today. */

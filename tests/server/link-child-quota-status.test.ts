@@ -8,7 +8,7 @@ import { linkStorePath } from "../../src/link/paths";
 import { LINK_RELAY_AUTH_PATH, LINK_RELAY_AUTH_VERSION, LINK_RELAY_PROBE_HEADER, linkRelayChallenge } from "../../src/link/relay-auth";
 import { readLinkStore, writeLinkStore, type LinkRecord, type LinkStore } from "../../src/link/store";
 import { serviceApiTokenFingerprint } from "../../src/lib/service-secrets";
-import { createLinkListenerLifecycle } from "../../src/server/index/link-listener";
+import { createOptionalListenerSet } from "../../src/server/index/optional-listeners";
 import type { ManagementContext } from "../../src/server/management/context";
 import { issueEphemeralLink } from "../../src/server/management/link-ephemeral-routes";
 import { compensateNewLink, type LinkRouteState } from "../../src/server/management/link-route-state";
@@ -145,19 +145,21 @@ describe("a removal that skips the revoke", () => {
   const listeners: Array<{ stop(): Promise<void> }> = [];
   afterEach(async () => { for (const listener of listeners.splice(0)) await listener.stop(); });
 
-  /** The production listener lifecycle on links.json, holding a report for LINK and one for OTHER. */
+  /** The listeners a Home runs, on links.json, holding a report for each link. `failLate` makes their own store writes throw. */
   async function listening(links: LinkRecord[], fingerprints: ReadonlyMap<string, string>) {
     isolate();
     writeLinkStore(linkStorePath(), { version: 1, listenerPort: null, links });
-    const listener = createLinkListenerLifecycle<unknown>({ captureRouteDefaults() {} });
+    const own = { failLate: false };
+    const listener = createOptionalListenerSet<unknown>({ captureRouteDefaults() {}, writeStore: (_path, next) => { if (own.failLate) lateFailure(next); else writeLinkStore(linkStorePath(), next); } });
     listeners.push(listener);
-    listener.start({ dispatch: async () => new Response(null, { status: 500 }), maxRequestBodySize: 1_024, keyFingerprints: () => [FINGERPRINT] });
+    listener.start({ dispatch: async () => new Response(null, { status: 500 }), maxRequestBodySize: 1_024, publicPort: 0, config: { port: 0, providers: {}, defaultProvider: "none",
+      claudeCode: { enabled: false }, apiKeys: links.map(link => ({ id: link.apiKeyId, name: link.apiKeyId, key: SECRET, createdAt: "2026-12-01T00:00:00.000Z" })) } as unknown as OcxConfig });
     for (const link of links) {
       expect(await sendChallenge(listener.status().port!, link, fingerprints.get(link.id) ?? FINGERPRINT, true)).toBe(204);
       expect(listener.childAcpQuota(link.id, Date.now())).not.toBeNull();
     }
     const state = { pendingHosts: new Map(), supervisor: { stopLink: async () => {} }, listener } as unknown as LinkRouteState;
-    return { listener, state, has: (id: string) => listener.childAcpQuota(id, Date.now()) !== null };
+    return { listener, own, state, has: (id: string) => listener.childAcpQuota(id, Date.now()) !== null };
   }
   const lateFailure = (next: LinkStore): void => { writeLinkStore(linkStorePath(), next); throw new Error("chmod failed after the rename"); };
   const context = (writeLinkStoreDep: (next: LinkStore) => void, body?: unknown) => ({ config: { apiKeys: [] } as unknown as OcxConfig,
@@ -180,6 +182,17 @@ describe("a removal that skips the revoke", () => {
     expect(stored().links.some(link => link.id === LINK)).toBe(false);
     expect([h.has(LINK), h.has(OTHER)]).toEqual([false, true]);
   });
+
+  test("an expired lease whose sweep fails after its rename loses its report", async () => {
+    const lease = { instanceId: "vm-swept", generation: 1, expiresAt: new Date(Date.now() + 600_000).toISOString(), keyFingerprint: "a".repeat(64) };
+    const leased: LinkRecord = { ...record(LINK), alias: "vm-swept", lease };
+    const h = await listening([leased, record(OTHER)], new Map([[LINK, "a".repeat(64)]]));
+    h.own.failLate = true;
+    putBack({ ...leased, lease: { ...lease, expiresAt: new Date(Date.now() - 1).toISOString() } });
+    for (const deadline = Date.now() + 20_000; Date.now() < deadline && stored().links.some(link => link.id === LINK);) await Bun.sleep(50);
+    expect(stored().links.map(link => link.id)).toEqual([OTHER]);
+    expect([h.has(LINK), h.has(OTHER)]).toEqual([false, true]);
+  }, 30_000);
 
   test("an unreadable links.json drops nothing", async () => {
     const h = await listening([record(LINK)], new Map());

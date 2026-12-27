@@ -1,6 +1,9 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { runLinkCommand, type LinkCliDeps } from "../../src/cli/link";
 import { childQuotaLines, validateChildOps } from "../../src/cli/link-status-child";
+import { validateStatus } from "../../src/cli/link";
+import { decodeChildAcpQuota } from "../../src/link/child-quota-advert";
+import { parseChildOps } from "../../gui/src/remote-link-child-ops-api";
 import { formatQuotaSharePercent } from "../../gui/src/quota/unified-model";
 
 // P16-01: a row's child.acpQuota in `ocx link status`, in the JSON document and as lines for a person.
@@ -32,12 +35,30 @@ describe("reading child.acpQuota", () => {
     expect(JSON.stringify(view)).not.toContain("extra");
   });
 
+  test("the longest text the Home admits is read whole, by the CLI and the dashboard", () => {
+    // Two UTF-16 units a character: a limit counted in units refuses what the Home counted in characters.
+    const wide = (count: number) => "\u{1F600}".repeat(count);
+    const advert = { schema: "ocx.child.acp_quota/1", provider: wide(64), status: "ok", checkedAtMs: 1, detail: wide(160),
+      groups: [{ family: "gemini", name: wide(80), buckets: [{ id: wide(80), window: "other", remainingFraction: 1 }] }] };
+    const admitted = decodeChildAcpQuota(Buffer.from(JSON.stringify(advert)).toString("base64url"))!;
+    const sent = quota({ provider: admitted.provider, detail: admitted.detail, groups: admitted.groups });
+    expect(validateChildOps(child({ acpQuota: sent }), 0).acpQuota).toEqual(sent as never);
+    expect(parseChildOps(child({ acpQuota: sent }))!.acpQuota).toMatchObject({ provider: wide(64), detail: wide(160), groups: [{ name: wide(80), buckets: [{ id: wide(80) }] }] });
+  });
+
   test.each<[string, unknown]>([
     ["acpQuota", null], ["acpQuota.provider", quota({ provider: 1 })], ["acpQuota.groups", quota({ groups: {} })], ["acpQuota.fresh", quota({ fresh: "yes" })],
     ["acpQuota.ageMs", quota({ ageMs: -1 })],
     ["acpQuota.groups.0.buckets.0.remainingFraction", quota({ groups: [{ family: "gemini", name: "G", buckets: [{ id: "g", window: "weekly", remainingFraction: 2 }] }] })],
-  ])("a wrong type is rejected at %s", (field, value) => {
-    expect(() => validateChildOps(child({ acpQuota: value }), 0)).toThrow("link 0 child " + field);
+    ["acpQuota.detail", quota({ detail: "x".repeat(257) })],
+  ])("a wrong %s reads null and costs neither the row's other facts nor the other links", (_field, value) => {
+    const activeJob = { jobId: "ljob_0123456789abcdef", op: "sync", state: "running" };
+    const row = (id: string, acpQuota: unknown) => ({ id, alias: "a", direction: "hub-initiated", state: "connected", since: "2026-12-01T00:00:00.000Z", reason: null, tunnelPort: 2222,
+      child: child({ acpQuota, activeJob }) });
+    const status = validateStatus({ role: "home", listener: { state: "listening", port: 19100 }, links: [row(LINK, value), row("lnk_fedcba9876543210", quota())], child: null });
+    expect(status.links.map(link => link.child!.acpQuota)).toEqual([null, quota()] as never);
+    expect(status.links.map(link => link.child!.activeJob)).toEqual([activeJob, activeJob] as never);
+    expect(childQuotaLines([{ id: LINK, alias: "a", child: status.links[0]!.child }])).toEqual([`a (${LINK}): this ocx version cannot read the quota this Child reported`]);
   });
 });
 

@@ -24,8 +24,8 @@ export type LinkChildOpsView = Omit<LinkChildOpsStatus, "update" | "codex" | "ac
   lastOperation: (Omit<ChildOperationSummary, "op"> & { op: ChildOp | string }) | null;
   /** Link WebSocket activity holds (D8); absent while nothing holds the link. Unknown reasons read "unknown". */
   holds?: LinkHoldsView;
-  /** The Child's own Antigravity ACP quota (display only); absent until the Child advertised one. */
-  acpQuota?: LinkChildQuotaView;
+  /** The Child's own Antigravity ACP quota (display only); absent until the Child advertised one, null when this CLI cannot read it. */
+  acpQuota?: LinkChildQuotaView | null;
 };
 
 /** `child.acpQuota` as this CLI reads it: an enum value a later Home may add reads "unknown". */
@@ -95,14 +95,16 @@ export function validateChildOps(value: unknown, index: number): LinkChildOpsVie
       };
     })(),
     ...(child.holds === undefined ? {} : { holds: validateHolds(child.holds, fail) }),
-    ...(child.acpQuota === undefined ? {} : { acpQuota: validateChildQuota(child.acpQuota, fail) }),
+    ...(child.acpQuota === undefined ? {} : { acpQuota: readChildQuota(child.acpQuota) }),
   };
 }
 
-/** The tolerant reader of a row's `child.acpQuota` (G1): unknown keys dropped, unknown words "unknown", a wrong type rejected. */
-function validateChildQuota(value: unknown, fail: (field: string) => never): LinkChildQuotaView {
+/** The tolerant reader of a row's `child.acpQuota` (G1): unknown keys dropped, unknown words "unknown", a wrong type throws. */
+function validateChildQuota(value: unknown): LinkChildQuotaView {
+  const fail = (field: string): never => { throw new Error(`invalid child quota: ${field}`); };
   const record = (target: unknown, field: string): Record<string, unknown> => isRecord(target) ? target : fail(field);
-  const text = (target: unknown, field: string): string => typeof target === "string" && target.length <= 256 ? target : fail(field);
+  // Counted in characters, as the Home counts them: 160 of them can take 320 UTF-16 units.
+  const text = (target: unknown, field: string): string => typeof target === "string" && [...target].length <= 256 ? target : fail(field);
   const count = (target: unknown, field: string): number => typeof target === "number" && Number.isFinite(target) && target >= 0 ? target : fail(field);
   const word = <T extends string>(words: readonly T[], target: unknown, field: string): T | "unknown" => {
     const read = text(target, field);
@@ -138,6 +140,14 @@ function validateChildQuota(value: unknown, fail: (field: string) => never): Lin
   };
 }
 
+/**
+ * Null for a quota this CLI cannot read. Its text comes from a Child and is only shown, so it never costs the status
+ * command its answer, nor a reader of the same row (`ocx sync`) the running job and activity beside it.
+ */
+function readChildQuota(value: unknown): LinkChildQuotaView | null {
+  try { return validateChildQuota(value); } catch { return null; }
+}
+
 const QUOTA_STATUS_TEXT: Record<Exclude<LinkChildQuotaView["status"], "ok">, string> = {
   needs_login: "not signed in on the Child",
   not_eligible: "the Child's account cannot use it",
@@ -163,7 +173,11 @@ export function childQuotaLines(links: ReadonlyArray<{ id: string; alias: string
   const lines: string[] = [];
   for (const link of links) {
     const quota = link.child?.acpQuota;
-    if (!quota) continue;
+    if (quota === undefined) continue;
+    if (quota === null) {
+      lines.push(`${link.alias} (${link.id}): this ocx version cannot read the quota this Child reported`);
+      continue;
+    }
     const name = quota.provider === "antigravity" ? "Antigravity" : quota.provider;
     lines.push(`${link.alias} (${link.id}): ${name} quota on this Child, received ${agePhrase(quota.ageMs)}${quota.fresh ? "" : " (outdated)"}`);
     if (quota.status !== "ok") lines.push(`  ${QUOTA_STATUS_TEXT[quota.status]}${quota.detail ? `: ${quota.detail}` : ""}`);
