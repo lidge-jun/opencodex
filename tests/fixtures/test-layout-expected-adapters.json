@@ -128,6 +128,9 @@
   "coding-agent-history-projection.test.ts": "adapters",
   "coding-agent-tool-result-images.test.ts": "adapters",
   "coding-agent-windows-dispatch.test.ts": "adapters",
+  "codex-app-server-adapter.test.ts": "adapters",
+  "codex-app-server-profiles.test.ts": "adapters",
+  "codex-app-server-usage.test.ts": "adapters",
   "cursor-acp-adapter.test.ts": "adapters",
   "cursor-acp-protocol.test.ts": "adapters",
   "dsh-account-adapter.test.ts": "adapters",
@@ -256,5 +259,7 @@
   "video-input-guard.test.ts": "adapters",
   "workbuddy-adapter.test.ts": "adapters",
   "zai-input.test.ts": "adapters/openai",
-  "openai-chat-tool-calling.test.ts": "adapters/openai"
+  "openai-chat-tool-calling.test.ts": "adapters/openai",
+  "grok-acp-core.test.ts": "adapters",
+  "grok-acp-adapter.test.ts": "adapters"
 }

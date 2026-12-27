@@ -481,6 +481,7 @@ pub fn child_command(
         .env("OPENCODEX_HOME", ocx_home)
         .env("CODEX_HOME", codex_home)
         .env("OCX_CHILD_LISTEN_PORT", listen_port.to_string())
+        .env("OCX_CHILD_ACP_QUOTA_REPORT", "0")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     cmd
