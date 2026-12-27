@@ -2,6 +2,7 @@ import { useT } from "../../i18n/shared";
 import { accountQuotaFromReport, currentAccountQuotaReport, formatQuotaSourceLabel, type ProviderQuotaReportView } from "../../provider-workspace/report";
 import { formatRelativeTime, relativeTimeLabelsFromT } from "../../provider-workspace/usage";
 import { QuotaRefreshControl } from "../quota/QuotaRefreshControl";
+import { OpenAiPrepaidBalance } from "../quota/OpenAiPrepaidBalance";
 import ProviderAccountQuota from "./ProviderAccountQuota";
 import type { AccountQuotaReading } from "./types";
 
@@ -47,5 +48,6 @@ export default function ProviderCurrentQuota({ report, reading, onRefreshQuota }
       <div className="pws-kv-row"><dt>{t("pws.stats.quotaUpdated")}</dt>
         <dd>{formatRelativeTime(quota.updatedAt, relativeTimeLabelsFromT(t))}</dd></div>
     </dl>}
+    {report?.openaiPrepaidBalance && <OpenAiPrepaidBalance balance={report.openaiPrepaidBalance} />}
   </section>;
 }

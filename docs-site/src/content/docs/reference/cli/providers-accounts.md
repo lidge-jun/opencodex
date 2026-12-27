@@ -133,6 +133,10 @@ In Codex Pool mode, `ocx provider quota --json` excludes a fresh contributing se
 its current quota observation confirms it has no short limit. Paused seats still count as missing coverage. Unknown or unreadable five-hour
 quota still counts as missing coverage when the pool reports a five-hour window.
 
+When the `openai-apikey` provider has a key, `ocx provider quota` also prints the OpenAI API prepaid balance state, and
+`--json` returns it as `openaiPrepaidBalance`. The [providers guide](/guides/providers/#rate-limits-in-the-providers-overview)
+describes the fields and explains why the state is normally `unavailable`.
+
 `--jsonl` writes only configured providers, one JSON object per line, and omits the
 `registryCount` summary from `--json`. Each object has the same fields as an item in the `configured` array.
 Use it for scripts that process one configured provider object per line.

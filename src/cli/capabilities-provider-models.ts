@@ -104,7 +104,8 @@ export const PROVIDER_MODEL_CAPABILITIES: readonly Capability[] = [
     command: ["provider", "quota"], summary: "Read provider quota reports, optionally refreshing them.",
     usage: "ocx provider quota [--refresh] [--json]", routes: [{ method: "GET", path: "/api/provider-quotas" }], mutates: false, json: "payload",
     flags: [{ name: "--refresh", value: "boolean", summary: "Request refresh=1; may contact providers and update cached observations." }, { name: "--json", value: "boolean", summary: "Emit the quota report." }],
-    details: ["Reads quota observations without changing operator settings. Cache misses may probe upstream even without --refresh; --refresh bypasses the cache and updates observations. This GET is not the POST account-refresh operation."],
+    details: ["Reads quota observations without changing operator settings. Cache misses may probe upstream even without --refresh; --refresh bypasses the cache and updates observations. This GET is not the POST account-refresh operation.",
+      "With an openai-apikey key, openaiPrepaidBalance reports the OpenAI API prepaid balance: status available with remaining USD and updatedAt, or status unavailable with a reason and no amount. billingUrl opens OpenAI Billing. Never read unavailable as zero."],
   },
   {
     command: ["provider", "daybreak-models"], summary: "List concrete models confirmed for Daybreak Blue by eligible Codex login accounts.",

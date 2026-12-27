@@ -5189,6 +5189,7 @@
 1	an unknown entry in the shared native-profile vault still reaches the observer
 1	an unknown model list is reported as null rather than empty
 10	an unknown or malformed envelope %# records only HTTP status
+1	an unknown provider is a failed request, a missing one a usage error
 1	an unknown revoke's receipt is finished only by repeating that revoke, never by a plain or new one
 1	an unlisted combo that is not an expanded selector still rejects the roster
 1	an unlisted top-level key is still forwarded
@@ -9156,6 +9157,7 @@
 1	reading all entries keeps CRLF rows, a complete last row without a newline, and skips a torn one
 1	reads every member's capability metadata before awaiting image planning
 1	reads every page of the free model list and stops when has_more is false
+1	reads the real route for one provider, as a table or as the payload
 1	reads the roster from captured browser payloads, preferring the chat menu over agent lists
 2	real %s sidecar leaves request-level 403 terminal
 2	real %s sidecar recovers account 403
@@ -10833,6 +10835,7 @@
 8	the supported workaround does not excuse a protected %s edit
 1	the surrounding test process keeps its environment after each round
 1	the synchronous restore body is gated on skipHistory
+1	the table states why an account cannot serve
 1	the tests that rename, delete or restore ledger files belong to the Windows release set of CI
 1	the texts render the catalog instructions with a deadline stable inside one refresh window
 1	the toggle preserves every other claudeCode field
@@ -11193,6 +11196,7 @@
 2	usage comparison preserves closed local read refusals (key=%s)
 17	usage comparison refuses unattested or replaced local runtime (%s)
 1	usage comparison uses the bounded direct transport with its 60 second deadline
+1	usage errors exit 2 before any request
 1	usage errors on desktop verbs exit 2, not 1
 6	usage errors send nothing: %j
 1	usage forwards and confirms the classifier stage
@@ -23559,6 +23563,7 @@
 1	every allowlisted read names a real Home management route
 1	keeps linked usage readable by dashboard versions with the original app roster
 1	legacy Link usage retains its original totals without changing direct or key-scoped reports
+1	linked and Hub quota reads omit the OpenAI organization the Home itself can see
 1	new source filters stay bound to the admitted link key for GET and HEAD
 1	no allowlisted read changes the Home config, reaches an upstream or starts a process (#6959)
 1	publishes the Home's OpenCodex-owned Codex settings
@@ -26122,8 +26127,8 @@
 1	the commands it names are real
 1	the report names the file and both ways out
 # a Home downgrade never leaves a Child behind
-1	a Child that is newer than the target blocks; one that went first does not
 1	a Child that connects on its own blocks only when it is known to be newer
+1	a Child that is newer than the target blocks; one that went first does not
 1	a Child this Home can check blocks until it answered in the last 15 minutes
 1	the guard reads this Home's own link records and fails when they are damaged
 1	the notice names every place a build is taken from before the cache
@@ -26271,8 +26276,6 @@
 1	while dropping parts for the size limit
 6	while restoring: %s %d
 2	while rows keep arriving in the old files: %s, %s %d
-# a create that fails after it made the lock
-2	`${code} is not contention when the lock carries our token`
 # a crate that reads files outside its folder
 1	a crate that depends on one that is not imported is refused
 1	an import that brings such a line stops, too
@@ -26283,6 +26286,8 @@
 1	is refused for the other ways to name a file
 1	is refused when upstream does not have the file
 1	is refused while the file is not named
+# a create that fails after it made the lock
+2	`${code} is not contention when the lock carries our token`
 # a credential hop is settled by whichever layer dispatches its replay
 1	a retry helper's report settles the booking instead of charging again
 1	an adapter that reserves for itself takes the booking over rather than adding to it
@@ -29199,6 +29204,13 @@
 1	a Child below 2.93 is attempted once and retried only after it reports another version
 1	a failure waits 5 minutes, a second one 10; a success clears it
 1	busy does not grow the backoff: the next evaluation retries
+# balance state
+1	a rate-limit observation after a balance read does not move the balance or its timestamp
+1	a report without a measured amount is unavailable, never the filler zero
+1	a reported balance keeps its own amount and read time, including a verified zero
+1	exhausted rate limits never become a balance or a balance timestamp
+1	the wire parser rejects malformed amounts and never trusts a wire link
+1	without a balance source the state is unavailable, with a reason, a billing link and no amount
 # barWidth
 1	zero stays invisible; tiny usage clamps to the 4% visibility floor
 # bare credential shapes with no label to key off
@@ -31114,6 +31126,12 @@
 1	the aggregate reads the labels again after its other checks
 1	the labels come from the API and not from the event
 1	the requested platform jobs gain no permission
+# circuit and sign-in state in the projection
+1	a cooled Anthropic OAuth account is open and its sibling closed
+1	a cooled Codex pool account is open and the main account closed
+1	an Anthropic API key pool reports its key cooldowns, and a Codex provider outside pool mode reports none
+1	an OAuth account in cooldown is open and its sibling closed
+1	an expired Kiro login whose refresh was refused needs a new sign-in, as in the account diagnostics
 # citation marker stripping (#3150)
 1	a complete span is removed and the surrounding text survives
 1	a malformed START before a later valid span is kept, not paired with that span's END
@@ -34478,6 +34496,8 @@
 1	dashboard rows, the backfill policy and every pool selector list it
 1	only bare gpt-* ids on the canonical forward provider qualify
 1	removing it from config unregisters it and leaves built-ins intact
+# configured organization header references
+6	%s
 # configured spend cannot dispatch without a capacity booking
 6	`${limit} ceiling refuses exhausted ${capacity} tracking`
 3	`${mode} capacity failure stays permissive with no local refusal`
@@ -43819,6 +43839,13 @@
 # management API /api/debug/usage-logs
 1	serves redacted usage samples without leaking bearer tokens
 1	tails usage-debug.jsonl from the running proxy home
+# management API and CLI
+2	a %s read gets the state without the organization
+1	a forced refresh reports the state without contacting OpenAI
+1	ocx provider quota --refresh prints the balance and --json passes it through
+1	ocx quota shows an unavailable balance as unknown and an available one as an amount
+1	proxies without the OpenAI API provider send no balance field
+1	the unavailable CLI line says UNKNOWN and never prints an amount
 # management API default_mode_request_user_input toggle
 1	GET reports the flag from config.toml
 1	PUT fails with 502 when the toggle does not land (unknown flag / old Codex)
@@ -46329,11 +46356,11 @@
 1	Windows standalone executable retains its owner-action route
 1	a Windows Desktop Child stays owner-action and a POSIX npm plan keeps its route (#9172, #9395)
 1	a Windows argv over the budget is failed windows-command-too-long with no SSH
+1	an old peer report keeps its age, so it lets no Home go back
 1	client-initiated and ephemeral never call SSH
 1	client-initiated never calls SSH; an ocx-child is only asked for its status
 1	exit 121 lacks marker → inspect (POSIX) or peer (Windows) and owner-action
 1	invalid peer version stores installedVersion null
-1	an old peer report keeps its age, so it lets no Home go back
 1	malformed child-now line → failed child-output-invalid
 1	peer, ephemeral and legacy observations write updateInFlight null
 1	plan observation copies updateInFlight and runtimeOwner from the classification
@@ -46668,6 +46695,13 @@
 1	--provider adds the encoded query and --json prints the payload unchanged
 1	an unexpected argument is usage (exit 2) and sends nothing
 1	reads GET /api/protocols and prints the policy as text
+# ocx budget clear
+1	clears one workflow and leaves the other
+1	server refusals keep their sentence: exit 4 for an untracked root, 1 for an invalid one
+# ocx budget status
+1	--root and --limit reach the route, and an untracked root is an empty answer
+1	a refusal event names its ceiling
+1	lists tracked workflows, and the bare command is the same
 # ocx capabilities output
 1	--json emits a stable envelope with routes and flags
 1	--mutating-only keeps only mutating capabilities
@@ -47362,6 +47396,32 @@
 1	provider add rejects unknown flags
 1	provider list rejects unknown flags
 1	provider show rejects unknown flags
+# ocx quota on a Remote Link Child
+1	--refresh is refused with nothing sent
+1	a standalone proxy that still answers here is not labelled as the Home
+1	the Home answers and the machine column names it
+# ocx quota request
+1	--json prints the payload unchanged and the flags become the query
+1	a failed request exits 1, and an empty answer names the provider
+1	usage errors exit 2 before any request
+# ocx quota table
+1	a balance without numbers prints unknown instead of failing the table
+1	a failed read is named with or without its reason
+1	a provider reading newer than the active account's always has its own row and age
+1	a provider window its accounts lack adds a row, labelled as the pool when it is a combined one
+1	a refused window says so beside its percentage, and an idle one is marked
+1	a spent allowance is not exhaustion while the router can still use the provider
+1	an open key pool circuit shows even when only header limits are held
+1	balances, an unlimited plan and WorkBuddy credits keep their own units
+1	header limits give one row per key and model, and an old counter without a reset sets no status
+1	one aligned row per account with shares, countdowns, age and the active mark
+1	one spent Antigravity family is named and only all of them exhaust the account
+1	sign-in, pause and a failed read come before the percentages, and an open circuit is named
+1	terminal control bytes in a label are escaped
+1	the Kiro bonus pool does not exhaust an account whose monthly window has room
+1	the Kiro trial pool is ignored beside the monthly window and counts without one
+1	thresholds match the dashboard and an exhausted share never shows a remainder
+1	windows that do not limit the account now never set its status
 # ocx ready
 1	help ready shows the ready help entry
 1	ready --help prints usage (exit 0)
@@ -49079,6 +49139,13 @@
 2	failed terminal cannot echo the selected pool credential or retain it for replay (stream:%s)
 2	portable compaction rechecks queued stored-account credits (opt-in=%s)
 1	the replayed account is still selectable on the NEXT request, not just this one
+# organization identity
+1	a configured header names the organization without claiming shared keys, and observed evidence wins
+1	a paused or replaced key leaves the shared count
+1	an identifier OpenAI returned is kept whatever its prefix
+1	another key's organization is never attributed to the active key
+1	keys seen in one organization share one balance row
+1	redirects and malformed identifiers are not evidence
 # original function declaration authority
 1	conflicting same-wire schemas cannot win by declaration order
 1	duplicate schema comparison keeps required and nested type arrays ordered
@@ -52378,6 +52445,9 @@
 1	a provider POST with a reasoning list marks it as a user choice
 1	a same-destination form save retains a marked model's reasoning ladder
 1	a save that sends the lists stores what it sent
+# provider separation
+6	%s has no OpenAI balance row
+1	only the OpenAI API key provider at OpenAI has a prepaid balance
 # provider single-model completion consent and result
 2	--yes emits warning before its single request (json=%s)
 6	TTY answer %j controls dispatch
@@ -56929,8 +56999,8 @@
 1	a lost SSH answer is uncertain, forgets the recorded build and is settled by the next run
 1	a record that cannot be cleared sends nothing, and a lost success write leaves the build unknown
 1	activity and the tunnel are read again after the build is ready, right before it is sent
-1	only an answer that proves the running build records one; a refusal or a rollback leaves it unknown
 1	automatic jobs, Windows Children and a missing build never replant
+1	only an answer that proves the running build records one; a refusal or a rollback leaves it unknown
 1	streams the verified build for the inspected target and records the running build
 1	the clear is on disk or it throws, and it never replaces records it could not read
 # runResolve
@@ -61532,6 +61602,8 @@
 # the pool-wide window classifies one physical send
 1	demand is counted, a retry is gated, and a probe is never charged twice
 1	two independent requests draw on one window, not one allowance each
+# the previous stable release
+1	is the newest stable tag below the release
 # the previous version outlives an unproven update
 3	a backup with %s record is still restored
 1	a boot restore that loses the race to another process leaves the restored tree alone
@@ -61559,8 +61631,6 @@
 1	records the way back when both renames fail
 1	reports a double fault even when its marker cannot be written
 1	restores the previous tree and leaves nothing behind
-# the previous stable release
-1	is the newest stable tag below the release
 # the privacy scan selection
 1	no job or step still reads a privacy filter output
 1	runs exactly one scanner for every event and ci scope
@@ -63153,8 +63223,8 @@
 1	automatic: a suppressed target is refused and a busy link waits; manual clears the suppression
 1	deadline-passed carries the clock-skew hint only on the Home-clock fallback
 1	final L2: an SSH spawn failure on the apply sent nothing: failed, no recovery record, no resync
-1	final L3: a succeeded update records the version the Child reports, else the Home target
 1	final L3: a succeeded update records the version the Child reports, else none
+1	final L3: a succeeded update records the version the Child reports, else the Home target
 1	security L1: a Child reporting a mutation bound above 900 s cannot hold the update place longer
 1	the identity sync runs first; a mismatch refuses before the plan and the apply
 1	the post-update sync retries once after 30 s when the Child is still updating; a failed one keeps the update
@@ -64686,9 +64756,9 @@
 # writer
 1	damaged links.json does not prune
 1	entries for removed links are pruned on write
-1	maxEntries bounds the file
 1	every linked Child keeps its entry, and a write past the size limit is refused
 1	files set aside in the same millisecond are all kept
+1	maxEntries bounds the file
 1	missing links.json prunes every entry
 1	permissions: dir 0700, file 0600
 1	the real home is refused under test

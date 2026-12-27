@@ -125,6 +125,7 @@ function otherCell(windows: readonly UnifiedQuotaWindow[], now: number): string 
 
 function creditsCell(windows: readonly UnifiedQuotaWindow[], provider?: UnifiedProviderQuota): string {
   const usd = provider?.creditsUsd;
+  if (!usd && provider?.extensions?.openaiPrepaidBalance?.status === "unavailable") return "unknown";
   if (usd?.unlimited === true) return "unlimited";
   if (usd && !(finite(usd.remaining) && finite(usd.used))) return "unknown";
   if (usd) return `$${usd.remaining.toFixed(2)} / $${usd.used.toFixed(2)}`;
@@ -177,6 +178,8 @@ const SAME_READ_MS = 10_000;
 function needsProviderRow(provider: UnifiedProviderQuota): boolean {
   const accounts = provider.accounts ?? [];
   const windows = provider.windows ?? [];
+  // Header limits get their own key rows, which cannot say that the balance is unknown.
+  if (provider.extensions?.openaiPrepaidBalance) return true;
   if (accounts.length === 0) return windows.length > 0 || !!provider.creditsUsd || !!provider.workbuddyCredits
     || (provider.passiveKeyLimits ?? []).length === 0;
   if (provider.creditsUsd || provider.workbuddyCredits) return true;
