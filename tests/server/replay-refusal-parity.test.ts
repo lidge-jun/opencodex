@@ -504,7 +504,7 @@ test.each([false, true])("passive evidence: native no-retry model refusal record
   const model = "gpt-6-astra";
   const accountId = "fixture-denied";
   saveCodexAccountCredential(accountId, { accessToken: "fixture-access", refreshToken: "fixture-refresh",
-    expiresAt: Date.now() + 300_000, chatgptAccountId: "fixture-chatgpt" });
+    expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "fixture-chatgpt" });
   updateAccountQuota(accountId, 10);
   const config = { port: 0, openaiProviderTierVersion: OPENAI_PROVIDER_TIER_VERSION, defaultProvider: "openai",
     activeCodexAccountId: accountId, autoSwitchThreshold: 0, clientIntegrations: { codex: false },
@@ -579,7 +579,7 @@ test.each(["header", "root"] as const)("passive evidence: a model ladder stops o
   // Exercise the ordinary roster-confirmed retry ladder independently of Daybreak program admission.
   const model = "gpt-6-astra-minor", accountId = "fixture-ladder";
   saveCodexAccountCredential(accountId, { accessToken: "fixture-access", refreshToken: "fixture-refresh",
-    expiresAt: Date.now() + 300_000, chatgptAccountId: "fixture-chatgpt" });
+    expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "fixture-chatgpt" });
   updateAccountQuota(accountId, 10);
   const config = { port: 0, openaiProviderTierVersion: OPENAI_PROVIDER_TIER_VERSION, defaultProvider: "openai",
     activeCodexAccountId: accountId, autoSwitchThreshold: 0, clientIntegrations: { codex: false },

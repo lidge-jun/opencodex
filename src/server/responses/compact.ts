@@ -246,6 +246,7 @@ import {
   upstreamHostCircuitOpenResponse,
   usesCodexForwardPoolAuth,
 } from "./core";
+import { readPool401 } from "./core-auth";
 import { fetchWithHeaderTimeout, providerFetch, safeHostLabel, safeOriginLabel, sendWithConnectionPolicy } from "./fetch-helpers";
 import { requestPacingOverloadResponse } from "./pacing-overload";
 import { bindCodexRescuingAccount, codexPoolAccountEgressRoute, shouldRetryCodexPoolAccountQuota, shouldRetryCodexPoolAccountTransient } from "./core-codex-account";
@@ -984,7 +985,8 @@ async function handleResponsesCompactInTurn(
         // Every credential-bearing forward send gets manual redirects, not only
         // pool sends: direct mode carries the caller's credential too (#914).
         sendProvider.authMode === "forward",
-      ).then(res => {
+      ).then(async res => {
+        if (!gatewayTransport && usesCodexForwardPoolAuth(sendAuthCtx, sendProvider)) await readPool401(sendAuthCtx, res, req.signal);
         if (attemptForSend) nativeCompactAttempts.set(res, attemptForSend);
         attemptForSend = undefined;
         // Every real attempt response — including an intermediate 5xx the retry
@@ -1084,6 +1086,7 @@ async function handleResponsesCompactInTurn(
       && !req.signal.aborted
     ) {
       const canReplay = !configuredSendBudgetExhausted();
+      const rejection = await readPool401(authCtx, upstream, req.signal);
       if (canReplay) sealCredentialRefusal(logCtx, upstream.status, "oauth-401"); // An unaffordable replay keeps the 401 final.
       if (canReplay && !preserveConfiguredRefusal) await upstream.body?.cancel().catch(() => undefined);
       if (canReplay && preserveConfiguredRefusal) upstream = await retainCompactRetryResponse(upstream);
@@ -1099,6 +1102,7 @@ async function handleResponsesCompactInTurn(
           provider: compactProvider,
           codexAccountMode: route.codexAccountMode,
           codexAccountNamespace: route.codexAccountNamespace,
+          rejection,
           substituteMainCredential,
           options,
         })
@@ -1123,7 +1127,7 @@ async function handleResponsesCompactInTurn(
           fixedAccount: poolAuthCtx.fixedAccount,
           modelId: selectedModelId,
           writerGeneration: poolAuthCtx.writerGeneration,
-          credentialGeneration: poolReplay.quarantineGeneration ?? poolAuthCtx.generation,
+          credentialGeneration: poolReplay.quarantineGeneration ?? poolAuthCtx.generation, refusal: poolReplay.quarantineEvidence,
         });
       }
       if (!canReplay) {

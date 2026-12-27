@@ -155,7 +155,7 @@ import {
 } from "../../providers/key-failover";
 import type { AttemptRecoveryKind } from "../../usage/log";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
-import { refreshPoolForwardAuth, refreshNativeMainForwardAuth, withClaudeNativeSession } from "./core-auth";
+import { readPool401, refreshPoolForwardAuth, refreshNativeMainForwardAuth, withClaudeNativeSession } from "./core-auth";
 import { bindRouteReasoningReplayScope } from "./core-replay";
 import type { OAuthAccessSnapshot } from "../../oauth";
 import { publicOAuthErrorPresentation, OAuthAccountPausedError, OAuthLoginRequiredError, isRetryableOAuthRefreshRefusal, publicOAuthAuthenticationErrorMessage } from "../../oauth";
@@ -1306,13 +1306,12 @@ export async function preparePassthroughExchange(
         || remainingTransientSendBudget(transientSendAttempts()) > 0;
       // Seal only a refusal with a replay plan; an unaffordable replay keeps the 401 final.
       const commit = canReplay ? transportState.createCredentialReplayAttempt(upstreamResponse.status, "oauth-401") : undefined;
-      const retryFrom = canReplay && reserveRetrySpend() ? await retainPacedRetryResponse(upstreamResponse, upstream.signal) : undefined;
-      if (canReplay && !retryFrom) {
-        try { void upstreamResponse.body?.cancel().catch(() => {}); } catch { /* already consumed */ }
-      }
       const poolAuthCtx = admissionState.authCtx.kind === "pool" ? admissionState.authCtx : undefined;
+      const rejection = await readPool401(poolAuthCtx, upstreamResponse, upstream.signal);
+      const retryFrom = canReplay && reserveRetrySpend() ? await retainPacedRetryResponse(upstreamResponse, upstream.signal) : undefined;
+      if (canReplay && !retryFrom) void upstreamResponse.body?.cancel().catch(() => {});
       const poolReplay = poolAuthCtx
-        ? await refreshPoolForwardAuth({ req, config, route, authCtx: poolAuthCtx, substituteMainCredential, options, logCtx: canReplay ? logCtx : undefined })
+        ? await refreshPoolForwardAuth({ req, config, route, authCtx: poolAuthCtx, rejection, substituteMainCredential, options, logCtx: canReplay ? logCtx : undefined })
         : undefined;
       const replay = poolReplay
         ?? await refreshNativeMainForwardAuth({ req, config, route, authCtx: admissionState.authCtx, substituteMainCredential, options });
@@ -1323,7 +1322,7 @@ export async function preparePassthroughExchange(
           fixedAccount: poolAuthCtx.fixedAccount,
           modelId: route.modelId,
           writerGeneration: poolAuthCtx.writerGeneration,
-          credentialGeneration: poolReplay.quarantineGeneration ?? poolAuthCtx.generation,
+          credentialGeneration: poolReplay.quarantineGeneration ?? poolAuthCtx.generation, refusal: poolReplay.quarantineEvidence,
         });
       }
       // Keep the original 401 after refresh when another send is unaffordable.
@@ -1401,6 +1400,7 @@ export async function preparePassthroughExchange(
       continue passthroughRecovery;
     }
 
+    if (usesCodexForwardPoolAuth(admissionState.authCtx, route.provider)) await readPool401(admissionState.authCtx, upstreamResponse, upstream.signal);
     if (codex401ReplayKind !== null && upstreamResponse.status === 401 && !wasPermanentAccountRefusal(upstreamResponse)) break;
 
     // Native Responses providers return before the generic adapter recovery loop below. Keep

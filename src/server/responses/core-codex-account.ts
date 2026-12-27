@@ -98,7 +98,7 @@ import {
 import { ACCOUNT_GATED_NATIVE_OPENAI_MODELS } from "../../codex/catalog/native-models";
 import { createBoundedSameTargetRecovery, hasWorkflowSendObserver, isRequestExecutionBudget } from "../../lib/request-execution-budget";
 import type { SingleUseDispatchPermit } from "../../lib/request-execution-budget";
-import { codexRouteCredentialOwnership, restoreResponsesClientMetadata, type CodexCredentialOwnershipOptions } from "./core-auth";
+import { codexRouteCredentialOwnership, readPool401, restoreResponsesClientMetadata, type CodexCredentialOwnershipOptions } from "./core-auth";
 import { bindRouteReasoningReplayScope } from "./core-replay";
 import {
   conversationStateBindingFromAuth,
@@ -1275,6 +1275,7 @@ export async function retryCodexPoolOnAlternateAccount(
       }
       retrySendCount += 1;
       args.onResponse?.(upstreamResponse, retryAuthCtx, request);
+      await readPool401(retryAuthCtx, upstreamResponse, upstream.signal);
       // The alternate account can refuse the same model, and that refusal is evidence about the
       // account that produced it. Read BEFORE the ladder's own break, so the ordinary
       // single-retry path -- every flagship model, which is the #4906 case -- records it too

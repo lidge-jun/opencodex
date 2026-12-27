@@ -137,6 +137,7 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   // Credential coordination. None of these holds a credential value.
   authoritative("local-credentials", "local-credentials.json", "src/local-credentials/generation.ts"),
   coordination("local-credential-publication", "local-credential-publication.sqlite", "src/local-credentials/publication-fence.ts"),
+  coordination("codex-401-claims", "codex-401-claims/*.sqlite", "src/codex/refresh-grant-state.ts"),
   coordination("local-credential-observers", "local-credential-observers/*.sqlite", "src/local-credentials/observation-lease.ts"),
   authoritative("oauth-refresh-intent", "auth.refresh.*.lock.json", "src/oauth/refresh-intent.ts"),
   authoritative("nous-refresh-intent", ".nous-refresh-intent/*.json", "src/oauth/nous.ts"),

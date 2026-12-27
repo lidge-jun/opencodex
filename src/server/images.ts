@@ -1,3 +1,4 @@
+import { noteArrivedRejection } from "../codex/refresh-grant-state";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { isolateCodexPoolClientMetadata, mergeCodexSelectedHeaders } from "../codex/forward-transport-headers";
 import { resolveProviderHeaders } from "../providers/provider-header-resolve";
@@ -1086,6 +1087,7 @@ export async function handleImages(
     if ((upstreamResponse.status === 401 || upstreamResponse.status === 429) && !isNonReplayableResponse(upstreamResponse)) {
       recordKeyFailure(upstreamResponse.status, upstreamResponse.headers.get("retry-after"));
     }
+    noteArrivedRejection(forward?.authContext, upstreamResponse.status);
     const observed = await readImageResponseBytes(upstreamResponse, {
       maxBytes: IMAGES_RESPONSE_MAX_BYTES,
       signal: linkedSignal.signal,

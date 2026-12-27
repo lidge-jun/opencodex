@@ -6,6 +6,7 @@
  * an affinity hold that has already been spent.
  */
 import { isCodexAccountGenerationLive } from "../account-store";
+import { noteCodexBearerAccepted, noteCodexBearerRejected, rejectionStandsFor, verdictStandsFor } from "../refresh-grant-state";
 import { markAccountNeedsReauth } from "../account-runtime-state";
 import { POOL_KEY_CODEX, notePoolRotationFailure } from "../pool-rotation";
 import { isRetiredCodexSparkModel } from "../quota";
@@ -107,7 +108,10 @@ export function recordCodexUpstreamOutcome(
    * starts from evidence that still describes a live credential.
    */
   dropSpentCredentialFailure(accountId);
+  // Every stored-account caller names the credential it sent, under one of these two fields.
+  const credentialGeneration = meta.credentialGeneration ?? meta.failureWindowCredentialGeneration;
   if (outcomeClass === "success") {
+    if (credentialGeneration !== undefined) noteCodexBearerAccepted(accountId, credentialGeneration);
     noteCodexFailureWindowOutcome(config, accountId, false, now, meta);
     // The operator's one-shot is spent by a dispatch that actually worked, and only by that.
     // A failed lookup leaves it unspent so the intent survives the failure.
@@ -203,14 +207,20 @@ export function recordCodexUpstreamOutcome(
     return;
   }
   if (outcomeClass === "credential") {
+    const rejection = outcome === 401 ? meta.rejection : undefined;
+    if (rejection && !rejectionStandsFor(accountId, rejection)) return;
+    if (meta.refusal && !verdictStandsFor(accountId, meta.refusal)) return;
+    // The mark below ends with this process, and an account whose grant was rotated meanwhile gets none.
+    // That upstream rejected the token must survive both, so it goes to the store first.
+    if (outcome === 401 && credentialGeneration !== undefined) noteCodexBearerRejected(accountId, credentialGeneration, rejection);
     // 401/403 quarantines the account for reauth. That supersedes quota state
     // entirely: a cooldown (and any probe lease) on an unusable account is moot.
     // Unless the rejected credential is already gone: a stale 401 racing a
     // replacement would otherwise take the fresh credential out of rotation and
     // sweep affinities that belong to it (#2887).
     if (
-      meta.credentialGeneration !== undefined
-      && !isCodexAccountGenerationLive(accountId, meta.credentialGeneration)
+      credentialGeneration !== undefined
+      && !isCodexAccountGenerationLive(accountId, credentialGeneration)
     ) {
       return;
     }
@@ -239,14 +249,14 @@ export function recordCodexUpstreamOutcome(
       lastFailureStatus,
       lastFailureAt: now,
       // Provenance rides on the entry: only this failure can be spent when its credential dies.
-      ...(meta.credentialGeneration !== undefined
-        ? { credentialFailureGeneration: meta.credentialGeneration }
+      ...(credentialGeneration !== undefined
+        ? { credentialFailureGeneration: credentialGeneration }
         : {}),
     });
     deleteAllScopedHealth(accountId);
     // The reauth flag carries the same provenance, so a replacement landing after this call cannot
     // inherit a quarantine that was never about it.
-    markAccountNeedsReauth(accountId, writerGeneration, meta.credentialGeneration);
+    markAccountNeedsReauth(accountId, writerGeneration, credentialGeneration, meta.refusal ?? rejection);
     clearThreadAccountMapForAccount(accountId, "quota_refusal");
     return;
   }

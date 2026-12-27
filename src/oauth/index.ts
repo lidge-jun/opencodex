@@ -219,13 +219,19 @@ export interface LoginOpts {
   codeMode?: boolean;
   /** Publish this sibling row (see credential-siblings.ts) instead of the login's own row. */
   publishRow?: string;
+  /**
+   * `false` hands the credential to `onCredentialPersisted` without writing the provider's own row.
+   * For a caller that stores it elsewhere, such as a Codex pool login. Only `chatgpt` supports it:
+   * the other providers publish a config row that needs the stored credential.
+   */
+  persistToStore?: boolean;
 }
 
 export interface LoginFlowLifecycle {
   flowId?: string;
   /** Protect this flow's outcome from automatic cleanup while its outer login owns it. */
   retainOutcome?: () => boolean;
-  /** Internal handoff of this flow's credential after its store write is confirmed. */
+  /** Internal handoff of this flow's credential after its store write, or without one for `persistToStore: false`. */
   onCredentialPersisted?: (credential: OAuthCredentials) => void;
   /** Runs after background credential/config persistence settles, before status becomes done. */
   onSettled?: () => void | Promise<void>;
@@ -1072,6 +1078,8 @@ export async function runLogin(
 ): Promise<OAuthCredentials> {
   const def = OAUTH_PROVIDERS[provider];
   if (!def) throw new UnsupportedOAuthProviderError(provider);
+  const persistToStore = opts?.persistToStore !== false;
+  if (!persistToStore && provider !== "chatgpt") throw new UnsupportedOAuthProviderError(provider);
   const row = opts?.publishRow ?? provider;
   if (row !== provider && !isOAuthCredentialSiblingOf(row, provider)) throw new UnsupportedOAuthProviderError(row);
   const loadLatestConfig = deps.loadConfig ?? loadConfig;
@@ -1121,7 +1129,9 @@ export async function runLogin(
       const preCommitConfig = loadLatestConfig();
       upsertOAuthProvider(preCommitConfig, provider, row);
     }
-    if (opts?.reauthAccountId) {
+    if (!persistToStore) {
+      // The caller owns this credential; the provider's own login stays as it is.
+    } else if (opts?.reauthAccountId) {
       const existing = precheckOAuthReauthIdentity(provider, opts.reauthAccountId, cred);
       const assertAccounts = isAnthropicOAuthInstance(provider) ? anthropicReauthSlotGuard(opts.reauthAccountId, cred,
         await observeAnthropicSlotOrganizations(getAccountSet(provider)?.accounts ?? [], cred, opts.reauthAccountId)) : undefined;
@@ -1372,7 +1382,7 @@ export async function startLoginFlow(
       if (abandonIfNotOwner(error)) return;
       let finalError = error;
       try {
-        if (credential && persistedAccountId) lifecycle?.onCredentialPersisted?.(credential);
+        if (credential && (persistedAccountId || opts?.persistToStore === false)) lifecycle?.onCredentialPersisted?.(credential);
         await lifecycle?.onSettled?.();
       } catch (settleError) {
         // A successful credential/config commit is not fully live until its owner reconciles the

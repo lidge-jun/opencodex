@@ -321,7 +321,7 @@ beforeEach(() => {
   saveCodexAccountCredential("side-account-id", {
     accessToken: "side-token",
     refreshToken: "side-refresh",
-    expiresAt: Date.now() + 5 * 60_000,
+    expiresAt: Date.now() + 60 * 60_000,
     chatgptAccountId: "side-chatgpt-account",
   });
   globalThis.fetch = (async (input, init) => {
@@ -527,7 +527,7 @@ test("Direct convergence does not borrow a Pool-only Daybreak grant for the bare
   saveCodexAccountCredential("side-account-id", {
     accessToken: "side-token",
     refreshToken: "side-refresh",
-    expiresAt: Date.now() + 5 * 60_000,
+    expiresAt: Date.now() + 60 * 60_000,
     chatgptAccountId: "side-chatgpt-account",
   });
 

@@ -13,6 +13,7 @@ import {
   type CodexAuthPolicyConfig,
 } from "../codex/auth-context";
 import { isCodexAccountGenerationLive, poolQuotaHistoryIdentity } from "../codex/account-store";
+import { noteCodexBearerAccepted, noteCodexBearerRejected, requestRejection } from "../codex/refresh-grant-state";
 import { currentManualSelectionRevision, consumeManualPreference } from "../codex/routing/active-account";
 import { codexPoolKeyForScope, codexQuotaScopeForModel } from "../codex/routing/health-store";
 import { settleSearchQuotaProbe } from "../codex/routing/probe-lease";
@@ -169,6 +170,7 @@ function recordSidecarOutcome(
   context: Extract<CodexAuthContext, { kind: "pool" | "main-pool" }>,
   config: OcxConfig, outcome: CodexUpstreamOutcome, search: boolean, namedAccountLimit: boolean, meta: Parameters<typeof recordCodexUpstreamOutcome>[3],
 ): void {
+  if (context.kind === "pool") meta = { ...meta, rejection: requestRejection(context) };
   if (!search) {
     recordCodexUpstreamOutcome(config, context.accountId, outcome, meta);
     return;
@@ -178,6 +180,9 @@ function recordSidecarOutcome(
     : context.mainQuotaDispatch && isMainHealthDispatchLive(context.mainQuotaDispatch);
   if (!currentCredential) {
     const success = typeof outcome === "number" && outcome >= 200 && outcome < 300;
+    // The credential may differ only in its grant. The token that was sent has proved itself in any case.
+    if (success && context.kind === "pool") noteCodexBearerAccepted(context.accountId, context.generation);
+    if (outcome === 401 && context.kind === "pool") noteCodexBearerRejected(context.accountId, context.generation, meta?.rejection);
     const sameLogin = context.kind === "pool"
       ? context.poolQuotaWriter && context.poolQuotaWriter.historyIdentity === poolQuotaHistoryIdentity(context.accountId)
       : context.mainQuotaDispatch && isMainSearchQuotaLoginLive(context.mainQuotaDispatch);
