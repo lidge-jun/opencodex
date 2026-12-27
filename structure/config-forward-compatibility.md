@@ -18,13 +18,17 @@ key list, from `.strict()`, from zod's default strip mode, or from a hand-writte
   Where one unknown key would cost more than its block, `ignoreUnknownConfigFields` in
   `src/config/unknown-config-fields.ts` removes it from the parsed copy first. That covers strict
   provider blocks without a fallback, combo sub-blocks, the Claude client settings, pool-account egress,
-  the telemetry decision and the client link. One warning per distinct set names the key paths, with
+  the telemetry decision, the Codex model visibility list and the client link. One warning per distinct set names the key paths, with
   secret-shaped names redacted. Values are never logged.
 - **Save.** `persistConfigUnlocked` reads the file under the mutation lock, and
   `restoreUnknownConfigFields` puts back what this build could not see. A block the writer left as it
   read it keeps the file's own content. In a block the writer changed, the unknown fields are added to
-  the new value, so a contained block keeps reading as unset in this build. Runtime registries receive
-  the typed config without those fields.
+  the new value. Runtime registries receive the typed config without those fields.
+- **Edit of an unreadable block.** A new value for a block that reads as unset would be merged with the
+  unknown fields and read as unset again. The save throws `ConfigUnreadableBlockError` before anything is
+  written, and a live save takes the edit back out of memory so that later saves work. The management API
+  answers 409. State the server writes by itself is exempt: `codexAccountPauseState`,
+  `codexQuotaActivationHolds` and a provider's `initialModelSelection`.
 - **Deletion.** A key the build could see and the candidate lacks was deleted, and stays deleted along
   with its unknown children. A block returns only when this build's own reading of the file lacks it, or
   when it was added to the file after a running server armed its baseline. It does not return when this
@@ -33,8 +37,10 @@ key list, from `.strict()`, from zod's default strip mode, or from a hand-writte
   `ocx config unset <name>` removes a block this build cannot read, and `ocx config import` names the
   blocks it kept.
 - **Salvaged entries.** A combo, routing profile or Claude client setting the load left out is written
-  back as it was, unless that would make the load leave out another entry.
-- **Lists.** Entries are matched by `id`, and an unchanged list is kept as it is. Only when an entry that
+  back as it was. If a new entry now claims its alias, only the entry in conflict is dropped, and a warning
+  names it.
+- **Lists.** Entries are matched by `id`, and an unchanged list is kept as it is. Emptying a list removes the
+  entries this build could read. The ones the load left out stay. Only when an entry that
   holds unknown fields has no unique `id` and the list was edited does the save throw
   `ConfigUnknownFieldConflictError`, before anything is written.
 - **Provider form.** A form save rebuilds the row from the fields it knows. `carryProviderCompatFields`
@@ -59,10 +65,14 @@ with `newerVersion` set. The write boundary checks the bytes again.
 Two readers get an answer from `src/config/newer-config-view.ts` instead, and neither may write:
 
 - A server that was running when the file changed keeps its own config, so its requests finish. An
-  account selection it makes stays in memory.
-- `ocx stop`, `restore`, `uninstall`, `update` and the service stop commands read the file as far as this
-  build's schema understands it. Going back to an older build must not leave the newer one's proxy
-  unstoppable. If the file does not parse that way, they are refused too.
+  account or API key it selects for a request stays in memory. A server that starts reads the file itself.
+- `ocx stop`, `uninstall`, `update` and the service stop commands read the settings this build's schema
+  understands. A provider row or setting whose format changed is left out, and defaults stand in for it.
+  Going back to an older build must not leave the newer one's proxy unstoppable. A connected client's
+  link is still verified from the file, and a link this build cannot verify is refused.
+
+A config returned either way is marked and can never be saved, even after the file changes back.
+`ocx restore` records a switch in the file, so it is refused and names `ocx stop` as the way to restore Codex.
 
 `googleAntigravityStaticCatalogVersion` only marks a finished migration. A higher value reads as
 absent and is kept on save, never lowered.

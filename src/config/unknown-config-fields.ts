@@ -1,6 +1,6 @@
 import type { ConfigDiagnostics } from "./diagnostics";
 import { configFieldShape } from "./schema/unknown-field-shapes";
-import { hasUnknownFields, restoreUnknownFields, stripUnknownFields, unknownFieldPaths } from "./unknown-fields";
+import { formatFieldPath, hasUnknownFields, restoreUnknownFields, stripUnknownFields, unknownFieldPaths } from "./unknown-fields";
 
 type ConfigRecord = Record<string, unknown>;
 
@@ -67,22 +67,32 @@ function isRecord(value: unknown): value is ConfigRecord {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Put back the entries the load left out, unless the document would then lose another entry. */
+/**
+ * Put back the entries the load left out, one by one. An entry that would make the load leave out
+ * another one, because both now claim the same name, is dropped and named.
+ */
 function restoreSalvagedEntries(
-  raw: ConfigRecord, next: ConfigRecord, dropped: readonly string[], { deleted, read }: RestoreOptions,
+  raw: ConfigRecord, next: ConfigRecord, left: readonly string[], { deleted, read }: RestoreOptions,
 ): ConfigRecord {
-  const restored = { ...next };
-  for (const path of dropped) {
-    const section = path.slice(0, path.indexOf("."));
-    const id = path.slice(section.length + 1);
+  const known = new Set(left);
+  const dropped: string[] = [];
+  let restored = next;
+  for (const entry of left) {
+    const section = entry.slice(0, entry.indexOf("."));
+    const id = entry.slice(section.length + 1);
     const before = raw[section];
     const after = restored[section] ?? {};
     if (deleted.has(section) || !isRecord(before) || !Object.hasOwn(before, id) || !isRecord(after) || Object.hasOwn(after, id)) continue;
-    restored[section] = Object.defineProperty({ ...after }, id, { value: before[id], enumerable: true, configurable: true, writable: true });
+    const candidate = { ...restored };
+    candidate[section] = Object.defineProperty({ ...after }, id, { value: before[id], enumerable: true, configurable: true, writable: true });
+    const reading = read(candidate);
+    if (reading.source === "file" || reading.salvaged?.every(path => known.has(path))) restored = candidate;
+    else dropped.push(formatFieldPath([section, id]));
   }
-  const reading = read(restored);
-  const known = new Set(dropped);
-  return reading.source === "file" || reading.salvaged?.every(path => known.has(path)) ? restored : next;
+  if (dropped.length > 0) {
+    console.warn(`⚠️  config.json no longer holds ${dropped.join(", ")}. This OpenCodex cannot read ${dropped.length > 1 ? "them" : "it"}, and another entry now conflicts with ${dropped.length > 1 ? "them" : "it"}.`);
+  }
+  return restored;
 }
 
 /** The document to write: `candidate` plus everything in the file this build could not read. */
@@ -104,8 +114,8 @@ export function restoreUnknownConfigFields<T extends object>(
     loaded: () => reading().source === "file" || reading().salvaged ? reading().config : null,
   }) as ConfigRecord;
   if (SALVAGED_SECTIONS.some(section => raw[section] !== undefined)) {
-    const dropped = reading().salvaged;
-    if (dropped) restored = restoreSalvagedEntries(raw, restored, dropped, { ...options, deleted });
+    const left = reading().salvaged;
+    if (left) restored = restoreSalvagedEntries(raw, restored, left, { ...options, deleted });
   }
   for (const [key, supported] of Object.entries(FORWARD_ONLY_MARKERS)) {
     const marker = raw[key];

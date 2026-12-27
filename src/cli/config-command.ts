@@ -11,6 +11,7 @@ import { readClientConnectionState } from "../client/state";
 import { ConfigNewerVersionError } from "../config/newer-version";
 import { readRawConfigJson } from "../config/persist-unlocked";
 import { configBlocksWithUnknownFields } from "../config/unknown-config-fields";
+import { ConfigUnreadableBlockError } from "../config/unknown-fields";
 import { getConfigDir, withConfigDirHardeningSettled } from "../config/paths";
 import { readCliConfigForMutation } from "./config-mutation";
 import { VISION_REASONING_EFFORTS, isVisionReasoningEffort } from "../reasoning-effort";
@@ -334,8 +335,8 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
         const before = JSON.stringify(fresh);
         // A block with a field this build does not know reads as unset, but it is in the file.
         const [block, ...rest] = pathSegments(path);
-        if (action === "unset" && rest.length === 0 && fresh[block as keyof OcxConfig] === undefined
-          && configBlocksWithUnknownFields(readRawConfigJson() ?? {}).includes(block!)) {
+        if (fresh[block as keyof OcxConfig] === undefined && configBlocksWithUnknownFields(readRawConfigJson() ?? {}).includes(block!)) {
+          if (action !== "unset" || rest.length > 0) throw new ConfigUnreadableBlockError([block!]);
           deleteConfigTopLevelKey(fresh, block as keyof OcxConfig);
           return { changed: true, value: undefined };
         }

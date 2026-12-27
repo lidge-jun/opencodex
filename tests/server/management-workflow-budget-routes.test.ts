@@ -1,4 +1,9 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { armClaudeCodeBaseline, getConfigPath, getDefaultConfig, loadConfig } from "../../src/config";
 import { handleManagementAPI } from "../../src/server/management-api";
 import { ManagementRequest as Request } from "../helpers/management-auth";
 import type { OcxConfig } from "../../src/types";
@@ -105,4 +110,34 @@ describe("POST /api/workflow-budget/clear", () => {
     expect(blank.status).toBe(400);
     expect((await blank.json() as { error: { code: string } }).error.code).toBe("invalid_root");
   });
+});
+
+test("a settings change the config file refuses answers 409 with the reason", async () => {
+  const previousHome = process.env.OPENCODEX_HOME;
+  const home = mkdtempSync(join(tmpdir(), "ocx-budget-refusal-"));
+  process.env.OPENCODEX_HOME = home;
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    writeFileSync(getConfigPath(), JSON.stringify({ ...getDefaultConfig(), workflowBudget: { maxConcurrentChildren: 9, futureField: 1 } }));
+    const live = loadConfig();
+    armClaudeCodeBaseline(live);
+    const put = async (): Promise<unknown[]> => {
+      const url = new URL("http://localhost/api/workflow-budget/settings");
+      const response = await handleManagementAPI(new Request(url, {
+        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ maxConcurrentChildren: 4 }),
+      }), url, live);
+      return [response?.status, ((await response?.json()) as { code?: string }).code];
+    };
+    const unreadable = readFileSync(getConfigPath(), "utf8");
+    expect(await put()).toEqual([409, "CONFIG_UNREADABLE_BLOCK"]);
+    expect(live.workflowBudget).toBeUndefined();
+    expect(readFileSync(getConfigPath(), "utf8")).toBe(unreadable);
+    writeFileSync(getConfigPath(), JSON.stringify({ ...getDefaultConfig(), openaiProviderTierVersion: 3 }));
+    expect(await put()).toEqual([409, "CONFIG_NEWER_VERSION"]);
+  } finally {
+    warn.mockRestore();
+    if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+    else process.env.OPENCODEX_HOME = previousHome;
+    removeTreeWithRetry(home);
+  }
 });

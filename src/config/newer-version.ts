@@ -41,7 +41,8 @@ export function assertConfigNotNewer(raw: unknown, configPath = getConfigPath())
   if (newer) throw new ConfigNewerVersionError(newer, configPath);
 }
 
-let running: { configPath: string; config: OcxConfig } | null = null;
+const running = new Map<string, OcxConfig>();
+const newerViews = new WeakMap<OcxConfig, ConfigNewerVersionError>();
 let readOnlyView = false;
 
 /**
@@ -49,11 +50,27 @@ let readOnlyView = false;
  * Its requests must finish, and only its writes are refused.
  */
 export function keepRunningConfig(config: OcxConfig, configPath = getConfigPath()): void {
-  running = { configPath, config };
+  running.set(configPath, config);
+}
+
+/** A new server starts for this file and has to read it itself. */
+export function forgetRunningConfig(configPath: string): void {
+  running.delete(configPath);
 }
 
 export function runningConfig(configPath: string): OcxConfig | undefined {
-  return running?.configPath === configPath ? running.config : undefined;
+  return running.get(configPath);
+}
+
+/** Mark a config that stands in for a file this build may not write. It never becomes savable. */
+export function asNewerConfigView(config: OcxConfig, refusal: ConfigNewerVersionError): OcxConfig {
+  newerViews.set(config, refusal);
+  return config;
+}
+
+export function assertConfigSavable(config: OcxConfig): void {
+  const refusal = newerViews.get(config);
+  if (refusal) throw refusal;
 }
 
 /**

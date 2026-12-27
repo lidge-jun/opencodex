@@ -24,6 +24,8 @@ import { ConfigWritePublishedError, persistConfigUnlocked, readRawConfigJson } f
 import { configDiagnosticsFromRaw, openaiBatchConfigError, readConfigDiagnostics, validateConfigCandidate } from "./diagnostics";
 import { normalizePersistedClaudeCode } from "./load-degrade";
 import { knownConfigBlock } from "./unknown-config-fields";
+import { ConfigUnreadableBlockError } from "./unknown-fields";
+import { assertConfigSavable } from "./newer-version";
 import { reconcileApiKeys } from "./api-key-reconcile";
 import { captureLiveTopologyBaseline, LIVE_TOPOLOGY_KEYS, projectLiveTopology } from "./live-topology";
 
@@ -630,6 +632,22 @@ function readPersistedServerBinding(
   return { port, ...(hostname !== undefined ? { hostname } : {}) };
 }
 
+/** Take a refused edit back out of the live config. Left there, it would fail every later save as well. */
+function revertConfigPath(config: OcxConfig, baseline: OcxConfig | undefined, path: readonly (string | number)[]): void {
+  if (!baseline) return;
+  let live: unknown = config;
+  let before: unknown = baseline;
+  for (const segment of path.slice(0, -1)) {
+    live = ownConfigValue(live as Record<string, unknown>, String(segment));
+    before = before && typeof before === "object" ? ownConfigValue(before as Record<string, unknown>, String(segment)) : undefined;
+    if (!live || typeof live !== "object" || Array.isArray(live)) return;
+  }
+  const key = String(path.at(-1));
+  const value = before && typeof before === "object" ? ownConfigValue(before as Record<string, unknown>, key) : undefined;
+  if (value === undefined || value === MISSING_CONFIG_VALUE) delete (live as Record<string, unknown>)[key];
+  else (live as Record<string, unknown>)[key] = structuredClone(value);
+}
+
 /**
  * The save entry point for every writer holding a LIVE server config, and for a
  * detached snapshot armed through {@link armDetachedConfigBaseline}. The live
@@ -652,6 +670,7 @@ function readPersistedServerBinding(
 export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
   const pinError = configReasoningPinsConfigError(config);
   if (pinError) throw new Error(pinError);
+  assertConfigSavable(config);
   let published = false;
   // Decided before the merge below adopts anything: what this writer deleted, and what it ever held.
   const deleted = pendingConfigDeletionKeys(config);
@@ -804,6 +823,7 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
   try {
     save();
   } catch (error) {
+    if (!published && error instanceof ConfigUnreadableBlockError) revertConfigPath(config, armedBaseline, error.path);
     // Generation/baseline updates and the lock's COMMIT run after publication.
     // They may fail, but the file replacement cannot be undone by a live rollback.
     if (published && !(error instanceof ConfigWritePublishedError)) {

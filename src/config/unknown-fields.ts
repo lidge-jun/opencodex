@@ -32,6 +32,8 @@ export type FieldShape =
     readonly open: boolean;
     /** An unknown key costs at most this block when it is read, so the load leaves it in place. */
     readonly contained?: boolean;
+    /** The server writes this block by itself, so an edit of it is never refused. */
+    readonly serverState?: boolean;
   };
 export type ObjectShape = Extract<FieldShape, { kind: "object" }>;
 type FieldPath = readonly (string | number)[];
@@ -62,6 +64,14 @@ export function withContained(shape: FieldShape, contained: boolean): FieldShape
   if (shape.kind === "array") return { ...shape, element: withContained(shape.element, contained) };
   if (shape.kind === "record") return { ...shape, value: withContained(shape.value, contained) };
   return { ...shape, contained, fields: new Map([...shape.fields].map(([key, field]) => [key, withContained(field, contained)])) };
+}
+
+/** The same shape with every closed object in it marked as state the server writes by itself. */
+export function withServerState(shape: FieldShape): FieldShape {
+  if (shape.kind === "leaf") return shape;
+  if (shape.kind === "array") return { ...shape, element: withServerState(shape.element) };
+  if (shape.kind === "record") return { ...shape, value: withServerState(shape.value) };
+  return { ...shape, serverState: true };
 }
 
 /** Read the key structure out of a zod schema. Anything without one is a leaf. */
@@ -150,6 +160,33 @@ export class ConfigUnknownFieldConflictError extends Error {
   }
 }
 
+/** The edit would be saved into a block this build then reads as unset, so it would not take effect. */
+export class ConfigUnreadableBlockError extends Error {
+  readonly code = "CONFIG_UNREADABLE_BLOCK";
+  constructor(readonly path: FieldPath) {
+    const name = formatFieldPath(path);
+    super(`config write refused: ${name} holds fields this OpenCodex does not know, so a change to it would not take effect. Nothing was saved. `
+      + (path.length === 1 ? `To replace the block, first remove it with: ocx config unset ${name}` : "To replace the block, first remove it from config.json."));
+    this.name = "ConfigUnreadableBlockError";
+  }
+}
+
+/** Whether an unknown key makes this build read the value as unset. */
+function readsAsUnset(shape: FieldShape, value: unknown): boolean {
+  if (shape.kind === "array") return Array.isArray(value) && value.some(item => readsAsUnset(shape.element, item));
+  if (shape.kind === "leaf" || !isRecord(value) || (shape.kind === "object" && shape.serverState)) return false;
+  return Object.keys(value).some(key => {
+    const child = childShape(shape, key);
+    return child ? readsAsUnset(child, value[key]) : shape.kind === "object" && !shape.open && shape.contained === true;
+  });
+}
+
+function withoutUnknownFields(shape: FieldShape, value: unknown): unknown {
+  const copy = structuredClone(value);
+  stripUnknownFields(withContained(shape, false), copy);
+  return copy;
+}
+
 /** Assigning `__proto__` would call its setter, so every restored key is defined instead. */
 function setOwn(target: JsonRecord, key: string, value: unknown): void {
   Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
@@ -181,7 +218,8 @@ export interface RestoreUnknownFieldsOptions {
  * Return `next` with the fields of `raw` this build does not know. Neither input is modified.
  *
  * A block that `next` lacks comes back only when the load dropped it as well: the writer never saw
- * it, so its absence is not a deletion. Entries of a list are matched by `id`.
+ * it, so its absence is not a deletion. A new value for such a block is refused, because the kept
+ * unknown fields would make the next load drop it again. Entries of a list are matched by `id`.
  */
 export function restoreUnknownFields(
   shape: FieldShape, raw: unknown, next: unknown, { loaded, deleted, held }: RestoreUnknownFieldsOptions,
@@ -205,7 +243,11 @@ export function restoreUnknownFields(
         continue;
       }
       const seenChild = (): unknown => ownValue(seen(), key);
-      if (present) setOwn(result, key, restore(child, before[key], after[key], seenChild, [...path, key]));
+      if (present && readsAsUnset(child, before[key]) && unseen(seenChild)) {
+        // The writer read the block before the unknown fields were added, and did not change it.
+        if (!Bun.deepEquals(after[key], withoutUnknownFields(child, before[key]))) throw new ConfigUnreadableBlockError([...path, key]);
+        setOwn(result, key, before[key]);
+      } else if (present) setOwn(result, key, restore(child, before[key], after[key], seenChild, [...path, key]));
       else if (hasUnknownFields(child, before[key]) && !(at.kind === "record" && at.retiresRows)
         && !(path.length === 0 && deleted?.has(key))
         && (unseen(seenChild) || (path.length === 0 && held?.has(key) === false))) {
@@ -216,8 +258,10 @@ export function restoreUnknownFields(
   };
 
   const restoreList = (element: FieldShape, before: unknown[], after: unknown, seen: () => unknown, path: FieldPath): unknown => {
-    // An emptied list is a deletion of every entry.
-    if (!Array.isArray(after) || after.length === 0) return after;
+    if (!Array.isArray(after)) return after;
+    // An emptied list is a deletion of every entry the writer saw. The load may have left others out.
+    const visible = seen();
+    if (after.length === 0 && !(Array.isArray(visible) && visible.length < before.length)) return after;
     const carriers = before.filter(item => hasUnknownFields(element, item));
     const ids = before.map(entryId);
     if (!carriers.every(item => ids.filter(id => id === entryId(item)).length === 1 && entryId(item) !== undefined)) {

@@ -9,7 +9,7 @@ import { COST4_RATE_KEYS, PROMPT_LENGTH_PRICING_KEYS } from "../../usage/user-co
 import { clientModelVisibilitySchema } from "../client-model-visibility";
 import { DASHBOARD_TRUSTED_PROXY_KEYS } from "../dashboard-trusted-proxy";
 import { MODEL_CAPABILITY_AXES, MODEL_CAPABILITY_PROBE_KEYS, MODEL_CAPABILITY_VIDEO_KEYS } from "../provider-validation";
-import { closedShape, shapeOfSchema, withContained, type FieldShape, type ObjectShape } from "../unknown-fields";
+import { closedShape, shapeOfSchema, withContained, withServerState, type FieldShape, type ObjectShape } from "../unknown-fields";
 import { configSchema } from "./config-schema";
 import { apiKeyEntrySchema, MODEL_PRICE_REFERENCE_KEYS } from "./leaf-validators";
 
@@ -50,9 +50,11 @@ function buildConfigFieldShape(): ObjectShape {
     codexRoleCapability: extend(objectShape(root.fields.get("codexRoleCapability")), { huggingFace: { kind: "leaf" } }),
     // A key row with a limit this build cannot read stops that key instead of lifting the limit.
     apiKeys: contained(list(shapeOfSchema(apiKeyEntrySchema))),
-    codexAccountPauseState: contained(root.fields.get("codexAccountPauseState")!),
-    codexQuotaActivationHolds: contained(record(closedShape(["fiveHour", "weekly"]))),
+    codexAccountPauseState: withServerState(contained(root.fields.get("codexAccountPauseState")!)),
+    codexQuotaActivationHolds: withServerState(contained(record(closedShape(["fiveHour", "weekly"])))),
     dashboardTrustedProxy: contained(closedShape(DASHBOARD_TRUSTED_PROXY_KEYS)),
+    // A model list, read the same way in every client: an edit of it must take effect.
+    codexModelVisibility: visibility,
     codexAccounts: list(open({ egress: closedShape(POOL_ACCOUNT_EGRESS_KEYS) })),
     combos: record(open({
       cooldownReprobe: closedShape(COMBO_COOLDOWN_REPROBE_KEYS),
@@ -70,6 +72,7 @@ function buildConfigFieldShape(): ObjectShape {
     // The one row a load removes is the retired OpenCode Free provider.
     providers: { kind: "record", retiresRows: true, value: extend(provider, {
       responsesItemIdRepair: extend(objectShape(provider.fields.get("responsesItemIdRepair")), { placeholderIds: { kind: "leaf" } }),
+      initialModelSelection: withServerState(provider.fields.get("initialModelSelection")!),
       openRouterRouting,
       modelOpenRouterRouting: record(openRouterRouting),
       vercelGatewayRouting: vercelRouting,

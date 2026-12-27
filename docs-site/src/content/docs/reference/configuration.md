@@ -29,7 +29,8 @@ uses the fresh-install default: one `openai` forward provider.
 
 A file written by a newer opencodex is treated differently. Settings this version does not know are
 listed by name in a console warning and kept in the file when you change something else. A block that
-contains one, such as `metricsExport`, may read as unset until you update. If the whole file uses a newer
+contains one, such as `metricsExport`, may read as unset until you update, and changing it is refused.
+To replace that block, first remove it with `ocx config unset <name>`. If the whole file uses a newer
 format (`openaiProviderTierVersion` above 2), opencodex refuses to start, prints the reason and the path,
 and leaves the file unchanged. Update opencodex to use it.
 

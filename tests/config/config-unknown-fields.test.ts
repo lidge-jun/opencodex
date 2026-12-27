@@ -8,7 +8,7 @@ import {
   mutatePersistedConfig, readConfigDiagnostics, saveConfig, saveConfigPreservingClaudeCode, validateConfigCandidate,
 } from "../../src/config";
 import { configFieldShape } from "../../src/config/schema/unknown-field-shapes";
-import { ConfigUnknownFieldConflictError, type FieldShape } from "../../src/config/unknown-fields";
+import { ConfigUnknownFieldConflictError, ConfigUnreadableBlockError, type FieldShape } from "../../src/config/unknown-fields";
 import { readClientConnectionState } from "../../src/client/state";
 import { handleConfigCommand } from "../../src/cli/config-command";
 import type { OcxConfig } from "../../src/types";
@@ -276,13 +276,77 @@ describe("round trip", () => {
   });
 
   test("an edit of the block itself keeps its unknown fields", () => {
-    write({ ...getDefaultConfig(), privacy: { maskEmails: false, futureField: FUTURE }, protocols: { rollout: { shadowPlan: true, futureField: FUTURE } } });
+    const document = everyBlock();
+    document.providers.custom.transientRetryOn5xx.futureField = FUTURE;
+    document.combos.duo.sessionPin.futureField = FUTURE;
+    write(document);
     const config = loadConfig();
-    config.privacy = { maskEmails: true };
-    config.protocols = { rollout: { shadowPlan: false } };
+    config.providers.custom!.transientRetryOn5xx = { enabled: true, attempts: 1 };
+    config.combos!.duo!.sessionPin = { ttlMs: 120_000 };
     saveConfig(config);
-    expect(disk().privacy).toEqual({ maskEmails: true, futureField: FUTURE });
-    expect(disk().protocols).toEqual({ rollout: { shadowPlan: false, futureField: FUTURE } });
+    expect(disk().providers.custom.transientRetryOn5xx).toEqual({ enabled: true, attempts: 1, futureField: FUTURE });
+    expect(disk().combos.duo.sessionPin).toEqual({ ttlMs: 120_000, futureField: FUTURE });
+    expect(loadConfig().combos!.duo!.sessionPin).toEqual({ ttlMs: 120_000 });
+  });
+
+  describe("an edit of a block this build reads as unset", () => {
+    const refusal = (save: () => void): ConfigUnreadableBlockError => {
+      const bytes = readFileSync(getConfigPath());
+      let thrown: unknown;
+      try { save(); } catch (error) { thrown = error; }
+      expect(thrown).toBeInstanceOf(ConfigUnreadableBlockError);
+      expect((thrown as Error).message).not.toContain("sk-");
+      expect(readFileSync(getConfigPath()).equals(bytes)).toBe(true);
+      return thrown as ConfigUnreadableBlockError;
+    };
+
+    test("is refused, because the next load would drop it", () => {
+      write({ ...getDefaultConfig(), workflowBudget: { maxConcurrentChildren: 9, futureField: SECRET } });
+      const config = loadConfig();
+      config.workflowBudget = { maxConcurrentChildren: 4 };
+      expect(refusal(() => saveConfig(config)).message).toContain("ocx config unset workflowBudget");
+      refusal(() => mutatePersistedConfig(fresh => { fresh.workflowBudget = { maxConcurrentChildren: 4 }; return { changed: true, value: null }; }));
+    });
+
+    test("leaves a running server as it was, so its later saves work", () => {
+      const document = everyBlock();
+      document.workflowBudget.futureField = SECRET;
+      document.providers.custom.requestPacing.futureField = SECRET;
+      write(document);
+      const live = loadConfig();
+      armClaudeCodeBaseline(live);
+      live.workflowBudget = { maxConcurrentChildren: 4 };
+      refusal(() => saveConfigPreservingClaudeCode(live));
+      expect(live.workflowBudget).toBeUndefined();
+      live.providers.custom!.requestPacing = { enabled: false };
+      expect(refusal(() => saveConfigPreservingClaudeCode(live)).message).toContain("providers.custom.requestPacing");
+      expect(live.providers.custom!.requestPacing).toBeUndefined();
+      live.connectTimeoutMs = 1234;
+      saveConfigPreservingClaudeCode(live);
+      expect(disk()).toMatchObject({ connectTimeoutMs: 1234, workflowBudget: document.workflowBudget });
+      expect(disk().providers.custom.requestPacing).toEqual(document.providers.custom.requestPacing);
+    });
+
+    test("is not confused with a value read before the unknown field was added", () => {
+      write({ ...getDefaultConfig(), workflowBudget: { maxConcurrentChildren: 9 } });
+      const stale = loadConfig();
+      write({ ...disk(), workflowBudget: { maxConcurrentChildren: 9, futureField: 1 } });
+      stale.port = 23999;
+      saveConfig(stale);
+      expect(disk()).toMatchObject({ port: 23999, workflowBudget: { maxConcurrentChildren: 9, futureField: 1 } });
+    });
+
+    test("never stops state the server writes by itself", () => {
+      const document = { ...everyBlock(), codexQuotaActivationHolds: { acct: { weekly: 5, futureField: 1 } } } as Json;
+      document.providers.custom.initialModelSelection.futureField = 1;
+      write(document);
+      const config = loadConfig();
+      config.codexQuotaActivationHolds = { acct: { weekly: 6 } };
+      config.providers.custom!.initialModelSelection = { version: 1, registrationId: "7f9d0c3e-3b1a-4c55-9b7e-0d3a5a1f2b3c", status: "all-off" };
+      saveConfig(config);
+      expect(disk().codexQuotaActivationHolds).toEqual({ acct: { weekly: 6, futureField: 1 } });
+      expect(disk().providers.custom.initialModelSelection).toMatchObject({ status: "all-off", futureField: 1 });
+    });
   });
 
   test("a block whose known field has a value from a later build is kept whole", () => {
@@ -414,6 +478,22 @@ describe("a document the load had to repair", () => {
   });
 });
 
+test("a new combo that takes the alias of an unreadable one costs only that one, and says so", () => {
+  const logged: string[] = [];
+  const spies = (["warn", "error"] as const).map(method =>
+    spyOn(console, method).mockImplementation((...values: unknown[]) => { logged.push(values.map(String).join(" ")); }));
+  try {
+    const combo = (alias?: string): Json => ({ strategy: "future-strategy", targets: [{ provider: "openai", model: "a" }], ...(alias ? { alias } : {}) });
+    write({ ...getDefaultConfig(), combos: { A: combo(), B: combo("foo"), C: combo("bar") } });
+    const config = loadConfig();
+    config.combos = { mine: { alias: "foo", targets: [{ provider: "openai", model: "b" }] } } as never;
+    logged.length = 0;
+    saveConfig(config);
+    expect(Object.keys(disk().combos).sort()).toEqual(["A", "C", "mine"]);
+    expect(logged.join("\n")).toContain("no longer holds combos.B.");
+  } finally { for (const spy of spies) spy.mockRestore(); }
+});
+
 describe("ocx config", () => {
   const run = async (...args: string[]): Promise<string> => {
     const lines: string[] = [];
@@ -433,8 +513,14 @@ describe("ocx config", () => {
     expect(output).not.toContain(SECRET);
     expect(disk()).toMatchObject({ port: 23999, workflowBudget: { maxConcurrentChildren: 3, futureField: SECRET } });
     expect(disk()).not.toHaveProperty("privacy");
+    const errors: string[] = [];
+    const spy = spyOn(console, "error").mockImplementation((...values: unknown[]) => { errors.push(values.join(" ")); });
+    try { expect(await handleConfigCommand(["set", "workflowBudget.maxConcurrentChildren", "4"])).toBe(1); } finally { spy.mockRestore(); }
+    expect(errors.join("\n")).toContain("ocx config unset workflowBudget");
     await run("unset", "workflowBudget");
     expect(disk()).not.toHaveProperty("workflowBudget");
+    await run("set", "workflowBudget", '{"maxConcurrentChildren":4}');
+    expect(loadConfig().workflowBudget).toEqual({ maxConcurrentChildren: 4 });
   });
 });
 
@@ -474,15 +560,38 @@ describe("lists", () => {
     expect(disk().pool.credentialGroups).toEqual([group("c", "p:3"), group("new", "p:9"), group("a", "p:8", { futureField: "A" })]);
   });
 
-  test("a list this build cannot read is replaced as a whole", () => {
+  test("removing the last entry this build can read keeps the ones it cannot", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const key = (id: string, extra: Json = {}): Json => ({ id, name: id, key: `ocx_${id}`, createdAt: AT, ...extra });
+      const limited = key("K", { budgets: [{ id: "b1", metric: "tokens", limit: 100, period: "day", futureField: 1 }] });
+      for (const live of [false, true]) {
+        write({ ...getDefaultConfig(), apiKeys: [key("A"), limited] });
+        const config = loadConfig();
+        expect(config.apiKeys!.map(row => row.id)).toEqual(["A"]);
+        if (live) armClaudeCodeBaseline(config);
+        config.apiKeys = [];
+        if (live) saveConfigPreservingClaudeCode(config);
+        else saveConfig(config);
+        expect(disk().apiKeys).toEqual([limited]);
+      }
+      const config = loadConfig();
+      deleteConfigTopLevelKey(config, "apiKeys");
+      saveConfig(config);
+      expect(disk()).not.toHaveProperty("apiKeys");
+    } finally { warn.mockRestore(); }
+  });
+
+  test("a list this build cannot read at all is not half replaced", () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
       write({ ...getDefaultConfig(), pool: { credentialGroups: [group("a", "unqualified", { futureField: "A" }), group("b", "p:2", { futureField: "B" })] } });
       const config = loadConfig();
       expect(config.pool?.credentialGroups).toBeUndefined();
       config.pool = { credentialGroups: [group("a", "p:1")] } as never;
-      saveConfig(config);
-      expect(disk().pool.credentialGroups).toEqual([group("a", "p:1", { futureField: "A" })]);
+      const before = disk();
+      expect(() => saveConfig(config)).toThrow(ConfigUnreadableBlockError);
+      expect(disk()).toEqual(before);
     } finally { warn.mockRestore(); }
   });
 

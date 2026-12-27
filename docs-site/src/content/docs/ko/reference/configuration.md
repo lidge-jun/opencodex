@@ -29,7 +29,8 @@ opencodex는 지속 설정을 `$OPENCODEX_HOME/config.json`에 저장합니다. 
 
 더 새로운 버전의 opencodex가 쓴 파일은 다르게 처리합니다. 이 버전이 모르는 설정은 콘솔 경고에 이름을
 표시하고, 다른 항목을 바꿔도 파일에 그대로 남깁니다. `metricsExport`처럼 모르는 설정이 들어 있는 블록은
-업데이트할 때까지 설정되지 않은 것으로 읽힐 수 있습니다. 파일 전체가 더 새로운 형식이면(`openaiProviderTierVersion`이
+업데이트할 때까지 설정되지 않은 것으로 읽힐 수 있고, 변경은 거부됩니다. 그 블록을 바꾸려면 먼저
+`ocx config unset <name>`으로 제거하세요. 파일 전체가 더 새로운 형식이면(`openaiProviderTierVersion`이
 2보다 큰 경우) opencodex는 시작하지 않고 이유와 경로를 표시하며 파일을 바꾸지 않습니다. 이 파일을 쓰려면
 opencodex를 업데이트하세요.
 

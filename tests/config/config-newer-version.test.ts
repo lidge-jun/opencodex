@@ -10,6 +10,8 @@ import {
 } from "../../src/config";
 import { registerUpdateJournalStateReader, type UpdateJournalState } from "../../src/config/migration-gate";
 import { setActiveCodexAccount } from "../../src/codex/routing/active-account";
+import { readClientConnectionState } from "../../src/client/state";
+import { rotateKeyOn429 } from "../../src/providers/key-failover";
 import { runConfigPreflight } from "../../src/update/config-preflight";
 import { allowReadOnlyViewOfNewerConfig, CONFIG_VERSION_LIMITS } from "../../src/config/newer-version";
 import { projectPersistedConfigMigrations } from "../../src/config/persisted-projections";
@@ -133,18 +135,54 @@ test("a server that already runs keeps its config, and only its writes are refus
     expect(config.activeCodexAccountId).toBe("another-account");
     expect(() => saveConfig(config)).toThrow(ConfigNewerVersionError);
     expect(digest()).toBe(before);
+    // A copy taken now stays unsavable once the file is this build's again.
+    writeFileSync(getConfigPath(), JSON.stringify({ ...getDefaultConfig(), connectTimeoutMs: 9999 }));
+    expect(() => saveConfig(config)).toThrow(ConfigNewerVersionError);
+    expect(() => saveConfigPreservingClaudeCode(config)).toThrow(ConfigNewerVersionError);
+    expect(loadConfig().connectTimeoutMs).toBe(9999);
   } finally { warn.mockRestore(); await server.stop(true); }
+  // A second server in this process reads the file for itself.
+  const before = writeNewer();
+  expect(() => startServer(0)).toThrow(ConfigNewerVersionError);
+  expect(digest()).toBe(before);
 });
 
-test("a teardown command reads what it can and still cannot write; damage is never read as defaults", () => {
+test("a rate-limited key still fails over, with the choice in memory only", () => {
+  const document = { ...getDefaultConfig(), defaultProvider: "pooled", providers: { pooled: { adapter: "openai-chat", baseUrl: "https://pooled.example.test/v1",
+    apiKey: "key-a", apiKeyPool: [{ id: "a", key: "key-a" }, { id: "b", key: "key-b" }] } } };
+  writeFileSync(getConfigPath(), JSON.stringify(document));
+  const live = loadConfig();
+  const before = writeNewer();
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    expect(rotateKeyOn429(live, "pooled", null, Date.now(), "key-a")?.apiKey).toBe("key-b");
+    expect(live.providers.pooled!.apiKey).toBe("key-b");
+    expect(rotateKeyOn429(live, "pooled", null, Date.now(), "key-b")).toBeNull();
+  } finally { warn.mockRestore(); }
+  expect(digest()).toBe(before);
+});
+
+test("a teardown command reads what it can and still cannot write", () => {
   const before = writeNewer();
   const end = allowReadOnlyViewOfNewerConfig();
   try {
     expect(loadConfig().providers.mine?.apiKey).toBe(SECRET);
     expect(() => saveConfig(loadConfig())).toThrow(ConfigNewerVersionError);
     expect(digest()).toBe(before);
-    writeFileSync(getConfigPath(), JSON.stringify({ openaiProviderTierVersion: 3, providers: "moved elsewhere" }));
-    expect(() => loadConfig()).toThrow(ConfigNewerVersionError);
+    // What a teardown needs is read beside settings whose format changed.
+    writeFileSync(getConfigPath(), JSON.stringify({ openaiProviderTierVersion: 3, port: 23999, hostname: "127.0.0.1", runtimeRole: "hub",
+      clientIntegrations: { codex: false }, defaultProvider: "later", combos: "moved elsewhere",
+      providers: { later: { kind: "v3", endpoints: [] }, mine: { adapter: "openai-chat", baseUrl: "https://mine.example.test/v1" } } }));
+    const view = loadConfig();
+    expect(view).toMatchObject({ port: 23999, hostname: "127.0.0.1", runtimeRole: "hub", clientIntegrations: { codex: false } });
+    expect(Object.keys(view.providers)).toContain("mine");
+    expect(view.providers).not.toHaveProperty("later");
+    writeFileSync(getConfigPath(), JSON.stringify({ openaiProviderTierVersion: 3, port: 23999, providers: "moved elsewhere" }));
+    expect(loadConfig().port).toBe(23999);
+    expect(() => saveConfig(loadConfig())).toThrow(ConfigNewerVersionError);
+    // A client link this build cannot verify is reported as such, and stop refuses it.
+    writeFileSync(getConfigPath(), JSON.stringify({ openaiProviderTierVersion: 3, port: 23999, runtimeRole: "client", client: { link: "v3" } }));
+    expect(readClientConnectionState().kind).toBe("invalid");
   } finally { end(); }
   expect(() => loadConfig()).toThrow(ConfigNewerVersionError);
 });
@@ -154,7 +192,10 @@ test("the update preflight accepts a file only a later build can read", () => {
   expect(runConfigPreflight(getConfigPath())).toEqual({ ok: true });
 });
 
-test("a proxy that is already running can still be found and stopped", async () => {
+test.each([
+  ["only its version", {}],
+  ["the format of a provider too", { providers: { later: { kind: "v3", endpoints: [] } }, defaultProvider: "later" }],
+] as const)("a proxy that is already running can still be found and stopped when the file changed %s", async (_, changes) => {
   const reserved = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
   const port = reserved.port!;
   await reserved.stop(true);
@@ -174,8 +215,11 @@ test("a proxy that is already running can still be found and stopped", async () 
     while (proxy.exitCode === null && Date.now() < until
       && !await directLocalHttpFetch(`http://127.0.0.1:${port}/readyz`).then(response => response.ok, () => false)) await Bun.sleep(50);
     expect(proxy.exitCode).toBeNull();
-    writeFileSync(getConfigPath(), JSON.stringify({ ...document, openaiProviderTierVersion: 3 }));
+    writeFileSync(getConfigPath(), JSON.stringify({ ...document, ...changes, openaiProviderTierVersion: 3 }));
     const before = digest();
+    const restore = ocx("restore");
+    const refused = (await Promise.all([new Response(restore.stdout).text(), new Response(restore.stderr).text()])).join("");
+    expect([await restore.exited, refused.includes("written by newer version"), refused.includes("run: ocx stop")]).toEqual([1, true, true]);
     const stop = ocx("stop");
     const output = (await Promise.all([new Response(stop.stdout).text(), new Response(stop.stderr).text()])).join("");
     expect([await stop.exited, output.includes("written by newer version")]).toEqual([0, false]);

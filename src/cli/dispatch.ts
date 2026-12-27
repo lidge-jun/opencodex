@@ -32,7 +32,9 @@ import { restoreNativeCodexAsync, type CodexNativeRestoreResult } from "../codex
 import { stripGrokConfig } from "../grok/inject";
 import { handleRestartScopeAfterWrite, readRestartScope } from "./restart-scope";
 import { normalizeUpdateChannel, runGuiUpdateWorker } from "../update/job";
-import { allowReadOnlyViewOfNewerConfig } from "../config/newer-version";
+import { allowReadOnlyViewOfNewerConfig, ConfigNewerVersionError } from "../config/newer-version";
+import { readConfigDiagnostics } from "../config/diagnostics";
+import { getConfigPath } from "../config/paths";
 import { isJsonOption, takeFlag } from "./runtime-api";
 import { printStopSummary, type StopOutcome } from "./stop-report";
 import { parseStopApproval, type StopApproval } from "./stop-approval";
@@ -94,8 +96,13 @@ export function selectDefaultGuiUrl(
   return `http://${guiHost}:${live?.port ?? config.port ?? 10100}`;
 }
 
-/** An unavailable route-intent file names the file to repair; the other refusals keep their reason. */
+/**
+ * An unavailable route-intent file names the file to repair, and a config from a later build names its
+ * version. The other refusals keep their reason.
+ */
 function desiredStateRefusal(desired: Extract<HomeIntegrationResult, { ok: false }>): string {
+  const newer = desired.reason === "invalid" ? readConfigDiagnostics({ passive: true }).newerVersion : undefined;
+  if (newer) return `${new ConfigNewerVersionError(newer, getConfigPath()).message} To restore native Codex without updating, run: ocx stop`;
   return desired.reason === "unavailable" ? `Codex desired state was not saved (unavailable): ${desired.message}`
     : `Codex desired state was not saved (${desired.reason}).`;
 }
@@ -1174,7 +1181,7 @@ export function resolveDispatchCommand(command: string | undefined): string | un
 function readsNewerConfig(command: string, args: readonly string[]): boolean {
   const name = resolveDispatchCommand(command) ?? command;
   if (name === "service") return ["stop", "uninstall", "remove"].includes(args[1] ?? "");
-  return ["stop", "restore", "uninstall", "update", "__gui-update-worker"].includes(name);
+  return ["stop", "uninstall", "update", "__gui-update-worker"].includes(name);
 }
 
 export async function dispatchCommand(head: CliHead, deps: CliDispatchDeps): Promise<number> {

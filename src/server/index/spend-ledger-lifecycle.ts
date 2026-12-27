@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { forgetRunningConfig } from "../../config/newer-version";
 import type { OcxSpendConfig } from "../../types/config";
 import {
   acquireSpendLedgerOwner,
@@ -40,6 +42,8 @@ export function acquireSpendLedgerServerLifecycle(configDir: string): SpendLedge
   // (#6314), including Google Drive syncing the native Desktop or Documents folder. Said once
   // at startup instead of being discovered from a 502. The nlink guard itself is unchanged.
   warnIfSyncedStateDirectory(configDir);
+  // Startup reads the file itself. A stopped server keeps its config, because its teardown still reads it.
+  forgetRunningConfig(join(configDir, "config.json"));
   // Each entry returns whatever the listener's own stop returned. Typed as void-or-promise
   // because the rollback below has to WAIT on it: declaring it `() => void` let the call site
   // compile while statically erasing the promise it needs to await.

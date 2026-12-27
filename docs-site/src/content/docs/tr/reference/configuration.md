@@ -34,7 +34,8 @@ yeni yükleme varsayılanını kullanır: bir `openai` iletme sağlayıcısı.
 
 Daha yeni bir opencodex sürümünün yazdığı dosya farklı ele alınır. Bu sürümün tanımadığı ayarlar
 konsol uyarısında adlarıyla listelenir ve başka bir şeyi değiştirdiğinizde dosyada kalır. Böyle bir ayar
-içeren blok, örneğin `metricsExport`, güncelleyene kadar ayarlanmamış olarak okunabilir.
+içeren blok, örneğin `metricsExport`, güncelleyene kadar ayarlanmamış olarak okunabilir ve değiştirilmesi
+reddedilir. Bu bloğu değiştirmek için önce `ocx config unset <name>` ile kaldırın.
 Dosyanın tamamı daha yeni bir biçim kullanıyorsa (`openaiProviderTierVersion` 2'den büyükse) opencodex
 başlamaz, nedeni ve yolu gösterir ve dosyayı değiştirmez. Kullanmak için opencodex'i güncelleyin.
 

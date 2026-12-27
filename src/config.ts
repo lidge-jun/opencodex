@@ -164,7 +164,7 @@ import {
 import { persistConfigUnlocked, readRawConfigJson } from "./config/persist-unlocked";
 import { withConfigMutationLockSync, bumpGenerationForCooperatingConfigWrite } from "./config/mutation-lock";
 import { getDefaultConfig } from "./config/proxy-env";
-import { ConfigNewerVersionError, newerConfigVersion } from "./config/newer-version";
+import { assertConfigSavable, ConfigNewerVersionError, newerConfigVersion } from "./config/newer-version";
 import { newerConfigView } from "./config/newer-config-view";
 import { ignoreUnknownConfigFields } from "./config/unknown-config-fields";
 import { configSchema } from "./config/schema/config-schema";
@@ -413,6 +413,7 @@ export function initializePersistedConfigIfMissing(
 export function saveConfig(config: OcxConfig): void {
   const pinError = configReasoningPinsConfigError(config);
   if (pinError) throw new Error(pinError);
+  assertConfigSavable(config);
   // Keep the real-home assertion ahead of even lock-directory preparation.
   assertNotRealHomeUnderTest(getConfigDir());
   withConfigMutationLockSync(() => {
