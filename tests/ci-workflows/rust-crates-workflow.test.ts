@@ -7,7 +7,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileS
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import {
-  CHECKED_BY_CI_YML, CHECK_INPUTS, PACKAGE_INPUTS, REQUIRED_CRATES, discoverCrates, pathDependencies, selectCrates, selectsPackageCheck,
+  CHECKED_BY_CI_YML, CHECKED_WITH_FAMILY, CHECK_INPUTS, PACKAGE_INPUTS, REQUIRED_CRATES, discoverCrates, pathDependencies, selectCrates, selectsPackageCheck,
 } from "../../scripts/ci/rust-crates";
 import { withoutGitRepositoryEnv } from "../../scripts/git-repository-env";
 import { fixtureGitEnv } from "../helpers/git-fixture";
@@ -134,8 +134,17 @@ describe("the native/goat2 family", () => {
 
   test("a change anywhere in it selects every member and the crates that depend on it", () => {
     for (const path of ["native/goat2/Cargo.lock", "native/goat2/wire/src/lib.rs"]) {
-      expect(selectCrates(withFamily, [path]), path).toEqual([...family, "native/uses-goat2"]);
+      expect(selectCrates(withFamily, [path]), path).toEqual([...family, ...CHECKED_WITH_FAMILY, "native/uses-goat2"]);
     }
+  });
+
+  test("a change of the real family checks its crates and each ocx crate that is built with it", () => {
+    const members = checked.filter(dir => dir.startsWith("native/goat2/"));
+    expect(members).toContain("native/goat2/crates/goat2-secret-redaction");
+    for (const path of ["native/goat2/family.lock", "native/goat2/packages/secret-redaction/rules.json"]) {
+      expect(select(path), path).toEqual([...members, "native/ocx-acp", "native/ocx-child", "native/ocx-core-wasm"]);
+    }
+    expect(select("native/goat2-notes.md")).toEqual([]);
   });
 
   test("a dependency declared in the workspace manifest selects the members", () => {
@@ -156,6 +165,15 @@ describe("the workflow", () => {
     expect(run).toContain("bun scripts/ci/rust-crates.ts --base 'HEAD^1'\n");
     expect(run).toContain("bun scripts/ci/rust-crates.ts --all\n");
     expect(step("changes", "Checkout").with?.["fetch-depth"]).toBe(2);
+  });
+
+  test("each run compares native/goat2 with its lock before anything can be skipped", () => {
+    const family = step("changes", "Compare native/goat2 with family.lock");
+    expect(family.if).toBeUndefined();
+    expect(workflow.jobs.changes?.if).toBeUndefined();
+    const [manual, pullRequest] = family.run!.split("\nelse\n");
+    expect(manual).toContain("bun run family:check --release");
+    expect(pullRequest!.trim()).toBe("bun run family:check\nfi");
   });
 
   test("the package job compiles what it unpacks", () => {

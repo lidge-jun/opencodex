@@ -1,5 +1,6 @@
 # The native Rust crates that ci.yml does not check: ocx-protocol, ocx-acp, ocx-host, ocx-core-wasm and
-# every crate under native/goat2. ci.yml checks ocx-child and the remote-workspace helper.
+# every crate under native/goat2. ci.yml checks ocx-child and the remote-workspace helper. A change under
+# native/goat2 checks ocx-child here as well, and every run compares native/goat2 with its lock file.
 #
 # The workflow starts on every pull request and picks the crates in its first job. A paths: filter on the
 # trigger would leave a required check pending on the pull requests it skips.
@@ -57,6 +58,22 @@ jobs:
 
       - name: Setup project Bun
         uses: ./.github/actions/setup-project-bun
+
+      # A pull request needs no network for this. A manual run also refuses a pending patch that is older
+      # than the last stable release, and this shallow checkout has no tags, so it asks for them.
+      - name: Compare native/goat2 with family.lock
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            tags="$(git ls-remote --tags --refs origin 'v*')"
+            OCX_FAMILY_LAST_STABLE="$(sed -nE 's#^.*refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$#\1#p' <<< "$tags" | sort -V | tail -n 1)"
+            export OCX_FAMILY_LAST_STABLE
+            bun run family:check --release
+          else
+            bun run family:check
+          fi
 
       - name: Select crates
         id: select

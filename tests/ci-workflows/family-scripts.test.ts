@@ -1,0 +1,292 @@
+/**
+ * The scripts that keep native/goat2 equal to its upstream repository. Each test runs them on real Git
+ * repositories: an upstream one, its bare clone and an OpenCodex checkout.
+ */
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { addCrates } from "../../scripts/family/add";
+import { checkFamily } from "../../scripts/family/check";
+import { exportPatch } from "../../scripts/family/export";
+import { importFamily } from "../../scripts/family/import";
+import { parseLock, serializeLock } from "../../scripts/family/lock";
+import { CRATE, FamilyFixture, LIB, RULES, keepLockfile, libText } from "../helpers/family-fixture";
+import { fixtureGit } from "../helpers/git-fixture";
+import { repoRoot } from "../helpers/repo-root";
+
+// Each test starts git some fifty to two hundred times.
+setDefaultTimeout(120_000);
+
+let fixture: FamilyFixture;
+beforeEach(() => { fixture = new FamilyFixture(); });
+afterEach(() => fixture.dispose());
+
+const problems = async (treeish = "HEAD", lastStable = "1.0.0") => (await checkFamily(fixture.root, { treeish, lastStable })).problems;
+const lock = () => parseLock(fixture.read(fixture.family("family.lock")));
+const update = (to?: string) => importFamily({ root: fixture.root, cache: fixture.cache, to, lockfile: keepLockfile });
+/** Edits the crate here and records the edit as a pending patch. */
+async function patchHere(title: string, text: string): Promise<string> {
+  fixture.write(fixture.family(LIB), text);
+  const { patch } = await exportPatch({ root: fixture.root, title, since: "1.0.0", lockfile: keepLockfile });
+  fixture.commit(title);
+  return patch;
+}
+const upstreamId = (path: string) => fixture.upstreamGit("rev-parse", "HEAD:" + path).trim();
+
+describe("add, check, export and import without surprises", () => {
+  test("the first import holds upstream's objects and what the crate needs", async () => {
+    await fixture.start();
+    expect(await problems()).toEqual([]);
+    expect(lock().upstream.commit).toBe(fixture.upstreamGit("rev-parse", "HEAD").trim());
+    for (const path of [CRATE, RULES, "LICENSE", "NOTICE", "LICENSES/Used.txt"]) {
+      expect(fixture.git("rev-parse", "HEAD:" + fixture.family(path)).trim(), path).toBe(upstreamId(path));
+    }
+    // Only the license text the notice names, only the row about an imported file, only the used dependency.
+    expect(readdirSync(fixture.path(fixture.family("LICENSES")))).toEqual(["Used.txt"]);
+    const provenance = fixture.read(fixture.family("PROVENANCE.md"));
+    expect(provenance).toContain("| crates/goat2-demo/src/lib.rs | new | written here |");
+    expect(provenance).not.toMatch(/goat2-else|vendor/);
+    const manifest = fixture.read(fixture.family("Cargo.toml"));
+    expect(manifest).toContain('members = [\n  "crates/goat2-demo",\n]');
+    expect(manifest).toContain('serde = { version = "1", features = ["derive"] }');
+    expect(manifest).not.toContain("unused");
+  });
+
+  test("an edit becomes a patch that upstream can apply, and a later import keeps it", async () => {
+    await fixture.start();
+    const patch = await patchHere("Change alpha", libText({ alpha: 7 }));
+    expect(patch).toBe("0001-change-alpha.patch");
+    expect(await problems()).toEqual([]);
+    fixture.upstreamGit("apply", "--check", fixture.path(fixture.family("patches/" + patch)));
+
+    const commit = fixture.pushUpstream({ [LIB]: libText({ gamma: 9 }), [RULES]: '{ "rules": [1] }\n' });
+    const result = await update();
+    expect(result.dropped).toEqual([]);
+    fixture.commit("update");
+    expect(await problems()).toEqual([]);
+    expect(lock().upstream.commit).toBe(commit);
+    expect(lock().trees[0]!.sha).toBe(upstreamId(CRATE));
+    expect(fixture.read(fixture.family(LIB))).toBe(libText({ alpha: 7, gamma: 9 }));
+    expect(fixture.read(fixture.family(RULES))).toBe('{ "rules": [1] }\n');
+    // The rewritten patch belongs to the new upstream files.
+    fixture.upstreamGit("apply", "--check", fixture.path(fixture.family("patches/" + patch)));
+    expect((await update()).changed).toEqual([]);
+  });
+
+  test("files whose line endings upstream's attributes change on export keep their bytes", async () => {
+    fixture.pushUpstream({ ".gitattributes": "*.cmd text eol=crlf\n*.skip export-ignore\n", [CRATE + "/run.cmd"]: "echo\n", [CRATE + "/a.skip"]: "kept\n" });
+    await fixture.start();
+    expect(await problems()).toEqual([]);
+    expect(fixture.read(fixture.family(CRATE + "/run.cmd"))).toBe("echo\n");
+    expect(fixture.read(fixture.family(CRATE + "/a.skip"))).toBe("kept\n");
+  });
+
+  test("a new file in a crate is part of the patch", async () => {
+    await fixture.start();
+    fixture.write(fixture.family(CRATE + "/src/extra.rs"), "pub fn extra() {}\n");
+    await patchHere("Add extra", libText({ beta: 1 }));
+    expect(await problems()).toEqual([]);
+    expect(fixture.read(fixture.family("patches/0001-add-extra.patch"))).toContain("+++ b/" + CRATE + "/src/extra.rs");
+  });
+
+  test("export refuses edits outside the imported files", async () => {
+    await fixture.start();
+    for (const path of ["src/index.ts", fixture.family("Cargo.toml"), fixture.family("notes.md")]) {
+      fixture.write(fixture.family(LIB), libText({ alpha: 7 }));
+      fixture.write(path, "// mixed in\n");
+      const before = fixture.state();
+      await expect(exportPatch({ root: fixture.root, title: "Mixed", since: "1.0.0", lockfile: keepLockfile }), path).rejects.toThrow(path);
+      expect(fixture.state()).toBe(before);
+      fixture.git("checkout", "--quiet", "--", ".");
+      fixture.git("clean", "--quiet", "-fd");
+    }
+  });
+
+  test("import refuses a commit that does not follow the recorded one", async () => {
+    const first = fixture.upstreamGit("rev-parse", "HEAD").trim();
+    fixture.pushUpstream({ [RULES]: "{}\n" });
+    await fixture.start();
+    const before = fixture.state();
+    await expect(update(first)).rejects.toThrow("does not contain the recorded commit");
+    expect(fixture.state()).toBe(before);
+  });
+});
+
+describe("a patch that upstream has by now", () => {
+  test("is removed, and the ones after it stay", async () => {
+    await fixture.start();
+    await patchHere("Change alpha", libText({ alpha: 7 }));
+    await patchHere("Change gamma", libText({ alpha: 7, gamma: 8 }));
+    fixture.pushUpstream({ [LIB]: libText({ alpha: 7 }) });
+    const result = await update();
+    expect(result.dropped).toEqual(["0001-change-alpha.patch"]);
+    fixture.commit("update");
+    expect(await problems()).toEqual([]);
+    expect(readdirSync(fixture.path(fixture.family("patches"))).sort()).toEqual([".gitkeep", "0002-change-gamma.patch"]);
+    expect(lock().pending.map(item => item.patch)).toEqual(["0002-change-gamma.patch"]);
+    expect(fixture.read(fixture.family(LIB))).toBe(libText({ alpha: 7, gamma: 8 }));
+  });
+
+  test("is removed when upstream took it with further changes", async () => {
+    await fixture.start();
+    await patchHere("Change alpha", libText({ alpha: 7 }));
+    fixture.pushUpstream({ [LIB]: libText({ alpha: 7, gamma: 3 }) });
+    expect((await update()).dropped).toEqual(["0001-change-alpha.patch"]);
+    fixture.commit("update");
+    expect(await problems()).toEqual([]);
+    expect(fixture.read(fixture.family(LIB))).toBe(libText({ alpha: 7, gamma: 3 }));
+  });
+});
+
+describe("a patch that conflicts", () => {
+  test("stops the import and leaves the index and the files alone", async () => {
+    await fixture.start();
+    await patchHere("Change alpha", libText({ alpha: 7 }));
+    fixture.pushUpstream({ [LIB]: libText({ alpha: 5 }), [RULES]: "{}\n" });
+    const before = fixture.state();
+    await expect(update()).rejects.toThrow("patches/0001-change-alpha.patch conflicts");
+    expect(fixture.state()).toBe(before);
+    expect(fixture.git("ls-files", "--unmerged")).toBe("");
+    expect(fixture.read(fixture.family(LIB))).toBe(libText({ alpha: 7 }));
+    expect(await problems()).toEqual([]);
+  });
+});
+
+describe("family:check", () => {
+  test("one changed byte in a crate fails", async () => {
+    await fixture.start();
+    writeFileSync(fixture.path(fixture.family(LIB)), libText() + " ");
+    // The working tree does not count, the commit does.
+    expect(await problems()).toEqual([]);
+    fixture.commit("edit");
+    const found = await problems();
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain(LIB);
+  });
+
+  test("an added, removed or edited file fails", async () => {
+    await fixture.start();
+    const start = fixture.git("rev-parse", "HEAD").trim();
+    const edits: [string, string | null][] = [
+      ["notes.md", "x\n"], [CRATE + "/src/new.rs", "\n"], ["patches/0001-unknown.patch", "x\n"], [RULES, null], ["LICENSE", "other\n"],
+      ["Cargo.toml", "[workspace]\n"], ["Cargo.lock", "version = 3\n"], ["PROVENANCE.md", "\n"], ["privacy-allow.json", "{}\n"], ["patches/.gitkeep", "x"],
+    ];
+    for (const [path, text] of edits) {
+      if (text === null) rmSync(fixture.path(fixture.family(path)));
+      else fixture.write(fixture.family(path), text);
+      fixture.commit("edit " + path);
+      expect((await problems()).join("\n"), path).toContain(path.startsWith(CRATE) ? CRATE : path);
+      fixture.git("reset", "--quiet", "--hard", start);
+    }
+  });
+
+  test("an edited patch fails", async () => {
+    await fixture.start();
+    const patch = fixture.family("patches/" + await patchHere("Change alpha", libText({ alpha: 7 })));
+    fixture.write(patch, fixture.read(patch).replace("+ 7", "+ 8"));
+    fixture.commit("edit");
+    expect((await problems()).join("\n")).toContain("does not have the recorded SHA-256");
+  });
+
+  test("a checkout with other line endings passes", async () => {
+    await fixture.start();
+    fixture.write(fixture.family(LIB), libText().replaceAll("\n", "\r\n"));
+    fixture.git("config", "core.autocrlf", "true");
+    expect(await problems()).toEqual([]);
+  });
+
+  test("a patch older than the last stable release fails", async () => {
+    await fixture.start();
+    await patchHere("Change alpha", libText({ alpha: 7 }));
+    expect(await problems("HEAD", "1.0.0")).toEqual([]);
+    expect(await problems("HEAD", "0.9.12")).toEqual([]);
+    expect((await problems("HEAD", "1.0.1")).join("\n")).toContain("0001-change-alpha.patch was written at release 1.0.0, and 1.0.1");
+    fixture.git("tag", "v1.0.1-preview.1");
+    fixture.git("tag", "v1.0.2");
+    expect((await checkFamily(fixture.root)).problems.join("\n")).toContain("1.0.2");
+  });
+
+  test("an unknown last release is a note, and a failure before a release", async () => {
+    await fixture.start();
+    await patchHere("Change alpha", libText({ alpha: 7 }));
+    const normal = await checkFamily(fixture.root);
+    expect(normal.problems).toEqual([]);
+    expect(normal.notes.join("\n")).toContain("age of the pending patches was not checked");
+    expect((await checkFamily(fixture.root, { release: true })).problems.join("\n")).toContain("last stable release is unknown");
+  });
+});
+
+describe("a crate that reads files outside its folder", () => {
+  const add = (extra: string[]) => addCrates({ root: fixture.root, cache: fixture.cache, crates: ["goat2-demo"], with: extra, commit: "goat2", lockfile: keepLockfile });
+  const refused = async (expected: string, extra: string[] = [RULES]) => {
+    const before = fixture.state();
+    await expect(add(extra)).rejects.toThrow(expected);
+    expect(fixture.state()).toBe(before);
+    expect(existsSync(fixture.path("native/goat2"))).toBe(false);
+  };
+
+  test("is refused while the file is not named", () => refused("(add --with " + RULES + ")", []));
+
+  test("is refused when upstream does not have the file", async () => {
+    fixture.pushUpstream({ [LIB]: libText() + 'const LOST: &[u8] = include_bytes!("../../../packages/demo/lost.bin");\n' });
+    await refused("packages/demo/lost.bin, which the upstream commit does not have");
+  });
+
+  test("is refused for the other ways to name a file", async () => {
+    const other = "packages/demo/other.json";
+    for (const code of [
+      'const X: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../' + other + '"));',
+      '#[path = "../../../' + other + '"]\nmod other;',
+      'fn x() { std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join("' + other + '")); }',
+      'const X: &str = include_str!(r#"../../../' + other + '"#);',
+    ]) {
+      fixture.pushUpstream({ [LIB]: libText() + code + "\n", [other]: "{}\n" });
+      await refused(other);
+    }
+  });
+
+  test("is not refused for a comment, a generated file or a file of its own", async () => {
+    fixture.pushUpstream({
+      [CRATE + "/src/own.txt"]: "own\n",
+      [LIB]: libText() + '// include_str!("../../../packages/demo/lost.bin")\nconst A: &str = include_str!("own.txt");\nconst B: &str = include_str!(concat!(env!("OUT_DIR"), "/b.txt"));\n',
+    });
+    await add([RULES]);
+    fixture.commit("import");
+    expect(await problems()).toEqual([]);
+  });
+
+  test("an import that brings such a line stops, too", async () => {
+    await fixture.start();
+    fixture.pushUpstream({ [LIB]: libText() + 'const N: &str = include_str!("../../../packages/demo/new.json");\n', "packages/demo/new.json": "{}\n" });
+    const before = fixture.state();
+    await expect(update()).rejects.toThrow("packages/demo/new.json");
+    expect(fixture.state()).toBe(before);
+  });
+
+  test("a crate that depends on one that is not imported is refused", async () => {
+    fixture.pushUpstream({ [CRATE + "/Cargo.toml"]: '[package]\nname = "goat2-demo"\n[dependencies]\ngoat2-else = { path = "../goat2-else" }\n' });
+    await refused("crates/goat2-else, which is not imported");
+  });
+});
+
+describe("family.lock", () => {
+  test("is read back as written, and refuses what is not a plain record", async () => {
+    await fixture.start();
+    const text = fixture.read(fixture.family("family.lock"));
+    expect(serializeLock(parseLock(text))).toBe(text);
+    for (const [from, to] of [
+      ["format = 1", "format = 2"], ['path = "' + CRATE + '"', 'path = "../outside"'], ['path = "LICENSE"', 'path = "' + CRATE + '/src"'],
+      [/commit = "[0-9a-f]+"/, 'commit = "main"'],
+    ] as [string | RegExp, string][]) expect(() => parseLock(text.replace(from, to)), to).toThrow("family.lock");
+  });
+});
+
+describe("this repository", () => {
+  test("native/goat2 passes the check", async () => {
+    // The index, so that the test speaks about staged changes before their commit. In CI it equals HEAD.
+    const git = fixtureGit(repoRoot());
+    const treeish = git("write-tree").trim();
+    expect((await checkFamily(repoRoot(), { treeish })).problems.filter(problem => !problem.includes("has been released since"))).toEqual([]);
+    expect(readFileSync(join(repoRoot(), "package.json"), "utf8")).toContain('"family:check": "bun scripts/family/check.ts"');
+  });
+});

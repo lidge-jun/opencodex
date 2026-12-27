@@ -1,5 +1,5 @@
 /** Turns unpatched upstream files into a finished native/goat2 tree. add and import end here. */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { privacyAllowText, scanText, shouldScan, type PrivacyAllow } from "../privacy-scan";
@@ -46,11 +46,13 @@ export function importFiles(git: Git, cache: Git, commit: string, paths: readonl
   const directory = mkdtempSync(join(tmpdir(), "ocx-family-files-"));
   try {
     const tar = cache.run(["archive", "--format=tar", commit, "--", ...paths]).stdout;
-    const unpacked = Bun.spawnSync(["tar", "-xf", "-", "-C", directory], { stdin: tar, stdout: "ignore", stderr: "pipe" });
+    const unpacked = Bun.spawnSync(["tar", "-xf", "-"], { cwd: directory, stdin: tar, stdout: "ignore", stderr: "pipe" });
     if (!unpacked.success) throw new FamilyError("tar could not unpack the upstream files: " + unpacked.stderr.toString().trim());
     for (const entry of entries) {
-      const sha = git.writeBlob(readFileSync(join(directory, entry.path)));
-      if (sha !== entry.sha) throw new FamilyError(entry.path + " changed while it was copied");
+      const file = join(directory, entry.path);
+      // git archive follows the upstream attributes: it can change line endings or leave a file out.
+      const exact = existsSync(file) && git.writeBlob(readFileSync(file)) === entry.sha;
+      if (!exact && git.writeBlob(cache.blob(entry.sha)) !== entry.sha) throw new FamilyError(entry.path + " changed while it was copied");
     }
     index.set(entries);
   } finally { rmSync(directory, { recursive: true, force: true }); }
