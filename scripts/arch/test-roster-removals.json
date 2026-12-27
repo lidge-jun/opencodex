@@ -192,6 +192,11 @@
       "name": "Cursor OAuth core flow > refreshCursorToken retries a transient network error then succeeds",
       "reason": "a refresh no longer resends its token after an unknown outcome, because the server may already have rotated it",
       "replacedBy": "Cursor OAuth core flow > refreshCursorToken never resends after a 503 or a network error"
+    },
+    {
+      "name": "grok-legacy-oauth RFC 8628 Device Flow acquisition and refresh > refreshes token with fallback refresh token, retries transient 503, and classifies invalid_grant as needs_login",
+      "reason": "renamed: a refresh no longer resends its token after a 503, because the server may already have rotated it",
+      "replacedBy": "grok-legacy-oauth RFC 8628 Device Flow acquisition and refresh > refreshes token with fallback refresh token, retries a 429, and classifies invalid_grant as needs_login"
     }
   ]
 }

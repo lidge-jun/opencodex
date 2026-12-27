@@ -36,9 +36,10 @@ are excluded. `tests/oauth/generic-session-affinity.test.ts` and
 Providers may retire a refresh token as soon as they answer a refresh. A lost answer must not
 cause the old token to be sent again, and a received token must reach `auth.json`.
 
-- **One send after an unknown outcome.** `xai` and `cursor` refreshes retry only HTTP 429. A dropped
-  connection, timeout, unreadable response or HTTP 5xx ends the refresh with a retryable error and
-  never sets `needsReauth`, even when a 5xx body names `invalid_grant`. The next refresh may try again.
+- **One send after an unknown outcome.** `xai`, `grok-legacy-oauth` and `cursor` refreshes
+  retry only HTTP 429. A dropped connection, timeout, unreadable response or HTTP 5xx ends the
+  refresh with a retryable error and never sets `needsReauth`, even when a 5xx body names
+  `invalid_grant`. The next refresh may try again.
 - **Deadline owned by the refresh.** A Kimi refresh stops after 30 seconds, headers and body
   together. Its signal comes from the shared refresh operation. A client that disconnects never
   cancels a refresh.
