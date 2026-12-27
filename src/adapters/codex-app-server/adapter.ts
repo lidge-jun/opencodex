@@ -12,6 +12,7 @@ import { debugProviderDiagnostic } from "../../lib/debug";
 import { SendBudgetExhaustedError } from "../../lib/upstream-retry";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig, OcxUsage } from "../../types";
 import type { IncomingMeta, ProviderAdapter } from "../base";
+import { retainedEventCodeUnits } from "../run-turn-queue";
 import {
   CODEX_APP_SERVER_INSTALL_HINT,
   readCodexAppServerExecutable,
@@ -37,11 +38,22 @@ import {
   type CodexAppServerProfile,
 } from "./profiles";
 import {
-  MAX_RPC_LINE_BYTES,
-  buildCodexAppServerPrompt,
+  CODEX_FRAME_REFUSAL,
+  CodexAppServerInputError,
+  buildCodexTurnPlan,
+  codexTurnFrameBytes,
+  modelMediaRefusal,
+  type CodexInputRefusalCode,
+  type CodexTurnPlan,
+} from "./input";
+import {
+  MAX_APP_SERVER_FRAME_BYTES,
+  RPC_INVALID_PARAMS,
+  RPC_INVALID_REQUEST,
   extractConfiguredMcpServerNames,
   extractDiscoveredSkillPaths,
   mapNotificationToAdapterEvent,
+  parseCompletedAgentMessage,
   parseTokenUsageNotification,
 } from "./protocol";
 
@@ -50,6 +62,9 @@ export const CODEX_APP_SERVER_IDENTITY_URL = "https://developers.openai.com/code
 
 const DEFAULT_TURN_TIMEOUT_MS = 10 * 60 * 1000;
 const INTERRUPT_SETTLE_MS = 3_000;
+/** Output kept while turn/start is unanswered. The protocol sends none, so a small bound is enough. */
+export const MAX_HELD_OUTPUT_EVENTS = 1_024;
+export const MAX_HELD_OUTPUT_CODE_UNITS = 1024 * 1024;
 
 type ErrorEvent = Extract<AdapterEvent, { type: "error" }>;
 
@@ -93,6 +108,26 @@ export function codexAppServerFailure(code: CodexAppServerFailureCode, detail?: 
     message,
     retryable: false,
   };
+}
+
+/** A request this provider cannot represent, or that the installed app-server rejected as invalid. */
+function invalidRequest(code: CodexInputRefusalCode, message: string): ErrorEvent {
+  debugProviderDiagnostic("codex-app-server", "failure", { code });
+  return { type: "error", status: 400, errorType: "invalid_request_error", code, message, retryable: false };
+}
+
+/**
+ * An app-server that predates a native input or turn option rejects `turn/start` as invalid. The
+ * request is never resent without it, because that would answer a different question.
+ */
+function turnStartRejection(error: unknown, plan: CodexTurnPlan): ErrorEvent | undefined {
+  if (!(error instanceof CodexAppServerRpcError)) return undefined;
+  if (error.rpcCode !== RPC_INVALID_PARAMS && error.rpcCode !== RPC_INVALID_REQUEST) return undefined;
+  if (!plan.carriesMedia && !plan.carriesOptions) return undefined;
+  const reason = `JSON-RPC ${error.rpcCode} ${error.rpcCode === RPC_INVALID_PARAMS ? "Invalid params" : "Invalid Request"}`;
+  return plan.carriesMedia
+    ? invalidRequest("unsupported_input_modality", `The installed codex app-server rejected the turn's native media input (${reason}). Update the Codex CLI or remove the attachments.`)
+    : invalidRequest("unsupported_capability", `The installed codex app-server rejected the turn options (${reason}). Update the Codex CLI or remove the options.`);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -200,6 +235,15 @@ export function createCodexAppServerAdapter(
         return;
       }
 
+      let plan: CodexTurnPlan;
+      try {
+        plan = buildCodexTurnPlan(parsed);
+      } catch (error) {
+        if (!(error instanceof CodexAppServerInputError)) throw error;
+        emit(invalidRequest(error.code, error.message));
+        return;
+      }
+
       if (!profile) {
         emit(codexAppServerFailure("codex_app_server_profile_unavailable"));
         return;
@@ -212,7 +256,7 @@ export function createCodexAppServerAdapter(
         return;
       }
 
-      await driveTurn(executable, profile, parsed, incoming, emit);
+      await driveTurn(executable, profile, parsed, plan, incoming, emit);
     },
   };
 
@@ -220,15 +264,10 @@ export function createCodexAppServerAdapter(
     binary: string,
     profile: CodexAppServerProfile,
     parsed: OcxParsedRequest,
+    plan: CodexTurnPlan,
     incoming: IncomingMeta,
     emit: (event: AdapterEvent) => void,
   ): Promise<void> {
-    const promptText = buildCodexAppServerPrompt(parsed);
-    if (Buffer.byteLength(promptText, "utf8") > MAX_RPC_LINE_BYTES) {
-      emit(codexAppServerFailure("codex_app_server_protocol", "prompt exceeds frame limit"));
-      return;
-    }
-
     let client: CodexAppServerClient;
     try {
       client = await CodexAppServerClient.spawn({
@@ -257,6 +296,41 @@ export function createCodexAppServerAdapter(
     let threadId: string | undefined;
     let turnId: string | undefined;
     let lastUsage: OcxUsage | undefined;
+    // Assistant items whose text already streamed, so a completed item never repeats it.
+    const streamedItems = new Set<string>();
+    let streamedWithoutItemId = false;
+    // Output waits for the turn/start result, so a rejection is always the first thing reported.
+    let accepted = false;
+    let sawOutput = false;
+    const heldOutput: AdapterEvent[] = [];
+    let heldCodeUnits = 0;
+    const emitOutput = (event: AdapterEvent): void => {
+      if (!accepted) {
+        if (settled) return;
+        heldCodeUnits += retainedEventCodeUnits(event);
+        if (heldOutput.length >= MAX_HELD_OUTPUT_EVENTS || heldCodeUnits > MAX_HELD_OUTPUT_CODE_UNITS) {
+          heldOutput.length = 0;
+          finish({ event: codexAppServerFailure("codex_app_server_protocol", "too much output before the turn was accepted") });
+          return;
+        }
+        heldOutput.push(event);
+        return;
+      }
+      sawOutput = true;
+      emit(event);
+    };
+    const acceptTurn = (result: Record<string, unknown>): void => {
+      const turn = isRecord(result) && isRecord(result.turn) ? result.turn : undefined;
+      if (accepted || settled || cancelling || typeof turn?.id !== "string" || !turn.id) return;
+      accepted = true;
+      // A response held for a start failure can be committed now.
+      emit({ type: "heartbeat", preflightReady: true });
+      for (const event of heldOutput.splice(0)) {
+        // The consumer can abort from inside its callback.
+        if (cancelling || settled) return;
+        emitOutput(event);
+      }
+    };
     let outcome: { event?: AdapterEvent; error?: unknown } | undefined;
     let resolveTurn!: () => void;
     const finished = new Promise<void>(resolve => { resolveTurn = resolve; });
@@ -307,6 +381,14 @@ export function createCodexAppServerAdapter(
       if (method === "turn/completed" && isRecord(params) && params.threadId === threadId && isRecord(params.turn)) {
         const completedId = typeof params.turn.id === "string" ? params.turn.id : undefined;
         if (turnId && completedId && completedId !== turnId) return;
+        // A turn that ended was accepted, even if its turn/start result has not been read yet.
+        const alreadyCancelling = cancelling;
+        acceptTurn({ turn: params.turn });
+        if (cancelling && !alreadyCancelling) {
+          // The consumer aborted while held output was released, so nothing may follow it.
+          finish({});
+          return;
+        }
         const status = params.turn.status;
         if (status === "completed") {
           finish({ event: { type: "done", ...(lastUsage ? { usage: lastUsage } : {}) } });
@@ -320,19 +402,39 @@ export function createCodexAppServerAdapter(
         finish({ event: codexAppServerFailure(code) });
         return;
       }
-      if (!cancelling) {
-        const event = mapNotificationToAdapterEvent(method, params, threadId, turnId);
-        if (event) emit(event);
+      if (cancelling) return;
+      if (method === "item/completed") {
+        const message = parseCompletedAgentMessage(params, threadId, turnId);
+        if (!message) return;
+        // Without ids on both sides the two cannot be matched, so any streamed text wins.
+        const alreadyStreamed = message.itemId === undefined ? streamedItems.size > 0 : streamedItems.has(message.itemId);
+        if (streamedWithoutItemId || alreadyStreamed) return;
+        if (message.itemId === undefined) streamedWithoutItemId = true;
+        else streamedItems.add(message.itemId);
+        emitOutput({ type: "text_delta", text: message.text });
+        return;
       }
+      const event = mapNotificationToAdapterEvent(method, params, threadId, turnId);
+      if (!event) return;
+      if (event.type === "text_delta") {
+        const itemId = isRecord(params) ? params.itemId : undefined;
+        if (typeof itemId === "string" && itemId) streamedItems.add(itemId);
+        else streamedWithoutItemId = true;
+      }
+      emitOutput(event);
     });
 
-    const unsubscribeDisconnect = client.onDisconnect(() => {
+    const unsubscribeDisconnect = client.onDisconnect(error => {
       if (settled) return;
       if (cancelling) {
         finish({});
         return;
       }
-      finish({ event: codexAppServerFailure("codex_app_server_protocol", "child exited before turn completed") });
+      // The client's own description of the exit: a code or signal, never child stderr.
+      const detail = sawOutput
+        ? "child exited before turn completed"
+        : `child ended before any output: ${error.message}`;
+      finish({ event: codexAppServerFailure("codex_app_server_protocol", detail) });
     });
 
     incoming.abortSignal?.addEventListener("abort", onAbort, { once: true });
@@ -365,6 +467,18 @@ export function createCodexAppServerAdapter(
           const disabledMcpServers = extractConfiguredMcpServerNames(configRes);
           const disabledSkillPaths = extractDiscoveredSkillPaths(skillsRes);
 
+          if (plan.carriesMedia) {
+            const modalities = await client.readModelInputModalities(parsed.modelId, {
+              timeoutMs: setupTimeoutMs, signal: incoming.abortSignal,
+            });
+            if (settled || cancelling) return;
+            const refused = modelMediaRefusal(plan, modalities);
+            if (refused) {
+              finish({ event: invalidRequest("unsupported_input_modality", refused) });
+              return;
+            }
+          }
+
           const rawSystem = parsed.context.systemPrompt;
           const developerInstructions = Array.isArray(rawSystem)
             ? rawSystem.filter(Boolean).join("\n\n") || undefined
@@ -389,6 +503,13 @@ export function createCodexAppServerAdapter(
           threadId = threadObj.id;
           if (settled || cancelling) return;
 
+          // The thread id is known now, so measure the exact line before anything is sent.
+          const turnParams = { threadId, ...plan.params };
+          if (codexTurnFrameBytes(turnParams, client.nextRequestId) > MAX_APP_SERVER_FRAME_BYTES) {
+            finish({ event: invalidRequest("unsupported_input_modality", CODEX_FRAME_REFUSAL) });
+            return;
+          }
+
           let beforeSendError: unknown;
           try {
             incoming.beforePhysicalSend?.();
@@ -406,15 +527,10 @@ export function createCodexAppServerAdapter(
           incoming.onPhysicalSend?.({ ordinal: 1 });
           turnStarted = true;
 
-          const turnRes = await client.startTurn(
-            {
-              threadId,
-              text: promptText,
-              model: parsed.modelId || undefined,
-              effort: parsed.options.reasoning || undefined,
-            },
-            { timeoutMs: Math.min(30_000, turnTimeoutMs) },
-          );
+          const turnRes = await client.startTurn(turnParams, {
+            timeoutMs: Math.min(30_000, turnTimeoutMs),
+            onResult: acceptTurn,
+          });
           const turnObj = isRecord(turnRes.turn) ? turnRes.turn : undefined;
           if (!turnObj || typeof turnObj.id !== "string" || !turnObj.id) {
             finish({ event: codexAppServerFailure("codex_app_server_protocol", "turn/start returned no turn id") });
@@ -426,7 +542,10 @@ export function createCodexAppServerAdapter(
           if (cancelling || incoming.abortSignal?.aborted) {
             finish({});
           } else {
-            finish({ event: codexAppServerFailure(classifyRpcFailure(error)) });
+            finish({
+              event: (turnStarted ? turnStartRejection(error, plan) : undefined)
+                ?? codexAppServerFailure(classifyRpcFailure(error)),
+            });
           }
         }
       };

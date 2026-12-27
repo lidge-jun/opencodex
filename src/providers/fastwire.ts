@@ -13,6 +13,8 @@ import type { InboundWire, ModelWireDefault, ProviderAuthKind } from "./registry
 import { createInferenceProviderObserver, type InferenceProviderObserver } from "../usage/inference-provider";
 
 const SERVICE_TIER_ADAPTERS = new Set(["openai-chat", "openai-responses"]);
+/** Adapters that can carry a caller's tier. App-server turns take one but declare no Fast lane of their own. */
+const CALLER_TIER_ADAPTERS: ReadonlySet<string> = new Set([...SERVICE_TIER_ADAPTERS, "codex-app-server"]);
 const FAST_WIRE_ADAPTERS: Readonly<Record<FastWire["kind"], ReadonlySet<string>>> = {
   "service-tier": SERVICE_TIER_ADAPTERS,
   // Anthropic fast mode: top-level `speed: "fast"` plus the declared beta, serialized and
@@ -225,7 +227,7 @@ export function resolveFastPolicy(
   // Explicit null disables Fast injection, but the defensive true+null branch still preserves
   // a caller tier on an existing OpenAI service-tier wire.
   const callerWireAvailable = wireAvailable
-    || (fastWire === null && SERVICE_TIER_ADAPTERS.has(adapter));
+    || (fastWire === null && CALLER_TIER_ADAPTERS.has(adapter));
   // On classified routes this permission applies only to a caller's foreign tier: proxy-owned
   // canonical Fast has already passed capability validation. On unclassified routes every caller
   // tier still needs the final wire's forwarding permission.

@@ -14152,6 +14152,11 @@
 1	plain text mentioning an attachment is not treated as one
 1	the native Chat route retains the caller's exact media blocks
 1	user and tool media never disappear in the converter
+# Chat projection keeps inline media for a union combo
+1	Chat audio stays refused on routes without a native audio input
+1	the IR decoder admits only valid user audio, and only when the route allows it
+1	the Responses projection carries every part in order when inline audio is allowed
+1	the direct IR decoder builds the same conversation as the projection
 # Chat raw reasoning delivery without upstream opt-in (#7750)
 24	`${lane}: ${name} hides raw text`
 4	`${lane}: a configured Droid default effort is not a caller hide request`
@@ -28992,6 +28997,8 @@
 1	traffic before, during, and after rotation stays in one apiKeyId bucket
 1	unconfigured-key reports require a dashboard session
 1	usage source filters reject ambiguous requests and echo the selected scope
+# audio admission by position
+1	user audio and tool-output audio are allowed separately
 # audio transcription command
 4	HTTP %i cancels error body without disclosure or retry
 1	HTTP redirect never forwards the chosen key
@@ -32586,6 +32593,9 @@
 1	executes 0-turn initialize -> account/read -> account/rateLimits/read and merges update notification
 1	returns needs_login when account/read reports requiresOpenaiAuth with null account
 1	returns unavailable when binary is missing or probe times out
+# codex-app-server 8 MiB frame guard
+2	`post-thread/start: ${name} is measured exactly before the write`
+1	pre-spawn: the largest admitted envelope runs and one byte more starts no child
 # codex-app-server account/rateLimits parsing and merging
 1	classifies 30-day window into monthly rather than weekly
 1	classifies auth failures as needs_login and API-key rate-limit error as unavailable
@@ -32602,6 +32612,15 @@
 1	refuses missing manual profile, invalid proxy, relative binary overrides, and validates protocol framing
 1	sends turn/interrupt and reaps process tree cleanly on abortSignal
 1	streams thinking/text deltas, declines server approval requests, reports usage, and tears down child cleanly
+# codex-app-server client disconnects while the response is held
+4	`an abort during ${method} leaves no child and no workspace`
+# codex-app-server input limits
+1	accepts each raster type by its magic bytes and normalizes the declared type
+1	cuts an oversized current message on a character boundary and keeps its media
+1	holds each decoded cap at its exact byte
+1	keeps the current user turn ahead of history when the text budget runs out
+1	reads blocks the parser drops from the original body
+1	refuses every other part before a child starts, with no payload in the message
 # codex-app-server live wiring
 1	enforces D8 structurally in config combos and non-replayable preflight (P1-3)
 1	manages isolated profiles with D18 optional labels, real account/read email, and D8 SIWC guard
@@ -32610,6 +32629,11 @@
 1	registers codex-app-server as a separate preset & live adapter outside API-key pools
 1	rejects non-local callers on /api/codex-app-server/accounts and /quota
 1	repairs forbidden codex-app-server fields on load, refuses /api/providers/keys, excludes key-login, and keeps invalid add atomic
+# codex-app-server model input support
+1	a detail the CLI cannot honor is left out so the image is still delivered
+1	a model list page counts only when every row and the cursor are usable
+1	a model list that cannot be read whole ends the turn before it is sent
+1	media the selected model cannot read is refused before the turn is sent
 # codex-app-server multi-CODEX_HOME profiles
 1	classifies profile auth.json read-only as siwc, api_key, or none
 1	isolates named profiles cleanly from default ~/.codex without touching default auth.json
@@ -32618,6 +32642,27 @@
 1	rejects symlinked profile directories and overly permissive POSIX modes
 1	scrubs host credentials and pins isolated CODEX_HOME and CODEX_SQLITE_HOME last
 1	validates strict profile slugs and reserves default
+# codex-app-server native media over HTTP
+1	HTTP requests a turn cannot hold answer 400 without starting a child
+1	Responses sends decoded images, user audio and turn options to turn/start in order
+1	a rejection after the child starts keeps its status, code and message
+1	direct Chat sends decoded images and user audio to turn/start in order
+# codex-app-server notifications and server requests
+1	cancels an MCP elicitation and still declines every approval
+1	uses a completed message only when its text never streamed
+# codex-app-server rejects native input it does not know
+1	a child that exits before any output is a non-retryable 502 naming the exit
+1	a child that exits before the turn is sent also names the exit
+1	a rejected effort is a 400 like any other option
+1	an abort while held output is released stops the rest
+1	an invalid-request rejection is a 400 and the turn is never resent
+1	held output is bounded by count and by size
+1	output that arrives before the turn/start result waits for it
+# codex-app-server turn options and tools
+1	forwards only options the protocol names
+1	images reach the adapter without the vision description step
+1	refuses client tools before a child starts unless tool_choice is none
+1	the shared tier policy forwards a caller tier without advertising a Fast lane
 # codex-auth API
 1	BUG-R327: main account exposes and updates needsReauth from WHAM auth responses
 1	Codex OAuth login responses preserve actionable OAuth errors
@@ -33489,6 +33534,8 @@
 1	recovers once when the selected native target fails model authorization
 2	refused %s recovery preserves cooldowns and the reprobe reservation
 1	rejects an all-disabled combo before recovery creates or caches plaintext
+# combo policy for codex-app-server
+1	a union combo that selects codex-app-server answers 403 and starts no child
 # combo preflight replay under a stalled reader (#8601)
 1	a cancel empties every slot the client never read
 1	on a paced turn each replayed chunk leaves the buffer as the client reads it, and no sooner

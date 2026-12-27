@@ -34,7 +34,8 @@ export const CODEX_APP_SERVER_REGISTRY_ENTRY: ProviderRegistryEntry = {
   liveModels: false,
   preserveCustomDestination: true,
   modelContextWindows: { ...CODEX_APP_SERVER_MODEL_CONTEXT_WINDOWS },
-  inputModalities: ["text"],
+  // The adapter sends inline images natively. Audio depends on the model, so it is accepted but not advertised.
+  inputModalities: ["text", "image"],
   reasoningEfforts: ["low", "medium", "high", "xhigh"],
   note: "Drives the official `codex app-server` JSON-RPC stdio transport as a standalone provider completely separate from `openai` (Codex OAuth). Uses isolated named `CODEX_HOME` profiles under `<configDir>/codex-app-server-profiles/<name>` and never reads or mutates `~/.codex` or the `openai` OAuth pool. Enforces the D8 SIWC no-account-rotation guard (manual single-profile selection only, no automatic rotation or pool failover) and supports 0-turn `account/read` + `account/rateLimits/read` quota inspection.",
 };
