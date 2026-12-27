@@ -63,6 +63,8 @@ import { WEB_SEARCH_TOOL_NAME } from "../../web-search/synthetic-tool";
 import { orderDevinMessagesOutput } from "../../claude/devin-output-order";
 import { unboundPoolSpendRefusalMessage } from "../workflow-refusal";
 import { claudeUsagePreflight } from "../../adapters/claude-cli/usage-admission";
+import { claudeCliPolicyRefusal } from "../../adapters/claude-cli/delegation";
+import { markProxyError } from "../../lib/client-error-body";
 import { responsesHasInstructionImage } from "../../adapters/claude-cli/instruction-images";
 import { prepareClaudeStructuredOutput } from "../../adapters/claude-cli/structured-output";
 import { recordSessionInspectorPayload } from "../../session-inspector/request-log-hook";
@@ -200,6 +202,30 @@ export async function executeResponsesRunTurn(
   // Publish the known subscription pause before headers or a CLI turn, preserving its reset
   // across both Responses and translated Chat instead of presenting a retryable generic 502.
   if (transportState.runTurnAdapter.name === "claude-cli") {
+    const delegationRefusal = claudeCliPolicyRefusal({
+      headers: req.headers,
+      body: parsed._rawBody,
+      inboundTransport: options.inboundTransport,
+      unattendedHttpTurn: options.agyAcpUnattendedHttpTurn,
+      comboAttempt: options.comboAttempt,
+      subagentFallback: requestState.subagentFallbackSelected,
+      internalDecisionCall: options.internalDecisionCall,
+    });
+    if (delegationRefusal) {
+      cancelResponseCompletion();
+      releaseSearchProbeLease();
+      const refusal = new Response(JSON.stringify({
+        error: {
+          type: delegationRefusal.errorType,
+          code: delegationRefusal.code,
+          param: null,
+          message: delegationRefusal.message,
+        },
+      }), { status: delegationRefusal.status, headers: { "Content-Type": "application/json" } });
+      markProxyError(refusal);
+      markLocalRefusalNonReplayable(refusal);
+      return refusal;
+    }
     if (options.droppedMessagesJsonSchemaFormat && !parsed.options.textFormat) {
       parsed._droppedMessagesJsonSchemaFormat = options.droppedMessagesJsonSchemaFormat;
     }

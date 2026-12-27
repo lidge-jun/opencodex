@@ -1,0 +1,1013 @@
+/**
+ * Multi-account `CLAUDE_CONFIG_DIR` profile store and settings for `Claude Code (SDK)` (`claude-cli`).
+ *
+ * Strictly separate from OpenCodex's `anthropic` OAuth pool and `anthropic-apikey` accounts:
+ * - `"default"` represents the operator's default OS Claude Code sign-in (no forced `CLAUDE_CONFIG_DIR`
+ *   override unless inherited by the host process).
+ * - Named profiles live in isolated `0o700` directories under `<OPENCODEX_HOME>/claude-cli-profiles/<slug>`
+ *   (default `~/.opencodex/claude-cli-profiles/<slug>`) and run with `CLAUDE_CONFIG_DIR=<profileDir>`.
+ *
+ * Owner Rule D18 (Zero-Friction Optional Label):
+ * - Profile creation accepts an empty/omitted label or name and auto-assigns the next clean slug
+ *   (`account-2`, `account-3`, ...).
+ * - Once signed in or probed, the real account email / organization / subscription tier is extracted
+ *   from `<configDir>/.claude.json` (never `../.claude.json`) or 0-turn status probes and exposed as
+ *   the primary display label.
+ *
+ * Security invariants:
+ * - Every filesystem access refuses symlinks via `lstatSync` and enforces private permissions.
+ * - Named profiles are verified not to overlap `~/.claude` or inherited `CLAUDE_CONFIG_DIR`.
+ * - Named profile credential reads NEVER fall back to the host's default macOS Keychain entry.
+ * - OpenCodex never writes or persists OAuth access/refresh tokens into its own config or settings.
+ */
+import { createHash, randomUUID } from "node:crypto";
+import { spawn as nodeSpawn } from "node:child_process";
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { withConfigMutationLockSync } from "../../config/mutation-lock";
+import { getConfigDir } from "../../config/paths";
+import { assertNotRealClaudeConfigUnderTest, assertNotRealHomeUnderTest, isTestHomeGuardArmed } from "../../lib/test-home-guard";
+import { hardenSecretDirAsync, windowsSecretAclApplies } from "../../lib/windows-secret-acl";
+import { parseClaudeOauthPayload } from "../../oauth/local-token-detect";
+import type { OAuthCredentials } from "../../oauth/types";
+import { retireClaudeSessionsForProfile } from "./session-pool";
+
+export const DEFAULT_CLAUDE_CLI_PROFILE_NAME = "default";
+export const CLAUDE_CLI_PROFILES_DIR = "claude-cli-profiles";
+export const CLAUDE_CLI_SETTINGS_FILE = "claude-cli-settings.json";
+
+const PROFILE_SLUG_RE = /^[a-z][a-z0-9-]{0,31}$/;
+const MAX_JSON_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_LABEL_CHARS = 64;
+const NAMED_KEYCHAIN_TIMEOUT_MS = 5_000;
+const NAMED_KEYCHAIN_BACKOFF_MS = 60_000;
+const MAX_KEYCHAIN_STDOUT_BYTES = 1024 * 1024;
+
+export type ClaudeCliPoolStrategy = "sticky-cache" | "round-robin" | "least-used" | "pinned";
+export type ClaudeCliDelegationMode = "open" | "local-interactive-only";
+
+export const VALID_CLAUDE_CLI_STRATEGIES: ReadonlySet<ClaudeCliPoolStrategy> = new Set([
+  "sticky-cache",
+  "round-robin",
+  "least-used",
+  "pinned",
+]);
+
+export const VALID_CLAUDE_CLI_DELEGATION_MODES: ReadonlySet<ClaudeCliDelegationMode> = new Set([
+  "open",
+  "local-interactive-only",
+]);
+
+export interface ClaudeCliProfileIdentity {
+  email?: string;
+  organizationName?: string;
+  subscriptionTier?: string;
+  accountUuid?: string;
+}
+
+export interface ClaudeCliProfileMetadata extends ClaudeCliProfileIdentity {
+  label?: string;
+  createdAt?: number;
+  lastProbedAt?: number;
+}
+
+export interface ClaudeCliSettings {
+  selected: string;
+  strategy: ClaudeCliPoolStrategy;
+  delegationMode: ClaudeCliDelegationMode;
+  autoQuotaProbe: boolean;
+  profiles: Record<string, ClaudeCliProfileMetadata>;
+}
+
+export interface ClaudeCliAccountProfile {
+  readonly name: string;
+  readonly isDefault: boolean;
+  readonly configDir?: string;
+  readonly authority: string;
+  readonly label?: string;
+  readonly identity: ClaudeCliProfileIdentity;
+  readonly displayLabel: string;
+  readonly hasLocalCredentials: boolean;
+}
+
+export interface ClaudeCliProfileStoreOptions {
+  configDir?: string;
+  profilesRoot?: string;
+  defaultClaudeHome?: string;
+  hostClaudeConfigDir?: string;
+  platform?: NodeJS.Platform;
+}
+
+export interface CreateClaudeCliProfileInput {
+  /** Optional explicit slug; if omitted, derived from `label` or auto-assigned (`account-2`, ...). */
+  name?: string;
+  /** Optional user-friendly label (D18: may be omitted or blank). */
+  label?: string;
+}
+
+export interface NamedProfileCredentialRead {
+  credentials: OAuthCredentials;
+  subscriptionTier?: string;
+}
+
+export function validClaudeCliProfileName(name: string): boolean {
+  return PROFILE_SLUG_RE.test(name) && name !== DEFAULT_CLAUDE_CLI_PROFILE_NAME;
+}
+
+export function resolveClaudeCliProfilesRoot(configDir = getConfigDir()): string {
+  return join(configDir, CLAUDE_CLI_PROFILES_DIR);
+}
+
+function resolveRootPath(options: ClaudeCliProfileStoreOptions = {}): string {
+  const configDir = options.configDir ?? getConfigDir();
+  return resolve(options.profilesRoot ?? resolveClaudeCliProfilesRoot(configDir));
+}
+
+function canonicalOrResolved(targetPath: string): string {
+  const abs = resolve(targetPath);
+  const tail: string[] = [];
+  let cursor = abs;
+  while (true) {
+    try {
+      const real = realpathSync(cursor);
+      return tail.length > 0 ? join(real, ...tail.reverse()) : real;
+    } catch {
+      const parent = dirname(cursor);
+      if (parent === cursor) return abs;
+      tail.push(basename(cursor));
+      cursor = parent;
+    }
+  }
+}
+
+function isSameOrInside(candidate: string, parent: string): boolean {
+  const rel = relative(parent, candidate);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+function protectedClaudeHomePaths(options: ClaudeCliProfileStoreOptions): string[] {
+  const paths: string[] = [];
+  if (options.defaultClaudeHome) {
+    paths.push(resolve(options.defaultClaudeHome));
+  } else {
+    paths.push(join(homedir(), ".claude"));
+    const envDir = process.env.CLAUDE_CONFIG_DIR?.trim();
+    if (envDir && isAbsolute(envDir)) {
+      paths.push(resolve(envDir));
+    }
+  }
+  if (options.hostClaudeConfigDir?.trim()) {
+    paths.push(resolve(options.hostClaudeConfigDir.trim()));
+  }
+  return paths;
+}
+
+export function assertIsolatedFromDefaultClaudeHome(
+  candidatePath: string,
+  options: ClaudeCliProfileStoreOptions = {},
+): void {
+  const candidateReal = canonicalOrResolved(candidatePath);
+  for (const protectedPath of protectedClaudeHomePaths(options)) {
+    const defaultReal = canonicalOrResolved(protectedPath);
+    if (isSameOrInside(candidateReal, defaultReal) || isSameOrInside(defaultReal, candidateReal)) {
+      throw new Error("Claude Code (SDK) named profiles must remain isolated from default ~/.claude and CLAUDE_CONFIG_DIR.");
+    }
+  }
+}
+
+function assertPrivateDirectory(dir: string, platform: NodeJS.Platform = process.platform): void {
+  const stat = lstatSync(dir, { throwIfNoEntry: false });
+  if (!stat) throw new Error("Claude Code (SDK) profile directory does not exist.");
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new Error("Claude Code (SDK) profile directory must be a private directory, not a symlink.");
+  }
+  if (platform !== "win32") {
+    const uid = process.getuid?.();
+    if (uid !== undefined && stat.uid !== uid) {
+      throw new Error("Claude Code (SDK) profile directory must be owned by the current user.");
+    }
+    if ((stat.mode & 0o077) !== 0) {
+      throw new Error("Claude Code (SDK) profile directory must be private (mode 0700).");
+    }
+  }
+}
+
+function isPrivateDirectory(dir: string, platform: NodeJS.Platform = process.platform): boolean {
+  try {
+    assertPrivateDirectory(dir, platform);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readBoundedRegularJson(filePath: string, platform: NodeJS.Platform = process.platform): Record<string, unknown> | undefined {
+  const stat = lstatSync(filePath, { throwIfNoEntry: false });
+  if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.size === 0 || stat.size > MAX_JSON_FILE_BYTES) {
+    return undefined;
+  }
+  if (platform !== "win32") {
+    const uid = process.getuid?.();
+    if (uid !== undefined && stat.uid !== uid) return undefined;
+  }
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function sanitizeOptionalString(value: unknown, maxChars = 160): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.replace(/[\r\n\t]+/g, " ").trim();
+  return trimmed.length > 0 ? trimmed.slice(0, maxChars) : undefined;
+}
+
+function normalizeSubscriptionTier(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw.trim();
+  if (!cleaned) return undefined;
+  const lower = cleaned.toLowerCase();
+  if (lower.includes("max_20") || lower.includes("max 20") || lower.includes("20x")) return "Max 20x";
+  if (lower.includes("max_5") || lower.includes("max 5") || lower.includes("5x")) return "Max 5x";
+  if (lower.includes("max")) return "Max";
+  if (lower.includes("pro")) return "Pro";
+  if (lower.includes("enterprise")) return "Enterprise";
+  if (lower.includes("team")) return "Team";
+  if (lower.includes("free")) return "Free";
+  return cleaned.slice(0, 48);
+}
+
+/**
+ * Read non-secret account identity from `<configDir>/.claude.json` (never `../.claude.json`)
+ * and optional subscription tier metadata from `<configDir>/.credentials.json`.
+ */
+export function readClaudeProfileLocalIdentity(
+  configDir: string,
+  platform: NodeJS.Platform = process.platform,
+): ClaudeCliProfileIdentity {
+  const identity: ClaudeCliProfileIdentity = {};
+  const claudeJson = readBoundedRegularJson(join(configDir, ".claude.json"), platform);
+  const oauthAccount = claudeJson?.oauthAccount;
+  if (oauthAccount && typeof oauthAccount === "object" && !Array.isArray(oauthAccount)) {
+    const acct = oauthAccount as Record<string, unknown>;
+    identity.email = sanitizeOptionalString(acct.emailAddress ?? acct.email, 160);
+    identity.organizationName = sanitizeOptionalString(acct.organizationName ?? acct.orgName, 120);
+    identity.accountUuid = sanitizeOptionalString(acct.accountUuid, 128);
+    identity.subscriptionTier = normalizeSubscriptionTier(
+      sanitizeOptionalString(acct.subscriptionType ?? acct.rateLimitTier ?? acct.billingType, 64),
+    );
+  }
+  const credJson = readBoundedRegularJson(join(configDir, ".credentials.json"), platform);
+  const aiOauth = credJson?.claudeAiOauth;
+  if (aiOauth && typeof aiOauth === "object" && !Array.isArray(aiOauth)) {
+    const oauth = aiOauth as Record<string, unknown>;
+    if (!identity.subscriptionTier) {
+      identity.subscriptionTier = normalizeSubscriptionTier(
+        sanitizeOptionalString(oauth.rateLimitTier ?? oauth.subscriptionType, 64),
+      );
+    }
+  }
+  return identity;
+}
+
+/**
+ * Shared default-profile account UUID resolver used by both `usage-admission.ts` and
+ * `quota-probe.ts` so both paths always derive the exact same canonical SHA-256 identity key,
+ * including the standard setup where `CLAUDE_CONFIG_DIR` is unset (reading `~/.claude.json`).
+ */
+export function readDefaultClaudeAccountUuid(options: {
+  configDir?: string;
+  homeDir?: string;
+  platform?: NodeJS.Platform;
+} = {}): string | undefined {
+  const explicitHome = options.homeDir?.trim();
+  const explicitDir = options.configDir?.trim() || (explicitHome ? undefined : process.env.CLAUDE_CONFIG_DIR?.trim());
+  if (!explicitDir && !explicitHome && isTestHomeGuardArmed()) return undefined;
+  const configFile = explicitDir
+    ? join(explicitDir, ".claude.json")
+    : join(explicitHome || homedir(), ".claude.json");
+  const claudeJson = readBoundedRegularJson(configFile, options.platform ?? process.platform);
+  const oauthAccount = claudeJson?.oauthAccount;
+  if (!oauthAccount || typeof oauthAccount !== "object" || Array.isArray(oauthAccount)) {
+    return undefined;
+  }
+  return sanitizeOptionalString((oauthAccount as Record<string, unknown>).accountUuid, 128);
+}
+
+/**
+ * Exact macOS Keychain service name Claude Code uses for an isolated `CLAUDE_CONFIG_DIR`.
+ * Never returns the unsuffixed default `"Claude Code-credentials"` item.
+ */
+export function claudeConfigDirKeychainService(configDir: string): string {
+  const hash = createHash("sha256").update(configDir).digest("hex").slice(0, 8);
+  return `Claude Code-credentials-${hash}`;
+}
+
+// One process-wide Keychain slot prevents multiple concurrent unlock prompts across profiles,
+// and `pendingNamedKeychainReads` shares an in-flight read instead of returning null.
+let namedKeychainRunning = false;
+let namedKeychainBackoffUntil = 0;
+const pendingNamedKeychainReads = new Map<string, Promise<string | null>>();
+
+/**
+ * Async, non-killing macOS Keychain reader for a named profile's exact suffixed service name.
+ * Never kills a blocked `security` child (#8161) and never queries the default Keychain item.
+ */
+export async function readNamedProfileKeychainPayloadAsync(
+  profileDir: string,
+  options: {
+    platform?: NodeJS.Platform;
+    readService?: (serviceName: string) => Promise<string | null>;
+  } = {},
+): Promise<string | null> {
+  const platform = options.platform ?? process.platform;
+  if (platform !== "darwin") return null;
+  const serviceName = claudeConfigDirKeychainService(profileDir);
+  if (options.readService) {
+    return options.readService(serviceName).catch(() => null);
+  }
+  if (isTestHomeGuardArmed()) return null;
+  const inflight = pendingNamedKeychainReads.get(serviceName);
+  if (inflight) return inflight;
+  const now = Date.now();
+  if (namedKeychainRunning || now < namedKeychainBackoffUntil) return null;
+  namedKeychainRunning = true;
+  const promise = new Promise<string | null>(resolve => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    const finish = (value: string | null): void => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      pendingNamedKeychainReads.delete(serviceName);
+      resolve(value);
+    };
+    let child: ReturnType<typeof nodeSpawn>;
+    try {
+      child = nodeSpawn("security", ["find-generic-password", "-s", serviceName, "-w"], {
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+    } catch {
+      namedKeychainRunning = false;
+      finish(null);
+      return;
+    }
+    timer = setTimeout(() => {
+      namedKeychainBackoffUntil = Date.now() + NAMED_KEYCHAIN_BACKOFF_MS;
+      child.unref?.();
+      (child.stdout as { unref?: () => unknown } | null)?.unref?.();
+      finish(null);
+    }, NAMED_KEYCHAIN_TIMEOUT_MS);
+    timer.unref?.();
+    child.stdout?.on("data", (chunk: Buffer | string) => {
+      const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+      bytes += buf.length;
+      if (bytes <= MAX_KEYCHAIN_STDOUT_BYTES) chunks.push(buf);
+    });
+    child.once("error", () => {
+      if (child.pid === undefined) namedKeychainRunning = false;
+      finish(null);
+    });
+    child.once("close", code => {
+      namedKeychainRunning = false;
+      if (code !== 0 || bytes === 0 || bytes > MAX_KEYCHAIN_STDOUT_BYTES) {
+        finish(null);
+        return;
+      }
+      finish(Buffer.concat(chunks).toString("utf8").trim() || null);
+    });
+  });
+  pendingNamedKeychainReads.set(serviceName, promise);
+  return promise;
+}
+
+function parseNamedProfileCredentialPayload(raw: string): NamedProfileCredentialRead | null {
+  const credentials = parseClaudeOauthPayload(raw);
+  if (!credentials) return null;
+  let subscriptionTier: string | undefined;
+  try {
+    const parsed = JSON.parse(raw) as { claudeAiOauth?: { rateLimitTier?: unknown; subscriptionType?: unknown } };
+    subscriptionTier = normalizeSubscriptionTier(
+      sanitizeOptionalString(parsed.claudeAiOauth?.rateLimitTier ?? parsed.claudeAiOauth?.subscriptionType, 64),
+    );
+  } catch { /* ignore metadata parse failure */ }
+  return { credentials, ...(subscriptionTier ? { subscriptionTier } : {}) };
+}
+
+/**
+ * Read a named profile's `<profileDir>/.credentials.json` strictly isolated from the default
+ * macOS Keychain. Returns null if the file is missing, a symlink, unreadable, or malformed.
+ */
+export function readNamedProfileCredentialsFile(
+  profileDir: string,
+  platform: NodeJS.Platform = process.platform,
+): NamedProfileCredentialRead | null {
+  if (!isPrivateDirectory(profileDir, platform)) return null;
+  const credPath = join(profileDir, ".credentials.json");
+  const stat = lstatSync(credPath, { throwIfNoEntry: false });
+  if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.size === 0 || stat.size > MAX_JSON_FILE_BYTES) {
+    return null;
+  }
+  if (platform !== "win32") {
+    const uid = process.getuid?.();
+    if (uid !== undefined && stat.uid !== uid) return null;
+    if ((stat.mode & 0o077) !== 0) return null;
+  }
+  try {
+    const raw = readFileSync(credPath, "utf8").trim();
+    return parseNamedProfileCredentialPayload(raw);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Async credential read for a named `CLAUDE_CONFIG_DIR` profile: checks `<profileDir>/.credentials.json`
+ * first, then on macOS checks ONLY the exact `Claude Code-credentials-<8-hex-hash>` Keychain item.
+ * NEVER falls back to the unsuffixed default `"Claude Code-credentials"` Keychain item.
+ */
+export async function readNamedProfileCredentialsAsync(
+  profileDir: string,
+  options: {
+    platform?: NodeJS.Platform;
+    readKeychainService?: (serviceName: string) => Promise<string | null>;
+  } = {},
+): Promise<NamedProfileCredentialRead | null> {
+  const platform = options.platform ?? process.platform;
+  const fromFile = readNamedProfileCredentialsFile(profileDir, platform);
+  if (fromFile) return fromFile;
+  if (!isPrivateDirectory(profileDir, platform)) return null;
+  const rawKeychain = await readNamedProfileKeychainPayloadAsync(profileDir, {
+    platform,
+    readService: options.readKeychainService,
+  });
+  return rawKeychain ? parseNamedProfileCredentialPayload(rawKeychain) : null;
+}
+
+export function formatClaudeProfileDisplayLabel(
+  name: string,
+  identity: ClaudeCliProfileIdentity,
+  userLabel?: string,
+): string {
+  const email = sanitizeOptionalString(identity.email, 160);
+  const org = sanitizeOptionalString(identity.organizationName, 120);
+  const tier = sanitizeOptionalString(identity.subscriptionTier, 48);
+  const suffixParts = [org, tier].filter((part): part is string => Boolean(part));
+  if (email) {
+    return suffixParts.length > 0 ? `${email} (${suffixParts.join(" · ")})` : email;
+  }
+  if (org) {
+    return tier ? `${org} (${tier})` : org;
+  }
+  const cleanLabel = sanitizeOptionalString(userLabel, MAX_LABEL_CHARS);
+  if (cleanLabel) return cleanLabel;
+  if (name === DEFAULT_CLAUDE_CLI_PROFILE_NAME) {
+    return tier ? `Default (OS Login · ${tier})` : "Default (OS Login)";
+  }
+  return tier ? `${name} (${tier})` : name;
+}
+
+function defaultSettings(): ClaudeCliSettings {
+  return {
+    selected: DEFAULT_CLAUDE_CLI_PROFILE_NAME,
+    strategy: "sticky-cache",
+    delegationMode: "open",
+    autoQuotaProbe: true,
+    profiles: {},
+  };
+}
+
+function settingsFilePath(configDir = getConfigDir()): string {
+  return join(configDir, CLAUDE_CLI_SETTINGS_FILE);
+}
+
+function parseProfileMetadata(raw: unknown): ClaudeCliProfileMetadata | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const rec = raw as Record<string, unknown>;
+  const meta: ClaudeCliProfileMetadata = {};
+  const label = sanitizeOptionalString(rec.label, MAX_LABEL_CHARS);
+  if (label) meta.label = label;
+  const email = sanitizeOptionalString(rec.email, 160);
+  if (email) meta.email = email;
+  const organizationName = sanitizeOptionalString(rec.organizationName, 120);
+  if (organizationName) meta.organizationName = organizationName;
+  const subscriptionTier = normalizeSubscriptionTier(sanitizeOptionalString(rec.subscriptionTier, 64));
+  if (subscriptionTier) meta.subscriptionTier = subscriptionTier;
+  const accountUuid = sanitizeOptionalString(rec.accountUuid, 128);
+  if (accountUuid) meta.accountUuid = accountUuid;
+  if (typeof rec.createdAt === "number" && Number.isFinite(rec.createdAt)) meta.createdAt = rec.createdAt;
+  if (typeof rec.lastProbedAt === "number" && Number.isFinite(rec.lastProbedAt)) meta.lastProbedAt = rec.lastProbedAt;
+  return meta;
+}
+
+export function readClaudeCliSettings(configDir = getConfigDir()): ClaudeCliSettings {
+  const file = settingsFilePath(configDir);
+  const parsed = readBoundedRegularJson(file);
+  if (!parsed) return defaultSettings();
+  const rawSelected = typeof parsed.selected === "string" ? parsed.selected.trim() : "";
+  const selected = rawSelected === DEFAULT_CLAUDE_CLI_PROFILE_NAME || validClaudeCliProfileName(rawSelected)
+    ? rawSelected
+    : DEFAULT_CLAUDE_CLI_PROFILE_NAME;
+  const rawStrategy = typeof parsed.strategy === "string" ? parsed.strategy.trim() : "";
+  const strategy: ClaudeCliPoolStrategy = VALID_CLAUDE_CLI_STRATEGIES.has(rawStrategy as ClaudeCliPoolStrategy)
+    ? (rawStrategy as ClaudeCliPoolStrategy)
+    : "sticky-cache";
+  const rawDelegation = typeof parsed.delegationMode === "string" ? parsed.delegationMode.trim() : "";
+  const delegationMode: ClaudeCliDelegationMode = VALID_CLAUDE_CLI_DELEGATION_MODES.has(rawDelegation as ClaudeCliDelegationMode)
+    ? (rawDelegation as ClaudeCliDelegationMode)
+    : "open";
+  const autoQuotaProbe = typeof parsed.autoQuotaProbe === "boolean" ? parsed.autoQuotaProbe : true;
+  const profiles: Record<string, ClaudeCliProfileMetadata> = {};
+  if (parsed.profiles && typeof parsed.profiles === "object" && !Array.isArray(parsed.profiles)) {
+    for (const [key, value] of Object.entries(parsed.profiles as Record<string, unknown>)) {
+      if (key !== DEFAULT_CLAUDE_CLI_PROFILE_NAME && !validClaudeCliProfileName(key)) continue;
+      const meta = parseProfileMetadata(value);
+      if (meta) profiles[key] = meta;
+    }
+  }
+  return { selected, strategy, delegationMode, autoQuotaProbe, profiles };
+}
+
+function writeClaudeCliSettingsAtomic(settings: ClaudeCliSettings, configDir = getConfigDir()): void {
+  if (isTestHomeGuardArmed()) assertNotRealHomeUnderTest(configDir);
+  mkdirSync(configDir, { recursive: true, mode: 0o700 });
+  const file = settingsFilePath(configDir);
+  const existing = lstatSync(file, { throwIfNoEntry: false });
+  if (existing?.isSymbolicLink()) {
+    throw new Error("Claude Code (SDK) settings file must not be a symlink.");
+  }
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, JSON.stringify(settings, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+    renameSync(temporary, file);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+export function updateClaudeCliSettings(
+  patch: Partial<Pick<ClaudeCliSettings, "selected" | "strategy" | "delegationMode" | "autoQuotaProbe">> & {
+    profileLabels?: Record<string, string | null>;
+  },
+  configDir = getConfigDir(),
+): ClaudeCliSettings {
+  return withConfigMutationLockSync(() => {
+    const current = readClaudeCliSettings(configDir);
+    const next: ClaudeCliSettings = {
+      ...current,
+      profiles: { ...current.profiles },
+    };
+    if (patch.selected !== undefined) {
+      if (patch.selected !== DEFAULT_CLAUDE_CLI_PROFILE_NAME && !validClaudeCliProfileName(patch.selected)) {
+        throw new Error("Invalid Claude Code (SDK) account selection.");
+      }
+      next.selected = patch.selected;
+    }
+    if (patch.strategy !== undefined) {
+      if (!VALID_CLAUDE_CLI_STRATEGIES.has(patch.strategy)) {
+        throw new Error(`Invalid Claude Code (SDK) pool strategy: ${patch.strategy}`);
+      }
+      next.strategy = patch.strategy;
+    }
+    if (patch.delegationMode !== undefined) {
+      if (!VALID_CLAUDE_CLI_DELEGATION_MODES.has(patch.delegationMode)) {
+        throw new Error(`Invalid Claude Code (SDK) delegation mode: ${patch.delegationMode}`);
+      }
+      next.delegationMode = patch.delegationMode;
+    }
+    if (patch.autoQuotaProbe !== undefined) {
+      next.autoQuotaProbe = Boolean(patch.autoQuotaProbe);
+    }
+    if (patch.profileLabels) {
+      for (const [profileName, rawLabel] of Object.entries(patch.profileLabels)) {
+        if (profileName !== DEFAULT_CLAUDE_CLI_PROFILE_NAME && !validClaudeCliProfileName(profileName)) continue;
+        const prev = next.profiles[profileName] ?? {};
+        const clean = rawLabel === null ? undefined : sanitizeOptionalString(rawLabel, MAX_LABEL_CHARS);
+        const updated: ClaudeCliProfileMetadata = { ...prev };
+        if (clean) updated.label = clean;
+        else delete updated.label;
+        next.profiles[profileName] = updated;
+      }
+    }
+    writeClaudeCliSettingsAtomic(next, configDir);
+    return next;
+  }, configDir);
+}
+
+/**
+ * Persist non-secret extracted account identity (email / org / subscription tier / uuid) for a
+ * profile so the UI and management API immediately show the real identity as the primary display label.
+ */
+export function recordClaudeCliProfileIdentity(
+  profileName: string,
+  identity: ClaudeCliProfileIdentity,
+  configDir = getConfigDir(),
+  now = Date.now(),
+): ClaudeCliSettings {
+  if (profileName !== DEFAULT_CLAUDE_CLI_PROFILE_NAME && !validClaudeCliProfileName(profileName)) {
+    throw new Error("Invalid Claude Code (SDK) profile name.");
+  }
+  return withConfigMutationLockSync(() => {
+    const current = readClaudeCliSettings(configDir);
+    const prev = current.profiles[profileName] ?? {};
+    const merged: ClaudeCliProfileMetadata = {
+      ...prev,
+      ...(sanitizeOptionalString(identity.email, 160) ? { email: sanitizeOptionalString(identity.email, 160) } : {}),
+      ...(sanitizeOptionalString(identity.organizationName, 120)
+        ? { organizationName: sanitizeOptionalString(identity.organizationName, 120) }
+        : {}),
+      ...(normalizeSubscriptionTier(sanitizeOptionalString(identity.subscriptionTier, 64))
+        ? { subscriptionTier: normalizeSubscriptionTier(sanitizeOptionalString(identity.subscriptionTier, 64)) }
+        : {}),
+      ...(sanitizeOptionalString(identity.accountUuid, 128)
+        ? { accountUuid: sanitizeOptionalString(identity.accountUuid, 128) }
+        : {}),
+      lastProbedAt: now,
+    };
+    const next: ClaudeCliSettings = {
+      ...current,
+      profiles: {
+        ...current.profiles,
+        [profileName]: merged,
+      },
+    };
+    writeClaudeCliSettingsAtomic(next, configDir);
+    return next;
+  }, configDir);
+}
+
+function existingProfileSlugs(root: string, platform: NodeJS.Platform = process.platform): Set<string> {
+  const slugs = new Set<string>();
+  const rootStat = lstatSync(root, { throwIfNoEntry: false });
+  if (!rootStat) return slugs;
+  assertPrivateDirectory(root, platform);
+  for (const entry of readdirSync(root)) {
+    if (!validClaudeCliProfileName(entry)) continue;
+    const entryPath = join(root, entry);
+    if (isPrivateDirectory(entryPath, platform)) {
+      slugs.add(entry);
+    }
+  }
+  return slugs;
+}
+
+function slugifyOptionalLabel(raw: string): string | undefined {
+  const slug = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32)
+    .replace(/-+$/g, "");
+  if (!slug || !/^[a-z]/.test(slug) || slug === DEFAULT_CLAUDE_CLI_PROFILE_NAME) return undefined;
+  return validClaudeCliProfileName(slug) ? slug : undefined;
+}
+
+/**
+ * Allocate a clean slug for a new Claude Code (SDK) profile (Owner Rule D18):
+ * - When `name` and `label` are omitted or empty, assigns the lowest unused `account-2`, `account-3`, ...
+ * - When an explicit `name` is supplied, validates it strictly and rejects collisions.
+ * - When only a free-form `label` is supplied, derives a clean slug (or falls back to `account-N`).
+ */
+export function allocateClaudeCliProfileSlug(
+  existing: ReadonlySet<string>,
+  input: CreateClaudeCliProfileInput = {},
+): string {
+  const explicitName = input.name?.trim();
+  if (explicitName) {
+    if (!validClaudeCliProfileName(explicitName)) {
+      throw new Error("Invalid Claude Code (SDK) profile name. Use lowercase letters, digits, and hyphens.");
+    }
+    if (existing.has(explicitName)) {
+      throw new Error(`Claude Code (SDK) profile "${explicitName}" already exists.`);
+    }
+    return explicitName;
+  }
+  const label = input.label?.trim();
+  if (label) {
+    const candidate = slugifyOptionalLabel(label);
+    if (candidate && !existing.has(candidate)) {
+      return candidate;
+    }
+    if (candidate) {
+      for (let i = 2; i < 10_000; i++) {
+        const suffix = `-${i}`;
+        const numbered = `${candidate.slice(0, 32 - suffix.length)}${suffix}`;
+        if (validClaudeCliProfileName(numbered) && !existing.has(numbered)) return numbered;
+      }
+    }
+  }
+  for (let index = 2; index < 10_000; index++) {
+    const auto = `account-${index}`;
+    if (!existing.has(auto)) return auto;
+  }
+  throw new Error("Unable to allocate a Claude Code (SDK) profile slug.");
+}
+
+async function ensurePrivateDir(dir: string, platform: NodeJS.Platform): Promise<void> {
+  if (isTestHomeGuardArmed()) {
+    assertNotRealHomeUnderTest(dir);
+    assertNotRealClaudeConfigUnderTest(dir, "create Claude CLI profile directory");
+  }
+  const existing = lstatSync(dir, { throwIfNoEntry: false });
+  if (existing) {
+    if (existing.isSymbolicLink() || !existing.isDirectory()) {
+      throw new Error("Claude Code (SDK) profile directory must be a private directory, not a symlink.");
+    }
+  } else {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+  if (platform !== "win32") {
+    chmodSync(dir, 0o700);
+  } else if (windowsSecretAclApplies()) {
+    await hardenSecretDirAsync(dir, { required: true });
+  }
+  assertPrivateDirectory(dir, platform);
+}
+
+/**
+ * Create a new isolated `CLAUDE_CONFIG_DIR` profile under `<OPENCODEX_HOME>/claude-cli-profiles/<slug>`.
+ * Supports D18 zero-friction creation with empty/omitted label.
+ */
+export async function createClaudeCliProfile(
+  input: CreateClaudeCliProfileInput = {},
+  options: ClaudeCliProfileStoreOptions = {},
+): Promise<ClaudeCliAccountProfile> {
+  const configDir = options.configDir ?? getConfigDir();
+  const platform = options.platform ?? process.platform;
+  const root = resolveRootPath(options);
+  assertIsolatedFromDefaultClaudeHome(root, options);
+  await ensurePrivateDir(root, platform);
+
+  const label = sanitizeOptionalString(input.label, MAX_LABEL_CHARS);
+  const slug = withConfigMutationLockSync(() => {
+    const existing = existingProfileSlugs(root, platform);
+    const allocated = allocateClaudeCliProfileSlug(existing, input);
+    const profileDir = join(root, allocated);
+    assertIsolatedFromDefaultClaudeHome(profileDir, options);
+    const existingEntry = lstatSync(profileDir, { throwIfNoEntry: false });
+    if (existingEntry) {
+      throw new Error(`Claude Code (SDK) profile "${allocated}" already exists.`);
+    }
+    if (isTestHomeGuardArmed()) {
+      assertNotRealHomeUnderTest(profileDir);
+      assertNotRealClaudeConfigUnderTest(profileDir, "create Claude CLI profile");
+    }
+    mkdirSync(profileDir, { mode: 0o700 });
+    if (platform !== "win32") chmodSync(profileDir, 0o700);
+    const settings = readClaudeCliSettings(configDir);
+    const next: ClaudeCliSettings = {
+      ...settings,
+      profiles: {
+        ...settings.profiles,
+        [allocated]: {
+          ...(label ? { label } : {}),
+          createdAt: Date.now(),
+        },
+      },
+    };
+    writeClaudeCliSettingsAtomic(next, configDir);
+    return allocated;
+  }, configDir);
+
+  const profileDir = join(root, slug);
+  if (platform === "win32" && windowsSecretAclApplies()) {
+    await hardenSecretDirAsync(profileDir, { required: true });
+  }
+  assertPrivateDirectory(profileDir, platform);
+
+  const created = resolveClaudeCliProfile(slug, options);
+  if (!created) {
+    throw new Error(`Created Claude Code (SDK) profile "${slug}" could not be verified.`);
+  }
+  return created;
+}
+
+/**
+ * Remove a named Claude Code (SDK) profile atomically (detach-before-delete) and retire any
+ * retained persistent CLI sessions belonging to it. Refuses removing `"default"`.
+ */
+export function removeClaudeCliProfile(
+  name: string,
+  options: ClaudeCliProfileStoreOptions = {},
+): void {
+  if (!validClaudeCliProfileName(name)) {
+    throw new Error("Choose a named Claude Code (SDK) profile to remove.");
+  }
+  const configDir = options.configDir ?? getConfigDir();
+  const platform = options.platform ?? process.platform;
+  const root = resolveRootPath(options);
+  assertIsolatedFromDefaultClaudeHome(root, options);
+
+  // Retire retained sessions for this profile BEFORE detaching/deleting its directory.
+  void retireClaudeSessionsForProfile(name);
+
+  withConfigMutationLockSync(() => {
+    const rootStat = lstatSync(root, { throwIfNoEntry: false });
+    if (!rootStat) return;
+    assertPrivateDirectory(root, platform);
+    // Sweep any leftover detached directories from an interrupted prior removal.
+    for (const entry of readdirSync(root)) {
+      if (entry.startsWith(`.removing-${name}-`)) {
+        rmSync(join(root, entry), { recursive: true, force: true });
+      }
+    }
+    const dir = join(root, name);
+    assertIsolatedFromDefaultClaudeHome(dir, options);
+    const stat = lstatSync(dir, { throwIfNoEntry: false });
+    if (!stat) {
+      // Still clean stale metadata if directory is gone.
+      const settings = readClaudeCliSettings(configDir);
+      if (settings.selected === name || Object.prototype.hasOwnProperty.call(settings.profiles, name)) {
+        const profiles = { ...settings.profiles };
+        delete profiles[name];
+        writeClaudeCliSettingsAtomic({
+          ...settings,
+          selected: settings.selected === name ? DEFAULT_CLAUDE_CLI_PROFILE_NAME : settings.selected,
+          profiles,
+        }, configDir);
+      }
+      return;
+    }
+    assertPrivateDirectory(dir, platform);
+    const retired = join(root, `.removing-${name}-${randomUUID().slice(0, 8)}`);
+    const settings = readClaudeCliSettings(configDir);
+    const wasSelected = settings.selected === name;
+    const profiles = { ...settings.profiles };
+    delete profiles[name];
+    writeClaudeCliSettingsAtomic({
+      ...settings,
+      selected: wasSelected ? DEFAULT_CLAUDE_CLI_PROFILE_NAME : settings.selected,
+      profiles,
+    }, configDir);
+    try {
+      renameSync(dir, retired);
+    } catch (error) {
+      // Always restore settings on failed rename so neither selection nor sibling metadata is lost.
+      writeClaudeCliSettingsAtomic(settings, configDir);
+      throw error;
+    }
+    rmSync(retired, { recursive: true, force: true });
+  }, configDir);
+}
+
+/** Select `"default"` or an existing validated named profile. */
+export function selectClaudeCliProfile(
+  name: string,
+  options: ClaudeCliProfileStoreOptions = {},
+): ClaudeCliSettings {
+  const configDir = options.configDir ?? getConfigDir();
+  const platform = options.platform ?? process.platform;
+  const root = resolveRootPath(options);
+  return withConfigMutationLockSync(() => {
+    if (name !== DEFAULT_CLAUDE_CLI_PROFILE_NAME) {
+      if (!validClaudeCliProfileName(name)) {
+        throw new Error("Invalid Claude Code (SDK) profile name.");
+      }
+      const existing = existingProfileSlugs(root, platform);
+      if (!existing.has(name)) {
+        throw new Error(`Unknown Claude Code (SDK) profile: ${name}`);
+      }
+    }
+    const current = readClaudeCliSettings(configDir);
+    const next: ClaudeCliSettings = { ...current, selected: name };
+    writeClaudeCliSettingsAtomic(next, configDir);
+    return next;
+  }, configDir);
+}
+
+function buildDefaultProfile(
+  settings: ClaudeCliSettings,
+  options: ClaudeCliProfileStoreOptions,
+): ClaudeCliAccountProfile {
+  const configDir = options.configDir ?? getConfigDir();
+  const platform = options.platform ?? process.platform;
+  const envDir = options.hostClaudeConfigDir?.trim() || process.env.CLAUDE_CONFIG_DIR?.trim();
+  const localDir = envDir || (options.defaultClaudeHome ? resolve(options.defaultClaudeHome) : undefined);
+  const localIdentity = localDir && !isTestHomeGuardArmed()
+    ? readClaudeProfileLocalIdentity(localDir, platform)
+    : options.defaultClaudeHome
+      ? readClaudeProfileLocalIdentity(resolve(options.defaultClaudeHome), platform)
+      : {};
+  const saved = settings.profiles[DEFAULT_CLAUDE_CLI_PROFILE_NAME] ?? {};
+  const identity: ClaudeCliProfileIdentity = {
+    email: localIdentity.email ?? saved.email,
+    organizationName: localIdentity.organizationName ?? saved.organizationName,
+    subscriptionTier: localIdentity.subscriptionTier ?? saved.subscriptionTier,
+    accountUuid: localIdentity.accountUuid ?? saved.accountUuid,
+  };
+  const hasLocalCredentials = Boolean(
+    localDir
+    && lstatSync(join(localDir, ".credentials.json"), { throwIfNoEntry: false })?.isFile(),
+  );
+  return {
+    name: DEFAULT_CLAUDE_CLI_PROFILE_NAME,
+    isDefault: true,
+    ...(envDir ? { configDir: envDir } : {}),
+    authority: JSON.stringify(["claude-cli", configDir, DEFAULT_CLAUDE_CLI_PROFILE_NAME, envDir ?? ""]),
+    ...(saved.label ? { label: saved.label } : {}),
+    identity,
+    displayLabel: formatClaudeProfileDisplayLabel(DEFAULT_CLAUDE_CLI_PROFILE_NAME, identity, saved.label),
+    hasLocalCredentials,
+  };
+}
+
+function buildNamedProfile(
+  name: string,
+  root: string,
+  settings: ClaudeCliSettings,
+  options: ClaudeCliProfileStoreOptions,
+): ClaudeCliAccountProfile | undefined {
+  const configDir = options.configDir ?? getConfigDir();
+  const platform = options.platform ?? process.platform;
+  if (!validClaudeCliProfileName(name)) return undefined;
+  const dir = join(root, name);
+  if (!isPrivateDirectory(dir, platform)) return undefined;
+  const stat = lstatSync(dir, { bigint: true });
+  const localIdentity = readClaudeProfileLocalIdentity(dir, platform);
+  const saved = settings.profiles[name] ?? {};
+  const identity: ClaudeCliProfileIdentity = {
+    email: localIdentity.email ?? saved.email,
+    organizationName: localIdentity.organizationName ?? saved.organizationName,
+    subscriptionTier: localIdentity.subscriptionTier ?? saved.subscriptionTier,
+    accountUuid: localIdentity.accountUuid ?? saved.accountUuid,
+  };
+  const credRead = readNamedProfileCredentialsFile(dir, platform);
+  if (credRead?.subscriptionTier && !identity.subscriptionTier) {
+    identity.subscriptionTier = credRead.subscriptionTier;
+  }
+  return {
+    name,
+    isDefault: false,
+    configDir: dir,
+    authority: JSON.stringify([
+      "claude-cli",
+      configDir,
+      name,
+      String(stat.dev),
+      String(stat.ino),
+      String(stat.birthtimeNs),
+    ]),
+    ...(saved.label ? { label: saved.label } : {}),
+    identity,
+    displayLabel: formatClaudeProfileDisplayLabel(name, identity, saved.label),
+    hasLocalCredentials: credRead !== null,
+  };
+}
+
+/** List `"default"` followed by every valid private named profile in sorted slug order. */
+export function listClaudeCliProfiles(options: ClaudeCliProfileStoreOptions = {}): ClaudeCliAccountProfile[] {
+  const configDir = options.configDir ?? getConfigDir();
+  const platform = options.platform ?? process.platform;
+  const root = resolveRootPath(options);
+  const settings = readClaudeCliSettings(configDir);
+  const profiles: ClaudeCliAccountProfile[] = [buildDefaultProfile(settings, options)];
+  const rootStat = lstatSync(root, { throwIfNoEntry: false });
+  if (!rootStat) return profiles;
+  if (!isPrivateDirectory(root, platform)) return profiles;
+  const names = [...existingProfileSlugs(root, platform)].sort();
+  for (const name of names) {
+    const built = buildNamedProfile(name, root, settings, options);
+    if (built) profiles.push(built);
+  }
+  return profiles;
+}
+
+/** Resolve one profile (`"default"` or a valid named slug). */
+export function resolveClaudeCliProfile(
+  name: string,
+  options: ClaudeCliProfileStoreOptions = {},
+): ClaudeCliAccountProfile | undefined {
+  const configDir = options.configDir ?? getConfigDir();
+  const settings = readClaudeCliSettings(configDir);
+  if (name === DEFAULT_CLAUDE_CLI_PROFILE_NAME) {
+    return buildDefaultProfile(settings, options);
+  }
+  if (!validClaudeCliProfileName(name)) return undefined;
+  const root = resolveRootPath(options);
+  if (!isPrivateDirectory(root, options.platform ?? process.platform)) return undefined;
+  return buildNamedProfile(name, root, settings, options);
+}
+
+/** Resolve the currently selected profile, falling back cleanly to `"default"` if removed. */
+export function selectedClaudeCliProfile(options: ClaudeCliProfileStoreOptions = {}): ClaudeCliAccountProfile {
+  const configDir = options.configDir ?? getConfigDir();
+  const settings = readClaudeCliSettings(configDir);
+  return resolveClaudeCliProfile(settings.selected, options) ?? buildDefaultProfile(settings, options);
+}

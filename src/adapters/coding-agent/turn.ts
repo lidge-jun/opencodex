@@ -120,6 +120,8 @@ export interface CodingAgentTurnInput {
   emit: (event: AdapterEvent) => void;
   /** Observes accepted CLI result/stderr failures, before client-side error decoration. */
   onCliOutputError?: (message: string, rateLimitResetAt?: number) => void;
+  /** Observes in-band `rate_limit_event` frames emitted by the CLI during a stateless turn. */
+  onRateLimitEvent?: (frame: Record<string, unknown>) => void;
   /** Family-specific headless argument builder (tools disabled, model, reasoning, system prompt). */
   buildArgs: (profile: CodingAgentProviderProfile, parsed: OcxParsedRequest, provider: OcxProviderConfig) => string[];
   /** Family-specific scoped env builder (credential + region switch on top of baseScopedEnv). */
@@ -531,6 +533,9 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
       let initValidated = false;
       for await (const message of readJsonLines(stdout)) {
         if (incoming.abortSignal?.aborted) break;
+        if (message.type === "rate_limit_event") {
+          try { input.onRateLimitEvent?.(message); } catch { /* observer errors must not break the stream */ }
+        }
         if (toolBridge) {
           const initError = toolBridgeInitError(message, toolBridge.serverName);
           if (initError) {
