@@ -307,6 +307,7 @@ fn open_authenticated_upstream_with(
     if probe_only {
         preflight.push_str(&format!("{LINK_RELAY_PROBE_HEADER}: 1\r\n"));
     }
+    crate::acp_quota::append_preflight(&mut preflight, creds, &challenge.nonce);
     preflight.push_str("\r\n");
     // With a whole-request deadline every write call gets only the time left; without one, as before.
     match limits.deadline {
@@ -741,6 +742,7 @@ fn serve_foreground_inner(
 
     let parity_shared = Arc::clone(&shared);
     let parity_handle = thread::spawn(move || run_parity_loop(parity_shared));
+    let acp_quota = crate::acp_quota::start_collector(&shared.paths.opencodex_home);
     let sem = Arc::new((Mutex::new(0usize), Condvar::new()));
     let control_active = Arc::new(AtomicUsize::new(0));
 
@@ -798,6 +800,7 @@ fn serve_foreground_inner(
     }
 
     shared.signal_shutdown();
+    acp_quota.stop();
     // Link WebSocket sockets close (1001, best effort) and are shut down within the close bound.
     crate::link_ws::stop_all();
     let _ = parity_handle.join();
@@ -1314,7 +1317,10 @@ fn relay_data_request(
                 br#"{"error":"link relay authentication failed","code":"link_relay_auth_failed"}"#,
             );
         }
-        Err(_) => {
+        Err(err) => {
+            if crate::acp_fallback::try_err(&err, client_writer, req, &req_body, &shared.paths)? {
+                return Ok(());
+            }
             return write_json_response(
                 client_writer,
                 503,
