@@ -7,7 +7,8 @@ import {
   rethrowManagementBodyTooLarge,
 } from "../server/management/body";
 import { NativeProfileManager } from "./native-profile-manager";
-import { NativeProfileError } from "./native-profile-types";
+import { NativeProfileError, type NativeProfilePublic } from "./native-profile-types";
+import { accountDisplayLabel, emailMaskingEnabled } from "../lib/privacy";
 import {
   blockNativeMainRecovery,
   completeNativeMainRecovery,
@@ -57,6 +58,32 @@ async function body(req: Request): Promise<Record<string, unknown>> {
     rethrowManagementBodyTooLarge(error);
     throw new NativeProfileError("INVALID_REQUEST", "A JSON object body is required.", 400);
   }
+}
+
+function projectProfile(profile: NativeProfilePublic, mask: boolean): NativeProfilePublic {
+  const { email: stored, ...rest } = profile;
+  const email = accountDisplayLabel(stored, mask);
+  return { ...rest, ...(email ? { email } : {}) };
+}
+
+/** Every profile leaves the manager through here, so its address follows the operator's `privacy.maskEmails` decision. */
+function profileResponse(
+  result: { profile?: NativeProfilePublic; activeProfile?: unknown; profiles?: NativeProfilePublic[] }, req: Request, config: OcxConfig,
+): Response {
+  const mask = emailMaskingEnabled(config);
+  const { profile, activeProfile, profiles } = result;
+  return jsonResponse({
+    ...result,
+    ...(profile ? { profile: projectProfile(profile, mask) } : {}),
+    ...(activeProfile ? { activeProfile: projectProfile(activeProfile as NativeProfilePublic, mask) } : {}),
+    ...(profiles ? { profiles: profiles.map(row => projectProfile(row, mask)) } : {}),
+  }, 200, req, config);
+}
+
+/** An omitted label asks the manager for the next free one. */
+function optionalLabel(input: Record<string, unknown>): string | undefined {
+  if (input.label === undefined || typeof input.label === "string") return input.label;
+  throw new NativeProfileError("INVALID_REQUEST", "A profile label must be text.", 400);
 }
 
 async function withMainRequestDrain<T>(deps: NativeProfileApiDeps, operation: () => Promise<T>): Promise<T> {
@@ -157,7 +184,7 @@ export async function handleNativeProfileAPI(
   try {
     const manager = deps.manager ?? new NativeProfileManager();
     if (url.pathname === "/api/native-main-profiles" && req.method === "GET") {
-      return jsonResponse(await manager.list(), 200, req, config);
+      return profileResponse(await manager.list(), req, config);
     }
     if (url.pathname === "/api/native-main-profiles/doctor" && req.method === "GET") {
       try {
@@ -177,12 +204,9 @@ export async function handleNativeProfileAPI(
     }
     if (url.pathname === "/api/native-main-profiles/register" && req.method === "POST") {
       const input = await body(req);
-      if (typeof input.label !== "string") throw new NativeProfileError("INVALID_REQUEST", "A profile label is required.", 400);
-      return jsonResponse(await withNativeMainApiOperation(
-        manager,
-        () => manager.register(input.label as string),
-        { mode: "shared" },
-      ), 200, req, config);
+      const label = optionalLabel(input);
+      const registered = await withNativeMainApiOperation(manager, () => manager.register(label), { mode: "shared" });
+      return profileResponse(registered, req, config);
     }
     if (url.pathname === "/api/native-main-profiles/stage" && req.method === "POST") {
       return jsonResponse(await withNativeMainApiOperation(
@@ -203,14 +227,16 @@ export async function handleNativeProfileAPI(
     }
     if (url.pathname === "/api/native-main-profiles/stage/finish" && req.method === "POST") {
       const input = await body(req);
-      if (typeof input.stageId !== "string" || typeof input.writerToken !== "string" || typeof input.label !== "string") {
-        throw new NativeProfileError("INVALID_REQUEST", "A staging identifier, writer token, and profile label are required.", 400);
+      if (typeof input.stageId !== "string" || typeof input.writerToken !== "string") {
+        throw new NativeProfileError("INVALID_REQUEST", "A staging identifier and writer token are required.", 400);
       }
-      return jsonResponse(await withNativeMainApiOperation(
+      const label = optionalLabel(input);
+      const added = await withNativeMainApiOperation(
         manager,
-        () => manager.finishStage(input.stageId as string, input.writerToken as string, input.label as string),
+        () => manager.finishStage(input.stageId as string, input.writerToken as string, label),
         { mode: "shared" },
-      ), 200, req, config);
+      );
+      return profileResponse(added, req, config);
     }
     if (url.pathname === "/api/native-main-profiles/stage/cancel" && req.method === "POST") {
       const input = await body(req);
@@ -235,12 +261,7 @@ export async function handleNativeProfileAPI(
           { mode: "exclusive", waitMs: deps.drainTimeoutMs ?? 10_000 },
         ),
       ));
-      return jsonResponse(
-        switched,
-        200,
-        req,
-        config,
-      );
+      return profileResponse(switched, req, config);
     }
     if (url.pathname === "/api/native-main-profiles/recover" && req.method === "POST") {
       const input = await body(req);

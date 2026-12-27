@@ -947,6 +947,20 @@ during the import, a row in it could not be read, or the import failed. It also 
 whose budget write failed before a restart was missing from `usage.jsonl` when it was read back.
 Earlier consumption may be missing from `used`.
 
+#### Claude Code accounts
+
+These routes manage the account pool of the `claude-cli` provider. See
+[Several Claude accounts](/guides/api-key-catalog/#several-claude-accounts) for how the pool behaves.
+They answer only requests made on the machine that runs OpenCodex. Others get 403 `local_only`.
+
+| Method and path | Purpose | Notable errors |
+| --- | --- | --- |
+| `GET /api/claude-cli/accounts` | List profiles with identity, last recorded quota and cooldowns, plus the selected account and pool settings | — |
+| `POST /api/claude-cli/accounts` | Run one `action`: `add` (optional `name`, `label`; answers 201 with `created` and `loginCommand`), `select`, `delete`, `refresh-quota` or `settings` | 400 `invalid_request`; 404 `unknown_profile`; 409 `profile_exists`, `profile_in_use`, `profile_pinned`, `keychain_cleanup_failed` |
+| `DELETE /api/claude-cli/accounts?name=...` | Remove a named profile with its sign-in. The `default` profile cannot be removed | 400 `invalid_request`; 409 `profile_in_use`, `profile_pinned`, `keychain_cleanup_failed` |
+| `PUT /api/claude-cli/accounts/settings` | Update `strategy`, `delegationMode`, `autoQuotaProbe` or `profileLabels` (a map of profile name to label, or `null` to clear one) | 400 `invalid_strategy`, `invalid_delegation_mode`, `invalid_auto_quota_probe`, `invalid_profile_labels`, `invalid_profile_name`; 409 `profile_in_use` |
+| `POST /api/claude-cli/accounts/refresh-quota` | Read identity and quota for one `name`, or for every profile without one. Sends no model request | 404 `unknown_profile` |
+
 ### Protocol paths
 
 | Method and path | Purpose | Notable errors |

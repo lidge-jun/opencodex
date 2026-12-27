@@ -1,0 +1,139 @@
+/**
+ * Settle a change whose process died before it finished.
+ *
+ * The client file is replaced in one step, so it holds the old text, the new text, or what somebody wrote since. The
+ * only open question is whether our change reached it, and the answer decides what the bookkeeping has to say. The
+ * client file itself is never written here, so no edit can be lost.
+ *
+ * The caller holds the writer lock of the client file: no writer that uses the lock is inside the change.
+ *
+ * Contract and decision table: structure/clients/integration-recovery.md.
+ */
+import { lstatSync, readdirSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import type { ConfigFormat } from "../clients/config-export";
+import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
+import { PARSE_FAILED, loadTarget, parseConfig, type IntegrationIO } from "./config-io";
+import type { PendingOperation } from "./journal";
+import { AmbiguousSelectorError, InvalidSelectorError, readPath } from "./merge";
+import { semanticContribution, type OwnershipRecord } from "./ownership";
+import type { IntegrationStateStore } from "./store";
+
+export interface PendingRecovery {
+  operation: PendingOperation;
+  io: IntegrationIO;
+  store: IntegrationStateStore;
+  /** How to read the client file, for the case that somebody edited it since. */
+  format: ConfigFormat;
+  jsonc?: boolean;
+}
+
+/** Whether the change reached the client file. Null when the file proves neither. */
+type Landed = boolean | null;
+
+function sameRecord(left: OwnershipRecord | null, right: OwnershipRecord | null): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+/** The values at the managed paths, comparable as text, and which of the paths exist. Null when unreadable. */
+function managedValues(
+  { operation, format, jsonc }: PendingRecovery,
+  text: string | null,
+): { values: string; present: string } | null {
+  const paths = [operation.record, operation.priorRecord].flatMap(record => record?.fragmentPaths ?? []);
+  const parsed = parseConfig(text, format, jsonc ? { jsonc: true } : undefined);
+  if (paths.length === 0 || parsed === PARSE_FAILED) return null;
+  try {
+    // Wrapped, so an absent value stays different from a null one.
+    const fragments = paths.map(path => ({ path, value: [readPath(parsed, path)].filter(value => value !== undefined) }));
+    return {
+      values: semanticContribution({ clientId: operation.entry.clientId, fragments }),
+      present: fragments.map(({ value }) => value.length).join(),
+    };
+  } catch (error) {
+    if (error instanceof AmbiguousSelectorError || error instanceof InvalidSelectorError) return null;
+    throw error;
+  }
+}
+
+function hasLanded(recovery: PendingRecovery, current: string | null): Landed {
+  const { before, nextText } = recovery.operation;
+  if (current === nextText) return true;
+  if (current === before) return false;
+  const [now, old, wanted] = [current, before, nextText].map(text => managedValues(recovery, text));
+  if (!now || !old || !wanted) return null;
+  // Somebody edited the file since. Our own values tell first, then whether our block is there at all.
+  for (const aspect of ["values", "present"] as const) {
+    if (old[aspect] === wanted[aspect]) continue;
+    if (now[aspect] === wanted[aspect]) return true;
+    if (now[aspect] === old[aspect]) return false;
+  }
+  return null;
+}
+
+/**
+ * Remove the temporary files the dead process left beside the client file.
+ *
+ * A temporary file is a copy of the client file with everything in it. The name carries the writer's PID, and the bytes
+ * are the beginning of a text of this very change, so another program's file never matches.
+ */
+function removeTemporaryFiles({ operation }: PendingRecovery): void {
+  const { entry: { configPath }, pid, before, nextText } = operation;
+  const directory = dirname(configPath);
+  const prefix = `${basename(configPath)}.ocx.${pid}.`;
+  const texts = [before, nextText].filter(text => text !== null).map(text => Buffer.from(text, "utf8"));
+  const longest = Math.max(0, ...texts.map(text => text.length));
+  let names: string[];
+  try {
+    names = readdirSync(directory).filter(name => name.startsWith(prefix) && name.endsWith(".tmp"));
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const path = join(directory, name);
+    try {
+      const stats = lstatSync(path);
+      if (!stats.isFile() || stats.size > longest) continue;
+      const bytes = readBoundedRegularFileSync(path, longest);
+      if (texts.some(text => text.subarray(0, bytes.length).equals(bytes))) rmSync(path, { force: true });
+    } catch (error) {
+      console.warn(`[integrations] could not remove ${path}, a leftover copy of the client file: ${String(error)}`);
+    }
+  }
+}
+
+/** Settle one interrupted change, or throw and leave its pending file for the next attempt. */
+export function settlePendingOperation(recovery: PendingRecovery): void {
+  const { operation: { entry, record, priorRecord }, io, store } = recovery;
+  const { clientId, configPath, opId } = entry;
+  /*
+   * The row is the commit point: with it, only the pending file was left to remove. After a later operation of this
+   * client the file and its ownership are that operation's result, or what the user made of it. Both cases leave
+   * ownership alone. Missing it costs a question, while claiming it wrongly lets a disable delete the user's own block.
+   */
+  if (!store.hasOperationRow(opId) && !store.mayHaveLaterOperation(recovery.operation)) {
+    const target = loadTarget(io, configPath);
+    if (!target.ok) throw new Error(`${configPath} cannot be read`);
+    const stored = store.readRecordsStrict()[clientId] ?? null;
+    const ownsNew = sameRecord(stored, record);
+    const ownsOld = sameRecord(stored, priorRecord);
+    // Any other record was written by an operation whose row did not reach history.
+    if (stored === null || ownsNew || ownsOld) {
+      // Ownership is only written after the client file, so finding it there answers what the file cannot.
+      const landed = hasLanded(recovery, target.before) ?? (ownsNew && !ownsOld ? true : null);
+      const wanted = landed === null ? stored : landed ? record : priorRecord;
+      if (!sameRecord(stored, wanted)) {
+        if (wanted) io.putRecord(wanted);
+        else io.dropRecord(clientId);
+      }
+      if (landed === false) {
+        // An unused backup that cannot be removed now is collected with the next change.
+        try { store.discardUncommittedSnapshot(clientId, opId); } catch { /* see above */ }
+      } else {
+        io.appendJournal(entry);
+      }
+    }
+  }
+  removeTemporaryFiles(recovery);
+  store.endPendingOperation(entry);
+}

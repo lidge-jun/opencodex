@@ -128,12 +128,13 @@ recorded. Model discovery and the provider
 quota row keep using the selected account.
 
 `GET /api/antigravity-acp/accounts` adds `strategy`, the accounts in `current` use and each account's `cooldownUntil`.
+`ocx account agy status` prints this report, including an open or unfinished sign-in.
 
 ## Signing in again
 
 An existing account signs in again under its own label, so its place in the pool, its selection and its CLI data stay.
 `src/adapters/agy-acp/relogin.ts` owns the steps, `ocx account agy login <name|default>` runs them and the dashboard opens that
-command in Terminal:
+command in Terminal. The command exits 4 for an account that does not exist and 5 while another sign-in for it is open:
 
 - A named account signs in to a new private directory with `agy acp --login`. Only a complete sign-in moves its credential
   file over the old one, so a sign-in that is closed, cancelled or fails changes nothing. OpenCodex never reads the file. The

@@ -143,7 +143,7 @@ to SQLite ownership; the tolerant root-string helper used by injection and catal
 
 > Decision record: [ADR-0007](decisions/ADR-0007-codex-home.md)
 
-Native-main profile ownership is bound to the real `CODEX_HOME`, not to an OpenCodex instance. Native profile switches transact only auth state; they do not write or journal `installation_id`. [Pool wire identity](providers/codex-installation-identity.md) lives in the OpenCodex home.
+Native-main profile ownership is bound to the real `CODEX_HOME`, not to an OpenCodex instance. Native profile switches transact only auth state; they do not write or journal `installation_id`. [Pool wire identity](providers/codex-installation-identity.md) lives in the OpenCodex home. Profile labels are optional: under the profile lock `src/codex/native-profile-manager.ts` names an unlabelled profile `account-N`, and registering again without a label keeps the current one. Login addresses stay inside the encrypted envelopes. Listing decrypts them for display, drops one whose identity does not match the vault row, and `src/codex/native-profile-api.ts` applies `privacy.maskEmails` before any response. An unavailable OS keyring omits addresses and does not fail the list.
 Its encrypted vault, transaction journal, recovery marker, and referenced quarantine files live in
 the owner-only `.opencodex-native-main-profiles` directory. The unchanged
 `.opencodex-native-profile.lock.sqlite` beside that directory serializes every process sharing the

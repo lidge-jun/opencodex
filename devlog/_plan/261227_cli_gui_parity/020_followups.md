@@ -11,8 +11,7 @@ None. Every field the dashboard sends to `PUT /api/settings` and `PATCH /api/pro
 
 ## Routes
 
+None. Every route this list held has a command. A route that gets none yet has a row here in this form, and its registry entry names this page.
+
 | Route | What a command would do | Since |
 |---|---|---|
-| `GET /api/codex-auth/quota` | Print the raw stored quota snapshot | 2026-12-27 |
-| `PUT /api/codex-auth/failover` | Set the failover threshold on the running proxy. `ocx config set upstreamFailoverThreshold` edits the local file | 2026-12-27 |
-| `GET /api/antigravity-acp/accounts` | Show quota, strategy, accounts in use and cooldowns | 2026-12-27 |

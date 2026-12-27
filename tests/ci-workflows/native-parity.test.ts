@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { cleanChildEnv } from "../../native/ocx-e2e/verifier/engine-runner";
+import { buildIsolatedEnv, type IsolatedHomes } from "../../native/ocx-e2e/drive/guards";
 import { runNegativeControls } from "../../native/ocx-e2e/verifier/negative-controls";
 import { M1_SCENARIOS } from "../../native/ocx-e2e/verifier/types";
 import { CONTROLS, SCENARIOS, checkComparison, checkControls, type Expected } from "../../scripts/ci/native-parity";
@@ -125,7 +125,8 @@ test("the harness starts its children without the user's service manager or a tr
   const before = names.map(name => process.env[name]);
   try {
     for (const name of names) process.env[name] = "/fixture/" + name;
-    const env = cleanChildEnv({ HOME: "/fixture/home" });
+    const homes: IsolatedHomes = { root: "/fixture", home: "/fixture/home", ocxHome: "/fixture/ocx", codexHome: "/fixture/codex", tmp: "/fixture/tmp", bin: "/fixture/bin" };
+    const env = buildIsolatedEnv(homes);
     expect(names.filter(name => name in env)).toEqual([]);
     expect(env.HOME).toBe("/fixture/home");
     // A child that outlives its engine must not write a cache into the home that is being removed.
@@ -276,8 +277,18 @@ describe("the script with a stand-in harness", () => {
   });
 
   test("wrong arguments run nothing", () => {
-    for (const args of [[], ["--rust-bin"], ["ocx-host"], ["--rust-bin", "a", "--cases", "R01"]]) {
+    for (const args of [[], ["--rust-bin"], ["ocx-host"], ["--rust-bin", "a", "--cases", "R01"], ["--rust-bin", "a", "--allow-open-egress", "R01"]]) {
       expect(script("", args), args.join(" ")).toMatchObject({ code: 2, summary: "" });
     }
+  });
+
+  test("only the flag lets the harness run with the public network in reach", () => {
+    const programs = (args: string[]) => {
+      const { code, output } = script("", ["--rust-bin", "ocx-host", ...args]);
+      expect(code, output).toBe(0);
+      return output.split("\n").filter(line => line.startsWith("::group::") && line.includes("--allow-open-egress")).map(line => line.slice("::group::".length).split(" ")[0]);
+    };
+    expect(programs([])).toEqual([]);
+    expect(programs(["--allow-open-egress"])).toEqual(["verifier/self-check.ts", "verifier/run-m1.ts", "verifier/run-m1.ts"]);
   });
 });

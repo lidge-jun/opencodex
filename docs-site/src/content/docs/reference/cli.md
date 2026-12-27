@@ -239,7 +239,7 @@ Many management commands share these mappings; other CLI families retain their o
 | Code | Cause |
 |---|---|
 | 0 | success |
-| 2 | local usage refusal in management handlers; also unsupported `doctor --json` |
+| 2 | local usage refusal in management handlers and in every `ocx account` subcommand; also unsupported `doctor --json` |
 | 64 | invalid arguments to `capabilities`, `ready`, or `resolve`, before their discovery/request work |
 | 4 | HTTP 404 — the named account, provider, key, or route does not exist |
 | 5 | HTTP 409 — conflict; a lock is held or state changed underneath |

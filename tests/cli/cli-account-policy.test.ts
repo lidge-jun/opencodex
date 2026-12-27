@@ -125,7 +125,9 @@ describe("account policy argument and identity boundaries", () => {
   ];
   test.each(invalid)("refuses invalid %s operands before discovery %j", async (sub, args) => {
     const f = fixture(); expect(await policy(sub, args, f.deps)).toBe(2);
-    expect(f.probes()).toBe(0); expect(f.calls).toHaveLength(0); expect(stdout.mock.calls).toHaveLength(0);
+    expect(f.probes()).toBe(0); expect(f.calls).toHaveLength(0);
+    if (args.includes("--json")) expect(result()).toMatchObject({ ok: false, code: "invalid_arguments" });
+    else expect(stdout.mock.calls).toHaveLength(0);
   });
   for (const accounts of [null, {}, [null], [{ id: "__proto__" }], [{ id: "a", alias: 7 }], [{ id: "a" }, { id: "a" }], [{ id: "bad/id" }]]) {
     test(`rejects malformed whole roster ${JSON.stringify(accounts)}`, async () => {

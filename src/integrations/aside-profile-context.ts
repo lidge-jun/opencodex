@@ -94,7 +94,8 @@ function storeGuard(anchor: string, target: string): () => void {
       path = join(path, part);
       if (!inspect(path, true)) return;
     }
-    for (const name of ["records.json", "journal.jsonl", "maintenance.json"]) inspect(join(root, name), false);
+    const pending = readdirSync(root).filter(name => name.startsWith("pending-aside-") && name.endsWith(".json"));
+    for (const name of ["records.json", "journal.jsonl", "maintenance.json", ...pending]) inspect(join(root, name), false);
     const snapshots = join(root, "snapshots");
     if (!inspect(snapshots, true)) return;
     const aside = join(snapshots, "aside");
