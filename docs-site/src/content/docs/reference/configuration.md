@@ -32,7 +32,11 @@ listed by name in a console warning and kept in the file when you change somethi
 whole number above 9007199254740991 can be rounded by that save. Some blocks that contain an unknown
 setting, such as `metricsExport`, read as unset until you update, and changing such a block is refused.
 The same applies to `protocols`, which falls back to its defaults.
-Other blocks stay in use, and changing them keeps the unknown setting.
+Other blocks stay in use, and changing them keeps the unknown setting, with two exceptions.
+Records that the server maintains are replaced as a whole when they change, including unknown settings in
+them. These are an account's pause state, its quota holds, and a provider's initial model selection.
+In a list of objects such as `apiKeys`, edits are refused while an entry with an unknown setting has no
+unique `id`. Lists of plain names and entries with unique ids are not affected.
 A Codex account whose `egress` contains one sends nothing until you update or remove that field.
 The telemetry choice is an exception: if this version cannot read it, the next save removes it.
 To replace a top-level block that reads as unset, first remove it with `ocx config unset <name>`.

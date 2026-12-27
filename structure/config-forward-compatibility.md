@@ -46,6 +46,11 @@ key list, from `.strict()`, from zod's default strip mode, or from a hand-writte
   save. `src/config/live-undo.ts` goes back to what the file has if that was saved since the baseline, and to the baseline
   otherwise, because some writers save a setting without moving the baseline. Edits that were unsaved
   before the request stay. A proxied request that changes a selection in memory meanwhile calls `keepUnsavedEdits`.
+- **Other stores.** The boundary only undoes config edits. So a handler that also writes elsewhere checks the
+  version after its last wait and before that write, as `runLogin` does inside the credential store's own lock,
+  or saves the config first, as `commitAccountPause` does before it releases threads and picks a fallback. A pause also checks
+  before it marks the account, because that ends a retained main login. A keychain move that is
+  refused puts back an entry only while it still holds what the move wrote, since another home can share it.
 - **Server state.** `codexAccountPauseState`, `codexQuotaActivationHolds` and a provider's
   `initialModelSelection` are written by the server itself. Untouched, they keep their unknown fields. A
   changed row replaces the old one as a whole, because those fields described the old state. The rows of

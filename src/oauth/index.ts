@@ -1110,17 +1110,17 @@ export async function runLogin(
     && getAccountSet("kiro")?.accounts.some(a => a.id === opts.reauthAccountId && a.loginOrigin === "kiro-device")) {
     throw new Error("Native Kiro device accounts cannot be reauthenticated with kiro-cli; remove and re-add the account.");
   }
-  // Checked before the sign-in and again before the credential is stored, because the provider row it
-  // needs is saved only after that.
+  // Checked before the sign-in, after it, and once more when the credential store is about to write, because
+  // the provider row the credential needs is saved only after that and the store can make a login wait.
   const assertRowSavable = () => { if (provider !== "chatgpt") assertPersistedConfigNotNewer(); };
+  const assertStorable = () => { deps.assertCurrentOwner?.(); assertRowSavable(); };
   assertRowSavable();
   const rawCred = await def.login(ctrl, opts, loginProviderConfig);
   const cred: OAuthCredentials = rawCred.source ? rawCred : { ...rawCred, source: "oauth" };
   if (isAnthropicOAuthInstance(provider)) assertAnthropicCredentialSource(provider, cred);
   const settleKiroTransaction = deps.settleKiroLoginTransaction ?? settleKiroLoginTransaction;
   try {
-    deps.assertCurrentOwner?.();
-    assertRowSavable();
+    assertStorable();
     // Validate the provider row before credential persistence. A namespace claimed during the
     // credential write is handled again below before the latest row is re-upserted.
     if (provider !== "chatgpt") {
@@ -1133,7 +1133,7 @@ export async function runLogin(
         await observeAnthropicSlotOrganizations(getAccountSet(provider)?.accounts ?? [], cred, opts.reauthAccountId)) : undefined;
       const reauthCred = withMergedOAuthLabels(cred, existing);
       const written = await (deps.saveAccountCredential ?? saveAccountCredential)(provider, opts.reauthAccountId, reauthCred, {
-        assertBeforePersist: deps.assertCurrentOwner,
+        assertBeforePersist: assertStorable,
         assertAccounts,
         rotateLoginId: true,
         clearAutomaticPause: true,
@@ -1143,7 +1143,7 @@ export async function runLogin(
     } else {
       const saveOptions = {
         preserveIdentityless: opts?.forceLogin === true || (provider === "anthropic" && cred.source === "local-cli"),
-        assertBeforePersist: deps.assertCurrentOwner,
+        assertBeforePersist: assertStorable,
       };
       if (shouldRollbackKiroAccounts && !deps.saveCredential) {
         kiroCredentialWrite = await (deps.saveCredentialWithReceipt ?? saveCredentialWithReceipt)(

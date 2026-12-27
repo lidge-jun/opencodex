@@ -181,7 +181,7 @@ export async function handleClaudeRemoteRoutes(ctx: ManagementContext): Promise<
     catch (error) {
       if (!shouldProvision || !isConfigWriteRefusal(error)) throw error;
       return jsonResponse({ ok: false, code: error.code, provisioned: true,
-        error: `${error.message} The remote host ${body.host} was already set up, but it was not saved here and has no tunnel.` }, 409, ctx.req, ctx.config);
+        error: `${error.message} The remote host ${body.host} was already set up, but it was not saved here and no new tunnel was started.` }, 409, ctx.req, ctx.config);
     }
     if (outcome.status === "unavailable") {
       return jsonResponse({ ok: false, error: "Could not persist remote host configuration." }, 500, ctx.req, ctx.config);

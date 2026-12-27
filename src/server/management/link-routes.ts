@@ -1,4 +1,5 @@
 import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { randomBytes } from "node:crypto";
 import { isRouteClientId, ROUTE_CLIENT_IDS } from "../../link/route-intent";
 import { seedRouteDeviceClients, reconcileHomeRouteDevices } from "../../routing/home-route-intent";
@@ -93,7 +94,10 @@ async function issue(ctx: ManagementContext): Promise<Response> {
   if (selection !== undefined && (!Array.isArray(selection) || selection.length === 0 || selection.length > ROUTE_CLIENT_IDS.length || !selection.every(isRouteClientId) || new Set(selection).size !== selection.length)) return fail("invalid_body", "selectedClients must contain unique supported clients", 400);
   let issued: IssuedApiKey;
   try { issued = issueKey(ctx, `link:${body.alias}`); }
-  catch { return fail("key_issue_failed", "The link key could not be issued.", 503); }
+  catch (error) {
+    if (isConfigWriteRefusal(error)) throw error;
+    return fail("key_issue_failed", "The link key could not be issued.", 503);
+  }
   const id = newLinkId();
   const state = stateFor(ctx);
   if (!state) {
@@ -128,8 +132,9 @@ async function issue(ctx: ManagementContext): Promise<Response> {
     const boundStore = readStoreFor(ctx);
     if (!port(boundStore.listenerPort)) throw new Error("link listener did not bind");
     return Response.json({ linkId: id, apiKeyId: issued.id, key: issued.key, listenerPort: boundStore.listenerPort });
-  } catch {
+  } catch (error) {
     const compensation = await compensateNewLink(ctx, state, record);
+    if (!compensation && isConfigWriteRefusal(error)) throw error;
     return compensation ?? fail(failureCode, failureCode === "listener_unavailable" ? "The link listener is unavailable." : "The link could not be issued.", 503);
   }
 }

@@ -258,7 +258,7 @@ if (url.pathname === "/api/v2" && req.method === "PUT") {
     }
     const commit = () => {
       // Before Codex's own config changes. A request for that file alone does not need ours.
-      if (wantsMode || wantsKeepNative || modelModePatch !== undefined || wantsAdvisoryAck) assertPersistedConfigNotNewer();
+      if (wantsMode || wantsKeepNative || modelModePatch !== undefined || body.multiAgentSurfaceAdvisoryAcknowledged === true) assertPersistedConfigNotNewer();
       const currentPlan = readModePlan();
       if (currentPlan instanceof Response) return currentPlan;
       const { effectiveMode } = currentPlan;

@@ -477,6 +477,7 @@ test("a config file from a later build is refused before the remote host changes
   const synced: unknown[] = [];
   setClaudeRemoteTunnelSupervisor({ syncHosts: (...values: unknown[]) => { synced.push(values); } } as never);
   let provisioned = 0;
+  let message = "";
   const add = async (duringProvision: () => void) => {
     const response = await handleManagementAPI(
       new Request(url, { method: "POST", headers: { Host: url.host, "Content-Type": "application/json" }, body: JSON.stringify({ host: "gpu-box", remotePort: 10200 }) }),
@@ -485,7 +486,8 @@ test("a config file from a later build is refused before the remote host changes
         provisionRemoteHost: async ({ host }) => { provisioned++; duringProvision(); return { ok: true, host, caPath: "ca", settingsPath: "settings" } as never; },
       }, "admin-token", undefined, { trustedLoopback: true },
     );
-    const answer = (await response!.json()) as { code?: string; provisioned?: boolean };
+    const answer = (await response!.json()) as { code?: string; provisioned?: boolean; error?: string };
+    message = answer.error ?? "";
     return [response?.status, answer.code, answer.provisioned];
   };
   writeFileSync(getConfigPath(), newer);
@@ -494,6 +496,9 @@ test("a config file from a later build is refused before the remote host changes
   writeFileSync(getConfigPath(), older);
   // Too late to undo the remote host, so the answer says that it was set up.
   expect(await add(() => writeFileSync(getConfigPath(), newer))).toEqual([409, "CONFIG_NEWER_VERSION", true]);
+  // The host may already have had a tunnel, and that one was left alone.
+  expect(message).toContain("no new tunnel was started");
+  expect(message).not.toContain("has no tunnel");
   expect(provisioned).toBe(1);
   expect(readFileSync(getConfigPath(), "utf8")).toBe(newer);
   expect(synced).toEqual([]);

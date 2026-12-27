@@ -82,18 +82,23 @@ export function storeProviderKeyInKeychain(config: OcxConfig, name: string): { o
   const probe = probeProviderKeychain();
   if (!probe.available) return { ok: false, error: `OS keychain unavailable: ${probe.reason}`, status: 503 };
 
-  const written: { account: string; previous: string | null }[] = [];
+  const written: { account: string; secret: string; previous: string | null }[] = [];
   const store = (account: string, secret: string): void => {
-    written.push({ account, previous: providerKeychainEntry(account).getPassword() });
+    written.push({ account, secret, previous: providerKeychainEntry(account).getPassword() });
     writeVerified(account, secret);
   };
-  /** Another OpenCodex home can use the same entry, so an earlier value is put back. */
+  /**
+   * Another OpenCodex home can use the same entry. So an earlier value is put back, and an entry that no
+   * longer holds what this call wrote belongs to a later writer and stays.
+   */
   const undoKeychain = (): void => {
     let left = 0;
-    for (const { account, previous } of written) {
+    for (const { account, secret, previous } of written) {
       try {
-        if (previous === null) providerKeychainEntry(account).deletePassword();
-        else providerKeychainEntry(account).setPassword(previous);
+        const entry = providerKeychainEntry(account);
+        if (entry.getPassword() !== secret) continue;
+        if (previous === null) entry.deletePassword();
+        else entry.setPassword(previous);
       } catch { left += 1; }
     }
     if (left > 0) console.warn(`⚠️  ${left} new key(s) of a provider could not be removed from the OS keychain. config.json still holds them too.`);

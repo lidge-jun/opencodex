@@ -4130,6 +4130,7 @@
 1	a reported external receipt cannot be taken over by an adapter
 1	a request cancelled during the post-decision recheck keeps its usage and sends nothing
 1	a request carrying the header is tagged grok; one without is not
+1	a request refused beside a config file from a later build names the cause, never the server's text
 1	a request-scoped Responses config uses the managed Ultra Fast policy at dispatch
 1	a required publisher key ACL timeout names ETIMEDOUT in its message
 1	a required publisher key SID lookup failure names EACLIDENTITY in its message
@@ -26603,10 +26604,22 @@
 1	fastMode:false suppresses the intent — the operator switch is not overridable by id
 1	it resolves to the base model on the shared parser every ingress uses
 # a file that turns newer after the request started
+3	%s that waited for the credential store saves no credential
 3	PUT %s on a linked Home saves no route policy
+2	a refused %s of the main login keeps the login Codex is rewriting
+2	a refused keychain move keeps what another home stored meanwhile, over %s
 1	a sign-in does not start, and one that already ran stores no credential
 1	an Aside change gives the reason
 1	the keychain keeps no copy of a key whose reference could not be saved
+# a file that turns newer after the request started > a pause under the %s strategy
+2	changes no routing when it is refused after the wait for the login claim
+2	moves routing once it is saved
+2	releases the threads when the write failed and may have happened
+2	still counts when the file turns newer right after it was saved
+# a file that turns newer after the request started > issuing a link
+1	gives the reason when a later step is refused and its key was taken back
+1	gives the reason when its key is refused, and leaves no key
+1	keeps the answer for an ordinary storage failure
 # a finished child and its observer
 2	policy + ": an observer that does not end in time leaves the state unknown until it has ended"
 2	policy + ": an observer that fails is noted and does not change the result"
@@ -56786,6 +56799,8 @@
 1	an upstream that echoes the row key or free text in any job field hands none of it to the caller
 # review round 1
 1	a key issue that throws after the config may have been saved settles unknown, never clean
+2	a key refused beside a config file from a later build gives the reason, %s an operation id
+2	a refused key after a fresh plant that is %s still gives the reason
 1	an uncertain key issue after a fresh plant still purges the plant, and the outcome stays unknown
 3	an unfinished plant after %s settles %s
 1	once this Home has a journal, a plain apply takes the alias lock too

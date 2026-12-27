@@ -33,7 +33,12 @@ modifiez autre chose. Cet enregistrement peut arrondir un nombre entier inconnu 
 9007199254740991. Certains blocs qui contiennent un réglage inconnu, comme `metricsExport`, sont lus comme
 non définis jusqu'à la mise à jour, et leur modification est refusée. Il en va
 de même pour `protocols`, qui reprend ses valeurs par défaut. Les autres blocs restent utilisés, et
-leur modification conserve le réglage inconnu. Un compte Codex dont `egress` en contient un
+leur modification conserve le réglage inconnu, à deux exceptions près. Les enregistrements gérés par le
+serveur sont remplacés en entier lorsqu'ils changent, y compris leurs réglages inconnus. Il s'agit de l'état
+de pause d'un compte, de ses blocages de quota et de la sélection initiale de modèles d'un fournisseur. Dans
+une liste d'objets comme `apiKeys`, les modifications sont refusées tant qu'une entrée contenant un réglage
+inconnu n'a pas d'`id` unique. Les listes de noms et les entrées dotées d'un id unique ne sont pas
+concernées. Un compte Codex dont `egress` en contient un
 n'envoie rien tant que vous n'avez pas mis à jour ou retiré ce champ. Le choix de télémétrie est une
 exception : si cette version ne peut pas le lire, l'enregistrement suivant le supprime. Pour remplacer un
 bloc de premier niveau lu comme non défini, supprimez-le d'abord avec
