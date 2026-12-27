@@ -79,6 +79,15 @@
     ]
   },
   {
+    "path": "providers/acp-parked-tools.md",
+    "tier": 4,
+    "title": "Parked client tool calls for ACP adapters",
+    "scope": "Loopback HTTP MCP endpoint of the ACP core, waiting turns and their time limit, the parked turn pool, and the account switch rules.",
+    "documents": [
+      "src/adapters/acp-core/"
+    ]
+  },
+  {
     "path": "providers/mistral-vibe-acp.md",
     "tier": 4,
     "title": "Mistral Vibe (ACP, local)",

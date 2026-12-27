@@ -260,6 +260,8 @@
   "workbuddy-adapter.test.ts": "adapters",
   "zai-input.test.ts": "adapters/openai",
   "openai-chat-tool-calling.test.ts": "adapters/openai",
+  "acp-parked-mcp.test.ts": "adapters",
+  "acp-parked-mcp-edges.test.ts": "adapters",
   "grok-acp-core.test.ts": "adapters",
   "grok-acp-adapter.test.ts": "adapters"
 }

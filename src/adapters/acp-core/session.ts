@@ -10,18 +10,29 @@
  *
  * Any prefix drift, compaction, or profile/binary change actively retires the stale session and
  * starts a clean `session/new`.
+ *
+ * Turns that wait for client tool results are kept apart from these idle sessions, in
+ * `parked-store.ts`, and are found by tool call id.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { StringDecoder } from "node:string_decoder";
 import { didRunOptionalShutdownHooks, registerAsyncOptionalShutdownHook } from "../../lib/optional-shutdown-hooks";
 import type { AdapterEvent, OcxMessage, OcxParsedRequest } from "../../types";
-import { acpSystemPromptText, type AcpConfigOption } from "./framing";
+import type { AcpConfigOption } from "./framing";
+import type { AcpToolBridge } from "./parked-mcp";
+import { createAcpParkedStore, type AcpParkParams, type AcpParkedResumption, type AcpResumeParkedParams } from "./parked-store";
+import { releaseAcpLiveChild } from "./parked-turn";
 import type { AcpChildProcess, AcpTurnWorkspace } from "./process";
+import { canonicalHistoryPrefixHash } from "./session-keys";
+
+export * from "./session-keys";
 
 export const DEFAULT_ACP_LIVE_TTL_MS = 15 * 60 * 1000;
 export const DEFAULT_ACP_RESUME_TTL_MS = 30 * 60 * 1000;
 export const DEFAULT_ACP_MAX_LIVE_SESSIONS = 8;
 export const DEFAULT_ACP_MAX_KEPT_SESSIONS = 64;
+/** Waiting turns serve running client requests, so they do not count against the idle children. */
+export const DEFAULT_ACP_MAX_PARKED_TURNS = 32;
 
 export type AcpResumeOwner = NonNullable<OcxParsedRequest["_acpResumeOwner"]>;
 
@@ -45,13 +56,10 @@ export interface AcpCaptureHooks {
   mintToolCallId?: () => string;
 }
 
-/** Mint a 37-character `call_<32hex>` ID compatible with clients enforcing a 40-char ID cap. */
-export function mintAcpToolCallId(): string {
-  return `call_${randomBytes(16).toString("hex")}`;
-}
-
 export interface AcpLiveChildHandle {
   child: AcpChildProcess;
+  /** Tool endpoint this child was started with. It closes when the child is released. */
+  toolBridge?: AcpToolBridge;
   nextId: number;
   configOptions?: AcpConfigOption[];
   modes: unknown;
@@ -114,97 +122,13 @@ export interface AcpParkedSessionHooks {
   onIdleReclaim?: (entry: AcpKeptSession, reason: "idle_ttl" | "live_cap") => void;
   /** Called when a kept session is retired due to drift, expiry, or lifetime abort. */
   onRetire?: (entry: AcpKeptSession, reason: string) => void;
+  /** Called when a turn that waits for tool results is given up. */
+  onParkedRelease?: (reason: string) => void;
   liveTtlMs?: number;
   resumeTtlMs?: number;
   maxLiveSessions?: number;
   maxKeptSessions?: number;
-}
-
-const TOOL_KEY_MAX_DEPTH = 64;
-const TOOL_KEY_MAX_NODES = 100_000;
-
-export class AcpToolDigestError extends Error {}
-
-function sha256(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
-}
-
-function canonicalJsonBounded(value: unknown, depth = 0, budget = { nodes: 0 }): string {
-  if (depth > TOOL_KEY_MAX_DEPTH) {
-    throw new AcpToolDigestError("ACP canonical digest exceeded maximum nesting depth.");
-  }
-  if (++budget.nodes > TOOL_KEY_MAX_NODES) {
-    throw new AcpToolDigestError("ACP canonical digest exceeded maximum node count.");
-  }
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) {
-    return `[${value.map(v => canonicalJsonBounded(v, depth + 1, budget)).join(",")}]`;
-  }
-  const entries = Object.entries(value as Record<string, unknown>)
-    .filter(([, v]) => v !== undefined)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJsonBounded(v, depth + 1, budget)}`).join(",")}}`;
-}
-
-function canonicalizeMessage(message: OcxMessage): unknown {
-  if (message.role === "toolResult") {
-    const parts: unknown[] = typeof message.content === "string"
-      ? (message.content.length > 0 ? [["text", message.content]] : [])
-      : Array.isArray(message.content)
-        ? message.content.flatMap(part =>
-            part.type === "text"
-              ? (part.text.length > 0 ? [["text", part.text]] : [])
-              : [[part.type, sha256(canonicalJsonBounded(part))]],
-          )
-        : [["raw", canonicalJsonBounded(message.content ?? "")]];
-    return {
-      role: "toolResult",
-      toolCallId: message.toolCallId,
-      isError: Boolean(message.isError),
-      parts,
-    };
-  }
-  if (typeof message.content === "string") {
-    return { role: message.role, parts: message.content.length > 0 ? [["text", message.content]] : [] };
-  }
-  const parts: unknown[] = [];
-  for (const part of message.content) {
-    if (part.type === "thinking") continue;
-    if (part.type === "text") {
-      if (part.text.length > 0) parts.push(["text", part.text]);
-    } else if (part.type === "toolCall") {
-      parts.push(["toolCall", part.id, part.name, canonicalJsonBounded(part.arguments ?? {})]);
-    } else {
-      parts.push([part.type, sha256(canonicalJsonBounded(part))]);
-    }
-  }
-  return { role: message.role, parts };
-}
-
-/** Deterministic SHA-256 hash of a message prefix (including tool calls, tool results, and whitespace). */
-export function canonicalHistoryPrefixHash(messages: readonly OcxMessage[]): string {
-  return sha256(canonicalJsonBounded(messages.map(canonicalizeMessage)));
-}
-
-/** Deterministic SHA-256 hash of the request's system instructions. */
-export function canonicalSystemPromptHash(parsed: OcxParsedRequest): string {
-  return sha256(acpSystemPromptText(parsed));
-}
-
-/** Deterministic SHA-256 hash of the declared tool catalog + `toolChoice`. */
-export function canonicalToolsDigest(parsed: OcxParsedRequest): string {
-  const choice = parsed.options.toolChoice ?? null;
-  if (choice === "none") {
-    return sha256('{"toolChoice":"none","tools":[]}');
-  }
-  const tools = (parsed.context.tools ?? []).map(tool => ({
-    name: tool.name,
-    namespace: tool.namespace ?? null,
-    description: tool.description ?? "",
-    freeform: tool.freeform === true,
-    parameters: tool.parameters ?? {},
-  }));
-  return sha256(canonicalJsonBounded({ tools, toolChoice: choice }));
+  maxParkedTurns?: number;
 }
 
 export interface AcpSessionPool {
@@ -234,9 +158,16 @@ export interface AcpSessionPool {
     profileKey: string;
     executableIdentity: string;
   }): AcpResumeCandidate | undefined;
+  /** Keep a turn whose tool calls wait for the client. On false the child is already being released. */
+  park(params: AcpParkParams): boolean;
+  /** Account of the parked turn this request answers. Use it instead of choosing one. */
+  pinnedAccount(params: { owner: AcpResumeOwner; parsed: OcxParsedRequest }): string | undefined;
+  /** Continue the parked turn this request answers. Call it before take() and before guard.begin(). */
+  resumeParked(params: AcpResumeParkedParams): Promise<AcpParkedResumption | undefined>;
   clear(): Promise<void>;
   size(): number;
   liveCount(): number;
+  parkedCount(): number;
 }
 
 /**
@@ -250,13 +181,18 @@ export function createAcpSessionPool(hooks: AcpParkedSessionHooks = {}): AcpSess
 
   const maxLive = hooks.maxLiveSessions ?? DEFAULT_ACP_MAX_LIVE_SESSIONS;
   const maxKept = hooks.maxKeptSessions ?? DEFAULT_ACP_MAX_KEPT_SESSIONS;
+  const parked = createAcpParkedStore({
+    maxTurns: hooks.maxParkedTurns ?? DEFAULT_ACP_MAX_PARKED_TURNS,
+    idleTtlMs: hooks.liveTtlMs ?? DEFAULT_ACP_LIVE_TTL_MS,
+    onRelease: hooks.onParkedRelease,
+  });
 
   const dropLiveChild = (entry: AcpKeptSession): Promise<void> => {
     const live = entry.live;
     entry.live = undefined;
     if (!live) return entry.reaping ?? Promise.resolve();
     clearTimeout(live.timer);
-    const reaping = live.release();
+    const reaping = releaseAcpLiveChild(live);
     entry.reaping = reaping;
     reaping.catch(() => { /* observed on claim or eviction */ });
     return reaping;
@@ -276,13 +212,14 @@ export function createAcpSessionPool(hooks: AcpParkedSessionHooks = {}): AcpSess
   const clearAll = async (): Promise<void> => {
     const entries = Array.from(keptByOwner.values());
     keptByOwner.clear();
-    await Promise.allSettled(
-      entries.map(async entry => {
+    await Promise.allSettled([
+      parked.clear(),
+      ...entries.map(async entry => {
         clearTimeout(entry.timer);
         await dropLiveChild(entry);
         await entry.workspace.remove().catch(() => {});
       }),
-    );
+    ]);
   };
 
   const shutdownKey = hooks.shutdownKey ?? `acp-session-pool-${randomBytes(6).toString("hex")}`;
@@ -311,7 +248,7 @@ export function createAcpSessionPool(hooks: AcpParkedSessionHooks = {}): AcpSess
     keep(params): boolean {
       const { owner, sessionId, workspace, model, systemKey, toolsKey, profileKey, live } = params;
       if (owner.signal.aborted || didRunOptionalShutdownHooks()) {
-        const released = live?.release() ?? Promise.resolve();
+        const released = live ? releaseAcpLiveChild(live) : Promise.resolve();
         void released.then(() => workspace.remove().catch(() => {}), () => {});
         return false;
       }
@@ -321,7 +258,7 @@ export function createAcpSessionPool(hooks: AcpParkedSessionHooks = {}): AcpSess
         prefixHash = canonicalHistoryPrefixHash(params.prefixMessages);
       } catch {
         // Never throw from keep() (e.g. deeply nested tool args > 64 levels): decline parking cleanly.
-        const released = live?.release() ?? Promise.resolve();
+        const released = live ? releaseAcpLiveChild(live) : Promise.resolve();
         void released.then(() => workspace.remove().catch(() => {}), () => {});
         return false;
       }
@@ -474,7 +411,7 @@ export function createAcpSessionPool(hooks: AcpParkedSessionHooks = {}): AcpSess
           liveTail = live.claim();
           claimedLive = live;
         } else {
-          void live.release().catch(() => {});
+          void releaseAcpLiveChild(live).catch(() => {});
         }
       }
 
@@ -497,8 +434,16 @@ export function createAcpSessionPool(hooks: AcpParkedSessionHooks = {}): AcpSess
       };
     },
 
+    park(params) {
+      ensureShutdownHook();
+      return parked.park(params);
+    },
+    pinnedAccount: parked.pinnedAccount,
+    resumeParked: parked.resume,
+
     clear: clearAll,
     size: () => keptByOwner.size,
     liveCount,
+    parkedCount: parked.size,
   };
 }
