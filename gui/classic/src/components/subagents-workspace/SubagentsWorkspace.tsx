@@ -60,7 +60,7 @@ export interface SubagentsWorkspaceProps {
   };
 }
 
-export const FEATURED_MAX = 5;
+export const FEATURED_MAX = 16;
 
 export default function SubagentsWorkspace({
   available,
@@ -201,7 +201,7 @@ export default function SubagentsWorkspace({
                           : t("sub.workspace.addToFeatured", { m })}
                         title={isFeatured
                           ? t("sub.workspace.removeFromFeatured", { m })
-                          : full ? t("sub.workspace.featuredFull") : t("sub.workspace.addToFeatured", { m })}
+                          : full ? t("sub.workspace.featuredFull", { max: FEATURED_MAX }) : t("sub.workspace.addToFeatured", { m })}
                       >
                         {isFeatured
                           ? <IconCheck style={{ width: 14, height: 14 }} />

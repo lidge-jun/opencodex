@@ -36,6 +36,7 @@ import { readBoundedResponseBody } from "../lib/bounded-body";
 import { REPLAY_REFUSAL_MESSAGE, applyUpstreamRecoveryInit, fetchWithResetRetry, prepareSameTarget429Wait, isAutomaticReplayBlocked, isReplayRefusalCode, hasExplicitClientReplayVeto, hasUpstreamReplayRefusal, markResponseNonReplayable, observedReplayRefusalCode, replayRefusalBodyVerdict, replayRefusalEvent, isSameTargetRetryHold, UPSTREAM_RESET_REPLAY_REFUSED_CODE, RESET_RETRY_MAX_ATTEMPTS, SendBudgetExhaustedError } from "../lib/upstream-retry";
 import { unwrapUpstreamRetryEvidenceError } from "../codex/auth-context";
 import { HostedAdvisorSpendRefusal } from "../server/responses/policy-request-scope";
+import { isLocalOAuthPoolRefusal, localOAuthPoolRefusalEvent, localOAuthPoolRefusalResponse } from "../server/responses/core-errors";
 import { rateLimitRetryDelayMs } from "../providers/key-failover";
 import { releaseProviderRequestSlot, RequestPacingQueueOverloadError, sendTrackingRequestSlot, type ProviderRequestSlot } from "../providers/request-pacing";
 import {
@@ -632,6 +633,8 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
       }
       if (collectionError) {
         if (isTranslatorBudgetExceededError(collectionError)) throw collectionError;
+        const refusal = unwrapUpstreamRetryEvidenceError(collectionError);
+        if (isLocalOAuthPoolRefusal(refusal)) throw refusal;
         throw new LoopError(502, collectionError instanceof Error ? collectionError.message : String(collectionError));
       }
       if (timedOut) {
@@ -901,6 +904,8 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
         catch (error) {
           if (signal.aborted) throw new LoopError(499, "client closed request during image-bridge");
           if (headerDeadline.didExpire()) throw headerTimeout();
+          const refusal = unwrapUpstreamRetryEvidenceError(error);
+          if (isLocalOAuthPoolRefusal(refusal)) throw refusal;
           throw error;
         } finally { headerDeadline.clear(); deps.onIterationEnd?.(); }
       } };
@@ -912,6 +917,7 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
       if (headerDeadline.didExpire()) throw headerTimeout();
       const refusal = unwrapUpstreamRetryEvidenceError(error);
       if (refusal instanceof HostedAdvisorSpendRefusal) throw new LoopError(400, refusal.message, refusal.event());
+      if (isLocalOAuthPoolRefusal(refusal)) throw refusal;
       if (error instanceof LoopError || error instanceof RequestPacingQueueOverloadError) throw error;
       throw new LoopError(502, `Provider unreachable: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
@@ -974,7 +980,7 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
         throw error;
       }
       if (signal.aborted) throw new LoopError(499, "client closed request during image-bridge");
-      if (error instanceof LoopError) throw error;
+      if (error instanceof LoopError || isLocalOAuthPoolRefusal(error)) throw error;
       if (error instanceof SendBudgetExhaustedError) throw new LoopError(429, error.message,
         { type: "error", status: 429, errorType: "rate_limit_error", code: error.code, message: error.message, retryable: false });
       if (error instanceof RoutedModelInactivityError || error instanceof WebSearchConsumerInactivityError) throw new LoopError(504, error.message);
@@ -1011,6 +1017,11 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
       firstPrepared = await prepareIterationDrained(maxRounds <= 0);
     } catch (e) {
       if (abortSignal) abortSignal.removeEventListener("abort", linkAbort);
+      const localRefusal = localOAuthPoolRefusalResponse(e, {
+        comboAttempt: deps.incomingMeta.comboAttempt,
+        logCtx: deps.proxyErrorContext as { errorCode?: string } | undefined,
+      });
+      if (localRefusal) return localRefusal;
       if (e instanceof LoopError) {
         const failure = loopFailure(e);
         const event = e.event ?? (failure.nonReplayable ? sidecarLoopTerminalEvent(failure) : undefined);
@@ -1285,7 +1296,13 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
           takeUsage(e instanceof LoopError ? e.event?.usage : undefined);
           ledgerUsage = hiddenUsage;
           const usage = addUsage(rotatedUsage, hiddenUsage, rotatedLegs > 0 && hiddenLegs > 0);
-          if (isTranslatorBudgetExceededError(e)) {
+          const localEvent = localOAuthPoolRefusalEvent(e, {
+            comboAttempt: deps.incomingMeta.comboAttempt,
+            logCtx: deps.proxyErrorContext as { errorCode?: string } | undefined,
+          });
+          if (localEvent) {
+            yield { ...localEvent, ...(usage ? { usage } : {}) };
+          } else if (isTranslatorBudgetExceededError(e)) {
             yield {
               type: "error",
               status: 502,

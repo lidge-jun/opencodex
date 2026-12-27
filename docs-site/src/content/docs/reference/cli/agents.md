@@ -100,8 +100,9 @@ ocx agent sidecar status --json
 Run writes only for the requested change. Injection `--sync-codex-defaults on|off`
 updates `syncCodexSubagentDefaults`; omitted model/effort/prompt/guidance stay intact,
 and `-` clears model/effort/prompt. The receipt has actual normalized
-`model`, `effort`, `prompt`, `multiAgentGuidanceEnabled` and
-`syncCodexSubagentDefaults`, not a fabricated catalog result.
+`model`, `effort`, `prompt`, `multiAgentGuidanceEnabled`, `subagentAnyModel` and
+`syncCodexSubagentDefaults`, not a fabricated catalog result. `--any-model on|off` sets
+[Any model](/guides/sub-agent-surface/#any-model), alone or beside the other options.
 
 Web `--reasoning` remains supported. `--max-descriptions` and `--timeout-ms` are
 vision-only; timeout accepts integers from 1 to 2147483647 milliseconds.

@@ -1,4 +1,5 @@
 import { contextTierRecordConfigError, modelCapabilitiesConfigError } from "../config/provider-validation";
+import { githubCopilotHostConfigError, normalizeGithubCopilotHost } from "../oauth/github-copilot-host";
 import { isConcreteCodexDaybreakModelId } from "../providers/model-discovery-limits";
 import {
   CliUsageError,
@@ -48,7 +49,8 @@ const USAGE = `Usage:
       [--headers <json>] [--enabled <on|off>] [--live-models <on|off>]
       [--retain-models <id,id|->] [--model <id> --text-only]
       [--xai-chat <on|off>] [--upstream-http-version <http1.1|->] [--fast <on|off>] [--context-window <tokens|->]
-      [--allow-private-network <on|off>] [--model-context-tier <model=default|long_context>] [--json]
+      [--allow-private-network <on|off>] [--model-context-tier <model=default|long_context>]
+      [--github-copilot-host <hostname|->] [--json]
   ocx provider test <name> [--model <id> [--yes]] [--json]
   ocx provider quota [--refresh] [--json]
   ocx provider resets [--limit <n>] [--json]
@@ -80,6 +82,7 @@ async function edit(argv: string[], deps: RuntimeApiDeps): Promise<number> {
   const liveModels = takeBooleanOption(args, "--live-models");
   const allowPrivateNetwork = takeBooleanOption(args, "--allow-private-network");
   const xaiChat = takeBooleanOption(args, "--xai-chat");
+  const githubCopilotHostRaw = takeOption(args, "--github-copilot-host");
   const contextTierValues: string[] = [];
   for (;;) {
     const value = takeOption(args, "--model-context-tier");
@@ -114,6 +117,16 @@ async function edit(argv: string[], deps: RuntimeApiDeps): Promise<number> {
   if (xaiChat !== undefined) {
     if (name !== "xai") throw new CliUsageError("--xai-chat is valid only for provider xai", USAGE);
     patch.xaiResponsesOptIn = !xaiChat;
+  }
+  if (githubCopilotHostRaw !== undefined) {
+    if (name !== "github-copilot") throw new CliUsageError("--github-copilot-host is valid only for provider github-copilot", USAGE);
+    if (githubCopilotHostRaw === "-") {
+      patch.githubCopilotHost = null;
+    } else {
+      const hostError = githubCopilotHostConfigError(githubCopilotHostRaw);
+      if (hostError) throw new CliUsageError(hostError, USAGE);
+      patch.githubCopilotHost = normalizeGithubCopilotHost(githubCopilotHostRaw)!;
+    }
   }
   if (adapter !== undefined) patch.adapter = adapter;
   if (baseUrl !== undefined) patch.baseUrl = baseUrl;

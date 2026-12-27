@@ -45,6 +45,7 @@ import {
   AnthropicAccountCooldownError,
   formatAnthropicProviderForLog,
 } from "../../oauth/anthropic-routing";
+import { anthropicProvenWindowFailoverLimit as computeAnthropicProvenWindowFailoverLimit } from "../../oauth/anthropic-rate-limit-policy";
 import {
   OAuthAccountPausedError,
   OAuthTokenRefreshBusyError,
@@ -308,6 +309,7 @@ export async function prepareResponsesTransport(
     candidate: OAuthAccessSnapshot,
     proactive = false,
     anthropicReason?: AnthropicAccountSelectionReason,
+    preserveSessionAffinity = false,
   ): Promise<OAuthAccessSnapshot | null> => {
     const maxSelectionAttempts = 3;
     for (let attempt = 0; attempt < maxSelectionAttempts; attempt++) {
@@ -354,7 +356,7 @@ export async function prepareResponsesTransport(
         if (anthropicInstance) anthropicRouteDecision = currentAnthropicRouteDecision();
         if (anthropicInstance !== undefined && !anthropicRouting!.commitAnthropicSelectionRouting(
           candidate.accountId, oauthSelection, committed,
-          { config, sessionKey: anthropicSessionKey, reason: anthropicReason, expectedCredentialGeneration: candidate.generation, routeDecision: anthropicRouteDecision, model: route.modelId, rotationTurnTaken: anthropicReason !== undefined },
+          { config, sessionKey: anthropicSessionKey, reason: anthropicReason, expectedCredentialGeneration: candidate.generation, routeDecision: anthropicRouteDecision, model: route.modelId, rotationTurnTaken: anthropicReason !== undefined, preserveSessionAffinity },
         )) return null;
         oauthSelection = committed;
         servingOAuthSnapshot = candidate;
@@ -566,6 +568,7 @@ export async function prepareResponsesTransport(
     requireAnthropicAdmission();
     if (snapshot.provider !== route.providerName) return null;
     if (route.provider.googleMode === "cloud-code-assist" && !snapshot.projectId) return null;
+    if (route.providerName === "github-copilot" && !snapshot.apiBaseUrl) return null;
     const signal = options.abortSignal ?? req.signal;
     let speculative = kiroLoadEnabled && options.accountLoad?.lease?.accountId !== snapshot.accountId
       ? await acquireAccountLease("kiro", snapshot.accountId, { maxConcurrentPerAccount: kiroCap, signal }) : null;
@@ -1793,6 +1796,7 @@ export async function prepareResponsesTransport(
   ]).size : 0;
   const anthropicFundedAccounts = Math.min(anthropicRosterSize, GENERIC_OAUTH_MAX_ACCOUNTS_PER_REQUEST);
   const anthropicFailoverLimit = Math.max(ANTHROPIC_POOL_MAX_FAILOVERS_PER_REQUEST, anthropicFundedAccounts - 1);
+  const anthropicProvenWindowFailoverLimit = computeAnthropicProvenWindowFailoverLimit(anthropicRosterSize, anthropicFailoverLimit);
   if (fundingAccountId || anthropicPoolAccountId) {
     expandInferenceOAuthSendBudget(options.sendBudget, Math.max(fundedAccounts, anthropicFundedAccounts));
   } else if (isPassthrough && !options.comboAttempt && isCanonicalOpenAiForwardProvider(route.provider)) {
@@ -1800,9 +1804,11 @@ export async function prepareResponsesTransport(
     if (policy) fundChatGptRetryAttempts(options.sendBudget, policy.attempts);
   }
 
+  const triedAnthropicAccountIds = new Set<string>();
   return {
-    genericFailoverLimit, anthropicFailoverLimit,
+    genericFailoverLimit, anthropicFailoverLimit, anthropicProvenWindowFailoverLimit,
     get triedKeyPoolKeys() { return triedKeyPoolKeys; },
+    get triedAnthropicAccountIds() { return triedAnthropicAccountIds; },
     isOAuth401ReplayProvider,
     get sentOAuthSnapshot(): OAuthAccessSnapshot | undefined {
       return sentOAuthSnapshot;

@@ -109,6 +109,7 @@ import {
   type UsageDebugBodyKind,
 } from "../usage/debug";
 import { MAX_LOG_SIZE } from "./request-log-filter";
+import { requestLogRowDigest } from "./request-log-cursor";
 export { filterRequestLogs, filteredRequestLogCount, queryRequestLogs } from "./request-log-filter";
 import { enforceAppOwnedMemoryBudget, type RetainedStoreSnapshot } from "../lib/app-owned-memory";
 import { capEstimateAtContextWindow } from "../lib/token-estimate";
@@ -297,6 +298,8 @@ export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorD
   upstreamCondition?: UpstreamCondition; // classified at capture where the evidence is not kept on the context
   /** HTTP status derived from a terminal `response.failed` SSE payload (429/401/503/etc.). */
   terminalHttpStatus?: number;
+  /** Upstream `resets_at` timestamp (epoch seconds or ms) captured alongside a terminal 429/402. */
+  terminalResetAt?: number;
   /** Status of an upstream `error` event that ended a 200 Messages stream; the row stays 200, a combo child reads it. */
   streamErrorStatus?: number;
   /** Bytes other than a ping followed that upstream `error` event, so a retry would repeat output. */
@@ -493,6 +496,8 @@ const requestLog: RequestLogEntry[] = [];
 const requestLogObserversForTests = new Set<(entry: RequestLogEntry) => void>();
 const requestLogEntryBytes = new WeakMap<RequestLogEntry, number>();
 let requestLogBytes = 0;
+/** Rows pushed out by appends since the last budget eviction, oldest digest first. */
+const evictedRequestLogDigests: string[] = [];
 /** True after hydrateRequestLogsFromDisk ran once in this process. */
 let requestLogsHydratedFromDisk = false;
 
@@ -500,12 +505,19 @@ function retainedRequestLogBytes(entry: RequestLogEntry): number {
   return Buffer.byteLength(JSON.stringify(entry), "utf8");
 }
 
-function removeOldestRequestLogEntry(): number {
+function removeOldestRequestLogEntry(reason: "rollover" | "budget"): number {
   const entry = requestLog.shift();
   if (!entry) return 0;
   const bytes = requestLogEntryBytes.get(entry) ?? retainedRequestLogBytes(entry);
   requestLogEntryBytes.delete(entry);
   requestLogBytes = Math.max(0, requestLogBytes - bytes);
+  if (reason === "rollover") {
+    evictedRequestLogDigests.push(requestLogRowDigest(entry));
+    if (evictedRequestLogDigests.length > MAX_LOG_SIZE) evictedRequestLogDigests.shift();
+  } else {
+    // A later append may fill the ring again before the next poll. Don't bridge that gap.
+    evictedRequestLogDigests.length = 0;
+  }
   return bytes;
 }
 
@@ -514,7 +526,7 @@ function retainRequestLogEntry(entry: RequestLogEntry): void {
   requestLog.push(entry);
   requestLogEntryBytes.set(entry, bytes);
   requestLogBytes += bytes;
-  while (requestLog.length > MAX_LOG_SIZE) removeOldestRequestLogEntry();
+  while (requestLog.length > MAX_LOG_SIZE) removeOldestRequestLogEntry("rollover");
   enforceAppOwnedMemoryBudget();
 }
 
@@ -529,7 +541,7 @@ export function requestLogRetainedStoreSnapshot(): RetainedStoreSnapshot {
 }
 
 export function evictOldestRequestLogForBudget(): number {
-  return removeOldestRequestLogEntry();
+  return removeOldestRequestLogEntry("budget");
 }
 
 function asTerminalStatus(value: string | undefined): ResponsesTerminalStatus | undefined {
@@ -715,6 +727,7 @@ export function rehydrateRequestLogsAfterLedgerReplacement(
 ): number {
   requestLog.length = 0;
   requestLogBytes = 0;
+  evictedRequestLogDigests.length = 0;
   requestLogsHydratedFromDisk = false;
   return hydrateRequestLogsFromDisk(reader);
 }
@@ -1885,10 +1898,13 @@ export function finishRequestAttempt(
 
 export function getRequestLogEntries(): RequestLogEntry[] { return requestLog; }
 
+export function getEvictedRequestLogDigests(): readonly string[] { return evictedRequestLogDigests; }
+
 /** Test-only process-state reset for isolated integration harnesses. */
 export function clearRequestLogsForTests(): void {
   requestLog.length = 0;
   requestLogBytes = 0;
+  evictedRequestLogDigests.length = 0;
   requestLogsHydratedFromDisk = false;
   requestLogObserversForTests.clear();
   clearClientDeliveryLiveForTests();

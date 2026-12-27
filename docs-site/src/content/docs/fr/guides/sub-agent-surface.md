@@ -49,9 +49,9 @@ que le modèle appartient à l’autre surface de collaboration.
 
 ## Modèles annoncés par `spawn_agent`
 
-Codex liste au plus cinq modèles dans la description de l'outil `spawn_agent`, et il les choisit lui-même : il trie les lignes du catalogue visibles dans le sélecteur par `priority` croissante et garde les cinq premières. La liste de la page **Subagents** (`subagentModels`) n'agit sur cette sélection qu'en donnant à ses modèles les priorités les plus basses, dans l'ordre de la liste (`0` à `4` sans sélecteurs de compte). Elle ne limite pas la sélection à ces modèles.
+Codex liste au plus 16 modèles (cinq avant Codex 0.171) dans la description de l'outil `spawn_agent`, et il les choisit lui-même : il trie les lignes du catalogue visibles dans le sélecteur par `priority` croissante et garde les 16 premières. La liste de la page **Subagents** (`subagentModels`) n'agit sur cette sélection qu'en donnant à ses modèles les priorités les plus basses, dans l'ordre de la liste (`0` à `15` sans sélecteurs de compte). Elle ne limite pas la sélection à ces modèles.
 
-Si vous mettez en avant un à quatre modèles, Codex complète les emplacements restants avec les lignes suivantes par priorité. Vous n'avez pas choisi ces lignes, et le tableau de bord n'indique pas lesquelles sont retenues. Elles dépendent du catalogue :
+Si vous mettez en avant moins de 16 modèles, Codex complète les emplacements restants avec les lignes suivantes par priorité. Vous n'avez pas choisi ces lignes, et le tableau de bord n'indique pas lesquelles sont retenues. Elles dépendent du catalogue :
 
 | Catalogue | Lignes qui complètent les emplacements restants |
 | --- | --- |
@@ -71,17 +71,17 @@ Par exemple, sans sélecteurs de compte et avec cette liste :
 | 3 | `deepseek/deepseek-v4-flash` | `5` | Première ligne routée restante dans l'ordre alphabétique |
 | 4 | `google/gemini-3-pro` | `5` | Ligne routée suivante |
 | 5 | `moonshot/kimi-k3` | `5` | Ligne routée suivante |
-| 6+ | `zai/glm-5.2`, puis les lignes GPT natives | `5`, puis `102 + sourcePriority` | Hors des cinq |
+| 6–16 | `zai/glm-5.2`, puis les lignes GPT natives | `5`, puis `102 + sourcePriority` | Lignes restantes, jusqu'à 16 |
 
-Avec une liste vide, opencodex ne fixe aucune priorité et les cinq suivent les priorités normales du catalogue.
+Avec une liste vide, opencodex ne fixe aucune priorité et les 16 suivent les priorités normales du catalogue.
 
-Les emplacements complétés sont des annonces ordinaires : l'agent principal peut choisir l'un de ces modèles. La liste n'est pas non plus une liste d'autorisation : Codex accepte un modèle du catalogue hors des cinq lorsque l'agent principal le nomme exactement. Pour contrôler ce que Codex annonce :
+Les emplacements complétés sont des annonces ordinaires : l'agent principal peut choisir l'un de ces modèles. La liste n'est pas non plus une liste d'autorisation : Codex accepte un modèle du catalogue hors des 16 lorsque l'agent principal le nomme exactement. Pour contrôler ce que Codex annonce :
 
-- Mettez cinq modèles en avant. Une liste complète ne laisse aucun emplacement à compléter.
+- Mettez 16 modèles en avant. Une liste complète ne laisse aucun emplacement à compléter.
 - Désactivez un modèle que vous ne voulez jamais voir proposé, ou retirez-le des `selectedModels` de son fournisseur. Un modèle désactivé ou non sélectionné quitte le sélecteur et ne peut pas compléter un emplacement.
 - `modelPickerOrder` modifie les priorités que Codex utilise pour trier. Une liste uniquement routée déplace les lignes listées non mises en avant à `1000` et au-delà ; les lignes routées non listées complètent donc les emplacements en premier. Une liste qui contient un identifiant natif nu ordonne tout le sélecteur, lignes mises en avant comprises : les lignes listées passent en premier et occupent les emplacements annoncés avant toute ligne non listée. Voir [Model ordering](/guides/model-ordering/).
 
-En v2, Codex écarte les lignes épinglées `"disabled"` avant de prendre les cinq ; le reste fonctionne de la même façon. La liste des consignes v2 d'opencodex (`{{roster}}`) ne nomme que les modèles configurés présents parmi les cinq : les modèles de complément apparaissent dans la description de l'outil Codex, jamais dans les consignes d'opencodex. Codex lit le catalogue au démarrage d'une session ; une modification de la liste s'applique donc aux nouvelles sessions.
+En v2, Codex écarte les lignes épinglées `"disabled"` avant de prendre les 16 ; le reste fonctionne de la même façon. La liste des consignes v2 d'opencodex (`{{roster}}`) ne nomme que les modèles configurés présents parmi les 16 : les modèles de complément apparaissent dans la description de l'outil Codex, jamais dans les consignes d'opencodex. Codex lit le catalogue au démarrage d'une session ; une modification de la liste s'applique donc aux nouvelles sessions.
 
 ## Modèle et efforts de délégation
 
@@ -249,7 +249,7 @@ La gestion API expose les points de terminaison correspondants `GET` et `PUT` :
 | `/api/v2` | Mode Surface, indicateur de fonctionnalité native et paramètres de thread |
 | `/api/injection-model` | Modèle préféré, effort, invite personnalisée, conseils et synchronisation native par défaut |
 | `/api/effort-caps` | Plafonds d'effort des agents principaux et des sous-agents |
-| `/api/subagent-models` | Liste commandée de cinq modèles maximum |
+| `/api/subagent-models` | Liste commandée de 16 modèles maximum |
 | `/api/subagent-model-fallback` | Ordre de repli global et intervalle d'interrogation |
 
 Par exemple :
@@ -278,12 +278,12 @@ un décompte partiel positif avant de passer un dépassement de modèle ou d'eff
 
 ### Pourquoi un modèle configuré manque-t-il dans la liste v2 ?
 
-Il peut être masqué par le sélecteur, en dehors de la limite d'affichage de cinq modèles, absent du catalogue ou épinglé
+Il peut être masqué par le sélecteur, en dehors de la limite d'affichage de 16 modèles, absent du catalogue ou épinglé
 à la v1. Une valeur de surface `"v2"`, `null` ou absente est admissible ; une valeur explicite `"v1"` ne l’est pas.
 
 ### Pourquoi `spawn_agent` liste-t-il des modèles que je n'ai pas mis en avant ?
 
-Codex remplit jusqu'à cinq emplacements annoncés à partir du catalogue, par priorité. Avec moins de cinq modèles mis en avant, les lignes suivantes occupent les emplacements restants ; voir la section « Modèles annoncés par `spawn_agent` » ci-dessus.
+Codex remplit jusqu'à 16 emplacements annoncés à partir du catalogue, par priorité. Avec moins de 16 modèles mis en avant, les lignes suivantes occupent les emplacements restants ; voir la section « Modèles annoncés par `spawn_agent` » ci-dessus.
 
 ### Les changements de mode affectent-ils les sessions en cours ?
 

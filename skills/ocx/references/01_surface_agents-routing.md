@@ -82,7 +82,7 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx agent injection`
 
-Usage: `ocx agent injection status [--json]; ocx agent injection set [--model <id|->] [--effort <level|->] [--prompt <text|->] [--guidance <on|off>] [--sync-codex-defaults <on|off>] [--json]; ocx agent injection suggest <work description> [--model <id>] [--apply] [--json]`
+Usage: `ocx agent injection status [--json]; ocx agent injection set [--model <id|->] [--effort <level|->] [--prompt <text|->] [--guidance <on|off>] [--any-model <on|off>] [--sync-codex-defaults <on|off>] [--json]; ocx agent injection suggest <work description> [--model <id>] [--apply] [--json]`
 
 Show or set the delegation model and effort, or suggest both for a described piece of delegated work.
 
@@ -101,6 +101,7 @@ State-changing: yes. JSON mode: `payload`.
 | `--effort` | string | set: the delegation reasoning effort, - clears it. |
 | `--prompt` | string | set: a custom guidance prompt, - clears it. |
 | `--guidance` | string | set: on or off for OpenCodex delegation guidance. |
+| `--any-model` | string | set: on or off for sending the agent every enabled model id, so it can run a sub-agent on any model the user names. |
 | `--apply` | boolean | suggest: write the proposed model and effort through the delegation settings write. |
 | `--sync-codex-defaults` | string | set only: enable/disable the existing model-dependent default-sync policy. |
 
@@ -621,7 +622,7 @@ State-changing: no. JSON mode: `payload`.
 |---|---|---|
 | `--json` | boolean | Emit structured JSON. |
 
-- At most five models; clear sends an empty roster. agent roster is an alias.
+- At most 16 models; clear sends an empty roster. agent roster is an alias.
 
 ### `ocx agent subagents set`
 
@@ -639,7 +640,7 @@ State-changing: yes. JSON mode: `payload`.
 |---|---|---|
 | `--json` | boolean | Emit structured JSON. |
 
-- At most five models; clear sends an empty roster. agent roster is an alias.
+- At most 16 models; clear sends an empty roster. agent roster is an alias.
 
 ### `ocx agent subagents clear`
 
@@ -657,7 +658,7 @@ State-changing: yes. JSON mode: `payload`.
 |---|---|---|
 | `--json` | boolean | Emit structured JSON. |
 
-- At most five models; clear sends an empty roster. agent roster is an alias.
+- At most 16 models; clear sends an empty roster. agent roster is an alias.
 
 ### `ocx agent fallback`
 
@@ -1175,7 +1176,7 @@ State-changing: no. JSON mode: `payload`.
 
 ### `ocx combo set`
 
-Usage: `ocx combo set <id> [--targets <provider/model[:weight],...> | --targets-file <FILE|->] [--strategy <failover|round-robin|random|least-used|reset-window|jev>] [--sticky <1-100|->] [--cooldown-reprobe <on|off>] [--cooldown-reprobe-interval <ms>] [--effort <low|medium|high|xhigh|max|ultra|->] [--effort-mode <fallback|force|->] [--alias <name|->] [--native-alias [on|off]] [--allow-metered-targets <on|off>] [--quota-only-fallback <on|off>] [--preserve-fallback-model <on|off>] [--display-name <label|->] [--description <text|->] [--decision-provider <provider|-> | --decision-model <route|->] [--decision-timeout <ms|->] [--decision-quota-signals <on|off|->] [--decision-quota-tiers <JSON|->] [--session-pin <duration|->] [--session-pin-effort <pinned|per-turn>] [--rename-from <id>] [--image-input <auto|disabled>] [--reasoning-effort-mode <strict|adaptive>] [--context-window-policy <min|max|->] [--jev-effort-mode <decide|client>] [--json]`
+Usage: `ocx combo set <id> [--targets <provider/model[:weight],...> | --targets-file <FILE|->] [--strategy <failover|round-robin|random|least-used|reset-window|jev>] [--sticky <1-100|->] [--cooldown-reprobe <on|off>] [--cooldown-reprobe-interval <ms>] [--effort <low|medium|high|xhigh|max|ultra|->] [--effort-mode <fallback|force|->] [--alias <name|->] [--native-alias [on|off]] [--allow-metered-targets <on|off>] [--quota-only-fallback <on|off>] [--preserve-fallback-model <on|off>] [--display-name <label|->] [--description <text|->] [--decision-provider <provider|-> | --decision-model <route|->] [--decision-timeout <ms|->] [--decision-quota-signals <on|off|->] [--decision-quota-tiers <JSON|->] [--jev-subscription-fallback <on|off|->] [--jev-quota-pacing <on|off|->] [--session-pin <duration|->] [--session-pin-effort <pinned|per-turn>] [--rename-from <id>] [--image-input <auto|disabled>] [--reasoning-effort-mode <strict|adaptive>] [--context-window-policy <min|max|->] [--jev-effort-mode <decide|client>] [--json]`
 
 Create, update or rename a combo.
 
@@ -1206,6 +1207,8 @@ State-changing: yes. JSON mode: `payload`.
 | `--decision-timeout` | string | JEV deadline 1000-120000 ms; - clears. |
 | `--decision-quota-signals` | string | JEV advisory quota on/off; - clears. |
 | `--decision-quota-tiers` | string | Partial JSON thresholds; - clears. |
+| `--jev-subscription-fallback` | string | JEV only: on offers paid API targets only after matching subscription exhaustion is confirmed; - clears. |
+| `--jev-quota-pacing` | string | JEV only: on chooses the fastest permitted speed forecast to last through each reset; - clears. |
 | `--session-pin` | string | JEV session pin idle window 1m-24h (90s, 20m, 1h); - clears. |
 | `--session-pin-effort` | string | pinned reuses the pinned effort; per-turn asks JEV for the pinned target's effort each turn. |
 | `--rename-from` | string | Existing combo ID to rename. |
