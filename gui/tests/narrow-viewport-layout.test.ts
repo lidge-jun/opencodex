@@ -65,8 +65,11 @@ test("prompt layer notes wrap, and take their own line on a phone", async () => 
   expect(() => effectiveDeclaration(sheet, ".codex-set-prompt__note", "white-space")).toThrow("property not found");
   expect(effectiveDeclaration(sheet, ".codex-set-prompt__note", "min-width")).toBe("0");
   const phone = atRule(sheet, "@media (max-width: 640px)");
-  expect(effectiveDeclaration(phone, ".codex-set-prompt__row:has(> .codex-set-prompt__note)", "flex-wrap")).toBe("wrap");
-  expect(effectiveDeclaration(phone, ".codex-set-prompt__row > .codex-set-prompt__note", "flex")).toBe("1 1 100%");
+  const under = ":is(.codex-set-prompt__key, .codex-set-prompt__note)";
+  expect(effectiveDeclaration(phone, ".codex-set-prompt__row:has(> " + under + ")", "flex-wrap")).toBe("wrap");
+  expect(effectiveDeclaration(phone, ".codex-set-prompt__row > " + under, "flex")).toBe("1 1 100%");
+  // After the switch in order, so the switch stays on the name's line.
+  expect(effectiveDeclaration(phone, ".codex-set-prompt__row > " + under, "order")).toBe("1");
 });
 
 test("Claude Desktop model names keep the first line, and its status bar clears the app header", async () => {
@@ -111,6 +114,15 @@ test("fixed wording is not cut to fit a narrow tile", async () => {
   expect(usage).toContain('{foot && <span className="text-xs');
   const dashboard = await css("styles-dashboard-workspace.css");
   expect(effectiveDeclaration(dashboard, ".memory-models-controls > .custom-select:last-child", "flex")).toBe("0 0 140px");
+});
+
+test("the log cost and duration columns hold their longest one-word labels", async () => {
+  // Russian needs 96px for both the duration heading and an unavailable cost; 84px cut them.
+  const logs = await read("pages/Logs.tsx");
+  for (const column of ["cost", "duration"]) {
+    const width = logs.match(new RegExp("logs-col-" + column + " w-\\[(\\d+)px\\]"))?.[1];
+    expect(Number(width)).toBeGreaterThanOrEqual(96);
+  }
 });
 
 test("client config and account table actions wrap when labels are long", async () => {

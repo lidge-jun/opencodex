@@ -91,8 +91,9 @@
 }
 
 .codex-set-prompt__key {
-  flex: 1 1 auto;
-  min-width: 0;
+  /* Takes the space the name and note leave, so it shortens before the note has to wrap. */
+  flex: 1 1 0;
+  min-width: 4rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -115,20 +116,21 @@
   text-align: right;
 }
 
-/* Beside the name there is no room for a sentence on a phone: give the note its own line,
-   starting under the name (18px position column + 10px gap). */
+/* On a phone the name and its switch keep the first line; the config key and the note each get
+   their own line under the name (18px position column + 10px gap). */
 @media (max-width: 640px) {
-  .codex-set-prompt__row:has(> .codex-set-prompt__note) {
+  .codex-set-prompt__row:has(> :is(.codex-set-prompt__key, .codex-set-prompt__note)) {
     flex-wrap: wrap;
     row-gap: 2px;
   }
 
-  /* From zero, so the key shortens beside the name instead of taking a line of its own. */
-  .codex-set-prompt__row:has(> .codex-set-prompt__note) > .codex-set-prompt__key {
-    flex-basis: 0;
+  .codex-set-prompt__row:has(> :is(.codex-set-prompt__key, .codex-set-prompt__note)) > .codex-set-prompt__name {
+    flex: 1 1 0;
+    min-width: 0;
   }
 
-  .codex-set-prompt__row > .codex-set-prompt__note {
+  .codex-set-prompt__row > :is(.codex-set-prompt__key, .codex-set-prompt__note) {
+    order: 1;
     flex: 1 1 100%;
     margin-left: 28px;
     text-align: left;
