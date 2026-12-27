@@ -292,8 +292,11 @@ The flag cannot be combined with other edits. The command activates the new key,
 active, and then deletes the key it replaced. Other keys in the pool stay. To keep the old key as well,
 use `ocx account add-key` instead. Use that command for an environment reference such as `${MY_KEY}` too.
 
-The new key is saved in `config.json`, even when the provider kept its keys in the OS keychain. Run
-`ocx provider keychain <name> store` afterwards to move it there. An old keychain item is not deleted.
+A plain API key is saved in `config.json`, even when the provider kept its keys in the OS keychain. Run
+`ocx provider keychain <name> store` afterwards to move it there. The old key's keychain item is not deleted.
+
+Google credential JSON is stored in the OS keychain instead. Replacing it also deletes the old
+credential's keychain item, unless something else still uses it.
 
 The JSON result contains key IDs and never a key.
 
