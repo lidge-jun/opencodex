@@ -27,6 +27,12 @@ If the file cannot be parsed, opencodex backs it up as
 `config.json.invalid-<timestamp>`, warns on the console, and starts with defaults. A missing file also
 uses the fresh-install default: one `openai` forward provider.
 
+A file written by a newer opencodex is treated differently. Settings this version does not know are
+listed by name in a console warning and kept in the file when you change something else. A block that
+contains one, such as `metricsExport`, may read as unset until you update. If the whole file uses a newer
+format (`openaiProviderTierVersion` above 2), opencodex refuses to start, prints the reason and the path,
+and leaves the file unchanged. Update opencodex to use it.
+
 Local `ocx config set`, `unset`, `import`, offline `ocx effort`, custom-model add/remove, and
 provider add/remove/set-default refuse an invalid or unreadable existing `config.json` without
 changing its bytes. Run `ocx config validate` and repair the file before retrying. Import also

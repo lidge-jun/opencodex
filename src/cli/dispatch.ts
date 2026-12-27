@@ -32,6 +32,7 @@ import { restoreNativeCodexAsync, type CodexNativeRestoreResult } from "../codex
 import { stripGrokConfig } from "../grok/inject";
 import { handleRestartScopeAfterWrite, readRestartScope } from "./restart-scope";
 import { normalizeUpdateChannel, runGuiUpdateWorker } from "../update/job";
+import { allowReadOnlyViewOfNewerConfig } from "../config/newer-version";
 import { isJsonOption, takeFlag } from "./runtime-api";
 import { printStopSummary, type StopOutcome } from "./stop-report";
 import { parseStopApproval, type StopApproval } from "./stop-approval";
@@ -1169,6 +1170,13 @@ export function resolveDispatchCommand(command: string | undefined): string | un
   return aliasTargets.get(command);
 }
 
+/** Commands that take OpenCodex down or update it, which a config from a later build must not block. */
+function readsNewerConfig(command: string, args: readonly string[]): boolean {
+  const name = resolveDispatchCommand(command) ?? command;
+  if (name === "service") return ["stop", "uninstall", "remove"].includes(args[1] ?? "");
+  return ["stop", "restore", "uninstall", "update", "__gui-update-worker"].includes(name);
+}
+
 export async function dispatchCommand(head: CliHead, deps: CliDispatchDeps): Promise<number> {
   const command = head.command;
   if (command === undefined || command === "help" || command === "--help" || command === "-h") {
@@ -1186,7 +1194,15 @@ export async function dispatchCommand(head: CliHead, deps: CliDispatchDeps): Pro
     printUnknownCommand(command);
     return 1;
   }
-  return await runner(deps);
+  if (readsNewerConfig(command, deps.args)) allowReadOnlyViewOfNewerConfig();
+  try {
+    return await runner(deps);
+  } catch (error) {
+    // Every command reads the config, so the refusal is reported once, here, without a stack trace.
+    if ((error as { code?: unknown } | null)?.code !== "CONFIG_NEWER_VERSION") throw error;
+    console.error(`❌ ${(error as Error).message}`);
+    return 1;
+  }
 }
 
 async function reconcileClientJournalBeforeLifecycle(

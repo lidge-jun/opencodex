@@ -344,6 +344,8 @@ const EGRESS_VALIDATION_URL = "https://validation.invalid/";
  * this repository two definitions of a valid proxy value and no check that they agree.
  */
 /** The configuration error for a pool account's egress object, or null when it is usable. */
+export const POOL_ACCOUNT_EGRESS_KEYS = ["proxy", "noProxy"] as const;
+
 export function poolAccountEgressConfigError(scope: string, egress: unknown): string | null {
   if (egress === undefined) return null;
   if (!egress || typeof egress !== "object" || Array.isArray(egress)) return `${scope} must be an object with optional proxy and noProxy`;

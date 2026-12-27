@@ -3,7 +3,7 @@ import { projectPersistedConfigMigrations } from "./persisted-projections";
 import { readConfigFileSnapshot, type ConfigFileSnapshot } from "./diagnostics";
 import { bumpGenerationForCooperatingConfigWrite, withConfigMutationLockSync } from "./mutation-lock";
 import { persistConfigUnlocked } from "./persist-unlocked";
-import { projectConfigRebaseProvenance } from "./rebase-provenance";
+import { pendingConfigDeletionKeys, projectConfigRebaseProvenance } from "./rebase-provenance";
 
 export type PersistedConfigMutation<T> = {
   changed: boolean;
@@ -93,7 +93,7 @@ export function mutatePersistedConfig<T>(
         commitBase.diagnostics.config,
         projectConfigRebaseProvenance(confirmedConfig),
       );
-      if (persistConfigUnlocked(projected)) bumpGenerationForCooperatingConfigWrite();
+      if (persistConfigUnlocked(projected, { deleted: pendingConfigDeletionKeys(confirmedConfig) })) bumpGenerationForCooperatingConfigWrite();
       return { status: "committed", value: confirmed.value };
     }
     return { status: "unavailable", reason: "conflict" };

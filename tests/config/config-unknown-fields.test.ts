@@ -1,0 +1,540 @@
+/** Fields a later build wrote survive an edit made by this one, and nothing else changes for the user. */
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  armClaudeCodeBaseline, deleteConfigTopLevelKey, getConfigDir, getConfigPath, getDefaultConfig, loadConfig,
+  mutatePersistedConfig, readConfigDiagnostics, saveConfig, saveConfigPreservingClaudeCode, validateConfigCandidate,
+} from "../../src/config";
+import { configFieldShape } from "../../src/config/schema/unknown-field-shapes";
+import { ConfigUnknownFieldConflictError, type FieldShape } from "../../src/config/unknown-fields";
+import { readClientConnectionState } from "../../src/client/state";
+import { handleConfigCommand } from "../../src/cli/config-command";
+import type { OcxConfig } from "../../src/types";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
+
+type Json = Record<string, any>;
+
+// Joined at run time so the privacy scan sees no token in the source.
+const SECRET = ["sk", "proj", "unknownfieldsecretvalue0123456789abcdef"].join("-");
+const FUTURE = { nested: [1, "two", { three: null }], secret: SECRET, "odd key": true };
+const AT = "2026-01-02T03:04:05.000Z";
+const RATES = { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0.2 };
+
+let home = "";
+let previousHome: string | undefined;
+
+beforeEach(() => {
+  previousHome = process.env.OPENCODEX_HOME;
+  home = mkdtempSync(join(tmpdir(), "ocx-unknown-fields-"));
+  process.env.OPENCODEX_HOME = home;
+});
+
+afterEach(() => {
+  if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+  else process.env.OPENCODEX_HOME = previousHome;
+  removeTreeWithRetry(home);
+});
+
+function write(document: Json): void {
+  writeFileSync(getConfigPath(), JSON.stringify(document, null, 2) + "\n");
+}
+
+function disk(): Json {
+  return JSON.parse(readFileSync(getConfigPath(), "utf8")) as Json;
+}
+
+/** A valid document that uses every closed object the config has. */
+function everyBlock(): Json {
+  return {
+    ...getDefaultConfig(),
+    subscriptionReserve: { enabled: false, soft: 0.5, hard: 0.7 },
+    chatgptDesktop: { appServerShim: false },
+    runtimeRole: "hub",
+    hub: { managementPublicOrigin: "https://hub.example.test", managementIngress: { enabled: true, port: 23456 } },
+    dashboardTrustedProxy: { origin: "https://dash.example.test", proxyAddresses: ["127.0.0.1"] },
+    remoteGui: { allowedTailscaleUsers: ["user@example.test"] },
+    privacy: { maskEmails: false },
+    skills: { catalog_refresh: "per_turn" },
+    metricsExport: { enabled: true },
+    openaiBatch: { enabled: true },
+    agyDelegation: { enabled: true, allowedWorkspaces: ["/work"], maxConcurrentTasks: 3 },
+    telemetry: { decision: "declined", decidedAt: AT },
+    serviceHealthRecovery: { enabled: true },
+    protocols: { unrepresentable: "reject", rollout: { shadowPlan: true } },
+    unauthenticatedLoopbackListener: { enabled: true, port: 23457 },
+    providers: {
+      ...getDefaultConfig().providers,
+      custom: {
+        adapter: "openai-responses", baseUrl: "https://custom.example.test/v1", apiKey: SECRET,
+        accountAutoPause: { enabled: true, consecutiveFailures: 3 },
+        apiKeyPool: [{ id: "k1", key: "pool-key", pauseDetails: { reason: "oauth_organization_disabled", pausedAt: 1 } }],
+        modelCapabilities: { m: { inputModalities: ["text"], video: { processing: "static" } } },
+        modelCapabilityProbes: { m: { probedAt: AT, inputModalities: true } },
+        initialModelSelection: { version: 1, registrationId: "7f9d0c3e-3b1a-4c55-9b7e-0d3a5a1f2b3c", status: "ready" },
+        requestPacing: { enabled: true, models: { m: { maxConcurrentRequests: 2 } }, keys: { minIntervalMs: 5 } },
+        fastWire: { kind: "service-tier", canonicalToWire: { priority: "priority" }, foreignCallerTiers: "verbatim" },
+        modelDiscovery: { skipInvalidRows: true },
+        retryOn429: { enabled: true, attempts: 2 },
+        transientRetryOn5xx: { enabled: true, attempts: 2 },
+        retryOnReset: { enabled: true, replacements: 1 },
+        responsesItemIdRepair: { repairInvalidIds: true },
+        webSearchBridge: { enabled: false },
+        modelCosts: { m: { ...RATES, promptLengthPricing: { mode: "custom", thresholdTokens: 1000, comparison: "gt", rates: RATES } } },
+        modelPriceReferences: { other: { provider: "openai", modelId: "gpt-5" } },
+      },
+      openrouter: {
+        adapter: "openai-chat", baseUrl: "https://openrouter.ai/api/v1",
+        openRouterRouting: { only: ["a"] }, modelOpenRouterRouting: { m: { order: ["b"] } },
+      },
+      vercel: {
+        adapter: "openai-chat", baseUrl: "https://ai-gateway.vercel.sh/v1",
+        vercelGatewayRouting: { sort: "cost" }, modelVercelGatewayRouting: { m: { only: ["c"] } },
+      },
+    },
+    compactionRouting: { model: "custom/m" },
+    compactionRecovery: { enabled: false, model: "custom/m" },
+    compactionProtection: { sourceModels: ["custom/m"], historyMaxTokens: 1000 },
+    reasoningRetention: { enabled: true, maxTokens: 10 },
+    nativeReasoningRetention: { modelSwitch: true },
+    workflowBudget: { maxConcurrentChildren: 3 },
+    routedCatalogDefaults: { defaultVerbosity: "low" },
+    desktopCompatibility: { startOnProxyStart: false },
+    memoryModels: { extract: { model: "custom/m" }, consolidation: { model: "custom/n" } },
+    autoSpeed: { enabled: false },
+    codexMainAccountHardLockThresholds: { short: 90, long: 95 },
+    codexMainAccountHardLockFallback: { enabled: false, model: "custom/m" },
+    fallback: { model: false, providers: { custom: { model: true } }, routes: { "custom/m": { provider: true } }, devices: { dev1: { localFallback: true } } },
+    agentTaskRecovery: { enabled: false },
+    quotaResetNotify: { enabled: false },
+    catalogAutoRefresh: { enabled: false },
+    spend: { root: { maxTokens: 10 }, identity: { maxTokens: 20 }, pool: { maxTokens: 30 } },
+    codexRoleTiers: { fast: ["custom/m"] },
+    codexRoleCapability: { artificialAnalysis: { apiKey: "aa-key" } },
+    codexAccounts: [{ id: "acct", email: "a@example.test", isMain: false, egress: { proxy: "direct" } }],
+    codexAccountPauseState: { acct: { revision: "r1", details: { reason: "oauth_organization_disabled", pausedAt: 1 } } },
+    codexPool: {
+      poolOnly: true, excludedPlans: ["free"],
+      lowQuotaProtection: { enabled: true, threshold: 5, actions: { pause: true, notify: false }, windows: { short: true, weekly: false } },
+    },
+    codexQuotaAutoRefresh: { acct: { weekly: true } },
+    codexQuotaActivationHolds: { acct: { weekly: 5 } },
+    codexModelVisibility: { mode: "exclude", routes: ["custom/m"] },
+    resetCreditAutoRedeem: { enabled: false },
+    pool: { kernel: false, credentialGroups: [{ id: "g1", credentials: ["custom:k1"] }] },
+    apiKeys: [{
+      id: "key-1", name: "ci", key: "ocx_datakey", createdAt: AT,
+      pendingRotation: { id: "rot", key: "ocx_next", createdAt: AT, expiresAt: AT },
+      budgets: [{ id: "b1", metric: "tokens", limit: 100, period: "day" }],
+    }],
+    combos: {
+      duo: {
+        strategy: "jev", targets: [{ provider: "custom", model: "a" }, { provider: "custom", model: "b" }],
+        decisionModel: "custom/m", cooldownReprobe: { enabled: true }, decisionQuotaTiers: { limited: 60 }, sessionPin: { ttlMs: 60_000 },
+      },
+    },
+    claudeCode: {
+      desktopProfile: {
+        version: 1, assignments: { "custom/m": { family: "opus", alias: "claude-opus-4-8-20260101" } },
+        defaults: { opus: "custom/m", fable: null, sonnet: null, haiku: null },
+      },
+      desktopModelVisibility: { mode: "exclude", routes: ["custom/m"] },
+      cliModelVisibility: { mode: "include", routes: ["custom/m"] },
+    },
+  };
+}
+
+/** Add the future field to every closed object, and report which ones by pattern. */
+function plant(shape: FieldShape, value: any, pattern: string, planted: Set<string>): void {
+  if (shape.kind === "array") value?.forEach((item: unknown) => plant(shape.element, item, `${pattern}[]`, planted));
+  if (shape.kind === "leaf" || shape.kind === "array" || !value || typeof value !== "object") return;
+  if (shape.kind === "record") {
+    for (const item of Object.values(value)) plant(shape.value, item, `${pattern}.*`, planted);
+    return;
+  }
+  for (const [key, child] of shape.fields) plant(child, value[key], `${pattern}.${key}`, planted);
+  if (!shape.open) { value.futureField = structuredClone(FUTURE); planted.add(pattern); }
+}
+
+function closedPatterns(shape: FieldShape, pattern: string): string[] {
+  if (shape.kind === "leaf") return [];
+  if (shape.kind === "array") return closedPatterns(shape.element, `${pattern}[]`);
+  if (shape.kind === "record") return closedPatterns(shape.value, `${pattern}.*`);
+  return [...(shape.open ? [] : [pattern]), ...[...shape.fields].flatMap(([key, child]) => closedPatterns(child, `${pattern}.${key}`))];
+}
+
+/** Every path below the document that ends in the planted field. */
+function futurePaths(value: unknown, path = ""): string[] {
+  if (!value || typeof value !== "object") return [];
+  return Object.entries(value).flatMap(([key, child]) =>
+    key === "futureField" ? [`${path}:${JSON.stringify(child)}`] : futurePaths(child, `${path}/${key}`)).sort();
+}
+
+describe("round trip", () => {
+  const writers: Record<string, (port: number) => void> = {
+    saveConfig: port => { const config = loadConfig(); config.port = port; saveConfig(config); },
+    mutatePersistedConfig: port => {
+      expect(mutatePersistedConfig(config => { config.port = port; return { changed: true, value: null }; }).status).toBe("committed");
+    },
+    "live save": port => {
+      const config = loadConfig();
+      armClaudeCodeBaseline(config);
+      config.connectTimeoutMs = port;
+      saveConfigPreservingClaudeCode(config);
+    },
+  };
+
+  test("the fixture is valid and reaches every closed object of the schema", () => {
+    write(everyBlock());
+    expect(readConfigDiagnostics()).toMatchObject({ source: "file", error: null });
+    const planted = new Set<string>();
+    plant(configFieldShape(), everyBlock(), "$", planted);
+    // A connected client is a different role, so its block has its own test.
+    const expected = closedPatterns(configFieldShape(), "$").filter(pattern => !pattern.startsWith("$.client"));
+    expect(expected.filter(pattern => !planted.has(pattern))).toEqual([]);
+  });
+
+  for (const [name, save] of Object.entries(writers)) test(`${name}: every unknown field survives an unrelated edit`, () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const document = everyBlock();
+      plant(configFieldShape(), document, "$", new Set());
+      document.futureTopLevel = structuredClone(FUTURE);
+      document.providers.custom.futureProviderField = structuredClone(FUTURE);
+      document.customModels = [{ id: "cm", provider: "custom", modelId: "m", futureRowField: FUTURE }];
+      write(document);
+      const before = futurePaths(document);
+      expect(before.length).toBeGreaterThan(60);
+      save(23999);
+      const after = disk();
+      expect(before.filter(path => !futurePaths(after).includes(path)).map(path => path.split(":")[0])).toEqual([]);
+      expect(after.futureTopLevel).toEqual(FUTURE);
+      expect(after.providers.custom.futureProviderField).toEqual(FUTURE);
+      expect(after.customModels[0].futureRowField).toEqual(FUTURE);
+      // The known fields beside them are intact too, including blocks this build reads as off.
+      for (const key of Object.keys(document)) {
+        if (!["port", "connectTimeoutMs", "configRebaseProvenance"].includes(key)) expect([key, after[key]]).toEqual([key, document[key]]);
+      }
+      // Once the file has this build's key order, saving again writes the same bytes.
+      save(23999);
+      const bytes = readFileSync(getConfigPath(), "utf8");
+      save(23999);
+      expect(readFileSync(getConfigPath(), "utf8")).toBe(bytes);
+    } finally { warn.mockRestore(); }
+  });
+
+  test("a block reads as it did before, and one unknown field never costs more than its block", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const document = everyBlock();
+      const known = structuredClone(document);
+      plant(configFieldShape(), document, "$", new Set());
+      write(document);
+      const config = loadConfig() as unknown as Json;
+      // Off or absent, as every later-build condition on an opt-in has to be.
+      for (const key of ["privacy", "metricsExport", "openaiBatch", "agyDelegation", "serviceHealthRecovery", "dashboardTrustedProxy",
+        "remoteGui", "chatgptDesktop", "quotaResetNotify", "workflowBudget"]) expect([key, config[key]]).toEqual([key, undefined]);
+      // These would take a provider, a combo, a consent decision or the whole document with them.
+      expect(config.telemetry).toEqual(known.telemetry);
+      expect(config.combos).toEqual(known.combos);
+      expect(config.claudeCode.desktopProfile).toEqual(known.claudeCode.desktopProfile);
+      for (const field of ["accountAutoPause", "transientRetryOn5xx", "fastWire", "responsesItemIdRepair"]) {
+        expect([field, config.providers.custom[field]]).toEqual([field, known.providers.custom[field]]);
+      }
+      expect(config.providers.openrouter.openRouterRouting).toEqual({ only: ["a"] });
+      expect(config.codexAccounts[0].egress).toEqual({ proxy: "direct" });
+      expect(readConfigDiagnostics()).toMatchObject({ source: "file", error: null });
+      // A write that carries an unknown field itself is still refused as a typo.
+      expect(validateConfigCandidate({ ...getDefaultConfig(), metricsExport: { enabled: true, typo: 1 } }).ok).toBe(false);
+    } finally { warn.mockRestore(); }
+  });
+
+  test("a connected client keeps its link and its unknown fields", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const client = {
+        serverUrl: "http://127.0.0.1:23458", managementUrl: "http://127.0.0.1:23458", managementTransport: "direct", transport: "link",
+        link: { tunnelPort: 23458, linkId: "lnk_0123456789abcdef", futureField: FUTURE },
+        selectedClients: [], tokenEnv: "OPENCODEX_API_AUTH_TOKEN", apiKeyId: "k", tokenFingerprint: "a".repeat(64),
+        protocolVersion: 1, connectedAt: AT, futureField: FUTURE,
+        pendingOperation: { kind: "rotate", rotationId: "r", newKeyIssuedAt: AT, oldKeyBackupPath: join(getConfigDir(), "service-api-token.prev"), futureField: FUTURE },
+      };
+      write({ ...getDefaultConfig(), runtimeRole: "client", client });
+      expect(readClientConnectionState().kind).toBe("connected");
+      const config = loadConfig();
+      config.port = 23999;
+      saveConfig(config);
+      expect(disk().client).toEqual(client);
+      // Without the client block this same save must still be refused.
+      const cleared = loadConfig();
+      deleteConfigTopLevelKey(cleared, "client");
+      deleteConfigTopLevelKey(cleared, "runtimeRole");
+      saveConfig(cleared);
+      expect(disk().client).toBeUndefined();
+    } finally { warn.mockRestore(); }
+  });
+
+  test("an edit of the block itself keeps its unknown fields", () => {
+    write({ ...getDefaultConfig(), privacy: { maskEmails: false, futureField: FUTURE }, protocols: { rollout: { shadowPlan: true, futureField: FUTURE } } });
+    const config = loadConfig();
+    config.privacy = { maskEmails: true };
+    config.protocols = { rollout: { shadowPlan: false } };
+    saveConfig(config);
+    expect(disk().privacy).toEqual({ maskEmails: true, futureField: FUTURE });
+    expect(disk().protocols).toEqual({ rollout: { shadowPlan: false, futureField: FUTURE } });
+  });
+
+  test("a block whose known field has a value from a later build is kept whole", () => {
+    const agyDelegation = { enabled: true, executionMode: "future-mode", futureField: FUTURE };
+    write({ ...getDefaultConfig(), agyDelegation });
+    const config = loadConfig();
+    expect(config.agyDelegation).toBeUndefined();
+    config.port = 23999;
+    saveConfig(config);
+    expect(disk().agyDelegation).toEqual(agyDelegation);
+  });
+
+  test("a migration marker from a later build is neither lost nor lowered", () => {
+    write({ ...getDefaultConfig(), googleAntigravityStaticCatalogVersion: 3 });
+    const config = loadConfig();
+    expect(config.googleAntigravityStaticCatalogVersion).toBeUndefined();
+    config.googleAntigravityStaticCatalogVersion = 2;
+    saveConfig(config);
+    expect(disk().googleAntigravityStaticCatalogVersion).toBe(3);
+  });
+
+  test("an unknown field named __proto__ is data", () => {
+    writeFileSync(getConfigPath(), JSON.stringify({ ...getDefaultConfig(), privacy: { maskEmails: false } })
+      .replace('"maskEmails":false', '"maskEmails":false,"__proto__":{"polluted":true}'));
+    const config = loadConfig();
+    config.port = 23999;
+    saveConfig(config);
+    expect(readFileSync(getConfigPath(), "utf8")).toContain('"__proto__"');
+    expect(({} as Json).polluted).toBeUndefined();
+  });
+});
+
+describe("deletions stay deleted", () => {
+  test("a known key, a whole block, a provider and a list entry", () => {
+    const document = everyBlock();
+    plant(configFieldShape(), document, "$", new Set());
+    delete document.agyDelegation.futureField;
+    delete document.metricsExport.futureField;
+    write(document);
+    const config = loadConfig();
+    delete config.agyDelegation!.allowedWorkspaces;
+    delete config.metricsExport;
+    deleteConfigTopLevelKey(config, "privacy");
+    delete config.providers.custom!.transientRetryOn5xx;
+    delete config.providers.vercel;
+    delete config.combos!.duo;
+    config.pool!.credentialGroups = [];
+    saveConfig(config);
+    const after = disk();
+    expect(after.agyDelegation).toEqual({ enabled: true, maxConcurrentTasks: 3 });
+    expect(after).not.toHaveProperty("metricsExport");
+    expect(after).not.toHaveProperty("privacy");
+    expect(after.providers.custom).not.toHaveProperty("transientRetryOn5xx");
+    expect(after.providers).not.toHaveProperty("vercel");
+    expect(after.combos).toEqual({});
+    expect(after.pool.credentialGroups).toEqual([]);
+  });
+
+  test("only a deletion by this writer counts, not one an earlier writer recorded", () => {
+    const workflowBudget = { maxConcurrentChildren: 3, futureField: 1 };
+    // The user added the block back by hand after a deletion that is still on record.
+    write({ ...getDefaultConfig(), configRebaseProvenance: { version: 1, deletedTopLevelKeys: ["workflowBudget"] }, workflowBudget });
+    const config = loadConfig();
+    config.port = 23999;
+    saveConfig(config);
+    expect(disk().workflowBudget).toEqual(workflowBudget);
+  });
+
+  test("a block added to the file while a server runs is not a deletion", () => {
+    write(getDefaultConfig() as unknown as Json);
+    const live = loadConfig();
+    armClaudeCodeBaseline(live);
+    const catalogAutoRefresh = { enabled: false, futureField: 1 };
+    write({ ...disk(), catalogAutoRefresh, unauthenticatedLoopbackListener: { enabled: false, futureField: 1 } });
+    live.connectTimeoutMs = 1234;
+    saveConfigPreservingClaudeCode(live);
+    expect(disk().catalogAutoRefresh).toEqual(catalogAutoRefresh);
+    expect(disk().unauthenticatedLoopbackListener).toEqual({ enabled: false, futureField: 1 });
+  });
+
+  test("an explicit deletion of a block this build reads as off", () => {
+    write({ ...getDefaultConfig(), workflowBudget: { maxConcurrentChildren: 3, futureField: 1 }, openaiBatch: { enabled: true, futureField: 1 } });
+    const config = loadConfig();
+    expect(config.workflowBudget).toBeUndefined();
+    deleteConfigTopLevelKey(config, "workflowBudget");
+    // Read-only Batch access replaces the submission opt-in; a file with both turns Batch off.
+    config.openaiBatchAccess = "read-only";
+    saveConfig(config);
+    expect(disk()).not.toHaveProperty("workflowBudget");
+    expect(disk()).not.toHaveProperty("openaiBatch");
+    expect(loadConfig().openaiBatchAccess).toBe("read-only");
+  });
+
+  test("an unknown field the user removed from the file by hand", () => {
+    write({ ...getDefaultConfig(), privacy: { maskEmails: false, futureField: 1 }, futureTopLevel: 1 });
+    const live = loadConfig();
+    armClaudeCodeBaseline(live);
+    write({ ...getDefaultConfig(), privacy: { maskEmails: false } });
+    live.connectTimeoutMs = 1234;
+    saveConfigPreservingClaudeCode(live);
+    expect(disk().privacy).toEqual({ maskEmails: false });
+    expect(disk()).not.toHaveProperty("futureTopLevel");
+  });
+});
+
+describe("a document the load had to repair", () => {
+  for (const [name, broken] of Object.entries({
+    "an invalid routing profile": { routingProfiles: { bad: { candidates: [{ provider: "missing", model: "m" }], futureRow: 1 } } },
+    "a combo strategy from a later build": { combos: { later: { strategy: "future-strategy", targets: [{ provider: "openai", model: "a" }], futureRow: 1 } } },
+    "a desktop profile from a later build": { claudeCode: { desktopProfile: { version: 2, pages: [] } } },
+  })) for (const live of [false, true]) test(`${name} is kept, and so are the blocks beside it (${live ? "live save" : "saveConfig"})`, () => {
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const document = {
+        ...getDefaultConfig(), ...broken, workflowBudget: { maxConcurrentChildren: 3, futureField: 1 },
+        openaiBatch: { enabled: true, futureField: 1 }, agyDelegation: { enabled: true, executionMode: "future", futureField: 1 },
+      } as Json;
+      write(document);
+      expect(readConfigDiagnostics()).toMatchObject({ source: "fallback", salvaged: [expect.any(String)] });
+      const config = loadConfig();
+      if (live) armClaudeCodeBaseline(config);
+      config.connectTimeoutMs = 1234;
+      if (live) saveConfigPreservingClaudeCode(config);
+      else saveConfig(config);
+      const after = disk();
+      expect(after.connectTimeoutMs).toBe(1234);
+      for (const key of [...Object.keys(broken), "workflowBudget", "openaiBatch", "agyDelegation"]) expect([key, after[key]]).toEqual([key, document[key]]);
+    } finally { error.mockRestore(); }
+  });
+});
+
+describe("ocx config", () => {
+  const run = async (...args: string[]): Promise<string> => {
+    const lines: string[] = [];
+    const spies = (["log", "warn", "error"] as const).map(method =>
+      spyOn(console, method).mockImplementation((...values: unknown[]) => { lines.push(values.join(" ")); }));
+    try { expect([args[0], await handleConfigCommand(args), lines]).toEqual([args[0], 0, lines]); }
+    finally { for (const spy of spies) spy.mockRestore(); }
+    return lines.join("\n");
+  };
+
+  test("import names the blocks it kept, and unset removes one this build cannot read", async () => {
+    write({ ...getDefaultConfig(), workflowBudget: { maxConcurrentChildren: 3, futureField: SECRET }, privacy: { maskEmails: false } });
+    const file = join(home, "import.json");
+    writeFileSync(file, JSON.stringify({ ...getDefaultConfig(), port: 23999 }));
+    const output = await run("import", file, "--yes");
+    expect(output).toContain("kept workflowBudget");
+    expect(output).not.toContain(SECRET);
+    expect(disk()).toMatchObject({ port: 23999, workflowBudget: { maxConcurrentChildren: 3, futureField: SECRET } });
+    expect(disk()).not.toHaveProperty("privacy");
+    await run("unset", "workflowBudget");
+    expect(disk()).not.toHaveProperty("workflowBudget");
+  });
+});
+
+describe("lists", () => {
+  test("ordinary list edits are written as given", () => {
+    const document = everyBlock();
+    document.disabledModels = ["custom/a", "custom/b"];
+    document.subagentModels = ["custom/a", "custom/b"];
+    plant(configFieldShape(), document, "$", new Set());
+    delete document.agyDelegation.futureField;
+    write(document);
+    const config = loadConfig();
+    config.disabledModels = ["custom/c", "custom/a"];
+    config.subagentModels = ["custom/b"];
+    config.combos!.duo!.targets = [{ provider: "custom", model: "c" }, { provider: "custom", model: "a" }];
+    config.agyDelegation!.allowedWorkspaces = ["/b", "/a"];
+    config.providers.custom!.models = ["m2", "m1"];
+    config.codexModelVisibility = { mode: "include", routes: ["custom/z"] };
+    saveConfig(config);
+    const after = disk();
+    expect(after.disabledModels).toEqual(["custom/c", "custom/a"]);
+    expect(after.subagentModels).toEqual(["custom/b"]);
+    expect(after.combos.duo.sessionPin).toEqual({ ttlMs: 60_000, futureField: FUTURE });
+    expect(after.combos.duo.targets).toEqual([{ provider: "custom", model: "c" }, { provider: "custom", model: "a" }]);
+    expect(after.agyDelegation.allowedWorkspaces).toEqual(["/b", "/a"]);
+    expect(after.providers.custom.models).toEqual(["m2", "m1"]);
+    expect(after.codexModelVisibility).toEqual({ mode: "include", routes: ["custom/z"], futureField: FUTURE });
+  });
+
+  const group = (id: string, credential: string, extra: Json = {}): Json => ({ id, credentials: [credential], ...extra });
+
+  test("entries are matched by id across a reorder, an insert and a removal", () => {
+    write({ ...getDefaultConfig(), pool: { credentialGroups: [group("a", "p:1", { futureField: "A" }), group("b", "p:2", { futureField: "B" }), group("c", "p:3")] } });
+    const config = loadConfig();
+    config.pool!.credentialGroups = [group("c", "p:3"), group("new", "p:9"), group("a", "p:8")] as never;
+    saveConfig(config);
+    expect(disk().pool.credentialGroups).toEqual([group("c", "p:3"), group("new", "p:9"), group("a", "p:8", { futureField: "A" })]);
+  });
+
+  test("a list this build cannot read is replaced as a whole", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      write({ ...getDefaultConfig(), pool: { credentialGroups: [group("a", "unqualified", { futureField: "A" }), group("b", "p:2", { futureField: "B" })] } });
+      const config = loadConfig();
+      expect(config.pool?.credentialGroups).toBeUndefined();
+      config.pool = { credentialGroups: [group("a", "p:1")] } as never;
+      saveConfig(config);
+      expect(disk().pool.credentialGroups).toEqual([group("a", "p:1", { futureField: "A" })]);
+    } finally { warn.mockRestore(); }
+  });
+
+  test("only an entry without a unique id refuses an edit, and the file is unchanged", () => {
+    const row = (extra: Json = {}): Json => ({ name: "ci", key: "ocx_datakey", createdAt: AT, ...extra });
+    write({ ...getDefaultConfig(), apiKeys: [row({ pendingRotation: { id: "r", key: "ocx_next", createdAt: AT, expiresAt: AT, futureField: SECRET } })] });
+    // An unrelated edit leaves the list alone, so position is enough.
+    const config = loadConfig();
+    config.port = 23999;
+    const bytes = readFileSync(getConfigPath());
+    const added = loadConfig();
+    added.apiKeys = [...added.apiKeys!, { id: "second", name: "", key: "ocx_other", createdAt: AT }];
+    let refusal: unknown;
+    try { saveConfig(added); } catch (error) { refusal = error; }
+    expect(refusal).toBeInstanceOf(ConfigUnknownFieldConflictError);
+    expect((refusal as Error).message).toContain("apiKeys");
+    expect((refusal as Error).message).not.toContain("sk-");
+    expect(readFileSync(getConfigPath()).equals(bytes)).toBe(true);
+    saveConfig(config);
+    expect(disk().apiKeys[0].pendingRotation.futureField).toBe(SECRET);
+    // The same edit without unknown fields is never refused.
+    write({ ...getDefaultConfig(), apiKeys: [row()] });
+    saveConfig(added);
+    expect(disk().apiKeys).toHaveLength(2);
+  });
+});
+
+test("messages name key paths and never a value", () => {
+  const logged: string[] = [];
+  const spies = (["log", "info", "warn", "error"] as const).map(method =>
+    spyOn(console, method).mockImplementation((...values: unknown[]) => { logged.push(values.map(String).join(" ")); }));
+  try {
+    const keyed = ["sk", "proj", "secretusedasakeyname0123456789abcdef"].join("-");
+    // Joined at run time, like the values above.
+    const vendorKeys = ["AIza", "xai-", "gsk_"].map(prefix => prefix + "Zq3".repeat(12));
+    write({
+      ...getDefaultConfig(),
+      privacy: { maskEmails: false, futureField: SECRET, ...Object.fromEntries(vendorKeys.map(name => [name, 1])), [keyed]: 1, "line\nbreak": 1 },
+      metricsExport: { enabled: false, futureField: { token: SECRET } },
+    } satisfies Json as Json);
+    const config = loadConfig() as OcxConfig;
+    config.port = 23999;
+    saveConfig(config);
+    loadConfig();
+    const text = [...logged, ...(readConfigDiagnostics().warnings ?? [])].join("\n");
+    expect(text).toContain("privacy.futureField");
+    for (const name of vendorKeys) expect(text).not.toContain(name);
+    expect(text).toContain("metricsExport.futureField");
+    expect(text).toContain('privacy."line\\nbreak"');
+    expect(text).not.toContain(SECRET);
+    expect(text).not.toContain(keyed);
+    expect(logged.filter(line => line.includes("privacy.futureField"))).toHaveLength(1);
+    expect(disk().privacy[keyed]).toBe(1);
+  } finally { for (const spy of spies) spy.mockRestore(); }
+});

@@ -12,7 +12,7 @@
  * management-provider-reasoning-lists.test.ts.
  */
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildOpenAIChatPassthroughRequest, createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
@@ -797,5 +797,30 @@ describe("PATCH and POST validate the settings they name", () => {
       }
       expect(loadConfig().providers.relay).toBeUndefined();
     });
+  });
+});
+
+test("fields of a later build survive a form save and a PATCH, and do not follow the provider to a new address", async () => {
+  const future = { mode: "later", list: [1] };
+  const stored = {
+    adapter: "openai-chat", baseUrl: BASE_URL, apiKey: "relay-key", models: [MODEL],
+    futureProviderField: future, requestPacing: { enabled: true, minIntervalMs: 5, futurePacing: future },
+  } as unknown as OcxProviderConfig;
+  await withServer({ relay: { adapter: "openai-chat", baseUrl: BASE_URL, apiKey: "relay-key" } }, async url => {
+    const path = join(home, "config.json");
+    const disk = () => JSON.parse(readFileSync(path, "utf8")) as { providers: Record<string, Record<string, unknown>> };
+    const document = disk();
+    document.providers.relay = stored as unknown as Record<string, unknown>;
+    writeFileSync(path, JSON.stringify(document));
+    const send = async (method: string, target: string, body: unknown) => {
+      const response = await fetch(new URL(target, url), { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      expect(response.status).toBe(200);
+    };
+    await send("PATCH", "/api/providers?name=relay", { note: "edited" });
+    expect(disk().providers.relay).toMatchObject({ note: "edited", futureProviderField: future, requestPacing: { futurePacing: future } });
+    await send("POST", "/api/providers", { name: "relay", provider: { adapter: "openai-chat", baseUrl: BASE_URL, models: [MODEL, "second"] } });
+    expect(disk().providers.relay).toMatchObject({ models: [MODEL, "second"], futureProviderField: future });
+    await send("POST", "/api/providers", { name: "relay", provider: { adapter: "openai-chat", baseUrl: "https://elsewhere.example/v1", apiKey: "other", models: [MODEL] } });
+    expect(disk().providers.relay).not.toHaveProperty("futureProviderField");
   });
 });

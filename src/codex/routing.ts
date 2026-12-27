@@ -2,7 +2,6 @@ import { isTransientOnlyAffinityBlock } from "./routing/transient-affinity-block
 import { codexAccountUsesCreditsAfterLimit } from "./account-credit-use";
 import { clearIdleWindowSteering, pickIdleWindowAccount } from "./routing/idle-window";
 import { getEffectiveCodexAutoSwitchThreshold } from "./account-auto-switch";
-import { saveConfigPreservingClaudeCode } from "../config";
 import { isCodexAccountGenerationLive, registerCodexRefreshGenerationHandoff } from "./account-store";
 import { handOffThreadAffinityGeneration } from "./routing/thread-affinity";
 import { codexAccountLogLabel } from "./account-label";
@@ -140,6 +139,7 @@ import {
   forgetRuntimeActiveCodexAccount,
   getEffectiveActiveCodexAccountId,
   manualPreferenceBlocks,
+  persistRoutingSelection,
   promoteActiveCodexAccount,
   rememberActiveCodexAccount,
   setActiveCodexAccount,
@@ -467,7 +467,7 @@ function releaseDrainedCodexAccountPin(
   if (pinned === undefined) return;
   if (codexAccountPinDrainReason(config, pinned, selectionOptions, now) === undefined) return;
   clearCodexAccountPin(config);
-  saveConfigPreservingClaudeCode(config);
+  persistRoutingSelection(config);
 }
 
 export function resolveCodexAccountForThread(

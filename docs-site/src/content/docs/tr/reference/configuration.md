@@ -32,6 +32,12 @@ Dosya ayrıştırılamazsa opencodex dosyayı `config.json.invalid-<zaman-damgas
 olarak yedekler, konsolda uyarır ve varsayılanlarla başlar. Eksik bir dosya da
 yeni yükleme varsayılanını kullanır: bir `openai` iletme sağlayıcısı.
 
+Daha yeni bir opencodex sürümünün yazdığı dosya farklı ele alınır. Bu sürümün tanımadığı ayarlar
+konsol uyarısında adlarıyla listelenir ve başka bir şeyi değiştirdiğinizde dosyada kalır. Böyle bir ayar
+içeren blok, örneğin `metricsExport`, güncelleyene kadar ayarlanmamış olarak okunabilir.
+Dosyanın tamamı daha yeni bir biçim kullanıyorsa (`openaiProviderTierVersion` 2'den büyükse) opencodex
+başlamaz, nedeni ve yolu gösterir ve dosyayı değiştirmez. Kullanmak için opencodex'i güncelleyin.
+
 Yerel `ocx config set`, `unset`, `import`, çevrimdışı `ocx effort`, özel modeller için add/remove
 ve sağlayıcılar için add/remove/set-default işlemleri, mevcut `config.json` geçersiz veya okunamaz
 olduğunda dosyanın baytlarını değiştirmeden işlemi reddeder. Yeniden denemeden önce

@@ -1,4 +1,4 @@
-import { saveConfigPreservingClaudeCode } from "../../config";
+import { ConfigNewerVersionError, saveConfigPreservingClaudeCode } from "../../config";
 import { clearCodexAccountPin, pinnedCodexAccountId } from "../account-priority";
 import {
   POOL_KEY_CODEX,
@@ -195,7 +195,21 @@ export function setActiveCodexAccount(config: OcxConfig, accountId: string): voi
   const releasedPin = releaseCodexAccountPinFor(config, accountId);
   if (config.activeCodexAccountId === accountId && !releasedPin) return;
   config.activeCodexAccountId = accountId;
-  saveConfigPreservingClaudeCode(config);
+  persistRoutingSelection(config);
+}
+
+let reportedUnsavedSelection = false;
+/**
+ * Save a selection a request made. When a later build has replaced the file, the selection stays in
+ * memory: the write is refused, and the request must not fail for it.
+ */
+export function persistRoutingSelection(config: OcxConfig): void {
+  try { saveConfigPreservingClaudeCode(config); }
+  catch (error) {
+    if (!(error instanceof ConfigNewerVersionError)) throw error;
+    if (!reportedUnsavedSelection) console.warn(`⚠️  The selected Codex account was not saved. ${error.message}`);
+    reportedUnsavedSelection = true;
+  }
 }
 
 /** Quota strategy persists; RR/fill-first keep a process-local cursor only. */

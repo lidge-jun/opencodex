@@ -154,6 +154,11 @@ export function hasPendingConfigTopLevelDeletion(config: OcxConfig, key: keyof O
   return config[key] === undefined && pendingTopLevelDeletions.get(config)?.has(key) === true;
 }
 
+/** Keys this writer deleted since its last save, without the deletions earlier writers recorded. */
+export function pendingConfigDeletionKeys(config: OcxConfig): ReadonlySet<string> {
+  return new Set([...pendingTopLevelDeletions.get(config) ?? []].filter(key => config[key as keyof OcxConfig] === undefined));
+}
+
 export function clearPendingConfigTopLevelDeletions(config: OcxConfig): void {
   pendingTopLevelDeletions.delete(config);
 }

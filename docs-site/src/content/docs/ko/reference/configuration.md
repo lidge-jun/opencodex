@@ -27,6 +27,12 @@ opencodex는 지속 설정을 `$OPENCODEX_HOME/config.json`에 저장합니다. 
 남긴 뒤 기본값으로 시작합니다. 파일이 없어도 새로 설치한 경우의 기본값을 그대로 사용하며, 그것은 단일
 `openai` forward 프로바이더입니다.
 
+더 새로운 버전의 opencodex가 쓴 파일은 다르게 처리합니다. 이 버전이 모르는 설정은 콘솔 경고에 이름을
+표시하고, 다른 항목을 바꿔도 파일에 그대로 남깁니다. `metricsExport`처럼 모르는 설정이 들어 있는 블록은
+업데이트할 때까지 설정되지 않은 것으로 읽힐 수 있습니다. 파일 전체가 더 새로운 형식이면(`openaiProviderTierVersion`이
+2보다 큰 경우) opencodex는 시작하지 않고 이유와 경로를 표시하며 파일을 바꾸지 않습니다. 이 파일을 쓰려면
+opencodex를 업데이트하세요.
+
 로컬 `ocx config set`, `unset`, `import`, 오프라인 `ocx effort`, 커스텀 모델 추가·삭제,
 프로바이더 추가·삭제·기본값 변경은 기존 `config.json`이 유효하지 않거나 읽을 수 없으면
 원본 바이트를 바꾸지 않고 거부합니다. `ocx config validate`로 확인하고 파일을 고친 뒤

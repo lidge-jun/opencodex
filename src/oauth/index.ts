@@ -25,7 +25,7 @@ import type { KiroOAuthMetadata, OAuthController, OAuthCredentials } from "./typ
 import { mapFill } from "../providers/resolved-model-policy-merge";
 import { initializeProviderModelSelection } from "../providers/initial-model-selection";
 import type { OcxConfig, OcxProviderConfig, RefreshPolicy } from "../types";
-import { getDefaultConfig, initializePersistedConfigIfMissing, loadConfig, mutatePersistedConfig, observeInitialConfigState, saveConfig } from "../config";
+import { getDefaultConfig, initializePersistedConfigIfMissing, loadConfig, mutatePersistedConfig, observeInitialConfigState, oneTimeConfigMigrationsAllowed, saveConfig } from "../config";
 import { resolveProviderApiKey } from "../providers/key-store";
 import { projectEmail } from "../lib/privacy";
 import { KiroTokenRefreshError, environmentKiroRoutingMetadata, settleKiroLoginTransaction } from "./kiro";
@@ -841,7 +841,7 @@ function applyOAuthPresetCatalog(
 
 /** Promote only the versioned canonical static seed; unmarked `liveModels: false` remains user intent. */
 function migrateLegacyAntigravityStaticCatalog(config: OcxConfig): boolean {
-  if (config.googleAntigravityStaticCatalogVersion !== 1) return false;
+  if (config.googleAntigravityStaticCatalogVersion !== 1 || !oneTimeConfigMigrationsAllowed()) return false;
   const provider = config.providers[GOOGLE_ANTIGRAVITY_PROVIDER];
   if (provider && isLegacyAntigravityStaticCatalog(provider)) provider.liveModels = true;
   config.googleAntigravityStaticCatalogVersion = GOOGLE_ANTIGRAVITY_LIVE_DISCOVERY_VERSION;

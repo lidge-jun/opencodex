@@ -15,6 +15,7 @@ import {
   configHasRebaseProvenance,
   configRebaseDeletionKeys,
   hasPendingConfigTopLevelDeletion,
+  pendingConfigDeletionKeys,
   CONFIG_REBASE_PROVENANCE_KEY,
   projectConfigRebaseProvenance,
 } from "./rebase-provenance";
@@ -22,6 +23,7 @@ import { withConfigMutationLockSync, bumpGenerationForCooperatingConfigWrite } f
 import { ConfigWritePublishedError, persistConfigUnlocked, readRawConfigJson } from "./persist-unlocked";
 import { configDiagnosticsFromRaw, openaiBatchConfigError, readConfigDiagnostics, validateConfigCandidate } from "./diagnostics";
 import { normalizePersistedClaudeCode } from "./load-degrade";
+import { knownConfigBlock } from "./unknown-config-fields";
 import { reconcileApiKeys } from "./api-key-reconcile";
 import { captureLiveTopologyBaseline, LIVE_TOPOLOGY_KEYS, projectLiveTopology } from "./live-topology";
 
@@ -651,6 +653,10 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
   const pinError = configReasoningPinsConfigError(config);
   if (pinError) throw new Error(pinError);
   let published = false;
+  // Decided before the merge below adopts anything: what this writer deleted, and what it ever held.
+  const deleted = pendingConfigDeletionKeys(config);
+  const armedBaseline = liveConfigBaseline.get(config);
+  const held = armedBaseline && new Set([...Object.keys(armedBaseline), ...Object.keys(config)]);
   const persist = (candidate: OcxConfig): void => {
     const batchError = openaiBatchConfigError(candidate);
     if (batchError) throw new Error(batchError);
@@ -658,7 +664,7 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
       const validation = validateConfigCandidate(candidate);
       if (!validation.ok) throw new Error(validation.error);
     }
-    const changed = persistConfigUnlocked(candidate);
+    const changed = persistConfigUnlocked(candidate, { deleted, held });
     published = true;
     if (changed) bumpGenerationForCooperatingConfigWrite();
   };
@@ -742,7 +748,7 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
     if (claudeCodeBaseline.has(config)) {
       if (onDisk !== undefined) {
         const baseline = claudeCodeBaseline.get(config);
-        const persistedClaudeCode = normalizePersistedClaudeCode(onDisk.claudeCode);
+        const persistedClaudeCode = normalizePersistedClaudeCode(knownConfigBlock(onDisk, "claudeCode"));
         const diskChanged = !deepEqual(persistedClaudeCode, baseline);
         const weChanged = !deepEqual(config.claudeCode, baseline);
         if (diskChanged && !weChanged) {

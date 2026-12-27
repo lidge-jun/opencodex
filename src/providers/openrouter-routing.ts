@@ -3,7 +3,7 @@ import { isCanonicalOpenRouterTarget } from "./openrouter-routing-contract";
 
 export { isCanonicalOpenRouterTarget };
 
-const ROUTING_KEYS = new Set(["order", "only", "allowFallbacks"]);
+export const OPENROUTER_ROUTING_KEYS: ReadonlySet<string> = new Set(["order", "only", "allowFallbacks"]);
 const MAX_PROVIDER_SLUGS = 64;
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -15,7 +15,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 /** Validate one routing preference object; `field` names it in the returned message. */
 export function openRouterRoutingPreferenceError(value: unknown, field: string): string | null {
   if (!isPlainRecord(value)) return `${field} must be a plain object`;
-  const unknown = Object.keys(value).find(key => !ROUTING_KEYS.has(key));
+  const unknown = Object.keys(value).find(key => !OPENROUTER_ROUTING_KEYS.has(key));
   if (unknown) return `${field} contains unknown field "${unknown}"`;
 
   for (const listField of ["order", "only"] as const) {

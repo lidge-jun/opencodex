@@ -25,6 +25,11 @@ opencodex 会把持久化配置存放在 `$OPENCODEX_HOME/config.json`，通常�
 `config.json.invalid-<timestamp>`，在控制台警告，并以默认值启动。文件缺失时也会使用新安装默认值：
 一个 `openai` forward provider。
 
+由更新版本的 opencodex 写入的文件会以不同方式处理。当前版本不认识的设置会在控制台警告中按名称列出，
+并在您修改其他内容时保留在文件中。包含未知设置的块（例如 `metricsExport`）在更新之前可能会被读取为未设置。如果整个文件使用
+更新的格式（`openaiProviderTierVersion` 大于 2），opencodex 会拒绝启动，显示原因和路径，并保持文件不变。
+请更新 opencodex 后再使用该文件。
+
 本地 `ocx config set`、`unset`、`import`、离线 `ocx effort`、自定义模型的 add/remove
 以及 provider 的 add/remove/set-default 操作，会拒绝修改已有的无效或不可读的 `config.json`，
 并保留原始字节。请运行 `ocx config validate` 并修复文件后再重试。已有配置时，

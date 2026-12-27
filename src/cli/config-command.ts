@@ -3,11 +3,14 @@ import { clearCodexAccountPin } from "../codex/account-priority";
 import { providerConfigSeed } from "../providers/derive";
 import { getProviderRegistryEntry } from "../providers/registry";
 import { markReasoningConfigWrite } from "../providers/user-reasoning-ladders";
-import { getConfigPath, mutatePersistedConfig, readConfigDiagnostics, sanitizeModelCostsForDisplay, saveConfig, validateConfigCandidate, withConfigMutationLockSync } from "../config";
+import { deleteConfigTopLevelKey, getConfigPath, mutatePersistedConfig, readConfigDiagnostics, sanitizeModelCostsForDisplay, saveConfig, validateConfigCandidate, withConfigMutationLockSync } from "../config";
 import { sanitizeModelPriceReferencesForDisplay } from "../config/schema/leaf-validators";
 import { MALFORMED_CODEX_AUTH_METHOD_WARNING } from "../config/load-degrade";
 import { resolveMultiAgentModeByModel } from "../config/multi-agent-surface";
 import { readClientConnectionState } from "../client/state";
+import { ConfigNewerVersionError } from "../config/newer-version";
+import { readRawConfigJson } from "../config/persist-unlocked";
+import { configBlocksWithUnknownFields } from "../config/unknown-config-fields";
 import { getConfigDir, withConfigDirHardeningSettled } from "../config/paths";
 import { readCliConfigForMutation } from "./config-mutation";
 import { VISION_REASONING_EFFORTS, isVisionReasoningEffort } from "../reasoning-effort";
@@ -258,6 +261,13 @@ function requireDedicatedPlaintextTransition(current: OcxConfig, candidate: OcxC
   }
 }
 
+/** The saved config for display or export. A later build's file has no reading here, only a reason. */
+function readReadableConfigDiagnostics(options: { passive?: boolean } = {}): ReturnType<typeof readConfigDiagnostics> {
+  const diagnostics = readConfigDiagnostics(options);
+  if (diagnostics.newerVersion) throw new ConfigNewerVersionError(diagnostics.newerVersion, getConfigPath());
+  return diagnostics;
+}
+
 export async function handleConfigCommand(argv: string[]): Promise<number> {
   let outcome = 0;
   const status = await runCliAction(async () => {
@@ -269,7 +279,7 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
     if (source && action !== "show") throw new CliUsageError("--source is only supported for config show", USAGE);
     if (action === "show") {
       rejectArgs(args, USAGE);
-      const diagnostics = readConfigDiagnostics();
+      const diagnostics = readReadableConfigDiagnostics();
       if (diagnostics.source === "fallback" || diagnostics.error) {
         console.error(`Warning: Config at ${getConfigPath()} is invalid or unreadable; defaults are being shown for invalid settings. Run: ocx config validate. Inspect: ocx config show --source.`);
         if (!source) outcome = 1;
@@ -290,7 +300,7 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       if (!path) throw new CliUsageError("config path is required", USAGE);
       rejectArgs(args, USAGE);
       await (await import("./link-child")).printLinkChildLocalNotice("The values");
-      const diagnostics = readConfigDiagnostics();
+      const diagnostics = readReadableConfigDiagnostics();
       if (diagnostics.source === "fallback" || diagnostics.error) {
         console.error(`Warning: Config at ${getConfigPath()} is invalid or unreadable; defaults are being shown for invalid settings. Run: ocx config validate. Inspect: ocx config show --source.`);
         outcome = 1;
@@ -317,10 +327,18 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       // `mutatePersistedConfig` reruns this callback against the latest validated disk
       // state, so the operation is applied to what is actually there at commit time.
       let savedValue: unknown = null;
+      readReadableConfigDiagnostics({ passive: true });
       const outcome = await withConfigDirHardeningSettled(getConfigDir(), () => mutatePersistedConfig(fresh => {
         // Snapshot BEFORE mutating: comparing after the write compares a value with
         // itself and would report every no-op as a change, bumping the generation.
         const before = JSON.stringify(fresh);
+        // A block with a field this build does not know reads as unset, but it is in the file.
+        const [block, ...rest] = pathSegments(path);
+        if (action === "unset" && rest.length === 0 && fresh[block as keyof OcxConfig] === undefined
+          && configBlocksWithUnknownFields(readRawConfigJson() ?? {}).includes(block!)) {
+          deleteConfigTopLevelKey(fresh, block as keyof OcxConfig);
+          return { changed: true, value: undefined };
+        }
         const candidate = structuredClone(fresh) as unknown as Record<string, unknown>;
         setPath(candidate, path, raw === undefined ? undefined : parseValue(raw), action === "unset");
         markReasoningConfigWrite(candidate, pathSegments(path), action === "unset", fresh.providers, name => {
@@ -384,7 +402,7 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       const path = args.shift();
       if (!path) throw new CliUsageError("export path is required", USAGE);
       rejectArgs(args, USAGE);
-      const content = `${JSON.stringify(readConfigDiagnostics().config, null, 2)}\n`;
+      const content = `${JSON.stringify(readReadableConfigDiagnostics().config, null, 2)}\n`;
       if (path === "-") process.stdout.write(content);
       else {
         writeFileSync(path, content, { encoding: "utf8", mode: 0o600 });
@@ -412,6 +430,7 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
           console.warn("Note: ignored agyDelegation block during config import; use `ocx agy-task` to manage Antigravity task delegation consent.");
         }
         const imported = validate(rawInput);
+        const importedKeys = new Set(Object.keys(imported));
         // Do not hold the shared lock while reading stdin. Recheck the live mode and
         // the active client connection, then save in the same synchronous transaction;
         // saveConfig reuses this transaction.
@@ -435,6 +454,10 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
           }
           requireDedicatedPlaintextTransition(inLockCurrent, imported);
           saveConfig(imported);
+          const kept = configBlocksWithUnknownFields(readRawConfigJson() ?? {}).filter(key => !importedKeys.has(key));
+          if (kept.length > 0) {
+            console.warn(`Note: kept ${kept.join(", ")} from the previous config, because this OpenCodex does not know every field in it. Remove a block with: ocx config unset <name>`);
+          }
         });
       });
       printData({ ok: true, source: path }, wantsJson, [`Imported config from ${path}. Restart or run ocx sync if needed.`]);

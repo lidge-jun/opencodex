@@ -1,0 +1,81 @@
+# Config From a Later Build
+
+A user can go back to an older OpenCodex after a newer one wrote `config.json`. The older build then
+meets fields it does not know, or a version it cannot read. It must not lose the first and must not
+touch the second.
+
+## Unknown fields
+
+An object in the config is open or closed. The document root and a provider row are open: the parse
+keeps unknown keys, so memory carries them and a save writes them back. A closed object has a fixed
+key list, from `.strict()`, from zod's default strip mode, or from a hand-written validator.
+`src/config/schema/unknown-field-shapes.ts` builds the full list of closed objects from
+`configSchema` and from the key lists the hand-written validators export.
+
+- **Load.** Reading is unchanged for a block that contains the damage: `privacy`, `metricsExport`,
+  `agyDelegation`, a provider's `requestPacing` and most others read as unset while they hold an unknown
+  field. An opt-in therefore stays off when a later build added a condition this one cannot honour.
+  Where one unknown key would cost more than its block, `ignoreUnknownConfigFields` in
+  `src/config/unknown-config-fields.ts` removes it from the parsed copy first. That covers strict
+  provider blocks without a fallback, combo sub-blocks, the Claude client settings, pool-account egress,
+  the telemetry decision and the client link. One warning per distinct set names the key paths, with
+  secret-shaped names redacted. Values are never logged.
+- **Save.** `persistConfigUnlocked` reads the file under the mutation lock, and
+  `restoreUnknownConfigFields` puts back what this build could not see. A block the writer left as it
+  read it keeps the file's own content. In a block the writer changed, the unknown fields are added to
+  the new value, so a contained block keeps reading as unset in this build. Runtime registries receive
+  the typed config without those fields.
+- **Deletion.** A key the build could see and the candidate lacks was deleted, and stays deleted along
+  with its unknown children. A block returns only when this build's own reading of the file lacks it, or
+  when it was added to the file after a running server armed its baseline. It does not return when this
+  writer deleted it. A deletion an earlier writer recorded does not count. The telemetry block follows
+  `carryPersistedTelemetry`, and `openaiBatch` does not return beside `openaiBatchAccess`.
+  `ocx config unset <name>` removes a block this build cannot read, and `ocx config import` names the
+  blocks it kept.
+- **Salvaged entries.** A combo, routing profile or Claude client setting the load left out is written
+  back as it was, unless that would make the load leave out another entry.
+- **Lists.** Entries are matched by `id`, and an unchanged list is kept as it is. Only when an entry that
+  holds unknown fields has no unique `id` and the list was edited does the save throw
+  `ConfigUnknownFieldConflictError`, before anything is written.
+- **Provider form.** A form save rebuilds the row from the fields it knows. `carryProviderCompatFields`
+  copies unknown row fields from the live row while the destination is unchanged.
+
+A direct write that carries an unknown key of a closed object is still rejected by
+`validateConfigCandidate`, so a typo in `ocx config set` is reported.
+
+JSON numbers pass through a double, so an unknown integer above 2^53 is rounded, as it is for every
+other field of the file.
+
+## Newer versions
+
+`src/config/newer-version.ts` holds the version fields that change what the rest of the file means.
+Today that is `openaiProviderTierVersion`, whose limit equals the `config` row in
+[`state-formats.md`](state-formats.md). A higher number makes `loadConfig` throw
+`ConfigNewerVersionError`. There is no fallback to defaults, no backup copy and no write. Startup and
+every command that reads the config print the reason and the path, and exit with 1.
+`readConfigDiagnostics` does not throw, because status surfaces read it. It returns `source: "fallback"`
+with `newerVersion` set. The write boundary checks the bytes again.
+
+Two readers get an answer from `src/config/newer-config-view.ts` instead, and neither may write:
+
+- A server that was running when the file changed keeps its own config, so its requests finish. An
+  account selection it makes stays in memory.
+- `ocx stop`, `restore`, `uninstall`, `update` and the service stop commands read the file as far as this
+  build's schema understands it. Going back to an older build must not leave the newer one's proxy
+  unstoppable. If the file does not parse that way, they are refused too.
+
+`googleAntigravityStaticCatalogVersion` only marks a finished migration. A higher value reads as
+absent and is kept on save, never lowered.
+
+## One-time migrations
+
+`src/config/migration-gate.ts` decides whether a one-time migration may be persisted. The update
+journal registers its state there. `absent` and `committed` allow migrations. `pending`, or a journal
+that cannot be read, holds them back: startup skips the migration chain, the Antigravity catalog
+migration waits, and `projectPersistedConfigMigrations` starts none, while state an earlier write
+recorded is still carried.
+No journal is registered yet, so the state is `absent`.
+
+`tests/config/config-unknown-fields.test.ts` plants an unknown field in every closed object and fails
+when a new one is missing from its fixture. `tests/config/config-newer-version.test.ts` covers the
+refusal, the commands and the gate.

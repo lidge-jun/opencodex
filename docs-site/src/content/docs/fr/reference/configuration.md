@@ -27,6 +27,13 @@ Si le fichier ne peut pas être analysé, opencodex le sauvegarde en tant que
 `config.json.invalid-<timestamp>`, affiche un avertissement dans la console et démarre avec les valeurs par défaut. Si le fichier est absent,
 la valeur par défaut d'une nouvelle installation est également utilisée : un fournisseur `openai` en mode transfert.
 
+Un fichier écrit par une version plus récente d'opencodex est traité autrement. Les réglages inconnus de
+cette version sont nommés dans un avertissement de la console et conservés dans le fichier lorsque vous
+modifiez autre chose. Un bloc qui en contient un, comme `metricsExport`, peut être lu comme non défini
+jusqu'à la mise à jour. Si le fichier entier utilise un format plus récent (`openaiProviderTierVersion`
+supérieur à 2), opencodex refuse de démarrer, affiche la raison et le chemin, et laisse le fichier inchangé.
+Mettez opencodex à jour pour l'utiliser.
+
 Les commandes locales `ocx config set`, `unset`, `import`, la commande hors ligne `ocx effort`,
 les opérations add/remove sur les modèles personnalisés et add/remove/set-default sur les fournisseurs
 refusent un fichier `config.json` existant invalide ou illisible sans en modifier les octets.

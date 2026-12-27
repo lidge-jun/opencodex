@@ -19,6 +19,8 @@ opencodex は、永続的な設定を `$OPENCODEX_HOME/config.json` (通常は `
 
 ファイルを解析できない場合、opencodex はファイルを `config.json.invalid-<timestamp>` としてバックアップし、コンソールに警告を表示し、デフォルトで起動します。欠落しているファイルでも、新規インストールのデフォルトである 1 つの `openai` フォワード プロバイダーが使用されます。
 
+新しいバージョンの opencodex が書き込んだファイルは扱いが異なります。このバージョンが知らない設定はコンソールの警告に名前が表示され、ほかの項目を変更してもファイルに残ります。`metricsExport` のように未知の設定を含むブロックは、更新するまで未設定として読み取られることがあります。ファイル全体が新しい形式の場合（`openaiProviderTierVersion` が 2 より大きい場合）、opencodex は起動せず、理由とパスを表示し、ファイルを変更しません。使用するには opencodex を更新してください。
+
 ローカルの `ocx config set`、`unset`、`import`、オフラインの `ocx effort`、カスタムモデルの add/remove、
 プロバイダーの add/remove/set-default は、既存の `config.json` が無効または読み取り不能な場合、
 元のバイト列を変更せずに拒否します。`ocx config validate` を実行し、ファイルを修復してから再試行してください。
