@@ -61,8 +61,14 @@ const headerFields = (headers: readonly (readonly [string, string])[]): HeaderFi
 function readBytes(record: Loaded<ParityRecord>, raw: RawBytes, where: string, problems: string[]): Uint8Array {
   if ("base64" in raw) return Buffer.from(raw.base64, "base64");
   const reference = record.references.find((candidate) => candidate.path === raw.file);
-  const bytes = reference ? readFileSync(reference.absolutePath) : Buffer.alloc(0);
-  // A file can change between the load and the comparison.
+  // A file can disappear or change between the load and the comparison.
+  let bytes: Buffer;
+  try {
+    bytes = readFileSync(reference!.absolutePath);
+  } catch {
+    problems.push(where + ": the file cannot be read");
+    return Buffer.alloc(0);
+  }
   if (bytes.byteLength !== raw.size || createHash("sha256").update(bytes).digest("hex") !== raw.file.split("/").at(-1)) {
     problems.push(where + ": the file does not match its size and digest");
   }
@@ -86,8 +92,7 @@ function answerStarts(events: readonly RecordEvent[], problems: string[]): { nam
 }
 
 /** For each upstream request, and the head and first bytes of each client answer: the upstream answers that had started. */
-function timelineOf(events: readonly RecordEvent[], problems: string[]): Fields {
-  const starts = answerStarts(events, problems);
+function timelineOf(events: readonly RecordEvent[], starts: readonly { name: string; ns: number }[]): Fields {
   const timeline: Fields = {};
   for (const event of events) {
     const name = event.kind === "upstream.request" ? "request " + event.upstream + " " + event.attempt
@@ -147,9 +152,11 @@ export function normalizeRecord({ record, facts, secrets }: RecordSide, hasTimel
   const start = runStart(events);
   const problems: string[] = [];
   const fromMs = Date.parse(start.startedAt);
-  // A start time without a fraction can be up to a second older than the start.
-  const roundedMs = start.startedAt.includes(".") ? 0 : 999;
-  const run = new RunView(start.caseId, { ...facts, window: { fromMs, toMs: fromMs + roundedMs + events.at(-1)!.tMonoNs / 1e6 } });
+  // A start time with less than three decimals was cut, so the run can have started later by the part that is missing.
+  const decimals = /\.(\d+)/.exec(start.startedAt)?.[1]!.length ?? 0;
+  const cutMs = decimals < 3 ? 10 ** (3 - decimals) - 1 : 0;
+  const lengthMs = events.at(-1)!.tMonoNs / 1e6;
+  const run = new RunView(start.caseId, { ...facts, window: { fromMs, toMs: fromMs + cutMs + lengthMs }, lengthMs });
   const places: SecretPlace[] = [];
   const ends = new Map<string, string[]>();
   const of = <Kind extends RecordEvent["kind"]>(kind: Kind) => events.filter((event): event is EventOf<Kind> => event.kind === kind);
@@ -181,13 +188,16 @@ export function normalizeRecord({ record, facts, secrets }: RecordSide, hasTimel
       statusLine: run.value(at + "/statusLine", head.statusLine), status: head.status,
       headers: viewHeaders(headerFields(head.headers), { run, pointer: at + "/headers", message }),
     });
+    const gatesBefore = ({ seq }: RecordEvent) => gateSeqs.filter((gate) => gate < seq).length;
     const rows = new Map<number, number>();
     const eventsEnd = eventEnds(body, kind);
     let complete = 0;
     for (const { event, bytes } of reads) {
       while (complete < eventsEnd.length && eventsEnd[complete]! <= event.offset + bytes.byteLength) complete++;
-      rows.set(gateSeqs.filter((seq) => seq < event.seq).length, complete);
+      rows.set(gatesBefore(event), complete);
     }
+    // Messages of a WebSocket have no raw bytes, and each of them is complete.
+    if (reads.length === 0) for (const [index, event] of parsed.entries()) rows.set(gatesBefore(event), index + 1);
     const all = [...rows].map(([gates, count]) => ({ gates, events: count }));
     const progress = all.filter((row, index) => row.events > (all[index - 1]?.events ?? 0));
     return {
@@ -255,8 +265,10 @@ export function normalizeRecord({ record, facts, secrets }: RecordSide, hasTimel
   // Sorted by name, so that ids get the same numbers when two clients overlap.
   const steps = unique(events.flatMap((event) => ("step" in event ? [event.step] : [])));
   const requests = of("upstream.request");
+  // Also without a timeline, because it checks that the times are on the clock of the record.
+  const starts = answerStarts(events, problems);
   const output: JsonValue = {
-    timeline: hasTimeline ? timelineOf(events, problems) : null,
+    timeline: hasTimeline ? timelineOf(events, starts) : null,
     client: Object.fromEntries(steps.map((step) => [step, viewStep(step)])),
     upstream: Object.fromEntries(unique(requests.map((event) => event.upstream)).map((name) => [name, requests.filter((event) => event.upstream === name).map(viewRequest)])),
     gates: of("gate.released").map((event) => event.gate),

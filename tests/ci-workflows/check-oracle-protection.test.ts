@@ -12,7 +12,7 @@ const harness = "native/ocx-e2e/";
 const vector = harness + "vectors/R01.json";
 const verifier = harness + "verifier/comparator.ts";
 const engine = "native/ocx-host/src/lib.rs";
-const directories = ["vectors/", "verifier/", "cases/", "coverage/"];
+const directories = ["vectors/", "verifier/", "compare/", "cases/", "coverage/"];
 const files = ["rules.json", "ledger.json", "frozen-areas.json"];
 const diff = (...fields: string[]) => classifyChanges(fields.join("\0") + "\0");
 
@@ -37,7 +37,7 @@ describe("parity oracle protection", () => {
       expect(diff("M", path, "M", verifier).kind, path).toBe("oracle");
     }
     for (const path of ["README.md", checker + ".bak", ...[
-      "verifier-old/x", "cases.txt", "coverage.json", "vectors.md", "rules.json.bak", "sub/ledger.json", "upstream/server.ts",
+      "verifier-old/x", "compare-old/x", "known-differences.json", "cases.txt", "coverage.json", "vectors.md", "rules.json.bak", "sub/ledger.json", "upstream/server.ts",
     ].map(name => harness + name)]) {
       expect(diff("M", path).kind, path).toBe("unrelated");
       expect(diff("D", engine, "M", path).kind, path).toBe("implementation");

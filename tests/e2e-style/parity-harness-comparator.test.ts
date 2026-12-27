@@ -14,7 +14,8 @@ import { neverExcusable } from "../../native/ocx-e2e/compare/ledger-policy";
 import { loadLedger, loadRecords } from "../../native/ocx-e2e/compare/load";
 import { createParityRecorder, writeRecord, type NewEvent } from "../../native/ocx-e2e/compare/recorder";
 import { compareRecords, type RecordComparison, type RecordSide } from "../../native/ocx-e2e/compare/records";
-import { streamEnds } from "../../native/ocx-e2e/compare/stream-ends";
+import { findSecrets, maskSecrets } from "../../native/ocx-e2e/compare/secrets";
+import { streamEndProblem, streamEnds } from "../../native/ocx-e2e/compare/stream-ends";
 import { compareTraces } from "../../native/ocx-e2e/verifier/comparator";
 import { buildBaselineR01Trace, recordedRequest } from "../../native/ocx-e2e/verifier/negative-controls";
 import { startUpstreamServer } from "../../native/ocx-e2e/upstream/server";
@@ -288,6 +289,9 @@ describe("parity comparator: records", () => {
     for (const steps of [[t1!, closed!, t2!], [t1!, { do: "abort", of: "t1" }, t2!], [t1!, { do: "kill", signal: "SIGKILL" }, t2!], [{ do: "ws.open", id: "t1" }, { do: "ws.close", of: "t1" }, t2!]]) {
       expect(pointers(compareRecords(...pair, { parityCase: parityCase(...steps) }))).toEqual(["/timeline/request p2 1/0"]);
     }
+    // Its times are still checked.
+    const early = sideOf({ engine: "ts", edit: (events) => { find(events, "upstream.closed").firstByteNs = 1; } });
+    expect(compareRecords(early, pair[1], { parityCase: parityCase(t1!, t2!) }).problems[0]).toContain("not on the clock of the record");
   });
 
   test("state that is recorded twice for one moment is a problem", () => {
@@ -315,9 +319,11 @@ describe("parity comparator: records", () => {
 
   test("a stream that ends differently is a problem, and reads that split an event do not matter", () => {
     for (const rest of [event("response.completed") + event("response.completed"), event("response.done"), DONE]) {
-      expect(compareRuns({}, { rest }).problems[0]).toStartWith("client t1 ends differently: response.completed, [DONE] and ");
+      expect(compareRuns({}, { rest }).problems[0]).toStartWith('client t1 ends differently: "response.completed", "[DONE]" and ');
     }
     expect(compareRuns({}, { rest: 'event: ping\ndata: {"type":"response.completed"}\n\n' }).problems).toHaveLength(1);
+    expect(streamEndProblem("x", ["a, b"], ["a", "b"])).toEqual(['x ends differently: "a, b" and "a", "b"']);
+    expect(streamEndProblem("x", ["a", "b"], ["a", "b"])).toEqual([]);
   });
 
   test("events without raw bytes, such as WebSocket messages, are compared as they were read", () => {
@@ -330,6 +336,24 @@ describe("parity comparator: records", () => {
     } });
     expect(compareRecords(socket("ts", ['{"a":1.0}']), socket("rust", ['{"a":1.0}'])).ok).toBe(true);
     expect(pointers(compareRecords(socket("ts", ['{"a":1.0}', "b"]), socket("rust", ['{"a":1}', "b"])))).toEqual(["/client/t1/events/0/data/a"]);
+  });
+
+  test("events without raw bytes are compared by the gate after which they arrived", () => {
+    const socket = (engine: "ts" | "rust", early: number) => sideOf({ engine, edit: (events) => {
+      const gate = find(events, "gate.released");
+      const kept = events.filter((item) => item.kind !== "client.read");
+      const messages = ["a", "b"].map((data) => ({ seq: 0, tMonoNs: gate.tMonoNs, actor: "client", kind: "client.event", step: "t1", type: "message", data }));
+      gate.tMonoNs = kept[kept.indexOf(gate) - 1].tMonoNs;
+      for (const message of messages) message.tMonoNs = gate.tMonoNs;
+      kept.splice(kept.indexOf(gate), 1, ...messages.slice(0, early), gate, ...messages.slice(early));
+      events.splice(0, events.length, ...kept);
+    } });
+    expect(compareRecords(socket("ts", 1), socket("rust", 1)).ok).toBe(true);
+    for (const early of [0, 2]) {
+      const places = pointers(compareRecords(socket("ts", 1), socket("rust", early)));
+      expect(places.length).toBeGreaterThan(0);
+      for (const place of places) expect(place).toStartWith("/client/t1/progress");
+    }
   });
 
   test("a record that cannot be judged is a problem that no ledger excuses", () => {
@@ -358,7 +382,13 @@ describe("parity comparator: records", () => {
       events[0].startedAt = startedAt;
       find(events, "state.values").value[0].timestamp = Date.parse("2027-01-10T11:59:00Z") + ms;
     } })) as [Omit<Run, "engine">, Omit<Run, "engine">]).differences.length;
-    expect([at("2027-01-10T11:59:00Z"), at("2027-01-10T11:59:00.000Z")]).toEqual([0, 1]);
+    expect([at("2027-01-10T11:59:00Z"), at("2027-01-10T11:59:00.9Z"), at("2027-01-10T11:59:00.000Z")]).toEqual([0, 0, 1]);
+    // The extra time is not a part of the run.
+    const lasting = (durationMs: number): Omit<Run, "engine"> => ({ edit: (events) => {
+      events[0].startedAt = "2027-01-10T11:59:00Z";
+      find(events, "state.values").value[0].durationMs = durationMs;
+    } });
+    expect(pointers(compareRuns(lasting(0), lasting(900)))).toEqual(["/state/after/values/usage.jsonl/0/durationMs"]);
   });
 
   test("a file that is listed twice is a problem", () => {
@@ -426,6 +456,23 @@ describe("parity comparator: records", () => {
     expect(quoted("data: {}\n\n")).toEqual([]);
     expect(leaks({ edit: (events) => { find(events, "state.files", true).files[0].path = "synth-admin-token"; } })).toEqual(['"admin token" appears in state.files after']);
     expect(leaks({ edit: (events) => { find(events, "state.values").value[0].note = "synth-provider-key"; } })).toEqual(['"provider key" appears in state.values after']);
+    const overlapping = ["tokenABC", "ABCdefghij"].map((text, index) => ({ name: "s" + index, text }));
+    expect(maskSecrets("x tokenABCdefghij y", overlapping)).toBe("x <s0> y");
+  });
+
+  test("a text with too many levels of escapes fails without showing the text", () => {
+    const secrets = [{ name: "admin token", text: "synth-admin-token" }];
+    const endless = "\\" + "u005c".repeat(50_000);
+    const startedAt = performance.now();
+    expect(findSecrets(secrets, [{ name: "client t1", text: endless }])).toEqual(["the escapes in client t1 are nested too deeply to search them for secrets"]);
+    expect(performance.now() - startedAt).toBeLessThan(5_000);
+    const result = compareRuns({}, { rest: ": " + endless + "\n\n" + event("response.completed") });
+    expect(result).toMatchObject({ ok: false, differences: [], normalizedA: null, normalizedB: null });
+    expect(result.problems[0]).toBe("B: the escapes in client t1 are nested too deeply to search them for secrets");
+    expect(JSON.stringify(result)).not.toContain("u005c");
+    // The limit does not depend on the secrets that a run has.
+    const bare = (engine: "ts" | "rust") => ({ ...sideOf({ engine, requestBody: endless }), secrets: [] });
+    expect(compareRecords(bare("ts"), bare("rust")).problems[0]).toBe("A: the escapes in upstream p1 1 body are nested too deeply to search them for secrets");
   });
 
   test("ids keep their numbers when two clients overlap", () => {
@@ -447,6 +494,9 @@ describe("parity comparator: records", () => {
     write(ts.record.references[0]!.path, "changed");
     expect(compareRecords(ts, rust).problems[0]).toContain("does not match its size and digest");
     rmSync(join(root, ts.record.references[0]!.path));
+    const missing = compareRecords(ts, rust);
+    expect(missing.problems[0]).toMatch(/^A: .*: the file cannot be read$/);
+    expect(JSON.stringify(missing)).not.toContain(root);
   });
 });
 
@@ -683,7 +733,7 @@ describe("parity comparator: scripted upstream", () => {
       expect(dispatches[0].rawHeaders).toEqual([["Host", "x"], ["User-Agent", "a"], ["user-agent", "b"], ["Authorization", "one"], ["authorization", "two"], ["Content-Length", "16"]]);
       await send("PUT /p3/x?a=1 HTTP/1.1\r\nHost: x\r\nX-A: 1\r\nContent-Length: " + body.length + "\r\n\r\n" + body, false);
       expect((await inspect()).otherRequests).toEqual([
-        { method: "PUT", path: "/p3/x?a=1", rawHeaders: [["Host", "x"], ["X-A", "1"], ["Content-Length", "16"]], bodyBase64: Buffer.from(body).toString("base64") },
+        { method: "PUT", path: "/p3/x?a=1", rawHeaders: [["Host", "x"], ["X-A", "1"], ["Content-Length", "16"]], bodyBase64: Buffer.from(body).toString("base64"), aborted: false },
       ]);
     } finally {
       await upstream.close();
@@ -776,7 +826,7 @@ describe("parity comparator: allowlist", () => {
 
   test("usage durations, rates and days must follow from the run", () => {
     const page = "/dashboard/reads/GET ~1api~1usage?range=7d (admin)/body/";
-    const usage = { isWindowStart: (value: number) => value === 5, isDay: (value: string, position: number) => value === "2027-01-10" && position === 1, turnMs: 80, tokensPerSecond: 3_000 / 43 };
+    const usage = { isWindowStart: (value: number) => value === 5, isDay: (value: string, position: number) => value === "2027-01-10" && position === 1, isWindowOrdered: true, turnMs: 80, tokensPerSecond: 3_000 / 43 };
     const see = (at: string, value: string | number, change: Partial<typeof usage> = {}) =>
       new RunView("R10", facts).value(page + at, value, { usage: { ...usage, ...change } });
     expect(see("summary/durationMs", 77)).toBe("<<run:N4-turn-duration>>");
@@ -787,6 +837,10 @@ describe("parity comparator: allowlist", () => {
     expect([see("since", 5), see("since", 6)]).toEqual(["<<run:N4-usage-window>>", 6]);
     expect([see("days/1/date", "2027-01-10"), see("days/0/date", "2027-01-10")]).toEqual(["<<run:N4-usage-day>>", "2027-01-10"]);
     expect(see("days/1/date", "2027-01-09")).toBe("2027-01-09");
+    const time = facts.window!.fromMs;
+    for (const name of ["snapshotWindowStart", "snapshotWindowEnd"]) {
+      expect([see(name, time), see(name, 5), see(name, time, { isWindowOrdered: false })]).toEqual(["<<run:N4-usage-snapshot>>", 5, time]);
+    }
   });
 
   test("process values must be the ones of this run", () => {
@@ -821,7 +875,7 @@ describe("parity comparator: M1 traces", () => {
 
   const UPSTREAM = "/upstream/dispatches/0/headers/";
   const raw = (trace: Trace) => trace.upstream.dispatches[0]!.rawHeaders;
-  const other = (method: string, path: string, header = "a", body = "{}"): OtherRequest => ({ method, path, rawHeaders: [["X-A", header]], bodyBase64: Buffer.from(body).toString("base64") });
+  const other = (method: string, path: string, header = "a", body = "{}"): OtherRequest => ({ method, path, rawHeaders: [["X-A", header]], bodyBase64: Buffer.from(body).toString("base64"), aborted: false });
 
   test("the unchanged pair is equal", () => {
     expect(compare(() => {}).mismatches).toEqual([]);
@@ -978,6 +1032,20 @@ describe("parity comparator: M1 traces", () => {
     expect(compareTraces(ts, rust).differences).toEqual([]);
     rust.dashboard = usage(500_000);
     expect(pointers(compareTraces(ts, rust))).toEqual(["/dashboard/reads/GET ~1api~1usage?range=7d/headers/date"]);
+    // The clock values of a window count as such only when both ends are there and in order.
+    const window = (snapshotWindowStart: unknown, snapshotWindowEnd?: unknown) => {
+      const probe = usage(1_000_000);
+      const json = { snapshotWindowStart, snapshotWindowEnd };
+      Object.assign(probe.reads[0]!, { json, rawText: JSON.stringify(json) });
+      return probe;
+    };
+    const places = (a: DashboardProbe, b: DashboardProbe) => {
+      [ts.dashboard, rust.dashboard] = [a, b];
+      return pointers(compareTraces(ts, rust)).map((pointer) => pointer.split("/").at(-1));
+    };
+    expect([places(window(5, 9), window(7, 7)), places(window(null, null), window(null, null))]).toEqual([[], []]);
+    for (const end of [undefined, null, "9"]) expect(places(window(5, end), window(7, end))).toEqual(["snapshotWindowStart"]);
+    expect(places(window(5, 9), window(9, 5)).sort()).toEqual(["snapshotWindowEnd", "snapshotWindowStart"]);
   });
 
   test("a ledger entry that does not apply fails a trace comparison", () => {
@@ -1093,10 +1161,11 @@ describe("parity comparator: M1 traces", () => {
       return compareTraces(traces[0]!, traces[1]!).problems.map((problem) => problem.replace(/^\[recording:.\] the upstream did not record (\S+) .*/, "$1"));
     };
     expect(problemsWithout(() => {})).toEqual([]);
-    for (const field of ["method", "path", "rawHeaders", "bodyBase64"]) expect(problemsWithout((upstream) => { delete upstream.otherRequests[0][field]; })).toEqual(Array(2).fill("otherRequests.0." + field));
+    for (const field of ["method", "path", "rawHeaders", "bodyBase64", "aborted"]) expect(problemsWithout((upstream) => { delete upstream.otherRequests[0][field]; })).toEqual(Array(2).fill("otherRequests.0." + field));
     for (const field of ["rawHeaders", "bodyBase64", "connection", "startedAtMs", "abortedAtMs", "target", "aborted", "completed", "statusSent"]) expect(problemsWithout((upstream) => { delete upstream.dispatches[0][field]; })).toContain("dispatches.0." + field);
     for (const field of ["receivedRequests", "otherRequests", "activeResponses"]) expect(problemsWithout((upstream) => { delete upstream[field]; })).toContain(field);
-    expect(problemsWithout((upstream) => { upstream.otherRequests[0].bodyBase64 = "e30"; })).toEqual(Array(2).fill("otherRequests.0.bodyBase64"));
+    // null stands for a request that was still open.
+    for (const body of ["e30", null]) expect(problemsWithout((upstream) => { upstream.otherRequests[0].bodyBase64 = body; })).toEqual(Array(2).fill("otherRequests.0.bodyBase64"));
     expect(problemsWithout((upstream) => { upstream.dispatches[0].rawHeaders = [null]; })).toContain("dispatches.0.rawHeaders.0");
   });
 
@@ -1287,5 +1356,7 @@ describe("parity recorder", () => {
     expect(record[2]).toMatchObject({ outcome: "timed-out", message: "late" });
     expect(() => recorder.add({ actor: "harness", kind: "gate.released", gate: "g" })).toThrow("already finished");
     expect(() => recorder.finish()).toThrow("already finished");
+    for (const bytes of [encode("abc"), new Uint8Array(20_001)]) expect(() => recorder.bytes(bytes)).toThrow("already finished");
+    expect(saved).toHaveLength(1);
   });
 });

@@ -6,7 +6,7 @@ import { findSecrets, type Secret, type SecretPlace } from "../compare/secrets";
 import { base64Schema, type JsonValue } from "../schema";
 import { streamEnds } from "../compare/stream-ends";
 import { parseSseText } from "./sse-spec-parser";
-import type { OtherRequest, ScenarioTrace, TurnTrace, UpstreamDispatchRecord } from "./types";
+import type { ScenarioTrace, TurnTrace, UpstreamDispatchRecord } from "./types";
 import { r09RetryAfter } from "./wave2-cooldown";
 import { R10_SECRET_SENTINELS, viewDashboardProbe } from "./wave2-dashboard";
 
@@ -27,7 +27,7 @@ import { R10_SECRET_SENTINELS, viewDashboardProbe } from "./wave2-dashboard";
  * - The scenario of a dispatch and admittedRequests, which repeat other fields.
  */
 
-const isModelList = ({ method, path }: OtherRequest): boolean => method === "GET" && /^\/p[12]\/v1\/models$/.test(path);
+const isModelList = ({ method, path }: EndedRequest): boolean => method === "GET" && /^\/p[12]\/v1\/models$/.test(path);
 
 /** The runner waits for /api/usage to settle only here. Elsewhere the totals depend on when it was read. */
 const USAGE_SETTLED_SCENARIOS: ReadonlySet<string> = new Set(["R08", "R09", "R10"]);
@@ -54,20 +54,23 @@ function runFacts(trace: ScenarioTrace): RunFacts {
 /** What the comparison needs from the upstream. One that was started with --upstream-url or --upstream-cmd may lack some of it. */
 const countSchema = z.int().min(0);
 const requestSchema = z.object({ method: z.string(), path: z.string(), rawHeaders: z.array(z.tuple([z.string(), z.string()])), bodyBase64: base64Schema });
+/** A request that was still open has no body yet and is refused. */
+const otherRequestSchema = requestSchema.extend({ aborted: z.boolean() });
+type EndedRequest = z.infer<typeof otherRequestSchema>;
 const dispatchSchema = requestSchema.extend({
   seq: countSchema, target: z.enum(["p1", "p2"]), scenario: z.string(), headers: z.record(z.string(), z.string()), connection: countSchema, startedAtMs: z.number(),
   aborted: z.boolean(), abortedAtMs: z.number().nullable(), completed: z.boolean(), statusSent: countSchema.nullable(), rstInjected: z.boolean().optional(),
 });
 const upstreamSchema = z.object({
   scenario: z.string(), activeResponses: countSchema, receivedRequests: countSchema,
-  otherRequests: z.array(requestSchema), dispatches: z.array(dispatchSchema), dispatchesByTarget: z.object({ p1: countSchema, p2: countSchema }),
+  otherRequests: z.array(otherRequestSchema), dispatches: z.array(dispatchSchema), dispatchesByTarget: z.object({ p1: countSchema, p2: countSchema }),
   gates: z.record(z.string(), z.object({ waiting: z.boolean(), released: z.boolean() }).optional()),
 });
 
 /** The requests that can be shown. recordingProblems reports the others, and the comparison then fails. */
-function otherRequests({ upstream }: ScenarioTrace): readonly OtherRequest[] {
+function otherRequests({ upstream }: ScenarioTrace): readonly EndedRequest[] {
   const requests: unknown = upstream.otherRequests;
-  return Array.isArray(requests) ? requests.filter((request) => requestSchema.safeParse(request).success) : [];
+  return Array.isArray(requests) ? requests.filter((request) => otherRequestSchema.safeParse(request).success) : [];
 }
 
 function parseJson(text: string): unknown {
@@ -130,7 +133,7 @@ function viewTurn(turn: TurnTrace, run: RunView, pointer: string): JsonValue {
   };
 }
 
-function viewRequest({ rawHeaders, bodyBase64 }: Pick<OtherRequest, "rawHeaders" | "bodyBase64">, run: RunView, pointer: string): { [field: string]: JsonValue } {
+function viewRequest({ rawHeaders, bodyBase64 }: Pick<EndedRequest, "rawHeaders" | "bodyBase64">, run: RunView, pointer: string): { [field: string]: JsonValue } {
   const body = Buffer.from(bodyBase64, "base64");
   return {
     headers: viewHeaders(rawHeaders.map(([name, value]) => ({ name, value })), { run, pointer: pointer + "/headers", message: { bodyBytes: body.byteLength } }),
@@ -196,7 +199,7 @@ export function normalizeTrace(trace: ScenarioTrace, secrets: readonly Secret[] 
       receivedRequests: upstream.receivedRequests ?? null,
       otherRequests: otherRequests(trace).filter((request) => !isModelList(request)).map((request, index) => {
         const pointer = "/upstream/otherRequests/" + index;
-        return { method: request.method, path: request.path, ...viewRequest(request, run, pointer) };
+        return { method: request.method, path: request.path, aborted: request.aborted, ...viewRequest(request, run, pointer) };
       }),
       releasedGates: Object.entries(upstream.gates).filter(([, gate]) => gate?.released).map(([name]) => name).sort(),
       dispatchesByTarget: { ...upstream.dispatchesByTarget },

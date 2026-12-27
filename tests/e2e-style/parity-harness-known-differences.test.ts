@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { RunView } from "../../native/ocx-e2e/compare/allowlist";
 import { viewContent } from "../../native/ocx-e2e/compare/body-view";
 import { findDifferences } from "../../native/ocx-e2e/compare/diff";
@@ -8,6 +10,8 @@ import {
   checkKnownDifferences, describeKnown, knownDifferencesSchema, NEW_GROUP, unknownScenarios, updateKnownDifferences, type KnownDifferences,
 } from "../../native/ocx-e2e/compare/known-differences";
 import type { JsonValue } from "../../native/ocx-e2e/schema";
+import type { TraceComparison } from "../../native/ocx-e2e/verifier/comparator";
+import { readKnownDifferences, writeKnownDifferences } from "../../native/ocx-e2e/verifier/known-registry";
 import { parseCliArgs } from "../../native/ocx-e2e/verifier/run-m1";
 import { M1_SCENARIOS } from "../../native/ocx-e2e/verifier/types";
 import { repoPath } from "../helpers/repo-root";
@@ -117,8 +121,34 @@ describe("known differences between the engines", () => {
     const rust = ["--engine-a", "ts", "--engine-b", "rust", "--rust-bin", "x"];
     expect(parseCliArgs([...rust, "--update-known-differences"]).updateKnownDifferences).toBe(true);
     expect(parseCliArgs(rust).updateKnownDifferences).toBe(false);
-    for (const args of [["--engine-b", "ts"], [...rust, "--cases", "R01"], [...rust, "--allow-stale-rust-bin"]]) {
+    for (const args of [["--engine-b", "ts"], [...rust, "--cases", "R01"], [...rust, "--allow-stale-rust-bin"], [...rust, "--upstream-script", "x.ts"], [...rust, "--upstream-url", "http://127.0.0.1:9"]]) {
       expect(() => parseCliArgs([...args, "--update-known-differences"])).toThrow("--update-known-differences needs");
+    }
+  });
+
+  test("an update keeps the file after a failed run, and a new difference stays in it as a draft", () => {
+    const folder = mkdtempSync(join(tmpdir(), "ocx-known-differences-"));
+    try {
+      const path = join(folder, "known-differences.json");
+      const before = JSON.stringify(LIST);
+      writeFileSync(path, before);
+      const found = (rust: Answer, problems: string[] = []) => new Map([["R01" as const, { problems, differences: differ(TS, rust) } as unknown as TraceComparison]]);
+      expect(() => writeKnownDifferences(path, found({ ...RUST, model: "m" }), ["The upstream did not stop"])).toThrow("The upstream did not stop");
+      expect(() => writeKnownDifferences(path, found({ ...RUST, model: "m" }, ["a leak"]), [])).toThrow("R01 a leak");
+      expect(readFileSync(path, "utf8")).toBe(before);
+      // A write that breaks off: the folder is in the way of the new file.
+      mkdirSync(path + ".tmp");
+      expect(() => writeKnownDifferences(path, found({ ...RUST, model: "m" }), [])).toThrow();
+      expect(readFileSync(path, "utf8")).toBe(before);
+      rmdirSync(path + ".tmp");
+      writeKnownDifferences(path, found({ ...RUST, model: "m" }), []);
+      expect(readKnownDifferences(path).groups.map(({ id, differences }) => [id, differences.length])).toEqual([["status", 1]]);
+      writeKnownDifferences(path, found({ ...RUST, ends: ["b"], model: "m" }), []);
+      expect(() => readKnownDifferences(path)).toThrow("known-differences.json is not valid");
+      expect(readdirSync(folder)).toEqual(["known-differences.json"]);
+      expect(JSON.parse(readFileSync(path, "utf8")).groups.at(-1)).toMatchObject({ id: NEW_GROUP, owner: "", differences: [expect.any(String)] });
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
     }
   });
 

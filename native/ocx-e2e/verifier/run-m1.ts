@@ -7,9 +7,10 @@ import { errorText, stopAfter, TeardownError } from "../drive/launch";
 import { isInNamespace } from "../drive/loopback";
 import { checkEgress, requireNamespace } from "../drive/network";
 import type { TeardownReport } from "../drive/protocol";
-import { checkKnownDifferences, knownDifferencesSchema, NEW_GROUP, unknownScenarios, updateKnownDifferences, type KnownDifferences } from "../compare/known-differences";
-import { compareTraces, validateScenarioInvariants, type TraceComparison } from "./comparator";
-import { msUntilSafeForR10 } from "./wave2-dashboard";
+import { checkKnownDifferences } from "../compare/known-differences";
+import { compareTraces, validateScenarioInvariants } from "./comparator";
+import { readKnownDifferences, writeKnownDifferences } from "./known-registry";
+import { crossesMidnight } from "./wave2-dashboard";
 import {
   executeScenario,
   REPO_ROOT,
@@ -179,8 +180,8 @@ export function parseCliArgs(argv: string[]): CliArgs {
     );
   }
 
-  if (updateKnown && (engineA !== "ts" || engineB !== "rust" || casesRaw !== undefined || allowStaleRustBin)) {
-    throw new Error("--update-known-differences needs --engine-a ts --engine-b rust, all scenarios and a current binary");
+  if (updateKnown && (engineA !== "ts" || engineB !== "rust" || casesRaw !== undefined || allowStaleRustBin || upstreamCount > 0)) {
+    throw new Error("--update-known-differences needs --engine-a ts --engine-b rust, all scenarios, a current binary and the built-in upstream");
   }
 
   return {
@@ -264,30 +265,6 @@ function hashFiles(relPaths: string[]): string | null {
     hash.update("\0");
   }
   return foundAny ? hash.digest("hex").slice(0, 16) : null;
-}
-
-function readKnownDifferences(): KnownDifferences {
-  const result = knownDifferencesSchema.safeParse(JSON.parse(readFileSync(resolve(REPO_ROOT, KNOWN_DIFFERENCES_REL), "utf8")));
-  const problems = result.success
-    ? unknownScenarios(result.data, M1_SCENARIOS).map((line) => "unknown scenario: " + line)
-    : result.error.issues.map((issue) => issue.path.join(".") + ": " + issue.message);
-  if (!result.success || problems.length > 0) throw new Error(KNOWN_DIFFERENCES_REL + " is not valid: " + problems.join(" | "));
-  return result.data;
-}
-
-/** Writes the differences of this run. Nothing else that is wrong can become a known difference. */
-function writeKnownDifferences(comparisons: ReadonlyMap<ScenarioId, TraceComparison>): KnownDifferences {
-  const problems = [...comparisons].flatMap(([id, comparison]) => comparison.problems.map((problem) => id + " " + problem));
-  if (problems.length > 0) throw new Error("known-differences.json was not updated, because the run has other problems: " + problems.join(" | "));
-  const path = resolve(REPO_ROOT, KNOWN_DIFFERENCES_REL);
-  // The file can hold the group of an earlier update that nobody has described yet, so it is not validated here.
-  const before = existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as KnownDifferences) : { v: 1 as const, groups: [] };
-  const found = new Map([...comparisons].map(([id, comparison]) => [id, comparison.differences.filter((difference) => difference.excusedBy === null)]));
-  const list = updateKnownDifferences(before, found);
-  writeFileSync(path, JSON.stringify(list, null, 2) + "\n");
-  const fresh = list.groups.find((group) => group.id === NEW_GROUP);
-  if (fresh) console.log(fresh.differences.length + " differences are in the group " + JSON.stringify(NEW_GROUP) + ". Move them to a group with a reason, an owner and an expiry.");
-  return list;
 }
 
 export function listHarnessFiles(): string[] {
@@ -454,8 +431,7 @@ async function runEngineSuite(
   let buildSha: string | null = null;
   let buildDirty: boolean | null = null;
 
-  for (const sessionCases of sessions) {
-    if (sessionCases.includes("R10")) await Bun.sleep(msUntilSafeForR10(Date.now()));
+  for (let sessionCases = sessions.shift(); sessionCases; sessionCases = sessions.shift()) {
     const engine = await startRecorded(engineOptions.kind, () => startEngine({
       ...engineOptions,
       upstreamBaseUrl,
@@ -481,6 +457,11 @@ async function runEngineSuite(
       }
       for (const scenario of sessionCases) {
         const trace = await executeScenario(engine, upstreamBaseUrl, scenario);
+        if (trace.dashboard && crossesMidnight(trace.dashboard)) {
+          console.log(scenario + " of the " + engineOptions.kind + " engine ran across midnight UTC, so it is repeated with a new engine.");
+          sessions.unshift([scenario]);
+          continue;
+        }
         const assigned = { enginePort: engine.port, upstreamPort: Number(new URL(upstreamBaseUrl).port), adminToken: engine.adminToken, packageVersion };
         traces.set(scenario, { ...trace, assigned });
       }
@@ -581,7 +562,7 @@ export function computeEngineColumns(
 export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: RunsJsonlRow[] }> {
   const upstreamSource = resolveUpstreamSource(args);
   const headSha = getGitHeadSha();
-  const harnessHash = computeHarnessHash();
+  let harnessHash = computeHarnessHash();
   const fixtureHash = computeFixtureHash(upstreamSource);
   const os = osLabel();
   const toolchain = `bun ${Bun.version}`;
@@ -666,7 +647,8 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
     printIsolation(isolation);
     const { allowOpenEgress } = args;
 
-    const compareEngines = async (upstream: UpstreamHandle): Promise<{ exitCode: number; rows: RunsJsonlRow[] }> => {
+    // The result is worked out after the upstream has stopped too, because an update needs a clean shutdown.
+    const compareEngines = async (upstream: UpstreamHandle): Promise<() => { exitCode: number; rows: RunsJsonlRow[] }> => {
       let rustBuildSha: string | null = null;
       let rustBuildDirty: boolean | null = null;
 
@@ -713,7 +695,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
             command: args.rawCommand,
             evidence: `STALE rust binary: ${prov.reason}`,
           }));
-          return { exitCode: 3, rows };
+          return () => ({ exitCode: 3, rows });
         }
       }
 
@@ -748,7 +730,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
           command: args.rawCommand,
           evidence: `STALE rust binary: ${suiteA.staleReason}`,
         }));
-        return { exitCode: 3, rows };
+        return () => ({ exitCode: 3, rows });
       }
       const suiteB = await runEngineSuite(
         { kind: args.engineB, rustBin: stagedRustBin ?? undefined, allowOpenEgress },
@@ -781,7 +763,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
           command: args.rawCommand,
           evidence: `STALE rust binary: ${suiteB.staleReason}`,
         }));
-        return { exitCode: 3, rows };
+        return () => ({ exitCode: 3, rows });
       }
 
       const tracesA = suiteA.traces;
@@ -795,60 +777,66 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
       }
 
       const comparisons = new Map(args.cases.map((id) => [id, compareTraces(tracesA.get(id)!, tracesB.get(id)!)]));
-      const known = args.engineA === args.engineB ? null
-        : { list: args.updateKnownDifferences ? writeKnownDifferences(comparisons) : readKnownDifferences(), now: new Date() };
-      const rows: RunsJsonlRow[] = [];
-      let anyFail = false;
+      return () => {
+        const registry = resolve(REPO_ROOT, KNOWN_DIFFERENCES_REL);
+        if (args.updateKnownDifferences) {
+          writeKnownDifferences(registry, comparisons, log.problems);
+          harnessHash = computeHarnessHash();
+        }
+        const known = args.engineA === args.engineB ? null : { list: readKnownDifferences(registry), now: new Date() };
+        const rows: RunsJsonlRow[] = [];
+        let anyFail = false;
 
-      for (const id of args.cases) {
-        const traceA = tracesA.get(id)!;
-        const traceB = tracesB.get(id)!;
-        const cmp = comparisons.get(id)!;
-        const listed = known && !cmp.hasLeak && checkKnownDifferences(id, cmp.differences.filter((difference) => difference.excusedBy === null), known);
-        const mismatches = listed ? [...cmp.problems, ...listed.problems] : cmp.mismatches;
-        const ok = mismatches.length === 0;
-        const errA = validateScenarioInvariants(traceA);
-        const errB = validateScenarioInvariants(traceB);
+        for (const id of args.cases) {
+          const traceA = tracesA.get(id)!;
+          const traceB = tracesB.get(id)!;
+          const cmp = comparisons.get(id)!;
+          const listed = known && !cmp.hasLeak && checkKnownDifferences(id, cmp.differences.filter((difference) => difference.excusedBy === null), known);
+          const mismatches = listed ? [...cmp.problems, ...listed.problems] : cmp.mismatches;
+          const ok = mismatches.length === 0;
+          const errA = validateScenarioInvariants(traceA);
+          const errB = validateScenarioInvariants(traceB);
 
-        const statusA: VerdictState = errA.length === 0 ? "PASS" : "FAIL";
-        const statusB: VerdictState = errB.length === 0 ? "PASS" : "FAIL";
-        const diffState: VerdictState = ok ? "PASS" : "FAIL";
-        const verdict: VerdictState = ok ? "PASS" : "FAIL";
-        if (verdict !== "PASS") anyFail = true;
+          const statusA: VerdictState = errA.length === 0 ? "PASS" : "FAIL";
+          const statusB: VerdictState = errB.length === 0 ? "PASS" : "FAIL";
+          const diffState: VerdictState = ok ? "PASS" : "FAIL";
+          const verdict: VerdictState = ok ? "PASS" : "FAIL";
+          if (verdict !== "PASS") anyFail = true;
 
-        const { tsState, rustState } = computeEngineColumns(args.engineA, args.engineB, statusA, statusB);
+          const { tsState, rustState } = computeEngineColumns(args.engineA, args.engineB, statusA, statusB);
 
-        const evidence = ok
-          ? `dispatches=${JSON.stringify(traceA.upstream.dispatchesByTarget)} turns=${traceA.turns.length}${listed ? ` known-differences=${listed.known}` : ""}`
-          : mismatches.slice(0, 4).join(" | ");
+          const evidence = ok
+            ? `dispatches=${JSON.stringify(traceA.upstream.dispatchesByTarget)} turns=${traceA.turns.length}${listed ? ` known-differences=${listed.known}` : ""}`
+            : mismatches.slice(0, 4).join(" | ");
 
-        rows.push({
-          run: args.runId,
-          scope: "M1-v1",
-          id,
-          ts_sha: headSha,
-          candidate_sha: headSha,
-          os,
-          toolchain,
-          rustcVersion,
-          rustBinSha256,
-          buildSha: rustBuildSha,
-          buildDirty: rustBuildDirty,
-          allowStaleRustBin: args.allowStaleRustBin,
-          partialRun,
-          fixture_hash: fixtureHash,
-          harness_hash: harnessHash,
-          ts: tsState,
-          rust: rustState,
-          diff: diffState,
-          verdict,
-          ...(listed ? { knownDifferences: listed.known } : {}),
-          command: args.rawCommand,
-          evidence,
-        });
-      }
+          rows.push({
+            run: args.runId,
+            scope: "M1-v1",
+            id,
+            ts_sha: headSha,
+            candidate_sha: headSha,
+            os,
+            toolchain,
+            rustcVersion,
+            rustBinSha256,
+            buildSha: rustBuildSha,
+            buildDirty: rustBuildDirty,
+            allowStaleRustBin: args.allowStaleRustBin,
+            partialRun,
+            fixture_hash: fixtureHash,
+            harness_hash: harnessHash,
+            ts: tsState,
+            rust: rustState,
+            diff: diffState,
+            verdict,
+            ...(listed ? { knownDifferences: listed.known } : {}),
+            command: args.rawCommand,
+            evidence,
+          });
+        }
 
-      return { exitCode: anyFail ? 1 : 0, rows };
+        return { exitCode: anyFail ? 1 : 0, rows };
+      };
     };
 
     // Called only after everything has stopped, so a failed shutdown cannot follow a passing result.
@@ -869,16 +857,18 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
     try {
       const upstream = await startRecorded("upstream", () => startUpstream({ ...upstreamOpts, allowOpenEgress }), log);
       let failure: unknown;
+      let judgeRun: () => { exitCode: number; rows: RunsJsonlRow[] };
       try {
-        result = await compareEngines(upstream);
+        judgeRun = await compareEngines(upstream);
       } catch (err) {
         failure = err;
         throw err;
       } finally {
         await stopRecorded("upstream", upstream.stop, failure, log);
       }
+      result = judgeRun();
     } catch (err) {
-      // The run broke off before there was anything to compare.
+      // The run broke off, or the list of known differences cannot be used.
       const message = err instanceof Error ? err.message : String(err);
       console.error(message);
       const rows = args.cases.map((id): RunsJsonlRow => ({

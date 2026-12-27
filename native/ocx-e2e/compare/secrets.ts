@@ -16,28 +16,42 @@ export interface SecretPlace {
 
 const ESCAPES: Readonly<Record<string, string>> = { n: "\n", r: "\r", t: "\t", b: "\b", f: "\f" };
 
-/** The text, and the text with the escapes of JSON strings decoded, once for each level of JSON inside a JSON string. */
-function spellings(text: string): string[] {
-  const all = [text];
-  // Every pass with an escape makes the text shorter, so this ends.
-  for (;;) {
-    const next = all.at(-1)!.replace(/\\(?:u([0-9a-f]{4})|([^u]))/gi, (_match, code: string | undefined, char: string) =>
-      (code === undefined ? ESCAPES[char] ?? char : String.fromCharCode(parseInt(code, 16))));
-    if (next === all.at(-1)) return all;
-    all.push(next);
-  }
+/** JSON inside a JSON string takes one level. Real answers have a few, and each level costs a pass over the text. */
+const MAX_LEVELS = 64;
+
+function decodeEscapes(text: string): string {
+  return text.replace(/\\(?:u([0-9a-f]{4})|([^u]))/gi, (_match, code: string | undefined, char: string) =>
+    (code === undefined ? ESCAPES[char] ?? char : String.fromCharCode(parseInt(code, 16))));
 }
 
-const holds = (text: string, secret: Secret): boolean => spellings(text).some((spelling) => spelling.toLowerCase().includes(secret.text.toLowerCase()));
+/** The secrets that a text shows, as it is or on any level of JSON escapes. null when it has too many levels to search. */
+function shownIn(text: string, secrets: readonly Secret[]): ReadonlySet<Secret> | null {
+  const shown = new Set<Secret>();
+  let spelling = text;
+  for (let level = 0; level <= MAX_LEVELS; level++) {
+    const lower = spelling.toLowerCase();
+    for (const secret of secrets) if (lower.includes(secret.text.toLowerCase())) shown.add(secret);
+    const next = decodeEscapes(spelling);
+    if (next === spelling) return shown;
+    spelling = next;
+  }
+  return null;
+}
 
 /**
  * Every place that shows a secret, as it is or with JSON escapes. A copy that was encoded, such as Base64, is not
- * found. The ledger never excuses one. The reports do not repeat the secret.
+ * found. A text that cannot be searched counts like a leak. The ledger never excuses either, and the reports do not
+ * repeat the text.
  */
 export function findSecrets(secrets: readonly Secret[], places: readonly SecretPlace[]): string[] {
-  return secrets.flatMap((secret) => places
-    .filter((place) => !(place.upstream !== undefined && secret.allowedUpstreams?.includes(place.upstream)) && holds(place.text, secret))
-    .map((place) => "secret " + JSON.stringify(secret.name) + " appears in " + (secrets.some((other) => holds(place.name, other)) ? "a place that is named after a secret" : place.name)));
+  return places.flatMap((place) => {
+    const inName = shownIn(place.name, secrets);
+    const name = inName === null || inName.size > 0 ? "a place that is named after a secret" : place.name;
+    const shown = shownIn(place.text, secrets);
+    if (shown === null) return ["the escapes in " + name + " are nested too deeply to search them for secrets"];
+    return secrets.filter((secret) => shown.has(secret) && !(place.upstream !== undefined && secret.allowedUpstreams?.includes(place.upstream)))
+      .map((secret) => "secret " + JSON.stringify(secret.name) + " appears in " + name);
+  });
 }
 
 /**
@@ -55,11 +69,20 @@ export function bothSecrets(a: readonly Secret[], b: readonly Secret[]): Secret[
 /** A result without its secrets. A request may carry its key, so it can hold some without a leak. */
 export function maskSecrets<T>(value: T, secrets: readonly Secret[]): T {
   const mask = (text: string): string => {
-    // The longest first, because one secret can begin with another.
-    const masked = [...secrets].sort((one, other) => other.text.length - one.text.length).reduce((rest, { name, text: secret }) =>
-      rest.replace(new RegExp(secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), () => "<" + name + ">"), text);
+    // Found in the original text, because two secrets can overlap.
+    const matches = secrets.flatMap(({ name, text: secret }) =>
+      [...text.matchAll(new RegExp("(?=(" + secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "))", "gi"))]
+        .map((match) => ({ name, start: match.index, end: match.index + match[1]!.length })));
+    matches.sort((one, other) => one.start - other.start || other.end - one.end);
+    let masked = "";
+    let end = 0;
+    for (const match of matches) {
+      if (match.start >= end) masked += text.slice(end, match.start) + "<" + match.name + ">";
+      end = Math.max(end, match.end);
+    }
+    masked += text.slice(end);
     // What is left is spelled with escapes.
-    return secrets.some((secret) => holds(masked, secret)) ? "<text with a secret>" : masked;
+    return shownIn(masked, secrets)?.size === 0 ? masked : "<text with a secret>";
   };
   const visit = (inner: unknown): unknown => {
     if (typeof inner === "string") return mask(inner);

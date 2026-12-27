@@ -210,12 +210,12 @@ export function todaySummaryFitsTurnWindow(probe: DashboardProbe): boolean {
 const UTC_DAY_MS = 86_400_000;
 
 /**
- * How long to wait before R10. A turn before midnight UTC and a read after it would be on different days of the usage
- * pages, and two such runs of one engine would differ.
+ * Whether midnight UTC fell between the start of the turn and the end of the last read. The turn and a read are then on
+ * different days of the usage pages, and two such runs of one engine would differ.
  */
-export function msUntilSafeForR10(now: number, neededMs = 30_000): number {
-  const leftMs = UTC_DAY_MS - (now % UTC_DAY_MS);
-  return leftMs < neededMs ? leftMs : 0;
+export function crossesMidnight({ turnStartedAtMs, reads }: Pick<DashboardProbe, "turnStartedAtMs" | "reads">): boolean {
+  const times = [turnStartedAtMs ?? reads[0]?.startedAtMs ?? 0, ...reads.map((read) => read.finishedAtMs)];
+  return Math.floor(Math.min(...times) / UTC_DAY_MS) !== Math.floor(Math.max(...times) / UTC_DAY_MS);
 }
 
 /** A usage body lists its days in order and ends with the day of the read. */
@@ -236,6 +236,7 @@ function messageFacts(read: DashboardRead, probe: DashboardProbe): MessageFacts 
   };
   const body = isRecord(read.json) ? read.json : null;
   if (!body || !read.path.startsWith("/api/usage?")) return facts;
+  const { snapshotWindowStart: from, snapshotWindowEnd: to } = body;
   const summary = isRecord(body.summary) ? body.summary : {};
   const days = Array.isArray(body.days) ? body.days.length : 0;
   const range = new URL(read.path, "http://127.0.0.1").searchParams.get("range") ?? "";
@@ -245,6 +246,7 @@ function messageFacts(read: DashboardRead, probe: DashboardProbe): MessageFacts 
     usage: {
       isWindowStart: (value) => sinceFitsRead(range, read, value),
       isDay: (value, position) => isUsageDay(value, position, days, read),
+      isWindowOrdered: typeof from === "number" && typeof to === "number" && from <= to,
       turnMs: (probe.turnFinishedAtMs ?? 0) - (probe.turnStartedAtMs ?? 0),
       tokensPerSecond: (Number(summary.throughputOutputTokens) * 1_000) / Number(summary.throughputDurationMs),
     },

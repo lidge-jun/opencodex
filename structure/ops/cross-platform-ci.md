@@ -112,7 +112,7 @@ Before selecting crates on a pull request, the workflow runs the base commit's
 `scripts/ci/check-oracle-protection.ts` against the base and the proposed merge. Changes under
 `src/` or a native crate's immediate `src/` (except the harness) must land separately from edits,
 deletions or renames of existing parity oracles or the checker itself. The protected paths under
-`native/ocx-e2e` are the vectors, verifier, cases and coverage directories and the files
+`native/ocx-e2e` are the vectors, verifier, compare, cases and coverage directories and the files
 rules.json, ledger.json and frozen-areas.json. A port can add files, including cases that
 supersede older ones. The check uses Git paths and statuses only. It runs even when the engine
 comparison is skipped. `tests/ci-workflows/check-oracle-protection.test.ts` exercises the workflow step.

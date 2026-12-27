@@ -27,14 +27,18 @@ export function createParityRecorder(identity: RecordIdentity, { monotonicNs, sa
   const start = monotonicNs();
   const events: unknown[] = [];
   let isFinished = false;
-  const push = (event: object) => {
+  const assertOpen = () => {
     if (isFinished) throw new Error("the record of " + identity.runId + " is already finished");
+  };
+  const push = (event: object) => {
+    assertOpen();
     // Copied, so that a later change of the caller's object does not reach the record.
     events.push({ seq: events.length, tMonoNs: Math.max(0, Math.floor(monotonicNs() - start)), ...structuredClone(event) });
   };
   push({ actor: "harness", kind: "run.start", ...identity });
   return {
     bytes(data) {
+      assertOpen();
       if (data.byteLength <= INLINE_BYTES) return { base64: Buffer.from(data).toString("base64") };
       const file = "blobs/" + createHash("sha256").update(data).digest("hex");
       saveFile(file, data);

@@ -63,8 +63,10 @@ export interface OtherRequest {
   /** With the query. */
   path: string;
   rawHeaders: [string, string][];
-  /** Empty until the whole body has arrived. */
-  bodyBase64: string;
+  /** The bytes that arrived, or null while the request is still open. */
+  bodyBase64: string | null;
+  /** The request broke off before its end. */
+  aborted: boolean;
 }
 
 export interface ControlInspectResponse {

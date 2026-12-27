@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { createServer as createTcpServer, type AddressInfo } from "node:net";
+import { connect, createServer as createTcpServer, type AddressInfo, type Socket } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { checkCustomCa, customCaProblem } from "../../native/ocx-e2e/drive/custom-ca";
@@ -23,6 +23,7 @@ import type { TeardownReport } from "../../native/ocx-e2e/drive/protocol";
 import { runProbe } from "../../native/ocx-e2e/drive/run-probe";
 import { rawBytesSchema, recordEventSchema } from "../../native/ocx-e2e/schema";
 import { buildIsolatedConfig, inspectUpstream, releaseUpstreamGate, resetUpstream, sendResponsesRequest, startEngine, startUpstream, validateLoopbackUpstreamUrl } from "../../native/ocx-e2e/verifier/engine-runner";
+import type { UpstreamInspectResponse } from "../../native/ocx-e2e/verifier/types";
 import { repoPath } from "../helpers/repo-root";
 
 const LINUX = process.platform === "linux";
@@ -637,8 +638,56 @@ test("a late exit, a crash and a process that survives SIGKILL fail", () => {
   expect(() => assertCleanTeardown("It", { ...clean, treeGone: false, survivors: [{ pid: 5, startTime: "1", executable: "stuck", ppid: 1 }] })).toThrow("still running after SIGKILL: stuck (pid 5)");
 });
 
+const FIXTURES = ["native/ocx-e2e/upstream/server.ts", "native/ocx-e2e/verifier/test-stub-upstream.ts"];
+
+test.skipIf(!LINUX).each(FIXTURES)("%s records the exact bytes of every request and whether it ended", async (upstreamScript) => {
+  const upstream = await startUpstream({ upstreamScript, allowOpenEgress: true });
+  const sockets: Socket[] = [];
+  try {
+    await resetUpstream(upstream.baseUrl, "R01");
+    const send = (method: string, path: string, body: Buffer, length = body.length) => {
+      const socket = connect(Number(new URL(upstream.baseUrl).port), "127.0.0.1");
+      socket.on("error", () => {});
+      socket.resume();
+      socket.write(Buffer.concat([Buffer.from(method + " " + path + " HTTP/1.1\r\nHost: x\r\nContent-Length: " + length + "\r\n\r\n"), body]));
+      sockets.push(socket);
+      return socket;
+    };
+    const inspectUntil = async (isReady: (state: UpstreamInspectResponse) => boolean) => {
+      let state = await inspectUpstream(upstream.baseUrl);
+      for (let tries = 0; tries < 100 && !isReady(state); tries++) {
+        await Bun.sleep(20);
+        state = await inspectUpstream(upstream.baseUrl);
+      }
+      return state;
+    };
+    const bytes = [0xff, 0xfe].map((byte) => Buffer.from([0x22, byte, 0x22]));
+    for (const [index, body] of bytes.entries()) {
+      send("POST", "/p1/v1/responses", body);
+      send("POST", "/other", body);
+      const state = await inspectUntil(({ dispatches, otherRequests }) => dispatches.length > index && otherRequests.length > index);
+      expect(state.dispatches[index]!.bodyBase64).toBe(body.toString("base64"));
+      expect(state.otherRequests[index]).toMatchObject({ path: "/other", bodyBase64: body.toString("base64"), aborted: false });
+    }
+    const open = send("POST", "/open", Buffer.from("ab"), 5);
+    expect((await inspectUntil(({ otherRequests }) => otherRequests.length === 3)).otherRequests[2]).toMatchObject({ bodyBase64: null, aborted: false });
+    // An inspection waits for the rest.
+    const later = inspectUpstream(upstream.baseUrl);
+    await Bun.sleep(100);
+    open.write("cde");
+    expect((await later).otherRequests[2]).toMatchObject({ bodyBase64: Buffer.from("abcde").toString("base64"), aborted: false });
+    const broken = send("POST", "/broken", Buffer.from("ab"), 5);
+    await inspectUntil(({ otherRequests }) => otherRequests.length === 4);
+    broken.destroy();
+    const ended = await inspectUntil(({ otherRequests }) => otherRequests[3]?.bodyBase64 !== null);
+    expect(ended.otherRequests[3]).toMatchObject({ bodyBase64: Buffer.from("ab").toString("base64"), aborted: true });
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await upstream.stop();
+  }
+}, 30_000);
+
 describe.skipIf(!LINUX)("the R07A gate", () => {
-  const FIXTURES = ["native/ocx-e2e/upstream/server.ts", "native/ocx-e2e/verifier/test-stub-upstream.ts"];
 
   test.each(FIXTURES)("%s keeps the connection open until the gate is released", async (upstreamScript) => {
     const upstream = await startUpstream({ upstreamScript, allowOpenEgress: true });

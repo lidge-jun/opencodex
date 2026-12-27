@@ -101,8 +101,9 @@ export function findDifferences(a: JsonValue, b: JsonValue): Difference[] {
   const walkKeyOrder = ({ pointer, lastItems }: At, left: View, right: View): void => {
     for (const [place, keys] of Object.entries(right.keyOrder ?? {}).sort(([one], [other]) => (one < other ? -1 : 1))) {
       const before = left.keyOrder?.[place] ?? keysAt(left.value, place);
+      const present = new Set(keys);
       // An object that only b has is reported with its value, which keeps the order of all keys but numbers.
-      const expected = before?.filter((key) => keys.includes(key)) ?? keysAt(right.value, place)!;
+      const expected = before?.filter((key) => present.has(key)) ?? keysAt(right.value, place)!;
       if (JSON.stringify(expected) === JSON.stringify(keys)) continue;
       out.push({ pointer: pointer + "/keyOrder/" + escapePointerPart(place), a: observe(expected), b: observe(keys), isOrder: true, isWhole: false, lastItems });
     }

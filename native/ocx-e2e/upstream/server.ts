@@ -175,6 +175,14 @@ function readRawBody(req: IncomingMessage, signal?: AbortSignal): Promise<RawBod
   });
 }
 
+/** How long an inspection waits for the end of the requests that are still open. */
+const OPEN_REQUEST_WAIT_MS = 1_000;
+
+async function waitForOpenRequests(requests: readonly OtherRequest[]): Promise<void> {
+  const deadline = Date.now() + OPEN_REQUEST_WAIT_MS;
+  while (requests.some((request) => request.bodyBase64 === null) && Date.now() < deadline) await Bun.sleep(5);
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -378,6 +386,7 @@ export async function startUpstreamServer(options?: {
     }
 
     if (method === "GET" && pathname === "/control/inspect") {
+      await waitForOpenRequests(epoch.otherRequests);
       const payload: ControlInspectResponse = {
         scenario: epoch.scenario,
         activeResponses: epoch.activeResponses.size,
@@ -478,9 +487,10 @@ export async function startUpstreamServer(options?: {
       return;
     }
 
-    const other: OtherRequest = { method, path: req.url ?? pathname, rawHeaders: pairHeaders(req.rawHeaders), bodyBase64: "" };
+    const other: OtherRequest = { method, path: req.url ?? pathname, rawHeaders: pairHeaders(req.rawHeaders), bodyBase64: null, aborted: false };
     epoch.otherRequests.push(other);
-    other.bodyBase64 = (await readRawBody(req)).bytes.toString("base64");
+    const body = await readRawBody(req);
+    Object.assign(other, { bodyBase64: body.bytes.toString("base64"), aborted: body.aborted });
     sendJson(res, 404, { ok: false, error: "not found" });
   };
 

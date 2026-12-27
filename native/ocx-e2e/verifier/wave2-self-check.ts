@@ -7,9 +7,9 @@ import type { DashboardProbe, DashboardRead, ScenarioTrace, TurnTrace } from "./
 import { preOutputFailureClass, r09ComboUnavailableMessage, r09RetryAfter, validateR09Invariants } from "./wave2-cooldown";
 import {
   allowedTurnCounts,
+  crossesMidnight,
   expectedAttestationProof,
   expectedUsageSince,
-  msUntilSafeForR10,
   R10_MANAGEMENT_PATHS,
   R10_NOT_FOUND_READS,
   R10_VALID_CHALLENGE,
@@ -215,8 +215,6 @@ function assertR10Invariants(): void {
     mutate(probe);
     assert.ok(validateR10Invariants(probe).some((e) => e.includes(expected)), "R10 must reject " + label);
   }
-  const lateEvening = Date.UTC(2026, 11, 19, 23, 59, 50);
-  assert.deepEqual([msUntilSafeForR10(lateEvening), msUntilSafeForR10(lateEvening - 20_000), msUntilSafeForR10(lateEvening + 10_000)], [10_000, 0, 0]);
   // UTC midnight between the turn and a read, or inside one read, is a valid run: each read's
   // window may follow its send or its answer, and `today` then no longer holds the turn.
   const midnight = Date.UTC(2026, 11, 20);
@@ -233,6 +231,8 @@ function assertR10Invariants(): void {
     }
   }
   assert.deepEqual(validateR10Invariants(crossing), []);
+  // It is still repeated, because it cannot be compared with a run on one day.
+  assert.deepEqual([crossesMidnight(crossing), crossesMidnight(goodProbe())], [true, false]);
   // Only the request count right is not enough: tokens must follow the same verdict.
   const wrongTokens = goodProbe();
   const sameDay = wrongTokens.reads.find((x) => x.path === "/api/usage?range=today" && x.auth)!;

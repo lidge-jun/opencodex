@@ -21,6 +21,8 @@ export interface RunFacts {
   /** The version in package.json. The release build stamps it, so it says nothing about behavior. */
   packageVersion?: string | null;
   window?: TimeWindow | null;
+  /** How long the run took on its monotonic clock, for a window that is wider than the run. */
+  lengthMs?: number | null;
   retryAfter?: { header: string; message: string } | null;
 }
 
@@ -36,6 +38,8 @@ export interface MessageFacts {
   usage?: {
     isWindowStart: (value: number) => boolean;
     isDay: (value: string, position: number) => boolean;
+    /** The snapshot window has a start and an end, in that order. */
+    isWindowOrdered: boolean;
     turnMs: number;
     tokensPerSecond: number;
   };
@@ -74,7 +78,8 @@ const CHECKS = {
   upstream_port: (value, facts) => replacePort(value, facts.upstreamPort, facts.ruleId),
   generated_id: (value, facts) => (typeof value === "string" && GENERATED_ID.test(value) ? { value: token(facts.alias(value)) } : null),
   clock_ms: (value, facts) => accept(isCount(value) && within(value, facts.window), facts),
-  duration: (value, { window, ...facts }) => accept(isCount(value) && window !== null && window !== undefined && value <= window.toMs - window.fromMs, facts),
+  snapshot_window: (value, facts) => accept(isCount(value) && within(value, facts.window) && facts.usage?.isWindowOrdered === true, facts),
+  duration: (value, { window, lengthMs, ...facts }) => accept(isCount(value) && window !== null && window !== undefined && value <= (lengthMs ?? window.toMs - window.fromMs), facts),
   usage_window: (value, facts) => accept(typeof value === "number" && facts.usage?.isWindowStart(value) === true, facts),
   usage_day: (value, facts) => accept(typeof value === "string" && facts.usage?.isDay(value, Number(facts.pointer.split("/").at(-2))) === true, facts),
   turn_duration: (value, facts) => accept(isCount(value) && value > 0 && facts.usage !== undefined && value <= facts.usage.turnMs, facts),
@@ -100,7 +105,7 @@ const CHECKS = {
 
 type CheckName = keyof typeof CHECKS;
 const TIMING_CHECKS: ReadonlySet<CheckName> = new Set([
-  "clock_ms", "duration", "usage_window", "usage_day", "turn_duration", "tokens_per_second", "http_date", "uptime", "retry_after", "retry_message",
+  "clock_ms", "snapshot_window", "duration", "usage_window", "usage_day", "turn_duration", "tokens_per_second", "http_date", "uptime", "retry_after", "retry_message",
 ]);
 
 const rulesSchema = z.strictObject({

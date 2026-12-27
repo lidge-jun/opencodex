@@ -73,7 +73,14 @@
       "check": "clock_ms",
       "reason": "Clock value. It must lie between the start of the turn and the end of the read.",
       "at": [
-        "/dashboard/reads/GET ~1api~1usage?range=*/body/generatedAt",
+        "/dashboard/reads/GET ~1api~1usage?range=*/body/generatedAt"
+      ]
+    },
+    {
+      "id": "N4-usage-snapshot",
+      "check": "snapshot_window",
+      "reason": "Clock values like generatedAt. The window must not end before it starts.",
+      "at": [
         "/dashboard/reads/GET ~1api~1usage?range=*/body/snapshotWindowStart",
         "/dashboard/reads/GET ~1api~1usage?range=*/body/snapshotWindowEnd"
       ]

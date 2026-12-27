@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { parseSseText } from "../verifier/sse-spec-parser";
 
 type JsonRecord = Record<string, unknown>;
@@ -27,6 +28,7 @@ export function streamEnds(text: string): string[] {
 
 /** Streams that end differently are never excused, however the ledger pins the events themselves. */
 export function streamEndProblem(place: string, a: readonly string[], b: readonly string[]): string[] {
-  const [left, right] = [a, b].map((ends) => ends.join(", ") || "nothing");
-  return left === right ? [] : [place + " ends differently: " + left + " and " + right];
+  if (isDeepStrictEqual(a, b)) return [];
+  const [left, right] = [a, b].map((ends) => ends.map((end) => JSON.stringify(end)).join(", ") || "nothing");
+  return [place + " ends differently: " + left + " and " + right];
 }
