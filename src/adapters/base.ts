@@ -76,6 +76,11 @@ export interface IncomingMeta {
    * channel explains why recovery stopped without inflating physical-send telemetry.
    */
   onRecoveryWithheld?: (withheld: { reason: AttemptRecoveryWithheld }) => void;
+  /**
+   * Outbound reasoning parameter reported by a runTurn adapter once resolved for this turn.
+   * For `reportsPhysicalSends` adapters, the router binds it when the physical send commits.
+   */
+  onReasoningLog?: (reasoningLog: AdapterReasoningLog | undefined) => void;
 }
 
 export interface AdapterStreamContext {
@@ -157,6 +162,36 @@ export interface ProviderAdapter {
   tierLogForRunTurn?(parsed: OcxParsedRequest): AdapterTierMetadata | undefined;
 }
 
+/** Exact reasoning parameter emitted by an adapter, for request-log diagnostics only. */
+export type AdapterReasoningLog =
+  | {
+      effectiveEffort: string;
+      wireField: "reasoning.enabled";
+      wireValue: boolean;
+    }
+  | {
+      effectiveEffort: string;
+      wireField: "thinking_budget";
+      wireValue: number;
+    }
+  | {
+      effectiveEffort: string;
+      wireField:
+        | "reasoning_effort"
+        | "reasoning.effort"
+        | "thinking.type"
+        | "thinkingLevel"
+        | "model"
+        | "effort"
+        | "configuration_update";
+      wireValue: string;
+    }
+  | {
+      effectiveEffort: string;
+      wireField?: undefined;
+      wireValue?: undefined;
+    };
+
 export interface AdapterRequest {
     url: string;
     method: string;
@@ -189,22 +224,7 @@ export interface AdapterRequest {
     /** Releases observation of a serialized request body after its final fetch attempt settles. */
     releaseBodyObservation?: () => void;
     /** Exact reasoning parameter emitted by the adapter, for request-log diagnostics only. */
-    reasoningLog?:
-      | {
-          effectiveEffort: string;
-          wireField: "reasoning.enabled";
-          wireValue: boolean;
-        }
-      | {
-          effectiveEffort: string;
-          wireField: "thinking_budget";
-          wireValue: number;
-        }
-      | {
-          effectiveEffort: string;
-          wireField: "reasoning_effort" | "reasoning.effort" | "thinking.type" | "configuration_update";
-          wireValue: string;
-        };
+    reasoningLog?: AdapterReasoningLog;
     /**
      * Exact tier outcome seeded after this adapter serialized the outbound request.
      * This is a live shared observer: response-phase methods mutate `outcome`, so retain

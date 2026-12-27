@@ -50,6 +50,11 @@ Before a request is built, `src/server/new-reasoning-level.ts` checks it against
   has run, the built-in list alone proves nothing.
 - A Claude model that takes a token budget gets the medium one for a new level. The request log keeps the
   requested name and shows `medium` with the budget that was sent.
+- For a new level, `google`, `cursor`, `step-cli` and `devin` also record what was actually sent
+  (via `AdapterRequest.reasoningLog` for `google` and `IncomingMeta.onReasoningLog` for the
+  `runTurn` adapters): the sent `thinkingLevel`, `thinking_budget`, `effort` parameter, or
+  effort-bearing `model` id, or `effectiveEffort: "default"` with no wire field when the level
+  was left out so the provider default applies (#10038).
 - Ollama and Kiro send a listed new level as written. An unlisted one that still reaches them is refused.
 Requests translated from Claude or Chat Completions to another protocol still drop unknown names.
 See `tests/responses/responses-new-reasoning-level.test.ts`.

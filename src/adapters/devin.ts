@@ -8,11 +8,12 @@
  */
 import type { AdapterEvent, OcxAssistantMessage, OcxContentPart, OcxMessage, OcxParsedRequest, OcxProviderConfig, OcxTool, OcxToolCall, OcxToolResultMessage, OcxUsage } from "../types";
 import { namespacedToolName } from "../types";
-import type { IncomingMeta, ProviderAdapter } from "./base";
+import type { AdapterReasoningLog, IncomingMeta, ProviderAdapter } from "./base";
+import { isNewReasoningLevel } from "../reasoning-effort";
 import { streamChatEventsWithResetRetry, devinStatedResetWaitMs, allocateCascadeId, CloudChatError, type ChatHistoryItem, type ToolDef } from "./devin/cloud-direct";
 import type { CloudChatEvent, ContentPart } from "./devin/cloud-direct/chat";
 import { getCachedCatalog, type CacheEntry, type ModelCatalogEntry } from "./devin/cloud-direct/catalog";
-import { collapseDevinModelUid, devinFamiliesOf, devinFamilyBaseId, selectDevinFamilyMember, type DevinVariantRequest } from "./devin/live-models";
+import { collapseDevinModelUid, devinFamiliesOf, devinFamilyBaseId, devinFamilyEffortOf, devinReasoningRungsOf, selectDevinFamilyMember, type DevinVariantRequest } from "./devin/live-models";
 import { buildNonOpenAIToolCatalogNudgeForTools } from "./tool-catalog-nudge";
 import { DEVIN_DEFAULT_API_SERVER, resolveDevinApiServer } from "../oauth/devin";
 import { devinAssistantReasoning, encodeDevinSignature, hasAnthropicSignature } from "./devin/reasoning-signature";
@@ -377,6 +378,34 @@ async function resolveWireModelUid(
  * part of the adapter public API. Mirrors sanitizeToolDescriptionForCognitionForTests.
  */
 export const resolveWireModelUidForTests = resolveWireModelUid;
+
+function devinEffectiveEffortForUid(
+  modelUid: string,
+  catalog: CacheEntry | null | undefined,
+): string | undefined {
+  const row = catalog?.byUid.get(modelUid);
+  if (row) {
+    const familyEffort = devinFamilyEffortOf(row);
+    if (familyEffort) return familyEffort;
+  }
+  const swe = parseSweLaneId(modelUid);
+  if (swe) return swe.lane ?? SWE_BARE_ROW_LANE[swe.family];
+  const rungs = devinReasoningRungsOf(modelUid);
+  if (rungs.length > 0) return rungs[0];
+  return undefined;
+}
+
+function devinReasoningLog(
+  requestedReasoning: string | undefined,
+  modelUid: string,
+  catalog: CacheEntry | null | undefined,
+): AdapterReasoningLog | undefined {
+  if (!isNewReasoningLevel(requestedReasoning)) return undefined;
+  const effectiveEffort = devinEffectiveEffortForUid(modelUid, catalog);
+  return effectiveEffort
+    ? { effectiveEffort, wireField: "model", wireValue: modelUid }
+    : { effectiveEffort: "default" };
+}
 
 const positiveTokenCount = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
@@ -839,6 +868,7 @@ export function createDevinAdapter(
         return;
       }
       const modelUid = await resolveWireModelUid(rawModelId, apiKey, host, parsed.options.reasoning, catalog);
+      incoming.onReasoningLog?.(devinReasoningLog(parsed.options.reasoning, modelUid, catalog));
       const returnedToolNames = buildDevinReturnedToolNameMap(parsed.context.tools);
       let openToolId: string | undefined;
       let usage: OcxUsage | undefined;

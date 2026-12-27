@@ -13,6 +13,7 @@ import {
   cursorClientThreadOwner,
   cursorCoveredPrefixDigest,
   cursorInstructionDigest,
+  cursorReasoningLog,
   cursorRequestEmitsFastVariant,
 } from "./cursor/request-builder";
 import {
@@ -222,6 +223,7 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
           _cursorIdentityScope: _parsed._cursorIdentityScope?.trim() || "local",
           _clientToolTraceDecided: true,
         };
+        incoming.onReasoningLog?.(cursorReasoningLog(_parsed, { liveRosterScope }));
         const claimedTraceTurn = claimCursorClientToolTraceTurn(request);
         traceTurn = claimedTraceTurn;
         if (claimedTraceTurn) request._clientToolTraceTurn = claimedTraceTurn;

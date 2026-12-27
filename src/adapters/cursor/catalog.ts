@@ -651,6 +651,8 @@ export interface CursorResolvedSelection {
   readonly wireId: string;
   /** Canonical prefix-free id for discovery/catalog comparison. */
   readonly canonicalId: string;
+  /** Effort tier encoded into the wire id, when this variant carries one. */
+  readonly effort?: string;
   /** True when the request should raise the Max Mode wire flag (evidence-gated). */
   readonly maxMode: boolean;
   readonly known: boolean;
@@ -738,7 +740,14 @@ export function resolveCursorSelection(
     ?? (options.liveRosterScope ? liveCursorMaxModeBasesByScope.get(options.liveRosterScope) : undefined)
     ?? liveCursorMaxModeBases;
   const maxModeArmed = capability.maxModeVerified === true || evidence.has(parsed.baseId);
-  return { wireId, canonicalId, maxMode: ultraRequested && maxModeArmed, known: true };
+  const encodedEffort = spec.order === "bare" ? undefined : effort;
+  return {
+    wireId,
+    canonicalId,
+    ...(encodedEffort !== undefined ? { effort: encodedEffort } : {}),
+    maxMode: ultraRequested && maxModeArmed,
+    known: true,
+  };
 }
 
 /**

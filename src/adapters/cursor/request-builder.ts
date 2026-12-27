@@ -8,6 +8,8 @@ import type {
   OcxToolResultMessage,
 } from "../../types";
 import { isAllowedToolChoice, isQualifiedToolChoiceName, namespacedToolName, toolChoiceAliases, type OcxTool, type OcxToolChoice } from "../../types";
+import { isNewReasoningLevel } from "../../reasoning-effort";
+import type { AdapterReasoningLog } from "../base";
 import type { CursorRequestMessage, CursorRequestedModelParameter, CursorRunRequest } from "./types";
 import { cursorCheckpointModelAffinityId, cursorWireModelSelection, type CursorRoutingLevel } from "./discovery";
 import { cursorUltraBaseModelId } from "./discovery";
@@ -223,6 +225,8 @@ function normalizeCursorModelId(modelId: string, reasoning?: string, fast?: bool
   requestedModelParameters?: readonly CursorRequestedModelParameter[];
   routingLevel?: CursorRoutingLevel;
   maxMode?: boolean;
+  effortParam?: string;
+  resolvedEffort?: string;
 } {
   // Router ids (auto / auto-<level>) keep their dedicated wire selection.
   const selection = cursorWireModelSelection(modelId);
@@ -238,6 +242,7 @@ function normalizeCursorModelId(modelId: string, reasoning?: string, fast?: bool
     return {
       ...selection,
       modelId: grokFast.wireBaseId,
+      effortParam: grokFast.effort,
       requestedModelParameters: [
         { id: "effort", value: grokFast.effort },
         { id: "fast", value: "true" },
@@ -248,8 +253,30 @@ function normalizeCursorModelId(modelId: string, reasoning?: string, fast?: bool
   return {
     ...selection,
     ...(resolved.maxMode ? { maxMode: true } : {}),
+    ...(resolved.effort !== undefined ? { resolvedEffort: resolved.effort } : {}),
     modelId: resolved.wireId,
   };
+}
+
+/** Outbound reasoning diagnostic for a new reasoning level on Cursor (#10038). */
+export function cursorReasoningLog(
+  parsed: OcxParsedRequest,
+  options: Pick<CreateCursorRequestOptions, "liveRosterScope"> = {},
+): AdapterReasoningLog | undefined {
+  if (!isNewReasoningLevel(parsed.options.reasoning)) return undefined;
+  const model = normalizeCursorModelId(
+    parsed.modelId,
+    parsed.options.reasoning,
+    cursorFastRequested(parsed),
+    options.liveRosterScope,
+  );
+  if (model.effortParam) {
+    return { effectiveEffort: model.effortParam, wireField: "effort", wireValue: model.effortParam };
+  }
+  if (model.resolvedEffort) {
+    return { effectiveEffort: model.resolvedEffort, wireField: "model", wireValue: model.modelId };
+  }
+  return { effectiveEffort: "default" };
 }
 
 function contentPartToText(part: OcxContentPart | OcxAssistantContentPart): string | undefined {

@@ -1,4 +1,5 @@
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../types";
+import { isNewReasoningLevel } from "../../reasoning-effort";
 import type { AdapterRequest, IncomingMeta, ProviderAdapter } from "../base";
 import { getConfigDir } from "../../config/paths";
 import { CODING_AGENT_TOOL_LIMITS } from "../coding-agent/tool-catalog";
@@ -354,9 +355,17 @@ async function driveTurn(
       let deadlineTimer: unknown;
       try {
         if (!continuedQuery) {
+          const maxThinkingTokens = stepThinkingTokens(parsed);
+          if (!incoming.abortSignal?.aborted && maxThinkingTokens !== undefined && isNewReasoningLevel(parsed.options.reasoning)) {
+            incoming.onReasoningLog?.({
+              effectiveEffort: "high",
+              wireField: "thinking_budget",
+              wireValue: maxThinkingTokens,
+            });
+          }
           const started = await startQueryWithBusyRetry(session, {
             model: stepModelId(parsed.modelId),
-            maxThinkingTokens: stepThinkingTokens(parsed),
+            maxThinkingTokens,
             sdkTools: tools.sdkTools,
             streamingInput: true,
           }, incoming.abortSignal);

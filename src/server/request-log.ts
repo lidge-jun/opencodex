@@ -947,10 +947,22 @@ export function recordAttemptRequestedEffort(logCtx: RequestLogContext): void {
   }
 }
 
-/** Copy the adapter's exact outbound reasoning parameter into the durable request log. */
-export function recordAdapterReasoning(
+const ALLOWED_REASONING_WIRE_FIELDS = new Set([
+  "reasoning_effort",
+  "reasoning.enabled",
+  "reasoning.effort",
+  "thinking_budget",
+  "thinking.type",
+  "thinkingLevel",
+  "model",
+  "effort",
+  "configuration_update",
+]);
+
+/** Copy an adapter's exact outbound reasoning parameter into the durable request log. */
+export function recordAdapterReasoningMetadata(
   logCtx: RequestLogContext,
-  request: AdapterRequest,
+  reasoningLog: AdapterRequest["reasoningLog"],
 ): void {
   if (logCtx.activeAttempt && sealedCredentialRefusals.has(logCtx.activeAttempt)) return;
   delete logCtx.effectiveEffort;
@@ -968,34 +980,43 @@ export function recordAdapterReasoning(
   // written by older versions (or edited by hand) can contain values that violate the
   // current TypeScript shape, so validate the runtime object before redacting strings.
   try {
-    const raw: unknown = request.reasoningLog;
+    const raw: unknown = reasoningLog;
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
     const reasoning = raw as Record<string, unknown>;
-    if (typeof reasoning.effectiveEffort !== "string" || !reasoning.effectiveEffort
-      || (reasoning.wireField !== "reasoning_effort"
-        && reasoning.wireField !== "reasoning.enabled"
-        && reasoning.wireField !== "reasoning.effort"
-        && reasoning.wireField !== "thinking_budget"
-        && reasoning.wireField !== "thinking.type" && reasoning.wireField !== "configuration_update")
-      || !isValidReasoningWireValue(reasoning.wireField, reasoning.wireValue)) {
+    if (typeof reasoning.effectiveEffort !== "string" || !reasoning.effectiveEffort) return;
+    const hasWire = reasoning.wireField !== undefined || reasoning.wireValue !== undefined;
+    if (hasWire && (typeof reasoning.wireField !== "string"
+      || !ALLOWED_REASONING_WIRE_FIELDS.has(reasoning.wireField)
+      || !isValidReasoningWireValue(reasoning.wireField, reasoning.wireValue))) {
       return;
     }
 
     const effectiveEffort = redactSecretString(reasoning.effectiveEffort).slice(0, 64);
+    logCtx.effectiveEffort = effectiveEffort;
+    if (attempt) attempt.effectiveEffort = effectiveEffort;
+    if (!hasWire) return;
+
+    const wireField = reasoning.wireField as string;
     const wireValue = typeof reasoning.wireValue === "string"
       ? redactSecretString(reasoning.wireValue).slice(0, 64)
-      : reasoning.wireValue;
-    logCtx.effectiveEffort = effectiveEffort;
-    logCtx.reasoningWireField = reasoning.wireField;
+      : reasoning.wireValue as number | boolean;
+    logCtx.reasoningWireField = wireField;
     logCtx.reasoningWireValue = wireValue;
     if (attempt) {
-      attempt.effectiveEffort = effectiveEffort;
-      attempt.reasoningWireField = reasoning.wireField;
+      attempt.reasoningWireField = wireField;
       attempt.reasoningWireValue = wireValue;
     }
   } catch {
     // Request logging is best-effort and must not affect request delivery.
   }
+}
+
+/** Copy the adapter's exact outbound reasoning parameter into the durable request log. */
+export function recordAdapterReasoning(
+  logCtx: RequestLogContext,
+  request: AdapterRequest,
+): void {
+  recordAdapterReasoningMetadata(logCtx, request.reasoningLog);
 }
 
 /** Attach the serializing adapter's tier observation to the active durable attempt. */

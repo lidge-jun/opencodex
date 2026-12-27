@@ -1,6 +1,7 @@
 import { openCodeZenGeminiEndpoint } from "../types/opencode-zen";
 import type {
   AdapterFetchContext,
+  AdapterReasoningLog,
   AdapterRequest,
   IncomingMeta,
   ProviderAdapter,
@@ -101,6 +102,7 @@ import {
 } from "../lib/translator-budget";
 import {
   configuredReasoningEfforts,
+  isNewReasoningLevel,
   mapReasoningEffort,
 } from "../reasoning-effort";
 
@@ -110,6 +112,33 @@ import {
   toolsToGeminiFormat,
   toolChoiceToGeminiToolConfig,
 } from "./google-messages";
+
+function compiledGoogleThinkingLevel(body: Record<string, unknown>): string | undefined {
+  const gc = body.generationConfig;
+  if (!gc || typeof gc !== "object" || Array.isArray(gc)) return undefined;
+  const tc = (gc as Record<string, unknown>).thinkingConfig;
+  if (!tc || typeof tc !== "object" || Array.isArray(tc)) return undefined;
+  const level = (tc as Record<string, unknown>).thinkingLevel;
+  return typeof level === "string" && level.length > 0 ? level : undefined;
+}
+
+function antigravityWireModelEffort(wireModelId: string): string | undefined {
+  if (wireModelId === "gemini-pro-agent") return "high";
+  return /-(low|medium|high|xhigh)$/.exec(wireModelId)?.[1];
+}
+
+function googleReasoningLog(
+  requestedReasoning: string | undefined,
+  compiledBody: Record<string, unknown>,
+  ccaWireModelId?: string,
+): AdapterReasoningLog | undefined {
+  if (!isNewReasoningLevel(requestedReasoning)) return undefined;
+  const sentLevel = compiledGoogleThinkingLevel(compiledBody);
+  if (sentLevel) return { effectiveEffort: sentLevel, wireField: "thinkingLevel", wireValue: sentLevel };
+  const wireEffort = ccaWireModelId ? antigravityWireModelEffort(ccaWireModelId) : undefined;
+  if (ccaWireModelId && wireEffort) return { effectiveEffort: wireEffort, wireField: "model", wireValue: ccaWireModelId };
+  return { effectiveEffort: "default" };
+}
 
 export function maxOutputTokensForGoogleModel(modelId: string): number | undefined {
   const lower = modelId.toLowerCase().trim();
@@ -762,7 +791,8 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
         };
         headers["User-Agent"] = antigravityUserAgentForWireModel(wireModelId);
         headers["Authorization"] = `Bearer ${token}`;
-        return { url, method: "POST", headers, body: JSON.stringify(envelope) };
+        const reasoningLog = googleReasoningLog(parsed.options.reasoning, request, wireModelId);
+        return { url, method: "POST", headers, body: JSON.stringify(envelope), ...(reasoningLog ? { reasoningLog } : {}) };
       }
 
       if (isProviderApiKeyPaused(provider)) throw new ProviderApiKeyPausedError();
@@ -816,7 +846,8 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
           adcAuthority = await getVertexAccessTokenWithAuthority({ markerAccount, signal: incoming?.abortSignal, beforeSend: beforeCredentialSend });
           headers["Authorization"] = `Bearer ${adcAuthority.token}`;
         }
-        const request = { url, method: "POST", headers, body: JSON.stringify(compiled.body) };
+        const reasoningLog = googleReasoningLog(parsed.options.reasoning, compiled.body);
+        const request: AdapterRequest = { url, method: "POST", headers, body: JSON.stringify(compiled.body), ...(reasoningLog ? { reasoningLog } : {}) };
         if (adcAuthority) bindVertexRequestAuthority(request, url, headers["Authorization"]!, { source: adcAuthority.source, generation: adcAuthority.generation, markerAccount: adcAuthority.markerAccount });
         else if (apiKey && ambientAuthority) {
           bindVertexRequestAuthority(request, url, apiKey, { ambientKey: ambientAuthority });
@@ -850,7 +881,8 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
       if (Array.isArray((compiled.body as { contents?: unknown[] }).contents)) {
         applyAntigravityThoughtSignatureFallback(routedModelId, (compiled.body as { contents: unknown[] }).contents);
       }
-      return { url, method: "POST", headers, body: JSON.stringify(compiled.body) };
+      const reasoningLog = googleReasoningLog(parsed.options.reasoning, compiled.body);
+      return { url, method: "POST", headers, body: JSON.stringify(compiled.body), ...(reasoningLog ? { reasoningLog } : {}) };
     },
 
     async *parseStream(response: Response, budget: TranslatorBudget): AsyncGenerator<AdapterEvent> {

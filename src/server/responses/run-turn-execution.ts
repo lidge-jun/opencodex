@@ -16,7 +16,8 @@ import {
   adapterNeedsToolCallContinuation,
   adapterResponseReachedServingTerminal,
 } from "./core-replay";
-import { noteAttemptRecoveryWithheld, sealRequestAttemptIdentity, recordAttemptCredentialSource } from "../request-log";
+import { noteAttemptRecoveryWithheld, sealRequestAttemptIdentity, recordAttemptCredentialSource, recordAdapterReasoningMetadata } from "../request-log";
+import type { AdapterReasoningLog } from "../../adapters/base";
 import { sealCredentialRefusal } from "../credential-recovery-attempt";
 import { credentialRecoveryStatus } from "../request-log-attempt-recovery";
 import { releaseProviderRequestSlot, waitForProviderRequestSlot, RequestPacingQueueOverloadError, type ProviderRequestSlot } from "../../providers/request-pacing";
@@ -401,11 +402,16 @@ export async function executeResponsesRunTurn(
         const reportsOwnSends = transportState.runTurnAdapter.reportsPhysicalSends === true;
         const credentialReplay = credentialRecoveryStatus(recovery) !== undefined;
         let published = false;
-        if (!reportsOwnSends && !credentialReplay) transportState.noteRoutedAttemptSend(logCtx.usageLogInputTokens, recovery);
+        let pendingReasoningLog: AdapterReasoningLog | undefined;
+        if (!reportsOwnSends && !credentialReplay) {
+          transportState.noteRoutedAttemptSend(logCtx.usageLogInputTokens, recovery);
+          recordAdapterReasoningMetadata(logCtx, undefined);
+        }
         const publishAttempt = () => {
           if (published) return;
           transportState.commitRunTurnAttemptSend(turnParsed, recovery);
           published = true;
+          recordAdapterReasoningMetadata(logCtx, pendingReasoningLog);
         };
         const publishReplacement = !reportsOwnSends && credentialReplay ? publishAttempt : undefined;
         const runTurnProviderFetch = providerFetch(
@@ -454,6 +460,12 @@ export async function executeResponsesRunTurn(
               noteAdapterPhysicalSend(logCtx.usageLogInputTokens, send);
             },
             onRecoveryWithheld: noteAdapterRecoveryWithheld,
+            onReasoningLog: reasoningLog => {
+              pendingReasoningLog = reasoningLog;
+              if ((!reportsOwnSends && !credentialReplay) || published) {
+                recordAdapterReasoningMetadata(logCtx, reasoningLog);
+              }
+            },
           },
           emit,
         );
