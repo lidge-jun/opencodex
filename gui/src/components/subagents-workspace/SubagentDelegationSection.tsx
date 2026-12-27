@@ -6,7 +6,7 @@
  * better next to the roster it affects: the roster picks who may be called, this picks who
  * gets called first.
  */
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Select } from "../../ui";
 import { IconArrowDown, IconArrowUp, IconChevron, IconX } from "../../icons";
 import { useT, type TKey } from "../../i18n/shared";
@@ -15,8 +15,10 @@ import { subagentSurfaceModes } from "../../subagent-surface";
 import { clampNumberDraft } from "../../clamp-draft";
 import { cn } from "@/lib/utils";
 import { Button } from "../ui-v2/button";
-import { Frame, FrameBody, HelpTip, SettingRow } from "../v2-subagents/frame";
-import { iconButton, stepIndicator } from "../v2-subagents/frame-classes";
+import { iconButton, stepIndicator } from "../shared/classes";
+import { HelpTip } from "../shared/HelpDisclosure";
+import { SettingRow } from "../shared/SettingRow";
+import { Frame, FrameBody } from "../v2-subagents/frame";
 import { StepperInput } from "../v2-subagents/StepperInput";
 import type { DelegationPatch, DelegationModelOption } from "../../pages/use-subagent-delegation";
 import type { UltraModePatch, UltraModeState } from "../../pages/use-subagent-delegation";
@@ -89,6 +91,23 @@ export default function SubagentDelegationSection({
     setPollDraft({ pollMs: fallbackPollMs, text: Number.isFinite(fallbackPollMs) ? String(fallbackPollMs) : "" });
   }
   const fallbackControlsRef = useRef<HTMLDivElement>(null);
+  const surfaceRadioRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const surfaceModes = subagentSurfaceModes(ultraMode.supportsPlaintextV2Mode === true);
+  const tabbableSurfaceIndex = Math.max(0, surfaceModes.indexOf(ultraMode.multiAgentMode));
+  const onSurfaceRadioKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (ultraSaving || ultraLoadFailed) return;
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") nextIndex = (index + 1) % surfaceModes.length;
+    else if (event.key === "ArrowLeft" || event.key === "ArrowUp") nextIndex = (index - 1 + surfaceModes.length) % surfaceModes.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = surfaceModes.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const nextMode = surfaceModes[nextIndex];
+    if (!nextMode) return;
+    surfaceRadioRefs.current.get(nextMode)?.focus();
+    if (ultraMode.multiAgentMode !== nextMode) onUltraModeSave({ multiAgentMode: nextMode });
+  };
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [identity, setIdentity] = useState(() => ({
     models: fallback,
@@ -314,7 +333,7 @@ export default function SubagentDelegationSection({
           decisions: one closed disclosure keeps them reachable under the two settings that are.
         */}
         <details className="swi-advanced">
-          <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 transition-colors hover:bg-surface/60 [&::-webkit-details-marker]:hidden">
+          <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 transition-colors hover:bg-surface/60 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-highlight [&::-webkit-details-marker]:hidden">
             <IconChevron className="size-4 shrink-0 text-fg-subtle transition-transform duration-200 [details[open]>summary>&]:rotate-90" aria-hidden="true" />
             <span className="text-[14px] font-medium text-fg">{t("sub.advanced")}</span>
             <span className="min-w-0 truncate text-[13px] text-fg-subtle">{t("subagentsV2.advancedHint")}</span>
@@ -331,7 +350,7 @@ export default function SubagentDelegationSection({
             label={t("models.v2Label")}
             hint={<>
               {t("subagentsV2.surfaceShort")}{" "}
-              <a className="text-highlight hover:underline" href="https://opencodex.me/guides/sub-agent-surface/" target="_blank" rel="noreferrer">
+              <a className="text-highlight hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-highlight" href="https://opencodex.me/guides/sub-agent-surface/" target="_blank" rel="noreferrer">
                 {t("models.v2DocsLink")}
               </a>
               {ultraMode.plaintextAgentMessagesEnabled === true && (
@@ -341,19 +360,28 @@ export default function SubagentDelegationSection({
             help={<HelpTip label={t("models.v2Label")}><span className="whitespace-pre-line">{t("models.v2Help")}</span></HelpTip>}
             control={
               <div className="segmented models-segmented" role="radiogroup" aria-label={t("models.v2Label")}>
-                {subagentSurfaceModes(ultraMode.supportsPlaintextV2Mode === true).map(mode => (
-                  <button
-                    key={mode}
-                    type="button"
-                    role="radio"
-                    aria-checked={ultraMode.multiAgentMode === mode}
-                    className={`btn btn-sm${ultraMode.multiAgentMode === mode ? " btn-primary" : " btn-ghost"}`}
-                    disabled={ultraSaving || ultraLoadFailed}
-                    onClick={() => { if (ultraMode.multiAgentMode !== mode) onUltraModeSave({ multiAgentMode: mode }); }}
-                  >
-                    {t(`models.v2Mode_${mode}` as TKey)}
-                  </button>
-                ))}
+                {surfaceModes.map((mode, index) => {
+                  const selected = ultraMode.multiAgentMode === mode;
+                  return (
+                    <button
+                      key={mode}
+                      ref={node => {
+                        if (node) surfaceRadioRefs.current.set(mode, node);
+                        else surfaceRadioRefs.current.delete(mode);
+                      }}
+                      type="button"
+                      role="radio"
+                      tabIndex={index === tabbableSurfaceIndex ? 0 : -1}
+                      aria-checked={selected}
+                      className={`btn btn-sm${selected ? " btn-primary" : " btn-ghost"}`}
+                      disabled={ultraSaving || ultraLoadFailed}
+                      onKeyDown={event => onSurfaceRadioKeyDown(event, index)}
+                      onClick={() => { if (!selected) onUltraModeSave({ multiAgentMode: mode }); }}
+                    >
+                      {t(`models.v2Mode_${mode}` as TKey)}
+                    </button>
+                  );
+                })}
               </div>
             }
           />

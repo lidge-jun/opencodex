@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../../i18n/shared";
 import { useDataSurface } from "../../data-surface";
 import { DataSurfaceSkeleton } from "../../components/data-surface";
+import { InlineEmptyState, RetryNotice } from "../../components/shared/FeedbackBanner";
 import ClientMark from "../../components/ClientMark";
 import { markFor } from "../../components/integration-marks";
 import { Notice, Switch } from "../../ui";
@@ -206,16 +207,21 @@ export default function AsideProfilesPage({ apiBase, active = true }: { apiBase:
         <Notice key={id} tone="err"><span className="aside-profile-failure">{t("integrations.aside.profile", { id })}: {detail}</span></Notice>
       ))}
       {loadError && (
-        <Notice tone="err">
-          <span>{t("integrations.aside.loadError")}</span>
-          {data?.error && <span className="text-caption">{data.error}</span>}
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => resource.refresh()} disabled={busy}>
-            {t("common.retry")}
-          </button>
-        </Notice>
+        <RetryNotice
+          message={
+            <>
+              <span>{t("integrations.aside.loadError")}</span>
+              {data?.error && <span className="text-caption">{data.error}</span>}
+            </>
+          }
+          onRetry={() => resource.refresh()}
+          retryDisabled={busy}
+        />
       )}
       {resource.state.showSkeleton && <DataSurfaceSkeleton label={t("common.loading")} rows={3} />}
-      {!resource.state.showSkeleton && !loadError && data && profiles.length === 0 && <p className="page-sub">{t("integrations.aside.empty")}</p>}
+      {!resource.state.showSkeleton && !loadError && data && profiles.length === 0 && (
+        <InlineEmptyState variant="legacy-sub">{t("integrations.aside.empty")}</InlineEmptyState>
+      )}
       {profiles.length > 0 && (
         <div className="aside-profile-list">
           {profiles.map(profile => {

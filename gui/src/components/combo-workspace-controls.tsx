@@ -1,3 +1,4 @@
+import { useRef, type KeyboardEvent } from "react";
 import type { ComboEffort, ComboStrategy, ComboTarget } from "../combo-workspace-data";
 import { comboImageBlockedTargets, comboImagesSupported, comboVisionSidecarTargets } from "../combo-capabilities";
 import {
@@ -8,6 +9,7 @@ import {
 import { navigateHash } from "../hash-routing";
 import { useT } from "../i18n/shared";
 import { Select, Switch } from "../ui";
+import { withStaleSelectOption } from "./shared/model-picker-options";
 import type { ModelOption } from "./combo-workspace-types";
 
 export function StrategySeg({
@@ -20,21 +22,46 @@ export function StrategySeg({
   disabled?: boolean;
 }) {
   const t = useT();
+  const radioRefs = useRef<Map<ComboStrategy, HTMLButtonElement>>(new Map());
+  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (disabled) return;
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") nextIndex = (index + 1) % COMBO_STRATEGIES.length;
+    else if (event.key === "ArrowLeft" || event.key === "ArrowUp") nextIndex = (index - 1 + COMBO_STRATEGIES.length) % COMBO_STRATEGIES.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = COMBO_STRATEGIES.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const next = COMBO_STRATEGIES[nextIndex];
+    if (!next) return;
+    radioRefs.current.get(next)?.focus();
+    if (next !== value) onChange(next);
+  };
+  const tabbableIndex = Math.max(0, COMBO_STRATEGIES.indexOf(value));
   return (
     <div className="cwi-strategy-seg" role="radiogroup" aria-label={t("cws.strategy")}>
-      {COMBO_STRATEGIES.map((id) => (
-        <button
-          key={id}
-          type="button"
-          role="radio"
-          aria-checked={value === id}
-          className={`btn btn-sm${value === id ? " btn-primary" : " btn-ghost"}`}
-          disabled={disabled}
-          onClick={() => onChange(id)}
-        >
-          {t(COMBO_STRATEGY_LABEL_KEYS[id])}
-        </button>
-      ))}
+      {COMBO_STRATEGIES.map((id, index) => {
+        const selected = value === id;
+        return (
+          <button
+            key={id}
+            ref={node => {
+              if (node) radioRefs.current.set(id, node);
+              else radioRefs.current.delete(id);
+            }}
+            type="button"
+            role="radio"
+            tabIndex={index === tabbableIndex ? 0 : -1}
+            aria-checked={selected}
+            className={`btn btn-sm${selected ? " btn-primary" : " btn-ghost"}`}
+            disabled={disabled}
+            onKeyDown={event => onKeyDown(event, index)}
+            onClick={() => onChange(id)}
+          >
+            {t(COMBO_STRATEGY_LABEL_KEYS[id])}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -67,8 +94,14 @@ export function EffortSelect({
         onChange={(next) => onChange(next === "" ? null : next as ComboEffort)}
         options={[
           { value: "", label: t("cws.field.defaultEffortNone") },
-          ...(unsupported && value ? [{ value, label: `${value} (${t("cws.field.defaultEffortUnsupportedOption")})` }] : []),
-          ...options.map((effort) => ({ value: effort, label: effort })),
+          ...withStaleSelectOption(
+            options.map((effort) => ({ value: effort, label: effort })),
+            unsupported && value ? value : "",
+            {
+              formatLabel: (effort) => `${effort} (${t("cws.field.defaultEffortUnsupportedOption")})`,
+              placement: "prepend",
+            },
+          ),
         ]}
       />
       {unsupported ? (
