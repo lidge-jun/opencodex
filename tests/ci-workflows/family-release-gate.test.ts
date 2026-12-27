@@ -79,6 +79,20 @@ describe("the gate", () => {
     expect(gate("1.0.0", source)).toContain("1 pending patch(es)");
   });
 
+  test("a name stands for its commit, through tags of either kind", () => {
+    const git = Git.checkout(fixture.root), commit = head();
+    fixture.git("tag", "light");
+    fixture.git("tag", "-a", "-m", "x", "annotated");
+    fixture.git("tag", "-a", "-m", "x", "nested", "annotated");
+    for (const name of [commit, "HEAD", "dev", "light", "annotated", "nested"]) expect(git.commit(name), name).toBe(commit);
+    // A tag of something else, other objects, ranges, options and an ID that nothing has.
+    fixture.git("tag", "-a", "-m", "x", "tree", "HEAD^{tree}");
+    const blob = fixture.git("hash-object", "-w", fixture.path(".gitattributes")).trim();
+    for (const name of ["tree", blob, "HEAD:native", "HEAD..HEAD", "--all", "0".repeat(40), "missing", ""]) expect(() => git.commit(name), name).toThrow("no commit");
+    // The gate itself wants the commit, so the ID of a tag object is refused.
+    expect(() => gate(null, fixture.git("rev-parse", "annotated").trim())).toThrow("is not a commit");
+  });
+
   test("what cannot be read is a refusal", async () => {
     await pending();
     const start = head();

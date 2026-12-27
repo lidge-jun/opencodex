@@ -52,8 +52,19 @@ export class Git {
     const result = this.run(["rev-parse", "--verify", "--quiet", "--end-of-options", expression], { allowFailure: true });
     return result.ok ? result.stdout.toString().trim() : null;
   }
+  /**
+   * The commit a name stands for, through an annotated tag if it is one. git writes that as <name>^{commit},
+   * but cmd.exe gives ^ a meaning of its own, and Bun refuses it for a git that is a .cmd file on Windows.
+   */
   commit(ref: string): string {
-    return this.resolve(ref + "^{commit}") ?? (() => { throw new FamilyError("no commit " + JSON.stringify(ref) + " in " + this.label); })();
+    const object = this.resolve(ref);
+    // rev-parse repeats a full object ID without looking for the object. The type needs the object.
+    const type = object === null ? null : this.type(object);
+    if (type === "commit") return object!;
+    const tagged = type === "tag" ? this.run(["rev-list", "--max-count=1", object!], { allowFailure: true }) : null;
+    const commit = tagged?.ok ? tagged.stdout.toString().trim() : "";
+    if (!commit) throw new FamilyError("no commit " + JSON.stringify(ref) + " in " + this.label);
+    return commit;
   }
   isAncestor(older: string, newer: string): boolean {
     return this.run(["merge-base", "--is-ancestor", older, newer], { allowFailure: true }).ok;

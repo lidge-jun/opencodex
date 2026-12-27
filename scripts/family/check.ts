@@ -78,7 +78,7 @@ const lockedPackages = (bytes: Buffer): string[] => {
 /** Compares the recorded IDs, and what the scripts make from upstream files, with upstream itself. */
 export function upstreamProblems(git: Git, tree: string, upstream: Git, lock: FamilyLock): string[] {
   const { commit, branch } = lock.upstream;
-  if (upstream.resolve(commit + "^{commit}") === null) return [LOCK_FILE + " names a commit that upstream does not have: " + commit];
+  if (upstream.type(commit) !== "commit") return [LOCK_FILE + " names a commit that upstream does not have: " + commit];
   if (!upstream.isAncestor(commit, upstream.commit(branch))) return [LOCK_FILE + " names a commit that is not on the upstream branch " + branch + ": " + commit];
   const problems = [...lock.trees, ...lock.files, lock.provenance].filter(({ path, sha }) => upstream.resolve(commit + ":" + path) !== sha)
     .map(({ path }) => LOCK_FILE + " has another object ID for " + path + " than upstream");

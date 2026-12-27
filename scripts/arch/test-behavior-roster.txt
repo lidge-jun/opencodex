@@ -36180,6 +36180,7 @@
 1	a patch of the current release line does not
 1	a patch older than the last stable release stops it before the dispatch
 1	it asks the release repository about the selected source and changes no ref here
+1	no argument for git or gh needs quoting by cmd.exe
 # dev version bump rule
 1	a malformed version is refused rather than guessed at
 1	a missing or unlocatable desktop source fails with nothing written
@@ -60941,6 +60942,7 @@
 1	each of the four keeps the decision its remedy implies
 1	rate limit, quota exhaustion, policy refusal and ciphertext refusal never collapse
 # the gate
+1	a name stands for its commit, through tags of either kind
 1	a patch passes until the next stable release is out
 1	a replacement object does not stand in for the source
 1	a source without imported crates or without patches passes, whatever the tags say

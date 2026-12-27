@@ -31,9 +31,10 @@ if (name === "git") {
   // Only what the check of the imported crates asks: the source commit, its native/goat2 folder and the tags.
   const family = JSON.parse(process.env.RELEASE_TEST_FAMILY), tree = "f".repeat(40), last = args.at(-1);
   if (args.includes(process.env.RELEASE_TEST_GIT_FAILS)) { process.stderr.write("fixture-git-secret"); process.exit(128); }
-  if (args.includes("rev-parse")) process.stdout.write(last.endsWith("^{commit}") ? last.slice(0, -9) : tree);
+  if (args.includes("rev-parse")) process.stdout.write(/^[0-9a-f]{40}$/.test(last) ? last : tree);
   if (args.includes("ls-tree") && family) process.stdout.write(args.includes("-r") ? "100644 blob " + tree + "\tfamily.lock\0100644 blob " + tree + "\tpatches/0001-x.patch\0" : "040000 tree " + tree + "\tnative/goat2\0");
-  if (args.includes("cat-file")) process.stdout.write(last.endsWith("family.lock") ? family.lock : family.patch);
+  if (args.includes("cat-file") && args.includes("-t")) process.stdout.write("commit");
+  else if (args.includes("cat-file")) process.stdout.write(last.endsWith("family.lock") ? family.lock : family.patch);
   process.exit(0);
 }
 if (name === "node") { process.stdout.write(process.env.RELEASE_TEST_EVIDENCE); process.stderr.write(process.env.RELEASE_TEST_RESOLVER_STDERR); process.exit(Number(process.env.RELEASE_TEST_EXIT)); }
@@ -107,6 +108,14 @@ describe("dev release helper: patches of imported crates", () => {
     const tags = calls.find(call => call.name === "gh" && call.args[1]?.includes("/git/matching-refs/"));
     expect(tags?.args).toEqual(["api", "repos/lidge-jun/opencodex/git/matching-refs/tags/v?per_page=100", "--hostname", "github.com", "--paginate", "--jq", ".[].ref"]);
     expect(git.filter(args => args.some(arg => ["ls-remote", "tag", "for-each-ref", "show-ref"].includes(arg)))).toEqual([]);
+  });
+
+  test("no argument for git or gh needs quoting by cmd.exe", async () => {
+    // On Windows either can be a .cmd file, and Bun refuses to start one with such an argument.
+    const { calls } = await invoke(["latest"], undefined, 0, { family: pendingFamily("1.0.0"), tags: tagList("1.0.0") });
+    const args = calls.filter(call => call.name === "git" || call.name === "gh").flatMap(call => call.args);
+    expect(args).toContain("cat-file");
+    expect(args.filter(arg => /[\^&|<>"%!\r\n]/.test(arg))).toEqual([]);
   });
 
   test("a failed lookup stops it, and git's error text stays private", async () => {
