@@ -7,6 +7,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { INIT_PID_NAMESPACE_SCOPE } from "../../src/lib/process-holder.mjs";
 import { scanText } from "../privacy-scan";
 import { errorText } from "./fixture-home-guard";
 
@@ -60,14 +61,12 @@ const CREDENTIAL_RECORD = "local-credentials.json";
 const LINUX_START = /^linux:([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}):(\d+)$/;
 /** `:device:inode:size:mtime:ctime`, times in nanoseconds, as the credential record lists watched files. */
 const FILE_IDENTITY = /:(\d+):(\d+)(:\d+:\d{16,}:\d{16,})/g;
-/** Digest of the initial PID namespace, which is the same on every Linux machine. */
-const SHARED_SCOPE_FIELDS = new Set(["pidNamespace"]);
 
 /**
  * Replace what identifies the capturing machine: the boot id and start ticks (which give the boot
- * time), the host, boot and network digests that a running release stores beside its PID, and the
- * device and inode numbers of watched files. Lengths stay the same, so offsets inside binary files
- * do not move. Returns the replaced values, which the leak check then looks for.
+ * time), the host, boot, network and PID namespace digests that a running release stores beside its
+ * PID, and the device and inode numbers of watched files. Lengths stay the same, so offsets inside
+ * binary files do not move. Returns the replaced values, which the leak check then looks for.
  */
 export function neutralizeHostIdentity(root: string): { fields: string[]; originals: string[] } {
   const record = JSON.parse(readFileSync(join(root, "interrupted", RUNTIME_RECORD), "utf8")) as { startTime?: unknown; ownerScope?: unknown };
@@ -82,7 +81,8 @@ export function neutralizeHostIdentity(root: string): { fields: string[]; origin
     fields.push(`${RUNTIME_RECORD}#startTime`);
   }
   for (const [name, value] of Object.entries(record.ownerScope ?? {})) {
-    if (SHARED_SCOPE_FIELDS.has(name) || typeof value !== "string") continue;
+    // The initial PID namespace is the same on every Linux machine. A container has one of its own.
+    if (value === INIT_PID_NAMESPACE_SCOPE || typeof value !== "string") continue;
     if (!/^[0-9a-f]{32}$/.test(value)) throw new Error(`unexpected ownerScope.${name} in ${RUNTIME_RECORD}`);
     replacements.set(value, createHash("sha256").update(`ocx-fixture-home:${name}`).digest("hex").slice(0, 32));
     fields.push(`${RUNTIME_RECORD}#ownerScope.${name}`);

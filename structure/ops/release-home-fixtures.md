@@ -67,7 +67,7 @@ Codex, Grok and Claude integrations and the Claude intercept are off, because th
 Accounts, keys and prompts are made up. Random values that the release generates for itself, such as
 salts and the attestation secret in `runtime-port.json`, belong to the deleted temporary home.
 `scripts/lib/fixture-home-manifest.ts` replaces what identifies the capturing machine (boot id, start ticks,
-host digests, device and inode numbers) with made-up values of the same length and lists those fields under
+host and namespace digests, device and inode numbers) with made-up values of the same length and lists those fields under
 `neutralized`. The release's own dependency ranges are resolved when a capture runs, so the manifest lists
 the installed versions under `dependencies`. A capture that still
 contains personal data, the host name or a path of any user account is discarded.

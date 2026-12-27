@@ -4,18 +4,19 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   captureFixtureHome, FIXTURE_HOMES_ROOT, makeParents, PINNED_RELEASES, publishFixture, releaseEnvironment, removePaths, restorablePins,
   SHUTDOWN_MESSAGE, SHUTDOWN_SHIM, type CreatedPaths,
 } from "../../scripts/capture-fixture-home";
 import {
   currentHostFacts, FixtureCaptureRefusal, homeFromPasswd, isSameOrInside, LIVE_PROXY_PORT, parseCaptureArguments, profileFromLocalAppData,
-  resolveCaptureTarget, resolveOutputDirectory, type HostFacts,
+  recordedAccountHome, resolveCaptureTarget, resolveOutputDirectory, type HostFacts,
 } from "../../scripts/lib/fixture-home-guard";
 import {
   describeTree, findFixtureLeaks, findUserPaths, FIXTURE_VARIANTS, neutralizeHostIdentity, readManifest, verifyFixture, verifyReleaseHomes,
 } from "../../scripts/lib/fixture-home-manifest";
+import { INIT_PID_NAMESPACE_SCOPE } from "../../src/lib/process-holder.mjs";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { restoreReleaseHome } from "../helpers/release-home";
 import { fixturePath, helperPath, repoPath, repoRoot } from "../helpers/repo-root";
@@ -175,13 +176,15 @@ describe("stored release homes", () => {
   test("no captured file identifies the capturing machine", () => {
     const runtime = JSON.parse(readFileSync(join(LINUX, "interrupted", "runtime-port.json"), "utf8"));
     expect(runtime.startTime).toMatch(/^linux:00000000-0000-4000-8000-000000000000:1+$/);
+    expect(runtime.ownerScope).toEqual(Object.fromEntries(["host", "boot", "network", "pidNamespace"].map(name =>
+      [name, createHash("sha256").update(`ocx-fixture-home:${name}`).digest("hex").slice(0, 32)])));
     const watched = FIXTURE_VARIANTS.flatMap(variant =>
       [...readFileSync(join(LINUX, variant, "local-credentials.json"), "utf8").matchAll(/:(\d+):(\d+):\d+:\d{16,}:\d{16,}/g)]);
     expect(watched.length).toBeGreaterThan(0);
     for (const [, device, inode] of watched) expect(`${device}${inode}`).toMatch(/^1+$/);
     expect(readManifest(LINUX).neutralized).toEqual([
       "local-credentials.json#coverage.vector",
-      ...["boot", "host", "network"].map(name => `runtime-port.json#ownerScope.${name}`),
+      ...["boot", "host", "network", "pidNamespace"].map(name => `runtime-port.json#ownerScope.${name}`),
       "runtime-port.json#startTime",
     ]);
   });
@@ -313,7 +316,9 @@ describe("capture refusals", () => {
       runs = cases.map(([name, argv, code]) => {
         const child = Bun.spawnSync([process.execPath, repoPath("scripts", "capture-fixture-home.ts"), "--version", VERSION, ...argv], {
           cwd: root,
-          env: { ...process.env, HOME: home, USERPROFILE: home, TMPDIR: temp, TEMP: temp, TMP: temp, OPENCODEX_HOME: "", CODEX_HOME: "", CLAUDE_CONFIG_DIR: "" },
+          env: { ...process.env, HOME: home, USERPROFILE: home, TMPDIR: temp, TEMP: temp, TMP: temp, OPENCODEX_HOME: "", CODEX_HOME: "", CLAUDE_CONFIG_DIR: "",
+            // The real home then comes from the operating system alone, as the expected code below assumes.
+            OCX_REAL_HOME: "", HOMEDRIVE: "", HOMEPATH: "" },
         });
         rmSync(join(temp, "link"), { recursive: false, force: true });
         const tree = describeTree(root);
@@ -329,11 +334,15 @@ describe("capture refusals", () => {
     // The port is refused while parsing. After that, macOS is refused as a platform, and Windows on
     // ARM because its profile lookup is unavailable.
     const other = process.platform === "darwin" ? "platform" : process.platform === "win32" && process.arch !== "x64" ? "home-unknown" : undefined;
-    const expectedCode = (code: string) => code === "live-port" ? code : other ?? code;
+    // The Windows temporary directory is inside the profile. That is refused before links are resolved.
+    const recorded = other === undefined ? recordedAccountHome() : undefined;
+    const tempInHome = recorded !== undefined && isSameOrInside(resolve(tmpdir()), resolve(recorded), process.platform);
+    const expectedCode = (run: { name: string; code: string }) => run.code === "live-port" ? run.code
+      : other ?? (tempInHome && run.name === "link to the real state directory" ? "temp-in-home" : run.code);
     expect(runs).toHaveLength(7);
     for (const run of runs) {
       expect({ name: run.name, status: run.status }).toEqual({ name: run.name, status: 2 });
-      expect(run.stderr).toStartWith(`Refused (${expectedCode(run.code)}): `);
+      expect(run.stderr).toStartWith(`Refused (${expectedCode(run)}): `);
       expect(run.written).toEqual(["temp", "user/.opencodex"]);
     }
   });
@@ -678,16 +687,19 @@ describe("capture isolation", () => {
     const file = (device: string, inode: string) => `["/x/auth.json:${device}:${inode}:1292:1798374481144850198:1798374481144850198"]`;
     writeFileSync(join(root, "clean", "local-credentials.json"), file("65056", "9955"));
     expect(neutralizeHostIdentity(root)).toEqual({
-      fields: ["local-credentials.json#coverage.vector", "runtime-port.json#ownerScope.host", "runtime-port.json#startTime"],
-      originals: [`linux:${boot}:42`, boot, host, ":65056:9955:1292:1798374481144850198:1798374481144850198"],
+      fields: ["local-credentials.json#coverage.vector", ...["host", "pidNamespace"].map(name => `runtime-port.json#ownerScope.${name}`), "runtime-port.json#startTime"],
+      originals: [`linux:${boot}:42`, boot, host, namespace, ":65056:9955:1292:1798374481144850198:1798374481144850198"],
     });
     expect(readFileSync(join(root, "clean", "local-credentials.json"), "utf8")).toBe(file("11111", "1111"));
     expect(readFileSync(join(root, "interrupted", "runtime-port.json"), "utf8")).toContain("linux:00000000-0000-4000-8000-000000000000:11");
     const after = readFileSync(join(root, "clean", "state.sqlite"));
     expect(after.byteLength).toBe(binary.byteLength);
     expect([after[1], after[2], after.at(-1)]).toEqual([200, 255, 254]);
-    expect(findFixtureLeaks(root, [boot, host])).toEqual([]);
-    expect(readFileSync(join(root, "interrupted", "runtime-port.json"), "utf8")).toContain(namespace);
+    expect(findFixtureLeaks(root, [boot, host, namespace])).toEqual([]);
+    // The initial PID namespace is the same everywhere, and it changes how a build reads the record.
+    writeFileSync(join(root, "interrupted", "runtime-port.json"), JSON.stringify({ ownerScope: { host, pidNamespace: INIT_PID_NAMESPACE_SCOPE } }));
+    expect(neutralizeHostIdentity(root).fields).not.toContain("runtime-port.json#ownerScope.pidNamespace");
+    expect(readFileSync(join(root, "interrupted", "runtime-port.json"), "utf8")).toContain(INIT_PID_NAMESPACE_SCOPE);
     writeFileSync(join(root, "interrupted", "runtime-port.json"), "{}");
     expect(() => neutralizeHostIdentity(root)).toThrow("no owner identity");
   });

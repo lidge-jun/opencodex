@@ -121,6 +121,7 @@
     "runtime-port.json#ownerScope.boot",
     "runtime-port.json#ownerScope.host",
     "runtime-port.json#ownerScope.network",
+    "runtime-port.json#ownerScope.pidNamespace",
     "runtime-port.json#startTime"
   ],
   "variants": {
@@ -359,7 +360,7 @@
         {
           "path": "runtime-port.json",
           "size": 583,
-          "sha256": "a280527c48af1bffe1970527acab3b1b60dec8db61c09aeaf782797cf5cf606a",
+          "sha256": "7bce38b9762a2108a3d3c2f2711748a10803fc5481536dae6d76b470f04e3473",
           "mode": "0600"
         },
         {
