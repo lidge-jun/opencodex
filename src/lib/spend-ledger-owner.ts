@@ -3,10 +3,10 @@ import { Database } from "bun:sqlite";
 import { chmodSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { getConfigDir } from "../config/paths";
-import { recordOwnedConfigPath } from "./config-ownership";
 import { assertPrivateSqliteSidecars, preparePrivateSqliteDatabase } from "./private-sqlite-path";
 import { assertNotRealHomeUnderTest } from "./test-home-guard";
 import { hardenSecretDir, hardenSecretPath } from "./windows-secret-acl";
+import { assertWriterEpoch, holdWriterEpoch, isLockUnsupported, recordLockPaths } from "../runtime/home-lease";
 
 export const SPEND_LEDGER_OWNER_FILENAME = "spend-ledger-owner.sqlite";
 export const SPEND_LEDGER_RESTART_PARENT_ENV = "OCX_SPEND_LEDGER_RESTART_PARENT_PID";
@@ -32,7 +32,8 @@ export interface SpendLedgerOwnerLease {
 
 interface ActiveOwner {
   readonly home: string;
-  readonly database: Database;
+  /** Null only on a filesystem that cannot lock, when the caller accepted that (see the home lease). */
+  readonly database: Database | null;
   references: number;
 }
 
@@ -114,8 +115,7 @@ function prepareOwnerPath(configDir: string): { home: string; path: string } {
   // directory that already has contents, so creating the database first meant a fresh home
   // never got an ownership marker at all: the manifest was never written, and the database and
   // its sidecars were left behind by a later uninstall because nothing recorded them.
-  recordOwnedConfigPath(home, path);
-  for (const suffix of OWNER_SIDECARS) recordOwnedConfigPath(home, `${path}${suffix}`);
+  recordLockPaths(home, [path, ...OWNER_SIDECARS.map(suffix => path + suffix)]);
   // Refuses a link or reparse point at the database or a sidecar before anything is created:
   // Windows creates a new file through a link at its name.
   preparePrivateSqliteDatabase(path);
@@ -147,6 +147,11 @@ function restartHandoffWaitMs(): number {
   return markedParent === String(process.ppid) ? SPEND_LEDGER_RESTART_WAIT_MS : 0;
 }
 
+/** Whether this process replaces its still-exiting parent. Reading it here leaves the marker for the acquisition. */
+export function spendLedgerRestartHandoffPending(): boolean {
+  return process.env[SPEND_LEDGER_RESTART_PARENT_ENV] === String(process.ppid);
+}
+
 /** Mark only a parent-exit restart child for bounded lease acquisition. */
 export function spendLedgerRestartEnvironment(
   source: NodeJS.ProcessEnv,
@@ -162,8 +167,15 @@ export function spendLedgerRestartEnvironment(
  * Hold one SQLite write transaction until the final in-process reference releases it.
  * SQLite and the OS release a crashed process; no PID, timestamp, TTL or lock-file unlink
  * can evict a live owner or mistake a reused process identity for this lease.
+ *
+ * A server takes the home lease first (src/runtime/home-lease.ts) and this lock second. This is the
+ * only lock releases without the home lease know, so holding both excludes them in either start order.
+ * `lockUnsupported` carries that lease's finding that the filesystem cannot lock at all.
  */
-export function acquireSpendLedgerOwner(configDir = getConfigDir()): SpendLedgerOwnerLease {
+export function acquireSpendLedgerOwner(
+  configDir = getConfigDir(),
+  options: { lockUnsupported?: boolean } = {},
+): SpendLedgerOwnerLease {
   assertNotReleasing();
   const requestedHome = stateDirectoryIdentity(configDir);
   const busyTimeout = restartHandoffWaitMs();
@@ -203,20 +215,23 @@ export function acquireSpendLedgerOwner(configDir = getConfigDir()): SpendLedger
     database.exec(`PRAGMA locking_mode = NORMAL; PRAGMA busy_timeout = ${busyTimeout}; BEGIN IMMEDIATE`);
   } catch (cause) {
     try { database?.close(); } catch { /* preserve acquisition failure */ }
+    database = undefined;
     if (isBusy(cause)) {
       throw new SpendLedgerOwnerError(
         "SPEND_LEDGER_OWNER_BUSY",
         "Another OpenCodex process already owns this spend ledger. Use a separate OPENCODEX_HOME for an independent instance.",
       );
     }
-    throw new SpendLedgerOwnerError(
-      "SPEND_LEDGER_OWNER_UNAVAILABLE",
-      "Spend-ledger ownership could not be established safely.",
-      { cause },
-    );
+    if (!options.lockUnsupported || !isLockUnsupported(cause)) {
+      throw new SpendLedgerOwnerError(
+        "SPEND_LEDGER_OWNER_UNAVAILABLE",
+        "Spend-ledger ownership could not be established safely.",
+        { cause },
+      );
+    }
   }
 
-  activeOwner = { home: prepared.home, database, references: 1 };
+  activeOwner = { home: prepared.home, database: database ?? null, references: 1 };
   ownerGeneration += 1;
   const owner = activeOwner;
   for (const hook of acquiredHooks) {
@@ -250,8 +265,8 @@ function leaseFor(owner: ActiveOwner): SpendLedgerOwnerLease {
         try { hook(); } catch { /* a discard hook must not mask a release failure */ }
       }
       let failure: unknown;
-      try { owner.database.exec("ROLLBACK"); } catch (error) { failure = error; }
-      try { owner.database.close(); } catch (error) { failure ??= error; }
+      try { owner.database?.exec("ROLLBACK"); } catch (error) { failure = error; }
+      try { owner.database?.close(); } catch (error) { failure ??= error; }
       if (failure !== undefined) {
         throw new SpendLedgerOwnerError(
           "SPEND_LEDGER_OWNER_UNAVAILABLE",
@@ -344,6 +359,24 @@ export function assertStorageOwned(storage: SpendLedgerStorage): void {
 }
 
 /**
+ * {@link assertStorageOwned} right before a rename that replaces the file. The home cannot be taken over
+ * until the returned function runs, so the replacement cannot land on a later owner's file.
+ */
+export function holdStorageOwned(storage: SpendLedgerStorage): () => void {
+  assertStorageOwned(storage);
+  try { return holdWriterEpoch(trustedStorage(storage).home); }
+  catch (cause) { throw takenOverError(cause); }
+}
+
+function takenOverError(cause: unknown): SpendLedgerOwnerError {
+  return new SpendLedgerOwnerError(
+    "SPEND_LEDGER_OWNER_NOT_HELD",
+    "Another OpenCodex process took over this state directory; its spend ledger can no longer be used here.",
+    { cause },
+  );
+}
+
+/**
  * Refuse a handle built under an ownership that has since ended.
  *
  * The state directory may be the same one; what matters is that the lock was dropped and taken
@@ -378,6 +411,10 @@ export function assertSpendLedgerOwnerHeld(configDir = getConfigDir()): void {
       "Spend-ledger ownership is required before the shared ledger can be used.",
     );
   }
+  // Every journal, salt and affinity access passes here, so an owner that slept through a takeover of
+  // the home is refused before it writes.
+  try { assertWriterEpoch(configDir); }
+  catch (cause) { throw takenOverError(cause); }
 }
 
 /** Permanently bind the live process-wide singleton to its first constructed home. */

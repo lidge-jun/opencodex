@@ -8,6 +8,7 @@
  * behaviour for configs that already had a claudeCode block, and leaves genuinely
  * untouched configs on auto.
  */
+import { isLockUnsupported } from "../runtime/home-lease";
 import type { OcxConfig } from "../types";
 
 /**
@@ -29,4 +30,18 @@ export function runClaudeAuthModeMigration(config: OcxConfig, now = new Date()):
   }
   claudeCode.authModeMigratedAt = now.toISOString();
   return true;
+}
+
+/**
+ * Migrate and save at startup. On a filesystem that cannot lock, config writes are refused but the server
+ * still starts (src/runtime/home-lease.ts), so the choice then applies to this run only.
+ */
+export function runClaudeAuthModeStartupMigration(config: OcxConfig, save: () => void): void {
+  if (!runClaudeAuthModeMigration(config)) return;
+  try {
+    save();
+  } catch (error) {
+    if (!isLockUnsupported(error)) throw error;
+    console.warn("[claude-auth-mode-migration] Persistence failed; using the migrated auth mode in memory only.");
+  }
 }

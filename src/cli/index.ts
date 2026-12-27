@@ -105,6 +105,7 @@ import { requestBoundSystemRestart } from "./system-restart-client";
 import { installCrashGuards } from "../lib/crash-guard";
 import { SpendLedgerOwnerError } from "../lib/spend-ledger-owner";
 import { recordStateManifestAtStartup } from "../state/manifest";
+import { enableCliHomeLease, HomeLeaseError } from "../runtime/home-lease";
 import { redactUrlForLog } from "../lib/redact";
 import { dispatchCommand, decideBusyPreferredPort, decideStartExitTeardown, decideStartWithLiveOwner, startupLeftCodexNativeLine } from "./dispatch";
 import { probeOwnerPastRestartParent, takeRestartHandoffMarkers } from "./restart-handoff";
@@ -249,6 +250,7 @@ if (process.argv[2] === "__codebuddy-mcp" || process.argv[2] === "__qoder-mcp") 
 // src/cli/root.ts (Phase 1 of the CLI deepening). runCli exits for
 // version/help and returns the dispatchable head otherwise; the switch below
 // owns command dispatch.
+enableCliHomeLease();
 const head = await runCli(process.argv.slice(2));
 const args = head.args;
 const command = head.command;
@@ -588,7 +590,7 @@ async function handleStart(options: { block?: boolean } = {}) {
             catch (rollbackError) {
               throw new StartOwnershipRollbackUncertainError([err, rollbackError]);
             }
-            if (err instanceof SpendLedgerOwnerError) {
+            if (err instanceof SpendLedgerOwnerError || err instanceof HomeLeaseError) {
               console.error(`❌ ${err.message}`);
               throw new StartCommandExit(1);
             }
