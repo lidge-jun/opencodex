@@ -18,6 +18,13 @@ multi-account pool selection, and a sans-IO circuit breaker.
   circuit breaker with `failureThreshold`, `successThreshold`, `openTimeoutMs`,
   `halfOpenMaxProbes` concurrency caps, monotonic `generation` fencing, double-settlement
   guards (`halfOpenInFlight == 0`), NTP backward-clock safety, and `MAX_SAFE_INTEGER` bounds.
+  A `CircuitBreakerSnapshot` ignores unknown fields, so state from a newer build still loads,
+  while known snapshot fields, `CircuitBreakerConfig` and request envelopes stay strict.
+- `halfOpenInFlight` belongs to the working snapshot because the JSON ABI is stateless. Nothing may
+  store it: a probe dies with its process, and a stored count would hold a half-open slot forever.
+  A caller that writes a snapshot to disk uses `PersistedCircuitBreakerSnapshot` in Rust, or
+  `toPersistedCircuitSnapshot` and `restoreCircuitSnapshot` in TypeScript. Restoring starts at zero
+  even when the file carries a count. No production caller stores a snapshot yet.
 - `native/ocx-core-wasm/src/pool.rs` implements `sticky_cache`, `round_robin`, `least_used`,
   and `pinned` selection ordered by UTF-8 bytes on `account.id`, integrating `circuit_open`
   preflight skips and bounded HTTP 429 failover.

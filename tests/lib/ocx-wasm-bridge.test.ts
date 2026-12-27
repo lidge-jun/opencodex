@@ -12,6 +12,8 @@ import {
   loadOcxCoreBridge,
   parseStrictUtcMs,
   recordCircuitOutcome,
+  restoreCircuitSnapshot,
+  toPersistedCircuitSnapshot,
   type CircuitBreakerConfig,
   type CircuitBreakerSnapshot,
   type PoolAccount,
@@ -355,6 +357,32 @@ describe("ocx-wasm-bridge: circuit breaker state machine", () => {
       "invalid_half_open_max_probes",
     );
     expect(admitCircuitRequest(undefined, undefined, MAX_SAFE_JS_INTEGER + 1).error?.code).toBe("unsafe_integer");
+  });
+
+  test("a stored snapshot never carries the probe count, and restoring frees the slot", () => {
+    const config: CircuitBreakerConfig = {
+      failureThreshold: 1, successThreshold: 2, openTimeoutMs: 5_000, halfOpenMaxProbes: 1,
+    };
+    const opened = recordCircuitOutcome(undefined, config, "failure", NOW).data!.snapshot;
+    const probing = admitCircuitRequest(opened, config, NOW + 5_000).data!.snapshot;
+    expect(probing.halfOpenInFlight).toBe(1);
+    // Written verbatim, a probe that died with its process keeps the only slot forever.
+    const verbatim = JSON.parse(JSON.stringify(probing)) as CircuitBreakerSnapshot;
+    expect(admitCircuitRequest(verbatim, config, NOW + 86_400_000).data?.reason).toBe("half_open_probe_limit");
+
+    const stored = JSON.parse(JSON.stringify(toPersistedCircuitSnapshot(probing))) as Record<string, unknown>;
+    expect(stored).not.toHaveProperty("halfOpenInFlight");
+    const expected = { ...probing, halfOpenInFlight: 0 };
+    // A file an earlier build wrote with the count, or a newer build extended, restores the same.
+    for (const file of [stored, { ...stored, halfOpenInFlight: 1 }, { ...stored, halfOpenInFlight: "x", fromTheFuture: [1] }]) {
+      expect(restoreCircuitSnapshot(file)).toEqual({ ok: true, abiVersion: 1, data: expected });
+    }
+    expect(admitCircuitRequest(expected, config, NOW + 5_001).data?.reason).toBe("half_open_probe");
+
+    for (const file of [undefined, null, [], "open", { state: "quarter_open" }, { generation: "2" }, { openUntilMs: -1 }]) {
+      expect(restoreCircuitSnapshot(file).error?.code).toBe("invalid_json");
+    }
+    expect(restoreCircuitSnapshot({ generation: 0 }).error?.code).toBe("unsafe_integer");
   });
 });
 
