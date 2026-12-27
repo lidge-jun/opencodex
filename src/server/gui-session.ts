@@ -432,7 +432,7 @@ export function consumeGuiPairingGrant(
  * Loopback plaintext is admissible because the bytes never leave the machine. Non-loopback
  * plaintext is not, and no configuration re-opens it.
  */
-function isPairingTransportPermitted(origin: string): boolean {
+export function isPairingTransportPermitted(origin: string): boolean {
   let url: URL;
   try {
     url = new URL(origin);

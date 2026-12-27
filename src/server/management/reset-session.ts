@@ -2,8 +2,9 @@ import { canonicalGuiBrowserOrigin, canonicalHttpOrigin, isWildcardStandalone, s
   standaloneGuiPairingOriginFor } from "../../lib/gui-pair-capability";
 import { classifyRequestPeer } from "../../lib/request-peer-scope";
 import { managementRequestOrigin } from "../auth-cors";
-import { isRemoteGuiBrowserOriginAllowed, standalonePairingPeerAllowed } from "../gui-session";
+import { isPairingTransportPermitted, isRemoteGuiBrowserOriginAllowed, standalonePairingPeerAllowed } from "../gui-session";
 import { hasHumanDashboardSession } from "./consent-session";
+import type { OcxConfig } from "../../types";
 import type { ManagementContext } from "./context";
 
 /**
@@ -30,22 +31,26 @@ const UNAVAILABLE: ResetSessionPairing = { state: "unavailable", origin: null };
  * `hasHumanDashboardSession` again, and pairing has its own admission checks.
  */
 export function resetSessionCapability(
-  ctx: Pick<ManagementContext, "req" | "config" | "principal" | "guiSessionIssuance">,
+  ctx: Pick<ManagementContext, "req" | "config" | "principal" | "guiSessionIssuance"> & Partial<Pick<ManagementContext, "deps">>,
 ): ResetSessionCapability {
   return hasHumanDashboardSession(ctx)
     ? { sessionCanSpend: true }
-    : { sessionCanSpend: false, sessionPairing: resetSessionPairing(ctx) };
+    : { sessionCanSpend: false, sessionPairing: resetSessionPairing(ctx.req, ctx.config, ctx.deps?.liveListenPort?.() ?? ctx.config.port) };
 }
 
-function resetSessionPairing({ req, config }: Pick<ManagementContext, "req" | "config">): ResetSessionPairing {
+function resetSessionPairing(req: Request, config: OcxConfig, livePort: number): ResetSessionPairing {
   if (config.runtimeRole === "hub") {
-    // A relayed or cross-origin dashboard names its own page; otherwise the page is this server.
-    const page = canonicalGuiBrowserOrigin(req.headers.get("x-opencodex-gui-origin") ?? req.headers.get("Origin"))
-      ?? managementRequestOrigin(req, config);
-    if (page && isRemoteGuiBrowserOriginAllowed(page, config)) return { state: "here", origin: page };
+    // A hub grant is redeemed only by a request to the public origin, over HTTPS or loopback.
     const publicOrigin = canonicalHttpOrigin(config.hub?.managementPublicOrigin);
-    return publicOrigin ? { state: "open", origin: publicOrigin } : UNAVAILABLE;
+    if (!publicOrigin || !isPairingTransportPermitted(publicOrigin)) return UNAVAILABLE;
+    const server = managementRequestOrigin(req, config);
+    // A relayed or cross-origin dashboard names its own page; otherwise the page is this server.
+    const page = canonicalGuiBrowserOrigin(req.headers.get("x-opencodex-gui-origin") ?? req.headers.get("Origin")) ?? server;
+    return server === publicOrigin && page && isRemoteGuiBrowserOriginAllowed(page, config)
+      ? { state: "here", origin: page } : { state: "open", origin: publicOrigin };
   }
+  // `ocx gui pair` refuses a proxy that is not on its configured port.
+  if (livePort !== config.port) return UNAVAILABLE;
   const page = standaloneGuiPairingOriginFor(config, managementRequestOrigin(req, config));
   if (page) return { state: standalonePairingPeerAllowed(config) ? "here" : "not-local", origin: page };
   if (!isWildcardStandalone(config)) {

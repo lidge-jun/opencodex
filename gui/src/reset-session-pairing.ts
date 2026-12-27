@@ -15,8 +15,10 @@ export function parseResetSessionPairing(body: unknown): ResetSessionPairing | u
   if (typeof value.origin !== "string") return undefined;
   try {
     const url = new URL(value.origin);
-    // The origin is printed inside a shell command, so only an exact http(s) origin is accepted.
-    if ((url.protocol !== "http:" && url.protocol !== "https:") || url.origin !== value.origin) return undefined;
+    // The origin is printed inside a shell command. URL parsing keeps characters such as $ and ` in a
+    // host name, so the host is limited to names and addresses.
+    if ((url.protocol !== "http:" && url.protocol !== "https:") || url.origin !== value.origin
+      || !/^(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])$/.test(url.hostname)) return undefined;
   } catch {
     return undefined;
   }

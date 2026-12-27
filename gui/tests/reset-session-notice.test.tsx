@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
-import { captureApiTarget, configureApiTargets, resetApiAuthFetchForTests } from "../src/api";
+import { captureApiTarget, configureApiTargets, hasApiSession, resetApiAuthFetchForTests } from "../src/api";
 import { standaloneApiTargets } from "../src/api-targets";
 import type { CodexAccountEntry } from "../src/components/codex-account-pool-types";
 import { AnthropicResetGrantModal } from "../src/components/provider-workspace/AnthropicResetGrants";
@@ -157,9 +157,12 @@ describe("reset session notice", () => {
 
   test("only an exact http origin reaches the printed command", () => {
     open();
-    expect(parseResetSessionPairing({ sessionPairing: { state: "here", origin: ORIGIN } })).toEqual({ state: "here", origin: ORIGIN });
+    for (const origin of [ORIGIN, "http://[::1]:10100", "https://hub-1.example.test"]) {
+      expect(parseResetSessionPairing({ sessionPairing: { state: "here", origin } })).toEqual({ state: "here", origin });
+    }
     for (const sessionPairing of [undefined, null, "here", { state: "later", origin: ORIGIN }, { state: "open" },
-      { state: "open", origin: ORIGIN + '/";id;"' }, { state: "open", origin: "javascript:alert(1)" }]) {
+      { state: "open", origin: ORIGIN + '/";id;"' }, { state: "open", origin: "javascript:alert(1)" },
+      { state: "open", origin: "http://a$(id).test" }, { state: "open", origin: "http://a`id`.test" }, { state: "open", origin: "http://a;id.test" }]) {
       expect(parseResetSessionPairing({ sessionPairing })).toBeUndefined();
     }
   });
@@ -197,6 +200,7 @@ test.each([
   expect(host.querySelector("[data-reset-session-required]")).toBeNull();
   expect(button().disabled).toBe(false);
   expect(button().hasAttribute("aria-describedby")).toBe(false);
+  expect(hasApiSession("shared"), "the notice closing did not roll the new session back").toBe(true);
   expect(posts, "pairing spends nothing").toEqual(["/opencodex-session"]);
 });
 

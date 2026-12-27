@@ -16,6 +16,7 @@ import {
 } from "../../src/server/management-auth";
 import { handleAnthropicResetGrantRoutes } from "../../src/server/management/anthropic-reset-grant-routes";
 import type { ManagementContext } from "../../src/server/management/context";
+import { resetSessionCapability } from "../../src/server/management/reset-session";
 import type { OcxConfig } from "../../src/types";
 import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
 import { ManagementRequest } from "../helpers/management-auth";
@@ -295,5 +296,54 @@ describe("other sign-ins on a wildcard bind", () => {
     const paired = await read(LOCAL, ORIGIN, config, sessionHeaders(pair(config, state)));
     expect(paired.sessionCanSpend).toBe(true);
     expect(paired).not.toHaveProperty("sessionPairing");
+  });
+});
+
+describe("the reset reads advise only what the server accepts", () => {
+  const PUBLIC = "https://hub.example.test";
+  const hub = (over_: Partial<OcxConfig> = {}): OcxConfig => wildcard({ runtimeRole: "hub", hub: { managementPublicOrigin: PUBLIC }, ...over_ });
+  const advice = (config: OcxConfig, server: string, page?: string, livePort?: number) => over(LOCAL, config, () => resetSessionCapability({
+    req: new Request(server + "/api/grok/reset-coupons", { headers: { Host: new URL(server).host, ...(page ? { "X-OpenCodex-GUI-Origin": page } : {}) } }),
+    config, principal: "admin-token", guiSessionIssuance: null, deps: livePort === undefined ? {} : { liveListenPort: () => livePort },
+  }));
+  /** Mint for the advised page and redeem it against the server the page talks to, as the browser would. */
+  const redeems = (config: OcxConfig, server: string, page: string) => {
+    const state = available(config), { grant } = createGuiPairingGrant(page, config, state);
+    const req = new Request(server + "/opencodex-session", { method: "POST", headers: { Host: new URL(server).host, Origin: page } });
+    const session = consumeGuiPairingGrant(req, { grant }, config, state);
+    return session !== null && !("allowed" in session);
+  };
+
+  test("a hub page on the public origin pairs in place", () => {
+    expect(advice(hub(), PUBLIC)).toEqual({ sessionCanSpend: false, sessionPairing: { state: "here", origin: PUBLIC } });
+    expect(redeems(hub(), PUBLIC, PUBLIC)).toBe(true);
+  });
+
+  test("an allowed dashboard served elsewhere pairs in place when it talks to the public origin", () => {
+    const config = hub({ corsAllowOrigins: [ORIGIN] });
+    expect(advice(config, PUBLIC, ORIGIN)).toMatchObject({ sessionPairing: { state: "here", origin: ORIGIN } });
+    expect(redeems(config, PUBLIC, ORIGIN)).toBe(true);
+  });
+
+  test("a hub opened on an allowed localhost alias is sent to the public origin, because redemption refuses the alias", () => {
+    const alias = "http://localhost:" + PORT, config = hub({ corsAllowOrigins: [alias] });
+    expect(redeems(config, alias, alias)).toBe(false);
+    expect(advice(config, alias)).toMatchObject({ sessionPairing: { state: "open", origin: PUBLIC } });
+  });
+
+  test("a hub whose public origin is remote plaintext, or missing, advises nothing", () => {
+    const plain = "http://hub.example.test:" + PORT;
+    const config = hub({ hub: { managementPublicOrigin: plain } });
+    expect(redeems(config, plain, plain)).toBe(false);
+    for (const cfg of [config, hub({ hub: {} })]) {
+      expect(advice(cfg, plain)).toMatchObject({ sessionPairing: { state: "unavailable", origin: null } });
+    }
+  });
+
+  test("a standalone proxy off its configured port, and a connected client, advise nothing", () => {
+    expect(advice(wildcard(), ORIGIN, undefined, PORT)).toMatchObject({ sessionPairing: { state: "here" } });
+    expect(advice(wildcard(), ORIGIN, undefined, 10200)).toMatchObject({ sessionPairing: { state: "unavailable" } });
+    expect(advice(wildcard({ hostname: "127.0.0.1" }), ORIGIN, undefined, 10200)).toMatchObject({ sessionPairing: { state: "unavailable" } });
+    expect(advice(wildcard({ runtimeRole: "client" }), ORIGIN)).toMatchObject({ sessionPairing: { state: "unavailable" } });
   });
 });

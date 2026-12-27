@@ -151,6 +151,11 @@ of the paired session. It accepts only a loopback connection without reverse-pro
 
 The admin token and a remembered device still cannot spend resets.
 
+While it lasts, the paired session counts as you being present, so it can also do the other things that need a
+human session: show stored API key values, join this machine to another one through Remote Link, change telemetry
+consent and star the repository. It cannot apply a Codex CLI update or change Desktop compatibility, which need a
+proxy bound to loopback.
+
 ## Classic dashboard
 
 The current dashboard opens on **Home**. Its sidebar groups pages into **Everyday** and
