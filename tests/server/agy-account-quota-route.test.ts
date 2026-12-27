@@ -137,3 +137,50 @@ test.skipIf(process.platform !== "darwin")("an account added without a nickname 
   for (const name of ["Bad Name", 7, null]) expect(await add({ name })).toEqual([400, "invalid_request"]);
   for (const action of ["use", "remove"]) expect((await call("", undefined, { action })).status).toBeGreaterThanOrEqual(400);
 });
+
+test.skipIf(process.platform === "win32")("GET /api/antigravity-acp/accounts projects login --status email through privacy.maskEmails and exposes planLabel", async () => {
+  const deps: AgyUsageDeps = {
+    binary: process.execPath,
+    run: async (_binary, args) => {
+      if (args[0] === "--version") return { code: 0, stdout: "1.6.4", stderr: "" };
+      if (args[0] === "help") return { code: 0, stdout: "", stderr: "  login  Sign in\n  usage  Show account quota usage" };
+      if (args.includes("login")) {
+        return args[0] === "--gemini_dir"
+          ? { code: 0, stdout: "Signed in as work@example.com (Google OAuth).\n", stderr: "" }
+          : { code: 0, stdout: "Signed in as owner@example.com (Google AI Pro).\n", stderr: "" };
+      }
+      return signedIn;
+    },
+  };
+  const callWithPrivacy = async (maskEmails?: boolean) => {
+    const url = new URL("http://localhost:10100/api/antigravity-acp/accounts");
+    const req = new Request(url);
+    const ctx = {
+      req,
+      url,
+      principal: "gui-session",
+      trustedLoopbackIngress: true,
+      config: {
+        port: 10100,
+        ...(maskEmails !== undefined ? { privacy: { maskEmails } } : {}),
+        providers: { "antigravity-acp": { adapter: "agy-acp" } },
+      },
+    };
+    const response = await handleAgyAccounts(ctx as unknown as Parameters<typeof handleAgyAccounts>[0], async () => {}, profiles, { deps });
+    return await response.json() as { accounts: Array<{ name: string; quota: UnifiedAccountQuota }> };
+  };
+
+  // Default (fail-closed): emails are masked; Google OAuth is omitted from planLabel.
+  const masked = await callWithPrivacy();
+  expect(masked.accounts.map(a => [a.name, a.quota.accountLabel, a.quota.planLabel])).toEqual([
+    ["default", "o***r@example.com", "Google AI Pro"],
+    ["work", "w***k@example.com", undefined],
+  ]);
+
+  // With privacy.maskEmails === false: unmasked emails project immediately from the cached reading.
+  const unmasked = await callWithPrivacy(false);
+  expect(unmasked.accounts.map(a => [a.name, a.quota.accountLabel, a.quota.planLabel])).toEqual([
+    ["default", "owner@example.com", "Google AI Pro"],
+    ["work", "work@example.com", undefined],
+  ]);
+});

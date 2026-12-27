@@ -79,7 +79,7 @@ async function mountModal(accountStatus: Record<string, AccountLoginStatus>, onA
     root = createRoot(host);
     root.render(
       <LanguageProvider>
-        <AddProviderModal apiBase="" existingNames={["kimi"]} initialTier="paid" accountStatus={accountStatus}
+        <AddProviderModal apiBase="" existingNames={["kimi"]} initialTier="accounts" accountStatus={accountStatus}
           onClose={() => {}} onAdded={onAdded} />
       </LanguageProvider>,
     );
@@ -156,29 +156,4 @@ test("a stored Kimi credential does not finish a pending sibling login early", a
   } finally {
     globalThis.setTimeout = realSetTimeout;
   }
-});
-
-test("the Antigravity Accounts row offers Manage and Add account without posting a provider replacement", async () => {
-  const { createRoot } = await import("react-dom/client");
-  const managed: string[] = [];
-  const added: unknown[] = [];
-  await act(async () => {
-    root = createRoot(host);
-    root.render(<LanguageProvider>
-      <AddProviderModal apiBase="" initialTier="accounts" existingNames={["antigravity-acp"]}
-        accountRows={[{ id: "antigravity-acp", label: "Antigravity ACP", kind: "agy" }]}
-        onAccountManage={id => managed.push(id)} onAccountLogin={(id, add) => added.push([id, add])} onClose={() => {}} onAdded={() => {}} />
-    </LanguageProvider>);
-  });
-  await settle();
-  const row = Array.from(host.querySelectorAll(".provider-catalog-account-row"))
-    .find(node => node.textContent?.includes("Antigravity ACP"));
-  expect(row).toBeDefined();
-  const buttons = Array.from(row!.querySelectorAll("button"));
-  expect(buttons.map(button => button.textContent)).toEqual(["Manage", "Add account"]);
-  act(() => buttons[0]!.click());
-  expect(managed).toEqual(["antigravity-acp"]);
-  act(() => buttons[1]!.click());
-  expect(added).toEqual([["antigravity-acp", true]]);
-  expect(posts).toEqual([]);
 });

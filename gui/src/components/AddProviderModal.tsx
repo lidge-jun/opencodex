@@ -17,7 +17,7 @@ import ProviderCatalog from "./provider-catalog/ProviderCatalog";
 import ProviderNoteModal from "./provider-catalog/ProviderNoteModal";
 import { VllmAdapterDialog } from "./VllmAdapterWarning";
 import { isTopmostOverlayLayer } from "./overlay-layers";
-import type { AccountLoginRow, AccountLoginStatus } from "./provider-catalog/ProviderCatalog";
+import type { AccountLoginRow, AccountLoginStatus, CatalogTier } from "./provider-catalog/ProviderCatalog";
 import type { CatalogPreset } from "./provider-catalog/provider-presets";
 import type { CatalogLoginHint } from "./provider-catalog/login-hint-visibility";
 import { baseUrlForChoice, matchChoiceId, resolvedBaseUrlForChoice } from "../base-url-choice";
@@ -37,7 +37,7 @@ export type ProviderConfig = ProviderPayload;
 type Preset = CatalogPreset;
 
 export default function AddProviderModal({
-  apiBase, targetKey, existingNames, onClose, onAdded, initialTier, initialCustom = false,
+  apiBase, targetKey, existingNames, existingProviders, onClose, onAdded, initialTier, initialCustom = false,
   accountRows, accountStatus, accountBusy, accountLoginHint = null,
   accountLoginCaptures, onAccountLogin, onAccountCancelLogin, onAccountLogout, onAccountManage, onOpen,
   stackedOverlayOpen = false,
@@ -45,9 +45,11 @@ export default function AddProviderModal({
   apiBase: string;
   targetKey?: string;
   existingNames: string[];
+  /** Optional map of configured providers (for matching custom-named ACP rows by adapter). */
+  existingProviders?: Readonly<Record<string, { adapter: string }>>;
   onClose: () => void;
   onAdded: (name: string) => void;
-  initialTier?: "accounts" | "free" | "paid";
+  initialTier?: CatalogTier;
   initialCustom?: boolean;
   accountRows?: AccountLoginRow[];
   accountStatus?: Record<string, AccountLoginStatus>;
@@ -198,10 +200,6 @@ export default function AddProviderModal({
   };
 
   const choosePreset = (p: Preset) => {
-    if (p.adapter === "agy-acp" && onAccountManage && accountRows?.some(row => row.id === p.id && row.kind === "agy")) {
-      onAccountManage(p.id);
-      return;
-    }
     const choiceId = matchChoiceId(p.baseUrlChoices, p.baseUrl);
     dispatch({
       type: "choose-preset",
@@ -356,6 +354,8 @@ export default function AddProviderModal({
         {!preset ? (
           <ProviderCatalog
             presets={presets}
+            existingNames={existingNames}
+            existingProviders={existingProviders}
             usageRank={usageRank}
             presetsLoading={presetsLoading}
             initialTier={initialTier}

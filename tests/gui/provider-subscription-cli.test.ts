@@ -28,9 +28,13 @@ const CLAUDE_CLI: CatalogPreset = {
 const englishT: TFn = (key, vars) => interpolate(en[key], vars);
 
 describe("subscription CLI grouping", () => {
-  test("the adapter, not the provider id, identifies a subscription CLI row", () => {
+  test("the adapter, not the provider id, identifies a subscription CLI / ACP row", () => {
     expect(isSubscriptionCliProvider({ adapter: "claude-cli" })).toBe(true);
     expect(isSubscriptionCliProvider({ adapter: " claude-cli " })).toBe(true);
+    expect(isSubscriptionCliProvider({ adapter: "cursor-acp" })).toBe(true);
+    expect(isSubscriptionCliProvider({ adapter: "grok-acp" })).toBe(true);
+    expect(isSubscriptionCliProvider({ adapter: "codex-app-server" })).toBe(true);
+    expect(isSubscriptionCliProvider({ adapter: "future-vendor-acp" })).toBe(true);
     expect(isSubscriptionCliProvider({ adapter: "anthropic" })).toBe(false);
     expect(isSubscriptionCliProvider({ adapter: "openai-chat" })).toBe(false);
     expect(isSubscriptionCliProvider({})).toBe(false);
@@ -43,11 +47,13 @@ describe("subscription CLI grouping", () => {
     expect(isFreeProvider({ adapter: "openai-chat", baseUrl: "https://api.example.com/v1", keyOptional: true })).toBe(true);
   });
 
-  test("the add-provider catalog lists claude-cli under Paid and nowhere else", () => {
+  test("the add-provider catalog lists claude-cli and cursor-acp under ACP / SDK and nowhere else", () => {
     const keylessFree: CatalogPreset = { id: "keyless", label: "Keyless", adapter: "openai-chat", baseUrl: "https://api.example.com/v1", auth: "key", keyOptional: true };
-    const buckets = bucketPresets([CLAUDE_CLI, keylessFree]);
+    const cursorAcp: CatalogPreset = { id: "cursor-acp", label: "Cursor CLI (ACP)", adapter: "cursor-acp", baseUrl: "https://cursor.com/cli", auth: "key", keyOptional: true };
+    const buckets = bucketPresets([CLAUDE_CLI, cursorAcp, keylessFree]);
     expect(presetTier(CLAUDE_CLI)).toBe("paid");
-    expect(buckets.paid.map(p => p.id)).toEqual(["claude-cli"]);
+    expect(buckets.acp.map(p => p.id)).toEqual(["claude-cli", "cursor-acp"]);
+    expect(buckets.paid).toEqual([]);
     expect(buckets.free.map(p => p.id)).toEqual(["keyless"]);
     expect(buckets.accounts).toEqual([]);
     expect(buckets.local).toEqual([]);

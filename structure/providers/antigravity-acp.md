@@ -70,8 +70,12 @@ never provider text.
 - The command is `agy usage --json`. A named account adds `--gemini_dir <dir> --app_data_dir antigravity-cli` before the
   subcommand, because top-level `agy` ignores `GEMINI_HOME`, and forces file token storage, as its turns do. The default
   account always uses the CLI's own storage, because forcing files makes a keychain login look signed out.
-- CLI 1.5.20 or newer is required. The offline `agy help` output decides whether the `usage` subcommand exists, so an older
-  CLI never receives the word as a prompt. Without the subcommand the probe runs `agy -p /usage`.
+- CLI 1.5.20 or newer is required. The offline `agy help` output decides whether the `usage` and `login` subcommands exist, so an older
+  CLI never receives an unknown word as a prompt. Without the `usage` subcommand the probe runs `agy -p /usage`.
+- When `usage` succeeds and `agy help` lists `login`, the probe also runs `agy [--gemini_dir <dir> --app_data_dir antigravity-cli] login --status`
+  (0-turn, best-effort, never reads token files) to extract the signed-in email (`accountLabel`, projected through `privacy.maskEmails` at read time)
+  and optional plan tier (`planLabel`, omitting `"Google OAuth"` because that is the sign-in method rather than a plan tier). A failed or unrecognized
+  `login --status` reply never downgrades a valid quota reading.
 - A reading counts only when the command exits zero, names itself `usage` and reports `num_turns: 0`. Error text is matched
   against fixed sign-in and eligibility patterns and dropped.
 - A probe has a 30 second deadline, a private workspace, the scoped network environment and a confirmed process-tree reap.
@@ -136,8 +140,7 @@ one field each, outside the settings draft.
 
 A nickname is optional when an account is added. `nextProfileName` in `src/adapters/agy-acp/profiles.ts` picks the first free
 `account-N` from 2, and the route holds a generated name for ten minutes so two open sign-ins cannot claim the same one. A card
-shows `accountLabel` first when a reading has one. `agy usage --json` in CLI 1.6.4 reports no account identity and OpenCodex
-never reads the CLI's credentials, so Antigravity cards show the nickname.
+shows `accountLabel` (the email reported by `agy login --status`, following `privacy.maskEmails`) first with its optional `planLabel` badge, falling back to the nickname when unavailable; OpenCodex never reads the CLI's token files.
 
 Tests: `gui/tests/agy-accounts-panel.test.tsx`, `tests/providers/provider-account-pool-selector.test.ts` with `tests/fixtures/acp-parity/account-pool-cases.json`,
 `tests/adapters/agy-acp-account-pool.test.ts`, `tests/adapters/agy-acp-usage.test.ts` with `tests/fixtures/acp-parity/agy-usage-cases.json`,
