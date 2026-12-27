@@ -79,6 +79,7 @@ const baseHelperControlContracts: readonly Contract[] = [
   ["src/update/pnpm-read-policy.mjs","withPnpmCommandCwd","ownedArtifactUnlink(join(cwd, name))",1,"remove only this command's private read-policy files"],
   ["src/update/proxy-liveness-probe.mjs","probeProxyEndpoint","probeSpawnSync( process.execPath,",1,"read-only bounded process/registration/registry probe"],
   ["src/update/registry-integrity.mjs","checkRegistryPackageIntegrity","run([\"view\",",1,"read-only bounded process/registration/registry probe"],
+  ["src/update/plain-downgrade-guard.mjs","probeHomeDowngrade","run(bun, [\"--no-env-file\", entry, HOME_DOWNGRADE_PROBE_ARG, current, target ?? \"\"],",1,"read-only bounded Home downgrade guard probe"],
   ["src/update/service-home-probe.mjs","probeUpdateServiceHome","run(bin, [...prefix, ...UPDATE_HOME_PROBE_ARGS],",1,"read-only bounded process/registration/registry probe"],
   ["src/update/service-home-probe.mjs","probeUpdatePackageOnlyLauncher","run(node, [launcher, \"__update-package-only-probe\"],",1,"read-only bounded process/registration/registry probe"],
   ["src/update/supervised-recovery.mjs","defaultRun","guardedSpawnSync(authorizeMutation, \"service\", file, args,",1,"one synchronous manager dispatch; restart callers have fresh service guards, other args are probes"],
