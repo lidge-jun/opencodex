@@ -27,11 +27,12 @@ export function codexCommandCanBypass(selected: string, env: Record<string, stri
     return invalid ? null : normalized;
   };
   const expected = buildWindowsCodexShim("C:\\ocx\\codex.cmd", "C:\\ocx\\bun.exe", "C:\\ocx\\cli.ts", source, "C:\\ocx\\service-api-token");
-  // Accept both the current parenthesized-ensure rev-1 template and the pre-#10128 rev-1 template
-  // (which shares identical bypass-before-token control flow) so existing rev-1 shims keep launching.
-  const expectedPriorRev1 = expected
-    .replace(`:ensure_ocx\r\n(\r\nsetlocal\r\nset "${WINDOWS_CMD_SHIM_INVOCATION_ENV}=1"\r\n`, ":ensure_ocx\r\nsetlocal\r\n")
-    .replace('endlocal\r\n"%OCX_REAL_CODEX%" %*\r\nexit /b\r\n)\r\n:run_codex', "endlocal\r\n:run_codex");
+  // Accept both the current rev-1 template (with scoped OCX_CODEX_CMD_SHIM=1) and the pre-#10128
+  // rev-1 template (identical bypass-before-token control flow) so existing rev-1 shims keep launching.
+  const expectedPriorRev1 = expected.replace(
+    `:ensure_ocx\r\nsetlocal\r\nset "${WINDOWS_CMD_SHIM_INVOCATION_ENV}=1"\r\n`,
+    ":ensure_ocx\r\nsetlocal\r\n",
+  );
   const actual = normalize(content);
   return actual !== null && (actual === normalize(expected) || actual === normalize(expectedPriorRev1));
 }

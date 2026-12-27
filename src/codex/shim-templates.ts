@@ -245,7 +245,6 @@ if "%~1"=="" goto ensure_ocx\r
 shift\r
 goto scan_codex_args\r
 :ensure_ocx\r
-(\r
 setlocal\r
 set "${WINDOWS_CMD_SHIM_INVOCATION_ENV}=1"\r
 ${windowsBatchSet(BUN_RUNTIME_SOURCE_ENV, bunRuntimeSource)}\r
@@ -253,9 +252,6 @@ ${windowsBatchSet(BUN_RUNTIME_PATH_ENV, bunPath)}\r
 "%OCX_BUN%" ${cliArgs.length ? '"%OCX_CLI%" ' : ""}ensure >nul 2>nul\r
 if errorlevel 1 echo ${CODEX_SHIM_ENSURE_FAILED_DIAGNOSTIC} 1>&2\r
 endlocal\r
-"%OCX_REAL_CODEX%" %*\r
-exit /b\r
-)\r
 :run_codex\r
 "%OCX_REAL_CODEX%" %*\r
 `;
