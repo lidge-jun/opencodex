@@ -6,6 +6,7 @@ import { handleAgentCommand } from "../../src/cli/agent";
 import { cmdAccount } from "../../src/cli/account";
 import { CAPABILITIES } from "../../src/cli/capabilities";
 import type { Capability } from "../../src/cli/capability-types";
+import { handleModelsRuntimeCommand } from "../../src/cli/models-runtime";
 import { handleProviderCommand } from "../../src/cli/provider";
 import { handleSystemCommand } from "../../src/cli/system-command";
 import { MANAGEMENT_ROUTES } from "../../src/server/management/route-registry";
@@ -137,6 +138,16 @@ const OWED: Readonly<Record<string, Readonly<Record<string, Owed>>>> = {
   [PROVIDERS]: {},
 };
 
+/** Routes the ledger owed as commands. Each names the command that now sends it. */
+const COVERED_ROUTES: Readonly<Record<string, Covered>> = {
+  "GET /api/unified-quotas": { command: "account quota", argv: ["openai", "--json"] },
+  "GET /api/codex-auth/low-quota-events": { command: "account low-quota-events", argv: ["--json"] },
+  "PUT /api/pool/settings": { command: "account failover", argv: ["openai", "3", "--json"] },
+  "GET /api/antigravity-acp/accounts": { command: "account agy status", argv: ["--json"] },
+  "POST /api/model-discovery/acknowledge": { command: "models acknowledge", argv: ["ark/new", "--json"] },
+  "GET /api/system/windows-replace-retries": { command: "system diagnostics windows-replace-retries", argv: ["--json"] },
+};
+
 type GateInput = Readonly<{
   endpoint: string;
   sent: Iterable<string>;
@@ -209,7 +220,8 @@ const servers: Array<ReturnType<typeof Bun.serve>> = [];
 afterAll(() => { for (const server of servers) server.stop(true); });
 
 /** A loopback proxy stand-in that records bodies and echoes writes, so confirming reads see them. */
-function recorder(): Runtime & { bodies: Array<{ key: string; body: Record<string, unknown> }> } {
+function recorder(): Runtime & { bodies: Array<{ key: string; body: Record<string, unknown> }>; requests: string[] } {
+  const requests: string[] = [];
   const bodies: Array<{ key: string; body: Record<string, unknown> }> = [];
   // Partial edits read these blocks first, as the proxy reports them when nothing is stored.
   const state: Record<string, unknown> = { codexMainAccountHardLockFallback: null, compactionRecovery: null,
@@ -219,9 +231,17 @@ function recorder(): Runtime & { bodies: Array<{ key: string; body: Record<strin
     port: 0,
     async fetch(request) {
       const url = new URL(request.url);
+      requests.push(`${request.method} ${url.pathname}`);
       if (request.method === "GET") {
+        if (url.pathname === "/api/providers") return Response.json([{ name: "openai" }]);
+        if (url.pathname === "/api/unified-quotas") return Response.json({ schema: "ocx.unified-quotas/1", generatedAt: Date.now(), providers: [], passiveKeyLimits: [] });
+        if (url.pathname === "/api/codex-auth/low-quota-events") return Response.json({ events: [] });
+        if (url.pathname === "/api/pool/settings") return Response.json({ provider: "openai", kind: "codex", supported: [],
+          enabled: null, enabledEffective: true, strategy: "quota", stickyLimit: 1, autoSwitchThreshold: 80,
+          upstreamFailoverThreshold: 3, quotaWindow: null, maxConcurrentPerAccount: null, routes: null });
         if (url.pathname === "/api/codex-auth/accounts") return Response.json({ accounts: [{ id: "a", alias: "a", email: "a@example.test" }] });
         if (url.pathname === "/api/providers/keys") return Response.json({ activeId: "k1", keys: [] });
+        if (url.pathname === "/api/model-discovery") return Response.json({ providers: { ark: {} }, recentArrivals: { ark: [{ id: "new" }] } });
         if (url.pathname === "/api/config") return Response.json({ defaultProvider: "ark", providers: { ark: { adapter: "openai-chat", baseUrl: "https://example.test/v1" } } });
         return Response.json(state);
       }
@@ -233,7 +253,7 @@ function recorder(): Runtime & { bodies: Array<{ key: string; body: Record<strin
     },
   });
   servers.push(server);
-  return { bodies, deps: { baseUrl: `http://127.0.0.1:${server.port}` } };
+  return { bodies, requests, deps: { baseUrl: `http://127.0.0.1:${server.port}` } };
 }
 
 async function invoke(entry: Covered, deps: Runtime["deps"]): Promise<void> {
@@ -243,12 +263,13 @@ async function invoke(entry: Covered, deps: Runtime["deps"]): Promise<void> {
   else if (root === "agent") await handleAgentCommand([sub!, ...argv], deps);
   else if (root === "account") await cmdAccount([sub!, ...argv], deps);
   else if (root === "provider") await handleProviderCommand([sub!, ...argv], deps);
+  else if (root === "models") await handleModelsRuntimeCommand(sub!, argv, deps);
   else throw new Error(`no runner for ${entry.command}`);
 }
 
-/** Keys the real handler sent to `endpoint` for one covered entry. */
-async function sentKeys(entry: Covered, endpoint: string): Promise<string[]> {
-  const { bodies, deps } = recorder();
+/** What the real handler sent for one covered entry. */
+async function record(entry: Covered): Promise<Pick<ReturnType<typeof recorder>, "bodies" | "requests">> {
+  const { bodies, requests, deps } = recorder();
   const quiet = (["log", "error"] as const).map(name => spyOn(console, name).mockImplementation(() => {}));
   const exitCode = process.exitCode;
   try {
@@ -257,7 +278,12 @@ async function sentKeys(entry: Covered, endpoint: string): Promise<string[]> {
     quiet.forEach(spy => spy.mockRestore());
     process.exitCode = exitCode ?? 0;
   }
-  return bodies.filter(row => row.key === endpoint).flatMap(row => Object.keys(row.body));
+  return { bodies, requests };
+}
+
+/** Keys the real handler sent to `endpoint` for one covered entry. */
+async function sentKeys(entry: Covered, endpoint: string): Promise<string[]> {
+  return (await record(entry)).bodies.filter(row => row.key === endpoint).flatMap(row => Object.keys(row.body));
 }
 
 describe("dashboard settings fields have a CLI option or a dated follow-up", () => {
@@ -290,13 +316,23 @@ describe("dashboard settings fields have a CLI option or a dated follow-up", () 
     expect(rerouted).toEqual([`${PROVIDERS} apiKey`]);
   });
 
+  test.each(Object.entries(COVERED_ROUTES))("%s is sent by the recorded command and is no longer owed", async (route, entry) => {
+    const capability = CAPABILITIES.find(row => row.command.join(" ") === entry.command);
+    expect(capability?.routes.map(row => `${row.method} ${row.path}`)).toContain(route);
+    expect((await record(entry)).requests).toContain(route);
+    expect(MANAGEMENT_ROUTES.find(row => `${row.method} ${row.path}` === route)?.exempt).toBeUndefined();
+    expect(ledger).not.toContain(`| \`${route}\` |`);
+  });
+
   test("the ledger has no row the tables lack, and names every route it owns", () => {
     const rows = [...ledger.matchAll(/^\| `((?:PUT|PATCH) \/api\/[^`]+)` \| `([A-Za-z0-9]+)` \|/gm)].map(match => `${match[1]} ${match[2]}`);
     const expected = Object.entries(OWED).flatMap(([endpoint, fields]) => Object.keys(fields).map(field => `${endpoint} ${field}`));
     expect(rows.sort()).toEqual(expected.sort());
     const owned = MANAGEMENT_ROUTES.filter(route => route.exempt?.ownerDoc === LEDGER).map(route => `${route.method} ${route.path}`);
-    expect(owned.length).toBeGreaterThan(0);
-    expect(owned.filter(route => !ledger.includes(`| \`${route}\` |`))).toEqual([]);
+    // Exact in both directions, so the comparison still means something while the ledger is empty.
+    const routeSection = ledger.split(/^## Routes$/m)[1]!;
+    const routeRows = [...routeSection.matchAll(/^\| `([A-Z]+ \/api\/[^`]+)` \|/gm)].map(match => match[1]!);
+    expect(routeRows.sort()).toEqual(owned.sort());
   });
 });
 

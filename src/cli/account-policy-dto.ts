@@ -6,6 +6,7 @@ const text = z.string().max(4096);
 export const accountId = z.string().refine(id => id === MAIN_CODEX_ACCOUNT_ID || isValidCodexAccountId(id));
 export const threshold = z.number().int().min(0).max(100);
 const nullableThreshold = threshold.nullable();
+export const failoverThreshold = z.number().int().min(0).max(20);
 const row = z.object({
   id: accountId, alias: text.optional(), autoSwitchThresholdOverride: nullableThreshold.optional(),
   useRemainingQuota: z.boolean().optional(),
@@ -22,6 +23,7 @@ export const poolSchema = z.object({
   enabled: z.boolean().nullable(), enabledEffective: z.boolean(),
   strategy: z.enum(["quota", "round-robin", "fill-first", "reset-near-weighted", "reset-first", "preserve-long-quota", "least-loaded", "sticky-cache"]).nullable(),
   stickyLimit: z.number().int().min(1).max(100).nullable(), autoSwitchThreshold: nullableThreshold,
+  upstreamFailoverThreshold: failoverThreshold.nullable().optional(),
   quotaWindow: z.enum(["five-hour", "weekly", "max-utilization"]).nullable(),
   maxConcurrentPerAccount: z.number().int().min(1).max(100).nullable(),
   // Anthropic native Messages preference; null for kinds that do not honour it. Optional for older servers.

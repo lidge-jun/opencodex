@@ -97,11 +97,29 @@ pending patch that is older than the last stable release. `native/BUILDING.md` d
 (`gh workflow run rust-crates.yml --ref dev`) checks every crate on Linux, macOS and Windows. Run it after a
 batch that changed `native/`, because `lane=all` does not include it. It is not release evidence.
 
+The selector also checks the configured Rust version and the Clippy policy for every owned
+package on every run. Changes to the shared port rules and manual runs select both
+`ci.yml` packages as well. The check script requires an active Rust compiler of at least 1.95.
+See [the porting rules](../../native/BUILDING.md#porting-rust-code) for scope and exceptions.
+
 A release is refused while its source carries a patch of `native/goat2` that was already pending when the
 previous stable release came out. `scripts/family/release-gate.ts` decides that from the source commit and the
 release tags below the version. The `preflight` job runs it before packaging and `publish` runs it again, with
 the code of the workflow revision. `scripts/release.ts` makes the same check before it dispatches.
 `tests/ci-workflows/family-release-gate.test.ts` covers it.
+
+Before selecting crates on a pull request, the workflow runs the base commit's
+`scripts/ci/check-oracle-protection.ts` against the base and the proposed merge. Changes under
+`src/` or a native crate's immediate `src/` (except the harness) must land separately from edits,
+deletions or renames of existing parity oracles or the checker itself. The protected paths under
+`native/ocx-e2e` are the vectors, verifier, cases and coverage directories and the files
+rules.json, ledger.json and frozen-areas.json. A port can add files, including cases that
+supersede older ones. The check uses Git paths and statuses only. It runs even when the engine
+comparison is skipped. `tests/ci-workflows/check-oracle-protection.test.ts` exercises the workflow step.
+
+If a pull request edits or moves the Rust workflow itself, the trusted PR gate applies the
+same classifier from `dev` to GitHub's file statuses. An incomplete or stale file list fails
+the gate because the omitted paths could include the workflow.
 
 The `native parity` job of the same workflow compares the TypeScript proxy with `ocx-host` over loopback. It
 builds the host from the checked-out commit and runs `scripts/ci/native-parity.ts`: both self-checks of
@@ -112,6 +130,9 @@ shows the state of every scenario and control. The job starts for a change of `o
 the files the job itself uses, such as `package.json` (`selectsParity` in `scripts/ci/rust-crates.ts`), and for a manual run. Otherwise it is
 skipped, and `rust crates` still reports. A change under `src/` alone does not start it, so a difference that such a change
 causes appears in the next native change or manual run. It uses a hosted runner only, because it starts both engines.
+The harness runs the engines in a network namespace that cannot reach the public network, and refuses to start
+without one. Ubuntu's AppArmor keeps ordinary users from using such a namespace, so the job lifts that restriction on
+its own machine first. It never passes `--allow-open-egress`, which is for developer machines without namespaces.
 `tests/ci-workflows/native-parity.test.ts` and `tests/ci-workflows/rust-crates-workflow.test.ts` pin this.
 
 The npm package contains the source of `ocx-child` and the remote-workspace helper. The `packaged rust

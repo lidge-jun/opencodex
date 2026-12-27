@@ -1,6 +1,8 @@
 /** `ocx quota`: request shape, table rows and status, and the reading of a Remote Link Child. */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { writeFileSync } from "node:fs";
+import { cmdPoolThreshold } from "../../src/cli/account-policy";
+import { cmdAccountObservation } from "../../src/cli/account-observations";
 import { handleQuotaCommand } from "../../src/cli/quota";
 import { quotaLines } from "../../src/cli/quota-table";
 import type { RuntimeApiDeps } from "../../src/cli/runtime-api";
@@ -73,6 +75,31 @@ describe("ocx quota request", () => {
     const filtered = runtime(payload);
     expect(await handleQuotaCommand(["--provider", "a b", "--refresh"], filtered.deps)).toBe(0);
     expect(filtered.calls).toEqual(["/api/unified-quotas?provider=a+b&refresh=1"]);
+  });
+
+  test("account quota rejects malformed nested readings before JSON or text output", async () => {
+    const row = account("a", [window("weekly", 25)]);
+    const valid = provider("openai", { accounts: [row] });
+    const future = { ...valid, accounts: [{ ...row, future: { detail: 1 },
+      windows: [{ ...row.windows[0]!, futureWindow: "kept" }] }], future: true };
+    const payload = snapshot(future);
+    expect(await cmdAccountObservation("quota", ["--json"], runtime(payload).deps)).toBe(0);
+    expect(JSON.parse(printed())).toEqual(payload);
+    for (const bad of [
+      { accounts: null }, { accounts: undefined }, { accounts: [null] }, { accounts: [{}] },
+      { windows: [null] }, { passiveKeyLimits: [null] },
+      ...[{ accountId: "" }, { label: 3 }, { active: "yes" }, { paused: null }, { needsReauth: 0 },
+        { quotaMode: null }, { quotaUnavailable: "false" }, { windows: {} }, { windows: [null] }, { windows: [{}] }].map(patch =>
+        ({ accounts: [{ ...row, ...patch }] })),
+    ]) {
+      for (const args of [["--json"], []]) {
+        output.mockClear();
+        const deps = runtime({ ...payload, providers: [{ ...valid, ...bad }] }).deps;
+        expect(await cmdAccountObservation("quota", [...args], deps)).toBe(1);
+        if (args.length) expect(JSON.parse(printed())).toMatchObject({ ok: false, reason: "unconfirmed" });
+        else expect(printed()).toBe("");
+      }
+    }
   });
 
   test("usage errors exit 2 before any request", async () => {
@@ -334,9 +361,39 @@ describe("ocx quota on a Remote Link Child", () => {
     }));
     writeFileSync(home.path("service-api-token"), `${KEY}\n`, { mode: 0o600 });
     const seen: string[] = [];
-    const fetchImpl = (async input => { seen.push(new Request(input).url); return Response.json(reply); }) as typeof fetch;
+    const fetchImpl = (async input => {
+      const url = new Request(input).url;
+      seen.push(url);
+      return Response.json(url.endsWith("/api/providers") ? [{ name: "openai" }] : reply);
+    }) as typeof fetch;
     return { seen, deps: { findLiveProxy: live, linkHome: { fetchImpl } } satisfies RuntimeApiDeps };
   }
+
+  test("Codex threshold status reads only Home active state and policy writes stay local-only", async () => {
+    const { seen, deps } = linked({ autoSwitchThreshold: 0, upstreamFailoverThreshold: 12, private: "not for output" });
+    for (const args of [["openai"], ["openai", "status"]]) {
+      output.mockClear();
+      expect(await cmdPoolThreshold("failover", [...args, "--json"], deps)).toBe(0);
+      expect(JSON.parse(printed())).toEqual({ ok: true, provider: "openai", upstreamFailoverThreshold: 12, enabled: true });
+    }
+    output.mockClear();
+    expect(await cmdPoolThreshold("auto-switch", ["openai", "status", "--json"], deps)).toBe(0);
+    expect(JSON.parse(printed())).toEqual({ provider: "openai", autoSwitchThreshold: 0, enabled: false });
+    expect(await cmdPoolThreshold("auto-switch", ["openai", "on"], deps)).toBe(1);
+    expect(await cmdPoolThreshold("failover", ["openai", "0"], deps)).toBe(1);
+    expect(await cmdPoolThreshold("auto-switch", ["xai", "status"], deps)).toBe(1);
+    expect(seen).toEqual(Array(3).fill("http://127.0.0.1:23458/v1/link-management/api/codex-auth/active"));
+  });
+
+  test("Home threshold status refuses missing and out-of-range evidence", async () => {
+    for (const reply of [{}, { autoSwitchThreshold: 101, upstreamFailoverThreshold: 21 }]) {
+      const { seen, deps } = linked(reply);
+      expect(await cmdPoolThreshold("auto-switch", ["openai", "status"], deps)).toBe(1);
+      expect(await cmdPoolThreshold("failover", ["openai", "status"], deps)).toBe(1);
+      expect(seen).toHaveLength(2);
+      expect(printed()).toBe("");
+    }
+  });
 
   test("the Home answers and the machine column names it", async () => {
     const { seen, deps } = linked(snapshot(provider("openai", { accounts: [account("main", [window("weekly", 5)])] })));
@@ -345,6 +402,10 @@ describe("ocx quota on a Remote Link Child", () => {
     const [header, row] = printed().split("\n");
     expect(header).toContain("MACHINE");
     expect(row!.slice(header!.indexOf("MACHINE"))).toStartWith("Home");
+    output.mockClear();
+    expect(await cmdAccountObservation("quota", ["openai", "--json"], deps)).toBe(0);
+    expect(JSON.parse(printed()).providers[0].accounts[0].accountId).toBe("main");
+    expect(seen.slice(1)).toEqual(["http://127.0.0.1:23458/v1/link-management/api/providers", seen[0]!]);
   });
 
   test("a standalone proxy that still answers here is not labelled as the Home", async () => {
@@ -358,6 +419,8 @@ describe("ocx quota on a Remote Link Child", () => {
   test("--refresh is refused with nothing sent", async () => {
     const { seen, deps } = linked(snapshot());
     expect(await handleQuotaCommand(["--refresh"], deps)).toBe(1);
+    expect(await cmdAccountObservation("quota", ["openai", "--refresh"], deps)).toBe(1);
+    expect(await cmdAccountObservation("diagnostics", ["xai"], deps)).toBe(1);
     expect(seen).toEqual([]);
     expect(failed()).toContain("GET /api/unified-quotas runs on the Home");
   });

@@ -9,6 +9,8 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { planAffectedTests } from "../../scripts/ci/affected-tests";
+import { selectCrates } from "../../scripts/ci/rust-crates";
 import { CI_AGGREGATE_STEP, ciAggregateScript } from "../helpers/ci-aggregate";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
@@ -254,6 +256,24 @@ describe("an edit to ocx-child, a crate it links or its conformance fixture alon
     expect(step?.run).toContain("cargo clippy --locked --manifest-path native/ocx-child/Cargo.toml --all-targets -- -D warnings");
     expect(step?.run).toContain("cargo test --locked --manifest-path native/ocx-child/Cargo.toml");
     expect(Object.entries(jobs).filter(([, job]) => scriptOf(job).includes("native/ocx-child/Cargo.toml")).map(([name]) => name)).toEqual(["remote-helper"]);
+  });
+});
+
+describe("an edit to a shared answer vector alone", () => {
+  const VECTOR = "native/ocx-e2e/vectors/pool/pool.select.sticky_keeps_current.json";
+
+  test("starts the Bun suite, whose affected-test selection finds the vector test", () => {
+    expect(filtersMatching(VECTOR)).toEqual(["ci"]);
+    const reader = "tests/lib/ocx-core-shared-vectors.test.ts";
+    const plan = planAffectedTests({ paths: new Set([VECTOR, reader]), read: path => readFileSync(repoPath(...path.split("/")), "utf8") }, [VECTOR], new Map());
+    expect(plan.selected.map(candidate => [candidate.path, candidate.reason])).toEqual([[reader, "names"]]);
+  });
+
+  test("starts the Rust suite that reads the same files", () => {
+    const crate = { dir: "native/ocx-core-wasm", unit: "native/ocx-core-wasm", dependencies: [] };
+    expect(selectCrates([crate], [VECTOR])).toEqual([crate.dir]);
+    expect(selectCrates([crate], ["native/ocx-e2e/verifier/types.ts"])).toEqual([]);
+    expect(readFileSync(repoPath("native", "ocx-core-wasm", "tests", "shared_vectors.rs"), "utf8")).toContain('join("../ocx-e2e/vectors")');
   });
 });
 

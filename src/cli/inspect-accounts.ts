@@ -1,4 +1,6 @@
 /** `ocx inspect accounts`: why automatic selection can or cannot pick each account of one OAuth login. */
+import { z } from "zod";
+import { oauthCredentialSlot } from "../oauth/credential-siblings";
 import type { AccountDiagnosticsRow } from "../server/management/account-diagnostics-routes";
 import { CliUsageError, printData, rejectArgs, runtimeRequest, takeFlag, takeOption, type RuntimeApiDeps } from "./runtime-api";
 import { compactAge, compactDuration, tableLines } from "./table-cells";
@@ -31,6 +33,19 @@ export function accountDiagnosticsLines(result: AccountDiagnostics, now: number)
   }));
 }
 
+const diagnostics = z.object({
+  provider: z.string(), activeAccountId: z.string().nullable(), models: z.array(z.string()).nullable(),
+  accounts: z.array(z.object({
+    id: z.string(), active: z.boolean(), paused: z.boolean(), needsReauth: z.boolean(), eligible: z.boolean(),
+    eligibleModels: z.array(z.string()).nullable(), cooldownUntil: z.number().nullable(),
+    inFlight: z.number().int().nonnegative(), atCapacity: z.boolean().optional(),
+    lastRefresh: z.object({
+      at: z.number(), ok: z.boolean(), status: z.number().int().optional(),
+      reason: z.enum(["rejected", "upstream_error", "network", "timeout", "aborted", "error"]).optional(),
+    }).nullable(),
+  })),
+});
+
 /** Runs inside the caller's `runCliAction`, like the other `ocx inspect` reads. */
 export async function inspectAccounts(argv: string[], deps: RuntimeApiDeps): Promise<void> {
   const args = [...argv];
@@ -38,7 +53,15 @@ export async function inspectAccounts(argv: string[], deps: RuntimeApiDeps): Pro
   const provider = takeOption(args, "--provider")?.trim();
   rejectArgs(args, INSPECT_ACCOUNTS_USAGE);
   if (!provider) throw new CliUsageError("--provider is required", INSPECT_ACCOUNTS_USAGE);
-  const result = await runtimeRequest<AccountDiagnostics>(
-    `/api/oauth/accounts/diagnostics?provider=${encodeURIComponent(provider)}`, {}, deps);
+  await showAccountDiagnostics(provider, wantsJson, deps);
+}
+
+export async function showAccountDiagnostics(provider: string, wantsJson: boolean, deps: RuntimeApiDeps): Promise<void> {
+  const parsed = diagnostics.safeParse(await runtimeRequest(
+    `/api/oauth/accounts/diagnostics?provider=${encodeURIComponent(provider)}`, { redirect: "error" }, deps));
+  if (!parsed.success || parsed.data.provider !== oauthCredentialSlot(provider.toLowerCase())) {
+    throw new Error("Invalid account diagnostics");
+  }
+  const result = parsed.data;
   printData(result, wantsJson, wantsJson ? undefined : accountDiagnosticsLines(result, Date.now()));
 }

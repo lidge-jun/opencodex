@@ -155,9 +155,7 @@ export function scanRoutes(file: string): ScannedRoute[] {
       //   if (\n  url.pathname === "/x"\n  && (req.method === "PUT" || req.method === "PATCH")\n) {
       // so the method clause is neither on the path line nor inside the opened block.
       // Read forward to the `)` that closes the condition and treat that whole span as
-      // "the same line". Without this, `/api/codex-auth/pool-strategy` came back
-      // unresolved -- which is the scanner behaving correctly, and is how this case was
-      // found rather than assumed.
+      // "the same line".
       let conditionSpan = line;
       if (!/\)\s*\{?\s*$/.test(line.trim()) || line.trim().startsWith("url.pathname")) {
         for (let j = i + 1; j <= Math.min(i + 4, lines.length - 1); j++) {

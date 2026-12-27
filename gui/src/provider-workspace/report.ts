@@ -174,18 +174,24 @@ const weeklyAllowance = (value: unknown): number | undefined => {
   return allowance !== undefined && allowance > 0 && allowance <= 100 ? allowance : undefined;
 };
 
+const MAX_QUOTA_MODEL_ID_LENGTH = 128;
+
 function windowsFromUnknown(value: unknown): QuotaWindowView[] {
   return Array.isArray(value)
     ? (value as unknown[]).flatMap(w => {
         if (!w || typeof w !== "object") return [];
         const row = w as Record<string, unknown>;
         if (typeof row.label !== "string" || finite(row.percent) === undefined) return [];
+        // Keep the scope even when an oversized ID cannot be retained for display.
+        const modelId = typeof row.modelId === "string" ? row.modelId : undefined;
+        const modelScoped = row.scope === "model" || (modelId !== undefined && modelId.length > MAX_QUOTA_MODEL_ID_LENGTH);
         return [{
           label: row.label,
           ...(typeof row.displayLabel === "string" && row.displayLabel.trim() ? { displayLabel: row.displayLabel } : {}),
           percent: row.percent as number,
           ...(finite(row.resetAt) !== undefined ? { resetAt: row.resetAt as number } : {}),
-          ...(typeof row.modelId === "string" && row.modelId.length <= 128 ? { modelId: row.modelId } : {}),
+          ...(modelScoped ? { scope: "model" as const } : {}),
+          ...(modelId !== undefined && modelId.length <= MAX_QUOTA_MODEL_ID_LENGTH ? { modelId } : {}),
           ...(weeklyAllowance(row.weeklyAllowancePercent) !== undefined
             ? { weeklyAllowancePercent: weeklyAllowance(row.weeklyAllowancePercent) } : {}),
         }];
@@ -197,11 +203,10 @@ function quotaFromUnknown(quota: unknown, fallbackUpdatedAt?: number): AccountQu
   if (!quota || typeof quota !== "object" || Array.isArray(quota)) return null;
   const q = quota as Record<string, unknown>;
   const windows = windowsFromUnknown(q.customWindows);
-  // Display-only rows (an inactive Anthropic model limit) stay in their own field, so only the
-  // quota bars draw them. A routed row with the same label can only come from a later rate-limit
-  // header observation, so it wins.
-  const routedLabels = new Set(windows.map(w => w.label));
-  const displayWindows = windowsFromUnknown(q.displayWindows).filter(w => !routedLabels.has(w.label));
+  // A newer routed reading supersedes an inactive allowance only for the same limit.
+  const identity = (w: QuotaWindowView) => JSON.stringify([w.label, w.scope, w.modelId]);
+  const routed = new Set(windows.map(identity));
+  const displayWindows = windowsFromUnknown(q.displayWindows).filter(w => !routed.has(identity(w)));
   const unknownBudgetWindows = Array.isArray(q.unknownBudgetWindows)
     ? q.unknownBudgetWindows.flatMap((value: unknown) => {
       if (!value || typeof value !== "object" || Array.isArray(value)) return [];

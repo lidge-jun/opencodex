@@ -67,6 +67,7 @@ export const RESPONSES_CORE_MODULES = [
   "command-code-decision-refusal.ts",
   // Reached from core-pipeline.ts, run-turn-execution.ts and chat-completions.ts: HTTP refusals for Codex (App Server).
   "codex-app-server-refusal.ts",
+  "codex-tool-delivery.ts",
   // Reached from core-combo.ts: opt-in JEV session pin keeps a session on its decided target (#7525).
   "jev-session-pin.ts",
   // Reached from core-combo.ts: the JEV model backend's internal decision turn.

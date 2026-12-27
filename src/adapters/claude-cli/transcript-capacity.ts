@@ -101,11 +101,11 @@ export async function projectHasTranscriptCapacity(directory: string, limits = D
 
 /** Claude Code names ordinary project directories from the absolute working directory.
  * Longer names use a CLI-specific hash. Do not guess at that location or scan sibling projects. */
-export function claudeTranscriptCapacity(): Promise<TranscriptAdmission> {
+export function claudeTranscriptCapacity(configDirOverride?: string): Promise<TranscriptAdmission> {
   try {
     const project = process.cwd().replace(/[^a-zA-Z0-9]/g, "-");
     if (!project || project.length > 200) return Promise.resolve(false);
-    const config = process.env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude");
+    const config = configDirOverride?.trim() || process.env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude");
     const directory = resolve(config, "projects", project);
     return admit(directory);
   } catch {

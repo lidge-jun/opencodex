@@ -266,6 +266,20 @@ async function handleGrokLegacyOAuthRoutesOnDemand(ctx: ManagementContext): Prom
   return handleGrokLegacyOAuthRoutes(ctx);
 }
 
+/** Lazy: Claude Code (SDK) multi-account profiles, quota refresh and delegation settings. */
+async function handleClaudeCliAccountRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/claude-cli/accounts")) return null;
+  const { handleClaudeCliAccountRoutes } = await import("./management/claude-cli-account-routes");
+  return handleClaudeCliAccountRoutes(ctx);
+}
+
+/** Lazy: Mistral Vibe (ACP) multi-profile store, D7 delegation toggle, and pool settings. */
+async function handleVibeAcpRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/vibe-acp")) return null;
+  const { handleVibeAcpRoutes } = await import("./management/vibe-acp-routes");
+  return handleVibeAcpRoutes(ctx);
+}
+
 /** Lazy: the Connections projections read Codex and Claude state no other request needs. */
 async function handleConnectionStatusRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
   if (!pathInManagementNamespace(ctx.url.pathname, "/api/connections", false)) return null;
@@ -443,6 +457,8 @@ async function routeManagementRequest(
     ??     (await handleCodexAppServerRoutesOnDemand(ctx))
     ??     (await handleGrokAcpRoutesOnDemand(ctx))
     ??     (await handleGrokLegacyOAuthRoutesOnDemand(ctx))
+    ??     (await handleClaudeCliAccountRoutesOnDemand(ctx))
+    ??     (await handleVibeAcpRoutesOnDemand(ctx))
     ??     (await routes.handleProviderRoutes(ctx))
     ??     (await routes.handleModelRoutes(ctx))
     ??     (await routes.handleIntegrationRoutes(ctx))

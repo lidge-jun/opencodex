@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "id": "pool.quota.classify_authentication_required",
+  "kernel": "quota.classify_usage_failure",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/lib/ocx-wasm-bridge.ts#classifyAntigravityUsageFailure",
+      "src/adapters/agy-acp/usage.ts#classifyAgyUsage"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "stdout": "",
+    "stderr": "Authentication required"
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "status": "needs_login"
+    }
+  }
+}

@@ -21,7 +21,10 @@ export const DEFAULT_FAILURE_THRESHOLD = 5;
 export const DEFAULT_SUCCESS_THRESHOLD = 2;
 export const DEFAULT_OPEN_TIMEOUT_MS = 30_000;
 export const DEFAULT_HALF_OPEN_MAX_PROBES = 1;
-export const DEFAULT_MAX_FAILOVERS = 2;
+/** Accounts one turn may move on to after its first one: six in total, as in providers/account-pool/selector.ts. */
+export const DEFAULT_MAX_FAILOVERS = 5;
+/** A signed-out or ineligible answer is trusted this long, so a new sign-in is noticed without a refresh. */
+export const SIGN_IN_VERDICT_TTL_MS = 5 * 60_000;
 export const DEFAULT_MAX_SSE_EVENT_BYTES = 32 * 1024 * 1024;
 export const DEFAULT_MAX_SSE_FRAME_BYTES = 4 * 1024 * 1024;
 export const DEFAULT_MAX_BUFFERED_CHUNKS = Math.max(1, Math.ceil(DEFAULT_MAX_SSE_FRAME_BYTES / 1024));
@@ -36,7 +39,8 @@ export type QuotaSource = "agy_usage_json" | "agy_print_usage";
 export type ModelFamily = "gemini" | "claude_gpt" | "other";
 export type QuotaWindow = "five_hour" | "weekly" | "other";
 export type SelectionStrategy = "sticky_cache" | "round_robin" | "least_used" | "pinned";
-export type SelectionReason = "sticky" | "round_robin" | "least_used" | "pinned" | "no_usable_account" | "failover_limit";
+export type SelectionReason =
+  | "sticky" | "next_in_order" | "conversation" | "round_robin" | "least_used" | "pinned" | "no_usable_account" | "failover_limit";
 export type SkipReason = "attempted" | "needs_login" | "not_eligible" | "circuit_open" | "cooldown" | "quota_exhausted";
 export type CircuitState = "closed" | "open" | "half_open";
 export type CircuitOutcome = "success" | "failure" | "probe_cancelled";
@@ -44,7 +48,11 @@ export type CircuitAdmissionReason = "closed" | "half_open_probe" | "open_cooldo
 
 export interface QuotaBucket { id: string; window: QuotaWindow; remainingFraction: number; resetAtMs?: number; }
 export interface QuotaGroup { family: ModelFamily; name: string; buckets: QuotaBucket[]; }
-export interface UnifiedAccountQuota { provider: string; status: QuotaStatus; source?: QuotaSource; checkedAtMs: number; groups: QuotaGroup[]; detail?: string; }
+export interface UnifiedAccountQuota {
+  provider: string; status: QuotaStatus; source?: QuotaSource; checkedAtMs: number; groups: QuotaGroup[]; detail?: string;
+  /** The reading is old or a newer attempt failed. Absent means current. */
+  stale?: boolean;
+}
 export interface QuotaTarget { family: ModelFamily; window?: QuotaWindow; }
 export interface CircuitBreakerConfig { failureThreshold: number; successThreshold: number; openTimeoutMs: number; halfOpenMaxProbes: number; }
 export interface CircuitBreakerSnapshot {
@@ -65,7 +73,7 @@ export interface CircuitAvailability { available: boolean; effectiveState: Circu
 export interface PoolAccount { id: string; quota?: UnifiedAccountQuota; cooldownUntilMs?: number; circuit?: CircuitBreakerSnapshot; }
 export interface PoolSelectionRequest {
   strategy?: SelectionStrategy; nowMs: number; target: QuotaTarget; accounts: PoolAccount[];
-  stickyAccountId?: string; lastAccountId?: string; pinnedAccountId?: string;
+  stickyAccountId?: string; lastAccountId?: string; pinnedAccountId?: string; conversationAccountId?: string;
   attemptedAccountIds?: string[]; maxFailovers?: number; circuitConfig?: Partial<CircuitBreakerConfig>;
 }
 export interface SkippedAccount { accountId: string; reason: SkipReason; retryAtMs?: number; }
@@ -122,18 +130,6 @@ export interface OcxCoreBridge {
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
 
-export function compareUtf8Bytes(a: string, b: string): number {
-  if (a === b) return 0;
-  const ab = utf8Encoder.encode(a);
-  const bb = utf8Encoder.encode(b);
-  const len = Math.min(ab.length, bb.length);
-  for (let i = 0; i < len; i++) {
-    const diff = ab[i]! - bb[i]!;
-    if (diff !== 0) return diff < 0 ? -1 : 1;
-  }
-  return ab.length < bb.length ? -1 : 1;
-}
-
 export function createDefaultCircuitConfig(): CircuitBreakerConfig {
   return {
     failureThreshold: DEFAULT_FAILURE_THRESHOLD,
@@ -176,8 +172,9 @@ const isSafeU64 = (v: unknown): v is number =>
   typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= MAX_SAFE_JS_INTEGER;
 const isU32 = (v: unknown): v is number =>
   typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 0xffff_ffff;
+/** What a Rust u64 field accepts. Values above MAX_SAFE_INTEGER are refused later, as unsafe. */
 const isNonNegInt = (v: unknown): v is number =>
-  typeof v === "number" && Number.isInteger(v) && v >= 0;
+  typeof v === "number" && Number.isInteger(v) && v >= 0 && v < 2 ** 64;
 
 function normalizeFraction(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -205,7 +202,7 @@ const TARGET_KEYS = new Set(["family", "window"]);
 const ACCOUNT_KEYS = new Set(["id", "quota", "cooldownUntilMs", "circuit"]);
 const POOL_REQ_KEYS = new Set([
   "strategy", "nowMs", "target", "accounts", "stickyAccountId", "lastAccountId",
-  "pinnedAccountId", "attemptedAccountIds", "maxFailovers", "circuitConfig",
+  "pinnedAccountId", "conversationAccountId", "attemptedAccountIds", "maxFailovers", "circuitConfig",
 ]);
 
 function decodeOptU64(obj: Record<string, unknown>, key: string): DecodeResult<number | undefined> {
@@ -304,7 +301,8 @@ function decodeQuotaBucket(raw: unknown): DecodeResult<QuotaBucket> {
   if (typeof raw.window !== "string" || !QUOTA_WINDOWS.has(raw.window as QuotaWindow)) {
     return invalidJson("bucket.window is invalid");
   }
-  if (typeof raw.remainingFraction !== "number") {
+  // JSON.parse reads 1e400 as Infinity, which the Rust parser refuses.
+  if (typeof raw.remainingFraction !== "number" || !Number.isFinite(raw.remainingFraction)) {
     return invalidJson("bucket.remainingFraction must be a number");
   }
   const resetAtMs = decodeOptU64(raw, "resetAtMs");
@@ -350,6 +348,7 @@ function decodeUnifiedQuota(raw: unknown): DecodeResult<UnifiedAccountQuota> {
   }
   const detail = decodeOptStr(raw, "detail");
   if (!detail.ok) return detail;
+  if (raw.stale !== undefined && typeof raw.stale !== "boolean") return invalidJson("quota.stale must be a boolean");
   return decOk({
     provider: raw.provider,
     status: raw.status as QuotaStatus,
@@ -357,6 +356,7 @@ function decodeUnifiedQuota(raw: unknown): DecodeResult<UnifiedAccountQuota> {
     checkedAtMs: raw.checkedAtMs,
     groups,
     ...(detail.value !== undefined ? { detail: detail.value } : {}),
+    ...(raw.stale === true ? { stale: true } : {}),
   });
 }
 
@@ -424,6 +424,8 @@ function decodePoolRequest(raw: unknown): DecodeResult<Required<Pick<PoolSelecti
   if (!lastAccountId.ok) return lastAccountId;
   const pinnedAccountId = decodeOptStr(raw, "pinnedAccountId");
   if (!pinnedAccountId.ok) return pinnedAccountId;
+  const conversationAccountId = decodeOptStr(raw, "conversationAccountId");
+  if (!conversationAccountId.ok) return conversationAccountId;
 
   let attemptedAccountIds: string[] = [];
   if (raw.attemptedAccountIds !== undefined) {
@@ -451,6 +453,7 @@ function decodePoolRequest(raw: unknown): DecodeResult<Required<Pick<PoolSelecti
     ...(stickyAccountId.value !== undefined ? { stickyAccountId: stickyAccountId.value } : {}),
     ...(lastAccountId.value !== undefined ? { lastAccountId: lastAccountId.value } : {}),
     ...(pinnedAccountId.value !== undefined ? { pinnedAccountId: pinnedAccountId.value } : {}),
+    ...(conversationAccountId.value !== undefined ? { conversationAccountId: conversationAccountId.value } : {}),
     attemptedAccountIds,
     maxFailovers,
     ...(circuitConfig !== undefined ? { circuitConfig } : {}),
@@ -769,17 +772,31 @@ export function recordCircuitOutcome(
 // Account pool selector (exact parity with native/ocx-core-wasm/src/pool.rs)
 // ---------------------------------------------------------------------------
 
-function bucketRemainingAt(bucket: QuotaBucket, nowMs: number): number {
-  return bucket.resetAtMs !== undefined && bucket.resetAtMs <= nowMs ? 1.0 : normalizeFraction(bucket.remainingFraction);
+/** Why the account cannot serve until a person acts, while that answer is recent enough to trust. */
+function signInRefusal(account: PoolAccount, nowMs: number): "needs_login" | "not_eligible" | undefined {
+  const quota = account.quota;
+  if (!quota || (quota.status !== "needs_login" && quota.status !== "not_eligible")) return undefined;
+  return nowMs - quota.checkedAtMs < SIGN_IN_VERDICT_TTL_MS ? quota.status : undefined;
 }
 
-function bucketsForTarget(account: PoolAccount, target: QuotaTarget): QuotaBucket[] {
-  if (!account.quota || account.quota.status !== "ok") return [];
+/**
+ * The target's buckets that still say something. When several groups share the family, a later one adds only
+ * the windows that no earlier one has, because the live parser merges them that way. A window past its reset
+ * has refilled since the reading, and an old reading without a reset time proves nothing.
+ */
+function currentBuckets(account: PoolAccount, target: QuotaTarget, nowMs: number): QuotaBucket[] {
+  const quota = account.quota;
+  if (!quota || quota.status === "needs_login" || quota.status === "not_eligible") return [];
   const out: QuotaBucket[] = [];
-  for (const group of account.quota.groups) {
+  const seen = new Set<QuotaWindow>();
+  for (const group of quota.groups) {
     if (group.family !== target.family) continue;
+    const earlier = new Set(seen);
     for (const bucket of group.buckets) {
-      if (target.window === undefined || bucket.window === target.window) out.push(bucket);
+      if (bucket.window !== "other" && earlier.has(bucket.window)) continue;
+      seen.add(bucket.window);
+      if (target.window !== undefined && bucket.window !== target.window) continue;
+      if (bucket.resetAtMs === undefined ? !quota.stale : bucket.resetAtMs > nowMs) out.push(bucket);
     }
   }
   return out;
@@ -790,7 +807,7 @@ function accountExhaustedUntil(
   target: QuotaTarget,
   nowMs: number,
 ): { exhausted: false } | { exhausted: true; resetAtMs?: number } {
-  const buckets = bucketsForTarget(account, target).filter(b => bucketRemainingAt(b, nowMs) <= 0);
+  const buckets = currentBuckets(account, target, nowMs).filter(b => normalizeFraction(b.remainingFraction) <= 0);
   if (buckets.length === 0) return { exhausted: false };
   let resetAtMs = buckets[0]!.resetAtMs;
   for (let i = 1; i < buckets.length; i++) {
@@ -802,14 +819,8 @@ function accountExhaustedUntil(
 }
 
 function accountRemaining(account: PoolAccount, target: QuotaTarget, nowMs: number): number | undefined {
-  const buckets = bucketsForTarget(account, target);
-  if (buckets.length === 0) return undefined;
-  let min = bucketRemainingAt(buckets[0]!, nowMs);
-  for (let i = 1; i < buckets.length; i++) {
-    const val = bucketRemainingAt(buckets[i]!, nowMs);
-    if (val < min) min = val;
-  }
-  return min;
+  const fractions = currentBuckets(account, target, nowMs).map(b => normalizeFraction(b.remainingFraction));
+  return fractions.length === 0 ? undefined : fractions.reduce((min, value) => Math.min(min, value));
 }
 
 function selectNormalizedPoolAccount(
@@ -820,12 +831,11 @@ function selectNormalizedPoolAccount(
   if (validateCircuitConfig(circuitConfig)) {
     return errEnvelope("invalid_circuit_config", "circuitConfig or account circuit snapshot is invalid");
   }
-  const candidates = [...request.accounts].sort((a, b) => compareUtf8Bytes(a.id, b.id));
+  // Stored order decides rotation and ties, as in providers/account-pool/selector.ts.
+  const candidates = request.accounts;
   if (candidates.some(a => a.id.length === 0)) return errEnvelope("empty_account_id", "an account id is empty");
-  for (let i = 1; i < candidates.length; i++) {
-    if (candidates[i - 1]!.id === candidates[i]!.id) {
-      return errEnvelope("duplicate_account_id", "two accounts have the same id");
-    }
+  if (new Set(candidates.map(a => a.id)).size !== candidates.length) {
+    return errEnvelope("duplicate_account_id", "two accounts have the same id");
   }
   for (const account of candidates) {
     if (account.cooldownUntilMs !== undefined && !isSafeU64(account.cooldownUntilMs)) {
@@ -837,7 +847,7 @@ function selectNormalizedPoolAccount(
       }
       for (const group of account.quota.groups) {
         for (const bucket of group.buckets) {
-          if ((bucket.resetAtMs !== undefined && !isSafeU64(bucket.resetAtMs)) || !Number.isFinite(bucket.remainingFraction)) {
+          if (bucket.resetAtMs !== undefined && !isSafeU64(bucket.resetAtMs)) {
             return errEnvelope("unsafe_integer", "timestamp exceeds JavaScript MAX_SAFE_INTEGER");
           }
         }
@@ -857,6 +867,8 @@ function selectNormalizedPoolAccount(
   }
   const usable: PoolAccount[] = [];
   const skipped: SkippedAccount[] = [];
+  // With nothing to switch to, readings do not decide: the provider answers for that account itself.
+  const only = filtered.length === 1;
   for (const account of filtered) {
     const cooldown = account.cooldownUntilMs !== undefined && account.cooldownUntilMs > request.nowMs
       ? account.cooldownUntilMs : undefined;
@@ -877,18 +889,20 @@ function selectNormalizedPoolAccount(
       }
     }
     const exhausted = accountExhaustedUntil(account, request.target, request.nowMs);
-    const status = account.quota?.status;
+    const refusal = signInRefusal(account, request.nowMs);
     let reason: SkipReason | undefined;
     if (request.attemptedAccountIds.includes(account.id)) reason = "attempted";
-    else if (status === "needs_login") reason = "needs_login";
-    else if (status === "not_eligible") reason = "not_eligible";
+    else if (refusal !== undefined && !only) reason = refusal;
     else if (circuitState !== "not_blocked") reason = "circuit_open";
-    else if (cooldown !== undefined) reason = "cooldown";
-    else if (exhausted.exhausted) reason = "quota_exhausted";
+    else if (cooldown !== undefined && !only) reason = "cooldown";
+    else if (exhausted.exhausted && !only) reason = "quota_exhausted";
     if (!reason) { usable.push(account); continue; }
     let retryAtMs: number | undefined;
-    if (
-      status !== "needs_login" && status !== "not_eligible"
+    if (only && reason === "circuit_open") {
+      // Only the circuit blocks an only account that was not tried yet, so its other readings do not delay it.
+      retryAtMs = circuitUntil;
+    } else if (
+      refusal === undefined
       && circuitState !== "unknown_eta"
       && !(exhausted.exhausted && exhausted.resetAtMs === undefined)
     ) {
@@ -900,7 +914,7 @@ function selectNormalizedPoolAccount(
     }
     skipped.push({ accountId: account.id, reason, ...(retryAtMs !== undefined ? { retryAtMs } : {}) });
   }
-  const limitReached = new Set(request.attemptedAccountIds).size > request.maxFailovers;
+  const limitReached = filtered.length > 1 && new Set(request.attemptedAccountIds).size > request.maxFailovers;
   const chosen = limitReached ? undefined : chooseCandidate(request, usable);
   if (chosen) return okEnvelope({ accountId: chosen.account.id, reason: chosen.reason, skipped });
   const retries = skipped.map(s => s.retryAtMs).filter((ms): ms is number => ms !== undefined);
@@ -930,17 +944,19 @@ function chooseCandidate(
   usable: PoolAccount[],
 ): { account: PoolAccount; reason: SelectionReason } | undefined {
   if (usable.length === 0) return undefined;
+  const at = (id: string | undefined): number => request.accounts.findIndex(a => a.id === id);
+  /** The first usable account at or after `from` in stored order, wrapping once. */
+  const nextFrom = (from: number): PoolAccount => usable.find(a => at(a.id) >= from) ?? usable[0]!;
   if (request.strategy === "sticky_cache") {
-    const sticky = usable.find(a => a.id === request.stickyAccountId);
-    return sticky ? { account: sticky, reason: "sticky" } : chooseLeastUsed(request, usable);
+    const account = nextFrom(at(request.stickyAccountId));
+    return { account, reason: account.id === request.stickyAccountId ? "sticky" : "next_in_order" };
   }
-  if (request.strategy === "round_robin") {
-    const next = request.lastAccountId === undefined
-      ? usable[0]
-      : (usable.find(a => compareUtf8Bytes(a.id, request.lastAccountId!) > 0) ?? usable[0]);
-    return next ? { account: next, reason: "round_robin" } : undefined;
-  }
-  return request.strategy === "pinned" ? { account: usable[0]!, reason: "pinned" } : chooseLeastUsed(request, usable);
+  if (request.strategy === "pinned") return { account: usable[0]!, reason: "pinned" };
+  // A conversation stays where its session is, except under sticky, where the current account decides.
+  const conversation = usable.find(a => a.id === request.conversationAccountId);
+  if (conversation) return { account: conversation, reason: "conversation" };
+  if (request.strategy === "round_robin") return { account: nextFrom(at(request.lastAccountId) + 1), reason: "round_robin" };
+  return chooseLeastUsed(request, usable);
 }
 
 export function selectPoolAccount(request: PoolSelectionRequest): AbiResponse<PoolSelectionDecision> {
@@ -1506,12 +1522,25 @@ function requireObj(raw: unknown, allowed: ReadonlySet<string>): DecodeResult<Re
   return ke ? { ok: false, error: ke } : decOk(raw);
 }
 
+/** serde_json reads at most this many nested lists and objects. */
+const MAX_JSON_DEPTH = 127;
+
+/** Whether the Rust parser reads a document JSON.parse accepted: no overflowed number, half surrogate pair or deep nesting. */
+function rustCanRead(value: unknown, depth = 1): boolean {
+  if (typeof value === "number") return Number.isFinite(value);
+  if (typeof value === "string") return value.isWellFormed();
+  if (value === null || typeof value !== "object") return true;
+  return depth <= MAX_JSON_DEPTH
+    && Object.entries(value).every(([key, field]) => key.isWellFormed() && rustCanRead(field, depth + 1));
+}
+
 export function dispatchCoreJsonFallback(rawJson: string): string {
   try {
     let parsed: unknown;
     try { parsed = JSON.parse(rawJson); } catch {
       return JSON.stringify(errEnvelope("invalid_json", "invalid JSON input"));
     }
+    if (!rustCanRead(parsed)) return JSON.stringify(errEnvelope("invalid_json", "JSON input the core cannot read"));
     const env = requireObj(parsed, new Set(["op", "payload"]));
     if (!env.ok) return JSON.stringify(errEnvelope(env.error.code, env.error.message));
     const { op, payload } = env.value;

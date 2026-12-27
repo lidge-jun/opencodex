@@ -660,3 +660,26 @@ test("multi-family exhausted badge includes the reset date when the blocking res
   expect(badge?.textContent?.trim()).toMatch(/^Cla full, resets .*Dec.*, \d{2}:\d{2}$/);
   await view.unmount();
 });
+
+test("a full model in the details or named Argon chip never sets a provider badge", async () => {
+  const reports = {
+    "google-antigravity": { quota: { customWindows: [
+      { label: "Gem", percent: 20 }, { label: "Argon", modelId: "gemini-4-argon", percent: 100 },
+      { label: "Cla", scope: "model", percent: 100 },
+    ] } },
+  };
+  const view = await mount(buildQuotaSummary(reports, () => "Antigravity", now), key => en[key], now);
+  const chip = view.chip("Antigravity");
+  expect(chip.textContent).toContain("Model · Argon: 100%");
+  expect(chip.textContent).not.toContain("Cla: 100%");
+  expect(chip.querySelector(".quota-summary-flag")).toBeNull();
+  await act(async () => {
+    chip.dispatchEvent(new testWindow.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }) as unknown as Event);
+  });
+  const popover = view.container.querySelector(".quota-summary-popover")!;
+  expect(popover.querySelector("[data-quota-status]")).toBeNull();
+  const model = [...popover.querySelectorAll("tr")].find(row => row.querySelector("th")?.textContent === "Model · Cla");
+  expect(model?.getAttribute("data-quota-tier")).toBe("exhausted");
+  expect(model?.querySelector(".quota-summary-row-pct")?.textContent).toBe("100%");
+  await view.unmount();
+});

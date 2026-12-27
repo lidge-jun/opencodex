@@ -80,7 +80,8 @@ const CHANGES: [string, string, Json | undefined][] = [
   ["PUT", "/api/disabled-models", { models: ["openai/after"] }],
   ["DELETE", "/api/combos?id=mine", undefined],
   ["PUT", "/api/grok/selection", { excluded: ["openai/after"] }],
-  ["PUT", "/api/codex-auth/pool-strategy", { strategy: "round-robin" }],
+  ["PUT", "/api/pool/settings", { provider: "openai", strategy: "round-robin" }],
+  ["PUT", "/api/pool/settings", { provider: "anthropic", enabled: true }],
   ["PUT", "/api/advisor/settings", { enabled: true }],
   ["PUT", "/api/native-integrations/claude", { enabled: false }],
   ["PUT", "/api/claude-code", { cliFirstParty: false }],
@@ -90,7 +91,6 @@ const CHANGES: [string, string, Json | undefined][] = [
   ["PUT", "/api/native-integrations/claude-desktop", { enabled: false }],
   ["POST", "/api/claude-desktop/apply", { mode: "gateway" }],
   ["PUT", "/api/pool/settings", { provider: "anthropic", enabled: true }],
-  ["PUT", "/api/oauth/accounts/pool", { provider: "anthropic", enabled: true }],
 ];
 test.each(CHANGES)("%s %s on a file from a later build", async (method, path, body) => {
   const live = running(document());
@@ -345,4 +345,25 @@ test("a malformed file is still reported as malformed, not as a newer one", asyn
   writeFileSync(getConfigPath(), "{ not json");
   const [status, answer] = await send(live, "PUT", "/api/native-integrations/codex", { enabled: false });
   expect([status, answer.message]).toEqual([500, expect.stringContaining("malformed")]);
+});
+
+test("a pool edit takes effect beside an unknown field in the same block, which stays in the file", async () => {
+  const known = { enabled: true, strategy: "round-robin" };
+  const provider = { adapter: "openai-responses", baseUrl: "https://api.x.ai/v1", authMode: "oauth" };
+  const withPool = (pool: object) => document({ providers: { ...getDefaultConfig().providers, xai: { ...provider, oauthAccountFailover: pool } } });
+  // The server starts before and after a later build added its field.
+  for (const start of [known, { ...known, futureField: 1 }]) {
+    for (const [change, expected] of [
+      [{ strategy: "fill-first" }, { enabled: true, strategy: "fill-first" }],
+      [{ enabled: true }, known],
+      [{ strategy: null }, { enabled: true }],
+    ] as const) {
+      const live = running(withPool(start));
+      write(withPool({ ...known, futureField: 1 }));
+      expect((await send(live, "PUT", "/api/pool/settings", { provider: "xai", ...change }))[0]).toBe(200);
+      expect((disk().providers as Record<string, Record<string, unknown>>).xai!.oauthAccountFailover).toEqual({ ...expected, futureField: 1 });
+      expect(loadConfig().providers.xai!.oauthAccountFailover).toMatchObject(expected);
+      expect(live.providers.xai!.oauthAccountFailover).toMatchObject(expected);
+    }
+  }
 });

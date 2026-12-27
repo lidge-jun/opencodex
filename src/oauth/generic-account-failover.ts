@@ -16,6 +16,8 @@ import { isBuiltinAnthropicInstanceRow } from "../providers/anthropic-instance";
  * (`oauth/anthropic-routing.ts` owns affinity and a fail-closed local-cli credential rule).
  * Both are excluded by `isGenericFailoverProvider`.
  */
+import { getRequestLogEntries } from "../server/request-log";
+import { MUSE_PROVIDER_ID, retainedMuseLimitsByAccount } from "../providers/quota-unified/muse-observation";
 import { credentialGeneration, getAccountSet } from "./store";
 import { oauthCredentialSiblingsOf, oauthCredentialSlot } from "./credential-siblings";
 import { accountInFlight } from "./kiro-account-load";
@@ -135,7 +137,11 @@ export type KiroSkipReason = "paused" | "needs_reauth" | "suspended" | "cooldown
 
 /** Manually clear all cooldown holds (account-wide and family-scoped) for one generic OAuth account. */
 export function clearGenericAccountCooldown(providerName: string, accountId: string): boolean {
-  const cleared = deleteGenericAccountCooldownEntries(providerName, accountId);
+  // Inspect the log before advancing the clear timestamp. The store must still
+  // clear every matching account and family hold even when the log has a 429.
+  const observed = providerName === MUSE_PROVIDER_ID
+    && retainedMuseLimitsByAccount(getRequestLogEntries(), Date.now(), getAccountSet(providerName), { includeUnavailable: true }).has(accountId);
+  const cleared = deleteGenericAccountCooldownEntries(providerName, accountId) || observed;
   if (cleared) presence.delete(presenceKey(providerName));
   return cleared;
 }

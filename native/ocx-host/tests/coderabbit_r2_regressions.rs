@@ -214,7 +214,7 @@ async fn r2_05_out_of_range_json_number_preserves_terminal_and_usage_on_early_cl
         let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .unwrap();
-        let conn_task = tokio::spawn(async move {
+        let conn_task = common::spawn_fixture(async move {
             let _ = conn.await;
         });
         let req = Request::builder()
@@ -521,7 +521,7 @@ async fn r2_10_deterministic_cancel_and_control_at_synthetic_terminal_send() {
         // `adapter_eof` terminal send to block until the receiver drops or drains.
         let (tx, mut rx) = mpsc::channel(1);
         let turn_guard = state.try_enter_turn().expect("admit turn");
-        let handle = tokio::spawn(run_live_sse_relay(LiveRelayContext {
+        let handle = common::spawn_fixture(run_live_sse_relay(LiveRelayContext {
             state: Arc::clone(&state),
             turn_guard,
             request_id: format!("req_{tag}"),

@@ -8,6 +8,7 @@
  * - Runtime parsing of `GET /api/unified-quotas` (`ocx.unified-quotas/1`)
  * - Projection from legacy `ProviderQuotaReportView` into the unified card model
  */
+import type { QuotaWindowReading } from "../codex-quota-utils";
 import type { Locale } from "../i18n/shared";
 import { OPENAI_PREPAID_PROVIDER_ID, parseOpenAiPrepaidBalance, type OpenAiPrepaidBalance } from "../../../src/providers/quota-unified/openai-prepaid-balance";
 import { formatRemainingTime } from "../intl-formatters";
@@ -303,11 +304,16 @@ export function formatUsdBalance(amount: number, locale: Locale, languageTag = b
   }
 }
 
+/** A family allowance can be model-specific even when the provider supplies no exact ID. */
+export function isModelQuotaWindow(window: Pick<UnifiedQuotaWindowView, "scope" | "modelId">): boolean {
+  return window.scope === "model" || window.modelId !== undefined;
+}
+
 /** Highest utilization percent across provider-wide windows (excludes model-diagnostic rows). */
 export function peakWindowUsedPercent(windows: readonly UnifiedQuotaWindowView[]): number | undefined {
   let peak: number | undefined;
   for (const window of windows) {
-    if (window.modelId !== undefined || window.notInEffect || !isFiniteNumber(window.usedPercent)) continue;
+    if (isModelQuotaWindow(window) || window.notInEffect || !isFiniteNumber(window.usedPercent)) continue;
     if (peak === undefined || window.usedPercent > peak) peak = window.usedPercent;
   }
   return peak;
@@ -515,23 +521,26 @@ export function unifiedProviderFromReport(
         ...(quota.kiroCreditPools?.total ? { creditPair: quota.kiroCreditPools.total } : {}),
       });
     }
-    for (const custom of quota.customWindows ?? []) {
+    const addCustom = (custom: QuotaWindowReading, notInEffect: boolean) => {
+      if (notInEffect && !isModelQuotaWindow(custom) && custom.label === "5h" && isFiniteNumber(quota.fiveHourPercent)) return;
       const used = clampQuotaPercent(custom.percent);
       const resetAt = normalizeResetEpochMs(custom.resetAt);
-      const isModelScoped = "scope" in custom && (custom as { scope?: unknown }).scope === "model";
       windows.push({
-        id: `custom:${custom.modelId ?? ""}:${custom.label}`,
-        kind: isModelScoped ? "model_family" : "custom",
+        id: JSON.stringify([notInEffect ? "display" : "custom", custom.scope, custom.modelId, custom.label]),
+        ...(notInEffect ? { notInEffect: true } : {}),
+        kind: custom.scope === "model" ? "model_family" : "custom",
         label: custom.label,
         ...(custom.displayLabel ? { displayLabel: custom.displayLabel } : {}),
         usedPercent: used,
         remainingPercent: remainingFromUsed(used),
         ...(resetAt !== null ? { resetAt } : {}),
-        ...(isModelScoped ? { scope: "model" as const } : {}),
-        ...(custom.modelId ? { modelId: custom.modelId } : {}),
+        ...(custom.scope === "model" ? { scope: custom.scope } : {}),
+        ...(custom.modelId !== undefined ? { modelId: custom.modelId } : {}),
         ...(isFiniteNumber(custom.weeklyAllowancePercent) ? { weeklyAllowancePercent: custom.weeklyAllowancePercent } : {}),
       });
-    }
+    };
+    for (const custom of quota.customWindows ?? []) addCustom(custom, false);
+    for (const display of quota.displayWindows ?? []) addCustom(display, true);
     for (const unknown of quota.unknownBudgetWindows ?? []) {
       const resetAt = normalizeResetEpochMs(unknown.resetAt);
       windows.push({

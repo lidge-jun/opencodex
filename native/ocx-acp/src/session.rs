@@ -49,7 +49,7 @@ fn spawn_reclaim_ticket(
     reap_opts: ReapOptions,
     mut ticket: ReclaimTicket,
 ) -> tokio::task::JoinHandle<ReclaimResult> {
-    tokio::spawn(async move {
+    let reclaim = async move {
         let pid = ticket.live.child.pid();
         drop(ticket.live.stdout_monitor.take());
         let was_alive = !ticket.live.child.has_leader_exited();
@@ -74,7 +74,13 @@ fn spawn_reclaim_ticket(
             post_reap_stderr,
             is_incoming: ticket.is_incoming,
         }
-    })
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "The pool tracks the ticket until the returned task completes reclaim"
+    )]
+    let handle = tokio::spawn(reclaim);
+    handle
 }
 
 /// Runtime managing version cache, keyed session pool, and clean process-group shutdown.
@@ -139,6 +145,10 @@ impl AcpRuntime {
     pub async fn shutdown(&self) {
         let sessions = self.pool.lock().await.drain_all();
         let reap_opts = self.config.reap_options();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Shutdown joins retirement even if the caller can cancel its wait"
+        )]
         let _ = tokio::spawn(retire_kept_sessions(sessions, reap_opts)).await;
     }
 
@@ -357,6 +367,10 @@ impl AcpRuntime {
             };
             let (retired_entries, tickets) = self.pool.lock().await.keep(owner, &end_key, entry);
             let reap_opts = self.config.reap_options();
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "The turn joins retirement alongside its reclaim tickets"
+            )]
             let retire_handle = tokio::spawn(retire_kept_sessions(retired_entries, reap_opts));
             let ticket_handles: Vec<_> = tickets
                 .into_iter()

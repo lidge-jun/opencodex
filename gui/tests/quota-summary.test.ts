@@ -480,9 +480,12 @@ describe("quota summary", () => {
     ], now);
 
     const [oauth, acp] = buildQuotaSummary(reports, name, now);
-    expect(oauth!.severity).toBe("critical");
-    expect(oauth!.tier).toBe("exhausted");
-    expect(oauth!.headline.label).toBe("Argon");
+    // The named Argon chip reports the family limit independently of shared usage.
+    expect(oauth!.severity).toBe("normal");
+    expect(oauth!.tier).toBe("normal");
+    expect(oauth!.headline.label).toBe("Cla");
+    expect(oauth!.headline.percent).toBe(24);
+    expect(oauth!.chipWindows?.find(w => w.label === "Argon")?.tier).toBe("exhausted");
     expect(oauth!.chipWindows?.map(w => [w.label, w.percent, w.severity])).toEqual([
       ["Gem", 12, "normal"],
       ["Cla", 24, "normal"],

@@ -1,10 +1,15 @@
+import { readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { isMissingPathError } from "../config/atomic-write";
+import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
 import { type IntegrationIO, type IntegrationTransaction, type ReadResult, type StatKind } from "./config-io";
 import type { IntegrationStateStore } from "./store";
-import { fingerprint, type OwnershipRecord } from "./ownership";
-import type { JournalEntry } from "./journal";
+import type { OwnershipRecord } from "./ownership";
+import { MAX_PENDING_BYTES, pendingOperationKey, type JournalEntry } from "./journal";
 import { parseClineTransaction } from "./cline-transaction";
 import { decodeClinePair, encodeClinePair, type ClineRawPair } from "./cline-document";
+
+const CLINE_MARKER_NAME = /^cline-pending-([a-f0-9]{16})\.json$/;
 
 /** Per-file atomic replacement with durable pair recovery, not simultaneous two-file visibility. */
 export class ClineTransactionError extends Error {
@@ -19,7 +24,40 @@ function sameRecord(a: unknown, b: unknown): boolean {
 }
 
 export function clinePendingPath(store: IntegrationStateStore, configPath: string): string {
-  return join(store.root, `cline-pending-${fingerprint(resolve(configPath))}.json`);
+  return join(store.root, `cline-pending-${pendingOperationKey(configPath)}.json`);
+}
+
+/** An unfinished two-file change of any Cline configuration, the current one or an earlier one. */
+export interface ClineMarker {
+  path: string;
+  /** `pendingOperationKey` of the settings file. */
+  key: string;
+  /** Null when the marker cannot be read or names another file than its own name does. */
+  configPath: string | null;
+}
+
+/** Every marker in the store. The configured Cline path can have changed since one was written. */
+export function listClineMarkers(store: IntegrationStateStore): ClineMarker[] {
+  let names: string[];
+  try { names = readdirSync(store.root); }
+  catch (error) {
+    if (isMissingPathError(error)) return [];
+    throw error;
+  }
+  return names.sort().flatMap(name => {
+    const key = CLINE_MARKER_NAME.exec(name)?.[1];
+    if (key === undefined) return [];
+    const path = join(store.root, name);
+    let configPath: string | null = null;
+    try {
+      const named: unknown = JSON.parse(readBoundedRegularFileSync(path, MAX_PENDING_BYTES).toString("utf8"))?.entry?.configPath;
+      if (typeof named === "string" && pendingOperationKey(named) === key) configPath = named;
+    } catch (error) {
+      // Its own writer finished it since the directory was read.
+      if (isMissingPathError(error)) return [];
+    }
+    return [{ path, key, configPath }];
+  });
 }
 
 /** Snapshot/ownership remain in the existing store. Only the filesystem projection changes. */

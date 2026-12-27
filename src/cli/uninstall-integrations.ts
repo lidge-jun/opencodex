@@ -4,6 +4,7 @@ import { guardAsideProfileIO, listAsideProfiles } from "../clients/aside-profile
 import { loadConfig } from "../config";
 import { listAsideProfileStores } from "../integrations/aside-profile-context";
 import { hermesProfileBoundary, listHermesProfileStores } from "../integrations/hermes-profiles";
+import { recoverInterruptedIntegrations } from "../integrations/interrupted";
 import { isIntegrationClientId, type IntegrationClientId } from "../integrations/registry";
 import { createIntegrationStateStore, type IntegrationStateStore } from "../integrations/store";
 import { disableIntegrationCoordinated, type CoordinatedIntegrationOptions, type WriteOutcome } from "../integrations/writer";
@@ -40,6 +41,13 @@ export async function cleanupOwnedIntegrationsBeforeUninstall(
   deps: UninstallIntegrationCleanupDeps = defaults,
 ): Promise<UninstallIntegrationCleanupResult> {
   const store = deps.createStore();
+  // A change that died before it recorded its ownership left a block the records below do not name.
+  const [unsettled] = await recoverInterruptedIntegrations({
+    config: deps.loadConfig, store, ...(deps.env ? { env: deps.env } : {}), ...(deps.home ? { home: deps.home } : {}),
+  });
+  if (unsettled) {
+    throw new Error(`integration cleanup refused for ${unsettled.client}: an interrupted change could not be settled: ${unsettled.reason}`);
+  }
   const records = store.readRecordsStrict();
   const rawIds = Object.keys(records);
   for (const id of rawIds) {

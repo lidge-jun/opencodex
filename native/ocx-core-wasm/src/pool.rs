@@ -1,7 +1,8 @@
 //! Pure multi-account pool selection with integrated circuit-breaker preflight.
 //!
-//! No I/O, clock, or randomness: callers pass `now_ms` and state. Account ordering and
-//! tie-breaking use UTF-8 byte order on `account.id`, never input order.
+//! No I/O, clock, or randomness: callers pass `now_ms` and state. The answers match the live TypeScript
+//! selector in `src/providers/account-pool/selector.ts`, which is authoritative. In particular, accounts
+//! keep the order the caller stores them in, and that order decides rotation and ties.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -14,18 +15,26 @@ use crate::circuit_breaker::{
 };
 use crate::quota::{
     MAX_SAFE_JS_INTEGER, ModelFamily, QuotaStatus, QuotaWindow, UnifiedAccountQuota,
+    normalize_fraction,
 };
 
-/// Accounts one turn may fail over to after HTTP 429 answers by default.
-pub const DEFAULT_MAX_FAILOVERS: u32 = 2;
+/// Accounts one turn may move on to after its first one by default: six in total.
+pub const DEFAULT_MAX_FAILOVERS: u32 = 5;
+/// A signed-out or ineligible answer is trusted this long, so a new sign-in is noticed without a refresh.
+pub const SIGN_IN_VERDICT_TTL_MS: u64 = 5 * 60_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SelectionStrategy {
+    /// Stay on `sticky_account_id`, which keeps its prompt cache. When it is unusable, take the next
+    /// account in stored order.
     #[default]
     StickyCache,
+    /// The next account in stored order after `last_account_id`.
     RoundRobin,
+    /// The account with the most quota left. Accounts without a reading come last.
     LeastUsed,
+    /// `pinned_account_id` only.
     Pinned,
 }
 
@@ -63,6 +72,9 @@ pub struct PoolSelectionRequest {
     pub last_account_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_account_id: Option<String>,
+    /// The account that already holds this conversation. Round-robin and least-used stay on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_account_id: Option<String>,
     #[serde(default)]
     pub attempted_account_ids: Vec<String>,
     #[serde(default = "default_max_failovers")]
@@ -79,6 +91,10 @@ fn default_max_failovers() -> u32 {
 #[serde(rename_all = "snake_case")]
 pub enum SelectionReason {
     Sticky,
+    /// The sticky account was unusable or unknown, so the next one in stored order was taken.
+    NextInOrder,
+    /// The account that already holds the conversation was kept.
+    Conversation,
     RoundRobin,
     LeastUsed,
     Pinned,
@@ -157,12 +173,15 @@ pub fn select_account(
         .map_err(|_| PoolRequestError::InvalidCircuitConfig)?;
 
     let mut candidates: Vec<&PoolAccount> = request.accounts.iter().collect();
-    candidates.sort_by(|a, b| a.id.as_bytes().cmp(b.id.as_bytes()));
 
     if candidates.iter().any(|account| account.id.is_empty()) {
         return Err(PoolRequestError::EmptyAccountId);
     }
-    if candidates.windows(2).any(|pair| pair[0].id == pair[1].id) {
+    let ids: BTreeSet<&str> = candidates
+        .iter()
+        .map(|account| account.id.as_str())
+        .collect();
+    if ids.len() != candidates.len() {
         return Err(PoolRequestError::DuplicateAccountId);
     }
     for account in &candidates {
@@ -201,8 +220,11 @@ pub fn select_account(
 
     let mut usable = Vec::new();
     let mut skipped = Vec::new();
+    // With nothing to switch to, readings do not decide: the provider answers for that account itself.
+    let only = candidates.len() == 1;
+    let can_switch = candidates.len() > 1;
     for account in candidates {
-        match preflight(account, request, &circuit_config)? {
+        match preflight(account, request, &circuit_config, only)? {
             Some(skip) => skipped.push(skip),
             None => usable.push(account),
         }
@@ -213,7 +235,7 @@ pub fn select_account(
         .iter()
         .map(String::as_str)
         .collect();
-    let limit_reached = attempts.len() as u64 > u64::from(request.max_failovers);
+    let limit_reached = can_switch && attempts.len() as u64 > u64::from(request.max_failovers);
     let choice = if limit_reached {
         None
     } else {
@@ -298,34 +320,37 @@ fn preflight(
     account: &PoolAccount,
     request: &PoolSelectionRequest,
     circuit_config: &CircuitBreakerConfig,
+    only: bool,
 ) -> Result<Option<SkippedAccount>, PoolRequestError> {
     let cooldown = account
         .cooldown_until_ms
         .filter(|until| *until > request.now_ms);
     let circuit_block = check_circuit_block(account, circuit_config, request.now_ms)?;
     let exhausted = exhausted_until(account, request);
-    let status = account.quota.as_ref().map(|quota| quota.status);
+    let refusal = sign_in_refusal(account, request.now_ms);
 
     let reason = if request.attempted_account_ids.contains(&account.id) {
         SkipReason::Attempted
-    } else if status == Some(QuotaStatus::NeedsLogin) {
-        SkipReason::NeedsLogin
-    } else if status == Some(QuotaStatus::NotEligible) {
-        SkipReason::NotEligible
+    } else if let Some(refusal) = refusal.filter(|_| !only) {
+        refusal
     } else if !matches!(circuit_block, CircuitBlock::NotBlocked) {
         SkipReason::CircuitOpen
-    } else if cooldown.is_some() {
+    } else if cooldown.is_some() && !only {
         SkipReason::Cooldown
-    } else if exhausted.is_some() {
+    } else if exhausted.is_some() && !only {
         SkipReason::QuotaExhausted
     } else {
         return Ok(None);
     };
 
-    let retry_at_ms = match (status, circuit_block, exhausted) {
-        (Some(QuotaStatus::NeedsLogin | QuotaStatus::NotEligible), _, _)
-        | (_, CircuitBlock::UnknownEta, _)
-        | (_, _, Some(None)) => None,
+    // Only the circuit blocks an only account that was not tried yet, so its other readings do not delay it.
+    let (refusal, cooldown, exhausted) = if only && reason == SkipReason::CircuitOpen {
+        (None, None, None)
+    } else {
+        (refusal, cooldown, exhausted)
+    };
+    let retry_at_ms = match (refusal, circuit_block, exhausted) {
+        (Some(_), _, _) | (_, CircuitBlock::UnknownEta, _) | (_, _, Some(None)) => None,
         (_, CircuitBlock::OpenUntil(until), Some(Some(reset))) => {
             Some(cooldown.map_or(until.max(reset), |cd| cd.max(until).max(reset)))
         }
@@ -345,50 +370,78 @@ fn preflight(
     }))
 }
 
+/// Why the account cannot serve until a person acts, while that answer is recent enough to trust.
+fn sign_in_refusal(account: &PoolAccount, now_ms: u64) -> Option<SkipReason> {
+    let quota = account.quota.as_ref()?;
+    let refusal = match quota.status {
+        QuotaStatus::NeedsLogin => SkipReason::NeedsLogin,
+        QuotaStatus::NotEligible => SkipReason::NotEligible,
+        QuotaStatus::Ok | QuotaStatus::Unavailable | QuotaStatus::Error => return None,
+    };
+    (now_ms.saturating_sub(quota.checked_at_ms) < SIGN_IN_VERDICT_TTL_MS).then_some(refusal)
+}
+
 fn exhausted_until(account: &PoolAccount, request: &PoolSelectionRequest) -> Option<Option<u64>> {
-    let quota = answered_quota(account)?;
-    quota
-        .buckets_for(request.target.family, request.target.window)
-        .filter(|bucket| bucket.remaining_at(request.now_ms) <= 0.0)
+    quota_reading(account)?
+        .current_buckets(request.target.family, request.target.window, request.now_ms)
+        .filter(|bucket| normalize_fraction(bucket.remaining_fraction) <= 0.0)
         .map(|bucket| bucket.reset_at_ms)
         .reduce(|a, b| a.zip(b).map(|(a, b)| a.max(b)))
 }
 
 fn remaining(account: &PoolAccount, request: &PoolSelectionRequest) -> Option<f64> {
-    answered_quota(account)?
-        .buckets_for(request.target.family, request.target.window)
-        .map(|bucket| bucket.remaining_at(request.now_ms))
+    quota_reading(account)?
+        .current_buckets(request.target.family, request.target.window, request.now_ms)
+        .map(|bucket| normalize_fraction(bucket.remaining_fraction))
         .min_by(f64::total_cmp)
 }
 
-fn answered_quota(account: &PoolAccount) -> Option<&UnifiedAccountQuota> {
-    account
-        .quota
-        .as_ref()
-        .filter(|quota| quota.status == QuotaStatus::Ok)
+/// The account's quota unless it is a sign-in answer, which says nothing about the windows.
+fn quota_reading(account: &PoolAccount) -> Option<&UnifiedAccountQuota> {
+    account.quota.as_ref().filter(|quota| {
+        !matches!(
+            quota.status,
+            QuotaStatus::NeedsLogin | QuotaStatus::NotEligible
+        )
+    })
 }
 
 fn choose<'a>(
     request: &PoolSelectionRequest,
     usable: &[&'a PoolAccount],
 ) -> Option<(&'a PoolAccount, SelectionReason)> {
-    match request.strategy {
-        SelectionStrategy::StickyCache => usable
+    let is = |account: &PoolAccount, id: &Option<String>| Some(&account.id) == id.as_ref();
+    let position = |id: &Option<String>| request.accounts.iter().position(|a| is(a, id));
+    // The first usable account at or after `from` in stored order, wrapping once.
+    let next_from = |from: usize| {
+        request.accounts[from..]
             .iter()
-            .find(|account| Some(&account.id) == request.sticky_account_id.as_ref())
-            .map(|account| (*account, SelectionReason::Sticky))
-            .or_else(|| least_used(request, usable)),
-        SelectionStrategy::RoundRobin => usable
-            .iter()
-            .find(|account| {
-                request
-                    .last_account_id
-                    .as_deref()
-                    .is_none_or(|last| account.id.as_bytes() > last.as_bytes())
-            })
+            .find_map(|stored| usable.iter().find(|account| account.id == stored.id))
             .or_else(|| usable.first())
-            .map(|account| (*account, SelectionReason::RoundRobin)),
-        SelectionStrategy::LeastUsed => least_used(request, usable),
+            .copied()
+    };
+    let conversation = || {
+        let kept = usable
+            .iter()
+            .find(|a| is(a, &request.conversation_account_id))?;
+        Some((*kept, SelectionReason::Conversation))
+    };
+    match request.strategy {
+        // The current account decides here, wherever the conversation started.
+        SelectionStrategy::StickyCache => {
+            let account = next_from(position(&request.sticky_account_id).unwrap_or(0))?;
+            let reason = if is(account, &request.sticky_account_id) {
+                SelectionReason::Sticky
+            } else {
+                SelectionReason::NextInOrder
+            };
+            Some((account, reason))
+        }
+        SelectionStrategy::RoundRobin => conversation().or_else(|| {
+            let from = position(&request.last_account_id).map_or(0, |last| last + 1);
+            next_from(from).map(|account| (account, SelectionReason::RoundRobin))
+        }),
+        SelectionStrategy::LeastUsed => conversation().or_else(|| least_used(request, usable)),
         SelectionStrategy::Pinned => usable
             .first()
             .map(|account| (*account, SelectionReason::Pinned)),

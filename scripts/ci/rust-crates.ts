@@ -13,6 +13,7 @@
  */
 import { appendFileSync, readFileSync } from "node:fs";
 import { posix } from "node:path";
+import { checkPortPolicy, PORT_INPUTS } from "./rust-port-policy";
 import { withoutGitRepositoryEnv } from "../git-repository-env";
 
 /** ci.yml's remote-helper job checks these two. */
@@ -31,6 +32,8 @@ export const CHECKED_WITH_FAMILY: readonly string[] = ["native/ocx-child", "nati
 export const EXTRA_INPUTS: Readonly<Record<string, readonly string[]>> = {
   // native/ocx-acp/tests/common/mod.rs starts tests/fixtures/agy-acp/fake-agy.ts with Bun.
   "native/ocx-acp": ["tests/fixtures/agy-acp/", ".github/actions/setup-project-bun/"],
+  // native/ocx-core-wasm/tests/shared_vectors.rs reads the answers it shares with the Bun suite.
+  "native/ocx-core-wasm": ["native/ocx-e2e/vectors/"],
 };
 /** A change to the check itself selects every crate. */
 export const CHECK_INPUTS: readonly string[] = [
@@ -94,7 +97,7 @@ export function crateInputs(crate: Crate, crates: readonly Crate[]): string[] {
 /** The crates this workflow checks that a change reaches, or all of them when changed is null. */
 export function selectCrates(crates: readonly Crate[], changed: readonly string[] | null): string[] {
   const checked = crates.filter(crate => !CHECKED_BY_CI_YML.includes(crate.dir));
-  if (changed === null) return checked.map(crate => crate.dir);
+  if (changed === null || changed.some(path => PORT_INPUTS.includes(path))) return crates.map(crate => crate.dir);
   const every = changed.some(path => CHECK_INPUTS.includes(path));
   const withFamily = changed.some(path => path.startsWith(FAMILY_ROOT + "/")) ? CHECKED_WITH_FAMILY : [];
   return crates.filter(crate => withFamily.includes(crate.dir)
@@ -139,7 +142,10 @@ if (import.meta.main) {
     console.error("usage: rust-crates.ts --all | --base <commit>");
     process.exit(2);
   }
-  const crates = discoverCrates(git(["ls-files", "-z", "--", "native"]), path => readFileSync(path, "utf8"));
+  const paths = git(["ls-files", "-z", "--", "native"]);
+  const read = (path: string) => readFileSync(path, "utf8");
+  const crates = discoverCrates(paths, read);
+  checkPortPolicy(paths, crates.map(crate => crate.dir).filter(dir => !within(dir, FAMILY_ROOT)), read);
   // Without rename detection a file moved out of a crate still counts as a change to that crate.
   const changed = mode === "--all" ? null : git(["diff", "--name-only", "--no-renames", "-z", base!, "HEAD", "--"]);
   const selected = selectCrates(crates, changed);

@@ -8,6 +8,8 @@ import { rollbackReview } from "./update-review-rollback";
 import { signedSupplyReview } from "./update-review-signed-supply";
 
 const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
+  ["bin/ocx.mjs:runPackageManagerSelfUpdate:probeHomeDowngrade(probeSpawnSync, resolveBun({ allowInstall: false, allowMissing: true })?.path, join(here, \"..\", \"src\", \"update\", \"home-downgrade-probe-entry.ts\"), String(current), latest, updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? \"\", opencodexHome: configDir() }))", "read-only: bounded Home downgrade guard probe before a plain update stops or installs anything"],
+  ["src/update/home-downgrade-probe-entry.ts:<module>:import.meta.main", "direct probe entry detection only"],
   ["src/update/update-failure-guidance.mjs:knownPackageSpec:PACKAGE_SPEC.exec", "read-only: RegExp.exec on a constant pattern splits a package name from its version; it starts no process"],
   ["src/update/config-preflight.ts:<module>:import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from \"node:fs\";", "read-only config preflight: open with O_RDONLY | O_NONBLOCK, inspect and read the fd, then close it"],
   ["src/update/config-preflight.ts:runConfigPreflight:openSync", "read-only config preflight default opener; called with O_RDONLY | O_NONBLOCK"],

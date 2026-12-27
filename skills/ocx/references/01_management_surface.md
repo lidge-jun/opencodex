@@ -27,7 +27,7 @@ These answer in the CLI head and never reach the proxy, so they work with nothin
 |---|---|
 | [lifecycle](01_surface_lifecycle.md) | 22 |
 | [providers-models](01_surface_providers-models.md) | 62 |
-| [accounts](01_surface_accounts.md) | 46 |
+| [accounts](01_surface_accounts.md) | 50 |
 | [agents-routing](01_surface_agents-routing.md) | 82 |
 | [integrations](01_surface_integrations.md) | 50 |
 | [observe-system](01_surface_observe-system.md) | 103 |
@@ -335,6 +335,10 @@ Original invocation order. These headings preserve links to the previous single-
 
 [State-changing task](01_surface_accounts.md#ocx-account-login)
 
+### `ocx account low-quota-events`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-low-quota-events)
+
 ### `ocx account history`
 
 [Read-oriented task](01_surface_accounts.md#ocx-account-history)
@@ -350,6 +354,26 @@ Original invocation order. These headings preserve links to the previous single-
 ### `ocx account agy`
 
 [State-changing task](01_surface_accounts.md#ocx-account-agy)
+
+### `ocx account agy status`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-agy-status)
+
+### `ocx account agy list`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-agy-list)
+
+### `ocx account quota`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-quota)
+
+### `ocx account diagnostics`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-diagnostics)
+
+### `ocx account failover`
+
+[State-changing task](01_surface_accounts.md#ocx-account-failover)
 
 ### `ocx account import-orca`
 
@@ -374,14 +398,6 @@ Original invocation order. These headings preserve links to the previous single-
 ### `ocx account pause-exhausted`
 
 [State-changing task](01_surface_accounts.md#ocx-account-pause-exhausted)
-
-### `ocx account strategy`
-
-[State-changing task](01_surface_accounts.md#ocx-account-strategy)
-
-### `ocx account sticky`
-
-[State-changing task](01_surface_accounts.md#ocx-account-sticky)
 
 ### `ocx account routes`
 
@@ -1821,6 +1837,6 @@ Original invocation order. These headings preserve links to the previous single-
 
 ## Counts
 
-- declared capabilities: 443
-- of those, state-changing: 275
+- declared capabilities: 447
+- of those, state-changing: 274
 - head-resolved invocations: 2

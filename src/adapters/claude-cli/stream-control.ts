@@ -463,8 +463,9 @@ export function observeClaudeDiagnosticsFrame(
     const info = asRecord(message.rate_limit_info);
     if (info) {
       const status = asString(info.status);
-      const overageStatus = asString(info.overageStatus) ?? asString(info.overage_status);
-      if (status === "rejected" || overageStatus === "rejected") {
+      // Only `status === "rejected"` indicates a rate-limit rejection; `overageStatus: "rejected"`
+      // alongside `status: "allowed"` merely means paid overage is disabled on a healthy account.
+      if (status === "rejected") {
         state.rateLimitRejected = true;
         const primaryReset = parseEpochOrIsoMs(info.resetsAt ?? info.resets_at);
         const overageReset = parseEpochOrIsoMs(info.overageResetsAt ?? info.overage_resets_at);

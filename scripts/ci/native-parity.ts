@@ -2,13 +2,15 @@
 /**
  * Run the native/ocx-e2e harness and decide whether it proved anything.
  *
- * Usage: bun scripts/ci/native-parity.ts --rust-bin <path to the ocx-host built from this commit>
+ * Usage: bun scripts/ci/native-parity.ts --rust-bin <path to the ocx-host built from this commit> [--allow-open-egress]
  *
  * The harness compares the TypeScript proxy with itself and with the Rust host against a scripted loopback
  * upstream. Its exit code alone is not enough: it accepts a subset of the scenarios, and it writes no row
  * when an engine does not start. So this script reads the rows and requires a pass for each scenario and
  * the rejection of each negative control. Every part runs after an earlier one failed, and nothing is
- * repeated. .github/workflows/rust-crates.yml runs it, and it works the same way on a developer machine.
+ * repeated. .github/workflows/rust-crates.yml runs it, and it works the same way on a developer machine with
+ * Linux. The harness blocks the public network with a Linux network namespace and refuses to run without one.
+ * --allow-open-egress accepts that for this run, for example on macOS. CI does not use it.
  */
 import { randomUUID } from "node:crypto";
 import { appendFileSync, closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
@@ -129,7 +131,7 @@ async function controls(): Promise<Checked> {
   }
 }
 
-async function main(rustBin: string): Promise<boolean> {
+async function main(rustBin: string, openEgress: string[]): Promise<boolean> {
   const head = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: root, env: withoutGitRepositoryEnv(process.env) });
   const sha = head.success ? head.stdout.toString().trim() : "";
   const directory = mkdtempSync(join(tmpdir(), "ocx-native-parity-"));
@@ -137,7 +139,7 @@ async function main(rustBin: string): Promise<boolean> {
   const fail = (part: string, found: readonly string[]) => problems.push(...found.map(problem => part + ": " + problem));
   const compare = (part: string, run: string, rust: Expected["rust"], ...args: string[]): Checked["states"] => {
     const file = join(directory, run + ".jsonl");
-    const code = harness(directory, 240, "verifier/run-m1.ts", "--engine-a", "ts", ...args, "--run-id", run, "--out-jsonl", file);
+    const code = harness(directory, 240, "verifier/run-m1.ts", "--engine-a", "ts", ...args, "--run-id", run, "--out-jsonl", file, ...openEgress);
     let jsonl: string | null = null;
     try { jsonl = readFileSync(file, "utf8"); } catch { /* No file means no rows, and each scenario is reported as NOT_RUN. */ }
     const checked = checkComparison(jsonl, { run, sha, rust });
@@ -146,8 +148,8 @@ async function main(rustBin: string): Promise<boolean> {
     return checked.states;
   };
   try {
-    const selfChecks = ([["upstream", 60], ["verifier", 240]] as const).map(([name, limit]) => {
-      const passed = harness(directory, limit, name + "/self-check.ts") === 0;
+    const selfChecks = ([["upstream", 60, []], ["verifier", 240, openEgress]] as const).map(([name, limit, args]) => {
+      const passed = harness(directory, limit, name + "/self-check.ts", ...args) === 0;
       if (!passed) fail(name + " self-check", ["failed"]);
       return [name + " self-check", passed ? "PASS" : "FAIL"];
     });
@@ -174,10 +176,10 @@ async function main(rustBin: string): Promise<boolean> {
 }
 
 if (import.meta.main) {
-  const [flag, rustBin, ...rest] = process.argv.slice(2);
-  if (flag !== "--rust-bin" || !rustBin || rest.length) {
-    console.error("usage: native-parity.ts --rust-bin <path>");
+  const [flag, rustBin, ...openEgress] = process.argv.slice(2);
+  if (flag !== "--rust-bin" || !rustBin || openEgress.length > 1 || (openEgress[0] ?? "--allow-open-egress") !== "--allow-open-egress") {
+    console.error("usage: native-parity.ts --rust-bin <path> [--allow-open-egress]");
     process.exit(2);
   }
-  process.exit(await main(rustBin) ? 0 : 1);
+  process.exit(await main(rustBin, openEgress) ? 0 : 1);
 }

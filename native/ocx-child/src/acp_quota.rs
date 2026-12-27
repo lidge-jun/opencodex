@@ -100,25 +100,25 @@ impl AcpQuotaConfig {
     }
 
     pub fn enabled_from_process_env() -> bool {
-        let val = std::env::var(ENV_ACP_QUOTA_REPORT).ok();
+        let val = crate::config::var(ENV_ACP_QUOTA_REPORT).ok();
         Self::enabled_from_env_value(val.as_deref())
     }
 
     pub fn from_env(opencodex_home: PathBuf) -> Self {
         let enabled = Self::enabled_from_process_env();
-        let binary = std::env::var(ENV_ACP_BINARY)
+        let binary = crate::config::var(ENV_ACP_BINARY)
             .ok()
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("agy"));
-        let ttl = std::env::var(ENV_ACP_QUOTA_TTL_SECS)
+        let ttl = crate::config::var(ENV_ACP_QUOTA_TTL_SECS)
             .ok()
             .and_then(|s| s.trim().parse::<u64>().ok())
             .map(Duration::from_secs)
             .map(|d| d.clamp(MIN_QUOTA_TTL, MAX_QUOTA_TTL))
             .unwrap_or(DEFAULT_QUOTA_TTL);
-        let timeout = std::env::var(ENV_ACP_QUOTA_TIMEOUT_MS)
+        let timeout = crate::config::var(ENV_ACP_QUOTA_TIMEOUT_MS)
             .ok()
             .and_then(|s| s.trim().parse::<u64>().ok())
             .map(Duration::from_millis)

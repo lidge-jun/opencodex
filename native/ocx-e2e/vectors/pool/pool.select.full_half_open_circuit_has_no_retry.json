@@ -1,0 +1,55 @@
+{
+  "v": 1,
+  "id": "pool.select.full_half_open_circuit_has_no_retry",
+  "kernel": "pool.select_account",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/providers/account-pool/selector.ts#selectPoolAccount"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "target": {
+      "family": "gemini"
+    },
+    "strategy": "sticky_cache",
+    "accounts": [
+      {
+        "id": "a",
+        "circuit": {
+          "state": "half_open",
+          "generation": 3,
+          "halfOpenInFlight": 1
+        }
+      },
+      {
+        "id": "b",
+        "circuit": {
+          "state": "half_open",
+          "generation": 3,
+          "halfOpenInFlight": 1
+        }
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "accountId": null,
+      "reason": "no_usable_account",
+      "skipped": [
+        {
+          "accountId": "a",
+          "reason": "circuit_open"
+        },
+        {
+          "accountId": "b",
+          "reason": "circuit_open"
+        }
+      ]
+    }
+  }
+}

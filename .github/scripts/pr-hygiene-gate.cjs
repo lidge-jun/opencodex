@@ -11,7 +11,7 @@ const {
   parseApprovalRecord,
   reconcileHeadBoundApprovals,
 } = require("./pr-hygiene.cjs");
-const { authorHasPushPermission } = require("./pr-quality.cjs");
+const { authorHasPushPermission, isChangedFileListTruncated } = require("./pr-quality.cjs");
 const { resolveReferencedAuthors } = require("./pr-referenced-authors.cjs");
 const {
   HYGIENE_MARKER,
@@ -158,6 +158,7 @@ async function runHygieneGate({ github, core, context }) {
 
   const failures = collectDeterministicHygieneFailures({
     files,
+    filesTruncated: isChangedFileListTruncated(pr.changed_files, files.length, filesAtHead),
     labels: [...labels],
     authorHasPushPermission:
       !permissionLookupFailed &&

@@ -39,7 +39,7 @@ const MAX_WATERMARKS: usize = 1_024;
 pub fn gate_open() -> bool {
     #[cfg(feature = "link-ws-test-gate")]
     {
-        std::env::var("OCX_CHILD_TEST_LINK_WS_READY").as_deref() == Ok("1")
+        crate::config::var("OCX_CHILD_TEST_LINK_WS_READY").as_deref() == Ok("1")
     }
     #[cfg(not(feature = "link-ws-test-gate"))]
     {

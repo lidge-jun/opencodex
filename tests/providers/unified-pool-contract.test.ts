@@ -12,7 +12,7 @@ import {
   rotateGenericOAuthAccountOn429,
 } from "../../src/oauth/generic-account-failover";
 import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
-import { getAccountSet, saveCredential, setActiveAccount } from "../../src/oauth/store";
+import { getAccountSet, markAccountNeedsReauth, saveCredential, setActiveAccount } from "../../src/oauth/store";
 import {
   aggregateProviderCircuitState,
   deriveAccountCircuitState,
@@ -201,6 +201,29 @@ describe("Unified multi-account pool contract", () => {
     }
   });
 
+  test.each([["xai", "open"], ["google-antigravity", "half-open"]])("reauth does not hide a %s circuit hold", async (provider, expected) => {
+    const cfg = provider === "xai" ? OAUTH_PROVIDER : { ...OAUTH_PROVIDER, adapter: "google", baseUrl: "https://daily-cloudcode-pa.googleapis.com" };
+    saveConfig({ port: 0, hostname: "127.0.0.1", defaultProvider: provider, providers: {
+      [provider]: { ...cfg, oauthAccountFailover: { enabled: true, strategy: "round-robin" } },
+    } } as OcxConfig);
+    for (const id of ["one", "two"]) await saveCredential(provider, {
+      access: id, refresh: id, expires: Date.now() + 3_600_000, accountId: id,
+    } as never, { addAccount: true });
+    const [a, b] = getAccountSet(provider)!.accounts.map(row => row.id) as [string, string];
+    await setActiveAccount(provider, a);
+    expect(rotateGenericOAuthAccountOn429(loadConfig(), provider, a, "120", Date.now(),
+      provider === "xai" ? undefined : "gemini-3.8-flash")).toBe(b);
+    await markAccountNeedsReauth(provider, a, true);
+    const server = startServer(0);
+    try {
+      const response = await fetch(new URL("/api/oauth/accounts?provider=" + provider, server.url),
+        { headers: { "X-OpenCodex-Pool-Circuits": "1" } });
+      const { accounts, pool } = await response.json() as { accounts: Array<{ id: string }>; pool: unknown };
+      expect(pool).toEqual({ provider, kind: "generic", circuitState: "closed", accountCircuitStates: { [b]: "closed" } });
+      expect(accounts.find(row => row.id === a)).toMatchObject({ circuitState: expected, health: { status: "reauth_required" } });
+    } finally { await server.stop(true); }
+  });
+
   test("POST /api/oauth/accounts/clear-cooldown clears Generic OAuth cooldowns and updates circuitState", async () => {
     saveConfig({
       port: 0,
@@ -226,9 +249,14 @@ describe("Unified multi-account pool contract", () => {
       expect(before.circuitState).toBe("half-open");
       expect(before.accountCircuitStates).toEqual({ [a]: "open", [b]: "closed" });
 
-      const accountsBefore = await (await fetch(new URL("/api/oauth/accounts?provider=xai", server.url))).json() as {
+      const rosterUrl = new URL("/api/oauth/accounts?provider=xai", server.url);
+      const opted = await fetch(rosterUrl, { headers: { "X-OpenCodex-Pool-Circuits": "1" } });
+      expect((await opted.json()).pool).toEqual({ provider: "xai", kind: "generic",
+        circuitState: before.circuitState, accountCircuitStates: before.accountCircuitStates });
+      const accountsBefore = await (await fetch(rosterUrl)).json() as {
         accounts: Array<{ id: string; circuitState?: string; health?: { status: string } }>;
       };
+      expect(accountsBefore).not.toHaveProperty("pool");
       expect(accountsBefore.accounts.find(row => row.id === a)).toMatchObject({
         circuitState: "open",
         health: { status: "cooldown" },

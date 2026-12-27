@@ -192,14 +192,15 @@ async function mockManagementApi(req: Request): Promise<Response> {
     }
   }
 
-  if (req.method === "PUT" && url.pathname === "/api/codex-auth/auto-switch") {
-    if (autoSwitchUpdateFailure) {
-      return json({ error: autoSwitchUpdateFailure.error }, autoSwitchUpdateFailure.status);
+  if (url.pathname === "/api/pool/settings") {
+    if (req.method === "GET" && activeReadFailure) return json({ error: activeReadFailure.error }, activeReadFailure.status);
+    if (req.method === "PUT") {
+      if (autoSwitchUpdateFailure) return json({ error: autoSwitchUpdateFailure.error }, autoSwitchUpdateFailure.status);
+      autoSwitchThreshold = (body as { autoSwitchThreshold: number }).autoSwitchThreshold;
     }
-    autoSwitchThreshold = (body as { threshold: number }).threshold;
-    return json({ ok: true });
+    return json({ provider: "openai", kind: "codex", supported: ["autoSwitchThreshold"], enabled: null, enabledEffective: true,
+      strategy: "quota", stickyLimit: 1, autoSwitchThreshold, quotaWindow: null, maxConcurrentPerAccount: null, routes: null });
   }
-
   if (req.method === "GET" && url.pathname === "/api/oauth/providers") {
     return json({ providers: ["anthropic", "kiro", "xai"] });
   }
@@ -646,7 +647,7 @@ describe("ocx account CLI (issue #180 matrix)", () => {
     expect(result.code).toBe(0);
     expect(JSON.parse(result.stdout).observations).toEqual([]);
     for (const args of [["anthropic", "pool-a"], ["openai", "__main__"], ["openai", "pool-a", "--limit", "201"], ["openai", "pool-a", "--unknown"]]) {
-      expect((await run(["history", ...args], deps)).code).toBe(1);
+      expect((await run(["history", ...args], deps)).code).toBe(2);
     }
     expect(calls).toBe(1);
   });
@@ -810,10 +811,10 @@ describe("ocx account CLI (issue #180 matrix)", () => {
     expect(put?.body).toEqual({ accountId: "__main__" });
   });
 
-  test("8: an unknown provider exits one and stderr names candidates", async () => {
+  test("8: an unknown provider exits two and stderr names candidates", async () => {
     const result = await run(["use", "nosuch", "x"]);
 
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(2);
     expect(result.stderr).toContain('unknown provider "nosuch"');
     expect(result.stderr).toContain("Known candidates:");
     expect(result.stderr).toContain("openai");
@@ -874,10 +875,10 @@ describe("ocx account CLI (issue #180 matrix)", () => {
     const bare = await run([]);
     const missingId = await run(["use", "anthropic"]);
 
-    expect(bare.code).toBe(1);
+    expect(bare.code).toBe(2);
     expect(bare.stderr).toContain("Usage:");
     expect(bare.stderr).toContain("ocx account list");
-    expect(missingId.code).toBe(1);
+    expect(missingId.code).toBe(2);
     expect(missingId.stderr).toContain("Usage:");
     expect(missingId.stderr).toContain("ocx account use");
   });
@@ -889,7 +890,7 @@ describe("ocx account CLI (issue #180 matrix)", () => {
     expect(fanOut.code).toBe(0);
     expect(fanOut.output).not.toContain("ollama");
     expect(fanOut.output).not.toContain("forward-custom");
-    expect(explicit.code).toBe(1);
+    expect(explicit.code).toBe(2);
     expect(explicit.stderr).toContain("has no credentials");
   });
 
@@ -933,7 +934,7 @@ describe("ocx account CLI (issue #180 matrix)", () => {
   test("17: local providers reject credential listing even when config contains an API key", async () => {
     const result = await run(["list", "ollama"]);
 
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(2);
     expect(result.stderr).toContain("has no credentials");
   });
 
@@ -1073,15 +1074,15 @@ describe("ocx account CLI (issue #180 matrix)", () => {
     const off = await run(["auto-switch", "openai", "off"]);
     const threshold = await run(["auto-switch", "openai", "threshold", "55"]);
     const status = await run(["auto-switch", "openai", "status", "--json"]);
-    const puts = requests.filter(request => request.path === "/api/codex-auth/auto-switch");
+    const puts = requests.filter(request => request.path === "/api/pool/settings" && request.method === "PUT");
 
     expect(on.code).toBe(0);
     expect(off.code).toBe(0);
     expect(threshold.code).toBe(0);
     expect(puts.map(request => request.body)).toEqual([
-      { threshold: 80 },
-      { threshold: 0 },
-      { threshold: 55 },
+      { provider: "openai", autoSwitchThreshold: 80 },
+      { provider: "openai", autoSwitchThreshold: 0 },
+      { provider: "openai", autoSwitchThreshold: 55 },
     ]);
     expect(JSON.parse(status.stdout)).toEqual({
       provider: "openai",
@@ -1097,9 +1098,9 @@ describe("ocx account CLI (issue #180 matrix)", () => {
 
     expect(missingAnthropicAccount.code).toBe(2);
     expect(missingAnthropicAccount.stderr).toContain("--account <id>");
-    expect(invalidThreshold.code).toBe(1);
+    expect(invalidThreshold.code).toBe(2);
     expect(invalidThreshold.stderr).toContain("integer 0-100");
-    expect(missingProvider.code).toBe(1);
+    expect(missingProvider.code).toBe(2);
     expect(missingProvider.stderr).toContain("Usage:");
   });
 
@@ -1116,7 +1117,7 @@ describe("ocx account CLI (issue #180 matrix)", () => {
       { ...defaultDeps(), fetchImpl: recordingFetch },
     );
 
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(2);
     expect(result.stderr).toContain("ocx account remove openai chatgpt_1 --yes");
     expect(calls).toHaveLength(0);
   });
@@ -1124,7 +1125,7 @@ describe("ocx account CLI (issue #180 matrix)", () => {
   test("23: remove pre-check rejects an unknown id without DELETE", async () => {
     const result = await run(["remove", "openai", "nope", "--yes"]);
 
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(4);
     expect(result.stderr).toContain('"nope" was not found');
     expect(requests.some(request => request.method === "DELETE")).toBe(false);
   });
@@ -1180,7 +1181,7 @@ describe("ocx account CLI (issue #180 matrix)", () => {
   test("27: removing the main Codex login is refused without DELETE", async () => {
     const result = await run(["remove", "openai", "main", "--yes"]);
 
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(2);
     expect(result.stderr).toContain("main Codex App login cannot be removed");
     expect(requests).toHaveLength(0);
   });
@@ -1208,10 +1209,10 @@ describe("ocx account CLI (issue #180 matrix)", () => {
       { ...defaultDeps(), stdinImpl: stdinFrom("  \n") },
     );
 
-    expect(ttyResult.code).toBe(1);
+    expect(ttyResult.code).toBe(2);
     expect(ttyResult.stderr).toContain("<<< \"$MY_KEY\"");
     expect(ttyResult.stderr).not.toContain("echo <key>");
-    expect(emptyResult.code).toBe(1);
+    expect(emptyResult.code).toBe(2);
     expect(emptyResult.stderr).toContain("input was empty");
     expect(requests.some(request => request.method === "POST")).toBe(false);
   });
@@ -1252,7 +1253,7 @@ describe("ocx account CLI (issue #180 matrix)", () => {
       { ...defaultDeps(), stdinImpl: silent, stdinTimeoutMs: 5 },
     );
 
-    expect(timedOut.code).toBe(1);
+    expect(timedOut.code).toBe(2);
     expect(timedOut.stderr).toContain("timed out waiting for API key");
     expect(silent.listenerCount("data")).toBe(0);
     expect(silent.listenerCount("end")).toBe(0);
@@ -1274,9 +1275,9 @@ describe("ocx account CLI (issue #180 matrix)", () => {
     expect(refresh.code).toBe(1);
     expect(refresh.stderr).toContain("quota refresh failed");
     expect(status.code).toBe(1);
-    expect(status.stderr).toContain("status read failed");
+    expect(status.stderr).toContain("management request failed");
     expect(update.code).toBe(1);
-    expect(update.stderr).toContain("threshold rejected");
+    expect(update.stderr).toContain("management request failed");
   });
 
   test("33: add-key redacts label containment and help lists the full family", async () => {
@@ -1357,9 +1358,9 @@ describe("ocx account CLI (issue #180 matrix)", () => {
       request.method === "POST" && request.path === "/api/providers/keys"
     );
 
-    expect(anthropic.code).toBe(1);
+    expect(anthropic.code).toBe(2);
     expect(anthropic.stderr).toContain("add-key only applies to API-key providers");
-    expect(openai.code).toBe(1);
+    expect(openai.code).toBe(2);
     expect(openai.stderr).toContain("add-key only applies to API-key providers");
     expect(posts).toHaveLength(0);
   });
@@ -1532,13 +1533,12 @@ describe("ocx account CLI (issue #180 matrix)", () => {
       expect(priorityRequests()).toEqual([]);
     });
 
-    test("reading an unknown id exits one and names the account", async () => {
+    test("reading an unknown id exits four and names the account", async () => {
       const result = await run(["priority", "openai", "nope"]);
 
-      expect(result.code).toBe(1);
+      expect(result.code).toBe(4);
       expect(result.stdout).toBe("");
-      expect(result.stderr).toContain("no openai account nope");
-      expect(result.stderr).toContain("Usage:");
+      expect(result.stderr).toBe("Error: no openai account nope");
     });
 
     // The inherited names guard the preset lookup: `word in PRIORITY_PRESETS` would
@@ -1555,7 +1555,7 @@ describe("ocx account CLI (issue #180 matrix)", () => {
           }) as typeof fetch,
         });
 
-        expect(result.code).toBe(1);
+        expect(result.code).toBe(2);
         expect(recording).toEqual([]);
       },
     );
@@ -1563,7 +1563,7 @@ describe("ocx account CLI (issue #180 matrix)", () => {
     test("a trailing extra argument falls through to usage", async () => {
       const result = await run(["priority", "openai", "chatgpt_1", "first", "extra"]);
 
-      expect(result.code).toBe(1);
+      expect(result.code).toBe(2);
       expect(result.stderr).toContain("Usage:");
       expect(result.stderr).toContain("ocx account priority");
       expect(priorityRequests()).toEqual([]);
@@ -1572,7 +1572,7 @@ describe("ocx account CLI (issue #180 matrix)", () => {
     test("non-Codex providers are rejected", async () => {
       const result = await run(["priority", "kiro", "kiro_1", "first"]);
 
-      expect(result.code).toBe(1);
+      expect(result.code).toBe(2);
       expect(result.stderr).toContain("only applies to the openai Codex and Anthropic OAuth account pools");
     });
 
@@ -1942,14 +1942,14 @@ describe("ocx account CLI (issue #180 matrix)", () => {
     const inline = await run([
       "import", "google-antigravity", "--accept-antigravity-risk", "--format", "cockpit-tools", document,
     ]);
-    expect(inline.code).toBe(1);
+    expect(inline.code).toBe(2);
     expect(requests).toHaveLength(beforeInline);
     expect(inline.output).not.toContain(canary);
 
     const unsupported = await run([
       "import", "openai", "--format", "cockpit-tools", "--file", "/definitely/not/read.json",
     ]);
-    expect(unsupported.code).toBe(1);
+    expect(unsupported.code).toBe(2);
     expect(unsupported.stderr).toContain("unsupported_provider");
     expect(unsupported.stderr).not.toContain("source_read_failed");
 
@@ -1994,7 +1994,7 @@ describe("ocx account CLI (issue #180 matrix)", () => {
     const oversized = await run([
       "import", "google-antigravity", "--accept-antigravity-risk", "--format", "cockpit-tools", "--stdin",
     ], { ...defaultDeps(), stdinImpl: stdinFrom("x".repeat(ACCOUNT_IMPORT_MAX_BYTES + 1)) });
-    expect(oversized.code).toBe(1);
+    expect(oversized.code).toBe(2);
     expect(oversized.stderr).toContain("invalid_document");
     expect(requests).toHaveLength(beforeOversized);
   });
@@ -2016,7 +2016,7 @@ describe("ocx account CLI (issue #180 matrix)", () => {
     const extra = await run([
       "import", "--accept-antigravity-risk", "--format", "cockpit-tools", "--stdin", "google-antigravity", canary,
     ], { ...defaultDeps(), stdinImpl: stdinFrom(document) });
-    expect(extra.code).toBe(1);
+    expect(extra.code).toBe(2);
     expect(requests).toHaveLength(beforeExtra);
     expect(extra.output).not.toContain(canary);
   });
@@ -2047,7 +2047,7 @@ describe("ocx account CLI (issue #180 matrix)", () => {
     for (const fixture of sourceCases) {
       const before = requests.length;
       const result = await run(fixture.args, fixture.deps ?? defaultDeps());
-      expect(result.code).toBe(1);
+      expect(result.code).toBe(2);
       expect(requests).toHaveLength(before);
       if (fixture.expected) expect(result.stderr).toContain(fixture.expected);
       expect(result.output).not.toContain(canary);
@@ -2059,7 +2059,7 @@ describe("ocx account CLI (issue #180 matrix)", () => {
     const timedOut = await run([
       "import", "google-antigravity", "--accept-antigravity-risk", "--format", "cockpit-tools", "--stdin",
     ], { ...defaultDeps(), stdinImpl: silent, stdinTimeoutMs: 5 });
-    expect(timedOut.code).toBe(1);
+    expect(timedOut.code).toBe(2);
     expect(timedOut.stderr).toContain("stdin_timeout");
     expect(requests).toHaveLength(beforeSilent);
     expect(silent.listenerCount("data")).toBe(0);

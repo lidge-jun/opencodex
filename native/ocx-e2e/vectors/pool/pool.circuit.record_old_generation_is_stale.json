@@ -1,0 +1,39 @@
+{
+  "v": 1,
+  "id": "pool.circuit.record_old_generation_is_stale",
+  "kernel": "circuit.record",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/lib/ocx-wasm-bridge.ts#recordCircuitOutcome"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "snapshot": {
+      "state": "half_open",
+      "generation": 3,
+      "halfOpenInFlight": 1
+    },
+    "outcome": "success",
+    "generation": 2
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "transitioned": false,
+      "stale": true,
+      "previousState": "half_open",
+      "currentState": "half_open",
+      "snapshot": {
+        "state": "half_open",
+        "consecutiveFailures": 0,
+        "halfOpenSuccesses": 0,
+        "halfOpenInFlight": 1,
+        "generation": 3
+      }
+    }
+  }
+}

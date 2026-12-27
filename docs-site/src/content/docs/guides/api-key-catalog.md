@@ -793,13 +793,17 @@ material off it. Muse Spark is also reachable through resellers, with a narrower
 **Meta Muse Code (`meta-muse`).** A plain macOS login first tries the API key already
 stored by `muse login`. With no local credential, or on another platform, it starts the
 browser device-approval flow. Add-account and reauthentication skip local import to avoid
-reusing the account being replaced. OpenCodex never launches the Muse CLI. If device login
+reusing the account being replaced. The login flow never launches the Muse CLI. If device login
 fails without cancellation, an available manual-input surface can accept a pasted key;
 that key faces the same format and Model API validation as an imported key. On macOS,
 approve the Keychain prompt on the proxy host within 120 seconds. Import refusals
 show the failure reason and offer an existing-key paste field without starting another
 login. Add account on an already configured provider bypasses local import. See
 [Platform support](/reference/platform-support/) for the full per-platform picture.
+
+An explicit unified quota refresh can run the local `muse` CLI to list models and read usage without
+sending a prompt. Its quota appears under **Muse CLI**, even without a stored OAuth account.
+Clearing an OAuth account’s cooldown lets routing try it again until a new limit is reported.
 
 Starting any Meta Muse login through the management API requires a dashboard session,
 including add-account and reauthentication. A raw admin token or forged GUI headers receive
@@ -1075,10 +1079,12 @@ without an active conversation owner, and persistent/resumable sessions with `--
   it as paid and shows **Subscription CLI** as its auth mode. Any provider with
   `"adapter": "claude-cli"` is treated the same way, including a renamed or hand-written row: the
   dashboard lists it as ready without a key and never prompts for one.
-- **One sign-in serves the whole proxy:** the harness reads the Claude Code sign-in of the user
-  OpenCodex runs as, so every request routed through this row — from any client of the proxy —
-  spends that one Claude account. There is no per-client account, no pooling and no multiplexing;
-  giving several people their own Claude usage needs one proxy user per sign-in.
+- **Accounts are shared by the whole proxy:** by default the harness reads the Claude Code sign-in of
+  the user OpenCodex runs as, and every request routed through this row, from any client of the proxy,
+  spends that account. You can add more accounts to form a pool
+  ([Several Claude accounts](#several-claude-accounts)). Every client draws from the same pool. No
+  client gets an account of its own, so giving several people their own Claude usage still needs one
+  proxy user per person.
 - **Subscription usage:** the Providers workspace shows the plan's 5-hour, weekly and model-scoped
   windows from the last usage check OpenCodex recorded before a turn, for the account Claude Code is
   signed in to now. Opening the page never probes or launches the CLI, and **Refresh all quotas**
@@ -1187,6 +1193,57 @@ without an active conversation owner, and persistent/resumable sessions with `--
 > driving that harness headlessly from a proxy fits your plan's terms is a question between you and
 > Anthropic. OpenCodex does not convert the login into an API key and does not reproduce the CLI's
 > HTTP identity.
+
+### Several Claude accounts
+
+Each additional account is a profile with its own Claude Code directory under
+`~/.opencodex/claude-cli-profiles/`. The existing sign-in is the `default` profile and OpenCodex never
+changes it. Profiles are managed through the [management API](/reference/management-api/#claude-code-accounts)
+on the machine that runs OpenCodex. There is no dashboard page or `ocx` command for them yet.
+
+1. Send `{"action":"add"}` to `POST /api/claude-cli/accounts`. You may add a `label` or `name`. Without
+   them the profile is called `account-2`, `account-3` and so on.
+2. Run the `loginCommand` from the response and sign in. It is written for PowerShell on Windows and
+   for a POSIX shell elsewhere.
+3. Send `{"name":"account-2"}` to `POST /api/claude-cli/accounts/refresh-quota` to read the account's
+   email, plan and quota. This sends no model request.
+
+The pool strategy decides which account serves a request. Set it with
+`PUT /api/claude-cli/accounts/settings`:
+
+| `strategy` | Behavior |
+| --- | --- |
+| `sticky-cache` (default) | Stays on the last account that worked, which keeps Anthropic's prompt cache useful. It starts with the selected account and moves when that account is unavailable. |
+| `round-robin` | Takes the available accounts in turn. |
+| `least-used` | Prefers the account with the lowest recorded usage for the requested model. Accounts without a reading come last. |
+| `pinned` | Uses only the selected account. If it is missing, requests fail with `claude_cli_account_unavailable`. |
+
+Select an account with `{"action":"select","name":"account-2"}`.
+
+- **Switching accounts during a request:** when an account reports a usage limit or a sign-in error
+  before any output, OpenCodex can repeat the request on the next available account. Once output has
+  started, the error goes to the client. A limit for one model family leaves the account available for
+  other models.
+- **Tool calls:** the result of a tool call goes back to the profile that issued the call. OpenCodex
+  remembers the profile of the last 1,024 calls for up to 24 hours. If you have more than one profile, it
+  remembers them across restarts too. If the profile has been removed since then, the request fails with
+  HTTP 409 `claude_cli_account_unavailable` and you need to start a new conversation. A call without a
+  known profile, for example one from another provider, is served by the pool. If you sign a profile in to
+  another account, its open tool calls continue there.
+- **Subagents, combos and remote devices:** they may use this provider by default. To allow only local
+  interactive requests, set `"delegationMode":"local-interactive-only"` or start OpenCodex with
+  `OCX_CLAUDE_CLI_DELEGATION=0`. The environment variable overrides the saved setting, and `1` allows
+  every request.
+- **Removing an account:** use `DELETE /api/claude-cli/accounts?name=account-2`. OpenCodex waits up to 10
+  seconds for running requests and answers HTTP 409 `profile_in_use` if they are still going. The selected
+  account of a `pinned` pool cannot be removed (HTTP 409 `profile_pinned`), so select another one first. While a
+  removal runs, pinning the pool to that account answers HTTP 409 `profile_in_use`. Removal
+  deletes the profile directory, including its Claude Code transcripts, and on macOS its Keychain item. If
+  the Keychain item cannot be deleted, the profile stays and the answer is HTTP 409
+  `keychain_cleanup_failed`.
+
+Automatic usage checks can be turned off with `"autoQuotaProbe":false`. Limits that the CLI reports itself
+still apply.
 
 ## Antigravity CLI (ACP, local)
 
@@ -1352,7 +1409,7 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
 
 ## Mistral Vibe (ACP, local)
 
-The `mistral-vibe-acp` preset runs your local Mistral Vibe agent (`vibe-acp`) for interactive turns. It is separate from
+The `mistral-vibe-acp` preset runs your local Mistral Vibe agent (`vibe-acp`) on the proxy host. It is separate from
 the `mistral` API preset: Vibe owns its sign-in, and OpenCodex never gives the agent a Mistral API key.
 
 ```json
@@ -1373,14 +1430,20 @@ the `mistral` API preset: Vibe owns its sign-in, and OpenCodex never gives the a
   `ocx login mistral-vibe-acp` prints the sign-in instruction. `MISTRAL_API_KEY` in the proxy's environment is never
   passed to the agent, so a Vibe turn cannot switch to API billing.
 - **Model:** the only model is `vibe`; each turn uses the model configured in Vibe itself.
-- **No fallback:** a missing `vibe-acp` (`vibe_acp_unavailable`), a signed-out Vibe (`vibe_acp_auth_required`) or an
-  exhausted allowance (`vibe_acp_allowance_exhausted`) ends the turn with that reason. It is never retried on the
-  Mistral API. To use API billing, select the `mistral` preset in a separate conversation.
-- **Interactive only:** subagent, memory, automatic compaction, combo, routing-profile and fallback requests are
-  refused with `vibe_acp_interactive_only`, and remote callers with `vibe_acp_local_only`.
-- **Tools:** each turn runs in an empty private workspace, and OpenCodex declines every permission request Vibe sends.
-  That is not a sandbox. Vibe runs as your user, so tools your Vibe approval policy runs without asking (file edits
-  by default, everything under auto-approve) and MCP servers configured in Vibe still act.
+- **Delegation is open by default.** After an upgrade, admitted remote and Hub callers, subagents, combos,
+  routing profiles, memory tasks and automatic compaction can use your Vibe sign-in. To allow only local
+  interactive turns, set `restrictToLocalInteractive` to `true` on the provider row or send
+  `{"restrictToLocalInteractive":true}` to `PUT /api/vibe-acp/settings` for all Vibe profiles.
+  Start the proxy with `OCX_VIBE_ACP_DELEGATION=0` to force the restriction or
+  `OCX_VIBE_ACP_DELEGATION=1` to allow delegation. Unset it to use saved settings.
+  Restricted turns receive HTTP 403 with `vibe_acp_interactive_only` or `vibe_acp_local_only`.
+- **Profiles.** On the proxy host, send `{"action":"add"}` to `POST /api/vibe-acp/accounts` and run the returned
+  sign-in command. An optional `label` names the profile. Blank labels start at `account-2`.
+  The default `sticky-cache` strategy keeps using the selected profile while available. A rate limit can switch
+  the turn once to another signed-in profile before output or tool activity. A pinned profile stays fixed.
+  OpenCodex never retries the turn on the Mistral API.
+- **Tools.** OpenCodex requests that Vibe disable built-in tools, connectors and MCP servers, declines permission
+  requests and uses a private workspace. Vibe still runs as your OS user without a sandbox.
 
 ## A6API credit quota
 

@@ -140,6 +140,7 @@ describe("CI review lanes", () => {
       "desktop/**",
       "docker/**",
       "gui/**",
+      "native/ocx-e2e/vectors/**",
       "package.json",
       "readme/**",
       "scripts/**",

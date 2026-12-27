@@ -258,9 +258,8 @@ the provider row for Pool 2) and never recreates a deleted Pool 2 row.
 `persistAnthropicPoolPatch` takes a required instance for the durable mutation, the
 uncertain-save comparison and live publication; an unknown outcome returns 409
 `config_save_state_unknown`. `src/server/management/oauth-account-routes.ts` serves
-`/api/oauth/accounts/pool` and `/api/pool/settings` for both instances with DTO kind
-`anthropic` and the actual provider. An unconfigured Pool 2 is refused: 409 from
-`/api/oauth/accounts/pool` and 400 from `/api/pool/settings`, which has no pool kind for it.
+`GET/PUT /api/pool/settings` for both instances with DTO kind `anthropic` and the actual provider.
+An unconfigured Pool 2 has no pool kind and returns 400.
 
 `src/cli/account.ts` and its siblings accept `anthropic2` for pool, auto-switch, routes
 and account selection; `ocx account anthropic-reset-grants` keeps its syntax and adds

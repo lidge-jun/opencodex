@@ -590,11 +590,13 @@ describe("Remote Link management relay on the Home", () => {
         organizationName: "Synthetic Workspace",
       } }],
     } }), { mode: 0o600 });
-    const response = await get(await linkBase(), "/v1/link-management/api/oauth/accounts?provider=anthropic", LINKED_KEY);
+    const response = await get(await linkBase(), "/v1/link-management/api/oauth/accounts?provider=anthropic", LINKED_KEY,
+      { headers: { "X-OpenCodex-Pool-Circuits": "1" } });
     expect(response.status).toBe(200);
     const body = await response.json() as { accounts: Array<{ id: string }> };
     expect(body.accounts.map(account => account.id)).toEqual(["fixture-row"]);
     expect(body.accounts[0]).not.toHaveProperty("organizationName");
+    expect(body).not.toHaveProperty("pool");
   });
 
   test("new source filters stay bound to the admitted link key for GET and HEAD", async () => {
@@ -750,6 +752,9 @@ describe("Remote Link management relay on the Home", () => {
     const base = await linkBase();
     const refused: Array<[string, string]> = [
       ["PUT", "/v1/link-management/api/settings"],
+      ["PUT", "/v1/link-management/api/pool/settings"],
+      ["GET", "/v1/link-management/api/pool/settings?provider=openai"],
+      ["PUT", "/v1/link-management/api/codex-auth/active"],
       ["POST", "/v1/link-management/api/providers"],
       ["DELETE", "/v1/link-management/api/providers"],
       ["GET", "/v1/link-management/api/logs"],

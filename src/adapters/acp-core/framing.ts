@@ -230,6 +230,8 @@ export function classifyAcpFrame(value: unknown): ClassifiedAcpFrame {
 export interface NdjsonDecodeBatch {
   frames: ClassifiedAcpFrame[];
   invalidLines: number;
+  /** Number of valid frames before the first malformed line, in wire order. */
+  firstInvalidAt?: number;
   overflow?: "line" | "total";
 }
 
@@ -294,6 +296,7 @@ export class NdjsonLineDecoder {
   push(chunk: string | Buffer): NdjsonDecodeBatch {
     const frames: ClassifiedAcpFrame[] = [];
     let invalidLines = 0;
+    let firstInvalidAt: number | undefined;
     const byteLen = typeof chunk === "string" ? Buffer.byteLength(chunk, "utf8") : chunk.byteLength;
     this.totalBytes += byteLen;
     if (this.totalBytes > this.maxTotalBytes) {
@@ -321,6 +324,7 @@ export class NdjsonLineDecoder {
           this.sawFrame = true;
           frames.push(parsed);
         } else if (!this.allowLeadingBanners || this.sawFrame) {
+          firstInvalidAt ??= frames.length;
           invalidLines++;
         }
       }
@@ -330,7 +334,7 @@ export class NdjsonLineDecoder {
     if (Buffer.byteLength(this.buffer, "utf8") > this.maxLineBytes) {
       return { frames, invalidLines, overflow: "line" };
     }
-    return { frames, invalidLines };
+    return firstInvalidAt === undefined ? { frames, invalidLines } : { frames, invalidLines, firstInvalidAt };
   }
 
   flush(): NdjsonDecodeBatch {

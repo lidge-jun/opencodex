@@ -5,7 +5,6 @@ import {
   OCX_CORE_ABI_VERSION,
   admitCircuitRequest,
   classifyAntigravityUsageFailure,
-  compareUtf8Bytes,
   createDefaultCircuitConfig,
   createDefaultCircuitSnapshot,
   createOcxCoreFallbackBridge,
@@ -273,9 +272,7 @@ describe("ocx-wasm-bridge: quota, pool, protocol, and shared golden vectors", ()
     expect(parseStrictUtcMs("2026-12-01T00:00:00+09:00")).toBeUndefined();
   });
 
-  test("pool selector respects UTF-8 byte order, circuit_open skips, and 429 failover limits", () => {
-    expect(compareUtf8Bytes("\u{FF00}", "\u{1F600}")).toBeLessThan(0);
-
+  test("pool selector respects stored order, circuit_open skips, and 429 failover limits", () => {
     const openCircuit: CircuitBreakerSnapshot = {
       state: "open",
       consecutiveFailures: 5,
@@ -301,13 +298,13 @@ describe("ocx-wasm-bridge: quota, pool, protocol, and shared golden vectors", ()
 
     const sel = bridge.selectAccount(req);
     expect(sel.ok).toBe(true);
-    expect(sel.data?.accountId).toBe("\u{FF00}");
+    expect(sel.data?.accountId).toBe("\u{1F600}");
     expect(sel.data?.skipped).toEqual([{ accountId: "a-open", reason: "circuit_open", retryAtMs: NOW + 15_000 }]);
 
-    const fo1 = bridge.failOverAfter429(req, "\u{FF00}", NOW + 8_000);
-    expect(fo1.data?.decision.accountId).toBe("\u{1F600}");
+    const fo1 = bridge.failOverAfter429(req, "\u{1F600}", NOW + 8_000);
+    expect(fo1.data?.decision.accountId).toBe("\u{FF00}");
 
-    const fo2 = bridge.failOverAfter429(fo1.data!.request, "\u{1F600}", NOW + 9_000);
+    const fo2 = bridge.failOverAfter429(fo1.data!.request, "\u{FF00}", NOW + 9_000);
     expect(fo2.data?.decision.accountId).toBeNull();
     expect(fo2.data?.decision.reason).toBe("failover_limit");
     expect(fo2.data?.decision.retryAtMs).toBe(NOW + 8_000);
@@ -325,6 +322,16 @@ describe("ocx-wasm-bridge: quota, pool, protocol, and shared golden vectors", ()
     expect(res.data?.canReplay).toBe(true);
     expect(res.data?.decisions).toHaveLength(300);
     expect(res.data?.decisions.every(d => d.kind === "hold")).toBe(true);
+  });
+
+  test("raw requests the Rust parser refuses are refused here too", () => {
+    const lines = readFileSync(repoPath("native", "ocx-core-wasm", "tests", "fixtures", "raw_abi_requests.tsv"), "utf8").trimEnd().split("\n");
+    expect(lines.length).toBeGreaterThanOrEqual(15);
+    for (const line of lines) {
+      const [expected, request] = line.split("\t") as [string, string];
+      const response = JSON.parse(bridge.dispatchRawJson(request)) as { ok: boolean; error?: { code: string } };
+      expect(response.ok ? "ok" : response.error?.code, request).toBe(expected);
+    }
   });
 
   test("shared golden parity vectors pass unconditionally in TS and match compiled Rust binary when present", () => {

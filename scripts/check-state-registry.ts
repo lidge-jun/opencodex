@@ -53,6 +53,7 @@ const NON_STORE_GROUPS: Record<string, readonly string[]> = {
   "database or cache owned by Codex": ["history.jsonl", "logs_2.sqlite", "models_cache.json", "state.sqlite", "state_5.sqlite"],
   "credential store of another program, read or imported": [
     ".credentials.json", "application_default_credentials.json", "cache.db", "cc-switch.db", "data.sqlite3",
+    "credentials.json", "oidc_tokens.json", "oidc_tokens.sealed.json",
   ],
   "browser certificate database (NSS)": ["cert8.db", "cert9.db", "key3.db", "key4.db", "secmod.db"],
   "package metadata": [
