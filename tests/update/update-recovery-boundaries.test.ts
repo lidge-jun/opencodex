@@ -82,7 +82,7 @@ for (const platform of ["win32", "linux"] as const) {
           unprivilegedOwnershipMutationEnvironment: (env: object) => env,
           serviceStateFilesFor: () => [], configDir: () => temp.root, homedir: () => temp.root,
           createUpdateServiceHomePolicy, parseUpdateWorkerHome, UPDATE_PACKAGE_ONLY_EXIT_CODE,
-          readNodeUpdateHome: () => home, existsSync, readFileSync, readdirSync,
+          readNodeUpdateHome: () => home, supportsUpdateHomeProbe: () => true, existsSync, readFileSync, readdirSync,
           selectAuthoritativeServiceState: () => installed && changed === "owner"
             ? { kind: "state", revision: 1, state: { ownership: { owner: "desktop", installId: "other" } } }
             : { kind: "none", revision: 0 },

@@ -23,6 +23,7 @@ export declare const guardedExecFileSync: <K extends UpdateMutationKind>(authori
 export declare function guardedKill<K extends UpdateMutationKind>(authorize: (kind: K) => boolean, kind: K, pid: number, signal?: NodeJS.Signals | number): boolean;
 export declare function guardedRenameSync(authorize: (kind: "package") => boolean, from: string, to: string, native?: typeof import("node:fs").renameSync): void;
 export declare function ownedArtifactRm(target: string, options: import("node:fs").RmOptions, native?: typeof import("node:fs").rmSync): void;
+export declare function ownedArtifactRmAsync(target: string, options: import("node:fs").RmOptions, native?: typeof import("node:fs/promises").rm): Promise<void>;
 export declare function ownedArtifactUnlink(target: string): void;
 export declare function probeProcessAlive(pid: number): true;
 export declare function relayOwnSignal(signal: NodeJS.Signals): true;

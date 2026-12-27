@@ -6,7 +6,14 @@ export function pnpmPackageUsesGlobalStoreLinks(packageDir: string): boolean;
 export function bootRestoreProbe(
   packageDir: string,
   deps?: { rename?: (from: string, to: string) => void },
-): { action: "none" | "reaped" | "restored" | "failed"; count?: number; from?: string; error?: string };
+): { action: "none" | "retained" | "restored" | "failed"; count?: number; from?: string; error?: string };
+/** Backup container names next to the package, oldest first. */
+export function listUpdateBackups(packageDir: string): string[];
+export function installedPackageVersion(packageDir: string): string | undefined;
+export function recoveryMarkerPath(scopeDir: string): string;
+export function writeRecoveryMarker(fault: { packageDir: string; backup: string; error: string; rollbackError: unknown }): string;
+export function renameWithRetry(rename: ((from: string, to: string) => void) | undefined, from: string, to: string,
+  authorize?: () => boolean, sleep?: (ms: number) => void): void;
 export type UpdateFsDeps = {
   rename?: (from: string, to: string) => void;
   mkdir?: (path: string) => void;
@@ -43,6 +50,8 @@ type NpmUpdateOptions = {
   cachePath?: string;
   /** Synchronous authorization after staging/verification, immediately before the live swap. */
   mayReplacePackage?: () => boolean;
+  /** Asks the verified staged package to prove it can run; a returned reason aborts before the swap. */
+  checkStagedPackage?: (stagedPackage: string) => string | undefined;
   log?: (line: string) => void;
   deps?: UpdateFsDeps;
 };

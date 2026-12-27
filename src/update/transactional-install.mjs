@@ -34,7 +34,7 @@ import { isInMarkedPnpmCustomStore } from "./pnpm-store-layout.mjs";
  * candidate at <prefix>/lib/node_modules/@scope/pkg could satisfy its bundled-Bun
  * requirement from <prefix>/lib/node_modules/bun, which belongs to a different package.
  * That verdict is not cosmetic — it accepts a stage that cannot start (D2), skips the
- * post-swap rollback, and lets bootRestoreProbe reap the only known-good backup.
+ * post-swap rollback, and keeps bootRestoreProbe from restoring the known-good backup.
  */
 function candidateTreeDependencyDir(packageDir, name) {
   const dir = join(packageDir, "node_modules", ...name.split("/"));
@@ -867,7 +867,7 @@ function findLargestFile(root, depth = 3) {
 }
 
 /** Bounded Windows-class rename retry: EPERM/EBUSY/EACCES from AV/indexers clears in ms. */
-function renameWithRetry(rename, from, to, authorize = () => true, sleep = sleepSyncMs) {
+export function renameWithRetry(rename, from, to, authorize = () => true, sleep = sleepSyncMs) {
   for (let attempt = 0; ; attempt += 1) {
     try {
       guardedRenameSync(authorize, from, to, rename);
@@ -881,41 +881,114 @@ function renameWithRetry(rename, from, to, authorize = () => true, sleep = sleep
   }
 }
 
-function recoveryMarkerPath(scopeDir) {
+export function recoveryMarkerPath(scopeDir) {
   return join(scopeDir, ".ocx-recovery.json");
 }
 
-/** Startup probe: restore a backup when the live tree is broken (D4 power-loss rows). */
+/** Double fault: the live package is missing. Record where the previous version is and how to put it back. */
+export function writeRecoveryMarker({ packageDir, backup, error, rollbackError }) {
+  const path = recoveryMarkerPath(dirname(packageDir));
+  writeFileSync(path, JSON.stringify({
+    at: new Date().toISOString(),
+    backup,
+    live: packageDir,
+    restore: 'move "' + backup + '" back to "' + packageDir + '"',
+    error,
+    rollbackError: String(rollbackError?.message ?? rollbackError),
+  }, null, 2));
+  return path;
+}
+
+const BACKUP_PREFIX = ".ocx-backup-";
+/** Written into a backup container: the version that replaced the tree it holds. */
+const SWAP_RECORD = ".ocx-swap.json";
+
+/** Backup containers next to the package, oldest first. The stamp in the name sorts by time. */
+export function listUpdateBackups(packageDir) {
+  try {
+    return readdirSync(dirname(packageDir)).filter(name => name.startsWith(BACKUP_PREFIX)).sort();
+  } catch {
+    return [];
+  }
+}
+
+/** The version a package directory declares, or undefined when it has no readable manifest. */
+export function installedPackageVersion(packageDir) {
+  try {
+    const version = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8")).version;
+    return typeof version === "string" ? version : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function swapRecordVersion(container) {
+  try {
+    const installed = JSON.parse(readFileSync(join(container, SWAP_RECORD), "utf8")).installed;
+    return typeof installed === "string" ? installed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Bound disk use when no version ever proves healthy: keep the oldest restorable backup, which
+ * predates every unproven update, and the one this swap just made. The manifest goes first
+ * because every restore path requires it, so an interrupted removal can never be restored.
+ */
+function pruneSupersededBackups(packageDir, current) {
+  const scopeDir = dirname(packageDir);
+  const names = listUpdateBackups(packageDir);
+  const oldest = names.find(name => existsSync(join(scopeDir, name, "opencodex", "package.json")));
+  for (const name of names) {
+    if (name === current || name === oldest) continue;
+    try {
+      ownedArtifactRm(join(scopeDir, name, "opencodex", "package.json"), { force: true });
+      ownedArtifactRm(join(scopeDir, name), { recursive: true, force: true });
+    } catch { /* keep; the next swap or a healthy proxy retries */ }
+  }
+}
+
+/**
+ * Startup probe: restore a backup when the live tree is broken (D4 power-loss rows).
+ *
+ * A complete live tree keeps its backups. The files being there does not show that the new
+ * version starts, and this probe runs before anything has started; the proxy itself removes the
+ * backups once it has served (`backup-confirmation.ts`).
+ */
 export function bootRestoreProbe(packageDir, deps = {}) {
   const rename = deps.rename;
-  const sleep = deps.sleep ?? sleepSyncMs;
   const scopeDir = dirname(packageDir);
-  let backups = [];
-  try {
-    backups = readdirSync(scopeDir).filter(name => name.startsWith(".ocx-backup-")).sort();
-  } catch {
-    return { action: "none" };
-  }
+  const backups = listUpdateBackups(packageDir);
   if (backups.length === 0) return { action: "none" };
-  const liveOk = existsSync(join(packageDir, "package.json"))
-    && verifyInstallTree(packageDir).ok;
-  const newestBackup = join(scopeDir, backups[backups.length - 1], "opencodex");
-  if (liveOk) {
-    // Live is healthy: the backups are leftovers from a completed swap. Reap them.
-    for (const name of backups) {
-      try { ownedArtifactRm(join(scopeDir, name), { recursive: true, force: true }); } catch { /* keep */ }
-    }
-    try { ownedArtifactRm(recoveryMarkerPath(scopeDir), { force: true }); } catch { /* keep */ }
-    return { action: "reaped", count: backups.length };
+  const liveVersion = installedPackageVersion(packageDir);
+  if (existsSync(join(packageDir, "package.json")) && verifyInstallTree(packageDir).ok) {
+    return { action: "retained", count: backups.length };
   }
-  if (!existsSync(join(newestBackup, "package.json"))) return { action: "none" };
+  const newest = backups.findLast(name => existsSync(join(scopeDir, name, "opencodex", "package.json")));
+  if (!newest) return { action: "none" };
+  const container = join(scopeDir, newest);
+  // Another version than the one this swap installed: someone reinstalled the package since.
+  const swapped = swapRecordVersion(container);
+  if (swapped && liveVersion && swapped !== liveVersion) return { action: "retained", count: backups.length };
+  const backup = join(container, "opencodex");
+  // Move the broken tree aside instead of deleting it: if another process restored the package
+  // meanwhile, the second rename fails and the tree goes back unharmed.
+  const aside = join(container, "broken-" + randomBytes(4).toString("hex"));
   try {
-    try { ownedArtifactRm(packageDir, { recursive: true, force: true }); } catch { /* may not exist */ }
-    guardedRenameSync(() => true, newestBackup, packageDir, rename);
-    return { action: "restored", from: newestBackup };
+    const occupied = existsSync(packageDir);
+    if (occupied) guardedRenameSync(() => true, packageDir, aside, rename);
+    try {
+      guardedRenameSync(() => true, backup, packageDir, rename);
+    } catch (error) {
+      if (occupied) guardedRenameSync(() => true, aside, packageDir, rename);
+      throw error;
+    }
   } catch (error) {
     return { action: "failed", error: error?.message ?? String(error) };
   }
+  try { ownedArtifactRm(container, { recursive: true, force: true }); } catch { /* an emptied container is never restored */ }
+  return { action: "restored", from: backup };
 }
 
 /**
@@ -929,6 +1002,7 @@ function* npmUpdateTransaction({
   tag,
   cachePath,
   mayReplacePackage = () => true,
+  checkStagedPackage = () => undefined,
   log = () => {},
   deps = {},
 }) {
@@ -1003,6 +1077,12 @@ function* npmUpdateTransaction({
     return { ok: false, phase: "verify", error: "staged tree failed verification: " + staged.failures.join("; ") };
   }
 
+  const refusal = checkStagedPackage(stagedPackage);
+  if (refusal) {
+    discardStage();
+    return { ok: false, phase: "verify", error: refusal };
+  }
+
   // The installer may have awaited a supervisor. Only a synchronous true authorizes
   // the live swap; errors, promises and refusals leave live untouched.
   let authorized = false;
@@ -1016,6 +1096,7 @@ function* npmUpdateTransaction({
   const backupPackage = join(backupRoot, "opencodex");
   try {
     mkdirSync(backupRoot, { recursive: true });
+    writeFileSync(join(backupRoot, SWAP_RECORD), JSON.stringify({ installed: installedPackageVersion(stagedPackage) }));
   } catch (error) {
     discardStage();
     return { ok: false, phase: "swap-backup", error: "could not create backup directory: " + (error?.message ?? String(error)) };
@@ -1037,14 +1118,7 @@ function* npmUpdateTransaction({
       try { ownedArtifactRm(backupRoot, { recursive: true, force: true }); } catch { /* best effort */ }
       return { ok: false, phase: "swap-live", rolledBack: true, error: "could not place staged tree: " + (error?.message ?? String(error)) };
     } catch (rollbackError) {
-      writeFileSync(recoveryMarkerPath(scopeDir), JSON.stringify({
-        at: new Date().toISOString(),
-        backup: backupPackage,
-        live: packageDir,
-        restore: 'move "' + backupPackage + '" back to "' + packageDir + '"',
-        error: String(error?.message ?? error),
-        rollbackError: String(rollbackError?.message ?? rollbackError),
-      }, null, 2));
+      writeRecoveryMarker({ packageDir, backup: backupPackage, rollbackError, error: String(error?.message ?? error) });
       return { ok: false, phase: "double-fault", rolledBack: false, error: "swap and rollback both failed; recovery marker written at " + recoveryMarkerPath(scopeDir) };
     }
   }
@@ -1060,21 +1134,14 @@ function* npmUpdateTransaction({
       try { ownedArtifactRm(backupRoot, { recursive: true, force: true }); } catch { /* best effort */ }
       return { ok: false, phase: "post-verify", rolledBack: true, error: "live tree failed post-swap verification: " + liveCheck.failures.join("; ") };
     } catch (rollbackError) {
-      writeFileSync(recoveryMarkerPath(scopeDir), JSON.stringify({
-        at: new Date().toISOString(),
-        backup: backupPackage,
-        live: packageDir,
-        restore: 'move "' + backupPackage + '" back to "' + packageDir + '"',
-        error: "post-swap verification failed: " + liveCheck.failures.join("; "),
-        rollbackError: String(rollbackError?.message ?? rollbackError),
-      }, null, 2));
+      writeRecoveryMarker({ packageDir, backup: backupPackage, rollbackError, error: "post-swap verification failed: " + liveCheck.failures.join("; ") });
       return { ok: false, phase: "double-fault", rolledBack: false, error: "post-verify rollback failed; recovery marker written" };
     }
   }
-  // Success: stage scaffolding is disposable now; the backup stays until the next
-  // healthy boot reaps it (bootRestoreProbe) — the process that spawned this update may
-  // still hold the old cwd.
+  // Success: stage scaffolding is disposable now. The backup stays until a proxy started from
+  // the new tree has served (backup-confirmation.ts), or until the updater rolls back to it.
   discardStage();
+  pruneSupersededBackups(packageDir, basename(backupRoot));
   return { ok: true, phase: "done", backup: backupPackage };
 }
 
