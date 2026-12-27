@@ -352,11 +352,13 @@ jobs:
             setup_action:
               - '.github/actions/**'
               - '.github/workflows/ci.yml'
-            # The Rust crates: the remote-workspace helper (nothing else builds it; its sandbox is real only on
-            # macOS and Windows) and the lightweight Child with the conformance fixture its tests read.
+            # The remote-workspace helper (its sandbox is real only on macOS and Windows) and the lightweight Child
+            # with ocx-acp, which it links, ocx-protocol and its conformance fixture. Others: rust-crates.yml.
             remote_helper:
               - 'native/remote-workspace-helper/**'
               - 'native/ocx-child/**'
+              - 'native/ocx-acp/**'
+              - 'native/ocx-protocol/**'
               - 'tests/fixtures/link/ocx-child-conformance.json'
             # docker-smoke and keyring-smoke on a pull request. Both used to run on every PR the
             # ci filter matched, which is nearly all of them, while each proves something narrow:
@@ -1396,8 +1398,7 @@ jobs:
             exit 1
           fi
 
-  # The Rust crates, when a change touches either (remote_helper filter). The helper: formatting once, then
-  # clippy and tests on each platform (its sandbox compiles only on macOS and Windows). ocx-child: Linux only.
+  # Two Rust crates (remote_helper filter). The helper: formatting once, clippy and tests per platform. ocx-child: Linux.
   remote-helper:
     name: remote helper ${{ matrix.os }}
     needs: changes

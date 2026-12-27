@@ -111,6 +111,7 @@ export function ProvidersPageModals({
           apiBase={apiBase}
           targetKey={targetKey}
           existingNames={Object.keys(config.providers)}
+          existingProviders={config.providers}
           initialTier={addIntent?.tier}
           initialCustom={addIntent?.custom}
           onClose={onCloseAdd}

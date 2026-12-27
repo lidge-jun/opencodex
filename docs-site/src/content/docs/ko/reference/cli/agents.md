@@ -7,7 +7,7 @@ description: 멀티 에이전트, 콤보, 관측성, 접근, 통합, 시스템, 
 
 ## 에이전트 정책
 
-### `ocx agent <status|injection|effort|subagents|fallback|sidecar> ...`
+### `ocx agent <status|injection|effort|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...`
 
 헤드리스 멀티 에이전트 목록, effort 상한, 프롬프트 주입, fallback, sidecar 설정을 관리합니다.
 현재 정책은 `status`로 확인합니다. surface mode, delegation, effort, fallback 동작이 어떻게 맞물리는지는 [Sub-agent surfaces](/guides/sub-agent-surface/)를 보십시오.
@@ -80,7 +80,7 @@ Subagents 대시보드의 Ultra 모드 스위치는 네이티브 기능이 켜�
 
 ## 콤보 라우팅
 
-### `ocx combo <list|show|set|remove> ...` · `ocx route combo ...`
+### `ocx combo <list|show|set|remove|test|discover|stats> ...` · `ocx route combo ...`
 
 콤보 failover와 round-robin 가상 모델을 관리합니다. `ocx route combo`는 계층형 별칭이며,
 현재 지원되는 라우팅 리소스는 combo입니다. 대상은 `provider/model[:weight],provider/model[:weight]` 형식을 사용합니다.

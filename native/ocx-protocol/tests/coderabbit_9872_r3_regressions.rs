@@ -7,7 +7,9 @@ fn cr9872_r3_1_untyped_explicit_veto_infers_policy_identity_from_message_copy() 
     // Untyped retryable:false veto with cyber-policy copy and no structured code or type.
     let untyped_copy = r#"{"error":{"message":"Request flagged for possible cybersecurity risk.","retryable":false}}"#;
     let mut b = TerminalBoundary::new();
-    let frames = b.feed(format!("data: {untyped_copy}\n\n").as_bytes()).unwrap();
+    let frames = b
+        .feed(format!("data: {untyped_copy}\n\n").as_bytes())
+        .unwrap();
     assert_eq!(frames.len(), 1);
     assert_eq!(b.terminal_seen(), Some(TerminalKind::Failed));
     let out = std::str::from_utf8(&frames[0].block).unwrap();
@@ -28,13 +30,21 @@ fn cr9872_r3_1_untyped_explicit_veto_infers_policy_identity_from_message_copy() 
         .feed(format!("data: {safety_copy}\n\n").as_bytes())
         .unwrap();
     let out_safety = std::str::from_utf8(&f_safety[0].block).unwrap();
-    assert!(out_safety.contains(r#""type":"invalid_request_error""#), "{out_safety}");
-    assert!(out_safety.contains(r#""code":"invalid_prompt""#), "{out_safety}");
+    assert!(
+        out_safety.contains(r#""type":"invalid_request_error""#),
+        "{out_safety}"
+    );
+    assert!(
+        out_safety.contains(r#""code":"invalid_prompt""#),
+        "{out_safety}"
+    );
 
     // Control: transport failure code quoting policy wording must NOT be promoted to cyber_policy.
     let transport = r#"{"error":{"code":"upstream_timeout","message":"Request flagged for possible cybersecurity risk.","retryable":false}}"#;
     let mut b_tr = TerminalBoundary::new();
-    let f_tr = b_tr.feed(format!("data: {transport}\n\n").as_bytes()).unwrap();
+    let f_tr = b_tr
+        .feed(format!("data: {transport}\n\n").as_bytes())
+        .unwrap();
     let out_tr = std::str::from_utf8(&f_tr[0].block).unwrap();
     assert!(out_tr.contains(r#""code":"upstream_timeout""#), "{out_tr}");
     assert!(!out_tr.contains(r#""code":"cyber_policy""#), "{out_tr}");
@@ -54,10 +64,22 @@ fn cr9872_r3_2_policy_normalization_preserves_snapshot_above_parser_depth_and_no
     assert_eq!(f_deep.len(), 1);
     assert_eq!(b_deep.terminal_seen(), Some(TerminalKind::Failed));
     let out_deep = std::str::from_utf8(&f_deep[0].block).unwrap();
-    assert!(out_deep.starts_with("event: response.failed\ndata: "), "{out_deep}");
-    assert!(out_deep.contains(r#""id":"resp_deep""#), "lost id above depth cap: {out_deep}");
-    assert!(out_deep.contains(r#""text":"kept-deep""#), "lost output above depth cap: {out_deep}");
-    assert!(out_deep.contains(r#""sequence_number":11"#), "lost seq above depth cap: {out_deep}");
+    assert!(
+        out_deep.starts_with("event: response.failed\ndata: "),
+        "{out_deep}"
+    );
+    assert!(
+        out_deep.contains(r#""id":"resp_deep""#),
+        "lost id above depth cap: {out_deep}"
+    );
+    assert!(
+        out_deep.contains(r#""text":"kept-deep""#),
+        "lost output above depth cap: {out_deep}"
+    );
+    assert!(
+        out_deep.contains(r#""sequence_number":11"#),
+        "lost seq above depth cap: {out_deep}"
+    );
     assert!(!out_deep.contains("incomplete_details"), "{out_deep}");
 
     // 2. Above node limit (17,000 array elements > parse_json 16,384 node cap).
@@ -80,9 +102,18 @@ fn cr9872_r3_2_policy_normalization_preserves_snapshot_above_parser_depth_and_no
     assert_eq!(f_wide.len(), 1);
     assert_eq!(b_wide.terminal_seen(), Some(TerminalKind::Failed));
     let out_wide = std::str::from_utf8(&f_wide[0].block).unwrap();
-    assert!(out_wide.contains(r#""id":"resp_wide""#), "lost id above node cap");
-    assert!(out_wide.contains(r#""text":"kept-wide""#), "lost output above node cap");
-    assert!(out_wide.contains(r#""sequence_number":12"#), "lost seq above node cap");
+    assert!(
+        out_wide.contains(r#""id":"resp_wide""#),
+        "lost id above node cap"
+    );
+    assert!(
+        out_wide.contains(r#""text":"kept-wide""#),
+        "lost output above node cap"
+    );
+    assert!(
+        out_wide.contains(r#""sequence_number":12"#),
+        "lost seq above node cap"
+    );
     assert!(!out_wide.contains("incomplete_details"));
 
     // 3. Control: untyped deep envelope still drops diagnostics and keeps only numeric sequence_number.
@@ -95,8 +126,14 @@ fn cr9872_r3_2_policy_normalization_preserves_snapshot_above_parser_depth_and_no
         .unwrap();
     assert_eq!(f_untyped.len(), 1);
     let out_untyped = std::str::from_utf8(&f_untyped[0].block).unwrap();
-    assert!(out_untyped.contains(r#""sequence_number":9"#), "{out_untyped}");
-    assert!(out_untyped.contains(r#""type":"cyber_policy""#), "{out_untyped}");
+    assert!(
+        out_untyped.contains(r#""sequence_number":9"#),
+        "{out_untyped}"
+    );
+    assert!(
+        out_untyped.contains(r#""type":"cyber_policy""#),
+        "{out_untyped}"
+    );
     assert!(!out_untyped.contains("padding"), "{out_untyped}");
     assert!(!out_untyped.contains("drop_me"), "{out_untyped}");
     assert!(!out_untyped.contains("provider_internal"), "{out_untyped}");
@@ -105,7 +142,8 @@ fn cr9872_r3_2_policy_normalization_preserves_snapshot_above_parser_depth_and_no
 #[test]
 fn cr9872_r3_3_explicit_veto_normalizes_unknown_error_type_via_allowlist_and_status() {
     // Unknown provider error.type with unknown vendor code -> status 502 -> normalized to server_error.
-    let unknown = r#"{"error":{"type":"provider_internal","code":"vendor_busy","retryable":false}}"#;
+    let unknown =
+        r#"{"error":{"type":"provider_internal","code":"vendor_busy","retryable":false}}"#;
     let mut b = TerminalBoundary::new();
     let frames = b.feed(format!("data: {unknown}\n\n").as_bytes()).unwrap();
     assert_eq!(frames.len(), 1);
@@ -126,14 +164,26 @@ fn cr9872_r3_3_explicit_veto_normalizes_unknown_error_type_via_allowlist_and_sta
     let mut b_perm = TerminalBoundary::new();
     let f_perm = b_perm.feed(format!("data: {perm}\n\n").as_bytes()).unwrap();
     let out_perm = std::str::from_utf8(&f_perm[0].block).unwrap();
-    assert!(out_perm.contains(r#""type":"permission_error""#), "{out_perm}");
-    assert!(out_perm.contains(r#""code":"permission_denied""#), "{out_perm}");
+    assert!(
+        out_perm.contains(r#""type":"permission_error""#),
+        "{out_perm}"
+    );
+    assert!(
+        out_perm.contains(r#""code":"permission_denied""#),
+        "{out_perm}"
+    );
 
     // Recognized OpenAI allowlist type is preserved.
     let rate = r#"{"error":{"type":"rate_limit_error","retryable":false}}"#;
     let mut b_rate = TerminalBoundary::new();
     let f_rate = b_rate.feed(format!("data: {rate}\n\n").as_bytes()).unwrap();
     let out_rate = std::str::from_utf8(&f_rate[0].block).unwrap();
-    assert!(out_rate.contains(r#""type":"rate_limit_error""#), "{out_rate}");
-    assert!(out_rate.contains(r#""code":"rate_limit_exceeded""#), "{out_rate}");
+    assert!(
+        out_rate.contains(r#""type":"rate_limit_error""#),
+        "{out_rate}"
+    );
+    assert!(
+        out_rate.contains(r#""code":"rate_limit_exceeded""#),
+        "{out_rate}"
+    );
 }

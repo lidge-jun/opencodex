@@ -175,6 +175,7 @@ impl AcpQuotaAdvertPayload {
                 .map(|g| QuotaGroup {
                     family: g.family,
                     name: sanitize_bounded_text(&g.name, MAX_ADVERT_NAME_CHARS),
+                    informational: g.informational,
                     buckets: g
                         .buckets
                         .iter()
@@ -218,6 +219,8 @@ impl AcpQuotaAdvertPayload {
             source: self.source,
             checked_at_ms: self.checked_at_ms,
             groups: self.groups.clone(),
+            // The advert has no field for a refusal, and Antigravity, its only source, reports none.
+            refused: None,
             detail: self.detail.clone(),
         }
     }
@@ -612,6 +615,7 @@ mod tests {
             groups: vec![QuotaGroup {
                 family: ModelFamily::Gemini,
                 name: "Gemini Models".to_owned(),
+                informational: false,
                 buckets: vec![QuotaBucket {
                     id: "gemini-5h".to_owned(),
                     window: QuotaWindow::FiveHour,
@@ -619,6 +623,7 @@ mod tests {
                     reset_at_ms: Some(1_796_003_600_000),
                 }],
             }],
+            refused: None,
             detail: None,
         }
     }

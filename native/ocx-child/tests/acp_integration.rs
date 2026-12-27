@@ -65,6 +65,7 @@ fn sample_quota(gemini_rem: f64, claude_rem: f64, checked_at_ms: u64) -> Unified
             QuotaGroup {
                 family: ModelFamily::Gemini,
                 name: "Gemini Models".to_owned(),
+                informational: false,
                 buckets: vec![QuotaBucket {
                     id: "gemini-5h".to_owned(),
                     window: QuotaWindow::FiveHour,
@@ -75,6 +76,7 @@ fn sample_quota(gemini_rem: f64, claude_rem: f64, checked_at_ms: u64) -> Unified
             QuotaGroup {
                 family: ModelFamily::ClaudeGpt,
                 name: "Claude and GPT".to_owned(),
+                informational: false,
                 buckets: vec![QuotaBucket {
                     id: "claude-5h".to_owned(),
                     window: QuotaWindow::FiveHour,
@@ -83,6 +85,7 @@ fn sample_quota(gemini_rem: f64, claude_rem: f64, checked_at_ms: u64) -> Unified
                 }],
             },
         ],
+        refused: None,
         detail: None,
     }
 }

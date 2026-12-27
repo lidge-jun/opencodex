@@ -459,7 +459,9 @@ impl HostState {
         let loaded = LogStore::load_jsonl(&self.home_dir.join("usage.jsonl"), unix_now_ms());
         if loaded.read_error.is_some() {
             report_history_load(loaded);
-            diagnostics::emit("usage.jsonl reload after home lock skipped: history unreadable".to_owned());
+            diagnostics::emit(
+                "usage.jsonl reload after home lock skipped: history unreadable".to_owned(),
+            );
             return;
         }
         *self.logs.lock().unwrap_or_else(|e| e.into_inner()) = report_history_load(loaded);

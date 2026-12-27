@@ -10,6 +10,7 @@ import { peekAgyAccountQuota, readAgyAccountQuota, type AgyUsageDeps } from "../
 import { getConfigDir } from "../../config/paths";
 import { AGY_ACP_PROVIDER_ID, isAgyAcpProvider } from "../../config/schema/agy-acp-references";
 import { desktopGuiOrigin, hasDesktopForwardingHeaders } from "../../lib/desktop-gui-origin";
+import { emailMaskingEnabled } from "../../lib/privacy";
 import { selfLaunchArgv } from "../../lib/self-launch-argv";
 import type { UnifiedAccountQuota } from "../../providers/quota-unified/types";
 import { shellQuote } from "../../service/definition";
@@ -68,10 +69,10 @@ interface AccountReading { quota: UnifiedAccountQuota; /** A probe is still runn
 
 /** Quota of each listed account. `wait: 0` reads only what is already known and starts nothing. */
 async function accountQuotas(
-  [providerName, provider]: [string, Partial<OcxProviderConfig>], names: readonly string[], options: { refresh: boolean; wait: number; deps?: AgyUsageDeps },
+  [providerName, provider]: [string, Partial<OcxProviderConfig>], names: readonly string[], options: { refresh: boolean; wait: number; maskEmails: boolean; deps?: AgyUsageDeps },
 ): Promise<AccountReading[]> {
   return Promise.all(names.map(async account => {
-    const request = { providerName, account, provider, deps: options.deps };
+    const request = { providerName, account, provider, maskEmails: options.maskEmails, deps: options.deps };
     const checking = (): UnifiedAccountQuota => peekAgyAccountQuota(request)
       ?? { provider: providerName, accountId: account, source: "agy-cli", status: "unavailable", detail: "checking", groups: [], updatedAt: null, checkedAt: null, stale: false };
     if (options.wait === 0) return { quota: checking() };
@@ -92,10 +93,11 @@ export async function handleAgyAccounts(
   if (process.platform === "win32") return jsonResponse({ error: "posix_required" }, 400);
   const target = agyProviderRow(ctx);
   if (!target) return jsonResponse({ error: "unknown_provider" }, 404);
+  const maskEmails = emailMaskingEnabled(ctx.config);
   const canOpenTerminal = process.platform === "darwin" && ctx.principal === "gui-session";
   const list = async (refresh = false, wait = 0) => {
     const asked = ["default", ...profileNames(root)];
-    const readings = await accountQuotas(target, asked, { refresh, wait, deps: { profiles: root, ...usage.deps } });
+    const readings = await accountQuotas(target, asked, { refresh, wait, maskEmails, deps: { profiles: root, ...usage.deps } });
     // An account deleted while the CLI answered must not come back.
     const left = new Set(["default", ...profileNames(root)]);
     const names = asked.filter(name => left.has(name));

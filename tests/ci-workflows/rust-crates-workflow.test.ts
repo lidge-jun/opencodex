@@ -1,0 +1,318 @@
+/**
+ * .github/workflows/rust-crates.yml checks the native crates ci.yml does not: which crates a change
+ * selects, what runs for each, and that the workflow reports a result on every pull request.
+ */
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import {
+  CHECKED_BY_CI_YML, CHECK_INPUTS, PACKAGE_INPUTS, REQUIRED_CRATES, discoverCrates, pathDependencies, selectCrates, selectsPackageCheck,
+} from "../../scripts/ci/rust-crates";
+import { withoutGitRepositoryEnv } from "../../scripts/git-repository-env";
+import { fixtureGitEnv } from "../helpers/git-fixture";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { repoPath } from "../helpers/repo-root";
+
+type Step = { name?: string; uses?: string; if?: string; run?: string; env?: Record<string, string>; with?: Record<string, string | number> };
+type Job = { name?: string; if?: string; needs?: string | string[]; steps: Step[]; strategy?: { matrix: { os: string } } };
+const load = (file: string) => Bun.YAML.parse(readFileSync(repoPath(".github", "workflows", file), "utf8")) as {
+  on: Record<string, unknown>; permissions: unknown; env: Record<string, string>; jobs: Record<string, Job>;
+};
+const workflow = load("rust-crates.yml");
+const step = (job: string, name: string): Step => {
+  const found = workflow.jobs[job]?.steps.find(candidate => candidate.name === name);
+  if (!found) throw new Error("no step " + name + " in " + job);
+  return found;
+};
+
+const tracked = Bun.spawnSync(["git", "ls-files", "-z", "--", "native"], { cwd: repoPath(), env: withoutGitRepositoryEnv(process.env) }).stdout.toString().split("\0").filter(Boolean);
+const readRepo = (path: string): string => readFileSync(repoPath(...path.split("/")), "utf8");
+const crates = discoverCrates(tracked, readRepo);
+const checked = selectCrates(crates, null);
+const select = (...changed: string[]): string[] => selectCrates(crates, changed);
+
+describe("crate discovery", () => {
+  test("every native crate is checked here or by ci.yml", () => {
+    const packages = tracked.filter(path => path.endsWith("/Cargo.toml") && /^\[package\]/m.test(readRepo(path)))
+      .map(path => path.slice(0, -"/Cargo.toml".length));
+    expect(packages.length).toBeGreaterThanOrEqual(REQUIRED_CRATES.length + CHECKED_BY_CI_YML.length);
+    expect([...checked, ...CHECKED_BY_CI_YML].sort()).toEqual(packages.sort());
+    const ci = readFileSync(repoPath(".github", "workflows", "ci.yml"), "utf8");
+    for (const dir of CHECKED_BY_CI_YML) expect(ci).toContain("cargo test --locked --manifest-path " + dir + "/Cargo.toml");
+  });
+
+  test("fails when a required crate has no manifest", () => {
+    expect(() => discoverCrates(tracked.filter(path => !path.startsWith("native/ocx-host/")), readRepo)).toThrow("native/ocx-host");
+  });
+
+  test("refuses a crate directory a shell would split or expand", () => {
+    for (const dir of ["native/a b", "native/$(id)", "native/a;b", "native/a\nb"]) {
+      const read = (path: string) => path === dir + "/Cargo.toml" ? "[package]\nname = \"x\"\n" : readRepo(path);
+      expect(() => discoverCrates([...tracked, dir + "/Cargo.toml"], read), dir).toThrow("unsupported crate directory");
+    }
+  });
+
+  test("reads path dependencies from every dependency table", () => {
+    expect(pathDependencies("native/x", Bun.TOML.parse([
+      "[dependencies]", "a = { path = \"../a/\" }", "serde = \"1\"",
+      "[dev-dependencies]", "b = { path = \"../b\", version = \"1\" }",
+      "[build-dependencies.c]", "path = \"../../native/c\"",
+      "[target.'cfg(unix)'.dependencies]", "d = { path = \"d\" }",
+      "[workspace.dependencies]", "e = { path = \"../e\" }",
+      "[patch.crates-io]", "f = { path = \"../f\" }",
+    ].join("\n")) as Record<string, unknown>)).toEqual(["native/a", "native/b", "native/c", "native/e", "native/f", "native/x/d"]);
+  });
+});
+
+describe("crate selection", () => {
+  test("a crate selects itself and the crates that depend on it", () => {
+    expect(select("native/ocx-acp/src/pool.rs")).toEqual(["native/ocx-acp"]);
+    expect(select("native/ocx-host/build.rs")).toEqual(["native/ocx-host"]);
+    expect(select("native/ocx-protocol/src/lib.rs")).toEqual(["native/ocx-core-wasm", "native/ocx-host", "native/ocx-protocol"]);
+  });
+
+  test("the fake agy fixture selects ocx-acp, whose tests run it", () => {
+    expect(readRepo("native/ocx-acp/tests/common/mod.rs")).toContain('.join("agy-acp")');
+    expect(select("tests/fixtures/agy-acp/fake-agy.ts")).toEqual(["native/ocx-acp"]);
+  });
+
+  test("unrelated changes select nothing and the check's own files select everything", () => {
+    expect(select("src/router.ts", "native/BUILDING.md", "native/ocx-child/src/cli.rs", "native/ocx-acp-notes.md")).toEqual([]);
+    for (const path of CHECK_INPUTS) {
+      expect(readFileSync(repoPath(...path.split("/")), "utf8").length).toBeGreaterThan(0);
+      expect(select(path)).toEqual(checked);
+    }
+  });
+
+  test("the package check follows native/, which ci.yml's own filter leaves out", () => {
+    for (const path of ["native/ocx-child/Cargo.toml", "native/goat2/core/src/lib.rs", CHECK_INPUTS[0]!, ...PACKAGE_INPUTS]) {
+      expect(selectsPackageCheck([path]), path).toBe(true);
+    }
+    for (const path of PACKAGE_INPUTS) expect(readRepo(path).length).toBeGreaterThan(0);
+    expect(selectsPackageCheck(["src/router.ts", "docs/native/x.md"])).toBe(false);
+    expect(selectsPackageCheck(null)).toBe(true);
+  });
+});
+
+describe("crates added later", () => {
+  const discoverWith = (added: Record<string, string>) => discoverCrates([...tracked, ...Object.keys(added)], path => added[path] ?? readRepo(path));
+
+  test("a dependency on a crate ci.yml checks is followed through it", () => {
+    const added = discoverWith({ "native/later/Cargo.toml": "[package]\nname = \"later\"\n[dependencies]\nopencodex-child = { path = \"../ocx-child\" }\n" });
+    expect(selectCrates(added, ["native/ocx-acp/src/lib.rs"])).toEqual(["native/later", "native/ocx-acp"]);
+    expect(selectCrates(added, ["native/ocx-child/src/lib.rs"])).toEqual(["native/later"]);
+  });
+
+  test("a workspace's own manifest and lockfile select its members", () => {
+    const added = discoverWith({
+      "native/later/Cargo.toml": "[workspace]\nmembers = [\"one\"]\n",
+      "native/later/one/Cargo.toml": "[package]\nname = \"one\"\n",
+    });
+    for (const file of ["Cargo.toml", "Cargo.lock"]) expect(selectCrates(added, ["native/later/" + file]), file).toEqual(["native/later/one"]);
+  });
+});
+
+describe("the native/goat2 family", () => {
+  const added: Record<string, string> = {
+    "native/goat2/Cargo.toml": "[workspace]\nmembers = [\"core\", \"wire\"]\n[workspace.dependencies]\nocx-protocol = { path = \"../ocx-protocol\" }\n",
+    "native/goat2/core/Cargo.toml": "[package]\nname = \"core\"\n[dependencies]\nocx-protocol.workspace = true\n",
+    "native/goat2/wire/Cargo.toml": "[package]\nname = \"wire\"\n",
+    "native/uses-goat2/Cargo.toml": "[package]\nname = \"uses\"\n[dependencies]\ncore = { path = \"../goat2/core\" }\n",
+  };
+  const isFamily = (path: string) => path.startsWith("native/goat2/") || path.startsWith("native/uses-goat2/");
+  const withFamily = discoverCrates([...tracked.filter(path => !isFamily(path)), ...Object.keys(added)], path => added[path] ?? readRepo(path));
+  const family = ["native/goat2/core", "native/goat2/wire"];
+
+  test("its absence is not an error", () => {
+    expect(selectCrates(discoverCrates(tracked.filter(path => !isFamily(path)), readRepo), null)).toEqual([...REQUIRED_CRATES]);
+  });
+
+  test("each member is checked, and the workspace manifest is not a crate", () => {
+    expect(selectCrates(withFamily, null)).toEqual([...family, ...REQUIRED_CRATES, "native/uses-goat2"]);
+  });
+
+  test("a change anywhere in it selects every member and the crates that depend on it", () => {
+    for (const path of ["native/goat2/Cargo.lock", "native/goat2/wire/src/lib.rs"]) {
+      expect(selectCrates(withFamily, [path]), path).toEqual([...family, "native/uses-goat2"]);
+    }
+  });
+
+  test("a dependency declared in the workspace manifest selects the members", () => {
+    expect(selectCrates(withFamily, ["native/ocx-protocol/src/lib.rs"]))
+      .toEqual([...family, "native/ocx-core-wasm", "native/ocx-host", "native/ocx-protocol", "native/uses-goat2"]);
+  });
+});
+
+describe("the workflow", () => {
+  test("starts on every pull request, never on a push, and reads only the repository", () => {
+    expect(Object.keys(workflow.on).sort()).toEqual(["pull_request", "workflow_dispatch"]);
+    expect(workflow.on.pull_request).toBeNull();
+    expect(workflow.permissions).toEqual({ contents: "read" });
+  });
+
+  test("a pull request is compared with its base and a manual run takes every crate", () => {
+    const run = step("changes", "Select crates").run!;
+    expect(run).toContain("bun scripts/ci/rust-crates.ts --base 'HEAD^1'\n");
+    expect(run).toContain("bun scripts/ci/rust-crates.ts --all\n");
+    expect(step("changes", "Checkout").with?.["fetch-depth"]).toBe(2);
+  });
+
+  test("the package job compiles what it unpacks", () => {
+    expect(step("package", "Resolve and compile the packaged crates").env?.OCX_PACKAGED_RUST_CHECK).toBe("1");
+    expect(readRepo("tests/ci-workflows/package-native-sources.test.ts")).toContain('process.env.OCX_PACKAGED_RUST_CHECK !== "1"');
+  });
+
+  test("pull requests run Linux only", () => {
+    expect(workflow.jobs.check?.strategy?.matrix.os).toBe(
+      "${{ fromJSON(github.event_name == 'pull_request' && '[\"ubuntu-latest\"]' || '[\"ubuntu-latest\",\"macos-latest\",\"windows-latest\"]') }}",
+    );
+  });
+
+  test("the Rust version is pinned for the installation and for each Cargo run", () => {
+    expect(workflow.env.RUST_VERSION).toBe("1.95");
+    const steps = Object.values(workflow.jobs).flatMap(job => job.steps);
+    const setups = steps.filter(candidate => candidate.uses?.startsWith("dtolnay/rust-toolchain@"));
+    expect(setups.map(setup => setup.with?.toolchain)).toEqual(["${{ env.RUST_VERSION }}", "${{ env.RUST_VERSION }}"]);
+    for (const name of ["Format, lint and test", "Build ocx-core-wasm for WebAssembly"]) {
+      expect(step("check", name).env?.RUSTUP_TOOLCHAIN).toBe("${{ env.RUST_VERSION }}");
+    }
+  });
+
+  test("ocx-acp gets Bun and ocx-core-wasm gets both WebAssembly builds", () => {
+    expect(step("check", "Setup project Bun").if).toBe("needs.changes.outputs.bun == 'true'");
+    const wasm = step("check", "Build ocx-core-wasm for WebAssembly");
+    expect(wasm.if).toBe("runner.os == 'Linux' && needs.changes.outputs.wasm == 'true'");
+    for (const target of ["wasm32-unknown-unknown", "wasm32-wasip1"]) {
+      expect(wasm.run).toContain("--target " + target);
+      expect(step("check", "Setup Rust").with?.targets).toContain(target);
+    }
+  });
+});
+
+describe.skipIf(process.platform === "win32")("the shell steps", () => {
+  let directory: string;
+  beforeEach(() => { directory = mkdtempSync(join(tmpdir(), "ocx-rust-crates-")); });
+  afterEach(() => removeTreeWithRetry(directory));
+
+  const gate = (env: Record<string, string>): boolean => Bun.spawnSync(["bash", "-c", step("rust-crates", "Require the selected checks").run!], {
+    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", CHANGES_RESULT: "success", ...env },
+  }).success;
+
+  test("the result job accepts exactly the outcome the selection asked for", () => {
+    expect(workflow.jobs["rust-crates"]?.if).toBe("always()");
+    expect(workflow.jobs["rust-crates"]?.needs).toEqual(["changes", "check", "package"]);
+    const none = { CRATES: "", CHECK_RESULT: "skipped", PACKAGE: "false", PACKAGE_RESULT: "skipped" };
+    const all = { CRATES: "native/ocx-acp", CHECK_RESULT: "success", PACKAGE: "true", PACKAGE_RESULT: "success" };
+    expect(gate(none)).toBe(true);
+    expect(gate(all)).toBe(true);
+    for (const result of ["failure", "cancelled", "skipped"]) {
+      expect(gate({ ...all, CHECK_RESULT: result }), "check " + result).toBe(false);
+      expect(gate({ ...all, PACKAGE_RESULT: result }), "package " + result).toBe(false);
+      expect(gate({ ...none, CHANGES_RESULT: result }), "selection " + result).toBe(false);
+    }
+  });
+
+  /** Runs the check script with a cargo that records its arguments and fails when they match FAIL. */
+  function check(names: string[], env: Record<string, string> = {}) {
+    for (const name of names) {
+      mkdirSync(join(directory, name), { recursive: true });
+      writeFileSync(join(directory, name, "Cargo.toml"), "");
+    }
+    const bin = join(directory, "bin");
+    const log = join(directory, "log");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(log, "");
+    writeFileSync(join(bin, "cargo"), '#!/usr/bin/env bash\necho "$*" >> "$LOG"\ncase "$*" in *"$FAIL"*) exit 101 ;; esac\n');
+    chmodSync(join(bin, "cargo"), 0o755);
+    const result = Bun.spawnSync(["bash", repoPath("scripts", "ci", "check-rust-crates.sh")], {
+      cwd: directory,
+      env: { PATH: bin + delimiter + (process.env.PATH ?? "/usr/bin:/bin"), LOG: log, FAIL: "no-such-run", RUNNER_OS: "Linux", RUST_CRATES: names.join(" "), ...env },
+    });
+    return { ok: result.success, runs: readFileSync(log, "utf8").trim().split("\n").filter(Boolean), output: result.stdout.toString() };
+  }
+  const runs = (crate: string) => [
+    "fmt --manifest-path " + crate + "/Cargo.toml --check",
+    "clippy --locked --manifest-path " + crate + "/Cargo.toml --all-targets -- -D warnings",
+    "test --locked --manifest-path " + crate + "/Cargo.toml",
+  ];
+
+  test("each crate is formatted, linted and tested", () => {
+    expect(check(["native/a", "native/b"])).toMatchObject({ ok: true, runs: [...runs("native/a"), ...runs("native/b")] });
+  });
+
+  test("other platforms skip only the formatting", () => {
+    expect(check(["native/a"], { RUNNER_OS: "Windows" })).toMatchObject({ ok: true, runs: runs("native/a").slice(1) });
+  });
+
+  test("a failure is reported after every crate ran", () => {
+    for (const command of runs("native/a")) {
+      const result = check(["native/a", "native/b"], { FAIL: command });
+      expect(result, command).toMatchObject({ ok: false, runs: [...runs("native/a"), ...runs("native/b")] });
+      expect(result.output).toContain("::error::exit 101: cargo " + command);
+    }
+  });
+
+  test("a missing manifest or an empty list fails", () => {
+    expect(check([], { RUST_CRATES: "native/absent" }).ok).toBe(false);
+    expect(check([], { RUST_CRATES: "" }).ok).toBe(false);
+  });
+});
+
+describe("the selection script on a pull request's merge commit", () => {
+  let directory: string;
+  beforeEach(() => { directory = mkdtempSync(join(tmpdir(), "ocx-rust-select-")); });
+  afterEach(() => removeTreeWithRetry(directory));
+
+  const git = (...args: string[]): void => {
+    const result = Bun.spawnSync(["git", ...args], { cwd: join(directory, "repo"), env: fixtureGitEnv() });
+    if (!result.success) throw new Error(result.stderr.toString());
+  };
+  const write = (path: string, text: string): void => {
+    mkdirSync(dirname(join(directory, "repo", path)), { recursive: true });
+    writeFileSync(join(directory, "repo", path), text);
+  };
+  function outputs(change: () => void): Record<string, string> {
+    for (const dir of [...REQUIRED_CRATES, ...CHECKED_BY_CI_YML]) {
+      write(dir + "/Cargo.toml", "[package]\nname = \"" + dir.split("/")[1] + "\"\n");
+      write(dir + "/src/lib.rs", "// The source of " + dir + ", long enough for git to recognise a renamed copy.\n");
+    }
+    git("init", "--quiet", "--initial-branch=dev");
+    git("add", "-A");
+    git("commit", "--quiet", "-m", "base");
+    git("switch", "--quiet", "-c", "feature");
+    change();
+    git("add", "-A");
+    git("commit", "--quiet", "-m", "change");
+    git("switch", "--quiet", "dev");
+    // dev moves on after the branch point. That change is not part of the pull request.
+    write("native/ocx-host/src/lib.rs", "// changed on dev\n");
+    git("commit", "--quiet", "-am", "dev moves");
+    git("merge", "--quiet", "--no-ff", "-m", "merge", "feature");
+    const file = join(directory, "output");
+    const result = Bun.spawnSync([process.execPath, repoPath("scripts", "ci", "rust-crates.ts"), "--base", "HEAD^1"], {
+      cwd: join(directory, "repo"), env: fixtureGitEnv({ GITHUB_OUTPUT: file }), stderr: "pipe",
+    });
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    return Object.fromEntries(readFileSync(file, "utf8").trim().split("\n").map(line => line.split("=") as [string, string]));
+  }
+
+  test("a changed crate is selected with the tools it needs", () => {
+    expect(outputs(() => write("native/ocx-acp/src/lib.rs", "// changed\n"))).toEqual({ crates: "native/ocx-acp", bun: "true", wasm: "false", package: "true" });
+  });
+
+  test("a file moved out of a crate selects that crate", () => {
+    expect(outputs(() => {
+      mkdirSync(join(directory, "repo", "docs"));
+      renameSync(join(directory, "repo", "native/ocx-core-wasm/src/lib.rs"), join(directory, "repo", "docs/lib.rs"));
+    })).toEqual({ crates: "native/ocx-core-wasm", bun: "false", wasm: "true", package: "true" });
+  });
+
+  test("a crate ci.yml checks starts only the package check", () => {
+    expect(outputs(() => write("native/ocx-child/src/lib.rs", "// changed\n"))).toEqual({ crates: "", bun: "false", wasm: "false", package: "true" });
+  });
+
+  test("a change outside native/ starts nothing", () => {
+    expect(outputs(() => write("src/router.ts", "export {};\n"))).toEqual({ crates: "", bun: "false", wasm: "false", package: "false" });
+  });
+});

@@ -270,7 +270,10 @@ function spawnHolder(box: Sandbox, behavior: "release" | "ignore-eof" | "missing
   return child;
 }
 
-function cleanupChild(child: FixtureChild, graceMs = isolationBudgetMs(5_000)): Promise<void> {
+/** Grace for a wait that cannot succeed by design, so runner load cannot change its outcome. */
+const NO_SETTLE_GRACE_MS = Math.min(isolationBudgetMs(200), 1_000);
+
+function cleanupChild(child: FixtureChild, graceMs = isolationBudgetMs(5_000), drainMs = isolationBudgetMs(5_000)): Promise<void> {
   return child.cleanup ??= (async () => {
     const failures: unknown[] = [];
     try {
@@ -300,7 +303,7 @@ function cleanupChild(child: FixtureChild, graceMs = isolationBudgetMs(5_000)): 
       )));
       const ownedCancellation = new Error("fixture-owned drain cancellation");
       try {
-        await bounded(Promise.all(child.drains), "fixture child drains timed out");
+        await bounded(Promise.all(child.drains), "fixture child drains timed out", drainMs);
         child.drained = true;
       } catch (error) {
         // A drain rejection is collected by index below; only the wait's own error is added here.
@@ -773,7 +776,7 @@ describe("lease fixture containment and cleanup controls", () => {
     const holder = spawnHolder(box, "ignore-eof");
     holder.drains.push(Promise.reject(new Error("injected drain failure")));
     void Promise.allSettled(holder.drains);
-    const error = await cleanupChild(holder, isolationBudgetMs(200)).catch(error => error);
+    const error = await cleanupChild(holder, NO_SETTLE_GRACE_MS).catch(error => error);
     expect(() => expectOnlyCleanupFailure(error, "fixture child graceful exit timed out")).toThrow();
     expect(error).toBeInstanceOf(AggregateError);
     expect(error.errors.map((failure: Error) => failure.message)).toEqual([
@@ -797,7 +800,7 @@ describe("lease fixture containment and cleanup controls", () => {
     });
     holder.drains.push(Promise.reject(new Error("injected drain failure")), late);
     void Promise.allSettled(holder.drains);
-    const error = await cleanupChild(holder, isolationBudgetMs(200)).catch(error => error);
+    const error = await cleanupChild(holder, NO_SETTLE_GRACE_MS).catch(error => error);
     expect(error).toBeInstanceOf(AggregateError);
     const messages = error.errors.map((failure: Error) => failure.message);
     expect(() => expect(messages).toEqual([
@@ -842,7 +845,7 @@ describe("lease fixture containment and cleanup controls", () => {
     });
     holder.drains.push(independent, cancellation);
     void Promise.allSettled(holder.drains);
-    const error = await cleanupChild(holder).catch(error => error);
+    const error = await cleanupChild(holder, undefined, NO_SETTLE_GRACE_MS).catch(error => error);
     expect(error).toBeInstanceOf(AggregateError);
     expect(error.errors.map((failure: Error) => failure.message)).toEqual([
       "fixture child drains timed out", "late failure after drain timeout",
@@ -856,7 +859,7 @@ describe("lease fixture containment and cleanup controls", () => {
     test(`${behavior} fails graceful cleanup even after bounded fallback`, async () => {
       const box = sandbox();
       const holder = spawnHolder(box, behavior);
-      const error = await cleanupChild(holder, isolationBudgetMs(200)).catch(error => error);
+      const error = await cleanupChild(holder, behavior === "ignore-eof" ? NO_SETTLE_GRACE_MS : isolationBudgetMs(200)).catch(error => error);
       expectOnlyCleanupFailure(error, behavior === "ignore-eof"
         ? "fixture child graceful exit timed out"
         : "holder graceful release lacked acknowledgment, exit 0, or exact lock absence");

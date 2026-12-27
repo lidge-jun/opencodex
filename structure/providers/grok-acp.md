@@ -51,6 +51,9 @@ for `grok-acp`, `vibe-acp`, and future `agy-acp` unification:
   hash, tool catalog digest, profile key, and executable identity, registered with
   `src/lib/optional-shutdown-hooks.ts`).
 
+Digest helpers live in `src/adapters/acp-core/session-keys.ts` and are exported through `session.ts`. Waiting client
+tool calls, their endpoint and the account switch rules are described in [parked client tool calls](acp-parked-tools.md).
+
 ## Grok Build (ACP) Adapter (`src/adapters/grok-acp/`)
 
 - `src/adapters/grok-acp/binary.ts` resolves an explicit absolute `OPENCODEX_GROK_ACP_BIN`

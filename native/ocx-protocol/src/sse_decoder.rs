@@ -50,8 +50,14 @@ impl Default for SseDecoderOptions {
 /// Structured error returned when an SSE stream violates size limits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SseDecodeError {
-    EventTooLarge { max_bytes: usize, actual_bytes: usize },
-    LineTooLarge { max_bytes: usize, actual_bytes: usize },
+    EventTooLarge {
+        max_bytes: usize,
+        actual_bytes: usize,
+    },
+    LineTooLarge {
+        max_bytes: usize,
+        actual_bytes: usize,
+    },
 }
 
 impl fmt::Display for SseDecodeError {
@@ -356,7 +362,10 @@ impl SseDecoder {
 mod tests {
     use super::{SseDecodeError, SseDecoder, SseDecoderOptions, SseEvent, SseRecord};
 
-    fn decode_1byte(input: &[u8], include_comments: bool) -> Result<Vec<SseRecord>, SseDecodeError> {
+    fn decode_1byte(
+        input: &[u8],
+        include_comments: bool,
+    ) -> Result<Vec<SseRecord>, SseDecodeError> {
         let mut dec = SseDecoder::with_options(SseDecoderOptions {
             include_comments,
             ..SseDecoderOptions::default()

@@ -7,19 +7,26 @@ import { queueMcpReadReply } from "./mcp-reply-tools";
 export const replyWaitInput = { ...replyInput, waitMs: z.number().int().min(1).max(20_000).default(20_000) };
 type Observation = Extract<Awaited<ReturnType<typeof queueMcpReadReply>>, { available: true }>;
 
+/** Pause between two snapshots of one wait. */
+export const REPLY_WAIT_PAUSE_MS = 2_000;
+
 /** Delay only between snapshots; cancellation always removes its timer and listener. */
-function pause(signal: AbortSignal): Promise<void> {
+function pause(signal: AbortSignal, pauseMs: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const done = () => { signal.removeEventListener("abort", cancel); resolve(); };
-    const timer = setTimeout(done, 2_000);
+    const timer = setTimeout(done, pauseMs);
     const cancel = () => { clearTimeout(timer); signal.removeEventListener("abort", cancel); reject(signal.reason); };
     signal.addEventListener("abort", cancel, { once: true });
     if (signal.aborted) cancel();
   });
 }
 
-/** Wait for eligible stored final text, never for goal completion or exclusive/new reply ownership. */
-export async function queueMcpWaitReply(options: QueueMcpOptions, raw: ReplyInput & { waitMs?: number }, signal?: AbortSignal) {
+/**
+ * Wait for eligible stored final text, never for goal completion or exclusive/new reply ownership.
+ * Only tests pass `pauseMs`; it is not part of the tool input.
+ */
+export async function queueMcpWaitReply(options: QueueMcpOptions, raw: ReplyInput & { waitMs?: number }, signal?: AbortSignal,
+  pauseMs = REPLY_WAIT_PAUSE_MS) {
   const unavailable = (code: string) => ({ available: false as const, error: { code } });
   if (!options.allowReplyRead) return unavailable("reply_read_disabled");
   const parsed = z.object(replyWaitInput).strict().safeParse(raw);
@@ -60,7 +67,7 @@ export async function queueMcpWaitReply(options: QueueMcpOptions, raw: ReplyInpu
       if (index === 2) return exhausted();
       // Stored summaries from another process are not authoritative live/terminal state.
       if (result.status === "observed") position = { ...input, cursor: result.refreshCursor };
-      await pause(budget.signal);
+      await pause(budget.signal, pauseMs);
     }
     return exhausted();
   } catch {

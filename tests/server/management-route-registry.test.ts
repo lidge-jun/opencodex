@@ -648,11 +648,12 @@ describe("route exemptions stay honest", () => {
     }
   });
 
-  test("no lab route is exempted as local-transport while mutating", () => {
-    const wrong = MANAGEMENT_ROUTES
+  test("only commands that run the same action in process exempt a mutating route as local-transport", () => {
+    // Lab stays out: a local SQLite read cannot start or change an automation run.
+    const mutating = MANAGEMENT_ROUTES
       .filter(r => r.mutates && r.exempt?.reason === "local-transport")
       .map(r => key(r.method, r.path));
-    expect(wrong).toEqual([]);
+    expect(mutating.sort()).toEqual(["POST /api/antigravity-acp/accounts", "POST /api/windows-tray"]);
   });
 });
 

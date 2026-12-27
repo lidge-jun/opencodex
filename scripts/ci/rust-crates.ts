@@ -1,0 +1,129 @@
+#!/usr/bin/env bun
+/**
+ * Choose the native crates .github/workflows/rust-crates.yml checks.
+ *
+ * Usage: bun scripts/ci/rust-crates.ts --base <commit>    crates the diff from that commit reaches
+ *        bun scripts/ci/rust-crates.ts --all              every crate
+ *
+ * Crates are discovered from the tracked manifests under native/, so a new crate is checked without an
+ * edit here. A crate is selected when its own files, a crate it depends on by path, or a file its tests
+ * read from elsewhere in the repository changed. native/goat2 is one family: its crates share a workspace
+ * manifest and lockfile, so a change anywhere in it selects all of them. It may be absent.
+ */
+import { appendFileSync, readFileSync } from "node:fs";
+import { posix } from "node:path";
+import { withoutGitRepositoryEnv } from "../git-repository-env";
+
+/** ci.yml's remote-helper job checks these two. */
+export const CHECKED_BY_CI_YML: readonly string[] = ["native/ocx-child", "native/remote-workspace-helper"];
+/** Discovery must find these. Moving one out of its place fails the job instead of dropping its check. */
+export const REQUIRED_CRATES: readonly string[] = [
+  "native/ocx-acp", "native/ocx-core-wasm", "native/ocx-host", "native/ocx-protocol",
+];
+export const FAMILY_ROOT = "native/goat2";
+/** Files outside a crate that its tests run or read. */
+export const EXTRA_INPUTS: Readonly<Record<string, readonly string[]>> = {
+  // native/ocx-acp/tests/common/mod.rs starts tests/fixtures/agy-acp/fake-agy.ts with Bun.
+  "native/ocx-acp": ["tests/fixtures/agy-acp/", ".github/actions/setup-project-bun/"],
+};
+/** A change to the check itself selects every crate. */
+export const CHECK_INPUTS: readonly string[] = [
+  ".github/workflows/rust-crates.yml", "scripts/ci/rust-crates.ts", "scripts/ci/check-rust-crates.sh",
+];
+
+/** One package: its folder, the folder whose files can change its build, and the folders it depends on. */
+export interface Crate { dir: string; unit: string; dependencies: string[] }
+type Table = Record<string, unknown>;
+const isTable = (value: unknown): value is Table => typeof value === "object" && value !== null && !Array.isArray(value);
+const tables = (value: unknown): Table[] => isTable(value) ? Object.values(value).filter(isTable) : [];
+const within = (dir: string, root: string): boolean => dir === root || dir.startsWith(root + "/");
+
+/** The directories a manifest's path dependencies name, relative to the repository root. */
+export function pathDependencies(dir: string, manifest: Table): string[] {
+  const sections = [manifest, manifest.workspace, ...tables(manifest.target)].filter(isTable)
+    .flatMap(holder => [holder.dependencies, holder["dev-dependencies"], holder["build-dependencies"]]);
+  const found = [...sections, ...tables(manifest.patch)].flatMap(tables)
+    .flatMap(dependency => typeof dependency.path === "string" ? [posix.join(dir, dependency.path).replace(/\/+$/, "")] : []);
+  return [...new Set(found)].sort();
+}
+
+/**
+ * Every package under native/, with those ci.yml checks: a crate here may depend on one of them. The
+ * members of a workspace form one unit with its manifest and lockfile, and so do the goat2 crates.
+ */
+export function discoverCrates(paths: readonly string[], read: (path: string) => string): Crate[] {
+  const manifests = paths.filter(path => path.startsWith("native/") && path.endsWith("/Cargo.toml")).sort()
+    .map(path => ({ dir: posix.dirname(path), manifest: Bun.TOML.parse(read(path)) as Table }));
+  const unitOf = (dir: string): string => within(dir, FAMILY_ROOT) ? FAMILY_ROOT
+    : manifests.find(entry => isTable(entry.manifest.workspace) && within(dir, entry.dir))?.dir ?? dir;
+  const crates = manifests.filter(({ manifest }) => isTable(manifest.package)).map(({ dir, manifest }) => {
+    const unit = unitOf(dir);
+    // A member can inherit a dependency from its workspace manifest, and a patch applies to all members.
+    const shared = manifests.filter(entry => isTable(entry.manifest.workspace) && within(dir, entry.dir));
+    return { dir, unit, dependencies: [...new Set([{ dir, manifest }, ...shared].flatMap(entry => pathDependencies(entry.dir, entry.manifest)))] };
+  });
+  for (const { dir } of crates) {
+    // The names reach a shell and a step output, so anything that is not a plain path is refused.
+    if (!/^native\/[A-Za-z0-9_][A-Za-z0-9_./-]*$/.test(dir)) throw new Error("unsupported crate directory: " + JSON.stringify(dir));
+  }
+  const missing = REQUIRED_CRATES.filter(dir => !crates.some(crate => crate.dir === dir));
+  if (missing.length) throw new Error("no manifest for " + missing.join(", "));
+  return crates;
+}
+
+/** Path prefixes whose change selects the crate: its unit and those of its path dependencies, transitively. */
+export function crateInputs(crate: Crate, crates: readonly Crate[]): string[] {
+  const units = new Set<string>();
+  const queue = [crate.unit];
+  for (let unit = queue.pop(); unit !== undefined; unit = queue.pop()) {
+    if (units.has(unit)) continue;
+    units.add(unit);
+    for (const member of crates.filter(candidate => candidate.unit === unit)) {
+      queue.push(...member.dependencies.map(dir => crates.find(candidate => candidate.dir === dir)?.unit ?? dir));
+    }
+  }
+  return [...[...units].map(unit => unit + "/"), ...(EXTRA_INPUTS[crate.dir] ?? [])];
+}
+
+/** The crates this workflow checks that a change reaches, or all of them when changed is null. */
+export function selectCrates(crates: readonly Crate[], changed: readonly string[] | null): string[] {
+  const checked = crates.filter(crate => !CHECKED_BY_CI_YML.includes(crate.dir));
+  if (changed === null || changed.some(path => CHECK_INPUTS.includes(path))) return checked.map(crate => crate.dir);
+  return checked.filter(crate => crateInputs(crate, crates).some(input => changed.some(path => path.startsWith(input))))
+    .map(crate => crate.dir);
+}
+
+/** What decides the package check besides native/. ci.yml runs that test too, but without compiling. */
+export const PACKAGE_INPUTS: readonly string[] = ["package.json", "tests/ci-workflows/package-native-sources.test.ts"];
+/** Whether the npm package's Rust sources need their check: ci.yml's own filter leaves out native/. */
+export function selectsPackageCheck(changed: readonly string[] | null): boolean {
+  return changed === null || changed.some(path => path.startsWith("native/") || CHECK_INPUTS.includes(path) || PACKAGE_INPUTS.includes(path));
+}
+
+function git(args: string[]): string[] {
+  const result = Bun.spawnSync(["git", ...args], { stdout: "pipe", stderr: "pipe", env: withoutGitRepositoryEnv(process.env) });
+  if (!result.success) throw new Error("git " + args[0] + " failed: " + result.stderr.toString().trim());
+  return result.stdout.toString().split("\0").filter(Boolean);
+}
+
+if (import.meta.main) {
+  const [mode, base, ...rest] = process.argv.slice(2);
+  if (rest.length || (mode === "--all" ? base !== undefined : mode !== "--base" || !base || base.startsWith("-"))) {
+    console.error("usage: rust-crates.ts --all | --base <commit>");
+    process.exit(2);
+  }
+  const crates = discoverCrates(git(["ls-files", "-z", "--", "native"]), path => readFileSync(path, "utf8"));
+  // Without rename detection a file moved out of a crate still counts as a change to that crate.
+  const changed = mode === "--all" ? null : git(["diff", "--name-only", "--no-renames", "-z", base!, "HEAD", "--"]);
+  const selected = selectCrates(crates, changed);
+  console.log("Checked here: " + selectCrates(crates, null).join(", "));
+  console.log("Selected: " + (selected.join(", ") || "none"));
+  if (process.env.GITHUB_OUTPUT) {
+    appendFileSync(process.env.GITHUB_OUTPUT, [
+      "crates=" + selected.join(" "),
+      "bun=" + selected.includes("native/ocx-acp"),
+      "wasm=" + selected.includes("native/ocx-core-wasm"),
+      "package=" + selectsPackageCheck(changed),
+    ].join("\n") + "\n");
+  }
+}

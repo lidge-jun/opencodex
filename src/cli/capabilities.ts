@@ -6,6 +6,8 @@
  */
 import { CAPABILITIES as BASE_CAPABILITIES } from "./capabilities-base";
 import type { Capability } from "./capability-types";
+import { ACCOUNT_PROFILE_CAPABILITIES } from "./capabilities-account-profiles";
+import { SETTINGS_CAPABILITIES } from "./capabilities-settings";
 import { PROVIDER_MODEL_CAPABILITIES } from "./capabilities-provider-models";
 import { ACCOUNT_CAPABILITIES } from "./capabilities-accounts";
 import { AGENT_ROUTING_CAPABILITIES } from "./capabilities-agents-routing";
@@ -17,6 +19,8 @@ import { ROUTE_TO_CAPABILITIES } from "./capabilities-route-to";
 
 export const CAPABILITIES: readonly Capability[] = [
   ...BASE_CAPABILITIES,
+  ...ACCOUNT_PROFILE_CAPABILITIES,
+  ...SETTINGS_CAPABILITIES,
   ...PROVIDER_MODEL_CAPABILITIES,
   ...ACCOUNT_CAPABILITIES,
   ...AGENT_ROUTING_CAPABILITIES,

@@ -40,7 +40,12 @@
     "native/ocx-child/Cargo.toml",
     "native/ocx-child/Cargo.lock",
     "native/ocx-child/src",
+    "native/ocx-child/tests/link_websocket.rs",
     "native/ocx-child/SHA256SUMS",
+    "native/ocx-acp/Cargo.toml",
+    "native/ocx-acp/Cargo.lock",
+    "native/ocx-acp/build.rs",
+    "native/ocx-acp/src",
     "LICENSE"
   ],
   "engines": {
