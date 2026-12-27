@@ -1,7 +1,9 @@
+import type { ClaudeClassifierStage } from "../claude/classifier-routing";
 import { normalizeJevQuotaPacingReport } from "../lib/jev-quota-pacing-report";
 import { clientDeliveryField, type ClientDeliveryFacts } from "./client-delivery";
 import { inferenceProviderField, type InferenceProviderFields } from "./inference-provider";
 import { validProviderCost } from "./provider-cost";
+import { normalizePriceReferenceSnapshot, type PersistedPriceReferenceSnapshot } from "./price-reference-snapshot";
 import { attemptWireField, type AttemptWire } from "./attempt-wire";
 import type { FailureDetail } from "../lib/failure-detail";
 import {
@@ -284,6 +286,8 @@ export interface PersistedUsageAttempt extends InferenceProviderFields {
    */
   failureStage?: RequestFailureStage;
   failureCause?: RequestFailureCause;
+  /** Frozen ingestion-time outcome of `providers.<name>.modelPriceReferences` for this attempt. */
+  priceReferenceSnapshot?: PersistedPriceReferenceSnapshot;
 }
 
 /**
@@ -377,6 +381,8 @@ export function normalizeRequestSpend(value: unknown): PersistedRequestSpend | u
 export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProgramFields, InferenceProviderFields {
   /** Explicit ingress only. Older rows and ordinary model requests have no marker. */
   requestKind?: "alpha_search";
+  /** Existing Claude classifier decision; absent on unattributed traffic and older rows. */
+  classifierStage?: ClaudeClassifierStage;
   requestedAlias?: string;
   requestId: string;
   /** Best-effort classified client; absent only for records predating attribution. */
@@ -446,6 +452,8 @@ export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProg
   droppedAttempts?: DroppedUsageAttempts[];
   /** Aggregated upstream spend for this logical request; additive, older rows omit it. */
   spend?: PersistedRequestSpend;
+  /** Frozen ingestion-time outcome of `providers.<name>.modelPriceReferences` for this request. */
+  priceReferenceSnapshot?: PersistedPriceReferenceSnapshot;
   /** Provenance of this row's cache detail; absent rows are reconstructed, never assumed observed. */
   cacheProvenance?: CacheTelemetryProvenance;
   // Failure diagnostics (devlog/_plan/260716_claudecode_hardening/030): persisted for
@@ -554,6 +562,11 @@ export function normalizeRequestFailureAttribution(
     ...(isKnownRequestFailureStage(raw.failureStage) ? { failureStage: raw.failureStage } : {}),
     ...(isKnownRequestFailureCause(raw.failureCause) ? { failureCause: raw.failureCause } : {}),
   };
+}
+
+/** Only observed classifier stages may enter persisted or hydrated rows. */
+export function isKnownClassifierStage(value: unknown): value is ClaudeClassifierStage {
+  return value === "stage1" || value === "stage2";
 }
 
 const KNOWN_USAGE_SURFACES = new Set<NonNullable<PersistedUsageEntry["surface"]>>([
@@ -944,6 +957,9 @@ function normalizeUsageAttempt(raw: unknown): PersistedUsageAttempt | null {
     ...(deliverySummary ? { deliverySummary } : {}),
     ...normalizeRequestFailureAttribution(attempt),
     ...foldedAttemptsField(attempt.merged),
+    ...(normalizePriceReferenceSnapshot(attempt.priceReferenceSnapshot)
+      ? { priceReferenceSnapshot: normalizePriceReferenceSnapshot(attempt.priceReferenceSnapshot)! }
+      : {}),
   };
 }
 
@@ -1160,10 +1176,12 @@ export function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageE
     : undefined;
   const jevDecision = normalizePersistedJevDecision(entry.jevDecision);
   const spend = normalizeRequestSpend(entry.spend);
+  const priceReferenceSnapshot = normalizePriceReferenceSnapshot(entry.priceReferenceSnapshot);
   const protocolTrace = parseProtocolTraceV1(entry.protocolTrace);
   const normalized: PersistedUsageEntry = {
     requestId: entry.requestId,
     ...requestKindField(entry.requestKind),
+    ...(isKnownClassifierStage(entry.classifierStage) ? { classifierStage: entry.classifierStage } : {}),
     ...(Object.hasOwn(entry, "client") ? { client: normalizeRecordedClient(entry.client) ?? "unknown" } : {}), ...clientNameField(entry.clientName),
     ...(isLogicalRequestId(entry.logicalRequestId) ? { logicalRequestId: entry.logicalRequestId } : {}),
     timestamp: entry.timestamp,
@@ -1246,6 +1264,7 @@ export function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageE
       && Object.prototype.propertyIsEnumerable.call(entry, "attemptNormalizationDropped")
       ? { attemptNormalizationDropped: true } : {}),
     ...(spend ? { spend } : {}),
+    ...(priceReferenceSnapshot ? { priceReferenceSnapshot } : {}),
     ...(isKnownCacheTelemetryProvenance(entry.cacheProvenance)
       ? { cacheProvenance: entry.cacheProvenance }
       : {}),

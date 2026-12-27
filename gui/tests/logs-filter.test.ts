@@ -43,6 +43,18 @@ const logs = [
 ];
 
 describe("rich Logs filtering", () => {
+  test("distinguishes all traffic from marked classifier stages", () => {
+    const rows = [
+      { id: "ordinary" },
+      { id: "first", classifierStage: "stage1" as const },
+      { id: "second", classifierStage: "stage2" as const },
+    ];
+    expect(filterLogs(rows, DEFAULT_LOG_FILTER_STATE, NOW).map(row => row.id)).toEqual(["ordinary", "first", "second"]);
+    expect(filterLogs(rows, { ...DEFAULT_LOG_FILTER_STATE, classifierStage: "all" }, NOW).map(row => row.id)).toEqual(["first", "second"]);
+    expect(filterLogs(rows, { ...DEFAULT_LOG_FILTER_STATE, classifierStage: "stage1" }, NOW).map(row => row.id)).toEqual(["first"]);
+    expect(filterLogs(rows, { ...DEFAULT_LOG_FILTER_STATE, classifierStage: "stage2" }, NOW).map(row => row.id)).toEqual(["second"]);
+  });
+
   test("the default state is inert", () => {
     expect(hasActiveLogFilters(DEFAULT_LOG_FILTER_STATE)).toBe(false);
     expect(filterLogs(logs, DEFAULT_LOG_FILTER_STATE, NOW)).toEqual(logs);

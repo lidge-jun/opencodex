@@ -45,7 +45,7 @@ import {
   type UnixShimProbeResult,
 } from "./shim-probe";
 import { tryAcquireShimRestoreLock } from "./shim-restore-lock";
-import { refreshAdmittedWindowsShims, refreshObsoleteWindowsShim } from "./shim-windows-refresh";
+import { partitionObsoleteWindowsShimsForRefresh, refreshAdmittedWindowsShims, refreshObsoleteWindowsShim } from "./shim-windows-refresh";
 import {
   isWindowsInteropDir,
   isExecutableCodexCandidate,
@@ -1042,6 +1042,7 @@ export function autoRestoreCodexShim(options: Parameters<typeof autoRestoreWindo
 
 function autoRestoreWindowsCodexShim(options: RuntimePreflightDeps & {
   enabled: () => boolean;
+  env?: Readonly<Record<string, string | undefined>>;
   stabilitySleep?: (ms: number) => void;
   /** Narrow deterministic seam used to hold the interprocess lock in tests. */
   afterRestoreLockAcquired?: () => void;
@@ -1137,8 +1138,18 @@ function autoRestoreWindowsCodexShim(options: RuntimePreflightDeps & {
         const realFor = (path: string) => { const file = files.find(entry => entry.wrapperPath === path)!; return file.realPath ?? file.backupPath; };
         const release = setLegacyShimMutationGuard(recheck);
         try {
-          return refreshAdmittedWindowsShims(obsoleteShimProbes, currentShimProbes, path => windowsShimContent(path, realFor(path), runtime))
-            ? { status: "restored", message: `Upgraded Codex autostart shim at ${[...obsoleteShimProbes.keys()].join(", ")}.` } : { status: "deferred" };
+          const { refreshable, deferredBatch } = partitionObsoleteWindowsShimsForRefresh(obsoleteShimProbes, options.env);
+          if (deferredBatch.size > 0) {
+            if (refreshable.size > 0) {
+              refreshAdmittedWindowsShims(refreshable, currentShimProbes, path => windowsShimContent(path, realFor(path), runtime));
+            }
+            return {
+              status: "deferred",
+              message: "Skipped refreshing codex.cmd while invoked from codex.cmd; run 'ocx codex-shim install' or another ocx command to refresh it.",
+            };
+          }
+          return refreshAdmittedWindowsShims(refreshable, currentShimProbes, path => windowsShimContent(path, realFor(path), runtime))
+            ? { status: "restored", message: `Upgraded Codex autostart shim at ${[...refreshable.keys()].join(", ")}.` } : { status: "deferred" };
         } finally { release(); }
       }
       const result = refreshObsoleteUnixShims(files);

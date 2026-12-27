@@ -61,7 +61,7 @@ Authorization: Bearer <admin-token>
 | `GET, PUT /api/v2` | 读取或更改原生多代理 v2 模式和线程设置 | 400 无效设置；502 过渡或持久化失败 |
 | `GET, PUT /api/injection-model` | 读取或设置注入的子代理模型、努力程度、提示词和指导设置 | 400 无效模型、努力程度或请求体 |
 | `GET, PUT /api/effort-caps` | 读取或设置全局和子代理推理努力上限 | 400 无效的阶梯值 |
-| `GET, PUT /api/subagent-models` | 读取或排序向子代理公开的模型 | 400 无效列表或超过五个模型 |
+| `GET, PUT /api/subagent-models` | 读取或排序向子代理公开的模型 | 400 无效列表 |
 | `GET, PUT /api/subagent-model-fallback` | 读取或设置有序回退链和轮询间隔 | 400 无效列表或轮询间隔 |
 | `GET /api/grok` | 读取 Grok 托管配置状态和候选模型 | 400 状态读取失败 |
 | `PUT /api/grok/selection` | 持久化被排除的 Grok 模型 | 400 选择无效或超出大小限制 |

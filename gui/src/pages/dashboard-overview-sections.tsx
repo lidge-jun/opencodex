@@ -140,7 +140,7 @@ export function DashboardInjectionPanel({ d }: { apiBase: string; d: Dash }) {
           <Select
             value={injectionModel}
             options={[
-              { value: "", label: t("dash.injectionNone") },
+              { value: "", label: t("subagentsV2.sameAsParent") },
               ...injectionAvailable.map(m => ({ value: m.namespaced, label: formatNamespacedModelId(`${m.provider}/${m.model}`, t) })),
             ]}
             onChange={(v) => { void saveInjection({ model: v || null, effort: injectionEffort || null }); }}

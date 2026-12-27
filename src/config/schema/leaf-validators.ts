@@ -40,9 +40,11 @@ import {
   type OcxConfig,
   type FastWire,
   type ProviderCostOverlay,
+  type ProviderModelPriceReference,
 } from "../../types";
 import { fastWireDeclarationError } from "../../providers/fastwire";
 import { getProviderRegistryEntry, providerMatchesRegistryTransport, providerModelWireDefault } from "../../providers/registry";
+import { githubCopilotHostConfigError, normalizeGithubCopilotHost } from "../../oauth/github-copilot-host";
 import { resolveOpenAiVirtualModel } from "../../providers/openai-virtual-models";
 import { COST4_RATE_KEYS, isValidCost4Rate, isValidPriceMultiplier, isValidPromptLengthPricing, copyPromptLengthPricing } from "../../usage/user-cost-overlays";
 import { MAX_COST4_RATE } from "../../usage/expected-prices";
@@ -377,6 +379,10 @@ export const providerConfigSchema = z.object({
     const error = contextTierRecordConfigError(value);
     if (error) ctx.addIssue({ code: "custom", message: error });
   }).optional().transform(value => value as OcxProviderConfig["modelContextTiers"]),
+  githubCopilotHost: z.unknown().superRefine((value, ctx) => {
+    const error = githubCopilotHostConfigError(value);
+    if (error) ctx.addIssue({ code: "custom", message: error });
+  }).optional().transform(value => value === undefined ? undefined : normalizeGithubCopilotHost(value)),
   pinnedReasoningEffort: pinnedReasoningEffortSchema.optional(),
   modelPinnedReasoningEfforts: modelPinnedEffortsSchema.optional(),
   // Validated rather than left to passthrough: an unrecognized strategy would otherwise
@@ -583,6 +589,54 @@ export function providerModelCostsConfigError(value: unknown, field = "modelCost
     }
   }
   return null;
+}
+
+/** Validate `providers.<name>.modelPriceReferences`: exact model id -> `{ provider, modelId }`. */
+export function providerModelPriceReferencesConfigError(value: unknown, field = "modelPriceReferences"): string | null {
+  if (value === undefined) return null;
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return `${field} must be a plain object keyed by model id`;
+  }
+  for (const [modelId, entry] of Object.entries(value)) {
+    if (!modelId.trim()) return `${field} keys must be nonblank model ids`;
+    const safeModelId = JSON.stringify(redactSecretString(modelId));
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      return `${field}.${safeModelId} must be an object with nonblank provider and modelId strings`;
+    }
+    const ref = entry as Record<string, unknown>;
+    if (typeof ref.provider !== "string" || !ref.provider.trim()) {
+      return `${field}.${safeModelId}.provider must be a nonblank string`;
+    }
+    if (typeof ref.modelId !== "string" || !ref.modelId.trim()) {
+      return `${field}.${safeModelId}.modelId must be a nonblank string`;
+    }
+    const extraKeys = Object.keys(ref).filter(key => key !== "provider" && key !== "modelId");
+    if (extraKeys.length > 0) {
+      return `${field}.${safeModelId} has unexpected fields ${JSON.stringify(extraKeys.map(redactSecretString).join(", "))} — only provider and modelId are allowed`;
+    }
+  }
+  return null;
+}
+
+/** Serialize `providers.<name>.modelPriceReferences` for display, dropping invalid or secret-shaped entries. */
+export function sanitizeModelPriceReferencesForDisplay(
+  refs: unknown,
+): Record<string, ProviderModelPriceReference> | undefined {
+  if (!refs || typeof refs !== "object" || Array.isArray(refs)) return undefined;
+  const out = Object.create(null) as Record<string, ProviderModelPriceReference>;
+  for (const [modelId, entry] of Object.entries(refs)) {
+    if (!modelId.trim() || !entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const ref = entry as Record<string, unknown>;
+    if (typeof ref.provider !== "string" || !ref.provider.trim() || typeof ref.modelId !== "string" || !ref.modelId.trim()) continue;
+    if (Object.keys(ref).some(key => key !== "provider" && key !== "modelId")) continue;
+    if (
+      redactSecretString(modelId) !== modelId
+      || redactSecretString(ref.provider) !== ref.provider
+      || redactSecretString(ref.modelId) !== ref.modelId
+    ) continue;
+    out[modelId] = { provider: ref.provider.trim(), modelId: ref.modelId.trim() };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /** Validate `providers.<name>.priceMultiplier`: absent, or a finite number in (0, 1000]. */

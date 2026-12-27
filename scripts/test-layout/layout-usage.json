@@ -9,6 +9,7 @@
   "usage-filter-index-home-maintenance.test.ts": "usage",
   "usage-filter-paging.test.ts": "usage",
   "usage-passive-tail.test.ts": "usage",
+  "usage-saved-totals.test.ts": "usage",
   "request-log.test.ts": "usage",
   "request-log-normalization.test.ts": "usage",
   "request-log-error-detail.test.ts": "usage",
@@ -38,6 +39,8 @@
   "cli-telemetry.test.ts": "cli",
   "docs-telemetry-dashboard.test.ts": "ci-workflows",
   "inference-provider-log.test.ts": "usage",
+  "usage-classifier-stage.test.ts": "usage",
   "usage-claude-5-6-pricing.test.ts": "usage",
-  "usage-ledger-outgoing-gaps.test.ts": "usage"
+  "usage-ledger-outgoing-gaps.test.ts": "usage",
+  "model-price-references.test.ts": "usage"
 }

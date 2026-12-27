@@ -87,19 +87,20 @@ that the model belongs to the other collaboration surface.
 
 ## Which models `spawn_agent` advertises
 
-Codex lists at most five models in the `spawn_agent` tool description, and it chooses them
+Codex advertises at most 16 models for `spawn_agent` (five before Codex 0.171), and it chooses them
 itself: it sorts the picker-visible catalog rows by `priority`, lowest first, and takes the first
-five. The roster on the **Subagents** page (`subagentModels`) shapes that list only by giving its
-models the lowest priorities in roster order (`0` through `4` without account selectors). It
+16. Depending on the Codex version and session, the agent reads that list in the tool description,
+in its context, or through the `list_agent_models` tool. The roster on the **Subagents** page (`subagentModels`) shapes that list only by giving its
+models the lowest priorities in roster order (from `0`, without account selectors). It
 does not limit the list to the roster.
 
-When you feature one to four models, Codex fills the remaining slots with the next rows by
+When you feature fewer than 16 models, Codex fills the remaining slots with the next rows by
 priority. You did not choose those rows, and the dashboard does not show which ones they are. They
 depend on the catalog:
 
 | Catalog | Rows that fill the remaining slots |
 | --- | --- |
-| No Codex account selectors | Other routed `provider/model` rows. They all share priority `5`, so they appear by provider name and then model id, alphabetically. Unfeatured native GPT rows use `featured.length + 100 + sourcePriority`, preserving native source order behind those routed rows. |
+| No Codex account selectors | Other routed `provider/model` rows. They all share one priority (`5`, or `16` behind a roster of more than five models), so they appear by provider name and then model id, alphabetically. Unfeatured native GPT rows use `featured.length + 100 + sourcePriority`, preserving native source order behind those routed rows. |
 | Codex account selectors | Account-qualified native rows (`<selector>/<native-model>`), which directly follow the featured rows. Unfeatured routed rows move to priority `1005` and come after them. |
 
 For example, with no account selectors and this roster:
@@ -115,21 +116,22 @@ For example, with no account selectors and this roster:
 | 3 | `deepseek/deepseek-v4-flash` | `5` | First remaining routed row alphabetically |
 | 4 | `google/gemini-3-pro` | `5` | Next routed row |
 | 5 | `moonshot/kimi-k3` | `5` | Next routed row |
-| 6+ | `zai/glm-5.2`, then native GPT rows | `5`, then `102 + sourcePriority` | Outside the five |
+| 6 to 16 | `zai/glm-5.2`, then native GPT rows | `5`, then `102 + sourcePriority` | Remaining rows, until 16 are listed |
 
 The native source rank uses current discovery before the pristine backup, exact-model retained
 source rank and upstream snapshot, with fallback `9`. Repeated sync and feature/unfeature preserve
 that unbanded rank. The live list, published catalog and cache agree for equal inputs. See
 [Model ordering](/guides/model-ordering/) for validation and picker-order overrides.
 
-With an empty roster, opencodex pins nothing and the five follow the catalog's normal
+With an empty roster, opencodex pins nothing and the list follows the catalog's normal
 priorities.
 
 The filled slots are ordinary advertisements, so the main agent may pick one of those models.
-The list is also not an allowlist: Codex accepts a catalog model outside the five when the main
-agent names it exactly. To control what Codex advertises:
+The list is also not an allowlist: Codex accepts a catalog model outside the 16 when the main
+agent names it exactly. A nickname or an id without its provider prefix is refused as an unknown
+model. To control what Codex advertises:
 
-- Feature five models. With a full roster, no slot is left to fill.
+- Feature 16 models. With a full roster, no slot is left to fill.
 - Disable a model you never want offered, or leave it out of its provider's `selectedModels`.
   A disabled or unselected model leaves the picker and cannot fill a slot.
 - `modelPickerOrder` changes the priorities Codex sorts by. A routed-only list moves the listed
@@ -138,11 +140,49 @@ agent names it exactly. To control what Codex advertises:
   first and take the advertised slots before any unlisted row. See
   [Model ordering](/guides/model-ordering/).
 
-On v2, Codex skips rows pinned `"disabled"` before it takes the five; otherwise the window works
+On v2, Codex skips rows pinned `"disabled"` before it takes the 16; otherwise the window works
 the same way. The opencodex v2 guidance roster (`{{roster}}`) names only configured roster models
-inside the five, so filler models appear in Codex's tool description and never in opencodex
-guidance. Codex reads the catalog when a session starts, so a roster change applies to new
+inside the 16, so filler models appear in Codex's own list and never in opencodex
+guidance. When a long roster does not fit the guidance budget, the first models are named and the
+rest are counted. Codex reads the catalog when a session starts, so a roster change applies to new
 sessions.
+
+## Any model
+
+Codex runs a sub-agent on any catalog model named by its exact id, but it shows its agent at most
+16 of them. When you ask for a model outside that list, or use a short name such as "Astra 6.3",
+the agent can answer that the model is unavailable, or run the work on another one.
+
+**Any model**, the last setting of the Codex delegation panel on the **Subagents** page, sends the
+agent the id of every enabled model with these rules:
+
+- When you name a model, the agent passes the matching id. Word order, spacing and a missing
+  provider prefix do not matter.
+- When several ids match, it takes the one with the provider prefix of the current session, then
+  the one without a prefix, then the first in catalog order, and tells you which id it used.
+- When none matches, it says so and does not pick another model.
+- When you name no model, the default runs.
+
+**When no model is named** chooses that default: the parent session's model, or one you pick.
+A pick is saved as the Codex default, as described under
+[Delegation model and effort](#delegation-model-and-effort), so it applies to new Codex tasks after
+the next sync or restart. While **Any model** is on, this menu replaces **Model to call first** and
+**Also save as a Codex default**.
+
+The setting is off by default and works on v1 and v2:
+
+```bash
+ocx agent injection set --any-model on
+```
+
+- Only enabled models are listed. Codex checks each id against its own catalog, and opencodex cannot
+  bypass that check. If a model you just enabled is refused, restart Codex so it loads the current
+  catalog.
+- The list is added to every session that can start sub-agents, about 1,000 tokens for 30 models.
+  It stops at 4,000 characters of ids, starting with your Featured models, and says how many it
+  left out.
+- It is separate from **Tell Codex how to split work**, and it does not make Codex delegate.
+- The provider that serves the parent session receives the list of model ids.
 
 ## Delegation model and effort
 
@@ -346,7 +386,7 @@ The management API exposes matching `GET` and `PUT` endpoints:
 | `/api/v2` | Surface mode, native feature flag, and thread settings |
 | `/api/injection-model` | Preferred model, effort, custom prompt, guidance, and native-default sync |
 | `/api/effort-caps` | Main-agent and sub-agent effort ceilings |
-| `/api/subagent-models` | Ordered roster of up to five models |
+| `/api/subagent-models` | Ordered roster of up to 16 models |
 | `/api/subagent-model-fallback` | Global fallback order and poll interval |
 
 For example:
@@ -375,12 +415,12 @@ a positive partial count before passing a model or effort override.
 
 ### Why is a configured model missing from the v2 roster?
 
-It may be picker-hidden, outside the five-model display limit, missing from the catalog, or pinned
+It may be picker-hidden, outside the 16-model display limit, missing from the catalog, or pinned
 to v1. A `"v2"`, `null`, or absent surface value is eligible; a real `"v1"` pin is not.
 
 ### Why does `spawn_agent` list models I did not feature?
 
-Codex fills up to five advertised slots from the catalog by priority. With fewer than five
+Codex fills up to 16 advertised slots from the catalog by priority. With fewer than 16
 featured models, the next rows take the remaining slots; see
 [Which models `spawn_agent` advertises](#which-models-spawn_agent-advertises).
 

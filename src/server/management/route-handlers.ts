@@ -1,0 +1,29 @@
+// Imported together after management admission. Keep namespace-specific lazy routes
+// (including Link and Lab) in management-api.ts so unrelated requests skip them.
+export { handleConfigRoutes } from "./config-routes";
+export { handleNativeReasoningRetentionRoutes } from "./native-reasoning-retention-routes";
+export { handleLogsUsageRoutes } from "./logs-usage-routes";
+export { handleStorageLogGuardRoutes } from "./storage-log-guard-routes";
+export { handleRequestHistoryRoutes } from "./request-history-routes";
+export { handleRoutingAnalyticsRoutes } from "./routing-analytics-routes";
+export { handleMetricsRoutes } from "./metrics-routes";
+export { handleProviderRoutes } from "./provider-routes";
+export { handleModelRoutes } from "./model-routes";
+export { handleClaudeInterceptRoutes } from "./claude-intercept-routes";
+export { handleAgentSettingsRoutes } from "./agent-settings-routes";
+export { handleOauthAccountRoutes } from "./oauth-account-routes";
+export { handleComboRoutes } from "./combo-routes";
+export { handleDecisionRoutes } from "./decision-routes";
+export { handleSystemRoutes } from "./system-routes";
+export { handleSidebarRoutes } from "./sidebar-routes";
+export { handleUsageTimelineRoutes } from "./usage-timeline-routes";
+export { handleCompanionRoutes } from "./companion-routes";
+export { handleCodexPromptRoutes } from "./codex-prompt-routes";
+export { handleIntegrationRoutes } from "./integration-routes";
+export { handleNativeIntegrationRoutes } from "./native-integration-routes";
+export { handleClaudeDesktopPickerRoutes } from "./claude-desktop-picker-routes";
+export { handleDesktopCompatibilityRoutes } from "./desktop-compatibility-routes";
+export { handleDesktopCompatibilityRuntimeRoutes } from "./desktop-compatibility-runtime-routes";
+export { handleDesktopCompatibilitySettingsRoutes } from "./desktop-compatibility-settings-routes";
+export { handleCodexCliUpdateRoutes } from "./codex-cli-update-routes";
+export { handleCursorIntegrationRoutes } from "./cursor-integration-routes";

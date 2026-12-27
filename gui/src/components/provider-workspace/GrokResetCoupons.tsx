@@ -9,7 +9,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n, type Locale, type TFn, type TKey } from "../../i18n/shared";
 import { IconAlert, IconTicket } from "../../icons";
-import { daysUntil, formatCreditDate, formatCreditDateTime } from "../codex-account-pool-utils";
+import { CreditExpiry } from "../codex-account-pool-helpers";
+import { formatCreditDate } from "../codex-account-pool-utils";
 import { ResetSessionNotice } from "../reset-session-notice";
 import type { GrokCouponEntry, GrokResetCoupon, GrokResetCouponController } from "../../hooks/useGrokResetCoupons";
 
@@ -85,7 +86,6 @@ function GrokCouponItem({ coupon, index, isNext, locale, t }: {
   locale: Locale;
   t: TFn;
 }) {
-  const days = coupon.validityEnd ? daysUntil(coupon.validityEnd) : null;
   return (
     <div className={`credit-item${isNext ? " credit-next" : ""}`}>
       <div className="credit-item-head">
@@ -101,11 +101,7 @@ function GrokCouponItem({ coupon, index, isNext, locale, t }: {
       </div>
       <div className="credit-item-dates">
         {coupon.validityStart && <span>{t("grokCoupon.validFrom", { date: formatCreditDate(coupon.validityStart, locale) })}</span>}
-        {days !== null && (
-          <span className={days <= 7 ? "credit-urgent" : ""}>
-            {t("grokCoupon.expires", { date: formatCreditDateTime(coupon.validityEnd, locale), days: String(days) })}
-          </span>
-        )}
+        {coupon.validityEnd && <CreditExpiry expiresAt={coupon.validityEnd} template="grokCoupon.expires" locale={locale} t={t} />}
       </div>
     </div>
   );

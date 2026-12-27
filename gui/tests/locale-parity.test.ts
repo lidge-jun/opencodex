@@ -160,6 +160,7 @@ const ZH_TW_KEEP_ENGLISH: ReadonlySet<string> = new Set([
   "grok.title",
   // Integration tabs: client/product proper nouns kept in English
   "integrations.tab.codex",
+  "integrations.tab.orca",
   "integrations.tab.claude",
   "integrations.tab.grok",
   "integrations.tab.opencode",
@@ -252,6 +253,8 @@ const ZH_TW_KEEP_ENGLISH: ReadonlySet<string> = new Set([
   // GOAT is a product name, and Taiwan readers know it by that name; the badge is a chip beside the
   // translated install-kind label, so translating it would name a product nobody would recognize.
   "remoteLink.child.kind.goat",
+  // omo and LazyCodex are product names, identical in every locale.
+  "integrations.lazycodexRoles.title",
 ]);
 
 test("zh-TW ships no untranslated English placeholders beyond the intentional allowlist", async () => {

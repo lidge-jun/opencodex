@@ -210,6 +210,11 @@ The operating guide's eight-domain workflow table is navigation rather than pari
 
 ## ocx command selection
 
+[Orca routing and launch](clients/orca.md) are local dashboard actions. The session-only
+`/api/orca/route` and `/api/orca/launch` resources have no headless invocation.
+The parity contract in `tests/cli/cli-headless-parity.test.ts` checks both declarations
+against the management registry and CLI capabilities.
+
 `src/cli/claude-context-settings.ts` preserves the original arguments and launch environment and skips generated per-model compact settings if any argument exactly matches `remote-control`, `rc`, `bridge`, `remote`, or `sync`, including option values and arguments after `--`. The `--remote-control` session option still supports generated settings.
 
 `capabilities --contracts` and `update` remain on the invoked package path even when a Desktop command record is present.

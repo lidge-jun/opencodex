@@ -66,6 +66,24 @@ const moduleOf = (file: string): string => file.replace(/^src\//, "").replace(/\
 const key = (method: string, path: string): string => `${method} ${path}`;
 
 describe("management route registry reconciliation", () => {
+  test("proxy startup leaves management handlers cold until dispatch", () => {
+    // This suite imports handlers itself. Observe startup in a fresh module cache.
+    const child = Bun.spawnSync([process.execPath, "-e", `
+      await import("./src/server/index");
+      const { handleManagementAPI } = await import("./src/server/management-api");
+      const loaded = name => Boolean(require.cache[require.resolve("./src/server/management/" + name)]);
+      const url = new URL("http://localhost/api/metrics");
+      const config = { providers: [] };
+      const blocked = await handleManagementAPI(new Request(url, { headers: { Host: url.host, Origin: "https://example.invalid" } }), url, config);
+      if (blocked?.status !== 403 || loaded("metrics-routes") || loaded("link-routes")) throw Error("handlers loaded before admission");
+      const deps = { requestMetrics: { snapshot: () => "probe" } };
+      const res = await handleManagementAPI(new Request(url, { headers: { Host: url.host } }), url, config, deps);
+      if (!loaded("metrics-routes") || loaded("link-routes")) throw Error("unexpected management imports");
+      if (res?.status !== 200 || await res.text() !== "probe") throw Error("first metrics request failed");
+    `], { cwd: repoRoot, timeout: SPAWN_BUDGET_MS });
+    expect(child.exitCode, child.stderr.toString()).toBe(0);
+  }, SPAWN_BUDGET_MS);
+
   test("route-to exposes exactly its versioned read, intent write and explicit sync methods", () => {
     const scanned = distinctRoutes(scanRoutes(join(repoRoot, "src/server/management/route-to-routes.ts")));
     expect(scanned.unresolved).toEqual([]);

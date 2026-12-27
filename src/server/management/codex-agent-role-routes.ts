@@ -12,6 +12,7 @@ import type { ManagementContext } from "./context";
 
 const ROLE_PATH_PREFIX = "/api/codex-agent-roles/";
 const AUTO_ASSIGN_PATH = "/api/codex-agent-roles/auto-assign";
+const HISTORY_PATH_PREFIX = "/api/codex-agent-roles/history";
 
 function lazycodexNotDetected(ctx: ManagementContext): Response {
   return jsonResponse({
@@ -22,6 +23,11 @@ function lazycodexNotDetected(ctx: ManagementContext): Response {
 
 export async function handleCodexAgentRoleRoutes(ctx: ManagementContext): Promise<Response | null> {
   const { req, url, config, deps } = ctx;
+  // PUT stays below: a role may itself be named "history".
+  if (req.method !== "PUT" && url.pathname.startsWith(HISTORY_PATH_PREFIX)) {
+    const { handleCodexRoleHistoryRoutes } = await import("./codex-role-history-routes");
+    return handleCodexRoleHistoryRoutes(ctx);
+  }
   const [{ getCodexHome }, roles, omo, { detectLazyCodex }, history] = await Promise.all([
     import("../../codex/paths"),
     import("../../codex/agent-role-models"),
@@ -177,8 +183,23 @@ export async function handleCodexAgentRoleRoutes(ctx: ManagementContext): Promis
     // Filesystem and ownership errors carry absolute paths and UIDs; keep them out of the response.
     return jsonResponse({ error: "could not write the role file", code: "write_failed" }, 500, req, config);
   }
+
+  // The role TOML is what Codex obeys, so its write stands even when the omo mirror cannot follow.
+  let omoStatus: ReturnType<typeof omo.writeOmoRoleModel> | "write_failed";
+  let omoBefore: import("../../codex/role-model-history").OmoReplacedValues | undefined;
+  try {
+    const reasoning = effort === undefined ? undefined : effort === null ? null : omo.omoReasoningFor(effort);
+    omoStatus = omo.writeOmoRoleModel(role, model, omo.omoJsoncPath(), reasoning, held => {
+      omoBefore = {
+        ...(model !== undefined && model !== held.model ? { model: held.model } : {}),
+        ...(reasoning !== undefined && reasoning !== held.reasoning ? { reasoning: held.reasoning } : {}),
+      };
+    });
+  } catch {
+    omoStatus = "write_failed";
+  }
   let recorded: string | undefined;
-  if (toml.status === "written" && slot) {
+  if ((toml.status === "written" || omoStatus === "written") && slot) {
     try {
       history.recordRoleModelChange(codexHome, {
         at: new Date().toISOString(),
@@ -188,21 +209,14 @@ export async function handleCodexAgentRoleRoutes(ctx: ManagementContext): Promis
         before,
         after: { model: model ?? before.model, effort: effort === undefined ? before.effort : effort },
         ...(typeof body.restores === "string" ? { restores: body.restores } : {}),
+        // An empty record means no mirror key changed. Only legacy rows omit it.
+        omoBefore: omoStatus === "written" ? omoBefore ?? {} : {},
       });
       recorded = slot.batch;
     } catch (error) {
       // The write already stands; a lost history row only costs the Restore button for it.
       console.error(`[codex-agent-roles] could not record the change: ${String(error)}`);
     }
-  }
-
-  // The role TOML is what Codex obeys, so its write stands even when the omo mirror cannot follow.
-  let omoStatus: ReturnType<typeof omo.writeOmoRoleModel> | "write_failed";
-  try {
-    const reasoning = effort === undefined ? undefined : effort === null ? null : omo.omoReasoningFor(effort);
-    omoStatus = omo.writeOmoRoleModel(role, model, omo.omoJsoncPath(), reasoning);
-  } catch {
-    omoStatus = "write_failed";
   }
   return jsonResponse({
     ok: true,

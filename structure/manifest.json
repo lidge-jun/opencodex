@@ -277,6 +277,13 @@
       "documents": ["src/bridge.ts", "src/bridge/", "src/responses/", "src/server/"]
     },
     {
+      "path": "transports/responses-state-persistence.md",
+      "tier": 3,
+      "title": "Responses Continuation Cache Persistence",
+      "scope": "Global memory-only persistence mode and incremental continuation state persistence.",
+      "documents": ["src/responses/state.ts", "src/responses/state/persistence-mode.ts", "src/responses/state/delta-journal.ts", "src/responses/state/persist-writer.ts", "src/responses/state/snapshot-codec.ts", "src/responses/state/snapshot-select.ts", "src/responses/state/spill-inspect.ts", "src/responses/state/temp-recovery.ts", "src/responses/state/spill-queue.ts", "src/lib/state-store-registrations.ts", "src/server/management/system-routes.ts"]
+    },
+    {
       "path": "transports/native-reasoning-retention.md",
       "tier": 3,
       "title": "Native Reasoning Retention",
@@ -788,7 +795,7 @@
       "tier": 5,
       "title": "Usage Ledger Storage",
       "scope": "How usage.jsonl is stored: the single reader, compressed parts, crash safety, the size limit and the way back to one plain file.",
-      "documents": ["src/usage/ledger-file.ts", "src/usage/ledger-layout.ts", "src/usage/ledger-part.ts", "src/usage/ledger-row.ts", "src/usage/ledger-compaction.ts", "src/usage/ledger-compaction-worker.ts", "src/usage/ledger-outgoing.ts", "src/usage/ledger-retention.ts", "src/lib/durable-sync.ts", "src/server/usage-ledger-compaction.ts", "src/cli/storage-ledger.ts"]
+      "documents": ["src/usage/ledger-file.ts", "src/usage/ledger-layout.ts", "src/usage/ledger-part.ts", "src/usage/ledger-row.ts", "src/usage/ledger-compaction.ts", "src/usage/ledger-compaction-worker.ts", "src/usage/ledger-outgoing.ts", "src/usage/ledger-retention.ts", "src/usage/ledger-status.ts", "src/lib/durable-sync.ts", "src/server/usage-ledger-compaction.ts", "src/cli/storage-ledger.ts"]
     },
     {
       "path": "request-history-index.md",
@@ -823,7 +830,7 @@
       "tier": 5,
       "title": "Model Price Overrides",
       "scope": "User price policies, prompt-length rate selection, provider pricing registrations, automatic price catalog tiers, relay multiplier, credit-billing bounds and provenance, persistence and estimate cache invalidation.",
-      "documents": ["src/config/live-reconcile.ts", "src/cli/models-runtime.ts", "src/types/provider.ts", "src/config/schema/leaf-validators.ts", "src/server/management/model-routes.ts", "src/usage/cost.ts", "src/usage/credit-billing.ts", "src/usage/user-cost-overlays.ts", "src/usage/user-cost-validation.ts", "src/usage/price-catalog.ts", "src/usage/price-catalog-version.ts", "src/usage/provider-pricing.ts", "src/usage/provider-cost.ts", "src/server/management/model-row-price.ts", "gui/src/components/ModelPriceDialog.tsx"]
+      "documents": ["src/config/live-reconcile.ts", "src/cli/models-runtime.ts", "src/types/provider.ts", "src/config/schema/leaf-validators.ts", "src/server/management/model-routes.ts", "src/usage/cost.ts", "src/usage/credit-billing.ts", "src/usage/user-cost-overlays.ts", "src/usage/user-cost-validation.ts", "src/usage/price-catalog.ts", "src/usage/price-catalog-version.ts", "src/usage/price-reference-snapshot.ts", "src/usage/provider-pricing.ts", "src/usage/provider-cost.ts", "src/server/management/model-row-price.ts", "gui/src/components/ModelPriceDialog.tsx"]
     },
     {
       "path": "clients/export-model-names.md",
@@ -845,6 +852,13 @@
       "title": "Client Integrations",
       "scope": "Third-party client config ownership, snapshots, refresh, disable, and restore.",
       "documents": ["src/cli/", "src/clients/", "src/integrations/", "src/lib/"]
+    },
+    {
+      "path": "clients/orca.md",
+      "tier": 5,
+      "title": "Local Orca Launch",
+      "scope": "Dashboard-only Windows launch, process-scoped Codex routing and pooled usage display.",
+      "documents": ["src/clients/orca/", "src/server/management/orca-routes.ts", "gui/src/pages/integrations/OrcaRoute.tsx"]
     },
     {
       "path": "clients/codex-desktop.md",

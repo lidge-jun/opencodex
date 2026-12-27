@@ -30,8 +30,10 @@ against both retention limits. The full frame, dispatch counters and retry data
 keep the original bytes. Disabling incremental uploads clears the key and prefixes.
 Existing stateful lanes, native controls and warmup frames retain their own ownership.
 Unknown, failed or incomplete completions cannot seed a future delta.
-Before any response activity, an unambiguous `previous_response_not_found` refusal of a
-proxy-synthesized delta permits one full-create resend from that request's retained frame.
+Before any response activity, an unambiguous refusal of a proxy-synthesized delta permits
+one full-create resend from that request's retained frame. The exchange accepts
+`previous_response_not_found` or an HTTP 400 `invalid_request_error` with code
+`unsupported_persisted_item_context` and parameter `previous_response_id`.
 Pacing, auth and cancellation are checked again. During credential replay, an admitted full create
 adds one send to the active credential attempt. At physical dispatch, recovery claims a slot
 from the owning retry helper and a fresh shared send permit, which also claims the workflow send
@@ -42,9 +44,8 @@ account for its dispatched delta before admitting the resend. This requires the 
 and the delta's prepaid booking. The full-frame estimate also prices any unestimated delta input.
 The replay guard records the full frame that left (`#8453`).
 An unavailable input estimate or a refusal from the request, workflow or spend budget returns the original
-refusal: the client sees `previous_response_not_found` for an ID the proxy synthesized, not a
-budget error. The planner already forgot the socket's prefix, so the client's next ordinary
-full-history request goes out as a full create. An oversized full frame disposes
+upstream continuation refusal for the synthesized ID. The planner already forgot the socket's
+prefix, so the client's next ordinary full-history request goes out as a full create. An oversized full frame disposes
 the socket and uses the existing guarded HTTP path. Caller-supplied IDs, foreign response
 identities, malformed status wrappers, replay-unsafe frames, committed output and unknown
 delivery never grant this recovery. Only a completed recovered response can seed the next prefix.
@@ -61,12 +62,12 @@ Idle retention is at most ten minutes, total age fifty minutes and 32 exchanges 
 (the same bound as ordinary reuse);
 comparison state is capped at 64 MiB per context and 128 MiB across contexts. Those caps
 cover retained comparison keys only: each in-flight exchange also holds its full create text
-for cache-miss recovery until it settles, outside the caps. That text is bounded by the inbound
+for continuation recovery until it settles, outside the caps. That text is bounded by the inbound
 body limit, not the WS frame limit, because only the delta has to fit a frame.
 Disabling the feature clears comparison state.
 Even a cold create waits for the selected socket's handshake before the size decision.
 The [connection's message limit](responses-wire-shapes.md) applies to the frame about to
-leave. A fitting delta can omit a much larger full create. A cache miss checks that full
+leave. A fitting delta can omit a much larger full create. A continuation refusal checks that full
 create separately before dispatch. Ordinary creates that exceed the limit use HTTP/SSE
 without first uploading the oversized frame. Native steering checks a continuation
 after restoring pinned settings and omitting the client-only `stream` field. The
@@ -91,7 +92,7 @@ They compare WS JSON frames with full JSON, not compressed HTTP or interface bil
 `tests/responses/codex-ws-incremental.test.ts` covers prefix changes, one-shot sockets for
 unidentified callers, named route separation, unknown completion, ciphertext changes,
 references and image-policy composition.
-`tests/responses/codex-ws-cache-miss.test.ts` covers bounded cache-miss recovery and its
+`tests/responses/codex-ws-cache-miss.test.ts` covers bounded continuation recovery and its
 caller, admission, cancellation, output-commit and full-frame-size exclusions.
 `tests/responses/codex-ws-recovery-budget.test.ts` covers admission to the selected Combo
 account's spend ceiling for a full resend.
@@ -109,7 +110,7 @@ sends settle the initial booking through the physical receipt. The helper's live
 includes deferred reports and credits only its own unsettled prepaid booking.
 
 Before requesting a recovery slot or physical permit, the exchange checks the original
-cache-miss frame and prelude for a no-retry header and checks the frame, including flat incomplete_details, with the same
+continuation refusal and prelude for a no-retry header and checks the frame, including flat incomplete_details, with the same
 [bounded replay envelope walker](../data-planes/replay-refusals.md) as stream preflight. The
 exchange projects the fixed refusal and its client retry directive directly, retaining a recognized
 code even when it appeared in a nested cause or details entry.
@@ -122,7 +123,7 @@ captured identity ceiling and the exact dispatched receipt. It books any missing
 liability against that account before admitting the resend, retaining the prepaid output
 allowance and original pool booking. It prices any previously unestimated delta input at
 the full-frame estimate. A missing estimate or unavailable booking returns the original
-cache-miss refusal. A successful reservation still needs both the retry helper's slot and
+continuation refusal. A successful reservation still needs both the retry helper's slot and
 the physical permit at dispatch. The separate prepayment path for paced compact retries
 continues to fund those retries before dispatch.
 

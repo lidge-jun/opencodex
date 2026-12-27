@@ -12,6 +12,7 @@ import { maskAccountId } from "../lib/privacy";
 import { findLiveProxy } from "../server/proxy-liveness";
 import { fetchBoundLocalManagementRead } from "../server/local-management-read-client";
 import { accountNeedsReauthForStatus, loadAuthStore, peekAuthStore, peekOAuthRefreshIntent, readOAuthRefreshIntent } from "./store";
+import type { CodexAccountCredentialRecord } from "../types";
 import type { ProviderAccount } from "./types";
 
 export type OAuthAccountHealth =
@@ -237,11 +238,13 @@ export function projectCodexAccountHealth(input: {
   needsReauth: boolean;
   reauthReason?: "unauthorized" | "forbidden" | "refresh_failed";
   now?: number;
+  storeRecord?: CodexAccountCredentialRecord | null;
 }): CodexPoolAccountHealth {
   // One read serves every verdict below. Each lookup re-reads and re-hardens the whole store
   // file, and the main account lives in the native Codex auth file rather than the pool store,
   // so a lookup for it could only ever miss.
-  const stored = input.accountId !== MAIN_CODEX_ACCOUNT_ID ? readCodexAccountRecord(input.accountId) : null;
+  const stored = input.accountId === MAIN_CODEX_ACCOUNT_ID ? null
+    : input.storeRecord !== undefined ? input.storeRecord : readCodexAccountRecord(input.accountId);
   const record = stored?.deletedAt == null ? stored : null;
 
   // A successful quota read is not evidence that model authorization recovered.

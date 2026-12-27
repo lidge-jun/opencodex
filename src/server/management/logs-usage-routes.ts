@@ -22,8 +22,10 @@ import {
   upsertOAuthProvider,
 } from "../../oauth";
 import { removeCredential } from "../../oauth/store";
-import { projectUsageApps, type UsageAppSummary } from "../../usage/app-breakdown";
+import { isPassiveRead } from "../../lib/passive-read";
+import { projectUsageApps } from "../../usage/app-breakdown";
 import { getFailureProjection } from "../../usage/failure-projection-cache";
+import { parseClassifierStageFilter, type ClassifierStageFilter } from "../../usage/classifier-stage";
 import { MAX_USAGE_CONFIGURED_KEYS, parseUsageSource, snapshotConfiguredKeyIds } from "../../usage/source-filter";
 import { presentUnfilteredUsageSummary, selectsEverySource } from "./usage-source-presentation";
 import { providerDestinationResolvedError } from "../../lib/destination-policy";
@@ -54,6 +56,7 @@ import {
   usageLogIdentityKey,
   usageLogRevisionKey,
 } from "../../usage/log";
+import { readUsageLedgerStatus } from "../../usage/ledger-status";
 import { getUsageDebugLogEntries } from "../../usage/debug";
 import { parseUsageTimeWindow, type UsageTimeWindow } from "../../usage/time-range";
 import { USAGE_RANGES, USAGE_SUMMARY_SHAPE_VERSION, USAGE_SURFACES, parseRange, parseUsageSurface, rangeWindow, type UsageRange, type UsageSummary, type UsageSurface } from "../../usage/summary";
@@ -70,7 +73,7 @@ import {
 } from "../../lib/debug-settings";
 import type { OcxClaudeCodeConfig, OcxConfig, OcxCustomModel, OcxProviderConfig } from "../../types";
 import { drainAndShutdown } from "../lifecycle";
-import { getRequestLogEntries, queryRequestLogs, type RequestLogEntry } from "../request-log";
+import { getEvictedRequestLogDigests, getRequestLogEntries, queryRequestLogs, type RequestLogEntry } from "../request-log";
 import { listClientDeliveryLiveSnapshots } from "../client-delivery-live";
 import { decodeRequestLogCursor, selectRequestLogPoll } from "../request-log-cursor";
 import { estimateComboCost, estimateRequestCost, normalizeCostTokens, tokensPerSecond } from "../../usage/cost";
@@ -135,17 +138,25 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
     if (rawCursor !== null && cursor === null) {
       return jsonResponse({ error: { code: "invalid_cursor", message: "invalid cursor" } }, 400);
     }
+    let classifierStage: ClassifierStageFilter | undefined;
+    try { classifierStage = parseClassifierStageFilter(url.searchParams.getAll("classifierStage")); }
+    catch { return jsonResponse({ error: { code: "invalid_classifier_stage", message: "invalid classifierStage" } }, 400); }
     const all = getRequestLogEntries();
     const queried = queryRequestLogs(all, url.searchParams);
     const total = queried.total;
+    // The display version is read before projecting: a price change during the projection resets the next poll.
+    const poll = selectRequestLogPoll(queried.logs, url.searchParams, cursor, undefined, {
+      earlier: queried.earlier,
+      evicted: getEvictedRequestLogDigests(),
+      displayVersion: userCostOverlayVersion(),
+    });
     // Not point-free: requestLogDto takes an options object second, and Array.map would pass the
     // element INDEX into it. An explicit arrow keeps the default (decode rate included) and is
     // what /api/logs wants; /api/request-history opts out at its own call sites.
-    const logs = queried.logs.map(entry => requestLogDto(entry));
-    const poll = selectRequestLogPoll(logs, url.searchParams, cursor);
+    const logs = poll.logs.map(entry => requestLogDto(entry));
     const generatedAt = Date.now();
     const requestId = url.searchParams.get("requestId")?.trim() || undefined;
-    const rowSelector = (["provider", "conversation", "conversationId", "model", "account", "protocolMode", "status"] as const)
+    const rowSelector = (["provider", "conversation", "conversationId", "model", "account", "protocolMode", "status", "classifierStage"] as const)
       .some(key => (url.searchParams.get(key)?.trim() ?? "") !== "");
     const active = rowSelector ? [] : listClientDeliveryLiveSnapshots({ requestId, now: generatedAt });
     return jsonResponse({
@@ -153,7 +164,9 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
       generatedAt,
       total,
       active,
+      ...(classifierStage !== undefined ? { classifierStage } : {}),
       ...poll,
+      logs,
     });
   }
 
@@ -309,11 +322,23 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
 
   if (url.pathname === "/api/usage" && req.method === "GET") {
     const usageAccept = req.headers.get("accept");
-    const usageReply = <T extends { apps?: readonly UsageAppSummary[] }>(body: T): Response =>
-      Response.json(projectUsageApps(body, usageAccept), { headers: { "cache-control": "no-store" } });
+    let classifierStage: ClassifierStageFilter | undefined;
+    try { classifierStage = parseClassifierStageFilter(url.searchParams.getAll("classifierStage")); }
+    catch { return jsonResponse({ error: { code: "invalid_classifier_stage", message: "invalid classifierStage" } }, 400); }
+    if (classifierStage !== undefined && (url.searchParams.get("jev") === "1" || url.searchParams.get("failures") === "1")) {
+      return jsonResponse({ error: "classifierStage is unavailable for this report mode" }, 400);
+    }
     triggerPriceCatalogRefresh();
     const source = parseUsageSource(url.searchParams);
     if (source.kind === "invalid") return jsonResponse({ error: "invalid usage source filter" }, 400);
+    const usageReply = (body: UsageSummary): Response => {
+      // Preserve the legacy Link wire shape without mutating totals shared with the Home dashboard.
+      if (isPassiveRead() && source.kind === "legacy") {
+        const { nonReadInputTokens, nonReadInputRequests, breakdownRequests, durationMs, durationSamples, ...summary } = body.summary;
+        body = { ...body, summary };
+      }
+      return Response.json(projectUsageApps(body, usageAccept), { headers: { "cache-control": "no-store" } });
+    };
     const unconfigured = source.kind === "filtered" && source.filter.device.kind === "unconfigured";
     const sessionGuard = unconfigured ? (await import("./link-route-state")).auth : null;
     if (sessionGuard) {
@@ -383,11 +408,12 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
       provider: url.searchParams.get("provider"),
       model: url.searchParams.get("model"),
       apiKeyId: url.searchParams.get("apiKeyId"),
+      ...(classifierStage !== undefined ? { classifierStage } : {}),
       ...(source.kind === "filtered" ? { sourceFilter: source.filter } : {}),
       ...(configuredIds ? { configuredApiKeyIds: configuredIds } : {}),
     };
     const everySource = selectsEverySource(source);
-    const filterRequested = (source.kind === "filtered" && !everySource) || window !== undefined || [filter.provider, filter.model, filter.apiKeyId]
+    const filterRequested = classifierStage !== undefined || (source.kind === "filtered" && !everySource) || window !== undefined || [filter.provider, filter.model, filter.apiKeyId]
       .some(value => typeof value === "string" && value.trim() !== "");
     const now = Date.now();
     try {
@@ -508,6 +534,14 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
       // transport status aligned with the JEV projection above so every dashboard consumer can
       // retain its last valid snapshot instead of caching fabricated zero totals.
       return jsonResponse({ error: "read_failed" }, 500);
+    }
+  }
+
+  if (url.pathname === "/api/storage/ledger" && req.method === "GET") {
+    try {
+      return jsonResponse(readUsageLedgerStatus({ compression: config.usageLedgerCompression === true }));
+    } catch {
+      return jsonResponse({ error: "ledger_status_failed" }, 500);
     }
   }
 

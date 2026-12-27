@@ -43,6 +43,19 @@ async function scripted(bodies: unknown[], flags: string[] = ["--events"], paths
   });
 }
 
+test("follow validates classifier acknowledgment on every poll before output", async () => {
+  for (const flags of [["--events"], ["--jsonl"]]) {
+    out.mockClear(); err.mockClear();
+    const first = { logs: [{ id: "one" }], classifierStage: "stage1" };
+    expect(await scripted([first, { logs: [{ id: "unfiltered" }] }], [...flags, "--classifier-stage", "stage1"])).toBe(1);
+    expect(output()).toHaveLength(1);
+    expect(err.mock.calls.flat().join(" ")).toContain("Upgrade and restart");
+  }
+  out.mockClear(); err.mockClear();
+  expect(await scripted([{ logs: [], classifierStage: "stage2" }], ["--events", "--classifier-stage", "stage1"])).toBe(1);
+  expect(out).not.toHaveBeenCalled();
+});
+
 test("actual cursor codec and GUI conformance preserve amendments, duplicates, deletion and empty reset", async () => {
   const a = { requestId: "same", tokens: 1 }, b = { requestId: "same", tokens: 2 };
   const windows = [[], [a, a], [a, a], [b, a], [a], [], []];
@@ -228,6 +241,20 @@ test("the retained comparison window respects limit across eviction and a return
   const a = { id: "a" }, b = { id: "b" }, c = { id: "c" };
   expect(await scripted([[a, b], [b, c], [a, b]], ["--jsonl", "--limit", "2"])).toBe(130);
   expect(output()).toEqual([a, b, c, a]);
+});
+
+test("a rolled-over window arrives as an append that both clients trim to the limit", async () => {
+  const a = { id: "a" }, b = { id: "b" }, c = { id: "c" };
+  const params = new URLSearchParams({ limit: "2" });
+  const first = selectRequestLogPoll([a, b], params, null, epoch);
+  const rolled = selectRequestLogPoll([b, c], params, decodeRequestLogCursor(first.cursor), epoch, { earlier: [a] });
+  expect(rolled).toMatchObject({ logs: [c], reset: false });
+  expect(mergeLogDelta(first.logs, parseLogPollResponse<object>(rolled).rows, 2)).toEqual([b, c]);
+  // The legacy full window prints nothing because the follower already holds exactly those rows.
+  expect(await scripted([first, rolled, [b, c]], ["--events", "--limit", "2"])).toBe(130);
+  expect(output().map(event => ({ type: event.type, rows: event.rows }))).toEqual([
+    { type: "snapshot", rows: [a, b] }, { type: "append", rows: [c] },
+  ]);
 });
 
 test("the exact 32 MiB JSON response boundary is accepted", async () => {

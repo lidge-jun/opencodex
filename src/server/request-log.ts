@@ -17,6 +17,8 @@ export {
   usageFromResponsesPayload,
 };
 import { randomBytes } from "node:crypto";
+import type { ClaudeClassifierStage } from "../claude/classifier-routing";
+import { isKnownClassifierStage } from "../usage/log-normalize";
 import { finalizeSessionInspectorLog } from "../session-inspector/request-log-hook";
 import { clientNameField, normalizeRecordedClient, type UsageClient } from "../usage/client";
 import { daybreakProgramFields, observeDaybreakProgram, type DaybreakProgramFields } from "../usage/daybreak-program";
@@ -57,6 +59,8 @@ import { reportCommittedTerminalCooldown, type CommittedComboLogFields } from ".
 import type { UpstreamCondition } from "../lib/upstream-condition";
 import { boundedServiceTier, errorDetailFor, projectErrorDetail } from "../usage/error-detail";
 import { upstreamErrorIsLocal, type FailureDetail } from "./request-log-failure-detail";
+import { capturePriceReferenceSnapshot } from "../usage/cost";
+import type { PersistedPriceReferenceSnapshot } from "../usage/price-reference-snapshot";
 import {
   appendUsageEntry,
   classifyCacheTelemetryProvenance,
@@ -107,6 +111,7 @@ import {
   type UsageDebugBodyKind,
 } from "../usage/debug";
 import { MAX_LOG_SIZE } from "./request-log-filter";
+import { requestLogRowDigest } from "./request-log-cursor";
 export { filterRequestLogs, filteredRequestLogCount, queryRequestLogs } from "./request-log-filter";
 import { enforceAppOwnedMemoryBudget, type RetainedStoreSnapshot } from "../lib/app-owned-memory";
 import { capEstimateAtContextWindow } from "../lib/token-estimate";
@@ -153,6 +158,7 @@ export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorD
   model: string;
   provider: string;
   requestKind?: PersistedUsageEntry["requestKind"];
+  classifierStage?: ClaudeClassifierStage;
   client?: UsageClient;
   /** Bounded product name of an unrecognized client (`usageClientName`); never a raw header. */
   clientName?: string;
@@ -294,6 +300,8 @@ export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorD
   upstreamCondition?: UpstreamCondition; // classified at capture where the evidence is not kept on the context
   /** HTTP status derived from a terminal `response.failed` SSE payload (429/401/503/etc.). */
   terminalHttpStatus?: number;
+  /** Upstream `resets_at` timestamp (epoch seconds or ms) captured alongside a terminal 429/402. */
+  terminalResetAt?: number;
   /** Status of an upstream `error` event that ended a 200 Messages stream; the row stays 200, a combo child reads it. */
   streamErrorStatus?: number;
   /** Bytes other than a ping followed that upstream `error` event, so a retry would repeat output. */
@@ -367,6 +375,7 @@ export function rebindCacheDiagnosticBody(
 export interface RequestLogEntry extends DaybreakProgramFields, UpstreamErrorDiagnostics, LinkRequestLogCarrier, RequestBodyEntryField, InferenceProviderFields, ClientDeliveryEntryField {
   requestId: string;
   requestKind?: PersistedUsageEntry["requestKind"];
+  classifierStage?: ClaudeClassifierStage;
   client?: UsageClient;
   clientName?: string;
   /** The logical request this row belongs to (#4546); absent on rows written without a budget. */
@@ -446,6 +455,8 @@ export interface RequestLogEntry extends DaybreakProgramFields, UpstreamErrorDia
    * explain them. Per-attempt `sendCount` stays the accounting source; this is the total.
    */
   spend?: PersistedRequestSpend;
+  /** Frozen ingestion-time outcome of `providers.<name>.modelPriceReferences`. */
+  priceReferenceSnapshot?: PersistedPriceReferenceSnapshot;
   /** Whether this row's cache detail was observed, synthesized for the wire, or absent. */
   cacheProvenance?: CacheTelemetryProvenance;
   /** Codex pool affinity decision for this request (diagnostics for #186). */
@@ -489,6 +500,8 @@ const requestLog: RequestLogEntry[] = [];
 const requestLogObserversForTests = new Set<(entry: RequestLogEntry) => void>();
 const requestLogEntryBytes = new WeakMap<RequestLogEntry, number>();
 let requestLogBytes = 0;
+/** Rows pushed out by appends since the last budget eviction, oldest digest first. */
+const evictedRequestLogDigests: string[] = [];
 /** True after hydrateRequestLogsFromDisk ran once in this process. */
 let requestLogsHydratedFromDisk = false;
 
@@ -496,12 +509,19 @@ function retainedRequestLogBytes(entry: RequestLogEntry): number {
   return Buffer.byteLength(JSON.stringify(entry), "utf8");
 }
 
-function removeOldestRequestLogEntry(): number {
+function removeOldestRequestLogEntry(reason: "rollover" | "budget"): number {
   const entry = requestLog.shift();
   if (!entry) return 0;
   const bytes = requestLogEntryBytes.get(entry) ?? retainedRequestLogBytes(entry);
   requestLogEntryBytes.delete(entry);
   requestLogBytes = Math.max(0, requestLogBytes - bytes);
+  if (reason === "rollover") {
+    evictedRequestLogDigests.push(requestLogRowDigest(entry));
+    if (evictedRequestLogDigests.length > MAX_LOG_SIZE) evictedRequestLogDigests.shift();
+  } else {
+    // A later append may fill the ring again before the next poll. Don't bridge that gap.
+    evictedRequestLogDigests.length = 0;
+  }
   return bytes;
 }
 
@@ -510,7 +530,7 @@ function retainRequestLogEntry(entry: RequestLogEntry): void {
   requestLog.push(entry);
   requestLogEntryBytes.set(entry, bytes);
   requestLogBytes += bytes;
-  while (requestLog.length > MAX_LOG_SIZE) removeOldestRequestLogEntry();
+  while (requestLog.length > MAX_LOG_SIZE) removeOldestRequestLogEntry("rollover");
   enforceAppOwnedMemoryBudget();
 }
 
@@ -525,7 +545,7 @@ export function requestLogRetainedStoreSnapshot(): RetainedStoreSnapshot {
 }
 
 export function evictOldestRequestLogForBudget(): number {
-  return removeOldestRequestLogEntry();
+  return removeOldestRequestLogEntry("budget");
 }
 
 function asTerminalStatus(value: string | undefined): ResponsesTerminalStatus | undefined {
@@ -562,6 +582,7 @@ export function requestLogEntryFromPersistedUsage(entry: PersistedUsageEntry): R
   return projectErrorDetail({
     requestId: entry.requestId,
     ...requestKindField(entry.requestKind),
+    ...(isKnownClassifierStage(entry.classifierStage) ? { classifierStage: entry.classifierStage } : {}),
     ...(isLogicalRequestId(entry.logicalRequestId) ? { logicalRequestId: entry.logicalRequestId } : {}),
     timestamp: entry.timestamp,
     model: entry.model,
@@ -710,6 +731,7 @@ export function rehydrateRequestLogsAfterLedgerReplacement(
 ): number {
   requestLog.length = 0;
   requestLogBytes = 0;
+  evictedRequestLogDigests.length = 0;
   requestLogsHydratedFromDisk = false;
   return hydrateRequestLogsFromDisk(reader);
 }
@@ -723,6 +745,9 @@ export function addRequestLog(entry: RequestLogEntry) {
     entry = { ...entry, ...errorDetailFor(entry), client, ...(attemptNormalizationDropped ? { attemptNormalizationDropped: true } : {}) };
   }
   entry = projectErrorDetail(entry);
+  if (Object.hasOwn(entry, "classifierStage") && !isKnownClassifierStage(entry.classifierStage)) {
+    const { classifierStage: _dropped, ...rest } = entry; entry = rest;
+  }
   // Same rule as the disk projection below, so /api/logs cannot keep a name usage.jsonl drops.
   const clientName = clientNameField(entry.clientName).clientName;
   if (entry.clientName !== clientName) { const { clientName: _dropped, ...rest } = entry; entry = clientName ? { ...rest, clientName } : rest; }
@@ -764,6 +789,21 @@ export function addRequestLog(entry: RequestLogEntry) {
   if (jevDecision) retained.jevDecision = jevDecision;
   else if (retained !== entry) delete retained.jevDecision;
   entry = retained;
+  const stampedAttempts = entry.attempts?.map(attempt => {
+    if (attempt.priceReferenceSnapshot !== undefined) return attempt;
+    const snap = capturePriceReferenceSnapshot(attempt.provider, attempt.model);
+    return snap ? { ...attempt, priceReferenceSnapshot: snap } : attempt;
+  });
+  const topSnap = entry.priceReferenceSnapshot !== undefined
+    ? entry.priceReferenceSnapshot
+    : capturePriceReferenceSnapshot(entry.provider, entry.model);
+  if (topSnap !== entry.priceReferenceSnapshot || (stampedAttempts && stampedAttempts.some((a, i) => a !== entry.attempts![i]))) {
+    entry = {
+      ...entry,
+      ...(topSnap ? { priceReferenceSnapshot: topSnap } : {}),
+      ...(stampedAttempts ? { attempts: stampedAttempts } : {}),
+    };
+  }
   retainRequestLogEntry(entry);
   for (const observer of requestLogObserversForTests) {
     try { observer(entry); } catch { /* test observation must never fail request logging */ }
@@ -784,6 +824,7 @@ export function addRequestLog(entry: RequestLogEntry) {
     appendUsageEntry({
       requestId: entry.requestId,
       ...kind,
+      ...(isKnownClassifierStage(entry.classifierStage) ? { classifierStage: entry.classifierStage } : {}),
       ...(isLogicalRequestId(entry.logicalRequestId) ? { logicalRequestId: entry.logicalRequestId } : {}),
       timestamp: entry.timestamp,
       provider: entry.provider,
@@ -835,6 +876,7 @@ export function addRequestLog(entry: RequestLogEntry) {
     ...(entry.attemptNormalizationDropped === true
       ? { attemptNormalizationDropped: true } : {}),
       ...(entry.spend ? { spend: entry.spend } : {}),
+      ...(entry.priceReferenceSnapshot ? { priceReferenceSnapshot: entry.priceReferenceSnapshot } : {}),
       ...(isKnownCacheTelemetryProvenance(entry.cacheProvenance)
         ? { cacheProvenance: entry.cacheProvenance }
         : {}),
@@ -1534,6 +1576,7 @@ function writeFinalRequestLog(
     ...requestKindField(logCtx.requestKind),
     ...(isLogicalRequestId(logicalRequestId) ? { logicalRequestId } : {}),
     timestamp: start,
+    ...(isKnownClassifierStage(logCtx.classifierStage) ? { classifierStage: logCtx.classifierStage } : {}),
     model: isCombo ? logCtx.requestedModel! : logCtx.model,
     provider: isCombo ? "combo" : logCtx.provider,
     client: normalizeRecordedClient(logCtx.client) ?? "unknown", ...clientNameField(logCtx.clientName),
@@ -1875,10 +1918,13 @@ export function finishRequestAttempt(
 
 export function getRequestLogEntries(): RequestLogEntry[] { return requestLog; }
 
+export function getEvictedRequestLogDigests(): readonly string[] { return evictedRequestLogDigests; }
+
 /** Test-only process-state reset for isolated integration harnesses. */
 export function clearRequestLogsForTests(): void {
   requestLog.length = 0;
   requestLogBytes = 0;
+  evictedRequestLogDigests.length = 0;
   requestLogsHydratedFromDisk = false;
   requestLogObserversForTests.clear();
   clearClientDeliveryLiveForTests();

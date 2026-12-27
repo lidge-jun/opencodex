@@ -68,6 +68,8 @@ export const RESPONSES_CORE_MODULES = [
   "jev-model-invoke.ts",
   // Reached from core-combo.ts: JEV effort choices and resolved native quota identity.
   "jev-combo-choice.ts",
+  // Reached from core-combo.ts: JEV subscription-fallback admission and cooldown recovery gating.
+  "jev-subscription-gate.ts",
   // Reached from core-normalize.ts, request-prepare.ts and core-codex-account.ts: JEV subscription quota pacing.
   "jev-quota-pacing-apply.ts",
   // Reached from core-combo.ts: the operator deniedModels policy inside a Combo ladder (#9218).

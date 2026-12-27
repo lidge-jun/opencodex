@@ -396,6 +396,15 @@ describe.skipIf(process.platform === "win32")("end-to-end Home <-> compiled ocx-
       expect(lastUpHdr["x-api-key"]).toBeUndefined();
       expect(lastUpHdr["authorization"]).not.toContain("caller-secret-short");
 
+      // Native Child does not serve the dashboard management relay.
+      for (const method of ["GET", "HEAD"]) {
+        for (const path of ["/api/usage", "/v1/link-management/api/usage"]) {
+          const response = await fetch(`http://127.0.0.1:${childListenPort}${path}?classifierStage=all`, { method, proxy: false });
+          await response.body?.cancel();
+          expect({ method, path, status: response.status }).toEqual({ method, path, status: 404 });
+        }
+      }
+
       // Step C: Mutate Home catalog & settings, then run Home ocx sync fan-out!
       catalogModels = [{ slug: "home-fanout-model-v2" }];
       homeConfig.fastMode = true;

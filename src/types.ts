@@ -142,6 +142,7 @@ export type {
   ProviderWebSearchBridgeBackend,
   ProviderWebSearchBridgeConfig,
   ProviderCostOverlay,
+  ProviderModelPriceReference,
   PromptLengthPricing,
   RequestPacingRule,
   ProviderRequestPacingConfig,

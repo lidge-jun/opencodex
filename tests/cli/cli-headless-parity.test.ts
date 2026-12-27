@@ -14,6 +14,7 @@ import { providerQuotaLine } from "../../src/cli/account-extended";
 import { cmdAccount, formatAccountTable } from "../../src/cli/account";
 import { handleConnectCommand } from "../../src/cli/connect";
 import { CAPABILITIES, capabilityInvocation } from "../../src/cli/capabilities";
+import { MANAGEMENT_ROUTES } from "../../src/server/management/route-registry";
 import { codexRestartLines, handleSystemCommand } from "../../src/cli/system-command";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
@@ -577,6 +578,9 @@ describe("headless GUI parity CLI", () => {
       // for. Listed here so the parity sweep stays exhaustive rather than silently
       // skipping the endpoint.
       ["/api/github/star", "(none — GUI-only)"],
+      // Starting Orca and configuring its next launch require the local GUI session.
+      ["/api/orca/route", "(none — local dashboard launch preference)"],
+      ["/api/orca/launch", "(none — local dashboard app launch)"],
       ["/api/antigravity-acp/accounts", "ocx account agy"],
       ["/api/oauth/accounts/probe", "ocx account probe"],
       ["/api/oauth", "ocx account"],
@@ -711,6 +715,16 @@ describe("headless GUI parity CLI", () => {
     }
     const uncovered = [...endpoints].filter(endpoint => !coverage.some(([prefix]) => endpoint === prefix || endpoint.startsWith(prefix)));
     expect(uncovered).toEqual([]);
+  });
+
+  test("the Orca dashboard actions stay session-only and have no headless launcher", () => {
+    const orca = MANAGEMENT_ROUTES.filter(route => route.path.startsWith("/api/orca/"));
+    expect(orca.map(r => [r.method, r.path, r.exempt?.reason]).sort()).toEqual([
+      ["GET", "/api/orca/route", "session-only"],
+      ["POST", "/api/orca/launch", "session-only"],
+      ["PUT", "/api/orca/route", "session-only"],
+    ]);
+    expect(CAPABILITIES.some(cap => cap.routes?.some(route => route.path.startsWith("/api/orca/")))).toBe(false);
   });
 
   test("provider edit reuses the management provider patch", async () => {
@@ -1118,6 +1132,26 @@ describe("headless GUI parity CLI", () => {
       ["/api/effort-caps", { effortCap: "high", subagentEffortCap: "medium" }],
       ["/api/subagent-models", { models: ["a/model", "b/model"] }],
     ]);
+  });
+
+  test("agent injection --any-model sends one boolean and refuses anything else", async () => {
+    const runtime = fakeRuntime();
+    expect(await handleAgentCommand(["injection", "set", "--any-model", "on", "--json"], runtime.deps)).toBe(0);
+    expect(await handleAgentCommand(["injection", "set", "--any-model", "off", "--json"], runtime.deps)).toBe(0);
+    expect(await handleAgentCommand(["injection", "set", "--any-model", "maybe", "--json"], runtime.deps)).not.toBe(0);
+    expect(runtime.requests.map(row => [row.path, row.body])).toEqual([
+      ["/api/injection-model", { subagentAnyModel: true }],
+      ["/api/injection-model", { subagentAnyModel: false }],
+    ]);
+  });
+
+  test("agent roster accepts sixteen models and refuses a seventeenth before any request", async () => {
+    const runtime = fakeRuntime();
+    const roster = (count: number) => Array.from({ length: count }, (_, i) => `a/m-${i}`);
+    expect(await handleAgentCommand(["subagents", "set", roster(17).join(","), "--json"], runtime.deps)).not.toBe(0);
+    expect(runtime.requests).toEqual([]);
+    expect(await handleAgentCommand(["subagents", "set", roster(16).join(","), "--json"], runtime.deps)).toBe(0);
+    expect(runtime.requests.map(row => row.body)).toEqual([{ models: roster(16) }]);
   });
 
   test("agent roles reads and sets through the role-model routes, --json in any position", async () => {
