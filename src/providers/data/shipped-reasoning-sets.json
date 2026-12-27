@@ -161,6 +161,9 @@
     "*": [["high,low,max,medium,xhigh",null,null]],
     "hy3": [["high,low",null,"high"]]
   },
+  "codex-app-server": {
+    "*": [["high,low,medium,xhigh",null,null]]
+  },
   "command-code": {
     "*": [["",null,null]],
     "MiniMaxAI/MiniMax-M3": [["high,low,max,medium,xhigh",null,null]],
