@@ -793,13 +793,17 @@ material off it. Muse Spark is also reachable through resellers, with a narrower
 **Meta Muse Code (`meta-muse`).** A plain macOS login first tries the API key already
 stored by `muse login`. With no local credential, or on another platform, it starts the
 browser device-approval flow. Add-account and reauthentication skip local import to avoid
-reusing the account being replaced. OpenCodex never launches the Muse CLI. If device login
+reusing the account being replaced. The login flow never launches the Muse CLI. If device login
 fails without cancellation, an available manual-input surface can accept a pasted key;
 that key faces the same format and Model API validation as an imported key. On macOS,
 approve the Keychain prompt on the proxy host within 120 seconds. Import refusals
 show the failure reason and offer an existing-key paste field without starting another
 login. Add account on an already configured provider bypasses local import. See
 [Platform support](/reference/platform-support/) for the full per-platform picture.
+
+An explicit unified quota refresh can run the local `muse` CLI to list models and read usage without
+sending a prompt. Its quota appears under **Muse CLI**, even without a stored OAuth account.
+Clearing an OAuth account’s cooldown lets routing try it again until a new limit is reported.
 
 Starting any Meta Muse login through the management API requires a dashboard session,
 including add-account and reauthentication. A raw admin token or forged GUI headers receive
@@ -1405,7 +1409,7 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
 
 ## Mistral Vibe (ACP, local)
 
-The `mistral-vibe-acp` preset runs your local Mistral Vibe agent (`vibe-acp`) for interactive turns. It is separate from
+The `mistral-vibe-acp` preset runs your local Mistral Vibe agent (`vibe-acp`) on the proxy host. It is separate from
 the `mistral` API preset: Vibe owns its sign-in, and OpenCodex never gives the agent a Mistral API key.
 
 ```json
@@ -1426,14 +1430,20 @@ the `mistral` API preset: Vibe owns its sign-in, and OpenCodex never gives the a
   `ocx login mistral-vibe-acp` prints the sign-in instruction. `MISTRAL_API_KEY` in the proxy's environment is never
   passed to the agent, so a Vibe turn cannot switch to API billing.
 - **Model:** the only model is `vibe`; each turn uses the model configured in Vibe itself.
-- **No fallback:** a missing `vibe-acp` (`vibe_acp_unavailable`), a signed-out Vibe (`vibe_acp_auth_required`) or an
-  exhausted allowance (`vibe_acp_allowance_exhausted`) ends the turn with that reason. It is never retried on the
-  Mistral API. To use API billing, select the `mistral` preset in a separate conversation.
-- **Interactive only:** subagent, memory, automatic compaction, combo, routing-profile and fallback requests are
-  refused with `vibe_acp_interactive_only`, and remote callers with `vibe_acp_local_only`.
-- **Tools:** each turn runs in an empty private workspace, and OpenCodex declines every permission request Vibe sends.
-  That is not a sandbox. Vibe runs as your user, so tools your Vibe approval policy runs without asking (file edits
-  by default, everything under auto-approve) and MCP servers configured in Vibe still act.
+- **Delegation is open by default.** After an upgrade, admitted remote and Hub callers, subagents, combos,
+  routing profiles, memory tasks and automatic compaction can use your Vibe sign-in. To allow only local
+  interactive turns, set `restrictToLocalInteractive` to `true` on the provider row or send
+  `{"restrictToLocalInteractive":true}` to `PUT /api/vibe-acp/settings` for all Vibe profiles.
+  Start the proxy with `OCX_VIBE_ACP_DELEGATION=0` to force the restriction or
+  `OCX_VIBE_ACP_DELEGATION=1` to allow delegation. Unset it to use saved settings.
+  Restricted turns receive HTTP 403 with `vibe_acp_interactive_only` or `vibe_acp_local_only`.
+- **Profiles.** On the proxy host, send `{"action":"add"}` to `POST /api/vibe-acp/accounts` and run the returned
+  sign-in command. An optional `label` names the profile. Blank labels start at `account-2`.
+  The default `sticky-cache` strategy keeps using the selected profile while available. A rate limit can switch
+  the turn once to another signed-in profile before output or tool activity. A pinned profile stays fixed.
+  OpenCodex never retries the turn on the Mistral API.
+- **Tools.** OpenCodex requests that Vibe disable built-in tools, connectors and MCP servers, declines permission
+  requests and uses a private workspace. Vibe still runs as your OS user without a sandbox.
 
 ## A6API credit quota
 

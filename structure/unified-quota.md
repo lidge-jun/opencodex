@@ -12,12 +12,19 @@ and `agy-acp` stays distinct from `google-antigravity`).
 - Codex OAuth accounts and windows (`listCodexAuthAccountsSnapshot` / `StoredAccountQuota`);
 - held provider quota reports (`heldProviderQuotaReports` + `refreshHeldClaudeCliReports`, or
   explicit active refresh only when `refresh=1` is requested outside a passive read);
-- cached per-account OAuth quotas and Claude CLI usage admission state, plus one row per named
-  Claude CLI profile whose saved reading matches the account its files name;
+- cached per-account OAuth quotas (hydrating passive `meta-muse` disk caches before projection),
+  Claude CLI usage admission state and one row per named Claude CLI profile whose saved reading
+  matches the account its files name, and Mistral Vibe (ACP) multi-profile passive observations
+  (`src/adapters/vibe-acp/quota.ts`);
 - passive API-key response-header limits (`listPassiveKeyLimits`);
 - server-side Meta Muse 429 rate-limit observations (`src/providers/quota-unified/muse-observation.ts`),
-  which read the in-memory request log by request start time (`timestamp`) for the active enabled
-  `meta-muse` OAuth account without browser `/api/logs` scraping. A native Muse report always wins.
+  which read the in-memory request log by request start time (`timestamp`) across every enabled,
+  non-paused, non-reauth `meta-muse` OAuth account (`deriveServerMuseLimitObservationsByAccount`)
+  without browser `/api/logs` scraping, attaching per-account 429 windows and superseding stale held
+  reports only when a live 429 is strictly newer than both the held report and the active account reading.
+  A newer passive reading takes precedence over the held report. A manual clear suppresses older observations for that account.
+  Active refresh can also list models and usage via the local Muse CLI. Its separate `muse-cli` row does
+  not require an OAuth login or contribute to OAuth routing health.
 - the OpenAI API prepaid balance state for `openai-apikey` (see below).
 
 `src/server/management/unified-quota-routes.ts` exposes `GET /api/unified-quotas` with optional
