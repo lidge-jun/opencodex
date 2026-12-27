@@ -11,7 +11,7 @@ Base `ba7e7a89e8`. Research was skipped: the change reverts with `git revert`, a
 | `ocx account agy` claims two HTTP routes and sends no request | `src/cli/account-agy.ts` |
 | `POST /api/codex-auth/accounts` always answers 403 | `src/codex/auth-api/http.ts` |
 | The capability-probe exemption describes a dashboard workflow that does not exist | no caller under `gui/src` |
-| One-line usage omits declared subcommands in 14 commands | account 21, provider 18, models 10, link 6, logs 4, agent 4, claude 4, combo 3, connect 3, storage 2, v2 2, alias 1, disconnect 1, model alias |
+| One-line usage omits declared subcommands in 13 commands | account 21, provider 18, models 10, link 6, logs 4, agent 4, claude 4, combo 3, connect 3, storage 2, v2 2, alias 1, disconnect 1 |
 | Two comments in `tests/cli/cli-headless-parity.test.ts` deny commands that exist | `ocx integration native`, `ocx inspect routing-analytics` |
 
 ## Route decisions
