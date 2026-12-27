@@ -14,6 +14,15 @@
     ]
   },
   {
+    "path": "state-formats.md",
+    "tier": 2,
+    "title": "On-Disk State Formats",
+    "scope": "The table of on-disk stores with format, kind and rollback rule, state-manifest.json, and the registry check.",
+    "documents": [
+      "src/state/"
+    ]
+  },
+  {
     "path": "codex-provider-routing.md",
     "tier": 2,
     "title": "Custom Codex Provider Routing",

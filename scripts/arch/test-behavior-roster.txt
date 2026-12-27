@@ -3518,6 +3518,7 @@
 1	a manager query timeout remains unknown despite a matching state record
 1	a manager's explicit refusal cannot turn into an ordinary fallback
 2	a mandatory tool capability change applies to the next request (%s)
+1	a manifest that cannot be written is logged and the server starts
 1	a manifest with a wrong number neither hides rows nor deletes them
 1	a manifest-referenced routed rollout is residue
 1	a manual affinity addition can be adopted despite catalog drift and YAML key reordering
@@ -4213,6 +4214,7 @@
 1	a second name of the file in use is never taken for an old file, even without a manifest
 1	a second procfs failure retains desktopSeen after observing Desktop
 1	a second selected Pool account gets a distinct session identity
+1	a second server that cannot own the home leaves the owner's manifest alone
 1	a second service mutation is refused while another process holds the lock
 1	a secondary ensure parent preserves shared Grok, Codex and Claude agent bytes
 1	a secondary start preserves shared client bytes and records the sibling owner
@@ -4333,6 +4335,7 @@
 6	a standalone ocx finds the packaged dashboard: %s
 1	a standalone realtime socket is judged on the model in its own query
 1	a standalone realtime socket is judged on the model in its query
+1	a start records this build's formats
 1	a start that answers after the deadline is not rolled back, and a restore that fails to serve says so
 1	a start-up read that cannot be used still reaps a leftover tunnel before the first spawn
 1	a startup split keeps an independently reduced parent intact across a child retry
@@ -6416,6 +6419,7 @@
 2	dispatched Kiro POST deadline and caller abort with signal cause = %s
 1	display copies complete policies and discards invalid nested content
 1	display labels cannot inject terminal lines into CLI quota output
+1	display only: no routing, admission or account-selection module names the advert or its status field
 2	display-only Claude CLI snapshots never trigger resets across identity %#
 1	display-only refresh retains same live producer's original windows, resets and expiry only
 1	display-only rows never reach routing, exhaustion or reset ordering
@@ -7053,6 +7057,7 @@
 1	google-antigravity requires a resolved baseUrl once override is enabled
 1	gpt-6.3-astra carries the 128K output ceiling into native and API admission
 1	gpt-6.3-astra retains its native windows, modalities, ladder and distinct public API limits
+1	grok config.toml writer scanner ignores comments but catches code writes
 1	group-only supervision keeps the fence even after a successful install
 1	guard replacement retires a colliding echo flag and preserves callback-before-output
 2	guarded POST header deadline with physical receipt = %s
@@ -18856,6 +18861,10 @@
 1	is declared as a non-mutating route
 1	requires the same authority as link status
 1	returns the sanitized records to loopback admin and dashboard sessions, without the file path
+# GET /api/link/status
+1	a replaced generation and an expired lease lose theirs the same way
+1	only ?children=1 carries the quota; every other document stays the same byte for byte
+1	revoking the link deletes its quota at once: the same id linked again starts with none
 # GET /api/link/status?traffic=1 (#3023)
 1	a Child row reads this process's book
 1	rows carry what the listener counted
@@ -26532,6 +26541,11 @@
 1	a release that leaves another reference keeps the live gate closed
 1	a successor lifecycle for the same home is not clobbered by the released predecessor
 1	hard-lock-off recovery completion keeps the convergence drain and owner until the sweep ends
+# a removal that skips the revoke
+1	a replacement whose store write fails after its rename drops the previous generation's
+1	an expired lease whose sweep fails after its rename loses its report
+1	an unreadable links.json drops nothing
+2	undoing a failed enrollment drops what its Child already sent when the store write %s
 # a repeat after the process died at a boundary
 12	%s yields %s
 1	a reserved key that will not revoke leaves the outcome unknown
@@ -26643,6 +26657,10 @@
 1	the exit cleanup routes every shared teardown through the decision
 1	the exit-teardown matrix
 1	the startup line names both ports for a sibling and keeps the other two sentences
+# a signed payload is still held to the schema
+22	%s is refused
+1	padding, a dangling character, stray bits and invalid UTF-8 are refused as in Rust
+1	the accepted edges: 80 wide characters, null options, no groups field
 # a spent reprobe leaves the refcount coherent (#2108)
 1	a fence raised after a spent probe still gets to re-ask
 1	a non-owner release does not destroy the owner's hook
@@ -32454,6 +32472,14 @@
 1	refuses missing manual profile, invalid proxy, relative binary overrides, and validates protocol framing
 1	sends turn/interrupt and reaps process tree cleanly on abortSignal
 1	streams thinking/text deltas, declines server approval requests, reports usage, and tears down child cleanly
+# codex-app-server live wiring
+1	enforces D8 structurally in config combos and non-replayable preflight (P1-3)
+1	manages isolated profiles with D18 optional labels, real account/read email, and D8 SIWC guard
+1	ocx init completes cleanly for codex-app-server without prompting for or saving an API key
+1	prevents stale email revival on concurrent probe removal, manual deletion, and hides raw paths (P1-4, P1-5)
+1	registers codex-app-server as a separate preset & live adapter outside API-key pools
+1	rejects non-local callers on /api/codex-app-server/accounts and /quota
+1	repairs forbidden codex-app-server fields on load, refuses /api/providers/keys, excludes key-login, and keeps invalid add atomic
 # codex-app-server multi-CODEX_HOME profiles
 1	classifies profile auth.json read-only as siwc, api_key, or none
 1	isolates named profiles cleanly from default ~/.codex without touching default auth.json
@@ -35469,6 +35495,7 @@
 1	%s %s is sent by the recorded command
 2	%s has no unexplained field
 1	every write to a tracked endpoint is readable
+1	only the field the endpoint is proven to refuse goes through another route
 1	the ledger has no row the tables lack, and names every route it owns
 # dashboard update job
 2	`${restart ? "requests" : "does not request"} the handover when restart=${restart}`
@@ -39311,6 +39338,11 @@
 1	classifies not_eligible before needs_login, ignores bare 401/429 in IDs, and strips HTTP 407 proxy auth even with -32000
 1	parses weekly credits (incl. proto3 0% default), monthly pool, unified groups, and rejects model turns
 1	probeGrokAcpQuota reports ok, needs_login, not_eligible, and unavailable cleanly without leaking stderr
+# grok-acp, grok-legacy-oauth, and cursor-acp deprecation wiring
+1	deprecates cursor-acp cleanly with migration metadata without breaking saved configs
+1	handles /api/grok-acp/accounts and /api/grok-acp/quota with D18 optional labels
+1	handles /api/grok-legacy-oauth/login status and /api/grok-legacy-oauth/quota
+1	preserves 4-way Grok separation while keeping xai and cursor 100% intact
 # grok-legacy-oauth 0-turn billing/credits quota probe
 1	classifies 401 as needs_login, redirect refusal as redirect_blocked, and falls back to monthly when weekly absent
 1	queries cli-chat-proxy.grok.com/v1/billing?format=credits with required headers and parses weekly credits
@@ -46904,6 +46936,8 @@
 1	ocx capabilities --contracts --json advertises link.recover/1 beside the recover verb
 # ocx link renew
 1	posts the renewal and prints the new lease
+# ocx link status
+1	stdout is the same JSON document in every case; only a person at a terminal gets the lines, on stderr
 # ocx link status --json
 1	a Child reports its own identity and no peer verdicts
 1	a Home lists each Child's peer status and its own identity, and the CLI validates both
@@ -47490,6 +47524,12 @@
 1	routeCases match linkRouteAllowed, linkManagementRouteAllowed, Upgrade, and Host/Origin anti-rebinding
 1	schema version and non-empty vector coverage
 1	settingsDigestCases lock OCX-6 fixed-key canonical JSON and SHA-256 digests
+# ocx-core-brain live WASM bridge wiring (D14)
+1	GET /api/system/health exposes scalar-only coreBrain status
+1	defaults to zero-I/O ts-fallback when OCX_WASM_BRAIN is unset
+1	every Phase 2 & 3 foundation module is reachable from production entrypoints
+1	falls back deterministically when OCX_WASM_BRAIN=1 and .wasm artifact is absent
+1	preserves 100% parity for circuit-breaker and replay-veto decisions when OCX_WASM_BRAIN=1
 # ocx-route directive (devlog 072)
 1	absent or malformed directives return null
 1	extracts from string and block-array system; first directive wins
@@ -47855,6 +47895,12 @@
 2	rejects distinct %s values that collide as numbers
 1	the path follows HOME before USERPROFILE
 1	writes [codex].agents.<role>.model and keeps sibling keys and indentation
+# on a Home's link listener
+11	%s drops the quota alone: same 204, earlier report kept
+1	4,096 bytes is the last accepted size
+1	a book that throws never refuses the challenge
+1	a verified advert is recorded and the answer does not change
+1	the quota is never read before the caller proof verified
 # on-disk checks (every OS, host filesystem)
 1	Windows only (NTFS junctions): a junction is resolved and flagged as a link
 1	launchers must be regular files and a backup must be a non-empty non-shim file
@@ -51614,6 +51660,30 @@
 1	output ceilings prefer live metadata and only model-scoped config may narrow
 1	provider metadata remains when no operator display name exists
 1	the label survives static, live, and configured failure catalog paths
+# provider edit --api-key-stdin
+1	a failed confirming read keeps the old key and still prints a result
+1	a failed removal is reported and leaves the new key active
+1	a first key and an unchanged key remove nothing
+1	a key chosen by someone else before the removal is not reported as the new one
+2	a key stored as a keychain reference is stored again from the piped key, item present: %p
+9	a key typed as an argument is refused without an echo: %#
+1	a provider without API-key authentication is refused with exit 2
+1	a removal whose reply is lost is reported from the stored keys
+1	a response that repeats the key is never printed
+1	a stored but paused key does not cost the working one
+1	a terminal is refused instead of waiting for typed input
+1	an old key the target cannot identify is reported, never called replaced
+8	another provider command never prints a key attached to the flag: %#
+3	replaces the active key and keeps other pool keys, ending %j
+1	the keychain command does not print a word typed beside the flag
+1	the provider PATCH refuses a key, which is why the key endpoints carry it
+8	unusable input sends nothing: %s
+# provider edit saves each field on the running proxy
+14	%s %s %s, then - clears it
+2	a rule only the server can check exits 2 and saves nothing: %s %s
+1	new options combine with existing ones in one request
+1	per-model options repeat, merge with saved entries and remove one entry
+30	refuses %s %s %s before any request
 # provider edit settings
 9	`rejects invalid edit options ${args.join(" ")}`
 1	accepts set values
@@ -53021,6 +53091,11 @@
 1	an index built before the rename continues after it
 1	every reader gives the same rows and counts after a rename and after compression
 1	sizes, lag and progress count rows only, and replacing the plain file is not a rewrite
+# reading child.acpQuota
+1	a later Home may add keys and words: keys are dropped, words read unknown
+7	a wrong %s reads null and costs neither the row's other facts nor the other links
+1	absent stays absent; a current Home's block passes through unchanged
+1	the longest text the Home admits is read whole, by the CLI and the dashboard
 # reading the labels
 6	%s fails the job instead of reading as no label
 1	a label on a later page counts, and a similar name does not
@@ -59122,6 +59197,29 @@
 1	the relayed question is a real choice asked once, never decided by silence
 1	the service-installed proxy still cannot prompt
 1	the star prompt only appears when gh can actually star
+# state manifest
+1	a crash before the rename leaves the previous manifest and no store change
+1	a damaged row costs neither the home id, unknown stores nor the downgrade guard
+1	a home without one is legacy, and the first write records every store
+1	a later manifest layout is left alone, also for an export
+1	a partial or malformed manifest is rebuilt from the table without touching a store
+1	a rewrite keeps the home id, and an unchanged manifest is not written again
+1	any other damaged field keeps what is still readable
+1	lowering a format is refused with the bytes unchanged unless an export allows it
+1	unknown stores and fields survive every rewrite unchanged
+# state manifest at startup
+1	each outcome that needs attention warns, and none throws
+1	nothing is written without the spend-ledger owner lock
+# state registry
+1	an unregistered name of every scanned extension fails with its place
+1	no name is both a store and an exemption
+1	the output states what a static scan cannot see
+1	the repository has no unregistered data filename
+1	the table cannot register a name by containing it
+# state store table
+1	formats follow the version constants their owners export
+1	rows are unique, consistent and name a real owner
+1	the stores the update plan names have the agreed rows
 # state-store sweeper
 1	PID liveness discards invalid keys without probing them
 1	PID liveness probes at most 64, rotates, and deletes only ESRCH
@@ -59520,6 +59618,12 @@
 13	plan: %s
 4	result: %s
 1	the original plan parses
+# string literals
+1	a method call on json is not a filename
+1	a regular expression after a condition does not hide the next literal
+1	comments and regular expressions are not literals
+1	escapes become separators, and String.raw keeps its backslashes
+1	templates keep their static text and their inner literals
 # stripAssistantEchoedToolEnvelope
 1	an unclosed block in stored history does not shield an echoed envelope
 1	does not strip an inline mention of the marker
@@ -60457,6 +60561,11 @@
 1	a test observer that throws never breaks the relayed body
 1	waiting from each chunk it hands over until its reader asks again, and never after the body ends
 1	without an observer the relay delivers its body as before
+# the Home's book
+1	`at most ${MAX_CHILD_ACP_QUOTA_LINKS} links: the least recently reported one goes`
+1	a forgotten link has nothing left
+1	freshness counts from the Home's receipt, whatever the Child's clock says
+1	one entry per link, the newest; the caller cannot change it through what it reads
 # the Home's switch for per-body zstd (#3023)
 1	on by default; linkRequestCompression: false stops the Home naming it, and its Child sends identity bodies
 1	the config keeps a boolean and reads anything else as unset, which is on
@@ -60873,7 +60982,7 @@
 1	each of the four keeps the decision its remedy implies
 1	rate limit, quota exhaustion, policy refusal and ciphertext refusal never collapse
 # the gate fails for the reason it names
-14	%s
+15	%s
 1	a common word outside endpoint modules is ignored
 1	a recorded command that sends another field is caught
 1	the passing fixture passes
@@ -61012,6 +61121,11 @@
 1	the Codex account hint extends the shared notice instead of holding its own copy
 # the lease is derived from what it covers
 1	it outlasts the longest admitted flight plus both quota legs
+# the lines for a person
+1	an old report says so, and a status without limits is named
+1	each window with what is left
+1	text from the Child cannot steer the terminal, and an impossible reset is left out
+1	the percent left is the one the dashboard shows
 # the link record
 4	%s is a damaged record
 1	a Child-initiated link cannot be exclusive or carry an explicit route
@@ -61063,6 +61177,10 @@
 # the observed-window map evicts the least recently observed row
 1	a continuously observed scope survives 64 newcomers
 1	an abandoned row is the one that goes
+# the ocx-child wire format
+1	header names, schema version and size limit are the ones ocx-child writes
+1	reads what Rust wrote: %s
+1	the first vector is the sample of native/ocx-child/tests/acp_integration.rs
 # the one-port hub recipe
 1	both locales route a new machine through ocx hub invite
 1	both locales teach the port-less companion form
