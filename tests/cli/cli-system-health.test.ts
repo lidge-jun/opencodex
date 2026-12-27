@@ -64,6 +64,7 @@ describe("ocx system health", () => {
   });
   test.each([
     { ...healthy(), homeLease: null }, { ...healthy(), homeLease: { state: "free", writerEpoch: 1, engineSwitchBlocked: null } },
+    { ...healthy(), homeLease: { state: ["held"], writerEpoch: 1, engineSwitchBlocked: null } },
     { ...healthy(), homeLease: { state: "held", writerEpoch: 0, engineSwitchBlocked: null } },
     { ...healthy(), homeLease: { state: "held", writerEpoch: 1, engineSwitchBlocked: "private-canary" } },
     null, {}, [], { ...healthy(), status: ["ok"] }, { ...healthy(), service: "other" }, { ...healthy(), version: "" },

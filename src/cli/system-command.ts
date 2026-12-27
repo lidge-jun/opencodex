@@ -114,10 +114,10 @@ async function health(argv: string[], deps: RuntimeApiDeps): Promise<number> {
 function homeLeaseHealth(value: unknown): { state: string; writerEpoch: number | null; engineSwitchBlocked: string | null } | undefined {
   if (value === undefined) return undefined;
   const lease = recordValue(value), epoch = lease?.writerEpoch, blocked = lease?.engineSwitchBlocked;
-  if (!lease || Array.isArray(value) || !["held", "unheld", "unsupported", "lost"].includes(String(lease.state))
+  if (!lease || Array.isArray(value) || typeof lease.state !== "string" || !["held", "unheld", "unsupported", "lost"].includes(lease.state)
     || (epoch !== null && !(Number.isSafeInteger(epoch) && Number(epoch) > 0))
     || (blocked !== null && blocked !== "home-lock-unsupported")) throw new Error("Invalid system health response");
-  return { state: String(lease.state), writerEpoch: epoch as number | null, engineSwitchBlocked: blocked };
+  return { state: lease.state, writerEpoch: epoch as number | null, engineSwitchBlocked: blocked };
 }
 
 function recordValue(value: unknown): Record<string, unknown> | undefined {

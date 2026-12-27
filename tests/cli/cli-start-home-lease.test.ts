@@ -55,15 +55,28 @@ async function holdAsCommand(): Promise<() => void> {
   return () => writeFileSync(release, "");
 }
 
+/** `ocx start`, and a wait for the moment it was refused the lease. */
+function startBeside(args: string[] = []) {
+  const signal = join(root, "busy");
+  const server = spawn(["--preload", helperPath("home-lease-busy-signal.ts"), repoPath("src/cli/index.ts"), "start", ...args], { OCX_HOME_LEASE_BUSY_SIGNAL: signal });
+  return { server, async refused(): Promise<void> {
+    const deadline = Date.now() + DEADLINE;
+    while (!existsSync(signal)) {
+      if (server.exitCode !== null) throw new Error(`start exited early: ${await new Response(server.stderr).text()}`);
+      if (Date.now() > deadline) throw new Error("the start never reached the lease");
+      await Bun.sleep(10);
+    }
+  } };
+}
+
 const descriptorRole = () => {
   try { return (JSON.parse(readFileSync(join(ocxHome, "home-lease.json"), "utf8")) as { role: string }).role; } catch { return null; }
 };
 
 test("a start waits for the command and then serves", async () => {
   const release = await holdAsCommand();
-  const server = spawn([repoPath("src/cli/index.ts"), "start"]);
-  // Long enough for the start to have reached the lease on an ordinary machine.
-  await Bun.sleep(1_500);
+  const { server, refused } = startBeside();
+  await refused();
   expect(server.exitCode).toBeNull();
   expect(descriptorRole()).toBe("cli");
   release();
@@ -76,6 +89,19 @@ test("a start waits for the command and then serves", async () => {
   const health = await directLocalHttpFetch(`http://127.0.0.1:${port}/api/system/health`, { headers: { "x-opencodex-api-key": token } });
   expect(await health.json()).toMatchObject({ homeLease: { state: "held", engineSwitchBlocked: null } });
   expect(descriptorRole()).toBe("server");
+}, DEADLINE + 20_000);
+
+test("a start that waited to save its proxy keeps what the command wrote meanwhile", async () => {
+  const release = await holdAsCommand();
+  const { server, refused } = startBeside(["--socks5", "socks5://127.0.0.1:9"]);
+  await refused();
+  const path = join(ocxHome, "config.json");
+  const stored = () => JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  writeFileSync(path, JSON.stringify({ ...stored(), syncResumeHistory: true }));
+  release();
+  const deadline = Date.now() + DEADLINE;
+  while (stored().proxy === undefined && server.exitCode === null && Date.now() < deadline) await Bun.sleep(25);
+  expect(stored()).toMatchObject({ proxy: "socks5://127.0.0.1:9", syncResumeHistory: true });
 }, DEADLINE + 20_000);
 
 for (const service of [false, true]) {

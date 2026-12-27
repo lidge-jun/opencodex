@@ -20,7 +20,8 @@ The single row of its `home_lease` table holds `home_id`, `writer_epoch` and `ho
 this build reads for `config` and `auth`. The newest comes from the [state registry](state-formats.md).
 `homeId` comes from `state-manifest.json`, then the `home_lease` row, then an earlier `home-lease.json`, and
 is new only when none of them has one. A manifest written later takes it from the lease. Readers treat a
-missing, torn or edited `home-lease.json` as an unknown holder. A clean release removes it.
+missing, torn or edited `home-lease.json` as an unknown holder. A clean release removes it, or, where locks do
+not work, keeps it with `released: true`: it is then the only record of the epoch, and names no owner.
 
 ## Two locks for a server
 

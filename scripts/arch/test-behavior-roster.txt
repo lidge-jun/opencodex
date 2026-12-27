@@ -4344,6 +4344,7 @@
 1	a standalone realtime socket is judged on the model in its query
 1	a start records this build's formats
 1	a start that answers after the deadline is not rolled back, and a restore that fails to serve says so
+1	a start that waited to save its proxy keeps what the command wrote meanwhile
 1	a start waits for the command and then serves
 1	a start-up read that cannot be used still reaps a leftover tunnel before the first spawn
 1	a startup save that fails only because the filesystem cannot lock keeps the migrated mode in memory
@@ -47863,7 +47864,7 @@
 5	real redirect %i makes no second endpoint request
 6	safe failure and numeric exit for HTTP %i
 1	the home lease is reported when the proxy sends it, with the next step for a lost or unlockable home
-18	unusable shape is nonzero without raw output %#
+19	unusable shape is nonzero without raw output %#
 # ocx system settings desktop switches
 1	keeps the legacy success line when an older server omits the switch report
 1	persists the explicit boolean through the shared settings endpoint
@@ -54080,6 +54081,7 @@
 1	a server that started without locks still counts once locks work
 1	a start that can take no lock at all still counts an epoch only the fence recorded
 1	a truncated journal is recovery_required
+1	an epoch used without locks is not used again after a clean stop
 1	an unrecognised store aborts before the config is touched
 1	both targets at post-image: commit by deleting the journal
 1	no journal is a no-op
@@ -65159,6 +65161,7 @@
 1	a damaged or hand-edited descriptor does not stop the real holder
 1	a new home records its first epoch, so a lost lock file does not repeat it
 1	a published successor refuses config and spend writes before anything changes
+1	a reset credit reservation is refused when the home was taken over just before its transaction
 1	a rotated Codex token waiting to be saved ends when the home was taken over
 1	a server that slept through a takeover cannot write when it wakes
 1	a start that cannot publish its epoch fails and gives the lock back
@@ -65167,6 +65170,7 @@
 1	a takeover that published its epoch and then died is seen without any descriptor change
 1	a takeover while auth.json is being written stops it before the file is replaced
 1	a takeover while codex-accounts.json is being written stops it before the file is replaced
+1	a write-ahead log does not let a takeover pass a held check
 1	an epoch committed to a write-ahead log is seen although the database file did not change
 1	no takeover can publish its epoch between the last check and the rename
 # writing the provider store the client reads

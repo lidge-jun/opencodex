@@ -44,6 +44,8 @@ export interface HomeLeaseDescriptor extends HomeLeaseHolder {
   readonly stateRead: Readonly<Record<string, readonly [number, number]>>;
   /** Present only when this filesystem cannot lock, so another engine must not take the home over. */
   readonly engineSwitchBlocked?: typeof HOME_LOCK_UNSUPPORTED;
+  /** The named process gave the home up. Kept only where locks do not work: nothing else records its epoch. */
+  readonly released?: boolean;
 }
 
 /** The stores another engine must be able to read before it may take this home over. */
@@ -169,11 +171,12 @@ function isDefunct(pid: number): boolean {
 /**
  * What the OS says about a recorded holder.
  *
- * - `exited`: the PID is unused, or belongs to a process with another start identity.
+ * - `exited`: the PID is unused, belongs to a process with another start identity, or gave the home up.
  * - `running`: the same process, proven by PID and start identity in this PID space.
  * - `unknown`: neither can be shown, for example for a holder in another container.
  */
-export function observeHolder(holder: HomeLeaseHolder): "running" | "exited" | "unknown" {
+export function observeHolder(holder: HomeLeaseHolder & Pick<HomeLeaseDescriptor, "released">): "running" | "exited" | "unknown" {
+  if (holder.released === true) return "exited";
   const observed = observeRecordedHolder({ pid: holder.pid, startTime: holder.startId, ownerScope: holder.ownerScope });
   if (observed === "gone") return "exited";
   if (observed !== "alive" || holder.startId === null || !samePidSpace(holder.ownerScope, ownerScope())) return "unknown";

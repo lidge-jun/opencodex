@@ -213,8 +213,8 @@ function claimLease(home: Home, database: Database, holder: HomeLeaseHolder, fen
   // A server that started while this filesystem could not lock left its claim only in the descriptor. If
   // locks work now, it must still be gone, and its epoch still counts.
   const unlocked = readHomeLeaseDescriptor(home.directory);
-  const unlockedClaim = unlocked?.engineSwitchBlocked && !sameHolder(unlocked, holder) ? unlocked : null;
-  if (unlockedClaim && observeHolder(unlockedClaim) === "running") return { kind: "holder-running" };
+  const unlockedClaim = unlocked?.engineSwitchBlocked ? unlocked : null;
+  if (unlockedClaim && !sameHolder(unlockedClaim, holder) && observeHolder(unlockedClaim) === "running") return { kind: "holder-running" };
   const writerEpoch = claimNextEpoch(home.directory, Math.max(previous.writerEpoch, unlockedClaim?.writerEpoch ?? 0), fenceWaitMs);
   if (writerEpoch === "busy") return { kind: "writer-open" };
   const homeId = resolveHomeId(home, previous, unlocked);
@@ -347,7 +347,11 @@ function releaseLease(active: ActiveLease): void {
   if (!superseded) {
     try {
       const descriptor = readHomeLeaseDescriptor(directory);
-      if (descriptor && sameHolder(descriptor, active.holder)) removeHomeLeaseDescriptor(directory);
+      if (descriptor && sameHolder(descriptor, active.holder)) {
+        // Without locks the descriptor is the only record of this epoch, and the next owner must go above it.
+        if (active.database) removeHomeLeaseDescriptor(directory);
+        else writeHomeLeaseDescriptor(directory, { ...descriptor, released: true });
+      }
     } catch { /* a descriptive file; the lock below decides */ }
   }
   if (!active.database) return;

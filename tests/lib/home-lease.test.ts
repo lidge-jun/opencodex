@@ -15,6 +15,7 @@ import { saveCredential } from "../../src/oauth/store";
 import { writeStateManifest } from "../../src/state/manifest";
 import { CodexCredentialRefreshLockTimeoutError, getCodexAccountCredential, readCodexAccountRecord, saveCodexAccountCredential, saveCodexAccountCredentialIfGeneration } from "../../src/codex/account-store";
 import { commitWhenUnlocked } from "../../src/codex/rotated-credential-commit";
+import { openResetCreditOperation } from "../../src/codex/reset-credit-operation-ledger";
 import { mintSpendLedgerStorage, SpendLedgerOwnerError, spendLedgerOwnerSnapshot } from "../../src/lib/spend-ledger-owner";
 import { createOwnedFileSpendJournal, resetSharedSpendLedgerForTest, setSpendJournalFaultForTests, sharedSpendLedger } from "../../src/lib/spend-reservation-ledger";
 import { acquireHomeLease, assertWriterEpoch, HomeLeaseError, homeLeaseSnapshot, holdWriterEpoch, isWriterSuperseded, setCliHomeLeaseForTests } from "../../src/runtime/home-lease";
@@ -55,14 +56,15 @@ afterEach(async () => {
   removeTreeWithRetry(root);
 });
 
-function spawnChild(mode: string, options: { hold?: boolean; port?: number } = {}) {
+function spawnChild(mode: string, options: { hold?: boolean; port?: number; busySignal?: string } = {}) {
   const id = sequence++;
   const held = join(root, `held-${id}`);
   const release = join(root, `release-${id}`);
-  const child = Bun.spawn([process.execPath, helperPath("home-lease-child.ts")], {
+  const child = Bun.spawn([process.execPath, "--preload", helperPath("home-lease-busy-signal.ts"), helperPath("home-lease-child.ts")], {
     env: {
       ...process.env,
       OPENCODEX_HOME: home,
+      OCX_HOME_LEASE_BUSY_SIGNAL: options.busySignal ?? "",
       OCX_HOME_LEASE_CHILD: JSON.stringify({ mode, held, port: options.port, ...(options.hold === false ? {} : { release }) }),
     },
     stdout: "pipe",
@@ -245,6 +247,30 @@ describe("recovery", () => {
     expect(readFence(home)).toBe(3);
   }, SPAWN_BUDGET_MS);
 
+  test("an epoch used without locks is not used again after a clean stop", async () => {
+    const execute = Database.prototype.exec;
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const exec = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, sql: string, ...rest: never[]) {
+      if (sql.includes("BEGIN")) throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR_LOCK" });
+      return execute.call(this, sql, ...rest);
+    });
+    try {
+      for (const epoch of [1, 2]) {
+        const lease = acquireHomeLease({ role: "server" });
+        expect(lease.writerEpoch).toBe(epoch);
+        lease.release();
+        expect(descriptor()).toMatchObject({ writerEpoch: epoch, released: true });
+      }
+    } finally {
+      exec.mockRestore();
+      warn.mockRestore();
+    }
+    // This process still runs, but it gave the home up, so another one can take it.
+    const next = spawnChild("server");
+    expect((await next.holding()).epoch).toBe(3);
+    expect(descriptor().released).toBeUndefined();
+  }, SPAWN_BUDGET_MS);
+
   test("a start that can take no lock at all still counts an epoch only the fence recorded", async () => {
     acquireSpendLedgerServerLifecycle(home).release();
     for (const epoch of [2, 3]) {
@@ -422,6 +448,37 @@ describe("writer epoch", () => {
     expect(assertWriterEpoch()).toBe(1);
     writer.query("UPDATE home_writer_epoch SET value = 2").run();
     expect(refusal(() => assertWriterEpoch()).code).toBe("HOME_LEASE_STALE_EPOCH");
+  });
+
+  test("a write-ahead log does not let a takeover pass a held check", () => {
+    serverLease();
+    const other = new Database(join(home, "config-mutation.sqlite"));
+    other.exec("PRAGMA journal_mode = WAL");
+    other.close();
+    const release = holdWriterEpoch();
+    expect(claimNextEpoch(home, 1, 50)).toBe("busy");
+    release();
+    expect(claimNextEpoch(home, 1, 50)).toBe(2);
+  });
+
+  test("a reset credit reservation is refused when the home was taken over just before its transaction", () => {
+    serverLease();
+    const identity = (accountId: string) => ({ accountId, credentialGeneration: 1, exhaustionGeneration: 1 });
+    const reservations = () => {
+      const database = new Database(join(home, "config-mutation.sqlite"));
+      try { return (database.query("SELECT count(*) AS count FROM reset_credit_operations").get() as { count: number }).count; }
+      finally { database.close(); }
+    };
+    openResetCreditOperation(identity("pool-a"));
+    expect(reservations()).toBe(1);
+    const execute = Database.prototype.exec;
+    const exec = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, sql: string, ...rest: never[]) {
+      if (sql.includes("trusted_schema = OFF")) { exec.mockRestore(); raiseFence(2); }
+      return execute.call(this, sql, ...rest);
+    });
+    try { expect(openResetCreditOperation(identity("pool-b"))).toEqual({ kind: "unavailable" }); }
+    finally { exec.mockRestore(); }
+    expect(reservations()).toBe(1);
   });
 
   test("a new home records its first epoch, so a lost lock file does not repeat it", () => {
@@ -607,8 +664,11 @@ describe("CLI writes", () => {
   test("a write waits for another command, and never joins one", async () => {
     const other = spawnChild("cli");
     await other.holding();
-    const writer = spawnChild("cli-write", { hold: false, port: 4040 });
-    await Bun.sleep(700);
+    const busySignal = join(root, "busy");
+    const writer = spawnChild("cli-write", { hold: false, port: 4040, busySignal });
+    const deadline = Date.now() + INTERNAL_DEADLINE_MS;
+    while (!existsSync(busySignal) && Date.now() < deadline) await Bun.sleep(10);
+    expect(existsSync(busySignal)).toBe(true);
     expect(storedPort()).toBe(4001);
     other.letGo();
     expect((await writer.result()).status).toBe("written");

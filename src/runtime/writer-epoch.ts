@@ -63,8 +63,8 @@ export function fenceSignature(home: string): string | null {
 export type FenceReading = number | "busy" | null;
 
 /**
- * Read the fence and keep a read lock on it until `release`. SQLite cannot commit a higher epoch meanwhile, so
- * a write published in between is ordered before the takeover. Hold it for one rename, not for a whole write:
+ * Read the fence and keep a read lock on it until `release`. No higher epoch can be published meanwhile, so a
+ * write published in between is ordered before the takeover. Hold it for one rename, not for a whole write:
  * config commits wait for it.
  */
 export function holdFence(home: string): { fence: FenceReading; release(): void } {
@@ -76,7 +76,9 @@ export function holdFence(home: string): { fence: FenceReading; release(): void 
   };
   if (!existsSync(path)) return { fence: null, release };
   try {
-    database = new Database(path, { readonly: true });
+    // Not `readonly`: Apple's SQLite then refuses this process a write lock on the same file as an I/O error
+    // (SQLITE_IOERR_LOCK), which reads as a filesystem without locks instead of a busy database.
+    database = new Database(path, { readwrite: true, create: false });
     database.exec(`PRAGMA busy_timeout = ${FENCE_READ_WAIT_MS}; BEGIN`);
     return { fence: readFenceInTransaction(database), release };
   } catch (error) {
@@ -140,7 +142,12 @@ export function claimNextEpoch(home: string, leaseEpoch: number, waitMs: number)
   try {
     if (!existsSync(path)) createFenceDatabase(path);
     database = new Database(path, { readwrite: true, create: false });
-    database.exec(`PRAGMA busy_timeout = ${Math.max(0, Math.floor(waitMs))}; BEGIN IMMEDIATE`);
+    database.exec(`PRAGMA busy_timeout = ${Math.max(0, Math.floor(waitMs))}`);
+    // A write-ahead log, which only another tool turns on, would let this commit pass a held read lock. Leaving
+    // that mode needs the file to itself, so it is refused as busy while anyone holds one.
+    const mode = database.query("PRAGMA journal_mode = DELETE").get() as { journal_mode: string } | null;
+    if (mode?.journal_mode === "wal") return "busy";
+    database.exec("BEGIN IMMEDIATE");
     initializeConfigGeneration(database);
     const next = Math.max(leaseEpoch, readFenceInTransaction(database)) + 1;
     raiseFenceInTransaction(database, next);
