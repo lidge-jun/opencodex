@@ -15,6 +15,7 @@ export const PROVIDER_MODEL_RENAME_ROLES = {
   requestPacing: "nested-models",
   connectTimeoutMs: "none",
   stallTimeoutSec: "none",
+  turnTimeoutMs: "none",
   mcpMaxTools: "none",
   mcpMaxSchemaBytes: "none",
   mcpMaxResultBytes: "none",

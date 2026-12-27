@@ -28,7 +28,7 @@ These answer in the CLI head and never reach the proxy, so they work with nothin
 | [lifecycle](01_surface_lifecycle.md) | 19 |
 | [providers-models](01_surface_providers-models.md) | 61 |
 | [accounts](01_surface_accounts.md) | 45 |
-| [agents-routing](01_surface_agents-routing.md) | 79 |
+| [agents-routing](01_surface_agents-routing.md) | 80 |
 | [integrations](01_surface_integrations.md) | 45 |
 | [observe-system](01_surface_observe-system.md) | 101 |
 | [access-remote](01_surface_access-remote.md) | 57 |
@@ -742,6 +742,10 @@ Original invocation order. These headings preserve links to the previous single-
 ### `ocx account anthropic-reset-grants`
 
 [Read-oriented task](01_surface_accounts.md#ocx-account-anthropic-reset-grants)
+
+### `ocx media mcp`
+
+[State-changing task](01_surface_agents-routing.md#ocx-media-mcp)
 
 ### `ocx message sessions`
 
@@ -1761,6 +1765,6 @@ Original invocation order. These headings preserve links to the previous single-
 
 ## Counts
 
-- declared capabilities: 428
-- of those, state-changing: 268
+- declared capabilities: 429
+- of those, state-changing: 269
 - head-resolved invocations: 2

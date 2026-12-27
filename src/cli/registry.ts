@@ -11,6 +11,11 @@ export interface CliCommandEntry {
 
 export const CLI_COMMANDS: CliCommandEntry[] = [
   {
+    name: "media",
+    usage: "ocx media mcp --model <id> [--model <id> ...]",
+    summary: "Serve opt-in image generation tools over stdio using the local proxy.",
+  },
+  {
     name: "batch", usage: "ocx batch <submit|review|approve|list|status|results> [options]\n  ocx batch submit --model MODEL --prompt TEXT [--file FILE ...] --dry-run --output FILE [--json]",
     summary: "Review, submit and retrieve independent text tasks with OpenAI Batch.",
     details: [
