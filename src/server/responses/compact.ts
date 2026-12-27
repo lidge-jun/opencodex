@@ -186,6 +186,7 @@ import {
   wrapAutoCompactionGpt6LunaErrorResponse,
   type CompactionRoutingOverride,
 } from "./compaction-routing";
+import { isAutoCompactionLunaRoute } from "./gpt-compaction-routing";
 import { hardLockSideRerouteForCompact } from "./hard-lock-side-reroute";
 import { isUsageDebugEnabled } from "../../usage/debug";
 import {
@@ -381,6 +382,10 @@ async function handleResponsesCompactInTurn(
     // routes ordinary turns elsewhere (#2901); the compaction-scoped router
     // may land that on the configured default provider instead of 404.
     route = routeCompactionModel(config, compactModel, evidenceFromBody(raw));
+    if (options.compactionRoutingOverride?.autoGptFallback && !isAutoCompactionLunaRoute(route)) {
+      return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride,
+        formatErrorResponse(503, "service_unavailable_error", "Luna compaction destination changed."));
+    }
     // A compaction override picks the model, not the caller, so the key's scope
     // is applied to what the override resolved to rather than to the selector
     // the client sent.
@@ -1672,7 +1677,8 @@ async function handleResponsesCompactInTurn(
         return formatErrorResponse(499, "client_cancelled", "Client cancelled compact request");
       }
       if (terminal.status !== "completed" || !completed) {
-        return formatErrorResponse(502, "upstream_error", `compaction turn did not complete (status: ${terminal.status})`);
+        return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride,
+          formatErrorResponse(502, "upstream_error", `compaction turn did not complete (status: ${terminal.status})`));
       }
       json = completed as { output?: unknown[]; status?: unknown; error?: unknown };
     } else {
@@ -1692,25 +1698,22 @@ async function handleResponsesCompactInTurn(
       const message = typeof json.error === "string"
         ? json.error
         : (json.error as { message?: unknown })?.message;
-      return formatErrorResponse(502, "upstream_error", typeof message === "string" ? message : "compaction turn failed");
+      return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride,
+        formatErrorResponse(502, "upstream_error", typeof message === "string" ? message : "compaction turn failed"));
     }
     if (json.status !== "completed") {
-      return formatErrorResponse(
-        502,
-        "upstream_error",
-        `compaction turn did not complete (status: ${String(json.status ?? "unknown")})`,
-      );
+      return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, formatErrorResponse(
+        502, "upstream_error", `compaction turn did not complete (status: ${String(json.status ?? "unknown")})`,
+      ));
     }
     const compactionItems = (json.output ?? []).filter(
       (item): item is { type: string; encrypted_content?: string } =>
         !!item && typeof item === "object" && (item as { type?: string }).type === "compaction",
     );
     if (compactionItems.length !== 1) {
-      return formatErrorResponse(
-        502,
-        "invalid_response_error",
-        `compaction turn produced ${compactionItems.length} compaction items, expected exactly 1`,
-      );
+      return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, formatErrorResponse(
+        502, "invalid_response_error", `compaction turn produced ${compactionItems.length} compaction items, expected exactly 1`,
+      ));
     }
     // Native Responses backends return a real opaque OpenAI-encrypted compaction item. OCX cannot
     // and should not decrypt it; preserve that item for /responses/compact callers. Synthetic
@@ -1734,7 +1737,8 @@ async function handleResponsesCompactInTurn(
     const decoded = typeof encrypted === "string" ? decodeCompactionSummary(encrypted) : null;
     // An empty `ocx1:` envelope decodes to "" rather than null, so length is what matters.
     if (decoded === null || decoded.trim().length === 0) {
-      return formatErrorResponse(502, "invalid_response_error", "compaction turn produced an empty summary");
+      return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride,
+        formatErrorResponse(502, "invalid_response_error", "compaction turn produced an empty summary"));
     }
     const summary = appendRetentionNotice(decoded, retention.archived);
     const output = [...buildCompactV1Output(extractCompactUserMessages(inputItems), summary),

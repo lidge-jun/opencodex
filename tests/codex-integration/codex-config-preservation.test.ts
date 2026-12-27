@@ -19,6 +19,7 @@ import {
 } from "../../src/codex/inject/config-toml";
 import { extractOcxProviderTableBlock, stripOpencodexConfig } from "../../src/codex/inject/remove";
 import { deriveCodexInjectionPlan } from "../../src/codex/inject/plan";
+import { getDefaultConfig } from "../../src/config/proxy-env";
 import { rootSourceLines, sourceAssignment, sourceAssignmentSpan } from "../../src/codex/toml-source-lines";
 import {
   hasInjectedOpenaiBaseUrl, OCX_ROUTING_MARKER_LINE, OCX_SECTION_MARKER,
@@ -31,6 +32,23 @@ const userUrl = "https://fixture.invalid/v1";
 const parse = (text: string) => Bun.TOML.parse(text.replace(/^\uFEFF/, ""));
 
 describe("structural root ownership and multiline preservation", () => {
+  test("preserves AGY ownership through provider-table reinjection and removes the block when disabled", () => {
+    const plan = (source: string, enabled: boolean) => {
+      const result = deriveCodexInjectionPlan(source, {
+        config: { ...getDefaultConfig(), agyDelegation: { enabled } },
+        routingTarget: { ...target, requiresAdmissionToken: true },
+        catalogPathOption: null, journalReadOnly: true,
+      });
+      if (result.kind !== "ok") throw new Error(result.message);
+      return result.content;
+    };
+    const first = plan('model = "fixture-model"\n', true);
+    const second = plan(first, true);
+    expect(second).toContain("# Managed by opencodex (agy-task MCP)");
+    expect(second.match(/\[mcp_servers\.opencodex_agy_task\]/g)).toHaveLength(1);
+    expect(plan(second, false)).not.toContain("[mcp_servers.opencodex_agy_task]");
+  });
+
   test("rewrites and strips the legacy Windows sibling across case and separator differences", () => {
     const owner = { configPath: "C:/fixture/Codex/config.toml" };
     const content = "model_catalog_json = 'c:\\fixture/CODEX\\OPENCODEX-CATALOG.JSON'\n";

@@ -19,7 +19,7 @@ import { effectiveProviderAlias } from "../../providers/default-aliases";
 import { OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers-destination";
 import { NATIVE_GPT6_LUNA_MODEL } from "../../codex/catalog/native-models";
 import { resolveComboId } from "../../combos/identifiers";
-import { comboDestinationQuotaExhausted } from "../../router";
+import { comboDestinationQuotaExhausted, routeCompactionModel, routeConcreteModel, type RouteResult } from "../../router";
 import { markProxyError } from "../../lib/client-error-body";
 import { markResponseNonReplayable } from "../../lib/upstream-retry";
 import { parseSyntheticRowId } from "../fast-row";
@@ -108,11 +108,14 @@ export function isAgyProviderTarget(config: Pick<OcxConfig, "providers">, provid
  * Accepts `combo/<id>`, exact `combo.alias`, and bare Combo IDs (`Object.hasOwn(config.combos, selector)`).
  */
 export function resolveCompactionComboId(
-  config: Pick<OcxConfig, "combos">,
+  config: OcxConfig,
   selector: string,
 ): string | null {
   const trimmed = selector.trim();
   if (!trimmed) return null;
+  // A configured exact bare model keeps the router's provider/model meaning even
+  // when its spelling also happens to be a Combo ID.
+  if (resolveExactBareModelRoute(config, trimmed)) return null;
   const viaStandard = resolveComboId(config, trimmed);
   if (viaStandard && config.combos && Object.hasOwn(config.combos, viaStandard)) {
     return viaStandard;
@@ -121,6 +124,17 @@ export function resolveCompactionComboId(
     return trimmed;
   }
   return null;
+}
+
+function resolveExactBareModelRoute(config: OcxConfig, selector: string): RouteResult | undefined {
+  if (!selector || selector.includes("/")) return undefined;
+  try {
+    const route = routeConcreteModel(config, selector);
+    if (route.routeReason === "configured-default-model" || route.routeReason === "configured-model-list") return route;
+  } catch {
+    // Keep the conservative candidate check for selectors without an exact route.
+  }
+  return undefined;
 }
 
 export interface CompactionComboAnalysis {
@@ -174,6 +188,8 @@ export function selectorTargetsAgy(config: OcxConfig, selector: string): boolean
   if (comboId) {
     return analyzeCompactionCombo(config, comboId).hasAgy;
   }
+  const exactRoute = resolveExactBareModelRoute(config, trimmed);
+  if (exactRoute) return exactRoute.provider.adapter === "agy-acp";
   const candidates = selectorCandidateProviders(config, trimmed);
   for (const name of candidates) {
     if (isAgyProviderTarget(config, name)) return true;
@@ -205,6 +221,25 @@ export function isAutoCompactionGpt6LunaAvailable(
       ok: false,
       reason: "unconfigured",
       message: `Automatic compaction requires ${AUTO_COMPACTION_GPT6_LUNA_MODEL}, but provider "${OPENAI_CODEX_PROVIDER_ID}" is not configured or is disabled. Run /compact manually to compact this conversation.`,
+    };
+  }
+  // blockedModelRedirects and provider aliases can change where the selector
+  // actually lands. The dedicated Luna fallback is only available when routing
+  // still resolves to the canonical OpenAI destination.
+  try {
+    const resolved = routeCompactionModel(config, AUTO_COMPACTION_GPT6_LUNA_MODEL);
+    if (!isAutoCompactionLunaRoute(resolved)) {
+      return {
+        ok: false,
+        reason: "unconfigured",
+        message: `Automatic compaction requires ${AUTO_COMPACTION_GPT6_LUNA_MODEL}, but its resolved destination is unavailable. Run /compact manually to compact this conversation.`,
+      };
+    }
+  } catch {
+    return {
+      ok: false,
+      reason: "unconfigured",
+      message: `Automatic compaction requires ${AUTO_COMPACTION_GPT6_LUNA_MODEL}, but its resolved destination is unavailable. Run /compact manually to compact this conversation.`,
     };
   }
   const checkExhausted = deps.isDestinationQuotaExhausted ?? comboDestinationQuotaExhausted;
@@ -339,7 +374,9 @@ export function resolveCompactionRoutingPlan(
   const lane = sessionLaneIdFromRequest(headers);
   const sourceCombo = recallComboForLane(config, lane, baseSource);
   const override = config.compactionRouting;
-  const configuredModel = typeof override?.model === "string" ? override.model.trim() : "";
+  const rawConfiguredModel = typeof override?.model === "string" ? override.model.trim() : "";
+  const exactRoute = resolveExactBareModelRoute(config, rawConfiguredModel);
+  const configuredModel = exactRoute ? qualifyProviderModel(exactRoute.providerName, exactRoute.modelId) : rawConfiguredModel;
   const effortValid = override?.reasoningEffort === undefined
     || (typeof override.reasoningEffort === "string" && isDeclaredReasoningEffort(override.reasoningEffort));
   const triggers = override ? configuredTriggers(override.triggers) : null;
@@ -442,6 +479,10 @@ export function autoCompactionAbortResponse(
  * Convert upstream errors during dedicated `openai/gpt-6-luna` auto-compaction into
  * a clear, non-replayable message instructing the user to run `/compact` manually.
  */
+export function isAutoCompactionLunaRoute(route: Pick<RouteResult, "providerName" | "modelId">): boolean {
+  return route.providerName === OPENAI_CODEX_PROVIDER_ID && route.modelId === NATIVE_GPT6_LUNA_MODEL;
+}
+
 export function wrapAutoCompactionGpt6LunaErrorResponse(
   override: { autoGptFallback?: boolean; autoCompactionAbort?: AutoCompactionAbortInfo } | null | undefined,
   response: Response,

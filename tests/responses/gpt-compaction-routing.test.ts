@@ -86,6 +86,43 @@ describe("compaction routing with AGY-safe GPT fallback", () => {
     expect(resolveCompactionComboId(config, "nonexistent")).toBeNull();
   });
 
+  test("keeps an exact bare provider model ahead of a Combo with the same ID", () => {
+    const config = baseConfig({
+      compactionRouting: { model: "compact-model-fixture", triggers: ["manual"] },
+      combos: {
+        "compact-model-fixture": { targets: [{ provider: "antigravity-acp", model: "gemini-3.8-flash" }] },
+      },
+      providers: {
+        ...baseConfig().providers,
+        custom: { adapter: "openai-responses", baseUrl: "https://example.invalid/v1", models: ["compact-model-fixture"] },
+      },
+    });
+    const body = { model: "openai/gpt-6.1-sol", input: [{ type: "compaction_trigger" }] };
+    const override = applyCompactionRoutingOverride(body, autoHeaders("manual"), config, { endpoint: "responses" });
+    expect(override?.targetCombo).toBeUndefined();
+    expect(body.model).toBe("custom/compact-model-fixture");
+  });
+
+  test.each([false, true])("does not classify a bare Google model as AGY with default model set to %s", (withDefault) => {
+    const model = "gemini-3.8-flash";
+    const config = baseConfig({
+      providers: {
+        google: { adapter: "google", baseUrl: "https://google.example/v1", models: [model], ...(withDefault ? { defaultModel: model } : {}) },
+        ...baseConfig().providers,
+      },
+    });
+    const body = { model, input: [{ type: "compaction_trigger" }] };
+    expect(applyCompactionRoutingOverride(body, autoHeaders(), config, { endpoint: "responses" })).toBeNull();
+    expect(body.model).toBe(model);
+  });
+
+  test("rejects Luna fallback when routing changes its resolved destination", () => {
+    const config = baseConfig({
+      blockedModelRedirects: { "gpt-6-luna": "gpt-6.1-sol" },
+    });
+    expect(resolveDefaultGptCompactionTarget(config)).toBeNull();
+  });
+
   test("routes auto-compaction through a bare GPT-only Combo ID", () => {
     const config = baseConfig({
       compactionRouting: {

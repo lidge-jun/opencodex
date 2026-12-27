@@ -204,6 +204,7 @@ export function deriveCodexInjectionPlan(
   }
   // Whether this home already published the provider id that its thread rows may reference.
   // Design B strips the table below; it may only stay stripped if those rows can be relabeled.
+  content = transformManagedAgyTaskMcpServer(content, false);
   const hadOcxProviderTableOnDisk = hasOcxProviderTable(content);
   if (hadOcxProviderTableOnDisk) {
     content = removeOcxSection(content);
@@ -341,7 +342,7 @@ export function deriveCodexInjectionPlan(
     managedDefaultsMessage = `  ⚠️ ${nativeSubagentDefaultsWarning}\n`;
   }
 
-  content = transformManagedAgyTaskMcpServer(content, config?.agyDelegation?.enabled === true);
+  if (config?.agyDelegation?.enabled === true) content = transformManagedAgyTaskMcpServer(content, true);
 
   const profileSource = readCodexProfileSource();
   const profileContent = preserveUnmanagedProfileKeys(

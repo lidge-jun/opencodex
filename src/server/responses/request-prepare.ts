@@ -189,7 +189,7 @@ import {
 } from "./core-codex-account";
 import { acquireUpstreamHostAdmission } from "../../codex/upstream-host-health";
 import { applyCompactionRoutingOverride, autoCompactionAbortResponse, compactionRoutingKeepsProviderIdentity } from "./compaction-routing";
-import { hasRemoteCompactionTrigger } from "./gpt-compaction-routing";
+import { hasRemoteCompactionTrigger, isAutoCompactionLunaRoute, wrapAutoCompactionGpt6LunaErrorResponse } from "./gpt-compaction-routing";
 import { applyMainHardLockFallbackOverride } from "./main-hard-lock-routing";
 import { rememberSessionInspectorIngress } from "../../session-inspector/request-log-hook";
 import { captureSessionProvenance, recordSessionSelection, requestTurnMetadata } from "./hard-lock-session-provenance";
@@ -1670,6 +1670,9 @@ export async function prepareResponsesRequest(
   // upstream for reliability (#875); the answer must then be reframed to SSE
   // for streaming clients.
   const clientRequestedStream = parsed.stream;
+  if (options.compactionRoutingOverride?.autoGptFallback && !isAutoCompactionLunaRoute(route)) {
+    return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, new Response(null, { status: 503 }));
+  }
   const admittedPolicyRoute = { providerName: route.providerName, modelId: route.modelId };
   // Final guard before normalization may inject guidance into the raw body.
   leaveDirectLaneIfRerouted(options, route, parsed, logCtx);
@@ -1910,7 +1913,7 @@ export async function prepareResponsesRequest(
   const collapsedPick = route.combo;
   const admittedPick = comboRouteAdmissions.get(route);
   const admittedQuotaOnly = admittedPick?.quotaOnly ?? collapsedCombo?.quotaOnlyFallback === true;
-  if (options.comboAttempt || collapsedPick || daybreakDestination) {
+  if (options.comboAttempt || collapsedPick || daybreakDestination || (threadSpawn && route.provider.adapter === "agy-acp")) {
     const admission = options.admission;
     const sendRefusal = (): Response | undefined => {
       const liveConfig = advisorPlanRootConfig(config);

@@ -34,6 +34,7 @@ import { recordCurrentPhysicalSendUsage, type RequestExecutionBudget, type Singl
 import { SEND_BUDGET_EXHAUSTED_CODE } from "../lib/errors";
 import {
   buildStructuredAgyHandoffPrompt,
+  agyResponseMessageId,
   classifyAgyLaneContinuation,
   evaluateComboAgySwitchBoundary,
   extractRequestedWorkspaceCwd,
@@ -330,7 +331,7 @@ function encodeResponsesPayload(params: {
   stream: boolean;
 }): Response {
   const createdAt = Math.floor(Date.now() / 1000);
-  const itemId = `msg_${params.id.slice(5, 17)}`;
+  const itemId = agyResponseMessageId(params.id);
   const usageJson = mapUsageToResponsesJson(params.usage);
   const messageItem = {
     id: itemId,
@@ -429,7 +430,8 @@ function mapDelegationFailure(
 ): { status: number; retryable: boolean; response: Response; errorCode: string } {
   const code = result.diagnostics.code || "agy_delegation_failed";
   const message = result.diagnostics.message || result.summary || "Antigravity task delegation failed.";
-  const doNotRetry = result.diagnostics.doNotRetry === true;
+  const doNotRetry = result.diagnostics.doNotRetry === true || result.status === "partial"
+    || result.completion.partialExecution || result.observed.toolCallsObserved > 0 || result.changedFiles.length > 0;
 
   if (aborted || result.status === "cancelled" || code === "agy_acp_cancelled" || code === "cancelled") {
     return {
@@ -468,6 +470,9 @@ function mapDelegationFailure(
       errorCode: code,
       response: errorResponse(429, "rate_limit_error", code, message, doNotRetry),
     };
+  }
+  if (code === "invalid_task_request") {
+    return { status: 400, retryable: false, errorCode: code, response: errorResponse(400, "invalid_request_error", code, message) };
   }
   if (result.status === "timed_out" || code === "timeout" || code === "agy_acp_timeout") {
     return {
@@ -728,6 +733,10 @@ export async function tryComboAgyActiveFollowup(params: {
   const active = lookupComboAgyLane(params.lane, params.comboId);
   if (!active) return null;
   if (classifyAgyLaneContinuation(params.body, params.req.headers, active) !== "same_task_followup") {
+    if (active.ownerPrincipal === params.ownerPrincipal) {
+      forgetComboAgyLane(params.lane, params.comboId);
+      await (params.pool ?? getComboAgySessionPool()).reclaimIdle(active.delegationSessionId);
+    }
     return null;
   }
   const member = params.combo.targets.find(

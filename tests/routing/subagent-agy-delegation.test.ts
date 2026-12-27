@@ -309,7 +309,7 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
             metadata: { cwd: allowed },
             input: [
               { role: "user", content: "Inspect parser" },
-              { role: "assistant", content: "Checked." },
+              { type: "message", role: "assistant", id: sse.match(/"id":"(msg_resp_agy_[^"]+)"/)?.[1], content: "Checked." },
               { role: "user", content: "Add regression test" },
             ],
           }),

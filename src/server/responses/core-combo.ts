@@ -471,8 +471,9 @@ export async function executeComboResponses(
   // itself is owed only when no permitted destination remains, and echoes the caller's label.
   const denial = comboDenialPolicy(config, responseModel, logCtx, target => routeAdmittedComboTarget(config, admittedBindings, target));
   const comboMembers = comboBilledMembers(combo.targets);
+  let agyToolHandoffOnly = false;
   const targetEligible = (target: (typeof combo.targets)[number]): boolean =>
-    payloadEligible(target) && recoveryEligible(target) && !denial.denies(target.provider, target.model);
+    (!agyToolHandoffOnly || isAgyProviderTarget(selectionConfig, target.provider)) && payloadEligible(target) && recoveryEligible(target) && !denial.denies(target.provider, target.model);
   const agySendRefusal = (target: (typeof combo.targets)[number], route: RouteResult) => jevFallback.agySendRefusal(target, route, {
     scope: currentAdmissionScope(), keyRemoved: keyRemoved(), clientModelLabel, requestedModel, logCtx,
   });
@@ -580,7 +581,6 @@ export async function executeComboResponses(
   const recordedServingModel = overrideRoute || !isToolLoopContinuation(body) ? undefined : servingModelForLane(toolLoopLane, comboId);
   // A quota-only pin that only lacks paid-call consent is refused for consent, as a new turn is.
   let pinBlockedByConsent = false;
-  // A quota-only pin whose Claude model rejects the forced choice is refused for that, naming the model.
   let pinBlockedByForcedChoice: string | undefined;
   const toolLoopPinRawInner = options.compactionRoutingOverride || options.mainHardLockFallbackOverride
     ? undefined
@@ -604,7 +604,8 @@ export async function executeComboResponses(
     ? checkToolLoopQuotaSwitchToAgy({ config: selectionConfig, combo, body, headers: req.headers, eligible: targetEligible })
     : null;
   if (toolLoopQuotaSwitch instanceof Response) return toolLoopQuotaSwitch;
-  const toolLoopPin = toolLoopQuotaSwitch === "allow" ? undefined : toolLoopPinRaw;
+  agyToolHandoffOnly = toolLoopQuotaSwitch === "allow";
+  const toolLoopPin = agyToolHandoffOnly ? undefined : toolLoopPinRaw;
   const toolLoopExhaustedKey = toolLoopQuotaSwitch === "allow" ? recallComboTargetForLane(config, toolLoopLane, comboId) : undefined;
   if (toolLoopPin === "quota-exhausted") {
     return options.abortSignal?.aborted ? clientCancelledResponse() : toolLoopQuotaExhaustedResponse();
@@ -614,7 +615,6 @@ export async function executeComboResponses(
     if (pinBlockedByForcedChoice) return refuseMandatoryToolChoice(logCtx, options, pinBlockedByForcedChoice);
     return pinBlockedByConsent ? comboMeteredConsentRefused() : toolLoopTargetUnavailableResponse();
   }
-  // The route identity the lane recorded for a quota-only pin, checked again when its child sends.
   const pinnedRouteIdentity = toolLoopPin && combo.quotaOnlyFallback
     ? recallComboTargetForLane(config, toolLoopLane, comboId)?.routeIdentity : undefined;
   let pick = toolLoopPin ?? await pickWithWait({
@@ -1084,8 +1084,7 @@ export async function executeComboResponses(
       targetRoute = null;
       bindingUnavailable = true;
     }
-    // Every child send rechecks live metered consent and the key's current scope; a member that
-    // fails either is skipped and an eligible sibling may still run.
+    if (agyToolHandoffOnly && targetRoute?.provider.adapter !== "agy-acp") return toolLoopTargetUnavailableResponse();
     const dispatchScope = currentAdmissionScope();
     const scopeAllowed = targetRoute !== null && routeAllowedByScope(dispatchScope, targetRoute);
     let paidSource: RouteResult | undefined;
@@ -1746,6 +1745,7 @@ export async function executeComboResponses(
       ? checkToolLoopQuotaSwitchToAgy({ config: selectionConfig, combo, body, headers: req.headers, eligible: targetEligible })
       : null;
     if (toolLoopHopCheck instanceof Response) { adoptFailedChildLog(childLog); return toolLoopHopCheck; }
+    agyToolHandoffOnly ||= toolLoopHopCheck === "allow";
     const failureDecision = failure.nonReplayable || spentReplacement || (combo.quotaOnlyFallback && (!confirmedExhaustion || (toolLoopPin && toolLoopHopCheck !== "allow")))
       ? "stop"
       : localDeadline || isPolicyCandidateRefusal(failure.response) ? "hop"

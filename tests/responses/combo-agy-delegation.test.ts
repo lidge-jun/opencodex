@@ -180,6 +180,15 @@ describe("AGY tool handoff confirmation", () => {
   const blocked = { allowed: false, reason: "uncertain_tool_outcome" };
   const confirmed = { allowed: true, kind: "post_tool_boundary" };
 
+  test("retained follow-ups require the active response and preserve the full instruction", () => {
+    const instruction = "x".repeat(2_000) + " preserve this requirement";
+    const input = [{ role: "assistant", content: "Earlier work" }, { role: "user", content: instruction }];
+    expect(boundary({ input, previous_response_id: "resp_stale" })).toMatchObject({ kind: "new_task_entry" });
+    expect(boundary({ input })).toMatchObject({ kind: "new_task_entry" });
+    expect(boundary({ input, previous_response_id: "resp_1" })).toMatchObject({ kind: "active_agy_followup" });
+    expect(buildStructuredAgyHandoffPrompt({ input }, "active_agy_followup").task).toBe(instruction);
+  });
+
   test("quota failover requires a confirmed computer action before switching to AGY", async () => {
     const config = makeConfig("repo", {
       combos: { mix: { strategy: "failover", targets: [
@@ -376,18 +385,21 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     const { pool, calls } = makeFakePool({ beforePrompt: () => { if (removeKey) cfg.apiKeys = []; } });
     setComboAgySessionPoolForTests(pool);
     const headers = { "session-id": "agy-live-scope-fixture" };
-    const dispatch = (input: unknown[]) => executeComboResponses(
+    const dispatch = (input: unknown[], previous_response_id?: string) => executeComboResponses(
       new Request("http://localhost/v1/responses", { method: "POST", headers }),
-      { model: "combo/mix", metadata: { cwd: ws }, input }, "mix", cfg, { model: "combo/mix", provider: "combo" },
+      { model: "combo/mix", metadata: { cwd: ws }, input, previous_response_id }, "mix", cfg, { model: "combo/mix", provider: "combo" },
       { translatorBudget: createTranslatorBudget(), admission: { kind: "configured", keyId: "fixture", source: "dedicated" }, replayPrincipal: { clientPrincipalId: "owner" } },
       { handleResponses: async () => new Response("unexpected", { status: 500 }) } as never,
     );
     const input = [{ role: "user", content: "initial task" }];
+    let previousResponseId: string | undefined;
     if (reuse) {
-      expect((await dispatch(input)).status).toBe(200);
+      const first = await dispatch(input);
+      expect(first.status).toBe(200);
+      previousResponseId = (await first.json() as { id: string }).id;
       removeKey = true;
     }
-    const denied = await dispatch(reuse ? [...input, { role: "assistant", content: "done" }, { role: "user", content: "continue" }] : input);
+    const denied = await dispatch(reuse ? [...input, { role: "assistant", content: "done" }, { role: "user", content: "continue" }] : input, previousResponseId);
     expect(denied.status).toBe(403);
     expect(calls).toHaveLength(reuse ? 1 : 0);
   });
@@ -657,6 +669,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
       {
         model: "combo/mix",
         metadata: { cwd: ws },
+        previous_response_id: firstJson.id,
         input: [
           { role: "user", content: "Initial task" },
           { role: "assistant", content: "Done initial part." },

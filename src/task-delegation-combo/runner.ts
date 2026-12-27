@@ -14,6 +14,7 @@ import type { JevDecision } from "../combos/jev";
 import type { ResolveJevComboDecisionOptions } from "../combos/jev-dispatch";
 import type { JevModelInvoke } from "../combos/jev-model-backend";
 import { getConfigDir } from "../config/paths";
+import { validateAuthorizedWorkspace } from "../agy-delegation/workspace";
 import { isRateLimitOrQuotaFailureMessage } from "../lib/errors";
 import {
   isExecutionModeAllowed,
@@ -213,6 +214,7 @@ export function buildCodexExecArgs(
       "--model",
       qualifiedModel,
       ...(target.reasoningEffort ? ["-c", `model_reasoning_effort=${target.reasoningEffort}`] : []),
+      "--",
       buildCodexTaskPrompt(request),
     ],
   };
@@ -527,6 +529,24 @@ export async function runTaskDelegationCombo(
       }
     }
 
+    const workspace = await validateAuthorizedWorkspace(
+      request.workspace,
+      [...agyConfig.allowedWorkspaces, ...(options.extraAllowedWorkspaces ?? [])],
+      { configDir: options.configDir ?? getConfigDir() },
+    );
+    if (!workspace.ok) {
+      return {
+        ...emptyResultBase(startedAt, "invalid_request", workspace.code, workspace.message, { retryable: false }),
+        backend: "gpt",
+        comboId: activeComboId,
+        selectedModel: "",
+        selectedProvider: "",
+        jevInvoked: false,
+        sessionReused: false,
+      };
+    }
+    const gptRequest = { ...request, workspace: workspace.workspacePath };
+
     // Try ALL available GPT targets in priority order before falling back to JEV + agy-acp.
     const quotaPick = pickAvailableGptTargets(options.config, combo, now(), effectiveQuotaDeps);
     let fallbackReason: TaskDelegationFallbackReason = "gpt_quota_exhausted";
@@ -568,7 +588,7 @@ export async function runTaskDelegationCombo(
 
         const gptResult = await runGpt({
           target: gptTarget,
-          request,
+          request: gptRequest,
           timeoutBudgetMs: remaining,
           signal: options.signal,
           onEvent: options.onEvent,

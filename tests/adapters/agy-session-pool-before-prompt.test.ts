@@ -98,4 +98,24 @@ describe("AGY session pool per-prompt admission", () => {
     expect(reaped).toBe(1);
     expect(workspaceRemoved).toBe(true);
   });
+
+  test("a configured invalid binary path fails closed before spawning", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-agy-invalid-binary-"));
+    roots.push(root);
+    const workspace = join(root, "workspace");
+    mkdirSync(workspace);
+    let spawned = false;
+    const result = await createAgyDelegationSessionPool().runTurn(
+      { task: "Do not start", workspace },
+      {
+        config: resolveAgyDelegationConfig({ enabled: true, binaryPath: "relative-agy", allowedWorkspaces: [workspace] }),
+        configDir: join(root, "config"),
+      },
+      { spawn: (() => { spawned = true; throw new Error("unexpected spawn"); }) as AgyAcpSpawn },
+    );
+
+    expect(result.status).toBe("invalid_request");
+    expect(result.diagnostics.code).toBe("agy_binary_invalid");
+    expect(spawned).toBe(false);
+  });
 });

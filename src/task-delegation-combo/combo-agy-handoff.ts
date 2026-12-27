@@ -8,7 +8,6 @@ import { clientToolOutputType, isClientExecutedCallType, LOCAL_SHELL_CONTINUATIO
 import { isCodexMetadataUserText } from "../adapters/agy-acp/acp";
 
 const MAX_SNIPPET_CHARS = 600;
-const MAX_TASK_CHARS = 1_600;
 const MAX_TOOL_SUMMARY_CHARS = 1_200;
 
 const ENVELOPE_TAG_RE = /<(environment_context|skills_instructions|plugins_instructions|apps_instructions|permissions instructions|memory_instructions|system-reminder|codex_internal_context|recommended_plugins|app-context|collaboration_mode|model_switch|multi_agent_mode)(?:\s[^<>]*)?>[\s\S]*?<\/\1>/gi;
@@ -61,6 +60,10 @@ export interface ComboAgyActiveSessionHint {
   workspacePath: string;
   ownerPrincipal: string;
   lastResponseId?: string;
+}
+
+export function agyResponseMessageId(responseId: string): string {
+  return `msg_${responseId}`;
 }
 
 export interface RequestedWorkspaceInfo {
@@ -309,15 +312,6 @@ function getLatestUserText(body: unknown): string {
   return "";
 }
 
-function hasPriorAssistantTurn(body: unknown): boolean {
-  const raw = asRecord(body);
-  if (!raw || !Array.isArray(raw.input)) return false;
-  return raw.input.some(item => {
-    const rec = asRecord(item);
-    return rec?.role === "assistant" || (rec !== undefined && isToolCallItem(rec));
-  });
-}
-
 function getLastCompletedAssistantText(body: unknown): string {
   const raw = asRecord(body);
   if (!raw || !Array.isArray(raw.input)) return "";
@@ -351,13 +345,11 @@ export function classifyAgyLaneContinuation(
     return "new_task";
   }
   const prevId = typeof raw?.previous_response_id === "string" ? raw.previous_response_id.trim() : "";
-  if (prevId && activeSession.lastResponseId && prevId === activeSession.lastResponseId) {
-    return "same_task_followup";
-  }
-  if (hasPriorAssistantTurn(body)) {
-    return "same_task_followup";
-  }
-  return "new_task";
+  if (prevId) return prevId === activeSession.lastResponseId ? "same_task_followup" : "new_task";
+  if (!activeSession.lastResponseId || !Array.isArray(raw?.input)) return "new_task";
+  const latestAssistant = raw.input.findLast(item => asRecord(item)?.role === "assistant");
+  return asRecord(latestAssistant)?.id === agyResponseMessageId(activeSession.lastResponseId)
+    ? "same_task_followup" : "new_task";
 }
 
 /**
@@ -411,7 +403,7 @@ export function buildStructuredAgyHandoffPrompt(
   body: unknown,
   kind: ComboAgySwitchBoundaryKind,
 ): StructuredAgyHandoffPrompt {
-  const latestUser = clipText(getLatestUserText(body), MAX_TASK_CHARS);
+  const latestUser = getLatestUserText(body);
 
   if (kind === "active_agy_followup") {
     return {
@@ -429,7 +421,7 @@ export function buildStructuredAgyHandoffPrompt(
     const contextSummary = [
       `1. Last completed work: ${lastCompletedWork}`,
       `2. Current task state (confirmed tool results):\n${confirmedToolResults}`,
-      `3. Remaining goal: ${remainingGoal}`,
+      `3. Remaining goal:`,
     ].join("\n\n");
     return {
       task: remainingGoal,

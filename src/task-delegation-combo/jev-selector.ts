@@ -28,7 +28,7 @@ function toJevEffort(effort: AgyDelegationEffort): OcxComboDefaultEffort | null 
     case "max":
       return effort;
     case "minimal":
-      return "low";
+      return null;
   }
 }
 
@@ -45,7 +45,7 @@ function candidateEffortsFor(target: OcxTaskDelegationAgyTarget): OcxComboDefaul
     const mapped = toJevEffort(raw);
     if (mapped && !out.includes(mapped)) out.push(mapped);
   }
-  return out.length > 0 ? out : ["medium"];
+  return out;
 }
 
 function buildCleanTaskStateBody(request: TaskDelegationComboRequest): { input: string } {
@@ -103,12 +103,13 @@ export async function selectAgyTargetWithJev(
   if (eligibleTargets.length === 0) {
     throw new NoEligibleAgyModelsError();
   }
-  const candidates: JevCandidate[] = eligibleTargets.map(target => {
+  const minimalKeys = new Set<string>();
+  const candidates: JevCandidate[] = eligibleTargets.flatMap(target => {
     const reasoningEfforts = candidateEffortsFor(target);
     const quota = includeQuota
       ? jevQuotaSignalForTarget(config, AGY_ACP_PROVIDER_ID, target.model, now())
       : undefined;
-    return {
+    const candidate: JevCandidate = {
       key: `${AGY_ACP_PROVIDER_ID}/${target.model}`,
       provider: AGY_ACP_PROVIDER_ID,
       model: target.model,
@@ -117,6 +118,16 @@ export async function selectAgyTargetWithJev(
       ...(target.costTier ? { costTier: target.costTier } : {}),
       ...(quota ? { quota } : {}),
     };
+    if (isAgyOrchestratorModel(target.model) || !target.reasoningEfforts?.includes("minimal")) return [candidate];
+    const minimalKey = `${candidate.key}:minimal`;
+    minimalKeys.add(minimalKey);
+    const minimal = {
+      ...candidate,
+      key: minimalKey,
+      reasoningEfforts: [],
+      modelProfile: [candidate.modelProfile, "Minimal reasoning budget."].filter(Boolean).join(" "),
+    };
+    return reasoningEfforts.length ? [candidate, minimal] : [minimal];
   });
 
   const first = candidates[0]!;
@@ -165,7 +176,8 @@ export async function selectAgyTargetWithJev(
   const chosen = candidates.find(candidate => candidate.key === decision.targetKey) ?? first;
   const chosenEffort = isAgyOrchestratorModel(chosen.model)
     ? undefined
-    : (toAgyEffort(decision.effort) ?? toAgyEffort(fallbackEffort) ?? "medium");
+    : minimalKeys.has(chosen.key) ? "minimal"
+    : (toAgyEffort(decision.effort) ?? toAgyEffort(chosen.reasoningEfforts[0]) ?? "medium");
   return {
     model: chosen.model,
     ...(chosenEffort ? { reasoningEffort: chosenEffort } : {}),

@@ -14,7 +14,7 @@ import { getConfigDir } from "../config/paths";
 import { readRuntimePort } from "../config/process-state";
 import { runningProxyUpdateHeaders } from "../oauth/login-cli";
 import { isSelectableCodexPoolAccount, MAIN_CODEX_ACCOUNT_ID } from "../codex/account-id";
-import { CODEX_EXHAUSTED_USAGE_PERCENT, resetAtToMs, type StoredAccountQuota } from "../codex/quota-types";
+import { CODEX_EXHAUSTED_USAGE_PERCENT, isTerminalShortWindow, resetAtToMs, type StoredAccountQuota } from "../codex/quota-types";
 import type { ProviderQuota } from "../providers/quota-types";
 import type { QuotaPool, QuotaPoolWindow } from "../quota-pool/contract";
 import { comboDestinationQuotaExhausted } from "../router";
@@ -100,24 +100,22 @@ function snapshotFromQuotaPool(pool: QuotaPool, now: number): ExternalGptQuotaSn
       : [];
     if (activeAccounts.length > 0) {
       let bestPercent: number | undefined;
-      let anyKnown = false;
+      let allKnown = true;
       let allExhausted = true;
       for (const acc of activeAccounts) {
         const w = parseWindowWorst(acc.windows, now);
         const accExhausted = acc.state === "exhausted" || w.exhausted;
         if (!accExhausted) allExhausted = false;
-        if (accExhausted || w.usedPercent !== undefined) anyKnown = true;
+        if (!accExhausted && w.usedPercent === undefined) allKnown = false;
         if (!accExhausted && w.usedPercent !== undefined) {
           if (bestPercent === undefined || w.usedPercent < bestPercent) bestPercent = w.usedPercent;
         }
       }
-      if (anyKnown) {
-        out[prov.provider] = {
-          ...(bestPercent !== undefined ? { usedPercent: bestPercent } : {}),
-          exhausted: allExhausted,
-          source: "proxy_api",
-        };
-      }
+      out[prov.provider] = {
+        ...(allKnown && bestPercent !== undefined ? { usedPercent: bestPercent } : {}),
+        exhausted: allKnown && allExhausted,
+        source: "proxy_api",
+      };
       continue;
     }
     const pooled = parseWindowWorst(prov.pooled?.windows, now);
@@ -136,7 +134,14 @@ function activeCodexQuotaPercent(quota: StoredAccountQuota, now: number): number
   if (!quota || typeof quota.updatedAt !== "number" || !Number.isFinite(quota.updatedAt)) return undefined;
   if (quota.updatedAt > now || now - quota.updatedAt > DISK_QUOTA_MAX_AGE_MS) return undefined;
   const candidates: Array<[unknown, unknown]> = [
-    [quota.shortPercent, quota.shortResetAt],
+    [
+      typeof quota.shortPercent === "number"
+        && quota.shortPercent >= CODEX_EXHAUSTED_USAGE_PERCENT
+        && !isTerminalShortWindow(quota, now)
+        ? undefined
+        : quota.shortPercent,
+      quota.shortResetAt,
+    ],
     [quota.weeklyPercent, quota.weeklyResetAt],
     [quota.monthlyPercent, quota.monthlyResetAt],
   ];
@@ -198,7 +203,7 @@ function readCodexDiskQuotaSnapshot(
       };
     }
   }
-  if (samples.length === 0) return out;
+  if (samples.length === 0 || [...selectableIds].some(id => !paused.has(id) && !out[`codexAccount:${id}`])) return out;
   const best = Math.min(...samples);
   out.openai = {
     usedPercent: best,

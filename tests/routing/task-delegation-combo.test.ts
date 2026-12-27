@@ -546,13 +546,9 @@ describe("task-delegation combo", () => {
         if (cleanup === "unexpected exit") children[0]!.finishExit(1);
         if (cleanup === "eviction") pending = run(sibling, true);
         if (cleanup === "close during startup") {
-          const probe = deps.probeVersion!;
-          deps.probeVersion = async () => {
-            deps.probeVersion = probe;
-            pending = pool.closeSession(id);
-            return { ok: true, version: "1.6.4" };
-          };
           expect((await run(ws)).diagnostics.code).toBe("workspace_busy");
+          expect(children).toHaveLength(1);
+          pending = pool.closeSession(id);
         }
         await started.promise;
         for (const workspace of [ws, parent, nested]) {
@@ -829,7 +825,7 @@ describe("audit hardening guards", () => {
       const attempts: string[] = [];
       const result = await runTaskDelegationCombo(
         { task: "Check fallback", workspace: ws },
-        { config, configDir: join(ws, "home") },
+        { config, configDir: join(makeTempDir("ocx-tdc-fallback-config-"), "home") },
         {
           quotaDeps: { isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "healthy", usedPercent: 10 }) },
           runGptTask: async ({ target }) => {
@@ -1021,6 +1017,27 @@ describe("audit hardening guards", () => {
     );
     expect(fromProxy?.openai).toMatchObject({ exhausted: true, source: "proxy_api" });
 
+    const withUnknownAccount = await loadExternalGptQuotaSnapshot(
+      config,
+      { configDir, now },
+      {
+        fetchProxyQuotaPool: async () => ({
+          schema: "ocx.quota-pool/1",
+          producer: { version: "2.100.0", role: "standalone", homeId: "h1" },
+          generatedAt: new Date(now).toISOString(),
+          providers: [{
+            provider: "openai",
+            accounts: [
+              { provider: "openai", accountRef: "full", state: "exhausted", windows: [] },
+              { provider: "openai", accountRef: "unknown", state: "active", windows: [] },
+            ],
+            pooled: { windows: [] },
+          }],
+        }),
+      },
+    );
+    expect(withUnknownAccount?.openai).toMatchObject({ exhausted: false, source: "proxy_api" });
+
     writeFileSync(
       join(configDir, "codex-quota-cache.json"),
       JSON.stringify({
@@ -1041,6 +1058,27 @@ describe("audit hardening guards", () => {
       { fetchProxyQuotaPool: async () => null },
     );
     expect(fromDisk?.openai).toMatchObject({ usedPercent: 98, source: "disk_cache" });
+
+    writeFileSync(
+      join(configDir, "codex-quota-cache.json"),
+      JSON.stringify({
+        version: 1,
+        quotas: {
+          "__native_main__": {
+            updatedAt: now,
+            shortPercent: 100,
+            shortObservedAt: now - 6 * 60_000,
+          },
+        },
+      }),
+      "utf8",
+    );
+    const staleShort = await loadExternalGptQuotaSnapshot(
+      config,
+      { configDir, now },
+      { fetchProxyQuotaPool: async () => null },
+    );
+    expect(staleShort?.openai).toBeUndefined();
   });
 
   test("sends session/delete and excludes model on agy_model_not_offered", async () => {
@@ -1257,6 +1295,7 @@ describe("audit hardening guards", () => {
       expect(builtPlan.args).toContain("--sandbox");
       expect(builtPlan.args).toContain("read-only");
       expect(builtPlan.args).toContain("acct-a/gpt-6.1-sol");
+      expect(builtPlan.args.at(-2)).toBe("--");
       const prompt = builtPlan.args.at(-1)!;
       expect(prompt).toContain("No new deps");
       expect(prompt).toContain("bun test passes");
@@ -1274,6 +1313,26 @@ describe("audit hardening guards", () => {
       request: { task: "Bad mode", workspace: "/tmp/ws", mode: "yolo" as never },
     });
     expect(badMode).toMatchObject({ status: "failed", code: "unsupported_execution_mode", localError: true });
+  });
+
+  test("rejects a GPT workspace outside the canonical authorization roots before execution", async () => {
+    const root = makeTempDir("ocx-combo-gpt-workspace-");
+    const allowed = join(root, "allowed");
+    const outside = join(root, "outside");
+    const configDir = join(root, "ocx-home");
+    mkdirSync(allowed, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    mkdirSync(configDir, { recursive: true });
+    const config = makeConfig(allowed);
+    let gptCalls = 0;
+    const result = await runTaskDelegationCombo(
+      { task: "Do not launch", workspace: outside },
+      { config, configDir },
+      { runGptTask: async () => { gptCalls++; return { status: "completed", summary: "unexpected", durationMs: 1 }; } },
+    );
+    expect(result.status).toBe("invalid_request");
+    expect(result.diagnostics.code).toBe("workspace_not_authorized");
+    expect(gptCalls).toBe(0);
   });
 
   test("separates public timeoutMs validation from remaining internal budget and deducts JEV time", async () => {
@@ -1570,6 +1629,19 @@ describe("audit hardening guards", () => {
     expect(invokerCalled).toBe(true);
     expect(selected.model).toBe("gemini-4-neon");
     expect(selected.reasoningEffort).toBe("high");
+
+    let minimalCandidateKey: string | undefined;
+    const minimalSelected = await selectAgyTargetWithJev({
+      config: cfg,
+      combo: { ...comboWithModel, agyTargets: [{ model: "gemini-3.8-flash", reasoningEfforts: ["minimal"] }] },
+      request: { task: "Use minimal effort", workspace: ws },
+      resolveDecision: async options => {
+        minimalCandidateKey = options.candidates[0]!.key;
+        return { ...options.fallback, gate: "apply", latencyMs: 1, backend: "typesafe" };
+      },
+    });
+    expect(minimalCandidateKey).toEndWith(":minimal");
+    expect(minimalSelected.reasoningEffort).toBe("minimal");
 
     // MCP closeSession closes input.sessionId even when result.sessionId is omitted.
     const fakePool = {

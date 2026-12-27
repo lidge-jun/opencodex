@@ -9,9 +9,10 @@ export type AcquireSlotResult =
     ok: true;
     release: () => boolean;
     markChildLaunched?: () => boolean;
+    markChildIdle?: () => boolean;
     markCleanupUnconfirmed?: () => boolean;
   }
-  | { ok: false; reason: "concurrency_limit" | "workspace_busy" | "lock_unavailable" };
+  | { ok: false; reason: "concurrency_limit" | "workspace_busy" | "lock_unavailable"; cleanupUnconfirmed?: true };
 
 export type CrossProcessLockStatus = "admitted" | "child_launched" | "unconfirmed_cleanup";
 
@@ -32,6 +33,7 @@ interface CrossProcessLockEntry {
   startedAt: number;
   workspacePath: string;
   status: CrossProcessLockStatus;
+  idle?: true;
 }
 
 interface CrossProcessLockState {
@@ -149,6 +151,7 @@ function normalizeLockEntry(item: unknown): CrossProcessLockEntry {
     startedAt?: unknown;
     workspacePath: string;
     status?: CrossProcessLockStatus;
+    idle?: unknown;
     unconfirmedCleanup?: boolean;
   };
   return {
@@ -157,6 +160,7 @@ function normalizeLockEntry(item: unknown): CrossProcessLockEntry {
     startedAt: typeof raw.startedAt === "number" ? raw.startedAt : 0,
     workspacePath: raw.workspacePath,
     status: raw.status ?? (raw.unconfirmedCleanup === true ? "unconfirmed_cleanup" : "admitted"),
+    ...(raw.status === "child_launched" && raw.idle === true ? { idle: true as const } : {}),
   };
 }
 
@@ -356,11 +360,11 @@ export function acquireCrossProcessSlot(
             writeLockStateAtomic(statePath, { resetEpoch: state.resetEpoch, entries: plan.entries });
           }
           commitLockReconciliation(configDir, plan, state.resetEpoch);
-          return { ok: false, reason: "workspace_busy" as const };
+          return { ok: false, reason: "workspace_busy" as const, ...(held.status === "unconfirmed_cleanup" ? { cleanupUnconfirmed: true as const } : {}) };
         }
       }
       const activeCount = plan.entries.filter(
-        e => e.status !== "unconfirmed_cleanup"
+        e => e.status !== "unconfirmed_cleanup" && !e.idle
           && !(e.pid === process.pid && localTainted?.has(e.id) && !plan.clearedTaintIds.has(e.id))
           && isEntryOwnerAlive(e),
       ).length;
@@ -400,7 +404,29 @@ export function acquireCrossProcessSlot(
                 commitLockReconciliation(configDir, curPlan, curState.resetEpoch);
                 return false;
               }
-              curPlan.entries[idx] = { ...curPlan.entries[idx]!, status: "child_launched" };
+              const entry = curPlan.entries[idx]!;
+              if (entry.status === "unconfirmed_cleanup" || (entry.idle && curPlan.entries.filter(
+                e => e.id !== id && e.status !== "unconfirmed_cleanup" && !e.idle && isEntryOwnerAlive(e),
+              ).length >= Math.max(1, limit))) return false;
+              delete entry.idle;
+              curPlan.entries[idx] = { ...entry, status: "child_launched" };
+              lockHooks?.beforeWrite?.("launch");
+              writeLockStateAtomic(p, { resetEpoch: curState.resetEpoch, entries: curPlan.entries });
+              commitLockReconciliation(configDir, curPlan, curState.resetEpoch);
+              return true;
+            });
+          } catch {
+            return false;
+          }
+        },
+        markChildIdle: () => {
+          try {
+            return withLockMutex(configDir, p => {
+              const curState = readLockStateStrict(p);
+              const curPlan = prepareLockReconciliation(configDir, curState);
+              const entry = curPlan.entries.find(e => e.id === id);
+              if (entry?.status !== "child_launched") return false;
+              entry.idle = true;
               lockHooks?.beforeWrite?.("launch");
               writeLockStateAtomic(p, { resetEpoch: curState.resetEpoch, entries: curPlan.entries });
               commitLockReconciliation(configDir, curPlan, curState.resetEpoch);
