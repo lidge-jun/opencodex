@@ -1002,6 +1002,7 @@
 1	Pool authentication failure does not fall back to a billed keyed Images provider
 1	Pool identity survives token refresh and changes of caller installation
 1	Pool-only pause with an absent home still respects native-main admission
+1	PowerShell Vibe sign-in saves and restores every temporary variable on failure
 1	PowerShell parses the remote command as sh invocation
 1	Qoder catalogs with selector-hostile IDs support status, preview and apply
 2	Qoder records only admitted spawns after a 401 (deny replacement=%s)
@@ -1105,6 +1106,19 @@
 1	V1 revocations are bounded to one already-verified anchor bundle
 1	Venice falls back when billing rejects
 1	Venice rejects noncanonical and lookalike hosts without sending credentials
+9	Vibe D12 dispatch after %s
+1	Vibe documents and dispatches singleton and pinned accounts during cooldown
+2	Vibe email label %s never becomes an account identifier
+1	Vibe handles cancellation inside spawn before sending initialize
+2	Vibe preserves a completed answer when %s cleanup fails
+1	Vibe preserves the startup error and removes the workspace after an early Windows exit
+1	Vibe rechecks backup health after reaping the primary
+1	Vibe rechecks the sibling before cancelling a recoverable retry
+2	Vibe refuses a profile replaced during %s setup
+1	Vibe rejects malformed output before the prompt response in one chunk
+1	Vibe releases the reserved alternate without spawning when backup setup is cancelled
+1	Vibe retry diagnostics retain only the normalized category
+1	Vibe use refuses a conflicting explicit pin without changing either cursor or selection
 1	W1/W3 envelope writers are covered by explicit dispositions
 1	W2 local fail calls each retain a producer disposition
 2	WHAM included-plan refusal respects the main spending control (%j)
@@ -1740,6 +1754,7 @@
 2	`Scheduler stop refuses a foreign logon scope in the ${oldShape ? "legacy" : "recovery"} shape`
 1	`Startup safety login credit: ${c.name}`
 5	`TCP deletion authorizes each prepared native row after ${phase}`
+2	`Vibe removal retries the ${field} write after detachment`
 4	`WS ${external ? "key" : "native"} ${queued ? "queued" : "immediate"} identity failure refuses frame`
 6	`WS ${kind} ${queued ? "queued" : "immediate"} does not fabricate absent session metadata`
 6	`WS ${kind} ${queued ? "queued" : "immediate"} preserves unaffected bytes with corrupt identity storage`
@@ -2977,6 +2992,7 @@
 1	a cooled Home returns after its real configured cooldown expires
 1	a cooled committed key is replaced before the first attempt
 1	a cooled committed key is replaced before the first keyed image send
+1	a cooled pinned Vibe profile alone determines routing health and the quota circuit
 1	a cooled pool account refuses instead of using caller main
 1	a cooperating save bumps once and an unchanged save does not bump
 1	a coordinator found group-readable is narrowed back to owner-only
@@ -3112,6 +3128,7 @@
 2	a failed %s dashboard update reports the checked Windows stop before package replacement
 1	a failed Combo send after a pool rotation settles only the replacement
 1	a failed MCP consultation keeps its retry window across polls and charges only new attempts
+1	a failed Vibe reap prevents any backup launch after a 429
 1	a failed Windows marker that names its installer by host scope alone is judged on that installer (#9704)
 2	a failed asset rewrite after the accepted stop settles the receipt by the recovered proxy (serving %p)
 1	a failed asset rewrite after the stop puts the old assets back and restarts the verified registration
@@ -3368,6 +3385,7 @@
 1	a late LF after a dropped CR-delimited block matches the tee relay byte for byte
 1	a late Part A result preserves known mutation and termination evidence while refusing success
 1	a late UUID-only replacement cannot receive the sender's refusal attribution
+3	a late Vibe %s cannot change a replacement profile
 1	a late client-writers refusal of a first-party apply reports the setting as it is on disk
 1	a late client-writers refusal of the first-party toggle reports the setting as it is on disk
 1	a late continuation cannot rescue an expired tool wait
@@ -3536,6 +3554,7 @@
 1	a manifest that cannot be written is logged and the server starts
 1	a manifest with a wrong number neither hides rows nor deletes them
 1	a manifest-referenced routed rollout is residue
+2	a manual Vibe switch %s wins over an older turn
 1	a manual affinity addition can be adopted despite catalog drift and YAML key reordering
 1	a manual authMode never probes the Keychain, and auto still does
 1	a manual choice survives every auth flip unchanged
@@ -5243,6 +5262,7 @@
 1	an unqualified search model cannot reach a provider outside the scope
 1	an unqualified search model is checked as the destination it becomes
 1	an unreachable upstream logs the fetch failure as the reason
+2	an unreadable %s cannot silently complete removal or contaminate a new profile
 1	an unreadable Windows Claude policy stays unknown and degrades health
 2	an unreadable asset snapshot refuses %s before anything is stopped
 1	an unreadable budget probes as not exhausted while reserve stays authoritative
@@ -5504,6 +5524,7 @@
 1	bootstrap rows join additional_model_options, created when absent, never over a foreign shape
 1	bootstrap with large request and response cookies is injected with identity headers
 1	both B pool writers persist nested settings and preserve A
+1	both Vibe operator guides describe the delegation default and the saved opt-out
 1	both bearer observations start together and mismatched bearer hashes are never trusted
 1	both connector mutations obey the shared config lock
 1	both decoders keep a DSH missing-store remedy and the CLI names it
@@ -10099,6 +10120,7 @@
 1	signed zero is distinct in both complete comparison and completed replay
 1	signing runs the absolute codesign with an ad-hoc forced signature
 1	signs in when the chat page identifies the account but omits picker metadata
+1	simultaneous Vibe adds reserve unique blank labels and only one explicit slug
 1	single Aside profile status adds recovery commands only when off (stale)
 1	single attempt retains its credit reading
 1	single explicit proxy carries opaque bytes
@@ -14501,6 +14523,9 @@
 1	security: enforces non-overlap with ~/.claude and inherited CLAUDE_CONFIG_DIR
 1	security: refuses symlinks on profile root, profile dir, credentials, and settings
 1	select, remove resets active selection to default, and default cannot be deleted
+# Claude Code (SDK) multi-account profile store + zero-friction labels > Windows filesystem with a macOS Keychain
+1	hardens both directories and ignores synthetic mode bits on reads and removal
+2	rejects a failed %s ACL and allows retry
 # Claude Code Anthropic inbound reasoning-replay scope
 1	a real per-session prompt_cache_key creates a call_id replay scope
 1	a whitespace-only prompt_cache_key does not create a scope
@@ -21436,6 +21461,21 @@
 # Meta Model API roster refresh follows the saved destination
 1	leaves a Custom destination's roster and saved metadata untouched
 1	refreshes the Model API host in any spelling and a row using the registry default
+# Meta Muse MSP 1.4 multi-account observation & unified projection
+1	Muse probes share identical egress but keep inherited and direct requests separate
+1	a Muse CLI reset invalidates even an outstanding probe
+1	a Muse observation cannot predate the current account or override a newer reading
+1	a failed Muse CLI refresh marks the retained last-good windows unavailable
+1	a superseded Muse CLI probe cannot replace newer results
+1	deriveServerMuseLimitObservationsByAccount tracks every non-paused/non-reauth account independently
+1	manual Muse cooldown clear supersedes retained 429s until another request is limited
+1	projectUnifiedQuotas hydrates disk-persisted SSE quotas and merges multi-account 429 observations + fresher 429 over stale held report
+1	the Muse CLI quota row is visible without stored OAuth accounts
+# Meta Muse MSP 1.4 wire, env hygiene, isolated CLI probe & newest-observation circuit states
+1	0-turn probeMuseMspModels keeps CLI identity isolated from OAuth accounts, captures post-model/list usage, honors provider proxy on refresh, and maps admission/overload RPC errors
+1	MSP 1.4 schema validation, error/admission classification, usage projection, clock-skew guard & 2000-unit failure scan
+1	read-only probe args, case-insensitive META_API_KEY stripping, and MUSE_NO_AUTO_UPDATE=1
+1	rejoining an inherited Muse probe restores its right to publish after direct egress
 # Meta Muse Responses include compatibility
 1	does not infer Meta from a model name, path or lookalike hostname
 1	drops output encryption while preserving supported reasoning, other includes and caller input
@@ -21472,6 +21512,10 @@
 1	none removes declaration carriers while preserving history and caller input
 1	none succeeds through handleResponses with no declared tools
 1	raw forced hosted choice fails if provider filtering removes its only tool
+# Meta Muse unified pool (sticky-cache, pre-flight 0% skip, D12 429, circuit-breaker, D0-1)
+1	D0-1: existing Meta Muse OAuth provider-table login/import contract remains 100% intact
+1	sticky-cache pins healthy active account, pre-flight skips 0%-remaining active to unmeasured sibling, and D12 429 skips spent sibling
+1	unified-pool-contract reports live Meta Muse circuit-breaker states from both cooldowns and MSP 1.4 429 observations (single & multi-account)
 # MiMo Free reasoning effort (#1483)
 1	catalog exposes only endpoint-supported effort tiers
 1	effort map clamps unsupported tiers to high
@@ -21661,14 +21705,17 @@
 1	persistent 429 stops after the six configured replays
 2	pre-output 429 recovers on the same request and key (stream=%s)
 # Mistral Vibe ACP pure parts
+1	a route a routing profile chose is allowed by default (D7) and refused when restricted
 1	a route a routing profile chose is refused even for a local, interactive caller
 1	errors are classified by code and shape without exposing their text
 1	model discovery never fetches the identity URL, even with live models switched on
 1	row egress: direct drops inherited proxies, noProxy joins the host list, malformed values throw
 1	the absolute override wins, a relative one is refused, and ~/.local/bin is found under a minimal PATH
 1	the child environment is an allowlist that never carries a provider credential
+1	the child environment is an allowlist that pins tool/MCP/connector lockdown and never carries a provider credential
 1	the prompt keeps the latest user turn when history overflows the budget
 # Mistral Vibe ACP turn
+1	D7 default-open allows delegated/remote turns while opt-out restricts before anything starts
 1	Stop sends session/cancel, emits no error, and reaps the agent and its workspace
 1	a key saved on the row never reaches the agent, and the row's proxy replaces the host's
 1	a malformed row proxy fails the turn before anything is spawned
@@ -21678,6 +21725,28 @@
 1	every permission request from Vibe is declined
 1	streams Vibe's answer from an empty private workspace with no API key in the child environment
 1	subagent, combo and remote turns are refused before anything starts
+# Mistral Vibe D12 same-turn 429 failover end-to-end
+1	P2 #6: a selected but signed-out profile NEVER enters round-robin automatic rotation
+1	_session/retrying rate_limited triggers D12 zero-output failover across signed-in profiles, and lets Vibe recover when no usable sibling exists
+1	mid-stream 429 (after text_delta) NEVER switches accounts (D12)
+1	pending toolResult wait NEVER switches accounts on 429 (D12)
+1	sendBudget denial withholds D12 failover cleanly without spawning backup profile
+1	tool_call update followed by 429 NEVER replays turn on another profile (P1 #2), and missing pinned profile fails closed (P1 #8)
+1	zero-output 429 fails over same-turn to signed-in account-2, skips signed-out account-3, records cooldown + CLI identity, and reserves account-failover sendBudget
+# Mistral Vibe D7 delegation + settings
+1	3-state OCX_VIBE_ACP_DELEGATION overrides persisted restrictToLocalInteractive cleanly
+# Mistral Vibe multi-profile store + D18 optional labels + env isolation
+1	blank label auto-assigns account-2, account-3, ... and surfaces CLI identity over label
+1	named profile pins VIBE_HOME and XDG directories last while keeping MISTRAL_API_KEY stripped
+1	symlink profile directory is refused fail-closed
+# Mistral Vibe unified pool pure selector & D12 guards
+1	ACP binary discovery never launches plain vibe TUI and _session/retrying parser matches v2.25.5+
+1	D12 guard rejects failover after output, during pending toolResult wait, after permission request, or after tool activity
+1	extractVibe429ResetAtMs parses ISO timestamps and retryAfterSeconds
+1	sticky-cache, round-robin, least-used, pinned, pre-flight skips, and failover_limit
+# Mistral Vibe unified quota projection, circuit states & lazy management routes
+1	lazy /api/vibe-acp/accounts and /api/vibe-acp/settings enforce loopback boundary and manage profiles/settings
+1	projects Vibe profiles + 429 windows into /api/unified-quotas and circuit-breaker states
 # Mistral billing transport (#8295 review)
 4	HTTP %s on /%s keeps the last-good budgets while the key reading is unavailable
 2	HTTP %s on both endpoints is still transient, not a denial
@@ -22204,6 +22273,7 @@
 1	malformed pause fields degrade independently while valid credentials survive
 # OCX_AGY_ACP_DELEGATION startup override
 5	direct startup with parent %s and project %s keeps the same choice for children
+1	every admitted Antigravity request runs by default and Vibe has an independent opt-out
 1	every admitted Antigravity request runs by default while Vibe stays local and interactive
 1	explicit agy-task delegation keeps agy's built-in tools
 1	no setting turns agy's local built-ins back on, with or without client tools
@@ -24471,6 +24541,12 @@
 1	failed or invalid remote output is a failed apply, never success by exit code alone
 1	generic sync needs route proof and old selected versions are unsupported
 1	the explicit overwrite flag is per request and retains pinned link identity on both platforms
+# Rust port policy
+1	all owned packages inherit the same rules and upstream packages stay outside the policy
+1	module expectations on upstream copies cannot silently cover new calls
+1	the Unix exception covers only the original callback until its expiry
+1	the configured workflow and native toolchains must both meet the 1.95 floor
+1	the optional port template needs real answers and lists every semantics ID once
 # SEC-02 activation on persisted evidence
 1	conformance constructor sanitizes both the event and the assertion report
 1	live constructor sanitizes both the event and the assertion report
@@ -35242,6 +35318,7 @@
 1	refuses a crate directory a shell would split or expand
 # crate selection
 1	a crate selects itself and the crates that depend on it
+1	shared Rust port policy changes reach both CI-owned packages as well
 1	the engine comparison follows ocx-host, its dependencies, the harness and its own wiring
 1	the fake agy fixture selects ocx-acp, whose tests run it
 1	the package check follows native/, which ci.yml's own filter leaves out
@@ -44765,14 +44842,21 @@
 1	the sidebar badge can report availability without offering mutation
 # mistral-vibe-acp beside the Mistral API provider
 1	a subagent turn is refused by the pipeline preflight before Vibe starts or the API is asked
+1	a subagent turn passes by default (D7) and is refused by preflight when OCX_VIBE_ACP_DELEGATION=0
+2	an exhausted Vibe combo cannot fall through to a paid API (stream=%s)
 1	every Vibe failure and a cancelled turn stop with their reason and send nothing to the Mistral API
 1	the dashboard provider test never sends a model listing for a Vibe row
 # mistral-vibe-acp configuration (#9569)
+1	Vibe delegation accepts combo and unattended targets by default and retains them on load
 1	a keyless row beside the Mistral API row is valid; any credential or account setting is refused
 1	disk loads drop a saved key and an unattended Vibe target with a warning instead of using them
 1	never a combo target or a combo decision model, so a combo cannot move a Vibe turn to the API
 1	never an unattended target: subagent fallback, subagent default, auto compaction, memory or shadow calls
 1	no key login: the row is outside the key-login map and a key is never validated against any URL
+# mistral-vibe-acp configuration (#9569) > with the Vibe provider opt-out
+1	disk loads drop a saved key and an unattended Vibe target with a warning instead of using them
+1	never a combo target or a combo decision model, so a combo cannot move a Vibe turn to the API
+1	never an unattended target: subagent fallback, subagent default, auto compaction, memory or shadow calls
 # mistral-vibe-acp inside a routing profile
 1	a refused Vibe candidate ends the request instead of hopping to the Mistral API candidate
 # mixed OpenCode export through the real proxy (opt-in)
@@ -62524,6 +62608,8 @@
 1	a changed crate is selected with the tools it needs
 1	a crate ci.yml checks starts only the package check
 1	a file moved out of a crate selects that crate
+1	the selector refuses an unwired crate even for an unrelated change
+1	the selector rejects a second toolchain pin even at a supported version
 # the self-hosted Linux pool
 7	`${name} uses it for trusted runs only and falls back to a hosted runner`
 1	jobs that need Docker, a credential store or a clean global prefix never use it
@@ -62554,6 +62640,7 @@
 1	a missing manifest or an empty list fails
 1	each crate is formatted, linted and tested
 1	other platforms skip only the formatting
+1	the active Rust compiler must be at least 1.95 before Cargo runs
 1	the result job accepts exactly the outcome the selection asked for
 1	the result job requires the parity result that an exact selection asks for
 # the sibling guard refuses only declared shared-state mutations

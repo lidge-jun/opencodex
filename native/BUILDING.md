@@ -95,6 +95,59 @@ The scripts read that clone as it is. Bring an older one up to date before an im
 
 ocx-acp and ocx-child need Rust 1.95, as the imported crates do.
 
+## Porting Rust code
+
+Use [the port template](../.github/PULL_REQUEST_TEMPLATE/port.md) for a port. Fill in the
+prompts outside their HTML comments so the answers appear in the pull request.
+
+The Rust checks require 1.95 or newer. Pin the CI version only in
+[`rust-crates.yml`](../.github/workflows/rust-crates.yml) under `env.RUST_VERSION`.
+The selector checks that version and rejects a tracked `native/rust-toolchain.toml`.
+Rustup searches from the working directory, so a file under `native/` would miss
+Cargo commands run from the repository root with `--manifest-path`.
+`scripts/ci/check-rust-crates.sh` checks the active compiler before invoking Cargo.
+For this script, `RUSTC` takes precedence over `CARGO_BUILD_RUSTC`, then `rustc`
+on PATH. The script exports that choice to Cargo, overriding local `build.rustc`.
+This check leaves the minimum supported Rust version of each library unchanged.
+The separate `ci.yml` job uses stable Rust for the helper and ocx-child.
+
+Clippy finds [clippy.toml](clippy.toml) above each package. Add this to each new
+OpenCodex package, including packages with build scripts and integration tests.
+
+    [lints.clippy]
+    disallowed_methods = "deny"
+
+The selector rejects missing wiring and closer Clippy configurations. The family scripts
+generate and verify a separate `goat2/clippy.toml` to stop Clippy inheriting this list
+under `-D warnings`. The imported crates keep upstream style. Their license,
+TLS and import integrity checks still apply.
+
+- Give each task a shutdown owner. Existing spawns name the join handle, guard,
+  or test runtime responsible for them. Keep the future body under lint coverage.
+- Return `ExitCode` from main. The child commitment watcher must still terminate
+  the entire uncommitted generation when the parent disappears.
+- Keep environment reads in configuration modules and command construction in
+  process code. In ocx-child, platform.rs owns the detached launcher and Windows
+  cleanup. The build scripts and process fixtures have separate, local boundaries.
+- Use a narrow `#[expect(clippy::disallowed_methods, reason = "...")]` at the
+  boundary. An obsolete expectation fails Clippy. The private upstream ACP
+  copies keep the exceptions on their module declarations to preserve their text.
+  The selector checks the contents of those files against the reviewed digests in
+  `scripts/ci/rust-port-policy.ts`. Review all calls before accepting any update
+  to those copies, including their tests.
+- PH-14 permits just the existing Unix `setsid()` callback in
+  `ocx-child/src/platform.rs` in `spawn_detached_serve`. The child must detach
+  before exec and only async-signal-safe operations are valid there. The exception
+  expires at 00:00 UTC on 2027-06-30. Replace the callback with a safe session
+  launcher and verify detached startup and parent-loss cleanup before removing it.
+
+After building ocx-host, run the lint controls offline. They use its locked Tokio
+version and run Cargo from the repository root with `--manifest-path`. Clippy searches
+from each package directory. The same calls must fail under ocx-host and pass under
+goat2. The probes use each workspace’s own target folder and are removed on exit.
+
+    RUSTUP_TOOLCHAIN=1.95 CARGO_INCREMENTAL=0 bun scripts/ci/check-port-lints.ts
+
 ## What CI runs
 
 `.github/workflows/rust-crates.yml` formats, lints and tests the crates a pull
@@ -113,5 +166,6 @@ sources or another commit:
 The engines run in a Linux network namespace that has no way to the public network. Without one, for example
 on macOS, the harness refuses to start. Add `--allow-open-egress` to run it without the block.
 
-`ci.yml` checks ocx-child and the remote-workspace helper. See
+`ci.yml` checks ocx-child and the remote-workspace helper. Shared port policy changes
+and manual check runs select those packages in the Rust workflow too. See
 [Cross-platform CI](../structure/ops/cross-platform-ci.md).

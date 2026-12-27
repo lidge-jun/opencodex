@@ -11,7 +11,7 @@ use std::fs;
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use common::{Scratch, wait_until};
@@ -416,7 +416,7 @@ fn install_plant_waits_for_the_plant_transaction_lock() {
     let new = variant_bytes("install");
     let new_sha = sha256_hex(&new);
     let staged = stage(&fx, &new);
-    let mut install = Command::new(&staged);
+    let mut install = common::process::command(&staged);
     install
         .args(["install-plant", "--sha256", &new_sha, "--json"])
         .env("HOME", &fx.home)
@@ -541,7 +541,7 @@ fn install_plant_creates_a_fresh_plant_under_the_transaction_lock() {
     let bytes = variant_bytes("fresh");
     let staged = bin_dir.join(format!(".ocx-child.staged-{}", random_hex(6).unwrap()));
     write_exec(&staged, &bytes);
-    let mut install = Command::new(&staged);
+    let mut install = common::process::command(&staged);
     install
         .args(["install-plant", "--sha256", &sha256_hex(&bytes), "--json"])
         .env("HOME", &home)
@@ -678,7 +678,7 @@ fn executables_written_and_run_from_parallel_threads_are_never_busy() {
                 for round in 0..24 {
                     let exe = dir.join(format!("busy-{worker}-{round}"));
                     common::write_executable(&exe, &bytes);
-                    let mut cmd = Command::new(&exe);
+                    let mut cmd = common::process::command(&exe);
                     cmd.stdin(Stdio::null())
                         .stdout(Stdio::null())
                         .stderr(Stdio::null());

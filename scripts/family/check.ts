@@ -25,7 +25,7 @@ import {
 import { filterProvenance, isLicenseText, requiredLicenses } from "./provenance";
 import { futurePatches, givenStable, lastStable, stalePatches } from "./release-age";
 import { runMain, repositoryRoot } from "./run";
-import { LOCAL_FILES, PATCH_KEEP, crateManifests, isVerbatim, patchPath, pinnedProblems, readLock, reversePending, rustSources } from "./tree";
+import { FAMILY_CLIPPY, FAMILY_CLIPPY_TEXT, LOCAL_FILES, PATCH_KEEP, crateManifests, isVerbatim, patchPath, pinnedProblems, readLock, reversePending, rustSources } from "./tree";
 import { parseManifest, renderWorkspace, selectWorkspace, workspaceProblems } from "./workspace";
 
 export interface CheckOptions { treeish?: string; lastStable?: string; release?: boolean; upstream?: string }
@@ -38,7 +38,7 @@ export async function checkTree(git: Git, tree: string): Promise<{ problems: str
   if (git.blob(tree + ":" + LOCK_FILE).toString() !== serializeLock(lock)) problems.push(LOCK_FILE + " is not what the scripts write");
   if (lock.upstream.repository !== REPOSITORY || lock.upstream.branch !== BRANCH) problems.push(LOCK_FILE + " names another repository or branch");
   for (const path of [LICENSE, NOTICE]) if (!lock.files.some(file => file.path === path)) problems.push(LOCK_FILE + " does not record " + path);
-  const recorded = new Set<string>([LOCK_FILE, CARGO_TOML, PATCH_KEEP, ...LOCAL_FILES, ...lock.pending.map(item => patchPath(item.patch))]);
+  const recorded = new Set<string>([LOCK_FILE, CARGO_TOML, FAMILY_CLIPPY, PATCH_KEEP, ...LOCAL_FILES, ...lock.pending.map(item => patchPath(item.patch))]);
   const entries = git.entries(tree);
   for (const { path, mode } of entries) {
     if (recorded.has(path) ? mode !== "100644" : !isVerbatim(path, lock)) {
@@ -64,6 +64,9 @@ export async function checkTree(git: Git, tree: string): Promise<{ problems: str
   if (!manifests.size) problems.push("no crate is recorded");
   problems.push(...workspaceProblems(lock, manifests));
   if (git.blobOrNull(tree + ":" + CARGO_TOML)?.toString() !== renderWorkspace(lock, manifests)) problems.push(CARGO_TOML + " is not what the scripts write from " + LOCK_FILE);
+  if (git.blobOrNull(tree + ":" + FAMILY_CLIPPY)?.toString() !== FAMILY_CLIPPY_TEXT) {
+    problems.push(FAMILY_CLIPPY + " is not what the scripts write");
+  }
   const allow = git.blobOrNull(tree + ":" + PRIVACY_ALLOW);
   try { if (allow) parsePrivacyAllow(allow.toString()); } catch (error) { problems.push((error as Error).message); }
   return { problems: problems.map(problem => FAMILY_DIR + ": " + problem), lock };

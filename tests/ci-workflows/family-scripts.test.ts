@@ -264,6 +264,7 @@ describe("family:check", () => {
     const start = fixture.git("rev-parse", "HEAD").trim();
     const edits: [string, string | null][] = [
       ["notes.md", "x\n"], [CRATE + "/src/new.rs", "\n"], ["patches/0001-unknown.patch", "x\n"], [RULES, null], ["LICENSE", "other\n"],
+      ["clippy.toml", null], ["clippy.toml", "disallowed-methods = []\n"],
       ["Cargo.toml", "[workspace]\n"], ["Cargo.lock", "version = 3\n"], ["PROVENANCE.md", "\n"], ["privacy-allow.json", "{}\n"], ["patches/.gitkeep", "x"],
     ];
     for (const [path, text] of edits) {

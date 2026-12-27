@@ -1,9 +1,7 @@
-const key = "OCX_AGY_ACP_DELEGATION";
-
 // Bun has already loaded project settings by the time our entrypoint runs. Confirm an
 // explicit 1 against the OS environment without reading any other values, so a project .env
 // cannot lift a restriction the operator saved.
-function inheritedAllow(): boolean {
+function inheritedAllow(key: string): boolean {
   if (process.env[key] !== "1") return false;
   try {
     const { dlopen, read } = require("bun:ffi") as typeof import("bun:ffi");
@@ -40,10 +38,14 @@ function inheritedAllow(): boolean {
   }
 }
 
+export function acpDelegationOverride(key: string): boolean | undefined {
+  return process.env[key] === "0" ? false : inheritedAllow(key) ? true : undefined;
+}
+
 /**
  * Process-level override of the provider row's `restrictToLocalInteractive` setting:
  * `false` for `OCX_AGY_ACP_DELEGATION=0` (restrict), `true` for an inherited `1` (allow), and
  * `undefined` for any other value, which leaves the decision to the saved setting.
  */
-export const AGY_ACP_DELEGATION: boolean | undefined =
-  process.env[key] === "0" ? false : inheritedAllow() ? true : undefined;
+export const AGY_ACP_DELEGATION = acpDelegationOverride("OCX_AGY_ACP_DELEGATION");
+export const VIBE_ACP_DELEGATION = acpDelegationOverride("OCX_VIBE_ACP_DELEGATION");
