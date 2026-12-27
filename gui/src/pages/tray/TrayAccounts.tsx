@@ -2,6 +2,7 @@ import type { TFn } from '../../i18n/shared';
 import { IconAlert } from '../../icons';
 import { formatProviderDisplayName } from '../../provider-icons';
 import { ProviderIcon } from '../../components/provider-workspace/ProviderRail';
+import { isModelQuotaWindow } from '../../quota/unified-model';
 import { quotaSeverity } from '../../quota-summary';
 import { finite, quotaWindows, relativeReset, type TrayAccount, type TrayProvider, type TraySwitchKind } from '../tray-data';
 import { TrayCard } from './TrayParts';
@@ -18,7 +19,9 @@ function QuotaRows({ account, locale, t }: { account: TrayAccount; locale: strin
   const windows = quotaWindows(account.quota);
   if (!windows.length) return <p className="tray-missing">{t(account.unavailable ? 'startup.tray.unavailable' : 'pws.dashboard.noQuota')}</p>;
   return <>{windows.map(window => {
-    const label = 'key' in window ? t(window.key!) : ('displayLabel' in window && window.displayLabel ? window.displayLabel : window.label);
+    const name = 'key' in window ? t(window.key!) : ('displayLabel' in window && window.displayLabel ? window.displayLabel : window.label);
+    const label = 'scope' in window && isModelQuotaWindow(window)
+      ? `${t('pws.col.model')} · ${name}` : name;
     const reset = relativeReset(window.reset, locale);
     const percent = finite(window.percent) ? Math.min(100, window.percent) : null;
     return <div className="tray-quota" key={window.id}>

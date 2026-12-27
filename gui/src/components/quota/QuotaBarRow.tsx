@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { useT } from "../../i18n/shared";
 import { useUnifiedQuotaCopy } from "../../i18n/unified-quota-copy";
 import {
   bcp47ForLocale,
@@ -7,6 +8,7 @@ import {
   formatCountdownHms,
   formatQuotaSharePercent,
   formatResetClockTime,
+  isModelQuotaWindow,
   normalizeResetEpochMs,
   unifiedBarWidthPercent,
   type UnifiedQuotaDisplayMode,
@@ -51,12 +53,14 @@ export function QuotaBarRow({
   className,
 }: QuotaBarRowProps) {
   const { locale, copy } = useUnifiedQuotaCopy();
+  const t = useT();
   const now = useQuotaClock({
     tickMs: preciseCountdown ? 1000 : 30_000,
     enabled: overrideNow === undefined && win.resetAt !== undefined,
     overrideNow,
   });
-  const title = win.displayLabel ?? win.label;
+  const label = win.displayLabel ?? win.label;
+  const title = isModelQuotaWindow(win) ? `${t("pws.col.model")} · ${label}` : label;
   const resetMs = normalizeResetEpochMs(win.resetAt);
 
   let resetLabel = resetLabelOverride ?? "";
