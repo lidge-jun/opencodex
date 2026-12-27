@@ -354,6 +354,7 @@ export async function refreshGenericAccountWithLock(
     }
     let generation = credentialGeneration(stored);
     let unsavedRefresh: string | undefined;
+    let spentRefreshToken: string | undefined;
     /**
      * Save a rotated refresh token while the refresh still has requests to make. The empty, expired
      * access token can never be sent, and every other field stays because the next refresh needs the
@@ -362,10 +363,15 @@ export async function refreshGenericAccountWithLock(
     const onRotatedRefresh = async (refreshToken: string): Promise<void> => {
       const interim: OAuthCredentials = { ...stored, refresh: refreshToken, access: "", expires: 0 };
       unsavedRefresh = refreshToken;
+      spentRefreshToken = stored.refresh;
+      // Only this process knows the new token until it is saved. The saves and the provider's
+      // remaining requests can outlast the lock's stale age, but each of them has a deadline.
+      guard.keepAlive();
       try {
         const outcome = await mergeAccountCredential(provider, accountId, interim, {
           expectedGeneration: generation,
           refreshedToken: true,
+          spentRefreshToken,
           storeLock: deps.storeLock,
           // Only a finished refresh may clear a reauthentication mark.
           keepReauthMarkedAfterDispatch: true,
@@ -390,6 +396,7 @@ export async function refreshGenericAccountWithLock(
       const fresh = merged(refreshed, stored);
       const outcome = await mergeAccountCredential(provider, accountId, fresh, {
         refreshedToken: true,
+        spentRefreshToken,
         storeLock: deps.storeLock,
         expectedGeneration: generation,
         afterPrePersistRead: deps.afterPrePersistRead,
@@ -402,6 +409,8 @@ export async function refreshGenericAccountWithLock(
       });
       if (outcome.superseded) {
         if (outcome.stored.expires > Date.now() + REFRESH_SKEW_MS) return outcome.stored.access;
+        // Another process has saved a newer token early and is still finishing: retry, do not log in.
+        if (spentRefreshToken !== undefined && outcome.stored.access === "") throw new OAuthTokenRefreshStaleError();
         throw new OAuthLoginRequiredError(provider);
       }
       logOAuthEvent("OAuth credentials rotated and persisted", { provider, accountId });

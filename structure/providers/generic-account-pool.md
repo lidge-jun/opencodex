@@ -50,6 +50,11 @@ cause the old token to be sent again, and a received token must reach `auth.json
   reauthentication mark. If the save fails, it runs again when the exchange fails too. Account
   health does not ask for a login while the saved token can still be refreshed. A caller holding a
   rejected access token joins or runs a refresh when it finds the empty one.
+- **Two processes.** From the rotation until the refresh ends, the process renews its refresh lock
+  every 30 seconds, so a live owner is not taken for a dead one after 120 seconds. The GitHub grant
+  and the requests after it each have a 30-second deadline, so the lock is held for a limited time.
+  A process that loses the lock anyway, for example during system sleep, cannot discard a newer
+  token. A rotated token replaces a stored row that still holds the token it was issued for.
 - **Lock wait.** Saving a refreshed token waits up to 35 seconds for the `auth.json` lock, longer
   than the 30 seconds after which a dead process's lock is taken over. It also waits up to 35
   seconds in the in-process queue. Other `auth.json` writes wait 5 seconds for the lock.

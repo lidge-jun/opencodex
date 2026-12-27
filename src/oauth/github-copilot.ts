@@ -39,6 +39,8 @@ const MIN_POLL_MS = 1000;
 /** OAuth error codes that make a refresh terminally dead (safe to surface verbatim). */
 const TERMINAL_OAUTH_ERROR_CODES = new Set(["invalid_grant", "access_denied", "expired_token"]);
 const IDENTITY_RETRY_DELAY_MS = 500;
+/** For the GitHub grant, and again for all requests after it. A refresh holds a lock meanwhile. */
+const REFRESH_TIMEOUT_MS = 30_000;
 
 /** Honest OpenCodex client fingerprint; VS Code-shaped values only if API requires them later. */
 export const GITHUB_COPILOT_EDITOR_HEADERS: Readonly<Record<string, string>> = {
@@ -358,7 +360,10 @@ async function fetchGithubIdentity(host: string, githubAccessToken: string, sign
   try {
     const identity = await fetchGithubIdentityOnce(host, githubAccessToken, signal);
     if (identity.accountId) return identity;
-  } catch { /* retry once below */ }
+  } catch {
+    // A refresh deadline covers both attempts.
+    if ((signal?.reason as { name?: unknown } | undefined)?.name === "TimeoutError") throw signal!.reason;
+  }
   await sleep(IDENTITY_RETRY_DELAY_MS, signal);
   const identity = await fetchGithubIdentityOnce(host, githubAccessToken, signal);
   if (!identity.accountId) {
@@ -425,6 +430,11 @@ export async function loginGithubCopilot(
   return credentialsFromGithubAccess(host, github.access, github.refresh ?? github.access, ctrl.signal);
 }
 
+function refreshDeadline(signal: AbortSignal | undefined): AbortSignal {
+  const timeout = AbortSignal.timeout(REFRESH_TIMEOUT_MS);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
 /**
  * Refresh = renew the durable GitHub grant, then Copilot re-exchange.
  * `refreshToken` is credentials.refresh: a `ghr_` token runs the GitHub refresh grant;
@@ -446,10 +456,10 @@ export async function refreshGithubCopilotToken(
   }
   const resolvedHost = host ?? GITHUB_COPILOT_DEFAULT_HOST;
   if (refreshToken.startsWith("ghr_")) {
-    const github = await refreshGithubAccessToken(resolvedHost, refreshToken, signal);
+    const github = await refreshGithubAccessToken(resolvedHost, refreshToken, refreshDeadline(signal));
     // GitHub has already retired the old token. Save the new one before the requests below can fail.
     if (github.refresh !== refreshToken) await onRotatedRefresh?.(github.refresh);
-    return credentialsFromGithubAccess(resolvedHost, github.access, github.refresh, signal);
+    return credentialsFromGithubAccess(resolvedHost, github.access, github.refresh, refreshDeadline(signal));
   }
-  return credentialsFromGithubAccess(resolvedHost, refreshToken, refreshToken, signal);
+  return credentialsFromGithubAccess(resolvedHost, refreshToken, refreshToken, refreshDeadline(signal));
 }

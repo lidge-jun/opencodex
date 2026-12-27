@@ -19618,11 +19618,20 @@
 1	inference and discovery use the tenant origin and never the public Copilot host
 1	stored credential host survives normalization and drops an off-tenant origin
 # GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange
+2	`a token rotated by a second process survives the first one's late save when its exchange ${name}`
+1	a durable gho_ token has the same exchange deadline
 1	a failed early save is tried again when the second call fails too
 1	a failed second call leaves the rotated token on disk and the next refresh uses it
 1	a login saved during the second call wins over the refresh
+1	a process that finishes after a second one saved early asks for a retry, not a login
 1	a rejected-token caller never receives the empty interim access token
+1	a stalled Copilot exchange ends after 30 seconds and keeps the rotated token
+1	a stalled account lookup reports the deadline and is not repeated
+1	a token rotated by a second process survives the first one's late save when the early save fails
+1	keepAlive renews at once, with one timer that ends at release
+1	renewing a lost refresh lock leaves the new owner's lock alone
 1	the interim save does not clear a reauthentication mark
+1	the refresh lock stays held while the Copilot exchange is slow
 1	the rotated token is on disk before the second call, and the final save still lands
 # Go upgrade boundaries
 1	does not erase previously invalid or denied hosted preferences on repeated passes
