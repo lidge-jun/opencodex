@@ -173,8 +173,9 @@ describe("image turns that overlap", () => {
       ...getDefaultConfig(), port: 0, hostname: "127.0.0.1", defaultProvider: "fixture", websockets: true, codexAutoStart: false,
       providers: { fixture: {
         adapter: "openai-responses", baseUrl: "http://127.0.0.1:" + upstream.port + "/v1", authMode: "key", apiKey: "fixture-key",
-        allowPrivateNetwork: true, liveModels: false, models: ["fixture"],
+        allowPrivateNetwork: true, liveModels: false, models: ["fixture"], modelInputModalities: { fixture: ["text", "image"] },
       } },
+      combos: { images: { strategy: "failover", targets: [{ provider: "fixture", model: "fixture" }] } },
     });
     server = startServer(0);
     // The server's own wiring, with a counted collection.
@@ -248,7 +249,7 @@ describe("image turns that overlap", () => {
     image.close();
   }, 30_000);
 
-  test.each(["websocket", "http"] as const)("a small %s message that continues an image conversation counts the history it restores", async transport => {
+  test.each([["websocket", "fixture/fixture"], ["http", "fixture/fixture"], ["websocket", "combo/images"], ["http", "combo/images"]] as const)("a small %s message to %s that continues an image conversation counts the history it restores", async (transport, model) => {
     const running = await openSocket(), socket = await openSocket();
     const runningDone = completed(running);
     running.send(JSON.stringify({ type: "response.create", ...create(0) }));
@@ -265,10 +266,10 @@ describe("image turns that overlap", () => {
       held.pop()!();
       if (done) await done; else expect(await response!.text()).toContain("response.completed");
     };
-    await turn({ ...create(36 * MIB), store: true });
+    await turn({ ...create(36 * MIB), model, store: true });
     await settled(() => collections === 1);
     const id = "resp_" + received.length;
-    await turn({ model: "fixture/fixture", stream: true, store: true, previous_response_id: id, input: [{ type: "message", role: "user", content: "and now?" }] });
+    await turn({ model, stream: true, store: true, previous_response_id: id, input: [{ type: "message", role: "user", content: "and now?" }] });
     expect(received.at(-1)).toBeGreaterThan(36 * MIB);
     await settled(() => collections === 2);
     expect(getActiveTurnCount()).toBe(1);

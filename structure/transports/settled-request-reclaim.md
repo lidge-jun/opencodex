@@ -17,8 +17,9 @@ What a turn reports comes from `handledRequestBytes` in `src/server/request-body
 - History restored from `previous_response_id` is added by `expandRequestHistory` in
   `src/server/responses/replay-owner.ts`, because a chained turn sends a small message and rebuilds the whole conversation.
 
-Not counted are a body refused before its size is recorded, a `generate: false` warmup frame and media a provider adapter
-downloads. They wait for the next collection.
+Not counted are a body refused before its size is recorded, a `generate: false` warmup frame, media a provider adapter
+downloads, history a routed `/v1/responses/compact` restores on the internal request it builds, and history restored for a
+Gemini `previous_interaction_id`. They wait for the next collection.
 
 Every Responses WebSocket create reaches the pipeline as the frame its socket parsed (`attachParsedRequestBody`). A local
 socket detaches the containers with `src/lib/detached-json.ts` and shares the strings. No internal request body is
