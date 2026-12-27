@@ -11,8 +11,13 @@ feature ids, what happens while each one is off, and when a change counts. A fea
   reported once and ignored.
 - `src/features/kill-switches.ts` never imports the config loader and makes no network request, so the
   switches hold with a damaged `config.json` and on an offline start.
-- The reader accepts a regular `feature-safety.json` of at most 64 KiB. Symlinks, special files and
-  oversized files count as unreadable and leave the last known switches in effect.
+- The reader accepts a regular `feature-safety.json` of at most 64 KiB. If another process replaces the
+  file during a read, the reader retries up to twice. Symlinks, special files, oversized files and
+  files that keep changing count as unreadable.
+- Each process caches its own last readable file policy. An unreadable file leaves that policy in effect.
+  A fresh proxy starting with an oversized or otherwise unreadable file has no cache, so only
+  `OCX_DISABLE_FEATURES` applies at startup. If the file becomes readable later, the timing rules
+  below still apply. In particular, `wasm-core` keeps its first decision until restart.
 - A damaged file keeps every known feature it names off, including escaped ids in complete JSON strings.
   Repair retains unknown strings only when the JSONC reader can recover the `disabled` array.
 - `src/features/feature-safety-store.ts` is the only writer. It takes the config mutation lock, keeps ids it

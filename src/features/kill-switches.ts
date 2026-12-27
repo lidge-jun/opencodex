@@ -127,10 +127,15 @@ export function parseFeatureSafetyFile(text: string): FeatureSafetyFileState {
   } catch { /* handled below */ }
   // Someone edited this file to turn a feature off. A stray comma must not turn it back on.
   const disabled = new Set((text.match(/[\w-]+/g) ?? []).map(word => word.toLowerCase()).filter(isFeatureId));
-  // A truncated document can still contain complete strings with escaped feature names.
-  // Consume an unfinished tail once instead of retrying at every escaped quote inside it.
-  for (const [token, closed] of text.matchAll(/"(?:[^"\\]|\\.)*(")?/gs)) {
-    if (!closed || !token.includes("\\u")) continue;
+  // Every unescaped quote can start another string, even if a missing quote shifted the pairs.
+  let quote = -1;
+  for (const match of text.matchAll(/\\.|"/gs)) {
+    if (match[0] !== '"') continue;
+    const start = quote;
+    quote = match.index;
+    if (start < 0) continue;
+    const token = text.slice(start, quote + 1);
+    if (!token.includes("\\u")) continue;
     try {
       const id = (JSON.parse(token) as string).trim().toLowerCase();
       if (isFeatureId(id)) disabled.add(id);
@@ -159,18 +164,31 @@ function safetyFileSignature(path: string): string | undefined {
   return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
 }
 
+/** An atomic edit can replace the file even on the first read, before there is a cached policy. */
+function readStableSafetyFile(path: string, signature: string) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let bytes: Buffer | undefined;
+    try { bytes = readBoundedRegularFileSync(path, MAX_FILE_BYTES); }
+    catch { /* The bounded reader can itself reject a replacement. Retry only if the path changed. */ }
+    const after = safetyFileSignature(path);
+    if (after === signature && bytes) return { bytes, signature };
+    if (after === undefined || after === signature) break;
+    signature = after;
+  }
+  throw new Error("Cannot read a stable safety file");
+}
+
 /** The file as it is now. Another process may write it, so every read checks it, and parses it only after a change. */
 export function readFeatureSafetyFile(): FeatureSafetyFileState {
   const path = featureSafetyPath();
   try {
-    const signature = safetyFileSignature(path);
-    if (signature === undefined) {
+    const initial = safetyFileSignature(path);
+    if (initial === undefined) {
       cached = undefined;
       return { status: "missing", disabled: NONE, unknown: [] };
     }
-    if (cached?.path === path && cached.signature === signature) return cached.state;
-    const bytes = readBoundedRegularFileSync(path, MAX_FILE_BYTES);
-    if (safetyFileSignature(path) !== signature) throw new Error("Safety file changed during read");
+    if (cached?.path === path && cached.signature === initial) return cached.state;
+    const { bytes, signature } = readStableSafetyFile(path, initial);
     const state = parseFeatureSafetyFile(bytes.toString("utf8"));
     if (state.status === "invalid") {
       warnOnce(`invalid:${signature}`, `${FEATURE_SAFETY_FILE} is not valid. Every feature it names stays off: ${[...state.disabled].join(", ") || "none"}.`);

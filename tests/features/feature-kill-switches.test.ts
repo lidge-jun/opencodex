@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setFeaturesDisabled } from "../../src/features/feature-safety-store";
+import * as reader from "../../src/lib/bounded-file-read";
 import {
   disabledFeatures, featureDisabled, featureSafetyStatus, FEATURE_IDS, FEATURE_KILL_SWITCHES, parseFeatureSafetyFile,
   MAX_FILE_BYTES, readFeatureSafetyFile, resetFeatureKillSwitchesForTests, runWithFeatureSnapshot,
@@ -81,6 +82,51 @@ describe("what turns a feature off", () => {
 });
 
 describe("a file that cannot be used as it is", () => {
+  // Replace the actual file after the descriptor closes but before the reader checks the path again.
+  function replaceDuringReads(replacements: number) {
+    const read = reader.readBoundedRegularFileSync;
+    return spyOn(reader, "readBoundedRegularFileSync").mockImplementation((path, limit, options) => {
+      const bytes = read(path, limit, options);
+      if (path === file() && replacements-- > 0) {
+        writeFileSync(path + ".next", JSON.stringify({ disabled: ["wasm-core", "link-ws"], revision: replacements }));
+        renameSync(path + ".next", path);
+      }
+      return bytes;
+    });
+  }
+
+  test("a cold start retries a replaced file before fixing the wasm-core decision", () => {
+    disableInFile("wasm-core");
+    const reads = replaceDuringReads(1);
+    try {
+      expect(featureDisabled("wasm-core")).toBe(true);
+      expect(off()).toEqual(["link-ws", "wasm-core"]);
+      expect(reads).toHaveBeenCalledTimes(2);
+      expect(warnings()).toEqual([]);
+    } finally { reads.mockRestore(); }
+  });
+
+  test("repeated replacements stop after two retries and preserve the cached policy", () => {
+    disableInFile("grok-acp");
+    expect(off()).toEqual(["grok-acp"]);
+    disableInFile("wasm-core");
+    const reads = replaceDuringReads(4);
+    try {
+      const state = readFeatureSafetyFile();
+      expect(state.status).toBe("unreadable");
+      expect([...state.disabled]).toEqual(["grok-acp"]);
+      expect(reads).toHaveBeenCalledTimes(3);
+    } finally { reads.mockRestore(); }
+  });
+
+  test("malformed preceding quotes do not hide an escaped id during repair", () => {
+    writeFileSync(file(), String.raw`{"bad":"oops, "disabled":["\u0067rok-acp"]}`);
+    expect(off()).toEqual(["grok-acp"]);
+    expect(readFeatureSafetyFile().unknown).toEqual([]);
+    expect(setFeaturesDisabled(["link-ws"], true).repaired).toBe(true);
+    expect(off()).toEqual(["grok-acp", "link-ws"]);
+  });
+
   test("truncated JSON retains escaped known ids without collecting arbitrary strings", () => {
     writeFileSync(file(), String.raw`{"disabled":["link-ws","future-feature","\u0067rok-acp"`);
     expect(off()).toEqual(["grok-acp", "link-ws"]);
@@ -96,6 +142,10 @@ describe("a file that cannot be used as it is", () => {
     expect(readFeatureSafetyFile().status).toBe("unreadable");
     expect(off()).toEqual(["grok-acp"]);
     expect(() => setFeaturesDisabled(["link-ws"], true)).toThrow("cannot be read");
+    resetFeatureKillSwitchesForTests();
+    process.env.OCX_DISABLE_FEATURES = "link-ws";
+    expect(readFeatureSafetyFile().status).toBe("unreadable");
+    expect(off()).toEqual(["link-ws"]);
   });
 
   test.skipIf(process.platform === "win32")("a FIFO and symlinks return unreadable without blocking or clearing switches", async () => {
