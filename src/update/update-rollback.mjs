@@ -8,7 +8,7 @@
  * version's copy.
  */
 import { guardedKill, ownedArtifactRm, probeProcessAlive } from "./mutation-guard.mjs";
-import { installedPackageVersion, renameWithRetry, writeRecoveryMarker } from "./transactional-install.mjs";
+import { installedPackageVersion, readSwapState, renameWithRetry, writeRecoveryMarker } from "./transactional-install.mjs";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -77,11 +77,12 @@ export function rollbackUnhealthyUpdate({ packageDir, backup, previousVersion, m
   const { rename, sleep } = deps;
   const container = dirname(backup);
   const rejected = join(container, "rejected-" + randomBytes(4).toString("hex"));
-  if (!isPreviousTree(backup, previousVersion)) return { ok: false, phase: "backup", error: "the backup is incomplete" };
+  const restorable = () => readSwapState(container).kind === "open" && isPreviousTree(backup, previousVersion);
+  if (!restorable()) return { ok: false, phase: "backup", error: "the backup is incomplete or already settled" };
   try {
     // Identified again after the authority probes, which take seconds: a healthy proxy of another home
     // that shares this package may have started to remove the backup meanwhile.
-    renameWithRetry(rename, packageDir, rejected, () => mayReplacePackage() === true && isPreviousTree(backup, previousVersion), sleep);
+    renameWithRetry(rename, packageDir, rejected, () => mayReplacePackage() === true && restorable(), sleep);
   } catch (error) {
     return error?.code === "EUPDATEAUTHORITY"
       ? { ok: false, phase: "authorize", error: "the package may not be replaced right now" }

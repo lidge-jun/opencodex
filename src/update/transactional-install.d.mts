@@ -10,6 +10,9 @@ export function bootRestoreProbe(
 /** Backup container names next to the package, oldest first. */
 export function listUpdateBackups(packageDir: string): string[];
 export function installedPackageVersion(packageDir: string): string | undefined;
+export type SwapState = { kind: "open"; installed: string } | { kind: "closed" | "legacy" | "unknown" };
+export function readSwapState(container: string): SwapState;
+export function closeSwap(container: string, reason: "committed" | "cancelled"): void;
 export function recoveryMarkerPath(scopeDir: string): string;
 export function writeRecoveryMarker(fault: { packageDir: string; backup: string; error: string; rollbackError: unknown }): string;
 export function renameWithRetry(rename: ((from: string, to: string) => void) | undefined, from: string, to: string,
@@ -19,6 +22,7 @@ export type UpdateFsDeps = {
   mkdir?: (path: string) => void;
   rm?: (path: string, options: { recursive: true; force: true }) => void;
   now?: () => number;
+  writeRecord?: (path: string, text: string) => void;
 };
 export const UPDATE_OWNER_MARKER: string;
 export const STALE_STAGE_MIN_AGE_MS: number;
@@ -60,6 +64,7 @@ type NpmUpdateResult = {
   phase: "stage" | "verify" | "authorize" | "swap-backup" | "swap-live" | "post-verify" | "double-fault" | "done";
   error?: string;
   rolledBack?: boolean;
+  code?: string;
   backup?: string;
 };
 export function transactionalNpmUpdate(args: NpmUpdateOptions): NpmUpdateResult;

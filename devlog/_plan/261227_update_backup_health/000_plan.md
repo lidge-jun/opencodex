@@ -34,7 +34,7 @@ exits 41. Both found the backup already deleted.
 | --- | --- | --- |
 | D1 | `bootRestoreProbe` never deletes a backup of a complete live tree; it answers `retained` | files on disk say nothing about startup |
 | D1a | A restore renames the broken tree aside and renames it back on failure. The launcher skips the probe while an updater holds the update mutex | deleting first could destroy a tree that another process just restored |
-| D1b | The swap records the version it installed. A broken live tree of another version is left alone | a later manual `npm install -g` must not be undone |
+| D1b | Every backup container records the version its swap installed, before the first rename. The swap is open until it is confirmed healthy or cancelled by another version on disk. Only an open swap, or a container without a record from an older updater, is ever restored. An unreadable record is neither restored nor deleted | a manual `npm install -g` and a confirmed version must not be undone; a full disk must move no folder |
 | D2 | The serving npm-installed proxy removes the backups after it answered its own `/healthz` with its own PID and version for three checks, five seconds apart. Each check reads the runtime record for its own PID, and removal is asynchronous | every start path, connected clients included, ends in that process; deleting a dependency tree must not stall it |
 | D3 | It removes only the backups that existed when it started, and only while the package on disk still has its version | a later update must not lose its backup to an older process |
 | D4 | `opencodex/package.json` goes first when a backup is removed. If that fails the backup stays whole | every restore path requires that file |
@@ -68,6 +68,9 @@ compares owner identity instead of the state revision, because a service repair 
 | rolled back | updater's direct start exits, endpoint dead | live tree is 1.0.0, no backup container, restart requested, exit 1 |
 | rollback refused | live or unknown endpoint, running process, changed owner, broken backup, locked tree | new tree stays, backup kept, message names it |
 | service not stopped | stop fails or leaves records | no swap, backup kept |
+| cancelled | a third version on disk, complete or broken | swap closed, package folder untouched |
+| closed | confirmed version, backup could not be deleted, Bun missing | no restore |
+| record not written | `ENOSPC` | no rename, no container |
 | double fault | both renames fail | recovery marker written |
 | staged version cannot run | its probe answers unknown twice | live tree never moved |
 
@@ -77,5 +80,6 @@ compares owner identity instead of the state revision, because a service repair 
 - A version that answers once and crashes later keeps its backup but is not rolled back. The same holds when the dashboard worker restarts the proxy again after a successful update.
 - A package-only update starts nothing, so it only keeps the backup.
 - The Windows service wrapper restores a backup when the live launcher or Bun is missing, and does not read the swap record. A manual `npm install -g` under a running service can meet it while a backup is kept; the guidance to stop the proxy first still applies.
+- There is no update-wide journal and no copy of the previous version after confirmation. Both belong to a later unit, which can take over the per-swap record.
 - A home refusal ends the attempt for good, as before. The backup stays.
 - An update driven by an older release has no rollback, but the new launcher keeps its backup.

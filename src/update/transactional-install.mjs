@@ -228,7 +228,7 @@ function spellingHasLinkComponent(path) {
  */
 export function pnpmPackageUsesGlobalStoreLinks(packageDir) {
   if (packagePathUsesGlobalLinks(packageDir, undefined)) return true;
-  // A configured virtual-store directory inside a custom store has no \`links\` component; pnpm's
+  // A configured virtual-store directory inside a custom store has no `links` component; pnpm's
   // store markers route it to the same store proof.
   return isInMarkedPnpmCustomStore(realpathSync(packageDir).replaceAll("\\", "/"), existsSync);
 }
@@ -902,6 +902,7 @@ export function writeRecoveryMarker({ packageDir, backup, error, rollbackError }
 const BACKUP_PREFIX = ".ocx-backup-";
 /** Written into a backup container: the version that replaced the tree it holds. */
 const SWAP_RECORD = ".ocx-swap.json";
+const SWAP_CLOSED = ".ocx-swap-closed";
 
 /** Backup containers next to the package, oldest first. The stamp in the name sorts by time. */
 export function listUpdateBackups(packageDir) {
@@ -922,14 +923,37 @@ export function installedPackageVersion(packageDir) {
   }
 }
 
-function swapRecordVersion(container) {
+/**
+ * What a backup container says about the swap that made it:
+ * - "open": the swap installed `installed` and nobody has settled it. Only this one is restorable.
+ * - "closed": a healthy proxy confirmed the new version, or someone installed another one by hand.
+ * - "legacy": an updater without this record made it. Restorable, as that updater expected.
+ * - "unknown": a record this version cannot read. Neither restored nor deleted.
+ */
+export function readSwapState(container) {
+  if (existsSync(join(container, SWAP_CLOSED))) return { kind: "closed" };
+  let raw;
   try {
-    const installed = JSON.parse(readFileSync(join(container, SWAP_RECORD), "utf8")).installed;
-    return typeof installed === "string" ? installed : undefined;
-  } catch {
-    return undefined;
+    raw = readFileSync(join(container, SWAP_RECORD), "utf8");
+  } catch (error) {
+    return { kind: error?.code === "ENOENT" ? "legacy" : "unknown" };
   }
+  try {
+    const record = JSON.parse(raw);
+    if (record?.schema === 1 && typeof record.installed === "string") return { kind: "open", installed: record.installed };
+  } catch { /* unknown below */ }
+  return { kind: "unknown" };
 }
+
+/** Settle a swap for good. A separate file, so that closing never rewrites the record. */
+export function closeSwap(container, reason) {
+  try {
+    writeFileSync(join(container, SWAP_CLOSED), reason);
+  } catch { /* read-only package folder: the version checks still protect a manual install */ }
+}
+
+const hasPreviousPackage = container => existsSync(join(container, "opencodex", "package.json"));
+const mayRestore = container => ["open", "legacy"].includes(readSwapState(container).kind);
 
 /**
  * Bound disk use when no version ever proves healthy: keep the oldest restorable backup, which
@@ -939,9 +963,9 @@ function swapRecordVersion(container) {
 function pruneSupersededBackups(packageDir, current) {
   const scopeDir = dirname(packageDir);
   const names = listUpdateBackups(packageDir);
-  const oldest = names.find(name => existsSync(join(scopeDir, name, "opencodex", "package.json")));
+  const oldest = names.find(name => hasPreviousPackage(join(scopeDir, name)) && mayRestore(join(scopeDir, name)));
   for (const name of names) {
-    if (name === current || name === oldest) continue;
+    if (name === current || name === oldest || readSwapState(join(scopeDir, name)).kind === "unknown") continue;
     try {
       ownedArtifactRm(join(scopeDir, name, "opencodex", "package.json"), { force: true });
       ownedArtifactRm(join(scopeDir, name), { recursive: true, force: true });
@@ -954,23 +978,26 @@ function pruneSupersededBackups(packageDir, current) {
  *
  * A complete live tree keeps its backups. The files being there does not show that the new
  * version starts, and this probe runs before anything has started; the proxy itself removes the
- * backups once it has served (`backup-confirmation.ts`).
+ * backups once it has served (`backup-confirmation.ts`). A broken tree is restored only while the
+ * newest swap is still open, so a manual install or a confirmed version is never rolled back.
  */
 export function bootRestoreProbe(packageDir, deps = {}) {
   const rename = deps.rename;
   const scopeDir = dirname(packageDir);
   const backups = listUpdateBackups(packageDir);
   if (backups.length === 0) return { action: "none" };
+  const retained = { action: "retained", count: backups.length };
+  // The newest swap decides. Once it is settled, the older backups are settled with it.
+  const newest = backups.findLast(name => hasPreviousPackage(join(scopeDir, name)) || !mayRestore(join(scopeDir, name)));
+  const container = newest && join(scopeDir, newest);
+  const swap = container && readSwapState(container);
   const liveVersion = installedPackageVersion(packageDir);
-  if (existsSync(join(packageDir, "package.json")) && verifyInstallTree(packageDir).ok) {
-    return { action: "retained", count: backups.length };
-  }
-  const newest = backups.findLast(name => existsSync(join(scopeDir, name, "opencodex", "package.json")));
-  if (!newest) return { action: "none" };
-  const container = join(scopeDir, newest);
-  // Another version than the one this swap installed: someone reinstalled the package since.
-  const swapped = swapRecordVersion(container);
-  if (swapped && liveVersion && swapped !== liveVersion) return { action: "retained", count: backups.length };
+  // Neither side of the swap: the user installed another version since, and owns this folder now.
+  const cancelled = swap?.kind === "open" && liveVersion !== undefined && liveVersion !== swap.installed;
+  if (cancelled && liveVersion !== installedPackageVersion(join(container, "opencodex"))) closeSwap(container, "cancelled");
+  if (existsSync(join(packageDir, "package.json")) && verifyInstallTree(packageDir).ok) return retained;
+  if (!container) return { action: "none" };
+  if (cancelled || !mayRestore(container)) return retained;
   const backup = join(container, "opencodex");
   // Move the broken tree aside instead of deleting it: if another process restored the package
   // meanwhile, the second rename fails and the tree goes back unharmed.
@@ -1007,6 +1034,7 @@ function* npmUpdateTransaction({
   deps = {},
 }) {
   const rename = deps.rename;
+  const writeRecord = deps.writeRecord ?? writeFileSync;
   const sleep = deps.sleep ?? sleepSyncMs;
   const scopeDir = dirname(packageDir);
   // Leftovers from earlier attempts are only reported; fresh unique stages step around them. This never fails.
@@ -1096,10 +1124,13 @@ function* npmUpdateTransaction({
   const backupPackage = join(backupRoot, "opencodex");
   try {
     mkdirSync(backupRoot, { recursive: true });
-    writeFileSync(join(backupRoot, SWAP_RECORD), JSON.stringify({ installed: installedPackageVersion(stagedPackage) }));
+    // Before any rename: without the record a later boot could not tell this swap from a manual install.
+    writeRecord(join(backupRoot, SWAP_RECORD), JSON.stringify({ schema: 1, installed: installedPackageVersion(stagedPackage) }));
   } catch (error) {
     discardStage();
-    return { ok: false, phase: "swap-backup", error: "could not create backup directory: " + (error?.message ?? String(error)) };
+    try { ownedArtifactRm(backupRoot, { recursive: true, force: true }); } catch { /* best effort */ }
+    const code = typeof error?.code === "string" ? error.code : undefined;
+    return { ok: false, phase: "swap-backup", ...(code ? { code } : {}), error: "could not prepare the backup directory: " + (error?.message ?? String(error)) };
   }
   try {
     renameWithRetry(rename, packageDir, backupPackage, () => mayReplacePackage() === true, sleep);

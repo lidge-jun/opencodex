@@ -10,7 +10,7 @@ export const rollbackReview: UpdateReviewTable = {
       // Guarded signal and private-artifact cleanup adapters.
       'import { guardedKill, ownedArtifactRm, probeProcessAlive } from "./mutation-guard.mjs";',
       // The live rename goes through the same guarded, retried rename as the swap.
-      'import { installedPackageVersion, renameWithRetry, writeRecoveryMarker } from "./transactional-install.mjs";',
+      'import { installedPackageVersion, readSwapState, renameWithRetry, writeRecoveryMarker } from "./transactional-install.mjs";',
       'import { dirname, join } from "node:path";',
       'import { setTimeout as delay } from "node:timers/promises";',
     ],
@@ -22,7 +22,7 @@ export const rollbackReview: UpdateReviewTable = {
       'import { currentVersion, detectInstall } from "./index";',
       // Asynchronous removal of backups snapshotted at start, only after this proxy proved healthy.
       'import { ownedArtifactRmAsync } from "./mutation-guard.mjs";',
-      'import { installedPackageVersion, listUpdateBackups, recoveryMarkerPath } from "./transactional-install.mjs";',
+      'import { closeSwap, installedPackageVersion, listUpdateBackups, readSwapState, recoveryMarkerPath } from "./transactional-install.mjs";',
     ],
   },
   deferredImports: [],
@@ -30,7 +30,7 @@ export const rollbackReview: UpdateReviewTable = {
   process: [],
   contracts: [
     ["src/update/update-rollback.mjs", "settleFailedStart", "guardedKill(() => true, \"own-child\", -child.pid, signal)", 1, "terminate only the process group of the start this updater spawned detached and still holds"],
-    ["src/update/update-rollback.mjs", "rollbackUnhealthyUpdate", "renameWithRetry(rename, packageDir, rejected, () => mayReplacePackage() === true && isPreviousTree(backup, previousVersion), sleep)", 1, "caller reauthorizes package, owner and liveness immediately before the live tree moves"],
+    ["src/update/update-rollback.mjs", "rollbackUnhealthyUpdate", "renameWithRetry(rename, packageDir, rejected, () => mayReplacePackage() === true && restorable(), sleep)", 1, "caller reauthorizes package, owner and liveness immediately before the live tree moves"],
     ["src/update/update-rollback.mjs", "rollbackUnhealthyUpdate", "renameWithRetry(rename, backup, packageDir, undefined, sleep)", 1, "complete the authorized rollback"],
     ["src/update/update-rollback.mjs", "rollbackUnhealthyUpdate", "renameWithRetry(rename, packageDir, backup, undefined, sleep)", 1, "take back a previous version whose removal had started, so that the new tree returns"],
     ["src/update/update-rollback.mjs", "rollbackUnhealthyUpdate", "renameWithRetry(rename, rejected, packageDir, undefined, sleep)", 1, "undo the authorized rollback when its second rename failed"],

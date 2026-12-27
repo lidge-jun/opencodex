@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { createIsolatedTestEnvironment } from "../../scripts/test";
@@ -118,6 +118,44 @@ esac
     expect(await until(() => backups().length === 0), run.output).toBe(true);
     expect((await health())?.version).toBe("2.0.0");
   }, 120_000);
+
+  describe("commands other than start", () => {
+    let container: string;
+    beforeEach(() => {
+      container = join(scopeDir, ".ocx-backup-2026-12-27T00-00-00-000Z");
+      writePackage(live, "2.0.0", '"absent"');
+      writePackage(join(container, "opencodex"), "1.0.0", '"absent"');
+      writeFileSync(join(container, ".ocx-swap.json"), JSON.stringify({ schema: 1, installed: "2.0.0" }));
+    });
+    const backupVersion = () => versionOf(join(container, "opencodex"));
+    // Without its dependencies the tree fails verification, as when Bun went missing.
+    const breakLive = () => rmSync(join(live, "node_modules"));
+
+    test("status never deletes the backup", () => {
+      expect(launch("status", "--json").output).toContain('"proxy"');
+      expect(versionOf(live)).toBe("2.0.0");
+      expect(backupVersion()).toBe("1.0.0");
+    }, 60_000);
+
+    test("a third version installed by hand cancels the swap and is left alone", () => {
+      writeFileSync(join(live, "package.json"), readFileSync(join(live, "package.json"), "utf8").replace('"2.0.0"', '"2.0.1"'));
+      breakLive();
+      launch("status");
+      expect(versionOf(live)).toBe("2.0.1");
+      expect(readFileSync(join(container, ".ocx-swap-closed"), "utf8")).toBe("cancelled");
+      expect(backupVersion()).toBe("1.0.0");
+    }, 60_000);
+
+    test("missing dependencies bring the previous version back only while the swap is open", () => {
+      breakLive();
+      writeFileSync(join(container, ".ocx-swap-closed"), "committed");
+      launch("status");
+      expect(versionOf(live)).toBe("2.0.0");
+      rmSync(join(container, ".ocx-swap-closed"));
+      expect(launch("status").output).toContain("restored the backup");
+      expect(versionOf(live)).toBe("1.0.0");
+    }, 60_000);
+  });
 
   test("a staged version that cannot run its service check never replaces the live one", async () => {
     writePackage(live, "1.0.0", 'launcherPath.includes(".ocx-staging-") ? "unknown" : "absent"');

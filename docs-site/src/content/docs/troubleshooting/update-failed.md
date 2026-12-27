@@ -127,7 +127,8 @@ They sit next to the package in npm's global folder, usually
 When `ocx update` cannot start the new version, it puts the previous one back, restarts it and exits
 with code 1. If it cannot show that the new version is stopped, or that it may still change the
 installation, it leaves the new version in place and prints the path of the kept backup. In that case
-run `ocx status` first, then retry the update or reinstall as described above.
+run `ocx status` first, then retry the update or reinstall as described above. A different
+version that you install by hand afterwards is never replaced by a kept backup when an `ocx` command starts.
 
 None of these folders blocks the next update by pathname: every attempt stages into a new folder.
 Retained staging contents still consume disk space, though, and enough leftovers can make a later

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { CONFIRMATION_STREAK, createBackupConfirmation, type BackupConfirmationDeps } from "../../src/update/backup-confirmation";
 import { ownedArtifactRmAsync } from "../../src/update/mutation-guard.mjs";
 import { bootRestoreProbe, transactionalNpmUpdate } from "../../src/update/transactional-install.mjs";
@@ -66,12 +66,78 @@ describe("the previous version outlives an unproven update", () => {
     rmSync(join(packageDir, "node_modules"), { recursive: true });
     expect(bootRestoreProbe(packageDir).action).toBe("retained");
     expect(versionOf(packageDir)).toBe("2.0.1");
-    // The tree this swap installed is broken: that is what the backup is for.
-    writeTree(packageDir, "2.0.0");
+  });
+
+  test("the backup returns when the tree that this swap installed breaks", () => {
+    const backup = update("2.0.0");
     rmSync(join(packageDir, "node_modules"), { recursive: true });
     expect(bootRestoreProbe(packageDir)).toEqual({ action: "restored", from: backup });
     expect(versionOf(packageDir)).toBe("1.0.0");
     expect(backupsIn(scopeDir)).toEqual([]);
+  });
+
+  const breakTree = () => rmSync(join(packageDir, "node_modules"), { recursive: true });
+
+  test("another version on disk cancels the swap for good, whether or not its tree is complete", () => {
+    for (const broken of [false, true]) {
+      Bun.sleepSync(2);
+      writeTree(packageDir, "1.0.0");
+      const backup = update("2.0.0");
+      writeTree(packageDir, "2.0.1");
+      if (broken) breakTree();
+      expect(bootRestoreProbe(packageDir).action).toBe("retained");
+      expect(readFileSync(join(dirname(backup), ".ocx-swap-closed"), "utf8")).toBe("cancelled");
+      // Even the version of that swap is the user's own install from here on.
+      writeTree(packageDir, "2.0.0");
+      breakTree();
+      expect(bootRestoreProbe(packageDir).action).toBe("retained");
+      expect(versionOf(packageDir)).toBe("2.0.0");
+      expect(versionOf(backup)).toBe("1.0.0");
+    }
+  });
+
+  test("a closed swap hides older backups too", () => {
+    update("2.0.0");
+    Bun.sleepSync(2);
+    const newest = update("3.0.0");
+    writeFileSync(join(dirname(newest), ".ocx-swap-closed"), "committed");
+    breakTree();
+    expect(bootRestoreProbe(packageDir).action).toBe("retained");
+    expect(versionOf(packageDir)).toBe("3.0.0");
+  });
+
+  test.each(["not json", JSON.stringify({ schema: 2, installed: "2.0.0" }), JSON.stringify({ schema: 1 })])("a record this version cannot read is neither restored nor deleted: %s", async record => {
+    const backup = update("2.0.0");
+    writeFileSync(join(dirname(backup), ".ocx-swap.json"), record);
+    breakTree();
+    expect(bootRestoreProbe(packageDir).action).toBe("retained");
+    expect(versionOf(packageDir)).toBe("2.0.0");
+    for (const version of ["3.0.0", "4.0.0", "5.0.0"]) { Bun.sleepSync(2); update(version); }
+    const check = createBackupConfirmation({ installer: () => "npm", packageDir, version: () => "5.0.0", pid: 1, runtime: () => ({ port: 1 }),
+      identity: async () => ({ pid: 1, version: "5.0.0" }), remove: ownedArtifactRmAsync, warn: () => {} })!;
+    for (let i = 0; i < CONFIRMATION_STREAK; i++) await check();
+    expect(versionOf(backup)).toBe("1.0.0");
+    expect(backupsIn(scopeDir)).toHaveLength(1);
+  });
+
+  test("a backup from an updater that wrote no record is still restored", () => {
+    const backup = update("2.0.0");
+    rmSync(join(dirname(backup), ".ocx-swap.json"));
+    breakTree();
+    expect(bootRestoreProbe(packageDir)).toEqual({ action: "restored", from: backup });
+    expect(versionOf(packageDir)).toBe("1.0.0");
+  });
+
+  test("a record that cannot be written moves no folder", () => {
+    const moves: string[] = [];
+    const result = transactionalNpmUpdate({
+      packageDir, pkgName: PKG, targetVersion: "2.0.0", tag: "latest", runNpm: stagingNpm("2.0.0"),
+      deps: { rename: from => { moves.push(from); }, writeRecord: () => { throw Object.assign(new Error("no space left"), { code: "ENOSPC" }); } },
+    });
+    expect(result).toMatchObject({ ok: false, phase: "swap-backup", code: "ENOSPC" });
+    expect(moves).toEqual([]);
+    expect(versionOf(packageDir)).toBe("1.0.0");
+    expect(readdirSync(scopeDir)).toEqual(["opencodex"]);
   });
 
   test("a boot restore that loses the race to another process leaves the restored tree alone", () => {
@@ -171,11 +237,16 @@ describe("the previous version outlives an unproven update", () => {
       expect(warnings).toHaveLength(1);
       expect(warnings[0]).toContain("EPERM");
       expect(warnings[0]).not.toContain(scopeDir);
+      // Confirmed is final: a Bun that goes missing later does not bring the old version back.
+      breakTree();
+      expect(bootRestoreProbe(packageDir).action).toBe("retained");
+      expect(versionOf(packageDir)).toBe("2.0.0");
       const remove: BackupConfirmationDeps["remove"] = (path, options) => options.recursive ? Promise.reject(denied) : ownedArtifactRmAsync(path, options);
       await settle(confirmation({ warn, remove }));
       expect(existsSync(join(backup, "node_modules"))).toBe(true);
       rmSync(packageDir, { recursive: true });
-      expect(bootRestoreProbe(packageDir).action).toBe("none");
+      expect(bootRestoreProbe(packageDir).action).toBe("retained");
+      expect(existsSync(packageDir)).toBe(false);
     });
 
     test("an install that npm does not own, or one without backups, starts no checks", () => {

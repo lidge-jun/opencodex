@@ -59,13 +59,17 @@ The npm swap in `src/update/transactional-install.mjs` moves the previous packag
 proxy decides whether that backup is still needed.
 
 - **Retention.** `bootRestoreProbe` runs in the launcher before Bun starts, so it never deletes the
-  backup of a complete live tree. It restores a backup over a missing or broken tree by renames that
-  it can undo, and leaves the tree alone when its version is not the one recorded in the container's
-  `.ocx-swap.json` (a later manual install). The launcher skips it while an updater holds the
-  update mutex.
+  backup of a complete live tree. The launcher skips it while an updater holds the update mutex.
+- **Swap state.** Each backup container records the version that replaced it in `.ocx-swap.json`,
+  written before the first rename, so a full disk moves no folder. The swap is open until
+  `.ocx-swap-closed` exists. A broken or missing tree is restored only while the newest swap is open,
+  by renames that can be undone. If the version on disk is neither side of the swap, someone installed
+  it by hand: the swap is cancelled and the package folder is not touched. A container without a record
+  comes from an older updater and stays restorable. A record this version cannot read is neither
+  restored nor deleted.
 - **Removal.** `src/update/backup-confirmation.ts` runs in every npm-installed proxy, connected
   clients included. After three consecutive `/healthz` answers with its own PID and version, five
-  seconds apart, it removes the backups that existed when it started, provided the package on disk
+  seconds apart, it closes and removes the backups that existed when it started, provided the package on disk
   still has its version. `opencodex/package.json` goes first, because every restore path, the Windows
   service wrapper included, requires it.
 - **Bound.** After a swap at most two backups remain: the oldest restorable one, which predates every

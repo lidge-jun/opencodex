@@ -4,7 +4,7 @@ import { readRuntimePort } from "../config/process-state";
 import { proxyIdentityAt } from "../server/proxy-liveness";
 import { currentVersion, detectInstall } from "./index";
 import { ownedArtifactRmAsync } from "./mutation-guard.mjs";
-import { installedPackageVersion, listUpdateBackups, recoveryMarkerPath } from "./transactional-install.mjs";
+import { closeSwap, installedPackageVersion, listUpdateBackups, readSwapState, recoveryMarkerPath } from "./transactional-install.mjs";
 
 /**
  * An npm update keeps the previous version in `.ocx-backup-*` next to the package. Complete files
@@ -62,11 +62,16 @@ export function createBackupConfirmation(deps: BackupConfirmationDeps = defaults
     if (installedPackageVersion(deps.packageDir) !== version) return "superseded";
     let kept = 0;
     for (const name of names) {
+      const container = join(scopeDir, name);
+      if (readSwapState(container).kind === "unknown") continue; // a newer format: not ours to judge
+      // Closed first. A backup that cannot be deleted below must not come back later, for example
+      // when Bun goes missing from a version that was confirmed long ago.
+      closeSwap(container, "committed");
       try {
         // The manifest first: every restore path requires it, so a removal that stops halfway
         // leaves a remnant that can never be put back. Asynchronous, because this process serves.
-        await deps.remove(join(scopeDir, name, "opencodex", "package.json"), { force: true });
-        await deps.remove(join(scopeDir, name), { recursive: true, force: true });
+        await deps.remove(join(container, "opencodex", "package.json"), { force: true });
+        await deps.remove(container, { recursive: true, force: true });
       } catch (error) {
         kept += 1;
         const code = (error as NodeJS.ErrnoException | null)?.code ?? "unknown error";
