@@ -7,7 +7,7 @@ import { Window } from "happy-dom";
 import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { captureApiTarget, configureApiTargets, hasApiSession, resetApiAuthFetchForTests } from "../src/api";
-import { standaloneApiTargets } from "../src/api-targets";
+import { standaloneApiTargets, targetsFromMachineStatus } from "../src/api-targets";
 import type { CodexAccountEntry } from "../src/components/codex-account-pool-types";
 import { AnthropicResetGrantModal } from "../src/components/provider-workspace/AnthropicResetGrants";
 import { GrokResetCouponModal } from "../src/components/provider-workspace/GrokResetCoupons";
@@ -30,17 +30,19 @@ let root: Root;
 let paired: boolean;
 let posts: string[];
 let receipt: string;
+/** The server that spends the resets: this proxy, or the hub of a connected client. */
+let server: string;
 
-const BOOTSTRAP = '<meta name="opencodex-session-token" content="ocx_session_fixture">'
+const bootstrap = () => '<meta name="opencodex-session-token" content="ocx_session_fixture">'
   + '<meta name="opencodex-session-csrf" content="fixture-csrf">'
-  + '<meta name="opencodex-session-origin" content="' + ORIGIN + '"><meta name="opencodex-session-server-origin" content="' + ORIGIN + '">';
+  + '<meta name="opencodex-session-origin" content="' + ORIGIN + '"><meta name="opencodex-session-server-origin" content="' + server + '">';
 
 const reply = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const url = new URL(String(input instanceof Request ? input.url : input), ORIGIN);
-  if (init?.method === "POST") posts.push(url.pathname);
-  if (url.pathname === "/opencodex-session") {
+  if (init?.method === "POST") posts.push(url.origin === ORIGIN ? url.pathname : url.href);
+  if (url.pathname.endsWith("/opencodex-session")) {
     paired = JSON.parse(String(init?.body)).grant === CODE;
-    return paired ? new Response(BOOTSTRAP, { headers: { "content-type": "text/html" } }) : new Response(null, { status: 401 });
+    return paired ? new Response(bootstrap(), { headers: { "content-type": "text/html" } }) : new Response(null, { status: 401 });
   }
   const session = paired ? { sessionCanSpend: true } : { sessionCanSpend: false, sessionPairing: { state: "here", origin: ORIGIN } };
   if (url.pathname === "/api/grok/reset-coupons") {
@@ -76,6 +78,7 @@ beforeEach(() => {
   paired = false;
   posts = [];
   receipt = RECEIPT;
+  server = ORIGIN;
 });
 
 afterEach(async () => {
@@ -118,7 +121,10 @@ describe("reset session notice", () => {
     expect(host.querySelector("#why")?.textContent).toContain("cannot use resets");
     expect(commands()).toContain('ocx gui pair --origin "' + ORIGIN + '"');
     await enterCode("ocx_pair_" + "x".repeat(43));
-    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    const refused = host.querySelector('[role="alert"]')?.textContent;
+    expect(refused).toContain("OpenCodex rejected the code");
+    expect(refused).not.toMatch(/hub|https/i);
+    expect(host.querySelector("#why")?.textContent).toContain("expires after five minutes");
     expect(reread).toBe(0);
     await enterCode(CODE);
     expect(reread).toBe(1);
@@ -129,6 +135,19 @@ describe("reset session notice", () => {
     await render(<Notice pairing={{ state: "open", origin: ORIGIN }} />);
     expect(commands()).toEqual(["ssh -L 10100:127.0.0.1:10100 192.0.2.10", ORIGIN, 'ocx gui pair --origin "' + ORIGIN + '"']);
     expect(host.querySelector("form")).toBeNull();
+  });
+
+  test("a proxy on ::1 gets a tunnel to ::1, quoted for zsh", async () => {
+    open("http://192.0.2.10:10100/");
+    await render(<Notice pairing={{ state: "open", origin: "http://[::1]:10100" }} />);
+    expect(commands()[0]).toBe('ssh -L "10100:[::1]:10100" 192.0.2.10');
+  });
+
+  test("an address the reader is already on is never offered as the way out", async () => {
+    open();
+    await render(<Notice pairing={{ state: "open", origin: ORIGIN }} />);
+    expect(commands()).toEqual([]);
+    expect(host.querySelector("#why")?.textContent).toContain("no address where a browser can be paired");
   });
 
   test("a page address that is not a plain host name stays out of the printed SSH command", async () => {
@@ -171,6 +190,57 @@ describe("reset session notice", () => {
       { state: "open", origin: "http://a$(id).test" }, { state: "open", origin: "http://a`id`.test" }, { state: "open", origin: "http://a;id.test" }]) {
       expect(parseResetSessionPairing({ sessionPairing })).toBeUndefined();
     }
+  });
+});
+
+const HUB = "https://hub.example.test";
+function connect(managementTransport: "direct" | "relay"): void {
+  server = HUB;
+  configureApiTargets(targetsFromMachineStatus("", {
+    mode: "client", connected: true, machineBase: ORIGIN, sharedServerOrigin: HUB,
+    sharedBase: managementTransport === "direct" ? HUB : ORIGIN + "/api/machine/hub-relay", managementTransport,
+    apiKeyId: "client-key", protocolVersion: 1, connectedAt: "2026-01-01T00:00:00Z", hubReachability: "online",
+  }));
+}
+
+describe("a connected client whose hub session cannot spend", () => {
+  test.each([
+    ["direct", HUB + "/opencodex-session"],
+    ["relay", "/api/machine/hub-relay/opencodex-session"],
+  ] as const)("%s: pairs with the hub on this page instead of sending the reader back to it", async (transport, exchange) => {
+    open();
+    connect(transport);
+    let reread = 0;
+    await render(<Notice pairing={{ state: "here", origin: ORIGIN }} onPaired={() => { reread += 1; }} />);
+    expect(host.querySelector("ol")).toBeNull();
+    expect(host.textContent).not.toContain("ssh -L");
+    expect(host.querySelector("#why")?.textContent).toContain("Pair this browser with the hub");
+    expect(commands()).toEqual([HUB, 'ocx gui pair --origin "' + ORIGIN + '"']);
+    await enterCode("ocx_pair_" + "x".repeat(43));
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("The Hub rejected the code");
+    await enterCode(CODE);
+    expect(reread).toBe(1);
+    expect(hasApiSession("shared")).toBe(true);
+    expect(posts).toEqual([exchange, exchange]);
+  });
+
+  test("a hub that must be paired on its public address gets no tunnel and names the hub", async () => {
+    open();
+    connect("direct");
+    await render(<Notice pairing={{ state: "open", origin: "http://localhost:10100" }} />);
+    expect(commands()).toEqual(["http://localhost:10100", 'ocx gui pair --origin "http://localhost:10100"']);
+    expect(host.textContent).toContain("Run this command on the hub");
+  });
+
+  test("a dashboard hosted apart from its hub pairs in place too", async () => {
+    open();
+    server = HUB;
+    configureApiTargets(standaloneApiTargets(HUB));
+    await render(<Notice pairing={{ state: "here", origin: ORIGIN }} />);
+    expect(host.querySelector("ol")).toBeNull();
+    await enterCode(CODE);
+    expect(hasApiSession("shared")).toBe(true);
+    expect(posts).toEqual([HUB + "/opencodex-session"]);
   });
 });
 

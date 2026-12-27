@@ -1,5 +1,5 @@
 import { captureApiTarget } from "./api";
-import { standaloneApiTargets, type ApiTarget } from "./api-targets";
+import type { ApiTarget } from "./api-targets";
 
 /** How this browser can get a sign-in that may use resets, as the reset reads report it. */
 export type ResetSessionPairing =
@@ -29,12 +29,19 @@ export function parseResetSessionPairing(body: unknown): ResetSessionPairing | u
   return { state: value.state, origin: value.origin };
 }
 
-/** The target to pair on this very page, or null when the page and the server differ. */
+/** Whether this page belongs to a connected client, whose resets are spent on its hub. */
+export function connectedToHub(): boolean {
+  return captureApiTarget("shared").transport !== "same-origin";
+}
+
+/**
+ * The target to pair on this very page, or null when the server expects another page. A dashboard
+ * that manages a hub from its own address keeps that address, so the two origins may differ.
+ */
 export function inPagePairingTarget(origin: string): ApiTarget | null {
-  const capture = captureApiTarget("shared");
-  return capture.transport === "same-origin" && capture.origin === origin && window.location.origin === origin
-    ? standaloneApiTargets(capture.apiBase).shared
-    : null;
+  if (window.location.origin !== origin) return null;
+  const { apiBase, origin: serverOrigin, transport } = captureApiTarget("shared");
+  return { id: "shared", baseUrl: apiBase, serverOrigin, bootstrapPath: apiBase + "/opencodex-session", transport };
 }
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -46,5 +53,7 @@ export function sshForwardCommand(origin: string): string | null {
   const port = url.port || "80";
   const page = window.location.hostname;
   const server = LOOPBACK_HOSTS.has(page) || !PLAIN_HOST.test(page) ? "<server>" : page.replace(/^\[|\]$/g, "");
-  return "ssh -L " + port + ":127.0.0.1:" + port + " " + server;
+  // A proxy on ::1 does not answer on 127.0.0.1. The quotes keep zsh from reading [::1] as a file pattern.
+  const forward = url.hostname === "[::1]" ? '"' + port + ":[::1]:" + port + '"' : port + ":127.0.0.1:" + port;
+  return "ssh -L " + forward + " " + server;
 }

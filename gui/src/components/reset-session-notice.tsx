@@ -1,6 +1,6 @@
 import { ConnectPairingForm } from "../connect-pairing";
 import type { TFn } from "../i18n/shared";
-import { inPagePairingTarget, sshForwardCommand, type ResetSessionPairing } from "../reset-session-pairing";
+import { connectedToHub, inPagePairingTarget, sshForwardCommand, type ResetSessionPairing } from "../reset-session-pairing";
 import { useCopyFeedback } from "./use-copy-feedback";
 import "../styles/reset-session-notice.css";
 
@@ -22,13 +22,14 @@ function Command({ command, t }: { command: string; t: TFn }) {
   );
 }
 
-function OpenElsewhere({ origin, t }: { origin: string; t: TFn }) {
-  const tunnel = sshForwardCommand(origin);
+function OpenElsewhere({ origin, hub, t }: { origin: string; hub: boolean; t: TFn }) {
+  // This browser already reaches the hub, so a forward to it would add nothing.
+  const tunnel = hub ? null : sshForwardCommand(origin);
   return (
     <ol>
       {tunnel && <li>{t("resetSession.tunnel")}<Command command={tunnel} t={t} /></li>}
       <li>{t("resetSession.openAt")}<Command command={origin} t={t} /></li>
-      <li>{t("resetSession.thenPair")}<Command command={`ocx gui pair --origin "${origin}"`} t={t} /></li>
+      <li>{t(hub ? "resetSession.thenPairHub" : "resetSession.thenPair")}<Command command={`ocx gui pair --origin "${origin}"`} t={t} /></li>
     </ol>
   );
 }
@@ -53,18 +54,21 @@ export function ResetSessionNotice({ id, t, pairing, onPaired }: {
     );
   }
   const target = pairing.state === "here" ? inPagePairingTarget(pairing.origin) : null;
-  const blocked = pairing.state === "not-local" || pairing.state === "unavailable";
+  // Sending the reader to the address they are already on would repeat the same steps forever.
+  const state = pairing.state === "open" && pairing.origin === window.location.origin ? "unavailable" : pairing.state;
+  const blocked = state === "not-local" || state === "unavailable";
+  const hub = connectedToHub() || (target !== null && target.serverOrigin !== window.location.origin);
   return (
-    <div className="reset-session-notice" data-reset-session-required={pairing.state}>
+    <div className="reset-session-notice" data-reset-session-required={state}>
       <div id={id} role="note">
         <p className="pws-status-warn">{t("resetSession.reason")}</p>
-        {target && <p>{t("resetSession.here")}</p>}
-        {blocked && <p>{t(pairing.state === "not-local" ? "resetSession.notLocal" : "resetSession.unavailable")}</p>}
+        {target && <p>{t(hub ? "resetSession.hereHub" : "resetSession.here")}</p>}
+        {blocked && <p>{t(state === "not-local" ? "resetSession.notLocal" : "resetSession.unavailable")}</p>}
       </div>
       {blocked && <a href={GUIDE} target="_blank" rel="noreferrer">{t("resetSession.guide")}</a>}
       {/* The re-read replaces this notice, so it waits until the new session is committed. */}
-      {target && <ConnectPairingForm local target={target} onConnected={() => undefined} onCommitted={onPaired} />}
-      {!target && !blocked && <OpenElsewhere origin={pairing.origin} t={t} />}
+      {target && <ConnectPairingForm local={!hub} target={target} onConnected={() => undefined} onCommitted={onPaired} />}
+      {!target && !blocked && pairing.state !== "unavailable" && <OpenElsewhere origin={pairing.origin} hub={hub} t={t} />}
     </div>
   );
 }
