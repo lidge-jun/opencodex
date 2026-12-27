@@ -117,6 +117,7 @@ export interface PersistentClaudeTurnInput {
   classifyFailure: (failure: CodingAgentFailure) => Extract<AdapterEvent, { type: "error" }>;
   onCliOutputError?: (message: string, rateLimitResetAt?: number) => void;
   onRateLimitEvent?: (frame: StreamMessage) => void;
+  onChildSpawned?: (child: ChildProcess) => void;
   deps: ClaudePersistentDeps;
 }
 
@@ -1032,6 +1033,8 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
           });
           return {};
         }
+
+        input.onChildSpawned?.(child);
 
         liveProc = new LiveClaudeProcess({
           child,

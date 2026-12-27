@@ -43,6 +43,8 @@ import {
 
 const FALLBACK_QUOTA_COOLDOWN_MS = 60_000;
 const FALLBACK_AUTH_COOLDOWN_MS = 30_000;
+/** How long a measured full window excludes a profile before admission may measure it again. */
+export const MEASURED_COOLDOWN_MS = 60_000;
 
 export interface ClaudeProfileRuntimeHealth {
   cooldownUntil?: number;
@@ -182,9 +184,10 @@ function currentObservation(profileName: string, statePath: string | undefined, 
 
 /**
  * Compute active persisted cooldown for a profile and optional model.
- * Only windows that are actually full (`>= 100%`) contribute their reset time — an unexhausted
- * weekly window (e.g. 30%) NEVER extends a 5-hour cooldown! Model-scoped windows apply only to
- * their matching model family.
+ * A limit the CLI reported holds until its reset. A measured full window (`>= 100%`) excludes the
+ * profile only until the reading is due for renewal or the window resets, whichever is first: a top-up
+ * can restore capacity early, and only a profile that is selected gets measured again. Model-scoped
+ * windows apply only to their matching model family.
  */
 function persistedProfileCooldownUntil(
   profileName: string,
@@ -224,9 +227,8 @@ function persistedProfileCooldownUntil(
     }
     if (fullWindows.length > 0) {
       const resets = fullWindows.map(w => w.resetAt).filter((r): r is number => finite(r) && r > now);
-      const windowUntil = resets.length === fullWindows.length
-        ? Math.max(...resets)
-        : Math.max(obs.checkedAt + FALLBACK_QUOTA_COOLDOWN_MS, ...resets);
+      const renewal = obs.checkedAt + MEASURED_COOLDOWN_MS;
+      const windowUntil = resets.length === fullWindows.length ? Math.min(renewal, Math.max(...resets)) : renewal;
       if (windowUntil > now) {
         until = until !== undefined ? Math.max(until, windowUntil) : windowUntil;
       }
@@ -304,6 +306,8 @@ export function recordClaudeProfileFailure(
     identityKey?: string;
     profileStatePath?: string;
     modelFamily?: string;
+    /** False for measured exhaustion, which is not a limit the CLI reported. Default true. */
+    reportedByCli?: boolean;
   } = {},
 ): void {
   const now = options.now ?? Date.now();
@@ -336,6 +340,7 @@ export function recordClaudeProfileFailure(
       consecutiveFailures: prev.consecutiveFailures + 1,
       lastErrorKind: "quota",
     });
+    if (options.reportedByCli === false) return;
     const path = claudeProfileUsageStatePath(options.profileStatePath);
     const rows = readClaudeProfileUsageSnapshots(path, profileName);
     // A limit of an unknown account stays in memory rather than being saved over a known account's.
@@ -364,9 +369,12 @@ export function recordClaudeProfileFailure(
 
 /**
  * Clear in-memory cooldowns, e.g. after an explicit quota refresh. Tool-call ownership is untouched:
- * a result that is still outstanding has to return to the same account.
+ * a result that is still outstanding has to return to the same account. With `identityKey`, cooldowns
+ * recorded for a different account are kept.
  */
-export function clearClaudeProfileHealth(profileName: string): void {
+export function clearClaudeProfileHealth(profileName: string, identityKey?: string): void {
+  const recordedKey = runtimeState.health.get(profileName)?.identityKey;
+  if (identityKey && recordedKey && recordedKey !== identityKey) return;
   runtimeState.health.delete(profileName);
 }
 

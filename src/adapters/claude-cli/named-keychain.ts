@@ -36,23 +36,42 @@ export function claudeConfigDirKeychainService(configDir: string): string {
   return `Claude Code-credentials-${hash}`;
 }
 
-/** Delete one item. A blocked `security` child is left alone, because killing it can wedge the Keychain. */
+/** Delete one item. Settles when the `security` child exits, however long that takes. */
 function deleteKeychainItem(service: string): Promise<KeychainDeleteOutcome> {
   return new Promise(resolve => {
     const child = spawn("security", ["delete-generic-password", "-s", service], { stdio: "ignore" });
-    const timer = setTimeout(() => {
-      child.unref();
-      resolve("failed");
-    }, KEYCHAIN_DELETE_TIMEOUT_MS);
-    const finish = (outcome: KeychainDeleteOutcome): void => {
-      clearTimeout(timer);
-      resolve(outcome);
-    };
-    child.once("error", () => finish("failed"));
+    child.unref();
+    child.once("error", () => resolve("failed"));
     child.once("close", code => {
-      finish(code === 0 ? "deleted" : code === KEYCHAIN_ITEM_NOT_FOUND ? "absent" : "failed");
+      resolve(code === 0 ? "deleted" : code === KEYCHAIN_ITEM_NOT_FOUND ? "absent" : "failed");
     });
   });
+}
+
+// Killing a blocked `security` child can wedge the Keychain, so one that times out is left running. While
+// it runs, another attempt on the same service fails: its late deletion could otherwise hit a sign-in
+// made after that attempt succeeded.
+const unfinishedDeletions = new Set<string>();
+
+async function deleteWithin(
+  service: string,
+  deleteService: (service: string) => Promise<KeychainDeleteOutcome>,
+  timeoutMs: number,
+): Promise<KeychainDeleteOutcome> {
+  if (unfinishedDeletions.has(service)) return "failed";
+  unfinishedDeletions.add(service);
+  const deletion = deleteService(service)
+    .catch((): KeychainDeleteOutcome => "failed")
+    .finally(() => unfinishedDeletions.delete(service));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<KeychainDeleteOutcome>(resolve => {
+    timer = setTimeout(() => resolve("failed"), timeoutMs);
+  });
+  try {
+    return await Promise.race([deletion, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Delete every Keychain item saved for this profile directory. A no-op outside macOS. */
@@ -61,6 +80,7 @@ export async function deleteNamedProfileKeychainItems(
   options: {
     platform?: NodeJS.Platform;
     deleteService?: (service: string) => Promise<KeychainDeleteOutcome>;
+    timeoutMs?: number;
   } = {},
 ): Promise<void> {
   if ((options.platform ?? process.platform) !== "darwin") return;
@@ -69,7 +89,7 @@ export async function deleteNamedProfileKeychainItems(
   const deleteService = options.deleteService ?? deleteKeychainItem;
   const service = claudeConfigDirKeychainService(profileDir);
   for (let i = 0; i < MAX_ITEMS_PER_SERVICE; i++) {
-    const outcome = await deleteService(service);
+    const outcome = await deleteWithin(service, deleteService, options.timeoutMs ?? KEYCHAIN_DELETE_TIMEOUT_MS);
     if (outcome === "absent") return;
     if (outcome === "failed") break;
   }

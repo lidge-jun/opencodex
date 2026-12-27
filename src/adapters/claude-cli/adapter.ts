@@ -27,17 +27,19 @@ import {
   type ClaudeCliPoolStrategy,
 } from "./account-profiles";
 import {
+  claudeModelFamily,
   classifyClaudeFailoverError,
   extractTrailingToolResultCallIds,
   isClaudeClientVisibleOutput,
   isClaudeToolResultContinuation,
+  MEASURED_COOLDOWN_MS,
   noteClaudeProfileTurnSucceeded,
   recordClaudeProfileFailure,
   selectClaudeCliCandidateProfiles,
 } from "./account-pool";
 import { claudeCliPolicyRefusal, type ClaudeCliPolicyRefusal } from "./delegation";
 import { claudeLoginCommand } from "./login-command";
-import { acquireClaudeProfileLease } from "./profile-leases";
+import { acquireClaudeProfileLease, trackClaudeProfileProcess } from "./profile-leases";
 import { parseClaudeRateLimitEvent, recordClaudeProfileRateLimitObservation } from "./quota-probe";
 import {
   checkClaudeUsageAdmission,
@@ -562,8 +564,10 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
         if (admission.state === "exhausted") {
           lastExhaustedAdmission = admission;
           if (hasRemainingCandidates()) {
+            // Admission has already saved what it knows. This only keeps the next few requests away.
             recordClaudeProfileFailure(candidate.name, "quota", {
-              resetAt: admission.resetAt,
+              resetAt: Math.min(admission.resetAt ?? Infinity, Date.now() + MEASURED_COOLDOWN_MS),
+              reportedByCli: false,
               identityKey: await currentClaudeIdentityKey(false, candidate) ?? undefined,
               profileStatePath: deps.profileStatePath,
               ...(admission.scope === "model" && admission.modelFamily ? { modelFamily: admission.modelFamily } : {}),
@@ -596,10 +600,18 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
         let rawOutputEmitted = false;
         let heldFailoverError: Extract<AdapterEvent, { type: "error" }> | undefined;
         let budgetRefusedFailoverHop = false;
-        let lastObservedRateLimitResetAt: number | undefined;
-        let lastObservedRateLimitScope: "account" | "model" | undefined;
-        let lastObservedRateLimitModelFamily: string | undefined;
+        // Rejected buckets this attempt reported, each with its own reset. "" is the whole account.
+        const rejectedLimits = new Map<string, number | undefined>();
+        let textResetAt: number | undefined;
         let cleanSuccess = false;
+
+        /** The one limit that stopped this attempt: the account's if reported, else a model family's. */
+        const stoppingLimit = (): { modelFamily?: string; resetAt?: number } => {
+          if (rejectedLimits.size === 0 || rejectedLimits.has("")) return { resetAt: rejectedLimits.get("") };
+          const requested = claudeModelFamily(parsed.modelId);
+          const modelFamily = requested && rejectedLimits.has(requested) ? requested : [...rejectedLimits.keys()][0]!;
+          return { modelFamily, resetAt: rejectedLimits.get(modelFamily) };
+        };
 
         const deliverClientEvent = (event: AdapterEvent): void => {
           if (event.type === "done" || event.type === "incomplete" || event.type === "error") {
@@ -657,20 +669,9 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           const observation = parseClaudeRateLimitEvent(frame as Record<string, unknown>);
           if (!observation) return;
           if (observation.rejected) {
-            if (observation.scope === "model" && observation.modelFamily) {
-              if (lastObservedRateLimitScope !== "account") {
-                lastObservedRateLimitScope = "model";
-                lastObservedRateLimitModelFamily = observation.modelFamily;
-              }
-            } else {
-              lastObservedRateLimitScope = "account";
-              lastObservedRateLimitModelFamily = undefined;
-            }
-            if (observation.resetAt !== undefined) {
-              lastObservedRateLimitResetAt = lastObservedRateLimitResetAt !== undefined
-                ? Math.max(lastObservedRateLimitResetAt, observation.resetAt)
-                : observation.resetAt;
-            }
+            const bucket = observation.scope === "model" ? observation.modelFamily ?? "" : "";
+            const resets = [rejectedLimits.get(bucket), observation.resetAt].filter(reset => reset !== undefined);
+            rejectedLimits.set(bucket, resets.length > 0 ? Math.max(...resets) : undefined);
           }
           if (!accountUnchanged()) return;
           // Pass only a genuine canonical identity key (never synthetic "profile:default") so
@@ -683,20 +684,16 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           );
         };
 
-        const onCliOutputError = (message: string, rateLimitResetAt?: number): void => {
+        const onCliOutputError = (message: string, runnerResetAt?: number): void => {
+          const { modelFamily, resetAt: bucketResetAt } = stoppingLimit();
+          // The runner's reset is the latest of every rejected bucket, so the bucket's own one wins.
+          const rateLimitResetAt = rejectedLimits.size > 0 ? bucketResetAt : runnerResetAt;
           const modelCarriesClock = containsClaudeResetClock(parsed.modelId);
           if (modelCarriesClock && rateLimitResetAt === undefined) return;
-          const refusalText = modelCarriesClock ? "" : message;
-          const parsedReset = parseClaudeReset(refusalText);
-          const resetAt = rateLimitResetAt ?? parsedReset;
-          if (resetAt !== undefined) {
-            lastObservedRateLimitResetAt = lastObservedRateLimitResetAt !== undefined
-              ? Math.max(lastObservedRateLimitResetAt, resetAt)
-              : resetAt;
-          }
-          const modelScopedFamily = lastObservedRateLimitScope === "model"
-            ? lastObservedRateLimitModelFamily
-            : undefined;
+          // With several buckets rejected, the text may give the reset of any of them.
+          const ambiguousText = rejectedLimits.size > 1 && rateLimitResetAt !== undefined;
+          const refusalText = modelCarriesClock || ambiguousText ? "" : message;
+          textResetAt = parseClaudeReset(refusalText) ?? textResetAt;
           if (!accountUnchanged() || (!dispatchedAccountKey && !deps.usageRefusal)) return;
           void Promise.resolve()
             .then(() => deps.usageRefusal
@@ -708,7 +705,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
                     configDir: deps.configDir,
                     profileStatePath: deps.profileStatePath,
                     ...(dispatchedAccountKey ? { dispatchedAccountKey } : {}),
-                    ...(modelScopedFamily ? { modelFamily: modelScopedFamily } : {}),
+                    ...(modelFamily ? { modelFamily } : {}),
                   },
                   rateLimitResetAt,
                 ))
@@ -757,6 +754,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
             classifyFailure: classifyClaudeFailure,
             onCliOutputError,
             onRateLimitEvent,
+            onChildSpawned: child => trackClaudeProfileProcess(candidate, child),
             deps: { ...deps, which: deps.which ?? findClaudeCliBinary },
           };
           try {
@@ -815,6 +813,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
               classifyFailure: classifyClaudeFailure,
               onCliOutputError,
               onRateLimitEvent,
+              onChildSpawned: child => trackClaudeProfileProcess(candidate, child),
               ...(toolBridge ? { toolBridge } : {}),
               conversationInput: buildStableClaudeConversationInput,
               buildArgs: (profile, req, prov) => buildArgs(profile as ClaudeCliProfile, req, prov, promptFile),
@@ -845,17 +844,15 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           const failureKind = classifyClaudeFailoverError(heldFailoverError);
           if (failureKind && !rawOutputEmitted && !incoming.abortSignal?.aborted && hasRemainingCandidates()) {
             previousProviderFailure = { error: heldFailoverError, profile: candidate };
-            const modelScopedFamily = failureKind === "quota" && lastObservedRateLimitScope === "model"
-              ? lastObservedRateLimitModelFamily
-              : undefined;
+            const { modelFamily, resetAt } = failureKind === "quota" ? stoppingLimit() : {};
             // Synchronously record cooldown/auth-failure on this exact profile before trying the next.
             if (accountUnchanged()) recordClaudeProfileFailure(candidate.name, failureKind, {
               // The model id is the caller's text, so a reset clock in it says nothing about the account.
-              resetAt: lastObservedRateLimitResetAt
+              resetAt: resetAt ?? textResetAt
                 ?? (containsClaudeResetClock(parsed.modelId) ? undefined : parseClaudeReset(heldFailoverError.message)),
               identityKey: dispatchedAccountKey,
               profileStatePath: deps.profileStatePath,
-              ...(modelScopedFamily ? { modelFamily: modelScopedFamily } : {}),
+              ...(modelFamily ? { modelFamily } : {}),
             });
             continue;
           }

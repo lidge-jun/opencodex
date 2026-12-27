@@ -339,10 +339,12 @@ export function parseClaudeRateLimitEvent(
   if (!hasAnySignal) return null;
 
   const accountPlanExhausted = (quota.fiveHourPercent ?? 0) >= 100 || (quota.weeklyPercent ?? 0) >= 100;
-  const scope: "account" | "model" = modelTarget && !accountPlanExhausted ? "model" : "account";
-  const status: "ok" | "quota_exhausted" = scope === "model"
-    ? "ok"
-    : (rejected || accountPlanExhausted ? "quota_exhausted" : "ok");
+  // A rejection belongs to the bucket it names. Its reset says nothing about another window that
+  // happens to be full in the same event, and that window blocks through its own measurement.
+  const scope: "account" | "model" = modelTarget && (rejected || !accountPlanExhausted) ? "model" : "account";
+  const status: "ok" | "quota_exhausted" = accountPlanExhausted || (rejected && scope === "account")
+    ? "quota_exhausted"
+    : "ok";
 
   return {
     quota,
@@ -557,7 +559,7 @@ export function recordClaudeProfileRateLimitObservation(
   const existingRefusal = sameAccount && existing.refusalUntil && existing.refusalUntil > now
     ? existing.refusalUntil
     : undefined;
-  // Model-scoped exhaustion (e.g. Opus only) never sets an account-wide refusalUntil or quota_exhausted status.
+  // Model-scoped exhaustion (e.g. Opus only) never sets an account-wide refusalUntil.
   const isModelScoped = observation.scope === "model";
   const newRefusal = !isModelScoped && observation.rejected && observation.resetAt && observation.resetAt > now
     ? observation.resetAt
@@ -565,9 +567,9 @@ export function recordClaudeProfileRateLimitObservation(
   const refusalUntil = existingRefusal !== undefined && newRefusal !== undefined
     ? Math.max(existingRefusal, newRefusal)
     : (newRefusal ?? existingRefusal);
-  const status: ClaudeProfileQuotaStatus = !isModelScoped && (observation.rejected || observation.status === "quota_exhausted")
+  const status: ClaudeProfileQuotaStatus = observation.status === "quota_exhausted" || refusalUntil !== undefined
     ? "quota_exhausted"
-    : (refusalUntil !== undefined ? "quota_exhausted" : "ok");
+    : "ok";
 
   const newModelRefusal = observation.modelFamily && observation.rejected && observation.resetAt
     ? { modelRefusals: { [observation.modelFamily]: observation.resetAt } }
@@ -718,9 +720,6 @@ export async function probeClaudeProfileQuota(
       if (combined) {
         cliStatus = parseClaudeUsageStatusOutput(combined, now);
         if (cliStatus.identity) {
-          if (cliStatus.identity.accountUuid && !liveAccountUuid) {
-            liveAccountUuid = cliStatus.identity.accountUuid;
-          }
           identity = {
             email: cliStatus.identity.email ?? identity.email,
             organizationName: cliStatus.identity.organizationName ?? identity.organizationName,
@@ -745,7 +744,9 @@ export async function probeClaudeProfileQuota(
 
   // Build canonical identity key strictly from live data (live .claude.json / auth status UUID,
   // else live refresh token), never falling back to stale saved settings metadata.
-  const canonicalIdentityKey = computeCanonicalClaudeIdentityKey(liveAccountUuid, refreshSeed);
+  // The CLI's own answer comes last, because admission and the pool key the account without it.
+  const canonicalIdentityKey = computeCanonicalClaudeIdentityKey(liveAccountUuid, refreshSeed)
+    ?? computeCanonicalClaudeIdentityKey(cliStatus?.identity?.accountUuid);
   const identityKey = canonicalIdentityKey ?? computeCanonicalClaudeIdentityKey(`profile:${profile.name}`)!;
 
   // Nothing awaits between these checks and the writes below.
@@ -792,10 +793,11 @@ export async function probeClaudeProfileQuota(
   if (existing && !sameAccount) {
     clearClaudeProfileHealth(profile.name);
   }
-  const existingRefusal = sameAccount && existing.refusalUntil && existing.refusalUntil > now
+  // Only a limit the CLI reported is a refusal. Measured exhaustion is judged from the saved windows, so
+  // paid extra usage or a top-up can open the account again.
+  const refusalUntil = sameAccount && existing.refusalUntil && existing.refusalUntil > now
     ? existing.refusalUntil
     : undefined;
-  const refusalUntil = existingRefusal ?? (status === "quota_exhausted" && resetAt && resetAt > now ? resetAt : undefined);
 
   saveClaudeProfileUsageSnapshot(profilePath, profile.name, {
     identity: identityKey,

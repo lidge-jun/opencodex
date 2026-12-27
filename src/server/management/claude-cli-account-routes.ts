@@ -14,6 +14,8 @@ import {
   DEFAULT_CLAUDE_CLI_PROFILE_NAME,
   VALID_CLAUDE_CLI_DELEGATION_MODES,
   VALID_CLAUDE_CLI_STRATEGIES,
+  ClaudeProfileChangingError,
+  ClaudeProfilePinnedError,
   createClaudeCliProfile,
   listClaudeCliProfiles,
   readClaudeCliSettings,
@@ -41,13 +43,15 @@ import {
 } from "../../adapters/claude-cli/quota-probe";
 import { claudeLoginCommand } from "../../adapters/claude-cli/login-command";
 import { ClaudeKeychainRemovalError } from "../../adapters/claude-cli/named-keychain";
-import { isClaudeProfileCurrent } from "../../adapters/claude-cli/profile-identity";
+import { computeCanonicalClaudeIdentityKey, isClaudeProfileCurrent } from "../../adapters/claude-cli/profile-identity";
 import { ClaudeProfileInUseError } from "../../adapters/claude-cli/profile-leases";
 import { getConfigDir } from "../../config/paths";
+import { currentClaudeIdentityKey } from "../../adapters/claude-cli/usage-admission";
 import { desktopGuiOrigin, hasDesktopForwardingHeaders } from "../../lib/desktop-gui-origin";
 import {
   claudeProfileUsageStatePath,
   clearClaudeProfileUsageSnapshot,
+  type ClaudeProfileUsageObservation,
 } from "../../providers/claude-cli-usage-state";
 import { readClaudeCliProfileQuotaMap } from "../../providers/quota/claude-cli";
 import { shellQuote } from "../../service/definition";
@@ -96,10 +100,38 @@ function isLocalManagementCaller(ctx: ManagementContext): boolean {
   return local && (ctx.principal === "gui-session" || ctx.principal === "admin-token");
 }
 
-function buildAccountsPayload(
+/**
+ * The account signed in to each profile whose files do not name it, as with a macOS Keychain sign-in.
+ * Read only for a profile with a saved reading or cooldown, which may belong to an earlier account.
+ */
+async function signedInAccountKeys(deps: ClaudeCliAccountRoutesDeps): Promise<Map<string, string>> {
+  const quotaMap = readClaudeCliProfileQuotaMap({ statePath: deps.profileStatePath });
+  const keys = new Map<string, string>();
+  await Promise.all(listClaudeCliProfiles(deps.storeOptions).map(async profile => {
+    if (profile.accountKey) return;
+    const health = getClaudeProfileRuntimeHealth(profile.name, Date.now(), deps.profileStatePath);
+    if (!quotaMap[profile.name] && !health.cooldownUntil && !health.authUnavailableUntil) return;
+    const key = await currentClaudeIdentityKey(true, profile);
+    if (key) keys.set(profile.authority, key);
+  }));
+  return keys;
+}
+
+/** What a check found, such as a missing sign-in, when there was no account to read usage for. */
+function signInProblem(
+  name: string,
+  recorded: ClaudeProfileUsageObservation | undefined,
+): Pick<ClaudeProfileUsageObservation, "status" | "detail" | "checkedAt"> | undefined {
+  if (!recorded || recorded.status === "ok" || recorded.status === "quota_exhausted") return undefined;
+  if (recorded.identity !== computeCanonicalClaudeIdentityKey(`profile:${name}`)) return undefined;
+  return { status: recorded.status, detail: recorded.detail, checkedAt: recorded.checkedAt };
+}
+
+async function accountsPayload(
   ctx: ManagementContext,
   deps: ClaudeCliAccountRoutesDeps,
-): Record<string, unknown> {
+): Promise<Record<string, unknown>> {
+  const accountKeys = await signedInAccountKeys(deps);
   const configDir = deps.storeOptions?.configDir ?? getConfigDir();
   const settings = readClaudeCliSettings(configDir);
   const profiles = listClaudeCliProfiles(deps.storeOptions);
@@ -108,8 +140,12 @@ function buildAccountsPayload(
   const now = Date.now();
 
   const accounts = profiles.map(profile => {
-    const obs = quotaMap[profile.name];
-    const health = getClaudeProfileRuntimeHealth(profile.name, now, deps.profileStatePath, undefined, profile.accountKey);
+    // Usage is shown only for the account it was read from, so none is shown without a readable sign-in.
+    const accountKey = profile.accountKey ?? accountKeys.get(profile.authority);
+    const recorded = quotaMap[profile.name];
+    const obs = accountKey && recorded?.identity === accountKey ? recorded : undefined;
+    const problem = obs ?? (accountKey ? undefined : signInProblem(profile.name, recorded));
+    const health = getClaudeProfileRuntimeHealth(profile.name, now, deps.profileStatePath, undefined, accountKey);
     return {
       name: profile.name,
       isDefault: profile.isDefault,
@@ -119,11 +155,11 @@ function buildAccountsPayload(
       identity: profile.identity,
       hasLocalCredentials: profile.hasLocalCredentials,
       selected: settings.selected === profile.name,
-      status: obs?.status ?? (profile.hasLocalCredentials ? "ok" : "unknown"),
+      status: problem?.status ?? (profile.hasLocalCredentials ? "ok" : "unknown"),
       ...(obs?.quota ? { quota: obs.quota } : {}),
-      ...(obs?.checkedAt !== undefined ? { checkedAt: obs.checkedAt } : {}),
+      ...(problem?.checkedAt !== undefined ? { checkedAt: problem.checkedAt } : {}),
       ...(obs?.refusalUntil !== undefined ? { refusalUntil: obs.refusalUntil } : {}),
-      ...(obs?.detail ? { detail: obs.detail } : {}),
+      ...(problem?.detail ? { detail: problem.detail } : {}),
       ...(health.cooldownUntil !== undefined ? { cooldownUntil: health.cooldownUntil } : {}),
       ...(health.authUnavailableUntil !== undefined ? { authUnavailableUntil: health.authUnavailableUntil } : {}),
     };
@@ -219,11 +255,36 @@ async function runRefreshQuota(
   for (const profile of targets) {
     const result = await probeFn(profile, probeDeps);
     if (result.status === "ok" && isClaudeProfileCurrent(profile)) {
-      clearClaudeProfileHealth(profile.name);
+      clearClaudeProfileHealth(profile.name, result.identityKey);
     }
     probed.push(result);
   }
   return { status: 200, probed };
+}
+
+/** The 409 answer for an account that cannot be changed in its present state. */
+function accountConflict(err: unknown): Response {
+  const error = err instanceof ClaudeProfileInUseError || err instanceof ClaudeProfileChangingError ? "profile_in_use"
+    : err instanceof ClaudeProfilePinnedError ? "profile_pinned"
+    : err instanceof ClaudeKeychainRemovalError ? "keychain_cleanup_failed"
+    : undefined;
+  if (!error) throw err;
+  return jsonResponse({ error, message: (err as Error).message }, 409);
+}
+
+async function applySettings(
+  body: Record<string, unknown>,
+  ctx: ManagementContext,
+  deps: ClaudeCliAccountRoutesDeps,
+): Promise<Response> {
+  const { error, patch } = parseSettingsPatch(body);
+  if (error) return jsonResponse({ error }, 400);
+  try {
+    updateClaudeCliSettings(patch, deps.storeOptions?.configDir ?? getConfigDir());
+  } catch (err) {
+    return accountConflict(err);
+  }
+  return jsonResponse(await accountsPayload(ctx, deps));
 }
 
 async function removeAccount(
@@ -234,15 +295,11 @@ async function removeAccount(
   try {
     await removeClaudeCliProfile(name, deps.storeOptions);
   } catch (err) {
-    const error = err instanceof ClaudeProfileInUseError
-      ? "profile_in_use"
-      : err instanceof ClaudeKeychainRemovalError ? "keychain_cleanup_failed" : undefined;
-    if (!error) throw err;
-    return jsonResponse({ error, message: (err as Error).message }, 409);
+    return accountConflict(err);
   }
   clearClaudeProfileUsageSnapshot(claudeProfileUsageStatePath(deps.profileStatePath), name);
   forgetClaudeProfile(name);
-  return jsonResponse(buildAccountsPayload(ctx, deps));
+  return jsonResponse(await accountsPayload(ctx, deps));
 }
 
 export async function handleClaudeCliAccounts(
@@ -253,7 +310,6 @@ export async function handleClaudeCliAccounts(
     return jsonResponse({ error: "local_only" }, 403);
   }
 
-  const configDir = deps.storeOptions?.configDir ?? getConfigDir();
   const pathname = ctx.url.pathname;
 
   if (pathname === "/api/claude-cli/accounts/settings" && ctx.req.method === "PUT") {
@@ -261,10 +317,7 @@ export async function handleClaudeCliAccounts(
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return jsonResponse({ error: "invalid_request" }, 400);
     }
-    const { error, patch } = parseSettingsPatch(body as Record<string, unknown>);
-    if (error) return jsonResponse({ error }, 400);
-    updateClaudeCliSettings(patch, configDir);
-    return jsonResponse(buildAccountsPayload(ctx, deps));
+    return applySettings(body as Record<string, unknown>, ctx, deps);
   }
 
   if (pathname === "/api/claude-cli/accounts/refresh-quota" && ctx.req.method === "POST") {
@@ -274,11 +327,11 @@ export async function handleClaudeCliAccounts(
       : undefined;
     const refreshed = await runRefreshQuota(targetName, deps);
     if (refreshed.status === 404) return jsonResponse({ error: refreshed.error }, 404);
-    return jsonResponse({ probed: refreshed.probed, ...buildAccountsPayload(ctx, deps) });
+    return jsonResponse({ probed: refreshed.probed, ...await accountsPayload(ctx, deps) });
   }
 
   if (pathname === "/api/claude-cli/accounts" && ctx.req.method === "GET") {
-    return jsonResponse(buildAccountsPayload(ctx, deps));
+    return jsonResponse(await accountsPayload(ctx, deps));
   }
 
   if (pathname === "/api/claude-cli/accounts" && ctx.req.method === "DELETE") {
@@ -330,7 +383,7 @@ export async function handleClaudeCliAccounts(
       }
       const loginCommand = claudeLoginCommand(created.configDir);
       return jsonResponse(
-        { created, loginCommand, terminalOpened, ...buildAccountsPayload(ctx, deps) },
+        { created, loginCommand, terminalOpened, ...await accountsPayload(ctx, deps) },
         201,
       );
     }
@@ -343,8 +396,12 @@ export async function handleClaudeCliAccounts(
       if (!resolveClaudeCliProfile(name, deps.storeOptions)) {
         return jsonResponse({ error: "unknown_profile" }, 404);
       }
-      selectClaudeCliProfile(name, deps.storeOptions);
-      return jsonResponse(buildAccountsPayload(ctx, deps));
+      try {
+        selectClaudeCliProfile(name, deps.storeOptions);
+      } catch (err) {
+        return accountConflict(err);
+      }
+      return jsonResponse(await accountsPayload(ctx, deps));
     }
 
     if (action === "delete" || action === "remove") {
@@ -359,15 +416,10 @@ export async function handleClaudeCliAccounts(
       const targetName = typeof rec.name === "string" ? rec.name : undefined;
       const refreshed = await runRefreshQuota(targetName, deps);
       if (refreshed.status === 404) return jsonResponse({ error: refreshed.error }, 404);
-      return jsonResponse({ probed: refreshed.probed, ...buildAccountsPayload(ctx, deps) });
+      return jsonResponse({ probed: refreshed.probed, ...await accountsPayload(ctx, deps) });
     }
 
-    if (action === "settings") {
-      const { error, patch } = parseSettingsPatch(rec);
-      if (error) return jsonResponse({ error }, 400);
-      updateClaudeCliSettings(patch, configDir);
-      return jsonResponse(buildAccountsPayload(ctx, deps));
-    }
+    if (action === "settings") return applySettings(rec, ctx, deps);
 
     return jsonResponse({ error: "invalid_request" }, 400);
   }

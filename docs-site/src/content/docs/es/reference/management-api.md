@@ -922,9 +922,9 @@ Estas rutas gestionan el grupo de cuentas del proveedor `claude-cli`. Consulta [
 | Método y ruta | Propósito | Errores destacados |
 | --- | --- | --- |
 | `GET /api/claude-cli/accounts` | Lista los perfiles con su identidad, última cuota registrada y enfriamientos, además de la cuenta seleccionada y los ajustes del grupo | — |
-| `POST /api/claude-cli/accounts` | Ejecuta una `action`: `add` (`name` y `label` opcionales; responde 201 con `created` y `loginCommand`), `select`, `delete`, `refresh-quota` o `settings` | 400 `invalid_request`; 404 `unknown_profile`; 409 `profile_exists`, `profile_in_use`, `keychain_cleanup_failed` |
-| `DELETE /api/claude-cli/accounts?name=...` | Elimina un perfil con nombre y su inicio de sesión. El perfil `default` no se puede eliminar | 400 `invalid_request`; 409 `profile_in_use`, `keychain_cleanup_failed` |
-| `PUT /api/claude-cli/accounts/settings` | Cambia `strategy`, `delegationMode`, `autoQuotaProbe` o `profileLabels` (un mapa de nombre de perfil a etiqueta, o `null` para borrarla) | 400 `invalid_strategy`, `invalid_delegation_mode`, `invalid_auto_quota_probe`, `invalid_profile_labels`, `invalid_profile_name` |
+| `POST /api/claude-cli/accounts` | Ejecuta una `action`: `add` (`name` y `label` opcionales; responde 201 con `created` y `loginCommand`), `select`, `delete`, `refresh-quota` o `settings` | 400 `invalid_request`; 404 `unknown_profile`; 409 `profile_exists`, `profile_in_use`, `profile_pinned`, `keychain_cleanup_failed` |
+| `DELETE /api/claude-cli/accounts?name=...` | Elimina un perfil con nombre y su inicio de sesión. El perfil `default` no se puede eliminar | 400 `invalid_request`; 409 `profile_in_use`, `profile_pinned`, `keychain_cleanup_failed` |
+| `PUT /api/claude-cli/accounts/settings` | Cambia `strategy`, `delegationMode`, `autoQuotaProbe` o `profileLabels` (un mapa de nombre de perfil a etiqueta, o `null` para borrarla) | 400 `invalid_strategy`, `invalid_delegation_mode`, `invalid_auto_quota_probe`, `invalid_profile_labels`, `invalid_profile_name`; 409 `profile_in_use` |
 | `POST /api/claude-cli/accounts/refresh-quota` | Lee la identidad y la cuota de un `name`, o de todos los perfiles si no se indica. No envía ninguna solicitud a un modelo | 404 `unknown_profile` |
 
 ### Cuota observada de Claude CLI

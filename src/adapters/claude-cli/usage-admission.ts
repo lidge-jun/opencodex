@@ -14,6 +14,7 @@ import {
   type ClaudeUsageSnapshot,
 } from "../../providers/claude-cli-usage-state";
 import type { ProviderQuota, ProviderQuotaWindow } from "../../providers/quota-types";
+import type { OcxParsedRequest } from "../../types";
 import {
   DEFAULT_CLAUDE_CLI_PROFILE_NAME,
   listClaudeCliProfiles,
@@ -23,9 +24,15 @@ import {
   readNamedProfileCredentialsAsync,
   type ClaudeCliAccountProfile,
 } from "./account-profiles";
-import { claudeModelFamily, isClaudeProfileCooledDown, selectClaudeCliCandidateProfiles } from "./account-pool";
+import {
+  claudeModelFamily,
+  extractTrailingToolResultCallIds,
+  isClaudeProfileCooledDown,
+  selectClaudeCliCandidateProfiles,
+} from "./account-pool";
 import { computeCanonicalClaudeIdentityKey } from "./profile-identity";
 import { acquireClaudeProfileLease } from "./profile-leases";
+import { lookupClaudeToolCallOwner } from "./tool-call-owners";
 
 export type ClaudeAdmission = {
   state: "available" | "exhausted" | "unknown";
@@ -349,10 +356,14 @@ export function setClaudeUsagePreflightForTests(fn?: (model: string) => Promise<
  * Under multi-account strategies (`sticky-cache` / `round-robin` / `least-used`), admits as long
  * as at least one eligible profile is not exhausted; only refuses 429 when ALL candidates are exhausted.
  */
-export async function claudeUsagePreflight(model: string): Promise<ClaudeAdmission> {
+export async function claudeUsagePreflight(model: string, parsed?: OcxParsedRequest): Promise<ClaudeAdmission> {
   if (preflightOverride) return preflightOverride(model);
   const profiles = await withCooledAccountKeys(listClaudeCliProfiles(), { modelId: model });
-  const selection = selectClaudeCliCandidateProfiles({ profiles, modelId: model, advanceCursor: false });
+  // A tool result runs on the account that issued the call, whatever the pool would pick now.
+  const toolCallOwner = parsed && lookupClaudeToolCallOwner(extractTrailingToolResultCallIds(parsed));
+  const selection = selectClaudeCliCandidateProfiles({
+    profiles, modelId: model, advanceCursor: false, ...(toolCallOwner ? { toolCallOwner } : {}),
+  });
   // The adapter owns the answer for a missing pinned account; no other account may stand in for it.
   if (selection.unavailableProfile !== undefined) return { state: "unknown", checkedAt: Date.now() };
   if (selection.candidates.length <= 1) {

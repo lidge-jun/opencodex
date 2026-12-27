@@ -98,20 +98,6 @@ const fallbackHistories = new Map<string, ReplayCheckpoint>();
 const detachedHistories = new Map<string, ReplayCheckpoint>();
 const pendingRetirements = new Set<Promise<void>>();
 const observedLifetimes = new WeakSet<AbortSignal>();
-// CLI processes being ended, by profile, so a profile's directory is not deleted under one of them.
-const closingProcesses = new Set<{ profileName: string; closed: Promise<void> }>();
-
-function trackProcessClose(
-  profileName: string | undefined,
-  released: Promise<void>,
-  live: Pick<LiveClaudeHandle, "whenClosed"> | undefined,
-): void {
-  if (profileName === undefined) return;
-  // A release that times out leaves the process running. Only its close counts.
-  const entry = { profileName, closed: released.catch(() => live?.whenClosed()) };
-  closingProcesses.add(entry);
-  void entry.closed.finally(() => closingProcesses.delete(entry));
-}
 
 function trackRetirement(promise: Promise<void>): Promise<void> {
   const tracked = promise.catch(() => {}).finally(() => {
@@ -171,7 +157,6 @@ function retireKept(entry: KeptClaudeSession, removeWorkspace = true): Promise<v
   }
   const { reaping, live } = dropLive(entry);
   const cleanupLive = live ?? entry.reapingLive;
-  trackProcessClose(entry.history.fingerprint.profileName, reaping, cleanupLive);
   return trackRetirement(
     reaping.then(
       async () => {
@@ -390,7 +375,6 @@ export function keepClaudeSession<TLive extends LiveClaudeHandle>(
 
   const immediateRetire = (): void => {
     const released = session.live ? session.live.release() : Promise.resolve();
-    trackProcessClose(session.fingerprint.profileName, released, session.live);
     void trackRetirement(
       released.then(
         () => session.workspace.remove().catch(() => {}),
@@ -478,7 +462,7 @@ export function keepClaudeSession<TLive extends LiveClaudeHandle>(
   }
 }
 
-/** Retire every kept persistent session of one profile. Resolves once its CLI processes have closed. */
+/** Retire every kept persistent session of one profile and end its CLI processes. */
 export async function retireClaudeSessionsForProfile(profileName: string): Promise<void> {
   const retirements: Promise<void>[] = [];
   for (const pool of [fallbackHistories, detachedHistories]) {
@@ -494,7 +478,6 @@ export async function retireClaudeSessionsForProfile(profileName: string): Promi
     retirements.push(retireKept(entry));
   }
   await Promise.all(retirements);
-  await Promise.all([...closingProcesses].filter(entry => entry.profileName === profileName).map(entry => entry.closed));
 }
 
 /** Retire every kept persistent session and await all in-flight retirements. */

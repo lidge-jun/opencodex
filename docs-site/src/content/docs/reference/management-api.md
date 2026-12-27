@@ -954,9 +954,9 @@ They answer only requests made on the machine that runs OpenCodex. Others get 40
 | Method and path | Purpose | Notable errors |
 | --- | --- | --- |
 | `GET /api/claude-cli/accounts` | List profiles with identity, last recorded quota and cooldowns, plus the selected account and pool settings | — |
-| `POST /api/claude-cli/accounts` | Run one `action`: `add` (optional `name`, `label`; answers 201 with `created` and `loginCommand`), `select`, `delete`, `refresh-quota` or `settings` | 400 `invalid_request`; 404 `unknown_profile`; 409 `profile_exists`, `profile_in_use`, `keychain_cleanup_failed` |
-| `DELETE /api/claude-cli/accounts?name=...` | Remove a named profile with its sign-in. The `default` profile cannot be removed | 400 `invalid_request`; 409 `profile_in_use`, `keychain_cleanup_failed` |
-| `PUT /api/claude-cli/accounts/settings` | Update `strategy`, `delegationMode`, `autoQuotaProbe` or `profileLabels` (a map of profile name to label, or `null` to clear one) | 400 `invalid_strategy`, `invalid_delegation_mode`, `invalid_auto_quota_probe`, `invalid_profile_labels`, `invalid_profile_name` |
+| `POST /api/claude-cli/accounts` | Run one `action`: `add` (optional `name`, `label`; answers 201 with `created` and `loginCommand`), `select`, `delete`, `refresh-quota` or `settings` | 400 `invalid_request`; 404 `unknown_profile`; 409 `profile_exists`, `profile_in_use`, `profile_pinned`, `keychain_cleanup_failed` |
+| `DELETE /api/claude-cli/accounts?name=...` | Remove a named profile with its sign-in. The `default` profile cannot be removed | 400 `invalid_request`; 409 `profile_in_use`, `profile_pinned`, `keychain_cleanup_failed` |
+| `PUT /api/claude-cli/accounts/settings` | Update `strategy`, `delegationMode`, `autoQuotaProbe` or `profileLabels` (a map of profile name to label, or `null` to clear one) | 400 `invalid_strategy`, `invalid_delegation_mode`, `invalid_auto_quota_probe`, `invalid_profile_labels`, `invalid_profile_name`; 409 `profile_in_use` |
 | `POST /api/claude-cli/accounts/refresh-quota` | Read identity and quota for one `name`, or for every profile without one. Sends no model request | 404 `unknown_profile` |
 
 ### Protocol paths

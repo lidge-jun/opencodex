@@ -21,10 +21,12 @@ import {
 import { createClaudeCliAdapter } from "../../src/adapters/claude-cli/adapter";
 import { setClaudeDelegationEnvStateForTests } from "../../src/adapters/claude-cli/delegation";
 import { namedClaudeProfileAuthority } from "../../src/adapters/claude-cli/profile-identity";
+import { claudeLoginCommand } from "../../src/adapters/claude-cli/login-command";
 import { CLAUDE_CLI_PROFILE } from "../../src/adapters/claude-cli/profiles";
 import {
   claimClaudeSession,
   clearClaudeCliSessionsForTests,
+  getClaudeSessionHistory,
   getClaudeSessionProfileName,
   keepClaudeFallbackHistory,
   keepClaudeSession,
@@ -419,7 +421,7 @@ describe("multi-account selection strategies & zero-output same-turn failover", 
 
   test("5-hour exhaustion cools only until 5h reset, not an unexhausted weekly reset", () => {
     const now = 1_750_000_000_000;
-    const fiveHourReset = now + 3_600_000;
+    const fiveHourReset = now + 30_000;
     const weeklyReset = now + 144 * 3_600_000;
     saveClaudeProfileUsageSnapshot(profileStatePath, "account-2", {
       identity: "id-2",
@@ -577,8 +579,9 @@ describe("multi-account selection strategies & zero-output same-turn failover", 
       owner,
       { fingerprint: fpNew, expectedHashes: [hashCanonicalClaudeMessage(msg)] },
       {},
-      { observedSession: claimClaudeSession(owner, { ...fpOld, profileName: "mismatch" }, [msg]) ? undefined : undefined },
+      { observedSession: getClaudeSessionHistory(owner) },
     );
+    expect(getClaudeSessionHistory(owner)?.fingerprint.profileName).toBe("account-2");
     expect(getClaudeSessionProfileName(owner)).toBe("account-3");
   });
 
@@ -933,7 +936,7 @@ describe("Management API routes: /api/claude-cli/accounts*", () => {
     expect(addRes.status).toBe(201);
     const added = await addRes.json() as { created: ClaudeCliAccountProfile; loginCommand: string; accounts: unknown[] };
     expect(added.created.name).toBe("account-2");
-    expect(added.loginCommand).toContain("CLAUDE_CONFIG_DIR=");
+    expect(added.loginCommand).toBe(claudeLoginCommand(added.created.configDir));
     expect(added.accounts).toHaveLength(2);
 
     // Seed isolated credentials for account-2 so refresh-quota probes it cleanly.

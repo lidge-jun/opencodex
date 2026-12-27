@@ -6,6 +6,7 @@
  * on the directory of a new profile with the same name. A lease keeps the directory in place until
  * its holder is done, and a directory being created or removed grants no new leases.
  */
+import type { ChildProcess } from "node:child_process";
 import { isClaudeProfileCurrent, type ClaudeProfileInstance } from "./profile-identity";
 
 /** How long a removal waits for running turns, probes and CLI processes before it gives up. */
@@ -21,6 +22,8 @@ export class ClaudeProfileInUseError extends Error {
 const activeLeases = new Map<string, number>();
 const blockedDirectories = new Set<string>();
 const drainWaiters = new Map<string, Set<() => void>>();
+/** CLI processes started in a directory that have not exited yet. */
+const runningProcesses = new Map<string, Set<Promise<void>>>();
 
 function releaseLease(dir: string): void {
   const remaining = (activeLeases.get(dir) ?? 1) - 1;
@@ -53,6 +56,37 @@ export function acquireClaudeProfileLease(profile: ClaudeProfileInstance): Dispo
   };
 }
 
+/**
+ * Record a CLI process started for this profile until it exits. A turn can end while its killed
+ * process is still closing, and a kept session outlives its turn, so a lease does not cover either.
+ */
+export function trackClaudeProfileProcess(
+  profile: ClaudeProfileInstance,
+  child: Pick<ChildProcess, "once" | "pid">,
+): void {
+  const dir = profile.configDir;
+  if (profile.isDefault || !dir) return;
+  const running = runningProcesses.get(dir) ?? new Set();
+  runningProcesses.set(dir, running);
+  const exited = new Promise<void>(resolve => {
+    child.once("close", () => resolve());
+    // A failed launch has no process to wait for and may never emit close.
+    child.once("error", () => { if (child.pid === undefined) resolve(); });
+  }).then(() => {
+    running.delete(exited);
+    if (running.size === 0 && runningProcesses.get(dir) === running) runningProcesses.delete(dir);
+  });
+  running.add(exited);
+}
+
+async function processesExited(dir: string): Promise<void> {
+  await Promise.all(runningProcesses.get(dir) ?? []);
+}
+
+export function isClaudeProfileDirectoryBlocked(dir: string): boolean {
+  return blockedDirectories.has(dir);
+}
+
 /** Refuse new leases on a directory until disposed. Undefined when it is already blocked. */
 export function blockClaudeProfileDirectory(dir: string): Disposable | undefined {
   if (blockedDirectories.has(dir)) return undefined;
@@ -70,14 +104,14 @@ function drained(dir: string): Promise<void> {
 }
 
 /**
- * Block a profile directory, wait for its leases and then its retained processes to end, and run
+ * Block a profile directory, wait for its leases and then its processes to end, and run
  * `remove` while it is still blocked. Throws {@link ClaudeProfileInUseError} on timeout, before
  * `remove` has touched anything.
  */
 export async function retireClaudeProfileDirectory(
   name: string,
   dir: string,
-  steps: { closeProcesses: () => Promise<void>; remove: () => Promise<void> },
+  steps: { closeSessions: () => Promise<void>; remove: () => Promise<void> },
   timeoutMs = PROFILE_RETIRE_TIMEOUT_MS,
 ): Promise<void> {
   using blocked = blockClaudeProfileDirectory(dir);
@@ -87,8 +121,8 @@ export async function retireClaudeProfileDirectory(
     timer = setTimeout(() => resolve("expired"), timeoutMs);
   });
   try {
-    // Leases first: an idle CLI process is only worth ending once the removal can go ahead.
-    for (const step of [() => drained(dir), steps.closeProcesses]) {
+    // Leases first: a kept session is only worth ending once the removal can go ahead.
+    for (const step of [() => drained(dir), steps.closeSessions, () => processesExited(dir)]) {
       if (await Promise.race([step(), expired]) === "expired") throw new ClaudeProfileInUseError(name);
     }
   } finally {

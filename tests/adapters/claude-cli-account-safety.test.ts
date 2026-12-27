@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { ChildProcess } from "node:child_process";
 import {
+  clearClaudeProfileHealth,
   getClaudeProfileRuntimeHealth,
   isClaudeProfileCooledDown,
   noteClaudeProfileTurnSucceeded,
@@ -20,6 +21,7 @@ import {
   removeClaudeCliProfile,
   resolveClaudeCliProfile,
   selectClaudeCliProfile,
+  updateClaudeCliSettings,
   type ClaudeCliAccountProfile,
   type ClaudeCliProfileStoreOptions,
 } from "../../src/adapters/claude-cli/account-profiles";
@@ -28,7 +30,7 @@ import { setClaudeDelegationEnvStateForTests } from "../../src/adapters/claude-c
 import { claudeLoginCommand } from "../../src/adapters/claude-cli/login-command";
 import { claudeConfigDirKeychainService, type KeychainDeleteOutcome } from "../../src/adapters/claude-cli/named-keychain";
 import { computeCanonicalClaudeIdentityKey } from "../../src/adapters/claude-cli/profile-identity";
-import { acquireClaudeProfileLease, ClaudeProfileInUseError } from "../../src/adapters/claude-cli/profile-leases";
+import { acquireClaudeProfileLease, ClaudeProfileInUseError, trackClaudeProfileProcess } from "../../src/adapters/claude-cli/profile-leases";
 import { CLAUDE_CLI_PROFILE } from "../../src/adapters/claude-cli/profiles";
 import { parseClaudeRateLimitEvent, probeClaudeProfileQuota, recordClaudeProfileRateLimitObservation } from "../../src/adapters/claude-cli/quota-probe";
 import { clearClaudeCliSessionsForTests, keepClaudeSession } from "../../src/adapters/claude-cli/session-pool";
@@ -40,9 +42,10 @@ import {
   resetClaudeToolCallOwnersForTests,
   TOOL_CALL_OWNER_TTL_MS,
 } from "../../src/adapters/claude-cli/tool-call-owners";
-import { checkClaudeUsageAdmission, recordClaudeUsageRefusal, setClaudeIdentityForTests } from "../../src/adapters/claude-cli/usage-admission";
+import { checkClaudeUsageAdmission, claudeUsagePreflight, recordClaudeUsageRefusal, setClaudeIdentityForTests } from "../../src/adapters/claude-cli/usage-admission";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import {
+  claudeProfileUsageStatePath,
   clearClaudeProfileUsageMemoryForTests,
   peekClaudeProfileUsageObservation,
   recordClaudeSignedInIdentity,
@@ -475,48 +478,122 @@ test("a reset time inside the requested model id does not become an account cool
 });
 
 describe("removing a profile", () => {
-  function keepSession(profile: ClaudeCliAccountProfile, live: { release: () => Promise<void>; whenClosed: () => Promise<void> }): void {
+  /** Keep an idle session whose CLI process ignores the release until `exit` is called. */
+  function keepStubbornSession(profile: ClaudeCliAccountProfile): { releasing: Promise<void>; exit: () => void } {
+    const child = Object.assign(new EventEmitter(), { pid: 4242 });
+    trackClaudeProfileProcess(profile, child);
+    const releasing = Promise.withResolvers<void>();
     keepClaudeSession({ key: "owner", signal: new AbortController().signal }, {
       sessionId: "session",
       fingerprint: { modelId: SONNET, effort: "", thinkingKey: "", systemKey: "", toolsKey: "", envKey: "", profileName: profile.name },
       expectedHashes: [],
       workspace: { dir: join(workDir, "ws"), promptFile: "p", remove: async () => {} },
-      live: { isAlive: () => true, supportsInterruptCancelQueued: () => false, ...live },
+      live: {
+        isAlive: () => true,
+        supportsInterruptCancelQueued: () => false,
+        release: async () => {
+          releasing.resolve();
+          throw new Error("still running");
+        },
+        whenClosed: () => new Promise(() => {}),
+      },
     });
+    return { releasing: releasing.promise, exit: () => { child.emit("close"); } };
   }
 
   test("waits for a CLI process that outlives its release", async () => {
     const profile = await createClaudeCliProfile({}, store);
-    const releasing = Promise.withResolvers<void>();
-    const closed = Promise.withResolvers<void>();
-    keepSession(profile, {
-      release: async () => {
-        releasing.resolve();
-        throw new Error("still running");
-      },
-      whenClosed: () => closed.promise,
-    });
+    const session = keepStubbornSession(profile);
     const removal = removeClaudeCliProfile(profile.name, store);
-    await releasing.promise;
+    await session.releasing;
     await Bun.sleep(5);
     expect(existsSync(profile.configDir!)).toBe(true);
-    closed.resolve();
+    session.exit();
     await removal;
     expect(existsSync(profile.configDir!)).toBe(false);
   });
 
   test("is refused while a process will not close, and leaves the profile usable", async () => {
     const profile = await createClaudeCliProfile({}, store);
-    const closed = Promise.withResolvers<void>();
-    keepSession(profile, { release: () => Promise.reject(new Error("still running")), whenClosed: () => closed.promise });
+    const session = keepStubbornSession(profile);
     await expect(removeClaudeCliProfile(profile.name, { ...store, retireTimeoutMs: 20 })).rejects.toBeInstanceOf(ClaudeProfileInUseError);
     expect(listClaudeCliProfiles(store).map(p => p.name)).toEqual(["default", profile.name]);
     {
       using lease = acquireClaudeProfileLease(profile);
       expect(lease).toBeDefined();
     }
-    closed.resolve();
+    session.exit();
     await removeClaudeCliProfile(profile.name, store);
+  });
+
+  test("waits for the killed process of a turn that has already ended", async () => {
+    const profile = await createClaudeCliProfile({}, store);
+    selectClaudeCliProfile(profile.name, store);
+    let child: ChildProcess | undefined;
+    const { turn } = harness(() => [], {
+      strategy: "pinned", reapTimeoutMs: 1, killGraceMs: 1,
+      spawn: () => {
+        const stdin = new PassThrough();
+        const stdout = new PassThrough();
+        child = Object.assign(new EventEmitter(), { stdin, stdout, stderr: new PassThrough(), pid: 42424, exitCode: null, kill: () => true }) as unknown as ChildProcess;
+        stdin.on("finish", () => { for (const frame of textTurn) stdout.write(JSON.stringify(frame) + "\n"); });
+        return child;
+      },
+    });
+    await turn(userTurn());
+    await expect(removeClaudeCliProfile(profile.name, { ...store, retireTimeoutMs: 20 })).rejects.toBeInstanceOf(ClaudeProfileInUseError);
+    expect(existsSync(profile.configDir!)).toBe(true);
+    child!.emit("close", null, "SIGKILL");
+    await removeClaudeCliProfile(profile.name, store);
+    expect(existsSync(profile.configDir!)).toBe(false);
+  });
+
+  test("does not hand a pinned pool to the default sign-in", async () => {
+    const profile = await createClaudeCliProfile({}, store);
+    selectClaudeCliProfile(profile.name, store);
+    updateClaudeCliSettings({ strategy: "pinned" }, configDir);
+    const deps = { storeOptions: store, profileStatePath };
+    const refused = await handleClaudeCliAccounts(ctx("DELETE", "/api/claude-cli/accounts?name=" + profile.name), deps);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: "profile_pinned" });
+    expect(readClaudeCliSettings(configDir).selected).toBe(profile.name);
+
+    selectClaudeCliProfile("default", store);
+    expect((await handleClaudeCliAccounts(ctx("DELETE", "/api/claude-cli/accounts?name=" + profile.name), deps)).status).toBe(200);
+  });
+
+  test("refuses to pin the pool to a profile whose Keychain item is being deleted", async () => {
+    const profile = await createClaudeCliProfile({}, store);
+    const deletion = Promise.withResolvers<KeychainDeleteOutcome>();
+    const started = Promise.withResolvers<void>();
+    const removal = removeClaudeCliProfile(profile.name, {
+      ...store,
+      platform: "darwin",
+      deleteKeychainService: () => { started.resolve(); return deletion.promise; },
+    });
+    await started.promise;
+    const post = (body: Frame) => handleClaudeCliAccounts(ctx("POST", "/api/claude-cli/accounts", body), { storeOptions: store, profileStatePath });
+
+    expect((await post({ action: "select", name: profile.name })).status).toBe(200);
+    const pin = await post({ action: "settings", strategy: "pinned" });
+    expect([pin.status, (await pin.json() as { error: string }).error]).toEqual([409, "profile_in_use"]);
+
+    selectClaudeCliProfile("default", store);
+    updateClaudeCliSettings({ strategy: "pinned" }, configDir);
+    const select = await post({ action: "select", name: profile.name });
+    expect([select.status, (await select.json() as { error: string }).error]).toEqual([409, "profile_in_use"]);
+
+    deletion.resolve("absent");
+    await removal;
+    expect(readClaudeCliSettings(configDir)).toMatchObject({ selected: "default", strategy: "pinned" });
+  });
+
+  test("clears its settings when the whole profiles folder is gone", async () => {
+    const profile = await createClaudeCliProfile({}, store);
+    selectClaudeCliProfile(profile.name, store);
+    rmSync(join(configDir, "claude-cli-profiles"), { recursive: true });
+    await removeClaudeCliProfile(profile.name, store);
+    expect(readClaudeCliSettings(configDir)).toMatchObject({ selected: "default", profiles: {} });
   });
 
   test("a turn that already chose the profile keeps its directory until the CLI is done", async () => {
@@ -598,6 +675,217 @@ describe("the macOS Keychain item of a named profile", () => {
     expect(listClaudeCliProfiles(store).map(p => p.name)).toEqual(["default", profile.name]);
     expect(readClaudeCliSettings(configDir).profiles).not.toHaveProperty("second");
   });
+});
+
+describe("creating a profile", () => {
+  test("leaves nothing behind when the settings cannot be saved", async () => {
+    // A directory in place of the settings file makes the final rename fail.
+    mkdirSync(join(configDir, "claude-cli-settings.json", "x"), { recursive: true });
+    await expect(createClaudeCliProfile({ name: "work" }, store)).rejects.toThrow();
+    expect(existsSync(join(configDir, "claude-cli-profiles", "work"))).toBe(false);
+    rmSync(join(configDir, "claude-cli-settings.json"), { recursive: true });
+    expect((await createClaudeCliProfile({ name: "work" }, store)).name).toBe("work");
+  });
+
+  test("deletes an old Keychain item before the directory exists", async () => {
+    let existed: boolean | undefined;
+    const profile = await createClaudeCliProfile({}, {
+      ...store, platform: "darwin",
+      deleteKeychainService: async () => {
+        existed = existsSync(join(configDir, "claude-cli-profiles", "account-2"));
+        return "absent";
+      },
+    });
+    expect(profile.name).toBe("account-2");
+    expect(existed).toBe(false);
+  });
+
+  test("two at once get different names", async () => {
+    const names = (await Promise.all([createClaudeCliProfile({}, store), createClaudeCliProfile({}, store)])).map(p => p.name);
+    expect(names.sort()).toEqual(["account-2", "account-3"]);
+  });
+});
+
+test("a Keychain deletion that is still running blocks another attempt", async () => {
+  const profile = await createClaudeCliProfile({}, store);
+  const slow = Promise.withResolvers<KeychainDeleteOutcome>();
+  let calls = 0;
+  const options: ClaudeCliProfileStoreOptions = {
+    ...store, platform: "darwin", keychainTimeoutMs: 10,
+    deleteKeychainService: () => ++calls === 1 ? slow.promise : Promise.resolve("absent"),
+  };
+  await expect(removeClaudeCliProfile(profile.name, options)).rejects.toThrow(/Keychain/);
+  await expect(removeClaudeCliProfile(profile.name, options)).rejects.toThrow(/Keychain/);
+  expect(calls).toBe(1);
+  slow.resolve("deleted");
+  await Bun.sleep(1);
+  await removeClaudeCliProfile(profile.name, options);
+  expect(existsSync(profile.configDir!)).toBe(false);
+});
+
+test.skipIf(process.platform === "win32")("one unreadable profile directory does not hide the other accounts", async () => {
+  const broken = await createClaudeCliProfile({}, store);
+  const healthy = await createClaudeCliProfile({}, store);
+  chmodSync(broken.configDir!, 0o600);
+  expect(listClaudeCliProfiles(store).map(p => p.name)).toEqual(["default", healthy.name]);
+  chmodSync(broken.configDir!, 0o700);
+});
+
+describe("a measured full window", () => {
+  const fullWindow = (claudeExtraUsage?: "enabled") => ({
+    fiveHourPercent: 100, fiveHourResetAt: Date.now() + 4 * HOUR, updatedAt: Date.now(), ...(claudeExtraUsage ? { claudeExtraUsage } : {}),
+  });
+
+  test("does not outlast paid extra usage", async () => {
+    const profile = signIn(await createClaudeCliProfile({}, store), "acct-1");
+    const probed = await probeClaudeProfileQuota(profile, { configDir, profileStatePath, binary: null, probeUsageEndpoint: async () => fullWindow() });
+    expect(probed.status).toBe("quota_exhausted");
+    expect(peekClaudeProfileUsageObservation(profile.name, { statePath: profileStatePath })?.refusalUntil).toBeUndefined();
+    await probeClaudeProfileQuota(profile, { configDir, profileStatePath, binary: null, probeUsageEndpoint: async () => fullWindow("enabled") });
+    const deps = { profile, configDir, profileStatePath, probe: async () => fullWindow("enabled") };
+    expect((await checkClaudeUsageAdmission(SONNET, deps)).state).not.toBe("exhausted");
+  });
+
+  test("excludes the profile only until it can be measured again", async () => {
+    const profile = signIn(await createClaudeCliProfile({}, store), "acct-1");
+    await probeClaudeProfileQuota(profile, { configDir, profileStatePath, binary: null, probeUsageEndpoint: async () => fullWindow() });
+    const cooled = (at: number) => isClaudeProfileCooledDown(profile.name, at, profileStatePath, SONNET, profile.accountKey);
+    expect(cooled(Date.now())).toBe(true);
+    expect(cooled(Date.now() + 61_000)).toBe(false);
+  });
+
+  test("found before launch is not saved as a refusal", async () => {
+    const p2 = await createClaudeCliProfile({}, store);
+    selectClaudeCliProfile(p2.name, store);
+    const { ran, turn } = harness(() => textTurn, {
+      strategy: "sticky-cache",
+      usageAdmission: async (_model, profile) => profile?.name === p2.name
+        ? { state: "exhausted", checkedAt: Date.now(), resetAt: Date.now() + 100 * HOUR }
+        : { state: "available", checkedAt: Date.now() },
+    });
+    await turn(userTurn());
+    expect(ran).toEqual([defaultDir()]);
+    expect(peekClaudeProfileUsageObservation(p2.name, { statePath: profileStatePath })).toBeNull();
+    expect(isClaudeProfileCooledDown(p2.name, Date.now(), profileStatePath, SONNET)).toBe(true);
+    expect(isClaudeProfileCooledDown(p2.name, Date.now() + 61_000, profileStatePath, SONNET)).toBe(false);
+  });
+});
+
+describe("limits with different resets", () => {
+  const inHours = (hours: number): number => Math.floor((Date.now() + hours * HOUR) / 1000);
+
+  test("a full account window does not take over a model's longer refusal", () => {
+    const observation = parseClaudeRateLimitEvent({
+      type: "rate_limit_event",
+      rate_limit_info: {
+        status: "rejected", rateLimitType: "seven_day_opus", resetsAt: inHours(50),
+        five_hour: { utilization: 1, resets_at: inHours(1) },
+      },
+    })!;
+    expect(observation).toMatchObject({ scope: "model", modelFamily: "opus", status: "quota_exhausted" });
+    recordClaudeProfileRateLimitObservation("account-2", undefined, observation, { profileStatePath });
+    const saved = peekClaudeProfileUsageObservation("account-2", { statePath: profileStatePath })!;
+    expect(saved.refusalUntil).toBeUndefined();
+    expect(saved.modelRefusals?.opus).toBe(inHours(50) * 1000);
+  });
+
+  test("two rejected buckets in one turn keep their own resets", async () => {
+    const p2 = signIn(await createClaudeCliProfile({}, store), "acct-1");
+    selectClaudeCliProfile(p2.name, store);
+    const event = (rateLimitType: string, hours: number): Frame => (
+      { type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType, resetsAt: inHours(hours) } }
+    );
+    const { ran, turn } = harness(dir => dir === p2.configDir
+      ? [event("seven_day_opus", 50), event("five_hour", 1), ...limitTurn("You've hit your Opus limit")]
+      : textTurn, { strategy: "sticky-cache" });
+    await turn(userTurn(OPUS));
+    await Bun.sleep(5);
+    expect(ran).toEqual([p2.configDir, defaultDir()]);
+    const cooled = (model: string, hours: number) => isClaudeProfileCooledDown(p2.name, Date.now() + hours * HOUR, profileStatePath, model, p2.accountKey);
+    expect([cooled(SONNET, 0.5), cooled(SONNET, 2)]).toEqual([true, false]);
+    expect([cooled(OPUS, 2), cooled(OPUS, 51)]).toEqual([true, false]);
+  });
+});
+
+test("the account list hides a reading of the account signed in before", async () => {
+  const profile = signIn(await createClaudeCliProfile({}, store), "acct-old");
+  await probeClaudeProfileQuota(profile, { configDir, profileStatePath, binary: null, probeUsageEndpoint: async () => ({ fiveHourPercent: 77, updatedAt: Date.now() }) });
+  const row = async () => {
+    const response = await handleClaudeCliAccounts(ctx("GET", "/api/claude-cli/accounts"), { storeOptions: store, profileStatePath });
+    return (await response.json() as { accounts: Array<{ name: string; quota?: { fiveHourPercent?: number } }> }).accounts.find(a => a.name === profile.name)!;
+  };
+  expect((await row()).quota?.fiveHourPercent).toBe(77);
+  signIn(profile, "acct-new");
+  expect((await row()).quota).toBeUndefined();
+});
+
+test("the account list reads a sign-in that the profile's files do not name", async () => {
+  let signedIn: string | undefined = "acct-old";
+  setClaudeIdentityForTests(() => signedIn ? { key: accountKey(signedIn), access: "token" } : null);
+  saveClaudeProfileUsageSnapshot(claudeProfileUsageStatePath(profileStatePath), "default", {
+    identity: accountKey("acct-old"), checkedAt: Date.now(), status: "ok", quota: { fiveHourPercent: 77, updatedAt: Date.now() },
+  });
+  const shown = async () => {
+    const response = await handleClaudeCliAccounts(ctx("GET", "/api/claude-cli/accounts"), { storeOptions: store, profileStatePath });
+    return (await response.json() as { accounts: Array<{ quota?: { fiveHourPercent?: number } }> }).accounts[0]!.quota?.fiveHourPercent;
+  };
+  expect(await shown()).toBe(77);
+  signedIn = "acct-new";
+  expect(await shown()).toBeUndefined();
+  signedIn = undefined;
+  expect(await shown()).toBeUndefined();
+});
+
+test("the account list shows a missing sign-in, and no usage of an unknown account", async () => {
+  const profile = await createClaudeCliProfile({}, store);
+  const row = async () => {
+    const response = await handleClaudeCliAccounts(ctx("GET", "/api/claude-cli/accounts"), { storeOptions: store, profileStatePath });
+    return (await response.json() as { accounts: Array<Frame> }).accounts.find(a => a.name === profile.name)!;
+  };
+  recordClaudeProfileRateLimitObservation(profile.name, undefined, {
+    scope: "account", status: "quota_exhausted", rejected: true, resetAt: Date.now() + HOUR, quota: { fiveHourPercent: 100 },
+  }, { profileStatePath });
+  expect(await row()).toMatchObject({ status: "unknown" });
+  expect(await row()).not.toHaveProperty("quota");
+  expect(await row()).not.toHaveProperty("refusalUntil");
+
+  await probeClaudeProfileQuota(profile, {
+    configDir, profileStatePath, binary: "claude",
+    execStatus: async () => ({ stdout: JSON.stringify({ loggedIn: false }), stderr: "", exitCode: 1 }),
+  });
+  expect(await row()).toMatchObject({ status: "needs_login", detail: "Claude Code is not logged in." });
+});
+
+test("a refresh for one account keeps the cooldown of another", () => {
+  recordClaudeProfileFailure("account-2", "auth", { identityKey: accountKey("acct-new") });
+  clearClaudeProfileHealth("account-2", accountKey("acct-old"));
+  expect(getClaudeProfileRuntimeHealth("account-2", Date.now(), profileStatePath).authUnavailableUntil).toBeDefined();
+  clearClaudeProfileHealth("account-2", accountKey("acct-new"));
+  expect(getClaudeProfileRuntimeHealth("account-2", Date.now(), profileStatePath).authUnavailableUntil).toBeUndefined();
+});
+
+test("the check before a tool result looks at the account that issued the call", async () => {
+  const home = process.env.OPENCODEX_HOME;
+  process.env.OPENCODEX_HOME = configDir;
+  try {
+    const issuer = signIn(await createClaudeCliProfile({}, store), "acct-issuer");
+    const pinned = signIn(await createClaudeCliProfile({}, store), "acct-pinned");
+    const now = Date.now();
+    const save = (profile: ClaudeCliAccountProfile, fiveHourPercent: number) => saveClaudeProfileUsageSnapshot(
+      claudeProfileUsageStatePath(), profile.name,
+      { identity: profile.accountKey!, checkedAt: now, quota: { fiveHourPercent, fiveHourResetAt: now + HOUR, updatedAt: now } },
+    );
+    save(issuer, 5);
+    save(pinned, 100);
+    rememberClaudeToolCallOwner("tc_preflight", issuer);
+    selectClaudeCliProfile(pinned.name, store);
+    updateClaudeCliSettings({ strategy: "pinned" }, configDir);
+    expect((await claudeUsagePreflight(SONNET, userTurn())).state).toBe("exhausted");
+    expect((await claudeUsagePreflight(SONNET, toolResultTurn("tc_preflight"))).state).toBe("available");
+  } finally {
+    if (home === undefined) delete process.env.OPENCODEX_HOME;
+    else process.env.OPENCODEX_HOME = home;
+  }
 });
 
 describe("a quota probe that finishes late", () => {

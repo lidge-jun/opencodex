@@ -2678,6 +2678,7 @@
 1	a Home-only native write applies through the switch and keeps no Home entry
 1	a Hub Bearer without validated bearer admission retains the forwarding guard
 1	a JEV combo whose only allowlist is unsupported names that target in its 503
+1	a Keychain deletion that is still running blocks another attempt
 1	a Kiro account at its concurrency cap is reported at capacity and not eligible
 1	a Link stop keeps a file integration that was owned before connection
 1	a Linux host without systemd admits a detached runtime restart and never runs a manager
@@ -3946,6 +3947,7 @@
 1	a reduced destination never retires the source's saved raw input
 1	a referenced rollout with native first and latest metadata is clean
 1	a refresh failure is reduced to a fixed reason and status, never its message
+1	a refresh for one account keeps the cooldown of another
 1	a refresh settles the budget even when the caller cancels first
 1	a refresh that finishes after its login was replaced does not report on the new login
 1	a refresh whose explicit proxy the process NO_PROXY exempts is refused before any send
@@ -8386,6 +8388,7 @@
 1	one shared deadline bounds every candidate probe
 1	one uncontended fresh authority publishes its certificate and owner exactly once
 1	one unreadable adopted identity denies only this admission and recovers
+1	one unreadable profile directory does not hide the other accounts
 1	one waiter per link and global cap refuse without evicting another caller
 1	one-byte fragments are coalesced instead of retaining one slot per byte
 1	one-operation force never claims an unrecorded routing key by URL resemblance
@@ -10455,6 +10458,9 @@
 1	the Windows scripts keep a kept binary and require the planted binary to be absent
 1	the Windows supervisor seam refuses outside a test process
 1	the Windows update plan probe plans through the served bun.exe entry pair (#8359)
+1	the account list hides a reading of the account signed in before
+1	the account list reads a sign-in that the profile's files do not name
+1	the account list shows a missing sign-in, and no usage of an unknown account
 1	the actual Bun updater leases stop through replacement and strips package capabilities
 1	the actual Bun updater refuses changed post-replacement authority before shim, tray or service commands
 1	the actual bound listener and companion port are accepted, not a stale configured port
@@ -10489,6 +10495,7 @@
 1	the census reader prints only the first record's command (#8359)
 12	the census reader rejects %s (#8359)
 1	the check above recognizes each kind of direct read
+1	the check before a tool result looks at the account that issued the call
 1	the check starts the installed Node in its own folder
 1	the checked path agrees with the kernel's resolution of links and dot-dot
 3	the claim follows the account that reopens first, and a spent %s family names its own window
@@ -26475,6 +26482,10 @@
 1	a teardown that never finishes still throws, within the bound
 1	repair brings the proxy back on the first call
 1	restart brings the proxy back on the first call
+# a measured full window
+1	does not outlast paid extra usage
+1	excludes the profile only until it can be measured again
+1	found before launch is not saved as a refusal
 # a metadata endpoint survives config load and is refused at plan time
 1	configSchema accepts the block and the planner still disarms
 # a missing manifest without uninstall evidence (#8093)
@@ -35076,6 +35087,10 @@
 1	sanitizes a non-conforming id rather than dropping it
 1	skips a suffix the reserved set already occupies
 1	thousands of repeats use a bounded number of occupied-set probes
+# creating a profile
+1	deletes an old Keychain item before the directory exists
+1	leaves nothing behind when the settings cannot be saved
+1	two at once get different names
 # credential domains
 1	a domain is host plus credential class
 1	only HTTPS api.anthropic.com on the default port is first-party
@@ -42403,6 +42418,9 @@
 8	skips %s
 4	skips option %s
 2	unknown CLI %s stays quiet
+# limits with different resets
+1	a full account window does not take over a model's longer refusal
+1	two rejected buckets in one turn keep their own resets
 # linear canonical notice extraction
 1	CRLF separators and horizontal padding still peel the canonical footer
 5	`noncanonical inner separator ${JSON.stringify(separator)} is preserved`
@@ -54638,8 +54656,12 @@
 1	the marker survives config validation
 # removing a profile
 1	a turn that already chose the profile keeps its directory until the CLI is done
+1	clears its settings when the whole profiles folder is gone
+1	does not hand a pinned pool to the default sign-in
 1	is refused while a process will not close, and leaves the profile usable
+1	refuses to pin the pool to a profile whose Keychain item is being deleted
 1	waits for a CLI process that outlives its release
+1	waits for the killed process of a turn that has already ended
 # removing a published socket name keeps the lease unless the name is proven gone
 1	a socket is unlinked and must then read absent
 1	an absent name or a readable non-socket is left alone and does not block the release

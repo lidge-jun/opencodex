@@ -1220,17 +1220,20 @@ Select an account with `{"action":"select","name":"account-2"}`.
   before any output, OpenCodex can repeat the request on the next available account. Once output has
   started, the error goes to the client. A limit for one model family leaves the account available for
   other models.
-- **Tool calls:** the result of a tool call goes back to the account that issued the call. OpenCodex
-  remembers that account for 24 hours, across restarts too. If the profile has been removed since then,
-  the request fails with HTTP 409 `claude_cli_account_unavailable` and you need to start a new
-  conversation. A tool call from another provider, or one older than 24 hours, has no known account and is
-  served by the pool.
+- **Tool calls:** the result of a tool call goes back to the profile that issued the call. OpenCodex
+  remembers the profile of the last 1,024 calls for up to 24 hours. If you have more than one profile, it
+  remembers them across restarts too. If the profile has been removed since then, the request fails with
+  HTTP 409 `claude_cli_account_unavailable` and you need to start a new conversation. A call without a
+  known profile, for example one from another provider, is served by the pool. If you sign a profile in to
+  another account, its open tool calls continue there.
 - **Subagents, combos and remote devices:** they may use this provider by default. To allow only local
   interactive requests, set `"delegationMode":"local-interactive-only"` or start OpenCodex with
   `OCX_CLAUDE_CLI_DELEGATION=0`. The environment variable overrides the saved setting, and `1` allows
   every request.
 - **Removing an account:** use `DELETE /api/claude-cli/accounts?name=account-2`. OpenCodex waits up to 10
-  seconds for running requests and answers HTTP 409 `profile_in_use` if they are still going. Removal
+  seconds for running requests and answers HTTP 409 `profile_in_use` if they are still going. The selected
+  account of a `pinned` pool cannot be removed (HTTP 409 `profile_pinned`), so select another one first. While a
+  removal runs, pinning the pool to that account answers HTTP 409 `profile_in_use`. Removal
   deletes the profile directory, including its Claude Code transcripts, and on macOS its Keychain item. If
   the Keychain item cannot be deleted, the profile stays and the answer is HTTP 409
   `keychain_cleanup_failed`.

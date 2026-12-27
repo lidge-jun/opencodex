@@ -48,7 +48,7 @@ import {
   type KeychainDeleteOutcome,
 } from "./named-keychain";
 import { computeCanonicalClaudeIdentityKey, namedClaudeProfileAuthority } from "./profile-identity";
-import { blockClaudeProfileDirectory, retireClaudeProfileDirectory } from "./profile-leases";
+import { blockClaudeProfileDirectory, isClaudeProfileDirectoryBlocked, retireClaudeProfileDirectory } from "./profile-leases";
 import { retireClaudeSessionsForProfile } from "./session-pool";
 
 export { claudeConfigDirKeychainService } from "./named-keychain";
@@ -126,6 +126,30 @@ export interface ClaudeCliProfileStoreOptions {
   deleteKeychainService?: (service: string) => Promise<KeychainDeleteOutcome>;
   /** How long a removal waits for running turns and CLI processes. */
   retireTimeoutMs?: number;
+  /** How long one Keychain deletion may take (for tests). */
+  keychainTimeoutMs?: number;
+}
+
+/** The only account a pinned pool may use cannot be removed without choosing another one first. */
+export class ClaudeProfilePinnedError extends Error {
+  constructor(name: string) {
+    super(`Requests are pinned to Claude Code account "${name}". Select another account or change the pool strategy, then remove it.`);
+    this.name = "ClaudeProfilePinnedError";
+  }
+}
+
+/** A pool cannot be pinned to an account whose removal has started. */
+export class ClaudeProfileChangingError extends Error {
+  constructor(name: string) {
+    super(`Claude Code account "${name}" is being added or removed. Try again when that has finished.`);
+    this.name = "ClaudeProfileChangingError";
+  }
+}
+
+function assertPinnable({ strategy, selected }: ClaudeCliSettings, root: string): void {
+  if (strategy === "pinned" && isClaudeProfileDirectoryBlocked(join(root, selected))) {
+    throw new ClaudeProfileChangingError(selected);
+  }
 }
 
 export interface CreateClaudeCliProfileInput {
@@ -216,7 +240,8 @@ function assertPrivateDirectory(dir: string, platform: NodeJS.Platform = process
     if (uid !== undefined && stat.uid !== uid) {
       throw new Error("Claude Code (SDK) profile directory must be owned by the current user.");
     }
-    if ((stat.mode & 0o077) !== 0) {
+    // The owner bits matter too: one directory nobody can read must not break listing the others.
+    if ((stat.mode & 0o777) !== 0o700) {
       throw new Error("Claude Code (SDK) profile directory must be private (mode 0700).");
     }
   }
@@ -232,15 +257,15 @@ function isPrivateDirectory(dir: string, platform: NodeJS.Platform = process.pla
 }
 
 function readBoundedRegularJson(filePath: string, platform: NodeJS.Platform = process.platform): Record<string, unknown> | undefined {
-  const stat = lstatSync(filePath, { throwIfNoEntry: false });
-  if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.size === 0 || stat.size > MAX_JSON_FILE_BYTES) {
-    return undefined;
-  }
-  if (platform !== "win32") {
-    const uid = process.getuid?.();
-    if (uid !== undefined && stat.uid !== uid) return undefined;
-  }
   try {
+    const stat = lstatSync(filePath, { throwIfNoEntry: false });
+    if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.size === 0 || stat.size > MAX_JSON_FILE_BYTES) {
+      return undefined;
+    }
+    if (platform !== "win32") {
+      const uid = process.getuid?.();
+      if (uid !== undefined && stat.uid !== uid) return undefined;
+    }
     const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
     return parsed && typeof parsed === "object" && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
@@ -442,16 +467,16 @@ export function readNamedProfileCredentialsFile(
 ): NamedProfileCredentialRead | null {
   if (!isPrivateDirectory(profileDir, platform)) return null;
   const credPath = join(profileDir, ".credentials.json");
-  const stat = lstatSync(credPath, { throwIfNoEntry: false });
-  if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.size === 0 || stat.size > MAX_JSON_FILE_BYTES) {
-    return null;
-  }
-  if (platform !== "win32") {
-    const uid = process.getuid?.();
-    if (uid !== undefined && stat.uid !== uid) return null;
-    if ((stat.mode & 0o077) !== 0) return null;
-  }
   try {
+    const stat = lstatSync(credPath, { throwIfNoEntry: false });
+    if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.size === 0 || stat.size > MAX_JSON_FILE_BYTES) {
+      return null;
+    }
+    if (platform !== "win32") {
+      const uid = process.getuid?.();
+      if (uid !== undefined && stat.uid !== uid) return null;
+      if ((stat.mode & 0o077) !== 0) return null;
+    }
     const raw = readFileSync(credPath, "utf8").trim();
     return parseNamedProfileCredentialPayload(raw);
   } catch {
@@ -627,6 +652,7 @@ export function updateClaudeCliSettings(
         next.profiles[profileName] = updated;
       }
     }
+    if (patch.selected !== undefined || patch.strategy !== undefined) assertPinnable(next, resolveRootPath({ configDir }));
     writeClaudeCliSettingsAtomic(next, configDir);
     return next;
   }, configDir);
@@ -777,56 +803,59 @@ export async function createClaudeCliProfile(
   await ensurePrivateDir(root, platform);
 
   const label = sanitizeOptionalString(input.label, MAX_LABEL_CHARS);
+  // No turn may use the directory until it is hardened. The block also reserves the name.
   const { slug, blocked } = withConfigMutationLockSync(() => {
-    const existing = existingProfileSlugs(root, platform);
-    const allocated = allocateClaudeCliProfileSlug(existing, input);
-    const profileDir = join(root, allocated);
-    assertIsolatedFromDefaultClaudeHome(profileDir, options);
-    const existingEntry = lstatSync(profileDir, { throwIfNoEntry: false });
-    if (existingEntry) {
-      throw new Error(`Claude Code (SDK) profile "${allocated}" already exists.`);
+    const taken = existingProfileSlugs(root, platform);
+    let allocated = allocateClaudeCliProfileSlug(taken, input);
+    while (isClaudeProfileDirectoryBlocked(join(root, allocated))
+      || lstatSync(join(root, allocated), { throwIfNoEntry: false })) {
+      taken.add(allocated);
+      allocated = allocateClaudeCliProfileSlug(taken, input);
     }
-    if (isTestHomeGuardArmed()) {
-      assertNotRealHomeUnderTest(profileDir);
-      assertNotRealClaudeConfigUnderTest(profileDir, "create Claude CLI profile");
-    }
-    // No turn may use the directory until it is hardened and free of an earlier Keychain item.
-    const blocked = blockClaudeProfileDirectory(profileDir);
-    if (!blocked) throw new Error(`Claude Code (SDK) profile "${allocated}" is still being removed.`);
-    try {
-      mkdirSync(profileDir, { mode: 0o700 });
-      if (platform !== "win32") chmodSync(profileDir, 0o700);
-      const settings = readClaudeCliSettings(configDir);
-      writeClaudeCliSettingsAtomic({
-        ...settings,
-        profiles: {
-          ...settings.profiles,
-          [allocated]: {
-            ...(label ? { label } : {}),
-            createdAt: Date.now(),
-          },
-        },
-      }, configDir);
-    } catch (error) {
-      blocked[Symbol.dispose]();
-      throw error;
-    }
-    return { slug: allocated, blocked };
+    return { slug: allocated, blocked: blockClaudeProfileDirectory(join(root, allocated))! };
   }, configDir);
 
   const profileDir = join(root, slug);
   try {
-    if (platform === "win32" && windowsSecretAclApplies()) {
-      await hardenSecretDirAsync(profileDir, { required: true });
+    assertIsolatedFromDefaultClaudeHome(profileDir, options);
+    if (isTestHomeGuardArmed()) {
+      assertNotRealHomeUnderTest(profileDir);
+      assertNotRealClaudeConfigUnderTest(profileDir, "create Claude CLI profile");
     }
-    assertPrivateDirectory(profileDir, platform);
-    // A directory deleted by hand leaves its Keychain item behind for the next one at this path.
-    await deleteNamedProfileKeychainItems(profileDir, { platform, deleteService: options.deleteKeychainService });
-  } catch (error) {
+    // A directory deleted by hand leaves its Keychain item behind for the next one at this path. The item
+    // goes before the directory exists, so an interrupted creation never leaves a profile that has it.
+    await deleteNamedProfileKeychainItems(profileDir, keychainOptions(options));
+    withConfigMutationLockSync(() => {
+      mkdirSync(profileDir, { mode: 0o700 });
+      try {
+        if (platform !== "win32") chmodSync(profileDir, 0o700);
+        const settings = readClaudeCliSettings(configDir);
+        writeClaudeCliSettingsAtomic({
+          ...settings,
+          profiles: {
+            ...settings.profiles,
+            [slug]: {
+              ...(label ? { label } : {}),
+              createdAt: Date.now(),
+            },
+          },
+        }, configDir);
+      } catch (error) {
+        rmSync(profileDir, { recursive: true, force: true });
+        throw error;
+      }
+    }, configDir);
     try {
-      detachAndDeleteProfile(slug, root, options);
-    } catch { /* The reason creation failed is the one worth reporting. */ }
-    throw error;
+      if (platform === "win32" && windowsSecretAclApplies()) {
+        await hardenSecretDirAsync(profileDir, { required: true });
+      }
+      assertPrivateDirectory(profileDir, platform);
+    } catch (error) {
+      try {
+        detachAndDeleteProfile(slug, root, options);
+      } catch { /* The reason creation failed is the one worth reporting. */ }
+      throw error;
+    }
   } finally {
     blocked[Symbol.dispose]();
   }
@@ -836,6 +865,19 @@ export async function createClaudeCliProfile(
     throw new Error(`Created Claude Code (SDK) profile "${slug}" could not be verified.`);
   }
   return created;
+}
+
+function keychainOptions(options: ClaudeCliProfileStoreOptions) {
+  return {
+    platform: options.platform,
+    deleteService: options.deleteKeychainService,
+    timeoutMs: options.keychainTimeoutMs,
+  };
+}
+
+function assertNotPinned(name: string, options: ClaudeCliProfileStoreOptions): void {
+  const { strategy, selected } = readClaudeCliSettings(options.configDir ?? getConfigDir());
+  if (strategy === "pinned" && selected === name) throw new ClaudeProfilePinnedError(name);
 }
 
 /** Drop a profile's metadata, moving the selection back to the default sign-in when it was selected. */
@@ -853,7 +895,8 @@ function settingsWithoutProfile(settings: ClaudeCliSettings, name: string): Clau
  * Remove a named Claude Code (SDK) profile. New turns stop using it at once. The directory goes
  * only after running turns and retained CLI processes have ended, and after its Keychain item is
  * deleted, so a later profile with the same name cannot inherit the sign-in. Throws
- * `ClaudeProfileInUseError` or `ClaudeKeychainRemovalError` with the profile still in place.
+ * `ClaudeProfilePinnedError`, `ClaudeProfileInUseError` or `ClaudeKeychainRemovalError` with the profile
+ * still in place.
  */
 export async function removeClaudeCliProfile(
   name: string,
@@ -864,14 +907,14 @@ export async function removeClaudeCliProfile(
   }
   const root = resolveRootPath(options);
   assertIsolatedFromDefaultClaudeHome(root, options);
+  assertNotPinned(name, options);
   const dir = join(root, name);
   await retireClaudeProfileDirectory(name, dir, {
-    closeProcesses: () => retireClaudeSessionsForProfile(name),
+    closeSessions: () => retireClaudeSessionsForProfile(name),
     remove: async () => {
-      await deleteNamedProfileKeychainItems(dir, {
-        platform: options.platform,
-        deleteService: options.deleteKeychainService,
-      });
+      // Checked again, because the selection may have changed while waiting.
+      assertNotPinned(name, options);
+      await deleteNamedProfileKeychainItems(dir, keychainOptions(options));
       detachAndDeleteProfile(name, root, options);
     },
   }, options.retireTimeoutMs);
@@ -881,8 +924,16 @@ function detachAndDeleteProfile(name: string, root: string, options: ClaudeCliPr
   const configDir = options.configDir ?? getConfigDir();
   const platform = options.platform ?? process.platform;
   withConfigMutationLockSync(() => {
-    const rootStat = lstatSync(root, { throwIfNoEntry: false });
-    if (!rootStat) return;
+    const settings = readClaudeCliSettings(configDir);
+    const dropMetadata = (): void => {
+      if (settings.selected === name || Object.prototype.hasOwnProperty.call(settings.profiles, name)) {
+        writeClaudeCliSettingsAtomic(settingsWithoutProfile(settings, name), configDir);
+      }
+    };
+    if (!lstatSync(root, { throwIfNoEntry: false })) {
+      dropMetadata();
+      return;
+    }
     assertPrivateDirectory(root, platform);
     // Sweep any leftover detached directories from an interrupted prior removal.
     for (const entry of readdirSync(root)) {
@@ -892,12 +943,8 @@ function detachAndDeleteProfile(name: string, root: string, options: ClaudeCliPr
     }
     const dir = join(root, name);
     assertIsolatedFromDefaultClaudeHome(dir, options);
-    const settings = readClaudeCliSettings(configDir);
     if (!lstatSync(dir, { throwIfNoEntry: false })) {
-      // Still clean stale metadata if directory is gone.
-      if (settings.selected === name || Object.prototype.hasOwnProperty.call(settings.profiles, name)) {
-        writeClaudeCliSettingsAtomic(settingsWithoutProfile(settings, name), configDir);
-      }
+      dropMetadata();
       return;
     }
     assertPrivateDirectory(dir, platform);
@@ -934,6 +981,7 @@ export function selectClaudeCliProfile(
     }
     const current = readClaudeCliSettings(configDir);
     const next: ClaudeCliSettings = { ...current, selected: name };
+    assertPinnable(next, root);
     writeClaudeCliSettingsAtomic(next, configDir);
     return next;
   }, configDir);
@@ -999,6 +1047,12 @@ function buildNamedProfile(
   if (!validClaudeCliProfileName(name)) return undefined;
   const dir = join(root, name);
   if (!isPrivateDirectory(dir, platform)) return undefined;
+  let authority: string;
+  try {
+    authority = namedClaudeProfileAuthority(configDir, name, dir);
+  } catch {
+    return undefined; // Removed since the check above.
+  }
   const localIdentity = readClaudeProfileLocalIdentity(dir, platform);
   const saved = settings.profiles[name] ?? {};
   const identity: ClaudeCliProfileIdentity = {
@@ -1015,7 +1069,7 @@ function buildNamedProfile(
     name,
     isDefault: false,
     configDir: dir,
-    authority: namedClaudeProfileAuthority(configDir, name, dir),
+    authority,
     ...(saved.label ? { label: saved.label } : {}),
     identity,
     displayLabel: formatClaudeProfileDisplayLabel(name, identity, saved.label),

@@ -250,7 +250,7 @@ export async function executeResponsesRunTurn(
     if (schemaAdmissible) {
       let usage: Awaited<ReturnType<typeof claudeUsagePreflight>>;
       try {
-        usage = await claudeUsagePreflight(parsed.modelId);
+        usage = await claudeUsagePreflight(parsed.modelId, parsed);
       } catch (error) {
         // The outer cleanup does not own the sidecar's probe lease: hand it back before rethrowing.
         releaseSearchProbeLease();
