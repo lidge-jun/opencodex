@@ -293,6 +293,7 @@ describe("the scanner reads or refuses each request shape", () => {
     ["shorthand", `fetch(${url}, { method: "PUT", body: JSON.stringify({ first, second }) })`, ["first", "second"]],
     ["conditional spreads", `fetch(${url}, { method: "PUT", body: JSON.stringify({ ...(on ? { first: { model } } : {}), ...(two && { second: 1 }) }) })`, ["first", "second"]],
     ["method inside a spread", `fetch(${url}, { signal, ...(change && { method: "PUT", body: JSON.stringify({ first: change }) }) })`, ["first"]],
+    ["local object assigned below a callback", `const body = {}; const send = () => fetch(${url}, { method: "PUT", body: JSON.stringify(body) }); body.first = 1; send();`, ["first"]],
     ["both branches", `fetch(${url}, { method: "put", body: JSON.stringify(on ? { first: 1 } : { ...(two ? undefined : { second: 1 }) }) })`, ["first", "second"]],
     ["method inside a conditional", `fetch(${url}, { ...(attempt ? { method: "PUT", body: JSON.stringify({ first: 1, second: 2 }) } : { cache: "no-store" }) })`, ["first", "second"]],
     ["local object", `async () => { const body: Record<string, unknown> = {}; if (a) body.first ??= 1; body.second = 2; await targetFetch(capture, ${url}, { method: "PUT", body: JSON.stringify(body) }); }`, ["first", "second"]],
@@ -319,6 +320,7 @@ describe("the scanner reads or refuses each request shape", () => {
     ["variable behind &&", `fetch(${url}, { method: "PUT", body: JSON.stringify({ ...(extra && extra) }) })`, "cannot list the fields of ...extra"],
     ["variable behind ??", `fetch(${url}, { method: "PUT", body: JSON.stringify({ ...(extra ?? {}) }) })`, "cannot list the fields of ...extra"],
     ["local object replaced", `{ let body = {}; body = other; fetch(${url}, { method: "PUT", body: JSON.stringify(body) }); }`, "body passed on or replaced"],
+    ["local object changed below a callback", `const body = {}; const send = () => fetch(${url}, { method: "PUT", body: JSON.stringify(body) }); fill(body); send();`, "body passed on or replaced"],
     ["URL helper", 'fetch(apiUrl("/api/settings"), { method: "PUT", body: JSON.stringify({ first: 1 }) })', "goes through apiUrl"],
     ["URL object", `fetch(new URL(${url}), { method: "PUT", body: JSON.stringify({ first: 1 }) })`, "goes through URL"],
     ["request helper", `putJson(${url}, { first: 1 })`, "goes through putJson"],
@@ -347,6 +349,7 @@ describe("the scanner reads or refuses each request shape", () => {
     const act = `const act = body => fetch(${url}, { method: "PUT", body: JSON.stringify(body) });`;
     expect(read(`${act} act({ first: 1 }); act({ second: 1 });`, [calls], "a.ts")).toEqual({ fields: ["first", "second"], problems: [] });
     expect(read(`${act} act(other);`, [calls], "a.ts").problems.join()).toContain("cannot list the fields of argument of act: other");
+    expect(read(`${act} act({ first: 1 }); const alias = act; alias({ second: 1 });`, [calls], "a.ts").problems.join()).toContain("used without a direct call");
     expect(read("export const a = 1;", [calls], "a.ts").problems).toEqual(["a.ts: unused parameter entry body"]);
   });
 

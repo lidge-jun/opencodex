@@ -136,8 +136,11 @@ function enclosing(tokens: readonly Token[], at: number): number {
   return -1;
 }
 
-/** Read a local object from its declaration and the assignments before the request. */
-function localObject(tokens: readonly Token[], name: string, before: number, out: Reading): boolean {
+/**
+ * Read a local object from its declaration and every assignment in its scope. The scope is read to its
+ * end, because a request inside a callback runs after code that is written below it.
+ */
+function localObject(tokens: readonly Token[], name: string, before: number, argument: number, out: Reading): boolean {
   let declaration = -1;
   for (let i = before; i > 0; i--) {
     if (tokens[i].text === name && tokens[i + 1]?.kind === SyntaxKind.EqualsToken
@@ -152,9 +155,17 @@ function localObject(tokens: readonly Token[], name: string, before: number, out
   }
   const initial: Range = [declaration + 2, argumentEnd(tokens, declaration + 2)];
   readObject(tokens, initial, out);
-  for (let i = initial[1]; i < before; i++) {
-    if (tokens[i].text !== name || tokens[i - 1]?.kind === SyntaxKind.DotToken) continue;
+  let scopeEnd = initial[1];
+  for (let open = 0; scopeEnd < tokens.length; scopeEnd++) {
+    if (OPENERS.has(tokens[scopeEnd].kind)) open++;
+    else if (CLOSERS.has(tokens[scopeEnd].kind) && --open < 0) break;
+  }
+  for (let i = initial[1]; i < scopeEnd; i++) {
+    if (i === argument || tokens[i].text !== name || tokens[i - 1]?.kind === SyntaxKind.DotToken) continue;
     const next = tokens[i + 1]?.kind;
+    const previous = tokens[i - 1]?.kind;
+    // An object key such as `body:` only shares the name.
+    if (next === SyntaxKind.ColonToken && (previous === SyntaxKind.OpenBraceToken || previous === SyntaxKind.CommaToken)) continue;
     if (next === SyntaxKind.DotToken) {
       if (isAssignment(tokens[i + 3])) out.members.push({ name: tokens[i + 2].text, value: null });
     } else if (next === SyntaxKind.OpenBracketToken) out.dynamic.push(textOf(tokens, [i, closing(tokens, i + 1) + 1]));
@@ -203,11 +214,14 @@ function typeFields(tokens: readonly Token[], name: string): string[] | null {
   return names;
 }
 
-/** Read the first argument of every call to `name`. */
+/** Read the first argument of every call to `name`. Any other mention could be an alias, so it is reported. */
 function callArguments(tokens: readonly Token[], name: string, out: Reading): boolean {
   let calls = 0;
   for (let i = 0; i < tokens.length; i++) {
-    if (tokens[i].text !== name || tokens[i + 1]?.kind !== SyntaxKind.OpenParenToken || tokens[i - 1]?.kind === SyntaxKind.DotToken) continue;
+    if (tokens[i].kind !== SyntaxKind.Identifier || tokens[i].text !== name || tokens[i - 1]?.kind === SyntaxKind.DotToken) continue;
+    const before = tokens[i - 1]?.kind;
+    if (before === SyntaxKind.ConstKeyword || before === SyntaxKind.FunctionKeyword) continue;
+    if (tokens[i + 1]?.kind !== SyntaxKind.OpenParenToken) { out.dynamic.push(`${name}, which is used without a direct call`); continue; }
     calls++;
     readObject(tokens, [i + 2, argumentEnd(tokens, i + 2)], out, `argument of ${name}: `);
   }
@@ -262,7 +276,7 @@ export function scanWriteFields(
     const argument: Range = [value[0] + 4, argumentEnd(tokens, value[0] + 4)];
     const body: Reading = { members: [], dynamic: [] };
     const name = argument[1] === argument[0] + 1 ? tokens[argument[0]].text : null;
-    if (name === null || !localObject(tokens, name, open, body)) readObject(tokens, argument, body);
+    if (name === null || !localObject(tokens, name, open, argument[0], body)) readObject(tokens, argument, body);
     const fields = body.members.map(member => member.name);
     for (const expression of body.dynamic) {
       const entry = parameters.find(row => row.file === file && row.endpoint === key && row.expression === expression);

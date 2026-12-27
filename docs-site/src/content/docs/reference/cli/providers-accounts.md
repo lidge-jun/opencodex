@@ -816,7 +816,7 @@ A selection-order change applies from the next unbound request and never moves a
 ```
 
 Account subcommands require the proxy to be running and auto-resolve its recorded runtime port,
-except `import-orca`: preview is local-only, and `import-orca --apply` requires the proxy to be stopped.
+except `import-orca`: preview is local-only, and `import-orca --apply` requires the proxy to be stopped. `agy` commands manage local profiles and need no running proxy.
 Successful operations exit 0. Invalid usage, an unknown provider or account/key id, an unreachable
 proxy, or an API failure normally exits 1. For `reset-affinity`, HTTP 404 exits 4 and HTTP 409 exits 5; other API failures and unconfirmed results exit 1. Credential fields are displayed exactly as the management API
 returns them (including its masking); raw API keys and OAuth tokens are never returned. Display
