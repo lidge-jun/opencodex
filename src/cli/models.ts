@@ -37,7 +37,7 @@ import { projectLocalSyncResult, type LocalSyncResult } from "./local-sync-resul
 
 export interface ModelsCommandDeps extends RuntimeApiDeps { syncModels?: typeof syncModelsToCodex; }
 
-const ADD_USAGE = "Usage: ocx models add <provider> <modelId> [--display-name <name>] [--context-window <tokens>] [--modalities text,image,audio] [--reasoning-efforts <none,minimal,low,medium,high,xhigh,max,ultra>] [--default-reasoning-effort <level>] [--live] [--json]";
+const ADD_USAGE = "Usage: ocx models add <provider> <modelId> [--display-name <name>] [--context-window <tokens>] [--modalities text,image,audio] [--reasoning-efforts <level[,level...]|-> | --reasoning-efforts=] [--default-reasoning-effort <level>] [--live] [--json]";
 const REMOVE_USAGE = "Usage: ocx models remove <customId|provider/modelId> [--yes] [--live] [--json]";
 const LIST_CUSTOM_USAGE = "Usage: ocx models list-custom [--json]";
 const ALLOWED_MODALITIES = new Set(["text", "image", "audio"]);
@@ -52,6 +52,7 @@ function printJson(value: unknown): void {
 import { parseReasoningArgs } from "./models-custom-input";
 import { newReasoningLevelNotices } from "../server/new-reasoning-level";
 import { redactSecretArgs } from "./secret-args";
+import { cellWidth, padCell } from "./table-cells";
 export { parseReasoningArgs } from "./models-custom-input";
 
 interface ModelEntry {
@@ -413,7 +414,7 @@ function customModelCells(model: OcxCustomModel): string[] {
     model.displayName ?? "-",
     model.contextWindow ? `${Math.round(model.contextWindow / 1000)}k` : "-",
     model.inputModalities?.join(",") ?? "-",
-    model.reasoningEfforts?.join(",") ?? "-",
+    model.reasoningEfforts?.length === 0 ? "[]" : model.reasoningEfforts?.join(",") ?? "-",
     model.defaultReasoningEffort ?? "-",
   ];
 }
@@ -421,8 +422,8 @@ function customModelCells(model: OcxCustomModel): string[] {
 function printCustomModelGroup(provider: string, models: OcxCustomModel[]): void {
   const rows = models.map(model => customModelCells(model).map(terminalSafeText));
   const headers = ["ID", "MODEL", "DISPLAY NAME", "CONTEXT", "MODALITIES", "EFFORTS", "DEFAULT EFFORT"];
-  const widths = headers.map((header, column) => Math.max(header.length, ...rows.map(row => row[column].length)));
-  const line = (cells: string[]) => cells.map((cell, column) => cell.padEnd(widths[column])).join("  ");
+  const widths = headers.map((header, column) => Math.max(header.length, ...rows.map(row => cellWidth(row[column]))));
+  const line = (cells: string[]) => cells.map((cell, column) => padCell(cell, widths[column])).join("  ");
   console.log(`${terminalSafeText(provider)}:`);
   console.log(`  ${line(headers)}`);
   for (const row of rows) console.log(`  ${line(row)}`);

@@ -94,6 +94,27 @@ describe("JEV bounded decision state", () => {
     expect(state.step).toEqual({ type: "user_turn" });
   });
 
+  test("clips every text sample without splitting an emoji", () => {
+    const text = (shift: number, wrap: string) => `${wrap}${"x".repeat(shift)}${"😀".repeat(600)}`;
+    for (const wrap of ["", "<system-reminder>hidden</system-reminder>"]) {
+      for (const shift of [0, 1]) {
+        const state = buildJevState({
+          input: [
+            { role: "user", content: text(shift, wrap) + "y" },
+            { role: "assistant", content: [{ type: "output_text", text: text(shift, wrap) + "y" }] },
+            { type: "function_call", call_id: "c", name: text(shift, "").slice(0, 400), arguments: "{}" },
+            { type: "function_call_output", call_id: "c", output: text(shift, wrap) + "y" },
+          ],
+        }) as { task: string; previous_assistant: string; step: { last_tool_output_tail: string; tool_call: { name: string } } };
+        for (const sample of [state.task, state.previous_assistant, state.step.last_tool_output_tail, state.step.tool_call.name]) {
+          expect(sample).toContain("😀");
+          expect(sample.isWellFormed()).toBe(true);
+        }
+        expect(state.task).toContain("\n[...]\n");
+      }
+    }
+  });
+
   test("removes a protected envelope whose closing tag falls outside the bounded task sample", () => {
     const privateEnvelope = `<environment_context>PRIVATE_MACHINE_STATE${"x".repeat(250_000)}</environment_context>`;
     const state = buildJevState({ input: `${privateEnvelope}${"u".repeat(250_000)}` }) as {

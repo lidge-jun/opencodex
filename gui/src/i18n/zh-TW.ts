@@ -747,6 +747,7 @@ export const zhTW: Record<TKey, string> = {
   "dash.updateChecking": "正在檢查更新…",
   "dash.updateInstalled": "已安裝",
   "dash.updateLatest": "最新",
+  "dash.updateReleaseNotes": "版本說明",
   "dash.updateAvailable": "有可用更新",
   "dash.updateCurrent": "已是最新",
   "dash.updateCommand": "命令",

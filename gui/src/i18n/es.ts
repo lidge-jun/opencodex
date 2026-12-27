@@ -881,6 +881,7 @@ export const es = {
   "dash.updateChecking": "Comprobación de actualizaciones…",
   "dash.updateInstalled": "Instalado",
   "dash.updateLatest": "Más reciente",
+  "dash.updateReleaseNotes": "Notas de la versión",
   "dash.updateAvailable": "Actualización disponible",
   "dash.updateCurrent": "Hasta la fecha",
   "dash.updateCommand": "Comando",

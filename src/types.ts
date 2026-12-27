@@ -20,6 +20,7 @@ export {
   requiresToolCall,
   toolChoiceToolPredicate,
   declaresCodeModeExec,
+  codeModeGoalHelperBase,
   toolRestrictsCallers,
   NAMESPACED_BARE_ALIAS_EXCLUDED_NAMES,
 } from "./types/tools";

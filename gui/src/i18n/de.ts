@@ -869,6 +869,7 @@ export const de: Record<TKey, string> = {
   "dash.updateChecking": "Updates werden geprüft…",
   "dash.updateInstalled": "Installiert",
   "dash.updateLatest": "Neueste",
+  "dash.updateReleaseNotes": "Versionshinweise",
   "dash.updateAvailable": "Update verfügbar",
   "dash.updateCurrent": "Auf dem neuesten Stand",
   "dash.updateCommand": "Befehl",

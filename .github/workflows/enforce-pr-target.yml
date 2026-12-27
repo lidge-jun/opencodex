@@ -865,6 +865,62 @@ jobs:
               }),
             ];
 
+            // ci.yml does not run when only the target branch changes, so a green
+            // ci result can still be the merge with the previous base. A run
+            // created before that change does not count. A missing run does not
+            // fail the gate: the next commit's run has not been created yet.
+            try {
+              const timeline = await github.paginate(github.rest.issues.listEvents, {
+                owner, repo, issue_number: pull_number, per_page: 100,
+              });
+              const retargetedAt = timeline
+                .filter(event => event.event === "base_ref_changed" || event.event === "automatic_base_change_succeeded")
+                .map(event => Date.parse(event.created_at ?? ""))
+                .filter(time => Number.isFinite(time));
+              if (retargetedAt.length > 0) {
+                const listed = await github.rest.actions.listWorkflowRuns({
+                  owner, repo, workflow_id: "ci.yml", event: "pull_request",
+                  head_sha: pr.head.sha, per_page: 100,
+                });
+                const numberOf = run => / pr=(\d+)$/.exec(run.display_title ?? "")?.[1];
+                const branchRuns = (listed.data?.workflow_runs ?? []).filter(
+                  run => run.head_branch === pr.head.ref
+                );
+                const numberedRuns = branchRuns.filter(
+                  run => numberOf(run) === String(pull_number)
+                );
+                const headRepoId = pr.head?.repo?.id;
+                const unnumberedCandidates = headRepoId == null
+                  ? []
+                  : branchRuns.filter(
+                      run =>
+                        numberOf(run) === undefined &&
+                        run.head_repository?.id === headRepoId
+                    );
+                let unnumberedRuns = [];
+                if (unnumberedCandidates.length > 0 && pr.head?.label) {
+                  const openHeadPulls = await github.paginate(github.rest.pulls.list, {
+                    owner, repo, state: "open", head: pr.head.label, per_page: 100,
+                  });
+                  if (
+                    openHeadPulls.length === 1 &&
+                    openHeadPulls[0]?.number === pull_number
+                  ) {
+                    unnumberedRuns = unnumberedCandidates;
+                  }
+                }
+                const runs = [...numberedRuns, ...unnumberedRuns];
+                const newest = runs.sort((left, right) => Number(right.id) - Number(left.id))[0];
+                const created = Date.parse(newest?.created_at ?? "");
+                if (newest && retargetedAt.some(time => !(time < created))) {
+                  failures.push({ code: "stale_ci_base" });
+                }
+              }
+            } catch (error) {
+              core.warning("Could not compare the CI run with the target branch: " + error.message);
+              failures.push({ code: "ci_freshness_unverified" });
+            }
+
             // A maintainer issue comment saying the change does not touch
             // the GUI waives the screenshot gate. The flag is what tells the
             // author the screenshot is not required, even though the failure
@@ -1244,6 +1300,16 @@ jobs:
                   `Retarget this PR to ${inlineCode(DEFAULT_BASE)} — all contributions go to ${inlineCode(DEFAULT_BASE)}.`
                 );
               }
+              if (failures.some(failure => failure.code === "stale_ci_base")) {
+                actions.push(
+                  `Push a commit so CI runs against ${inlineCode(pr.base.ref)}.`
+                );
+              }
+              if (failures.some(failure => failure.code === "ci_freshness_unverified")) {
+                actions.push(
+                  "Re-run this check once GitHub responds so CI freshness against the target branch can be verified."
+                );
+              }
               if (failures.some(failure => failure.code === "bad_description")) {
                 actions.push(
                   "Add a real **Summary** and **Test plan** to the PR description."
@@ -1371,6 +1437,12 @@ jobs:
                   .map(failure => {
                     if (failure.code === "wrong_base") {
                       return `wrong target branch (${pr.base.ref}); retarget to ${inlineCode(DEFAULT_BASE)}.`;
+                    }
+                    if (failure.code === "stale_ci_base") {
+                      return "CI still describes the previous target branch; push a commit.";
+                    }
+                    if (failure.code === "ci_freshness_unverified") {
+                      return "could not verify whether CI postdates the target branch; re-run this check.";
                     }
                     if (failure.code === "bad_description") {
                       return `PR description needs work (${failure.reason}).`;
