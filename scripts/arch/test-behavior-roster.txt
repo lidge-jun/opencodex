@@ -32688,30 +32688,38 @@
 4	`an abort during ${method} leaves no child and no workspace`
 # codex-app-server dynamic tools
 1	a changed conversation prefix cannot masquerade as replayed history without an echoed call
+1	a consumed image result is native image history on the next user turn
+1	a consumed result immediately followed by a new user message starts a fresh turn
+1	a delayed image preflight cannot claim a promoted batch after a racing text resume
 1	a delayed pipe failure cannot promote a queued call or commit a success heartbeat
 1	a failed result write closes the claim with 502 and cannot be replayed
 1	a new message following current results cannot start another child
 1	a non-retrying error terminates only its own turn during streaming or parking
 1	a resumed turn keeps a second call when completion shares its stdout chunk
 1	a terminal in the same stdout chunk waits for the surfaced batch and delivery
+1	a text-only model refuses a result image before claim and accepts a corrected batch
 1	a transport failure retires a parked workspace and rejects a later claim
 1	admits an owned function catalog and refuses missing or revoked ownership
 1	admits reentrant stdout while claiming, then routes active stdout to the next response
 1	all JSON argument shapes honor the serialized UTF-8 size limit
+1	an aborted delivery frees its reservation without losing a promoted batch
 1	an early completion cannot settle an unrelated or unidentified dynamic turn
 1	bounds late calls at 32 and closes on overflow
 1	cancellation before body delivery interrupts instead of parking, even after producer EOF
 1	checks every call before admission, keeps RPC ids private and rejects reserved declarations
+1	concurrent deliveries reserve the last slot before either client can see a call
 1	conversation input between the echoed call and its result cannot consume the batch
 1	disconnect during initial emission or after claim interrupts and closes custody
 1	early, mismatched, undeclared and duplicate calls receive failed contentItems replies
 1	exact batch and D8 binding survive mismatches and allow just one racing claim
 1	global cap refuses a seventeenth park without eviction and shutdown awaits all reaps
 1	late calls during translation stay private until the delivered batch is claimed
+1	live custody refuses a non-trailing pending result even without a later assistant
 1	missing turn ids cannot contribute text, reasoning, completed items or usage
 1	only delivered batches use park capacity and simultaneous delivery overflow interrupts the last turn
 1	owner revocation interrupts a parked turn and a claimed turn without another request
 1	promotes queued calls before buffered completion and reparks for a second resume
+1	replaying a consumed image with a promoted reply sends only the new result
 1	requires explicit CLI isolation before turn/start, including on an older CLI
 1	restarts the 150 second timer after promotion and ignores the old response signal
 1	retains text and reasoning across delivery and parking through promotion and terminal

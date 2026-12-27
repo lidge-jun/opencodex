@@ -15,8 +15,12 @@ import {
   type CodexUserInput,
 } from "./protocol";
 import { CODEX_INPUT_REFUSALS, codexTurnRawMediaRefusal } from "./raw-media";
-import { dynamicToolsFor, type DynamicTools } from "./dynamic-tools";
-import { nativeImage, nativeAudio, refuseInput, MAX_CODEX_IMAGES, MAX_CODEX_TOTAL_MEDIA_BYTES, type NativeMedia } from "./media";
+import { parkedTurns } from "./parked-turn";
+import { dynamicToolsFor, isCodexCallId, MIXED_INPUT_REFUSAL, type DynamicTools } from "./dynamic-tools";
+import {
+  CodexAppServerInputError, modelModalityRefusal, nativeImage, nativeAudio, refuseInput,
+  MAX_CODEX_IMAGES, MAX_CODEX_TOTAL_MEDIA_BYTES, type NativeMedia,
+} from "./media";
 export {
   CodexAppServerInputError, MAX_CODEX_AUDIO_BYTES, MAX_CODEX_IMAGE_BYTES, MAX_CODEX_IMAGES,
   MAX_CODEX_TOTAL_MEDIA_BYTES, type CodexInputRefusalCode,
@@ -48,12 +52,12 @@ export interface CodexTurnPlan {
 export const CODEX_FRAME_REFUSAL = "The Codex (App Server) turn is too large: the encoded request exceeds the 8 MiB message limit. "
   + "Send smaller attachments, less text, or a smaller output schema.";
 
-function contentSegments(content: string | readonly OcxContentPart[], user: boolean): Segment[] {
+function contentSegments(content: string | readonly OcxContentPart[], user: boolean, allowImage = user): Segment[] {
   if (typeof content === "string") return [content];
   if (!Array.isArray(content)) return [];
   return (content as readonly OcxContentPart[]).map((part): Segment => {
     if (part.type === "text") return part.text;
-    if (part.type === "image") return user ? nativeImage(part.imageUrl, part.detail) : refuseInput(CODEX_INPUT_REFUSALS.imageRole);
+    if (part.type === "image") return allowImage ? nativeImage(part.imageUrl, part.detail) : refuseInput(CODEX_INPUT_REFUSALS.imageRole);
     if (part.type === "audio") return user ? nativeAudio(part.data, part.format) : refuseInput(CODEX_INPUT_REFUSALS.audioRole);
     return refuseInput(CODEX_INPUT_REFUSALS.otherPart);
   });
@@ -72,7 +76,7 @@ function messageSegments(message: OcxMessage): Segment[] {
   if (message.role === "toolResult") {
     return [
       `[tool result ${message.toolName}${message.isError ? " (error)" : ""}]\n`,
-      ...contentSegments(message.content, false),
+      ...contentSegments(message.content, false, isCodexCallId(message.toolCallId)),
     ];
   }
   return contentSegments(message.content, message.role === "user");
@@ -204,7 +208,8 @@ function turnOptions(options: OcxParsedRequest["options"]): CodexTurnOptions {
  */
 export function modelMediaRefusal(plan: CodexTurnPlan, modalities: readonly string[] | undefined): string | undefined {
   for (const kind of plan.mediaKinds) {
-    if (modalities ? !modalities.includes(kind) : kind === "audio") return CODEX_INPUT_REFUSALS[`${kind}Model`];
+    const refusal = modelModalityRefusal(kind, modalities);
+    if (refusal) return refusal;
   }
   return undefined;
 }
@@ -220,8 +225,19 @@ const PRE_SPAWN_REQUEST_ID = 9;
 /** Build and check the whole turn. Throws `CodexAppServerInputError` before anything is spawned. */
 export function buildCodexTurnPlan(parsed: OcxParsedRequest): CodexTurnPlan {
   const tools = dynamicToolsFor(parsed);
-  // The parser drops blocks it has no branch for, so the original body is checked as well.
-  const raw = codexTurnRawMediaRefusal(parsed._rawBody, tools?.results);
+  // Check custody before raw media validation, so a pending result with an image also
+  // gets the mixed-input refusal on both HTTP preflight and direct adapter dispatch.
+  const resultIds = new Set<string>();
+  for (const message of parsed.context.messages) {
+    if (message.role !== "toolResult" || !isCodexCallId(message.toolCallId)) continue;
+    if (!tools?.results.has(message.toolCallId) && parkedTurns.hasOutstanding(message.toolCallId)) {
+      throw new CodexAppServerInputError("unsupported_capability", MIXED_INPUT_REFUSAL);
+    }
+    resultIds.add(message.toolCallId);
+  }
+  // Both current and historical function outputs can contain inline images. Only current
+  // results are written to RPCs. Fresh turns validate and budget history as native input.
+  const raw = codexTurnRawMediaRefusal(parsed._rawBody, resultIds);
   if (raw) refuseInput(raw);
 
   // Results return over the open RPCs. They must never become a new prompt.

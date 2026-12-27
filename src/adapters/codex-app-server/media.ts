@@ -8,6 +8,12 @@ export const MAX_CODEX_AUDIO_BYTES = 4 * 1024 * 1024;
 export const MAX_CODEX_TOTAL_MEDIA_BYTES = 5 * 1024 * 1024;
 export const MAX_CODEX_IMAGES = 16;
 
+/** An unlisted model follows the CLI default. A listed model must declare the modality. */
+export function modelModalityRefusal(kind: "image" | "audio", modalities: readonly string[] | undefined): string | undefined {
+  if (modalities ? !modalities.includes(kind) : kind === "audio") return CODEX_INPUT_REFUSALS[`${kind}Model`];
+  return undefined;
+}
+
 export type CodexInputRefusalCode = "unsupported_input_modality" | "unsupported_capability";
 
 /** A request this provider cannot represent. The adapter answers it as a non-retryable 400. */

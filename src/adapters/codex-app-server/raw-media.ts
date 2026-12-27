@@ -84,7 +84,7 @@ function contentRefusal(content: unknown, user: boolean, format: MediaFormat): s
 }
 
 /** A refusal for a Chat (`messages`) or Responses (`input`) body, or `undefined` when nothing is lost. */
-export function codexTurnRawMediaRefusal(body: unknown, results?: ReadonlyMap<string, unknown>): string | undefined {
+export function codexTurnRawMediaRefusal(body: unknown, resultIds?: ReadonlySet<string>): string | undefined {
   if (!isRec(body)) return undefined;
   if (Array.isArray(body.messages)) {
     for (const message of body.messages) {
@@ -98,7 +98,7 @@ export function codexTurnRawMediaRefusal(body: unknown, results?: ReadonlyMap<st
       if (!isRec(item)) continue;
       // An `agent_message` reaches the model as a user turn. A bare block has no role to carry it.
       const user = item.role === "user" || item.type === "agent_message";
-      const result = item.type === "function_call_output" && typeof item.call_id === "string" && results?.has(item.call_id);
+      const result = item.type === "function_call_output" && typeof item.call_id === "string" && resultIds?.has(item.call_id);
       if (result && typeof item.output !== "string" && !Array.isArray(item.output)) return CODEX_INPUT_REFUSALS.otherPart;
       if (result && Array.isArray(item.output)) {
         for (const part of item.output) {

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
+import { dynamicToolsFor, MIXED_INPUT_REFUSAL } from "../../src/adapters/codex-app-server/dynamic-tools";
 import { buildCodexTurnPlan } from "../../src/adapters/codex-app-server/input";
 import type { OcxParsedRequest } from "../../src/types";
 import { EventEmitter } from "node:events";
@@ -72,6 +73,7 @@ function peer(initial: unknown[] = [call(1)], isolation: unknown = true, beforeS
   const frames: Array<{ id: number; method?: string; params?: any; result?: any }> = [];
   const send = (...values: unknown[]) => stdout.write(values.map(value => JSON.stringify(value) + "\n").join(""));
   let spawns = 0;
+  let modelList: (id: number) => void = id => send({ id, result: { data: [] } });
   let onResult: (id: number) => void = () => {};
   stdin.on("data", line => {
     const frame = JSON.parse(line.toString());
@@ -79,6 +81,7 @@ function peer(initial: unknown[] = [call(1)], isolation: unknown = true, beforeS
     const { id, method } = frame;
     if (!method) return onResult(id);
     if (method === "initialized") return;
+    if (method === "model/list") return modelList(id);
     if (method === "turn/start") return send(...beforeStart, { id, result: { turn: { id: "turn" } } }, ...initial);
     if (method === "thread/start" && isolation === "reject") return send({ id, error: { code: -32602 } });
     const result = method === "thread/start"
@@ -107,6 +110,7 @@ function peer(initial: unknown[] = [call(1)], isolation: unknown = true, beforeS
     frames, send, run, stdin, removed: removed.promise, spawns: () => spawns,
     results: () => frames.filter(frame => !frame.method),
     interrupts: () => frames.filter(frame => frame.method === "turn/interrupt"),
+    catalog: (fn: typeof modelList) => { modelList = fn; },
     reply: (fn: typeof onResult) => { onResult = fn; },
   };
 }
@@ -205,6 +209,73 @@ describe("codex-app-server dynamic tools", () => {
     const history = responses([invocation, result, { role: "assistant", content: "finished" }, user]);
     expect(await next.run(history)).toEqual([{ type: "done" }]);
     expect(next.spawns()).toBe(1);
+  });
+
+  test("a consumed result immediately followed by a new user message starts a fresh turn", async () => {
+    const child = peer();
+    const id = idsOf(await child.run())[0]!;
+    const { invocation, result, user } = continuation(id);
+    child.send(terminal());
+    expect(await child.run(responses([invocation, result]))).toEqual([{ type: "done" }]);
+    const next = peer([terminal()]);
+    const history = responses([{ role: "user", content: "look up" }, invocation, result, user]);
+    expect(await next.run(history)).toEqual([{ type: "done" }]);
+    expect(next.spawns()).toBe(1);
+    const input = next.frames.find(frame => frame.method === "turn/start")!.params.input;
+    expect(input[0].text).toContain("found");
+    expect(input[0].text).toContain(user.content);
+  });
+
+  test("a consumed image result is native image history on the next user turn", async () => {
+    const child = peer();
+    const id = idsOf(await child.run())[0]!;
+    const { invocation, result, user } = continuation(id);
+    const output = { ...result, output: [{ type: "input_image", image_url: png }] };
+    child.send(terminal());
+    expect(await child.run(responses([invocation, output]))).toEqual([{ type: "done" }]);
+
+    const history = responses([invocation, output, user]);
+    const next = peer([terminal()]);
+    expect(await next.run(history)).toEqual([{ type: "done" }]);
+    expect(next.frames.find(frame => frame.method === "turn/start")!.params.input).toMatchObject([
+      { type: "text" }, { type: "image", url: png }, { type: "text" },
+    ]);
+    const textOnly = peer([terminal()]);
+    textOnly.catalog(id => textOnly.send({ id, result: {
+      data: [{ id: "gpt-5.4", model: "gpt-5.4", inputModalities: ["text"] }],
+    } }));
+    expect(await textOnly.run(history)).toMatchObject([{ type: "error", status: 400, code: "unsupported_input_modality" }]);
+    expect(textOnly.frames.some(frame => frame.method === "turn/start")).toBe(false);
+    const invalid = responses([invocation, { ...result, output: [{ type: "input_image", image_url: "file:///photo" }] }, user]);
+    expect(() => buildCodexTurnPlan(invalid)).toThrow();
+  });
+
+  test("replaying a consumed image with a promoted reply sends only the new result", async () => {
+    const child = peer();
+    const first = continuation(idsOf(await child.run())[0]!);
+    const image = { ...first.result, output: [{ type: "input_image", image_url: png }] };
+    child.send(call(2), terminal());
+    const next = continuation(idsOf(await child.run(responses([first.invocation, image])))[0]!);
+    const replay = responses([first.invocation, image, next.invocation, next.result]);
+    expect(await child.run(replay)).toEqual([{ type: "done" }]);
+    expect(child.results().map(frame => frame.id)).toEqual([1, 2]);
+    expect(child.results()[1]!.result.contentItems).toEqual([{ type: "inputText", text: "found" }]);
+    expect(child.frames.filter(frame => frame.method === "model/list")).toHaveLength(1);
+  });
+
+  test("live custody refuses a non-trailing pending result even without a later assistant", async () => {
+    const child = peer();
+    const id = idsOf(await child.run())[0]!;
+    const { invocation, result, user } = continuation(id);
+    const mixed = responses([invocation, result, user]);
+    // The shape alone cannot tell whether this result has already been claimed.
+    expect(dynamicToolsFor(mixed)?.results.size).toBe(0);
+    const next = peer([terminal()]);
+    expect(await next.run(mixed)).toMatchObject([{ type: "error", status: 400, message: MIXED_INPUT_REFUSAL }]);
+    expect(next.spawns()).toBe(0);
+    expect(child.results()).toHaveLength(0);
+    child.send(terminal());
+    expect(await child.run(responses([invocation, result]))).toEqual([{ type: "done" }]);
   });
 
   test("conversation input between the echoed call and its result cannot consume the batch", async () => {
@@ -336,6 +407,46 @@ describe("codex-app-server dynamic tools", () => {
     const pending = child.run(request(lifetime, next));
     child.send({ method: "item/agentMessage/delta", params: { threadId: "thread", turnId: "turn", delta: "ok" } }, terminal());
     expect(await pending).toEqual([{ type: "text_delta", text: "ok" }, { type: "done" }]);
+  });
+
+  test("a text-only model refuses a result image before claim and accepts a corrected batch", async () => {
+    const child = peer([call(1), call(2)]);
+    const ids = idsOf(await child.run());
+    child.catalog(id => child.send({ id, result: {
+      data: [{ id: "gpt-5.4", model: "gpt-5.4", inputModalities: ["text"] }],
+    } }));
+    const parsed = request(lifetime, ids);
+    const result = parsed.context.messages.at(-1)!;
+    if (result.role !== "toolResult") throw new Error("missing result");
+    result.content = [{ type: "image", imageUrl: png }];
+    child.send(terminal());
+    expect(await child.run(parsed)).toMatchObject([{ type: "error", code: "unsupported_input_modality", status: 400 }]);
+    expect(child.results()).toHaveLength(0);
+    expect(child.interrupts()).toHaveLength(0);
+    expect(await child.run(request(lifetime, ids))).toEqual([{ type: "done" }]);
+    expect(child.results().map(frame => frame.id)).toEqual([1, 2]);
+    expect(child.frames.filter(frame => frame.method === "model/list")).toHaveLength(1);
+  });
+
+  test("a delayed image preflight cannot claim a promoted batch after a racing text resume", async () => {
+    const child = peer();
+    const ids = idsOf(await child.run());
+    const parsed = request(lifetime, ids);
+    const result = parsed.context.messages.at(-1)!;
+    if (result.role !== "toolResult") throw new Error("missing result");
+    result.content = [{ type: "image", imageUrl: png }];
+    let lookup: number | undefined;
+    child.catalog(id => { lookup = id; });
+    child.send(call(2), terminal());
+    const slow = child.run(parsed);
+    expect(lookup).toBeDefined();
+    const promoted = idsOf(await child.run(request(lifetime, ids)));
+    expect(promoted).toHaveLength(1);
+    child.send({ id: lookup, result: { data: [] } });
+    refused(await slow);
+    expect(child.results().map(frame => frame.id)).toEqual([1]);
+    expect(await child.run(request(lifetime, promoted))).toEqual([{ type: "done" }]);
+    expect(child.results().map(frame => frame.id)).toEqual([1, 2]);
   });
 
   test("validates inline images before consuming a claim and sends exact contentItems to the original RPC", async () => {
@@ -504,17 +615,43 @@ describe("codex-app-server dynamic tools", () => {
     expect(await pending).toEqual([{ type: "done" }]);
   });
 
-  test("only delivered batches use park capacity and simultaneous delivery overflow interrupts the last turn", async () => {
-    const children = Array.from({ length: 17 }, () => peer());
-    const receipts: ((ok: boolean) => void)[] = [];
-    for (const child of children) {
-      const events = await child.run(undefined, { onToolResponse: (_ids, finish) => { receipts.push(finish); } });
-      expect(idsOf(events)).toHaveLength(1);
-    }
-    expect(receipts).toHaveLength(17);
-    for (const receipt of receipts) receipt(true);
-    expect(children.slice(0, 16).every(child => child.interrupts().length === 0)).toBe(true);
-    expect(children[16]!.interrupts()).toHaveLength(1);
+  test("concurrent deliveries reserve the last slot before either client can see a call", async () => {
+    const parked = Array.from({ length: 15 }, () => peer());
+    await Promise.all(parked.map(child => child.run()));
+    const contenders = [peer(), peer()];
+    const receipts = new Map<number, (ok: boolean) => void>();
+    const events = await Promise.all(contenders.map((child, index) => child.run(undefined, {
+      onToolResponse: (_, finish) => { receipts.set(index, finish); },
+    })));
+    expect(events.flatMap(idsOf)).toHaveLength(1);
+    expect(receipts.size).toBe(1);
+    const [winner, deliver] = [...receipts][0]!;
+    expect(events[1 - winner]).toMatchObject([{ type: "error", status: 502 }]);
+    expect(contenders[1 - winner]!.interrupts()).toHaveLength(1);
+    const child = contenders[winner]!;
+    const claim = request(lifetime, idsOf(events[winner]!));
+    refused(await child.run(claim));
+    deliver(true);
+    expect(child.interrupts()).toHaveLength(0);
+    child.send(terminal());
+    expect(await child.run(claim)).toEqual([{ type: "done" }]);
+    expect(child.results()).toHaveLength(1);
+    expect(idsOf(await peer().run())).toHaveLength(1);
+  });
+
+  test("an aborted delivery frees its reservation without losing a promoted batch", async () => {
+    const parked = Array.from({ length: 15 }, () => peer());
+    await Promise.all(parked.map(child => child.run()));
+    const child = peer();
+    const ids = idsOf(await child.run());
+    child.send(call(2));
+    let finish!: (ok: boolean) => void;
+    const next = await child.run(request(lifetime, ids), { onToolResponse: (_, done) => { finish = done; } });
+    expect(idsOf(next)).toHaveLength(1);
+    expect(await peer().run()).toMatchObject([{ type: "error", status: 502 }]);
+    finish(false);
+    expect(child.interrupts()).toHaveLength(1);
+    expect(idsOf(await peer().run())).toHaveLength(1);
   });
 
   test("all JSON argument shapes honor the serialized UTF-8 size limit", async () => {
@@ -589,9 +726,15 @@ createInterface({ input: process.stdin }).on("line", line => {
   if (method === "initialize" || method === "turn/interrupt") send({ id, result: {} });
   if (method === "config/read") send({ id, result: { config: {} } });
   if (method === "skills/list") send({ id, result: { data: [] } });
+  if (method === "model/list") send({ id, result: { data: [{ id: "gpt-5.4", model: "gpt-5.4", inputModalities: ["image"] }] } });
   if (method === "thread/start") send({ id, result: { thread: { id: "thread" }, isolatedDynamicTools: params.isolatedDynamicTools } });
   if (method === "turn/start") {
     send({ id, result: { turn: { id: "turn" } } });
+    if (params.input.some(part => part.type === "image" && part.url === ${JSON.stringify(png)})) {
+      send({ method: "item/agentMessage/delta", params: { threadId: "thread", turnId: "turn", delta: "replayed image" } });
+      send(${JSON.stringify(terminal())});
+      return;
+    }
     send(${JSON.stringify(call(101))});
   }
   if (id === 101 && result?.contentItems?.[0]?.imageUrl === ${JSON.stringify(png)}) {
@@ -642,6 +785,12 @@ createInterface({ input: process.stdin }).on("line", line => {
         expect(resumed.status).toBe(200);
         expect(existsSync(cwd)).toBe(false);
         expect(() => process.kill(pid, 0)).toThrow();
+        const fresh = await post([...input, followUp], stream);
+        expect(await fresh.text()).toContain("replayed image");
+        expect(fresh.status).toBe(200);
+        const replacement = JSON.parse(readFileSync(marker, "utf8"));
+        expect(replacement.pid).not.toBe(pid);
+        expect(existsSync(replacement.cwd)).toBe(false);
       }
     } finally {
       await server.stop(true);

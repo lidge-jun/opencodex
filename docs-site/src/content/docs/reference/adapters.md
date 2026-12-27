@@ -103,7 +103,7 @@ service tier, and hidden reasoning summaries are forwarded for the turn.
 
 These requests return HTTP 400 before the CLI starts:
 
-- `unsupported_input_modality` for remote or file-backed images, attachments outside user messages or a pending function result,
+- `unsupported_input_modality` for remote or file-backed images, attachments outside user messages or Codex function results,
   documents, video, local file paths, and requests over a size limit.
 - `unsupported_capability` for tools without a resumable caller identity or for unsupported declarations
   such as hosted tools. Compaction and `tool_choice: "none"` omit tools.
@@ -130,8 +130,13 @@ Keep the same manually selected profile, model, instructions and tool definition
 
 Return every call ID in the batch exactly once within 150 seconds. Responses clients send
 `function_call_output` with text or inline `input_image` data URLs under the image limits above.
+If the model lacks image support, OpenCodex returns HTTP 400 `unsupported_input_modality`.
+You can still return the batch with text results before the original deadline.
+
 Send new instructions in a separate turn after the tool exchange finishes. Mixing new messages
 with pending results returns HTTP 400 and leaves the batch available for a corrected request.
+Once a result has been accepted, the next user message can follow it directly in the history.
+Replayed function images count toward the attachment limits on a new turn.
 If another batch arrives, return its results in the next request. A partial or mismatched batch
 leaves the original calls pending until expiry. Disconnecting during delivery or resume, revoking
 the key or closing the WebSocket ends the turn.

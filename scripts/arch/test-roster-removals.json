@@ -1,6 +1,11 @@
 {
   "removals": [
     {
+      "name": "codex-app-server dynamic tools > only delivered batches use park capacity and simultaneous delivery overflow interrupts the last turn",
+      "reason": "PR #10388 reserves capacity before surfacing a call so delivery cannot orphan a client-visible batch.",
+      "replacedBy": "codex-app-server dynamic tools > concurrent deliveries reserve the last slot before either client can see a call"
+    },
+    {
       "name": "#1942 transactional update > boot probe reaps stale backups when live is healthy",
       "reason": "renamed in #10353: the boot probe no longer deletes the backup of a complete tree, because the new version has not started yet",
       "replacedBy": "#1942 transactional update > boot probe keeps the backup of a complete live tree, which has not started yet"

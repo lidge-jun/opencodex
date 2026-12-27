@@ -66,7 +66,7 @@ refusal uses fixed wording that names no path, URL or payload.
   history from the newest back. History leaves as whole messages. An oversized current message is cut
   on a character boundary and keeps its media. History that is left out is still validated.
 - Refused with 400 `unsupported_input_modality`: SVG and mismatched image types, remote or
-  file-backed images, media outside user messages or an active tool reply, tool-output audio, local paths, skills,
+  file-backed images, media outside user messages or Codex function results, tool-output audio, local paths, skills,
   mentions, video and documents. `src/adapters/codex-app-server/raw-media.ts` reads the original Chat
   or Responses body, because the parsers drop some of these blocks before the adapter sees them.
 - The CLI accepts media its model cannot read and replaces it with a text note. A turn with media
@@ -118,9 +118,10 @@ and absent or false isolation confirmation produce 400 `unsupported_capability`.
 `src/adapters/codex-app-server/parked-turn.ts` serializes events for each accepted turn. A request
 must match the thread and turn, carry a nonempty call id, name a declared non-reserved function and
 have at most 256 KiB of JSON arguments. The client sees only `ocx_cas_` plus 16 random bytes in hex.
-The store counts only delivered batches toward its global limit of 16 parked turns.
+The store reserves one of 16 slots before the first call reaches a client. A promoted batch inherits
+that slot through delivery. Aborting, closing or continuing without another batch releases the slot.
 `src/server/responses/codex-tool-delivery.ts` checks the translated call ids and confirms normal body
-EOF before the 150-second park begins. Cancellation before delivery interrupts the turn.
+EOF before the batch becomes claimable and the 150-second park begins. Cancellation before delivery interrupts the turn.
 
 Only the exact set of outstanding results can claim a parked turn once. A continuation can omit
 history or replay the original user and developer messages. Mixing new messages with current
@@ -128,8 +129,16 @@ results returns 400 without claiming the batch or starting another child. An ord
 waits for outstanding calls even if it shares their stdout chunk. A transport failure immediately
 retires the turn and releases its slot. Declined calls return empty `contentItems` and `success: false`.
 
-The original RPCs receive
-`inputText` and validated inline `inputImage` parts. Each write must finish before the resume commits. Up to 32 late calls wait separately and take
+A consumed result can precede a new user message without an intervening assistant reply. The store
+identifies outstanding results by call ID. A fresh turn validates replayed Codex function images
+as native image input under the usual type, size, count and model limits. A resume sends only
+the current results to the child. For an image result the parked child reads `model/list`
+before claim, using the same modality rules as initial input. The park deadline stays active and the
+dispatcher checks ownership and the batch again after lookup. An unsupported image returns 400
+`unsupported_input_modality` without consuming the batch.
+
+The original RPCs receive `inputText` and validated inline `inputImage` parts. Each write must
+finish before the resume commits. Up to 32 late calls wait separately and take
 priority over a buffered terminal. Text and reasoning retain their order relative to those calls,
 bounded to 1,024 events and 1,048,576 code units. Each promoted batch goes through delivery and parking again.
 Otherwise the resume streams the remaining output. A failed write, overflow, timeout, cancellation

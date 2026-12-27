@@ -13,7 +13,6 @@ import {
   type CodexAppServerFailureCode, type ErrorEvent,
 } from "./turn-output";
 
-import { MIXED_INPUT_REFUSAL } from "./dynamic-tools";
 import { CodexTurn, parkedTurns } from "./parked-turn";
 import { SendBudgetExhaustedError } from "../../lib/upstream-retry";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../types";
@@ -178,13 +177,6 @@ export function createCodexAppServerAdapter(
         return;
       }
 
-      // A live RPC never becomes history just because more messages followed its result.
-      const results = plan.tools?.results;
-      if (parsed.context.messages.some(message => message.role === "toolResult"
-        && !results?.has(message.toolCallId) && parkedTurns.hasOutstanding(message.toolCallId))) {
-        emit(invalidRequest("unsupported_capability", MIXED_INPUT_REFUSAL));
-        return;
-      }
       if (plan.tools?.results.size) {
         return parkedTurns.resume(plan.tools, profile.name, incoming, emit);
       }

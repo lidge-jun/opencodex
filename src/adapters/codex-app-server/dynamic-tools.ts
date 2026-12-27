@@ -46,13 +46,18 @@ function unsupported(): never {
   throw new CodexAppServerInputError("unsupported_capability", CODEX_TOOLS_REFUSAL);
 }
 
+/** Identifies the wire format only. Custody and authority are checked by the parked turn. */
+export function isCodexCallId(id: unknown): id is string {
+  return typeof id === "string" && /^ocx_cas_[a-f0-9]{32}$/.test(id);
+}
+
 function resultsFor(messages: OcxToolResultMessage[]): DynamicTools["results"] {
   const results: DynamicTools["results"] = new Map();
   let images = 0;
   let bytes = 0;
   for (const message of messages) {
     const id = message.toolCallId;
-    if (typeof id !== "string" || !/^ocx_cas_[a-f0-9]{32}$/.test(id) || results.has(id) || message.containsEncryptedContent) unsupported();
+    if (!isCodexCallId(id) || results.has(id) || message.containsEncryptedContent) unsupported();
     const parts = typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;
     const contentItems = parts.map((part): ContentItem => {
       if (part.type === "text") return { type: "inputText", text: part.text };
@@ -79,20 +84,18 @@ function currentResults(parsed: OcxParsedRequest): OcxToolResultMessage[] {
   while (first > start && messages[first - 1]!.role === "toolResult") first--;
   const tail = messages.slice(first) as OcxToolResultMessage[];
   const ids = new Set(tail.map(result => result.toolCallId));
-  // A later assistant response separates historical tool outputs from the current turn.
+  // The store distinguishes consumed history from live calls, even without an assistant reply.
   // Newly supplied text on either side of the result cannot be sent over the original RPC.
   let laterConversation = false;
-  let laterAssistant = false;
   for (let i = first - 1; i >= start; i--) {
     const message = messages[i]!;
     if (message.role === "assistant") {
       const answers = message.content.some(part => part.type === "toolCall" && ids.has(part.id));
       if (answers && laterConversation) mixedInput();
       if (!answers) laterConversation = true;
-      laterAssistant = true;
     } else if (message.role === "toolResult") {
       if (typeof message.toolCallId === "string" && message.toolCallId.startsWith("ocx_cas_")
-        && (!laterAssistant || ids.has(message.toolCallId))) mixedInput();
+        && ids.has(message.toolCallId)) mixedInput();
     } else {
       laterConversation = true;
     }

@@ -4,6 +4,7 @@ import type { IncomingMeta } from "../base";
 import { retainedEventCodeUnits } from "../run-turn-queue";
 import type { CodexAppServerClient } from "./client";
 import { admitToolCall, externalCallId, type DynamicTools, type PendingRpcCall } from "./dynamic-tools";
+import { modelModalityRefusal } from "./media";
 import { buildServerRequestDeclineFrame, MAX_APP_SERVER_FRAME_BYTES, type RpcId } from "./protocol";
 import {
   codexAppServerFailure, invalidRequest, MAX_HELD_OUTPUT_CODE_UNITS, MAX_HELD_OUTPUT_EVENTS, type createTurnOutput,
@@ -27,12 +28,19 @@ type Sink = {
   detach?: () => void;
   sealed?: boolean;
 };
+type ResumeAttempt = {
+  type: "ResumeAttempt";
+  tools: DynamicTools;
+  key: string;
+  response: Sink;
+  imageCheck?: "supported" | Extract<AdapterEvent, { type: "error" }>;
+};
 type TurnEvent =
   | { type: "StdoutToolCall"; rpcId: RpcId; params: unknown }
   | { type: "StdoutTerminal"; payload: Terminal }
   | { type: "Output"; event: AdapterEvent }
   | { type: "Seal" | "ResponseDelivered" | "ResponseAbortedBeforeDelivery" | "ResumeAborted" | "Timeout"; response: Sink }
-  | { type: "ResumeAttempt"; tools: DynamicTools; key: string; response: Sink }
+  | ResumeAttempt
   | { type: "TransportFailed" | "WriteFailed" | "WritesComplete" | "OwnerAborted" | "ServerShutdown" }
   | { type: "ParkTimeout"; generation: number };
 
@@ -50,12 +58,9 @@ function responseSink(incoming: IncomingMeta, emit: Emit) {
 export class CodexParkedTurnStore {
   private readonly turns = new Set<CodexTurn>();
 
-  get full(): boolean {
-    return this.turns.size >= MAX_PARKED;
-  }
-
-  park(turn: CodexTurn): boolean {
-    if (this.full) return false;
+  /** Reserve before the first client-visible call. Only delivery makes the batch claimable. */
+  reserve(turn: CodexTurn): boolean {
+    if (this.turns.size >= MAX_PARKED) return false;
     this.turns.add(turn);
     return true;
   }
@@ -182,8 +187,6 @@ export class CodexTurn {
       case "Seal": return this.seal(event.response);
       case "ResponseDelivered": {
         if (!event.response.sealed || !this.surfacedCalls.size) return;
-        // Concurrent deliveries compete for capacity here. Undelivered responses own no slot.
-        if (!parkedTurns.park(this)) return this.close(true);
         event.response.detach?.();
         this.active = undefined;
         this.state = "parked";
@@ -241,8 +244,7 @@ export class CodexTurn {
       this.queuedCalls.set(id, call);
       return;
     }
-    // Refuse a known overflow before exposing a call the client cannot answer.
-    if (!this.surfacedCalls.size && parkedTurns.full) return this.close(true, protocolFailure());
+    if (!this.surfacedCalls.size && !parkedTurns.reserve(this)) return this.close(true, protocolFailure());
     this.surface(id, call);
   }
 
@@ -269,7 +271,24 @@ export class CodexTurn {
     response.resolve();
   }
 
-  private claim({ key, tools, response }: Extract<TurnEvent, { type: "ResumeAttempt" }>): void {
+  /** Keep the park and its deadline live while the child answers. A concurrent resume,
+   * cancellation or expiry can win, so re-enter the FIFO and validate the exact batch again. */
+  private async checkImageSupport(attempt: ResumeAttempt): Promise<void> {
+    let imageCheck: ResumeAttempt["imageCheck"];
+    try {
+      const modalities = await this.client.readModelInputModalities(attempt.tools.model, {
+        timeoutMs: Math.min(30_000, this.timeoutMs), signal: attempt.response.signal,
+      });
+      const reason = modelModalityRefusal("image", modalities);
+      imageCheck = reason ? invalidRequest("unsupported_input_modality", reason) : "supported";
+    } catch {
+      imageCheck = protocolFailure();
+    }
+    this.dispatch({ ...attempt, imageCheck });
+  }
+
+  private claim(attempt: ResumeAttempt): void {
+    const { key, tools, response, imageCheck } = attempt;
     const results = tools.results;
     if (this.state !== "parked" || key !== this.key || this.ownerSignal.aborted || tools.owner.signal.aborted
       || (tools.conversationHash !== undefined && tools.conversationHash !== this.conversationHash)
@@ -279,6 +298,15 @@ export class CodexTurn {
       response.resolve();
       return;
     }
+    if (imageCheck && imageCheck !== "supported") {
+      response.emit(imageCheck);
+      response.resolve();
+      return;
+    }
+    if (!imageCheck && [...results.values()].some(result => result.contentItems.some(item => item.type === "inputImage"))) {
+      void this.checkImageSupport(attempt);
+      return;
+    }
     const frames = [...this.surfacedCalls].map(([id, call]) => ({ id: call.rpcId, result: results.get(id)! }));
     if (frames.some(frame => Buffer.byteLength(JSON.stringify(frame)) + 1 > MAX_APP_SERVER_FRAME_BYTES)) {
       response.emit(mismatch());
@@ -286,7 +314,6 @@ export class CodexTurn {
       return;
     }
     this.state = "claiming";
-    parkedTurns.remove(this);
     clearTimeout(this.timer);
     for (const call of this.surfacedCalls.values()) {
       this.pendingCallIds.delete(call.callId);
@@ -323,7 +350,9 @@ export class CodexTurn {
       this.active!.emit(event);
     }
     promoteUntil(calls.length);
+    // A promoted batch inherits the reservation through its own delivery receipt.
     if (calls.length) return;
+    parkedTurns.remove(this);
     if (this.bufferedTerminal) {
       this.close(false, this.bufferedTerminal.payload);
     } else {
