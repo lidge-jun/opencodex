@@ -31,25 +31,17 @@ export interface AcpAccountCardProps {
   reloginHelp?: ReactNode;
 }
 
-/** One local CLI account, shared by the providers that sign in through their own CLI. */
-export default function AcpAccountCard({
-  account, defaultNickname, noteFor, current, now, actions, onRelogin, onCancelRelogin, reloginDisabled = false, reloginHelp,
-}: AcpAccountCardProps) {
-  const { t, locale } = useI18n();
-  const { name, quota, cooldownUntil } = account;
-  const health = agyAccountHealth(account, now);
-  const note = noteFor(account, health);
-  const nickname = name === "default" ? defaultNickname : name;
-  const { label, tone } = AGY_HEALTH_LABELS[health];
-  const wait = cooldownUntil === undefined ? null : formatRemainingTime(cooldownUntil, locale, now);
+/** The sign-in of one card: what it shows, and what its two buttons do. */
+function useRelogin({ account: { name, relogin }, onRelogin, onCancelRelogin, reloginDisabled }:
+  Pick<AcpAccountCardProps, "account" | "onRelogin" | "onCancelRelogin" | "reloginDisabled">) {
   const [starting, setStarting] = useState(false);
   const [refused, setRefused] = useState(false);
-  const reloginButton = useRef<HTMLButtonElement>(null);
-  const signingIn = starting || account.relogin === "running";
+  const button = useRef<HTMLButtonElement>(null);
+  const signingIn = starting || relogin === "running";
   // A sign-in that did open after all replaces the message about one that did not.
-  if (refused && account.relogin === "running") setRefused(false);
+  if (refused && relogin === "running") setRefused(false);
 
-  async function relogin() {
+  async function start() {
     if (!onRelogin || signingIn || reloginDisabled) return;
     setStarting(true);
     setRefused(false);
@@ -60,64 +52,106 @@ export default function AcpAccountCard({
 
   function cancel() {
     // The Cancel button goes away, so focus returns to the button that opened the sign-in.
-    reloginButton.current?.focus();
+    button.current?.focus();
     void onCancelRelogin?.(name);
   }
+
+  return { button, signingIn, failed: !signingIn && (refused || relogin === "failed"), start, cancel };
+}
+
+function ReloginButtons({ relogin: { button, signingIn, start, cancel }, nickname, leading, disabled, cancellable }: {
+  relogin: ReturnType<typeof useRelogin>;
+  nickname: string;
+  leading: boolean;
+  disabled: boolean;
+  cancellable: boolean;
+}) {
+  const { t } = useI18n();
+  return <>
+    {/* aria-disabled keeps focus here while the sign-in is open. A disabled button would drop it. */}
+    <button ref={button} type="button" className={`btn ${leading ? "btn-primary" : "btn-ghost"}`}
+      aria-disabled={signingIn || disabled || undefined} aria-busy={signingIn || undefined}
+      aria-label={signingIn ? undefined : t("acpRelogin.aria", { name: nickname })}
+      onClick={() => void start()}>{t(signingIn ? "acpRelogin.running" : "acpRelogin.action")}</button>
+    {cancellable && <button type="button" className="btn btn-ghost"
+      aria-label={t("acpRelogin.cancelAria", { name: nickname })} onClick={cancel}>{t("common.cancel")}</button>}
+  </>;
+}
+
+function AccountQuotaGroups({ groups, now }: { groups: AgyAccount["quota"]["groups"]; now: number }) {
+  const { t, locale } = useI18n();
+  return (
+    <div className="agy-card-groups">
+      {groups.map(group => {
+        const groupKey = GROUP_LABELS[group.id];
+        const groupLabel = groupKey ? t(groupKey) : group.name;
+        return (
+          <section key={group.id} aria-label={groupLabel}>
+            <h4>{groupLabel}</h4>
+            {group.buckets.map(bucket => {
+              const left = remainingPercent(bucket.remainingFraction);
+              const windowKey = QUOTA_WINDOW_LABELS[bucket.window];
+              const windowLabel = windowKey ? t(windowKey) : bucket.window;
+              return (
+                <div key={bucket.id} className="agy-quota">
+                  <span className="agy-quota-window">{windowLabel}</span>
+                  <span className="agy-quota-left">{t("agyAccounts.left", { pct: left })}</span>
+                  {/* The text beside it says the same, so the bar is only for the eye. */}
+                  <div className="bar" aria-hidden="true">
+                    <div className={`bar-fill ${left <= LOW_PERCENT ? "bar-amber" : "bar-green"}`} style={{ "--bar-scale": left / 100 } as CSSProperties} />
+                  </div>
+                  <span className="agy-quota-reset">{formatResetFuture(bucket.resetAt, t, locale, now)}</span>
+                </div>
+              );
+            })}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function AccountIdentity({ account: { quota }, nickname, health, current }: { account: AgyAccount; nickname: string; health: AgyHealth; current: boolean }) {
+  const { t } = useI18n();
+  const { label, tone } = AGY_HEALTH_LABELS[health];
+  return (
+    <div className="agy-card-identity">
+      <span className="agy-card-name">{quota.accountLabel ?? nickname}</span>
+      <span className={`badge badge-${tone}`} data-health={health}>{t(label)}</span>
+      {quota.planLabel && <span className="badge badge-muted agy-card-plan">{quota.planLabel}</span>}
+      {current && <strong className="agy-card-current">{t("pws.accountCurrent")}</strong>}
+      {quota.accountLabel && <span className="agy-card-label">{nickname}</span>}
+    </div>
+  );
+}
+
+/** One local CLI account, shared by the providers that sign in through their own CLI. */
+export default function AcpAccountCard({
+  account, defaultNickname, noteFor, current, now, actions, onRelogin, onCancelRelogin, reloginDisabled = false, reloginHelp,
+}: AcpAccountCardProps) {
+  const { t, locale } = useI18n();
+  const { name, quota, cooldownUntil } = account;
+  const health = agyAccountHealth(account, now);
+  const note = noteFor(account, health);
+  const nickname = name === "default" ? defaultNickname : name;
+  const wait = cooldownUntil === undefined ? null : formatRemainingTime(cooldownUntil, locale, now);
+  const relogin = useRelogin({ account, onRelogin, onCancelRelogin, reloginDisabled });
 
   return (
     <li className={current ? "agy-card pwi-auth-row--active" : "agy-card"} aria-current={current || undefined}>
       <div className="agy-card-head">
-        <div className="agy-card-identity">
-          <span className="agy-card-name">{quota.accountLabel ?? nickname}</span>
-          <span className={`badge badge-${tone}`} data-health={health}>{t(label)}</span>
-          {quota.planLabel && <span className="badge badge-muted agy-card-plan">{quota.planLabel}</span>}
-          {current && <strong className="agy-card-current">{t("pws.accountCurrent")}</strong>}
-          {quota.accountLabel && <span className="agy-card-label">{nickname}</span>}
-        </div>
+        <AccountIdentity account={account} nickname={nickname} health={health} current={current} />
         <div className="pwi-auth-head-actions">
-          {/* aria-disabled keeps focus here while the sign-in is open. A disabled button would drop it. */}
-          {onRelogin && <button ref={reloginButton} type="button" className={`btn ${health === "needs_login" ? "btn-primary" : "btn-ghost"}`}
-            aria-disabled={signingIn || reloginDisabled || undefined} aria-busy={signingIn || undefined}
-            aria-label={signingIn ? undefined : t("acpRelogin.aria", { name: nickname })}
-            onClick={() => void relogin()}>{t(signingIn ? "acpRelogin.running" : "acpRelogin.action")}</button>}
-          {onCancelRelogin && account.relogin === "running" && <button type="button" className="btn btn-ghost"
-            aria-label={t("acpRelogin.cancelAria", { name: nickname })} onClick={cancel}>{t("common.cancel")}</button>}
+          {onRelogin && <ReloginButtons relogin={relogin} nickname={nickname} leading={health === "needs_login"}
+            disabled={reloginDisabled} cancellable={onCancelRelogin !== undefined && account.relogin === "running"} />}
           {actions}
         </div>
       </div>
       {account.relogin === "running" ? <p className="agy-card-note" role="status">{t("acpRelogin.pending")}</p>
         : note && <p className="agy-card-note">{t(note, { time: wait ?? "" })}</p>}
-      {!signingIn && reloginHelp && <div className="agy-card-note" role="status">{reloginHelp}</div>}
-      {!signingIn && !reloginHelp && (refused || account.relogin === "failed") && <p className="agy-card-error" role="alert">{t("acpRelogin.failed")}</p>}
-      {quota.groups.length > 0 && (
-        <div className="agy-card-groups">
-          {quota.groups.map(group => {
-            const groupKey = GROUP_LABELS[group.id];
-            const groupLabel = groupKey ? t(groupKey) : group.name;
-            return (
-              <section key={group.id} aria-label={groupLabel}>
-                <h4>{groupLabel}</h4>
-                {group.buckets.map(bucket => {
-                  const left = remainingPercent(bucket.remainingFraction);
-                  const windowKey = QUOTA_WINDOW_LABELS[bucket.window];
-                  const windowLabel = windowKey ? t(windowKey) : bucket.window;
-                  return (
-                    <div key={bucket.id} className="agy-quota">
-                      <span className="agy-quota-window">{windowLabel}</span>
-                      <span className="agy-quota-left">{t("agyAccounts.left", { pct: left })}</span>
-                      {/* The text beside it says the same, so the bar is only for the eye. */}
-                      <div className="bar" aria-hidden="true">
-                        <div className={`bar-fill ${left <= LOW_PERCENT ? "bar-amber" : "bar-green"}`} style={{ "--bar-scale": left / 100 } as CSSProperties} />
-                      </div>
-                      <span className="agy-quota-reset">{formatResetFuture(bucket.resetAt, t, locale, now)}</span>
-                    </div>
-                  );
-                })}
-              </section>
-            );
-          })}
-        </div>
-      )}
+      {!relogin.signingIn && reloginHelp && <div className="agy-card-note" role="status">{reloginHelp}</div>}
+      {relogin.failed && !reloginHelp && <p className="agy-card-error" role="alert">{t("acpRelogin.failed")}</p>}
+      {quota.groups.length > 0 && <AccountQuotaGroups groups={quota.groups} now={now} />}
     </li>
   );
 }
