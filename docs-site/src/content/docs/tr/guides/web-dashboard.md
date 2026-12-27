@@ -371,7 +371,7 @@ noktalar şunları içerir:
 | `GET /api/key-providers` · `GET /api/oauth/providers` | API anahtarı ve OAuth sağlayıcı kataloglarını okuyun. |
 | `POST /api/oauth/login` · `GET /api/oauth/status` | Bir sağlayıcı OAuth akışını başlatın ve tamamlanmasını yoklayın. |
 | `GET /api/codex-auth/accounts?refresh=1` | Ana ve havuz hesaplarını listeleyin, kota yenilemeye zorlayın ve ana hesap `hasCredential` / terminal `needsReauth` durumunu bildirin. |
-| `PUT /api/codex-auth/active` · `PUT /api/codex-auth/auto-switch` · `PUT /api/codex-auth/failover` | Bir sonraki istek için hesabı seçin ve havuz yönlendirmesini yapılandırın. |
+| `PUT /api/codex-auth/active` · `PUT /api/codex-auth/auto-switch` · `PUT /api/pool/settings` | Bir sonraki istek için hesabı seçin ve havuz yönlendirmesini yapılandırın. |
 | `GET /api/codex-auth/active` · `PUT /api/codex-auth/accounts/priority` | Geçerli hesabı okuyun (`pinned` ve hangi hesabın `pinnedAccountId` olduğu dahil) ve bir hesabın seçim sırasını ayarlayın. |
 | `POST /api/codex-auth/login` · `GET /api/codex-auth/login-status` | Tarayıcı girişi aracılığıyla bir havuz hesabı ekleyin. |
 | `GET /api/logs?tail=50&limit=20&offset=0&provider=...&status=5xx` | İsteğe bağlı kuyruk, sağlayıcı ve tam/sınıf durum filtreleriyle son istek meta verilerini okuyun. `limit`/`offset` ile sayfalama en yeni satırdan geriye doğru ilerler (`offset=0` en son sayfayı döndürür). Yanıt şekli: `{ timeZone, generatedAt, total, logs }` burada `total`, sayfalamadan önceki filtrelenmiş satır sayısıdır. |

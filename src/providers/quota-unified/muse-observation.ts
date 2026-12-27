@@ -87,8 +87,9 @@ function buildMuseLimitObservation(
 }
 
 /**
- * Derive live server-side 429 rate-limit observations for every non-paused, non-reauth Meta Muse
- * OAuth account. Selects strictly by latest finite request start time (`timestamp`) per account,
+ * Derive live 429 observations for eligible Muse accounts. The roster can also
+ * request evidence for paused accounts and accounts awaiting reauthentication.
+ * Select strictly by latest finite request start time (`timestamp`) per account,
  * so a newer-started non-429 request supersedes an older 429 even if finalized out of order.
  */
 export function deriveServerMuseLimitObservationsByAccount(
@@ -96,9 +97,10 @@ export function deriveServerMuseLimitObservationsByAccount(
   logs: readonly (RequestLogEntry | MuseObservationLogRow)[],
   now = Date.now(),
   accountSet = getAccountSet(MUSE_PROVIDER_ID),
+  options: { includeUnavailable?: boolean } = {},
 ): Map<string, MuseLimitObservation> {
   if (!isCanonicalMuseOAuthConfig(config)) return new Map();
-  return retainedMuseLimitsByAccount(logs, now, accountSet);
+  return retainedMuseLimitsByAccount(logs, now, accountSet, options);
 }
 
 /** Also used when an operator clears a hold, independently of the current provider row. */
@@ -106,6 +108,7 @@ export function retainedMuseLimitsByAccount(
   logs: readonly (RequestLogEntry | MuseObservationLogRow)[],
   now: number,
   accountSet = getAccountSet(MUSE_PROVIDER_ID),
+  options: { includeUnavailable?: boolean } = {},
 ): Map<string, MuseLimitObservation> {
   const result = new Map<string, MuseLimitObservation>();
   if (!accountSet || accountSet.accounts.length === 0) return result;
@@ -113,10 +116,10 @@ export function retainedMuseLimitsByAccount(
   const byLabel = new Map<string, (typeof accountSet.accounts)[number] | null>();
   for (const account of accountSet.accounts) {
     if (!account || typeof account.id !== "string" || !account.id) continue;
-    if (account.paused === true || account.needsReauth === true) continue;
     const label = oauthAccountLogLabel(account.id, MUSE_PROVIDER_ID);
     // A log label that names multiple accounts is not attribution evidence.
-    byLabel.set(label, byLabel.has(label) ? null : account);
+    const excluded = !options.includeUnavailable && (account.paused || account.needsReauth);
+    byLabel.set(label, excluded || byLabel.has(label) ? null : account);
   }
   if (byLabel.size === 0) return result;
 

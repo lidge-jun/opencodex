@@ -54,27 +54,15 @@ not the same as "not exhausted".
 ## 2. Change pool strategy and sticky limit
 
 ```bash
-ocx account strategy openai --json          # read
-ocx account strategy openai round-robin --json
-ocx account sticky openai 5 --json
-ocx account strategy openai --json
-ocx account sticky openai --json
+ocx account pool openai --json
+ocx account pool openai --strategy round-robin --sticky 5 --json
+ocx account pool anthropic --json
 ```
 
-A bare invocation reads and never writes. The response echoes the **applied** value, not the one
-you sent, because the server normalizes — compare them if you care whether your value survived.
-
-Both pools have these settings, and the same verbs steer both:
-
-```bash
-ocx account strategy anthropic --json
-```
-
-`--json` uses pool-neutral keys (`strategy`, `stickyLimit`) for both, so you do not branch on which
-pool answered.
-
-Values are not validated locally: the server owns the strategy names and the 1–100 sticky bound and
-returns a `reason` you can read.
+Read first. A partial write confirms each requested field in the receipt and a fresh read.
+Use `--native-messages on|off` for Anthropic, `--max-concurrent-per-account 1–100|clear` for Kiro,
+`--cache-affinity auto|session|turn|off` for API keys and `--failover-threshold 0–20` for Codex.
+A zero failover threshold disables switching after transient failures.
 
 ## 3. Trace one conversation end to end
 

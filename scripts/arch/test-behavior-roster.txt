@@ -87,6 +87,7 @@
 2	%s carries the 128K output ceiling into native admission
 2	%s change during a bound credential wait preserves the correct authority
 2	%s changed during the paid decision apply to the next request
+3	%s classifies only unknown provider refusals as usage errors
 2	%s clears provisional quota evidence before pool classification
 2	%s clears the previous account's report on a forced refresh
 2	%s cooldown starts SSE before a later 429 rotates to a second account
@@ -349,6 +350,7 @@
 1	B has no B accounts: request admission never falls back onto A or the CLI
 1	B invalidation rejects its stale publication without revoking A
 1	B pool keeps shared kind and sends B writes
+1	B pool writes persist nested settings and preserve A
 1	B pre-persistence recheck catches a custom provider claimed during browser login
 1	B rejects every local import request before detector/flow entry and leaves the CLI fixture unchanged
 1	B store persist rechecks config after the mutation callback and refuses a new custom row
@@ -784,6 +786,7 @@
 3	Kiro continuation %i keeps the rotated bearer and routing metadata together
 1	Kiro list prints a closed reason and carries it in JSON
 1	Kiro reads least-loaded and maxConcurrentPerAccount in both DTOs
+1	Kiro reads least-loaded and maxConcurrentPerAccount in the unified DTO
 1	Kiro stream completion releases the serving lease
 1	Kiro terminal refresh on the active first choice still recovers to a sibling with affinity enabled
 2	L5 concurrent agent partial edits preserve a committed disable: %s
@@ -4619,12 +4622,16 @@
 1	account and provider bypass lists both apply
 1	account clear followed by bind retains the later pin
 1	account deletion removes unadopted scopes and blocks pending adoption
+1	account diagnostics uses the OAuth owner and validates provider identity
 1	account display labels omit malformed identities and mask valid addresses
 2	account entitlement 403 fails over and clears sticky eligibility (pool=%s)
 1	account label validation stays linear on adversarial domain labels
+3	account list refuses malformed %s rows in one JSON result
+1	account list rejects incomplete provider discovery before claiming an empty roster
 1	account refresh strips terminal controls from custom window labels
 1	account refresh strips terminal controls from unknown budget labels
 1	account refresh validates pending accounts only for ordinary dashboard sessions
+3	account runtime HTTP %i exits %i with one safe error per command
 1	account selectors stay out of discovery when no canonical OpenAI provider is enabled
 1	account switch before alternate sends rebuilt account headers and body
 1	account, thread and proxy changes cannot claim the previous socket identity
@@ -6929,6 +6936,7 @@
 1	fill-first leaves a healthy active account that lacks the model for a sibling that lists it
 1	fill-first uses declared route order when the active account is outside the route
 1	filter keeps the original list when nothing is hidden
+1	filtered unified refresh probes provider reports globally and keeps other providers cached
 1	final effort clamp removes an orphan reviewer when its only native-looking row is Reserve
 1	final error drops suffix control fields while preserving leading comments
 1	final merged candidate validation rejects an invalid sibling merge before publishing and rolls back
@@ -8681,6 +8689,7 @@
 1	partially observed Desktop evidence fails closed when its sibling or permissions are invalid
 3	passive %s does not observe or invalidate decision credentials after an env replacement
 3	passive %s projects retired data without files or notices
+1	passive Codex roster reports each slot's own circuit state
 4	passive Kimi report and account pool preserve currentness after %s without effects
 1	passive account refresh reports unobserved without sending a quota request
 1	passive affinity operations leave a populated database untouched under a lease
@@ -9728,6 +9737,7 @@
 1	retention root read-only admission requires canonical private OS-temp ancestry
 1	retired OpenCode Free entries warn once on load and an unrelated save persists their removal
 1	retired desktop assignments repair defaults without losing healthy profile state
+2	retired pool form %s %s %s cannot reach a writer
 1	retired seed cleanup failure cannot postpone active terminal liability
 3	retired sidecar targets stay disabled through load, diagnostics and saves (enabled: %s)
 2	retired source allowlists and injection dependencies load without degradation (mixed: %s)
@@ -12768,19 +12778,27 @@
 1	exact names alone cannot bypass the registry family/auth declaration
 1	only the two exact registry identities are Anthropic OAuth instances
 # Anthropic account pool strategy management API
+1	Anthropic settings preserve, replace and clear model routes
 1	GET /api/oauth/accounts/pool surfaces strategy defaults
+1	GET /api/pool/settings surfaces strategy defaults
 1	GET returns quotaWindow five-hour by default
 1	PATCH with provider+strategy omits enabled and keeps current enabled
 1	PUT /api/oauth/accounts/pool accepts strategy and stickyLimit; GET reflects them
 1	PUT /api/oauth/accounts/pool rejects invalid stickyLimit
 1	PUT /api/oauth/accounts/pool rejects invalid strategy
 1	PUT /api/oauth/accounts/pool rejects non-object JSON bodies with 400
+1	PUT /api/pool/settings accepts strategy and stickyLimit; GET reflects them
+1	PUT /api/pool/settings rejects invalid stickyLimit
+1	PUT /api/pool/settings rejects invalid strategy
+1	PUT /api/pool/settings rejects non-object JSON bodies with 400
 1	PUT persists each valid quotaWindow value
 1	PUT rejects invalid quotaWindow with 400
+1	PUT with provider+strategy omits enabled and keeps current enabled
 1	PUT without quotaWindow preserves the existing value
 1	PUT without strategy fields preserves previously saved strategy
 1	both Anthropic settings writers preserve, replace and clear model routes
 1	both settings GETs flag malformed stored Anthropic routes without treating them as valid
+1	pool settings flag malformed stored Anthropic routes without treating them as valid
 1	the inert marker describes strategy/threshold only, never enabled
 # Anthropic adapter records the model the upstream reported
 2	a reported model that differs from the route is kept as a mismatch (stream=%p)
@@ -15504,6 +15522,11 @@
 1	PUT /api/codex-auth/pool-strategy rejects invalid stickyLimit
 1	PUT /api/codex-auth/pool-strategy rejects invalid strategy
 1	PUT /api/codex-auth/pool-strategy rejects non-object JSON bodies with 400
+1	PUT /api/pool/settings accepts round-robin
+1	PUT /api/pool/settings accepts valid values and mutates runtime
+1	PUT /api/pool/settings rejects invalid stickyLimit
+1	PUT /api/pool/settings rejects invalid strategy
+1	PUT /api/pool/settings rejects non-object JSON bodies with 400
 1	PUT rejects invalid stickyLimit without mutating a valid strategy in the same body
 # Codex account pricing identity
 1	OpenRouter lower-bound uses the selected namespace, including Codex-name collisions
@@ -21436,8 +21459,10 @@
 1	a Muse CLI reset invalidates even an outstanding probe
 1	a Muse observation cannot predate the current account or override a newer reading
 1	a failed Muse CLI refresh marks the retained last-good windows unavailable
+1	a log-only Muse 429 agrees across OAuth health, roster circuits and account list until cleared
 1	a superseded Muse CLI probe cannot replace newer results
 1	deriveServerMuseLimitObservationsByAccount tracks every non-paused/non-reauth account independently
+2	log-only Muse cooldown stays inline for a %s account outside the pool
 1	manual Muse cooldown clear supersedes retained 429s until another request is limited
 1	projectUnifiedQuotas hydrates disk-persisted SSE quotas and merges multi-account 429 observations + fresher 429 over stale held report
 1	the Muse CLI quota row is visible without stored OAuth accounts
@@ -25129,6 +25154,7 @@
 1	circuit state derivation and aggregation classify closed, half-open, and open accurately
 1	family-scoped Antigravity cooldown surfaces as half-open circuitState and is lifted by clear-cooldown
 1	pool.kernel defaults to active so generic OAuth round-robin and sticky-cache run without opt-in flag
+2	reauth does not hide a %s circuit hold
 1	rejects single-account ACP, subscription-CLI, keyless keyOptional, and loopback local providers from api-key pools
 # Unix overlay PATH activation
 1	a different marker-bearing shim ahead does not activate this tracked overlay
@@ -27167,6 +27193,12 @@
 1	new leaves do not shadow baseline and every leaf has explicit usage
 1	reset-credit reads never consume and map main to the native ID
 1	safe non-rollback recovery has its own explicit POST contract
+# account list circuit state
+3	%s shows each row independently with no extra reads
+# account list pool circuit projection
+1	drops invalid identity, state or map and never infers a row from an aggregate
+1	fan-out keeps identical ids in separate pools without additional requests
+1	opts in on roster GETs only and keeps the aggregate separate from visible account states
 # account listing without a native Codex home
 6	`${method} accounts${suffix}, integration=${integration}: stored pool remains available`
 9	`${method} accounts${suffix}: default home ${kind} only tolerates proven absence`
@@ -33149,6 +33181,7 @@
 1	reset-credit lookup returns only validated fields from a bounded response
 1	reset-credit lookup sanitizes cancellation before upstream response headers
 1	resuming restores eligibility and manual activation rejects paused accounts
+1	retired manual import falls through without work even with the old opt-in
 1	selection order is independent of alias, pause, and active selection
 1	setting a selection order releases a pin, whichever account was pinned
 1	successful main account refresh clears a prior needsReauth mark (#327)
@@ -36012,7 +36045,7 @@
 # dashboard settings fields have a CLI option or a dated follow-up
 1	%s %s is sent by the recorded command
 2	%s has no unexplained field
-5	%s is sent by the recorded command and is no longer owed
+6	%s is sent by the recorded command and is no longer owed
 1	every write to a tracked endpoint is readable
 1	only the field the endpoint is proven to refuse goes through another route
 1	the ledger has no row the tables lack, and names every route it owns
@@ -39493,16 +39526,22 @@
 1	rejects absent, malformed and noncanonical public keys
 1	uses the pinned updater public key and generates identical resource bytes
 # generic OAuth pool-settings contract (#695)
+1	GET/PUT round-trip and explicit clearing for a generic OAuth provider
 1	GET/PUT round-trip for a generic OAuth provider; api-key providers and bad values get 400
+1	a concurrent provider removal refuses a stale pool edit without reviving the provider
 1	a generic pool that reports inert false is live, not unknown
+1	a generic write with a null receipt is unconfirmed
 1	a live generic pool reports a zero threshold as off
 1	a live generic pool with no stored threshold reports off, not on
 1	a successful generic write with a null body reports unknown settings
 1	an inert zero threshold remains distinct from an unset threshold
 1	api-key providers are still refused before any request
 1	auto-switch on a generic provider writes autoSwitchThreshold through the pool route
+1	clearing the last live field preserves a sibling added on disk
+3	explicit null clears a disk-only %s while retaining sibling edits
 1	generic missing or malformed capability stays unknown rather than enabled
 1	generic status preserves configured pool state without claiming an inert threshold is active
+1	generic writes refuse a threshold the server did not confirm
 1	generic writes report the confirmed DTO, not the requested threshold
 1	strategy on google-antigravity goes to the shared pool route with the provider key
 # generic OAuth refresh lock + CAS
@@ -47018,6 +47057,10 @@
 1	an open stdin with no data does not delay the device-only refusal of --code -
 3	auto login cancels its flow when stdin reaches %s
 1	without the policy a JSON wait still polls to completion
+# ocx account low-quota-events
+3	HTTP %i exits %i without echoing diagnostics
+1	reads newest events once and projects only the public event fields
+1	zero requests an empty ledger and malformed or over-limit events fail closed
 # ocx account main
 1	JSON mutating output preserves the server's canonical effective home
 1	a stalled heartbeat is aborted before lease expiry, kills login, and cancels staging
@@ -47053,7 +47096,11 @@
 1	reports which accounts were paused
 # ocx account quota
 1	--json is the stored snapshot, and an empty or malformed one is said plainly
+1	defaults to passive and refresh filters the unified output by provider
+1	invalid disabled flags anywhere in the provider roster stop refresh
 1	prints one row per stored reading, escaped, from one GET
+1	rejects an unrelated or malformed snapshot
+2	unknown provider never requests a quota report (refresh=%s)
 # ocx account reset-affinity
 2	%s requires no roster or local config
 6	HTTP %s without matching durable confirmation fails (%#)
@@ -47887,11 +47934,14 @@
 1	provider show rejects unknown flags
 # ocx quota on a Remote Link Child
 1	--refresh is refused with nothing sent
+1	Codex threshold status reads only Home active state and policy writes stay local-only
+1	Home threshold status refuses missing and out-of-range evidence
 1	a standalone proxy that still answers here is not labelled as the Home
 1	the Home answers and the machine column names it
 # ocx quota request
 1	--json prints the payload unchanged and the flags become the query
 1	a failed request exits 1, and an empty answer names the provider
+1	account quota rejects malformed nested readings before JSON or text output
 1	usage errors exit 2 before any request
 # ocx quota table
 1	a balance without numbers prints unknown instead of failing the table
@@ -51559,6 +51609,11 @@
 1	pool mismatched provider or changed write evidence cannot succeed
 1	pool save keeps the server's fixed bookkeeping warning in JSON and human output
 1	runtime support mask can refuse an otherwise syntactically valid field
+# pool policy writes verify the selected runtime
+6	`${provider} ${flag} ${value} refuses missing receipt or readback evidence without replay`
+6	`${provider} ${flag} ${value} sends one narrow patch and confirms a fresh read`
+1	a server missing Codex failover support never receives a partial write
+3	pool readback HTTP %i exits %i without replay
 # pool recovery estimate
 1	a request pinned to main keeps main's own reset
 1	an account-gated model only takes a hint from accounts its roster admits
@@ -63621,6 +63676,9 @@
 1	the chat wire drops the uncompilable pattern and keeps the compilable sibling
 # unified pool-settings contract (#695 wp5c)
 1	Anthropic native preference defaults true, persists false and rejects unsupported or malformed writes
+1	Codex failover validates the entire edit and persists zero without breaking older supported masks
+1	Codex pool PUT supersedes only the supplied disk deletion records
+1	PUT /api/codex-auth/auto-switch answers exactly { ok: true }
 2	`${endpoint} adopts saved state after real post-rename bookkeeping failure`
 2	`${endpoint} confirms an untyped post-publication mutation failure against disk`
 2	`${endpoint} never calls a conflicting published pool saved`
@@ -63634,10 +63692,12 @@
 1	generic pool settings reject reset-near-weighted without a config write
 1	inert follows pool.kernel for a generic pool and stays false for Codex, Anthropic and API-key
 1	native preference writes rebase competing pool edits and fail closed without changing the live DTO
+1	pool policy rolls back failed writes, preserves disk edits and keeps published changes
 1	preserve-long-quota round-trips only through Codex settings
 1	quota history is a protected bounded cached read for stored pool accounts
 1	reset-first round-trips through Codex settings and generic pools, never Anthropic
 1	reset-near-weighted round-trips for Anthropic and Codex
+9	retired pool form %s %s cannot change settings
 # uninstall after a crash
 1	a block the crash left without ownership is removed too
 1	a client directory that disappears while its change is being settled stops the uninstall too
