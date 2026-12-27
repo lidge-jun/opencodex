@@ -146,6 +146,13 @@ describe.skipIf(process.platform === "win32")("re-login of an existing agy label
     expect([readFileSync(tokenFile(join(root, "work")), "utf8"), authority("work"), leftovers()]).toEqual(["old", before, []]);
   });
 
+  test("a cancel that breaks the sign-in before it is noticed is still reported as a cancel", async () => {
+    await expect(reloginProfile("work", async home => {
+      await cancelRelogin("work", config, root);
+      readdirSync(home!);
+    }, { config, root, cancelPollMs: 60_000 })).rejects.toThrow("The sign-in was cancelled.");
+  });
+
   test("deleting the account while its sign-in is open does not bring it back", async () => {
     await expect(reloginProfile("work", async home => {
       signIn(home!, "new");

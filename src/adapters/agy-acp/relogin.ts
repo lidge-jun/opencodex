@@ -131,7 +131,8 @@ export async function reloginProfile(
     if (pending && !signedInProfile(pending)) throw new Error("agy did not finish signing in to this private account directory.");
     await patiently(() => commitRelogin(name, config, root, id, pending));
   } catch (error) {
-    throw cancelled.signal.aborted ? new Error("The sign-in was cancelled.") : error;
+    // A cancel also removes the private directory, which can fail the sign-in before the watch sees the missing ticket.
+    throw cancelled.signal.aborted || readTicket(name, root)?.id !== id ? new Error("The sign-in was cancelled.") : error;
   } finally {
     clearInterval(watch);
     if (pending) rmSync(pending, { recursive: true, force: true });
