@@ -18,8 +18,16 @@ import { formatProviderDisplayName } from "../../provider-icons";
 import { parsePassiveQuotaRows, passiveDimensionKeys, type PassiveQuotaRow, type PassiveQuotaWindow } from "../../passive-quota-summary";
 import { freshQuotaReportsFromResponse, type ProviderQuotaReportView } from "../../provider-workspace/report";
 import { openProviderAccounts, providerAccountsHash } from "../../protocol-deep-links";
-import { buildQuotaSummary, formatQuotaPercent, isActiveFullStandardWindow, type QuotaSummaryRow, type QuotaSummarySeverity, type QuotaSummaryWindow } from "../../quota-summary";
-import { formatResetClockTime } from "../../quota/unified-model";
+import {
+  buildQuotaSummary,
+  formatQuotaPercent,
+  isActiveExhaustedFamilyWindow,
+  isActiveFullStandardWindow,
+  type QuotaSummaryRow,
+  type QuotaSummarySeverity,
+  type QuotaSummaryWindow,
+} from "../../quota-summary";
+import { formatResetClockTime, isQuotaPercentExhausted } from "../../quota/unified-model";
 import { useQuotaClock, useQuotaPollingCadence } from "../../quota/use-quota-clock";
 import { QuotaStatusPill } from "../quota/QuotaStatusPill";
 import { formatObservedAge, formatResetFuture } from "../QuotaBars";
@@ -39,13 +47,13 @@ const VIEWPORT_MARGIN = 8;
 /** A « / » press pages the strip by this share of its visible width. */
 const PAGE_FRACTION = 0.8;
 
-function formatClock(ms: number, locale: Locale): string {
-  return formatResetClockTime(ms, locale);
-}
-
 function windowLabel(window: QuotaSummaryWindow, t: TFn): string {
   if (window.labelKey) return t(window.labelKey);
   return window.displayLabel ?? window.label ?? window.id;
+}
+
+function shortWindowChipLabel(window: QuotaSummaryWindow, t: TFn): string {
+  return windowLabel(window, t).split(" (")[0]!;
 }
 
 function perWindowLabel(window: QuotaSummaryWindow, t: TFn): string {
@@ -72,10 +80,28 @@ function fullWindowBadgeText(window: QuotaSummaryWindow, t: TFn, locale: Locale,
   if (window.resetAt !== undefined && window.resetAt > now) {
     return t("quotaSummary.windowFullReset", {
       window: name,
-      reset: t("hardLockBanner.reset", { time: formatClock(window.resetAt, locale) }),
+      reset: t("hardLockBanner.reset", { time: formatResetClockTime(window.resetAt, locale) }),
     });
   }
   return t("quotaSummary.windowFull", { window: name });
+}
+
+function multiFamilyExhaustedBadgeText(row: QuotaSummaryRow, t: TFn, locale: Locale, now: number): string {
+  if (!row.multiFamily || row.passive) return "";
+  const exhausted = (row.chipWindows ?? row.windows).filter(window => isActiveExhaustedFamilyWindow(window, now));
+  if (exhausted.length === 0) return "";
+  if (exhausted.length > 1) {
+    return t("quotaSummary.familiesExhausted", { count: exhausted.length });
+  }
+  const target = exhausted[0]!;
+  const family = shortWindowChipLabel(target, t);
+  if (target.resetAt !== undefined && target.resetAt > now) {
+    return t("quotaSummary.familyExhaustedReset", {
+      family,
+      reset: t("hardLockBanner.reset", { time: formatResetClockTime(target.resetAt, locale) }),
+    });
+  }
+  return t("quotaSummary.familyExhausted", { family });
 }
 
 function passiveLabel(window: PassiveQuotaWindow, t: TFn): string {
@@ -151,7 +177,7 @@ function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSumm
   const resetAtCandidates = [
     ...(row.passive?.windows.flatMap(item => item.resetAt !== undefined ? [item.resetAt] : []) ?? []),
     ...row.windows.flatMap(window =>
-      window.modelId === undefined && window.percent !== undefined && window.percent >= 100 && window.resetAt !== undefined
+      window.modelId === undefined && isQuotaPercentExhausted(window.percent) && window.resetAt !== undefined
         ? [window.resetAt]
         : []),
   ];
@@ -238,7 +264,14 @@ function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSumm
 
   const { headline } = row;
   const fullWindow = activeFullSummaryWindow(row, currentTime);
-  const warning = fullWindow ? fullWindowBadgeText(fullWindow, t, locale, currentTime) : severityText(row.severity, t);
+  const multiFamilyWarning = !fullWindow ? multiFamilyExhaustedBadgeText(row, t, locale, currentTime) : "";
+  const warning = fullWindow
+    ? fullWindowBadgeText(fullWindow, t, locale, currentTime)
+    : (multiFamilyWarning || severityText(row.severity, t));
+  const pillStatus = (row.tier === "exhausted" || Boolean(fullWindow) || Boolean(multiFamilyWarning))
+    ? "exhausted"
+    : row.severity;
+  const chipWindows = row.chipWindows ?? row.windows;
   return (
     <li
       ref={rootRef}
@@ -278,9 +311,9 @@ function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSumm
               {title && <span className="sr-only">{title}</span>}
             </span>
           );
-        }) : row.showAllWindows ? row.windows.map(window => (
+        }) : row.showAllWindows ? chipWindows.map(window => (
           <span key={window.id} className={`quota-summary-pct quota-summary-pct--${window.severity}`} title={windowLabel(window, t)}>
-            {windowLabel(window, t).split(" (")[0]}: {formatQuotaPercent(window.percent)}
+            {shortWindowChipLabel(window, t)}: {formatQuotaPercent(window.percent)}
           </span>
         )) : (
           <span className="quota-summary-pct" title={windowLabel(headline, t)}>
@@ -305,7 +338,7 @@ function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSumm
             <strong>{row.label}</strong>
             {warning && (
               <QuotaStatusPill
-                status={row.severity}
+                status={pillStatus}
                 text={warning}
                 className={`quota-summary-badge quota-summary-badge--${row.severity}`}
               />
@@ -321,7 +354,7 @@ function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSumm
                     {window.resetAt !== undefined && (
                       <>{t("quota.resetsAt", { when: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(window.resetAt) })}<br /></>
                     )}
-                    {formatObservedAge(window.observedAt, t, currentTime) ? t("quota.observedAgo", { age: formatObservedAge(window.observedAt, t, currentTime)! }) : t("quotaSummary.observedAt", { time: formatClock(window.observedAt, locale) })}
+                    {formatObservedAge(window.observedAt, t, currentTime) ? t("quota.observedAgo", { age: formatObservedAge(window.observedAt, t, currentTime)! }) : t("quotaSummary.observedAt", { time: formatResetClockTime(window.observedAt, locale) })}
                     {isPassiveStale(window, currentTime) ? ` · ${t("startup.stale")}` : ""}
                   </td>
                 </tr>
@@ -340,7 +373,7 @@ function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSumm
           </table>
           <div className="quota-summary-popover-foot">
             {!row.passive && row.updatedAt !== undefined && (
-              <span>{t(row.observed ? "quotaSummary.observedAt" : "quotaSummary.dataAt", { time: formatClock(row.updatedAt, locale) })}</span>
+              <span>{t(row.observed ? "quotaSummary.observedAt" : "quotaSummary.dataAt", { time: formatResetClockTime(row.updatedAt, locale) })}</span>
             )}
             <a
               href={`#${providerAccountsHash(row.provider)}`}
@@ -390,7 +423,12 @@ export function QuotaSummaryChips({ rows, t, locale, now, clock }: { rows: Quota
   // Chips can widen without the list box changing size (a new provider, a longer percent, a late
   // web font), so the observer watches every chip as well as the list, and the row signature
   // re-measures on the next frame for chips that arrive with the new rows.
-  const rowsKey = rows.map(row => `${row.provider}:${row.label}:${formatQuotaPercent(row.headline.percent)}:${row.severity}`).join("|");
+  const rowsKey = rows.map(row => {
+    const summary = row.showAllWindows
+      ? (row.chipWindows ?? row.windows).map(window => `${window.id}=${formatQuotaPercent(window.percent)}`).join(",")
+      : formatQuotaPercent(row.headline.percent);
+    return `${row.provider}:${row.label}:${summary}:${row.severity}`;
+  }).join("|");
   useEffect(() => {
     const list = listRef.current;
     if (!list) return;
@@ -482,7 +520,9 @@ export default function QuotaSummaryBar({ apiBase }: { apiBase: string }) {
   if (observedResetAt !== undefined && observedResetAt > clock) resetCandidates.push(observedResetAt);
   for (const row of rows) {
     for (const window of row.windows) {
-      if (isActiveFullStandardWindow(window, clock) && window.resetAt !== undefined && window.resetAt > clock) {
+      const needsResetWake = isActiveFullStandardWindow(window, clock)
+        || (row.multiFamily === true && window.modelId === undefined);
+      if (needsResetWake && window.resetAt !== undefined && window.resetAt > clock) {
         resetCandidates.push(window.resetAt);
       }
     }
@@ -505,7 +545,7 @@ export default function QuotaSummaryBar({ apiBase }: { apiBase: string }) {
   if (!data) return null;
   for (const passive of data.passive ?? []) {
     rows.push({ provider: passive.provider, label: `${formatProviderDisplayName(passive.provider, t)} · ${t("quotaSummary.account", { n: passive.account })} · ${passive.model}`,
-      headline: { id: "passive", severity: "normal" }, windows: [], updatedAt: data.fetchedAt, observed: true, severity: "normal", passive });
+      headline: { id: "passive", severity: "normal", tier: "normal" }, windows: [], updatedAt: data.fetchedAt, observed: true, severity: "normal", tier: "normal", passive });
   }
   if (rows.length === 0) return null;
   const stale = !resource.lastAttemptOk;
@@ -517,7 +557,7 @@ export default function QuotaSummaryBar({ apiBase }: { apiBase: string }) {
         className={`quota-summary-updated${stale ? " quota-summary-updated--stale" : ""}`}
         title={stale ? t("quotaSummary.refreshFailed") : undefined}
       >
-        {t("quotaSummary.updated", { time: formatClock(data.fetchedAt, locale) })}
+        {t("quotaSummary.updated", { time: formatResetClockTime(data.fetchedAt, locale) })}
       </span>
       {/*
         Always mounted so the announcement survives the transition: an element that is

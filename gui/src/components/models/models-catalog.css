@@ -1,0 +1,25 @@
+@layer legacy {
+  .models-effort-badge {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .models-search-empty {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    border-top: 1px solid var(--border-soft);
+  }
+}
+
+@layer bridge {
+  .models-model-actions .models-custom-delete-btn {
+    color: var(--ocx-danger, var(--red));
+  }
+
+  .models-model-actions .models-custom-delete-btn:hover:not(:disabled) {
+    color: var(--ocx-danger, var(--red));
+    background: var(--ocx-danger-soft, var(--red-soft));
+  }
+}
