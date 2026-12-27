@@ -63,34 +63,39 @@ const hasRustLines = (file: string): boolean => file.endsWith(".rs") || file.end
 
 /**
  * Says for an offset in the text whether it belongs to Rust code: all of a source, and in a patch the hunks
- * of Rust files. The headers of a patch and its other hunks get none of the allowances for Rust.
+ * of Rust files. Only a hunk with the headers git writes and as many lines as it announces counts. The headers
+ * themselves and all other text get none of the allowances for Rust.
  */
 function rustCode(file: string, text: string): (offset: number) => boolean {
   if (!file.endsWith(".patch")) return () => file.endsWith(".rs");
   const ranges: [number, number][] = [];
-  let names: string[] = [];
+  /** The Rust file of the current section, and how many of its two name lines were as expected. */
+  let path: string | null = null;
+  let names = 0;
   // Lines of the hunk that are still to come. Without the count a removed "-- a/x.rs" looks like a header.
   let before = 0;
   let after = 0;
+  let from = 0;
   let start = 0;
-  for (const line of text.split("\n")) {
+  for (const raw of text.split("\n")) {
+    const line = raw.replace(/\r$/, "");
+    const section = /^diff --git (?:a\/(.+\.rs) b\/\1$)?/.exec(line);
     const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
-    const inside = (before > 0 || after > 0) && !line.startsWith("diff --git ");
-    if (inside) {
+    if ((before > 0 || after > 0) && /^(?:[-+ \\]|$)/.test(line)) {
       if (!/^[+\\]/.test(line)) before -= 1;
       if (!/^[-\\]/.test(line)) after -= 1;
+      if (before === 0 && after === 0 && path !== null && names === 2) ranges.push([from, start + raw.length]);
     } else {
       before = after = 0;
-      if (hunk) { before = Number(hunk[1] ?? 1); after = Number(hunk[2] ?? 1); }
-      else if (line.startsWith("diff --git ")) names = [];
-      else if (line.startsWith("--- ")) names = [line.slice(4)];
-      else if (line.startsWith("+++ ")) names.push(line.slice(4));
+      if (section) { path = section[1] ?? null; names = 0; }
+      else if (hunk) { before = Number(hunk[1] ?? 1); after = Number(hunk[2] ?? 1); from = start; }
+      else if (names === 0 && (line === "--- a/" + path || line === "--- /dev/null")) names = 1;
+      else if (names === 1 && (line === "+++ b/" + path || line === "+++ /dev/null")) names = 2;
+      else if (/^(?:---|\+\+\+) /.test(line)) path = null;
     }
-    const files = names.map(name => name.split("\t")[0]!.trimEnd()).filter(name => name !== "/dev/null");
-    if ((inside || hunk) && files.length && files.every(name => name.endsWith(".rs"))) ranges.push([start, start + line.length]);
-    start += line.length + 1;
+    start += raw.length + 1;
   }
-  return offset => ranges.some(([from, to]) => from <= offset && offset < to);
+  return offset => ranges.some(([first, end]) => first <= offset && offset < end);
 }
 
 /**

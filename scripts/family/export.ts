@@ -7,7 +7,7 @@
  * depends on a change upstream will not see: commit those separately.
  */
 import { parseArgs } from "node:util";
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cargoLockfile, type Lockfile } from "./assemble";
 import { checkTree } from "./check";
@@ -75,8 +75,20 @@ export async function exportPatch(options: ExportOptions): Promise<{ patch: stri
   if (checked.problems.length) throw new FamilyError("the patch does not lead back to upstream's files:\n  " + checked.problems.join("\n  "));
 
   mkdirSync(join(options.root, FAMILY_DIR, PATCH_DIR), { recursive: true });
-  for (const [path, content] of files.set(LOCK_FILE, Buffer.from(serializeLock(next)))) replaceFile(join(options.root, FAMILY_DIR, path), content);
-  git.run(["add", "-A", "--", FAMILY_DIR]);
+  const undo: (() => void)[] = [];
+  try {
+    for (const [path, content] of files.set(LOCK_FILE, Buffer.from(serializeLock(next)))) {
+      const target = join(options.root, FAMILY_DIR, path);
+      const old = existsSync(target) ? readFileSync(target) : null;
+      replaceFile(target, content);
+      undo.push(() => old ? replaceFile(target, old) : rmSync(target, { force: true }));
+    }
+    git.run(["add", "-A", "--", FAMILY_DIR]);
+  } catch (error) {
+    // The edit itself is still there, so the command can run again.
+    for (const step of undo.reverse()) step();
+    throw error;
+  }
   return { patch, lock: next };
 }
 

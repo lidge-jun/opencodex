@@ -68,6 +68,12 @@ describe("patches", () => {
       expect(kinds(PATCH, hunk(RUST, "x", "y") + text + "\n"), kind).toEqual([kind]);
     }
     expect(kinds(PATCH, hunk(RUST, home("alice"), "", "/dev/null"))).toEqual([]);
+    // Text that only looks like a patch of a Rust file.
+    const text = home("alice"), good = hunk(RUST, text, "x");
+    for (const forged of [
+      good.replace("@@ -1 +1 @@", "@@ -1,100 +1,100 @@"), good.replace("@@ -1 +1 @@", "@@ -1,2 +1 @@"), good.replace(/^diff .*\n/, ""), good.replace("--- a/", "--- "),
+      good.replace("+++ b/" + RUST, "+++ b/other.rs"), good.replace("+++ b/" + RUST + "\n", ""), good.replace("@@ -1 +1 @@\n", ""), good.replace(/ b\/crates\S+/, " b/notes.md"),
+    ]) expect(kinds(PATCH, forged), forged).toEqual(["home-path"]);
   });
 
   test("a home directory is a finding in a Rust source and in a patch", () => {

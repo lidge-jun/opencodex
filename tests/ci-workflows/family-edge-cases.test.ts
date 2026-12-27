@@ -118,6 +118,32 @@ describe("the state of this repository", () => {
     expect(fixture.read(fixture.family("patches/other.txt"))).toBe("someone else\n");
   });
 
+  test("work that is staged while an import runs stays, and the import stops", async () => {
+    await fixture.start();
+    fixture.pushUpstream({ [RULES]: "{}\n" });
+    const meanwhile: typeof keepLockfile = (_git, _tree, seed) => {
+      fixture.write(fixture.family("notes.md"), "someone else\n");
+      fixture.git("add", "-A");
+      return seed;
+    };
+    await expect(update({ lockfile: meanwhile })).rejects.toThrow("uncommitted changes");
+    expect(fixture.git("status", "--porcelain=v1").trim()).toBe("A  native/goat2/notes.md");
+    expect(fixture.read(fixture.family(RULES))).toBe('{ "rules": [] }\n');
+  });
+
+  test("an export that cannot stage takes its files back and can run again", async () => {
+    await fixture.start();
+    fixture.write(fixture.family(LIB), libText({ alpha: 7 }));
+    const before = fixture.state();
+    fixture.write(".git/index.lock", "");
+    await expect(record("Alpha")).rejects.toThrow("index.lock");
+    rmSync(fixture.path(".git/index.lock"));
+    expect(fixture.state()).toBe(before);
+    await record("Alpha");
+    fixture.commit("patch");
+    expect(await problems()).toEqual([]);
+  });
+
   test("export leaves no temporary files, and a failed write leaves the old lock whole", async () => {
     await fixture.start();
     fixture.write(fixture.family(LIB), libText({ alpha: 7 }));
@@ -187,6 +213,11 @@ describe("what family:add takes", () => {
     expect(pathAttributes("crates/x/src/deep/mod.rs", inline("a.rs"))[0]).toBe("crates/x/src/deep/outer/inner/a.rs");
     expect(pathAttributes("crates/x/tests/it.rs", inline("a.rs"))[0]).toBe("crates/x/tests/outer/inner/a.rs");
     expect(pathAttributes("crates/x/src/deep.rs", inline("a.rs"))).toEqual(["crates/x/src/deep/outer/inner/a.rs", "crates/x/src/top.rs"]);
+    // On an inline module the attribute names the folder of that module.
+    const moved = '#[path = "moved"] #[cfg(test)] pub(crate) mod outer { mod inner { #[path = "a.rs"] mod other; } }\n#[cfg_attr(test, path = "top.rs")] pub mod top;\n';
+    for (const file of ["lib.rs", "deep.rs"]) expect(pathAttributes("crates/x/src/" + file, moved)).toEqual(["crates/x/src/moved/inner/a.rs", "crates/x/src/top.rs"]);
+    fixture.pushUpstream({ [LIB]: libText() + '#[path = "."] mod inner { #[path = "../../shared.rs"] mod external; }\n', "crates/shared.rs": "\n" });
+    await refused("(add --with crates/shared.rs)", [RULES]);
     fixture.pushUpstream({ [LIB]: libText() + 'mod inner { #[path = "../../../shared.rs"] mod external; }\n', "crates/shared.rs": "\n" });
     await refused("(add --with crates/shared.rs)", [RULES]);
     await add([RULES, "crates/shared.rs"]);

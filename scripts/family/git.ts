@@ -174,10 +174,12 @@ export function requireCleanFamily(git: Git): void {
  */
 export function materialize(git: Git, tree: string, start: string | null): string[] {
   if (git.familyTree("HEAD") !== start) throw new FamilyError("another commit changed " + FAMILY_DIR + " in the meantime. Run the command again");
+  // Again, because making the tree can take a while. Staged work of someone else must not end up in between.
+  requireCleanFamily(git);
   const before = start ?? git.emptyTree();
   const patch = git.diffTrees(before, tree);
   if (patch.length) git.run(["apply", "--index", "--binary", "--directory=" + FAMILY_DIR, "-"], { input: patch });
   const written = git.familyTree(git.text(["write-tree"]));
-  if (written !== tree) throw new FamilyError("the index does not hold the computed files. Restore it with: git restore --staged --worktree " + FAMILY_DIR);
+  if (written !== tree) throw new FamilyError("something else staged changes in " + FAMILY_DIR + " at the same time. Look at git status before you commit or restore anything");
   return git.changedPaths(before, tree);
 }

@@ -51,8 +51,11 @@ export class FamilyFixture {
     this.git = fixtureGit(this.root);
     this.upstreamGit = fixtureGit(this.upstream);
     this.upstreamGit("init", "--quiet", "--initial-branch=goat2");
+    // Maintenance in the background can move objects while the clone below copies them.
+    this.upstreamGit("config", "maintenance.auto", "false");
     this.pushUpstream({ ...UPSTREAM, ...upstream });
     this.git("init", "--quiet", "--initial-branch=dev");
+    this.git("config", "maintenance.auto", "false");
     this.write(".gitattributes", "* text=auto eol=lf\nnative/goat2/** -text\n");
     this.write("scripts/family/partial-copies.json", JSON.stringify({ format: 1, copies: [], data: [], mentions: [] }) + "\n");
     this.write("native/ocx-wrap/src/lib.rs", "pub fn wrap() {}\n");

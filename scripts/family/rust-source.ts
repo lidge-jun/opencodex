@@ -260,22 +260,36 @@ export function publicReexports(source: string): Set<string> {
 const isRootFile = (file: string): boolean => /(?:^|\/)(?:mod|lib|main|build)\.rs$/.test(file) || /\/src\/bin\/[^/]+\.rs$/.test(file)
   || (/\/(?:tests|benches|examples)\/[^/]+\.rs$/.test(file) && !file.includes("/src/"));
 
+/** Whether an attribute with a string at index belongs to an inline module: only attributes and pub may follow it. */
+function onInlineModule(tokens: readonly Token[], index: number): boolean {
+  let at = index + 1;
+  while (tokens[at] && ")]".includes(tokens[at]!.text)) at += 1;
+  while (tokens[at]?.text === "#" && tokens[at + 1]?.text === "[") at = skipGroup(tokens, at + 1);
+  if (tokens[at]?.text === "pub") at = tokens[at + 1]?.text === "(" ? skipGroup(tokens, at + 1) : at + 1;
+  return tokens[at]?.text === "mod" && tokens[at + 2]?.text === "{";
+}
+
 /**
  * The files that #[path = "..."] names, also inside cfg_attr. The path starts from the folder of the file. In
- * an inline module it starts from the folder of that module, which for x.rs is below x/.
+ * an inline module it starts from the folder of that module, which for x.rs is below x/. On an inline module
+ * the attribute names that folder.
  */
 function pathTargets(file: string, tokens: readonly Token[]): string[] {
   const found: string[] = [];
-  const here = posix.dirname(file);
-  const own = isRootFile(file) ? here : file.replace(/\.rs$/, "");
-  /** One entry for each open brace: the name of the inline module it opens, or null. */
-  const open: (string | null)[] = [];
+  /** The folder for each open brace. stem is the part that the first inline module of x.rs adds. */
+  const open = [{ dir: posix.dirname(file), stem: isRootFile(file) ? "" : posix.basename(file, ".rs") }];
+  let override: string | null = null;
   for (const [index, token] of tokens.entries()) {
-    if (token.kind === "mark" && token.text === "{") open.push(tokens[index - 2]?.text === "mod" ? tokens[index - 1]!.text : null);
-    if (token.kind === "mark" && token.text === "}") open.pop();
+    const { dir, stem } = open.at(-1)!;
+    if (token.kind === "mark" && token.text === "{") {
+      if (tokens[index - 2]?.text !== "mod") open.push({ dir, stem });
+      else open.push({ dir: posix.join(dir, override ?? posix.join(stem, tokens[index - 1]!.text)), stem: "" });
+      override = null;
+    }
+    if (token.kind === "mark" && token.text === "}" && open.length > 1) open.pop();
     if (token.kind !== "string" || tokens[index - 1]?.text !== "=" || tokens[index - 2]?.text !== "path" || !"[,(".includes(tokens[index - 3]?.text ?? " ")) continue;
-    const modules = open.filter(name => name !== null);
-    found.push(posix.normalize(posix.join(modules.length ? own : here, ...modules, token.text)));
+    if (onInlineModule(tokens, index)) override = token.text;
+    else found.push(posix.normalize(posix.join(dir, token.text)));
   }
   return found;
 }
