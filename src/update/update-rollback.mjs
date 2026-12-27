@@ -104,10 +104,15 @@ export function rollbackUnhealthyUpdate({ packageDir, backup, previousVersion, m
       renameWithRetry(rename, rejected, packageDir, undefined, sleep);
       return { ok: false, phase: "swap", error: "could not move the previous version back: " + (error?.message ?? String(error)) };
     } catch (secondError) {
+      // A complete package in the way was installed by hand after the first rename. It stays, and no
+      // restore command may point over it.
+      if (installedPackageVersion(packageDir) !== undefined) {
+        return { ok: false, phase: "swap", error: "another version was installed meanwhile and stays" };
+      }
       let marker;
       try { marker = writeRecoveryMarker({ packageDir, backup, error: String(error?.message ?? error), rollbackError: secondError }); }
       catch { /* the message below still names the way back */ }
-      return { ok: false, phase: "double-fault", error: "both renames failed, so the package folder is missing; "
+      return { ok: false, phase: "double-fault", error: "both renames failed, so the package folder is missing or incomplete; "
         + (marker ? "recovery marker written at " + marker : "the recovery marker could not be written, so move the backup back by hand") };
     }
   }

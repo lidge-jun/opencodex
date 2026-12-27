@@ -264,6 +264,9 @@ describe("the previous version outlives an unproven update", () => {
       mkdirSync(other);
       expect([closeSwap(other, "cancelled"), closeSwap(other, "committed")]).toEqual([true, true]);
       expect(readFileSync(join(other, ".ocx-swap-closed"), "utf8")).toBe("cancelled");
+      rmSync(join(other, ".ocx-swap-closed"));
+      mkdirSync(join(other, ".ocx-swap-closed"));
+      expect(closeSwap(other, "committed")).toBe(false);
       const denied = Object.assign(new Error("denied"), { code: "EACCES" });
       const check = confirmation({ warn: line => { warnings.push(line); }, close: () => false, remove: async () => { throw denied; } });
       expect(await settle(check)).toBe("unsettled");
@@ -345,6 +348,21 @@ describe("the previous version outlives an unproven update", () => {
       const result = rollback(backup, { deps: { rename: failing(2, 3) } });
       expect(result.phase).toBe("double-fault");
       expect(result.error).toContain("could not be written");
+    });
+
+    test("leaves a version that was installed by hand between the two renames, without a restore command", () => {
+      const backup = update("2.0.0");
+      let calls = 0;
+      const result = rollback(backup, { deps: { rename: (from: string, to: string) => {
+        calls += 1;
+        if (calls === 2) writeTree(packageDir, "3.0.0");
+        renameSync(from, to);
+      } } });
+      expect(result).toMatchObject({ ok: false, phase: "swap" });
+      expect(result.error).toContain("another version was installed");
+      expect(versionOf(packageDir)).toBe("3.0.0");
+      expect(versionOf(backup)).toBe("1.0.0");
+      expect(existsSync(join(scopeDir, ".ocx-recovery.json"))).toBe(false);
     });
 
     test("records the way back when both renames fail", () => {

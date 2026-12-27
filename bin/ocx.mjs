@@ -835,7 +835,8 @@ async function runPackageManagerSelfUpdate(manager, child) {
   function stopServiceForRollback(previousLauncher) {
     if (trayBeforeUpdate.refreshAfterReplacement) {
       const tray = runTrayLifecycle(previousLauncher, "stop", homePolicy.authorizeMutation);
-      if (trayBeforeUpdate.running && !windowsTrayStopConfirmed(tray.status, trayInstallState().running)) return false;
+      // The exit status counts only for a tray that had to be stopped. A running one always refuses.
+      if (!windowsTrayStopConfirmed(trayBeforeUpdate.running ? tray.status : 0, trayInstallState().running)) return false;
     }
     if (!serviceWasInstalled) return true;
     if (!homePolicy.authorizeMutation("service")) return false;

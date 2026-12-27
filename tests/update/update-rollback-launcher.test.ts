@@ -219,6 +219,8 @@ test.each([
   ["the service does not stop", { spawnSync: () => ({ status: 1 }) }, "could not be stopped"],
   ["the Windows tray keeps running", { trayBeforeUpdate: { refreshAfterReplacement: true, running: true, installArgs: [] },
     runTrayLifecycle: () => ({ status: 0 }), trayInstallState: () => ({ running: true }) }, "could not be stopped"],
+  ["a tray that was started during the update keeps running", { trayBeforeUpdate: { refreshAfterReplacement: true, running: false, installArgs: [] },
+    runTrayLifecycle: () => ({ status: 1 }), trayInstallState: () => ({ running: true }) }, "could not be stopped"],
   ["the stop leaves a runtime record", { existsSync: () => true }, "could not be stopped"],
   ["a proxy still answers after the stop", { probeProxyLiveness: () => "live" }, "could not be stopped"],
 ] as [string, Record<string, unknown>, string][])("the new version stays and the backup is named when %s", async (_name, over, reason) => {

@@ -73,7 +73,8 @@ proxy decides whether that backup is still needed.
 - **Removal.** `src/update/backup-confirmation.ts` runs in every npm-installed proxy, connected
   clients included. After three consecutive `/healthz` answers with its own PID and version, five
   seconds apart, it closes and removes the backups that existed when it started, provided the package on disk
-  still has its version. `.ocx-recovery.json` stays while any backup does. `opencodex/package.json` goes first, because every restore path, the Windows
+  still has its version. `.ocx-recovery.json` stays while any of those
+  backups does. `opencodex/package.json` goes first, because every restore path, the Windows
   service wrapper included, requires it.
 - **Bound.** After a swap at most two backups remain: the oldest restorable one, which predates every
   unproven update, and the new one.
@@ -85,11 +86,12 @@ proxy decides whether that backup is still needed.
   start that does neither is terminated on POSIX, where it leads its own process group; on Windows it
   is left running and nothing is rolled back. Under the ownership lease the updater then requires the
   same home and owner identity, no Desktop supervision and a dead endpoint. A direct start can also
-  exit because a managed proxy already serves, so this comes before anything is stopped. It stops a
-  running Windows tray, which must be confirmed stopped, and a managed service through the previous
+  exit because a managed proxy already serves, so this comes before anything is stopped. It stops the
+  Windows tray, which may not be running afterwards, and a managed service through the previous
   version's launcher, judged by `decidePostStopUpdate`. It repeats the check, requires that the package
   on disk is still the version this swap installed, reverses the swap and restarts the previous
-  version. A refusal after the stop starts the
+  version. That comparison is by version, so a hand reinstall of the same version during the wait is
+  rolled back too. A refusal after the stop starts the
   installed version's service again, except after a home refusal, which is final for the attempt. The update exits 1 and an orchestrated outcome is `failed` with `rollbackPerformed`. Any
   refusal keeps the new tree and the backup and prints where the backup is.
 

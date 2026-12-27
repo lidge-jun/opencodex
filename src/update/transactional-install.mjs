@@ -952,11 +952,13 @@ export function readSwapState(container) {
  * it could not be recorded, for example because another user owns the package folder.
  */
 export function closeSwap(container, reason) {
+  const marker = join(container, SWAP_CLOSED);
   try {
-    writeRecordDurably(join(container, SWAP_CLOSED), reason);
+    writeRecordDurably(marker, reason);
     return true;
-  } catch {
-    return existsSync(join(container, SWAP_CLOSED)); // settled before
+  } catch (error) {
+    // Settled before. Any other failure may have left a marker that is not on disk yet.
+    return error?.code === "EEXIST" && lstatSync(marker, { throwIfNoEntry: false })?.isFile() === true;
   }
 }
 
