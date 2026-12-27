@@ -68,6 +68,17 @@ describe("the gate", () => {
     finally { if (saved === undefined) delete process.env.OCX_FAMILY_LAST_STABLE; else process.env.OCX_FAMILY_LAST_STABLE = saved; }
   });
 
+  test("a replacement object does not stand in for the source", async () => {
+    const empty = head();
+    await pending();
+    const source = head();
+    fixture.git("replace", source, empty);
+    // Plain git now shows the older commit under the SHA of the source.
+    expect(fixture.git("ls-tree", source, "--", "native/goat2")).toBe("");
+    expect(() => gate("1.0.1", source)).toThrow("has been released since");
+    expect(gate("1.0.0", source)).toContain("1 pending patch(es)");
+  });
+
   test("what cannot be read is a refusal", async () => {
     await pending();
     const start = head();

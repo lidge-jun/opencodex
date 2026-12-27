@@ -35,7 +35,8 @@ export class Git {
   }
 
   run(args: string[], options: RunOptions = {}): RunResult {
-    const result = Bun.spawnSync(["git", ...this.select, ...FIXED_CONFIG, "--literal-pathspecs", ...args], {
+    // An object ID has to mean that object. git replace could put another commit or file in its place.
+    const result = Bun.spawnSync(["git", ...this.select, "--no-replace-objects", ...FIXED_CONFIG, "--literal-pathspecs", ...args], {
       env: { ...withoutGitRepositoryEnv(process.env), LC_ALL: "C", ...(options.index ? { GIT_INDEX_FILE: options.index } : {}) },
       stdin: options.input === undefined ? "ignore" : Buffer.from(options.input as Uint8Array),
       stdout: "pipe", stderr: "pipe",

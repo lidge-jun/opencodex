@@ -6,6 +6,7 @@
  */
 import { join } from "node:path";
 import { commandInvocation } from "../src/lib/win-exec";
+import { gitRepositoryEnvNames } from "./git-repository-env";
 import { Git } from "./family/git";
 import { newestStable, requireFreshPatches } from "./family/release-gate";
 
@@ -119,14 +120,21 @@ async function watchLatest(): Promise<void> {
 
 /**
  * The gate release.yml repeats (scripts/family/release-gate.ts), so that a refusal needs no workflow run.
- * It asks the release repository for the source and its tags. Neither call changes a ref or tag here.
+ * The tags come from the GitHub API, because a url.<base>.insteadOf setting can send git to an outdated mirror.
+ * The source has to be fetched, and its SHA says whether it is the right one. No ref or tag here changes.
  */
 async function refuseStalePatches(sourceSha: string): Promise<void> {
   const root = join(import.meta.dir, "..");
-  const noPrompt = { GIT_TERMINAL_PROMPT: "0" };
-  await command(["git", "-C", root, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", releaseRemote, sourceSha], "Release source fetch", noPrompt);
-  const listed = await command(["git", "-C", root, "ls-remote", "--tags", "--refs", releaseRemote, "refs/tags/v*"], "Release tag lookup", noPrompt);
-  const tags = listed.split("\n").map(line => /^[0-9a-f]{40}\trefs\/tags\/(\S+)$/.exec(line.trim())?.[1] ?? "");
+  const thisCheckout = Object.fromEntries(gitRepositoryEnvNames(process.env).map(name => [name, undefined]));
+  await command(["git", "-C", root, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", releaseRemote, sourceSha],
+    "Release source fetch", { ...thisCheckout, GIT_TERMINAL_PROMPT: "0" });
+  const listed = await command(["gh", "api", `repos/${releaseRepository}/git/matching-refs/tags/v?per_page=100`, "--hostname", "github.com",
+    "--paginate", "--jq", ".[].ref"], "Release tag lookup");
+  const tags = listed.split("\n").filter(Boolean).map(line => {
+    const tag = /^refs\/tags\/(v\S*)$/.exec(line.trim())?.[1];
+    if (!tag) throw new Error("Release tag lookup returned an invalid ref");
+    return tag;
+  });
   console.log(`Imported crates: ${requireFreshPatches(Git.checkout(root), sourceSha, newestStable(tags))}.`);
 }
 

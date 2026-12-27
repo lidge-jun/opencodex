@@ -31,7 +31,6 @@ if (name === "git") {
   // Only what the check of the imported crates asks: the source commit, its native/goat2 folder and the tags.
   const family = JSON.parse(process.env.RELEASE_TEST_FAMILY), tree = "f".repeat(40), last = args.at(-1);
   if (args.includes(process.env.RELEASE_TEST_GIT_FAILS)) { process.stderr.write("fixture-git-secret"); process.exit(128); }
-  if (args.includes("ls-remote")) process.stdout.write(process.env.RELEASE_TEST_TAGS);
   if (args.includes("rev-parse")) process.stdout.write(last.endsWith("^{commit}") ? last.slice(0, -9) : tree);
   if (args.includes("ls-tree") && family) process.stdout.write(args.includes("-r") ? "100644 blob " + tree + "\tfamily.lock\0100644 blob " + tree + "\tpatches/0001-x.patch\0" : "040000 tree " + tree + "\tnative/goat2\0");
   if (args.includes("cat-file")) process.stdout.write(last.endsWith("family.lock") ? family.lock : family.patch);
@@ -40,6 +39,10 @@ if (name === "git") {
 if (name === "node") { process.stdout.write(process.env.RELEASE_TEST_EVIDENCE); process.stderr.write(process.env.RELEASE_TEST_RESOLVER_STDERR); process.exit(Number(process.env.RELEASE_TEST_EXIT)); }
 if (name === "gh" && args[0] === "auth") { process.stdout.write(process.env.RELEASE_TEST_AUTH_TOKEN); if (Number(process.env.RELEASE_TEST_AUTH_EXIT)) process.stderr.write(process.env.RELEASE_TEST_AUTH_TOKEN); process.exit(Number(process.env.RELEASE_TEST_AUTH_EXIT)); }
 if (name === "gh" && args[0] === "workflow") { process.stdout.write(process.env.RELEASE_TEST_DISPATCH_OUTPUT); process.stderr.write(process.env.RELEASE_TEST_DISPATCH_STDERR); process.exit(Number(process.env.RELEASE_TEST_DISPATCH_EXIT)); }
+if (name === "gh" && args[0] === "api" && args[1].includes("/git/matching-refs/")) {
+  if (process.env.RELEASE_TEST_GIT_FAILS === "tags") { process.stderr.write("fixture-git-secret"); process.exit(1); }
+  process.stdout.write(process.env.RELEASE_TEST_TAGS); process.exit(0);
+}
 if (name === "gh" && args[0] === "api") { process.stdout.write(args[1].includes("/actions/workflows/") ? "42\\n" : "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\\n"); process.exit(0); }
 if (name === "gh" && args[0] === "run" && args[1] === "list") {
   const mode = process.env.RELEASE_TEST_RUN_MODE;
@@ -77,7 +80,7 @@ if (name === "gh" && args[0] === "run" && args[1] === "watch") { process.stdout.
   } finally { removeTreeWithRetry(dir); }
 }
 
-const tagList = (...versions: string[]): string => versions.map(version => "3".repeat(40) + "\trefs/tags/v" + version + "\n").join("");
+const tagList = (...versions: string[]): string => versions.map(version => "refs/tags/v" + version + "\n").join("");
 
 describe("dev release helper: patches of imported crates", () => {
   const dispatched = (calls: Call[]): boolean => calls.some(call => call.name === "gh" && call.args[0] === "workflow");
@@ -99,16 +102,21 @@ describe("dev release helper: patches of imported crates", () => {
     const { calls } = await invoke(["latest"]);
     const git = calls.filter(call => call.name === "git").map(call => call.args.slice(2));
     expect(git[0]).toEqual(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "https://github.com/lidge-jun/opencodex.git", source]);
-    expect(git[1]).toEqual(["ls-remote", "--tags", "--refs", "https://github.com/lidge-jun/opencodex.git", "refs/tags/v*"]);
+    // A url.<base>.insteadOf setting can send git to an outdated mirror. The source is safe, because its SHA
+    // names it. The tags are not, so git must not be the one that lists them.
+    const tags = calls.find(call => call.name === "gh" && call.args[1]?.includes("/git/matching-refs/"));
+    expect(tags?.args).toEqual(["api", "repos/lidge-jun/opencodex/git/matching-refs/tags/v?per_page=100", "--hostname", "github.com", "--paginate", "--jq", ".[].ref"]);
+    expect(git.filter(args => args.some(arg => ["ls-remote", "tag", "for-each-ref", "show-ref"].includes(arg)))).toEqual([]);
   });
 
   test("a failed lookup stops it, and git's error text stays private", async () => {
-    for (const gitFails of ["fetch", "ls-remote"]) {
+    for (const gitFails of ["fetch", "tags"]) {
       const result = await invoke(["latest"], undefined, 0, { gitFails });
       expect(result.status, gitFails).not.toBe(0);
       expect(dispatched(result.calls), gitFails).toBe(false);
       expect(result.output, gitFails).not.toContain("fixture-git-secret");
     }
+    expect((await invoke(["latest"], undefined, 0, { tags: "Not Found\n" })).output).toContain("Release tag lookup returned an invalid ref");
     // Pending patches without a stable tag to compare them with are no reason to go on.
     expect((await invoke(["latest"], undefined, 0, { family: pendingFamily("1.0.0"), tags: "" })).output).toContain("no earlier stable release tag");
   });

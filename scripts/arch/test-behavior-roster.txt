@@ -60942,6 +60942,7 @@
 1	rate limit, quota exhaustion, policy refusal and ciphertext refusal never collapse
 # the gate
 1	a patch passes until the next stable release is out
+1	a replacement object does not stand in for the source
 1	a source without imported crates or without patches passes, whatever the tags say
 1	an environment variable does not change the answer
 1	what cannot be read is a refusal
