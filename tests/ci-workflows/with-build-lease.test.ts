@@ -397,6 +397,13 @@ describe("with-build-lease", () => {
     expect(run.output.value).toContain("line-three");
     expect(existsSync(join(leaseDir, "holder.json"))).toBe(true);
 
+    const windowsPathProbe = "C:\\Users\\runneradmin\\.bun\\bin\\bun.exe\n\t";
+    const pathProbe = startLease(leaseDir, cwd, [windowsPathProbe]);
+    expect((await waitForExit(pathProbe)).code).not.toBe(0);
+    const pathMetadata = JSON.parse(readFileSync(join(leaseDir, "holder.json"), "utf8"));
+    expect(pathMetadata.command).toContain(String.raw`C:\Users\runneradmin\.bun\bin\bun.exe`);
+    expect(pathMetadata.command).not.toMatch(/[\u0000-\u001f\u007f]/);
+
     const invalid = trackChild(spawn(process.execPath, [WRAPPER], { cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true }));
     let invalidOutput = "";
     invalid.stderr.setEncoding("utf8");
