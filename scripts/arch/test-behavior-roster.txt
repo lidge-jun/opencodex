@@ -6668,6 +6668,7 @@
 1	every pool account spent still cools the combo target
 1	every remote module remains inert on import
 1	every seeded Neuralwatt chat model has a list-price estimate
+1	every shipped provider retains its pre-cutover persisted and reloaded config
 1	every source unknown aggregates to unknown, NEVER absent
 1	every spawnWorker key is embedded for the same worker file
 1	every strict prefix of a complete ClientHello needs more bytes
@@ -11211,6 +11212,7 @@
 1	unset policy keeps Opus 5.5 updates and non-Opus summarized byte-identically
 1	unset preserves env exactly; routed force uses shared combo alias and native launch adds neither
 1	unset tiers retain both the existing settings model and its label
+2	unsupported %s defers migration and unsupported rows refuse dispatch without breaking startup
 4	unsupported %s does not silently discard an injection
 2	unsupported client export rejects %s before catalog
 2	unsupported export rejects explicit %s before API

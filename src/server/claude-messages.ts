@@ -1,3 +1,4 @@
+import { ProviderCapabilityError } from "../providers/registry";
 import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { createTranslatedMessagesRequest } from "./claude-internal-request";
 import { withActiveMessagesTools } from "../claude/active-tools";
@@ -803,6 +804,10 @@ async function handleClaudeMessagesWithBudget(
       if (ladder !== undefined && ladder.length === 0) delete internalBody.reasoning;
     }
   } catch (err) {
+    if (err instanceof ProviderCapabilityError) {
+      if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
+      return anthropicErrorResponse(400, err.message, "invalid_request_error", err.code);
+    }
     if (err instanceof AdmissionModelDeniedError) {
       logCtx.requestedModel = requestedModel;
       projectAdmissionModelDeniedLog(err, logCtx);

@@ -1,3 +1,4 @@
+import { ProviderCapabilityError } from "../providers/registry";
 import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { withSseIdleKeepalive } from "../lib/sse-idle-keepalive";
 import { rememberSessionInspectorIngress } from "../session-inspector/request-log-hook";
@@ -386,6 +387,10 @@ async function handleChatCompletionsWithBudget(
       }
     }
   } catch (err) {
+    if (err instanceof ProviderCapabilityError) {
+      if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
+      return chatCompletionsErrorResponse(400, err.message, "invalid_request_error", err.code);
+    }
     if (err instanceof ChatUnsupportedInputModalityError) {
       logCtx.requestedModel = requestedModel;
       if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });

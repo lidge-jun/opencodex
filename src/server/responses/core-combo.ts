@@ -85,7 +85,7 @@ import { runWithSendAdmission } from "./send-admission";
 import { canDescribeComboImages } from "./request-sidecar-auth";
 import {
   captureRouteStaticPolicy, comboDestinationQuotaExhausted, comboRouteDecisionTrace, ComboCodexAccountBindingUnavailableError,
-  resolvedComboDestination, routeConcreteModel, type RouteResult,
+  comboCapabilityError, resolvedComboDestination, routeConcreteModel, type RouteResult,
 } from "../../router";
 import { resolveComboTargetProvider } from "../../combos/target-provider";
 import { admittedBindingSelectionConfig, boundComboTargetRoute, captureComboTargetBindings, routeAdmittedComboTarget, withComboTargetBinding } from "./combo-target-binding";
@@ -201,9 +201,9 @@ export async function executeComboResponses(
     comboId,
   });
   const combo = getCombo(config, comboId);
-  if (!combo) {
-    return formatErrorResponse(404, "invalid_request_error", "Unknown combo");
-  }
+  if (!combo) return formatErrorResponse(404, "invalid_request_error", "Unknown combo");
+  const unsupported = comboCapabilityError(config, combo);
+  if (unsupported) return formatErrorResponse(400, "invalid_request_error", unsupported.message, { code: unsupported.code, classified: true, explicitVeto: true });
   // Admission reads one detached copy of the request-start config. Mid-request edits to
   // capabilities, sidecars, protocols or the roster apply to the next request. Only spend
   // authority is read live, from the root config that management writes replace.

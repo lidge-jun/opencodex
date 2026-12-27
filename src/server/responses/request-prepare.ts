@@ -1,3 +1,4 @@
+import { ProviderCapabilityError } from "../../providers/registry";
 import { CodexDaybreakGrantError } from "../../codex/daybreak-model-choice";
 import { applyJevQuotaPacing } from "./jev-quota-pacing-apply";
 import { blueAccountSelection, prepareCodexDaybreakWire, prepareDaybreakSelection } from "./codex-daybreak-wire";
@@ -1027,6 +1028,7 @@ export async function prepareResponsesRequest(
     logCtx.routeDecision = route.routeDecision;
     logCtx.policyEligibility = route.policyEligibility;
   } catch (err) {
+    if (err instanceof ProviderCapabilityError) return formatErrorResponse(400, "invalid_request_error", err.message, { code: err.code, classified: true, explicitVeto: true });
     if (err instanceof AnthropicSecondaryInstanceUnavailableError) {
       return markProxyError(formatErrorResponse(401, "authentication_error", err.message));
     }

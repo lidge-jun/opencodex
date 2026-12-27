@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { AdapterId } from "../../adapters/registry";
+import { providerBaseUrlConfigError } from "../../config/provider-base-url";
 import { isValidProviderName } from "../../config/provider-name";
 import { isCanonicalOpenRouterTarget } from "../openrouter-routing-contract";
 import { REGISTRY_FIELD_MODEL_ID_ROLES } from "./model-ids";
@@ -70,6 +71,13 @@ export function loadProviderRegistry(input: unknown, map: Record<string, string>
       throw new TypeError("Invalid or duplicate provider id: " + row.id);
     }
     seen.add(row.id.toLowerCase());
+    const destinations = [row.baseUrl, row.modelDiscovery?.url,
+      ...(row.destinationAliases ?? []).map(alias => alias.baseUrl),
+      ...(row.baseUrlChoices ?? []).map(choice => choice.baseUrl)];
+    for (const url of destinations) {
+      const error = url && providerBaseUrlConfigError(url);
+      if (error) throw new TypeError(`Invalid destination for ${row.id}: ${error}`);
+    }
     for (const field of Object.keys(data)) {
       if (!Object.hasOwn(map, field) || !requires.includes(map[field])) {
         throw new TypeError(`Missing provider capability for ${row.id}.${field}`);

@@ -1,3 +1,4 @@
+import { ProviderCapabilityError } from "../providers/registry";
 import type { OcxConfig } from "../types";
 import { captureRouteStaticPolicy, previewRouteModel, type RouteResult } from "../router";
 import { POLICY_NAMESPACE, resolvePolicyProfileId } from "../routing/profile";
@@ -11,7 +12,7 @@ import { getOrAllocateRequestSessionLane } from "./request-log-conversation";
 export { linkRequestSessionLane } from "./request-log-conversation";
 
 export type OllamaRouteError =
-  | { status: 400; code: "unsupported_synthetic_selector" | "unsupported_shadow_rewrite"; message: string }
+  | { status: 400; code: "provider_capability_unsupported" | "unsupported_synthetic_selector" | "unsupported_shadow_rewrite"; message: string }
   | { status: 403; code: "unsupported_credential_domain"; message: string }
   | { status: 404; code: "model_not_found"; message: string };
 export type OllamaRoutePreflight = { ok: true; route: RouteResult } | { ok: false; error: OllamaRouteError };
@@ -29,7 +30,10 @@ export function preflightOllamaRoute(config: OcxConfig, selector: string, req: R
   if (resolvePolicyProfileId(config, selector) !== null || selector === POLICY_NAMESPACE || selector.startsWith(`${POLICY_NAMESPACE}/`)) return credentialError();
   let route: RouteResult;
   try { route = previewRouteModel(config, selector); }
-  catch { return fail({ status: 404, code: "model_not_found", message: "Model route not found" }); }
+  catch (err) {
+    if (err instanceof ProviderCapabilityError) return fail({ status: 400, code: err.code, message: err.message });
+    return fail({ status: 404, code: "model_not_found", message: "Model route not found" });
+  }
   const routedProvider = route.provider;
   route.staticPolicy = captureRouteStaticPolicy(route.providerName, route.modelId, routedProvider, route.staticPolicy.effectiveAlias, "chat");
   const wireProvider = resolveWireProtocolOverride(route.providerName, route.modelId, routedProvider, "chat", route.staticPolicy);

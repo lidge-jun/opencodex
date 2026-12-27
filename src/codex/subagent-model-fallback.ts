@@ -31,13 +31,13 @@ import { isCodexAccountPaused } from "./account-pause";
 import { getEffectiveCodexAutoSwitchThreshold } from "./account-auto-switch";
 import { slugEquals } from "../providers/slug-codec";
 import { isThreadSpawnRequest } from "../server/effort-policy";
-import { PROVIDER_REGISTRY } from "../providers/registry";
+import { PROVIDER_REGISTRY, ProviderCapabilityError, unavailableProviders } from "../providers/registry";
 import {
   CODEX_FORWARD_BASE_URL,
   OPENAI_CODEX_PROVIDER_ID,
   isCanonicalOpenAiForwardProvider,
 } from "../providers/openai-tiers";
-import { routeModel, type RouteResult } from "../router";
+import { previewRouteModel, routeModel, type RouteResult } from "../router";
 import { guardFallbackHop, type FallbackAdmission } from "../routing/fallback-policy";
 import { sweepExpiredOnWrite } from "../lib/state-store-sweeper";
 import { codexAccountNamespaceForModel } from "./account-namespace-match";
@@ -374,6 +374,15 @@ export function selectAvailableSubagentModel(
   resolvedChain?: readonly string[],
   restrictedRouteEligible?: SubagentFallbackRouteEligibility,
 ): { model: string; rewritten: boolean; skipped: string[] } {
+  // A missing engine capability is terminal, not a quota signal. Keep the
+  // primary selector intact so admission returns the original refusal.
+  if (unavailableProviders.size) {
+    try { previewRouteModel(config, primary); }
+    catch (error) {
+      if (error instanceof ProviderCapabilityError) return { model: primary, rewritten: false, skipped: [] };
+      // Other unavailable primaries retain normal quota and health fallback.
+    }
+  }
   const chain = resolvedChain ?? normalizedChain(primary, config, extraFallback, trailingFallback);
   const skipped: string[] = [];
   for (const candidate of chain) {

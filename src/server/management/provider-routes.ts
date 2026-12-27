@@ -109,7 +109,7 @@ import { readUsageEntries } from "../../usage/log";
 import { getUsageDebugLogEntries } from "../../usage/debug";
 import { parseRange, parseUsageSurface, summarizeUsage } from "../../usage/summary";
 import { stripCodexRuntimeProviderFields } from "../../codex/auth-context";
-import { getProviderRegistryEntry } from "../../providers/registry";
+import { getProviderRegistryEntry, providerCapabilityError, unavailableProviders } from "../../providers/registry";
 import { providerFastOptInEntry } from "../../providers/fast-opt-in";
 import { getDebugLogEntries } from "../../lib/debug-log-buffer";
 import { getInjectionDebugLogEntries } from "../../lib/injection-debug-log";
@@ -1131,6 +1131,8 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       return jsonResponse({ error: "unknown provider" }, 404);
     }
     const prov = { ...config.providers[name]! };
+    const unavailable = providerCapabilityError(name, prov);
+    if (unavailable) return jsonResponse({ ok: false, error: unavailable.message, code: unavailable.code, latencyMs: 0 });
     const authorizedTarget = captureModelsOAuthTarget(name, prov);
     if (prov.disabled) {
       return jsonResponse({ ok: false, error: "Provider is disabled", latencyMs: 0 });
@@ -1521,7 +1523,9 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
 
   // The standalone Vite GUI consumes these canonical registry presets through the API.
   if (url.pathname === "/api/provider-presets" && req.method === "GET") {
-    return jsonResponse({ providers: deriveProviderPresets() });
+    return jsonResponse({ providers: deriveProviderPresets(),
+      ...(unavailableProviders.size ? { unavailable: [...unavailableProviders.values()].map(({ providerId, code }) => ({ id: providerId, code })) } : {}),
+    });
   }
   return null;
 }

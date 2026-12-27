@@ -5,8 +5,10 @@ import type {
   ProviderRegistryEntry,
   ResponsesTerminalRepairPolicy,
 } from "./registry/types";
-import registryText from "../../data/providers/registry.v1.json" with { type: "text" };
-import { loadProviderRegistry } from "./registry/load";
+import { catalog, normalizedProviderEndpoint } from "./registry/catalog";
+export { normalizedProviderEndpoint, registryEntryForProviderDestination, providerCapabilityError,
+  assertProviderAvailable, unavailableProviders } from "./registry/catalog";
+export { ProviderCapabilityError } from "./registry/load";
 import { anthropicInstanceRowShapeMatches } from "./anthropic-instance-id";
 export { withoutRegistryStaticHeaderCopies } from "./registry-static-headers";
 export type {
@@ -23,8 +25,7 @@ export type {
   ProviderConfigSeed,
 } from "./registry/types";
 
-const catalog = loadProviderRegistry(JSON.parse(String(registryText)));
-export const PROVIDER_REGISTRY_SHA256 = Bun.SHA256.hash(String(registryText), "hex");
+export { PROVIDER_REGISTRY_SHA256 } from "./registry/catalog";
 export const PROVIDER_REGISTRY: readonly ProviderRegistryEntry[] = catalog.entries;
 
 export function providerRegistryFastWireError(
@@ -80,17 +81,6 @@ export function registryModelServiceTierCapabilityApplies(
   return guard === undefined || guard(provider.baseUrl);
 }
 
-export function normalizedProviderEndpoint(value: string): string {
-  const trimmed = value.trim();
-  try {
-    const parsed = new URL(trimmed);
-    parsed.pathname = parsed.pathname.replace(/\/+$/, "") || "/";
-    return parsed.toString().replace(/\/$/, "");
-  } catch {
-    return trimmed.replace(/\/+$/, "");
-  }
-}
-
 /**
  * Whether registry transport defaults own this configured row.
  *
@@ -115,42 +105,6 @@ export function providerMatchesRegistryTransport(
   if (provider.authMode !== undefined && provider.authMode !== "key") return false;
   return normalizedProviderEndpoint(provider.baseUrl) === normalizedProviderEndpoint(entry.baseUrl);
 }
-/**
- * Resolve the registry entry a configured provider actually points at, by TRANSPORT
- * rather than by name.
- *
- * `providerMatchesRegistryTransport` answers "does the row named X still point at X's
- * documented destination", which is the right question for routing but the wrong one
- * for user-facing metadata: the GUI lets a preset be saved under any name, and a
- * renamed row would silently lose a usage restriction it still needs to display.
- *
- * Only fixed key destinations are matched. Entries with an overridable or templated
- * base URL are skipped, because their configured URL cannot identify one vendor route.
- */
-export function registryEntryForProviderDestination(
-  provider: Pick<OcxProviderConfig, "baseUrl" | "adapter"> & Partial<Pick<OcxProviderConfig, "authMode">>,
-): ProviderRegistryEntry | undefined {
-  if (typeof provider.baseUrl !== "string" || !provider.baseUrl) return undefined;
-  if (provider.authMode !== undefined && provider.authMode !== "key") return undefined;
-  const endpoint = normalizedProviderEndpoint(provider.baseUrl);
-  const eligible = (entry: ProviderRegistryEntry): boolean =>
-    entry.authKind === "key"
-    && !entry.allowBaseUrlOverride
-    && !/\{[^}]*\}/.test(entry.baseUrl);
-  const direct = PROVIDER_REGISTRY.find(entry =>
-    eligible(entry)
-    && entry.adapter === provider.adapter
-    && normalizedProviderEndpoint(entry.baseUrl) === endpoint);
-  if (direct) return direct;
-  // A row that moved keeps answering for the address it used to occupy, so an existing
-  // custom provider written against the old endpoint does not silently lose its metadata.
-  return PROVIDER_REGISTRY.find(entry =>
-    eligible(entry)
-    && (entry.destinationAliases ?? []).some(alias =>
-      alias.adapter === provider.adapter
-      && normalizedProviderEndpoint(alias.baseUrl) === endpoint));
-}
-
 /**
  * Resolve a registry-only default for a mixed-wire provider. Defaults only move a provider
  * between the two OpenAI-shaped adapters and never override a provider configured on another

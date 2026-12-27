@@ -40,7 +40,7 @@ test("invalid versions, rows, nested behavior, guards and duplicate identities r
     { schemaVersion: 1, providers: [row, row] }, { schemaVersion: 1, providers: [row, null] }]) {
     expect(() => loadProviderRegistry(bad)).toThrow();
   }
-  for (const bad of [{ authKind: "secret" }, { adapter: "" }, { id: "__proto__" }, { models: [3] },
+  for (const bad of [{ baseUrl: "https://user@invalid.test" }, { baseUrl: "https://example.test:abc" }, { authKind: "secret" }, { adapter: "" }, { id: "__proto__" }, { models: [3] },
     { modelDiscovery: { path: "models", extraRule: true } }, { modelServiceTierCapabilityBaseUrlGuard: "constructor" },
     { enablePaidFallback: true }, { requires: [] }, { evidence: 7 }]) expect(() => load(bad)).toThrow();
   expect(load({ metadata: { futureDescription: "ignored" } }).entries[0]).toEqual(registry.getProviderRegistryEntry("openrouter")!);
