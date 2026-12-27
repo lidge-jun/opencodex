@@ -1,0 +1,391 @@
+/**
+ * The integration writer lock's record, its verdict on a lock it finds, and which files a mutation locks.
+ * Contention between real processes: integrations-writer-lock-processes.test.ts.
+ */
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import {
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync,
+  utimesSync, writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import "../../src/lib/process-holder-native";
+import { ownerScope, selfStartIdentity } from "../../src/lib/process-holder.mjs";
+import { fileIO } from "../../src/integrations/config-io";
+import { INTEGRATION_CLIENTS, INTEGRATION_CLIENT_IDS, type IntegrationClientId } from "../../src/integrations/registry";
+import { createIntegrationStateStore, type IntegrationStateStore } from "../../src/integrations/store";
+import {
+  applyIntegrationCoordinated, disableIntegrationCoordinated, restoreIntegrationCoordinated, type IntegrationWriteInput,
+} from "../../src/integrations/writer";
+import {
+  defaultIntegrationWriterLockSeams, IntegrationWriterLockBusyError, IntegrationWriterLockIOError,
+  withIntegrationWriterLock, type IntegrationWriterLockSeams,
+} from "../../src/integrations/writer-lock";
+import type { OcxConfig } from "../../src/types";
+import { findDeadPid } from "../helpers/dead-pid";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
+
+const OWNER = "integration:opencode";
+let root: string;
+let configPath: string;
+let lockPath: string;
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "ocx-writer-lock-unit-"));
+  configPath = join(root, "config.json");
+  lockPath = `${configPath}.lock`;
+});
+afterEach(() => { removeTreeWithRetry(root); });
+
+/** The real lock on a clock that spends the two-second deadline without waiting for it. */
+function fastSeams(overrides: Partial<IntegrationWriterLockSeams> = {}): IntegrationWriterLockSeams {
+  let now = 0;
+  return { ...defaultIntegrationWriterLockSeams, now: () => now, delay: async ms => { now += ms; }, ...overrides };
+}
+
+function record(fields: Record<string, unknown> = {}): string {
+  return `${JSON.stringify({
+    version: 1, token: crypto.randomUUID(), pid: findDeadPid(), processStartTime: null, pidSpace: ownerScope(),
+    ownerScope: OWNER, acquiredAt: "2026-01-01T00:00:00.000Z", ...fields,
+  })}\n`;
+}
+
+function plant(text: string, ageMs = 0, path = lockPath): void {
+  writeFileSync(path, text, { mode: 0o600 });
+  const at = new Date(Date.now() - ageMs);
+  utimesSync(path, at, at);
+}
+
+const enter = (seams = fastSeams()) => withIntegrationWriterLock(configPath, OWNER, async () => "entered", seams);
+
+async function expectHeld(seams?: IntegrationWriterLockSeams): Promise<void> {
+  const before = readFileSync(lockPath, "utf8");
+  await expect(enter(seams)).rejects.toBeInstanceOf(IntegrationWriterLockBusyError);
+  expect(readFileSync(lockPath, "utf8")).toBe(before);
+  expect(existsSync(`${lockPath}.takeover`)).toBe(false);
+}
+
+/** This process's creation identity with another start time: what a reused PID looks like. */
+function anotherStartTime(): string {
+  const own = selfStartIdentity();
+  if (own === undefined) throw new Error("this platform must report a process start time under Bun");
+  const [platform, second] = own.split(":");
+  if (platform === "linux") return `linux:${second}:1`;
+  return platform === "darwin" ? "darwin:1:0" : "win32:621355968000000001";
+}
+
+const MINUTE = 60_000;
+
+describe("the lock record", () => {
+  test("names its holder by PID, start time and PID space, and is gone after the transaction", async () => {
+    let text = "";
+    await withIntegrationWriterLock(configPath, OWNER, async () => {
+      text = readFileSync(lockPath, "utf8");
+      expect(readdirSync(root)).toEqual(["config.json.lock"]);
+      if (process.platform !== "win32") expect(statSync(lockPath).mode & 0o777).toBe(0o600);
+    });
+    expect(text.endsWith("}\n")).toBe(true);
+    const value = JSON.parse(text) as Record<string, unknown>;
+    expect(Object.keys(value)).toEqual([
+      "version", "token", "pid", "processStartTime", "pidSpace", "ownerScope", "acquiredAt",
+    ]);
+    expect(value).toMatchObject({ version: 1, pid: process.pid, ownerScope: OWNER, pidSpace: ownerScope() });
+    expect(value.processStartTime).toBe(selfStartIdentity()!);
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  test("a lock someone replaced by hand is not released by its former holder", async () => {
+    const other = record({ pid: process.pid, processStartTime: selfStartIdentity() });
+    await withIntegrationWriterLock(configPath, OWNER, async () => { writeFileSync(lockPath, other); }, fastSeams());
+    expect(readFileSync(lockPath, "utf8")).toBe(other);
+  });
+});
+
+describe("a lock found in place", () => {
+  test("is recovered at once when its PID no longer exists", async () => {
+    plant(record());
+    const seams = fastSeams({ delay: async () => { throw new Error("recovery must not wait"); } });
+    expect(await enter(seams)).toBe("entered");
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  test("is held by a live process with the recorded start time, however old it is", async () => {
+    plant(record({ pid: process.pid, processStartTime: selfStartIdentity() }), 24 * 60 * MINUTE);
+    await expectHeld();
+  });
+
+  test("is recovered when its PID now names a process with another start time", async () => {
+    plant(record({ pid: process.pid, processStartTime: anotherStartTime() }));
+    expect(await enter()).toBe("entered");
+  });
+
+  test("is held when a live PID has no recorded start time", async () => {
+    plant(record({ pid: process.pid, processStartTime: null }), 60 * MINUTE);
+    await expectHeld();
+  });
+
+  test("is held when the PID was issued in another PID space", async () => {
+    plant(record({ pidSpace: { ...ownerScope(), host: "0".repeat(32) } }), 60 * MINUTE);
+    await expectHeld();
+  });
+
+  test("is held when a newer version wrote it", async () => {
+    plant(record({ version: 2 }), 60 * MINUTE);
+    await expectHeld();
+  });
+
+  test("a bare PID is recovered only when it is unused and past the grace period", async () => {
+    plant(`${findDeadPid()}\n`);
+    await expectHeld();
+    plant(`${process.pid}\n`, 60 * MINUTE);
+    await expectHeld();
+    plant(`${findDeadPid()}\n`, MINUTE);
+    expect(await enter()).toBe("entered");
+  });
+
+  for (const [name, text] of [["empty", ""], ["truncated", '{"version":1,"tok'], ["PID without its newline", "42"]] as const) {
+    test(`${name}: held while it may still be written, recovered once it is too old for that`, async () => {
+      plant(text, MINUTE);
+      await expectHeld();
+      plant(text, 11 * MINUTE);
+      expect(await enter()).toBe("entered");
+    });
+  }
+
+  test("a version 1 record without a PID space is not trusted to release a live PID", async () => {
+    plant(record({ pid: process.pid, pidSpace: undefined }), 60 * MINUTE);
+    await expectHeld();
+  });
+
+  test.skipIf(process.platform === "win32")("is held when another user owns it", async () => {
+    plant(record());
+    const uid = process.geteuid!();
+    const geteuid = spyOn(process, "geteuid").mockImplementation(() => uid + 1);
+    try { await expectHeld(); } finally { geteuid.mockRestore(); }
+    expect(await enter()).toBe("entered");
+  });
+
+  test("something that is not a regular file is never removed", async () => {
+    mkdirSync(lockPath);
+    await expect(enter()).rejects.toBeInstanceOf(IntegrationWriterLockBusyError);
+    expect(lstatSync(lockPath).isDirectory()).toBe(true);
+    if (process.platform === "win32") return;
+    rmSync(lockPath, { recursive: true });
+    const target = join(root, "target");
+    writeFileSync(target, record());
+    symlinkSync(target, lockPath);
+    await expect(enter()).rejects.toBeInstanceOf(IntegrationWriterLockBusyError);
+    expect(lstatSync(lockPath).isSymbolicLink()).toBe(true);
+    expect(existsSync(target)).toBe(true);
+  });
+});
+
+describe("taking over an abandoned lock", () => {
+  test("a contender that decided before another one recovered the lock leaves the new holder alone", async () => {
+    plant(record());
+    let letHolderLeave!: () => void;
+    const leaving = new Promise<void>(resolve => { letHolderLeave = resolve; });
+    let holder: Promise<unknown> | undefined;
+    const events: string[] = [];
+    // The slow contender has already judged the lock abandoned when it creates its claim. Another writer recovers the
+    // lock and enters in exactly that gap.
+    const slow = fastSeams({
+      writeFile: async (path, payload, options) => {
+        if (path.endsWith(".takeover") && !holder) {
+          await new Promise<void>(entered => {
+            holder = withIntegrationWriterLock(configPath, OWNER, async () => {
+              events.push("holder in");
+              entered();
+              await leaving;
+              events.push("holder out");
+            }, fastSeams());
+          });
+        }
+        await defaultIntegrationWriterLockSeams.writeFile(path, payload, options);
+      },
+      delay: async () => { letHolderLeave(); await holder; },
+    });
+    await withIntegrationWriterLock(configPath, OWNER, async () => { events.push("slow in"); }, slow);
+    expect(events).toEqual(["holder in", "holder out", "slow in"]);
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  test("a claim left by a dead contender is recovered like any other lock", async () => {
+    plant(record());
+    plant(record(), 0, `${lockPath}.takeover`);
+    plant(record(), 0, `${lockPath}.takeover.takeover`);
+    expect(await enter()).toBe("entered");
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  test("a live contender's claim keeps everyone else from removing the lock", async () => {
+    const abandoned = record();
+    plant(abandoned);
+    const claim = record({ pid: process.pid, processStartTime: selfStartIdentity() });
+    plant(claim, 0, `${lockPath}.takeover`);
+    await expect(enter()).rejects.toBeInstanceOf(IntegrationWriterLockBusyError);
+    expect(readFileSync(lockPath, "utf8")).toBe(abandoned);
+    expect(readFileSync(`${lockPath}.takeover`, "utf8")).toBe(claim);
+  });
+
+  test("a lock this process failed to remove does not block it for the rest of its life", async () => {
+    const failing = fastSeams({ removeFile: async () => { throw Object.assign(new Error("busy"), { code: "EBUSY" }); } });
+    await expect(enter(failing)).rejects.toBeInstanceOf(IntegrationWriterLockIOError);
+    expect(JSON.parse(readFileSync(lockPath, "utf8"))).toMatchObject({ pid: process.pid });
+    expect(await enter()).toBe("entered");
+    expect(readdirSync(root)).toEqual([]);
+  });
+});
+
+const CONFIG = {
+  port: 10100, hostname: "127.0.0.1", defaultProvider: "mock",
+  providers: { mock: { adapter: "openai-chat", baseUrl: "http://127.0.0.1/v1" } },
+} as OcxConfig;
+
+describe("the files a mutation locks", () => {
+  let home: string;
+  let store: IntegrationStateStore;
+  beforeEach(() => {
+    home = join(root, "home");
+    mkdirSync(home);
+    store = createIntegrationStateStore(join(root, "store", "integrations"));
+  });
+
+  function input(clientId: IntegrationClientId, extra: Partial<IntegrationWriteInput> = {}): IntegrationWriteInput {
+    return {
+      clientId, config: CONFIG, port: 10100, env: {}, home, store,
+      models: [{ namespaced: "openai/gpt-5.5", provider: "openai", id: "gpt-5.5", contextWindow: 400_000 }], ...extra,
+    };
+  }
+
+  function recording(): { locks: string[]; seams: IntegrationWriterLockSeams } {
+    const locks: string[] = [];
+    return {
+      locks,
+      seams: fastSeams({
+        writeFile: async (path, payload, options) => {
+          locks.push(path);
+          await defaultIntegrationWriterLockSeams.writeFile(path, payload, options);
+        },
+      }),
+    };
+  }
+
+  function install(clientId: IntegrationClientId): string {
+    const spec = INTEGRATION_CLIENTS[clientId];
+    mkdirSync(spec.detectDir({}, home), { recursive: true });
+    const path = spec.configPath({}, home);
+    mkdirSync(dirname(path), { recursive: true });
+    return path;
+  }
+
+  for (const clientId of INTEGRATION_CLIENT_IDS) {
+    test(`${clientId} takes its config lock for apply and disable`, async () => {
+      // Aside's paths come from an account manifest; its profile routes pass them in the same way.
+      const detectDir = join(home, "aside-account");
+      const extra = clientId === "aside" ? { resolvedPaths: { configPath: join(detectDir, "models.json"), detectDir } } : {};
+      if (clientId === "aside") mkdirSync(detectDir);
+      const path = extra.resolvedPaths?.configPath ?? install(clientId);
+      for (const operation of [applyIntegrationCoordinated, disableIntegrationCoordinated]) {
+        const { locks, seams } = recording();
+        await operation(input(clientId, extra), { lockSeams: seams });
+        expect(locks[0]).toBe(`${path}.lock`);
+        expect(readdirSync(dirname(path)).filter(name => name.includes(".lock"))).toEqual([]);
+      }
+    });
+  }
+
+  test("ZCode locks a relocated store even when its own config directory does not exist", async () => {
+    const data = join(home, ".zcode");
+    const storePath = join(root, "shared", "provider_config.json");
+    mkdirSync(data);
+    mkdirSync(dirname(storePath));
+    const { locks, seams } = recording();
+    await disableIntegrationCoordinated(
+      input("zcode", { env: { ZCODE_PERSONAL_PROVIDER_CONFIG_FILE: storePath } }), { lockSeams: seams });
+    expect(locks).toEqual([`${storePath}.lock`]);
+  });
+
+  test("an undo locks the file it writes when the client now resolves another one", async () => {
+    const directory = dirname(install("kilo"));
+    const original = join(directory, "config.json");
+    writeFileSync(original, "{}\n");
+    expect((await applyIntegrationCoordinated(input("kilo"))).ok).toBe(true);
+    expect(store.readRecords().kilo?.configPath).toBe(original);
+    expect((await disableIntegrationCoordinated(input("kilo"))).ok).toBe(true);
+    const newcomer = join(directory, "kilo.jsonc");
+    writeFileSync(newcomer, "{}\n");
+    const resolved = INTEGRATION_CLIENTS.kilo.configPath({}, home);
+    const { locks, seams } = recording();
+    const opId = store.listOperations("kilo")[0]!.opId;
+    expect(await restoreIntegrationCoordinated({ ...input("kilo"), opId }, { lockSeams: seams })).toMatchObject({ ok: true });
+    expect(locks).toEqual([...new Set([`${resolved}.lock`, `${original}.lock`])]);
+    expect(readFileSync(original, "utf8")).toContain("opencodex");
+    expect(readFileSync(newcomer, "utf8")).toBe("{}\n");
+  });
+
+  test("an undo that brings back a removed client home does it under the lock", async () => {
+    const path = install("opencode");
+    writeFileSync(path, '{\n  "user_note": "keep"\n}\n');
+    expect((await applyIntegrationCoordinated(input("opencode"))).ok).toBe(true);
+    removeTreeWithRetry(dirname(path));
+    const { locks, seams } = recording();
+    const opId = store.listOperations("opencode")[0]!.opId;
+    const undo = { ...input("opencode"), opId };
+    // A refused undo leaves no home behind.
+    expect(await restoreIntegrationCoordinated(undo, { lockSeams: seams })).toMatchObject({ ok: false, reason: "drift_requires_confirm" });
+    expect(locks).toEqual([`${path}.lock`]);
+    expect(existsSync(dirname(path))).toBe(false);
+    expect(await restoreIntegrationCoordinated({ ...undo, confirmDrift: true }, { lockSeams: seams })).toMatchObject({ ok: true });
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ user_note: "keep" });
+  });
+
+  test("a refused first apply leaves no empty config directory", async () => {
+    mkdirSync(INTEGRATION_CLIENTS.pi.detectDir({}, home), { recursive: true });
+    const path = INTEGRATION_CLIENTS.pi.configPath({}, home);
+    expect(existsSync(dirname(path))).toBe(false);
+    const { locks, seams } = recording();
+    const refused = await applyIntegrationCoordinated(input("pi"), {
+      lockSeams: seams, guard: () => ({ ok: false, clientId: "pi", reason: "conflict", state: "conflict", message: "stopped" }),
+    });
+    expect(refused).toMatchObject({ ok: false, message: "stopped" });
+    expect(locks).toEqual([`${path}.lock`]);
+    expect(existsSync(dirname(path))).toBe(false);
+    expect((await applyIntegrationCoordinated(input("pi"))).ok).toBe(true);
+    expect(existsSync(path)).toBe(true);
+  });
+
+  test.skipIf(process.platform === "win32" || process.geteuid?.() === 0)(
+    "a read-only config directory keeps its answers: a no-op succeeds and a change is refused", async () => {
+      const path = install("opencode");
+      expect((await applyIntegrationCoordinated(input("opencode"))).ok).toBe(true);
+      chmodSync(dirname(path), 0o555);
+      try {
+        expect(await applyIntegrationCoordinated(input("opencode"))).toMatchObject({ ok: true, changed: false });
+        expect(await disableIntegrationCoordinated(input("opencode"))).toMatchObject({ ok: false, reason: "write_failed" });
+      } finally {
+        chmodSync(dirname(path), 0o755);
+      }
+    });
+
+  test("a guarded directory that changes while the lock is contended gets no lock file", async () => {
+    const path = install("opencode");
+    let replaced = false;
+    const created: string[] = [];
+    const base = fileIO();
+    const io = {
+      ...base, appendJournal: store.appendJournal, putRecord: store.putRecord, dropRecord: store.dropRecord,
+      statKind: (target: string) => {
+        if (replaced) throw new Error("the account directory changed");
+        return base.statKind(target);
+      },
+    };
+    const seams = fastSeams({
+      writeFile: async target => { created.push(target); throw Object.assign(new Error("held"), { code: "EEXIST" }); },
+      delay: async () => { replaced = true; },
+    });
+    await expect(applyIntegrationCoordinated(input("opencode", { io }), { lockSeams: seams }))
+      .rejects.toThrow("the account directory changed");
+    expect(created).toEqual([`${path}.lock`]);
+  });
+});

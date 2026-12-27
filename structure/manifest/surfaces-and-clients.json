@@ -195,6 +195,15 @@
     ]
   },
   {
+    "path": "clients/integration-writer-lock.md",
+    "tier": 5,
+    "title": "Integration Writer Lock",
+    "scope": "Cross-process lock on client configuration files: file format, holder identity, abandoned locks, takeover and lock order.",
+    "documents": [
+      "src/integrations/"
+    ]
+  },
+  {
     "path": "clients/orca.md",
     "tier": 5,
     "title": "Local Orca Launch",

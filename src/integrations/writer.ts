@@ -9,6 +9,7 @@
  *
  * Design of record: devlog/_fin/260802_client_toggle_api/030 and 031.
  */
+import { accessSync, constants, existsSync, rmdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { createClineIO, ClineTransactionError } from "./cline-io";
 import { createGithubCopilotAppIO } from "./github-copilot-app-io";
@@ -78,7 +79,9 @@ function yamlRefusalReason(
   }
   return `${configPath} uses YAML source opencodex cannot patch without risking unrelated comments or formatting, so ${outcome}`;
 }
-import { withIntegrationWriterLock, type IntegrationWriterLockSeams } from "./writer-lock";
+import {
+  defaultIntegrationWriterLockSeams, IntegrationWriterLockIOError, withIntegrationWriterLock, type IntegrationWriterLockSeams,
+} from "./writer-lock";
 import { withConfigDirHardeningSettled } from "../config/paths";
 import { WindowsSecretAclSettleTimeoutError } from "../lib/windows-secret-acl";
 
@@ -956,60 +959,157 @@ function tryFreezeIntegrationInput(input: IntegrationWriteInput):
   }
 }
 
-/**
- * The store lock to hold beside the config file's, or null.
- *
- * Only for a store whose directory exists: a lock is never what creates a
- * client's profile. A store path that cannot be resolved names nothing to lock;
- * target resolution reports it on its own.
- */
-function storeLockFile(frozen: FrozenIntegrationInput): string | null {
-  const declared = INTEGRATION_CLIENTS[frozen.clientId].currentStore;
-  if (!declared?.lockFile) return null;
-  let storePath: string;
+/** Whether a lock can be created in "directory". Where this process cannot create a file, it cannot commit one either. */
+function canHoldLock(io: IntegrationIO, directory: string): boolean {
+  if (io.statKind(directory) !== "dir") return false;
+  if (process.platform === "win32") return true;
   try {
-    storePath = declared.path(frozen.env, frozen.home, frozen.io);
+    accessSync(directory, constants.W_OK);
+    return true;
   } catch (error) {
-    if (error instanceof ClientPathError) return null;
+    return !["EACCES", "EPERM", "EROFS"].includes((error as NodeJS.ErrnoException).code ?? "");
+  }
+}
+
+/** Whether "path", taken from an ownership record or a journal row, is still a file this client may write. */
+function isDeclaredTarget(frozen: FrozenIntegrationInput, path: string): boolean {
+  try {
+    return declaredIntegrationTarget({
+      clientId: frozen.clientId, configPath: path, resolvedConfigPath: frozen.resolvedPaths.configPath,
+      env: frozen.env, home: frozen.home, io: frozen.io,
+    }) !== null;
+  } catch (error) {
+    if (error instanceof ClientPathError) return false;
     throw error;
   }
-  return frozen.io.statKind(dirname(storePath)) === "dir" ? declared.lockFile(storePath) : null;
 }
 
 /**
- * Hold the config file's sibling lock, then the store's. Every operation takes
- * them in that order, so two of ours cannot deadlock, and the client's own
- * writer only ever holds one of them.
+ * Every file whose sibling lock this mutation needs, in the one order all operations take them.
+ *
+ * The resolved config file comes first. The recorded file follows when it is another one this client may still write
+ * (Kilo, ZCode), or the journaled file for an undo. The client's current store comes last, under the lock its own
+ * writer uses where the registry declares one. A file whose directory does not exist, or accepts no new file, has
+ * no lock. The client's writer only ever holds one of these, and a contender gives up after the lock deadline, so
+ * waiting cannot become a deadlock.
  */
+function lockFiles(frozen: FrozenIntegrationInput, journaledPath?: string): string[] {
+  const { configPath } = frozen.resolvedPaths;
+  const declared = INTEGRATION_CLIENTS[frozen.clientId].currentStore;
+  let storePath: string | undefined;
+  try {
+    storePath = frozen.resolvedPaths.storePath ?? declared?.path(frozen.env, frozen.home, frozen.io);
+  } catch (error) {
+    // A store path that cannot be resolved names nothing to lock; target resolution reports it on its own.
+    if (!(error instanceof ClientPathError)) throw error;
+  }
+  const named = journaledPath ?? frozen.store.readRecords()[frozen.clientId]?.configPath;
+  const files = [configPath];
+  if (named !== undefined && named !== configPath && named !== storePath && isDeclaredTarget(frozen, named)) files.push(named);
+  if (storePath !== undefined) files.push(declared?.lockFile?.(storePath) ?? storePath);
+  return [...new Set(files)].filter(file => canHoldLock(frozen.io, dirname(file)));
+}
+
+/** Run one transaction while holding every lock in {@link lockFiles}. */
 function withClientLocks(
   frozen: FrozenIntegrationInput,
-  suffix: ".lock",
   operation: () => WriteOutcome,
   options?: CoordinatedIntegrationOptions,
+  journaledPath?: string,
 ): Promise<WriteOutcome> {
-  const run = async (heldStoreLock: string | null): Promise<WriteOutcome> => {
+  const seams = options?.lockSeams ?? defaultIntegrationWriterLockSeams;
+  const hold = async (held: readonly string[]): Promise<WriteOutcome> => {
+    const missing = () => lockFiles(frozen, journaledPath).find(file => !held.includes(file));
+    const acquire = async (file: string): Promise<WriteOutcome> => {
+      let crossed: { error: unknown } | undefined;
+      // An Aside IO and a Hermes profile store refuse once their directory was replaced, for example by a link.
+      // Ask both before every lock file change, so no lock is created or removed in another directory.
+      const checkBoundary = () => {
+        try {
+          frozen.io.statKind(dirname(file));
+          frozen.store.readRecords();
+        } catch (error) {
+          crossed = { error };
+          throw error;
+        }
+      };
+      try {
+        return await withIntegrationWriterLock(file, `integration:${frozen.clientId}`, () => hold([...held, file]), {
+          ...seams,
+          writeFile: async (...args) => { checkBoundary(); await seams.writeFile(...args); },
+          removeFile: async path => { checkBoundary(); await seams.removeFile(path); },
+        });
+      } catch (error) {
+        // The refusal keeps its own type and status instead of reading as a lock IO failure.
+        if (crossed && error instanceof IntegrationWriterLockIOError) throw crossed.error;
+        throw error;
+      }
+    };
+    const next = missing();
+    if (next !== undefined) return acquire(next);
     const refused = await options?.revalidate?.(frozen);
     if (refused) return refused;
-    let required: string | null = null;
+    let appeared: string | undefined;
     const outcome = await settledTransaction(frozen, () => {
       // A profile can appear while revalidation or ACL admission awaits. Acquire its lock and
       // repeat the validation before observing or mutating its document. The probe sits inside
-      // the admitted callback: no await between the last store probe and the transaction.
-      required = storeLockFile(frozen);
-      if (required !== null && required !== heldStoreLock) return null;
-      return operation();
+      // the admitted callback: no await between the last probe and the transaction.
+      appeared = missing();
+      return appeared === undefined ? operation() : null;
     });
     if (outcome !== null) return outcome;
-    const lock = required as string | null;
-    if (lock === null) throw new Error("integration store lock probe returned no lock to acquire");
-    return withIntegrationWriterLock(lock, () => run(lock), options?.lockSeams, ".lock");
+    if (appeared === undefined) throw new Error("integration lock probe returned no lock to acquire");
+    return acquire(appeared);
   };
-  return withIntegrationWriterLock(frozen.resolvedPaths.configPath, () => {
-    // Decide only after the outer lock has actually been acquired.
-    const storeLock = storeLockFile(frozen);
-    return storeLock === null ? run(null)
-      : withIntegrationWriterLock(storeLock, () => run(storeLock), options?.lockSeams, ".lock");
-  }, options?.lockSeams, suffix);
+  return hold([]);
+}
+
+/**
+ * Run a mutation that may create the document's directory, holding the lock inside that directory.
+ *
+ * The commit would create the directory anyway, but by then another process could already be reading the document
+ * as missing. It is created before the lock and removed again when the mutation leaves it empty.
+ */
+async function withClientLocksCreatingDirectory(
+  frozen: FrozenIntegrationInput,
+  operation: () => WriteOutcome,
+  options?: CoordinatedIntegrationOptions,
+  journaledPath?: string,
+): Promise<WriteOutcome> {
+  const { io, resolvedPaths: { configPath, detectDir } } = frozen;
+  const target = journaledPath ?? configPath;
+  const directory = dirname(target);
+  const installed = io.statKind(detectDir) === "dir";
+  // Only an undo may bring back an absent client home, and only for a file this client may still write.
+  const creates = journaledPath === undefined ? installed
+    : isDeclaredTarget(frozen, target) && restoreStoreDirectoryRefusal(frozen, target, io) === null;
+  if (lockFiles(frozen, journaledPath).length > 0 || !creates || io.statKind(directory) !== "missing") {
+    return withClientLocks(frozen, operation, options, journaledPath);
+  }
+  let lockedOptions = options;
+  if (!installed && options?.revalidate) {
+    // The confirmation described an absent home, so it is answered before the home exists. Under the lock an
+    // absent document is that same state; anything else is validated again.
+    const refused = await options.revalidate(frozen);
+    if (refused) return refused;
+    const { revalidate } = options;
+    lockedOptions = { ...options, revalidate: async bound => io.statKind(target) === "missing" ? null : revalidate(bound) };
+  }
+  const created: string[] = [];
+  for (let path = directory; !existsSync(path) && dirname(path) !== path; path = dirname(path)) created.push(path);
+  try {
+    io.mkdirp(directory);
+  } catch (error) {
+    return refuse(frozen.clientId, "write_failed", "unsafe", messageOf(error));
+  }
+  try {
+    return await withClientLocks(frozen, operation, lockedOptions, journaledPath);
+  } finally {
+    for (const path of created) {
+      // Not empty means the document, or another process, is in there.
+      try { rmdirSync(path); } catch { break; }
+    }
+  }
 }
 
 /**
@@ -1041,32 +1141,16 @@ async function coordinatedWrite(
   operation: (frozen: IntegrationWriteInput) => WriteOutcome,
   options?: CoordinatedIntegrationOptions,
   operationKind: "apply" | "overwrite" | "disable" = "apply",
+  createsDocument = operationKind !== "disable",
 ): Promise<WriteOutcome> {
   const prepared = tryFreezeIntegrationInput(input);
   if (!prepared.ok) return prepared.refusal;
   const frozen = prepared.value;
-  const spec = INTEGRATION_CLIENTS[frozen.clientId];
   const guarded = (bound: IntegrationWriteInput) => options?.guard?.(bound)
     ?? staleModelNameRefusal(bound, input.config, operationKind) ?? operation(bound);
-  if (!spec.writerLock) {
-    const refused = await options?.revalidate?.(frozen);
-    return refused ?? settledTransaction(frozen, () => guarded(frozen));
-  }
-
-  // An absent client home is not created merely to acquire a sibling lock.
-  if (frozen.io.statKind(frozen.resolvedPaths.detectDir) !== "dir") {
-    const refused = await options?.revalidate?.(frozen);
-    if (refused) return refused;
-    const absent = await settledTransaction(frozen, () =>
-      frozen.io.statKind(frozen.resolvedPaths.detectDir) !== "dir" ? guarded(frozen) : null);
-    if (absent !== null) return absent;
-  }
-  return withClientLocks(
-    frozen,
-    spec.writerLock.suffix,
-    () => guarded(frozen),
-    options,
-  );
+  const run = () => guarded(frozen);
+  // A refresh or a disable never writes a document that is not there.
+  return createsDocument ? withClientLocksCreatingDirectory(frozen, run, options) : withClientLocks(frozen, run, options);
 }
 
 export function applyIntegrationCoordinated(
@@ -1080,7 +1164,7 @@ export function refreshIntegrationCoordinated(
   input: IntegrationWriteInput,
   options?: CoordinatedIntegrationOptions,
 ): Promise<WriteOutcome> {
-  return coordinatedWrite(input, refreshIntegration, options);
+  return coordinatedWrite(input, refreshIntegration, options, "apply", false);
 }
 
 export function overwriteIntegrationCoordinated(
@@ -1108,11 +1192,7 @@ export async function restoreIntegrationCoordinated(
   // Nothing awaits between restoreGuard and the restore transaction.
   const run = () => options?.restoreGuard?.(frozen)
     ?? restoreIntegration({ ...frozen, opId: input.opId, confirmDrift: input.confirmDrift });
-  if (!spec.writerLock) {
-    const refused = await options?.revalidate?.(frozen);
-    return refused ?? settledTransaction(frozen, run);
-  }
-  if (frozen.io.statKind(frozen.resolvedPaths.detectDir) !== "dir") {
+  if (spec.restoreRequiresHome && frozen.io.statKind(frozen.resolvedPaths.detectDir) !== "dir") {
     return refuse(
       frozen.clientId,
       "unsafe",
@@ -1120,10 +1200,6 @@ export async function restoreIntegrationCoordinated(
       `${frozen.resolvedPaths.detectDir} is missing; restore will not create the client home`,
     );
   }
-  return withClientLocks(
-    frozen,
-    spec.writerLock.suffix,
-    run,
-    options,
-  );
+  const journaledPath = frozen.store.findOperation(input.opId)?.configPath ?? frozen.resolvedPaths.configPath;
+  return withClientLocksCreatingDirectory(frozen, run, options, journaledPath);
 }

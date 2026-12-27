@@ -184,7 +184,7 @@ export function restoreAsideProfile(
      * profile's store and once more immediately before the restore itself.
      *
      * The preference write and that copy both sit between the first check and the restore they
-     * authorize, and Aside takes no writer lock. The snapshot checks below still hold, but they
+     * authorize, and neither holds the writer lock. The snapshot checks below still hold, but they
      * say nothing about the target file, which can be edited in either window; without this, a
      * confirmation about the earlier file still overwrote the later one.
      */
@@ -248,7 +248,7 @@ export function restoreAsideProfile(
             lockSeams: input.lockSeams,
             /*
              * And again inside the coordinated restore, immediately before it runs. The import
-             * sits between the two, and Aside takes no writer lock, so that path still awaits
+             * sits between the two and the restore awaits the writer lock, so that path still awaits
              * before the restore begins: a target edited after the copy would otherwise be
              * rewritten by a confirmation that never described it.
              *

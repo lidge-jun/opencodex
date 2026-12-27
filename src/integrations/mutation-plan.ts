@@ -632,8 +632,8 @@ export function observeRestore(
     return { failed: observationFailure("unsafe", "unsafe", error.message) } as const;
   }
   // Coordinated restore refuses this before it looks at the row at all: an undo will not create
-  // the client's home, so a writer-lock client without one has nothing to restore into.
-  if (INTEGRATION_CLIENTS[clientId].writerLock && io.statKind(resolved.detectDir) !== "dir") {
+  // the home of a client that requires one, so without it there is nothing to restore into.
+  if (INTEGRATION_CLIENTS[clientId].restoreRequiresHome && io.statKind(resolved.detectDir) !== "dir") {
     return {
       failed: observationFailure("unsafe", "unsafe", "the client home is missing; restore will not create it"),
     } as const;

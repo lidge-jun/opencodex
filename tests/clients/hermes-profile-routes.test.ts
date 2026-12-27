@@ -336,8 +336,10 @@ describe("Hermes profile scope boundaries (#7674 audit)", () => {
     });
     const response = await api("/api/client-integrations/hermes?profile=coder", json("PUT", { enabled: true }));
     expect(response.status).toBe(409);
-    expect(await response.json()).toMatchObject({ code: "integration_unsafe" });
+    expect(await response.json()).toMatchObject({ code: "hermes_profile_unsafe" });
     expect(readFileSync(join(moved, "config.yaml"), "utf8")).toBe(CODER_TEXT);
+    // The writer lock is not created through the link either.
+    expect(existsSync(join(moved, "config.yaml.lock"))).toBe(false);
     expect(readFileSync(join(elsewhere, "config.yaml"), "utf8")).toBe(CODER_TEXT);
     expect(profileStore("coder").readRecords()).toEqual({});
   });
