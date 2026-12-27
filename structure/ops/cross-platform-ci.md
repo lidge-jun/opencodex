@@ -103,6 +103,17 @@ release tags below the version. The `preflight` job runs it before packaging and
 the code of the workflow revision. `scripts/release.ts` makes the same check before it dispatches.
 `tests/ci-workflows/family-release-gate.test.ts` covers it.
 
+The `native parity` job of the same workflow compares the TypeScript proxy with `ocx-host` over loopback. It
+builds the host from the checked-out commit and runs `scripts/ci/native-parity.ts`: both self-checks of
+`native/ocx-e2e`, its four negative controls, TypeScript against TypeScript and TypeScript against Rust. The
+script reads the rows the harness writes and requires a pass for each of the twelve scenarios and the rejection
+of each control. A row that is missing, repeated, skipped, stale or from another build fails, and the job summary
+shows the state of every scenario and control. The job starts for a change of `ocx-host`, a crate it depends on, the harness or
+the files the job itself uses, such as `package.json` (`selectsParity` in `scripts/ci/rust-crates.ts`), and for a manual run. Otherwise it is
+skipped, and `rust crates` still reports. A change under `src/` alone does not start it, so a difference that such a change
+causes appears in the next native change or manual run. It uses a hosted runner only, because it starts both engines.
+`tests/ci-workflows/native-parity.test.ts` and `tests/ci-workflows/rust-crates-workflow.test.ts` pin this.
+
 The npm package contains the source of `ocx-child` and the remote-workspace helper. The `packaged rust
 sources` job of the same workflow runs `tests/ci-workflows/package-native-sources.test.ts` for any change under
 `native/`: Cargo has to resolve and compile both crates offline from the packed files alone. A new path

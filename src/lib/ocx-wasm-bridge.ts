@@ -1,15 +1,21 @@
 /**
  * Thin TypeScript bridge for the pure zero-I/O Rust core (`native/ocx-core-wasm`).
  *
- * Loads an optional prebuilt `.wasm` artifact (WASI `_start` JSON-on-stdin/stdout ABI
+ * Loads the `.wasm` artifact of this build (WASI `_start` JSON-on-stdin/stdout ABI
  * or optional linear-memory ABI) inside a bounds-checked in-memory sandbox with zero
  * host filesystem, environment, or clock access, and provides a deterministic
  * TypeScript parity fallback matching `native/ocx-core-wasm` when `.wasm` is absent.
+ *
+ * The module bytes are read once, checked against the native set manifest (`native-set.ts`), and that
+ * same buffer is compiled. A matching ABI number does not approve a module from another build.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import {
+  CORE_WASM_ABI, CORE_WASM_ID, NativeIntegrityError, readNativeArtifact, readNativeFile, runningNativeSet, verifyNativeArtifactBytes,
+  warnNativeIntegrity, type NativeIntegrityCode, type NativeIntegrityFailure, type NativeSetSource,
+} from "./native-set";
 
-export const OCX_CORE_ABI_VERSION = 1;
+export const OCX_CORE_ABI_VERSION = CORE_WASM_ABI;
 export const MAX_SAFE_JS_INTEGER = Number.MAX_SAFE_INTEGER;
 export const DEFAULT_FAILURE_THRESHOLD = 5;
 export const DEFAULT_SUCCESS_THRESHOLD = 2;
@@ -90,7 +96,14 @@ export interface ProtocolEvaluateTurnResponse {
 export interface AbiError { code: string; message: string; }
 export interface AbiResponse<T> { ok: boolean; abiVersion: number; data?: T; error?: AbiError; }
 export type OcxCoreBackend = "wasm-wasi" | "wasm-linear" | "ts-fallback";
-export interface LoadOcxCoreBridgeOptions { wasmBytes?: Uint8Array | ArrayBuffer; wasmPath?: string; allowEnvPath?: boolean; requireWasm?: boolean; }
+export interface LoadOcxCoreBridgeOptions {
+  /** Bytes or a path from outside the package. Both still have to match this build's manifest entry. */
+  wasmBytes?: Uint8Array | ArrayBuffer; wasmPath?: string; allowEnvPath?: boolean;
+  /** Throw instead of using the TypeScript copy. An integrity failure throws a `NativeIntegrityError`. */
+  requireWasm?: boolean;
+  /** The native set to check against. Defaults to the running package's. */
+  nativeSet?: NativeSetSource;
+}
 export interface OcxCoreBridge {
   readonly backend: OcxCoreBackend; readonly abiVersion: number; readonly fallbackReason?: string;
   dispatchRawJson(rawJson: string): string;
@@ -1858,25 +1871,43 @@ export function createOcxCoreFallbackBridge(fallbackReason = "ts_fallback_reques
 }
 
 export function loadOcxCoreBridge(options: LoadOcxCoreBridgeOptions = {}): OcxCoreBridge {
-  const failOrFallback = (reason: string): OcxCoreBridge => {
-    if (options.requireWasm) throw new Error(`ocx-core-wasm required but unavailable: ${reason}`);
+  const failOrFallback = (reason: string, failure?: NativeIntegrityFailure): OcxCoreBridge => {
+    const message = `ocx-core-wasm required but unavailable: ${reason}`;
+    if (options.requireWasm) throw failure ? new NativeIntegrityError(failure, message) : new Error(message);
+    if (failure) warnNativeIntegrity(failure);
     return buildBridge("ts-fallback", dispatchCoreJsonFallback, reason);
   };
+  const fileFailure = (code: NativeIntegrityCode): NativeIntegrityFailure => ({ code, id: CORE_WASM_ID, need: "required" });
 
-  let rawBytes: Uint8Array | undefined;
+  const nativeSet = options.nativeSet ?? runningNativeSet();
+  let candidate: Uint8Array | undefined;
   if (options.wasmBytes) {
-    rawBytes = options.wasmBytes instanceof Uint8Array ? options.wasmBytes : new Uint8Array(options.wasmBytes);
+    candidate = options.wasmBytes instanceof Uint8Array ? options.wasmBytes : new Uint8Array(options.wasmBytes);
   } else {
     const candidatePath = options.wasmPath ?? (options.allowEnvPath ? process.env.OCX_CORE_WASM_PATH : undefined);
-    if (!candidatePath) return failOrFallback("wasm_path_not_configured");
-    if (!existsSync(candidatePath)) return failOrFallback("wasm_artifact_missing");
-    try { rawBytes = new Uint8Array(readFileSync(candidatePath)); } catch {
-      return failOrFallback("wasm_artifact_unreadable");
+    if (candidatePath) {
+      const file = readNativeFile(candidatePath, nativeSet);
+      if (!file.ok) {
+        return file.missing
+          ? failOrFallback("wasm_artifact_missing", fileFailure("artifact_missing"))
+          : failOrFallback("wasm_artifact_unreadable", fileFailure("artifact_unreadable"));
+      }
+      candidate = file.bytes;
     }
+  }
+  const checked = candidate
+    ? verifyNativeArtifactBytes(CORE_WASM_ID, OCX_CORE_ABI_VERSION, candidate, nativeSet)
+    : readNativeArtifact(CORE_WASM_ID, OCX_CORE_ABI_VERSION, nativeSet);
+  if (!checked.ok) {
+    // A source checkout or standalone binary carries no native set, so there is nothing to refuse.
+    if (!candidate && nativeSet.build.commit === null && checked.failure.code === "manifest_missing") {
+      return failOrFallback("wasm_path_not_configured");
+    }
+    return failOrFallback(`native_set_${checked.failure.code}`, checked.failure);
   }
 
   let module: WebAssembly.Module;
-  try { module = new WebAssembly.Module(rawBytes as BufferSource); } catch {
+  try { module = new WebAssembly.Module(checked.bytes as BufferSource); } catch {
     return failOrFallback("wasm_compile_failed");
   }
 

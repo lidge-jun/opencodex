@@ -341,7 +341,8 @@ permitted tier whose projected consumption stays within every observed quota win
 The default reserve is 5%, so the forecast must stay at or below 95% used. A reserve is a planning
 target. A change in demand or use by other clients can still exhaust a window.
 The reserve accepts whole percentages from 0 to 99. For example, after enabling Auto,
-`ocx config set autoSpeed.quotaReservePercent 10` sets a 90% usage target. Invalid settings
+`ocx config set autoSpeed.quotaReservePercent 10` sets a 90% usage target. On a running proxy, use
+`ocx system settings --auto-speed-reserve 10`. Invalid settings
 in `ocx config set` or `ocx config import` leave the saved configuration unchanged.
 If a window is already full, Auto uses Standard even with a 0% reserve.
 

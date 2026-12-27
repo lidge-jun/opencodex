@@ -965,8 +965,8 @@ The `?provider=` form backs the **Upstream wire** section of a provider's settin
 the format opencodex sends to that provider; it does not open or close any client API. To change
 the provider-wide adapter, save the provider's settings as usual (`PATCH /api/providers`).
 
-`PATCH /api/protocols/settings` is the only writer here and backs the Messages toggle on the
-API page. The CLI drives these routes with `ocx api protocols`, `ocx api explain` and
+`PATCH /api/protocols/settings` is the only writer here and backs the Messages and Gemini
+toggles on the API page. The CLI drives these routes with `ocx api protocols`, `ocx api explain` and
 `ocx api policy`. The rollout switches are staged and default off
 ([Protocol paths](/guides/protocol-paths/#rollout-switches)); see
 [API surfaces](/reference/configuration/server/#api-surfaces-apisurfaces) for how the Messages
@@ -1006,8 +1006,8 @@ already read.
 | `DELETE /api/providers?name=...` | Delete a provider, reassigning the default when possible | 404 unknown provider; 409 `last_provider`; 409 `provider_has_dependent_combos` |
 | `POST /api/providers/test?name=...` | Perform a bounded live provider connectivity/model-discovery probe | 404 unknown provider; failures are normally returned as `ok: false` evidence |
 | `POST /api/providers/probe-capabilities` | Probe whether one model accepts an image input and which reasoning efforts it accepts, optionally writing the conclusive results back as labeled declarations (see [Capability probe](#capability-probe)) | 400 invalid request; 404 unknown provider; 409 probe already running for that provider |
-| `GET /api/provider-quotas` | Read provider quota reports; `refresh=1` forces refresh | — |
-| `GET /api/unified-quotas` | Read the `ocx.unified-quotas/1` projection: windows, credits, response-header limits and `circuitState` (`closed`, `open` or `half-open`, absent without a pool) per provider and account. `provider=<id>` selects one provider. Shows held readings unless `refresh=1` asks the providers. Also readable over Remote Link, without `refresh`. CLI: `ocx quota` | — |
+| `GET /api/provider-quotas` | Read provider quota reports; `refresh=1` forces refresh. With an `openai-apikey` key, `openaiPrepaidBalance` carries the [OpenAI API prepaid balance state](/guides/providers/#rate-limits-in-the-providers-overview) | — |
+| `GET /api/unified-quotas` | Read the `ocx.unified-quotas/1` projection: windows, credits, response-header limits and `circuitState` (`closed`, `open` or `half-open`, absent without a pool) per provider and account. `provider=<id>` selects one provider. `openai-apikey` also carries `extensions.openaiPrepaidBalance`, whose organization fields are omitted over Remote Link. Shows held readings unless `refresh=1` asks the providers. Also readable over Remote Link, without `refresh`. CLI: `ocx quota` | — |
 | `GET /api/quota-pool` | Read the passive `ocx.quota-pool/1` account quota pool (per-account and pooled windows, opaque account references) from cached evidence only; never probes or refreshes, and ignores `refresh`. Pooled windows are a plan-weighted estimate over the routable accounts' readings from the last 30 minutes, plus an `availability` window while no account can run. Also readable from a Remote Link Child or Hub client at `/api/machine/hub-relay/api/quota-pool` | — |
 | `GET /api/quota-resets` | List recently detected quota-window resets and whether detection is enabled; `limit=<n>` caps the count | 400 invalid `limit` |
 | `GET /api/fallback` | Read the `ocx.fallback/1` fallback state: effective global switches, provider and route overrides, devices with local fallback permission, and the last 20 fallbacks taken or refused. Also readable from a Remote Link Child at `/api/machine/hub-relay/api/fallback` (link aliases omitted) | — |

@@ -1632,7 +1632,7 @@ State-changing: no. JSON mode: `payload`.
 | `--limit` | number | Newest workflows and events to show, 1-64; the server default is 20. |
 | `--json` | boolean | Emit the management payload. |
 
-- A bare ocx budget is equivalent. The counts are memory of the running proxy. An untracked --root is a normal empty answer with exit 0.
+- A bare ocx budget is equivalent. The counts are memory of the running proxy. An untracked --root is a normal empty answer with exit 0. Refused on a Remote Link Child; run it on the Home.
 
 ### `ocx budget clear`
 
@@ -1651,4 +1651,4 @@ State-changing: yes. JSON mode: `payload`.
 | `--root` | string | Root id from ocx budget status. |
 | `--json` | boolean | Emit the receipt with the counts from before the clear. |
 
-- Clears one workflow only. Running turns, token spend and the lifetime send count stay. An untracked root exits 4.
+- Clears one workflow only. Running turns, token spend and the lifetime send count stay. An untracked root exits 4. Refused on a Remote Link Child; run it on the Home.

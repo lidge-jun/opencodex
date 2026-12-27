@@ -436,7 +436,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   {
     name: "models",
     aliases: ["model"],
-    usage: "ocx models <list|live|list-custom|add|edit|set|remove|enable|disable|provider|selected|preset|context|price|set-price|display-name|order|new-policy|new-arrivals|discover|auto-review|shadow> ...",
+    usage: "ocx models <list|live|list-custom|add|edit|set|remove|enable|disable|provider|selected|preset|context|price|set-price|display-name|order|new-policy|new-arrivals|acknowledge|discover|auto-review|shadow> ...",
     summary: "List models and manage custom (manually registered) models.",
     details: [
       "List available models: saved and router-known IDs include custom models and the process-local cache; models live reads the running proxy catalog.",
@@ -630,14 +630,20 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   },
   {
     name: "integration",
-    usage: "ocx integration <claude|grok|client|native> ...",
+    usage: "ocx integration <claude|grok|client|native|connections> ...",
     summary: "Manage supported client integrations, and the native client toggles.",
     details: [
       "`native` shows or flips the native Claude/Claude Desktop/Codex/Grok toggles; the other subcommands manage the reversible file integrations.",
       "client preview shows a proposed change; enable/disable/restore accept an optional --plan-fingerprint.",
       "client history remove requires --yes; client sync --client aside refreshes managed Aside profiles.",
       "native cursor status/local-installer are reads; installer lookup does not install anything.",
+      "connections shows where Codex, Claude Code and Claude Desktop go now and why that differs from the switch. It writes nothing.",
     ],
+  },
+  {
+    name: "connections",
+    usage: "ocx connections [--client <codex|claude-code|claude-desktop>] [--json]",
+    summary: "Show where each client is wanted to go, where its files point now, who owns them, and why the two differ.",
   },
   {
     name: "system",

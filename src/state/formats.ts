@@ -10,6 +10,14 @@
  * - `format` is the version the store's own writer stamps today. A store without a version field is 1.
  *   Raise it in the change that makes the owner write a new shape, and never lower it.
  * - `minReader` stays below `format` only when an older reader is known to accept the new shape.
+ * - `oldestReadable` is the oldest format this build still accepts, 1 unless the row says otherwise.
+ *   Accepting means reading or converting it, or recreating a store that may be rebuilt. The updater
+ *   refuses a build whose `oldestReadable` is above what the home holds, so raise it on purpose only.
+ * - Do not delete the row of a store that a release has shipped, not even with its feature. Homes keep
+ *   the store in their manifest, and the updater may refuse a build that does not know it.
+ * - A new store starts at format 1, and then `ocx update` can still go back to a build that does not know
+ *   it. If ignoring the file would do harm, check the file before a downgrade. Starting at format 2
+ *   makes the npm updater refuse every such build, but pnpm, Bun and manual installs have no such check.
  * - `filename` is relative to `root`. `*` stands for a part chosen at run time.
  *
  * `bun run check:state-registry` fails when a filename literal in `src/` is neither here nor in the
@@ -38,6 +46,7 @@ export interface StateStoreFormat {
   readonly root: StateStoreRoot;
   readonly format: number;
   readonly minReader: number;
+  readonly oldestReadable: number;
   readonly kind: StateStoreKind;
   readonly rollback: StateStoreRollback;
   readonly ownerModule: string;
@@ -46,14 +55,15 @@ export interface StateStoreFormat {
 interface RowOptions {
   format?: number;
   minReader?: number;
+  oldestReadable?: number;
   root?: StateStoreRoot;
 }
 
 function row(
   id: string, filename: string, kind: StateStoreKind, rollback: StateStoreRollback, ownerModule: string,
-  { format = 1, minReader = format, root = "opencodex-home" }: RowOptions = {},
+  { format = 1, minReader = format, oldestReadable = 1, root = "opencodex-home" }: RowOptions = {},
 ): StateStoreFormat {
-  return Object.freeze({ id, filename, root, format, minReader, kind, rollback, ownerModule });
+  return Object.freeze({ id, filename, root, format, minReader, oldestReadable, kind, rollback, ownerModule });
 }
 
 const authoritative = (id: string, filename: string, owner: string, options?: RowOptions): StateStoreFormat =>
@@ -118,7 +128,7 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   credential("native-profile-journal-quarantine", ".opencodex-native-main-profiles/*.journal.quarantine-*.json", "src/codex/native-profile-manager.ts", CODEX_HOME),
   credential("native-profile-recovery-block", ".opencodex-native-main-profiles/*.recovery-block.json", "src/codex/native-profile-store.ts", CODEX_HOME),
   credential("native-profile-stages", ".opencodex-native-main-profiles/*.stages.json", "src/codex/native-profile-stage-store.ts", CODEX_HOME),
-  credential("native-profile-stage-marker", "native-main-profile-staging/*/*/stage.json", "src/codex/native-profile-manager.ts", { format: 2 }),
+  credential("native-profile-stage-marker", "native-main-profile-staging/*/*/stage.json", "src/codex/native-profile-manager.ts", { format: 2, oldestReadable: 2 }),
 
   // Credential coordination. None of these holds a credential value.
   authoritative("local-credentials", "local-credentials.json", "src/local-credentials/generation.ts"),
@@ -163,7 +173,7 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   authoritative("responses-state", "responses-state.json", "src/responses/state.ts", { format: 2 }),
   authoritative("responses-state-delta", "responses-state.json.delta.jsonl", "src/responses/state/delta-journal.ts"),
   authoritative("responses-state-spill", "responses-state-spill/*.*.*.*.*.spill.json", "src/responses/spill-store.ts"),
-  authoritative("thought-signature-replay", "thought-signature-replay.json", "src/responses/thought-signature-replay.ts", { format: 4 }),
+  authoritative("thought-signature-replay", "thought-signature-replay.json", "src/responses/thought-signature-replay.ts", { format: 4, oldestReadable: 4 }),
   authoritative("reasoning-archive", "reasoning-archive/reasoning-*.md", "src/responses/reasoning-retention.ts"),
   derived("antigravity-replay", "antigravity-replay.json", "src/adapters/google-antigravity-replay.ts"),
   derived("codex-affinity", "codex-affinity.sqlite", "src/codex/routing/thread-affinity-store.ts"),

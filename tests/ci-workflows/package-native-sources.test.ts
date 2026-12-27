@@ -18,7 +18,7 @@ import { rustToolchainEnv } from "../helpers/rust-toolchain-env";
 
 const PACKAGED = ["native/ocx-child/Cargo.toml", "native/remote-workspace-helper/Cargo.toml"];
 /** What may ship. The files list in package.json is the only protection: npm packs target/ despite .npmignore. */
-const SHIPPED = /^native\/(?:(?:ocx-acp|ocx-child|remote-workspace-helper)\/(?:Cargo\.(?:toml|lock)|build\.rs|src\/.+\.(?:rs|json))|ocx-child\/(?:SHA256SUMS|tests\/link_websocket\.rs)|goat2\/(?:Cargo\.toml|LICENSE|NOTICE|PROVENANCE\.md|LICENSES\/[^/]+\.txt|crates\/[^/]+\/(?:Cargo\.toml|src\/.+\.rs)|packages\/[^/]+\/[^/]+\.json))$/;
+const SHIPPED = /^native\/(?:(?:ocx-acp|ocx-child|remote-workspace-helper)\/(?:Cargo\.(?:toml|lock)|build\.rs|src\/.+\.(?:rs|json))|ocx-child\/(?:SHA256SUMS|tests\/link_websocket\.rs)|goat2\/(?:Cargo\.toml|LICENSE|NOTICE|PROVENANCE\.md|LICENSES\/[^/]+\.txt|crates\/[^/]+\/(?:Cargo\.toml|src\/.+\.rs)|packages\/[^/]+\/[^/]+\.json)|native-set\.json|ocx_core\.wasm|bin\/ocx-acp)$/;
 const CARGO_MS = 60_000;
 const cargo = rustToolchainEnv("cargo");
 const npm = Bun.which("npm");

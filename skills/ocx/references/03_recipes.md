@@ -874,6 +874,16 @@ from provider Fast. New-option writes report only observed task fields;
 Ultra Fast requires the command's same-target GET read-back. Pending catalog,
 unverified read-back or deferred/refused native apply must be reported as such.
 
+For a compaction recovery change, read `compactionRecoveryRevision` first and pass it back:
+
+```bash
+ocx system settings --compaction-recovery off --expected-revision <revision> --json
+```
+
+Exit 5 means recovery changed since that read and nothing was written. Read again
+and check with the operator before retrying. Fallback, Auto speed and retention
+edits keep the parts that were not named, but have no revision check.
+
 For requested injection/sidecar edits, with read-back:
 
 ```bash

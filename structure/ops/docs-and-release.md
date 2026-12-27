@@ -425,7 +425,7 @@ copies those same pinned assets into Tauri resources. The loader and packaged-ap
 `src/lib/standalone.ts` recognizes Bun's file-URL virtual roots after one URL decode, including Windows `%7EBUN`, and resolves runtime assets beside the real executable. Invalid/non-file URLs and double-encoded markers remain source paths; `tests/lib/standalone.test.ts` and `tests/service/standalone-service.test.ts` cover this distinction.
 
 The old `dev-version-bump.yml` pre-move is a legacy manual tool and is not required by the new
-source-selection path. The release workflow remains subject to the unresolved cutover gates above.
+source-selection path. The release workflow remains subject to the unresolved cutover gates above. The npm package also carries a [native set](../ocx-wasm-bridge.md#release-steps) that `verify-release` checks.
 
 ### History reconciliation
 
@@ -510,7 +510,7 @@ GitHub Release; tags are intended to point to the selected source SHA. Reconcili
 floor window in [History reconciliation](#history-reconciliation); do not infer that older npm
 publications or legacy tag ancestry have been reconciled. An npm version is published once.
 Recovery goes through the [attested resume](#resuming-after-npm-publication), never a republish,
-and public version tags are never force-moved.
+and public version tags are never force-moved. `verify-release` requires an [update contract](../state-formats.md#update-contract) with the same version and SHA in the npm tarball.
 
 Cross-platform CI test lanes and release proof live in [Cross-platform CI](cross-platform-ci.md).
 

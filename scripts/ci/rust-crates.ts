@@ -109,6 +109,24 @@ export function selectsPackageCheck(changed: readonly string[] | null): boolean 
   return changed === null || changed.some(path => path.startsWith("native/") || CHECK_INPUTS.includes(path) || PACKAGE_INPUTS.includes(path));
 }
 
+/** The Rust engine that native/ocx-e2e compares with the TypeScript one. */
+export const PARITY_ENGINE = "native/ocx-host";
+/** The harness, the script that judges it with its import, and what the job installs: package.json pins Bun. */
+export const PARITY_INPUTS: readonly string[] = [
+  "native/ocx-e2e/", "scripts/ci/native-parity.ts", "scripts/git-repository-env.ts",
+  ".github/actions/setup-project-bun/", "package.json", "bun.lock", "bunfig.toml",
+];
+/**
+ * Whether the TypeScript and Rust engines have to be compared. src/ is not an input, so a change of the
+ * TypeScript engine alone is compared by the next native change or by a manual run.
+ */
+export function selectsParity(crates: readonly Crate[], changed: readonly string[] | null): boolean {
+  if (changed === null || changed.some(path => CHECK_INPUTS.includes(path))) return true;
+  const engine = crates.find(crate => crate.dir === PARITY_ENGINE);
+  if (!engine) throw new Error("no manifest for " + PARITY_ENGINE);
+  return [...crateInputs(engine, crates), ...PARITY_INPUTS].some(input => changed.some(path => path.startsWith(input)));
+}
+
 function git(args: string[]): string[] {
   const result = Bun.spawnSync(["git", ...args], { stdout: "pipe", stderr: "pipe", env: withoutGitRepositoryEnv(process.env) });
   if (!result.success) throw new Error("git " + args[0] + " failed: " + result.stderr.toString().trim());
@@ -133,6 +151,7 @@ if (import.meta.main) {
       "bun=" + selected.includes("native/ocx-acp"),
       "wasm=" + selected.includes("native/ocx-core-wasm"),
       "package=" + selectsPackageCheck(changed),
+      "parity=" + selectsParity(crates, changed),
     ].join("\n") + "\n");
   }
 }

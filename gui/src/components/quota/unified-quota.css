@@ -229,6 +229,40 @@
   font-variant-numeric: tabular-nums;
 }
 
+.uq-balance {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 0;
+  margin: 0;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Trailing separators keep the dot outside the underlined link and never start a wrapped line. */
+.uq-balance > :not(:last-child)::after {
+  content: "·";
+  margin: 0 6px;
+  font-weight: 400;
+  color: var(--muted, #6e6e6e);
+}
+
+.uq-balance-link {
+  color: var(--ocx-highlight, var(--accent, #0369a1));
+}
+
+.uq-balance-link svg {
+  margin-left: 4px;
+  vertical-align: -1px;
+}
+
+.uq-balance-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted, #6e6e6e);
+  overflow-wrap: anywhere;
+}
+
 .uq-refresh {
   display: inline-flex;
   flex-wrap: wrap;

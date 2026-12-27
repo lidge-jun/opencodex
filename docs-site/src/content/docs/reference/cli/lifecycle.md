@@ -1710,7 +1710,7 @@ under the home remain excluded.
 
 If the install step fails, the previous version stays installed and its service is restarted; the
 terminal output names the next step, and [Update Failed on Windows](/troubleshooting/update-failed/)
-covers finishing the update and the folders a failed attempt can leave behind.
+covers finishing the update and the folders a failed attempt can leave behind. For npm installations, `ocx update` also refuses a version that cannot read the data formats your OpenCodex home already uses, for example a downgrade after a newer version converted a file. It names the files' formats and changes nothing.
 
 ```bash
 ocx update

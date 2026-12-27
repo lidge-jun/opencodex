@@ -344,7 +344,7 @@ describe("projectUnifiedQuotas", () => {
     expect(byId.get("openai")?.accounts[0]?.windows).toHaveLength(2);
 
     // Typed provider extensions populated accurately without cross-provider leaks.
-    expect(byId.get("openai-apikey")?.extensions?.openaiPrepaidBalance?.remaining).toBe(80);
+    expect(byId.get("openai-apikey")?.extensions?.openaiPrepaidBalance).toMatchObject({ status: "available", remaining: 80, updatedAt: now });
     expect(byId.get("openai-apikey")?.extensions?.codexWindows).toBeUndefined();
     expect(byId.get("xai")?.extensions?.grokCredits?.remaining).toBe(15);
     expect(byId.get("xai")?.extensions?.openaiPrepaidBalance).toBeUndefined();

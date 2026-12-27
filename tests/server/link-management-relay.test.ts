@@ -158,6 +158,10 @@ function config(): OcxConfig {
       openrouter: { adapter: "openai-chat", baseUrl: "https://openrouter.ai/api/v1", apiKey: "fixture-openrouter-key", liveModels: false, models: ["openrouter/auto"] },
       // Canonical OpenAI: the sidecar reads then ask whether native main may be used.
       openai: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" },
+      "openai-apikey": {
+        adapter: "openai-responses", baseUrl: "https://api.openai.com/v1", authMode: "key", apiKey: "fixture-openai-api-key",
+        liveModels: false, models: ["gpt-6-sol"], headers: { "OpenAI-Organization": "org-fixture-home" },
+      },
     },
     // A Codex pool account whose token has expired: reading its quota would refresh the token first.
     codexAccounts: [{ id: "pool-expired", email: "pool-expired@example.test", plan: "plus", isMain: false }],
@@ -556,6 +560,26 @@ describe("Remote Link management relay on the Home", () => {
     expect(await response.json()).toHaveProperty("reports");
     expect(externalCalls).toEqual([]);
     expect(passiveEffects).toEqual([]);
+  });
+
+  test("linked and Hub quota reads omit the OpenAI organization the Home itself can see", async () => {
+    const homeBase = `http://127.0.0.1:${server!.url.port}`;
+    const link = await linkBase();
+    for (const path of ["/api/provider-quotas", "/api/unified-quotas"]) {
+      const own = await get(homeBase, path, ADMIN_KEY);
+      expect(own.status).toBe(200);
+      expect(await own.text()).toContain("org-fixture-home");
+      const linked = await get(link, `/v1/link-management${path}`, LINKED_KEY);
+      expect(linked.status).toBe(200);
+      const text = await linked.text();
+      expect(text).toContain("openaiPrepaidBalance");
+      expect(text).not.toContain("org-fixture-home");
+    }
+    const hub = await get(homeBase, "/api/hub-relay/read/api/provider-quotas", ADMIN_KEY);
+    expect(hub.status).toBe(200);
+    const text = await hub.text();
+    expect(text).toContain("openaiPrepaidBalance");
+    expect(text).not.toContain("org-fixture-home");
   });
 
   test("the linked account list omits the Anthropic organization name", async () => {

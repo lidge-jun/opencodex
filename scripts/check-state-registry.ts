@@ -56,13 +56,13 @@ const NON_STORE_GROUPS: Record<string, readonly string[]> = {
   ],
   "browser certificate database (NSS)": ["cert8.db", "cert9.db", "key3.db", "key4.db", "secmod.db"],
   "package metadata": [
-    ".package-lock.json", "codex-package.json", "index.db", "npm-shrinkwrap.json", "package-lock.json", "package.json", "tauri.conf.json",
+    ".package-lock.json", "codex-package.json", "index.db", "native-set.json", "npm-shrinkwrap.json", "package-lock.json", "package.json", "tauri.conf.json",
   ],
   "release asset or remote document": ["*.capabilities.json", "*.signatures.json", "*.tree.json", "api.json", "latest.json"],
   "data file shipped with the program": [
     "022_protocol_v1_cases.json", "024_live_v1_cases.json", "compatibility-version.json", "live-v1-cases.json", "protocol-v1-cases.json",
     "roster-pinned-models.json", "service-home-package-only-protocol.json", "service-home-protocol.json", "shipped-reasoning-lists.json",
-    "shipped-reasoning-sets.json", "upstream-models.json",
+    "shipped-reasoning-sets.json", "update-contract.json", "upstream-models.json",
   ],
   "text that is not a filename": [
     "1.json", // the shell argument "$1.json" in the link receipt reader (link-receipts/*.json)

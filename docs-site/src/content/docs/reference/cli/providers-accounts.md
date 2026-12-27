@@ -133,6 +133,10 @@ In Codex Pool mode, `ocx provider quota --json` excludes a fresh contributing se
 its current quota observation confirms it has no short limit. Paused seats still count as missing coverage. Unknown or unreadable five-hour
 quota still counts as missing coverage when the pool reports a five-hour window.
 
+When the `openai-apikey` provider has a key, `ocx provider quota` also prints the OpenAI API prepaid balance state, and
+`--json` returns it as `openaiPrepaidBalance`. The [providers guide](/guides/providers/#rate-limits-in-the-providers-overview)
+describes the fields and explains why the state is normally `unavailable`.
+
 `--jsonl` writes only configured providers, one JSON object per line, and omits the
 `registryCount` summary from `--json`. Each object has the same fields as an item in the `configured` array.
 Use it for scripts that process one configured provider object per line.
@@ -440,7 +444,8 @@ its own report. On a Remote Link Child, run `--refresh` on the Home. An unknown 
 Explains why automatic selection can or cannot pick each account of one OAuth login: how many known models it is
 eligible for, pause or sign-in state, cooldown, requests in flight and the last token refresh of the running proxy. The command only reads,
 and rows carry the account id without an email or label. An account that automatic selection may not pick can still
-serve requests as the active account when there is no alternative, unless it is paused or needs a new sign-in. `--json` adds the eligible model ids.
+serve requests as the active account when there is no alternative, unless it is paused or needs a new sign-in. `--json` adds the eligible model ids. On a Remote Link Child the command is
+refused. Run it on the Home.
 
 ```bash
 ocx inspect accounts --provider kiro
@@ -784,6 +789,7 @@ ends with it. Configure `codexMainAccountHardLockFallback` in `config.json` as
 reroute while keeping the model. An absent section, an omitted model, or a malformed section means
 requests are refused as usual; `reasoningEffort` must be a declared effort. The settings API
 accepts the same object, rejects invalid writes before mutation, and `null` clears the section.
+On a running proxy, use `ocx system settings --main-account-hard-lock-fallback-model deepseek/deepseek-chat --main-account-hard-lock-fallback-effort low`.
 
 **Routed sessions keep working while the lock blocks.** When you switch a conversation to a routed model
 (Claude, Gemini, any non-native provider model) while the lock is in force, Codex may still send a
@@ -1650,6 +1656,7 @@ from custom-model `edit`.
 | `preset apply <provider>` | `--all`, `--json` | Apply the curated preset; `--all` clears the allowlist. A zero-match preset leaves selection unchanged and reports `fallback: "preset-empty"`. |
 | `new-policy [on\|off\|admit]` | `--provider <name>`, `--json` | Read or change exposure policy for newly discovered models; omission of provider selects global policy. `admit` appends arrivals to a custom `selectedModels`. A provider read can report `inherit`. |
 | `new-arrivals` | `--json` | Read recorded recent discoveries by provider; does not force a new upstream discovery. |
+| `acknowledge <provider/model>...` | `--provider <name>` instead of models, `--json` | Remove models from the recent discoveries without enabling or hiding them. Name models from one provider as `new-arrivals` prints them, or use `--provider` for all of that provider's. An unlisted model or unknown provider exits 4 and changes nothing. If the Codex catalog refresh fails, is pending or is degraded, the discoveries are still cleared, but the command exits 1 and tells you to run `ocx sync`. A skipped refresh that cannot be retried, such as on a machine without a Codex catalog, still exits 0. |
 | `context <status\|value <tokens> [--set-all]\|provider <name> on [--value <tokens>]\|provider <name> off\|all <on\|off>>` | `--json` | Read or set the context-window cap, globally or per provider. `value <tokens> --set-all` also re-points every routed provider (like the dashboard toggle); without it the value only becomes the default. `provider ... on --value <tokens>` sets an explicit cap for that provider only (`--value` is valid with `on` only). |
 | `shadow <status\|set> [model\|-]` | `--enabled <on\|off>`, `--json` | Read or set the replacement model for Codex's background helper calls. `-` clears the model. `status` also reports `sourceModels`, the helper slugs the proxy intercepts (default: `gpt-6-luna`, `gpt-5.6-luna`; clients through 0.144.x used `gpt-5.4-mini`, which an explicit `sourceModels` override can restore). |
 

@@ -27,6 +27,7 @@ import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { isInMarkedPnpmCustomStore } from "./pnpm-store-layout.mjs";
+import { stateCompatibilityRefusal } from "./state-compatibility.mjs";
 
 /**
  * Dependency lookup confined to the candidate's OWN tree. This is the npm contract and it
@@ -844,7 +845,7 @@ export function sweepUpdateLeftovers({ packageDir, pkgName, log = () => {}, deps
 
 /** Whether the launcher that ran this npm update can still drive service/tray recovery. */
 export function launcherUsableAfterNpmUpdate(tx) {
-  return Boolean(tx?.ok || tx?.rolledBack === true || ["stage", "verify", "authorize", "swap-backup"].includes(tx?.phase));
+  return Boolean(tx?.ok || tx?.rolledBack === true || ["stage", "verify", "compatibility", "authorize", "swap-backup"].includes(tx?.phase));
 }
 
 /** Largest regular file under a directory tree (bounded depth) — locates the Bun binary. */
@@ -1059,6 +1060,7 @@ function* npmUpdateTransaction({
   targetVersion,
   tag,
   cachePath,
+  stateHome,
   mayReplacePackage = () => true,
   checkStagedPackage = () => undefined,
   log = () => {},
@@ -1134,6 +1136,13 @@ function* npmUpdateTransaction({
   if (!staged.ok) {
     discardStage();
     return { ok: false, phase: "verify", error: "staged tree failed verification: " + staged.failures.join("; ") };
+  }
+
+  // Before any code of the staged version runs: it must be able to read the data of this home.
+  const incompatible = stateCompatibilityRefusal({ packageDir: stagedPackage, packageVersion: installedPackageVersion(stagedPackage), stateHome });
+  if (incompatible) {
+    discardStage();
+    return { ok: false, phase: "compatibility", error: incompatible };
   }
 
   const refusal = checkStagedPackage(stagedPackage);

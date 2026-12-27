@@ -37,6 +37,7 @@ jobs:
       bun: ${{ steps.select.outputs.bun }}
       wasm: ${{ steps.select.outputs.wasm }}
       package: ${{ steps.select.outputs.package }}
+      parity: ${{ steps.select.outputs.parity }}
     steps:
       - name: Validate dispatch source
         shell: bash
@@ -185,10 +186,46 @@ jobs:
           RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
         run: bun test ./tests/ci-workflows/package-native-sources.test.ts
 
+  # The TypeScript proxy and ocx-host answer the same requests against a scripted loopback upstream. It
+  # starts both engines, so it runs on a clean hosted machine and never on the pool, which keeps its state.
+  parity:
+    name: native parity
+    needs: changes
+    if: needs.changes.outputs.parity == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup project Bun
+        uses: ./.github/actions/setup-project-bun
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # The host records the commit it was built from, and the harness refuses any other build.
+      - name: Build ocx-host
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
+        run: cargo build --locked --manifest-path native/ocx-host/Cargo.toml --bin ocx-host
+
+      # After a failed build this still reports each scenario. The job stays failed.
+      - name: Compare the TypeScript and Rust engines
+        if: ${{ !cancelled() }}
+        run: bun scripts/ci/native-parity.ts --rust-bin native/ocx-host/target/debug/ocx-host
+
   # One result for every pull request, including those that change no crate.
   rust-crates:
     name: rust crates
-    needs: [changes, check, package]
+    needs: [changes, check, package, parity]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -201,14 +238,23 @@ jobs:
           CHECK_RESULT: ${{ needs.check.result }}
           PACKAGE: ${{ needs.changes.outputs.package }}
           PACKAGE_RESULT: ${{ needs.package.result }}
+          PARITY: ${{ needs.changes.outputs.parity }}
+          PARITY_RESULT: ${{ needs.parity.result }}
         run: |
           check=success
           if [ -z "$CRATES" ]; then check=skipped; fi
           package=skipped
           if [ "$PACKAGE" = true ]; then package=success; fi
+          # A selection that is neither true nor false matches no result and fails.
+          case "$PARITY" in
+            true) parity=success ;;
+            false) parity=skipped ;;
+            *) parity='a selection' ;;
+          esac
           echo "selection: $CHANGES_RESULT, crates: ${CRATES:-none}"
           echo "checks: $CHECK_RESULT (expected $check), package: $PACKAGE_RESULT (expected $package)"
-          if [ "$CHANGES_RESULT" != success ] || [ "$CHECK_RESULT" != "$check" ] || [ "$PACKAGE_RESULT" != "$package" ]; then
+          echo "parity: $PARITY_RESULT (expected $parity)"
+          if [ "$CHANGES_RESULT" != success ] || [ "$CHECK_RESULT" != "$check" ] || [ "$PACKAGE_RESULT" != "$package" ] || [ "$PARITY_RESULT" != "$parity" ]; then
             echo '::error::the Rust crate checks did not finish as selected'
             exit 1
           fi

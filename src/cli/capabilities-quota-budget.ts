@@ -31,7 +31,7 @@ export const QUOTA_BUDGET_CAPABILITIES: readonly Capability[] = [
       { name: "--json", value: "boolean", summary: "Emit the management payload." },
     ],
     mutates: false, json: "payload",
-    details: ["A bare ocx budget is equivalent. The counts are memory of the running proxy. An untracked --root is a normal empty answer with exit 0."],
+    details: ["A bare ocx budget is equivalent. The counts are memory of the running proxy. An untracked --root is a normal empty answer with exit 0. Refused on a Remote Link Child; run it on the Home."],
   },
   {
     command: ["budget", "clear"],
@@ -43,7 +43,7 @@ export const QUOTA_BUDGET_CAPABILITIES: readonly Capability[] = [
       { name: "--json", value: "boolean", summary: "Emit the receipt with the counts from before the clear." },
     ],
     mutates: true, json: "payload",
-    details: ["Clears one workflow only. Running turns, token spend and the lifetime send count stay. An untracked root exits 4."],
+    details: ["Clears one workflow only. Running turns, token spend and the lifetime send count stay. An untracked root exits 4. Refused on a Remote Link Child; run it on the Home."],
   },
   {
     command: ["inspect", "accounts"],
@@ -55,6 +55,6 @@ export const QUOTA_BUDGET_CAPABILITIES: readonly Capability[] = [
       { name: "--json", value: "boolean", summary: "Emit the diagnostics payload, including the eligible model ids." },
     ],
     mutates: false, json: "payload",
-    details: ["Shows whether automatic selection may pick the account, its cooldown, requests in flight and the last token refresh of this proxy process. An account it may not pick can still serve as the active one when there is no alternative, unless it is paused or needs a new sign-in. Rows carry the account id only. Read-only, sends nothing upstream."],
+    details: ["Shows whether automatic selection may pick the account, its cooldown, requests in flight and the last token refresh of this proxy process. An account it may not pick can still serve as the active one when there is no alternative, unless it is paused or needs a new sign-in. Rows carry the account id only. Read-only, sends nothing upstream. Refused on a Remote Link Child; run it on the Home."],
   },
 ];

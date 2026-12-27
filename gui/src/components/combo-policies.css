@@ -1,0 +1,51 @@
+.cwi-policies {
+  min-width: 0;
+  font-size: var(--text-control);
+  overflow-wrap: anywhere;
+}
+
+.cwi-policies summary {
+  cursor: pointer;
+  padding-block: var(--space-3);
+  font-weight: 600;
+}
+
+.cwi-policy-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-3);
+  align-items: end;
+}
+
+.cwi-policy-grid > .cwi-field {
+  min-width: 0;
+}
+
+.cwi-policies p {
+  margin: 0;
+}
+
+.cwi-policy-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 2rem;
+}
+
+.cwi-policy-tiers {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+
+.cwi-policy-tiers legend {
+  padding: 0;
+  font-weight: 600;
+  margin-bottom: var(--space-2);
+}
+
+.cwi-policy-tiers :is(p, button) {
+  margin-top: var(--space-2);
+}

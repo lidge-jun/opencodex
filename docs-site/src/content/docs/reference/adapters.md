@@ -86,6 +86,37 @@ admission charges inline video by size at about 1,250 bytes per token (a clip in
 form is charged its largest possible size, since Responses passthrough still forwards it) and a fetched URL as one
 minute (6,000 tokens). The refusal names neither the URL nor the bytes.
 
+## Codex (App Server) input
+
+The `codex-app-server` provider sends images and audio in user messages to the installed Codex CLI
+as native turn input.
+
+| Input | Accepted | Limit |
+| --- | --- | --- |
+| Images | inline base64 PNG, JPEG, WebP and GIF | 3 MiB each, 16 per turn |
+| Audio | inline base64 WAV and MP3 | 4 MiB each |
+| All attachments in one turn | | 5 MiB |
+
+Sizes are decoded bytes. An image `detail` of `low` is not supported by the CLI, so the image is sent
+at the default detail. A JSON schema response format, a `fast`, `flex`, `default` or `priority`
+service tier, and hidden reasoning summaries are forwarded for the turn.
+
+These requests return HTTP 400 before the CLI starts:
+
+- `unsupported_input_modality` for remote or file-backed images, attachments outside user messages,
+  documents, video, local file paths, and requests over a size limit.
+- `unsupported_capability` for requests that declare tools, unless `tool_choice` is `none`. Compaction
+  requests are exempt, because a summary never runs tools.
+
+For a request with attachments, OpenCodex then reads the model list of the installed CLI. A listed
+model must declare the attachment's type. A model that is not in the list can receive images, and audio
+is refused. Update the Codex CLI if it is too old for an attachment or option and rejects the turn.
+OpenCodex does not resend the turn without the attachment.
+
+These later refusals are also 400 errors. A streaming request receives them as the HTTP status until the
+CLI accepts the turn, for at most 30 seconds. After that the response has started, and the error arrives
+in the stream.
+
 ## Checkpoint continuation after routed compaction
 
 On third-party Responses routes that support native compaction triggers, OpenCodeX keeps

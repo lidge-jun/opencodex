@@ -429,8 +429,17 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { randomBytes } from \"node:crypto\";",
     "import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, writeFileSync } from \"node:fs\";",
     "import { basename, delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from \"node:path\";",
-    "import { isInMarkedPnpmCustomStore } from \"./pnpm-store-layout.mjs\";"
+    "import { isInMarkedPnpmCustomStore } from \"./pnpm-store-layout.mjs\";",
+    // Reads the staged package's update contract and the home's state manifest; writes nothing.
+    "import { stateCompatibilityRefusal } from \"./state-compatibility.mjs\";"
   ],
+  "src/update/state-compatibility.mjs": [
+    "import { readFileSync } from \"node:fs\";",
+    "import { join } from \"node:path\";",
+    // Frozen data without imports: the stores and formats of builds from before the update contract.
+    "import { PRE_CONTRACT_HOME, PRE_CONTRACT_READS } from \"./pre-contract-stores.mjs\";"
+  ],
+  "src/update/pre-contract-stores.mjs": [],
   "src/update/orchestrated-stderr.mjs": [],
   "src/update/tray-update-plan.mjs": [],
   "src/update/update-failure-guidance.mjs": [

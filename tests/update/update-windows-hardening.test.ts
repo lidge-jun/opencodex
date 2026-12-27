@@ -493,6 +493,7 @@ describe("Windows binary replacement, MSI elevation admission, and transactional
 
     const eacces = transactionalNpmUpdate({
       packageDir,
+      stateHome: packageDir + "-home",
       pkgName: "@bitkyc08/opencodex",
       targetVersion: "2.0.0",
       tag: "latest",
@@ -511,6 +512,7 @@ describe("Windows binary replacement, MSI elevation admission, and transactional
     let transientLocks = 2;
     const swapped = transactionalNpmUpdate({
       packageDir,
+      stateHome: packageDir + "-home",
       pkgName: "@bitkyc08/opencodex",
       targetVersion: "2.0.0",
       tag: "latest",

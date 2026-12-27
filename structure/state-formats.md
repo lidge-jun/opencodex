@@ -19,6 +19,10 @@ a secret of the running process. A store without a version field has format 1. A
 that makes an owner write a new shape raises `format` in the same change. Tests compare the rows of
 owners that export a version constant with that constant.
 
+`oldestReadable` is the oldest format this build still accepts: it reads it, converts it, or recreates
+a store that may be rebuilt. It is 1 unless a row says otherwise. `minReader` answers a different
+question, namely which older build can use the format written today.
+
 ## State manifest
 
 `src/state/manifest.ts` copies the table into `state-manifest.json`, beside `config.json`. The file
@@ -30,7 +34,8 @@ affinity database accepts only its exact table list.
 - A corrupt manifest is rebuilt from the table. Where the JSON is still readable, the home id, unknown
   rows and valid known rows are kept, and a higher recorded format is still guarded. No store file is
   opened or changed.
-- Rows of stores this build does not know are copied through unchanged and never cause a refusal.
+- Rows of stores this build does not know are copied through unchanged and never stop the manifest
+  from being written. The npm updater does read them, as described below.
 - A write that would lower a recorded `format` is refused and leaves the bytes alone. Only a caller
   that passes `allowExportDowngrade`, an export that converted the store first, may lower one.
 - A manifest with a later `schema` is left alone.
@@ -90,6 +95,63 @@ failure behaviour it already had.
 `tests/cli/cli-start-forward-format.test.ts` starts, uses, inspects and stops OpenCodex on a home where
 all of them are newer.
 
+## Update contract
+
+The npm package carries `update-contract.json`, which states the formats the packaged build reads and
+writes. `scripts/update-contract.ts` builds it from the table during `prepare:package`. The file names
+the commit it was built from, so it is ignored by git and exists only in packages and after a local
+`prepare:package`.
+
+| Field | Value |
+| --- | --- |
+| `schema` | 1. A change that an older updater must not ignore raises it. |
+| `version`, `buildSha` | The version in the package's `package.json` and the source commit. |
+| `engines` | `["ts"]`. |
+| `reads` | For each store, `[oldestReadable, format]`. |
+| `writes` | For each store, `format`. |
+| `rollbackFloor` | `null`. Nothing sets or acts on it yet. |
+
+`desktop/scripts/verify-release-assets.ts` checks the file inside the packed tarball in the
+`verify-release` job, which `publish` needs. The contract has to be there once, be valid and name the
+released version and commit. Its store list is compared with the table of the trusted workflow
+revision if the packed `src/state/formats.ts` is the same file. If the workflow revision has a
+different table, the job says in its log that the list was not compared.
+
+Before the npm updater replaces the live package, `src/update/state-compatibility.mjs` compares the
+contract of the staged package with the manifest of the active home. The staged version is refused in
+these cases.
+
+- A recorded format is outside the range the package reads. `minReader` is not consulted, because the
+  package would also write the store.
+- The package does not list an `authoritative` or `credential` store that the manifest records, and the
+  store is past format 1 or belongs to the fixed record described below.
+- The contract is damaged, has a later `schema` or names another version than `package.json`.
+- The manifest is damaged, unreadable or has a later `schema`. A manifest without one of the stores that
+  every build records counts as damaged. The next start repairs a damaged one, except for a bad row of a
+  store that build does not know, which it copies through.
+
+A store with the rollback rule `rebuild` never causes a refusal, and neither does a `derived` store the
+package does not list. For the stores in the fixed record below, the kind comes from that record and
+not from the manifest. `src/update/pre-contract-stores.mjs` is a fixed record of the stores and formats of
+the last builds without a contract. A package without a contract is taken to know and read exactly
+those, and a home without a manifest is taken to hold them. That includes a connected client, because
+its home gets no manifest.
+
+A store added after that record does not stop a downgrade while it is at format 1. An older package
+never opens the file, and the manifest lists every store of the table, whether or not the home has the
+file. If an older build must not ignore a new store, its owner checks the file before a downgrade, as
+`src/link/child-replant.ts` does for linked Children when an update passes `--allow-downgrade`. A store
+that starts at format 2 makes the npm updater refuse such a package, but not the other installers.
+
+Two rules for the table follow from this. The row of a released store stays even when its feature is
+removed, and `oldestReadable` rises only when an update from the older format may be refused.
+`tests/update/update-contract-gate.test.ts` holds the table to that fixed record. It does not cover
+stores added later.
+
+The check covers npm installations. pnpm and Bun replace the active package themselves, without a
+stage to inspect, so `ocx update` does not check the contract there. The desktop app and standalone
+builds carry no contract. Restoring the previous npm version after a failed start is not checked either.
+
 ## Registry check
 
 `bun run check:state-registry` (`scripts/check-state-registry.ts`) reads the string literals in
@@ -101,6 +163,7 @@ the number of literals it skipped. Stores with such names, and tokens, salts and
 scanned extension, are added to the table by hand.
 
 `tests/ci-workflows/repo-state-registry-ratchet.test.ts` runs the check on the repository,
-`tests/config/config-state-manifest.test.ts` covers the manifest rules, and
+`tests/config/config-state-manifest.test.ts` covers the manifest rules,
+`tests/ci-workflows/update-contract-package.test.ts` covers the contract in the package, and
 `tests/cli/cli-start-state-manifest.test.ts` starts the CLI with an unwritable manifest and with a
 home another process owns.

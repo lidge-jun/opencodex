@@ -34,9 +34,46 @@ multi-account pool selection, and a sans-IO circuit breaker.
   `wasm32-unknown-unknown` or `wasm32-wasip1` artifacts requires installing those rustup
   targets (`native/ocx-core-wasm/README.md`).
 
+## Native set manifest (`src/lib/native-set.ts`)
+
+- `native/native-set.json` lists the native files of one build as `{ id, path, size, sha256, abi, target?, need }`
+  and names the package `version` and source `commit`. `scripts/generate-native-set.ts` writes it, and both
+  the manifest and the files it lists are untracked build output.
+- The running package supplies the expected version, commit and target. A manifest for another version or
+  commit is refused with everything in it, so files from two builds never mix, also when their ABI numbers match.
+  Only a released package knows its commit (`gitHead` in `package.json`). A source checkout compares the version alone.
+- Each file is read once. Size and SHA-256 are computed on that buffer, and the caller receives the buffer.
+  `loadOcxCoreBridge()` compiles it and never opens the path again. Bytes, `wasmPath` and
+  `OCX_CORE_WASM_PATH` have to match the manifest entry too.
+- `src/server/background-lifecycle.ts` checks the set when a server starts and prints one `[native-set]` JSON line per
+  refusal, without local paths. A refused `required` artifact leaves its TypeScript copy in use. A refused
+  `optional` artifact disables that capability. Neither stops the server, unless the operator set
+  `OCX_WASM_BRAIN_REQUIRE=1` and the core module is the refused one.
+- `verifyNativeSet(source, "strict")` returns `{ ok: false, failure }` for a refused manifest or required artifact.
+  `requireWasm` throws a `NativeIntegrityError`. An update that must roll back uses these once the TypeScript copy is gone.
+- `REQUIRED_NATIVE_ARTIFACTS` names what the code cannot do without and the ABI it speaks. A manifest that leaves such an
+  artifact out, calls it optional or names another ABI is refused for it, at startup and at load alike. An updater
+  checks a new release with that release's own code.
+- The running package follows links, because `bun install --backend=symlink` creates them and the digest decides what is
+  accepted. The release check refuses links.
+- A new artifact needs an entry in `NATIVE_SET_SPECS` and in `files` of `package.json`. The runtime
+  takes ids, paths and targets from the manifest.
+- Standalone archives, the desktop app and the container image carry no native set. They use the TypeScript copy. A
+  compiled binary does not look for a set beside itself, because it could not tell which commit that set belongs to.
+
+### Release steps
+
+- `package-npm` in `.github/workflows/release.yml` runs `.github/actions/build-native-set/`. It builds
+  `native/ocx_core.wasm` from the selected source with the Rust version of `.github/workflows/rust-crates.yml` and records
+  it with the release version and source SHA. A missing required artifact or a module that does not load fails the job.
+- `verify-release` runs `scripts/ci/verify-packed-native-set.sh` from the trusted workflow revision. It checks `native/`
+  as unpacked from the tarball, and the manifest has to be the one whose digest `package-npm` reported before the
+  package's lifecycle scripts ran. A package without a matching set is not published.
+- A source from before the manifest existed cannot pass that step. This includes resuming its release.
+
 ## TypeScript Bridge (`src/lib/ocx-wasm-bridge.ts`)
 
-- `loadOcxCoreBridge()` loads an optional prebuilt `.wasm` artifact (WASI `_start` inside a
+- `loadOcxCoreBridge()` loads this build's verified `.wasm` artifact (WASI `_start` inside a
   bounds-checked memory-only `wasi_snapshot_preview1` sandbox with zero host filesystem, env,
   or clock access and deterministic zero-byte `random_get`, or an optional linear-memory ABI),
   probes both `circuitPeek` and `evaluateTurn`, rejects nonzero exit codes with `ok: true`
@@ -56,6 +93,9 @@ multi-account pool selection, and a sans-IO circuit breaker.
 
 ## Verification
 
+- `tests/lib/native-set.test.ts` covers modules from another build, wrong targets, missing and truncated files, the
+  single read, strict failures and the startup report. `tests/ci-workflows/native-set-release.test.ts` covers the generator
+  and runs the release step against packed tarballs.
 - `native/ocx-core-wasm/tests/` covers circuit-breaker lifecycles, pool preflight and quota
   parsing, protocol JSON ABI, the `ocx-core-wasm-wasi` stdin/stdout binary, and the shared
   golden corpus in `native/ocx-core-wasm/tests/fixtures/golden_parity_vectors.json`.

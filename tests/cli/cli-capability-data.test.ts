@@ -12,6 +12,7 @@ import { ACCOUNT_CAPABILITIES } from "../../src/cli/capabilities-accounts";
 import { AGENT_ROUTING_CAPABILITIES } from "../../src/cli/capabilities-agents-routing";
 import { ROUTE_TO_CAPABILITIES } from "../../src/cli/capabilities-route-to";
 import { QUOTA_BUDGET_CAPABILITIES } from "../../src/cli/capabilities-quota-budget";
+import { CONNECTION_CAPABILITIES } from "../../src/cli/capabilities-connections";
 import { INTEGRATION_CAPABILITIES } from "../../src/cli/capabilities-integrations";
 import { OBSERVE_SYSTEM_CAPABILITIES } from "../../src/cli/capabilities-observe-system";
 import { ACCESS_REMOTE_CAPABILITIES } from "../../src/cli/capabilities-access-remote";
@@ -325,6 +326,7 @@ describe("capability facade and optional usage consumers", () => {
       ...LAB_CAPABILITIES,
       ...ROUTE_TO_CAPABILITIES,
       ...QUOTA_BUDGET_CAPABILITIES,
+      ...CONNECTION_CAPABILITIES,
     ]);
     expect(facade.HEAD_CAPABILITIES).toBe(base.HEAD_CAPABILITIES);
     const matches = facade.capabilitiesForRoute("/api/providers/{provider}/model-costs");
