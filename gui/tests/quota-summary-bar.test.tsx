@@ -503,7 +503,7 @@ test("Antigravity OAuth and ACP render as separate multi-family chips and surfac
         customWindows: [
           { label: "Gem", percent: 18, resetAt: future },
           { label: "Cla", percent: 100, resetAt: future },
-          { label: "Argon", modelId: "gemini-4-argon", percent: 42, resetAt: future },
+          { label: "gemini-3.5-pro", modelId: "gemini-3.5-pro", percent: 42, resetAt: future },
         ],
       },
     },
@@ -532,10 +532,10 @@ test("Antigravity OAuth and ACP render as separate multi-family chips and surfac
   expect(oauthChip.getAttribute("href")).toBe("#providers?provider=google-antigravity&tab=accounts");
   expect(acpChip.getAttribute("href")).toBe("#providers?provider=agy-acp&tab=accounts");
 
-  // OAuth chip shows both Gem and Cla side-by-side, excludes Argon model diagnostic from the chip, and flags critical.
+  // OAuth chip shows both Gem and Cla side-by-side, excludes per-model diagnostic from the chip, and flags critical.
   expect(oauthChip.textContent).toContain("Gem: 18%");
   expect(oauthChip.textContent).toContain("Cla: 100%");
-  expect(oauthChip.textContent).not.toContain("Argon");
+  expect(oauthChip.textContent).not.toContain("gemini-3.5-pro");
   expect(oauthChip.closest("li")?.className).toContain("quota-summary-item--critical");
   expect(oauthChip.querySelector(".quota-summary-flag")).not.toBeNull();
 
@@ -544,14 +544,14 @@ test("Antigravity OAuth and ACP render as separate multi-family chips and surfac
   expect(acpChip.textContent).toContain("Cla: 5%");
   expect(acpChip.closest("li")?.className).toContain("quota-summary-item--warn");
 
-  // Hovering OAuth opens the popover with unified exhausted pill status and full breakdown including Argon.
+  // Hovering OAuth opens the popover with unified exhausted pill status and full breakdown including diagnostic row.
   await act(async () => {
     oauthChip.dispatchEvent(new testWindow.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }) as unknown as Event);
   });
   const popover = view.container.querySelector(".quota-summary-popover")!;
   expect(popover.querySelector('[data-quota-status="exhausted"]')).not.toBeNull();
   expect(popover.textContent).toMatch(/Cla full, resets \d{2}:\d{2}/);
-  expect(popover.textContent).toContain("Argon");
+  expect(popover.textContent).toContain("gemini-3.5-pro");
   await view.unmount();
 });
 

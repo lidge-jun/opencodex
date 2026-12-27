@@ -113,6 +113,11 @@ export function useModelsPickerOrder({
     pickerSettings?.pickerOrderMode,
   );
   const pickerDraft = draftState?.visitId === visitId ? draftState.mode : null;
+  // Pin inferred Custom before any late GET can switch mode and unmount an active custom order
+  // editor draft — including after a Catalog -> other tab -> Catalog round-trip with cached data.
+  if (catalogActive && pickerDraft === null && savedPickerMode === "custom") {
+    setDraftState({ visitId, mode: "custom" });
+  }
   const pickerMode = pickerDraft ?? savedPickerMode;
   const pickerBusy = busyState.visitId === visitId ? busyState.busy : false;
 

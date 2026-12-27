@@ -267,7 +267,7 @@ describe("quota summary", () => {
             { label: "Gem (Weekly)", percent: 28, resetAt: future * 2 },
             { label: "Cla", percent: 100, resetAt: future },
             { label: "Cla (Weekly)", percent: 44, resetAt: future * 2 },
-            { label: "Argon", modelId: "gemini-4-argon", percent: 50, resetAt: future },
+            { label: "gemini-3.5-pro", modelId: "gemini-3.5-pro", percent: 50, resetAt: future },
           ],
         },
       },
@@ -301,8 +301,8 @@ describe("quota summary", () => {
       ["Gem (Weekly)", 28, "normal"],
       ["Cla", 100, "critical"],
     ]);
-    // Popover retains every reported window including the model-diagnostic Argon row.
-    expect(oauth.windows.some(window => window.modelId === "gemini-4-argon")).toBe(true);
+    // Popover retains every reported window including the per-model diagnostic row.
+    expect(oauth.windows.some(window => window.modelId === "gemini-3.5-pro")).toBe(true);
 
     const acp = rows[1]!;
     expect(acp.showAllWindows).toBe(true);
@@ -401,6 +401,103 @@ describe("quota summary", () => {
     expect(acp!.chipWindows?.map(w => [w.label, w.severity, w.tier])).toEqual([
       ["Gem", "normal", "normal"],
       ["Cla", "normal", "normal"],
+    ]);
+  });
+
+  test("when both 5h and Weekly windows of an Antigravity family are exhausted, the later blocking Weekly reset wins (P2 #1)", () => {
+    const reset2h = now + 2 * 3_600_000;
+    const reset96h = now + 96 * 3_600_000;
+    const reports = freshQuotaReportsFromResponse([
+      {
+        provider: "google-antigravity",
+        source: "google-antigravity:retrieveUserQuotaSummary",
+        updatedAt: now,
+        quota: {
+          updatedAt: now,
+          customWindows: [
+            { label: "Gem", percent: 12, resetAt: reset2h },
+            { label: "Cla", percent: 100, resetAt: reset2h },
+            { label: "Cla (Weekly)", percent: 100, resetAt: reset96h },
+          ],
+        },
+      },
+      {
+        provider: "agy-acp",
+        source: "agy-acp:usage",
+        updatedAt: now,
+        quota: {
+          updatedAt: now,
+          customWindows: [
+            { label: "Gem", percent: 12, resetAt: reset2h },
+            { label: "Cla", percent: 100, resetAt: reset2h },
+            { label: "Cla (Weekly)", percent: 99.6, resetAt: reset96h },
+          ],
+        },
+      },
+    ], now);
+
+    const [both100, weekly996] = buildQuotaSummary(reports, name, now);
+    expect(both100!.headline.label).toBe("Cla (Weekly)");
+    expect(both100!.headline.resetAt).toBe(reset96h);
+    expect(both100!.chipWindows?.find(w => w.label?.startsWith("Cla"))?.resetAt).toBe(reset96h);
+
+    expect(weekly996!.headline.label).toBe("Cla (Weekly)");
+    expect(weekly996!.headline.resetAt).toBe(reset96h);
+    expect(formatQuotaPercent(weekly996!.headline.percent)).toBe("100%");
+    expect(weekly996!.chipWindows?.find(w => w.label?.startsWith("Cla"))?.resetAt).toBe(reset96h);
+  });
+
+  test("OAuth Argon pool family (carrying representative modelId) surfaces exhaustion like agy-acp while per-model diagnostics stay popover-only (P2 #2)", () => {
+    const future = now + 3_600_000;
+    const reports = freshQuotaReportsFromResponse([
+      {
+        provider: "google-antigravity",
+        source: "google-antigravity:retrieveUserQuotaSummary",
+        updatedAt: now,
+        quota: {
+          updatedAt: now,
+          customWindows: [
+            { label: "Gem", percent: 12, resetAt: future },
+            { label: "Cla", percent: 24, resetAt: future },
+            { label: "Argon", modelId: "gemini-4-argon", percent: 100, resetAt: future },
+            { label: "gemini-4-argon · pro", modelId: "gemini-4-argon", percent: 100, resetAt: future },
+          ],
+        },
+      },
+      {
+        provider: "agy-acp",
+        source: "agy-acp:usage",
+        updatedAt: now,
+        quota: {
+          updatedAt: now,
+          customWindows: [
+            { label: "Gem", percent: 12, resetAt: future },
+            { label: "Cla", percent: 24, resetAt: future },
+            { label: "Argon", percent: 100, resetAt: future },
+          ],
+        },
+      },
+    ], now);
+
+    const [oauth, acp] = buildQuotaSummary(reports, name, now);
+    expect(oauth!.severity).toBe("critical");
+    expect(oauth!.tier).toBe("exhausted");
+    expect(oauth!.headline.label).toBe("Argon");
+    expect(oauth!.chipWindows?.map(w => [w.label, w.percent, w.severity])).toEqual([
+      ["Gem", 12, "normal"],
+      ["Cla", 24, "normal"],
+      ["Argon", 100, "critical"],
+    ]);
+    // Per-model diagnostic row stays in popover windows only with neutral severity.
+    expect(oauth!.windows.find(w => w.label === "gemini-4-argon · pro")?.severity).toBe("normal");
+    expect(oauth!.chipWindows?.some(w => w.label === "gemini-4-argon · pro")).toBe(false);
+
+    expect(acp!.severity).toBe("critical");
+    expect(acp!.tier).toBe("exhausted");
+    expect(acp!.chipWindows?.map(w => [w.label, w.percent, w.severity])).toEqual([
+      ["Gem", 12, "normal"],
+      ["Cla", 24, "normal"],
+      ["Argon", 100, "critical"],
     ]);
   });
 });

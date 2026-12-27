@@ -23,6 +23,7 @@ import {
   formatQuotaPercent,
   isActiveExhaustedFamilyWindow,
   isActiveFullStandardWindow,
+  isSummaryPoolWindow,
   type QuotaSummaryRow,
   type QuotaSummarySeverity,
   type QuotaSummaryWindow,
@@ -177,7 +178,7 @@ function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSumm
   const resetAtCandidates = [
     ...(row.passive?.windows.flatMap(item => item.resetAt !== undefined ? [item.resetAt] : []) ?? []),
     ...row.windows.flatMap(window =>
-      window.modelId === undefined && isQuotaPercentExhausted(window.percent) && window.resetAt !== undefined
+      isSummaryPoolWindow(window, row.multiFamily === true) && isQuotaPercentExhausted(window.percent) && window.resetAt !== undefined
         ? [window.resetAt]
         : []),
   ];
@@ -521,7 +522,7 @@ export default function QuotaSummaryBar({ apiBase }: { apiBase: string }) {
   for (const row of rows) {
     for (const window of row.windows) {
       const needsResetWake = isActiveFullStandardWindow(window, clock)
-        || (row.multiFamily === true && window.modelId === undefined);
+        || (row.multiFamily === true && isSummaryPoolWindow(window, true));
       if (needsResetWake && window.resetAt !== undefined && window.resetAt > clock) {
         resetCandidates.push(window.resetAt);
       }

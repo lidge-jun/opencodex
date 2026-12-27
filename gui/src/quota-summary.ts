@@ -139,14 +139,33 @@ function workBuddyUnavailablePercent(credits: WorkBuddyCreditBalance): number | 
 /** Long windows first: weekly is the default headline, then monthly, then 5h, then custom. */
 const HEADLINE_ORDER: TKey[] = ["quota.weeklyLimit", "quota.monthlyLimit", "quota.fiveHourLimit"];
 
+/**
+ * True for an Antigravity summary pool family window that carries a representative `modelId`
+ * solely to exclude it from routing (`Argon` / `Argon (Weekly)` tagged with `gemini-4-argon`
+ * by `retrieveUserQuotaSummary`), as opposed to per-model diagnostic rows from
+ * `fetchAvailableModels` whose labels carry the model id itself.
+ */
+export function isAntigravityPoolFamilyWindow(window: { modelId?: string; label?: string }): boolean {
+  if (window.modelId === undefined) return false;
+  const label = window.label?.trim() ?? "";
+  return /^argon(?:\s*\((?:weekly|5h|five[- ]?hour)\))?$/i.test(label);
+}
+
+/** True when a window represents a provider/family summary quota rather than a per-model diagnostic row. */
+export function isSummaryPoolWindow(window: { modelId?: string; label?: string }, multiFamily = false): boolean {
+  return window.modelId === undefined || (multiFamily && isAntigravityPoolFamilyWindow(window));
+}
+
 /** Build reported quota windows with distinct IDs, including measured prepaid credits. */
-function summaryWindows(quota: AccountQuota): QuotaSummaryWindow[] {
+function summaryWindows(quota: AccountQuota, options: { antigravity?: boolean } = {}): QuotaSummaryWindow[] {
   const windows: QuotaSummaryWindow[] = quotaWindows(quota).map(window => {
     const percent = finite(window.percent) ? window.percent : undefined;
     const resetMs = normalizeResetEpochMs(window.reset);
     const modelId = "modelId" in window ? window.modelId : undefined;
+    const label = "label" in window && typeof window.label === "string" ? window.label : undefined;
     const unknownBudget = "unknownBudget" in window && window.unknownBudget === true;
-    const tier: UnifiedQuotaTier = modelId !== undefined
+    const diagnosticOnly = !isSummaryPoolWindow({ modelId, label }, options.antigravity === true);
+    const tier: UnifiedQuotaTier = diagnosticOnly
       ? "normal"
       : unknownBudget
         ? "unknown"
@@ -155,7 +174,7 @@ function summaryWindows(quota: AccountQuota): QuotaSummaryWindow[] {
       id: window.id,
       ...(modelId !== undefined ? { modelId } : {}),
       ...("key" in window && window.key ? { labelKey: window.key } : {}),
-      ...("label" in window && typeof window.label === "string" ? { label: window.label } : {}),
+      ...(label !== undefined ? { label } : {}),
       ...("displayLabel" in window && typeof window.displayLabel === "string" && window.displayLabel.trim()
         ? { displayLabel: window.displayLabel }
         : {}),
@@ -227,9 +246,9 @@ export function isActiveFullStandardWindow(window: QuotaSummaryWindow, now: numb
     && !isExpiredWindow(window, now);
 }
 
-/** Whether a non-model-diagnostic window (such as an Antigravity model family) is actively exhausted. */
+/** Whether an Antigravity model-family summary window (including OAuth Argon pool) is actively exhausted. */
 export function isActiveExhaustedFamilyWindow(window: QuotaSummaryWindow, now: number): boolean {
-  return window.modelId === undefined
+  return isSummaryPoolWindow(window, true)
     && isQuotaPercentExhausted(window.percent)
     && !isExpiredWindow(window, now);
 }
@@ -247,6 +266,11 @@ function antigravityFamilyKey(window: QuotaSummaryWindow): string {
   return base || raw;
 }
 
+/**
+ * Select the most urgent active window within a pool.
+ * When multiple windows are simultaneously exhausted (>= 99.5% per unified-model), prefer the
+ * one with the latest `resetAt` so the user sees the blocking reset (e.g. weekly over 5h).
+ */
 function pickWorstWindow(windows: readonly QuotaSummaryWindow[], now: number): QuotaSummaryWindow | undefined {
   if (windows.length === 0) return undefined;
   const active = windows.filter(window => !isExpiredWindow(window, now));
@@ -254,6 +278,20 @@ function pickWorstWindow(windows: readonly QuotaSummaryWindow[], now: number): Q
   let best = pool[0]!;
   for (let i = 1; i < pool.length; i++) {
     const candidate = pool[i]!;
+    const bestExhausted = isQuotaPercentExhausted(best.percent);
+    const candidateExhausted = isQuotaPercentExhausted(candidate.percent);
+    if (candidateExhausted !== bestExhausted) {
+      if (candidateExhausted) best = candidate;
+      continue;
+    }
+    if (candidateExhausted && bestExhausted) {
+      const bestReset = best.resetAt ?? -1;
+      const candidateReset = candidate.resetAt ?? -1;
+      if (candidateReset !== bestReset) {
+        if (candidateReset > bestReset) best = candidate;
+        continue;
+      }
+    }
     const bestPct = best.percent ?? -1;
     const candidatePct = candidate.percent ?? -1;
     if (candidatePct > bestPct) best = candidate;
@@ -268,14 +306,14 @@ function effectiveChipWindow(window: QuotaSummaryWindow, now: number): QuotaSumm
 }
 
 /**
- * Collapse Antigravity family buckets (e.g. `Gem`, `Gem (Weekly)`, `Cla`, `Cla (Weekly)`)
- * into one worst-case active window per model family so an exhausted Claude/3P or Gemini
- * family is never hidden behind a healthy sibling family or drowned out by per-model rows.
+ * Collapse Antigravity family buckets (e.g. `Gem`, `Gem (Weekly)`, `Cla`, `Cla (Weekly)`,
+ * `Argon`, `Argon (Weekly)`) into one worst-case active window per model family so an exhausted
+ * sibling family is never hidden behind a healthy sibling or drowned out by per-model diagnostics.
  */
 function selectAntigravityFamilyChipWindows(windows: readonly QuotaSummaryWindow[], now: number): QuotaSummaryWindow[] {
   const familyBuckets = new Map<string, QuotaSummaryWindow[]>();
   for (const window of windows) {
-    if (window.modelId !== undefined || window.percent === undefined) continue;
+    if (!isSummaryPoolWindow(window, true) || window.percent === undefined) continue;
     if (window.labelKey === "quotaSummary.credits" || window.labelKey === "quotaSummary.creditsUnavailable") continue;
     const family = antigravityFamilyKey(window);
     const list = familyBuckets.get(family);
@@ -331,8 +369,8 @@ export function buildQuotaSummary(
   for (const [provider, report] of Object.entries(reports)) {
     const quota = accountQuotaFromReport(report);
     if (!quota) continue;
-    const windows = summaryWindows(quota);
     const isAntigravity = isAntigravityQuotaReport(provider, report);
+    const windows = summaryWindows(quota, { antigravity: isAntigravity });
     const antigravityFamilies = isAntigravity ? selectAntigravityFamilyChipWindows(windows, now) : [];
     const headline = isAntigravity && antigravityFamilies.length > 0
       ? (pickWorstWindow(antigravityFamilies, now) ?? pickHeadline(windows, now))
