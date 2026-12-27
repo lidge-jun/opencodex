@@ -7,6 +7,7 @@
 //! host can restrict the provider to local, interactive turns. In every mode the runtime
 //! approves no permission request and disables the CLI's local built-in tools.
 
+pub mod account_pool;
 pub mod binary;
 mod codec;
 pub mod env;
@@ -28,6 +29,11 @@ pub mod usage_antigravity;
 pub mod usage_antigravity_parse;
 pub mod usage_types;
 
+pub use account_pool::{
+    DEFAULT_MAX_FAILOVERS, PoolAccount, PoolRequestError, PoolSelectionDecision,
+    PoolSelectionRequest, QuotaTarget, SelectionReason, SelectionStrategy, SkipReason,
+    SkippedAccount, fail_over_after_429, select_account,
+};
 pub use binary::{
     AGY_ACP_MIN_VERSION, ExecutableIdentity, MAX_AGY_VERSION_OUTPUT_LENGTH, VersionProbeResult,
     parse_agy_version, read_executable_identity, version_at_least,
