@@ -63,10 +63,10 @@ changed="$(mktemp)"
 trap 'rm -f "$changed" "$changed.lane"' EXIT
 git diff --name-only 'HEAD^1' HEAD -- > "$changed"
 
-# The generated layout maps and the file-size baseline change with almost every new test file. Their
-# readers always run in the fast lane (scripts/ci/affected-tests.ts), so they do not select the full one.
+# The file-size baseline changes whenever a large file shrinks. Its readers always run in the fast lane
+# (scripts/ci/affected-tests.ts), so it does not select the full one.
 status=0
-grep -Ev '^tests/fixtures/(test-layout-expected[^/]*|file-size-baseline)\.json$' "$changed" > "$changed.lane" || status=$?
+grep -Ev '^tests/fixtures/file-size-baseline\.json$' "$changed" > "$changed.lane" || status=$?
 if [ "$status" -gt 1 ]; then
   echo "::error::grep failed while selecting the test lane (exit $status)" >&2
   exit 1

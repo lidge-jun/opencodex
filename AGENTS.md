@@ -14,18 +14,16 @@ Bun-native TypeScript with no separate server compile step.
 - `src/` — proxy runtime: routing, provider adapters, config, management API.
 - `tests/` — Bun tests in domain directories that mirror `src/`
   (`tests/<domain>/*.test.ts`; `providers/` and `adapters/` have one more
-  level for the larger vendors). The explicit map is
-  `scripts/test-layout/layout.json` plus its `explicitShards` sibling maps, with regex seeds and migration state in
-  `scripts/test-layout/seeds.json`; `tests/test-layout.test.ts` enforces that every file resolves to a
-  domain and sits in it, and only the two layout guards live at the root.
+  level for the larger vendors). `tests/test-layout.test.ts` holds the short list
+  of domain directories and rejects a test at the root, in an unknown or deeper
+  directory, under `helpers/` or `fixtures/`, or with a file name another domain
+  already uses. There is no per-file map: put a new test in its domain directory.
   Shared helpers in `tests/helpers/`, fixtures in `tests/fixtures/`, broader
   scenarios in `tests/e2e-style/`. Source-oracle tests resolve the repository
   through `tests/helpers/repo-root.ts` (`repoRoot()`, `repoPath()`,
-  `helperPath()`, `fixturePath()`), never `import.meta.dir + "/.."`. A new
-  test file lands in its domain directory and needs an entry in both
-  `layout.json` `explicit` (or its domain shard) and a `tests/fixtures/test-layout-expected*.json` shard
-  (`tests/test-layout-tooling.test.ts` names the missing one); the regex
-  seeds in `seeds.json` place a conventionally named file until then.
+  `helperPath()`, `fixturePath()`), never `import.meta.dir + "/.."`.
+  `scripts/arch/test-behavior-roster.txt` records every case; see
+  "Removing or renaming a test case".
   History: `devlog/_fin/260905_test_modularization_and_windows/`.
 - `gui/` — React + Vite dashboard; packaged output is served from `gui/dist`.
 - `app/` — native macOS WidgetKit extension bundled into the Tauri desktop app;
@@ -129,10 +127,8 @@ different pointer, so every branch move and promotion dragged a diff.
   Reference *clones* are gitignored: they are third-party source carrying their
   own licenses and have no business in this repository's history.
 
-Build and typecheck do not read `devlog/`. The test-layout membership oracle reads
-`devlog/_fin/260905_test_modularization_and_windows/001_test_inventory.md`; sparse
-checkouts running that test must materialize this tracked input. `privacy:scan`
-also reads `devlog/` to keep public development notes safe to publish.
+Build and typecheck do not read `devlog/`. `privacy:scan` reads it to keep public
+development notes safe to publish.
 
 Two mechanical guards in `tests/ci-workflows/repo-hygiene.test.ts` back this up: no `160000`
 gitlink may be tracked anywhere, and neither the vendored reference clones nor
@@ -216,6 +212,8 @@ bun run test:changed   # import-graph tests against the resolved `dev` merge bas
 bun run test           # full tests/ suite (default before review)
 bun run lint:gui       # GUI eslint
 bun run privacy:scan   # credential/privacy scan used by CI
+bun run check:arch     # every src/ and gui/src/ module is reachable from a production entrypoint
+bun run check:test-roster # no test case disappeared without a recorded reason
 bun run structure:check # structure/ doc-map, ownership, and invariant-binding gate
 bun run structure:index # regenerate structure/INDEX.md from structure/manifest.json
 bun run build:gui      # Vite GUI build
@@ -260,6 +258,48 @@ The repository does not install an automatic pre-push validation hook;
 
 Do not rerun passing checks on unchanged code merely for additional confidence.
 
+## Replacement cutover
+
+A pull request that adds a replacement for existing code finishes the switch in the same
+pull request:
+
+1. Move every production caller to the replacement.
+2. Delete the old code, its tests, its locale keys and its feature flag.
+3. Pass `bun run check:arch`.
+
+Test-only callers do not count as use, and neither does `gui/classic/`. `check:arch` walks the
+imports, type imports included, from `scripts/arch/entrypoints.json` and fails on any module,
+stylesheet or JSON file under `src/` or `gui/src/` that no production entrypoint reaches. Add an
+entrypoint only for a file that something outside the import graph really starts, and name what
+starts it in `declaredIn` or `loadedBy`.
+
+A cutover that needs more than one pull request lists each unreachable file in
+`scripts/arch/exceptions.json` with an `issue` (a number, or a phase described in that file), an
+`owner` and an `expiresAt` at most 30 days away. The check fails once that date has passed, and also
+when a listed file becomes reachable or is deleted, so remove the entry in the change that does
+either. Do not extend a date to get a green run: wire the module in or delete it.
+
+A compatibility alias or flag that has to stay states its removal version in a comment beside the
+code.
+
+CI does not run `check:arch` or `check:test-roster` yet. Run both before you mark a pull request
+ready for review.
+
+### Removing or renaming a test case
+
+`scripts/arch/test-behavior-roster.txt` lists every case under `tests/` by its `describe > test` path,
+read from the source, and how often it is declared. Moving a case to another file needs nothing, and
+neither does putting another `describe` around it (`--moved` lists those). Deleting one needs an
+entry in `scripts/arch/test-roster-removals.json` with its path as `name` and a `reason`, such as
+"duplicate of <path>" or "feature deleted in #1234". A rename, of the case or of a group around it, also
+needs the new path in `replacedBy`. Add a `count` when several declarations of one path go away.
+
+`bun run check:test-roster --update` records new cases, and until then nothing protects them, so run
+it before a change that merges or deletes test files. It never drops a line, and neither should a
+manual edit: `bun run check:test-roster --base origin/dev` reports one that did. The check cannot see
+that assertions inside a case were weakened, or that a row went missing from a table computed at run
+time.
+
 ## What a green pull request does not tell you
 
 Exact-head CI cannot see a defect that exists only in the union of two changes. Each
@@ -283,9 +323,7 @@ fails `file-size ratchet: repository` for your branch and for every branch cut f
 
 Two branches can each stay under a cap alone and sum over it together; that is what
 happened in #4908, #5011 and #5018. The remedy is always a move, never a number: put the
-new case in a sibling file, byte for byte, and register it in **both**
-`scripts/test-layout/layout.json` (or its domain shard) and a `tests/fixtures/test-layout-expected*.json` shard.
-`d3ca5522db` is the original precedent.
+new case in a sibling file, byte for byte. `d3ca5522db` is the original precedent.
 
 A moved test is not automatically the same test. One case moved out of
 `codex-v2-gate.test.ts` failed in isolation and then failed again in place once unrelated

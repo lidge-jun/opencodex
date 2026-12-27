@@ -77,6 +77,8 @@
     "reasoning:lists:check": "bun scripts/shipped-reasoning-lists.ts --check",
     "structure:index": "bun scripts/structure-ssot.ts --fix",
     "structure:check": "bun scripts/structure-ssot.ts",
+    "check:arch": "bun scripts/check-arch.ts",
+    "check:test-roster": "bun scripts/check-test-roster.ts",
     "check:i18n": "bun scripts/check-i18n.ts",
     "ratchet:update": "bun scripts/file-size-ratchet.ts --update",
     "generate:model-metadata": "bun scripts/generate-model-metadata.ts",

@@ -3071,7 +3071,6 @@
 4916	tests/storage/storage-worker-lifecycle.test.ts
 79	tests/storage/storage-worker-os-join-settle.test.ts
 25465	tests/storage/storage-worker-teardown-isolate.test.ts
-2446	tests/test-layout-tooling.test.ts
 322	tests/test-layout.test.ts
 267	tests/update/pnpm-command-isolation.test.ts
 78	tests/update/update-badge.test.ts

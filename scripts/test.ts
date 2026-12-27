@@ -436,8 +436,8 @@ export function writeDefaultTestTimings(
     return file;
 }
 
-// Paths relative to tests/. An entry moves with its file (scripts/test-layout/move.ts rewrites
-// it); the lane label, the ignore glob, and the timeout table all key on the basename.
+// Paths relative to tests/. Update an entry when its file moves; the lane label, the ignore glob,
+// and the timeout table all key on the basename.
 export const SERIAL_FULL_SUITE_FILES = [
   "codex-integration/codex-shim.test.ts",
   "providers/cursor/cursor-native-exec-shell.test.ts",
