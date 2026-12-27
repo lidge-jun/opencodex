@@ -1,3 +1,4 @@
+// Copy of goat-si/goat@9f94716d7c13f57d13e60858cac709c9449e944a crates/goat2-engine-codex/src/usage.rs (MIT).
 //! Codex account rate limits as the host's usage snapshot (PRD part3/agents, composer usage ring).
 //!
 //! v1 apps/server/src/provider/codexUsageLimits.ts @916b5ccc1b2: Codex's account/rateLimits/updated

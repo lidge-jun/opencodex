@@ -1,3 +1,4 @@
+// Copy of goat-si/goat@9f94716d7c13f57d13e60858cac709c9449e944a crates/goat2-engine-sdk/src/muse/usage.rs (MIT).
 //! Muse subscription and thread usage projection.
 
 use serde_json::{Map, Number, Value, json};

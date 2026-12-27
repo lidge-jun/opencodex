@@ -1,5 +1,4 @@
-// Part of https://github.com/goat-si/goat, MIT license, commit 9f94716d7c13f57d13e60858cac709c9449e944a,
-// crates/goat2-engine-acp/src/agents/grok_xai_oauth_tests.rs.
+// Trimmed copy of goat-si/goat@9f94716d7c13f57d13e60858cac709c9449e944a crates/goat2-engine-acp/src/agents/grok_xai_oauth_tests.rs (MIT).
 // Left out: the tests of the account slots.
 // The whole file replaces this one once goat2 has a small usage crate. Do not edit it here.
 

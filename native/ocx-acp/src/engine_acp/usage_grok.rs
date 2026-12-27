@@ -1,3 +1,4 @@
+// Copy of goat-si/goat@9f94716d7c13f57d13e60858cac709c9449e944a crates/goat2-engine-acp/src/usage_grok.rs (MIT).
 //! Grok billing/credit usage probe, lifted from GOAT v1 (`goat-si/goat` `@916b5ccc1b2`):
 //! - `packages/provider-grok/src/server/usageLimits.ts:1-177`
 //!

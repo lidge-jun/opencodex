@@ -1,6 +1,6 @@
 # Rust builds across worktrees
 
-The desktop shell, ocx-child and remote-workspace-helper have separate Cargo
+The desktop shell, ocx-child, remote-workspace-helper and `goat2/` have separate Cargo
 roots. Keep their lockfiles and release profiles independent. Each dev profile
 turns off debug info and incremental compilation. Tests inherit dev. This avoids
 per-worktree incremental state and large macOS debug bundles, at the cost of
@@ -47,6 +47,53 @@ preflight, not a reservation or a Cargo hook. It never deletes anything.
 
 CI and contributor builds must work without kache. No project config should
 force a wrapper, change release stripping or silently install tools.
+
+## The goat2 folder
+
+`goat2/` holds whole crates from https://github.com/goat-si/goat (MIT), unchanged and in the folder layout
+they have there, so a patch applies in both places. It is a Cargo workspace of its own. OpenCodex's names,
+texts and settings live in the `ocx-*` crates that use it, and nothing a user sees names it.
+
+Do not edit a file there by hand. `family.lock` records the upstream commit and the Git object ID of every
+folder and file, and `bun run family:check` compares them, without the network, on each pull request. When
+the lock itself changes, CI also compares it, and the files made from upstream ones, with upstream
+(`--upstream <clone>`). In `Cargo.lock` that covers each package and its checksum while no patch is pending. The commands that change the
+folder need a clone of the upstream repository outside this checkout:
+
+    git clone --bare --single-branch --branch goat2 https://github.com/goat-si/goat "$CACHE"
+
+The scripts read that clone as it is. Bring an older one up to date before an import:
+
+    git --git-dir "$CACHE" fetch origin goat2:goat2
+
+| Task | Command |
+| --- | --- |
+| Compare the committed files, or the staged ones | `bun run family:check`, `bun run family:check --staged` |
+| Add a crate at the recorded commit | `bun run family:add --cache "$CACHE" <crate>` |
+| Move to a newer commit | `bun run family:import --cache "$CACHE"`, with `--to <commit>` for one that is not the newest |
+| Record an edit that upstream should get | `bun run family:export --title "<what it does>"` |
+
+- Commit what a command staged, then run `bun run family:check` and `bun run privacy:scan`.
+- `family:add` refuses a crate that reads a file outside its own folder until `--with <path>` names that file.
+  A crate the npm package needs also goes into the `files` list of `package.json`.
+- An edit starts as an uncommitted change of imported files and nothing else. `family:export` writes it to
+  `patches/`. Send the patch upstream with `git apply`. The next `family:import` removes it once upstream has
+  the change. A release is refused while a patch is older than the previous stable release. `family:check` says
+  so earlier wherever that release is known: in a clone with release tags, with `--last-stable <version>`, and
+  in a manual run of `rust-crates.yml`. A pull request has no tags and does not check the age.
+- `family:import` stops when a patch conflicts and changes nothing.
+- Test data there contains made-up keys. `privacy-allow.json` holds their hashes, each for one file. A new
+  value fails `bun run privacy:scan`. Look at it first. To accept it, undo what `family:add` or
+  `family:import` staged with `git restore --staged --worktree native/goat2`, and run that command again with
+  `--accept-privacy-values`. When the files are committed already, run
+  `bun run family:import --cache "$CACHE" --to <commit in family.lock> --accept-privacy-values`.
+- `family:add --with` takes a file without the executable bit. For one with it, name its folder.
+- Until a crate can be imported whole, an `ocx-*` crate may hold a part of it. Such a file names its source on
+  line 1, stays private to its crate and is listed in `scripts/family/partial-copies.json`. The check finds a
+  copy without that line when the file names goat2 or when the crate it comes from is in `goat2/`. It cannot
+  recognize other copied code, so mark a copy when you make it.
+
+ocx-acp and ocx-child need Rust 1.95, as the imported crates do.
 
 ## What CI runs
 

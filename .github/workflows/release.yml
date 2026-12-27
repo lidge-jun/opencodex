@@ -189,10 +189,9 @@ jobs:
             }
           fi
 
-
   # Every publication precondition the dispatch can already decide, checked before any runner
-  # starts packaging: channel and dist-tag, every version source, the tag, the GitHub release,
-  # npm and the global tag ordering (scripts/ci/release-preflight.sh).
+  # starts packaging: channel and dist-tag, every version source, the tag, the GitHub release, npm, the
+  # global tag ordering and stale patches of imported crates (scripts/ci/release-preflight.sh).
   #
   # Run 35783865160 packaged 2.62.0 for nineteen minutes and then failed the ordering gate in
   # `publish` on v2.63.0-preview.20260923. That tag already existed when the run's first job
@@ -1727,6 +1726,7 @@ jobs:
           fi
           if [ "$RESUME" = true ] && [ -n "$existing_tag_sha" ]; then allow="--allow-existing-tag-at-head"; fi
           git tag --list 'v*' | bun scripts/version-line.ts assert-releasable "$RELEASE_VERSION" ${allow:+"$allow"}
+          [ "$RESUME" = true ] || bun scripts/family/release-gate.ts --source "$SOURCE_SHA" --before "$RELEASE_VERSION"
 
       # What the Windows legs recorded about signing (#7207). A failed download leaves no records, and the notes then
       # claim no signature (scripts/release-signing-footer.ts). A record counts only when its digest is the one the

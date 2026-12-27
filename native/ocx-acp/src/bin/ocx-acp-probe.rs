@@ -8,6 +8,7 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use goat2_secret_redaction::redact_diagnostic;
 use ocx_acp::{
     ANTIGRAVITY_PROVIDER, AntigravityUsageProbe, CLAUDE_PROVIDER, CODEX_PROVIDER, ClaudeUsageProbe,
     CodexUsageProbe, GROK_PROVIDER, GrokUsageProbe, MUSE_PROVIDER, MuseUsageProbe,
@@ -111,14 +112,26 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(Failure::Invalid(message)) => {
-            eprintln!("ocx-acp-probe: {message}\n\n{USAGE}");
+            eprintln!("{}\n\n{USAGE}", failure_line(&message));
             ExitCode::from(2)
         }
         Err(Failure::Runtime(message)) => {
-            eprintln!("ocx-acp-probe: {message}");
+            eprintln!("{}", failure_line(&message));
             ExitCode::FAILURE
         }
     }
+}
+
+/// The line on stderr that describes a failure. People paste it into bug reports, so anything that
+/// looks like a credential is taken out, whichever error the text came from.
+fn failure_line(message: &str) -> String {
+    format!("ocx-acp-probe: {}", redact_diagnostic(message))
+}
+
+/// The same for the description of a failed check, which goes to stdout.
+fn redact_failure(mut quota: UnifiedAccountQuota) -> UnifiedAccountQuota {
+    quota.detail = quota.detail.map(|detail| redact_diagnostic(&detail));
+    quota
 }
 
 fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<Command, Failure> {
@@ -181,7 +194,7 @@ fn run(command: Command) -> Result<(), Failure> {
             });
             // A read from a dead network disk must not hold up the answer.
             runtime.shutdown_background();
-            print_json(&quota?)
+            print_json(&redact_failure(quota?))
         }
         Command::Select => {
             let mut input = Vec::new();
@@ -265,4 +278,56 @@ fn print_json(value: &impl Serialize) -> Result<(), Failure> {
 fn print_line(line: &str) -> Result<(), Failure> {
     writeln!(std::io::stdout(), "{line}")
         .map_err(|_| Failure::Runtime("stdout could not be written".to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ocx_acp::QuotaStatus;
+
+    // Put together here, so that this file holds nothing that looks like a key.
+    const KEY: &str = concat!("sk", "-proj-", "ABCDEFGHIJKLMNOP1234");
+
+    fn failed(detail: &str) -> UnifiedAccountQuota {
+        UnifiedAccountQuota {
+            provider: CODEX_PROVIDER.to_string(),
+            status: QuotaStatus::Error,
+            source: None,
+            checked_at_ms: 1,
+            groups: Vec::new(),
+            refused: None,
+            detail: Some(detail.to_string()),
+        }
+    }
+
+    #[test]
+    fn a_failure_line_holds_no_credential() {
+        let line = failure_line(&format!("the server refused {KEY} at line 3"));
+        assert_eq!(
+            line,
+            "ocx-acp-probe: the server refused [REDACTED] at line 3"
+        );
+        let line = failure_line("request failed: Authorization: Bearer abcdefgh12345678");
+        assert!(!line.contains("abcdefgh12345678"), "{line}");
+    }
+
+    #[test]
+    fn the_detail_of_a_failed_check_holds_no_credential() {
+        let quota = redact_failure(failed(&format!("codex exited: api_key={KEY}")));
+        let detail = quota.detail.unwrap();
+        assert!(!detail.contains(KEY), "{detail}");
+        assert!(detail.starts_with("codex exited: "), "{detail}");
+    }
+
+    #[test]
+    fn ordinary_failure_text_stays_as_it_is() {
+        for text in [
+            "invalid selection request at line 1 column 12",
+            "OPENCODEX_CODEX_BIN must be an absolute path",
+            "the account has no usable sign-in",
+        ] {
+            assert_eq!(failure_line(text), format!("ocx-acp-probe: {text}"));
+            assert_eq!(redact_failure(failed(text)).detail.as_deref(), Some(text));
+        }
+    }
 }

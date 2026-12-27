@@ -1,3 +1,4 @@
+// Copy of goat-si/goat@9f94716d7c13f57d13e60858cac709c9449e944a crates/goat2-engine-codex/src/usage_credits_tests.rs (MIT).
 //! Paid credits, earned resets and the backend's word on included usage (pinned schema 0.179.0).
 use super::*;
 use serde_json::json;
