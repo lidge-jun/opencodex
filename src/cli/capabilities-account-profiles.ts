@@ -46,8 +46,8 @@ export const ACCOUNT_PROFILE_CAPABILITIES: readonly Capability[] = [
     command: ["account", "agy"],
     summary: "Register and select a host-local Antigravity ACP sign-in.",
     routes: [], flags: [], mutates: true, json: "none",
-    usage: "ocx account agy list | add [name] | use <name|default> | remove <name>",
-    details: ["Runs on this machine and sends no management request. List is read-only and prints names only. Add opens agy's interactive login. Use sets the starting account for new ACP turns; accountPoolStrategy on the provider decides when another account serves. Remove deletes a named local profile. Removing the selected profile restores the default."],
+    usage: "ocx account agy list | add [name] | login <name|default> | use <name|default> | remove <name>",
+    details: ["Runs on this machine and sends no management request. List is read-only and prints names, marking the selected and signed-out ones. Add opens agy's interactive login. Login signs in again to an existing account and keeps its CLI data and pool place. The old login stays until the new one completes. Use sets the starting account for new ACP turns; accountPoolStrategy on the provider decides when another account serves. Remove deletes a named local profile. Removing the selected profile restores the default."],
   },
   {
     command: ["account","import-orca"],

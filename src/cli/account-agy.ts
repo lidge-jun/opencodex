@@ -1,12 +1,15 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { getConfigDir } from "../config/paths";
 import { baseScopedEnv } from "../adapters/coding-agent/turn";
 import { resolveAgyBinary } from "../adapters/agy-acp/binary";
-import { nextProfileName, profileLaunch, profileNames, profileRoot, removeProfile, requireProfileVersion, selectedName, selectProfile, signedInProfile, validProfileName } from "../adapters/agy-acp/profiles";
+import { nextProfileName, profileLaunch, profileNames, profileRoot, registeredProfileNames, removeProfile, requireProfileVersion, selectedName, selectProfile, signedInProfile, validProfileName } from "../adapters/agy-acp/profiles";
+import { RELOGIN_TICKET_ENV, reloginProfile } from "../adapters/agy-acp/relogin";
 
-const usage = "Usage: ocx account agy list | add [name] | use <name|default> | remove <name>";
+const usage = "Usage: ocx account agy list | add [name] | login <name|default> | use <name|default> | remove <name>";
+const KILL_GRACE_MS = 3_000;
 
 export function addProfile(root: string, name: string, login: (dir: string) => void): void {
   if (!validProfileName(name)) throw new Error("Use a lowercase account label starting with a letter (up to 32 letters, digits or hyphens).");
@@ -24,14 +27,51 @@ export function addProfile(root: string, name: string, login: (dir: string) => v
   }
 }
 
-export function cmdAgyAccount(args: string[]): number {
+/** The installed CLI and its scoped environment, once a person can answer it and it supports named accounts. */
+function interactiveCli(): { binary: string; env: Record<string, string> } {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("Run account sign-in in a local interactive terminal.");
+  const binary = resolveAgyBinary();
+  if (!binary) throw new Error("Install the Antigravity CLI first.");
+  const env = baseScopedEnv();
+  requireProfileVersion(execFileSync(binary, ["--version"], { encoding: "utf8", timeout: 10000, env }).trim());
+  return { binary, env };
+}
+
+/** The CLI's own sign-in in this terminal. It stops with the terminal or when `signal` aborts. */
+async function signIn({ binary, env }: ReturnType<typeof interactiveCli>, dir: string | undefined, signal: AbortSignal): Promise<void> {
+  const profile = dir === undefined ? { args: [], env: {} } : profileLaunch(dir);
+  const child = spawn(binary, ["acp", "--login", ...profile.args], { cwd: dir ?? homedir(), env: { ...env, ...profile.env }, stdio: "inherit" });
+  let force: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => {
+    child.kill("SIGTERM");
+    force ??= setTimeout(() => child.kill("SIGKILL"), KILL_GRACE_MS);
+  };
+  // Ctrl-C reaches the CLI too. This process waits for it, so the temporary directory is always removed.
+  const interrupt = () => {};
+  process.on("SIGINT", interrupt).on("SIGTERM", stop).on("SIGHUP", stop);
+  signal.addEventListener("abort", stop, { once: true });
+  if (signal.aborted) stop();
+  try {
+    const code = await new Promise<number | null>((resolve, reject) => { child.once("error", reject).once("close", resolve); });
+    if (code !== 0) throw new Error("Antigravity account sign-in did not complete.");
+  } finally {
+    clearTimeout(force);
+    process.off("SIGINT", interrupt).off("SIGTERM", stop).off("SIGHUP", stop);
+    signal.removeEventListener("abort", stop);
+  }
+}
+
+export async function cmdAgyAccount(args: string[]): Promise<number> {
   if (process.platform === "win32") throw new Error("Named agy profiles currently require macOS or Linux.");
   const root = profileRoot();
   const action = args[0];
   const name = args[1] ?? (action === "add" ? nextProfileName(root) : undefined);
   if (action === "list" && args.length === 1) {
     const active = selectedName();
-    for (const label of ["default", ...profileNames(root)]) console.log(label === active ? label + " (selected)" : label);
+    const signedIn = new Set(["default", ...profileNames(root)]);
+    for (const label of ["default", ...registeredProfileNames(root)]) {
+      console.log(label + (label === active ? " (selected)" : "") + (signedIn.has(label) ? "" : " (signed out)"));
+    }
     return 0;
   }
   if (action === "use" && args.length === 2 && name) {
@@ -45,11 +85,7 @@ export function cmdAgyAccount(args: string[]): number {
     return 0;
   }
   if (action === "add" && args.length <= 2 && name) {
-    if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("Run account sign-in in a local interactive terminal.");
-    const binary = resolveAgyBinary();
-    if (!binary) throw new Error("Install the Antigravity CLI first.");
-    const env = baseScopedEnv();
-    requireProfileVersion(execFileSync(binary, ["--version"], { encoding: "utf8", timeout: 10000, env }).trim());
+    const { binary, env } = interactiveCli();
     addProfile(root, name, dir => {
       const profile = profileLaunch(dir);
       const result = spawnSync(binary, ["acp", "--login", ...profile.args], {
@@ -58,6 +94,13 @@ export function cmdAgyAccount(args: string[]): number {
       if (result.status !== 0) throw new Error("Antigravity account sign-in did not complete.");
     });
     console.log("Added " + name + ". Select it with ocx account agy use " + name + ".");
+    return 0;
+  }
+  if (action === "login" && args.length === 2 && name) {
+    const cli = interactiveCli();
+    const reserved = process.env[RELOGIN_TICKET_ENV] || undefined;
+    await reloginProfile(name, (dir, signal) => signIn(cli, dir, signal), { config: getConfigDir(), root, reserved });
+    console.log("Signed in to " + name + " again.");
     return 0;
   }
   console.error(usage);

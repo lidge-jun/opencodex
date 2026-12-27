@@ -6,8 +6,8 @@ import { setClientResourceData, useKeyedClientResource } from "../../client-reso
 import { useT, type TKey } from "../../i18n/shared";
 import { Select } from "../../ui";
 import { useRenderTargetCapture } from "../../use-render-target-capture";
-import AgyAccountCard from "./AgyAccountCard";
-import { canUseAccount, type AgyAccountList } from "./agy-account-view";
+import AcpAccountCard from "./AcpAccountCard";
+import { agyAccountNote, canUseAccount, type AgyAccountList } from "./agy-account-view";
 import "./agy-accounts.css";
 
 const STRATEGY_COPY: Record<AccountPoolStrategy, { label: TKey; hint: TKey }> = {
@@ -40,6 +40,8 @@ export default function AgyAccounts({ apiBase, provider, targetKey, addFocusToke
   const [name, setName] = useState("");
   const [pending, setPending] = useState("");
   const [removeName, setRemoveName] = useState("");
+  /** The account whose sign-in this dashboard cannot open, so its card shows the command to run. */
+  const [manualRelogin, setManualRelogin] = useState("");
   const [busy, setBusy] = useState(false);
   const [reading, setReading] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -54,8 +56,9 @@ export default function AgyAccounts({ apiBase, provider, targetKey, addFocusToke
     return await res.json() as AgyAccountList;
   }, { pollMs: pending || checking ? WAITING_POLL_MS : IDLE_POLL_MS, staleAfterMs: 0 });
 
-  const waiting = data?.accounts.some(account => account.checking === true || account.quota.detail === "checking") === true;
+  const waiting = data?.accounts.some(account => account.checking === true || account.quota.detail === "checking" || account.relogin === "running") === true;
   if (waiting !== checking) setChecking(waiting);
+  if (manualRelogin && data?.accounts.some(account => account.name === manualRelogin && account.relogin === "running")) setManualRelogin("");
   const signedIn = !!pending && data?.names.includes(pending);
   if (signedIn) {
     setPending("");
@@ -123,6 +126,26 @@ export default function AgyAccounts({ apiBase, provider, targetKey, addFocusToke
     finally { changes.current++; setBusy(false); }
   }
 
+  /** Independent of the other actions, so one open sign-in holds up no other account. Rejects when it could not start. */
+  async function relogin(action: "relogin" | "cancel_relogin", label: string) {
+    if (!isApiTargetCaptureCurrent(capture)) return;
+    if (action === "relogin" && data?.canOpenTerminal === false) { setManualRelogin(label); return; }
+    changes.current++;
+    setManualRelogin("");
+    try {
+      const res = await targetFetch(capture, endpoint, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, name: label }) });
+      if (!isApiTargetCaptureCurrent(capture)) return;
+      if (res.ok) { setClientResourceData(key, await res.json() as AgyAccountList); return; }
+      refresh();
+      // Another tab or a terminal already opened it, and the new list shows that.
+      if (res.status === 409) return;
+      if (res.status === 403 || res.status === 503) setManualRelogin(label);
+      else throw new Error("Sign-in unavailable");
+    }
+    finally { changes.current++; }
+  }
+
   async function chooseStrategy(saved: AgyAccountList["strategy"], accountPoolStrategy: string) {
     if (busy || accountPoolStrategy === saved || !isApiTargetCaptureCurrent(capture)) return;
     changes.current++;
@@ -163,7 +186,11 @@ export default function AgyAccounts({ apiBase, provider, targetKey, addFocusToke
         </div>
         <ul className="agy-cards">
           {data.accounts.map(account => (
-            <AgyAccountCard key={account.name} account={account} current={current.has(account.name)} now={now} actions={<>
+            <AcpAccountCard key={account.name} account={account} current={current.has(account.name)} now={now}
+              defaultNickname={t("agyAccounts.default")} noteFor={agyAccountNote} reloginDisabled={!lastAttemptOk}
+              onRelogin={label => relogin("relogin", label)} onCancelRelogin={label => relogin("cancel_relogin", label).catch(() => refresh())}
+              reloginHelp={manualRelogin === account.name && <><p>{t("agyAccounts.manual")}</p><code>ocx account agy login {account.name}</code></>}
+              actions={<>
               {canUseAccount(data, account) && <button type="button" className="btn btn-ghost" disabled={busy || !lastAttemptOk}
                 onClick={() => void change("use", account.name)}>{t("prov.accountSwitchTitle")}</button>}
               {account.name !== "default" && <button type="button" className="btn btn-ghost" disabled={busy || !lastAttemptOk}

@@ -51,7 +51,7 @@ import { AgyAcpCleanupError, AgyAcpTreeCleanupError, agySpawnCreatedNoProcess, c
 import type { AttemptRecoveryKind } from "../../usage/telemetry-contract";
 import { rememberQuotaReset, runAcrossAccounts, type PoolRefusal } from "./failover";
 import { chooseAgyAccount, noteAgyAccountServed, noteAgyQuotaRefusal, noteAgySignedOut, type AgyPoolContext } from "./pool";
-import { launchForProfile } from "./profiles";
+import { launchForProfile, loginRevision } from "./profiles";
 import { AcpTurnOutput } from "./output-redaction";
 import { AcpInvalidArgumentGate } from "./error-envelope";
 import { AGY_ACP_QUOTA_EXHAUSTED_CODE, AGY_ACP_QUOTA_EXHAUSTED_MESSAGE, AcpQuotaBannerGate } from "./quota-banner";
@@ -747,7 +747,8 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       }
       throw error;
     }
-    const profileKey = JSON.stringify([profile.args, profile.env, baseEnv]);
+    // A kept process still holds the login it started with, so a new sign-in to the label must not continue on it.
+    const profileKey = JSON.stringify([profile.args, profile.env, baseEnv, loginRevision(turn.account, deps.pool?.profiles) ?? null]);
     const systemKey = systemKeyOf(parsed);
     if (resumeFrom && (resumeFrom.profileKey !== profileKey || (resumeFrom.live && resumeFrom.live.profileKey !== profileKey))) {
       // The new child reuses this workspace, so the old one must be gone first; a failed reap retains it via the caller.

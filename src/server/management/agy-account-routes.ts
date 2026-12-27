@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { resolveAgyBinary } from "../../adapters/agy-acp/binary";
 import { agyPoolStatus } from "../../adapters/agy-acp/pool";
-import { nextProfileName, profileNames, profileRoot, removeProfile, selectedName, selectProfile, validProfileName } from "../../adapters/agy-acp/profiles";
+import {
+  agyAccountAuthority, nextProfileName, profileNames, profileRoot, registeredProfileNames, removeProfile, selectedName, selectProfile, validProfileName,
+} from "../../adapters/agy-acp/profiles";
+import { activeRelogin, cancelRelogin, canRelogin, RELOGIN_TICKET_ENV, reserveRelogin } from "../../adapters/agy-acp/relogin";
 import { peekAgyAccountQuota, readAgyAccountQuota, type AgyUsageDeps } from "../../adapters/agy-acp/usage";
 import { getConfigDir } from "../../config/paths";
 import { AGY_ACP_PROVIDER_ID, isAgyAcpProvider } from "../../config/schema/agy-acp-references";
@@ -20,15 +23,16 @@ import { readManagementJsonBodyOr } from "./body";
 import type { ManagementContext } from "./context";
 
 // Open a short-lived, private Terminal document. The official CLI owns all login I/O.
-async function openLoginTerminal(name: string): Promise<void> {
+// With a ticket it signs in again to an existing account, else it adds one.
+async function openLoginTerminal(name: string, ticket?: string): Promise<void> {
   const binary = resolveAgyBinary();
   if (!binary) throw new Error("agy unavailable");
   const dir = await mkdtemp(join(tmpdir(), "ocx-agy-"));
   const file = join(dir, "Antigravity.command");
   try {
     const argv = ["/usr/bin/env", "HOME=" + homedir(), "OPENCODEX_HOME=" + getConfigDir(),
-      "OPENCODEX_AGY_BIN=" + binary, process.execPath,
-      ...selfLaunchArgv(["account", "agy", "add", name], { sourceEntrypoint: join(import.meta.dir, "../../cli/index.ts") })];
+      "OPENCODEX_AGY_BIN=" + binary, ...(ticket ? [RELOGIN_TICKET_ENV + "=" + ticket] : []), process.execPath,
+      ...selfLaunchArgv(["account", "agy", ticket ? "login" : "add", name], { sourceEntrypoint: join(import.meta.dir, "../../cli/index.ts") })];
     const script = ["#!/bin/sh", "/bin/rm -f " + shellQuote(file), "/bin/rmdir " + shellQuote(dir),
       "exec " + argv.map(shellQuote).join(" "), ""].join("\n");
     await writeFile(file, script, { flag: "wx", mode: 0o700 });
@@ -51,6 +55,21 @@ function generateLabel(root: string, now = Date.now()): string {
   return name;
 }
 
+/** Sign-ins this process opened for existing accounts, by profile directory, with the login each one replaces. */
+const relogins = new Map<string, { login: string | undefined; failedAt?: number }>();
+
+/** Where a sign-in to an existing account stands. `done` is reported once, when its new login is in place. */
+function reloginState(name: string, root: string, now = Date.now()): "running" | "failed" | "done" | undefined {
+  if (activeRelogin(name, root)) return "running";
+  const key = join(root, name), opened = relogins.get(key);
+  if (!opened) return undefined;
+  const login = agyAccountAuthority(name, getConfigDir(), root);
+  opened.failedAt ??= now;
+  const done = login !== undefined && login !== opened.login;
+  if (done || now - opened.failedAt > SIGN_IN_WINDOW_MS) relogins.delete(key);
+  return done ? "done" : relogins.has(key) ? "failed" : undefined;
+}
+
 /** A list request waits this long for a first reading, then answers `checking` while the probe goes on. */
 const QUOTA_WAIT_MS = 3_000;
 
@@ -67,16 +86,20 @@ function agyProviderRow(ctx: ManagementContext): [string, Partial<OcxProviderCon
 
 interface AccountReading { quota: UnifiedAccountQuota; /** A probe is still running, so a newer reading follows soon. */ checking?: true }
 
-/** Quota of each listed account. `wait: 0` reads only what is already known and starts nothing. */
+/** Quota of each listed account. `wait: 0` reads only what is already known, except for an account in `renewed`, which signed in again. */
 async function accountQuotas(
-  [providerName, provider]: [string, Partial<OcxProviderConfig>], names: readonly string[], options: { refresh: boolean; wait: number; maskEmails: boolean; deps?: AgyUsageDeps },
+  [providerName, provider]: [string, Partial<OcxProviderConfig>], names: readonly string[],
+  options: { refresh: boolean; wait: number; maskEmails: boolean; renewed: ReadonlySet<string>; deps?: AgyUsageDeps },
 ): Promise<AccountReading[]> {
   return Promise.all(names.map(async account => {
     const request = { providerName, account, provider, maskEmails: options.maskEmails, deps: options.deps };
+    const renewed = options.renewed.has(account);
     const checking = (): UnifiedAccountQuota => peekAgyAccountQuota(request)
       ?? { provider: providerName, accountId: account, source: "agy-cli", status: "unavailable", detail: "checking", groups: [], updatedAt: null, checkedAt: null, stale: false };
-    if (options.wait === 0) return { quota: checking() };
-    const reading = readAgyAccountQuota(request, options.refresh);
+    // Without a credential there is nothing to probe, so the answer is known.
+    if (agyAccountAuthority(account, getConfigDir(), options.deps?.profiles) === undefined) return { quota: await readAgyAccountQuota(request) };
+    if (options.wait === 0 && !renewed) return { quota: checking() };
+    const reading = readAgyAccountQuota(request, options.refresh || renewed);
     if (options.refresh) return { quota: await reading };
     let timer: ReturnType<typeof setTimeout> | undefined;
     const waited = new Promise<AccountReading>(resolve => { timer = setTimeout(() => resolve({ quota: checking(), checking: true }), options.wait); });
@@ -85,7 +108,7 @@ async function accountQuotas(
 }
 
 export async function handleAgyAccounts(
-  ctx: ManagementContext, openTerminal = openLoginTerminal, root = profileRoot(), usage: { deps?: AgyUsageDeps; wait?: number } = {},
+  ctx: ManagementContext, openTerminal: typeof openLoginTerminal = openLoginTerminal, root = profileRoot(), usage: { deps?: AgyUsageDeps; wait?: number } = {},
 ): Promise<Response> {
   const local = ctx.trustedLoopbackIngress && !hasDesktopForwardingHeaders(ctx.req)
     && desktopGuiOrigin(ctx.config, ctx.url.origin) === ctx.url.origin;
@@ -96,16 +119,24 @@ export async function handleAgyAccounts(
   const maskEmails = emailMaskingEnabled(ctx.config);
   const canOpenTerminal = process.platform === "darwin" && ctx.principal === "gui-session";
   const list = async (refresh = false, wait = 0) => {
-    const asked = ["default", ...profileNames(root)];
-    const readings = await accountQuotas(target, asked, { refresh, wait, maskEmails, deps: { profiles: root, ...usage.deps } });
+    const asked = ["default", ...registeredProfileNames(root)];
+    const relogin = new Map(asked.map(name => [name, reloginState(name, root)]));
+    const renewed = new Set(asked.filter(name => relogin.get(name) === "done"));
+    const readings = await accountQuotas(target, asked, { refresh, wait, maskEmails, renewed, deps: { profiles: root, ...usage.deps } });
     // An account deleted while the CLI answered must not come back.
-    const left = new Set(["default", ...profileNames(root)]);
+    const left = new Set(["default", ...registeredProfileNames(root)]);
     const names = asked.filter(name => left.has(name));
     const [provider, row] = target;
     const { strategy, current, cooldowns } = agyPoolStatus({ provider: row, profiles: root });
     return {
       names, selected: selectedName(), canOpenTerminal, provider, strategy, ...(current ? { current } : {}),
-      accounts: names.map(name => ({ name, ...readings[asked.indexOf(name)]!, ...(cooldowns[name] ? { cooldownUntil: cooldowns[name] } : {}) })),
+      accounts: names.map(name => {
+        const state = relogin.get(name);
+        return {
+          name, ...readings[asked.indexOf(name)]!, ...(cooldowns[name] ? { cooldownUntil: cooldowns[name] } : {}),
+          ...(state && state !== "done" ? { relogin: state } : {}),
+        };
+      }),
     };
   };
   if (ctx.req.method === "GET") return jsonResponse(await list(ctx.url.searchParams.get("refresh") === "1", usage.wait ?? QUOTA_WAIT_MS));
@@ -125,9 +156,31 @@ export async function handleAgyAccounts(
     selectProfile(name, getConfigDir(), root);
     return jsonResponse(await list());
   }
+  if (action === "relogin" || action === "cancel_relogin") {
+    if (name !== "default" && !validProfileName(name)) return jsonResponse({ error: "invalid_request" }, 400);
+    if (!canRelogin(name, root)) return jsonResponse({ error: "unknown_profile" }, 404);
+    const key = join(root, name);
+    if (action === "cancel_relogin") {
+      relogins.delete(key);
+      cancelRelogin(name, getConfigDir(), root);
+      return jsonResponse(await list());
+    }
+    if (!canOpenTerminal) return jsonResponse({ error: "terminal_unavailable" }, 403);
+    const login = agyAccountAuthority(name, getConfigDir(), root);
+    const ticket = reserveRelogin(name, getConfigDir(), root);
+    if (!ticket) return jsonResponse({ error: "relogin_running" }, 409);
+    relogins.set(key, { login });
+    try { await openTerminal(name, ticket); }
+    catch {
+      relogins.delete(key);
+      cancelRelogin(name, getConfigDir(), root, ticket);
+      return jsonResponse({ error: "terminal_unavailable" }, 503);
+    }
+    return jsonResponse(await list(), 202);
+  }
   if (action !== "add" || (name !== "" && !validProfileName(name))) return jsonResponse({ error: "invalid_request" }, 400);
   if (!canOpenTerminal) return jsonResponse({ error: "terminal_unavailable" }, 403);
-  if (profileNames(root).includes(name)) return jsonResponse({ error: "profile_exists" }, 409);
+  if (registeredProfileNames(root).includes(name)) return jsonResponse({ error: "profile_exists" }, 409);
   const label = name || generateLabel(root);
   try { await openTerminal(label); }
   catch {
