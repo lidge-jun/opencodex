@@ -101,6 +101,7 @@ Per-vendor contracts and the adapter authority that constructs them.
 | [`providers/cursor-acp.md`](providers/cursor-acp.md) | Official cursor-agent ACP transport, Grok Build refusal, capture-only client tools, and prefix-guarded live session cache. |
 | [`providers/grok-acp.md`](providers/grok-acp.md) | Shared ACP v1 framing/process/profile/session primitives, multi-profile Grok Build (ACP) adapter and quota probe, cursor-acp migration metadata, and standalone Legacy xAI Grok OAuth RFC 8628 device flow and billing credits probe. |
 | [`providers/antigravity-acp.md`](providers/antigravity-acp.md) | Default-open use policy with the operator opt-out, permanently disabled CLI built-in tools, account quota from the CLI, account pool and same-turn failover. |
+| [`providers/acp-parked-tools.md`](providers/acp-parked-tools.md) | Loopback HTTP MCP endpoint of the ACP core, waiting turns and their time limit, the parked turn pool, and the account switch rules. |
 | [`providers/mistral-vibe-acp.md`](providers/mistral-vibe-acp.md) | Local vibe-acp transport, credential-free child environment, no API fallback, and the interactive-only use policy. |
 | [`providers/codex-app-server.md`](providers/codex-app-server.md) | Separate codex app-server stdio adapter, multi-CODEX_HOME profile isolation, D8 SIWC no-rotation guard, and 0-turn account/rateLimits quota probe. |
 | [`codex-reserve-capability.md`](codex-reserve-capability.md) | codexReserveEnabled, its one-time seed from codexDesktopAuthless, and the shared writer projection. |
@@ -268,7 +269,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `services/telemetry-collector/` | [`telemetry.md`](telemetry.md) |
 | `skills/ocx/` | [`cli-management.md`](cli-management.md) |
 | `src/adapters/` | [`runtime.md`](runtime.md)<br>[`transports/byte-accounting.md`](transports/byte-accounting.md)<br>[`transports/native-reasoning-retention.md`](transports/native-reasoning-retention.md)<br>[`transports/responses-wire-shapes.md`](transports/responses-wire-shapes.md)<br>[`transports/inventory.md`](transports/inventory.md)<br>[`data-planes/inbound-compat.md`](data-planes/inbound-compat.md)<br>[`providers/anthropic-progress.md`](providers/anthropic-progress.md)<br>[`providers/anthropic-per-message-effort.md`](providers/anthropic-per-message-effort.md)<br>[`providers/claude-cli-replay.md`](providers/claude-cli-replay.md)<br>[`providers-and-adapters.md`](providers-and-adapters.md)<br>[`providers/cursor.md`](providers/cursor.md)<br>[`providers/chat-compat.md`](providers/chat-compat.md)<br>[`adapters/registry.md`](adapters/registry.md) |
-| `src/adapters/acp-core/` | [`providers/grok-acp.md`](providers/grok-acp.md) |
+| `src/adapters/acp-core/` | [`providers/grok-acp.md`](providers/grok-acp.md)<br>[`providers/acp-parked-tools.md`](providers/acp-parked-tools.md) |
 | `src/adapters/agy-acp/` | [`providers/antigravity-acp.md`](providers/antigravity-acp.md) |
 | `src/adapters/anthropic-rejection-memo.ts` | [`transports/anthropic-thinking-recovery.md`](transports/anthropic-thinking-recovery.md) |
 | `src/adapters/anthropic-replay.ts` | [`transports/anthropic-thinking-recovery.md`](transports/anthropic-thinking-recovery.md) |

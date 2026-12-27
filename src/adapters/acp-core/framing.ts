@@ -5,6 +5,7 @@
  * Pure module: never spawns a process, touches the network, or reads credentials. Designed as the
  * common wire foundation for `grok-acp`, `vibe-acp`, and future `agy-acp` unification.
  */
+import { randomBytes } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { parseDataUrl } from "../image";
 import type { AdapterEvent, OcxParsedRequest, OcxToolCall, OcxUsage } from "../../types";
@@ -169,6 +170,10 @@ export function buildPermissionCancelledFrame(id: JsonRpcId): JsonRpcFrame {
   return { jsonrpc: "2.0", id, result: { outcome: { outcome: "cancelled" } } };
 }
 
+export function buildPermissionSelectedFrame(id: JsonRpcId, optionId: string): JsonRpcFrame {
+  return { jsonrpc: "2.0", id, result: { outcome: { outcome: "selected", optionId } } };
+}
+
 export function buildJsonRpcResultFrame(id: JsonRpcId, result: Record<string, unknown>): JsonRpcFrame {
   return { jsonrpc: "2.0", id, result };
 }
@@ -180,6 +185,11 @@ export function buildMethodNotFoundFrame(id: JsonRpcId): JsonRpcFrame {
 const isValidJsonRpcId = (value: unknown): value is JsonRpcId =>
   (typeof value === "number" && Number.isSafeInteger(value))
   || (typeof value === "string" && value.length > 0 && value.length <= 128);
+
+/** Mint a 37-character `call_<32hex>` ID compatible with clients enforcing a 40-char ID cap. */
+export function mintAcpToolCallId(): string {
+  return `call_${randomBytes(16).toString("hex")}`;
+}
 
 /**
  * Classify a parsed JSON-RPC 2.0 frame by shape:
