@@ -1,3 +1,5 @@
+import { createHash, randomUUID } from "node:crypto";
+import { INIT_PID_NAMESPACE_SCOPE, provableOwnerScope } from "../lib/process-holder.mjs";
 import {
   type BigIntStats,
   chmodSync,
@@ -304,7 +306,7 @@ function writePrivateTempFileWith(
 
 async function writePrivateTempFileAsync(
   path: string,
-  content: string,
+  content: string | Uint8Array,
   timeoutMemoKey: string,
   onCreated: (descriptor: number) => void,
 ): Promise<void> {
@@ -518,12 +520,13 @@ export function atomicWriteFileNoFollowStreamed(
  * backup, which a pre-registration install may have left deliberately unclaimed; claiming it
  * here would let a later uninstall delete recovery data it never owned.
  */
-export function atomicWriteFileNoFollowUnclaimed(path: string, content: string): void {
-  atomicWriteFileToTarget(path, content, join(resolveWriteTarget(dirname(path)), basename(path)), undefined, {}, false);
+export function atomicWriteFileNoFollowUnclaimed(path: string, content: string, hooks: AtomicWriteHooks = {}): void {
+  atomicWriteFileToTarget(path, content, join(resolveWriteTarget(dirname(path)), basename(path)), undefined, hooks, false);
 }
 
-export interface AtomicWriteAsyncIO {
-  write: (path: string, content: string) => void | Promise<void>;
+export interface AtomicWriteAsyncIO<T extends string | Uint8Array = string> {
+  // Cleanup may scrub a failed temporary file with an empty string even for binary writes.
+  write: (path: string, content: T | "") => void | Promise<void>;
   harden: (path: string) => void | Promise<void>;
   rename: (source: string, destination: string) => void | Promise<void>;
   truncate: (path: string) => void | Promise<void>;
@@ -534,15 +537,23 @@ export interface AtomicWriteAsyncTestSeam {
   afterTempWrite?: (tempPath: string) => void | Promise<void>;
 }
 
-export async function atomicWriteFileAsync(
+/** A shared home can span machines or containers whose PIDs mean different things. */
+export function atomicTempScope(): string | undefined {
+  const scope = provableOwnerScope();
+  if (!scope) return undefined;
+  const boot = scope.pidNamespace === INIT_PID_NAMESPACE_SCOPE ? undefined : scope.boot;
+  return createHash("sha256").update(JSON.stringify([scope.host, scope.pidNamespace, boot])).digest("hex").slice(0, 32);
+}
+
+export async function atomicWriteFileAsync<T extends string | Uint8Array = string>(
   path: string,
-  content: string,
-  io?: AtomicWriteAsyncIO,
-  testSeam?: AtomicWriteAsyncTestSeam,
+  content: T,
+  io?: AtomicWriteAsyncIO<T>,
+  options?: AtomicWriteAsyncTestSeam & { scopedTemp?: boolean },
 ): Promise<void> {
   let ownsTemp = false;
   let cleanupHarden = false;
-  const effective: AtomicWriteAsyncIO = io ?? {
+  const effective: AtomicWriteAsyncIO<T> = io ?? {
     write: (tempPath, value) => writePrivateTempFileAsync(tempPath, value, path, () => { ownsTemp = true; }),
     harden: async tempPath => {
       // Same reasoning as the synchronous writer above.
@@ -560,7 +571,9 @@ export async function atomicWriteFileAsync(
   };
   const target = resolveWriteTarget(path);
   assertResolvedTargetAllowed(path, target);
-  const tmp = `${target}.ocx.${process.pid}.${nextAtomicTempSequence()}.tmp`;
+  // Reclaimable names must never be reused, even by another process with the same PID and sequence.
+  const tag = options?.scopedTemp ? `.${atomicTempScope() ?? "unknown"}.${randomUUID()}` : "";
+  const tmp = `${target}.ocx.${process.pid}.${nextAtomicTempSequence()}${tag}.tmp`;
   const releaseAcl = admitAtomicAclWork(target, tmp, io === undefined);
   let hardened = false;
   let tempWasHardenedBeforeContent = false;
@@ -568,7 +581,7 @@ export async function atomicWriteFileAsync(
     if (io) ownsTemp = true;
     await effective.write(tmp, content);
     tempWasHardenedBeforeContent = io === undefined && windowsHardeningApplies();
-    await testSeam?.afterTempWrite?.(tmp);
+    await options?.afterTempWrite?.(tmp);
     await effective.harden(tmp);
     hardened = true;
     await effective.rename(tmp, target);

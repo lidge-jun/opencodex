@@ -126,6 +126,7 @@ const INTENTIONAL_ENGLISH = new Set<TKey>([
   "modal.apiKeyTransportBearer",
   "modal.baseUrlPlaceholder",
   "integrations.tab.codex",
+  "integrations.tab.orca",
   "integrations.tab.claude",
   "integrations.tab.grok",
   // Product name for the remote hub; French keeps the same word.
@@ -270,6 +271,18 @@ const INTENTIONAL_ENGLISH = new Set<TKey>([
   // Inventing a synonym would also break the pair with the extract row, whose French label is
   // "Extraction".
   "memoryModels.consolidation",
+  // omo and LazyCodex are product names, identical in every locale.
+  "integrations.lazycodexRoles.title",
+  // "Compression" is the exact ordinary French noun for usage-history compression.
+  "storage.ledger.compression",
+  // API key policies: "Tokens", "Budgets", "Budget …" and the feminine "Active" (une clé) are the
+  // ordinary French words, spelled exactly as in English.
+  "apiKeyPolicy.usage.colTokens",
+  "apiKeyPolicy.metric.tokens",
+  "apiKeyPolicy.budgets.title",
+  "apiKeyPolicy.status.active",
+  "apiKeyPolicy.list.budget",
+  "apiKeyPolicy.list.budgetTokens",
 ]);
 
 function placeholders(value: string): string[] {
@@ -382,6 +395,6 @@ describe("French auxiliary localization surfaces", () => {
       t,
       "fr",
       Date.UTC(2026, 6, 31, 10, 34),
-    )).toBe("Réinitialisation dans 2 h");
+    )).toBe("Réinitialisation dans 2\u202fh");
   });
 });

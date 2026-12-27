@@ -3,6 +3,7 @@
  * panels (WP090): quota-report → AccountQuota adaptation, quota source labels,
  * and the models-tab filter. No React, no fetch.
  */
+import { normalizeKiroCreditPools } from "../../../src/providers/quota-types";
 import { normalizeWorkBuddyCredits } from "../../../src/providers/workbuddy-credit-balance";
 import type { AccountQuota } from "../codex-quota-utils";
 
@@ -202,7 +203,9 @@ function quotaFromUnknown(quota: unknown, fallbackUpdatedAt?: number): AccountQu
       }
     : undefined;
   const workbuddyCredits = normalizeWorkBuddyCredits(q.workbuddyCredits);
+  const pools = normalizeKiroCreditPools(q.kiroCreditPools);
   const out: AccountQuota = {
+    ...(pools ? { kiroCreditPools: pools } : {}),
     ...(workbuddyCredits ? { workbuddyCredits } : {}),
     ...(finite(q.fiveHourPercent) !== undefined ? { fiveHourPercent: q.fiveHourPercent as number } : {}),
     ...(finite(q.fiveHourResetAt) !== undefined ? { fiveHourResetAt: q.fiveHourResetAt as number } : {}),

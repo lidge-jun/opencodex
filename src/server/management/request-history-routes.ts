@@ -23,6 +23,7 @@ import { historyResponse } from "./history-response";
 import { jsonResponse } from "../auth-cors";
 import type { ManagementContext } from "./context";
 import type { PersistedUsageEntry } from "../../usage/log";
+import { parseClassifierStageFilter, type ClassifierStageFilter } from "../../usage/classifier-stage";
 
 function parseQueryInt(raw: string | null): number | undefined | "invalid" {
   if (raw === null) return undefined;
@@ -52,6 +53,12 @@ async function readRequestHistory(ctx: ManagementContext, ready: () => Promise<v
   const { url, req, config } = ctx;
 
   if (url.pathname === "/api/request-history" && req.method === "GET") {
+    let classifierStage: ClassifierStageFilter | undefined;
+    try {
+      classifierStage = parseClassifierStageFilter(url.searchParams.getAll("classifierStage"));
+    } catch {
+      return jsonResponse({ error: { code: "invalid_classifier_stage", message: "classifierStage must be specified once as all, stage1, or stage2" } }, 400, req, config);
+    }
     const statusRaw = parseQueryInt(url.searchParams.get("status"));
     if (statusRaw === "invalid") {
       return jsonResponse({ error: { code: "invalid_status", message: "status must be an integer from 100 to 599" } }, 400, req, config);
@@ -97,6 +104,7 @@ async function readRequestHistory(ctx: ManagementContext, ready: () => Promise<v
       if (cursor !== null && decodeHistoryCursor(cursor) === null) throw new InvalidCursorError();
       await ready();
       const page = await queryRequestHistory({
+        classifierStage,
         provider: url.searchParams.get("provider")?.trim() || undefined,
         model: url.searchParams.get("model")?.trim() || undefined,
         requestedModel: url.searchParams.get("requestedModel")?.trim() || undefined,
@@ -118,6 +126,7 @@ async function readRequestHistory(ctx: ManagementContext, ready: () => Promise<v
         entries: page.rows.map(row => requestLogDto(requestLogEntryFromPersistedUsage(row), { includeDecodeRate: false })),
         ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
         hasMore: page.hasMore,
+        ...(classifierStage !== undefined ? { classifierStage } : {}),
         index: {
           schemaVersion: page.meta.schemaVersion,
           indexedRows: page.meta.indexedRows,

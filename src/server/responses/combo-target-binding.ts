@@ -1,7 +1,7 @@
 import type { OcxConfig } from "../../types";
 import type { NormalizedComboTarget } from "../../combos/types";
 import { targetKey } from "../../combos";
-import { routeComboTargetModel, type RouteResult } from "../../router";
+import { resolvedComboDestination, routeComboTargetModel, type RouteResult } from "../../router";
 import { comboCodexAccountBindingForTarget, type ComboCodexAccountBinding } from "../../combos/target-provider";
 import { hasCodexAccountNamespace } from "../../codex/account-namespace-match";
 import { comboUnavailableResponse } from "./core-errors";
@@ -87,6 +87,15 @@ export function routeAdmittedComboTarget(
   target: Pick<NormalizedComboTarget, "provider" | "model">,
 ): RouteResult {
   return routeComboTargetModel(config, target, bindings.get(targetKey(target)));
+}
+
+/** Preserve the admitted namespace identity even after its live binding disappears. */
+export function resolvedAdmittedComboDestination(config: OcxConfig, bindings: ReadonlyMap<string, ComboCodexAccountBinding>, target: Pick<NormalizedComboTarget, "provider" | "model">) {
+  const binding = bindings.get(targetKey(target));
+  return resolvedComboDestination(binding ? {
+    ...config,
+    codexAccountNamespaces: { ...config.codexAccountNamespaces, [binding.namespace]: binding.accountId },
+  } : config, target);
 }
 
 export function boundComboTargetRoute(

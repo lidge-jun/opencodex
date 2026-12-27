@@ -12,7 +12,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n, type TFn, type TKey } from "../../i18n/shared";
 import { IconAlert, IconTicket } from "../../icons";
-import { daysUntil, formatCreditDate, formatCreditDateTime } from "../codex-account-pool-utils";
+import { CreditExpiry } from "../codex-account-pool-helpers";
+import { formatCreditDate, formatCreditDateTime } from "../codex-account-pool-utils";
 import { ResetSessionNotice } from "../reset-session-notice";
 import {
   grantBlocker,
@@ -148,7 +149,6 @@ function GrantOption({ grant, snapshot, checked, tabStop, selectable, optionRef,
 }) {
   const startsAt = validTime(grant.startsAt);
   const endsAt = validTime(grant.endsAt);
-  const days = endsAt ? daysUntil(endsAt) : null;
   const blocker = grantBlocker(snapshot, grant);
   const note = blocker ? t(BLOCKER_KEYS[blocker]) : null;
   return (
@@ -173,11 +173,7 @@ function GrantOption({ grant, snapshot, checked, tabStop, selectable, optionRef,
       </div>
       <div className="credit-item-dates">
         {startsAt && <span>{t("anthropicGrant.validFrom", { date: formatCreditDate(startsAt, locale) })}</span>}
-        {endsAt && days !== null && (
-          <span className={days <= 7 ? "credit-urgent" : ""}>
-            {t("anthropicGrant.expires", { date: formatCreditDateTime(endsAt, locale), days: String(days) })}
-          </span>
-        )}
+        {endsAt && <CreditExpiry expiresAt={endsAt} template="anthropicGrant.expires" locale={locale} t={t} />}
       </div>
       {grant.clears.length > 0 && (
         <div className="anthropic-grant-windows">

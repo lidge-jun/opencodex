@@ -36,7 +36,7 @@ export type KillWindowsProcessTreeFn = (pid: number) => void;
 export interface CodingAgentDeps {
   spawn?: SpawnFn;
   which?: WhichFn;
-  /** Overall wall-clock ceiling for one turn (ms). */
+  /** Overall wall-clock ceiling for one turn (ms); 0 disables it. Wins over `provider.turnTimeoutMs`. */
   timeoutMs?: number;
   /** Grace period between SIGTERM and SIGKILL (ms). */
   killGraceMs?: number;
@@ -186,7 +186,7 @@ export function codeBuddyMcpInvocation(serverModulePath: string, catalogPath: st
 export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<void> {
   const { profiles, provider, parsed, incoming, emit, buildArgs, buildEnv, deps } = input;
   const spawnFn = deps.spawn ?? nodeSpawn;
-  const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutMs = deps.timeoutMs ?? provider.turnTimeoutMs ?? DEFAULT_TIMEOUT_MS;
   const killGraceMs = deps.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
   const reapTimeoutMs = deps.reapTimeoutMs ?? (killGraceMs * 2 + 250);
   const platform = deps.platform ?? process.platform;
@@ -443,7 +443,7 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
     stopStream();
   };
   incoming.abortSignal?.addEventListener("abort", onAbort, { once: true });
-  const timeoutTimer = setTimeoutFn(() => {
+  const timeoutTimer = timeoutMs === 0 ? undefined : setTimeoutFn(() => {
     kill();
     stopStream();
     emitOnce({ type: "error", message: `${profile.label} turn timed out.`, status: 504, errorType: "upstream_error", code: "timeout", retryable: true });
@@ -463,7 +463,7 @@ export async function runCodingAgentTurn(input: CodingAgentTurnInput): Promise<v
   });
 
   const cleanup = (): void => {
-    clearTimeoutFn(timeoutTimer);
+    if (timeoutTimer !== undefined) clearTimeoutFn(timeoutTimer);
     incoming.abortSignal?.removeEventListener("abort", onAbort);
     try { child.stdin?.destroy(); } catch { /* ignore */ }
     // Termination is owned by the reap step below, not here: killing in cleanup would set

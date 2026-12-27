@@ -1560,7 +1560,7 @@ if (orchestratedArgs?.ok && orchestratedArgs.mode === "apply" && process.env.OCX
   if (reasonLine) await new Promise(resolveOutput => process.stderr.write(`${reasonLine}\n`, resolveOutput));
   process.exit(result.exitCode);
 }
-const passiveCapabilities = process.argv[2] === "capabilities";
+const passiveDiscovery = process.argv[2] === "capabilities" || process.argv[2] === "skills";
 const codexCliUpdateInspection = isCodexCliUpdateInspectionArgv(process.argv);
 // Windows inspection currently refuses before candidate I/O, so a long-lived
 // Windows server does not duplicate PATH into its inherited environment block.
@@ -1575,6 +1575,11 @@ const { launchProof, launchContext, inheritedEnv } = createNodeLaunchContext();
 delete inheritedEnv.OCX_SYNC_MUTEX_HELD_BY;
 // The parsed child capability was removed from process.env; only the Bun CLI handoff of this same child receives it.
 if (childArgs?.ok) inheritedEnv.OCX_UPDATE_RESULT_CAPABILITY = childArgs.resultCapability;
+// The shim's preparation subprocess writes a private exec plan on fd 3 and
+// its runtime command on fd 5. Keep the caller's terminal streams in place.
+const claudeShimStdio = process.argv[2] === "internal" && process.argv[3] === "claude-shim-prepare"
+  ? [0, 1, 2, 3, "ignore", 5]
+  : "inherit";
 const desktopPlan = planDesktopCliHandoff({ selfPaths: [fileURLToPath(import.meta.url), process.execPath] });
 if (desktopPlan.kind === "error") {
   if (desktopPlan.issue.startsWith("record-")) {
@@ -1600,7 +1605,7 @@ if (process.argv[2] === "sync") {
 }
 if (desktopPlan.kind === "handoff") {
   const result = await runDesktopCliHandoff(desktopPlan, {
-    argv: process.argv.slice(2), env: inheritedEnv, proof: launchProof, context: launchContext, onSpawn: addSyncDelegate,
+    argv: process.argv.slice(2), env: inheritedEnv, proof: launchProof, context: launchContext, onSpawn: addSyncDelegate, stdio: claudeShimStdio,
   });
   if (result.kind === "error") {
     console.error(`opencodex: Desktop CLI handoff failed (${result.issue}). Repair the terminal command in OpenCodex Desktop, or run with OCX_NO_DESKTOP_HANDOFF=1.`);
@@ -1640,7 +1645,7 @@ if (!orchestratedUpdate && process.argv[2] === "update" && isNodeModulesInstall(
 // #1849 boot probe: a prior update that lost power (or double-faulted) mid-swap leaves a
 // backup sibling and a broken live tree. Restore before anything tries to run from the
 // broken tree; reap stale backups once the live tree verifies healthy.
-if (process.argv[2] !== "sync" && !orchestratedUpdate && !passiveCapabilities && !codexCliUpdateInspection && installMethod === "npm" && isNodeModulesInstall() && !isBunGlobalInstall()) {
+if (process.argv[2] !== "sync" && !orchestratedUpdate && !passiveDiscovery && !codexCliUpdateInspection && installMethod === "npm" && isNodeModulesInstall() && !isBunGlobalInstall()) {
   try {
     const probe = bootRestoreProbe(resolve(here, ".."));
     if (probe.action === "restored") {
@@ -1652,7 +1657,7 @@ if (process.argv[2] !== "sync" && !orchestratedUpdate && !passiveCapabilities &&
 }
 
 const passiveSync = process.argv[2] === "sync";
-const bunRuntime = resolveBun({ allowInstall: !passiveSync && !orchestratedUpdate && !passiveCapabilities && !codexCliUpdateInspection, allowMissing: orchestratedUpdate || passiveSync });
+const bunRuntime = resolveBun({ allowInstall: !passiveSync && !orchestratedUpdate && !passiveDiscovery && !codexCliUpdateInspection, allowMissing: orchestratedUpdate || passiveSync });
 if (!bunRuntime && passiveSync) fail("Bun is unavailable; install Bun before running sync.");
 if (!bunRuntime && orchestratedArgs?.ok) {
   const currentVersion = String(currentPackageVersion()), cliRoot = resolve(here, "..");
@@ -1805,7 +1810,7 @@ function createNodeLaunchContext() {
 // Forwarders precede the spawn so no signal can kill this launcher by default action while the child runs.
 const forwarding = forwardLauncherSignals();
 const child = probeSpawn(bun, [cliPath, `${NODE_LAUNCH_PROOF_PREFIX}${launchProof}`, ...process.argv.slice(2).filter(arg => !arg.startsWith(NODE_LAUNCH_PROOF_PREFIX))], {
-  stdio: "inherit",
+  stdio: claudeShimStdio,
   // A headless Windows parent (Task Scheduler, dashboard restart, shortcut) has no
   // console to inherit. Without this flag Windows allocates a visible console for
   // the long-running Bun child, and closing that window kills the proxy (#1236).

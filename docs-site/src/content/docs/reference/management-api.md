@@ -78,7 +78,7 @@ route-specific results rather than repeating this table.
 | `GET, PUT /api/injection-model` | Read or set the injected sub-agent model, effort, prompt, and guidance settings | 400 invalid model, effort, or body |
 | `POST /api/injection-model/suggest` | Size a described delegated workload and propose a delegation model and effort without writing | 400 invalid work or model; 409 no sizing model |
 | `GET, PUT /api/effort-caps` | Read or set global and sub-agent reasoning-effort ceilings | 400 invalid ladder value |
-| `GET, PUT /api/subagent-models` | Read or order the models advertised to sub-agents | 400 invalid list or more than five models |
+| `GET, PUT /api/subagent-models` | Read or order the models advertised to sub-agents. A saved list keeps its first 16 entries. `unavailable` in the GET body names saved models that are turned off or missing from the catalog | 400 invalid list |
 | `GET, PUT /api/subagent-model-fallback` | Read or set the ordered fallback chain and poll interval | 400 invalid list or poll interval |
 | `GET /api/grok` | Read Grok managed-config status and candidate models | 400 status read failure |
 | `PUT /api/grok/selection` | Persist the excluded Grok models | 400 invalid or oversized selection |
@@ -337,11 +337,13 @@ enqueued text counters, upstream generation counters and timestamps; no message 
 `requestId` filters both the completed rows and the active snapshots; queries narrowed by another
 row selector (`provider`, `model`, `account`, `conversation`, `status` or `protocolMode`) omit
 `active` entries rather than widening past their filter. Without a cursor it returns the full
-filtered window. A valid unchanged prefix returns only appended rows; `reset: true` replaces
-the client window after edits, eviction, query changes or restart. Invalid cursors return HTTP 400 with
+filtered window. With a valid cursor it returns only the rows logged since. Append them and keep the
+newest `limit` rows, because new rows can push older ones out of the window. `reset: true` replaces
+the client window after edits, memory eviction, price changes, query changes, a restart, or new rows that
+replaced the whole window. Without `limit`, any row leaving the window resets it. Invalid cursors return HTTP 400 with
 `error.code: "invalid_cursor"`. Authentication is unchanged. The dashboard falls back to full snapshots
-for older servers. This reduces response bytes for stable windows; server projection remains bounded
-by the current window size. Logs and request-history responses omit `usage.providerCredits` on
+for older servers. Each poll still fingerprints every row of the current window, so server work stays
+bounded by its size. Logs and request-history responses omit `usage.providerCredits` on
 requests and attempts with an invalid or incomplete credit reading. A measured zero is returned as `0`.
 
 A successful `/api/logs` (and request-history) `displayMetrics.cost.estimate` may carry an optional
@@ -619,9 +621,12 @@ This adds exact range selection and existing cost estimates; it does not add hou
 or offline reporting.
 
 The runtime ledger is append-only. Replacing or truncating it, or changing local pricing/time-zone
-inputs, triggers a complete rebuild. If you manually edit an older row in place while the proxy is
-running, restart the proxy (or replace the file) before relying on the new total; incremental refreshes
-verify the append boundary, not every previously aggregated byte.
+inputs, triggers a complete rebuild. The proxy keeps the unfiltered totals in
+`~/.opencodex/usage-totals-cache.json`, so the first report after a restart reads only the rows added
+since they were saved. That file is private to your user and can be deleted at any time. If you manually edit an older row
+in place, replace the ledger file, or stop the proxy and delete `usage-totals-cache.json`, before relying on
+the new total. A restart alone is not enough: refreshes verify the append boundary, not every previously
+aggregated byte.
 
 The response still includes `historyTruncated`, `truncatedPrefixBytes`, `entriesTruncated`, and
 `entriesDropped` so older clients can consume the same wire shape. A successful whole-ledger scan
@@ -845,7 +850,7 @@ Labels are read on login/import or refresh, never inferred from quota percentage
 | `PUT /api/providers/keys/active` | Select a provider's active key | 400 invalid input; 404 provider/key missing |
 | `PUT /api/providers/keys/alias` | Set or clear a provider-key alias | 400 invalid input; 404 provider/key missing |
 | `PUT /api/providers/keys/pause` | Pause or resume one provider API key. Body `{ name, id, paused }`; pausing the active key selects the next usable key in ring order. Success includes the resulting `activeAccountId` (or `null`) and `activeAccountChanged`. | 400 invalid input; 404 provider/key missing |
-| `GET, POST, PATCH, DELETE /api/keys` | List, create, edit, or delete data-plane admission keys | 400 invalid body/id; 404 key missing |
+| `GET, POST, PATCH, DELETE /api/keys` | List, create, edit, or delete data-plane admission keys. `POST` and `PATCH` accept the policy fields `allowedProviders`, `allowedModels`, `allowMeteredComboTargets`, `disabled`, `expiresAt` and `budgets`; a field not sent is left unchanged and `null` clears it. `expiresAt` is an ISO 8601 instant with `Z` or an offset; a bare date is refused. `GET` adds each key's `status` (`active`, `disabled` or `expired`), the state of each budget, and a dataset-level `budgetHistory`; see [Data-plane key budgets](#data-plane-key-budgets). | 400 invalid body/id or policy field; 404 key missing |
 | `PUT /api/oauth/accounts/affinity-reset` | Confirm a provider-wide session-affinity reset without requiring an account. Body `{ provider }`; success includes `affinityResetConfirmed: true`. CLI: `ocx account reset-affinity anthropic --json` (`anthropic2` supported). | 400 invalid body/provider; 503 `affinity_reset_not_persisted`, `retryable: true` |
 
 The dashboard retains an unconfirmed affinity-reset warning even when the saved account disappears. Loading errors and paused or reauthentication-blocked active targets keep their retry with feedback. Once a loaded list confirms absence, Retry uses `PUT /api/oauth/accounts/affinity-reset` with `{ provider }`; it clears the warning only after `affinityResetConfirmed: true`. This provider-wide operation clears all bindings, including those created since the first failure, without selecting or resuming an account, and also works with an empty roster. Deleting an account with an outstanding reset sends `retryAffinityReset=true`; a failed publication returns 503 `affinity_reset_not_persisted`, `deletionCommitted: true` and `retryable: true`. The account is already deleted: retry the reset-only endpoint, not deletion. Plain deletion preserves surviving-account affinity. Reset-only cleanup is limited to the registered Anthropic OAuth instances and retains the ordinary management authentication/origin checks.
@@ -857,6 +862,46 @@ For Anthropic, `routes` is an ordered array of `{name, match, accounts, fallback
 
 Credential list responses are deliberately masked. OAuth access tokens and complete provider API
 keys are not returned to dashboard clients.
+
+#### Data-plane key budgets
+
+Each element of `budgets` in a `POST` or `PATCH /api/keys` body is
+`{ metric, limit, period, provider?, model?, id? }`. `metric` is `usd`, `tokens` or `requests`.
+`limit` is a positive number, a whole number for `tokens` and `requests`. `period` is `day`,
+`week` (ISO, from Monday), `month` or `total`, in UTC. `provider` limits the budget to one
+provider, and `model` to a bare model id or a `provider/model` pair. A budget sent without `id`
+gets one. A key holds at most 32 budgets with unique ids. The list replaces the key's budgets, and
+`[]` or `null` removes them all. An invalid budget refuses the whole request with 400 and changes
+nothing.
+
+In `GET /api/keys`, and in the key returned by `POST` and `PATCH`, each budget repeats those
+fields and adds its state: `used` in the budget's own unit, `unpricedRequests` (requests with usage
+but no known price, counted as $0), `periodStart` and `resetsAt` (ISO instants, `null` for a
+`total` budget), and `exhausted`. `unavailable` says that usage cannot be counted yet, so `used`
+is no measurement: `importing` while earlier consumption is still being imported, or while requests
+whose budget write failed before a restart are read back from `usage.jsonl`, `storage` when
+budget storage or the budget state saved beside it cannot be read, `unrecovered` when such a request
+is missing from `usage.jsonl`. Until then the budget refuses what it covers with a temporary
+`code: key_budget_usage_unavailable`, never as exhausted, so the holder waits and retries instead
+of asking for a higher limit. A budget is checked when a request is admitted and nothing is
+reserved, so requests already running when it runs out still finish and can carry `used` past
+`limit`. `ambiguous` is earlier consumption, in the budget's unit, that was
+logged as `openai-<name>` before requests recorded the provider they were routed to, while
+`<name>` is a configured Codex account namespace. It may belong to that namespace of `openai` or to
+a provider of that name, so it is shown apart and neither counted in `used` nor enforced, unless
+the budget covers both. `PATCH` ignores these state fields, so a client can send back the
+`budgets` it read with only the edited entry changed. `PATCH` with `acceptMissingBudgetUsage: true`,
+alone or beside other fields, accepts that the `unrecovered` usage of the key stays uncounted and
+reopens its budgets.
+
+The list response carries `budgetHistory` once budget storage exists, which happens the first time
+a key with budgets is read. `importing` means consumption recorded in `usage.jsonl` before that
+moment is still being added, and every budget reads `unavailable: "importing"` until it is.
+`complete` means the import finished.
+`incomplete` means the import could not read all of that history: the usage ledger changed
+during the import, a row in it could not be read, or the import failed. It also means a request
+whose budget write failed before a restart was missing from `usage.jsonl` when it was read back.
+Earlier consumption may be missing from `used`.
 
 ### Protocol paths
 
@@ -1183,6 +1228,11 @@ credits by expiry, soonest first, with credits that have no expiry last, and pre
 earliest eligible one. With a verified inventory that has no credit IDs, the dialog confirms a server-chosen credit on `/consume-confirmed`.
 An admin token can inspect the same inventory with `ocx account reset-credits main --json`, but cannot authorize any of the three consume POSTs.
 Keep the same UUIDv4 and credit ID when retrying an uncertain result.
+
+Codex reset credits, Claude reset grants and Grok reset coupons show their expiry the same way
+in the dashboard. A live countdown gives the time left in at most two units, for example
+"2 hr 59 min", and counts seconds in the final minute. After the expiry passes, the line shows
+the expiry date as expired.
 
 After a confirmed manual `reset`, OpenCodex checks fresh usage for that same account
 and can reconcile its eligible pre-existing shared reset-derived cooldown immediately.

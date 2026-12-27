@@ -76,7 +76,7 @@ GUI-сессия в стиле loopback не выпускается.
 | `GET, PUT /api/v2` | Прочитать или изменить нативный multi-agent v2 mode и thread settings | 400 invalid settings; 502 transition or persistence failure |
 | `GET, PUT /api/injection-model` | Прочитать или задать injected sub-agent model, effort, prompt и guidance settings | 400 invalid model, effort or body |
 | `GET, PUT /api/effort-caps` | Прочитать или задать глобальный и sub-agent потолок reasoning effort | 400 invalid ladder value |
-| `GET, PUT /api/subagent-models` | Прочитать или упорядочить модели, рекламируемые подагентам | 400 invalid list or more than five models |
+| `GET, PUT /api/subagent-models` | Прочитать или упорядочить модели, рекламируемые подагентам | 400 invalid list |
 | `GET, PUT /api/subagent-model-fallback` | Прочитать или задать упорядоченную fallback chain и poll interval | 400 invalid list or poll interval |
 | `GET /api/grok` | Прочитать статус управляемой конфигурации Grok и кандидатные модели | 400 status read failure |
 | `PUT /api/grok/selection` | Сохранить список исключённых моделей Grok | 400 invalid or oversized selection |

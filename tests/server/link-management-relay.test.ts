@@ -327,6 +327,30 @@ test("fixture teardown forces a stuck listener and reports the request", async (
 
 describe("Remote Link management relay on the Home", () => {
   useRelayFixture();
+  test("legacy Link usage retains its original totals without changing direct or key-scoped reports", async () => {
+    const entry = (apiKeyId: string) => ({ requestId: apiKeyId, apiKeyId, timestamp: Date.now(), client: "claude_code",
+      provider: "mock", model: "test-model", status: 200, durationMs: 42, usageStatus: "reported",
+      usage: { inputTokens: 10, outputTokens: 2, cacheReadInputTokens: 4 }, cacheProvenance: "observed" });
+    writeFileSync(home.path("usage.jsonl"), [LINKED_ID, "other-key"].map(id => JSON.stringify(entry(id))).join("\n") + "\n");
+    const base = await linkBase();
+    const path = "/api/usage?range=all";
+    const linkPath = `/v1/link-management${path}`;
+    const direct = async () => (await get(server!.url.origin, path, undefined, { headers: { "x-opencodex-api-key": ADMIN_KEY } })).json();
+    const before = await direct();
+    const metrics = { nonReadInputTokens: 12, nonReadInputRequests: 2, breakdownRequests: 2, durationMs: 84, durationSamples: 2 };
+    expect(before.summary).toMatchObject(metrics);
+    for (const suffix of ["", "&provider=mock"]) {
+      const response = await get(base, linkPath + suffix, LINKED_KEY);
+      expect(response.status).toBe(200);
+      const report = await response.json();
+      expect(report.summary).toMatchObject({ requests: 2, totalTokens: 24 });
+      for (const key of Object.keys(metrics)) expect(report.summary).not.toHaveProperty(key);
+    }
+    expect((await direct()).summary).toEqual(before.summary);
+    const scoped = await get(base, `${linkPath}&client=all&device=key&apiKeyId=${LINKED_ID}`, LINKED_KEY);
+    expect((await scoped.json()).summary).toMatchObject({ requests: 1, durationMs: 42, nonReadInputTokens: 6 });
+  });
+
   test("keeps linked usage readable by dashboard versions with the original app roster", async () => {
     writeFileSync(join(home.root, "usage.jsonl"), JSON.stringify({
       requestId: "new-app", apiKeyId: LINKED_ID, timestamp: Date.now(), client: "hermes",
@@ -488,6 +512,42 @@ describe("Remote Link management relay on the Home", () => {
     expect(admitHubRelayRead(owner, signedRead(wallTime + expiredAt), live, token, expiredAt, wallTime + expiredAt)).toBeNull();
   });
 
+  test("a disabled or expired key is issued no relay lease and its live lease stops at the next read", async () => {
+    const owner = {};
+    const live = config();
+    const entry = live.apiKeys![0]!;
+    const issue = () => issueHubRelayCredential(owner, new Request("http://hub.test/api/hub-relay/credential", {
+      method: "POST",
+      headers: {
+        "x-opencodex-hub-enrollment-id": "other-key",
+        "x-opencodex-hub-enrollment-proof": hubRelayEnrollmentProof(OTHER_KEY, "other-key", "issue", ""),
+      },
+    }), live, 0);
+    const response = issue();
+    expect(response.status).toBe(201);
+    const { token } = await response.json() as { token: string };
+    const target = "/api/hub-relay/read/api/usage";
+    const wallTime = 1_780_000_000_000;
+    const read = () => {
+      const at = String(wallTime);
+      return admitHubRelayRead(owner, new Request("http://hub.test" + target, { headers: {
+        "x-opencodex-hub-enrollment-id": "other-key",
+        "x-opencodex-hub-proof-time": at,
+        "x-opencodex-hub-enrollment-proof": hubRelayEnrollmentProof(OTHER_KEY, "other-key", "read", token, { at, method: "GET", target }),
+      } }), live, token, 1, wallTime);
+    };
+    expect(read()).toBe("other-key");
+    entry.disabled = true;
+    expect(read()).toBeNull();
+    expect(issue().status).toBe(401);
+    delete entry.disabled;
+    entry.expiresAt = new Date(Date.now() - 1).toISOString();
+    expect(read()).toBeNull();
+    expect(issue().status).toBe(401);
+    delete entry.expiresAt;
+    expect(read()).toBe("other-key");
+  });
+
   test("Hub dashboard relay reads a cold quota cache without starting a provider probe", async () => {
     const base = `http://127.0.0.1:${server!.url.port}`;
     externalCalls.length = 0;
@@ -523,6 +583,9 @@ describe("Remote Link management relay on the Home", () => {
       .map(row => JSON.stringify(row)).join("\n") + "\n");
     const own = "/v1/link-management/api/usage?client=codex&device=key&apiKeyId=linked-key";
     const forbidden = [
+      "?classifierStage=all", "?range=7d&classifierStage=stage1", "?classifierStage=",
+      "?classifierStage=stage1&classifierStage=stage2",
+      "?client=codex&device=key&apiKeyId=linked-key&classifierStage=stage2",
       "?client=codex&device=all", "?client=codex&device=no-key",
       "?client=codex&device=key&apiKeyId=other-key", "?client=codex&device=key",
       "?client=codex&device=key&apiKeyId=linked-key&apiKeyId=other-key",

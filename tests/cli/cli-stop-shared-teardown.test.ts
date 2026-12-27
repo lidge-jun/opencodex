@@ -112,7 +112,7 @@ function baseRecord(overrides: Partial<StopRunRecord> = {}): StopRunRecord {
 }
 
 describe("Issue #9674: shared teardown transient retry and structured diagnostics", () => {
-  test("retries transient Codex catalog busy failure and succeeds without other=true", async () => {
+  test("config and catalog share the delay budget without replaying restored config", async () => {
     let codexCalls = 0;
     const sleeps: number[] = [];
     const result = await restoreSharedClientStateAfterStop(() => {}, {
@@ -121,19 +121,39 @@ describe("Issue #9674: shared teardown transient retry and structured diagnostic
       readConnection: () => ({ kind: "disconnected" }),
       hasLinkEvidence: async () => false,
       createGuard: () => ({ boundary: () => "restore", run: fn => fn() }),
-      restoreCodex: async () => {
-        codexCalls += 1;
-        return codexCalls < 3 ? codexCatalogBusy() : codexOk();
+      restoreCodex: async options => {
+        if (++codexCalls === 1) return codexConfigLocked();
+        expect(await options?.waitForCatalogRetry?.()).toBe(true);
+        expect(await options?.waitForCatalogRetry?.()).toBe(false);
+        return codexCatalogBusy();
       },
       stripGrok: (): GrokInjectResult => ({ ok: true, changed: false, message: "No Grok block." }),
     });
 
-    expect(codexCalls).toBe(3);
+    expect(codexCalls).toBe(2);
     expect(sleeps).toEqual([10, 20]);
-    expect(result.other).toBe(false);
+    expect(result.other).toBe(true);
     expect(result.historyOnly).toBe(false);
     expect(result.historyDeferred).toBe(false);
-    expect(result.failures).toBeUndefined();
+    expect(result.failures).toEqual([{ step: "codex-catalog", reason: "busy", retryable: true }]);
+  });
+
+  test("reports late catalog contention without replaying the completed write", async () => {
+    const late = codexCatalogBusy();
+    Object.assign(late.artifacts.catalog, { changed: true, removed: 1, retryable: false });
+    let calls = 0;
+    let waits = 0;
+    const result = await restoreSharedClientStateAfterStop(() => {}, {
+      sleep: async () => { waits++; },
+      readConnection: () => ({ kind: "disconnected" }),
+      hasLinkEvidence: async () => false,
+      createGuard: () => ({ boundary: () => "restore", run: fn => fn() }),
+      restoreCodex: async () => { calls++; return late; },
+      stripGrok: () => ({ ok: true, changed: false, message: "No Grok block." }),
+    });
+    expect(calls).toBe(1);
+    expect(waits).toBe(0);
+    expect(result.failures).toEqual([{ step: "codex-catalog", reason: "busy", retryable: false }]);
   });
 
   test("retries transient Grok config lock and succeeds", async () => {

@@ -6,7 +6,7 @@ import { PROTOCOL_MODE_KEYS } from "../components/protocols/protocol-labels";
 import { chip, fieldControl, fieldLabel, quietButton } from "../components/v2-logs/classes";
 import { cn } from "@/lib/utils";
 import { Select } from "../ui";
-import { LOG_PROTOCOL_MODE_FILTERS, type LogFilterState, type LogProtocolModeFilter, type LogStatusFilter, type LogTimeWindow } from "./logs-filter";
+import { LOG_PROTOCOL_MODE_FILTERS, type ClassifierStageFilter, type LogFilterState, type LogProtocolModeFilter, type LogStatusFilter, type LogTimeWindow } from "./logs-filter";
 
 interface LogsFilterBarProps {
   filters: LogFilterState;
@@ -69,6 +69,7 @@ export function LogsFilterBar({
   if (filters.timeWindow !== "all") chips.push({ key: "time", label: `${t("logs.filter.time.label")}: ${t(`logs.filter.time.${filters.timeWindow}`)}`, clear: () => set({ timeWindow: "all" }) });
   if (currentSpeed !== "all") chips.push({ key: "speed", label: `${t("logs.filter.speed.label")}: ${t(`logs.filter.speed.${currentSpeed}`)}`, clear: () => set(speedBounds("all")) });
   if (filters.status !== "all") chips.push({ key: "status", label: `${t("logs.filter.status.label")}: ${t(`logs.filter.status.${filters.status}`)}`, clear: () => set({ status: "all" }) });
+  if (filters.classifierStage) chips.push({ key: "classifier", label: `${t("logs.filter.classifier.label")}: ${t(`logs.filter.classifier.${filters.classifierStage}`)}`, clear: () => set({ classifierStage: undefined }) });
   if (protocolMode !== "all") chips.push({ key: "protocol", label: `${t("logs.filter.protocol.label")}: ${t(protocolModeFilterKey(protocolMode))}`, clear: () => set({ protocolMode: "all" }) });
 
   return (
@@ -171,6 +172,18 @@ export function LogsFilterBar({
           <Select {...FILTER_SELECT} value={protocolMode} label={t("logs.filter.protocol.label")}
             onChange={mode => set({ protocolMode: mode as LogProtocolModeFilter })}
             options={LOG_PROTOCOL_MODE_FILTERS.map(mode => ({ value: mode, label: t(protocolModeFilterKey(mode)) }))} />
+        </label>
+
+        <label className={fieldLabel}>
+          {t("logs.filter.classifier.label")}
+          <Select {...FILTER_SELECT} value={filters.classifierStage ?? ""} label={t("logs.filter.classifier.label")}
+            onChange={value => set({ classifierStage: value ? value as ClassifierStageFilter : undefined })}
+            options={[
+              { value: "", label: t("logs.filter.classifier.traffic") },
+              { value: "all", label: t("logs.filter.classifier.all") },
+              { value: "stage1", label: t("logs.filter.classifier.stage1") },
+              { value: "stage2", label: t("logs.filter.classifier.stage2") },
+            ]} />
         </label>
 
         <label className="col-span-full inline-flex w-fit cursor-pointer items-center gap-2 text-[13px] text-fg-muted hover:text-fg">

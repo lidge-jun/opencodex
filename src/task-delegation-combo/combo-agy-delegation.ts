@@ -29,6 +29,9 @@ import { markProxyError } from "../lib/client-error-body";
 import { markResponseNonReplayable } from "../lib/upstream-retry";
 import { isAgyProviderTarget } from "../server/responses/gpt-compaction-routing";
 import { isToolLoopContinuation } from "../server/responses/combo-tool-loop-pin";
+import { captureSendAdmission } from "../server/responses/send-admission";
+import { recordCurrentPhysicalSendUsage, type RequestExecutionBudget, type SingleUseDispatchPermit } from "../lib/request-execution-budget";
+import { SEND_BUDGET_EXHAUSTED_CODE } from "../lib/errors";
 import {
   buildStructuredAgyHandoffPrompt,
   classifyAgyLaneContinuation,
@@ -500,6 +503,10 @@ export interface ExecuteComboAgyDelegationParams {
   configDir?: string;
   platform?: NodeJS.Platform;
   onSuccess?: (info: { model: string; usage?: OcxUsage; responseId: string; sessionId?: string }) => void;
+  sendRefusal?: () => Response | undefined;
+  dispatchPermit?: SingleUseDispatchPermit;
+  sendBudget?: RequestExecutionBudget;
+  onPrompt?: () => void;
 }
 
 export type ComboAgyDelegationOutcome =
@@ -602,19 +609,41 @@ export async function executeComboAgyDelegation(
   const taskPrompt = handoff.contextSummary
     ? `${handoff.contextSummary}\n\n${handoff.task}`
     : handoff.task;
-  const result = await pool.runTurn({
-    task: taskPrompt,
-    workspace: auth.workspacePath,
-    mode: auth.executionMode,
-    model: selectedModel,
-    ...(reasoningEffort ? { reasoningEffort } : {}),
-    ...(reusingSession ? { sessionId: params.activeSession!.delegationSessionId } : {}),
-    keepSession: true,
-  }, {
-    config: auth.resolvedDelegationConfig,
-    configDir: params.configDir,
-    signal: params.abortSignal,
-  });
+  const sendAdmission = captureSendAdmission();
+  let promptRefusal: Response | undefined;
+  const budgetRefusal = () => errorResponse(429, "rate_limit_error", SEND_BUDGET_EXHAUSTED_CODE, "Request send budget exhausted before Antigravity delegation.");
+  const reserved = params.sendBudget?.reserveDispatch({ sendClass: "initial", targetKey: `${params.target.provider}/${params.target.model}` });
+  if (reserved && !reserved.allowed) return { ok: false, retryable: false, status: 429, errorCode: SEND_BUDGET_EXHAUSTED_CODE, response: budgetRefusal() };
+  const permit = params.dispatchPermit ?? (reserved?.allowed ? reserved.permit : undefined);
+  const run = async () => {
+    const result = await pool.runTurn({
+      task: taskPrompt,
+      workspace: auth.workspacePath,
+      mode: auth.executionMode,
+      model: selectedModel,
+      ...(reasoningEffort ? { reasoningEffort } : {}),
+      ...(reusingSession ? { sessionId: params.activeSession!.delegationSessionId } : {}),
+      keepSession: true,
+    }, {
+      config: auth.resolvedDelegationConfig,
+      configDir: params.configDir,
+      signal: params.abortSignal,
+      beforePrompt: () => {
+        sendAdmission.assert();
+        promptRefusal = params.sendRefusal?.();
+        if (!promptRefusal && permit && !permit.assumeCharge()) promptRefusal = budgetRefusal();
+        if (promptRefusal) throw new Error("Antigravity prompt admission refused");
+        params.onPrompt?.();
+      },
+    });
+    if (permit) recordCurrentPhysicalSendUsage(result.usage ?? null);
+    return result;
+  };
+  let result: AgyDelegationTaskResult;
+  try { result = permit?.execute ? await permit.execute(run) : await run(); }
+  finally { permit?.release(); }
+  if (promptRefusal) return { ok: false, retryable: false, status: promptRefusal.status, errorCode: "agy_prompt_admission_refused", response: promptRefusal };
+  if (result.diagnostics.code === "agy_send_admission_refused") return { ok: false, retryable: false, status: 403, errorCode: result.diagnostics.code, response: errorResponse(403, "permission_error", result.diagnostics.code, "Antigravity prompt admission was refused.") };
 
   if (result.status !== "completed") {
     const mapped = mapDelegationFailure(result, params.abortSignal?.aborted === true);
@@ -687,6 +716,9 @@ export async function tryComboAgyActiveFollowup(params: {
   ownerPrincipal: string;
   abortSignal?: AbortSignal;
   targetEligible?: (target: NormalizedComboTarget) => boolean;
+  resolveTarget?: (target: NormalizedComboTarget) => RouteResult | null;
+  sendRefusal?: (target: NormalizedComboTarget, route: RouteResult) => Response | undefined;
+  sendBudget?: RequestExecutionBudget;
   pool?: AgyDelegationSessionPool;
   configDir?: string;
   platform?: NodeJS.Platform;
@@ -708,13 +740,15 @@ export async function tryComboAgyActiveFollowup(params: {
   if (params.targetEligible && !params.targetEligible(member)) {
     return null;
   }
+  const route = params.resolveTarget?.(member);
+  if (params.resolveTarget && (!route || route.provider.adapter !== "agy-acp")) return null;
   const outcome = await executeComboAgyDelegation({
     req: params.req,
     body: params.body,
     comboId: params.comboId,
     config: params.config,
     target: { provider: member.provider, model: member.model },
-    targetRoute: { providerName: active.provider, modelId: active.model },
+    targetRoute: route ?? { providerName: active.provider, modelId: active.model },
     responseModel: params.responseModel,
     lane: params.lane,
     ownerPrincipal: params.ownerPrincipal,
@@ -725,6 +759,8 @@ export async function tryComboAgyActiveFollowup(params: {
     configDir: params.configDir,
     platform: params.platform,
     onSuccess: params.onSuccess,
+    sendRefusal: route ? () => params.sendRefusal?.(member, route) : undefined,
+    sendBudget: params.sendBudget,
   });
   return outcome.response;
 }

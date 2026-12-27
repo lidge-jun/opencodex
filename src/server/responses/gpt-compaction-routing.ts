@@ -1,5 +1,5 @@
 /**
- * GPT-only automatic compaction routing helpers.
+ * Automatic compaction routing helpers with an AGY-safe GPT fallback.
  *
  * Contracts:
  * - Automatic compaction (`triggers: ["auto"]`) never routes to Antigravity (`agy-acp`).
@@ -7,8 +7,9 @@
  *   and bare GPT-only Combo IDs.
  * - Combos containing `agy-acp` targets automatically exclude those targets during
  *   automatic compaction.
+ * - Configured non-AGY combo targets keep their normal routing behavior, including non-GPT targets.
  * - When an automatic compaction request would otherwise target `agy-acp` (directly or
- *   via a combo with no GPT target), it falls back to the configured/default GPT compact target.
+ *   via a combo with no GPT target), it falls back only to the configured/default GPT compact target.
  */
 import type { OcxComboTarget, OcxConfig } from "../../types";
 import { isDeclaredReasoningEffort } from "../../reasoning-effort";

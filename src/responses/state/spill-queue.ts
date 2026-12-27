@@ -26,6 +26,7 @@ import {
   type ResponseSpillWriteFailureOrigin,
 } from "./spill-failure";
 import type { ResidentResponseState, StoredResponseState } from "../state";
+import { isResponseStateMemoryOnly } from "./persistence-mode";
 
 const RESPONSE_SPILL_SHUTDOWN_BUDGET_MS = 5_000;
 const RESPONSE_SPILL_SHUTDOWN_FALLBACK_RESERVE_MS = 4_000;
@@ -65,6 +66,12 @@ function requireStore(): SpillQueueStore {
  * icacls outage cannot turn the serialized queue into an unbounded resident backlog.
  */
 const MAX_PENDING_RESPONSE_SPILL_BYTES = MAX_RESPONSE_SPILL_PAYLOAD_BYTES;
+let pendingByteCap = MAX_PENDING_RESPONSE_SPILL_BYTES;
+
+/** Exercise pinned-memory refusal without allocating a production-sized string. */
+export function setPendingSpillByteCapForTests(bytes: number): void {
+  pendingByteCap = Math.min(bytes, MAX_PENDING_RESPONSE_SPILL_BYTES);
+}
 
 interface PendingResponseSpill {
   id: string;
@@ -272,13 +279,13 @@ export function queuePendingResponseSpill(
   candidate: ResidentResponseState,
   options: { supersededSpill?: ResponseSpillRef; directAdmission?: boolean } = {},
 ): void {
-  if (candidate.connectionOwned === true) {
+  if (candidate.connectionOwned === true || isResponseStateMemoryOnly()) {
     // Refuse without changing the map or a foreign pending publication for this id.
     // The state owner's memory-pressure and close paths perform scoped eviction.
     return;
   }
   const inheritedSpill = cancelPendingResponseSpill(id) ?? options.supersededSpill;
-  if (pendingResponseSpillBytes + candidate.sizeBytes > MAX_PENDING_RESPONSE_SPILL_BYTES) {
+  if (pendingResponseSpillBytes + candidate.sizeBytes > pendingByteCap) {
     noteSpillWriteFailure(null, "ECAPACITY");
     requireStore().replaceWithSpillFailure(id, candidate);
     requireStore().deferSupersededSpill(inheritedSpill);
@@ -331,7 +338,7 @@ export function replaceWithPendingResponseSpill(
   expected: StoredResponseState | undefined,
   options: { directAdmission?: boolean } = {},
 ): boolean {
-  if (candidate.connectionOwned === true) {
+  if (candidate.connectionOwned === true || isResponseStateMemoryOnly()) {
     // Only the state owner's transactional admission validates liveness, applies limits,
     // and indexes these residents for socket-close cleanup. No spill seam may install one.
     return false;
@@ -694,6 +701,7 @@ export function spillQueueReferencedSpillFileNames(): Set<string> {
 
 /** Test-only: release queued jobs and zero the queue-owned byte accounting. */
 export function resetSpillQueueForTests(): void {
+  pendingByteCap = MAX_PENDING_RESPONSE_SPILL_BYTES;
   for (const id of [...pendingResponseSpillById.keys()]) cancelPendingResponseSpill(id);
   pendingResponseSpillById.clear();
   reservedResponseSpillBytes = 0;

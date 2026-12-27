@@ -50,6 +50,42 @@ async function run(
   }
 }
 
+test("logs list forwards classifier stage to the live endpoint", async () => {
+  const result = await run(["logs", "list", "--classifier-stage", "stage2", "--limit", "1", "--json"], { logs: [], classifierStage: "stage2" });
+  expect(result.code).toBe(0);
+  expect(new URL(result.urls[0]!).searchParams.get("classifierStage")).toBe("stage2");
+});
+
+test("live list and history reject invalid or repeated stage selectors before requests", async () => {
+  for (const command of [["logs", "list"], ["logs", "history"]]) {
+    for (const flags of [["--classifier-stage", "bad"], ["--classifier-stage=stage1", "--classifier-stage=stage2"], ["--classifier-stage"]]) {
+      const result = await run([...command, ...flags], page());
+      expect(result.code).toBe(2);
+      expect(result.urls).toEqual([]);
+    }
+  }
+  for (const stage of ["all", "stage1", "stage2"]) {
+    const result = await run(["logs", "history", `--classifier-stage=${stage}`, "--jsonl"], page({ classifierStage: stage }));
+    expect(result.code).toBe(0);
+    expect(new URL(result.urls[0]!).searchParams.get("classifierStage")).toBe(stage);
+  }
+  const unfiltered = await run(["logs", "history"], page());
+  expect(new URL(unfiltered.urls[0]!).searchParams.has("classifierStage")).toBe(false);
+});
+
+test("stage-filtered list and history reject missing or incorrect server acknowledgment", async () => {
+  for (const [command, body] of [["list", { logs: [] }], ["history", page({ entries: [] })]] as const) {
+    for (const echo of [undefined, "stage2"]) {
+      for (const format of [[], ["--json"], ["--jsonl"]]) {
+        const result = await run(["logs", command, "--classifier-stage", "stage1", ...format], { ...body, classifierStage: echo });
+        expect(result.code).toBe(1);
+        expect(result.out).toBe("");
+        expect(result.err).toContain("Upgrade and restart");
+      }
+    }
+  }
+});
+
 describe("ocx logs history", () => {
   test("labels only explicit alpha searches in text and keeps the machine-readable field", async () => {
     const row = { provider: "openai", model: "gpt-test", status: 200 };
@@ -64,6 +100,15 @@ describe("ocx logs history", () => {
     expect(detail.out).toContain("kind=alpha_search");
     const jsonl = await run(["logs", "history", "--jsonl"], page({ entries: [search] }));
     expect(JSON.parse(jsonl.out)).toEqual(search);
+  });
+
+  test("forwards a classifier stage alongside pagination and other filters", async () => {
+    const result = await run(["logs", "history", "--classifier-stage", "all", "--provider", "xai", "--cursor", "next"], page({ classifierStage: "all" }));
+    expect(result.code).toBe(0);
+    const params = new URL(result.urls[0]!).searchParams;
+    expect(params.get("classifierStage")).toBe("all");
+    expect(params.get("provider")).toBe("xai");
+    expect(params.get("cursor")).toBe("next");
   });
 
   test("forwards filters, default limit, and prints cost plus a resumable cursor", async () => {

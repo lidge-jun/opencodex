@@ -37,6 +37,7 @@ import { compactReplayInputSnapshot, routedCompactLacksReadableHistory } from ".
 import { jsonProviderContextOverflowResponse } from "./context-overflow";
 import { autoCompactionAbortResponse, wrapAutoCompactionGpt6LunaErrorResponse } from "./compaction-routing";
 import { tryExecuteDirectSubagentAgyDelegation } from "../../task-delegation-combo/subagent-agy-delegation";
+import { prepareCompactionProtection } from "./compaction-protection";
 
 /** Compose request phases while retaining the original admission-finally ownership. */
 export async function handleResponsesInner(
@@ -86,6 +87,11 @@ export async function handleResponsesInner(
     })) {
       return jsonProviderContextOverflowResponse(COMPACT_CONTEXT_UNAVAILABLE_MESSAGE);
     }
+    const compactionProtection = prepareCompactionProtection({
+      req, config, logCtx, options, parsed: requestState.parsed, provider: transportState.initialAdapterProvider,
+      providerName: requestState.route.providerName, adapterName: transportState.adapter.name,
+    });
+    if (compactionProtection.refusal) return compactionProtection.refusal;
     const agyAcpRefusal = localAcpPreflightResponse({
       adapterName: transportState.runTurnAdapter.name, requestHeaders: req.headers,
       forwardHeaders: requestState.selectedForwardHeaders, body: requestState.parsed._rawBody, comboAttempt: options.comboAttempt === true,
@@ -198,6 +204,7 @@ export async function handleResponsesInner(
     const safeResponse = options.compactionRoutingOverride?.autoCompactionAbort
       ? autoCompactionAbortResponse(options.compactionRoutingOverride)!
       : wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, response);
+    if (response.ok) compactionProtection.accepted();
     const delivered = retention ? retention.deliver(safeResponse) : safeResponse;
     const wrapped = wrapSessionInspectorResponse(logCtx, delivered, "openai-responses");
     if (wrapped !== delivered && runTurnAdapterSseResponses.has(delivered)) runTurnAdapterSseResponses.add(wrapped);

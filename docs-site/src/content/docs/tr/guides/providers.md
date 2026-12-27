@@ -146,6 +146,19 @@ ocx logout <saglayici>
 | `dsh-account` | `dsh-account` | `https://api.deepseek.com/anthropic` | Kurulu ve oturum açılmış DeepSeek Harness (DSH) Desktop hesabını yeniden kullanan deneysel, içe aktarma öncelikli hesap sağlayıcısı. Açık içe aktarma sırasında `~/.dsh/.credentials.yaml` dosyasından kesinlikle salt okunur kimlik bilgilerini okur. DeepSeek API anahtarı faturalandırmasından bağımsızdır. |
 | `github-copilot` | `openai-chat` | `https://api.githubcopilot.com` | Deneysel. GitHub cihaz akışı + `copilot_internal` değişimi (VS Code OAuth istemcisi). Aktif bir Copilot aboneliği gerektirir; resmi bir üçüncü taraf API değildir. |
 
+
+### Veri yerleşimi GitHub Enterprise Cloud üzerinde GitHub Copilot
+
+Varsayılan `github.com` oturum açma akışı değişmez. `octocorp.ghe.com` gibi veri yerleşimli bir kiracı için oturum açmadan önce `github-copilot` sağlayıcısında şemasız ana makine adını ayarlayın:
+
+```sh
+ocx provider add github-copilot --github-copilot-host octocorp.ghe.com
+ocx provider edit github-copilot --github-copilot-host octocorp.ghe.com
+ocx login github-copilot
+```
+
+Kabul edilen değerler `github.com`, boş veya tek etiketli `<tenant>.ghe.com` biçimidir; GitHub Enterprise Server ve rastgele ana makineler reddedilir. Oturum açma ve belirteç yenileme `https://<tenant>.ghe.com`, hesap ve belirteç değişimi `https://api.<tenant>.ghe.com`, model keşfi ve çıkarım ise yalnızca kiracının `copilot-api.<tenant>.ghe.com` (veya `copilot-proxy.<tenant>.ghe.com`) adresini kullanır. Kiracı dışındaki uç nokta genel Copilot ana makinesine düşmek yerine reddedilir ve saklanan her kimlik bilgisi kendi ana makinesini korur. `--github-copilot-host -` ayarı temizler.
+
 Google Antigravity hesap ve sağlayıcı kota sorguları, model listesine geri dönüş dahil sabit Google uç noktalarını kullanır. Bu hedefler için şeffaf Fake-IP DNS desteklenirken TLS doğrulaması, yönlendirme reddi ve özel adres kontrolleri korunur. Özel base URL yalnızca model isteklerini değiştirir; `NO_PROXY` doğrudan bağlantı politikasını korur.
 
 ### Google araç şeması kayıp tanılaması
@@ -342,7 +355,7 @@ olmayan bir makineden oturum açmak bundan etkilenmez.
 
 ## 3. API anahtarı kataloğu
 
-opencodex 126 yerleşik önayar ile birlikte gelir: 102 anahtar tabanlı, 18
+opencodex 129 yerleşik önayar ile birlikte gelir: 105 anahtar tabanlı, 18
 OAuth, beş yerel ve bir varsayılan ChatGPT iletme önayarı. Kontrol panelinin
 **Sağlayıcı ekle** seçicisi bir anahtar sağlayıcısının kontrol panelini açar,
 anahtarı doğrular ve saklar; doğrulama sağlayıcıya özgüdür. Dikkate değer

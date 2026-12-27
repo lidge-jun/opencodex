@@ -9,6 +9,7 @@ import { isToolLoadingModelSelectors } from "../../claude/inbound-tool-loading";
 import { accountPauseStateSchema } from "./account-auto-pause";
 import { anthropicAccountPoolSchema } from "./anthropic-account-pool";
 import { compactionRecoverySchema } from "./compaction-recovery";
+import { compactionProtectionSchema } from "./compaction-protection";
 import { nativeReasoningRetentionSchema } from "./native-reasoning-retention";
 import { workflowBudgetSchema } from "./workflow-budget";
 import { routedCatalogDefaultsSchema } from "./routed-catalog-defaults";
@@ -56,6 +57,7 @@ import {
   modelPreferHostedToolsConfigError,
   priceMultiplierConfigError,
   providerModelCostsConfigError,
+  providerModelPriceReferencesConfigError,
   providerRelativeSendPathConfigError,
   isValidCreditPriceUsd,
 } from "./leaf-validators";
@@ -105,6 +107,7 @@ import { modelAutoCompactTokenLimitsConfigError } from "../../providers/auto-com
 import { hasFastWireCapabilityConflict } from "../../providers/fastwire";
 import { parseDesktopProfile } from "../../claude/desktop-profile";
 import { parseDesktopModelVisibility } from "../../claude/desktop-model-visibility";
+import { clientModelVisibilitySchema, parseClientModelVisibility } from "../client-model-visibility";
 import { isInterceptBindingId, isInterceptBindingRoute } from "../../claude/intercept/model-bindings";
 import { DEFAULT_APP_OWNED_MEMORY_BUDGET_BYTES, MAX_APP_OWNED_MEMORY_BUDGET_MB, MIN_APP_OWNED_MEMORY_BUDGET_MB } from "../../lib/app-owned-memory";
 
@@ -248,6 +251,10 @@ export const configSchema = z.object({
   // retries 5xx but never 429; enabling this accepts a possible duplicate inference.
   replayRefusalRetryable: z.boolean().optional().catch(undefined),
   upstreamHistorySlim: z.enum(["off", "codex"]).optional().catch(undefined),
+  // Opt-in process-wide memory-only mode for the Responses continuation cache (#10241).
+  // A malformed hand edit degrades to default ("disk") rather than rejecting providers;
+  // live writes and imports are rejected strictly in diagnostics.ts.
+  responseStatePersistence: z.enum(["disk", "memory-only"]).optional().catch(undefined),
   // Opt-in inbound body ceiling (#3573). An invalid hand edit degrades to the 256 MiB default
   // rather than failing the parse, matching the outbound guard above: a malformed number must
   // not change what the proxy admits. The hard ceiling is NOT enforced here — because of that
@@ -299,6 +306,7 @@ export const configSchema = z.object({
   compactionRecovery: compactionRecoverySchema.optional().catch(undefined),
   // Only a literal true enables the same-route overflow shrink; a bad hand edit leaves it off.
   compactionOverflowShrink: z.boolean().optional().catch(undefined),
+  compactionProtection: compactionProtectionSchema.optional().catch(undefined),
   // A bad hand edit disables only this block; writes validate the catch-free leaf first.
   reasoningRetention: reasoningRetentionSchema.optional().catch(undefined),
   nativeReasoningRetention: nativeReasoningRetentionSchema.optional().catch(undefined),
@@ -383,6 +391,8 @@ export const configSchema = z.object({
   providerContextCapValues: z.record(z.string(), z.number().int().positive()).optional(),
   contextCapValue: z.number().int().positive().optional(),
   multiAgentGuidanceEnabled: z.boolean().optional(),
+  // An optional convenience: a malformed value turns it off and keeps the rest of the config.
+  subagentAnyModel: z.boolean().optional().catch(undefined),
   // Invalid optional recovery config must not discard unrelated provider/account state.
   plaintextV2AgentMessages: z.boolean().optional().catch(undefined),
   agentTaskRecovery: agentTaskRecoverySchema.optional().catch(undefined),
@@ -476,6 +486,9 @@ export const configSchema = z.object({
   // A malformed hand edit must degrade to false without discarding providers, accounts,
   // or the exact selector map. Live writes remain strict.
   codexAccountPickerEnabled: z.boolean().optional().catch(false),
+  // Per-client routed model visibility for Codex (#9848). Malformed disk values degrade to
+  // unset so providers survive; candidate writes reject them via codexModelVisibilityConfigError.
+  codexModelVisibility: clientModelVisibilitySchema.optional().catch(undefined),
   resetCreditAutoRedeem: z.object({
     enabled: z.boolean().optional(),
     leadTimeMinutes: z.number().int().min(1).max(60).optional(),
@@ -537,7 +550,7 @@ export const configSchema = z.object({
   if (claudeCode !== undefined && (!claudeCode || typeof claudeCode !== "object" || Array.isArray(claudeCode))) {
     ctx.addIssue({ code: "custom", path: ["claudeCode"], message: "claudeCode must be an object" });
   } else if (claudeCode) {
-    const claude = claudeCode as { desktopProfile?: unknown; desktopModelVisibility?: unknown; desktopMode?: unknown; intercept?: unknown; remoteHosts?: unknown; appendOnlyToolLoadingModels?: unknown; chatToolDispatchModels?: unknown };
+    const claude = claudeCode as { desktopProfile?: unknown; desktopModelVisibility?: unknown; cliModelVisibility?: unknown; desktopMode?: unknown; intercept?: unknown; remoteHosts?: unknown; appendOnlyToolLoadingModels?: unknown; chatToolDispatchModels?: unknown };
     if (claude.appendOnlyToolLoadingModels !== undefined && !isToolLoadingModelSelectors(claude.appendOnlyToolLoadingModels)) {
       ctx.addIssue({ code: "custom", path: ["claudeCode", "appendOnlyToolLoadingModels"], message: "appendOnlyToolLoadingModels must be up to 128 provider/model selectors (max 512 characters each), optionally ending in a single wildcard" });
     }
@@ -628,6 +641,17 @@ export const configSchema = z.object({
         ctx.addIssue({
           code: "custom",
           path: ["claudeCode", "desktopModelVisibility"],
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    if (claude.cliModelVisibility !== undefined) {
+      try {
+        parseClientModelVisibility(claude.cliModelVisibility, "cliModelVisibility");
+      } catch (error) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["claudeCode", "cliModelVisibility"],
           message: error instanceof Error ? error.message : String(error),
         });
       }
@@ -782,6 +806,16 @@ export const configSchema = z.object({
         // before schemaDiagnosticsError serializes the path (ocx config validate/import).
         path: ["providers", redactSecretString(name), "modelCosts"],
         message: modelCostsError,
+      });
+    }
+    const modelPriceReferencesError = providerModelPriceReferencesConfigError(
+      (provider as { modelPriceReferences?: unknown }).modelPriceReferences,
+    );
+    if (modelPriceReferencesError) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["providers", redactSecretString(name), "modelPriceReferences"],
+        message: modelPriceReferencesError,
       });
     }
     const priceMultiplierError = priceMultiplierConfigError((provider as { priceMultiplier?: unknown }).priceMultiplier);

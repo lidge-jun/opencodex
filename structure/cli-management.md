@@ -22,6 +22,15 @@ Connected Hub clients can use the local admin token for the [scoped passive mana
 
 `src/cli/account-affinity-reset.ts` implements `ocx account reset-affinity <anthropic|anthropic2> [--json]` through the declared `PUT /api/oauth/accounts/affinity-reset` management route. It sends once, requires a matching provider and explicit durable confirmation, and reports unconfirmed or failed responses as nonzero exits. This provider-wide cleanup remains available without a configured pool or account roster; it never selects or resumes an account. See the [affinity persistence contract](providers/anthropic-account-pool.md#anthropic-account-pause).
 
+## Media MCP
+
+`src/cli/media-mcp.ts` serves opt-in stdio tools. It restricts data-client
+target selection to the local proxy attested by `proveLiveProxyOwnedByHome`,
+enforces exact requested-model matching against both the xAI bridge predicate
+and the relay's opt-in `x-opencodex-strict-image-model` contract before any
+billable upstream call, and posts to `/v1/images/generations`. Provider
+credentials and routing stay with the image relay.
+
 ## CLI readiness diagnostics
 
 `src/cli/route-to.ts` adds `ocx route to status|sync|<client> on|off|inherit` without changing combo/policy routing. Home commands drive `/api/route-to`; Home policy commits share apply admission so a busy applier cannot accept an unreported new write, and off clients reconcile before model discovery; the versioned `ocx.route-to/1` matrix separates effective intent, source and applied outcome. Its intent is `unresolved` only for Aside, while the Home's existing Aside profiles have no stable userIds and nothing decided Aside for that device: a full Home sync then applies every other client, leaves Aside unchanged and answers 200 with `warnings[]` naming `ocx route to aside on|off --device home`, which the CLI prints to stderr. A Home decision that only turns clients off completes from the off pass, which keeps the receipt's last served roster, without model discovery (`tests/routing/route-to-home-sync-review.test.ts`). Exact device IDs take precedence; an alias must identify exactly one link. Mutation responses must contain the requested device and client before the CLI acknowledges them. Failed sync responses print their versioned outcome matrix and exit nonzero. An omitted device changes Home defaults; `home`/`this` selects the Home override, except that Codex, Claude, Grok and Claude Desktop on the Home are decided by writing the Home's native switch (inherit sets it to the current default, the builtin until a default is saved) and report source `native`; inherit removes only that device override. The shared status projector in `src/routing/route-to-status.ts` marks any prior outcome (current, conflict, failed or not_installed) stale when its per-client intent digest differs from desired intent.
@@ -108,6 +117,8 @@ The generator checks its closed expected file map and exact contents, including 
 
 `skills/ocx/SKILL.md` is the operating guide, distinct from development instructions and installation consent. The index describes declared capabilities; it does not establish full runtime grammar, target-version compatibility, safe autonomous permission or free upstream execution. Handwritten task recipes provide target/readiness checks, command-level authority and read-back guidance.
 
+`ocx skills list` and `ocx skills get ocx` read the guide bundled with the CLI that handles the command. The npm package ships the canonical Markdown tree and the standalone build embeds those same text imports. Reference selection is limited to bundled IDs; it never reads a caller-selected path. This discovery path does not open management connections, repair the Codex shim, or bootstrap Bun. The npm launcher retains ordinary Desktop handoff: an older selected Desktop CLI can reject the command, and its failure never falls back to the package's guide.
+
 Management route declarations describe actual HTTP calls only; local Lab automation, config and data-plane probes retain empty management routes with explicit transport and side-effect notes. Task-family metadata preserves confirmation, human-only secret handoffs and per-handler JSON support. Leaf usage is derived from the existing parser; an indexed command does not gain new runtime behavior.
 
 ## Provider live operations and bounded editor input
@@ -140,7 +151,7 @@ live and latest durable rows are captured under the same mutation lock as deleti
 
 ## Account policy and runtime-setting results
 
-`ocx account probe google-antigravity` sends the management probe for the whole roster or resolves one account ID or alias through the passive Antigravity account list. `ocx models discover` requests a provider’s live-model refresh and reports the resulting arrival state or the recorded failure during cooldown. Both use the same endpoints as the dashboard.
+`ocx account probe google-antigravity` sends the management probe for the whole roster or resolves one account ID or alias through the passive Antigravity account list. `ocx models discover` requests a provider’s live-model refresh and reports the resulting arrival state or the recorded failure during cooldown. Both use the same endpoints as the dashboard. Tables that print names chosen by the operator (`ocx account list`, `ocx account main list`, `ocx access key list`, `ocx models list-custom` and `ocx usage`) measure and pad cells with `src/cli/table-cells.ts`, which counts terminal columns, so Korean, Chinese, Japanese and emoji names keep later columns aligned.
 
 `src/cli/account-policy.ts` and `src/cli/account-policy-dto.ts` use the selected runtime's supported pool fields and validated roster. `src/cli/account-target.ts` shares pure selection precedence with the existing async helper; new policy writers never use the legacy transport fallback. Per-account threshold, one/all paid-credit permission, display preference and quota-window activation remain distinct operations. Reset-grant status is a typed GET with possible upstream status work; consumption/session acquisition is not exposed.
 
@@ -209,6 +220,11 @@ window labels identify resets while separate display text carries the amounts an
 The operating guide's eight-domain workflow table is navigation rather than parity measurement. Handwritten JSON, recipe, recovery and target docs qualify bounded windows, model-only search, partial/default results and human-only/session actions. Generated chapter counts still derive exclusively from capability declarations. Each chapter renders mutation and JSON mode together so additive declarations retain all metadata within the chapter line budget. File integration help includes Gentle Shell through the `gentle-shell` client target.
 
 ## ocx command selection
+
+[Orca routing and launch](clients/orca.md) are local dashboard actions. The session-only
+`/api/orca/route` and `/api/orca/launch` resources have no headless invocation.
+The parity contract in `tests/cli/cli-headless-parity.test.ts` checks both declarations
+against the management registry and CLI capabilities.
 
 `src/cli/claude-context-settings.ts` preserves the original arguments and launch environment and skips generated per-model compact settings if any argument exactly matches `remote-control`, `rc`, `bridge`, `remote`, or `sync`, including option values and arguments after `--`. The `--remote-control` session option still supports generated settings.
 

@@ -118,6 +118,20 @@ export function adoptComboFailureLog(
   carryLocalFailureState(childLog, logCtx);
 }
 
+/** Publish late native terminal metadata without replacing fields already observed by WS. */
+export function publishComboChildTerminalLog(logCtx: RequestLogContext, childLog: RequestLogContext): void {
+  if (childLog.terminalHttpStatus !== undefined) logCtx.terminalHttpStatus = childLog.terminalHttpStatus;
+  if (childLog.terminalIncompleteReason !== undefined) logCtx.terminalIncompleteReason = childLog.terminalIncompleteReason;
+  if (childLog.committedIncompleteReason !== undefined) logCtx.committedIncompleteReason = childLog.committedIncompleteReason;
+  if (childLog.terminalErrorCode !== undefined) logCtx.terminalErrorCode = childLog.terminalErrorCode;
+  if (childLog.observedTerminalStatus !== undefined) logCtx.observedTerminalStatus = childLog.observedTerminalStatus;
+  if (childLog.upstreamError !== undefined) logCtx.upstreamError = childLog.upstreamError;
+  if (childLog.usage !== undefined) {
+    logCtx.usage = childLog.usage;
+    logCtx.usageWireParsed = childLog.usageWireParsed;
+  }
+}
+
 export function cooledPoolAccountLabel(config: OcxConfig, providerName: string, modelId: string, label: string | undefined): string | undefined {
   if (!label) return undefined;
   const instance = configuredAnthropicInstance(config, providerName);

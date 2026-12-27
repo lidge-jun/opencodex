@@ -43,6 +43,7 @@ Usage:
                                Back up and make one ocx1-compacted thread replayable by native Codex
   ocx uninstall               Remove service/shim/config and restore native Codex (alias: remove)
   ocx service [sub]           Run as a background service (default: install if absent, otherwise repair)
+  ocx claude-shim <sub>       Manage opt-in Claude Code PATH overlay on Linux/macOS (install|status|uninstall)
   ocx codex-shim <sub>        Auto-start proxy when \`codex\` launches (install|status|uninstall|remove)
   ocx tray <sub>              Windows status tray (install|start|stop|status|uninstall)
   ocx ensure                  Ensure the proxy is running and Codex config/cache are current
@@ -74,6 +75,7 @@ Usage:
   ocx v2 <sub>                multi_agent_v2 surface (status|on|off|mode|keep-native-v1|threads|mode-hint)
   ocx health [--json]          Check proxy health (exit 0=healthy, 1=not)
   ocx capabilities [--json] [--contracts]  List capabilities and contracts
+  ocx skills <list|get>       Read bundled operating guides offline
   ocx ready [--json] [--wait [--timeout <s>]]  Check post-sync readiness (exit 0 only when ready)
   ocx resolve [--json]        Config home, effective port, and liveness (JSON for shells)
   ocx provider <sub>          Providers, connectivity, quota, and selected models
@@ -83,6 +85,7 @@ Usage:
   ocx combo <sub>             Combo routing strategies and failover
   ocx agent <sub>             Subagents, injection, effort caps, and sidecars
   ocx batch <sub>             Submit and retrieve asynchronous OpenAI Batch jobs
+  ocx media mcp              Serve image tools over stdio for explicitly allowed models
   ocx message <sub>           Codex queued messages, explicit SSH peers and foreground ownership
   ocx effort [sub]            Inspect and configure reasoning effort caps and defaults
   ocx fallback <sub>          Turn model or provider fallback off per scope; per-device local fallback

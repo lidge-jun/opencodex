@@ -20,8 +20,9 @@ import type { UsageLedgerScanResult } from "./ledger-scanner";
  * different roster can hide rows from a client filter. Any version mismatch rebuilds, in both
  * directions, so a downgrade and a later upgrade each start from the ledger. Change the roster,
  * bump this.
+ * Version 7 adds Orca to the roster.
  */
-export const USAGE_FILTER_INDEX_SCHEMA_VERSION = 6;
+export const USAGE_FILTER_INDEX_SCHEMA_VERSION = 7;
 export const USAGE_FILTER_INDEX_DB_FILENAME = "usage-filter-index.sqlite";
 
 export function usageFilterIndexPath(configDir: string): string {
@@ -253,6 +254,8 @@ export interface UsageFilterIndexTestHooks {
   afterRefresh?: (info: { dbPath: string }) => void;
   /** Runs inside the health inspection, after it read the meta and before it checks the rows. */
   afterHealthMetaRead?: (info: { dbPath: string; generation: string }) => void;
+  /** Runs after a drifted-device boundary digest check passed, before post-read live identity revalidation. */
+  afterDriftedBoundaryRead?: (info: { path: string }) => void;
   /** Runs when a read met another writer's lock, before its back-off and retry. */
   beforeBusyRetry?: (info: { dbPath: string; attempt: number }) => void;
   /**

@@ -134,3 +134,9 @@
   .quota-row--credits .bar { grid-column: 1 / 4; grid-row: 3; }
   .quota-row--credits .quota-val { grid-column: 4; grid-row: 3; white-space: nowrap; }
 }
+
+/* Keep the existing meter and percentage; wrap the credit pair on narrow cards. */
+.quota-stacked-bar-row:has(.kiro-credit-pair) { flex-wrap: wrap; }
+.quota-stacked-bar-row:has(.kiro-credit-pair) .quota-stacked-bar { min-width: 64px; }
+.quota-stacked-used:has(.kiro-credit-pair) { margin-inline-start: auto; white-space: normal; text-align: end; }
+.kiro-credit-pair { display: inline-block; white-space: nowrap; font-variant-numeric: tabular-nums; }

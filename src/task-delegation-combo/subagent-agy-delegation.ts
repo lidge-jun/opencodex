@@ -13,7 +13,7 @@
  */
 import type { OcxComboDefaultEffort, OcxConfig, OcxParsedRequest } from "../types";
 import type { RouteResult } from "../router";
-import type { RequestLogContext } from "../server/request-log";
+import { noteAttemptSend, type RequestLogContext } from "../server/request-log";
 import type { HandleResponsesOptions } from "../server/responses/core-options";
 import { isThreadSpawnRequest } from "../server/effort-policy";
 import { AGY_ACP_INTERACTIVE_ONLY, isAutoCompactionTurn } from "../adapters/agy-acp/policy";
@@ -23,6 +23,7 @@ import { sessionLaneIdFromRequest } from "../server/request-log-conversation";
 import { resolveContextPrincipal } from "../server/auth-cors";
 import { markProxyError, rememberProxyErrorMessage } from "../lib/client-error-body";
 import { markResponseNonReplayable } from "../lib/upstream-retry";
+import { isRequestExecutionBudget } from "../lib/request-execution-budget";
 import { isCodexReasoningEffort } from "../reasoning-effort";
 import { executeComboAgyDelegation } from "./combo-agy-delegation";
 import { classifyAgyLaneContinuation } from "./combo-agy-handoff";
@@ -121,6 +122,8 @@ export async function tryExecuteDirectSubagentAgyDelegation(
     ownerPrincipal,
     effort: toComboEffort(parsed.options.reasoning),
     abortSignal: options.abortSignal ?? req.signal,
+    sendBudget: isRequestExecutionBudget(options.sendBudget) ? options.sendBudget : undefined,
+    onPrompt: () => noteAttemptSend(logCtx.activeAttempt, undefined),
     ...(isFollowUp && active ? { activeSession: active, forcedBoundaryKind: "active_agy_followup" as const } : {}),
     ...(params.pool ? { pool: params.pool } : {}),
     ...(params.configDir ? { configDir: params.configDir } : {}),

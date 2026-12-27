@@ -1,4 +1,5 @@
 import { MODEL_DISCOVERY_MAX_MODELS } from "../../providers/model-discovery-limits";
+import { sanitizeModelPriceReferencesForDisplay } from "../../config/schema/leaf-validators";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { shouldInjectApiAuthHeader } from "../../codex/loopback-target";
@@ -510,9 +511,11 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
     }
     if (req.method === "GET") {
       const provider = config.providers[name]!;
+      const modelPriceReferences = sanitizeModelPriceReferencesForDisplay(provider.modelPriceReferences);
       return jsonResponse({
         provider: name,
         modelCosts: sanitizeModelCostsForDisplay(provider.modelCosts) ?? {},
+        ...(modelPriceReferences ? { modelPriceReferences } : {}),
         ...(provider.priceMultiplier !== undefined ? { priceMultiplier: provider.priceMultiplier } : {}),
       }, 200, req, config);
     }

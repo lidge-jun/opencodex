@@ -2358,7 +2358,7 @@ describe("Responses previous_response_id state", () => {
     expect(parseRequest(expanded)._contextCompactionBoundary).toBeUndefined();
   });
 
-  test("multibyte resident payload accounting uses complete UTF-8 bytes including provider metadata", () => {
+  test("resident accounting keeps UTF-8 metadata and charges the wider mixed response ID", () => {
     const realNow = Date.now;
     const at = 1_900_000_000_000;
     Date.now = () => at;
@@ -2374,7 +2374,8 @@ describe("Responses previous_response_id state", () => {
       const expected = Buffer.byteLength(JSON.stringify({
         responseId: "resp_다국어", createdAt: at, items, loweredAgentIndices: [], providerOutputStart: 1, providers,
       }), "utf8");
-      expect(getStoredResponseBytesForTests()).toBe(expected);
+      // The mixed ID needs 16 bytes of string storage versus 14 in UTF-8.
+      expect(getStoredResponseBytesForTests()).toBe(expected + 2);
     } finally {
       Date.now = realNow;
     }

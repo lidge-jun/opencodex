@@ -8,6 +8,7 @@ import ClientMark from "../../components/ClientMark";
 import { useHelpToggle } from "../../components/v2-connect/help-toggle";
 import { markFor } from "../../components/integration-marks";
 import IntegrationStateBadge from "./IntegrationStateBadge";
+import OrcaRoute from "./OrcaRoute";
 import ConsequenceDialog, { type ConsequenceCopy } from "./ConsequenceDialog";
 import RestoreDialog from "./RestoreDialog";
 import { RollbackHistory } from "./RollbackHistory";
@@ -155,7 +156,7 @@ function OverviewCard({
   row: OverviewRow;
   pending: boolean;
   result: { tone: NoticeTone; text: string } | null;
-  onOpen: () => void;
+  onOpen: (hash: string) => void;
   onToggle: (() => void) | null;
   /** Present only for a conflicted file client; null everywhere else. */
   onOverwrite: (() => void) | null;
@@ -212,7 +213,7 @@ function OverviewCard({
         */}
         <ClientMark src={markFor(row.id)} label={t(row.labelKey)} size={20} />
         <h4>
-          <button type="button" ref={titleRef} className="integration-card-link" onClick={onOpen}>
+          <button type="button" ref={titleRef} className="integration-card-link" onClick={() => onOpen(row.hash)}>
             {t(row.labelKey)}
           </button>
         </h4>
@@ -256,7 +257,7 @@ function OverviewCard({
             {blockedText && <p className="integration-toggle-blocked">{blockedText}</p>}
           </div>
         )}
-        <button type="button" className="btn btn-ghost" onClick={onOpen} tabIndex={-1}>
+        <button type="button" className="btn btn-ghost" onClick={() => onOpen(row.hash)} tabIndex={-1}>
           {t("integrations.action.settings")}
         </button>
         {/*
@@ -314,9 +315,11 @@ function canReapply(row: OverviewRow, desktopNativeOff: boolean): boolean {
 export default function IntegrationsOverview({
   apiBase,
   active = true,
+  onOpen = navigateHash,
 }: {
   apiBase: string;
   active?: boolean;
+  onOpen?: (hash: string) => void;
 }) {
   const t = useT();
   const help = useHelpToggle(t("integrations.catalog.title"));
@@ -851,13 +854,13 @@ export default function IntegrationsOverview({
       row={row}
       pending={cardPending !== null}
       result={cardResults[row.id] ?? null}
-      onOpen={() => navigateHash(row.hash)}
+      onOpen={onOpen}
       onToggle={row.toggle ? () => requestToggle(row, !(row.toggleOn ?? row.applied)) : null}
       onOverwrite={row.status !== null && row.status.clientId !== "aside" && row.status.state === "conflict" && row.status.reason !== "candidate-conflict" && row.installed
         ? () => void requestFilePlan(row, "overwrite")
         : null}
       onChooseProfile={row.status?.clientId === "aside" && row.status.state === "conflict" && row.status.reason !== "candidate-conflict" && row.installed
-        ? () => navigateHash(row.hash)
+        ? () => onOpen(row.hash)
         : null}
       onReapply={canReapply(row, desktopNativeOff) ? fallbackFocus => reapplyCard(row, fallbackFocus) : null}
     />
@@ -948,7 +951,13 @@ export default function IntegrationsOverview({
         )
       ) : (
         <>
-          {presentRows.length > 0 && <ul className="integration-cards">{presentRows.map(renderCard)}</ul>}
+          {presentRows.length > 0 && (
+            <ul className="integration-cards">
+              {presentRows.flatMap(row => row.id === "codex"
+                ? [renderCard(row), <OrcaRoute key="orca" apiBase={apiBase} active={active} onOpen={onOpen} />]
+                : [renderCard(row)])}
+            </ul>
+          )}
           {elsewhereRows.length > 0 && (
             <details className="connect-elsewhere">
               <summary>

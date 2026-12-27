@@ -11,6 +11,11 @@ export interface CliCommandEntry {
 
 export const CLI_COMMANDS: CliCommandEntry[] = [
   {
+    name: "media",
+    usage: "ocx media mcp --model <id> [--model <id> ...]",
+    summary: "Serve opt-in image generation tools over stdio using the local proxy.",
+  },
+  {
     name: "batch", usage: "ocx batch <submit|review|approve|list|status|results> [options]\n  ocx batch submit --model MODEL --prompt TEXT [--file FILE ...] --dry-run --output FILE [--json]",
     summary: "Review, submit and retrieve independent text tasks with OpenAI Batch.",
     details: [
@@ -18,6 +23,12 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
       'For queries only, set openaiBatchAccess to "read-only" and omit openaiBatch. This blocks paid submit and approve. With openaiBatch.enabled=true, list, status and results already work.',
       "Paid submit and approve require openaiBatch.enabled=true and refuse agent-driven runs. Approve also requires interactive confirmation with a default of No. No running proxy or open chat required.",
     ],
+  },
+  {
+    name: "skills",
+    usage: "ocx skills <list|get> [options]",
+    summary: "Read version-matched operating guides bundled with this CLI.",
+    details: ["Try: ocx skills get ocx. Reads offline without starting the proxy or installing a harness skill."],
   },
   {
     name: "codex-provider",
@@ -137,6 +148,11 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
       "a unit file, or argv. An ADMIN token in OPENCODEX_API_AUTH_TOKEN is refused -- unset it and rerun.",
       "Repair and restart never ask for the environment variable again once the token file exists.",
     ],
+  },
+  {
+    name: "claude-shim",
+    usage: "ocx claude-shim <install|status|uninstall>",
+    summary: "Manage the opt-in Claude Code PATH overlay on Linux and macOS.",
   },
   {
     name: "codex-shim",

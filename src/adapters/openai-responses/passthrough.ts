@@ -2,6 +2,7 @@ import { ContinuationReplayRequiredError } from "../../responses/continuation-re
 import { truncationReasonFor } from "../../responses/truncated-stop-reason";
 import { normalizeRoutedAgentMessages } from "../routed-agent-messages";
 import { frameCompactionHistory } from "../../responses/compaction-history-framing";
+import { budgetCompactionHistory, markCompactionBudgetCandidates } from "../../responses/compaction-history-budget";
 import { nameRoutedIdentity, repairIdentityInResponsesBody, stripRoutedIdentity } from "../identity";
 import { stripBracketedModelSuffix } from "../openai-chat";
 import { isOpenCodeGoResponsesUrl, isXaiResponsesUrl, promoteResponsesAdditionalTools } from "../opencode-go-additional-tools";
@@ -193,7 +194,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       let convertedMuseToolNameAliases: Map<string, string> | undefined;
       const unexpandedMiss = !!parsed.previousResponseId && parsed._previousResponseInputExpanded !== true;
       const replayPrefixLen = parsed._replayPrefixLen;
-      let outBody = parsed._rawBody;
+      let outBody = markCompactionBudgetCandidates(parsed._rawBody, isOpenAiOperatedResponsesDestination(provider) ? undefined : parsed._compactionHistoryMaxTokens);
       // Clone and tag before any input rewrite can remove, replace, or reorder replay items.
       if (
         typeof replayPrefixLen === "number"
@@ -444,6 +445,11 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       // therefore be the last routed transform that may depend on those declarations. Structural
       // sanitizers below can still run after it.
       outBody = normalizeResponsesCodeMode(outBody, parsed, provider);
+      // Replay/item-index consumers above use canonical input. Only the final outbound view is
+      // bounded, for both generation and re-compaction, before portable checkpoints are lowered.
+      if (!isOpenAiOperatedResponsesDestination(provider) && isPlainObject(outBody)) {
+        outBody = budgetCompactionHistory(outBody, parsed._compactionHistoryMaxTokens, parsed.modelId, true);
+      }
       if (parsed._compactionRequest === true && (!supportsNativeResponsesCompactionTrigger(provider) || parsed._portableCompaction === true)) {
         outBody = buildRoutedCompactionBody(outBody, new Headers(headers).get(CODEX_RESPONSES_LITE_HEADER) === "true", parsed._routedCompactionPrompt);
       }

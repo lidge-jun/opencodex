@@ -179,6 +179,7 @@ const commandRunners: Record<string, CommandRunner> = {
     return await deps.handleResolve(deps.head.resolveArgs);
   },
   batch: async deps => (await import("./openai-batch")).handleOpenAiBatchCommand(deps.args.slice(1)),
+  media: async deps => (await import("./media-mcp")).runMediaMcp(deps.args.slice(1)),
   message: async deps => (await import("./message-command")).runMessageCommand(deps.args.slice(1)),
   "agy-task": async deps => (await import("./agy-task-command")).runAgyTaskCommand(deps.args.slice(1)),
   restore: async deps => {
@@ -630,6 +631,10 @@ const commandRunners: Record<string, CommandRunner> = {
     await windowsTrayCommand(deps.args.slice(1));
     return Number(process.exitCode ?? 0);
   },
+  "claude-shim": async deps => {
+    const { manageClaudeShim } = await import("../claude/command-shim");
+    return manageClaudeShim(deps.args.slice(1));
+  },
   "codex-shim": async deps => {
     const { codexShimStatus, diagnoseCodexShim, installCodexShimAsync, uninstallCodexShimAsync } = await import("../codex/shim");
     switch (deps.args[1]) {
@@ -749,6 +754,10 @@ const commandRunners: Record<string, CommandRunner> = {
   capabilities: async deps => {
     const { runCapabilities } = await import("./capabilities-command");
     return await runCapabilities(deps.args.slice(1));
+  },
+  skills: async deps => {
+    const { runBundledSkills } = await import("./bundled-skills");
+    return runBundledSkills(deps.args.slice(1));
   },
   health: async deps => {
     const healthArgs = deps.args.slice(1);

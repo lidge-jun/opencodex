@@ -4,6 +4,7 @@ import { transientRetryOn5xxPolicyConfigError } from "../config/load-degrade";
 import { providerRelativeSendPathConfigError } from "../config/provider-relative-send-path";
 import { isConcreteCodexDaybreakModelId } from "../providers/model-discovery-limits";
 import { contextTierRecordConfigError, modelCapabilitiesConfigError, providerInputModalitiesConfigError } from "../config/provider-validation";
+import { githubCopilotHostConfigError } from "../oauth/github-copilot-host";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { matchLeaseKey, type LeaseAdmissionKey } from "../lib/link-lease-keys";
 import { initialModelSelection } from "../providers/initial-model-selection";
@@ -20,7 +21,12 @@ import {
   retryOnResetPolicyConfigError,
   sanitizeModelCostsForDisplay,
 } from "../config";
+import {
+  providerModelPriceReferencesConfigError,
+  sanitizeModelPriceReferencesForDisplay,
+} from "../config/schema/leaf-validators";
 import { priceMultiplierConfigError } from "../config/schema/leaf-validators";
+import { apiKeyStatus } from "./api-key-budgets/policy";
 import {
   apiKeyTransportConfigError,
   projectContextConfigError,
@@ -542,6 +548,11 @@ export function resolveDataPlaneAdmissionSecret(
   }
   for (const k of config.apiKeys ?? []) {
     if (options.linkIngress && !options.linkIngress.has(k.id)) continue;
+    // A disabled or expired key is refused exactly like an unknown one, so a holder learns
+    // nothing from the answer. Skipping it before the comparison keeps every surface consistent:
+    // they all admit through this loop. Whether a secret is ours at all is a different question,
+    // answered by isConfiguredDataPlaneSecret whatever the key's status.
+    if (apiKeyStatus(k) !== "active") continue;
     if (secretEquals(actual, k.key)) {
       return { kind: "configured", keyId: k.id, source, contextPrincipalId: mintContextPrincipal("configured", k.id, actual) };
     }
@@ -574,6 +585,17 @@ function canonicalHubManagementOrigin(value: unknown): string | null {
 /** The principal an authenticated admission belongs to, or undefined for loopback. */
 export function contextPrincipalIdOf(admission: DataPlaneAdmission | undefined): string | undefined {
   return admission && "contextPrincipalId" in admission ? admission.contextPrincipalId : undefined;
+}
+
+/**
+ * Whether an admission resolved earlier still admits now. A connection that outlives its
+ * handshake asks before each new turn: a configured key disabled, expired or deleted since then,
+ * or whose secret was rotated away, is refused like an unknown key, as a fresh request presenting
+ * the handshake's secret would be. The principal names that secret, so it answers all four.
+ */
+export function isAdmissionCurrent(admission: DataPlaneAdmission | undefined, config: Pick<OcxConfig, "apiKeys">): boolean {
+  if (admission?.kind !== "configured") return true;
+  return isContextPrincipalCurrent(admission.contextPrincipalId, config);
 }
 
 /**
@@ -662,9 +684,24 @@ export function resolveDurableReplayPrincipal(
     .digest("hex");
 }
 
-/** Whether `token` is a data-plane admission secret. */
+/** Whether `token` admits a data-plane request now. */
 export function isDataPlaneAdmissionSecret(token: string, config: OcxConfig): boolean {
   return resolveDataPlaneAdmissionSecret(token, config) !== null;
+}
+
+/**
+ * Whether `token` is a data-plane secret this proxy holds: the environment token, or a configured
+ * key's secret or pending rotation, whatever the key's status or the rotation's expiry.
+ *
+ * Recognition must not lapse with admission. A disabled or expired key's secret, hand-written
+ * without the `ocx_` prefix, is still ours: it must not be forwarded upstream, must not survive a
+ * client environment cleanup, and must not be accepted as the management token.
+ */
+export function isConfiguredDataPlaneSecret(token: string, config: Pick<OcxConfig, "apiKeys">): boolean {
+  const actual = token.trim();
+  if (!actual) return false;
+  if (secretEquals(actual, configuredApiAuthToken(config))) return true;
+  return (config.apiKeys ?? []).some(k => secretEquals(actual, k.key) || secretEquals(actual, k.pendingRotation?.key));
 }
 
 /**
@@ -674,18 +711,24 @@ export function isDataPlaneAdmissionSecret(token: string, config: OcxConfig): bo
  * configured entry to name, and folding them into the id as sentinel strings
  * would collide with a hand-edited entry that happens to be called `loopback` —
  * ids are only validated as non-empty strings.
- *
- * Every admitted data-plane path builds its log context here, so this is also where the request's
- * caller is recorded for turn-state handle binding (src/server/turn-state-handles.ts).
  */
-export function admissionFields(admission: DataPlaneAdmission): {
+export function admissionLogFields(admission: DataPlaneAdmission): {
   admissionKind: DataPlaneAdmission["kind"];
   apiKeyId?: string;
 } {
-  noteTurnStateCaller(admission);
   return admission.kind === "configured"
     ? { admissionKind: "configured", apiKeyId: admission.keyId }
     : { admissionKind: admission.kind };
+}
+
+/**
+ * `admissionLogFields` for the request being admitted. Every admitted data-plane path builds its
+ * log context here, so this is also where the request's caller is recorded for turn-state handle
+ * binding (src/server/turn-state-handles.ts).
+ */
+export function admissionFields(admission: DataPlaneAdmission): ReturnType<typeof admissionLogFields> {
+  noteTurnStateCaller(admission);
+  return admissionLogFields(admission);
 }
 
 export type ApiAuthDisposition = "required" | "accepted" | "rejected";
@@ -735,6 +778,8 @@ export const AUTH_MATRIX: readonly ApiAuthMatrixRow[] = [
   { endpoint: "/v1/upstream-account", bearer: "rejected", dedicated: "accepted", xApiKey: "rejected" },
   // Usage windows require a configured, single-provider key with full model scope.
   { endpoint: "/v1/usage/windows", bearer: "accepted", dedicated: "accepted", xApiKey: "rejected" },
+  // The presenting key's own policy and budget state; requires a configured key identity.
+  { endpoint: "/v1/key/info", bearer: "accepted", dedicated: "accepted", xApiKey: "rejected" },
 ];
 
 /** Whether `token` is the environment-provided management secret. */
@@ -748,7 +793,7 @@ export function isProxyAdmissionSecret(token: string, config: OcxConfig): boolea
   const actual = token.trim();
   if (!actual) return false;
   if (/^ocx_(?:data|admin|session)_/.test(actual) || /^ocx_[0-9a-f]{40}$/.test(actual)) return true;
-  return isDataPlaneAdmissionSecret(actual, config) || isManagementAdmissionSecret(actual);
+  return isConfiguredDataPlaneSecret(actual, config) || isManagementAdmissionSecret(actual);
 }
 
 export class ForwardAdmissionCredentialError extends Error {
@@ -908,6 +953,11 @@ export function providerManagementConfigError(
   }
   const contextTiersError = contextTierRecordConfigError(raw.modelContextTiers);
   if (contextTiersError) return contextTiersError;
+  const githubCopilotHostError = githubCopilotHostConfigError(raw.githubCopilotHost);
+  if (githubCopilotHostError) return `provider ${JSON.stringify(redactSecretString(name))} ${githubCopilotHostError}`;
+  if (raw.githubCopilotHost !== undefined && name !== "github-copilot") {
+    return `provider ${JSON.stringify(redactSecretString(name))} githubCopilotHost is valid only for provider github-copilot`;
+  }
   const capabilitiesError = providerInputModalitiesConfigError(raw.inputModalities) ?? modelCapabilitiesConfigError(raw.modelCapabilities);
   if (capabilitiesError) return capabilitiesError;
   const pinsError = providerReasoningPinsConfigError(raw);
@@ -962,6 +1012,7 @@ export function providerManagementConfigError(
     // modelCosts is a user-owned display overlay, not part of the canonical
     // forward seed; it is validated separately below (providerModelCostsConfigError).
     delete canonicalCandidate.modelCosts;
+    delete canonicalCandidate.modelPriceReferences;
     delete canonicalCandidate.priceMultiplier;
     // requestPacing is a user-owned transport overlay, not part of the canonical seed.
     delete canonicalCandidate.requestPacing;
@@ -1072,6 +1123,10 @@ export function providerManagementConfigError(
     // The provider name is caller-controlled and can be token-shaped; redact and JSON-escape
     // it before it reaches the management API response (same rule as retryOn429 above).
     return `provider ${JSON.stringify(redactSecretString(name))} ${modelCostsError}`;
+  }
+  const modelPriceReferencesError = providerModelPriceReferencesConfigError(raw.modelPriceReferences);
+  if (modelPriceReferencesError) {
+    return `provider ${JSON.stringify(redactSecretString(name))} ${modelPriceReferencesError}`;
   }
   const priceMultiplierError = priceMultiplierConfigError(raw.priceMultiplier);
   if (priceMultiplierError) return `provider ${JSON.stringify(redactSecretString(name))} ${priceMultiplierError}`;
@@ -1239,6 +1294,7 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   requestPacing: "editor",
   connectTimeoutMs: "editor",
   stallTimeoutSec: "editor",
+  turnTimeoutMs: "editor",
   mcpMaxTools: "editor",
   mcpMaxSchemaBytes: "editor",
   mcpMaxResultBytes: "editor",
@@ -1307,6 +1363,7 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   inferContextWindow: "editor",
   modelContextWindows: "editor",
   modelContextTiers: "editor",
+  githubCopilotHost: "editor",
   modelInputModalities: "editor",
   inputModalities: "editor",
   modelCapabilities: "editor",
@@ -1317,6 +1374,7 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   minMaxOutputTokens: "editor",
   modelMaxOutputTokens: "editor",
   modelCosts: "editor",
+  modelPriceReferences: "editor",
   priceMultiplier: "editor",
   creditPriceUsd: "editor",
   headers: "redacted",
@@ -1477,6 +1535,9 @@ function providerEditorProviderDTO(name: string, provider: OcxProviderConfig): P
   const modelCosts = sanitizeModelCostsForDisplay(provider.modelCosts);
   if (modelCosts) dto.modelCosts = modelCosts;
   else delete dto.modelCosts;
+  const modelPriceReferences = sanitizeModelPriceReferencesForDisplay(provider.modelPriceReferences);
+  if (modelPriceReferences) dto.modelPriceReferences = modelPriceReferences;
+  else delete dto.modelPriceReferences;
 
   const registryNote = (providerMatchesRegistryTransport(name, provider)
     ? getProviderRegistryEntry(name)

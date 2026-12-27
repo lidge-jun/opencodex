@@ -202,6 +202,11 @@ export type PromptLengthPricing =
   };
 
 /** Complete base rates for one model, with automatic pricing when policy is absent. */
+export interface ProviderModelPriceReference {
+  provider: string;
+  modelId: string;
+}
+
 export interface ProviderCostOverlay {
   input: number;
   output: number;
@@ -394,6 +399,12 @@ export interface OcxProviderConfig {
    * The web-search plan also uses the setting to size its independent bridge watchdog.
    */
   stallTimeoutSec?: number;
+  /**
+   * Wall-clock ceiling (ms) for one turn of a coding-agent CLI adapter (`claude-cli`, `codebuddy`,
+   * `qoder`). Omitted keeps the 300000 default and `0` disables the ceiling. Other adapters ignore
+   * it. Client cancellation and `stallTimeoutSec` still apply.
+   */
+  turnTimeoutMs?: number;
   /** Cursor MCP compatibility bounds; positive integers when configured. */
   mcpMaxTools?: number;
   mcpMaxSchemaBytes?: number;
@@ -797,6 +808,12 @@ export interface OcxProviderConfig {
   inferContextWindow?: boolean;
   /** Per-model Copilot upstream tier; only the github-copilot route sends it. */
   modelContextTiers?: Record<string, "default" | "long_context">;
+  /**
+   * GitHub Copilot OAuth account host: github.com (default) or a GitHub Enterprise Cloud
+   * data-residency tenant hostname such as `octocorp.ghe.com`. Applies to new logins only;
+   * each stored credential keeps its own recorded host.
+   */
+  githubCopilotHost?: string;
   /** Model-specific Codex catalog input modalities, e.g. ["text"] or ["text", "image"]. */
   modelInputModalities?: Record<string, string[]>;
   /**
@@ -838,6 +855,14 @@ export interface OcxProviderConfig {
    * all-zero entry means "not billable here" and falls through to the catalogs.
    */
   modelCosts?: Record<string, ProviderCostOverlay>;
+  /**
+   * Per-model display pricing references keyed by exact model id:
+   * `{ "cursor/composer-2.5": { "provider": "cursor", "modelId": "composer-2.5" } }`.
+   * Evaluated after manual `modelCosts` and before model-level/online fallback.
+   * Unknown or invalid references stay unpriced. Display-time estimation only;
+   * never changes routing, credentials, or billing.
+   */
+  modelPriceReferences?: Record<string, ProviderModelPriceReference>;
   /**
    * Opt-in relay multiplier (finite, > 0, <= 1000) applied to every automatic price
    * (official, models.dev, OpenRouter) for this provider in the `~$` estimate, for a relay that
@@ -1323,7 +1348,8 @@ export interface OcxProviderConfig {
   /**
    * Opt in to prompt-cache-stable image history (#7307): over the 100-image cap or the
    * image byte budget, drop and demote older images in blocks so appending an image
-   * does not change earlier history. Omits up to 19 more older images. Absent = off.
+   * does not change earlier history. Large PNG and JPEG images are sent as WebP and none is
+   * shrunk for its age, so the budget is reached later. Omits up to 19 more older images. Absent = off.
    */
   anthropicStableImageHistory?: boolean;
   /**

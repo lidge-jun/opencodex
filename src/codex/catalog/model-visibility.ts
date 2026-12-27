@@ -104,6 +104,7 @@ import type {
   CatalogTrustedOpenAiApiPolicySnapshot,
 } from "../convergence-types";
 import { CALLABLE_CONFIGURED_COMPATIBILITY_MODELS, applyProviderConfigHints, copyReasoningHintSource } from "./model-hints";
+import { filterClientVisibleModels, readCodexModelVisibility } from "../../config/client-model-visibility";
 
 const DATED_VARIANT_YYYYMMDD = /^(\d{4})(\d{2})(\d{2})$/;
 const DATED_VARIANT_YYMMDD = /^(2\d)(\d{2})(\d{2})$/;
@@ -314,4 +315,17 @@ export function filterCatalogVisibleModels(
     const allow = allowByProvider.get(m.provider);
     return !allow || allow.has(slugEquivalenceKey(routedSlug(m.provider, m.id)));
   });
+}
+
+/**
+ * Codex-scoped routed model visibility (#9848): applies global `filterCatalogVisibleModels`
+ * first, then narrows the Codex catalog/picker projection by `config.codexModelVisibility`
+ * without affecting Claude Code, Claude Desktop, or other clients.
+ */
+export function filterCodexCatalogVisibleModels(
+  models: CatalogModel[],
+  config: Pick<OcxConfig, "disabledModels" | "providers" | "modelDiscovery" | "codexModelVisibility">,
+): CatalogModel[] {
+  const globallyVisible = filterCatalogVisibleModels(models, config);
+  return filterClientVisibleModels(globallyVisible, readCodexModelVisibility(config));
 }

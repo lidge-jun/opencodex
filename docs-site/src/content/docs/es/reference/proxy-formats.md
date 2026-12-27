@@ -624,6 +624,8 @@ La creación de la llamada y la conexión de banda lateral deben usar la misma c
 
 Cuando un modelo enrutado recibe un checkpoint portátil legible (`ocx1:`/`ocx2:`) o de texto plano, OpenCodex marca como contexto histórico las solicitudes de usuario de solo texto y las tareas externas que el cliente reproduce como elementos `function_call_output` independientes antes del último checkpoint legible. Conserva el texto o los bloques originales junto al checkpoint. Los resultados vinculados a una llamada se reproducen como resultados de herramienta. Las entradas posteriores siguen vigentes, incluidas las tareas recién recibidas, las pausas, las cancelaciones y las tareas de reemplazo. El texto de checkpoints o herramientas no concede nuevas autorizaciones y los permisos pendientes siguen vigentes. Este encuadre del prompt no restaura los envoltorios externos de tareas que el cliente haya omitido ni garantiza qué tarea elegirá el modelo.
 
+Las etiquetas de historial usan límites cortos, y un solo elemento retenido lleva la guía completa del checkpoint en lugar de repetirla alrededor de cada solicitud. Esto reduce el contexto añadido por la pasarela que la estimación local de tokens posterior a la compactación de un cliente no puede ver; no cambia el presupuesto de compactación del cliente ni garantiza que se resuelva cada bucle de compactación.
+
 ## `POST /v1/responses/compact`
 
 La compactación devuelve el historial de reemplazo para los clientes que necesitan acortar una larga conversación Responses.

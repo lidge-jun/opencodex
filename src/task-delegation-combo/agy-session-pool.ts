@@ -143,6 +143,8 @@ export interface AgySessionTurnOptions {
   signal?: AbortSignal;
   onProgress?: (info: { phase: string; toolCallsObserved: number }) => void;
   onEvent?: (event: AgyDelegationStreamEvent) => void;
+  /** Recheck admission immediately before each ACP prompt frame is sent. */
+  beforePrompt?: () => void;
 }
 
 interface LivePoolChild {
@@ -362,6 +364,7 @@ async function drivePoolTurn(params: {
   signal?: AbortSignal;
   onProgress?: (info: { phase: string; toolCallsObserved: number }) => void;
   onEvent?: (event: AgyDelegationStreamEvent) => void;
+  beforePrompt?: () => void;
   onSpawnNoProcess: () => void;
 }): Promise<PoolTurnOutcome> {
   const {
@@ -380,6 +383,7 @@ async function drivePoolTurn(params: {
     signal,
     onProgress,
     onEvent,
+    beforePrompt,
   } = params;
   const emitEvent = createSafeEventDispatcher(onEvent);
   const emitProgress = createSafeProgressDispatcher(onProgress);
@@ -543,6 +547,12 @@ async function drivePoolTurn(params: {
     const frame = sessionPromptFrame(nextId, sessionId, promptText);
     if (Buffer.byteLength(`${JSON.stringify(frame)}\n`, "utf8") > MAX_ACP_LINE_BYTES) {
       finish("invalid_request", "agy_prompt_too_large", "The delegated task prompt exceeds the ACP frame limit.");
+      return;
+    }
+    try {
+      beforePrompt?.();
+    } catch {
+      finish("failed", "agy_send_admission_refused", "The Antigravity prompt was denied by send admission.");
       return;
     }
     prompting = true;
@@ -1095,8 +1105,8 @@ export function createAgyDelegationSessionPool(poolOptions: {
       if (s.ok) {
         s.markCleanupUnconfirmed?.();
         s.release();
+        return;
       }
-      return;
     }
     taintWorkspaceCleanupUnconfirmed(entry.configDir, entry.workspacePath, entry.deps.lockHooks);
   };
@@ -1566,6 +1576,7 @@ export function createAgyDelegationSessionPool(poolOptions: {
         signal: options.signal,
         onProgress: options.onProgress,
         onEvent: options.onEvent,
+        beforePrompt: options.beforePrompt,
         onSpawnNoProcess: () => { spawnFailed = true; },
       });
 

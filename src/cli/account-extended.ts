@@ -1260,7 +1260,7 @@ export async function cmdRoutes(args: string[], deps: AccountDeps): Promise<numb
     try {
       const info = statSync(file.value!);
       if (!info.isFile() || info.size > 64 * 1024) return usage("Error: route file must be a regular JSON file of at most 64 KiB");
-      routes = JSON.parse(readFileSync(file.value!, "utf8"));
+      routes = JSON.parse(readFileSync(file.value!, "utf8").replace(/^\uFEFF/, ""));
     } catch {
       return usage("Error: could not read a valid JSON route file");
     }

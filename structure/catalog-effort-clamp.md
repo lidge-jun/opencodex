@@ -53,8 +53,12 @@ levels it cannot use (`src/client/catalog-adjustment.ts`). Installed-runtime rec
 - A removed default becomes the highest remaining level at or below it, or at or below `medium` when
   its order is unknown, and otherwise the lowest remaining level. It is never left out, because Codex
   shows a missing default as `none` and its model picker sends that value.
-- The copy records the change in the top-level `opencodex_adjusted` field, which Codex ignores. The
-  user is told when that record differs from the one in the installed catalog.
+- The copy records the change in the top-level `opencodex_adjusted` field, which Codex ignores,
+  including `omittedContextWindows` for omitted models with a positive `context_window` so
+  `readConnectedClaudeContextWindows` in `src/cli/claude.ts` keeps their context sizes (and route,
+  native and desktop3p aliases) available to Claude Code (#10035). The
+  user is told when that record differs from the one in the installed catalog (ignoring
+  `omittedContextWindows`-only changes).
   The installed copy, including the record, must fit the same UTF-8 byte limit as the download.
   Check this before changing the selected runtime or replacing the file. If a copy for a newer
   runtime is too large, still try the current runtime's copy. Only the displayed names are

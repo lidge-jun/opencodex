@@ -40,9 +40,11 @@ import {
   type OcxConfig,
   type FastWire,
   type ProviderCostOverlay,
+  type ProviderModelPriceReference,
 } from "../../types";
 import { fastWireDeclarationError } from "../../providers/fastwire";
 import { getProviderRegistryEntry, providerMatchesRegistryTransport, providerModelWireDefault } from "../../providers/registry";
+import { githubCopilotHostConfigError, normalizeGithubCopilotHost } from "../../oauth/github-copilot-host";
 import { resolveOpenAiVirtualModel } from "../../providers/openai-virtual-models";
 import { COST4_RATE_KEYS, isValidCost4Rate, isValidPriceMultiplier, isValidPromptLengthPricing, copyPromptLengthPricing } from "../../usage/user-cost-overlays";
 import { MAX_COST4_RATE } from "../../usage/expected-prices";
@@ -169,16 +171,19 @@ const requestPacingSchema = z.object({
 /** Upper bounds for provider-scoped upstream budgets: the largest setTimeout delay, in ms. */
 export const PROVIDER_CONNECT_TIMEOUT_MAX_MS = 2_147_483_647;
 export const PROVIDER_STALL_TIMEOUT_MAX_SEC = 2_147_483;
+export const PROVIDER_TURN_TIMEOUT_MAX_MS = 2_147_483_647;
 
 /**
- * Validate provider-scoped `connectTimeoutMs` / `stallTimeoutSec` on a strict write. Absent is
- * valid (inherit the global value); otherwise each must be an integer from 0 (disabled for this
- * provider) to its maximum. Returns null when valid, else a human-readable error.
+ * Validate provider-scoped `connectTimeoutMs` / `stallTimeoutSec` / `turnTimeoutMs` on a strict
+ * write. Absent is valid (inherit the global value or adapter default); otherwise each must be an
+ * integer from 0 (disabled for this provider) to its maximum. Returns null when valid, else a
+ * human-readable error.
  */
 export function providerTimeoutOverrideConfigError(provider: Record<string, unknown>): string | null {
   for (const [field, max] of [
     ["connectTimeoutMs", PROVIDER_CONNECT_TIMEOUT_MAX_MS],
     ["stallTimeoutSec", PROVIDER_STALL_TIMEOUT_MAX_SEC],
+    ["turnTimeoutMs", PROVIDER_TURN_TIMEOUT_MAX_MS],
   ] as const) {
     const value = provider[field];
     if (value === undefined) continue;
@@ -377,6 +382,10 @@ export const providerConfigSchema = z.object({
     const error = contextTierRecordConfigError(value);
     if (error) ctx.addIssue({ code: "custom", message: error });
   }).optional().transform(value => value as OcxProviderConfig["modelContextTiers"]),
+  githubCopilotHost: z.unknown().superRefine((value, ctx) => {
+    const error = githubCopilotHostConfigError(value);
+    if (error) ctx.addIssue({ code: "custom", message: error });
+  }).optional().transform(value => value === undefined ? undefined : normalizeGithubCopilotHost(value)),
   pinnedReasoningEffort: pinnedReasoningEffortSchema.optional(),
   modelPinnedReasoningEfforts: modelPinnedEffortsSchema.optional(),
   // Validated rather than left to passthrough: an unrecognized strategy would otherwise
@@ -406,6 +415,7 @@ export const providerConfigSchema = z.object({
   // Provider-scoped header/body budgets; a malformed hand edit degrades to "inherit the global".
   connectTimeoutMs: z.number().int().min(0).max(PROVIDER_CONNECT_TIMEOUT_MAX_MS).optional().catch(undefined),
   stallTimeoutSec: z.number().int().min(0).max(PROVIDER_STALL_TIMEOUT_MAX_SEC).optional().catch(undefined),
+  turnTimeoutMs: z.number().int().min(0).max(PROVIDER_TURN_TIMEOUT_MAX_MS).optional().catch(undefined),
   mcpMaxTools: z.number().int().positive().optional(),
   mcpMaxSchemaBytes: z.number().int().positive().optional(),
   mcpMaxResultBytes: z.number().int().positive().optional(),
@@ -583,6 +593,54 @@ export function providerModelCostsConfigError(value: unknown, field = "modelCost
     }
   }
   return null;
+}
+
+/** Validate `providers.<name>.modelPriceReferences`: exact model id -> `{ provider, modelId }`. */
+export function providerModelPriceReferencesConfigError(value: unknown, field = "modelPriceReferences"): string | null {
+  if (value === undefined) return null;
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return `${field} must be a plain object keyed by model id`;
+  }
+  for (const [modelId, entry] of Object.entries(value)) {
+    if (!modelId.trim()) return `${field} keys must be nonblank model ids`;
+    const safeModelId = JSON.stringify(redactSecretString(modelId));
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      return `${field}.${safeModelId} must be an object with nonblank provider and modelId strings`;
+    }
+    const ref = entry as Record<string, unknown>;
+    if (typeof ref.provider !== "string" || !ref.provider.trim()) {
+      return `${field}.${safeModelId}.provider must be a nonblank string`;
+    }
+    if (typeof ref.modelId !== "string" || !ref.modelId.trim()) {
+      return `${field}.${safeModelId}.modelId must be a nonblank string`;
+    }
+    const extraKeys = Object.keys(ref).filter(key => key !== "provider" && key !== "modelId");
+    if (extraKeys.length > 0) {
+      return `${field}.${safeModelId} has unexpected fields ${JSON.stringify(extraKeys.map(redactSecretString).join(", "))} — only provider and modelId are allowed`;
+    }
+  }
+  return null;
+}
+
+/** Serialize `providers.<name>.modelPriceReferences` for display, dropping invalid or secret-shaped entries. */
+export function sanitizeModelPriceReferencesForDisplay(
+  refs: unknown,
+): Record<string, ProviderModelPriceReference> | undefined {
+  if (!refs || typeof refs !== "object" || Array.isArray(refs)) return undefined;
+  const out = Object.create(null) as Record<string, ProviderModelPriceReference>;
+  for (const [modelId, entry] of Object.entries(refs)) {
+    if (!modelId.trim() || !entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const ref = entry as Record<string, unknown>;
+    if (typeof ref.provider !== "string" || !ref.provider.trim() || typeof ref.modelId !== "string" || !ref.modelId.trim()) continue;
+    if (Object.keys(ref).some(key => key !== "provider" && key !== "modelId")) continue;
+    if (
+      redactSecretString(modelId) !== modelId
+      || redactSecretString(ref.provider) !== ref.provider
+      || redactSecretString(ref.modelId) !== ref.modelId
+    ) continue;
+    out[modelId] = { provider: ref.provider.trim(), modelId: ref.modelId.trim() };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /** Validate `providers.<name>.priceMultiplier`: absent, or a finite number in (0, 1000]. */
@@ -924,6 +982,29 @@ const pendingApiKeyRotationSchema = z.object({
   expiresAt: z.string().datetime({ offset: true }),
 }).strict();
 
+/** Ceiling on budgets per key, so a hand-edited list cannot make every admission scan grow without bound. */
+export const MAX_API_KEY_BUDGETS = 32;
+
+/**
+ * One API-key budget. Strict and never `.catch`ed: a budget that silently degraded to absent
+ * would lift a spending ceiling the operator set.
+ */
+export const apiKeyBudgetSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  metric: z.enum(["usd", "tokens", "requests"]),
+  limit: z.number().positive().max(1e12),
+  period: z.enum(["day", "week", "month", "total"]),
+  provider: z.string().trim().min(1).max(256).optional(),
+  model: z.string().trim().min(1).max(256).optional(),
+}).strict().refine(budget => budget.metric === "usd" || Number.isInteger(budget.limit), {
+  message: "token and request limits must be whole numbers",
+});
+
+export const apiKeyBudgetsSchema = z.array(apiKeyBudgetSchema).max(MAX_API_KEY_BUDGETS)
+  .refine(budgets => new Set(budgets.map(budget => budget.id)).size === budgets.length, {
+    message: "budget ids must be unique",
+  });
+
 export const apiKeyEntrySchema = z.object({
   key: z.string().refine(isUsableApiKeySecret),
   // Degrades to "" here; every schema consumer then runs `normalizeApiKeyIds`,
@@ -942,6 +1023,11 @@ export const apiKeyEntrySchema = z.object({
   allowedModels: z.array(z.string().trim().min(1).max(256)).optional(),
   // Not `.catch`ed for the same reason: a damaged value must not grant metered spend.
   allowMeteredComboTargets: z.boolean().optional(),
+  // Lifecycle and budgets are permission fields too: a damaged value drops the key instead of
+  // re-enabling it, extending its life or lifting its ceilings.
+  disabled: z.boolean().optional(),
+  expiresAt: z.string().datetime({ offset: true }).optional(),
+  budgets: apiKeyBudgetsSchema.optional(),
 }).passthrough();
 
 /**

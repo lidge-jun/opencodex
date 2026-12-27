@@ -60,7 +60,7 @@ ocx agent sidecar vision --timeout-ms 30000 --json
 ocx agent sidecar status --json
 ```
 
-Ejecutar escribe solo para el cambio solicitado. La inyección `--sync-codex-defaults on|off` actualiza `syncCodexSubagentDefaults`; modelo/esfuerzo/pronta/orientación omitido permanece intacto, y `-` borra modelo/esfuerzo/pronta. El recibo ha normalizado realmente `model`, `effort`, `prompt`, `multiAgentGuidanceEnabled` y `syncCodexSubagentDefaults`, no un resultado de catálogo fabricado.
+Ejecutar escribe solo para el cambio solicitado. La inyección `--sync-codex-defaults on|off` actualiza `syncCodexSubagentDefaults`; modelo/esfuerzo/pronta/orientación omitido permanece intacto, y `-` borra modelo/esfuerzo/pronta. El recibo ha normalizado realmente `model`, `effort`, `prompt`, `multiAgentGuidanceEnabled`, `subagentAnyModel` y `syncCodexSubagentDefaults`, no un resultado de catálogo fabricado. `--any-model on|off` ajusta [Cualquier modelo](/es/guides/sub-agent-surface/#any-model), solo o junto a las demás opciones.
 
 Web `--reasoning` sigue siendo compatible. `--max-descriptions` y `--timeout-ms` son solo de visión; el tiempo de espera acepta enteros de 1 a 2147483647 milisegundos. `--stream-routed-output` es solo web. Las escrituras parciales conservan la configuración de hermanos. El recibo de la nueva opción expone únicamente el estado público seleccionado, `webSearch` o `vision`, y el informe de aplicación de `codexWebSearch`. `{applied:false, reason, retryable}` distingue el aplazamiento/rechazo de aplicación nativa de una configuración guardada; una nueva configuración faltante o no coincidente queda sin verificar y devuelve un código distinto de cero. Lee el estado para ver los ajustes completos observados, incluido el razonamiento web. No vuelvas a intentar ciegamente el rechazo de la propiedad.
 
@@ -303,8 +303,8 @@ Inspeccione las solicitudes de proxy, el uso, el almacenamiento, la memoria y lo
 
 | Alias | Recursos equivalentes |
 | --- | --- |
-| `ocx logs [filters] [--follow] [--json\|--jsonl\|--events]` | `ocx observe logs` |
-| `ocx usage [--range <today\|1d\|7d\|30d\|all>] [--since <timestamp> --until <timestamp>] [--surface <all\|codex\|claude\|grok>] [--provider <name>] [--model <id>] [--api-key-id <id>] [--search <text>] [--top <1-1000>] [--json]` | `ocx observe usage` |
+| `ocx logs [filters] [--classifier-stage <all\|stage1\|stage2>] [--follow] [--json\|--jsonl\|--events]` | `ocx observe logs` |
+| `ocx usage [--range <today\|1d\|7d\|30d\|all>] [--since <timestamp> --until <timestamp>] [--surface <all\|codex\|claude\|grok>] [--provider <name>] [--model <id>] [--api-key-id <id>] [--classifier-stage <all\|stage1\|stage2>] [--search <text>] [--top <1-1000>] [--json]` | `ocx observe usage` |
 | `ocx usage compare [--range <today\|1d\|7d\|30d>] [--json]` | `ocx observe usage compare` |
 | `ocx storage [--json]` | `ocx observe storage` |
 | `ocx memory [--json]` | `ocx observe memory` |
@@ -316,7 +316,13 @@ ocx usage --since 2026-09-01T09:00:00Z --until 2026-09-01T10:59:59.999Z --json
 
 `--since` y `--until` deben suministrarse juntos. Aceptan milisegundos de época enteros o fechas ISO completas con una zona horaria explícita, incluyen ambos puntos finales y anulan `--range`. Los límites no válidos o invertidos fallan antes de la solicitud. La salida humana imprime el intervalo solicitado; `--json` incluye `customWindow`, `since` y `until`. Todavía se aplican los filtros de superficie/proveedor/modelo existentes. Estos comandos consultan el proxy en ejecución; no proporcionan informes sin conexión.
 
-`--range today` (alias `1d` ) informa el día local actual. `--provider` y `--model` reducen el informe a un objetivo ascendente, distinto del `--surface`, que selecciona el cliente llamante (Codex, Claude Code, Grok) en lugar del proveedor que atiende la solicitud.
+`--range today` (alias `1d` ) informa el día local actual. `--provider` y `--model` reducen el informe a un objetivo ascendente, distinto del `--surface`, que selecciona el cliente llamante (Codex, Claude Code, Grok) en lugar del proveedor que atiende la solicitud. `--classifier-stage all|stage1|stage2` limita el agregado a solicitudes de Claude con etapa marcada: `all` incluye solo las etapas marcadas stage1 y stage2; `stage1` y `stage2` seleccionan una. Si se omite, se incluye todo el tráfico, también las filas antiguas o no reconocidas sin marcador; el proxy no adivina la etapa. Ejemplo de agregado persistido de siete días, no de la página Logs ni de una instantánea en vivo:
+
+```bash
+ocx usage --range 7d --classifier-stage all
+```
+
+La entrada incluye cache reads. Non-read input solo se informa en filas con medición de caché observada; no se calcula restando los cache reads conocidos del total de todas las filas, y puede incluir cache writes. El informe muestra cobertura y la latencia media se calcula solo con solicitudes que tengan esa métrica. Son medidas de uso, no dinero gastado ni una factura. El filtro `--classifier-stage` de Usage solo está disponible contra el proxy local o directamente en el hub; un cliente conectado no puede aplicarlo al uso del hub.
 
 La vista predeterminada imprime la solicitud, el token y los totales de costos estimados, además de los desgloses por proveedor y por modelo. Los costos son equivalentes al precio de lista de API, no un recibo de facturación: los planes de suscripción y los créditos del proveedor se facturan por separado, y las solicitudes sin fila de precios coincidentes se cuentan como `unpriced` / `unmetered` en lugar de doblar como cero.
 
@@ -478,7 +484,36 @@ ocx access key rename key-example 'Research client' --json
 ocx access key list --json
 ```
 
-Use un ID único real o un nombre inequívoco. Renombrar solo envía `{id,name}` y conserva los ámbitos de proveedor/modelo; no rota ni elimina una clave. La respuesta contiene id/name/createdAt y, opcionalmente, allowedProviders/allowedModels, nunca texto sin formato ni un prefijo. La lista sigue enmascarada. Los nombres no contienen caracteres de control, se recortan, no están vacíos y ocupan como máximo 64 unidades de cadena de JavaScript. La secuencia de lectura y renombrado no es CAS; inspeccione la lista enmascarada tras un resultado desconocido antes de reintentar. El alias raíz `api-key rename` usa el mismo comando.
+Use un ID único real o un nombre inequívoco. Renombrar solo envía `{id,name}` y conserva los ámbitos de proveedor/modelo; no rota ni elimina una clave. Su salida contiene id/name/createdAt y, opcionalmente, allowedProviders/allowedModels, nunca texto sin formato ni un prefijo. El estado, la caducidad y los presupuestos de la clave se leen con `ocx access key get`. La lista sigue enmascarada. Los nombres no contienen caracteres de control, se recortan, no están vacíos y ocupan como máximo 64 unidades de cadena de JavaScript. La secuencia de lectura y renombrado no es CAS; inspeccione la lista enmascarada tras un resultado desconocido antes de reintentar. El alias raíz `api-key rename` usa el mismo comando.
+
+<a id="limit-what-a-shared-key-may-reach-and-spend"></a>
+
+### Limitar lo que una clave compartida puede alcanzar y gastar
+
+```bash
+ocx access key set friend --allow-model openai/gpt-5-mini --allow-model anthropic/claude-sonnet-4-5 --json
+ocx access key set friend --budget usd:20/month --budget tokens:2000000/week@claude-sonnet-4-5 --json
+ocx access key set friend --expires 2027-01-31T00:00:00Z --json
+ocx access key set friend --disable --json
+ocx access key get friend
+```
+
+Estos límites se aplican a quienes el proxy admite con la clave, lo que ocurre en un enlace no loopback y para las personas que llaman vinculadas. Un enlace loopback admite a la mayoría de quienes llaman localmente sin leer ninguna clave, así que para ellos no se comprueban el ámbito, los presupuestos, la caducidad ni la desactivación de la clave. La transcripción de audio (`POST /v1/audio/transcriptions`) siempre exige una clave válida, así que una clave desactivada o caducada se rechaza allí incluso en un enlace loopback.
+
+Las configuraciones de clientes locales que escribe el proxy, como el entorno de Claude Code, el perfil de Claude Desktop y el proveedor de OpenCode, presentan la primera clave de `apiKeys` sea cual sea su estado. En un enlace no loopback, desactivar esa clave o dejarla caducar también rechaza a esos clientes locales. Mantén primero en la lista una clave para tu propia máquina y pon los límites en las claves que compartes. Para recuperarte, vuelve a activar la primera clave o borra su caducidad (`--enable`, `--expires never`), o coloca una clave activa delante de ella en `config.json`; una configuración de cliente conserva la clave con la que se escribió hasta que se vuelve a escribir.
+
+Un presupuesto se escribe `<usd|tokens|requests>:<limit>/<day|week|month|total>`, seguido opcionalmente de `@<model>` (simple o `provider/model`) o de `@provider=<name>`. `--budget` reemplaza la lista completa de presupuestos; `--clear-budgets` la elimina. Los períodos son períodos del calendario UTC y las semanas empiezan el lunes. `usd` es el coste estimado del panel, `tokens` su total mostrado de entrada más salida, y `requests` cuenta las solicitudes que terminaron con un estado inferior a 400.
+
+`--expires` recibe un instante ISO 8601 con `Z` o un desfase, como `2027-01-31T00:00:00Z`. Una fecha sola como `2027-01-31` se rechaza con 400, y `never` borra la caducidad.
+
+En `ocx access key list --json` y `ocx access key get --json`, cada clave tiene un `status` (`active`, `disabled` o `expired`), `disabled: true` y `expiresAt` cuando están definidos, y `budgets` cuando tiene alguno. Cada presupuesto repite su `id`, `metric`, `limit`, `period`, `provider` y `model`, y añade `used` en su propia unidad, `unpricedRequests` (solicitudes con uso pero sin precio conocido, contadas como $0), `periodStart` y `resetsAt` (instantes ISO, `null` para un presupuesto `total`), `exhausted`, `unavailable` (`importing` mientras se cuenta el uso anterior, `storage` cuando no se puede leer el almacenamiento de presupuestos, `unrecovered` cuando falta en el registro de uso un uso perdido en un reinicio) y `ambiguous` (uso anterior registrado con un nombre que puede ser un espacio de nombres de cuenta de Codex o un proveedor con ese nombre, no contado en `used`). `ocx access key set --json` imprime la clave actualizada con los mismos campos de estado, ciclo de vida y presupuestos. `--accept-missing-usage` acepta que el uso `unrecovered` de la clave quede sin contar y vuelve a abrir sus presupuestos.
+
+Cuando un presupuesto se agota, las solicitudes a los destinos que cubre se rechazan hasta que se restablece: HTTP 403 con `type: model_not_allowed_for_key`, `code: key_budget_exceeded` y `resets_at` (en segundos de época, cuando el destino vuelve a abrirse: el último restablecimiento entre los presupuestos agotados que lo cubren, ausente si alguno de ellos es un presupuesto `total`). Un combo omite el destino cerrado y prueba el siguiente. Mientras el uso de un presupuesto es `unavailable`, los destinos que cubre se rechazan igual con `code: key_budget_usage_unavailable` y sin `resets_at`: el rechazo es temporal, así que hay que reintentar en lugar de subir el límite. Cuando todos los destinos de un combo están cerrados, el combo responde con el rechazo del destino que vuelve a abrirse primero entre los que cerró un presupuesto, con el `resets_at` de ese destino. Un destino cerrado por un presupuesto `total` decide solo cuando ningún otro destino vuelve a abrirse. Un combo sin ningún destino cerrado por un presupuesto recibe un rechazo de alcance simple, sin `code` ni `resets_at`. `/v1/models`, la lista de modelos de Gemini, su consulta de modelo y `:countTokens`, y `/api/tags` y `/api/show` de Ollama siguen listando el modelo, y solo se rechaza la generación. Una clave desactivada o caducada se rechaza como una clave desconocida (401). `--enable` y `--expires never` deshacen esas dos cosas.
+
+Un presupuesto sobre un modelo también cubre las solicitudes que no nombran ningún modelo, como una búsqueda sin `model` o la unión a una sesión live o Realtime, porque no se puede demostrar que usen otro modelo. Cuando se agota un presupuesto con modelo y sin proveedor, esas solicitudes se rechazan en todos los proveedores hasta que se restablece. Un presupuesto que además nombra un proveedor las cierra solo en ese proveedor.
+
+Quien tiene una clave puede leer su propia política con `GET /v1/key/info` (encabezado dedicado o bearer): nombre, estado, caducidad, proveedores y modelos permitidos, y cada presupuesto con su consumo y su fecha de restablecimiento. La respuesta nunca contiene el id ni el secreto de la clave. Los mismos ajustes se editan en el panel, en **Enrutamiento → Claves**, donde cada clave muestra también su consumo por modelo; consulta [Dashboard web](/es/guides/web-dashboard/#remote-hub-sessions-keys-and-usage).
+
 
 <a id="explicit-key-model-and-audio-checks"></a>
 

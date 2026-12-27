@@ -76,6 +76,16 @@ test("LogsFilterBar changes labeled selects without dropping other filters", asy
   });
 });
 
+test("classifier selector distinguishes all traffic and both marked stages", async () => {
+  await withFilterBar({ ...DEFAULT_LOG_FILTER_STATE }, async ui => {
+    const select = selectTrigger(ui.container, filterSelect("classifier"));
+    for (const [value, expected] of [["all", "all"], ["stage1", "stage1"], ["stage2", "stage2"], ["", undefined]] as const) {
+      await chooseOption(select, value);
+      expect(ui.filters().classifierStage).toBe(expected);
+    }
+  });
+});
+
 test("LogsFilterBar speed choices have non-overlapping bounds and clear both bounds on All", async () => {
   await withFilterBar({ ...DEFAULT_LOG_FILTER_STATE, provider: "openai" }, async ui => {
     const select = selectTrigger(ui.container, filterSelect("speed"));
@@ -132,7 +142,7 @@ test("LogsFilterBar has no surface radios or hidden client controls", async () =
     expect(ui.container.querySelector('[role="radio"]') === null).toBe(true);
     expect(ui.container.querySelector('[id^="logs-surface-"]') === null).toBe(true);
     expect([...ui.container.querySelectorAll('[role="combobox"]')].map(node => node.getAttribute("aria-label")))
-      .toEqual(["provider", "model", "time", "speed", "status", "protocol"].map(field => `logs.filter.${field}.label`));
+      .toEqual(["provider", "model", "time", "speed", "status", "protocol", "classifier"].map(field => `logs.filter.${field}.label`));
   });
 });
 

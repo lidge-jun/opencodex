@@ -58,7 +58,7 @@ function autoHeaders(trigger: "auto" | "manual" = "auto"): Headers {
   });
 }
 
-describe("GPT-only compaction routing", () => {
+describe("compaction routing with AGY-safe GPT fallback", () => {
   test("classifies GPT-family model ids including prefixes and synthetic suffixes", () => {
     expect(isGptFamilyModelId("gpt-6-luna")).toBe(true);
     expect(isGptFamilyModelId("openai/gpt-6.1-sol--fast")).toBe(true);
@@ -240,6 +240,19 @@ describe("GPT-only compaction routing", () => {
     expect(qualifyProviderModel("acct-a", "gpt-6.1-sol")).toBe("acct-a/gpt-6.1-sol");
   });
 
+  test("matches provider-qualified source selectors with slash-containing model IDs", () => {
+    const config = baseConfig({
+      compactionRouting: {
+        model: "openai/gpt-6.1-sol",
+        triggers: ["manual"],
+        sourceModels: ["openrouter/openai/gpt-6-luna"],
+      },
+    });
+    const body = { model: "openrouter/openai/gpt-6-luna", input: [{ type: "compaction_trigger" }] };
+    expect(applyCompactionRoutingOverride(body, autoHeaders("manual"), config, { endpoint: "responses" })).not.toBeNull();
+    expect(body.model).toBe("openai/gpt-6.1-sol");
+  });
+
   test("never reuses compactionRouting when trigger, sourceModels, or reasoningEffort do not match", () => {
     const config = baseConfig({
       compactionRouting: {
@@ -412,6 +425,30 @@ describe("GPT-only compaction routing", () => {
     });
     expect(gptCompactionRoutingConfigError(autoWithAgy)).toContain("cannot include Antigravity");
     expect(validateConfigCandidate(autoWithAgy).ok).toBe(false);
+  });
+
+  test("keeps non-AGY named combo routing intact even when it has non-GPT targets", () => {
+    const config = baseConfig({
+      compactionRouting: { model: "combo/mixed-provider", triggers: ["auto"] },
+      combos: {
+        "mixed-provider": {
+          alias: "compact-mixed",
+          targets: [
+            { provider: "openai", model: "gpt-6-luna" },
+            { provider: "custom", model: "claude-sonnet" },
+          ],
+        },
+      },
+      providers: {
+        ...baseConfig().providers,
+        custom: { adapter: "anthropic-messages", baseUrl: "https://example.invalid", models: ["claude-sonnet"] },
+      },
+    });
+    const body = { model: "openai/gpt-6.1-sol", input: [{ type: "compaction_trigger" }] };
+    const override = applyCompactionRoutingOverride(body, autoHeaders("auto"), config, { endpoint: "responses" });
+    expect(override?.targetCombo).toBe("mixed-provider");
+    expect(override?.autoGptFallback).toBeUndefined();
+    expect(body.model).toBe("combo/mixed-provider");
   });
 
   test("leaves non-AGY combo compactionRouting untouched while locking AGY-switched lanes to openai/gpt-6-luna", async () => {

@@ -211,6 +211,14 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "GET", path: "/api/codex-agent-roles", module: "server/management/codex-agent-role-routes", mutates: false },
   { method: "POST", path: "/api/codex-agent-roles/auto-assign", module: "server/management/codex-agent-role-routes", mutates: false, mechanism: "path-constant" },
   { method: "PUT", path: "/api/codex-agent-roles/{role}", module: "server/management/codex-agent-role-routes", mutates: true, mechanism: "prefix-decode" },
+  { method: "GET", path: "/api/codex-agent-roles/history", module: "server/management/codex-role-history-routes", mutates: false },
+  { method: "DELETE", path: "/api/codex-agent-roles/history", module: "server/management/codex-role-history-routes", mutates: true },
+  { method: "POST", path: "/api/codex-agent-roles/history/restore/preview", module: "server/management/codex-role-history-routes", mutates: false },
+  { method: "POST", path: "/api/codex-agent-roles/history/restore", module: "server/management/codex-role-history-routes", mutates: true },
+  // server/management/orca-routes
+  { method: "GET", path: "/api/orca/route", module: "server/management/orca-routes", mutates: false, exempt: { reason: "session-only", why: "Orca launch preferences belong to the local dashboard session." } },
+  { method: "PUT", path: "/api/orca/route", module: "server/management/orca-routes", mutates: true, exempt: { reason: "session-only", why: "Changing the next Orca launch requires the local dashboard session." } },
+  { method: "POST", path: "/api/orca/launch", module: "server/management/orca-routes", mutates: true, exempt: { reason: "session-only", why: "Starting the installed Orca app requires an explicit action in a local dashboard session." } },
   // server/management/aside-profile-routes
   { method: "GET", path: "/api/client-integrations/aside", module: "server/management/aside-profile-routes", mutates: false, mechanism: "path-constant", exempt: { reason: "compatibility-alias", why: "Legacy Aside status alias; the current CLI reads the same aggregate through GET /api/client-integrations/aside/profiles." } },
   { method: "PUT", path: "/api/client-integrations/aside", module: "server/management/aside-profile-routes", mutates: true, mechanism: "path-constant", exempt: { reason: "compatibility-alias", why: "Legacy Aside toggle alias; the current CLI uses PUT /api/client-integrations/aside/profiles so older servers cannot mistake a bulk request for a current-account toggle." } },
@@ -307,6 +315,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "GET", path: "/api/logs", module: "server/management/logs-usage-routes", mutates: false },
   { method: "GET", path: "/api/storage/cleanup-policy", module: "server/management/logs-usage-routes", mutates: false },
   { method: "GET", path: "/api/storage/cleanup-policy/test-stream", module: "server/management/logs-usage-routes", mutates: false, exempt: { reason: "test-seam", why: "Opt-in streaming seam declared at src/storage/policy-job.ts:71." } },
+  { method: "GET", path: "/api/storage/ledger", module: "server/management/logs-usage-routes", mutates: false, exempt: { reason: "local-transport", why: "ocx storage ledger status reads the same usage history compression status directly from the OpenCodex home without management HTTP." } },
   { method: "GET", path: "/api/storage/trash", module: "server/management/logs-usage-routes", mutates: false },
   { method: "GET", path: "/api/storage/trash/restore/test-stream", module: "server/management/logs-usage-routes", mutates: false, exempt: { reason: "test-seam", why: "Opt-in streaming seam declared at src/storage/restore-job.ts:34." } },
   { method: "GET", path: "/api/usage", module: "server/management/logs-usage-routes", mutates: false },

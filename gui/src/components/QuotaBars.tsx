@@ -2,6 +2,7 @@ import { Fragment, type CSSProperties, type ReactNode } from "react";
 import type { Locale, TFn } from "../i18n/shared";
 import { useI18n } from "../i18n/shared";
 import { IconAlert } from "../icons";
+import { formatRemainingTime } from "../intl-formatters";
 import { type AccountQuota, normalizeQuotaForPlan } from "../codex-quota-utils";
 
 /* Helpers are co-located with QuotaBars for overview sorting / stacked layout. */
@@ -11,6 +12,7 @@ export type QuotaWindowKey = "fiveHour" | "weekly" | "monthly";
 export type QuotaBarRow = {
   id: string;
   windowKey?: QuotaWindowKey;
+  creditPair?: { used: number; limit: number };
   customLabel?: string;
   label: string;
   /** Presentation-only text; identity stays in customLabel. */
@@ -108,6 +110,7 @@ export function buildQuotaRows(quota: AccountQuota | null, plan: string | null |
         windowKey: "monthly",
         label: t("codexAuth.monthly"),
         limitLabel: t("quota.monthlyLimit"),
+        ...(displayQuota.kiroCreditPools?.total ? { creditPair: displayQuota.kiroCreditPools.total } : {}),
         percent: displayQuota.monthlyPercent,
         resetAt: displayQuota.monthlyResetAt,
       },
@@ -116,12 +119,15 @@ export function buildQuotaRows(quota: AccountQuota | null, plan: string | null |
   for (const w of displayQuota.customWindows ?? []) {
     const customLabel = canonicalCustomWindowLabel(w.label);
     const localized = localizeCustomQuotaLabel(customLabel, t);
+    const creditPair = customLabel === "Bonus credits" ? displayQuota.kiroCreditPools?.bonus
+      : customLabel === "Free trial" ? displayQuota.kiroCreditPools?.trial : undefined;
     ranked.push({
       rank: rawCustomWindowRank(customLabel),
       row: {
         id: JSON.stringify([w.modelId ?? null, w.label, w.resetAt ?? null]),
         customLabel,
         label: localized,
+        ...(creditPair ? { creditPair } : {}),
         ...(typeof w.displayLabel === "string" && w.displayLabel.trim() ? { displayLabel: w.displayLabel } : {}),
         limitLabel: localized,
         percent: w.percent,
@@ -521,6 +527,11 @@ function StackedQuotaRow({ row, threshold, t, locale, incomplete }: {
         </div>
         <span className={`quota-stacked-used${warn ? " quota-stacked-used--warn" : ""}`}>
           {t("quota.usedPercent", { pct: Math.round(row.percent) })}
+          {row.creditPair && <span className="kiro-credit-pair">
+            {" · "}{row.creditPair.used.toLocaleString(locale, { maximumFractionDigits: 4 })}
+            {" / "}{row.creditPair.limit.toLocaleString(locale, { maximumFractionDigits: 4 })}
+            {" "}{t("quotaSummary.credits")}
+          </span>}
         </span>
       </div>
       {exhausted && (
@@ -589,10 +600,13 @@ export function formatResetFuture(
     return t("quota.resetsAt", { date: dateStr, time, when: `${dateStr}, ${time}` });
   }
 
+  // Close resets read as a precise countdown ("2 Std. 59 Min."), never a rounded hour. The
+  // window is unchanged: under an hour, or under about twelve hours on the same day.
   const minutes = Math.round((ms - now) / 60_000);
-  if (minutes < 60) return t("quota.resetsRelativeMinutes", { n: Math.max(1, minutes) });
-  const hours = Math.round(minutes / 60);
-  if (hours < 12 && dayDiff === 0) return t("quota.resetsRelativeHours", { n: Math.max(1, hours) });
+  const remaining = formatRemainingTime(ms, tag, now);
+  if (remaining && (minutes < 60 || (Math.round(minutes / 60) < 12 && dayDiff === 0))) {
+    return t("quota.resetsIn", { time: remaining });
+  }
   if (dayDiff === 0) return t("quota.resetsToday", { time });
 
   return t("quota.resetsAt", { date: dateStr, time, when: `${dateStr}, ${time}` });

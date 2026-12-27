@@ -11,15 +11,16 @@ export class UsageWindowMismatchError extends Error {}
 export class UsageAccessDeniedError extends Error {}
 
 type Session = ReturnType<typeof usageSessionSnapshot>;
-export function useUsageReport(apiBase: string, range: Range, filter: SourceFilter | null, session: Session, since?: number, until?: number) {
+export function useUsageReport(apiBase: string, range: Range, filter: SourceFilter | null, session: Session, since?: number, until?: number, classifierStage?: "all" | "stage1" | "stage2") {
   const filterKey = JSON.stringify(filter);
-  const key = `ocx.usage.resource:${JSON.stringify([apiBase, range, filter, since, until, session.generation])}`;
+  const key = `ocx.usage.resource:${JSON.stringify([apiBase, range, filter, since, until, classifierStage, session.generation])}`;
   const volatile = filter?.device.kind === "unconfigured";
   const load = useCallback(async (signal: AbortSignal): Promise<UsageResponse> => {
     const requested = JSON.parse(filterKey) as SourceFilter | null;
     if (!requested) throw new UsageWindowMismatchError();
     const query = sourceQuery(requested);
     query.set("range", range); query.set("surface", "all");
+    if (classifierStage) query.set("classifierStage", classifierStage);
     if (since !== undefined && until !== undefined) { query.set("since", String(since)); query.set("until", String(until)); }
     const response = await fetch(`${apiBase}/api/usage?${query}`, { signal, headers: { Accept: USAGE_APP_ACCEPT }, ...(volatile ? { cache: "no-store" as const } : {}) });
     if (signal.aborted || usageSessionSnapshot().generation !== session.generation) throw new UsageWindowMismatchError();
@@ -27,10 +28,10 @@ export function useUsageReport(apiBase: string, range: Range, filter: SourceFilt
     if (response.status === 403) throw new UsageAccessDeniedError();
     const next = await readUsageResponseJson<unknown>(response);
     if (signal.aborted || usageSessionSnapshot().generation !== session.generation || !isUsageReport(next)
-      || !matchesSource(next.sourceFilter, requested) || next.range !== range || next.surface !== "all" || (volatile && !noStore(response))
+      || !matchesSource(next.sourceFilter, requested) || next.range !== range || next.surface !== "all" || next.filter?.classifierStage !== classifierStage || (volatile && !noStore(response))
       || (since !== undefined && (next.customWindow !== true || next.since !== since || next.until !== until))) throw new UsageWindowMismatchError();
     return next;
-  }, [apiBase, filterKey, range, session.generation, since, until, volatile]);
+  }, [apiBase, filterKey, range, session.generation, since, until, classifierStage, volatile]);
   const resource = useDataSurface<UsageResponse>(key, [key], load, { isEmpty: () => false, enabled: !session.blocked });
   const refresh = resource.refresh;
   const refreshing = resource.state.refreshing;

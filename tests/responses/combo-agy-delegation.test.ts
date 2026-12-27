@@ -103,6 +103,7 @@ function completedResult(summary: string, sessionId = "sess-agy-1", model = "gem
 
 function makeFakePool(overrides: {
   onRunTurn?: (req: AgySessionTurnRequest, signal?: AbortSignal) => Promise<AgyDelegationTaskResult>;
+  beforePrompt?: () => void;
   hasSession?: (id: string) => boolean;
   checkAdmission?: AgyDelegationSessionPool["checkAdmission"];
 } = {}): { pool: AgyDelegationSessionPool; calls: AgySessionTurnRequest[] } {
@@ -116,6 +117,11 @@ function makeFakePool(overrides: {
     isModelExcluded: () => false,
     guards: {} as AgyDelegationSessionPool["guards"],
     runTurn: async (req, opts) => {
+      overrides.beforePrompt?.();
+      try { opts.beforePrompt?.(); } catch {
+        const result = completedResult("");
+        return { ...result, status: "failed", diagnostics: { ...result.diagnostics, code: "agy_send_admission_refused", message: "fixture refused", retryable: false } };
+      }
       calls.push(req);
       const res = overrides.onRunTurn
         ? await overrides.onRunTurn(req, opts.signal)
@@ -335,6 +341,32 @@ describe("AGY tool handoff confirmation", () => {
 });
 
 describe("Phase 2: AGY inside standard Responses Combos", () => {
+  test.each([false, true])("live key removal refuses AGY before prompting (active follow-up: %s)", async reuse => {
+    const ws = makeTempDir("ocx-agy-admission-");
+    const cfg = makeConfig(ws, {
+      combos: { mix: { strategy: "failover", targets: [{ provider: "antigravity-acp", model: "gemini-3.8-flash" }] } },
+      apiKeys: [{ id: "fixture", name: "fixture", key: "ocx_data_" + "a".repeat(40), createdAt: "2026-01-01T00:00:00.000Z" }],
+    });
+    let removeKey = !reuse;
+    const { pool, calls } = makeFakePool({ beforePrompt: () => { if (removeKey) cfg.apiKeys = []; } });
+    setComboAgySessionPoolForTests(pool);
+    const headers = { "session-id": "agy-live-scope-fixture" };
+    const dispatch = (input: unknown[]) => executeComboResponses(
+      new Request("http://localhost/v1/responses", { method: "POST", headers }),
+      { model: "combo/mix", metadata: { cwd: ws }, input }, "mix", cfg, { model: "combo/mix", provider: "combo" },
+      { translatorBudget: createTranslatorBudget(), admission: { kind: "configured", keyId: "fixture", source: "dedicated" }, replayPrincipal: { clientPrincipalId: "owner" } },
+      { handleResponses: async () => new Response("unexpected", { status: 500 }) } as never,
+    );
+    const input = [{ role: "user", content: "initial task" }];
+    if (reuse) {
+      expect((await dispatch(input)).status).toBe(200);
+      removeKey = true;
+    }
+    const denied = await dispatch(reuse ? [...input, { role: "assistant", content: "done" }, { role: "user", content: "continue" }] : input);
+    expect(denied.status).toBe(403);
+    expect(calls).toHaveLength(reuse ? 1 : 0);
+  });
+
   test("selects the latest environment cwd in a forked or resumed Windows conversation", () => {
     const oldCwd = "C:\\Users\\developer";
     const currentCwd = "C:\\Users\\developer\\Desktop\\코딩";

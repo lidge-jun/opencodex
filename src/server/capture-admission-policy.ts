@@ -1,7 +1,7 @@
 import type { OcxConfig } from "../types";
 import type { CapturedAdmissionPolicy } from "../types/admission-policy";
 import type { DataPlaneAdmission } from "./auth-cors";
-import { resolveDataPlaneAdmissionSecret } from "./auth-cors";
+import { admissionLogFields, resolveDataPlaneAdmissionSecret } from "./auth-cors";
 import { admissionMayUseMeteredComboTargets, intersectAdmissionModelScopes, resolveAdmissionModelScope } from "./admission-model-scope";
 import { fallbackDeviceIds } from "../routing/fallback-policy";
 
@@ -24,7 +24,18 @@ export function intersectAdmissionPolicies(host: CapturedAdmissionPolicy, caller
     allowMeteredComboTargets: host.allowMeteredComboTargets && caller.allowMeteredComboTargets,
     meteredRequiresComboOptIn: host.meteredRequiresComboOptIn || caller.meteredRequiresComboOptIn,
     fallbackPolicies: [...host.fallbackPolicies, ...caller.fallbackPolicies],
+    usageAttribution: caller.usageAttribution,
   });
+}
+
+/**
+ * Who an internal child's consumption belongs to: the request that caused it. An internal
+ * admission passes on the attribution it inherited, so a nested child still names the original
+ * caller. No admission is the local operator, which consent already treats as loopback.
+ */
+function usageAttributionOf(admission: DataPlaneAdmission | undefined): CapturedAdmissionPolicy["usageAttribution"] {
+  if (admission?.callerPolicy) return admission.callerPolicy.usageAttribution;
+  return admissionLogFields(admission ?? { kind: "loopback", source: "loopback" });
 }
 
 export function captureAdmissionPolicy(
@@ -41,6 +52,7 @@ export function captureAdmissionPolicy(
       ...(admission?.callerPolicy?.fallbackPolicies ?? []),
       { config: { fallback: config.fallback }, deviceIds: fallbackDeviceIds(config, admission) },
     ],
+    usageAttribution: usageAttributionOf(admission),
   });
 }
 
@@ -60,6 +72,10 @@ export function inheritAdmissionPolicy(
  * device fallback identity. Call only after the internal capability and policy registration have
  * been validated. Returns undefined when no credential is presented, and null when the data plane
  * does not recognize it, which the caller must refuse rather than treat as unrestricted.
+ *
+ * The proxy chose that credential, so its budgets are not the caller's to spend: importing their
+ * exclusions would let one key's exhausted budget close destinations for every caller's internal
+ * hops. The caller's own captured policy already carries the caller's budget exclusions.
  */
 export function captureSelfFetchCredentialPolicy(
   req: Request,
@@ -68,7 +84,11 @@ export function captureSelfFetchCredentialPolicy(
   const presented = req.headers.get("x-opencodex-api-key")?.trim();
   if (!presented) return undefined;
   const admission = resolveDataPlaneAdmissionSecret(presented, config, "dedicated");
-  return admission ? captureAdmissionPolicy(config, admission) : null;
+  if (!admission) return null;
+  // An unscoped key resolves to undefined, which would select the budgeted default scope below;
+  // the empty scope is the unrestricted value captureAdmissionPolicy stores for it.
+  const modelScope = resolveAdmissionModelScope(config, admission, { budgets: false }) ?? { providers: [], models: [] };
+  return captureAdmissionPolicy(config, admission, modelScope);
 }
 
 /**

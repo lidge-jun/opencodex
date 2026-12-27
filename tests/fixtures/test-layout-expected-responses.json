@@ -1,4 +1,7 @@
 {
+  "compaction-history-budget.test.ts": "responses",
+  "compaction-loop-guard.test.ts": "responses",
+  "compaction-protection.test.ts": "responses",
   "agent-assertion-routes.test.ts": "responses",
   "anthropic2-responses-parity.test.ts": "responses",
   "apply-patch-envelope.test.ts": "responses",
@@ -91,6 +94,7 @@
   "incomplete-reason-normalization.test.ts": "responses",
   "jev-initial-effort-wire.test.ts": "responses",
   "jev-quota-pacing-wire.test.ts": "responses",
+  "jev-subscription-fallback-wire.test.ts": "responses",
   "legacy-shell-compat.test.ts": "responses",
   "local-checkpoint-routing.test.ts": "responses",
   "local-upstream-deadlines.test.ts": "responses",
@@ -333,6 +337,8 @@
   "responses-spill-orphan-sweep.test.ts": "responses",
   "responses-spill-shutdown-clock.test.ts": "responses",
   "responses-state-flush-race.test.ts": "responses",
+  "responses-state-incremental-persist.test.ts": "responses",
+  "responses-state-memory-only.test.ts": "responses",
   "responses-state-snapshot-select.test.ts": "responses",
   "responses-state-snapshot-stubs.test.ts": "responses",
   "responses-state-store-false.test.ts": "responses",
@@ -400,5 +406,7 @@
   "ws-upstream-reuse.test.ts": "responses",
   "ws-rejection-diagnostics.test.ts": "responses",
   "ws-upstream-socks5.test.ts": "responses",
-  "ws-upstream.test.ts": "responses"
+  "ws-upstream.test.ts": "responses",
+  "codex-stream-usage-limit-and-rescue-binding.test.ts": "responses",
+  "codex-burst-account-moves.test.ts": "responses"
 }

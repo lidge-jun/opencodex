@@ -162,6 +162,7 @@ export interface ComboProtocolLanes {
     initialDecision: Pick<JevDecision, "effort"> | undefined,
     decisionOwnsEffort: boolean,
     comboSpeedTiers?: readonly OcxComboSpeedTier[],
+    jevQuotaPacing?: boolean,
   ): NativeComboChildPlan | undefined;
 }
 
@@ -307,7 +308,9 @@ export function createComboProtocolLanes(input: {
         400, unrepresentableMessage(features), "invalid_request_error", "unsupported_feature",
       ), inbound);
     },
-    nativeChild: (target, targetRoute, targetSendBudget, initialDecision, decisionOwnsEffort, comboSpeedTiers) => {
+    nativeChild: (target, targetRoute, targetSendBudget, initialDecision, decisionOwnsEffort, comboSpeedTiers, jevQuotaPacing) => {
+      // Pacing accelerates Codex subscription sends only, and those leave through the bridge.
+      if (jevQuotaPacing) comboSpeedTiers = [];
       // Without the request's execution budget a native child could not share its sends, so it
       // keeps the bridge rather than opening a tracker of its own.
       if (!isRequestExecutionBudget(targetSendBudget)) return undefined;
@@ -316,7 +319,7 @@ export function createComboProtocolLanes(input: {
       if (inbound === "messages" && initialDecision) return undefined;
       // releaseBody matches this copy by identity when the child fails.
       const body = envelope.freshBody();
-      const quotaPacing = prepareNativeAutoSpeed(config, body, "in-place")?.report;
+      const quotaPacing = prepareNativeAutoSpeed(config, body, "in-place", jevQuotaPacing)?.report;
       body.model = selector(target);
       if (quotaPacing) comboSpeedTiers = [];
       if (inbound === "messages") {
@@ -351,6 +354,7 @@ export function createComboProtocolLanes(input: {
         if (initialDecision.effort === null) delete body.reasoning_effort;
         else body.reasoning_effort = initialDecision.effort;
       } else applyComboEffort(body, config, comboId, target, targetRoute);
+      if (jevQuotaPacing) delete body.service_tier;
       return { route, body, sendBudget: targetSendBudget, comboSpeedTiers, quotaPacing };
     },
   };

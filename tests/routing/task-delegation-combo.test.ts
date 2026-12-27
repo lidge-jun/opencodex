@@ -1522,6 +1522,19 @@ describe("audit hardening guards", () => {
     expect(evalBlocked.available).toBe(false);
     expect(evalBlocked.reason).toBe("quota_threshold_reached");
 
+    const evalAdvisoryOnly = evaluateGptTargetQuota(
+      cfg,
+      { provider: "openai", model: "gpt-6-luna" },
+      Date.now(),
+      100,
+      {
+        isDestinationQuotaExhausted: () => false,
+        readQuotaSignal: () => ({ tier: "nearly_exhausted" }),
+      },
+    );
+    expect(evalAdvisoryOnly.available).toBe(false);
+    expect(evalAdvisoryOnly.reason).toBe("quota_exhausted");
+
     // Shared Zod schema rejects invalid model families in resolveTaskDelegationCombosConfig too.
     expect(resolveTaskDelegationCombosConfig({
       badGpt: { gptTargets: [{ provider: "openai", model: "gemini-3.8-flash" }], agyTargets: [{ model: "gemini-3.8-flash" }] },

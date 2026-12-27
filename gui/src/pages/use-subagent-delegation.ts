@@ -16,6 +16,7 @@ export type DelegationModelOption = { provider: string; model: string; namespace
 export type DelegationPatch = {
   multiAgentGuidanceEnabled?: boolean;
   syncCodexSubagentDefaults?: boolean;
+  subagentAnyModel?: boolean;
   model?: string | null;
   effort?: string | null;
 };
@@ -61,6 +62,7 @@ export type UltraModePatch = {
 type DelegationResponse = {
   multiAgentGuidanceEnabled?: boolean;
   syncCodexSubagentDefaults?: boolean;
+  subagentAnyModel?: boolean;
   model?: string | null;
   effort?: string | null;
   efforts?: string[];
@@ -76,11 +78,14 @@ export function useSubagentDelegation(apiBase: string) {
   const [available, setAvailable] = useState<DelegationModelOption[]>([]);
   const [guidanceEnabled, setGuidanceEnabled] = useState(true);
   const [syncCodexDefaults, setSyncCodexDefaults] = useState(false);
+  /** Undefined until read, and on a proxy too old to know the setting. */
+  const [anyModel, setAnyModel] = useState<boolean | undefined>(undefined);
 
   const apply = useCallback((data: DelegationResponse) => {
     const normalized = normalizeInjectionSelection(data);
     setGuidanceEnabled(normalized.multiAgentGuidanceEnabled);
     setSyncCodexDefaults(normalized.syncCodexSubagentDefaults);
+    setAnyModel(data.subagentAnyModel);
     setModel(normalized.injectionModel);
     setEffort(normalized.injectionEffort);
     if (Array.isArray(data.efforts)) setEfforts(data.efforts);
@@ -121,6 +126,6 @@ export function useSubagentDelegation(apiBase: string) {
 
   return {
     loaded, saving, model, effort, efforts, available,
-    guidanceEnabled, syncCodexDefaults, save,
+    guidanceEnabled, syncCodexDefaults, anyModel, save,
   };
 }
