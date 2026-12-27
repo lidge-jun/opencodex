@@ -100,6 +100,7 @@ Per-vendor contracts and the adapter authority that constructs them.
 | [`providers/m365-copilot.md`](providers/m365-copilot.md) | Native ChatHub turns, managed browser OAuth, account model discovery, images and admission evidence. |
 | [`providers/cursor-acp.md`](providers/cursor-acp.md) | Official cursor-agent ACP transport, Grok Build refusal, capture-only client tools, and prefix-guarded live session cache. |
 | [`providers/grok-acp.md`](providers/grok-acp.md) | Shared ACP v1 framing/process/profile/session primitives, multi-profile Grok Build (ACP) adapter and quota probe, cursor-acp migration metadata, and standalone Legacy xAI Grok OAuth RFC 8628 device flow and billing credits probe. |
+| [`providers/antigravity-acp.md`](providers/antigravity-acp.md) | Default-open use policy with the operator opt-out, permanently disabled CLI built-in tools, account quota from the CLI, account pool and same-turn failover. |
 | [`providers/mistral-vibe-acp.md`](providers/mistral-vibe-acp.md) | Local vibe-acp transport, credential-free child environment, no API fallback, and the interactive-only use policy. |
 | [`providers/codex-app-server.md`](providers/codex-app-server.md) | Separate codex app-server stdio adapter, multi-CODEX_HOME profile isolation, D8 SIWC no-rotation guard, and 0-turn account/rateLimits quota probe. |
 | [`codex-reserve-capability.md`](codex-reserve-capability.md) | codexReserveEnabled, its one-time seed from codexDesktopAuthless, and the shared writer projection. |
@@ -268,6 +269,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `skills/ocx/` | [`cli-management.md`](cli-management.md) |
 | `src/adapters/` | [`runtime.md`](runtime.md)<br>[`transports/byte-accounting.md`](transports/byte-accounting.md)<br>[`transports/native-reasoning-retention.md`](transports/native-reasoning-retention.md)<br>[`transports/responses-wire-shapes.md`](transports/responses-wire-shapes.md)<br>[`transports/inventory.md`](transports/inventory.md)<br>[`data-planes/inbound-compat.md`](data-planes/inbound-compat.md)<br>[`providers/anthropic-progress.md`](providers/anthropic-progress.md)<br>[`providers/anthropic-per-message-effort.md`](providers/anthropic-per-message-effort.md)<br>[`providers/claude-cli-replay.md`](providers/claude-cli-replay.md)<br>[`providers-and-adapters.md`](providers-and-adapters.md)<br>[`providers/cursor.md`](providers/cursor.md)<br>[`providers/chat-compat.md`](providers/chat-compat.md)<br>[`adapters/registry.md`](adapters/registry.md) |
 | `src/adapters/acp-core/` | [`providers/grok-acp.md`](providers/grok-acp.md) |
+| `src/adapters/agy-acp/` | [`providers/antigravity-acp.md`](providers/antigravity-acp.md) |
 | `src/adapters/anthropic-rejection-memo.ts` | [`transports/anthropic-thinking-recovery.md`](transports/anthropic-thinking-recovery.md) |
 | `src/adapters/anthropic-replay.ts` | [`transports/anthropic-thinking-recovery.md`](transports/anthropic-thinking-recovery.md) |
 | `src/adapters/anthropic-tool-catalog.ts` | [`transports/anthropic-thinking-recovery.md`](transports/anthropic-thinking-recovery.md) |
@@ -323,6 +325,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/cli/` | [`runtime.md`](runtime.md)<br>[`config.md`](config.md)<br>[`remote-messaging.md`](remote-messaging.md)<br>[`local-messaging.md`](local-messaging.md)<br>[`fallback-policy.md`](fallback-policy.md)<br>[`cli-management.md`](cli-management.md)<br>[`provider-completion-diagnostic.md`](provider-completion-diagnostic.md)<br>[`clients/export-model-names.md`](clients/export-model-names.md)<br>[`clients/integrations.md`](clients/integrations.md)<br>[`clients/codex-desktop.md`](clients/codex-desktop.md)<br>[`clients/chatgpt-desktop.md`](clients/chatgpt-desktop.md)<br>[`clients/claude-desktop.md`](clients/claude-desktop.md)<br>[`clients/claude-remote-1p.md`](clients/claude-remote-1p.md)<br>[`clients/hermes.md`](clients/hermes.md)<br>[`ops/docs-and-release.md`](ops/docs-and-release.md) |
 | `src/cli/access.ts` | [`api-key-policies.md`](api-key-policies.md) |
 | `src/cli/account-preservation.ts` | [`providers/openai-signed-in-preservation.md`](providers/openai-signed-in-preservation.md) |
+| `src/cli/agy-delegation-env.ts` | [`providers/antigravity-acp.md`](providers/antigravity-acp.md) |
 | `src/cli/agy-task-command.ts` | [`agy-delegation.md`](agy-delegation.md) |
 | `src/cli/alias.ts` | [`routing-policy.md`](routing-policy.md) |
 | `src/cli/codex-cli-update.ts` | [`codex-cli-update.md`](codex-cli-update.md) |
@@ -441,6 +444,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/config/persisted-projections.ts` | [`codex-reserve-capability.md`](codex-reserve-capability.md) |
 | `src/config/reserve-capability.ts` | [`codex-reserve-capability.md`](codex-reserve-capability.md) |
 | `src/config/schema/account-auto-pause.ts` | [`account-auto-pause.md`](account-auto-pause.md) |
+| `src/config/schema/agy-acp-references.ts` | [`providers/antigravity-acp.md`](providers/antigravity-acp.md) |
 | `src/config/schema/compaction-protection.ts` | [`transports/compaction-protection.md`](transports/compaction-protection.md) |
 | `src/config/schema/config-schema.ts` | [`transports/compaction-protection.md`](transports/compaction-protection.md)<br>[`transports/max-output-completion.md`](transports/max-output-completion.md)<br>[`clients/omo-export-dialect.md`](clients/omo-export-dialect.md) |
 | `src/config/schema/leaf-validators.ts` | [`transports/timeouts.md`](transports/timeouts.md)<br>[`data-planes/embeddings.md`](data-planes/embeddings.md)<br>[`providers/hosted-tool-denials.md`](providers/hosted-tool-denials.md)<br>[`api-key-policies.md`](api-key-policies.md)<br>[`pricing.md`](pricing.md)<br>[`clients/omo-export-dialect.md`](clients/omo-export-dialect.md) |
@@ -520,6 +524,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/protocols/forced-tool-choice.ts` | [`data-planes/forced-tool-choice.md`](data-planes/forced-tool-choice.md) |
 | `src/providers/` | [`runtime.md`](runtime.md)<br>[`subagents.md`](subagents.md)<br>[`transports/inventory.md`](transports/inventory.md)<br>[`providers-and-adapters.md`](providers-and-adapters.md)<br>[`providers/anthropic-account-pool.md`](providers/anthropic-account-pool.md)<br>[`providers/xai-grok.md`](providers/xai-grok.md)<br>[`providers/lm-studio-chat.md`](providers/lm-studio-chat.md) |
 | `src/providers/account-pool/` | [`providers/generic-account-pool.md`](providers/generic-account-pool.md) |
+| `src/providers/account-pool/selector.ts` | [`providers/antigravity-acp.md`](providers/antigravity-acp.md) |
 | `src/providers/account-quota-disk.ts` | [`quota-snapshots.md`](quota-snapshots.md) |
 | `src/providers/alibaba-region-startup.ts` | [`api-key-policies.md`](api-key-policies.md) |
 | `src/providers/anthropic-billing-ownership.ts` | [`providers/anthropic-key-billing.md`](providers/anthropic-key-billing.md) |
@@ -547,7 +552,9 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/providers/quota-decision-publication.ts` | [`providers/jev-decision.md`](providers/jev-decision.md) |
 | `src/providers/quota-decision-snapshot.ts` | [`providers/jev-decision.md`](providers/jev-decision.md) |
 | `src/providers/quota-unified/` | [`unified-quota.md`](unified-quota.md) |
+| `src/providers/quota-unified/types.ts` | [`providers/antigravity-acp.md`](providers/antigravity-acp.md) |
 | `src/providers/quota/account-cache.ts` | [`providers/reset-near-weighted.md`](providers/reset-near-weighted.md) |
+| `src/providers/quota/agy-acp.ts` | [`providers/antigravity-acp.md`](providers/antigravity-acp.md) |
 | `src/providers/quota/anthropic-account-quota.ts` | [`providers/anthropic-account-pool.md`](providers/anthropic-account-pool.md) |
 | `src/providers/quota/anthropic-cooldown-recovery-worker.ts` | [`providers/anthropic-account-pool.md`](providers/anthropic-account-pool.md) |
 | `src/providers/quota/dsh-account.ts` | [`providers/dsh-account.md`](providers/dsh-account.md) |
@@ -640,6 +647,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/server/live.ts` | [`providers/codex-installation-identity.md`](providers/codex-installation-identity.md) |
 | `src/server/management/` | [`providers/oauth-code-display-login.md`](providers/oauth-code-display-login.md)<br>[`providers/lm-studio-chat.md`](providers/lm-studio-chat.md)<br>[`clients/export-model-names.md`](clients/export-model-names.md) |
 | `src/server/management/advisor-routes.ts` | [`advisor.md`](advisor.md) |
+| `src/server/management/agy-account-routes.ts` | [`providers/antigravity-acp.md`](providers/antigravity-acp.md) |
 | `src/server/management/anthropic-pool-settings.ts` | [`providers/anthropic-account-pool.md`](providers/anthropic-account-pool.md) |
 | `src/server/management/codex-cli-update-routes.ts` | [`codex-cli-update.md`](codex-cli-update.md) |
 | `src/server/management/codex-role-auto-assign.ts` | [`api-key-policies.md`](api-key-policies.md) |
@@ -657,6 +665,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/server/management/model-routes.ts` | [`pricing.md`](pricing.md) |
 | `src/server/management/model-row-price.ts` | [`pricing.md`](pricing.md) |
 | `src/server/management/orca-routes.ts` | [`clients/orca.md`](clients/orca.md) |
+| `src/server/management/provider-agy-acp-fields.ts` | [`providers/antigravity-acp.md`](providers/antigravity-acp.md) |
 | `src/server/management/provider-credential-release.ts` | [`providers/oauth-credential-siblings.md`](providers/oauth-credential-siblings.md) |
 | `src/server/management/provider-key-routes.ts` | [`api-key-policies.md`](api-key-policies.md) |
 | `src/server/management/provider-overwrite-carry.ts` | [`providers/hosted-tool-denials.md`](providers/hosted-tool-denials.md) |
@@ -692,6 +701,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/server/responses/advisor-question.ts` | [`advisor.md`](advisor.md) |
 | `src/server/responses/advisor-slot.ts` | [`advisor.md`](advisor.md) |
 | `src/server/responses/agent-task-recovery.ts` | [`data-planes/policy-task-recovery.md`](data-planes/policy-task-recovery.md) |
+| `src/server/responses/agy-acp-preflight.ts` | [`providers/antigravity-acp.md`](providers/antigravity-acp.md) |
 | `src/server/responses/anthropic-image-context.ts` | [`providers/anthropic-cache-lifecycle.md`](providers/anthropic-cache-lifecycle.md) |
 | `src/server/responses/anthropic-thinking-recovery.ts` | [`transports/anthropic-thinking-recovery.md`](transports/anthropic-thinking-recovery.md) |
 | `src/server/responses/codex-ws-exchange.ts` | [`transports/upload-reduction.md`](transports/upload-reduction.md) |

@@ -77,7 +77,7 @@ export async function handleResponsesInner(
     });
     if (compactionProtection.refusal) return compactionProtection.refusal;
     const agyAcpRefusal = localAcpPreflightResponse({
-      adapterName: transportState.runTurnAdapter.name, requestHeaders: req.headers,
+      adapterName: transportState.runTurnAdapter.name, provider: requestState.route.provider, requestHeaders: req.headers,
       forwardHeaders: requestState.selectedForwardHeaders, body: requestState.parsed._rawBody, comboAttempt: options.comboAttempt === true,
       internalDecisionCall: options.internalDecisionCall === true, subagentFallback: requestState.subagentFallbackSelected,
       inboundTransport: options.inboundTransport, unattendedHttpTurn: options.agyAcpUnattendedHttpTurn, logCtx,

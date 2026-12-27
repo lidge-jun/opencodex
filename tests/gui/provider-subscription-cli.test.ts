@@ -112,17 +112,17 @@ describe("subscription CLI warning copy", () => {
     }
   });
 
-  test("every Antigravity warning keeps its placeholders and names the opt-in and its agy built-in tool change", () => {
+  test("every Antigravity warning keeps its placeholders and names the opt-out and the disabled agy built-in tools", () => {
     for (const [locale, dict] of Object.entries(DICTS)) {
       const warning = dict["modal.subscriptionCliWarningAgy"];
       expect(warning.match(/\{[^{}]+\}/g)?.sort(), locale).toEqual(["{apiProvider}", "{cmd}"]);
-      expect(warning, locale).toContain("OCX_AGY_ACP_DELEGATION=1");
+      expect(warning, locale).toContain("OCX_AGY_ACP_DELEGATION=0");
       // The built-in tool sentence is the only place the lowercase CLI name appears.
       expect(warning, locale).toMatch(/(?:^|[^A-Za-z])agy(?:[^A-Za-z]|$)/);
     }
-    // English is canonical: it states which tools, which sessions, and that no client tools are needed.
+    // English is canonical: it states which tools, and that no client tools are needed.
     expect(en["modal.subscriptionCliWarningAgy"]).toContain(
-      "disables agy's built-in file, command and subagent tools on new and resumed sessions, even without client tools",
+      "always disables agy's built-in file, command and subagent tools here, even without client tools",
     );
   });
 });

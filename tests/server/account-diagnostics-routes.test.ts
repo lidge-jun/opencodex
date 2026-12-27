@@ -299,7 +299,7 @@ test.skipIf(process.platform === "win32")("local Antigravity accounts register a
   const request = (body?: Record<string, string>, local = true, principal = "gui-session") => {
     const req = new Request(url, body ? { method: "POST", body: JSON.stringify(body) } : {});
     return handleAgyAccounts({ req, url, principal, config: { port: 10100 }, trustedLoopbackIngress: local } as Parameters<typeof handleAgyAccounts>[0],
-      async label => { launch.push(label); }, profiles);
+      async label => { launch.push(label); }, profiles, { deps: { binary: join(home, "no-such-agy") } });
   };
   expect((await request(undefined, false)).status).toBe(403);
   expect((await request({ action: "add", name: "work" }, true, "admin-token")).status).toBe(403);

@@ -285,7 +285,7 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
     { provider: string; addAccount: boolean; accountId?: string } | null
   >(null);
   /** Bumped after OAuth login so ProviderDetails switches to the Accounts tab. */
-  const [accountsFocus, setAccountsFocus] = useState<{ token: number; provider: string | null }>({
+  const [accountsFocus, setAccountsFocus] = useState<{ token: number; provider: string | null; add?: boolean }>({
     token: 0,
     provider: null,
   });
@@ -330,11 +330,11 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
     return () => window.clearTimeout(timer);
   }, [status, statusOk, statusRevision, clearStatus]);
 
-  const revealProviderAccounts = useCallback((provider: string) => {
+  const revealProviderAccounts = useCallback((provider: string, add = false) => {
     setAdding(false);
     setAddIntent(null);
     setWorkspaceSelected(provider);
-    setAccountsFocus(previous => ({ token: previous.token + 1, provider }));
+    setAccountsFocus(previous => ({ token: previous.token + 1, provider, add }));
   }, []);
   // Providers hash sync is owned by App (passive replaceHash / deliberate navigateHash).
   // The one query it keeps here, `#providers?provider=<name>`, opens that provider's settings;
@@ -623,6 +623,11 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
       setCodexLoginOpen(true);
       return;
     }
+    // The Antigravity CLI owns its login: its Accounts tab asks for a label and opens the sign-in.
+    if (config.providers[provider]?.adapter === "agy-acp") {
+      revealProviderAccounts(provider, true);
+      return;
+    }
     // API-key rows have no OAuth login path (catalog hides the button).
     if (config.providers[provider]?.authMode === "oauth" || oauthProviders.includes(provider)) {
       if (provider === "kiro") {
@@ -743,6 +748,7 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
             accountLoadState={accountLoadStates[item.name] ?? (item.authMode === "oauth" ? "idle" : "ready")}
             accountsFocusToken={accountsFocus.token}
             accountsFocusProvider={accountsFocus.provider}
+            accountsFocusAdd={accountsFocus.add === true}
             settingsFocusToken={settingsFocus.token}
             settingsFocusProvider={settingsFocus.provider}
             settingsFocusField={settingsFocus.field}

@@ -25,6 +25,7 @@ import type { CatalogPreset } from "../provider-catalog/provider-presets";
 import { authModeLabel } from "./ProviderRail";
 import { ProviderProtocolPanel } from "./ProviderProtocolPanel";
 import { ProviderKeyPacing, type KeyPacingDraft, type KeyPacingStatus } from "./ProviderKeyPacing";
+import AgyProviderSettings from "./AgyProviderSettings";
 import type { ProviderDraftStore } from "../../provider-workspace/target-drafts";
 import type { WorkspaceItem, ProviderUpdateCallback, ProviderUpdatePatch } from "./types";
 
@@ -67,7 +68,7 @@ function pacingSignature(value: WorkspaceItem["requestPacing"] | undefined): str
 }
 
 export default function ProviderSettings({
-  item, availableModels = EMPTY_MODELS, apiBase, onUpdateProvider, onDirtyChange, onRegisterSave,
+  item, availableModels = EMPTY_MODELS, apiBase, targetKey, onUpdateProvider, onDirtyChange, onRegisterSave,
 }: {
   item: WorkspaceItem;
   availableModels?: string[];
@@ -539,6 +540,10 @@ export default function ProviderSettings({
           <span className="muted text-label" style={{ display: "block", marginTop: 2 }}>{t("pws.liveModelsDesc")}</span>
         </span>
       </label>
+      {apiBase !== undefined && item.adapter === "agy-acp" && (
+        <AgyProviderSettings key={JSON.stringify(["agy-settings", targetKey, apiBase, item.name])} item={item}
+          apiBase={apiBase} targetKey={targetKey} onUpdateProvider={onUpdateProvider} />
+      )}
       <section className="pwi-pacing-card" aria-labelledby="pwi-pacing-title">
         <div className="pwi-pacing-head">
           <div><h3 id="pwi-pacing-title">{t("pws.pacingTitle")}</h3><p>{t("pws.pacingDesc")}</p></div>

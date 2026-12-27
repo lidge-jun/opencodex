@@ -1570,7 +1570,7 @@ async function handleResponsesCompactInTurn(
   if (agyAcpUnattendedHttpTurn && !route.combo && route.routeKind !== "policy"
     && (route.provider.adapter === "agy-acp" || route.provider.adapter === "vibe-acp")) {
     const refusal = localAcpPreflightResponse({
-      adapterName: route.provider.adapter, requestHeaders: req.headers, forwardHeaders: req.headers,
+      adapterName: route.provider.adapter, provider: route.provider, requestHeaders: req.headers, forwardHeaders: req.headers,
       body: raw, unattendedHttpTurn: true, comboAttempt: false, internalDecisionCall: false, subagentFallback: false, logCtx,
     });
     if (refusal) return refusal;
