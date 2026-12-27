@@ -348,7 +348,8 @@ function HardLockSetting({ apiBase, targetKey, onSaved }: Props) {
       </div>
       {snapshot && <MainHardLockThresholds apiBase={apiBase} targetKey={targetKey} thresholds={thresholds} issues={snapshot.mainAccountHardLock.configIssues ?? []} onSaved={async () => { await load(); return mountedRef.current && await onSaved(); }} />}
       <div className="codex-main-hard-lock-fallback" role="group" aria-label={t("codexAuth.mainHardLockFallbackTitle")}
-        onFocusCapture={ensureModelsLoaded} onPointerDownCapture={ensureModelsLoaded} onClickCapture={ensureModelsLoaded}
+        onFocusCapture={ensureModelsLoaded} onPointerDownCapture={ensureModelsLoaded}
+        onClickCapture={ensureModelsLoaded} onKeyDownCapture={ensureModelsLoaded}
         style={{ flexBasis: "100%" }}>
         <div className="spread" style={{ alignItems: "center" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>

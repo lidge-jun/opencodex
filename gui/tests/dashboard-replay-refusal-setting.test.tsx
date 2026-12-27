@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Window } from "happy-dom";
-import { act } from "react";
+import { act, useLayoutEffect } from "react";
 import { LanguageProvider } from "../src/i18n/provider";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import { useDashboardData } from "../src/pages/use-dashboard-data";
@@ -81,8 +81,9 @@ async function withDashboard(
   const root = createRoot(host);
   let data: Dashboard;
   function Probe() {
-    data = useDashboardData("/settings-fixture");
-    return surface === "classic" ? <DashboardSidecarPanels d={data} /> : <DashboardCodexSection d={data} />;
+    const current = useDashboardData("/settings-fixture");
+    useLayoutEffect(() => { data = current; });
+    return surface === "classic" ? <DashboardSidecarPanels d={current} /> : <DashboardCodexSection d={current} />;
   }
   try {
     await act(async () => root.render(<LanguageProvider><Probe /></LanguageProvider>));
