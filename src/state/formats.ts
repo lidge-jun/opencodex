@@ -168,7 +168,7 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   coordination("anthropic-reset-grant-lock", "*-reset-grant-ledger.json.lock.sqlite", "src/providers/anthropic-reset-grant-ledger.ts"),
   authoritative("grok-reset-coupon-ledger", "grok-reset-coupon-ledger.json", "src/grok/reset-coupon-ledger.ts", { format: 2 }),
   authoritative("claude-usage-admission", "claude-usage-admission.json", "src/providers/claude-cli-usage-state.ts"),
-  authoritative("claude-cli-profile-quotas", "claude-cli-profile-quotas.json", "src/providers/claude-cli-usage-state.ts", { format: 2 }),
+  authoritative("claude-cli-profile-quotas", "claude-cli-profile-quotas.json", "src/providers/claude-cli-usage-state.ts"),
   derived("jev-quota-pacing-history", "jev-quota-pacing-history.json", "src/combos/jev-quota-pacing-history.ts"),
   derived("combo-cooldowns", "combo-cooldowns.json", "src/combos/cooldown-store.ts"),
 

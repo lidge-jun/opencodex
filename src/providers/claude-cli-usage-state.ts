@@ -221,7 +221,7 @@ function writeProfileQuotaMapToDisk(path: string, profiles: Record<string, Claud
     if (existing?.isSymbolicLink()) return;
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     const temp = `${path}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-    writeFileSync(temp, JSON.stringify({ version: 2, profiles }, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+    writeFileSync(temp, JSON.stringify({ version: 1, profiles }, null, 2) + "\n", { mode: 0o600, flag: "wx" });
     try {
       renameSync(temp, path);
     } catch {
