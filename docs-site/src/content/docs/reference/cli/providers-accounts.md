@@ -1346,7 +1346,7 @@ instead (exit 0), matching the dashboard's quota bars.
 
 Shows the same `ocx.unified-quotas/1` snapshot and table as `ocx quota`. Use `ocx account quota openai`
 for Codex or omit the provider to see all readings. This replaces the old Codex-only `quotas` map.
-The default read is passive. **Refresh updates provider reports globally**, even when the provider argument
+The default read is passive. The CLI checks a named provider against the running proxy before refreshing. Unknown or disabled names exit 2. **Refresh updates provider reports globally**, even when the provider argument
 filters the output. A Remote Link Child can read its Home's snapshot but cannot request a refresh.
 
 ### `ocx account diagnostics <provider> [--json]`

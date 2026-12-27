@@ -3,7 +3,7 @@ import type { UnifiedQuotaSnapshot } from "../providers/quota-unified/unified-pr
 import { findLiveProxy } from "../server/proxy-liveness";
 import { readLinkChildContext } from "./link-child";
 import { quotaLines } from "./quota-table";
-import { CliUsageError, printData, rejectArgs, runCliAction, runtimeRequest, takeFlag, takeOption, type RuntimeApiDeps } from "./runtime-api";
+import { CliUsageError, printData, rejectArgs, runCliAction, runtimeBaseUrl, runtimeRequest, takeFlag, takeOption, type RuntimeApiDeps } from "./runtime-api";
 
 export const QUOTA_USAGE = "Usage: ocx quota [--provider <id>] [--refresh] [--json]";
 
@@ -20,21 +20,36 @@ export async function handleQuotaCommand(argv: string[], deps: RuntimeApiDeps = 
   });
 }
 
-export async function showQuota(provider: string | undefined, refresh: boolean, wantsJson: boolean, deps: RuntimeApiDeps): Promise<void> {
+export async function showQuota(provider: string | undefined, refresh: boolean, wantsJson: boolean, deps: RuntimeApiDeps,
+  requireConfiguredProvider = false): Promise<void> {
   const query = new URLSearchParams();
   if (provider) query.set("provider", provider);
   if (refresh) query.set("refresh", "1");
   const suffix = query.size > 0 ? `?${query}` : "";
   // A client-role listener has no management API, so an answer then came from the Home over the link.
   let fromHome = false;
+  let discovery: ReturnType<typeof findLiveProxy> | undefined;
   const observed: RuntimeApiDeps = {
     ...deps,
     findLiveProxy: async io => {
-      const live = await (deps.findLiveProxy ?? findLiveProxy)(io);
+      discovery ??= (deps.findLiveProxy ?? findLiveProxy)(io);
+      const live = await discovery;
       fromHome = live?.role === "client";
       return live;
     },
   };
+  if (provider && requireConfiguredProvider) {
+    // A miss and a configured provider without readings both yield an empty snapshot.
+    // Refuse a Child refresh before any relay call and pin both reads to one discovery.
+    if (refresh) await runtimeBaseUrl(observed);
+    const roster = await runtimeRequest<unknown>("/api/providers", { redirect: "error" }, observed);
+    if (!Array.isArray(roster) || roster.some(row => !row || typeof row.name !== "string" || !row.name)) {
+      throw new Error("Invalid provider roster");
+    }
+    if (!roster.some(row => row.name === provider && row.disabled !== true)) {
+      throw new CliUsageError("Unknown or disabled quota provider.", "Usage: ocx account quota [provider] [--refresh] [--json]");
+    }
+  }
   const snapshot = await runtimeRequest<UnifiedQuotaSnapshot>(`/api/unified-quotas${suffix}`, { redirect: "error" }, observed);
   if (snapshot?.schema !== "ocx.unified-quotas/1" || !Array.isArray(snapshot.providers)
     || !Array.isArray(snapshot.passiveKeyLimits) || (provider && (snapshot.providers.some(row => row.provider !== provider)

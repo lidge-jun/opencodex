@@ -218,6 +218,16 @@ export function projectStoredOAuthAccountHealth(
   now = Date.now(),
   opts: { observeOnly?: boolean } = {},
 ): OAuthAccountHealth {
+  return projectStoredOAuthAccountStatus(provider, account, now, opts).health;
+}
+
+/** A credential failure can take precedence in the health label without ending a circuit hold. */
+export function projectStoredOAuthAccountStatus(
+  provider: string,
+  account: ProviderAccount,
+  now = Date.now(),
+  opts: { observeOnly?: boolean } = {},
+): { health: OAuthAccountHealth; circuitState: "open" | "half-open" | "closed" } {
   const anthropicSnap = isAnthropicInstanceId(provider)
     ? anthropicRoutingFor(provider).getAnthropicAccountHealthSnapshot(account.id, now)
     : null;
@@ -227,12 +237,15 @@ export function projectStoredOAuthAccountHealth(
       : genericAccountEffectiveCooldownSnapshot(provider, account.id, now))
     : null;
   const needsReauth = accountNeedsReauthForStatus(provider, account, now);
-  return projectOAuthAccountHealth({
+  const cooldownUntilMs = anthropicSnap?.cooldownUntil ?? genericSnap?.cooldownUntil;
+  const circuitState = typeof cooldownUntilMs === "number" && Number.isFinite(cooldownUntilMs) && cooldownUntilMs > now
+    ? (genericSnap?.scope === "family" ? "half-open" : "open") : "closed";
+  const health = projectOAuthAccountHealth({
     needsReauth,
     reauthReason: needsReauth
       ? (account.needsReauthCause === "tos_violation" ? "tos_violation" : account.needsReauthReason ?? "refresh_failed")
       : undefined,
-    cooldownUntilMs: anthropicSnap?.cooldownUntil ?? genericSnap?.cooldownUntil,
+    cooldownUntilMs,
     // Same mapping as the Codex pool's `cooldownReasonFromSource`: only a Retry-After is
     // request-rate throttling. A reset-derived cooldown means a usage window is spent, which
     // is quota, and reporting it as a rate limit would tell the operator to retry shortly.
@@ -245,6 +258,7 @@ export function projectStoredOAuthAccountHealth(
     warningReason: detectOAuthWarning(provider, account, opts.observeOnly === true, now),
     now,
   });
+  return { health, circuitState };
 }
 
 export function projectCodexAccountHealth(input: {

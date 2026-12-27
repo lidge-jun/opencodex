@@ -82,11 +82,11 @@ export const ACCOUNT_PROFILE_CAPABILITIES: readonly Capability[] = [
   {
     command: ["account", "quota"],
     summary: "Show unified quota readings for all providers or one provider.",
-    routes: [{ method: "GET", path: "/api/unified-quotas" }], mutates: false, json: "payload",
+    routes: [{ method: "GET", path: "/api/providers" }, { method: "GET", path: "/api/unified-quotas" }], mutates: false, json: "payload",
     flags: [{ name: "--refresh", value: "boolean", summary: "Refresh provider reports globally before filtering the output." },
       { name: "--json", value: "boolean", summary: "Emit the ocx.unified-quotas/1 snapshot." }],
     usage: "ocx account quota [provider] [--refresh] [--json]",
-    details: ["Passive by default. A Remote Link Child reads from Home and refuses refresh."],
+    details: ["Passive by default. A named provider must be configured and enabled. A Remote Link Child reads from Home and refuses refresh."],
   },
   {
     command: ["account", "diagnostics"],

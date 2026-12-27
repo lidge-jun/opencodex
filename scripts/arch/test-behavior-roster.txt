@@ -25075,6 +25075,7 @@
 1	circuit state derivation and aggregation classify closed, half-open, and open accurately
 1	family-scoped Antigravity cooldown surfaces as half-open circuitState and is lifted by clear-cooldown
 1	pool.kernel defaults to active so generic OAuth round-robin and sticky-cache run without opt-in flag
+2	reauth does not hide a %s circuit hold
 1	rejects single-account ACP, subscription-CLI, keyless keyOptional, and loopback local providers from api-key pools
 # Unix overlay PATH activation
 1	a different marker-bearing shim ahead does not activate this tracked overlay
@@ -47004,6 +47005,7 @@
 1	defaults to passive and refresh filters the unified output by provider
 1	prints one row per stored reading, escaped, from one GET
 1	rejects an unrelated or malformed snapshot
+2	unknown provider never requests a quota report (refresh=%s)
 # ocx account reset-affinity
 2	%s requires no roster or local config
 6	HTTP %s without matching durable confirmation fails (%#)

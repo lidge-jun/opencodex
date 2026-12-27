@@ -488,7 +488,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     const {
       oauthAccountHealthFields,
       projectOAuthAccountHealth,
-      projectStoredOAuthAccountHealth,
+      projectStoredOAuthAccountStatus,
     } = await import("../../oauth/health");
     const projectAccounts = () => {
       const set = getAccountSet(provider);
@@ -498,21 +498,17 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
         ...(provider === "anthropic2" ? { provider } : {}), activeAccountId: current.activeAccountId ?? null,
         accounts: (current.accounts ?? []).map(({ organizationName, ...summary }) => {
           const full = set?.accounts.find(account => account.id === summary.id);
-          const health = full
-            ? projectStoredOAuthAccountHealth(provider, full)
-            : projectOAuthAccountHealth({
-              needsReauth: summary.needsReauth === true,
-              reauthReason: summary.needsReauth === true ? "refresh_failed" : undefined,
-            });
+          const status = full ? projectStoredOAuthAccountStatus(provider, full) : undefined;
+          const health = status?.health ?? projectOAuthAccountHealth({
+            needsReauth: summary.needsReauth === true,
+            reauthReason: summary.needsReauth === true ? "refresh_failed" : undefined,
+          });
           const maskedLabel = maskedAccountLabel(full?.credential.email);
           // `maskedLabel` stays masked for tray surfaces; `accountLabel` follows privacy.maskEmails.
           const accountLabel = accountDisplayLabel(full?.credential.email, maskEmails);
-          const circuitState = health.status === "cooldown"
-            ? (health.scope === "family" ? "half-open" as const : "open" as const)
-            : "closed" as const;
           return { ...summary, ...(maskedLabel ? { maskedLabel } : {}), ...(accountLabel ? { accountLabel } : {}),
             ...(showOrganizationName && organizationName ? { organizationName } : {}),
-            ...oauthAccountHealthFields(provider, summary.id, health), circuitState, quotaMode,
+            ...oauthAccountHealthFields(provider, summary.id, health), circuitState: status?.circuitState, quotaMode,
             ...(supportsPause ? { paused: full?.paused === true, ...(full?.pauseDetails ? { pauseDetails: full.pauseDetails,
               ...(full.pauseEvidence ? { pauseEvidence: full.pauseEvidence } : {}) } : {}) } : {}),
             ...(isAnthropicOAuthInstance(provider) && supportsPause ? { autoSwitchThresholdOverride: full?.autoSwitchThresholdOverride ?? null,

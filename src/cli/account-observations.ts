@@ -28,7 +28,7 @@ export function cmdAccountObservation(command: "quota" | "diagnostics" | "low-qu
           ? "Usage: ocx account quota [provider] [--refresh] [--json]" : "Usage: ocx account diagnostics <provider> [--json]");
       }
       if (command === "diagnostics") return (await import("./inspect-accounts")).showAccountDiagnostics(provider!, json, deps);
-      return (await import("./quota")).showQuota(provider, refresh, json, deps);
+      return (await import("./quota")).showQuota(provider, refresh, json, deps, true);
     }
     const limit = takeOptionWithSyntax(rest, "--limit")?.value;
     if (rest.length || (limit !== undefined && (!/^\d+$/.test(limit) || !Number.isSafeInteger(Number(limit))))) {

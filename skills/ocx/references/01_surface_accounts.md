@@ -202,6 +202,7 @@ State-changing: no. JSON mode: `payload`.
 
 | Method | Route |
 |---|---|
+| GET | `/api/providers` |
 | GET | `/api/unified-quotas` |
 
 | Flag | Value | Meaning |
@@ -209,7 +210,7 @@ State-changing: no. JSON mode: `payload`.
 | `--refresh` | boolean | Refresh provider reports globally before filtering the output. |
 | `--json` | boolean | Emit the ocx.unified-quotas/1 snapshot. |
 
-- Passive by default. A Remote Link Child reads from Home and refuses refresh.
+- Passive by default. A named provider must be configured and enabled. A Remote Link Child reads from Home and refuses refresh.
 
 ### `ocx account diagnostics`
 

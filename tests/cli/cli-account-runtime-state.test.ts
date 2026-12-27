@@ -40,18 +40,28 @@ function runtime(reply: (key: string, body: unknown) => { status?: number; json:
 describe("ocx account quota", () => {
   const snapshot = { schema: "ocx.unified-quotas/1", generatedAt: 1_800_000_000_000, providers: [], passiveKeyLimits: [] };
   test("defaults to passive and refresh filters the unified output by provider", async () => {
-    const f = runtime(() => ({ json: snapshot }));
+    const f = runtime(key => ({ json: key === "GET /api/providers" ? [{ name: "anthropic" }] : snapshot }));
     expect(await cmdAccount(["quota"], f.deps)).toBe(0);
     expect(printed()).toContain("No quota readings");
     stdout.mockClear();
     expect(await cmdAccount(["quota", "anthropic", "--refresh", "--json"], f.deps)).toBe(0);
-    expect(f.calls.map(c => c.key)).toEqual(["GET /api/unified-quotas", "GET /api/unified-quotas?provider=anthropic&refresh=1"]);
+    expect(f.calls.map(c => c.key)).toEqual(["GET /api/unified-quotas", "GET /api/providers", "GET /api/unified-quotas?provider=anthropic&refresh=1"]);
     expect(JSON.parse(printed())).toEqual(snapshot);
   });
+  test.each([true, false])("unknown provider never requests a quota report (refresh=%s)", async refresh => {
+    const f = runtime(() => ({ json: [{ name: "openai" }] }));
+    expect(await cmdAccount(["quota", "typo", ...(refresh ? ["--refresh"] : []), "--json"], f.deps)).toBe(2);
+    expect(f.calls).toEqual([{ key: "GET /api/providers" }]);
+    expect(JSON.parse(printed())).toMatchObject({ ok: false, reason: "invalid_arguments" });
+    stdout.mockClear();
+    expect(await cmdAccount(["quota", "openai", "--refresh", "--json"], runtime(() => ({ json: [{}] })).deps)).toBe(1);
+    expect(JSON.parse(printed())).toMatchObject({ ok: false, reason: "unconfirmed" });
+  });
+
   test("rejects an unrelated or malformed snapshot", async () => {
     for (const json of [{}, { ...snapshot, providers: [{ provider: "other" }] }]) {
       stdout.mockClear();
-      expect(await cmdAccount(["quota", "openai", "--json"], runtime(() => ({ json })).deps)).toBe(1);
+      expect(await cmdAccount(["quota", "openai", "--json"], runtime(key => ({ json: key === "GET /api/providers" ? [{ name: "openai" }] : json })).deps)).toBe(1);
       expect(JSON.parse(printed())).toMatchObject({ ok: false, status: null });
     }
   });
