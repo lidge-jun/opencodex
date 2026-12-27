@@ -1,6 +1,6 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createTemporaryFolder } from "./guards";
 import { allocateLoopbackPort } from "./loopback";
 import { runProbe } from "./run-probe";
 
@@ -68,7 +68,7 @@ export function customCaProblem(without: string, withAuthority: string): string 
 /** Rejects when a probe could not be run or stopped. That says nothing about certificates, and a process may be left. */
 async function probeCustomCa(): Promise<CustomCaReport> {
   const report = (reason: string | null): CustomCaReport => ({ available: reason === null, variable: "NODE_EXTRA_CA_CERTS", reason });
-  const folder = mkdtempSync(join(tmpdir(), "ocx-e2e-ca-"));
+  const folder = createTemporaryFolder("ocx-e2e-ca");
   try {
     try {
       createCertificates(folder);

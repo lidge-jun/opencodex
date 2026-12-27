@@ -1,5 +1,5 @@
 import { lstatSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, type Stats, symlinkSync } from "node:fs";
-import { tmpdir, userInfo } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 
 /** The port of the user's own OpenCodex. The harness must neither listen on it nor connect to it. */
@@ -80,10 +80,15 @@ function trimmedSpellings(value: string): string[] {
   return [value, value.trim(), value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "")].filter((text) => text !== "");
 }
 
-/** The state folders of the user who runs the harness, in every spelling that a program may read them in. */
+/**
+ * The usual state folders of the user who runs the harness. This list cannot be complete, because settings can
+ * put state anywhere. It keeps the harness from creating its folders in there. That no process gets a folder of
+ * the user is up to assertTemporaryHomes(), which accepts only folders that this run created.
+ * Each folder is listed in every spelling that a program may read it in.
+ */
 function liveStateFolders(): string[] {
-  // HOME can be redirected, so the account's own home counts too.
-  const homes = trimmedSpellings(process.env.HOME ?? "");
+  // HOME can be redirected, so the account's own home counts too. homedir() is the HOME that Bun found at its start.
+  const homes = [...trimmedSpellings(process.env.HOME ?? ""), homedir()];
   try {
     homes.push(userInfo().homedir);
   } catch {
@@ -149,10 +154,20 @@ export interface IsolatedHomes {
   bin: string;
 }
 
-export function createIsolatedHomes(label: string, parent: string = tmpdir()): IsolatedHomes {
+/** Every folder that createTemporaryFolder() made. They were empty and new, so none can hold the user's state. */
+const createdFolders = new Set<string>();
+
+/** Creates a new folder and returns its path without links. */
+export function createTemporaryFolder(label: string, parent: string = tmpdir()): string {
   // Checked before anything is written.
   assertTemporaryHome(join(parent, label));
-  const root = realpathSync.native(mkdtempSync(join(parent, label + "-")));
+  const folder = realpathSync.native(mkdtempSync(join(parent, label + "-")));
+  createdFolders.add(folder);
+  return folder;
+}
+
+export function createIsolatedHomes(label: string, parent?: string): IsolatedHomes {
+  const root = createTemporaryFolder(label, parent);
   const homes: IsolatedHomes = {
     root,
     home: join(root, "home"),
@@ -192,9 +207,12 @@ export function buildIsolatedEnv(homes: IsolatedHomes, extra: Record<string, str
   return { ...base, ...extra };
 }
 
-/** The last check before a process starts. Returns the folders with the paths that were checked. */
+/**
+ * The last check before a process starts: the root is a folder that this run created, and the others are inside
+ * it. Returns the folders with the paths that were checked.
+ */
 export function assertTemporaryHomes(homes: IsolatedHomes): IsolatedHomes {
-  return {
+  const checked: IsolatedHomes = {
     root: assertTemporaryHome(homes.root),
     home: assertTemporaryHome(homes.home),
     ocxHome: assertTemporaryHome(homes.ocxHome),
@@ -202,4 +220,8 @@ export function assertTemporaryHomes(homes: IsolatedHomes): IsolatedHomes {
     tmp: assertTemporaryHome(homes.tmp),
     bin: assertTemporaryHome(homes.bin),
   };
+  const { root, ...inside } = checked;
+  const foreign = createdFolders.has(root) ? Object.values(inside).find((folder) => !isInside(root, folder)) : root;
+  if (foreign !== undefined) throw new Error("Refusing " + foreign + " as an engine home: this run did not create it");
+  return checked;
 }

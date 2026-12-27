@@ -262,11 +262,11 @@ describe.skipIf(!POSIX)("the user's own OpenCodex", () => {
     });
 
     test("is started with the path that was checked", async () => {
-      const folder = layout("checked");
-      await withEnv({ HOME: join(folder, "user") }, async () => {
-        expect(await writeInto({ ocxHome: folder + "/safe/link/../written" })).toBe(join(folder, "live", "written"));
-        expect(await failureOf(writeInto({ ocxHome: "relative" }))).toContain("not an absolute path");
-      });
+      const homes = createIsolatedHomes("ocx-parity-homes", scratch);
+      mkdirSync(join(homes.root, "deep", "child"), { recursive: true });
+      symlinkSync(join(homes.root, "deep", "child"), join(homes.root, "link"));
+      expect(await writeInto({ ...homes, ocxHome: homes.root + "/link/../written" })).toBe(join(homes.root, "deep", "written"));
+      expect(await failureOf(writeInto({ ocxHome: "relative" }))).toContain("not an absolute path");
     });
 
     test("is refused when a link of the user leads to it, even if it does not exist yet", async () => {
@@ -280,6 +280,34 @@ describe.skipIf(!POSIX)("the user's own OpenCodex", () => {
       symlinkSync("user/.opencodex", join(folder, "chain"));
       await withEnv({ HOME: join(folder, "safe"), OPENCODEX_HOME: join(folder, "chain") }, () => refused(join(folder, "missing")));
       expect(existsSync(join(folder, "missing"))).toBe(false);
+    });
+
+    test("is refused when this run did not create it", async () => {
+      const folder = layout("foreign");
+      const foreign = "this run did not create it";
+      // Nothing says that these belong to the user, and nothing says that they do not.
+      for (const field of FIELDS) expect(await failureOf(writeInto({ [field]: join(folder, "live") })), field).toContain(foreign);
+      const homes = createIsolatedHomes("ocx-parity-homes", scratch);
+      const other = createIsolatedHomes("ocx-parity-homes", scratch);
+      expect(await failureOf(writeInto({ ...homes, ocxHome: other.ocxHome }))).toContain(foreign);
+      symlinkSync(join(folder, "live"), join(homes.root, "way-out"));
+      expect(await failureOf(writeInto({ ...homes, ocxHome: join(homes.root, "way-out", "run") }))).toContain(foreign);
+      expect(readdirSync(join(folder, "live"))).toEqual(["child"]);
+    });
+
+    test("is not created inside the user's state", () => {
+      const folder = layout("parent");
+      const program = writeProgram([
+        "import { createTemporaryFolder } from " + JSON.stringify(repoPath("native/ocx-e2e/drive/guards.ts")) + ";",
+        // Bun keeps the home folder that it found at its start.
+        "process.env.HOME = " + JSON.stringify(join(folder, "safe")) + ";",
+        "process.env.TMPDIR = " + JSON.stringify(folder) + ";",
+        "try { console.log(createTemporaryFolder('created', " + JSON.stringify(join(folder, "live", ".opencodex")) + ")); } catch (error) { console.log(error.message); }",
+      ].join("\n"));
+      mkdirSync(join(folder, "live", ".opencodex"));
+      const result = Bun.spawnSync([process.execPath, program], { env: { ...process.env, HOME: join(folder, "live") } });
+      expect(result.stdout.toString()).toContain("overlaps the user's own state");
+      expect(readdirSync(join(folder, "live", ".opencodex"))).toEqual([]);
     });
 
     test("is refused when the user's state cannot be located", async () => {

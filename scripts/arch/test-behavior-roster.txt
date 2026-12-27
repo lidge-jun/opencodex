@@ -62333,10 +62333,12 @@
 1	port 10100 is refused before anything is created
 1	the user's own homes are refused, also through a link
 # the user's own OpenCodex > a home behind a link
+1	is not created inside the user's state
 1	is refused when '..' after the link leads into the user's state
 1	is refused when a link of the user leads to it, even if it does not exist yet
 1	is refused when it ends in a space that the engine would cut off
 1	is refused when the user's state cannot be located
+1	is refused when this run did not create it
 1	is started with the path that was checked
 # the version on record is cleared before a check or an update
 1	a check clears it before it asks, and asks nothing when that fails

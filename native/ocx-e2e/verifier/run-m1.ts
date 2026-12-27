@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { basename, dirname, join, posix, relative, resolve } from "node:path";
 import { checkCustomCa, type CustomCaReport } from "../drive/custom-ca";
+import { createTemporaryFolder } from "../drive/guards";
 import { errorText, stopAfter, TeardownError } from "../drive/launch";
 import { isInNamespace } from "../drive/loopback";
 import { checkEgress, requireNamespace } from "../drive/network";
@@ -584,7 +584,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
   let stagedRustBin: string | null = null;
   let rustBinSha256: string | null = null;
   if (needsRust && resolvedRust) {
-    stagedRustDir = mkdtempSync(join(tmpdir(), "ocx-e2e-rust-bin-"));
+    stagedRustDir = createTemporaryFolder("ocx-e2e-rust-bin");
     stagedRustBin = join(stagedRustDir, basename(resolvedRust));
     copyFileSync(resolvedRust, stagedRustBin);
     chmodSync(stagedRustBin, 0o755);
