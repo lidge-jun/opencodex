@@ -18,6 +18,10 @@ function assertTrackedFile(root, name) {
   const listed = execFileSync('git', ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', name], {cwd: root, encoding: 'utf8'}).split('\0').filter(Boolean);
   if (listed.length !== 1 || !/^100(?:644|755) [0-9a-f]{40} 0\t/.test(listed[0]) || !listed[0].endsWith(`\t${name}`)) throw new Error(`not a tracked regular file: ${name}`);
 }
+// checkPolicyFiles needs an entry of each kind. An empty one limits the check to the given kind.
+function checkKind(policies, kind, root) {
+  checkPolicyFiles([...policies.filter(policy => policy.kind === kind), {kind: kind === 'ci' ? 'service' : 'ci', files: {}}], root);
+}
 function appendPolicy(text, root, [kind, ...changes]) {
   checkPolicyText(text);
   const policies = JSON.parse(text);
@@ -46,9 +50,15 @@ function appendPolicy(text, root, [kind, ...changes]) {
   if (!pins.length && !fields.length) throw new Error('nothing changed since the newest entry');
   const next = serializePolicies([...policies, entry]);
   checkPolicyText(next);
+  checkKind([...policies, entry], kind, root);
+  // The first entry whose pins all match a commit is the one that is used. Refusing here would
+  // block a revert, which needs a new newest entry although an older one matches the commit too.
+  const used = policies.findIndex(policy => policy.kind === kind && Object.entries(policy.files).every(([name, digest]) => files[name] === digest));
+  const unused = used < 0 ? [] : Object.keys(files).filter(name => !Object.hasOwn(policies[used].files, name));
   // The script cannot tell which jobs a workflow has, so it says what the entry will require.
   const stated = Object.entries(shape).map(([field, value]) => `${field} ${value}`).join(', ');
   return {text: next, policies: [...policies, entry], report: [
+    ...unused.map(name => `WARNING: ${name} is not checked for this commit, because entry ${used + 1} matches it without that pin`),
     ...(stated ? [`Required job shape: ${stated}`] : []),
     ...(kind === 'ci' && !fields.length && pins.includes('.github/workflows/ci.yml')
       ? ['WARNING: ci.yml changed and the job shape did not. If a job or shard was added or removed, state it, for example with jobSet=2'] : []),
@@ -63,7 +73,10 @@ if (require.main === module) {
     const result = appendPolicy(readFileSync(file, 'utf8'), root, process.argv.slice(2));
     writeFileSync(file, result.text);
     process.stdout.write(`${result.report.join('\n')}\nAppended entry ${result.policies.length}.\n`);
-    checkPolicyFiles(result.policies, root);
+    // Both kinds pin the setup action, so one change can need two entries.
+    const other = process.argv[2] === 'ci' ? 'service' : 'ci';
+    try { checkKind(result.policies, other, root); }
+    catch (error) { process.stdout.write(`The newest ${other} entry is out of date too (${error.message}). Run this command again with ${other}.\n`); }
   } catch (error) {
     process.stderr.write(`append evidence policy: ${error.message}\n`);
     process.exitCode = 1;

@@ -15,6 +15,9 @@ import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
 
 const SCRIPT = repoPath("scripts", "ci", "windows-test-set.ts");
 const plain = 'import { test } from "bun:test"; test("x", () => {});';
+/** Whether a condition starts by selecting Windows. It does not use the rules, so it notices one that stopped matching. */
+const selectsWindows = (source: string): boolean =>
+  /\.(?:(?:runIf|if)\(\s*process\.platform\s*===?\s*["']win32["']|skipIf\(\s*process\.platform\s*!==?\s*["']win32["'])/.test(source);
 const allTests = (): string[] => readdirSync(repoPath("tests"), { recursive: true, encoding: "utf8" })
   .map(path => "tests/" + path.replaceAll("\\", "/")).filter(path => /\.test\.tsx?$/.test(path));
 
@@ -72,9 +75,14 @@ describe("the set of this repository", () => {
   }, SPAWN_BUDGET_MS);
 
   test("keeps every test that selects Windows, and tests from every listed folder", () => {
-    // Nothing else would run these. The scan does not use the rules, so it notices one that stopped matching.
-    const selectsWindows = /\b(?:runIf\(\s*process\.platform === "win32"|skipIf\(\s*process\.platform !== "win32")/;
-    const selected = [...sources].filter(([, source]) => selectsWindows.test(source)).map(([path]) => path);
+    // Nothing else would run these.
+    for (const source of ['test.if(process.platform === "win32")', "describe.runIf(process.platform == 'win32' && ready)", 'test.skipIf( process.platform!=="win32")']) {
+      expect(source + ":" + selectsWindows(source)).toBe(source + ":true");
+    }
+    for (const source of ['test.if(process.platform !== "win32")', 'test.skipIf(process.platform === "win32")', 'if (process.platform === "win32") run();']) {
+      expect(source + ":" + selectsWindows(source)).toBe(source + ":false");
+    }
+    const selected = [...sources].filter(([, source]) => selectsWindows(source)).map(([path]) => path);
     expect(selected).not.toEqual([]);
     expect(selected.filter(path => !set.has(path))).toEqual([]);
     // The tray tests are in tests/windows, so that folder may be empty.
