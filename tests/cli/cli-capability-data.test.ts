@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import * as facade from "../../src/cli/capabilities";
 import * as base from "../../src/cli/capabilities-base";
+import { ACCOUNT_PROFILE_CAPABILITIES } from "../../src/cli/capabilities-account-profiles";
+import { SETTINGS_CAPABILITIES } from "../../src/cli/capabilities-settings";
 import { PROVIDER_MODEL_CAPABILITIES } from "../../src/cli/capabilities-provider-models";
 import { ACCOUNT_CAPABILITIES } from "../../src/cli/capabilities-accounts";
 import { AGENT_ROUTING_CAPABILITIES } from "../../src/cli/capabilities-agents-routing";
@@ -311,6 +313,8 @@ describe("capability facade and optional usage consumers", () => {
     base.CAPABILITIES.forEach((row, index) => expect(facade.CAPABILITIES[index]).toBe(row));
     expect(new Set(facade.CAPABILITIES.map(row => row.command.join(" "))).size).toBe(facade.CAPABILITIES.length);
     expect(facade.CAPABILITIES.slice(base.CAPABILITIES.length)).toEqual([
+      ...ACCOUNT_PROFILE_CAPABILITIES,
+      ...SETTINGS_CAPABILITIES,
       ...PROVIDER_MODEL_CAPABILITIES,
       ...ACCOUNT_CAPABILITIES,
       ...AGENT_ROUTING_CAPABILITIES,

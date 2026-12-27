@@ -612,14 +612,9 @@ describe("headless GUI parity CLI", () => {
       // under /api/providers/:name/alias, already covered by the /api/providers prefix.
       ["/api/aliases", "ocx alias"],
       ["/api/default-aliases", "ocx alias defaults"],
-      // GUI-only for now: the overview card switches for Claude Code and Grok.
-      // Their effect is already reachable from the CLI by other names —
-      // `ocx grok apply` regenerates the fence and `ocx stop` strips it, and
-      // the Claude flag flips through `ocx claude config` — so a dedicated
-      // `ocx integration native` verb would duplicate existing commands rather
-      // than add a capability. Listed so the sweep stays exhaustive.
       ["/api/claude-intercept/start", "ocx claude intercept start"],
-      ["/api/native-integrations", "(none — GUI-only)"],
+      // The overview card switches for Claude, Claude Desktop, Codex and Grok.
+      ["/api/native-integrations", "ocx integration native"],
       // #3417: the dashboard's native main login disclosure reads and writes the same
       // routes as `ocx account main` — list/doctor, register, switch and recover — so the
       // GUI surface adds no endpoint the headless CLI cannot already reach.
@@ -665,11 +660,10 @@ describe("headless GUI parity CLI", () => {
       ["/api/native-reasoning-retention", "(none — dedicated live CLI deferred; local policy via ocx config)"],
       ["/api/workflow-budget/settings", "(none — dedicated live CLI deferred; local ceilings via ocx config)"],
       // Routing Intelligence (RI-04..RI-10): profiles + dry-run are mirrored by
-      // `ocx route policy`. Analytics is GUI-first for now; the same request
-      // history remains available through observe/index tooling.
+      // `ocx route policy`, and `ocx inspect routing-analytics` reads the analytics.
       ["/api/routing-profiles", "ocx route policy"],
       ["/api/fallback", "ocx fallback"],
-      ["/api/routing-analytics", "(none — GUI analytics surface; history via ocx observe/logs)"],
+      ["/api/routing-analytics", "ocx inspect routing-analytics"],
       // Catch-up 010: the read-only Connections view; its CLI verb is a deferred-verb owned by 020.
       ["/api/connections", "(none — read-only Connections view; CLI verb deferred in clients/connections.md)"],
       // Remote Workspace is one product family in both surfaces. The current CLI owns
