@@ -14473,6 +14473,9 @@
 1	security: enforces non-overlap with ~/.claude and inherited CLAUDE_CONFIG_DIR
 1	security: refuses symlinks on profile root, profile dir, credentials, and settings
 1	select, remove resets active selection to default, and default cannot be deleted
+# Claude Code (SDK) multi-account profile store + zero-friction labels > Windows filesystem with a macOS Keychain
+1	hardens both directories and ignores synthetic mode bits on reads and removal
+2	rejects a failed %s ACL and allows retry
 # Claude Code Anthropic inbound reasoning-replay scope
 1	a real per-session prompt_cache_key creates a call_id replay scope
 1	a whitespace-only prompt_cache_key does not create a scope
