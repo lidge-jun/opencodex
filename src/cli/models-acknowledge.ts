@@ -75,7 +75,8 @@ export async function handleModelsAcknowledgeCommand(argv: string[], deps: Runti
     if (!record(response) || response.ok !== true || response.provider !== provider) throw new Error("Invalid acknowledge response");
     const catalogRefresh = normalizeCatalogDisposition(response.catalogRefresh);
     // The answer repeats the request, so the list itself is the evidence. The write is already saved.
-    const after = await arrivalIds(provider, pinned).catch(() => null);
+    // A provider removed in the meantime has no arrivals left. Only a failed read leaves the result unknown.
+    const after = await arrivalIds(provider, pinned).then(ids => ids ?? [], () => null);
     const acknowledged = after === null ? [] : chosen.filter(id => !after.includes(id));
     const verified = acknowledged.length === chosen.length;
     const refreshFailed = catalogRefresh === null || catalogRefresh.status === "failed";

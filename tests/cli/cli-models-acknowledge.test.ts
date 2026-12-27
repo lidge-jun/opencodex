@@ -16,11 +16,12 @@ afterEach(() => { output.mockRestore(); errors.mockRestore(); home.remove(); });
 const committed: CatalogDisposition = { status: "committed", changed: false, degraded: false, notices: [] };
 
 /** The real model routes behind the CLI's transport, with persistence and catalog work stubbed. */
-function proxy(catalog: CatalogDisposition = committed, dropWrites = false) {
+function proxy(catalog: CatalogDisposition = committed, dropWrites = false, removeAfterWrite = false) {
   const config = getDefaultConfig();
   config.providers = { vendor: { adapter: "openai-chat", baseUrl: "https://example.test/v1" }, quiet: { adapter: "openai-chat", baseUrl: "https://example.test/v1" } };
   const at = "2026-12-27T00:00:00.000Z";
   config.modelDiscovery = { recentArrivals: { vendor: [{ id: "new", at }, { id: "group/newer", at }], other: [{ id: "new", at }] } };
+  // "other" stands for a provider that was removed while its arrivals stayed in the file.
   const calls: Array<{ method: string; path: string; body: unknown }> = [];
   const deps = {
     baseUrl: "http://127.0.0.1:1",
@@ -30,7 +31,8 @@ function proxy(catalog: CatalogDisposition = committed, dropWrites = false) {
       calls.push(call);
       if (dropWrites && call.method === "POST") return Response.json({ ok: true, provider: "vendor", acknowledged: ["new"], catalogRefresh: catalog });
       const response = await handleModelRoutes({ url, req: new Request(url, init), config, version: "test",
-        deps: { saveConfig: () => {} }, convergeCodexCatalog: async () => catalog } as unknown as ManagementContext);
+        deps: { saveConfigPreservingClaudeCode: () => {} }, convergeCodexCatalog: async () => catalog } as unknown as ManagementContext);
+      if (removeAfterWrite && call.method === "POST") { delete config.providers.vendor; delete config.modelDiscovery?.recentArrivals?.vendor; }
       return response!;
     },
   };
@@ -73,6 +75,20 @@ describe("ocx models acknowledge", () => {
     expect(output).not.toHaveBeenCalled();
     expect(await p.run("--provider", "quiet", "--json")).toBe(0);
     expect(p.calls.every(call => call.method === "GET")).toBe(true);
+  });
+
+  test("arrivals left behind by a removed provider can still be cleared", async () => {
+    const p = proxy();
+    expect(await p.run("other/new", "--json")).toBe(0);
+    expect(p.left("other")).toEqual([]);
+    expect(json()).toMatchObject({ acknowledged: ["new"], remaining: 0 });
+  });
+
+  test("a provider removed before the read-back has nothing left, so the write counts as confirmed", async () => {
+    const p = proxy(committed, false, true);
+    expect(await p.run("vendor/new", "--json")).toBe(0);
+    expect(json()).toMatchObject({ acknowledged: ["new"], remaining: 0 });
+    expect(json().verification).toBeUndefined();
   });
 
   test("an accepted write the list does not confirm exits 1", async () => {
