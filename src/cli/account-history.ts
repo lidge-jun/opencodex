@@ -1,6 +1,7 @@
 import { parseCapacityReason } from "../codex/quota-capacity";
 import { isValidCodexAccountId } from "../codex/account-id";
 import { apiError, apiJson, proxyUnreachable, resolveBaseUrl, type AccountDeps } from "./account-api";
+import { accountUsage } from "./account-usage";
 
 function historyDate(value: unknown): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "unknown";
@@ -86,8 +87,7 @@ export async function cmdAccountHistory(args: string[], deps: AccountDeps): Prom
       else valid = false;
     }
     if (!valid) {
-      console.error("Usage: ocx account history openai --pool-windows [--json]");
-      return 1;
+      return accountUsage("history", args, "Usage: ocx account history openai --pool-windows [--json]")();
     }
     const baseUrl = await resolveBaseUrl(deps);
     if (!baseUrl) return proxyUnreachable();
@@ -109,8 +109,7 @@ export async function cmdAccountHistory(args: string[], deps: AccountDeps): Prom
     } else valid = false;
   }
   if (!valid) {
-    console.error("Usage: ocx account history openai <pool-account-id> [--limit <1-200>] [--json] | ocx account history openai --pool-windows [--json]");
-    return 1;
+    return accountUsage("history", args, "Usage: ocx account history openai <pool-account-id> [--limit <1-200>] [--json] | ocx account history openai --pool-windows [--json]")();
   }
   const baseUrl = await resolveBaseUrl(deps);
   if (!baseUrl) return proxyUnreachable();

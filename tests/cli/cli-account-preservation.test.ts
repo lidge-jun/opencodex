@@ -31,6 +31,6 @@ test("off leaves custom ordering to the runtime", async () => {
 });
 for (const args of [["anthropic", "on"], ["openai", "off", "--apply-to-bound"], ["openai", "status", "--apply-to-bound"], ["openai", "on", "off"], ["openai", "on", "--unknown"], ["openai", "--json", "--json"]]) {
   test(`invalid operands ${args.join(" ")} never reach runtime`, async () => {
-    const f = fixture(); expect(await cmdPreserveSignedIn(args, f.deps)).toBe(1); expect(f.calls).toEqual([]);
+    const f = fixture(); expect(await cmdPreserveSignedIn(args, f.deps)).toBe(2); expect(f.calls).toEqual([]);
   });
 }

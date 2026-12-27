@@ -24,6 +24,11 @@ const RESERVATION_MS = 60_000;
 const COMMIT_WAIT_MS = 5_000;
 const CANCEL_POLL_MS = 500;
 
+/** Another sign-in holds the label. */
+export class ReloginOpenError extends Error {
+  override readonly name = "ReloginOpenError";
+}
+
 /** The sign-in in progress for a label. */
 export function activeRelogin(name: string, root: string, now = Date.now()): string | undefined {
   const ticket = readTicket(name, root);
@@ -63,7 +68,7 @@ function claimRelogin(name: string, config: string, root: string, reserved: stri
   return withConfigMutationLockSync(() => {
     prepare(name, root);
     if (reserved === undefined) {
-      if (activeRelogin(name, root)) throw new Error("A sign-in for this account is already open.");
+      if (activeRelogin(name, root)) throw new ReloginOpenError("A sign-in for this account is already open.");
     } else {
       const ticket = readTicket(name, root);
       if (ticket?.id !== reserved || ticket.holder) throw new Error("This sign-in was cancelled or replaced.");

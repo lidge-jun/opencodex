@@ -2,11 +2,12 @@ import { isAnthropicInstanceId } from "../providers/anthropic-instance-id";
 import { MAIN_CODEX_ACCOUNT_ID } from "../codex/account-id";
 import { isValidProviderName } from "../config/provider-name";
 import { resolveCodexAccountTargetFromRows } from "./account-target";
+import { AccountNotFoundError, runAccountAction } from "./account-usage";
 import { runCatalogAction } from "./catalog-command-result";
 import { serializeManagementJson } from "./json-input";
 import { creditAllReceipt, creditReceipt, grantsSchema, parseDto, poolSchema, record,
   rosterSchema, threshold, thresholdReceipt, remainingQuotaReceipt } from "./account-policy-dto";
-import { CliUsageError, RuntimeApiError, printData, runtimeBaseUrl, runtimeRequest, summaryLines,
+import { CliUsageError, printData, runtimeBaseUrl, runtimeRequest, summaryLines,
   takeFlag, takeOptionWithSyntax, type RuntimeApiDeps } from "./runtime-api";
 
 type Subcommand = "pool" | "auto-switch" | "credits" | "quota-activation" | "anthropic-reset-grants" | "use-remaining";
@@ -43,7 +44,7 @@ async function target(deps: RuntimeApiDeps, requested: string) {
   const rows = await roster(deps);
   const selected = resolveCodexAccountTargetFromRows(rows, requested);
   if (!("id" in selected)) {
-    if ("error" in selected && selected.kind === "not_found") throw new RuntimeApiError("Account not found", 404, null);
+    if ("error" in selected && selected.kind === "not_found") throw new AccountNotFoundError("No Codex account has that id or alias.");
     throw new CliUsageError("Account selector is reserved, ambiguous or unavailable. Use a unique account ID.");
   }
   return { id: selected.id, rows };
@@ -191,7 +192,7 @@ async function codex(sub: "auto-switch" | "credits" | "quota-activation", args: 
 
 /** New policy verbs use strict runtime identity; legacy pool-scope auto-switch stays in its existing owner. */
 export async function handleAccountPolicyCommand(sub: Subcommand, args: string[], deps: RuntimeApiDeps = {}): Promise<number> {
-  return runCatalogAction(async () => {
+  return runAccountAction(sub, args, async () => {
     const rest = [...args], json = takeFlag(rest, "--json");
     if (rest.includes("--json")) usage();
     if (sub === "pool") return pool(rest, json, deps);
@@ -211,5 +212,5 @@ export async function handleAccountPolicyCommand(sub: Subcommand, args: string[]
     if (selectedProvider !== undefined || result.provider !== undefined) requireEqual(result.provider, provider);
     if (id) requireEqual(result.accountId, id);
     return output(result, json, "Reset-grant status read; no grant was consumed.");
-  }, READ_ERRORS);
+  }, action => runCatalogAction(action, READ_ERRORS));
 }

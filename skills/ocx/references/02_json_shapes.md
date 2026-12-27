@@ -124,7 +124,31 @@ for `true`. Reading these fields does not grant paid-credit consent.
 
 Empty list results include onboarding commands in `notes`: OAuth/Codex login,
 API-key `account add-key` with human-controlled piped stdin, or global login help.
-Empty `account main list --json` adds `notes` pointing to `account main add <label>`.
+Empty `account main list --json` adds `notes` pointing to `account main register`.
+
+## `ocx account` usage errors
+
+With `--json`, every account subcommand prints a refused command as one object on stdout and exits 2:
+
+```json
+{"ok":false,"code":"invalid_arguments","error":"...","usage":"ocx account ..."}
+```
+
+When the CLI itself finds that a name matches no account, `code` is `"account_not_found"` and the exit code is 4.
+`usage` is optional. Transport and API failures, including a not-found answer from the proxy, keep their documented form, usually prose on stderr
+with exit 1, 4 or 5.
+
+## Stored Codex state and Antigravity CLI accounts
+
+- `account quota --json` returns `quotas` keyed by account ID, as last stored. Read `updatedAt` before trusting a number.
+- `account failover openai --json` returns `upstreamFailoverThreshold` and `enabled`, read back from the running proxy.
+- `account agy status --json` returns `strategy`, `selected`, `current` and `accounts[]` with `quota` and
+  `cooldownUntil`. `current` is absent when each turn chooses its account. `quota.accountLabel` is the login address, masked unless
+  `privacy.maskEmails` is `false`, and `quota.planLabel` the plan, when the CLI reports them. `account agy list --json` returns
+  `source: "local"` with `names`, `selected` and `signedOut` only when no local proxy can answer. `accounts[].relogin` is
+  `running` while someone signs in to that account again and `failed` after a dashboard sign-in that did not finish.
+- `account main list --json` adds `email` to a profile when it can be read. It is masked unless
+  `privacy.maskEmails` is `false`.
 
 ## Pool settings
 

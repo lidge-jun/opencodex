@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 46.
+Declared capabilities: 50.
 
 ### `ocx account login`
 
@@ -122,7 +122,7 @@ State-changing: no. JSON mode: `envelope`.
 
 ### `ocx account agy`
 
-Usage: `ocx account agy list | add [name] | login <name|default> | use <name|default> | remove <name>`
+Usage: `ocx account agy [status|list] [--provider <id>] [--refresh] [--json] | add [name] | login <name|default> | use <name|default> | remove <name>`
 
 Register and select a host-local Antigravity ACP sign-in.
 
@@ -130,7 +130,84 @@ State-changing: yes. JSON mode: `none`.
 
 Drives no management route.
 
-- Runs on this machine and sends no management request. List is read-only and prints names, marking the selected and signed-out ones. Add opens agy's interactive login. Login signs in again to an existing account and keeps its CLI data and pool place. The old login stays until the new one completes. Use sets the starting account for new ACP turns; accountPoolStrategy on the provider decides when another account serves. Remove deletes a named local profile. Removing the selected profile restores the default.
+- Without an action it runs status. Add, login, use and remove run on this machine and send no management request. An omitted name becomes the next free account-N. Add opens agy's interactive login. Login signs in again to an existing account and keeps its CLI data and pool place. The old login stays until the new one completes. Use sets the starting account for new ACP turns; accountPoolStrategy on the provider decides when another account serves. Remove deletes a named local profile. Removing the selected profile restores the default.
+
+### `ocx account agy status`
+
+Usage: `ocx account agy status [--provider <id>] [--refresh] [--json]`
+
+Show quota, strategy, accounts in use and cooldowns of the Antigravity CLI accounts.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/antigravity-acp/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--provider` | string | Provider whose strategy, proxy and polling settings apply; defaults to antigravity-acp. |
+| `--refresh` | boolean | Read quota again through the Antigravity CLI and wait for it. |
+| `--json` | boolean | Emit the proxy's account, quota and cooldown report. |
+
+- Needs a running proxy on this machine, on macOS or Linux; a Remote Link Child refuses it. Without --refresh a slow first reading prints as checking.
+
+### `ocx account agy list`
+
+Usage: `ocx account agy list [--provider <id>] [--refresh] [--json]`
+
+List the Antigravity CLI accounts; names only when no local proxy can answer.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/antigravity-acp/accounts` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--provider` | string | Same as account agy status. |
+| `--refresh` | boolean | Same as account agy status. |
+| `--json` | boolean | Emit the proxy's report, or source: local with names, the selected account and signed-out ones. |
+
+- Prints the same report as status. When no local proxy can answer, also on a connected client or Remote Link Child, it reads the names on this machine and says so on stderr.
+
+### `ocx account quota`
+
+Usage: `ocx account quota [openai] [--json]`
+
+Print the stored quota reading of every Codex account.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/codex-auth/quota` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the stored snapshot by account ID. |
+
+- Reads what the proxy last stored and contacts no provider. It can include accounts that are no longer configured. Use account refresh openai for new readings and account list openai --quota for configured accounts only. A Remote Link Child refuses it; use ocx quota --provider openai there.
+
+### `ocx account failover`
+
+Usage: `ocx account failover openai [status|<0-20>] [--json]`
+
+Read or set how many consecutive transient failures move new sessions to another Codex account.
+
+State-changing: yes. JSON mode: `envelope`.
+
+| Method | Route |
+|---|---|
+| PUT | `/api/codex-auth/failover` |
+| GET | `/api/codex-auth/active` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit upstreamFailoverThreshold and whether failover is enabled. |
+
+- Omit the value to read it. A write applies to the running proxy at once, is saved, and is confirmed by reading it back. 0 turns failover off; the default is 3.
 
 ### `ocx account import-orca`
 
@@ -748,9 +825,11 @@ State-changing: no. JSON mode: `payload`.
 |---|---|---|
 | `--json` | boolean | Emit public profile metadata, not stored credentials. |
 
+- Shows each login address, masked unless privacy.maskEmails is false. The address is omitted when the OS credential store or the stored login cannot be read.
+
 ### `ocx account main register`
 
-Usage: `ocx account main register <label> [--json]`
+Usage: `ocx account main register [label] [--json]`
 
 Register the current physical Codex login as an encrypted profile.
 
@@ -765,10 +844,11 @@ State-changing: yes. JSON mode: `payload`.
 | `--json` | boolean | Emit the registration receipt. |
 
 - Captures the current login in the effective CODEX_HOME; it does not start a new login or select a pool account.
+- Without a label a new profile is named account-N and a registered one keeps its label. The receipt carries the login address, masked unless privacy.maskEmails is false.
 
 ### `ocx account main add`
 
-Usage: `ocx account main add <label>`
+Usage: `ocx account main add [label]`
 
 Add a native login profile through a human-operated official Codex login.
 
@@ -781,6 +861,7 @@ State-changing: yes. JSON mode: `none`.
 | POST | `/api/native-main-profiles/stage/finish` |
 | POST | `/api/native-main-profiles/stage/cancel` |
 
+- Without a label the profile is named account-N, using the next free number.
 - Human handoff: runs official Codex login locally in the server-provided restricted staging home, maintains a writer lease and encrypts the result. No --json, --yes or --rollback mode. Cleanup failure requires account main doctor; never expose writer tokens or credential files.
 
 ### `ocx account main reauth status`

@@ -467,7 +467,7 @@ describe("pool-window diagnostic route and CLI (#7206)", () => {
       const originalError = console.error;
       console.error = () => {};
       try {
-        expect(await cmdAccountHistory(args, deps)).toBe(1);
+        expect(await cmdAccountHistory(args, deps)).toBe(2);
       } finally { console.error = originalError; }
     }
     expect(calls).toHaveLength(2);

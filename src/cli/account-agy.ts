@@ -6,13 +6,18 @@ import { getConfigDir } from "../config/paths";
 import { baseScopedEnv } from "../adapters/coding-agent/turn";
 import { resolveAgyBinary } from "../adapters/agy-acp/binary";
 import { nextProfileName, profileLaunch, profileNames, profileRoot, registeredProfileNames, removeProfile, requireProfileVersion, selectedName, selectProfile, signedInProfile, validProfileName } from "../adapters/agy-acp/profiles";
-import { RELOGIN_TICKET_ENV, reloginProfile } from "../adapters/agy-acp/relogin";
+import { RELOGIN_TICKET_ENV, ReloginOpenError, reloginProfile } from "../adapters/agy-acp/relogin";
+import { readTicket } from "../adapters/agy-acp/relogin-ticket";
+import { cmdAgyStatus, type LocalAgyAccounts } from "./account-agy-status";
+import type { AccountDeps } from "./account-api";
+import { accountUsage, reportAccountSelectorError } from "./account-usage";
 
-const usage = "Usage: ocx account agy list | add [name] | login <name|default> | use <name|default> | remove <name>";
+const USAGE = "Usage: ocx account agy [status|list] [--provider <id>] [--refresh] [--json] | add [name] | login <name|default> | use <name|default> | remove <name>";
+const LABEL_RULE = "Use a lowercase account label starting with a letter (up to 32 letters, digits or hyphens).";
 const KILL_GRACE_MS = 3_000;
 
 export function addProfile(root: string, name: string, login: (dir: string) => void): void {
-  if (!validProfileName(name)) throw new Error("Use a lowercase account label starting with a letter (up to 32 letters, digits or hyphens).");
+  if (!validProfileName(name)) throw new Error(LABEL_RULE);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   profileNames(root); // Check ownership and permissions before starting login.
   const target = join(root, name);
@@ -60,52 +65,69 @@ async function signIn({ binary, env }: ReturnType<typeof interactiveCli>, dir: s
   }
 }
 
-export async function cmdAgyAccount(args: string[]): Promise<number> {
-  if (process.platform === "win32") throw new Error("Named agy profiles currently require macOS or Linux.");
+/** The accounts saved on this machine. A signed-out one keeps its label and stays listed. */
+function localAccounts(root: string): LocalAgyAccounts {
+  const named = process.platform === "win32" ? [] : registeredProfileNames(root);
+  const signedIn = new Set(named.length > 0 ? profileNames(root) : []);
+  return { names: ["default", ...named], selected: selectedName(), signedOut: named.filter(name => !signedIn.has(name)) };
+}
+
+export async function cmdAgyAccount(args: string[], deps: AccountDeps = {}): Promise<number> {
+  const usage = accountUsage("agy", args, USAGE);
+  const action = args[0] === undefined || args[0].startsWith("-") ? "status" : args[0];
   const root = profileRoot();
-  const action = args[0];
-  const name = args[1] ?? (action === "add" ? nextProfileName(root) : undefined);
-  if (action === "list" && args.length === 1) {
-    const active = selectedName();
-    const signedIn = new Set(["default", ...profileNames(root)]);
-    for (const label of ["default", ...registeredProfileNames(root)]) {
-      console.log(label + (label === active ? " (selected)" : "") + (signedIn.has(label) ? "" : " (signed out)"));
-    }
-    return 0;
+  if (action === "status") return cmdAgyStatus(args[0] === "status" ? args.slice(1) : args, deps, usage);
+  if (action === "list") return cmdAgyStatus(args.slice(1), deps, usage, () => localAccounts(root));
+  if (!["add", "login", "use", "remove"].includes(action) || args.length > 2 || (action !== "add" && !args[1])) return usage();
+  const defaultAllowed = action === "use" || action === "login";
+  if (args[1] && !validProfileName(args[1]) && !(defaultAllowed && args[1] === "default")) return usage(`Error: ${LABEL_RULE}`);
+  if (process.platform === "win32") throw new Error("Named agy profiles currently require macOS or Linux.");
+  const name = args[1] || nextProfileName(root);
+  const held = lstatSync(join(root, name), { throwIfNoEntry: false }) !== undefined;
+  if (action === "add") {
+    // A directory without a finished sign-in is not listed, but it still holds the label.
+    if (held) return reportAccountSelectorError("exists", "That account label already exists. Sign in to a listed account again with ocx account agy login.", false);
+  } else {
+    // Only a signed-in account can be selected. Signing in again and removal also work on a signed-out one.
+    const known = name === "default" || (action === "use" ? profileNames(root) : registeredProfileNames(root)).includes(name);
+    // removeProfile also clears what is left without the account's directory: a removal that was cut short, or a killed sign-in.
+    const leftover = action === "remove" && !held
+      && (lstatSync(join(root, ".removing-" + name), { throwIfNoEntry: false }) !== undefined || readTicket(name, root) !== undefined);
+    if (!known && !leftover) return reportAccountSelectorError("not_found", action === "use" ? "Unknown or signed-out Antigravity account." : "Unknown Antigravity account.", false);
   }
-  if (action === "use" && args.length === 2 && name) {
+  if (action === "use") {
     selectProfile(name, getConfigDir(), root);
     console.log("Selected " + name + " for new Antigravity ACP turns.");
     return 0;
   }
-  if (action === "remove" && args.length === 2 && name) {
+  if (action === "remove") {
     removeProfile(name, getConfigDir(), root);
     console.log("Removed " + name + " from Antigravity ACP accounts.");
     return 0;
   }
-  if (action === "add" && args.length <= 2 && name) {
-    const { binary, env } = interactiveCli(name);
-    addProfile(root, name, dir => {
-      const profile = profileLaunch(dir);
-      const result = spawnSync(binary, ["acp", "--login", ...profile.args], {
-        cwd: dir, env: { ...env, ...profile.env }, stdio: "inherit",
-      });
-      if (result.status !== 0) throw new Error("Antigravity account sign-in did not complete.");
-    });
-    console.log("Added " + name + ". Select it with ocx account agy use " + name + ".");
-    return 0;
-  }
-  if (action === "login" && args.length === 2 && name) {
+  if (action === "login") {
     const reserved = process.env[RELOGIN_TICKET_ENV] || undefined;
     // A Terminal closed right after the sign-in must not lose it, so the last steps always run.
     const finish = () => {};
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, finish);
     // The CLI is checked once the label is held, so a failed check also ends the wait in the dashboard.
     try { await reloginProfile(name, async (dir, signal) => signIn(interactiveCli(name), dir, signal), { config: getConfigDir(), root, reserved }); }
+    catch (error) {
+      if (error instanceof ReloginOpenError) return reportAccountSelectorError("busy", error.message, false);
+      throw error;
+    }
     finally { for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.off(signal, finish); }
     console.log("Signed in to " + name + " again.");
     return 0;
   }
-  console.error(usage);
-  return 1;
+  const { binary, env } = interactiveCli(name);
+  addProfile(root, name, dir => {
+    const profile = profileLaunch(dir);
+    const result = spawnSync(binary, ["acp", "--login", ...profile.args], {
+      cwd: dir, env: { ...env, ...profile.env }, stdio: "inherit",
+    });
+    if (result.status !== 0) throw new Error("Antigravity account sign-in did not complete.");
+  });
+  console.log("Added " + name + ". Select it with ocx account agy use " + name + ".");
+  return 0;
 }

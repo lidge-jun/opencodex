@@ -1,5 +1,6 @@
 import { writeSync } from "node:fs";
 import { isValidProviderName } from "../config/provider-name";
+import { AccountOperationError, runAccountAction } from "./account-usage";
 import { runCatalogAction } from "./catalog-command-result";
 import { modelSelectionGuidance, modelSelectionNextSteps } from "./model-selection-guidance";
 import { warnIfCodexCatalogRefreshPending } from "./account-catalog-refresh";
@@ -41,13 +42,14 @@ function writeStdoutFully(text: string): void {
   let offset = 0;
   while (offset < bytes.length) {
     const written = writeSync(1, bytes, offset, bytes.length - offset);
-    if (written <= 0) throw new CliUsageError("failed to write login instructions to stdout");
+    if (written <= 0) throw new AccountOperationError("failed to write login instructions to stdout");
     offset += written;
   }
 }
 
 const USAGE = `Usage:
   ocx account login <provider> [--id <account-id>] [--reauth] [--device] [--method builder-id|google|github] [--open-browser on|off] [--add-account on|off] [--code -] [--no-wait] [--json] [--accept-antigravity-risk]
+  ocx account reauth <provider> [--id <account-id>] [--device] [--code -] [--no-wait] [--open-browser on|off] [--json]
   ocx account code <provider> [--flow <flow-id>] [--json]   (reads the code from stdin)
   ocx account cancel <provider> [--flow <flow-id>] [--json] (--flow required for codex)
   ocx account reset-credits <account-id|main> [--confirm-account] [--json]
@@ -226,6 +228,11 @@ async function resolveCode(
   return await readSecretLine(deps, "authorization code");
 }
 
+/** The leading operand. An option in its place is left for the caller to refuse, never sent as a name. */
+function takeOperand(args: string[]): string | undefined {
+  return args[0]?.startsWith("-") ? undefined : args.shift()?.trim();
+}
+
 const CODEX_LOGIN_CANCEL_TIMEOUT_MS = 2_000;
 
 async function cancelStartedCodexLogin(flowId: string | undefined, deps: RuntimeApiDeps): Promise<boolean> {
@@ -320,7 +327,7 @@ async function login(argv: string[], deps: RuntimeApiDeps): Promise<number | voi
       if (block) writeStdoutFully(`${block}\n`);
     }
     if (noWait) { printData(start, wantsJson, []); return; }
-    if (!start.flowId) throw new CliUsageError("Kiro device login did not return a flow id");
+    if (!start.flowId) throw new AccountOperationError("Kiro device login did not return a flow id");
     for (let attempt = 0; attempt < 450; attempt++) {
       await Bun.sleep(2_000);
       const state = publicLoginStart(await runtimeRequest<unknown>(`/api/oauth/status?provider=kiro&flowId=${encodeURIComponent(start.flowId)}`, { redirect: "error" }, pinned), true);
@@ -329,10 +336,10 @@ async function login(argv: string[], deps: RuntimeApiDeps): Promise<number | voi
         return;
       }
       if (state.state === "failed" || state.state === "expired" || state.state === "cancelled") {
-        throw new CliUsageError(`Kiro device login ${state.state}`);
+        throw new AccountOperationError(`Kiro device login ${state.state}`);
       }
     }
-    throw new CliUsageError("Kiro device login timed out");
+    throw new AccountOperationError("Kiro device login timed out");
   }
 
   if (CODEX_NAMES.has(provider)) {
@@ -388,7 +395,7 @@ async function login(argv: string[], deps: RuntimeApiDeps): Promise<number | voi
       printData({ ...start, modelSelection: modelSelectionNextSteps("openai", true) }, wantsJson, modelSelectionGuidance("openai", true));
       return;
     }
-    if (!start.flowId) throw new CliUsageError("login did not return a flow id");
+    if (!start.flowId) throw new AccountOperationError("login did not return a flow id");
     // A device login is deliberately slow: the user leaves this machine to
     // enter the code elsewhere. Match the 15-minute grant instead of giving up
     // at minute five while it is still valid, plus settlement margin for the
@@ -419,7 +426,7 @@ async function login(argv: string[], deps: RuntimeApiDeps): Promise<number | voi
         throw new Error("Login failed or expired");
       }
     }
-    throw new CliUsageError("login timed out");
+    throw new AccountOperationError("login timed out");
   }
 
   const start = publicLoginStart(await runtimeRequest<unknown>("/api/oauth/login", {
@@ -428,7 +435,7 @@ async function login(argv: string[], deps: RuntimeApiDeps): Promise<number | voi
   }, pinned));
   const xaiDevice = provider === "xai" && device;
   const managedM365 = provider === "m365-copilot";
-  if (managedM365 && !start.flowId?.trim()) throw new CliUsageError("Running proxy did not return a Microsoft 365 Copilot login flow ID.");
+  if (managedM365 && !start.flowId?.trim()) throw new AccountOperationError("Running proxy did not return a Microsoft 365 Copilot login flow ID.");
   const scopedFlow = xaiDevice || managedM365;
   if (xaiDevice && (!start.flowId?.trim() || !start.url?.trim() || !start.deviceCode?.trim())) {
     let cleanupFailed = false;
@@ -438,7 +445,7 @@ async function login(argv: string[], deps: RuntimeApiDeps): Promise<number | voi
         body: JSON.stringify({ provider, ...(start.flowId?.trim() ? { flowId: start.flowId } : {}) }),
       }, pinned);
     } catch { cleanupFailed = true; }
-    throw new CliUsageError(`Running proxy does not support xAI device login; restart or upgrade it.${cleanupFailed ? " Could not cancel the unintended login flow." : ""}`);
+    throw new AccountOperationError(`Running proxy does not support xAI device login; restart or upgrade it.${cleanupFailed ? " Could not cancel the unintended login flow." : ""}`);
   }
   if (!wantsJson) {
     writeLoginInstructions([
@@ -476,12 +483,12 @@ async function login(argv: string[], deps: RuntimeApiDeps): Promise<number | voi
   if (managedM365) await runtimeRequest("/api/oauth/login/cancel", {
     method: "POST", redirect: "error", body: JSON.stringify({ provider, flowId: start.flowId }),
   }, pinned);
-  throw new CliUsageError("login timed out");
+  throw new AccountOperationError("login timed out");
 }
 
 async function code(argv: string[], deps: RuntimeApiDeps): Promise<void> {
   const args = [...argv];
-  const provider = args.shift()?.trim().toLowerCase();
+  const provider = takeOperand(args)?.toLowerCase();
   // Flags first. Taking the positional before parsing them made
   // `ocx account code openai --flow f1` read `--flow` as the code and then
   // reject `f1` as an unexpected argument.
@@ -514,9 +521,9 @@ async function code(argv: string[], deps: RuntimeApiDeps): Promise<void> {
 
 async function cancel(argv: string[], deps: RuntimeApiDeps): Promise<void> {
   const args = [...argv];
-  const provider = args.shift()?.trim().toLowerCase();
   const wantsJson = takeFlag(args, "--json");
   const flowId = takeOption(args, "--flow")?.trim();
+  const provider = takeOperand(args)?.toLowerCase();
   if (!provider) throw new CliUsageError("provider is required", USAGE);
   rejectArgs(args, USAGE);
   const codex = CODEX_NAMES.has(provider);
@@ -544,7 +551,7 @@ async function requestRedemption(path: string, body: object, dashboardAction: st
 
 async function resetCredits(argv: string[], deps: RuntimeApiDeps): Promise<void> {
   const args = [...argv];
-  const rawId = args.shift()?.trim();
+  const rawId = takeOperand(args);
   const wantsJson = takeFlag(args, "--json");
   const consume = takeFlag(args, "--consume");
   const yes = takeFlag(args, "--yes");
@@ -670,13 +677,13 @@ async function grokResetCoupons(argv: string[], deps: RuntimeApiDeps): Promise<v
 
 export async function handleAccountAuthCommand(sub: string, argv: string[], deps: RuntimeApiDeps = {}): Promise<number | null> {
   let action: (() => Promise<void>) | undefined;
-  if (sub === "login" || sub === "reauth") return runCatalogAction(() => login(sub === "reauth" ? [...argv, "--reauth"] : argv, deps));
+  if (sub === "login" || sub === "reauth") return runAccountAction(sub, argv, () => login(sub === "reauth" ? [...argv, "--reauth"] : argv, deps), runCatalogAction);
   else if (sub === "code") action = () => code(argv, deps);
   else if (sub === "cancel") action = () => cancel(argv, deps);
   else if (sub === "reset-credits") action = () => resetCredits(argv, deps);
   else if (sub === "grok-reset-coupons") action = () => grokResetCoupons(argv, deps);
   if (!action) return null;
-  return runCliAction(action);
+  return runAccountAction(sub, argv, action, runCliAction);
 }
 
 export const ACCOUNT_AUTH_USAGE = USAGE;
