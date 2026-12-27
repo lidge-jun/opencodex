@@ -327,6 +327,25 @@ async fn the_probe_reads_the_limits_of_a_chatgpt_account() {
 }
 
 #[tokio::test]
+async fn the_codex_wrapper_of_opencodex_does_not_hand_over_the_proxy_token() {
+    let cli = server("codex-shim", &chatgpt(), &result(3, &read()));
+    let wrapper = cli.env.root.join("codex");
+    let real = common::shell_literal(&cli.binary.to_string_lossy());
+    cli.env.write_executable(
+        &wrapper,
+        &format!(
+            "#!/bin/sh\nif [ -z \"$OCX_SHIM_BYPASS\" ]; then\n  \
+             export OPENCODEX_API_AUTH_TOKEN=canary-token\nfi\nexec {real} \"$@\"\n"
+        ),
+    );
+    let mut probe = probe(&cli);
+    probe.settings.binary = wrapper;
+    let quota = probe.run().await;
+    assert_eq!(quota.status, QuotaStatus::Ok, "{quota:?}");
+    assert_eq!(cli.env_value("OPENCODEX_API_AUTH_TOKEN"), None);
+}
+
+#[tokio::test]
 async fn sign_in_kinds_and_failures_map_to_a_status() {
     let signed_out = json!({ "account": null, "requiresOpenaiAuth": true });
     let api_key = json!({ "account": { "type": "apiKey" }, "requiresOpenaiAuth": true });

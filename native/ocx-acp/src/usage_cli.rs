@@ -6,8 +6,10 @@
 //! input, because a CLI killed while it renews its sign-in could lose that sign-in.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::fmt;
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -215,15 +217,37 @@ pub(crate) async fn converse<T>(
 
 /// The program is not canonicalized: version managers install one shim under many names and
 /// tell them apart by the name they are started with. Windows batch launchers are refused,
-/// because they lose the empty arguments that keep tools and settings out of the CLI.
+/// because they lose the empty arguments that keep tools and settings out of the CLI. OpenCodex's
+/// own `claude` command is passed over, because it would ask the proxy's account.
 fn find_program(binary: &Path, host_env: &BTreeMap<String, String>) -> Option<PathBuf> {
-    let search = host_lookup(host_env, "PATH").map(OsStr::new);
+    let mut search = host_lookup(host_env, "PATH").map(OsString::from);
+    if let Some(path) = search.as_mut().filter(|_| !binary.is_absolute()) {
+        let dirs: Vec<PathBuf> = std::env::split_paths(path)
+            .filter(|dir| !is_claude_shim(&dir.join(binary)))
+            .collect();
+        // An empty search path would mean the current directory.
+        if dirs.is_empty() {
+            return None;
+        }
+        *path = std::env::join_paths(dirs).ok()?;
+    }
+    let search = search.as_deref();
     let path = if cfg!(windows) && !binary.is_absolute() {
         find_exe(binary, search?)?
     } else {
         resolve_program(binary, search, None).ok()?
     };
-    (path.is_absolute() && path.is_file() && !is_batch_launcher(&path)).then_some(path)
+    let usable = path.is_absolute() && path.is_file();
+    (usable && !is_batch_launcher(&path) && !is_claude_shim(&path)).then_some(path)
+}
+
+/// The command that `ocx claude-shim` installs names itself in its second line.
+fn is_claude_shim(path: &Path) -> bool {
+    const MARKER: &[u8] = b"# OpenCodex Claude command shim";
+    let mut start = Vec::new();
+    path.is_file()
+        && File::open(path).is_ok_and(|file| file.take(160).read_to_end(&mut start).is_ok())
+        && start.windows(MARKER.len()).any(|bytes| bytes == MARKER)
 }
 
 fn is_batch_launcher(path: &Path) -> bool {

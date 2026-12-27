@@ -68,6 +68,9 @@ impl CodexUsageProbe {
 }
 
 fn adjust_env(env: &mut BTreeMap<String, String>, profile: Option<&str>) {
+    // OpenCodex can have replaced the `codex` command with its own wrapper. This keeps the wrapper
+    // from handing the proxy's access token to Codex and from starting the proxy.
+    env.insert("OCX_SHIM_BYPASS".to_string(), "1".to_string());
     if let Some(dir) = profile {
         env.insert(PROFILE_ENV.to_string(), dir.to_string());
     }
