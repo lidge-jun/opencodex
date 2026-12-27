@@ -19,6 +19,7 @@ pub mod parity;
 pub mod platform;
 pub mod relay;
 pub mod relay_auth;
+mod relay_exchange;
 pub mod replant;
 pub mod routes;
 pub mod state;

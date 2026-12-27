@@ -1251,5 +1251,43 @@
       "expectedFinalToml": "openai_base_url = \"https://custom.gateway.example/v1\"\n[features]\n# keep\n",
       "expectedFinalCatalog": null
     }
+  ],
+  "replayRefusalCases": [
+    {
+      "id": "post_not_sent",
+      "method": "POST",
+      "failure": "not_sent",
+      "expectedStatus": 503,
+      "expectedRetryAfter": "1",
+      "expectedShouldRetry": null,
+      "expectedBody": null
+    },
+    {
+      "id": "post_transport_lost",
+      "method": "POST",
+      "failure": "transport_lost",
+      "expectedStatus": 429,
+      "expectedRetryAfter": null,
+      "expectedShouldRetry": "false",
+      "expectedBody": "{\"error\":{\"type\":\"upstream_error\",\"code\":\"upstream_reset_replay_refused\",\"message\":\"The upstream exchange did not complete reliably. The request may already have been processed; automatic replay was stopped.\"}}"
+    },
+    {
+      "id": "post_response_refused",
+      "method": "POST",
+      "failure": "response_refused",
+      "expectedStatus": 429,
+      "expectedRetryAfter": null,
+      "expectedShouldRetry": "false",
+      "expectedBody": "{\"error\":{\"type\":\"upstream_error\",\"code\":\"upstream_response_refused\",\"message\":\"The upstream exchange did not complete reliably. The request may already have been processed; automatic replay was stopped.\"}}"
+    },
+    {
+      "id": "get_transport_lost",
+      "method": "GET",
+      "failure": "transport_lost",
+      "expectedStatus": 503,
+      "expectedRetryAfter": "1",
+      "expectedShouldRetry": null,
+      "expectedBody": null
+    }
   ]
 }

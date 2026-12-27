@@ -659,6 +659,24 @@ fn live_ocx_child_serve_falls_back_on_home_unreachable_but_never_on_relay_auth_f
     assert!(auth_fail.contains("link_relay_auth_failed"), "{auth_fail}");
     assert!(!auth_fail.contains(ACP_FALLBACK_HEADER), "{auth_fail}");
 
+    // 1b. The Home takes an eligible turn and drops the connection: it may be running it, so the
+    // local account must not run it too. Step 2a shows the same turn is eligible for fallback.
+    home.state
+        .spoof_listener_proof
+        .store(false, Ordering::SeqCst);
+    *home.state.data_fault.lock().unwrap() = common::DataFault::DropBeforeHead;
+    let held_by_home = send_post(json!({
+        "model": "antigravity-acp/gemini-3.8-flash",
+        "input": "hi while home restarts"
+    }));
+    assert_eq!(home.state.turns_received.load(Ordering::SeqCst), 1);
+    assert!(held_by_home.starts_with("HTTP/1.1 429"), "{held_by_home}");
+    assert!(
+        !held_by_home.contains(ACP_FALLBACK_HEADER),
+        "{held_by_home}"
+    );
+    assert!(!counter.exists(), "the local account ran the turn too");
+
     // 2. Shut down Home (simulating Home restart -> 503 home_unreachable).
     home.shutdown();
 
