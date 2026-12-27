@@ -71,6 +71,11 @@
       "reason": "the test mover scripts/test-layout/ was deleted together with the layout manifests"
     },
     {
+      "name": "one-use local CLI pairing intent > client roles and wildcard binds do not become pairing targets",
+      "reason": "renamed, because a wildcard bind can now be paired from a loopback browser (#10205); the case still proves the refusal without a recorded loopback peer",
+      "replacedBy": "one-use local CLI pairing intent > client roles, and a wildcard bind without a recorded loopback peer, are refused before the intent is spent"
+    },
+    {
       "name": "pull-request test lane > the generated maps of a new test file keep the fast lane, alone and beside its source",
       "reason": "renamed, because the layout maps it mentioned are gone",
       "replacedBy": "pull-request test lane > the size baseline keeps the fast lane, alone and beside a source file"
