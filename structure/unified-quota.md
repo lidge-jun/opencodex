@@ -26,6 +26,26 @@ and `agy-acp` stays distinct from `google-antigravity`).
 server-side Meta Muse 429 observation when no native report exists, keeping legacy consumers and
 `gui/src/muse-limit-observation.ts` backwards compatible.
 
+`circuitState` is optional on a provider and on an account. `assembleUnifiedQuotas` fills it from
+`collectProviderCircuitStates` (`src/providers/account-pool/unified-pool-contract.ts`). The pool kind follows
+the sign-in mode: `openai` is a Codex pool only in pool mode, an Anthropic instance is an OAuth pool only
+with `authMode: "oauth"`, and a key provider uses its key cooldowns. `needsReauth` uses
+`accountNeedsReauthForStatus`, the same rule as the account diagnostics route.
+
+The route is on the read-only Remote Link list ([Remote Link](remote-link.md)), where it runs passively and
+`refresh` is refused.
+
+## Command line
+
+`ocx quota` (`src/cli/quota.ts`) prints the payload unchanged with `--json`. `src/cli/quota-table.ts` builds the
+table with the dashboard thresholds. These readings never set a status: model-only windows, windows not in
+effect, windows whose reset has passed, the Kiro bonus and trial pools inside the monthly window, and header
+counters that are stale or older than their own window without a reset time. Antigravity is judged per model
+family, where a family with an expired reading counts as unknown. A spent credit allowance stays `critical`
+while `routingQuota` says the provider is available. A provider row appears beside its accounts when it carries something they do not, including a newer
+reading, because a refresh of some providers updates the report and not the account cache.
+Coverage: `tests/cli/cli-quota.test.ts`.
+
 ## Shared frontend core and component family
 
 - `gui/src/quota/unified-model.ts` owns canonical 3-tier severity thresholds (normal < 70%,

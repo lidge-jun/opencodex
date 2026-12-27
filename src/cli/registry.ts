@@ -525,14 +525,32 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
     summary: "Manage headless multi-agent, roster, effort, injection, and sidecar settings.",
   },
   {
+    name: "quota",
+    usage: "ocx quota [--provider <id>] [--refresh] [--json]",
+    summary: "Show remaining quota, reset times and status for every provider and account.",
+    details: [
+      "Shows held readings and their age. --refresh asks the providers first.",
+      "On a Remote Link Child the Home answers and the MACHINE column names it. Run --refresh on the Home.",
+    ],
+  },
+  {
+    name: "budget",
+    usage: "ocx budget <status|clear> [--root <id>] [--limit <1-64>] [--json]",
+    summary: "Show or clear what a running workflow has used of its fan-out ceilings.",
+    details: [
+      "A bare ocx budget shows the status. clear needs --root and lets that one workflow continue.",
+      "The ceilings are the workflowBudget setting: ocx config get workflowBudget.",
+    ],
+  },
+  {
     name: "observe",
     usage: "ocx observe <logs|usage|storage|memory|debug|claude-inbound|injection> ...",
     summary: "Inspect proxy requests, usage, storage, memory, and debug data.",
   },
   {
     name: "inspect",
-    usage: "ocx inspect <config|catalog|routing-analytics|pacing|key-providers|codex-prompt|client-config|star|windows-tray> ...",
-    summary: "Read effective config, catalog, analytics, pacing, and the generated client-config snippet.",
+    usage: "ocx inspect <config|catalog|routing-analytics|pacing|accounts|key-providers|codex-prompt|client-config|star|windows-tray> ...",
+    summary: "Read effective config, catalog, analytics, pacing, account diagnostics, and the generated client-config snippet.",
     details: [
       "`inspect star` reads the repository star status only. Starring uses your GitHub identity and is available from the dashboard alone.",
     ],

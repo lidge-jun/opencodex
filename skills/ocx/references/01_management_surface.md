@@ -27,10 +27,10 @@ These answer in the CLI head and never reach the proxy, so they work with nothin
 |---|---|
 | [lifecycle](01_surface_lifecycle.md) | 22 |
 | [providers-models](01_surface_providers-models.md) | 61 |
-| [accounts](01_surface_accounts.md) | 45 |
-| [agents-routing](01_surface_agents-routing.md) | 80 |
+| [accounts](01_surface_accounts.md) | 46 |
+| [agents-routing](01_surface_agents-routing.md) | 82 |
 | [integrations](01_surface_integrations.md) | 48 |
-| [observe-system](01_surface_observe-system.md) | 101 |
+| [observe-system](01_surface_observe-system.md) | 102 |
 | [access-remote](01_surface_access-remote.md) | 57 |
 | [lab](01_surface_lab.md) | 21 |
 
@@ -1787,8 +1787,24 @@ Original invocation order. These headings preserve links to the previous single-
 
 [State-changing task](01_surface_agents-routing.md#ocx-route-to-sync)
 
+### `ocx quota`
+
+[Read-oriented task](01_surface_accounts.md#ocx-quota)
+
+### `ocx budget status`
+
+[Read-oriented task](01_surface_agents-routing.md#ocx-budget-status)
+
+### `ocx budget clear`
+
+[State-changing task](01_surface_agents-routing.md#ocx-budget-clear)
+
+### `ocx inspect accounts`
+
+[Read-oriented task](01_surface_observe-system.md#ocx-inspect-accounts)
+
 ## Counts
 
-- declared capabilities: 435
-- of those, state-changing: 272
+- declared capabilities: 439
+- of those, state-changing: 273
 - head-resolved invocations: 2

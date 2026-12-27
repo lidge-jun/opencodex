@@ -23,6 +23,12 @@ import {
   UNIFIED_QUOTA_SCHEMA,
 } from "../../src/providers/quota-unified/unified-projection";
 import { passiveKeyLimits } from "../../src/providers/quota/passive-key-limits";
+import { clearKeyCooldowns, setKeyCooldown } from "../../src/providers/api-key-cooldowns";
+import { clearGenericFailoverHealth, rotateGenericOAuthAccountOn429 } from "../../src/oauth/generic-account-failover";
+import { credentialGeneration, getAccountSet, markAccountRefreshAttentionIfGeneration, saveCredential } from "../../src/oauth/store";
+import { clearAnthropicAccountPoolState, recordAnthropicAccountRefusal } from "../../src/oauth/anthropic-routing";
+import { clearCodexUpstreamHealth, recordCodexUpstreamOutcome } from "../../src/codex/routing";
+import { createTempHome } from "../helpers/temp-home";
 import { getConfigDir } from "../../src/config/paths";
 
 afterEach(() => {
@@ -402,5 +408,89 @@ describe("projectUnifiedQuotas", () => {
       recordClaudeSignedInIdentity(null);
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("circuit and sign-in state in the projection", () => {
+  const report = (provider: string, now: number): ProviderQuotaReport =>
+    ({ provider, label: provider, updatedAt: now, quota: { weeklyPercent: 10, updatedAt: now } });
+
+  test("an Anthropic API key pool reports its key cooldowns, and a Codex provider outside pool mode reports none", async () => {
+    const now = Date.now();
+    const config = baseConfig({
+      anthropic: { adapter: "anthropic", authMode: "key", baseUrl: "https://api.anthropic.com", apiKeyPool: [{ id: "k1", key: "one" }, { id: "k2", key: "two" }] },
+      openai: { adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex", codexAccountMode: "direct" },
+    } as unknown as OcxConfig["providers"]);
+    seedHeldReports(config, [report("anthropic", now), report("openai", now)], now);
+    const circuits = async () => Object.fromEntries((await projectUnifiedQuotas(config)).providers.map(row => [row.provider, row.circuitState]));
+    try {
+      expect(await circuits()).toEqual({ anthropic: "closed", openai: undefined });
+      setKeyCooldown("anthropic", "k1", now + 60_000);
+      expect((await circuits()).anthropic).toBe("half-open");
+      setKeyCooldown("anthropic", "k2", now + 60_000);
+      expect((await circuits()).anthropic).toBe("open");
+    } finally { clearKeyCooldowns(); }
+  });
+
+  test("an OAuth account in cooldown is open and its sibling closed", async () => {
+    const home = createTempHome("ocx-unified-circuit-");
+    clearGenericFailoverHealth();
+    try {
+      for (const id of ["a", "b"]) {
+        await saveCredential("xai", { access: id, refresh: id, expires: Date.now() + 3_600_000, accountId: id } as never, { addAccount: true });
+      }
+      const [cooled] = getAccountSet("xai")!.accounts.map(row => row.id);
+      const config = { ...baseConfig({ xai: { adapter: "openai-chat", authMode: "oauth", baseUrl: "https://api.x.ai/v1" } }), oauthAccountFailover: { enabled: true } } as OcxConfig;
+      await rotateGenericOAuthAccountOn429(config, "xai", cooled!, "60");
+      const [xai] = (await projectUnifiedQuotas(config)).providers;
+      expect(xai!.circuitState).toBe("half-open");
+      expect(xai!.accounts.map(row => [row.accountId === cooled, row.circuitState]).sort()).toEqual([[false, "closed"], [true, "open"]]);
+    } finally { clearGenericFailoverHealth(); home.remove(); }
+  });
+
+  test("a cooled Codex pool account is open and the main account closed", async () => {
+    const now = Date.now();
+    const config = { ...baseConfig({
+      openai: { adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex", codexAccountMode: "pool" },
+    } as unknown as OcxConfig["providers"]), codexAccounts: [{ id: "pool-a", email: "a@example.test", plan: "plus", isMain: false }] } as OcxConfig;
+    const account = (id: string, isMain: boolean) => ({ id, isMain, paused: false, needsReauth: false, quota: { weeklyPercent: 10, updatedAt: now } });
+    const codexSnapshot = (async () => ({ accounts: [account("__main__", true), account("pool-a", false)] })) as never;
+    clearCodexUpstreamHealth();
+    try {
+      recordCodexUpstreamOutcome(config, "pool-a", 429, { now, retryAfter: "3600" });
+      const [openai] = (await projectUnifiedQuotas(config, { codexSnapshot })).providers;
+      expect(openai!.circuitState).toBe("half-open");
+      expect(openai!.accounts.map(row => [row.accountId, row.circuitState])).toEqual([["__main__", "closed"], ["pool-a", "open"]]);
+    } finally { clearCodexUpstreamHealth(); }
+  });
+
+  test("a cooled Anthropic OAuth account is open and its sibling closed", async () => {
+    const home = createTempHome("ocx-unified-anthropic-");
+    clearAnthropicAccountPoolState();
+    try {
+      for (const id of ["a", "b"]) {
+        await saveCredential("anthropic", { access: id, refresh: id, expires: Date.now() + 3_600_000, accountId: id } as never, { addAccount: true });
+      }
+      const cooled = getAccountSet("anthropic")!.accounts[0]!.id;
+      const config = { ...baseConfig({ anthropic: { adapter: "anthropic", authMode: "oauth", baseUrl: "https://api.anthropic.com" } }),
+        anthropicAccountPool: { enabled: true } } as OcxConfig;
+      expect(recordAnthropicAccountRefusal(config, cooled, 403, "600")).toBe(true);
+      const [anthropic] = (await projectUnifiedQuotas(config)).providers;
+      expect(anthropic!.circuitState).toBe("half-open");
+      expect(anthropic!.accounts.map(row => [row.accountId === cooled, row.circuitState]).sort()).toEqual([[false, "closed"], [true, "open"]]);
+    } finally { clearAnthropicAccountPoolState(); home.remove(); }
+  });
+
+  test("an expired Kiro login whose refresh was refused needs a new sign-in, as in the account diagnostics", async () => {
+    const home = createTempHome("ocx-unified-kiro-");
+    try {
+      await saveCredential("kiro", { access: "a", refresh: "r", expires: Date.now() - 1000, accountId: "k" } as never);
+      const account = getAccountSet("kiro")!.accounts[0]!;
+      const config = baseConfig({ kiro: { adapter: "kiro", authMode: "oauth", baseUrl: "https://kiro.example.test" } } as unknown as OcxConfig["providers"]);
+      const needsReauth = async () => (await projectUnifiedQuotas(config)).providers[0]!.accounts[0]!.needsReauth;
+      expect(await needsReauth()).toBe(false);
+      expect(await markAccountRefreshAttentionIfGeneration("kiro", account.id, credentialGeneration(account.credential))).toBe(true);
+      expect(await needsReauth()).toBe(true);
+    } finally { home.remove(); }
   });
 });
