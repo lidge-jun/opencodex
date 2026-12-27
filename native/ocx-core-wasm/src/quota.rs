@@ -1,0 +1,324 @@
+//! Pure zero-I/O quota types, official usage output parser, and failure classifier.
+//!
+//! Wire format matches `native/ocx-acp` (`camelCase` struct fields, `snake_case` enums,
+//! Unix epoch millisecond timestamps, absent optional fields omitted) while adding
+//! finite-float normalization (`-0.0 -> 0.0`) and JS safe-integer checks for exact
+//! Rust <-> TypeScript parity.
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// JavaScript `Number.MAX_SAFE_INTEGER` (`2^53 - 1`).
+pub const MAX_SAFE_JS_INTEGER: u64 = 9_007_199_254_740_991;
+
+/// Longest group name or bucket id accepted from usage output.
+const MAX_LABEL_CHARS: usize = 100;
+
+const NOT_ELIGIBLE_MARKERS: &[&str] = &["eligibility check failed"];
+const NEEDS_LOGIN_MARKERS: &[&str] = &[
+    "please sign in",
+    "authentication required",
+    "authentication failed",
+    "not logged into antigravity",
+];
+
+/// Outcome of a quota check for one account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuotaStatus {
+    Ok,
+    NeedsLogin,
+    NotEligible,
+    Unavailable,
+    Error,
+}
+
+/// Official command whose output produced the quota snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuotaSource {
+    AgyUsageJson,
+    AgyPrintUsage,
+}
+
+/// Models sharing a quota limit group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelFamily {
+    Gemini,
+    ClaudeGpt,
+    Other,
+}
+
+impl ModelFamily {
+    /// Classify a model id, group name, or bucket id.
+    pub fn classify(text: &str) -> Self {
+        let lower = text.to_ascii_lowercase();
+        if lower.contains("gemini") {
+            Self::Gemini
+        } else if ["claude", "gpt", "opus", "sonnet"]
+            .iter()
+            .any(|name| lower.contains(name))
+            || lower
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|word| word == "3p")
+        {
+            Self::ClaudeGpt
+        } else {
+            Self::Other
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuotaWindow {
+    FiveHour,
+    Weekly,
+    Other,
+}
+
+/// One limit bucket of a quota group.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaBucket {
+    pub id: String,
+    pub window: QuotaWindow,
+    /// Remaining fraction from `0.0` (exhausted) to `1.0` (untouched).
+    pub remaining_fraction: f64,
+    /// Absent for an untouched window, which has no reset yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_at_ms: Option<u64>,
+}
+
+impl QuotaBucket {
+    /// Effective remaining fraction at `now_ms`.
+    ///
+    /// A window whose reset deadline has passed counts as refilled (`1.0`).
+    /// Non-finite values are clamped safely to `0.0` and `-0.0` is normalized to `0.0`.
+    pub fn remaining_at(&self, now_ms: u64) -> f64 {
+        if self.reset_at_ms.is_some_and(|reset| reset <= now_ms) {
+            1.0
+        } else {
+            normalize_fraction(self.remaining_fraction)
+        }
+    }
+}
+
+/// Normalize a fraction into `[0.0, 1.0]` with `-0.0 -> 0.0` and non-finite -> `0.0`.
+pub(crate) fn normalize_fraction(value: f64) -> f64 {
+    if !value.is_finite() {
+        return 0.0;
+    }
+    let clamped = value.clamp(0.0, 1.0);
+    if clamped == 0.0 { 0.0 } else { clamped }
+}
+
+/// The limits one model family shares.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaGroup {
+    pub family: ModelFamily,
+    pub name: String,
+    pub buckets: Vec<QuotaBucket>,
+}
+
+/// Provider-neutral quota snapshot of one account at `checked_at_ms`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnifiedAccountQuota {
+    pub provider: String,
+    pub status: QuotaStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<QuotaSource>,
+    pub checked_at_ms: u64,
+    pub groups: Vec<QuotaGroup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl UnifiedAccountQuota {
+    /// Iterate over buckets limiting `family`, optionally narrowed to one `window`.
+    pub fn buckets_for(
+        &self,
+        family: ModelFamily,
+        window: Option<QuotaWindow>,
+    ) -> impl Iterator<Item = &QuotaBucket> {
+        self.groups
+            .iter()
+            .filter(move |group| group.family == family)
+            .flat_map(|group| &group.buckets)
+            .filter(move |bucket| window.is_none_or(|wanted| bucket.window == wanted))
+    }
+}
+
+/// Why CLI usage output holds no valid quota groups.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageParseError {
+    NotUsage,
+    ModelTurn,
+    NoBuckets,
+}
+
+impl std::fmt::Display for UsageParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NotUsage => "output is not a valid usage JSON response",
+            Self::ModelTurn => "output came from a model turn rather than a usage command",
+            Self::NoBuckets => "usage response contained no readable quota buckets",
+        })
+    }
+}
+
+impl std::error::Error for UsageParseError {}
+
+/// Parse stdout of an official usage command named by `source`.
+pub fn parse_usage_output(
+    stdout: &str,
+    source: QuotaSource,
+) -> Result<Vec<QuotaGroup>, UsageParseError> {
+    let output: Value =
+        serde_json::from_str(stdout.trim()).map_err(|_| UsageParseError::NotUsage)?;
+    match output.get("num_turns") {
+        Some(turns) if turns.as_u64() == Some(0) => {}
+        Some(turns) if turns.as_u64().is_some() => return Err(UsageParseError::ModelTurn),
+        None if source == QuotaSource::AgyUsageJson => {}
+        _ => return Err(UsageParseError::NotUsage),
+    }
+    if output.get("status").and_then(Value::as_str) != Some("SUCCESS")
+        || output.pointer("/command/name").and_then(Value::as_str) != Some("usage")
+    {
+        return Err(UsageParseError::NotUsage);
+    }
+    let groups = output
+        .pointer("/command/data/groups")
+        .and_then(Value::as_array)
+        .ok_or(UsageParseError::NotUsage)?;
+    let parsed: Vec<QuotaGroup> = groups.iter().filter_map(parse_group).collect();
+    if parsed.is_empty() {
+        return Err(UsageParseError::NoBuckets);
+    }
+    Ok(parsed)
+}
+
+fn parse_group(group: &Value) -> Option<QuotaGroup> {
+    let mut seen = BTreeSet::new();
+    let buckets: Vec<QuotaBucket> = group
+        .get("buckets")?
+        .as_array()?
+        .iter()
+        .filter_map(parse_bucket)
+        .filter(|bucket| seen.insert(bucket.id.clone()))
+        .collect();
+    if buckets.is_empty() {
+        return None;
+    }
+    let name = label(group, "name").unwrap_or_else(|| "Other".to_string());
+    let family = std::iter::once(name.as_str())
+        .chain(buckets.iter().map(|bucket| bucket.id.as_str()))
+        .map(ModelFamily::classify)
+        .find(|family| *family != ModelFamily::Other)
+        .unwrap_or(ModelFamily::Other);
+    Some(QuotaGroup {
+        family,
+        name,
+        buckets,
+    })
+}
+
+fn parse_bucket(bucket: &Value) -> Option<QuotaBucket> {
+    let remaining = bucket.get("remaining_fraction")?.as_f64()?;
+    if !remaining.is_finite() {
+        return None;
+    }
+    let raw_window = label(bucket, "window");
+    let window = match raw_window.as_deref() {
+        Some("5h") => QuotaWindow::FiveHour,
+        Some("weekly") => QuotaWindow::Weekly,
+        _ => QuotaWindow::Other,
+    };
+    Some(QuotaBucket {
+        id: label(bucket, "id").or(raw_window)?,
+        window,
+        remaining_fraction: normalize_fraction(remaining),
+        reset_at_ms: bucket
+            .get("reset_time")
+            .and_then(Value::as_str)
+            .and_then(parse_utc_ms)
+            .filter(|ms| *ms > 0 && *ms <= MAX_SAFE_JS_INTEGER),
+    })
+}
+
+fn label(value: &Value, key: &str) -> Option<String> {
+    let text = value.get(key)?.as_str()?.trim();
+    (!text.is_empty()).then(|| text.chars().take(MAX_LABEL_CHARS).collect())
+}
+
+/// Parse strict `YYYY-MM-DDTHH:MM:SS[.fraction]Z` UTC timestamps into epoch milliseconds.
+pub(crate) fn parse_utc_ms(text: &str) -> Option<u64> {
+    let (date, time) = text.trim().strip_suffix('Z')?.split_once('T')?;
+    let (clock, fraction) = match time.split_once('.') {
+        Some((clock, fraction)) => (clock, Some(fraction)),
+        None => (time, None),
+    };
+    let [year, month, day] = fields(date, '-', [4, 2, 2])?;
+    let [hour, minute, second] = fields(clock, ':', [2, 2, 2])?;
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let month_days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+    if year < 1970 || day == 0 || day > month_days || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    let millis = match fraction {
+        None => 0,
+        Some(digits) if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) => {
+            format!("{digits:0<3}")[..3].parse::<u64>().ok()?
+        }
+        Some(_) => return None,
+    };
+    let shifted_year = if month > 2 { year } else { year - 1 };
+    let shifted_month = (month + 9) % 12;
+    let days = 365 * shifted_year + shifted_year / 4 - shifted_year / 100
+        + shifted_year / 400
+        + (153 * shifted_month + 2) / 5
+        + day
+        - 1
+        - 719_468;
+    Some((((days * 24 + hour) * 60 + minute) * 60 + second) * 1000 + millis)
+}
+
+fn fields(text: &str, separator: char, widths: [usize; 3]) -> Option<[u64; 3]> {
+    let mut parts = text.split(separator);
+    let mut out = [0; 3];
+    for (slot, width) in out.iter_mut().zip(widths) {
+        let part = parts.next()?;
+        if part.len() != width || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        *slot = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some(out)
+}
+
+/// Classify failed usage command output into a privacy-safe [`QuotaStatus`].
+pub fn classify_usage_failure(stdout: &str, stderr: &str) -> QuotaStatus {
+    let text = format!("{stderr}\n{stdout}")
+        .to_ascii_lowercase()
+        .replace("proxy authentication", "");
+    let mentions = |markers: &[&str]| markers.iter().any(|marker| text.contains(marker));
+    if mentions(NOT_ELIGIBLE_MARKERS) {
+        QuotaStatus::NotEligible
+    } else if mentions(NEEDS_LOGIN_MARKERS) {
+        QuotaStatus::NeedsLogin
+    } else {
+        QuotaStatus::Error
+    }
+}

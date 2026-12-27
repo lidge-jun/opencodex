@@ -48,6 +48,17 @@
     ]
   },
   {
+    "path": "providers/grok-acp.md",
+    "tier": 4,
+    "title": "Grok Build (ACP), ACP Core, and Legacy xAI Grok OAuth",
+    "scope": "Shared ACP v1 framing/process/profile/session primitives, multi-profile Grok Build (ACP) adapter and quota probe, cursor-acp migration metadata, and standalone Legacy xAI Grok OAuth RFC 8628 device flow and billing credits probe.",
+    "documents": [
+      "src/adapters/acp-core/",
+      "src/adapters/grok-acp/",
+      "src/providers/grok-legacy-oauth.ts"
+    ]
+  },
+  {
     "path": "providers/mistral-vibe-acp.md",
     "tier": 4,
     "title": "Mistral Vibe (ACP, local)",
@@ -56,6 +67,15 @@
       "src/adapters/vibe-acp/",
       "src/config/schema/vibe-acp-references.ts",
       "src/server/responses/vibe-acp-preflight.ts"
+    ]
+  },
+  {
+    "path": "providers/codex-app-server.md",
+    "tier": 4,
+    "title": "Codex (App Server)",
+    "scope": "Separate codex app-server stdio adapter, multi-CODEX_HOME profile isolation, D8 SIWC no-rotation guard, and 0-turn account/rateLimits quota probe.",
+    "documents": [
+      "src/adapters/codex-app-server/"
     ]
   },
   {

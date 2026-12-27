@@ -11,6 +11,7 @@
       "match": [
         "^passive-key-limits\\.test\\.ts$",
         "^passive-key-observation\\.test\\.ts$",
+        "^grok-legacy-oauth\\.test\\.ts$",
         "^(?:aside(?!-profile)|auto|azure|baseten|chutes|cline(?!-(?:client|writer))|command(?!-code-client)|commandcode|context(?!-compat|-history)|crusoe|cyber|deepinfra|deepseek|digitalocean|dsh-account(?!-adapter)|exa|featherless|forward|hyperbolic|kimi|meta|mimo|minimax|moonshot|muse|new|nous|novita|nscale|nvidia|opencode(?!-(?:kilo|interrupted))|openrouter|qwen38|sambanova|umans|vercel|zcode|zhipu)-"
       ],
       "children": {
@@ -21,7 +22,7 @@
           "^(?:kiro)-"
         ],
         "xai": [
-          "^(?:grok)-"
+          "^(?:grok)(?!-acp|-legacy-oauth)-"
         ],
         "ollama": [
           "^(?:ollama)-"
@@ -48,7 +49,7 @@
     },
     "adapters": {
       "match": [
-        "^(?:bridge\\.test\\.ts|buffered|cursor-acp|dsh-account-adapter|identity|run|tool|translator)-"
+        "^(?:bridge\\.test\\.ts|buffered|cursor-acp|dsh-account-adapter|grok-acp|identity|run|tool|translator)-"
       ],
       "children": {
         "google": [
@@ -76,7 +77,7 @@
     },
     "cli": {
       "match": [
-        "^(?:cli|ensure|interactive|ocx|restore|star|uninstall\\.test\\.ts)-"
+        "^(?:cli|ensure|interactive|ocx(?!-wasm-)|restore|star|uninstall\\.test\\.ts)-"
       ]
     },
     "routing": {
@@ -109,7 +110,7 @@
     },
     "lib": {
       "match": [
-        "^(?:acl|bounded|clearable|credential|debug\\.test\\.ts|optional|redact\\.test\\.ts|remove|self|stall|strict|transient)-"
+        "^(?:acl|bounded|clearable|credential|debug\\.test\\.ts|ocx-wasm|optional|redact\\.test\\.ts|remove|self|stall|strict|transient)-"
       ]
     },
     "clients": {

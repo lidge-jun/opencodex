@@ -699,6 +699,15 @@ Es una medida de compatibilidad, no una afirmación de que cada backend personal
 
 **Taxonomía de error:** 400 `invalid_request_error`, 401 `authentication_error`, 402 `billing_error`, 403 `permission_error`, 404 `not_found_error`, 409 `conflict_error`, 413 `request_too_large`, 429 `rate_limit_error`, 504 `timeout_error`, 529 `overloaded_error`, otros 5xx `api_error`. El encabezado `Retry-After` se envía como segundos enteros (una fecha HTTP se convierte en los segundos restantes, trasladando un segundo intercalar de fin de mes `23:59:60` al día UTC siguiente), con un máximo de ocho días.
 
+### Turnos que solo producen razonamiento oculto
+
+Algunos modelos de Responses devuelven el razonamiento oculto como un bloque `thinking` vacío y firmado. OpenCodex entrega
+estos bloques y los reenvía en la siguiente solicitud para que el modelo conserve su razonamiento. Si un proveedor
+transmite más de 256 seguidos, incluidos los bloques `redacted_thinking`, sin texto visible ni llamadas a herramientas, OpenCodex detiene el turno con el
+código de error `empty_reasoning_loop_detected`. De lo contrario, Claude Code no mostraría ningún avance mientras su
+historial seguiría creciendo. El error se marca como no reintentable. Envía un mensaje nuevo para continuar o elige
+otro modelo con `/model` si vuelve a ocurrir.
+
 <a id="prompt-caching-and-token-usage"></a>
 
 ## Uso rápido de caché y token

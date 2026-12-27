@@ -108,6 +108,7 @@ import {
   responsesJsonToAnthropicMessage,
   responsesSseToAnthropicSse,
 } from "../claude/outbound";
+import { EMPTY_REASONING_LOOP_CODE } from "../claude/empty-reasoning-guard";
 import { clearableDeadline, idleDeadline } from "../lib/abort";
 import { isLocalUpstream } from "../lib/local-upstream";
 import { resolveConnectTimeoutMs } from "../stall-timeout";
@@ -1279,7 +1280,10 @@ async function handleClaudeMessagesWithBudget(
     // #9692: count visible text where it is enqueued for an SSE client; a collected body is JSON by design.
     const onTextDelta = stream ? startClientTextDelivery(logCtx, logIds?.start ?? Date.now()) : undefined;
     if (!stream) markClientJsonDelivery(logCtx);
-    const onSettled = stream && logIds ? deferFinalRequestLogUntilTranslated(logIds, logCtx) : undefined;
+    const settleLog = logIds ? deferFinalRequestLogUntilTranslated(logIds, logCtx) : undefined;
+    let emptyReasoningLoop = false;
+    const onSettled = settleLog && (() => settleLog(emptyReasoningLoop
+      ? { status: 502, meta: { terminalStatus: "failed", closeReason: "terminal" } } : undefined));
     let anthropicSse: ReadableStream<Uint8Array>;
     try {
       anthropicSse = responsesSseToAnthropicSse(response.body, clientFacingModelText(clientModelLabel), {
@@ -1292,6 +1296,7 @@ async function handleClaudeMessagesWithBudget(
       inputTokenFloor: claudeRequestTokenFloor(),
       ...(onTextDelta ? { onTextDelta } : {}),
       ...(onSettled ? { onSettled } : {}),
+      onEmptyReasoningLoop: () => { emptyReasoningLoop = true; logCtx.errorCode = EMPTY_REASONING_LOOP_CODE; },
       });
     } catch (error) {
       // No translator will settle, so release the held row before the error leaves this path.
