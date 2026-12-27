@@ -127,9 +127,13 @@ function runChild(
   script: string,
   extraEnv: Record<string, string> = {},
 ): { stdout: string; stderr: string; status: number } {
+  // Windows can inherit `Path`. Leaving it beside an overriding `PATH` may hand the child the host value.
+  const overrides = { ...extraEnv, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: "", OPENCODEX_HOME: ocxHome };
+  const replaced = new Set(Object.keys(overrides).map(key => key.toLowerCase()));
+  const inherited = Object.entries(process.env).filter(([key]) => !replaced.has(key.toLowerCase()));
   const result = spawnSync(process.execPath, ["--eval", script], {
     cwd: repoRoot,
-    env: { ...process.env, ...extraEnv, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: "", OPENCODEX_HOME: ocxHome },
+    env: { ...Object.fromEntries(inherited), ...overrides },
     encoding: "utf8",
     timeout: SPAWN_BUDGET_MS - 5_000,
   });
@@ -509,7 +513,7 @@ describe("paginated transition destinations (#5321)", () => {
     const before = readThreads(codexHome);
     const command = join(ocxHome, process.platform === "win32" ? "codex.cmd" : "codex");
     writeFileSync(command, process.platform === "win32"
-      ? '@echo off\r\nif "%1"=="--version" (echo codex-cli 0.165.0 & exit /b 0)\r\nif not "%1 %2 %3"=="features disable multi_agent_v2" exit /b 1\r\n(echo model = "gpt-5.5"& echo [features]& echo multi_agent_v2 = false) > "%CODEX_HOME%\\config.toml"\r\n'
+      ? '@echo off\r\nif "%~1"=="--version" (echo codex-cli 0.165.0 & exit /b 0)\r\nif not "%~1 %~2 %~3"=="features disable multi_agent_v2" exit /b 1\r\n(echo model = "gpt-5.5"& echo [features]& echo multi_agent_v2 = false) > "%CODEX_HOME%\\config.toml"\r\n'
       : '#!/bin/sh\nif [ "$1" = "--version" ]; then echo codex-cli 0.165.0; exit 0; fi\n[ "$*" = "features disable multi_agent_v2" ] || exit 1\nprintf \'model = "gpt-5.5"\\n[features]\\nmulti_agent_v2 = false\\n\' > "$CODEX_HOME/config.toml"\n',
     { mode: 0o755 });
     const result = runJson(codexHome, ocxHome, INJECT_SCRIPT, {
