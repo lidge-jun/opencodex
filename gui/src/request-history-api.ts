@@ -1,4 +1,4 @@
-export type HistoryClassifierStage = "all" | "stage1" | "stage2";
+export type HistoryClassifierStage = "unfiltered" | "all" | "stage1" | "stage2";
 export type HistoryFallbackFilter = "all" | "true" | "false";
 
 export interface RequestHistoryFilters {
@@ -18,7 +18,7 @@ export interface RequestHistoryFilters {
 }
 
 export const DEFAULT_REQUEST_HISTORY_FILTERS: RequestHistoryFilters = {
-  classifierStage: "all",
+  classifierStage: "unfiltered",
   provider: "",
   model: "",
   requestedModel: "",
@@ -105,7 +105,17 @@ function parseEntry(value: unknown): RequestHistoryEntry {
     || typeof value.provider !== "string"
     || typeof value.status !== "number"
     || !Number.isInteger(value.status)
-    || typeof value.durationMs !== "number") throw new RequestHistoryApiError("invalid_body", 200);
+    || typeof value.durationMs !== "number" || !Number.isFinite(value.durationMs)
+    || (value.requestedModel !== undefined && typeof value.requestedModel !== "string")
+    || (value.conversationId !== undefined && typeof value.conversationId !== "string")
+    || (value.surface !== undefined && typeof value.surface !== "string")
+    || (value.inboundProtocol !== undefined && typeof value.inboundProtocol !== "string")
+    || (value.apiKeyId !== undefined && typeof value.apiKeyId !== "string")
+    || (value.profileId !== undefined && typeof value.profileId !== "string")
+    || (value.classifierStage !== undefined && value.classifierStage !== "stage1" && value.classifierStage !== "stage2")
+    || (value.fallback !== undefined && typeof value.fallback !== "boolean")
+    || (value.routeDecision !== undefined && value.routeDecision !== null && !record(value.routeDecision))
+    || (value.attempts !== undefined && !Array.isArray(value.attempts))) throw new RequestHistoryApiError("invalid_body", 200);
   return value as RequestHistoryEntry;
 }
 
@@ -137,7 +147,8 @@ export function parseRequestHistoryPage(value: unknown): RequestHistoryPageView 
 
 export function parseRouteDecisionExplanation(value: unknown): RouteDecisionExplanation {
   if (!record(value) || typeof value.requestId !== "string" || !Array.isArray(value.attemptSequence)
-    || !record(value.outcome) || !record(value.summary) || (value.routeDecision !== null && !record(value.routeDecision))) {
+    || value.requestId.length === 0 || !record(value.outcome) || !record(value.summary) || (value.routeDecision !== null && !record(value.routeDecision))
+    || (value.affinity !== undefined && value.affinity !== null && !record(value.affinity))) {
     throw new RequestHistoryApiError("invalid_body", 200);
   }
   return {
@@ -157,7 +168,7 @@ function setIfPresent(params: URLSearchParams, key: string, value: string): void
 
 export function requestHistoryQuery(filters: RequestHistoryFilters, cursor?: string | null, limit = 50): string {
   const params = new URLSearchParams();
-  if (filters.classifierStage !== "all") params.set("classifierStage", filters.classifierStage);
+  if (filters.classifierStage !== "unfiltered") params.set("classifierStage", filters.classifierStage);
   setIfPresent(params, "provider", filters.provider);
   setIfPresent(params, "model", filters.model);
   setIfPresent(params, "requestedModel", filters.requestedModel);
@@ -191,15 +202,21 @@ async function readHistoryJson<T>(response: Response, parse: (value: unknown) =>
 
 export async function fetchRequestHistory(apiBase: string, filters: RequestHistoryFilters, cursor?: string | null, signal?: AbortSignal): Promise<RequestHistoryPageView> {
   const response = await fetch(`${apiBase}/api/request-history?${requestHistoryQuery(filters, cursor)}`, { signal, cache: "no-store" });
-  return readHistoryJson(response, parseRequestHistoryPage);
+  const page = await readHistoryJson(response, parseRequestHistoryPage);
+  if ((filters.classifierStage === "unfiltered" && page.classifierStage !== undefined) || (filters.classifierStage !== "unfiltered" && page.classifierStage !== filters.classifierStage)) throw new RequestHistoryApiError("invalid_body", response.status);
+  return page;
 }
 
 export async function fetchRequestHistoryEntry(apiBase: string, requestId: string, signal?: AbortSignal): Promise<RequestHistoryEntry> {
   const response = await fetch(`${apiBase}/api/request-history/${encodeURIComponent(requestId)}`, { signal, cache: "no-store" });
-  return readHistoryJson(response, parseEntry);
+  const entry = await readHistoryJson(response, parseEntry);
+  if (entry.requestId !== requestId) throw new RequestHistoryApiError("invalid_body", response.status);
+  return entry;
 }
 
 export async function fetchRouteDecisionExplanation(apiBase: string, requestId: string, signal?: AbortSignal): Promise<RouteDecisionExplanation> {
   const response = await fetch(`${apiBase}/api/request-history/${encodeURIComponent(requestId)}/route-decision`, { signal, cache: "no-store" });
-  return readHistoryJson(response, parseRouteDecisionExplanation);
+  const explanation = await readHistoryJson(response, parseRouteDecisionExplanation);
+  if (explanation.requestId !== requestId) throw new RequestHistoryApiError("invalid_body", response.status);
+  return explanation;
 }

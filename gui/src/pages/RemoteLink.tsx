@@ -17,7 +17,7 @@ import { RemoteLinkDiagnostics } from "./RemoteLinkDiagnostics";
 import { type ChildLinkView, RemoteLinkChildDisconnect } from "./RemoteLinkChildDisconnect";
 import { RemoteLinkChildQuota } from "./RemoteLinkChildQuota";
 import { LinkErrorNotice, RemoteLinkSheet, type LinkActionErrorView, type LinkChildStep } from "./RemoteLinkSheet";
-import { getChildJob, jobHoldsLink, type ChildJobView, type ChildOp } from "../remote-link-child-ops-api";
+import { getChildJob, jobHoldsLink, settleOrAbort, type ChildJobView, type ChildOp } from "../remote-link-child-ops-api";
 import { ChildBulkBar, ChildJobProgress, ChildPolicyPanel, ChildRowActions, ChildRowBadges } from "./RemoteLinkChildActions";
 import { RemoteLinkPathControls } from "./RemoteLinkPathControls";
 import { RemoteLinkRecoveryPanel } from "./RemoteLinkRecoveryPanel";
@@ -27,6 +27,8 @@ import "../styles-remote-link.css";
 type RemoteLinkRole = "home" | "child";
 type RemoteLinkUiState = "off" | "role-select" | "adding-child" | "confirming-host" | "applying" | "joining" | "restart-waiting" | "connected" | "reconnecting" | "failed";
 export interface ExplicitRouteDraft { enabled: boolean; proxyCommand: string; user: string; port: string; identityFile: string }
+
+const EMPTY_EXPLICIT_ROUTE: ExplicitRouteDraft = { enabled: false, proxyCommand: "", user: "", port: "22", identityFile: "" };
 
 export interface RemoteLinkProps {
   apiBase: string;
@@ -63,7 +65,7 @@ const STATUS_LABEL: Record<LinkWireState, TKey> = {
   failed: "remoteLink.status.failed",
   idle: "remoteLink.status.idle",
 };
-const ERROR_TKEY: Record<LinkErrorCode, TKey> = {
+const ERROR_TKEY: Record<string, TKey> = {
   admission_failed: "remoteLink.error.admission_failed",
   admission_timeout: "remoteLink.error.admission_timeout",
   child_external_provider_conflict: "remoteLink.error.child_external_provider_conflict",
@@ -119,6 +121,21 @@ const ERROR_TKEY: Record<LinkErrorCode, TKey> = {
   trust_file_unexpected: "remoteLink.error.trust_file_unexpected",
   key_cleanup_failed: "remoteLink.error.key_cleanup_failed",
   link_cleanup_uncertain: "remoteLink.error.link_cleanup_uncertain",
+  invalid_explicit_route: "remoteLinkParity.errorInvalidExplicitRoute",
+  explicit_route_requires_exclusive: "remoteLinkParity.errorExplicitRouteExclusive",
+  invalid_identity_file: "remoteLinkParity.errorInvalidIdentityFile",
+  route_mismatch: "remoteLinkParity.errorRouteMismatch",
+  route_unproven: "remoteLinkParity.errorRouteMismatch",
+  link_exclusive: "remoteLinkParity.pathsExclusive",
+  route_exists: "remoteLinkParity.pathsSaveError",
+  route_limit: "remoteLinkParity.pathsSaveError",
+  route_is_pin: "remoteLinkParity.pathsSaveError",
+  route_not_found: "remoteLinkParity.pathsSaveError",
+  route_order_mismatch: "remoteLinkParity.pathsSaveError",
+  link_retirement_pending: "remoteLinkParity.pathsSaveError",
+  link_changed: "remoteLink.error.link_remove_failed",
+  pin_changed: "remoteLinkParity.pathsSaveError",
+  pin_mismatch: "remoteLinkParity.pathsSaveError",
 };
 const REASON_TKEY: Record<string, TKey> = {
   auth: "remoteLink.reason.auth",
@@ -205,7 +222,8 @@ function residualChildStep(residual: LinkResidual): LinkChildStep {
   }
 }
 
-function linkActionError(error: unknown): LinkActionErrorView {
+function linkActionError(error: unknown, explicitRouteEnabled = false): LinkActionErrorView {
+  if (explicitRouteEnabled && error instanceof LinkApiError && error.code === "forbidden") return { key: "remoteLinkParity.errorExplicitRouteAuthority", hint: error.hint, childStep: null };
   if (!(error instanceof LinkApiError)) return { key: errorKey(error), hint: null };
   return { key: errorKey(error), hint: error.hint, childStep: error.residual ? residualChildStep(error.residual) : null };
 }
@@ -215,6 +233,8 @@ export default function RemoteLink({ apiBase, diagnosticsApiBase = apiBase, sess
   const [uiState, setUiState] = useState<RemoteLinkUiState>("off");
   const [role, setRole] = useState<RemoteLinkRole>("home");
   const [status, setStatus] = useState<RemoteLinkStatusWire | null>(null);
+  const [statusGeneration, setStatusGeneration] = useState(0);
+  const statusGenerationRef = useRef(0);
   const [statusError, setStatusError] = useState<TKey | null>(null);
   const [statusAuthorizationFailed, setStatusAuthorizationFailed] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -224,7 +244,7 @@ export default function RemoteLink({ apiBase, diagnosticsApiBase = apiBase, sess
   const [probe, setProbe] = useState<LinkProbeView | null>(null);
   const [confirmation, setConfirmation] = useState<LinkConfirmHostView | null>(null);
   const [checkedFingerprint, setCheckedFingerprint] = useState(false);
-  const [explicitRoute, setExplicitRoute] = useState<ExplicitRouteDraft>({ enabled: false, proxyCommand: "", user: "", port: "22", identityFile: "" });
+  const [explicitRoute, setExplicitRoute] = useState<ExplicitRouteDraft>(EMPTY_EXPLICIT_ROUTE);
   const [busy, setBusy] = useState<"candidates" | "probe" | "confirm" | "apply" | "join" | "remove" | "reconnect" | null>(null);
   // Revision 6: child operations and the policy save never enter `busy`, which RemoteLinkSheet types as a closed union.
   const [childOpBusy, setChildOpBusy] = useState<{ linkId: string | "all"; op: ChildOp } | null>(null);
@@ -233,6 +253,7 @@ export default function RemoteLink({ apiBase, diagnosticsApiBase = apiBase, sess
   const [policyReload, setPolicyReload] = useState(0);
   const [childJobs, setChildJobs] = useState<ChildJobView[]>([]);
   const childJobIds = useRef(new Set<string>());
+  const activeJobIds = useRef(new Set<string>());
   const [actionError, setActionError] = useState<LinkActionErrorView | null>(null);
   const [failedAction, setFailedAction] = useState<FailedAction | null>(null);
   const [confirming, setConfirming] = useState<{ row: LinkRowWire; force: boolean; refusal?: BoundRefusal | null } | null>(null);
@@ -286,9 +307,11 @@ export default function RemoteLink({ apiBase, diagnosticsApiBase = apiBase, sess
     const sequence = ++statusSequenceRef.current;
     statusRequestRef.current = { controller, sequence };
     try {
-      const value = parseRemoteLinkStatus(await requestLinkJson<unknown>(statusApiBase, "/api/link/status?children=1", { signal: controller.signal }));
+      const value = parseRemoteLinkStatus(await requestLinkJson<unknown>(statusApiBase, "/api/link/status?children=1&routes=1", { signal: controller.signal }));
       if (controller.signal.aborted || statusSequenceRef.current !== sequence) return;
       setStatus(value);
+      statusGenerationRef.current = sequence;
+      setStatusGeneration(sequence);
       setStatusError(null);
       setStatusAuthorizationFailed(false);
       if (failedAction) {
@@ -355,7 +378,7 @@ export default function RemoteLink({ apiBase, diagnosticsApiBase = apiBase, sess
   }, [confirming]);
 
   // Cancelling the sheet abandons the attempt, so late responses cannot recreate its state.
-  const closeSheet = () => { cancelLinkAttempt(); setSheetOpen(false); setDiscovery("idle"); setCandidates([]); setProbe(null); setConfirmation(null); setCheckedFingerprint(false); setActionError(null); setFailedAction(null); setBusy(null); setUiState(current => ["failed", "adding-child", "confirming-host", "applying", "joining"].includes(current) ? "adding-child" : current); };
+  const closeSheet = () => { cancelLinkAttempt(); setSheetOpen(false); setDiscovery("idle"); setCandidates([]); setProbe(null); setConfirmation(null); setCheckedFingerprint(false); setActionError(null); setFailedAction(null); setBusy(null); setExplicitRoute(EMPTY_EXPLICIT_ROUTE); setUiState(current => ["failed", "adding-child", "confirming-host", "applying", "joining"].includes(current) ? "adding-child" : current); };
   const routeFields = (): Record<string, unknown> | null => {
     if (role !== "home" || !explicitRoute.enabled) return {};
     const port = Number(explicitRoute.port);
@@ -405,7 +428,7 @@ export default function RemoteLink({ apiBase, diagnosticsApiBase = apiBase, sess
       setProbe(parseProbe(result));
     } catch (error) {
       if (!isCurrentLinkAttempt(attempt)) return;
-      setActionError(linkActionError(error)); setFailedAction({ phase: "probe", alias: value }); setUiState("failed");
+      setActionError(linkActionError(error, explicitRoute.enabled)); setFailedAction({ phase: "probe", alias: value }); setUiState("failed");
     } finally {
       if (isCurrentLinkAttempt(attempt)) setBusy(null);
     }
@@ -426,7 +449,7 @@ export default function RemoteLink({ apiBase, diagnosticsApiBase = apiBase, sess
       setConfirmation(parseRemoteLinkConfirmation(result));
     } catch (error) {
       if (!isCurrentLinkAttempt(attempt)) return;
-      setActionError(linkActionError(error));
+      setActionError(linkActionError(error, explicitRoute.enabled));
     } finally {
       if (isCurrentLinkAttempt(attempt)) setBusy(null);
     }
@@ -445,7 +468,7 @@ export default function RemoteLink({ apiBase, diagnosticsApiBase = apiBase, sess
       void refreshStatus();
     } catch (error) {
       if (!isCurrentLinkAttempt(attempt)) return;
-      setActionError(linkActionError(error)); setFailedAction({ phase: "apply", alias: confirmed.alias }); setUiState("failed");
+      setActionError(linkActionError(error, explicitRoute.enabled)); setFailedAction({ phase: "apply", alias: confirmed.alias }); setUiState("failed");
     } finally {
       if (isCurrentLinkAttempt(attempt)) setBusy(null);
     }
@@ -551,13 +574,20 @@ export default function RemoteLink({ apiBase, diagnosticsApiBase = apiBase, sess
     setChildJobs(current => current.map(item => item.jobId === job.jobId ? job : item));
   }, []);
   useEffect(() => {
+    activeJobIds.current = new Set((status?.links ?? []).flatMap(row => row.child?.activeJob?.jobId ? [row.child.activeJob.jobId] : []));
     for (const row of status?.links ?? []) {
       const active = row.child?.activeJob;
       if (!active || childJobIds.current.has(active.jobId)) continue;
       childJobIds.current.add(active.jobId);
-      getChildJob(apiBase, active.jobId)
-        .then(job => setChildJobs(current => current.some(item => item.jobId === job.jobId) ? current : [...current, job]))
-        .catch(() => { childJobIds.current.delete(active.jobId); });   // gone since the read; the next status poll retries
+      const controller = new AbortController();
+      const deadline = window.setTimeout(() => controller.abort(), 15_000);
+      settleOrAbort(getChildJob(apiBase, active.jobId, controller.signal), controller.signal)
+        .then(job => {
+          if (job.jobId !== active.jobId || !activeJobIds.current.has(active.jobId)) { childJobIds.current.delete(active.jobId); return; }
+          setChildJobs(current => current.some(item => item.jobId === job.jobId) ? current : [...current, job]);
+        })
+        .catch(() => { childJobIds.current.delete(active.jobId); })   // gone since the read; the next status poll retries
+        .finally(() => window.clearTimeout(deadline));
     }
   }, [apiBase, status]);
   // A machine that chose Home but has no link yet still reports standalone; the panel follows the
@@ -740,9 +770,9 @@ export default function RemoteLink({ apiBase, diagnosticsApiBase = apiBase, sess
         onRetryFailedAction={retryFailedAction}
       />
 
-      {status?.role === "home" && <RemoteLinkPathControls apiBase={apiBase} rows={statusRows} />}
+      {status?.role === "home" && <RemoteLinkPathControls apiBase={apiBase} rows={statusRows} statusGeneration={statusGeneration} getStatusGeneration={() => statusGenerationRef.current} getStatusStartedGeneration={() => statusSequenceRef.current} onRoutesChanged={() => { void refreshStatus(); }} />}
       {showChildOps && <RemoteLinkChildHistory apiBase={apiBase} rows={statusRows} />}
-      {status?.role === "home" && <RemoteLinkRecoveryPanel apiBase={apiBase} />}
+      {status?.role !== "child" && <RemoteLinkRecoveryPanel apiBase={apiBase} />}
 
       <RemoteLinkDisconnectDialog
         confirmRef={confirmRef}

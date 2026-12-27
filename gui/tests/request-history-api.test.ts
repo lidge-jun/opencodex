@@ -19,6 +19,11 @@ test("request history query mirrors every management filter and cursor", () => {
   expect(Object.fromEntries(params)).toEqual({ classifierStage: "stage1", provider: "p1", model: "m1", requestedModel: "asked", status: "503", conversationId: "c/1", surface: "codex", inboundProtocol: "responses", apiKeyId: "key", profileId: "profile", fallback: "true", from: "1000", to: "2000", limit: "50", cursor: "cursor/next" });
 });
 
+test("history distinguishes unfiltered traffic from classifier all", () => {
+  expect(new URLSearchParams(requestHistoryQuery(DEFAULT_REQUEST_HISTORY_FILTERS)).has("classifierStage")).toBe(false);
+  expect(new URLSearchParams(requestHistoryQuery({ ...DEFAULT_REQUEST_HISTORY_FILTERS, classifierStage: "all" })).get("classifierStage")).toBe("all");
+});
+
 test("request history page parser keeps index status and pagination", () => {
   const page = parseRequestHistoryPage({ entries: [entry], nextCursor: "next", hasMore: true, classifierStage: "stage1", index: { schemaVersion: 1, indexedRows: 4, indexedOffset: 10, sourceSize: 20, sourceMtimeMs: 30, builtAtMs: 40, lastError: null } });
   expect(page.entries[0]?.requestId).toBe("req/1");

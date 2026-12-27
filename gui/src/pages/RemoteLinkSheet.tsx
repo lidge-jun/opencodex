@@ -12,6 +12,7 @@ import { Button } from "@/components/ui-v2/button";
 import { cn } from "@/lib/utils";
 import { Banner, IconButton } from "../components/v2-startup/primitives";
 import { SheetSteps } from "../components/v2-startup/remote-link-parts";
+import { Switch } from "../ui";
 import type { ExplicitRouteDraft } from "./RemoteLink";
 
 export interface LinkActionErrorView {
@@ -199,10 +200,11 @@ export function RemoteLinkSheet({
           )}
           {role === "home" && explicitRoute && onExplicitRouteChange && (
             <details className="rounded-[10px] bg-surface ring-1 ring-line">
-              <summary className="cursor-pointer list-none px-3 py-2.5 text-[13px] font-medium focus-visible:outline-2 focus-visible:outline-highlight">{t("remoteLinkParity.explicitTitle")}</summary>
+              <summary className="cursor-pointer list-none px-3 py-2.5 text-[13px] font-medium focus-visible:outline-2 focus-visible:outline-highlight"><span>{t("remoteLinkParity.explicitTitle")}</span>{explicitRoute.enabled && <code className="ml-2 max-w-full break-all text-[11px] text-fg-subtle">{explicitRoute.user}@{explicitRoute.proxyCommand}:{explicitRoute.port}</code>}</summary>
               <div className="flex min-w-0 flex-col gap-2 border-t border-line px-3 py-3">
                 <p className="m-0 text-[12px] leading-5 text-fg-muted">{t("remoteLinkParity.explicitHint")}</p>
-                <button type="button" role="switch" aria-checked={explicitRoute.enabled} className="flex min-h-[var(--ocx-control-h)] items-center gap-2 self-start rounded-[8px] px-2 text-left text-[13px] ring-1 ring-line focus-visible:outline-2 focus-visible:outline-highlight" onClick={() => onExplicitRouteChange({ ...explicitRoute, enabled: !explicitRoute.enabled })}><span aria-hidden className={explicitRoute.enabled ? "size-4 rounded-full bg-highlight ring-2 ring-highlight ring-offset-2 ring-offset-surface" : "size-4 rounded-full ring-1 ring-fg-muted"} /><span>{t("remoteLinkParity.explicitEnable")}</span></button>
+                <p className="m-0 text-[12px] leading-5 text-fg-subtle">{t("remoteLinkParity.explicitAuthorityHint")}</p>
+                <Switch on={explicitRoute.enabled} showLabel label={t("remoteLinkParity.explicitEnable")} onClick={() => onExplicitRouteChange({ ...explicitRoute, enabled: !explicitRoute.enabled })} />
                 {explicitRoute.enabled && <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
                   <label className="flex min-w-0 flex-col gap-1 text-[12px] font-medium text-fg-muted sm:col-span-2">{t("remoteLinkParity.explicitProxy")}<input className="input min-w-0 font-mono" value={explicitRoute.proxyCommand} onChange={event => onExplicitRouteChange({ ...explicitRoute, proxyCommand: event.target.value })} /></label>
                   <label className="flex min-w-0 flex-col gap-1 text-[12px] font-medium text-fg-muted">{t("remoteLinkParity.explicitUser")}<input className="input min-w-0" value={explicitRoute.user} onChange={event => onExplicitRouteChange({ ...explicitRoute, user: event.target.value })} /></label>

@@ -145,14 +145,16 @@ export class LinkApiError extends Error {
   readonly hint: string | null;
   /** Set when the server says the Child may still be connected; null otherwise. */
   readonly residual: LinkResidual | null;
+  readonly details: Record<string, unknown> | null;
 
-  constructor(code: string, status: number, hint: string | null = null, residual: LinkResidual | null = null) {
+  constructor(code: string, status: number, hint: string | null = null, residual: LinkResidual | null = null, details: Record<string, unknown> | null = null) {
     super(code);
     this.name = "LinkApiError";
     this.code = code;
     this.status = status;
     this.hint = hint;
     this.residual = residual;
+    this.details = details;
   }
 }
 
@@ -269,7 +271,7 @@ export async function readLinkJson<T>(response: Response): Promise<T> {
     const error = isRecord(body) && isRecord(body.error) ? body.error : null;
     const code = error && typeof error.code === "string" ? error.code : "unknown";
     const residual = isRecord(body) && body.residual === true ? residualStep(body) : null;
-    throw new LinkApiError(code, response.status, boundLinkHint(error?.hint), residual);
+    throw new LinkApiError(code, response.status, boundLinkHint(error?.hint), residual, error);
   }
   if (body === null || body === undefined) throw new LinkApiError("invalid_body", response.status);
   return body as T;
