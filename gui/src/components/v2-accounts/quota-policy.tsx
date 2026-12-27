@@ -15,7 +15,6 @@ type Preservation = {
   identityKnown: boolean;
   priorityFailbackEnabled: boolean;
   releasedPin: boolean;
-  released: boolean;
 };
 
 function parsePreservation(data: Record<string, unknown>, release: boolean): Preservation {
@@ -29,7 +28,7 @@ function parsePreservation(data: Record<string, unknown>, release: boolean): Pre
     || data.bindings !== (release ? "released-for-next-request" : "retained")) {
     throw new Error("Invalid preservation receipt");
   }
-  return { enabled, affectedAccountIds, nextAccountId, pinnedAccountId, identityKnown, priorityFailbackEnabled, releasedPin, released: release };
+  return { enabled, affectedAccountIds, nextAccountId, pinnedAccountId, identityKnown, priorityFailbackEnabled, releasedPin };
 }
 
 function parseRemaining(data: Record<string, unknown>, id: string) {
@@ -63,16 +62,16 @@ export function QuotaPolicy({ capture, reload, account, accounts }: Props) {
   const path = id ? "accounts/use-remaining" : "preserve-signed-in";
   const [policy, setPolicy] = useState<{ enabled: boolean } | Preservation>();
   const [error, setError] = useState<TKey>();
-  const [saved, setSaved] = useState<"saved" | "refreshFailed">();
+  const [saved, setSaved] = useState<{ refreshed: boolean; release: boolean; releasedPin: boolean }>();
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
   const source = account ?? accounts;
   const [snapshot, setSnapshot] = useState(source);
-  // A roster refresh can carry an external policy or pin change. Let our own
-  // confirmed PUT finish its reload without replacing the receipt with a GET.
-  if (snapshot !== source) {
+  // Retain a replacement snapshot until the write settles. The release receipt
+  // describes that one operation, independently of the next live routing preview.
+  if (snapshot !== source && !busy) {
     setSnapshot(source);
-    if (!busy && !error && !saved && (!account || account.useRemainingQuota !== undefined && account.useRemainingQuota !== policy?.enabled)) {
+    if (!error && (!account || account.useRemainingQuota !== undefined && account.useRemainingQuota !== policy?.enabled)) {
       setRevision(value => value + 1);
       setPolicy(undefined);
     }
@@ -119,7 +118,7 @@ export function QuotaPolicy({ capture, reload, account, accounts }: Props) {
       if (receipt.enabled !== enabled) throw new Error("Unconfirmed quota policy");
       setPolicy(receipt);
       const refreshed = await reload().catch(() => false);
-      if (current()) setSaved(refreshed ? "saved" : "refreshFailed");
+      if (current()) setSaved({ refreshed, release, releasedPin: "releasedPin" in receipt && receipt.releasedPin === true });
     } catch (reason) {
       if (!current()) return;
       setPolicy(undefined);
@@ -155,18 +154,18 @@ export function QuotaPolicy({ capture, reload, account, accounts }: Props) {
           {preview.enabled && <button type="button" className="btn btn-ghost btn-sm self-start" disabled={busy}
             onClick={() => void update(true, true)}>{t("accountsV2.release")}</button>}
         </>}
+        {saved && <span role="status" className={saved.refreshed ? "text-success" : "text-warning"}>
+          {t("pws.orRouting.savedShort")} {!account && t(saved.release ? "accountsV2.released" : "accountsV2.retained")}
+          {saved.releasedPin && <> {t("accountsV2.unpinDone")}</>}
+          {!saved.refreshed && <> {t("pws.accountsLoadFailed")}</>}
+        </span>}
         {error ? <div role="alert" className="flex flex-wrap items-center gap-2 text-danger">
           {t(error)}
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => {
             setError(undefined);
             setRevision(value => value + 1);
           }}>{t("common.retry")}</button>
-        </div> : !policy || busy ? <span role="status">{t(busy ? "common.saving" : "common.loading")}</span>
-          : saved && <span role="status" className={saved === "saved" ? "text-success" : "text-warning"}>
-            {t("pws.orRouting.savedShort")} {preview && t(preview.released
-              ? "accountsV2.released" : "accountsV2.retained")} {preview?.releasedPin && t("accountsV2.unpinDone")}
-            {saved === "refreshFailed" && <> {t("pws.accountsLoadFailed")}</>}
-          </span>}
+        </div> : (!policy || busy) && <span role="status">{t(busy ? "common.saving" : "common.loading")}</span>}
       </div>
     </div>
   );

@@ -780,13 +780,16 @@ export function useProviderAccountPools(deps: {
         if (currentRetry()) notify(t("prov.affinityResetPending"), false);
         return;
       }
-      const result = (await res.json().catch(() => ({})) ?? {}) as { affinityResetConfirmed?: boolean };
+      const result = (await res.json().catch(() => ({})) ?? {}) as {
+        ok?: boolean; provider?: string; affinityResetConfirmed?: boolean;
+      };
+      const confirmed = result.ok === true && result.provider === provider && result.affinityResetConfirmed === true;
       const showResult = currentRetry();
-      if (result.affinityResetConfirmed === true) {
+      if (confirmed) {
         receipt(() => undefined, true, { kind: "confirmed" });
       }
       if (showResult) {
-        const complete = result.affinityResetConfirmed === true && !affinityResetRetries(serverIdentity)[provider];
+        const complete = confirmed && !affinityResetRetries(serverIdentity)[provider];
         notify(t(complete ? "prov.affinityResetComplete" : "prov.affinityResetPending"), complete);
       }
     } catch {

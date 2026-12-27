@@ -164,13 +164,14 @@ test("preservation keeps bindings by default and never replays an uncertain rele
   await click(button("Release existing bindings"));
   await answer(false);
   expect(calls.filter(c => c.body?.applyToBound)).toHaveLength(1);
-  reply = () => Response.json({ ...policy(true), bindings: "released-for-next-request", releasedPin: true });
+  reply = (_path, body) => Response.json(body ? { ...policy(true), bindings: "released-for-next-request", releasedPin: true } : policy(true));
   await click(button("Release existing bindings"));
   await answer(true);
   expect(host.textContent).toContain("matching pin was also removed");
   reply = () => Response.json(policy(false));
   await click(button("Preserve signed-in quota"));
-  expect(calls.at(-1)?.body).toEqual({ enabled: false, applyToBound: false });
+  expect(calls.filter(call => call.body).at(-1)?.body).toEqual({ enabled: false, applyToBound: false });
+  expect(calls.at(-1)).toEqual({ path: preserve, body: undefined });
 });
 
 test("history and pool windows are lazy reads with conflict recovery and empty states", async () => {
@@ -255,4 +256,20 @@ test("a pending write cannot be repeated and an old target cannot report success
   await act(async () => settle(Response.json(policy(true))));
   expect(button("Preserve signed-in quota").getAttribute("aria-checked")).toBe("false");
   expect(host.textContent).not.toContain("Existing bindings kept");
+});
+
+test("a roster update during save feedback reconciles the live policy and pin", async () => {
+  let enabled = false;
+  reply = (_path, body) => {
+    if (body) enabled = body.enabled === true;
+    return Response.json({ ...policy(enabled), pinnedAccountId: enabled ? null : stored });
+  };
+  await click(host.querySelector(".codex-auth-advanced__toggle")!);
+  await click(button("Preserve signed-in quota"));
+  expect(button("Preserve signed-in quota").getAttribute("aria-checked")).toBe("true");
+  enabled = false;
+  await click(host.querySelector(".codex-auth-actions-row button:last-child")!);
+  expect(button("Preserve signed-in quota").getAttribute("aria-checked")).toBe("false");
+  expect(host.textContent).toContain("Pin: Team");
+  expect(host.textContent).not.toContain("Release existing bindings");
 });
