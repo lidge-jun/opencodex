@@ -35777,6 +35777,7 @@
 # dashboard settings fields have a CLI option or a dated follow-up
 1	%s %s is sent by the recorded command
 2	%s has no unexplained field
+5	%s is sent by the recorded command and is no longer owed
 1	every write to a tracked endpoint is readable
 1	only the field the endpoint is proven to refuse goes through another route
 1	the ledger has no row the tables lack, and names every route it owns
@@ -45823,6 +45824,10 @@
 1	sets the same buffer for Unix process lists and excludes its own pid
 1	the production executor remains nonblocking while its child is pending
 1	uses the trusted PowerShell path with shell-free bounded execution
+# native profiles without a label
+1	registering again without a label keeps the name the operator chose
+1	take the next free number and never repeat one
+1	the routes accept an omitted label and refuse one that is not text
 # native reasoning retention configuration
 1	absent allowances stay off and valid partial booleans are preserved
 4	invalid retention still warns; only the live bind applies WS reuse $label
@@ -46606,6 +46611,7 @@
 1	6: use anthropic acct_1 sends the OAuth PUT body and exits zero
 1	7: use openai main maps the alias to __main__
 1	8: an unknown provider exits one and stderr names candidates
+1	8: an unknown provider exits two and stderr names candidates
 1	9: an OAuth API 404 exits four and surfaces the server error
 1	C-gate fold: add-key redacts a key containing JSON-escaped characters
 1	Cockpit import aborts only its hung POST at the injected timeout
@@ -46643,6 +46649,7 @@
 1	an omitted value reads the stored order without writing
 1	main is translated to the internal id the API expects
 1	non-Codex providers are rejected
+1	reading an unknown id exits four and names the account
 1	reading an unknown id exits one and names the account
 1	reading main resolves the alias and reports the unset default
 7	rejects %s before any HTTP call
@@ -46689,10 +46696,21 @@
 1	overage enabled masks exhaustion only when balance is not known empty (aligned with GUI)
 1	reset-in-the-past 100% windows stop marking Codex and OAuth rows unavailable or full
 1	verify_account reauth renders a distinct STATUS from a dead credential
+# ocx account agy status and list
+3	%s %s shows strategy, use, cooldown and quota
+1	a listener that does not serve the route leaves list its local names and fails status
+1	a taken label exits 5, a missing one 4, and an interrupted removal is finished
+1	options reach the route and --json is the report
+3	refusal %i %s is explained
+1	without a proxy, list prints local names and says what is missing, while status fails
 # ocx account clear-cooldown
 1	Anthropic resolves an alias and posts to the OAuth cooldown owner
 1	Codex keeps its dedicated route and body
 1	unrelated OAuth providers are rejected before any management request
+# ocx account failover
+1	a read sends no write, and 0 reads as off
+1	a value the proxy did not take is a failure
+1	a write is confirmed by reading the running value back
 # ocx account grok-reset-coupons
 1	--consume without --yes refuses locally, before any fetch
 1	--operation-id that is not a UUIDv4 refuses before any fetch
@@ -46713,6 +46731,7 @@
 2	%s list/current preserve bounded health and targeted reauth without server text
 4	empty %s listing supplies onboarding in human output and JSON notes
 1	empty native profile list names the add flow without assuming an existing native login
+1	empty native profile list names the register step that add needs first
 3	human recovery line never echoes an unsafe id %j
 1	native profile rows stay aligned after a Korean label
 4	paid-credit consent %s is read back without coercion or writes
@@ -46738,6 +46757,11 @@
 1	mutating human output uses the server's effective home while add keeps the auth envelope off HTTP
 1	official login honors a persisted runtime outside PATH
 1	official login honors an explicit Windows runtime outside PATH through ComSpec
+# ocx account main without a label
+1	a failed login exits 1 whatever code the Codex CLI used
+1	add starts the login at once and sends no label
+1	list shows the address, and a dash when the proxy has none
+3	register %j sends no label and prints the one the proxy chose
 # ocx account pause / resume
 1	Anthropic ambiguous aliases fail without a write; exact ids still win
 2	Anthropic pause=%s resolves a unique alias and preserves the JSON contract
@@ -46754,6 +46778,9 @@
 1	a partial quota-refresh failure is reported, not swallowed
 1	no exhausted accounts says so instead of printing an empty list
 1	reports which accounts were paused
+# ocx account quota
+1	--json is the stored snapshot, and an empty or malformed one is said plainly
+1	prints one row per stored reading, escaped, from one GET
 # ocx account reset-affinity
 2	%s requires no roster or local config
 6	HTTP %s without matching durable confirmation fails (%#)
@@ -46775,6 +46802,15 @@
 1	a provider without an OAuth pool is refused WITHOUT a round-trip
 1	a write carries the MANDATORY provider key alongside the field
 1	the codex pool keeps its own prefixed keys mapped onto the same neutral output
+# ocx account usage errors
+1	%s %j --json exits 2 with one JSON object on stdout
+1	%s %j exits 2 with prose on stderr and nothing sent
+1	a credential typed as an operand never reaches stdout
+1	a failed operation is not reported as a usage error
+1	a named account that does not exist exits 4, also in JSON
+2	account %j without a known subcommand exits 2 in both forms
+1	every declared subcommand has a row
+1	remove keeps the proxy's not-found and conflict codes
 # ocx account: alias and auto as account arguments
 2	$family aliases keep accepting auto as a display name
 5	%s cannot shadow a reserved selector by case
@@ -61697,6 +61733,10 @@
 # the lock record
 1	a lock someone replaced by hand is not released by its former holder
 1	names its holder by PID, start time and PID space, and is gone after the transaction
+# the login address of a native profile
+1	follows privacy.maskEmails for active and inactive profiles, before and after a switch
+1	is left out, without failing the list, when it cannot be read or belongs to another login
+1	is never written to the vault in plain text, and each issued key is wiped
 # the loopback-only set is one fact, read through one seam
 1	identifies exactly the registered loopback-only clients
 1	the registry restates nothing — it reads the export spec

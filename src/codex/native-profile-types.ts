@@ -106,6 +106,8 @@ export interface NativeProfilePublic {
   id: string;
   label: string;
   identityHint: string;
+  /** Login address read from the credential envelope. The vault never stores it outside the ciphertext. */
+  email?: string;
   state: NativeProfileState;
 }
 

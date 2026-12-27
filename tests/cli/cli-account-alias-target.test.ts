@@ -99,7 +99,7 @@ describe("ocx account: alias and auto as account arguments", () => {
   test.each(["Main", "MAIN", "__MAIN__", "Auto", "AUTO"])("%s cannot shadow a reserved selector by case", async (reserved) => {
     const h = harness();
     const result = await h.run(["alias", "openai", "chatgpt_1", reserved]);
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(2);
     expect(h.requests).toHaveLength(0);
   });
 
@@ -119,8 +119,8 @@ describe("ocx account: alias and auto as account arguments", () => {
 
   test("priority reads and remove preserve their local existence-check exit code", async () => {
     const h = harness();
-    expect((await h.run(["priority", "openai", "missing"])).code).toBe(1);
-    expect((await h.run(["remove", "openai", "missing", "--yes"])).code).toBe(1);
+    expect((await h.run(["priority", "openai", "missing"])).code).toBe(4);
+    expect((await h.run(["remove", "openai", "missing", "--yes"])).code).toBe(4);
     expect(h.requests.every(request => request.method === "GET")).toBe(true);
   });
 
@@ -128,7 +128,7 @@ describe("ocx account: alias and auto as account arguments", () => {
     const h = harness();
     const renamed = await h.run(["alias", "openai", "chatgpt_1", reserved]);
 
-    expect(renamed.code).toBe(1);
+    expect(renamed.code).toBe(2);
     expect(renamed.stderr).toContain("reserved");
     expect(h.requests).toHaveLength(0);
 
@@ -220,7 +220,7 @@ describe("ocx account: alias and auto as account arguments", () => {
     expect(missing.code).toBe(4);
     expect(missing.stderr).toContain('Account not found: no Codex account has the id or alias "nope"');
     const ambiguous = await h.run(["use", "openai", "WORK"]);
-    expect(ambiguous.code).toBe(1);
+    expect(ambiguous.code).toBe(2);
     expect(ambiguous.stderr).toContain("names 2 accounts");
     expect(h.writes()).toHaveLength(0);
     // An exact match wins over the case-folded one.
@@ -248,11 +248,11 @@ describe("ocx account: alias and auto as account arguments", () => {
   test("auto is reserved for Codex pool verbs, and a broken account list falls back to the id as given", async () => {
     const h = harness();
     const rename = await h.run(["alias", "openai", "chatgpt_1", "auto"]);
-    expect(rename.code).toBe(1);
+    expect(rename.code).toBe(2);
     expect(rename.stderr).toContain("reserved");
     expect(h.requests.some(r => r.path === "/api/codex-auth/accounts/alias")).toBe(false);
     const pause = await h.run(["pause", "openai", "auto"]);
-    expect(pause.code).toBe(1);
+    expect(pause.code).toBe(2);
     expect(pause.stderr).toContain("reserved");
     h.listFailure = { status: 500, error: "list unavailable" };
     const automatic = await h.run(["use", "openai", "auto"]);

@@ -108,7 +108,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "PUT", path: "/api/codex-auth/accounts/use-remaining", module: "codex/auth-api/routes", mutates: true },
   { method: "GET", path: "/api/codex-auth/active", module: "codex/auth-api/routes", mutates: false },
   { method: "GET", path: "/api/codex-auth/login-status", module: "codex/auth-api/routes", mutates: false },
-  { method: "GET", path: "/api/codex-auth/quota", module: "codex/auth-api/routes", mutates: false, exempt: { reason: "deferred-verb", why: "Returns the raw stored quota snapshot by account id with no upstream call. ocx account list shows a filtered projection for configured accounts, and no command prints the snapshot.", owner: "CLI parity slices 2-10", ownerDoc: "devlog/_plan/261227_cli_gui_parity/020_followups.md" } },
+  { method: "GET", path: "/api/codex-auth/quota", module: "codex/auth-api/routes", mutates: false },
   { method: "GET", path: "/api/codex-auth/quota/history", module: "codex/auth-api/routes", mutates: false },
   { method: "GET", path: "/api/codex-auth/quota/pool-windows", module: "codex/auth-api/routes", mutates: false },
   { method: "GET", path: "/api/codex-auth/low-quota-events", module: "server/management/low-quota-routes", mutates: false, exempt: { reason: "deferred-verb", why: "The authenticated event history is an operator diagnostic with no CLI verb yet.", owner: "rt5 low-quota", ownerDoc: "structure/gui-and-management-api.md" } },
@@ -135,7 +135,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "PUT", path: "/api/codex-auth/accounts/priority", module: "codex/auth-api/routes", mutates: true },
   { method: "PUT", path: "/api/codex-auth/active", module: "codex/auth-api/routes", mutates: true },
   { method: "PUT", path: "/api/codex-auth/auto-switch", module: "codex/auth-api/routes", mutates: true },
-  { method: "PUT", path: "/api/codex-auth/failover", module: "codex/auth-api/routes", mutates: true, exempt: { reason: "deferred-verb", why: "Sets upstreamFailoverThreshold on the running proxy. Neither the dashboard nor a command sends it yet.", owner: "CLI parity slices 2-10", ownerDoc: "devlog/_plan/261227_cli_gui_parity/020_followups.md" } },
+  { method: "PUT", path: "/api/codex-auth/failover", module: "codex/auth-api/routes", mutates: true },
   { method: "PUT", path: "/api/codex-auth/pool-strategy", module: "codex/auth-api/routes", mutates: true, exempt: { reason: "compatibility-alias", why: "Superseded by PUT /api/pool/settings, which the CLI now drives. Kept working for existing clients and pinned by exact-body goldens in tests/server/account-pool-management-api.test.ts; no CLI verb targets it any more." } },
   // codex/native-profile-api
   { method: "GET", path: "/api/native-main-profiles", module: "codex/native-profile-api", mutates: false },
@@ -415,7 +415,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "PUT", path: "/api/providers/keys/alias", module: "server/management/provider-key-routes", mutates: true },
   { method: "PUT", path: "/api/providers/keys/pause", module: "server/management/provider-key-routes", mutates: true },
   // server/management/provider-routes
-  { method: "GET", path: "/api/antigravity-acp/accounts", module: "server/management/agy-account-routes", mutates: false, exempt: { reason: "deferred-verb", why: "Returns quota, strategy, accounts in use and cooldowns held by the running proxy. ocx account agy list reads local profile names only.", owner: "CLI parity slices 2-10", ownerDoc: "devlog/_plan/261227_cli_gui_parity/020_followups.md" } },
+  { method: "GET", path: "/api/antigravity-acp/accounts", module: "server/management/agy-account-routes", mutates: false },
   { method: "POST", path: "/api/antigravity-acp/accounts", module: "server/management/agy-account-routes", mutates: true, exempt: { reason: "local-transport", why: "ocx account agy add, login, use and remove run the same profile operations on this machine and never fetch this route." } },
   { method: "GET", path: "/api/codex-app-server/accounts", module: "server/management/codex-app-server-routes", mutates: false, exempt: { reason: "deferred-verb", why: "Isolated Codex (App Server) profile listing with D18 labels and account/read email metadata is wired for management/UI consumers; dedicated CLI verbs land in a follow-up.", owner: "phase2-wire-foundations", ownerDoc: "structure/providers/codex-app-server.md" } },
   { method: "POST", path: "/api/codex-app-server/accounts", module: "server/management/codex-app-server-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Isolated Codex (App Server) profile add/use/label/remove with D8 SIWC no-rotation enforcement is wired for management/UI consumers; dedicated CLI verbs land in a follow-up.", owner: "phase2-wire-foundations", ownerDoc: "structure/providers/codex-app-server.md" } },

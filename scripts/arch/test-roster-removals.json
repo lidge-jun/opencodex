@@ -221,6 +221,21 @@
       "name": "the limits of a package from before the contract > it is refused once the home holds a store it never knew, also at format 1",
       "reason": "renamed: a store added later no longer stops a downgrade while it is at format 1",
       "replacedBy": "the limits of a package from before the contract > it is refused for a store it never knew once that store is past format 1"
+    },
+    {
+      "name": "ocx account CLI (issue #180 matrix) > 8: an unknown provider exits one and stderr names candidates",
+      "reason": "renamed: ocx account refuses invalid arguments with exit 2",
+      "replacedBy": "ocx account CLI (issue #180 matrix) > 8: an unknown provider exits two and stderr names candidates"
+    },
+    {
+      "name": "ocx account CLI (issue #180 matrix) > 37b: account priority sets and reads Codex selection order > reading an unknown id exits one and names the account",
+      "reason": "renamed: a missing account exits 4",
+      "replacedBy": "ocx account CLI (issue #180 matrix) > 37b: account priority sets and reads Codex selection order > reading an unknown id exits four and names the account"
+    },
+    {
+      "name": "ocx account listing health and next actions > empty native profile list names the add flow without assuming an existing native login",
+      "reason": "renamed: the hint now names main register, because main add needs a registered login first",
+      "replacedBy": "ocx account listing health and next actions > empty native profile list names the register step that add needs first"
     }
   ]
 }
