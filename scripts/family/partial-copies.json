@@ -2,6 +2,16 @@
   "format": 1,
   "copies": [
     {
+      "path": "native/ocx-acp/src/claude_launch_parse.rs",
+      "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
+      "source": "crates/goat2-engine-claude/src/launch/parse.rs"
+    },
+    {
+      "path": "native/ocx-acp/src/claude_models.rs",
+      "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
+      "source": "crates/goat2-engine-claude/src/models.rs"
+    },
+    {
       "path": "native/ocx-acp/src/contracts/ids.rs",
       "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
       "source": "crates/goat2-contracts/src/ids.rs"
@@ -62,6 +72,11 @@
       "source": "crates/goat2-engine-sdk/src/muse/usage.rs"
     },
     {
+      "path": "native/ocx-acp/src/program_path.rs",
+      "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
+      "source": "crates/goat2-engine-acp/src/process.rs"
+    },
+    {
       "path": "native/ocx-acp/src/stderr_markers.rs",
       "commit": "9f94716d7c13f57d13e60858cac709c9449e944a",
       "source": "crates/goat2-engine-acp/src/agents/antigravity_recovery.rs"
@@ -82,7 +97,7 @@
     },
     {
       "path": "native/ocx-acp/src/launch.rs",
-      "reason": "A comment names the project. resolve_program has the same purpose as the one in goat2-engine-acp and shares about 15 lines with it."
+      "reason": "A comment names the project."
     },
     {
       "path": "native/ocx-acp/src/lib.rs",

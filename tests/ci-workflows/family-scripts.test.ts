@@ -102,6 +102,24 @@ describe("add, check, export and import without surprises", () => {
     }
   });
 
+  test("export refuses a new file that .gitignore hides", async () => {
+    await fixture.start();
+    fixture.write(".gitignore", "*.log\n");
+    fixture.commit("ignore");
+    fixture.write(fixture.family(CRATE + "/src/x.log"), "x\n");
+    fixture.write(fixture.family(LIB), libText({ alpha: 7 }));
+    await expect(exportPatch({ root: fixture.root, title: "Log", since: "1.0.0", lockfile: keepLockfile })).rejects.toThrow("src/x.log");
+  });
+
+  test("a license text that the notices stop naming goes away", async () => {
+    await fixture.start();
+    fixture.pushUpstream({ NOTICE: "Demo\nFull license text: LICENSES/Other.txt.\n", "LICENSES/Used.txt": null });
+    await update();
+    fixture.commit("update");
+    expect(await problems()).toEqual([]);
+    expect(readdirSync(fixture.path(fixture.family("LICENSES")))).toEqual(["Other.txt"]);
+  });
+
   test("import refuses a commit that does not follow the recorded one", async () => {
     const first = fixture.upstreamGit("rev-parse", "HEAD").trim();
     fixture.pushUpstream({ [RULES]: "{}\n" });
@@ -135,6 +153,45 @@ describe("a patch that upstream has by now", () => {
     fixture.commit("update");
     expect(await problems()).toEqual([]);
     expect(fixture.read(fixture.family(LIB))).toBe(libText({ alpha: 7, gamma: 3 }));
+  });
+});
+
+describe("a patch that upstream does not have", () => {
+  /** Two functions with the same text, so that a hunk for one fits the other as well. */
+  const twins = (first: string[], second: string[]): string => 'pub const RULES: &str = include_str!("../../../' + RULES + '");\n'
+    + [first, second].map((body, at) => ["pub fn twin_" + at + "() {", "    // start", "    // of", "    // the", "    // text", ...body, "    // end", "    // of", "    // the", "    // text", "}", ""].join("\n")).join("");
+
+  test("stays when upstream made the same edit in a similar place", async () => {
+    fixture.pushUpstream({ [LIB]: twins(["    call();"], ["    call();"]) });
+    await fixture.start();
+    await patchHere("Limit first", twins(["    check_limit();", "    call();"], ["    call();"]));
+    fixture.pushUpstream({ [LIB]: twins(["    renamed();"], ["    check_limit();", "    call();"]) });
+    const before = fixture.state();
+    // Upstream changed the next line, so this is a conflict for a person. It must never count as done.
+    await expect(update()).rejects.toThrow("0001-limit-first.patch conflicts");
+    expect(fixture.state()).toBe(before);
+
+    fixture.pushUpstream({ [LIB]: twins(["    call();"], ["    check_limit();", "    call();"]) });
+    expect((await update()).dropped).toEqual([]);
+    fixture.commit("update");
+    expect(await problems()).toEqual([]);
+    expect(fixture.read(fixture.family(LIB))).toBe(twins(["    check_limit();", "    call();"], ["    check_limit();", "    call();"]));
+  });
+
+  test("an added and a removed file are recognized once upstream has them", async () => {
+    fixture.pushUpstream({ [CRATE + "/src/old.rs"]: "// old\n" });
+    await fixture.start();
+    fixture.write(fixture.family(CRATE + "/src/extra.rs"), "pub fn extra() {}\n");
+    rmSync(fixture.path(fixture.family(CRATE + "/src/old.rs")));
+    const { patch } = await exportPatch({ root: fixture.root, title: "Swap files", since: "1.0.0", lockfile: keepLockfile });
+    fixture.commit("patch");
+    fixture.pushUpstream({ [RULES]: "{}\n" });
+    expect((await update()).dropped).toEqual([]);
+    fixture.commit("update");
+    fixture.pushUpstream({ [CRATE + "/src/extra.rs"]: "pub fn extra() {}\n", [CRATE + "/src/old.rs"]: null });
+    expect((await update()).dropped).toEqual([patch]);
+    fixture.commit("update again");
+    expect(await problems()).toEqual([]);
   });
 });
 
@@ -180,6 +237,54 @@ describe("family:check", () => {
     }
   });
 
+  test("a changed file mode fails", async () => {
+    await fixture.start();
+    const start = fixture.git("rev-parse", "HEAD").trim();
+    for (const path of [RULES, LIB, "Cargo.toml"]) {
+      fixture.git("update-index", "--chmod=+x", fixture.family(path));
+      fixture.git("commit", "--quiet", "-m", "mode");
+      expect((await problems()).join("\n"), path).toContain(path === LIB ? CRATE : path + " has the file mode 100755");
+      fixture.git("reset", "--quiet", "--hard", start);
+    }
+  });
+
+  test("a lock that the scripts did not write fails", async () => {
+    await fixture.start();
+    const file = fixture.family("family.lock");
+    const text = fixture.read(file);
+    for (const [changed, reason] of [
+      [text + "\n[extra]\nx = 1\n", "is not what the scripts write"], [text.replace("[[tree]]", "# note\n[[tree]]"), "is not what the scripts write"],
+      [text.replace("goat-si/goat", "somebody/goat"), "names another repository"],
+    ] as const) {
+      fixture.write(file, changed);
+      fixture.commit("edit");
+      expect((await problems()).join("\n")).toContain(reason);
+    }
+  });
+
+  test("a file and its recorded ID that change together fail against upstream", async () => {
+    await fixture.start();
+    const old = lock().files.find(item => item.path === RULES)!.sha;
+    expect((await checkFamily(fixture.root, { upstream: fixture.cache })).problems).toEqual([]);
+    fixture.write(fixture.family(RULES), '{ "rules": ["edited"] }\n');
+    const id = fixture.git("hash-object", "-w", fixture.path(fixture.family(RULES))).trim();
+    fixture.write(fixture.family("family.lock"), fixture.read(fixture.family("family.lock")).replace(old, id));
+    fixture.commit("edit both");
+    // Nothing in the repository contradicts the pair. Upstream does.
+    expect(await problems()).toEqual([]);
+    expect((await checkFamily(fixture.root, { upstream: fixture.cache })).problems.join("\n")).toContain("another object ID for " + RULES);
+    // A commit that the server has but the branch does not, as with a commit of a fork.
+    const side = fixture.upstreamGit("commit-tree", "-m", "side", "HEAD^{tree}").trim();
+    fixture.upstreamGit("push", "--quiet", fixture.cache, side + ":refs/heads/side");
+    const text = fixture.read(fixture.family("family.lock"));
+    const recorded = lock().upstream.commit;
+    for (const [commit, reason] of [["0".repeat(40), "upstream does not have"], [side, "not on the upstream branch goat2"]] as const) {
+      fixture.write(fixture.family("family.lock"), text.replace(recorded, commit));
+      fixture.commit("other commit");
+      expect((await checkFamily(fixture.root, { upstream: fixture.cache })).problems.join("\n")).toContain(reason);
+    }
+  });
+
   test("an edited patch fails", async () => {
     await fixture.start();
     const patch = fixture.family("patches/" + await patchHere("Change alpha", libText({ alpha: 7 })));
@@ -199,8 +304,9 @@ describe("family:check", () => {
     await fixture.start();
     await patchHere("Change alpha", libText({ alpha: 7 }));
     expect(await problems("HEAD", "1.0.0")).toEqual([]);
-    expect(await problems("HEAD", "0.9.12")).toEqual([]);
     expect((await problems("HEAD", "1.0.1")).join("\n")).toContain("0001-change-alpha.patch was written at release 1.0.0, and 1.0.1");
+    // A release that does not exist would never grow old.
+    expect((await problems("HEAD", "0.9.12")).join("\n")).toContain("names release 1.0.0, and the last stable one is 0.9.12");
     fixture.git("tag", "v1.0.1-preview.1");
     fixture.git("tag", "v1.0.2");
     expect((await checkFamily(fixture.root)).problems.join("\n")).toContain("1.0.2");
@@ -239,10 +345,35 @@ describe("a crate that reads files outside its folder", () => {
       '#[path = "../../../' + other + '"]\nmod other;',
       'fn x() { std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join("' + other + '")); }',
       'const X: &str = include_str!(r#"../../../' + other + '"#);',
+      'fn x() { std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../' + other + '")); }',
+      'fn x() { std::fs::read(format!("{}/../../' + other + '", env!("CARGO_MANIFEST_DIR"))); }',
+      'fn x() { std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("packages").join("demo").join("other.json"); }',
+      'fn x() { std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().join("' + other + '"); }',
+      '#[cfg_attr(test, path = "../../../' + other + '")]\nmod other;',
     ]) {
       fixture.pushUpstream({ [LIB]: libText() + code + "\n", [other]: "{}\n" });
       await refused(other);
     }
+  });
+
+  test("is refused for a folder it opens", async () => {
+    for (const code of [
+      'fn x() { std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../formal/traces")); }',
+      'fn x(name: &str) { std::fs::read(format!("{}/../../formal/traces/{name}.json", env!("CARGO_MANIFEST_DIR"))); }',
+      'fn x() { let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../formal/traces"); dir.join("a.json"); }',
+    ]) {
+      fixture.pushUpstream({ [LIB]: libText() + code + "\n", "formal/traces/a.json": "{}\n" });
+      await refused("reads formal/traces, which is not imported (add --with formal/traces)");
+    }
+    await add([RULES, "formal/traces"]);
+    fixture.commit("import");
+    expect(await problems()).toEqual([]);
+    expect(fixture.read(fixture.family("formal/traces/a.json"))).toBe("{}\n");
+  });
+
+  test("gets a note when the path is put together from parts", async () => {
+    fixture.pushUpstream({ [LIB]: libText() + 'fn x(name: &str) { std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(name); }\n' });
+    expect((await add([RULES])).notes.join("\n")).toContain(LIB + " puts a path outside the crate together at run time");
   });
 
   test("is not refused for a comment, a generated file or a file of its own", async () => {

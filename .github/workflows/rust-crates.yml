@@ -75,6 +75,21 @@ jobs:
             bun run family:check
           fi
 
+      # The check above cannot see a file and its recorded ID that changed together. Upstream can. The clone
+      # holds commits only and reads the few trees it needs. The address is fixed, so a lock cannot move it.
+      - name: Compare a changed family.lock with upstream
+        shell: bash
+        env:
+          UPSTREAM: https://github.com/goat-si/goat
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet 'HEAD^1' HEAD -- native/goat2/family.lock; then
+            echo 'family.lock did not change'
+            exit 0
+          fi
+          clone="$RUNNER_TEMP/goat2.git"
+          git clone --quiet --bare --filter=tree:0 --single-branch --branch goat2 "$UPSTREAM" "$clone"
+          bun run family:check --upstream "$clone"
+
       - name: Select crates
         id: select
         shell: bash

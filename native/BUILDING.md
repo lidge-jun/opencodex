@@ -55,8 +55,9 @@ they have there, so a patch applies in both places. It is a Cargo workspace of i
 texts and settings live in the `ocx-*` crates that use it, and nothing a user sees names it.
 
 Do not edit a file there by hand. `family.lock` records the upstream commit and the Git object ID of every
-folder and file, and `bun run family:check` compares them, without the network, on each pull request. Every
-other command needs a clone of the upstream repository outside this checkout:
+folder and file, and `bun run family:check` compares them, without the network, on each pull request. When
+the lock itself changes, CI also compares it with upstream (`--upstream <clone>`). The commands that change the
+folder need a clone of the upstream repository outside this checkout:
 
     git clone --bare --single-branch --branch goat2 https://github.com/goat-si/goat "$CACHE"
 
@@ -72,12 +73,16 @@ other command needs a clone of the upstream repository outside this checkout:
   A crate the npm package needs also goes into the `files` list of `package.json`.
 - An edit starts as an uncommitted change of imported files and nothing else. `family:export` writes it to
   `patches/`. Send the patch upstream with `git apply`. The next `family:import` removes it once upstream has
-  the change. A patch that is older than the last stable release fails the check.
+  the change. A patch that is older than the last stable release fails the check wherever that release is known:
+  in a clone with release tags, with `--last-stable <version>`, and in a manual run of `rust-crates.yml`. A
+  pull request has no tags and does not check the age, and the release scripts do not run the check.
 - `family:import` stops when a patch conflicts and changes nothing.
 - Test data there contains made-up keys. `privacy-allow.json` holds their hashes, each for one file. A new
   value fails `bun run privacy:scan`. Look at it, then repeat the command with `--accept-privacy-values`.
 - Until a crate can be imported whole, an `ocx-*` crate may hold a part of it. Such a file names its source on
-  line 1, stays private to its crate and is listed in `scripts/family/partial-copies.json`.
+  line 1, stays private to its crate and is listed in `scripts/family/partial-copies.json`. The check finds a
+  copy without that line when the file names goat2 or when the crate it comes from is in `goat2/`. It cannot
+  recognize other copied code, so mark a copy when you make it.
 
 ocx-acp and ocx-child need Rust 1.95, as the imported crates do.
 

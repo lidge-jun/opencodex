@@ -57,6 +57,8 @@ export async function addCrates(options: AddOptions): Promise<{ changed: string[
     const type = cache.type(commit + ":" + path);
     if (type === null) throw new FamilyError("the upstream commit has no " + path);
     if (crates.includes(path) && cache.type(commit + ":" + path + "/Cargo.toml") !== "blob") throw new FamilyError(path + " is not a crate");
+    // A whole folder takes the place of single files from it.
+    if (type === "tree") lock.files = lock.files.filter(item => !isWithin(item.path, path));
     if ([...lock.trees, ...lock.files].some(item => isWithin(path, item.path) || isWithin(item.path, path))) throw new FamilyError(path + " is imported already");
     (type === "tree" ? lock.trees : lock.files).push({ path, sha: "" });
   }

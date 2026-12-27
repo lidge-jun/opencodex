@@ -10,24 +10,29 @@
  *   --last-stable <version> the newest stable release, for the age of the pending patches. Otherwise
  *                           OCX_FAMILY_LAST_STABLE or the newest vX.Y.Z tag of this clone
  *   --release               fail when that release is unknown, too
+ *   --upstream <clone>      also compare the recorded IDs with a clone of the upstream repository. Without it
+ *                           a file and its ID in family.lock could change together. CI does this when the
+ *                           lock changes. A clone made with --filter=tree:0 is enough
  */
 import { parseArgs } from "node:util";
 import { parsePrivacyAllow } from "../privacy-scan";
 import { checkCopies } from "./copies";
 import { Git, withFamilyIndex } from "./git";
-import { CARGO_TOML, FAMILY_DIR, FamilyError, LOCK_FILE, PRIVACY_ALLOW, type FamilyLock } from "./lock";
-import { lastStable, stalePatches } from "./release-age";
+import { BRANCH, CARGO_TOML, FAMILY_DIR, FamilyError, LOCK_FILE, PRIVACY_ALLOW, REPOSITORY, serializeLock, type FamilyLock } from "./lock";
+import { futurePatches, givenStable, lastStable, stalePatches } from "./release-age";
 import { runMain, repositoryRoot } from "./run";
 import { LOCAL_FILES, PATCH_KEEP, crateManifests, isVerbatim, patchPath, pinnedProblems, readLock, reversePending, rustSources } from "./tree";
 import { renderWorkspace, workspaceProblems } from "./workspace";
 
-export interface CheckOptions { treeish?: string; lastStable?: string; release?: boolean }
+export interface CheckOptions { treeish?: string; lastStable?: string; release?: boolean; upstream?: string }
 export interface CheckResult { problems: string[]; notes: string[]; lock: FamilyLock }
 
 /** Checks a finished native/goat2 tree on its own. */
 export async function checkTree(git: Git, tree: string): Promise<{ problems: string[]; lock: FamilyLock }> {
   const lock = readLock(git, tree);
   const problems: string[] = [];
+  if (git.blob(tree + ":" + LOCK_FILE).toString() !== serializeLock(lock)) problems.push(LOCK_FILE + " is not what the scripts write");
+  if (lock.upstream.repository !== REPOSITORY || lock.upstream.branch !== BRANCH) problems.push(LOCK_FILE + " names another repository or branch");
   const recorded = new Set<string>([LOCK_FILE, CARGO_TOML, PATCH_KEEP, ...LOCAL_FILES, ...lock.pending.map(item => patchPath(item.patch))]);
   const entries = git.entries(tree);
   for (const { path, mode } of entries) {
@@ -42,6 +47,9 @@ export async function checkTree(git: Git, tree: string): Promise<{ problems: str
   try {
     const clean = await withFamilyIndex(git, tree, index => { reversePending(git, index, tree, lock); return index.tree(); });
     problems.push(...pinnedProblems(git, clean, lock));
+    // A tree ID covers the modes in it. The ID of a single file does not.
+    const single = new Set(lock.files.map(file => file.path));
+    problems.push(...git.entries(clean).filter(entry => single.has(entry.path) && entry.mode !== "100644").map(entry => entry.path + " has the file mode " + entry.mode));
   } catch (error) {
     if (!(error instanceof FamilyError)) throw error;
     problems.push(error.message);
@@ -56,6 +64,15 @@ export async function checkTree(git: Git, tree: string): Promise<{ problems: str
   return { problems: problems.map(problem => FAMILY_DIR + ": " + problem), lock };
 }
 
+/** Compares the recorded IDs with the upstream repository itself. */
+export function upstreamProblems(upstream: Git, lock: FamilyLock): string[] {
+  const { commit, branch } = lock.upstream;
+  if (upstream.resolve(commit + "^{commit}") === null) return [LOCK_FILE + " names a commit that upstream does not have: " + commit];
+  if (!upstream.isAncestor(commit, upstream.commit(branch))) return [LOCK_FILE + " names a commit that is not on the upstream branch " + branch + ": " + commit];
+  return [...lock.trees, ...lock.files, lock.provenance].filter(({ path, sha }) => upstream.resolve(commit + ":" + path) !== sha)
+    .map(({ path }) => LOCK_FILE + " has another object ID for " + path + " than upstream");
+}
+
 export async function checkFamily(root: string, options: CheckOptions = {}): Promise<CheckResult> {
   const git = Git.checkout(root);
   const treeish = options.treeish ?? "HEAD";
@@ -66,23 +83,26 @@ export async function checkFamily(root: string, options: CheckOptions = {}): Pro
   const family = new Map(lock.trees.flatMap(item => [...rustSources(git, entries, item.path)]));
   problems.push(...checkCopies(git, treeish, family, lock));
 
+  if (options.upstream) problems.push(...upstreamProblems(Git.cache(options.upstream), lock).map(problem => FAMILY_DIR + ": " + problem));
+
   const notes: string[] = [];
   const stable = lastStable(git, options.lastStable);
   if (stable) problems.push(...stalePatches(lock.pending, stable).map(problem => FAMILY_DIR + ": " + problem));
-  else if (options.release) problems.push("the last stable release is unknown. Pass --last-stable or fetch the release tags");
-  else if (lock.pending.length) notes.push("the age of the pending patches was not checked, because this clone has no release tags");
+  if (stable && givenStable(options.lastStable)) problems.push(...futurePatches(lock.pending, stable).map(problem => FAMILY_DIR + ": " + problem));
+  else if (!stable && options.release) problems.push("the last stable release is unknown. Pass --last-stable or fetch the release tags");
+  else if (!stable && lock.pending.length) notes.push("the age of the pending patches was not checked, because this clone has no release tags");
   if (treeish === "HEAD" && git.text(["status", "--porcelain=v1", "--", FAMILY_DIR])) notes.push("uncommitted changes in " + FAMILY_DIR + " are not part of this check");
   return { problems, notes, lock };
 }
 
 if (import.meta.main) {
-  await runMain("family:check [--staged | --ref <commit>] [--last-stable <version>] [--release]", async () => {
-    const { values } = parseArgs({ options: { staged: { type: "boolean" }, ref: { type: "string" }, "last-stable": { type: "string" }, release: { type: "boolean" } } });
+  await runMain("family:check [--staged | --ref <commit>] [--last-stable <version>] [--release] [--upstream <clone>]", async () => {
+    const { values } = parseArgs({ options: { staged: { type: "boolean" }, ref: { type: "string" }, "last-stable": { type: "string" }, release: { type: "boolean" }, upstream: { type: "string" } } });
     if (values.staged && values.ref) throw new FamilyError("--staged and --ref exclude each other");
     const root = repositoryRoot();
     const git = Git.checkout(root);
     const treeish = values.staged ? git.text(["write-tree"]) : values.ref ? git.commit(values.ref) : "HEAD";
-    const { problems, notes, lock } = await checkFamily(root, { treeish, lastStable: values["last-stable"], release: values.release });
+    const { problems, notes, lock } = await checkFamily(root, { treeish, lastStable: values["last-stable"], release: values.release, upstream: values.upstream });
     for (const note of notes) console.log("note: " + note);
     if (problems.length) throw new FamilyError("family check failed:\n" + problems.map(problem => "  " + problem).join("\n"));
     console.log("family check passed: " + lock.trees.length + " folder(s) and " + lock.files.length + " file(s) of " + lock.upstream.commit + ", " + lock.pending.length + " pending patch(es)");

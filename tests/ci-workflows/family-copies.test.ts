@@ -45,7 +45,16 @@ describe("partial copies", () => {
   test("a copy that other crates can reach fails", () => {
     for (const [root, reason] of [
       ["pub mod copy;", "public module"], ["mod copy;\npub use copy::Thing;", "pub use"], ["mod copy;\npub use {other::A, crate::copy::Thing};", "pub use"], ["mod other;", "not declared"],
+      ["mod copy;\npub type Thing = copy::Thing;", "pub type"], ["mod copy;\n#[path = \"copy.rs\"]\npub mod shown;", "second time"],
     ] as const) expect(check({ [ROOT]: root, [FILE]: HEADER + "\n" }).join("\n"), root).toContain(reason);
+  });
+
+  test("a private module that passes a copy on counts, too", () => {
+    const middle = "native/ocx-x/src/middle.rs";
+    const files = (root: string) => ({ [ROOT]: root, [FILE]: HEADER + "\n", [middle]: "pub use crate::copy::*;\n" });
+    expect(check(files("mod copy;\nmod middle;\nuse middle::Thing;"))).toEqual([]);
+    expect(check(files("mod copy;\nmod middle;\npub use middle::Thing;")).join("\n")).toContain("made public again");
+    expect(check(files("mod copy;\npub mod middle;")).join("\n")).toContain("made public again by a pub use or pub type in " + middle);
   });
 
   test("the list and the headers have to agree", () => {

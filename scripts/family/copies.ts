@@ -7,7 +7,7 @@
  */
 import type { Git } from "./git";
 import { FamilyError, isWithin, type FamilyLock } from "./lock";
-import { moduleVisibility, publicReexports } from "./rust-source";
+import { moduleVisibility, pathAttributes, publicReexports } from "./rust-source";
 
 export const COPIES_FILE = "scripts/family/partial-copies.json";
 /** The first line of a copy. "Copy" stands for a whole file, "Trimmed copy" for a part of one. */
@@ -75,7 +75,7 @@ export function copyProblems(files: ReadonlyMap<string, string>, blobIds: Readon
   return problems;
 }
 
-/** Why code outside the crate can reach a module file, or null when it cannot. */
+/** Why code outside the crate can reach a module file, or null when no declaration or re-export does. */
 function reachable(path: string, files: ReadonlyMap<string, string>): string | null {
   const match = /^(native\/[^/]+)\/src\/(?!bin\/)([^/]+?)(?:\.rs)?(?:\/|$)/.exec(path);
   const root = match ? files.get(match[1] + "/src/lib.rs") : undefined;
@@ -84,11 +84,19 @@ function reachable(path: string, files: ReadonlyMap<string, string>): string | n
   const visibility = moduleVisibility(root, name);
   if (visibility === null) return "is not declared in " + match[1] + "/src/lib.rs";
   if (visibility === "pub") return "is in the public module " + name;
-  // A private module can repeat names of another one. A public module and the crate root cannot.
-  for (const [file, text] of files) {
-    const top = new RegExp("^" + match[1] + "/src/([^/]+?)(?:\\.rs)?(?:/|$)").exec(file)?.[1];
-    if (!top || !file.endsWith(".rs") || (top !== "lib" && moduleVisibility(root, top) !== "pub")) continue;
-    if (publicReexports(text).has(name)) return "is made public again by a pub use in " + file;
+  const modules = [...files].filter(([file]) => file.endsWith(".rs") && file.startsWith(match[1] + "/src/")).map(([file, text]) => ({
+    file, top: file.slice(match[1]!.length + 5).split("/")[0]!.replace(/\.rs$/, ""), text, names: publicReexports(text),
+  })).filter(module => module.top !== "bin");
+  // A private module that repeats the names passes them on. Follow that until the crate root or a public one.
+  const passing = new Set([name]);
+  for (let size = 0; size !== passing.size;) {
+    size = passing.size;
+    for (const { file, top, text, names } of modules) {
+      if (top !== name && pathAttributes(file, text).includes(path)) return "is declared a second time by a #[path] in " + file;
+      if (passing.has(top) || ![...passing].some(item => names.has(item))) continue;
+      if (top === "lib" || moduleVisibility(root, top) === "pub") return "is made public again by a pub use or pub type in " + file;
+      passing.add(top);
+    }
   }
   return null;
 }

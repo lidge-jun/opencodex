@@ -54,18 +54,29 @@ export function rustSources(git: Git, entries: readonly Entry[], dir: string): M
   return new Map(files.map(entry => [entry.path, blobs.get(entry.sha)!.toString()]));
 }
 
-/** Files outside a crate that it reads and native/goat2 does not have. upstream lists every upstream path. */
-export function missingReferences(git: Git, tree: string, lock: Pick<FamilyLock, "trees" | "files">, upstream: ReadonlySet<string>): { missing: string[]; notes: string[] } {
+/** Every upstream path: a file, or a folder of files. */
+export type UpstreamPaths = ReadonlyMap<string, "file" | "folder">;
+export function upstreamPaths(files: readonly string[]): UpstreamPaths {
+  const paths = new Map<string, "file" | "folder">();
+  for (const file of files) {
+    paths.set(file, "file");
+    for (let at = file.lastIndexOf("/"); at > 0; at = file.lastIndexOf("/", at - 1)) paths.set(file.slice(0, at), "folder");
+  }
+  return paths;
+}
+
+/** Files outside a crate that it reads and native/goat2 does not have. */
+export function missingReferences(git: Git, tree: string, lock: Pick<FamilyLock, "trees" | "files">, upstream: UpstreamPaths): { missing: string[]; notes: string[] } {
   const entries = git.entries(tree);
   const missing: string[] = [];
   const notes: string[] = [];
   for (const crate of crateManifests(git, tree, lock).keys()) {
-    const { required, unclear } = outsideReferences(crate, rustSources(git, entries, crate), path => upstream.has(path));
+    const { required, unclear } = outsideReferences(crate, rustSources(git, entries, crate), path => upstream.get(path) ?? null);
     for (const { path, from } of required) {
       if (isVerbatim(path, lock) || ROOT_FILES.has(path)) continue;
       missing.push(from + " reads " + path + (upstream.has(path) ? ", which is not imported (add --with " + path + ")" : ", which the upstream commit does not have"));
     }
-    for (const file of unclear) notes.push(file + " includes a file whose name is put together elsewhere. Check that native/goat2 has it");
+    for (const file of unclear) notes.push(file + " puts a path outside the crate together at run time. Run its tests to see that native/goat2 has every file");
   }
   return { missing, notes };
 }

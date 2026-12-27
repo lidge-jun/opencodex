@@ -14,6 +14,7 @@ import { assemble, cargoLockfile, type Lockfile } from "./assemble";
 import { checkTree } from "./check";
 import { Git, materialize, requireCleanFamily, withFamilyIndex } from "./git";
 import { BRANCH, FAMILY_DIR, FamilyError, PRIVACY_ALLOW, REPOSITORY, type FamilyLock } from "./lock";
+import { isLicenseText } from "./provenance";
 import { repositoryRoot, runMain } from "./run";
 import { pristineTree, readPatch } from "./tree";
 
@@ -33,7 +34,8 @@ export async function importFamily(options: ImportOptions): Promise<{ changed: s
   if (!cache.isAncestor(from, to)) throw new FamilyError(to + " does not contain the recorded commit " + from);
   if (!cache.isAncestor(to, branch)) throw new FamilyError(to + " is not on the upstream branch " + lock.upstream.branch);
 
-  const paths = [...lock.trees, ...lock.files].map(item => item.path);
+  // assemble works out the license texts again, because the notices can name others now.
+  const paths = [...lock.trees, ...lock.files].map(item => item.path).filter(path => !isLicenseText(path));
   const gone = paths.filter(path => cache.type(to + ":" + path) === null);
   if (gone.length) throw new FamilyError("upstream no longer has " + gone.join(", ") + ". Remove the dependency on it here first");
   const upstreamChange = cache.diffTrees(from, to, paths);

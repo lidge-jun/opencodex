@@ -176,6 +176,14 @@ describe("the workflow", () => {
     expect(pullRequest!.trim()).toBe("bun run family:check\nfi");
   });
 
+  test("a changed lock is compared with the upstream repository itself", () => {
+    const upstream = step("changes", "Compare a changed family.lock with upstream");
+    expect(upstream.if).toBeUndefined();
+    expect(upstream.env).toEqual({ UPSTREAM: "https://github.com/goat-si/goat" });
+    expect(upstream.run).toContain("git diff --quiet 'HEAD^1' HEAD -- native/goat2/family.lock");
+    expect(upstream.run).toContain('bun run family:check --upstream "$clone"');
+  });
+
   test("the package job compiles what it unpacks", () => {
     expect(step("package", "Resolve and compile the packaged crates").env?.OCX_PACKAGED_RUST_CHECK).toBe("1");
     expect(readRepo("tests/ci-workflows/package-native-sources.test.ts")).toContain('process.env.OCX_PACKAGED_RUST_CHECK !== "1"');

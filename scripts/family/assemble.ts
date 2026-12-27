@@ -9,7 +9,7 @@ import {
   PROVENANCE_SOURCE, serializeLock, sha256, type FamilyLock, type Pending,
 } from "./lock";
 import { filterProvenance, isLicenseText, requiredLicenses } from "./provenance";
-import { LOCAL_FILES, crateManifests, isVerbatim, missingReferences, patchPath, pinnedProblems } from "./tree";
+import { LOCAL_FILES, crateManifests, isVerbatim, missingReferences, patchPath, pinnedProblems, upstreamPaths } from "./tree";
 import { parseManifest, renderWorkspace, selectWorkspace, workspaceProblems } from "./workspace";
 
 /** Makes Cargo.lock for a tree. seed is a lockfile whose versions are kept where they still apply. */
@@ -58,15 +58,35 @@ export function importFiles(git: Git, cache: Git, commit: string, paths: readonl
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 
-/** Puts the pending patches back in order. One whose change upstream already has is dropped. */
+/**
+ * Whether every file a patch touches already has the content the patch gives it. git cannot merge an added or
+ * deleted file that upstream has added or deleted as well.
+ */
+function hasResult(git: Git, tree: string, patch: Buffer): boolean {
+  const text = patch.toString("latin1");
+  const files = [...text.matchAll(/^diff --git a\/(.+) b\/\1\n((?:(?:old|new|deleted) [^\n]*\n)*)index [0-9a-f]+\.\.([0-9a-f]+)/gm)];
+  if (!files.length || files.length !== text.match(/^diff --git /gm)!.length) return false;
+  const now = new Map(git.entries(tree).map(entry => [entry.path, entry]));
+  return files.every(([, path, header, sha]) => {
+    const mode = /^new (?:file )?mode (\d+)/m.exec(header!)?.[1];
+    const entry = now.get(path!);
+    return /^0+$/.test(sha!) ? !entry : entry?.sha === sha && (mode === undefined || mode === entry!.mode);
+  });
+}
+
+/**
+ * Puts the pending patches back in order. One is dropped only when upstream has its exact result, or when
+ * merging it changes nothing. That a patch applies in reverse proves nothing: it can match a similar place.
+ */
 function applyPending(git: Git, index: FamilyIndex, patches: readonly PendingPatch[]): { kept: PendingPatch[]; dropped: string[] } {
   const kept: PendingPatch[] = [];
   const dropped: string[] = [];
   for (const { pending, bytes } of patches) {
-    if (!index.apply(bytes, { check: true }).ok && index.apply(bytes, { check: true, reverse: true }).ok) { dropped.push(pending.patch); continue; }
     const before = index.tree();
+    if (hasResult(git, before, bytes)) { dropped.push(pending.patch); continue; }
     const result = index.apply(bytes, { threeWay: true });
-    if (!result.ok) {
+    // Without the merge base git falls back to a plain apply, which searches for a similar place.
+    if (!result.ok || /lacks the necessary blob/i.test(result.stderr)) {
       throw new FamilyError([
         patchPath(pending.patch) + " conflicts with the new upstream files. Nothing was changed here.",
         result.stderr.split("\n").map(line => "  " + line).join("\n"),
@@ -112,7 +132,7 @@ export interface AssembleInput {
 export async function assemble(input: AssembleInput): Promise<Assembled> {
   const { git, cache } = input;
   const commit = input.lock.upstream.commit;
-  const upstream = new Set(cache.entries(commit).map(entry => entry.path));
+  const upstream = upstreamPaths(cache.entries(commit).map(entry => entry.path));
   const provenanceBytes = cache.blob(commit + ":" + PROVENANCE_SOURCE);
   return withFamilyIndex(git, input.pristine, index => {
     const notice = cache.blob(commit + ":" + NOTICE).toString();

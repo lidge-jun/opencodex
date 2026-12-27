@@ -33,6 +33,9 @@ export async function exportPatch(options: ExportOptions): Promise<{ patch: stri
   const inside = (path: string): boolean => path.startsWith(FAMILY_DIR + "/") && isVerbatim(path.slice(FAMILY_DIR.length + 1), lock);
   const outside = status.filter(path => !inside(path));
   if (outside.length) throw new FamilyError("these edits are not in imported files. Commit or remove them first:\n  " + outside.join("\n  "));
+  // .gitignore here covers names, such as dist/ and *.log, that upstream may well track.
+  const ignored = git.run(["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", FAMILY_DIR]).stdout.toString().split("\0").filter(Boolean).filter(inside);
+  if (ignored.length) throw new FamilyError(".gitignore hides these files, so a patch would leave them out. Remove or rename them:\n  " + ignored.join("\n  "));
   if (!status.length) throw new FamilyError("no edits in " + FAMILY_DIR + " to record");
 
   const since = lastStable(git, options.since);
