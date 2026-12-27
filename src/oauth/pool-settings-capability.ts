@@ -18,7 +18,7 @@ import { readAnthropicModelRoutes } from "./anthropic-model-routes";
 /**
  * Which pool-settings contract a provider speaks (#695, slice 1).
  *
- * `codex` and `anthropic` keep their own routes and storage untouched. `generic` is every
+ * `codex` and `anthropic` use their own storage. `generic` is every
  * other OAuth provider the generic failover module admits; its settings persist on
  * `providers.<name>.oauthAccountFailover`.
  *
@@ -71,7 +71,7 @@ export const POOL_SETTINGS_FIELDS = [
 export type PoolSettingsField = typeof POOL_SETTINGS_FIELDS[number];
 
 /**
- * One shape for all three pool kinds.
+ * One shape for all four pool kinds.
  *
  * `supported` is the reason this is a consolidation rather than a fourth contract: a field a
  * kind does not honour is DECLARED unsupported instead of being omitted, so a dashboard can
@@ -97,6 +97,8 @@ export interface PoolSettingsDto {
   strategy: string | null;
   stickyLimit: number | null;
   autoSwitchThreshold: number | null;
+  /** Older clients parse supported as a closed enum. A numeric value here advertises Codex support. */
+  upstreamFailoverThreshold: number | null;
   quotaWindow: string | null;
   maxConcurrentPerAccount: number | null;
   routes: AnthropicModelRoute[] | null;
@@ -108,60 +110,15 @@ export interface PoolSettingsDto {
   circuitState: PoolCircuitState;
   /** Per-account/key circuit breaker states for live cooldown visibility. */
   accountCircuitStates: Record<string, PoolCircuitState>;
-  /**
-   * Same marker as {@link GenericPoolSettingsDto.inert}, with the same scope: it never describes
-   * `enabled`. Only the generic kind gates its selector fields on `pool.kernel` (active by default;
-   * `true` only when `pool.kernel === false`).
-   */
-  inert: GenericPoolSettingsDto["inert"];
+  /** Generic strategy, autoSwitchThreshold and stickyLimit are inert when the kernel is off.
+   * The enabled override still controls proactive selection. */
+  inert: boolean;
   /** Present only when stored Anthropic routes fail validation on read. */
   routesError?: string;
   /** Saved state confirmed despite a post-publication failure. */
   warning?: "config_bookkeeping_failed";
 }
 
-
-export interface GenericPoolSettingsDto {
-  provider: string;
-  kind: "generic";
-  enabled: boolean | null;
-  strategy: GenericPoolStrategy | null;
-  autoSwitchThreshold: number | null;
-  stickyLimit: number | null;
-  /** Present only for Kiro; other generic providers keep their original legacy shape. */
-  maxConcurrentPerAccount?: number | null;
-  /**
-   * Marker for `strategy`, `autoSwitchThreshold` and `stickyLimit` only: true while they are
-   * persisted but not consumed by the selector, false once `pool.kernel` is on and they
-   * actually choose an account.
-   *
-   * It deliberately does NOT describe `enabled`, which governs the pre-dispatch preference.
-   * Widening it to the whole DTO would tell a dashboard that `enabled` changes nothing, which
-   * has been false since reactive and proactive activation were split.
-   *
-   * Computed, never a literal: the flag is reversible, so a DTO that hard-codes either answer
-   * would be lying in one of the two states.
-   */
-  inert: boolean;
-}
-
-export function genericPoolSettingsDto(
-  name: string,
-  provider: OcxProviderConfig,
-  kernelEnabled = true,
-): GenericPoolSettingsDto {
-  const failover = provider.oauthAccountFailover ?? {};
-  return {
-    provider: name,
-    kind: "generic",
-    enabled: typeof failover.enabled === "boolean" ? failover.enabled : null,
-    strategy: parseGenericPoolStrategy(failover.strategy, name),
-    ...(name === "kiro" ? { maxConcurrentPerAccount: parseKiroAccountCap(failover.maxConcurrentPerAccount) } : {}),
-    autoSwitchThreshold: parseGenericAutoSwitchThreshold(failover.autoSwitchThreshold),
-    stickyLimit: parseGenericStickyLimit(failover.stickyLimit),
-    inert: kernelEnabled === false,
-  };
-}
 
 /** Which fields each kind actually honours. Declared, never silently omitted. */
 const SUPPORTED_BY_KIND: Record<PoolSettingsKind, PoolSettingsField[]> = {
@@ -187,6 +144,7 @@ export function unifiedPoolSettingsDto(
   const base = {
     provider,
     kind,
+    upstreamFailoverThreshold: kind === "codex" ? config.upstreamFailoverThreshold ?? 3 : null,
     supported: provider === "kiro" && kind === "generic"
       ? [...SUPPORTED_BY_KIND.generic, "maxConcurrentPerAccount" as const]
       : SUPPORTED_BY_KIND[kind],

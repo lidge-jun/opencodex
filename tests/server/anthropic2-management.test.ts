@@ -29,10 +29,10 @@ async function route(path: string, method = "GET", body?: unknown) {
   if (!response) throw new Error("Missing route");
   return response;
 }
-test("both B pool writers persist nested settings and preserve A", async () => {
+test("B pool writes persist nested settings and preserve A", async () => {
   const a = structuredClone(config.anthropicAccountPool);
-  for (const path of ["/api/pool/settings", "/api/oauth/accounts/pool"]) {
-    const response = await route(path, "PUT", { provider: "anthropic2", autoSwitchThreshold: 42, stickyLimit: 3 });
+  {
+    const response = await route("/api/pool/settings", "PUT", { provider: "anthropic2", autoSwitchThreshold: 42, stickyLimit: 3 });
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ provider: "anthropic2", autoSwitchThreshold: 42, stickyLimit: 3 });
     expect(loadConfig().providers.anthropic2!.anthropicAccountPool?.autoSwitchThreshold).toBe(42);
@@ -57,7 +57,7 @@ test("missing, disabled and unmarked B never mutate pool or account state", asyn
     else delete config.providers.anthropic2;
     expect(poolSettingsCapability("anthropic2", invalid)).toBeNull();
     expect(() => writeAnthropicPoolSettings(config, "anthropic2", {})).toThrow();
-    for (const [path, method] of [["/api/pool/settings", "PUT"], ["/api/oauth/accounts/pool", "PUT"], ["/api/oauth/accounts/auto-switch", "PUT"], ["/api/oauth/accounts/active", "PUT"], ["/api/oauth/accounts/clear-cooldown", "POST"]] as const) {
+    for (const [path, method] of [["/api/pool/settings", "PUT"], ["/api/oauth/accounts/auto-switch", "PUT"], ["/api/oauth/accounts/active", "PUT"], ["/api/oauth/accounts/clear-cooldown", "POST"]] as const) {
       const response = await route(path, method, { provider: "anthropic2", accountId: "same", threshold: 1, enabled: false });
       expect(response.status).toBeGreaterThanOrEqual(400);
     }

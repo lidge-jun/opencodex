@@ -11,13 +11,15 @@ import { createTempHome, type TempHome } from "../helpers/temp-home";
  * Every `ocx account` subcommand refuses arguments the same way: exit 2 before any request, and one
  * JSON object on stdout when `--json` is present. A new subcommand fails here until it has a row.
  */
-const MISSING_IS_VALID = new Set(["list", "quota", "agy", "agy status", "agy list", "anthropic-reset-grants", "grok-reset-coupons",
+const MISSING_IS_VALID = new Set(["list", "low-quota-events", "quota", "agy", "agy status", "agy list", "anthropic-reset-grants", "grok-reset-coupons",
   "main doctor", "main list", "main register", "main add", "main recover"]);
 const INVALID: Readonly<Record<string, readonly (readonly string[])[]>> = {
   list: [["--bogus"], ["no-such-provider"]],
   history: [["openai", "pool-a", "--limit", "201"], ["openai", "--pool-windows", "extra"]],
-  quota: [["anthropic"], ["openai", "extra"], ["--bogus"]],
+  "low-quota-events": [["--limit"], ["--limit", "-1"], ["--limit=1.5"], ["--limit=9007199254740992"], ["--limit=1", "--limit=2"], ["--bad"]],
+  diagnostics: [["--refresh"], ["a", "b"], ["--bad"]],
   failover: [["anthropic", "3"], ["openai", "21"], ["openai", "-1"], ["openai", "2.5"], ["openai", "3", "extra"]],
+  quota: [["--refresh", "--refresh"], ["openai", "extra"], ["--bogus"]],
   current: [["openai", "extra"], ["no-such-provider"]],
   use: [["openai"], ["no-such-provider", "a"]],
   clear: [["openai", "extra"], ["anthropic"]],
@@ -30,10 +32,14 @@ const INVALID: Readonly<Record<string, readonly (readonly string[])[]>> = {
   resume: [["openai"], ["openai", "a", "extra"]],
   "reset-affinity": [["openai"], ["anthropic", "extra"]],
   "pause-exhausted": [["anthropic"], ["openai", "extra"]],
-  strategy: [["openai", "quota", "extra"], ["no-such-provider"]],
-  sticky: [["openai", "1", "extra"], ["no-such-provider"]],
   routes: [["openai"], ["anthropic", "--clear", "--file", "x"], ["anthropic", "--file", "/nonexistent/routes.json"]],
-  pool: [["openai", "--threshold", "101"], ["openai", "--bogus"]],
+  pool: [["anthropic", "--native-messages", "yes"], ["openai", "--native-messages", "on"],
+    ["kiro", "--max-concurrent-per-account", "0"], ["kiro", "--max-concurrent-per-account", "101"],
+    ["kiro", "--max-concurrent-per-account", "1.2"], ["openai", "--max-concurrent-per-account", "3"],
+    ["deepseek", "--cache-affinity", "unknown"], ["openai", "--cache-affinity", "auto"],
+    ["kiro", "--failover-threshold", "2"], ["openai", "--failover-threshold", "21"],
+    ["openai", "--failover-threshold", "-1"], ["openai", "--failover-threshold", "2.5"],
+    ["openai", "--threshold", "101"], ["openai", "--bogus"]],
   credits: [["openai", "a"], ["openai", "a", "maybe"]],
   "use-remaining": [["openai", "a"], ["openai", "a", "maybe"]],
   "quota-activation": [["openai", "a", "on"], ["openai", "a", "--window", "monthly", "on"]],
@@ -155,3 +161,11 @@ describe("ocx account usage errors", () => {
     expect(stdout).not.toHaveBeenCalled();
   });
 });
+
+test.each([["strategy", "openai", "quota"], ["sticky", "openai", "4"]])(
+  "retired pool form %s %s %s cannot reach a writer", async (...args) => {
+    const calls: string[] = [];
+    expect(await cmdAccount([...args, "--json"], deps(calls))).toBe(2);
+    expect(calls).toEqual([]);
+    expect(JSON.parse(stdout.mock.calls[0]![0] as string)).toMatchObject({ ok: false, code: "invalid_arguments" });
+  });

@@ -13,7 +13,7 @@ import { assertCodexHomeOwner, codexHomeOwnerBlocksCompensation, CodexHomeOwnerR
 import { CodexWriteLockSkipped, withCodexWriteLock } from "./codex-write-lock";
 import { ConfigWriteDestinationChanged, ConfigWriteLockRefusal, configWriteLockFailureMessage, acquireConfigWriteLock, CONFIG_WRITE_LOCK_WAIT_MS, releaseConfigWriteLock, type LockHandle } from "./config-write-lock";
 import {
-  localClientSkipMessage,
+  clientWriteSkip, localClientSkipMessage,
   localClientSkipReason,
   shouldSyncCodexOnStart,
   type LocalClientSkipReason,
@@ -208,9 +208,8 @@ export async function injectCodexConfig(
 ): Promise<CodexInjectResult> {
   // First, before the external-provider branch below removes the SHARED journal: a sibling owns
   // none of this home's routing, not even the courtesy cleanup.
-  if (siblingOfLivePort() !== null) {
-    return { success: true, status: "skipped", skippedReason: "sibling", message: siblingSkipMessage() };
-  }
+  const skip = clientWriteSkip();
+  if (skip) return skip;
   try { assertCodexHomeOwner(getCodexHome()); return await injectCodexConfigImpl(port, config, options); }
   catch (error) {
     if (error instanceof ConfigWriteDestinationChanged) return { success: false, retryable: false, message: error.message };

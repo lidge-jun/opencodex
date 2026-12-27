@@ -1,3 +1,4 @@
+import { clientWriteRefusal } from "../features/kill-switches";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -204,6 +205,8 @@ export function syncCodexAdvisorRegistrationWithRecord(
         || !isDeepStrictEqual(serverEntry(after, name), registration)) {
         throw new Error("The Codex Advisor edit would affect unrelated configuration");
       }
+      const off = registration ? clientWriteRefusal() : null;
+      if (off) return { ok: false, changed: false, error: off };
       publishConfigWrite(configPath, held, (destination, hooks) => atomicWriteFileNoFollowUnclaimed(destination, next, {
         ...hooks,
         validateBeforeRename: (path) => {

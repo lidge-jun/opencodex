@@ -623,7 +623,7 @@ describe("a sibling start leaves shared client routing to the live owner", () =>
     expect(start).not.toContain("re-points this home's Codex config");
     expect(start).toContain("...siblingRuntimeField(),");
     expect(start).toContain("if (!siblingStart) await maybeShowUpdatePrompt();");
-    expect(start).toContain("if (!siblingStart) reportShellHookFailure(reconcileShellHook(systemEnv.injected));");
+    expect(start).toContain("if (!siblingStart) reportShellHookFailure(reconcileShellHook(systemEnv.injected, !systemEnvConfigured(config)));");
     expect(start).toContain("if (!siblingStart && !currentExternalCodexModelProvider() && !shouldInjectApiAuthHeader(config)");
     expect(start).toContain("startupLeftCodexNativeLine(localClientSkipReason(config), server.port ?? port)");
   });

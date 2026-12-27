@@ -248,6 +248,216 @@
       "replacedBy": "ocx account listing health and next actions > empty native profile list names the register step that add needs first"
     },
     {
+      "name": "Anthropic account pool strategy management API > GET /api/oauth/accounts/pool surfaces strategy defaults",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "Anthropic account pool strategy management API > GET /api/pool/settings surfaces strategy defaults"
+    },
+    {
+      "name": "Anthropic account pool strategy management API > PATCH with provider+strategy omits enabled and keeps current enabled",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "Anthropic account pool strategy management API > PUT with provider+strategy omits enabled and keeps current enabled"
+    },
+    {
+      "name": "Anthropic account pool strategy management API > PUT /api/oauth/accounts/pool accepts strategy and stickyLimit; GET reflects them",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "Anthropic account pool strategy management API > PUT /api/pool/settings accepts strategy and stickyLimit; GET reflects them"
+    },
+    {
+      "name": "Anthropic account pool strategy management API > PUT /api/oauth/accounts/pool rejects invalid stickyLimit",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "Anthropic account pool strategy management API > PUT /api/pool/settings rejects invalid stickyLimit"
+    },
+    {
+      "name": "Anthropic account pool strategy management API > PUT /api/oauth/accounts/pool rejects invalid strategy",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "Anthropic account pool strategy management API > PUT /api/pool/settings rejects invalid strategy"
+    },
+    {
+      "name": "Anthropic account pool strategy management API > PUT /api/oauth/accounts/pool rejects non-object JSON bodies with 400",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "Anthropic account pool strategy management API > PUT /api/pool/settings rejects non-object JSON bodies with 400"
+    },
+    {
+      "name": "Anthropic account pool strategy management API > both Anthropic settings writers preserve, replace and clear model routes",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "Anthropic account pool strategy management API > Anthropic settings preserve, replace and clear model routes"
+    },
+    {
+      "name": "Anthropic account pool strategy management API > both settings GETs flag malformed stored Anthropic routes without treating them as valid",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "Anthropic account pool strategy management API > pool settings flag malformed stored Anthropic routes without treating them as valid"
+    },
+    {
+      "name": "Codex account pool strategy management API > PATCH /api/codex-auth/pool-strategy accepts round-robin",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "Codex account pool strategy management API > PUT /api/pool/settings accepts round-robin"
+    },
+    {
+      "name": "Codex account pool strategy management API > PUT /api/codex-auth/pool-strategy accepts valid values and mutates runtime",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "Codex account pool strategy management API > PUT /api/pool/settings accepts valid values and mutates runtime"
+    },
+    {
+      "name": "Codex account pool strategy management API > PUT /api/codex-auth/pool-strategy rejects invalid stickyLimit",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "Codex account pool strategy management API > PUT /api/pool/settings rejects invalid stickyLimit"
+    },
+    {
+      "name": "Codex account pool strategy management API > PUT /api/codex-auth/pool-strategy rejects invalid strategy",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "Codex account pool strategy management API > PUT /api/pool/settings rejects invalid strategy"
+    },
+    {
+      "name": "Codex account pool strategy management API > PUT /api/codex-auth/pool-strategy rejects non-object JSON bodies with 400",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "Codex account pool strategy management API > PUT /api/pool/settings rejects non-object JSON bodies with 400"
+    },
+    {
+      "name": "Kiro reads least-loaded and maxConcurrentPerAccount in both DTOs",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "Kiro reads least-loaded and maxConcurrentPerAccount in the unified DTO"
+    },
+    {
+      "name": "both B pool writers persist nested settings and preserve A",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "B pool writes persist nested settings and preserve A"
+    },
+    {
+      "name": "codex-auth API > GET /api/codex-auth/quota returns stored quotas",
+      "reason": "Phase 100 CLI-4 removes the stored quota and disabled import routes. The retired route tests require 404 and no write."
+    },
+    {
+      "name": "codex-auth API > POST /api/codex-auth/accounts disables manual import by default before writing credentials",
+      "reason": "Phase 100 CLI-4 removes the stored quota and disabled import routes. The retired route tests require 404 and no write."
+    },
+    {
+      "name": "codex-auth API > POST /api/codex-auth/accounts ignores the legacy opt-in and performs no work",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "codex-auth API > retired manual import falls through without work even with the old opt-in"
+    },
+    {
+      "name": "codex-auth API > POST /api/codex-auth/accounts ignores the legacy opt-in before parsing JSON",
+      "reason": "Phase 100 CLI-4 removes the stored quota and disabled import routes. The retired route tests require 404 and no write."
+    },
+    {
+      "name": "generic OAuth pool-settings contract (#695) > GET/PUT round-trip for a generic OAuth provider; api-key providers and bad values get 400",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "generic OAuth pool-settings contract (#695) > GET/PUT round-trip and explicit clearing for a generic OAuth provider"
+    },
+    {
+      "name": "generic OAuth pool-settings contract (#695) > a successful generic write with a null body reports unknown settings",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "generic OAuth pool-settings contract (#695) > a generic write with a null receipt is unconfirmed"
+    },
+    {
+      "name": "generic OAuth pool-settings contract (#695) > api-key providers are still refused before any request",
+      "reason": "Phase 100 CLI-5 retires the duplicate strategy and sticky commands. The pool policy tests exercise the unified flags."
+    },
+    {
+      "name": "generic OAuth pool-settings contract (#695) > generic writes report the confirmed DTO, not the requested threshold",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "generic OAuth pool-settings contract (#695) > generic writes refuse a threshold the server did not confirm"
+    },
+    {
+      "name": "generic OAuth pool-settings contract (#695) > strategy on google-antigravity goes to the shared pool route with the provider key",
+      "reason": "Phase 100 CLI-5 retires the duplicate strategy and sticky commands. The pool policy tests exercise the unified flags."
+    },
+    {
+      "name": "legacy pool contract goldens (#wp5) > GET /api/oauth/accounts/pool answers exactly the anthropic shape",
+      "reason": "Phase 100 CLI-5 removes the legacy pool endpoints and their response goldens. Unified PUT validation and publication remain covered."
+    },
+    {
+      "name": "legacy pool contract goldens (#wp5) > PUT /api/codex-auth/auto-switch answers exactly { ok: true }",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "unified pool-settings contract (#695 wp5c) > PUT /api/codex-auth/auto-switch answers exactly { ok: true }"
+    },
+    {
+      "name": "legacy pool contract goldens (#wp5) > PUT /api/codex-auth/pool-strategy answers exactly its three keys",
+      "reason": "Phase 100 CLI-5 removes the legacy pool endpoints and their response goldens. Unified PUT validation and publication remain covered."
+    },
+    {
+      "name": "legacy pool contract goldens (#wp5) > PUT /api/oauth/accounts/pool answers exactly the anthropic shape",
+      "reason": "Phase 100 CLI-5 removes the legacy pool endpoints and their response goldens. Unified PUT validation and publication remain covered."
+    },
+    {
+      "name": "legacy pool contract goldens (#wp5) > a bad strategy and a bad stickyLimit are rejected identically on every kind, with one null exception",
+      "reason": "Phase 100 CLI-5 removes the legacy pool endpoints and their response goldens. Unified PUT validation and publication remain covered."
+    },
+    {
+      "name": "management routes that read a body > %s %s refuses a body that is not an object, and starts nothing",
+      "reason": "Phase 100 CLI-5 removes the legacy pool endpoints and their response goldens. Unified PUT validation and publication remain covered."
+    },
+    {
+      "name": "management routes that read a body > %s %s refuses a body that is too large or too complex",
+      "reason": "Phase 100 CLI-5 removes the legacy pool endpoints and their response goldens. Unified PUT validation and publication remain covered."
+    },
+    {
+      "name": "ocx account quota > --json is the stored snapshot, and an empty or malformed one is said plainly",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "ocx account quota > rejects an unrelated or malformed snapshot"
+    },
+    {
+      "name": "ocx account quota > prints one row per stored reading, escaped, from one GET",
+      "reason": "Phase 100 CLI-4/5 moves this assertion to the unified management contract.",
+      "replacedBy": "ocx account quota > defaults to passive and refresh filters the unified output by provider"
+    },
+    {
+      "name": "ocx account strategy / sticky > a bare invocation READS and never writes",
+      "reason": "Phase 100 CLI-5 retires the duplicate strategy and sticky commands. The pool policy tests exercise the unified flags."
+    },
+    {
+      "name": "ocx account strategy / sticky > an invalid value is NOT rejected client-side; the server's 400 is surfaced",
+      "reason": "Phase 100 CLI-5 retires the duplicate strategy and sticky commands. The pool policy tests exercise the unified flags."
+    },
+    {
+      "name": "ocx account strategy / sticky > strategy and sticky share one write route",
+      "reason": "Phase 100 CLI-5 retires the duplicate strategy and sticky commands. The pool policy tests exercise the unified flags."
+    },
+    {
+      "name": "ocx account strategy / sticky > the APPLIED value is echoed, not the requested one",
+      "reason": "Phase 100 CLI-5 retires the duplicate strategy and sticky commands. The pool policy tests exercise the unified flags."
+    },
+    {
+      "name": "ocx account strategy / sticky on the anthropic pool > --json uses pool-neutral key names so a consumer need not branch on which pool answered",
+      "reason": "Phase 100 CLI-5 retires the duplicate strategy and sticky commands. The pool policy tests exercise the unified flags."
+    },
+    {
+      "name": "ocx account strategy / sticky on the anthropic pool > a bare read uses the pool route with provider in the query, not the codex active route",
+      "reason": "Phase 100 CLI-5 retires the duplicate strategy and sticky commands. The pool policy tests exercise the unified flags."
+    },
+    {
+      "name": "ocx account strategy / sticky on the anthropic pool > a provider without an OAuth pool is refused WITHOUT a round-trip",
+      "reason": "Phase 100 CLI-5 retires the duplicate strategy and sticky commands. The pool policy tests exercise the unified flags."
+    },
+    {
+      "name": "ocx account strategy / sticky on the anthropic pool > a write carries the MANDATORY provider key alongside the field",
+      "reason": "Phase 100 CLI-5 retires the duplicate strategy and sticky commands. The pool policy tests exercise the unified flags."
+    },
+    {
+      "name": "ocx account strategy / sticky on the anthropic pool > the codex pool keeps its own prefixed keys mapped onto the same neutral output",
+      "reason": "Phase 100 CLI-5 retires the duplicate strategy and sticky commands. The pool policy tests exercise the unified flags."
+    },
+    {
+      "name": "unified pool-settings contract (#695 wp5c) > `${endpoint} adopts saved state after real post-rename bookkeeping failure`",
+      "reason": "Phase 100 CLI-5 removes the legacy pool endpoints and their response goldens. Unified PUT validation and publication remain covered."
+    },
+    {
+      "name": "unified pool-settings contract (#695 wp5c) > `${endpoint} confirms an untyped post-publication mutation failure against disk`",
+      "reason": "Phase 100 CLI-5 removes the legacy pool endpoints and their response goldens. Unified PUT validation and publication remain covered."
+    },
+    {
+      "name": "unified pool-settings contract (#695 wp5c) > `${endpoint} never calls a conflicting published pool saved`",
+      "reason": "Phase 100 CLI-5 removes the legacy pool endpoints and their response goldens. Unified PUT validation and publication remain covered."
+    },
+    {
+      "name": "unified pool-settings contract (#695 wp5c) > `${endpoint} rejects pre-publication failure without changing disk or live state`",
+      "reason": "Phase 100 CLI-5 removes the legacy pool endpoints and their response goldens. Unified PUT validation and publication remain covered."
+    },
+    {
+      "name": "unified pool-settings contract (#695 wp5c) > `${endpoint} returns reload-required unknown state when publication cannot be confirmed`",
+      "reason": "Phase 100 CLI-5 removes the legacy pool endpoints and their response goldens. Unified PUT validation and publication remain covered."
+    },
+    {
       "name": "Mistral Vibe ACP pure parts > a route a routing profile chose is refused even for a local, interactive caller",
       "reason": "PR #10349 covers default-open Vibe delegation alongside the restricted behavior and tool lockdown.",
       "replacedBy": "Mistral Vibe ACP pure parts > a route a routing profile chose is allowed by default (D7) and refused when restricted"

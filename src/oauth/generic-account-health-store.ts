@@ -122,8 +122,13 @@ export function genericAccountEffectiveCooldownSnapshot(
   provider: string,
   accountId: string,
   now = Date.now(),
-): { cooldownUntil: number; cooldownSource: GenericAccountCooldownSource; scope: "account" | "family" } | null {
+  observedResetAt?: number,
+): { cooldownUntil: number; cooldownSource: GenericAccountCooldownSource | "observed-rate-limit"; scope: "account" | "family" } | null {
   const accountWide = genericAccountCooldownSnapshot(provider, accountId, now);
+  // A retained Muse 429 is account-wide. Never persist it or shorten a longer live hold.
+  if (observedResetAt !== undefined && Number.isFinite(observedResetAt) && observedResetAt > (accountWide?.cooldownUntil ?? now)) {
+    return { cooldownUntil: observedResetAt, cooldownSource: "observed-rate-limit", scope: "account" };
+  }
   if (accountWide) return { ...accountWide, scope: "account" };
   const barePrefix = `${genericHealthKey(provider, accountId)}\u0000`;
   let latest: { cooldownUntil: number; cooldownSource: GenericAccountCooldownSource } | null = null;

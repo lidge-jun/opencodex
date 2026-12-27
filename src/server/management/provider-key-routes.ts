@@ -9,6 +9,7 @@ import { hasOwnProvider, isValidProviderName, saveConfigPreservingClaudeCode } f
 import { isCodexAppServerProvider } from "../../config/schema/codex-app-server-references";
 import { reconcileLiveStateStores } from "../../lib/state-store-registrations";
 import { getKeyCooldownUntil } from "../../providers/api-key-cooldowns";
+import { rosterCircuits } from "./roster-circuits";
 import { deriveAccountCircuitState } from "../../providers/account-pool/unified-pool-contract";
 import { clearProviderQuotaCache, fetchProviderApiKeyQuotas, providerApiKeyQuotaMode } from "../../providers/quota";
 import type { OcxApiKeyEntry, OcxConfig } from "../../types";
@@ -136,13 +137,14 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     };
     const initial = projectKeys();
     if (url.searchParams.get("quota") !== "1" || !initial.keys.some(key => key.quotaMode === "probe")) {
-      return jsonResponse(initial);
+      return jsonResponse({ ...initial, ...rosterCircuits(req, config, name, initial.keys) });
     }
     const rows = await fetchProviderApiKeyQuotas(config, name, url.searchParams.get("refresh") === "1");
     const byId = new Map(rows.map(row => [row.keyId, row]));
     const current = projectKeys();
     return jsonResponse({
       activeId: current.activeId,
+      ...rosterCircuits(req, config, name, current.keys),
       keys: current.keys.map(key => {
         const row = byId.get(key.id);
         if (key.quotaMode !== "probe") return key;

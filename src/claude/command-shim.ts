@@ -5,6 +5,7 @@ import { getConfigDir } from "../config";
 import { tryAcquireShimRestoreLock } from "../codex/shim-restore-lock";
 import { findExecutableOnPath } from "../remote-control/workspace-executable";
 import { CLAUDE_SHIM_MARKER, findNativePosixClaude, supportsClaudeShim } from "./native-executable";
+import { assertClientWritesAllowed } from "../features/kill-switches";
 
 const names = ["claude", "activate.sh", "receipt.json"] as const;
 const quote = (s: string): string => "'" + s.replaceAll("'", "'\\''") + "'";
@@ -114,6 +115,7 @@ export function manageClaudeShim(args: readonly string[]): number {
       const installed = inspect(root);
       if (action === "install") {
         if (!installed) {
+          assertClientWritesAllowed();
           const launcher = findExecutableOnPath("ocx");
           if (!launcher || !isAbsolute(launcher) || !findNativePosixClaude()) throw new Error("Put native Claude and the installed ocx launcher on PATH first.");
           const data = `#!/bin/sh\n${CLAUDE_SHIM_MARKER}\n`

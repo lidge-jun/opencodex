@@ -81,5 +81,22 @@
       "src/providers/",
       "src/server/index/"
     ]
+  },
+  {
+    "path": "feature-kill-switches.md",
+    "tier": 1,
+    "title": "Feature kill switches",
+    "scope": "Emergency switches that turn one feature off: ids, precedence, when a change counts, refusals without provider fallback, and what client-writers still allows.",
+    "documents": [
+      "src/adapters/acp-core/",
+      "src/adapters/agy-acp/",
+      "src/cli/",
+      "src/codex/",
+      "src/features/",
+      "src/lib/",
+      "src/server/index/",
+      "src/server/management/",
+      "src/server/responses/"
+    ]
   }
 ]
