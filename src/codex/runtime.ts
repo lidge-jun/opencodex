@@ -1049,6 +1049,8 @@ export function effortClampAppliesToRuntime(
 }
 
 const RESOLVE_CACHE_MS = 15_000;
+// Only the settings DTO can display an older version. Never extend process authority.
+const SETTINGS_VERSION_REFRESH_MS = 5 * 60_000;
 interface ResolveCacheMemo {
   readonly key: string;
   readonly at: number;
@@ -1307,10 +1309,12 @@ async function resolveCodexRuntimeObservationAsync(deps: ResolveCodexRuntimeDeps
  * switch cleared it) the answer is the exec-free deferred selection, so a version and
  * newerAvailable appear once the first background refresh lands.
  */
-export function getCodexRuntimeSnapshot(): ResolveCodexRuntimeResult {
+export function getCodexRuntimeSnapshot(consumer: "catalog" | "settings" = "catalog"): ResolveCodexRuntimeResult {
   const cacheKey = resolveCacheKey({});
   const memo = resolveCache?.key === cacheKey ? resolveCache : null;
-  if (memo && Date.now() - memo.at < RESOLVE_CACHE_MS) return cloneAndDeepFreeze(memo.value);
+  const refreshMs = consumer === "settings" && memo?.value.runtime.version
+    ? SETTINGS_VERSION_REFRESH_MS : RESOLVE_CACHE_MS;
+  if (memo && Date.now() - memo.at < refreshMs) return cloneAndDeepFreeze(memo.value);
   // A passive read (a Remote Link Child's, #6959) starts no version probes on this machine.
   if (!isPassiveRead()) resolveCodexRuntimeAsync().catch(() => { /* the next read retries */ });
   if (memo) return cloneAndDeepFreeze(memo.value);

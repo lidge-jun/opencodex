@@ -365,7 +365,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       // Full alternative discovery so newerAvailable warnings work, served stale-while-
       // revalidate: the sync resolver ran `codex --version` per candidate on this request and
       // froze the whole proxy for ~0.6s every memo expiry while the dashboard polled here.
-      resolved = getCodexRuntimeSnapshot();
+      resolved = getCodexRuntimeSnapshot("settings");
     } catch {
       resolved = {
         runtime: { command: "codex", version: null, source: "fallback" },
