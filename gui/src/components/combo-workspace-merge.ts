@@ -1,7 +1,17 @@
+import { REPROBE_DEFAULT_MS, tierValues } from "../combo-policies";
 import type { ComboItem, ComboTarget } from "../combo-workspace-data";
 
 function comparable(value: unknown, key: string): string | undefined {
-  if (["allowMeteredTargets", "quotaOnlyFallback", "preserveFallbackModel", "metered"].includes(key)) return JSON.stringify(Boolean(value));
+  if (key === "decisionProvider" || key === "decisionModel" || key === "decisionTimeoutMs") return JSON.stringify(value ?? null);
+  if (key === "decisionQuotaTiers") return JSON.stringify(tierValues(value as ComboItem["decisionQuotaTiers"]));
+  if (key === "cooldownReprobe") {
+    const probe = value as ComboItem["cooldownReprobe"];
+    return probe?.enabled ? String(probe.intervalMs ?? REPROBE_DEFAULT_MS) : undefined;
+  }
+  if (key === "contextWindowPolicy") return String(value ?? "min");
+  if (key === "capabilityPolicy") return String(value ?? "intersection");
+  if (key === "jevEffortMode") return String(value ?? "decide");
+  if (["decisionQuotaSignals", "jevSubscriptionFallback", "allowMeteredTargets", "quotaOnlyFallback", "preserveFallbackModel", "metered"].includes(key)) return JSON.stringify(Boolean(value));
   if (key === "speedTiers" && Array.isArray(value)) return JSON.stringify(value.toSorted());
   return JSON.stringify(value);
 }
@@ -91,9 +101,40 @@ export function applySavedTargetOrder(current: ComboTarget[], saved: ComboTarget
   return result;
 }
 
+const recipientFields = ["decisionProvider", "decisionModel"] as const;
+const jevFields = [
+  ...recipientFields, "decisionTimeoutMs", "sessionPin",
+  "decisionQuotaSignals", "decisionQuotaTiers", "jevSubscriptionFallback", "jevEffortMode",
+] as const;
+
+// Keep dependent fields together so both conflict actions restore a coherent choice.
+function jevConflicts(previous: ComboItem, draft: ComboItem, remote: ComboItem): Set<keyof ComboItem> {
+  const conflicts = new Set<keyof ComboItem>();
+  if (draft.strategy !== "jev") return conflicts;
+  const differs = (a: ComboItem, b: ComboItem, key: keyof ComboItem) =>
+    comparable(a[key], key) !== comparable(b[key], key);
+  if (previous.strategy === "jev" && remote.strategy !== "jev" && jevFields.some(key => differs(previous, draft, key))) {
+    // Otherwise the remote strategy hides the edit and makes the draft look clean.
+    conflicts.add("strategy");
+    for (const key of jevFields) {
+      if (differs(previous, draft, key) || differs(draft, remote, key)) conflicts.add(key);
+    }
+  } else if (remote.strategy === "jev" && !previous.decisionQuotaSignals) {
+    // A new opt-in on either side belongs to the recipient chosen on that side.
+    const changedRecipient = (item: ComboItem) => recipientFields.some(key => differs(previous, item, key));
+    if (recipientFields.some(key => differs(draft, remote, key))
+      && ((draft.decisionQuotaSignals && changedRecipient(remote)) || (remote.decisionQuotaSignals && changedRecipient(draft)))) {
+      conflicts.add("decisionQuotaSignals");
+      for (const key of recipientFields) if (differs(draft, remote, key)) conflicts.add(key);
+    }
+  }
+  return conflicts;
+}
+
 export function mergeComboDraft(previous: ComboItem, draft: ComboItem, remote: ComboItem) {
   const merged = { ...remote };
-  const conflicts: string[] = [];
+  const keepLocal = jevConflicts(previous, draft, remote);
+  const conflicts: string[] = [...keepLocal];
   const targets = mergeTargets(previous.targets, draft.targets, remote.targets);
   merged.targets = targets.targets;
   if (targets.conflict) conflicts.push("targets");
@@ -103,9 +144,9 @@ export function mergeComboDraft(previous: ComboItem, draft: ComboItem, remote: C
     const oldValue = comparable(previous[key], key);
     const localValue = comparable(draft[key], key);
     const remoteValue = comparable(remote[key], key);
-    if (localValue !== oldValue) {
+    if (keepLocal.has(key) || localValue !== oldValue) {
       Object.assign(merged, { [key]: draft[key] });
-      if (remoteValue !== oldValue && remoteValue !== localValue) {
+      if (!keepLocal.has(key) && remoteValue !== oldValue && remoteValue !== localValue) {
         conflicts.push(key);
         if (key === "allowMeteredTargets") merged.allowMeteredTargets = Boolean(draft.allowMeteredTargets && remote.allowMeteredTargets);
       }
