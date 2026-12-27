@@ -1,3 +1,4 @@
+// Copy of goat-si/goat@9f94716d7c13f57d13e60858cac709c9449e944a crates/goat2-engine-api/src/time.rs (MIT).
 //! Shared UTC RFC 3339 timestamp formatting and strict parsing helpers.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

@@ -1,5 +1,5 @@
-// The types of https://github.com/goat-si/goat, MIT license, commit 9f94716d7c13f57d13e60858cac709c9449e944a,
-// crates/goat2-contracts/src/ids.rs, that the engine modules use.
+// Trimmed copy of goat-si/goat@9f94716d7c13f57d13e60858cac709c9449e944a crates/goat2-contracts/src/ids.rs (MIT).
+// The types that the engine modules use.
 // Left out: every other type, and the attributes that generate TypeScript and JSON schemas.
 // The whole file replaces this one once goat2 has a small usage crate. Do not edit it here.
 

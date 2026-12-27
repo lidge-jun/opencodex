@@ -347,6 +347,8 @@ export async function refreshGenericAccountWithLock(
     const stored = row.credential;
     if (
       credentialGeneration(stored) !== credentialGeneration(callerCredential)
+      // The caller refreshes because this access token expired or was rejected.
+      && stored.access !== callerCredential.access
       && stored.expires > Date.now() + REFRESH_SKEW_MS
     ) {
       logOAuthEvent("OAuth refresh joined existing operation", { provider, accountId });
@@ -373,12 +375,12 @@ export async function refreshGenericAccountWithLock(
           refreshedToken: true,
           spentRefreshToken,
           storeLock: deps.storeLock,
-          // Only a finished refresh may clear a reauthentication mark.
-          keepReauthMarkedAfterDispatch: true,
+          interim: true,
+          keepReauthMarkedAfterDispatch: !row.needsReauth,
         });
         unsavedRefresh = undefined;
         // When superseded, the old generation stays and the final save adopts the newer credential.
-        if (!outcome.superseded) generation = credentialGeneration(interim);
+        if (!outcome.superseded) generation = credentialGeneration(outcome.saved ?? interim);
       } catch (error) {
         // Continue: a finished refresh saves this token, and a failed one tries this save again.
         logOAuthEvent("OAuth rotated refresh token was not saved early", {

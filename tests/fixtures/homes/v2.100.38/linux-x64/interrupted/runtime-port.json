@@ -1,0 +1,17 @@
+{
+  "pid": 3236343,
+  "port": 36219,
+  "hostname": "127.0.0.1",
+  "attestationSecret": "SPCniiYDumt5x2AENxBXSp6HlfjJQNTtVnxxW6ue10c",
+  "startTime": "linux:00000000-0000-4000-8000-000000000000:11111111",
+  "command": [
+    "/tmp/ocx-fixture-home-3aBmcX/bun",
+    "/tmp/ocx-fixture-home-3aBmcX/release/node_modules/@bitkyc08/opencodex/src/cli/index.ts"
+  ],
+  "ownerScope": {
+    "host": "aa108f0f6a0de9f8d1e0384530a58f93",
+    "boot": "076e3f5b5166afa521e59da117b22dab",
+    "network": "737d25c083cf69f1ff16992613c9bb01",
+    "pidNamespace": "c9b286c03aa7afada8428f240d3ab511"
+  }
+}

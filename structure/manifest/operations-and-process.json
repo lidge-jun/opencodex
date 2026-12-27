@@ -168,5 +168,16 @@
       "scripts/",
       "tests/"
     ]
+  },
+  {
+    "path": "ops/release-home-fixtures.md",
+    "tier": 6,
+    "title": "Release Home Fixtures",
+    "scope": "Homes written by published releases for update tests: capture safety, manifest, and content rules.",
+    "documents": [
+      "scripts/",
+      "scripts/lib/",
+      "tests/fixtures/homes/"
+    ]
   }
 ]

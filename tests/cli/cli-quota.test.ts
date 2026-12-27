@@ -1,0 +1,306 @@
+/** `ocx quota`: request shape, table rows and status, and the reading of a Remote Link Child. */
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { handleQuotaCommand } from "../../src/cli/quota";
+import { quotaLines } from "../../src/cli/quota-table";
+import type { RuntimeApiDeps } from "../../src/cli/runtime-api";
+import { serviceApiTokenFingerprint } from "../../src/lib/service-secrets";
+import type {
+  UnifiedAccountQuota, UnifiedProviderQuota, UnifiedQuotaSnapshot, UnifiedQuotaWindow,
+} from "../../src/providers/quota-unified/unified-projection";
+import type { LiveProxy } from "../../src/server/proxy-liveness";
+import { createTempHome, type TempHome } from "../helpers/temp-home";
+
+const NOW = Date.parse("2026-12-27T12:00:00Z");
+const HOUR = 3_600_000;
+
+let home: TempHome;
+let output: ReturnType<typeof spyOn>;
+let errors: ReturnType<typeof spyOn>;
+beforeEach(() => {
+  home = createTempHome("ocx-cli-quota-");
+  output = spyOn(console, "log").mockImplementation(() => {});
+  errors = spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => { output.mockRestore(); errors.mockRestore(); home.remove(); });
+
+const printed = (): string => output.mock.calls.flat().join("\n");
+const failed = (): string => errors.mock.calls.flat().join("\n");
+
+function window(kind: UnifiedQuotaWindow["kind"], usedPercent: number | undefined, extra: Partial<UnifiedQuotaWindow> = {}): UnifiedQuotaWindow {
+  const label = { five_hour: "5h", weekly: "Weekly", monthly: "Monthly", credits: "Credits", model_family: "Family", custom: "Custom" }[kind];
+  return { id: kind, kind, label, ...(usedPercent !== undefined ? { usedPercent, remainingPercent: 100 - usedPercent } : {}), ...extra };
+}
+function account(accountId: string, windows: UnifiedQuotaWindow[], extra: Partial<UnifiedAccountQuota> = {}): UnifiedAccountQuota {
+  return { accountId, label: accountId, active: false, paused: false, needsReauth: false, quotaMode: "probe", updatedAt: NOW - 5 * 60_000, windows, ...extra };
+}
+function provider(name: string, extra: Partial<UnifiedProviderQuota> = {}): UnifiedProviderQuota {
+  return { provider: name, label: name, adapter: "test", observed: false, windows: [], accounts: [], passiveKeyLimits: [], ...extra };
+}
+function snapshot(...providers: UnifiedProviderQuota[]): UnifiedQuotaSnapshot {
+  return { schema: "ocx.unified-quotas/1", generatedAt: NOW, providers, passiveKeyLimits: [] };
+}
+/** The table as one record per row, keyed by header, split where the header columns start. */
+function table(value: UnifiedQuotaSnapshot, machine?: string): Array<Record<string, string>> {
+  const [header, ...rows] = quotaLines(value, { now: NOW, ...(machine ? { machine } : {}) });
+  const columns = [...header!.matchAll(/\S+(?: \S+)*/g)].map(match => ({ name: match[0], at: match.index }));
+  return rows.filter(row => row !== "* active account").map(row => Object.fromEntries(columns.map((column, index) =>
+    [column.name, row.slice(column.at, columns[index + 1]?.at).trim()])));
+}
+const statusOf = (value: UnifiedAccountQuota | UnifiedProviderQuota): string =>
+  table(snapshot("accountId" in value ? provider("p", { accounts: [value] }) : value))[0]!.STATUS!;
+
+function runtime(reply: unknown, status = 200) {
+  const calls: string[] = [];
+  const deps: RuntimeApiDeps = {
+    baseUrl: "http://127.0.0.1:1",
+    fetchImpl: (async input => {
+      calls.push(String(input).replace("http://127.0.0.1:1", ""));
+      return Response.json(reply, { status });
+    }) as typeof fetch,
+  };
+  return { deps, calls };
+}
+
+describe("ocx quota request", () => {
+  test("--json prints the payload unchanged and the flags become the query", async () => {
+    const payload = { ...snapshot(provider("a b")), futureField: { kept: true } };
+    const plain = runtime(payload);
+    expect(await handleQuotaCommand(["--json"], plain.deps)).toBe(0);
+    expect(plain.calls).toEqual(["/api/unified-quotas"]);
+    expect(JSON.parse(printed())).toEqual(payload);
+
+    const filtered = runtime(payload);
+    expect(await handleQuotaCommand(["--provider", "a b", "--refresh"], filtered.deps)).toBe(0);
+    expect(filtered.calls).toEqual(["/api/unified-quotas?provider=a+b&refresh=1"]);
+  });
+
+  test("usage errors exit 2 before any request", async () => {
+    const { deps, calls } = runtime(snapshot());
+    for (const argv of [["extra"], ["--bogus"], ["--provider"], ["--provider", " "], ["--json", "--json"]]) {
+      expect(await handleQuotaCommand(argv, deps)).toBe(2);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  test("a failed request exits 1, and an empty answer names the provider", async () => {
+    expect(await handleQuotaCommand([], runtime({ error: "boom" }, 500).deps)).toBe(1);
+    expect(failed()).toContain("boom");
+    expect(await handleQuotaCommand(["--provider", "nope"], runtime(snapshot()).deps)).toBe(0);
+    expect(printed()).toBe("No quota reading for provider nope. Not every provider reports quota here. Configured ids: ocx provider list");
+  });
+});
+
+describe("ocx quota table", () => {
+  test("one aligned row per account with shares, countdowns, age and the active mark", () => {
+    const lines = quotaLines(snapshot(provider("anthropic", { accounts: [
+      account("작업", [window("five_hour", 28.9, { resetAt: NOW + 2 * HOUR + 10 * 60_000 }), window("weekly", 91, { resetAt: NOW + 76 * HOUR })], { active: true }),
+      account("spare", []),
+    ] })), { now: NOW });
+    const width = (text: string, needle: string) => Bun.stringWidth(text.slice(0, text.indexOf(needle)));
+    expect(width(lines[1]!, "72% / 28%")).toBe(width(lines[0]!, "5H LEFT/USED"));
+    expect(lines[1]).toContain("9% / 91%");
+    expect(lines[1]).toContain("5h 2h10m, weekly 3d4h");
+    expect(lines[1]).toContain("[critical]");
+    expect(lines[1]).toContain("5m ago");
+    expect(lines[2]).toContain("[unknown]");
+    expect(lines.at(-1)).toBe("* active account");
+    expect(lines[0]).not.toContain("MACHINE");
+    expect(lines[0]).not.toContain("OTHER");
+  });
+
+  test("thresholds match the dashboard and an exhausted share never shows a remainder", () => {
+    for (const [used, status] of [[69.9, "[ok]"], [70, "[warn]"], [90, "[critical]"], [99.4, "[critical]"], [99.5, "[exhausted]"]] as const) {
+      expect(statusOf(account("a", [window("weekly", used)]))).toBe(status);
+    }
+    expect(table(snapshot(provider("p", { accounts: [account("a", [window("weekly", 99.6)])] })))[0]!["WEEKLY LEFT/USED"]).toBe("0% / 100%");
+  });
+
+  test("sign-in, pause and a failed read come before the percentages, and an open circuit is named", () => {
+    const used = [window("weekly", 20)];
+    expect(statusOf(account("a", used, { needsReauth: true, paused: true }))).toBe("[sign in again]");
+    expect(statusOf(account("a", used, { paused: true }))).toBe("[paused]");
+    expect(statusOf(account("a", used, { quotaUnavailable: true, quotaFailure: "timeout" }))).toBe("[read failed: timeout]");
+    expect(statusOf(account("a", used, { circuitState: "open" }))).toBe("[ok] circuit open");
+    expect(statusOf(account("a", used, { circuitState: "half-open" }))).toBe("[ok] circuit half-open");
+    expect(statusOf(account("a", used, { circuitState: "closed" }))).toBe("[ok]");
+  });
+
+  test("windows that do not limit the account now never set its status", () => {
+    expect(statusOf(account("a", [
+      window("weekly", 10),
+      window("weekly", 100, { id: "model", scope: "model", label: "Opus" }),
+      window("model_family", 100, { id: "m", modelId: "m-1" }),
+      window("five_hour", 100, { id: "idle", notInEffect: true }),
+      window("monthly", 100, { resetAt: NOW - 1 }),
+    ]))).toBe("[ok]");
+    expect(statusOf(account("a", [window("five_hour", 100, { resetAt: NOW - 1 })]))).toBe("[unknown]");
+    expect(statusOf(account("a", [window("custom", undefined, { rejected: true, resetAt: NOW + HOUR })]))).toBe("[exhausted]");
+  });
+
+  test("a refused window says so beside its percentage, and an idle one is marked", () => {
+    const row = table(snapshot(provider("p", { accounts: [account("a", [
+      window("weekly", 60, { rejected: true }),
+      window("custom", 60, { id: "f", label: "Fable", scope: "model", rejected: true }),
+      window("five_hour", 5, { id: "idle", notInEffect: true }),
+    ])] })))[0]!;
+    expect(row.STATUS).toBe("[exhausted]");
+    expect(row["WEEKLY LEFT/USED"]).toBe("40% / 60%, limit reached");
+    expect(row.OTHER).toBe("Fable 40% / 60%, limit reached; 5h 95% / 5% (not in effect)");
+  });
+
+  test("the Kiro trial pool is ignored beside the monthly window and counts without one", () => {
+    const trial = window("custom", 100, { id: "Free trial", label: "Free trial" });
+    expect(statusOf(account("a", [window("monthly", 12), trial]))).toBe("[ok]");
+    expect(statusOf(account("a", [trial]))).toBe("[exhausted]");
+  });
+
+  test("the Kiro bonus pool does not exhaust an account whose monthly window has room", () => {
+    const row = table(snapshot(provider("kiro", { accounts: [account("a", [
+      window("monthly", 12, { creditPair: { used: 120, limit: 1000 } }),
+      window("custom", 99.99, { id: "Bonus credits", label: "Bonus credits" }),
+    ])] })))[0]!;
+    expect(row.STATUS).toBe("[ok]");
+    expect(row["CREDITS LEFT/USED"]).toBe("880 / 120 credits");
+    expect(row.OTHER).toContain("Bonus credits 0% / 100%");
+  });
+
+  test("one spent Antigravity family is named and only all of them exhaust the account", () => {
+    const gemini = (used: number) => window("model_family", used, { id: "Gem", label: "Gem", group: "gemini" });
+    const claude = (used: number) => window("model_family", used, { id: "Cla", label: "Cla", group: "claude_gpt" });
+    expect(statusOf(account("a", [gemini(100), claude(75)]))).toBe("[warn, Gemini exhausted]");
+    expect(statusOf(account("a", [gemini(100), claude(100)]))).toBe("[exhausted]");
+    expect(statusOf(account("a", [gemini(10), claude(20)]))).toBe("[ok]");
+    const expired = { ...gemini(30), resetAt: NOW - HOUR };
+    expect(statusOf(account("a", [expired, claude(100)]))).toBe("[unknown, Claude/GPT exhausted]");
+    expect(statusOf(account("a", [expired, claude(20)]))).toBe("[ok]");
+  });
+
+  test("a provider reading newer than the active account's always has its own row and age", () => {
+    const weekly = (used: number, resetAt = NOW + 48 * HOUR) => [window("weekly", used, { resetAt })];
+    const rows = (updatedAt: number | undefined, windows: UnifiedQuotaWindow[], extra: Partial<UnifiedAccountQuota> = {}) =>
+      table(snapshot(provider("xai", { updatedAt, windows, accounts: [account("a", weekly(40), { active: true, ...extra }), account("b", weekly(40))] })))
+        .map(row => [row.ACCOUNT, row["WEEKLY LEFT/USED"], row.STATUS, row.READ]);
+    const spare = ["b", "60% / 40%", "[ok]", "5m ago"];
+    const active = ["a *", "60% / 40%", "[ok]", "5m ago"];
+    expect(rows(NOW, weekly(95))).toEqual([["(provider)", "5% / 95%", "[critical]", "just now"], active, spare]);
+    // Same share: the row still carries the newer age, and a moved reset or a failed account read stays visible.
+    expect(rows(NOW, weekly(40))).toEqual([["(provider)", "60% / 40%", "[ok]", "just now"], active, spare]);
+    expect(rows(NOW, weekly(40), { quotaUnavailable: true })).toEqual([["(provider)", "60% / 40%", "[ok]", "just now"], ["a *", "60% / 40%", "[read failed]", "5m ago"], spare]);
+    expect(rows(NOW, weekly(40), { updatedAt: undefined })[0]![0]).toBe("(provider)");
+    expect(rows(NOW, weekly(40), { active: false })[0]![0]).toBe("(provider)");
+    expect(rows(NOW - 5 * 60_000 + 11_000, weekly(95))).toHaveLength(3);
+    // An older reading, one from the same refresh and one without a time add nothing.
+    for (const at of [NOW - HOUR, NOW - 5 * 60_000 + 9_000, undefined]) expect(rows(at, weekly(95))).toEqual([active, spare]);
+  });
+
+  test("a failed read is named with or without its reason", () => {
+    expect(statusOf(account("a", [], { quotaUnavailable: true }))).toBe("[read failed]");
+    expect(statusOf(account("a", [], { quotaFailure: "timeout" }))).toBe("[read failed: timeout]");
+  });
+
+  test("a provider window its accounts lack adds a row, labelled as the pool when it is a combined one", () => {
+    const accounts = [account("a", [window("weekly", 40)], { active: true })];
+    const rows = (extra: Partial<UnifiedProviderQuota>) =>
+      table(snapshot(provider("p", { updatedAt: NOW - HOUR, windows: [window("monthly", 5)], accounts, ...extra }))).map(row => row.ACCOUNT);
+    expect(rows({})).toEqual(["(provider)", "a *"]);
+    expect(rows({ aggregation: {} as UnifiedProviderQuota["aggregation"] })).toEqual(["(pool)", "a *"]);
+  });
+
+  test("a spent allowance is not exhaustion while the router can still use the provider", () => {
+    const spent = { creditsUsd: { used: 20, limit: 20, remaining: 0, percent: 100 }, windows: [window("credits", 100)] };
+    expect(statusOf(provider("ollama", { ...spent, routingQuota: { state: "available", updatedAt: NOW, validUntil: NOW + HOUR } }))).toBe("[critical]");
+    expect(statusOf(provider("ollama", { ...spent, routingQuota: { state: "exhausted", updatedAt: NOW, validUntil: NOW + HOUR } }))).toBe("[exhausted]");
+    const available = { routingQuota: { state: "available" as const, updatedAt: NOW, validUntil: NOW + HOUR } };
+    expect(statusOf(provider("p", { ...available, windows: [window("weekly", 100)] }))).toBe("[exhausted]");
+  });
+
+  test("a balance without numbers prints unknown instead of failing the table", () => {
+    const rows = table(snapshot(provider("a", { creditsUsd: { used: 1, limit: 2, remaining: null, percent: 50 } as never }),
+      provider("b", { workbuddyCredits: { total: 1, used: null, remaining: 1 } as never })));
+    expect(rows.map(row => row["CREDITS LEFT/USED"])).toEqual(["unknown", "unknown"]);
+  });
+
+  test("balances, an unlimited plan and WorkBuddy credits keep their own units", () => {
+    const usd = { used: 12, limit: 40, remaining: 28, percent: 30 };
+    const [balance, unlimited, workbuddy] = table(snapshot(
+      provider("a", { creditsUsd: usd, windows: [window("credits", 30, { resetAt: NOW + 48 * HOUR })] }),
+      provider("b", { creditsUsd: { used: 0, limit: 0, remaining: 0, percent: 0, unlimited: true } }),
+      provider("c", { workbuddyCredits: { total: 500, used: 125.5, remaining: 374.5, frozen: 0, groups: [] } }),
+    ));
+    expect(balance).toMatchObject({ "CREDITS LEFT/USED": "$28.00 / $12.00", "RESETS IN": "credits expire 2d", STATUS: "[ok]" });
+    expect(unlimited!["CREDITS LEFT/USED"]).toBe("unlimited");
+    expect(workbuddy).toMatchObject({ "CREDITS LEFT/USED": "374.50 / 125.50 credits", STATUS: "[unknown]" });
+  });
+
+  test("header limits give one row per key and model, and an old counter without a reset sets no status", () => {
+    const reading = { dimension: "requests" as const, window: "minute" as const, limit: 100, stale: false };
+    const rows = table(snapshot(provider("mistral", { passiveKeyLimits: [
+      { provider: "mistral", keyId: "k1", model: "small", windows: [{ ...reading, remaining: 0, observedAt: NOW - 1000 }] },
+      { provider: "mistral", keyId: "k1", model: "large", windows: [{ ...reading, remaining: 0, observedAt: NOW - 120_000 }] },
+      { provider: "mistral", keyId: "k1", model: "tiny", windows: [{ ...reading, remaining: 90, observedAt: NOW - HOUR, resetAt: NOW + HOUR }] },
+      { provider: "mistral", keyId: "k1", model: "stale", windows: [{ ...reading, remaining: 0, observedAt: NOW - 1000, stale: true }] },
+    ] })));
+    expect(rows.map(row => [row.ACCOUNT, row.STATUS])).toEqual([
+      ["k1 small", "[exhausted]"], ["k1 large", "[unknown]"], ["k1 tiny", "[ok]"], ["k1 stale", "[unknown]"],
+    ]);
+    expect(rows[2]!.OTHER).toBe("requests/minute 90 of 100 left, resets 1h");
+  });
+
+  test("an open key pool circuit shows even when only header limits are held", () => {
+    const rows = table(snapshot(provider("groq", { circuitState: "open", passiveKeyLimits: [{ provider: "groq", keyId: "k", model: "m", windows: [] }] })));
+    expect(rows[0]).toMatchObject({ ACCOUNT: "(provider)", STATUS: "[unknown] circuit open" });
+  });
+
+  test("terminal control bytes in a label are escaped", () => {
+    const lines = quotaLines(snapshot(provider("p", { accounts: [account("\u001b[31mred", [])] })), { now: NOW });
+    expect(lines.join("\n")).not.toContain("\u001b");
+    expect(lines[1]).toContain("\\x1b[31mred");
+  });
+});
+
+describe("ocx quota on a Remote Link Child", () => {
+  const KEY = `ocx_data_${"f".repeat(40)}`;
+  const LINK_ID = `lnk_${"a".repeat(16)}`;
+  const live = async () => ({ pid: process.pid, port: 10100, hostname: "127.0.0.1", source: "config", role: "client" }) as LiveProxy;
+
+  function linked(reply: unknown) {
+    writeFileSync(home.path("config.json"), JSON.stringify({
+      port: 10100, providers: {}, defaultProvider: "openai", runtimeRole: "client",
+      client: {
+        serverUrl: "http://127.0.0.1:23458", managementUrl: "http://127.0.0.1:23458", managementTransport: "direct",
+        transport: "link", link: { tunnelPort: 23458, linkId: LINK_ID }, selectedClients: ["codex"],
+        tokenEnv: "OPENCODEX_API_AUTH_TOKEN", apiKeyId: "link-key-1", tokenFingerprint: serviceApiTokenFingerprint(KEY),
+        protocolVersion: 1, connectedAt: "2026-10-01T00:00:00.000Z",
+      },
+    }));
+    writeFileSync(home.path("service-api-token"), `${KEY}\n`, { mode: 0o600 });
+    const seen: string[] = [];
+    const fetchImpl = (async input => { seen.push(new Request(input).url); return Response.json(reply); }) as typeof fetch;
+    return { seen, deps: { findLiveProxy: live, linkHome: { fetchImpl } } satisfies RuntimeApiDeps };
+  }
+
+  test("the Home answers and the machine column names it", async () => {
+    const { seen, deps } = linked(snapshot(provider("openai", { accounts: [account("main", [window("weekly", 5)])] })));
+    expect(await handleQuotaCommand(["--provider", "openai"], deps)).toBe(0);
+    expect(seen).toEqual(["http://127.0.0.1:23458/v1/link-management/api/unified-quotas?provider=openai"]);
+    const [header, row] = printed().split("\n");
+    expect(header).toContain("MACHINE");
+    expect(row!.slice(header!.indexOf("MACHINE"))).toStartWith("Home");
+  });
+
+  test("a standalone proxy that still answers here is not labelled as the Home", async () => {
+    const { deps } = linked(snapshot());
+    const local = runtime(snapshot(provider("openai", { accounts: [account("main", [])] })));
+    const standalone = async () => ({ ...await live(), role: "standalone" }) as LiveProxy;
+    expect(await handleQuotaCommand([], { ...deps, findLiveProxy: standalone, fetchImpl: local.deps.fetchImpl })).toBe(0);
+    expect(printed()).not.toContain("MACHINE");
+  });
+
+  test("--refresh is refused with nothing sent", async () => {
+    const { seen, deps } = linked(snapshot());
+    expect(await handleQuotaCommand(["--refresh"], deps)).toBe(1);
+    expect(seen).toEqual([]);
+    expect(failed()).toContain("GET /api/unified-quotas runs on the Home");
+  });
+});

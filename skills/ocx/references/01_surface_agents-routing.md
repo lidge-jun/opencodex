@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 80.
+Declared capabilities: 82.
 
 ### `ocx combo test`
 
@@ -1613,3 +1613,42 @@ State-changing: yes. JSON mode: `payload`.
 - No conflict retry or implicit overwrite. Child sync calls its local materializer and sends no Home management write.
 - Home sync never changes the Home's native switches for codex, claude, grok or claude-desktop; it refreshes what each switch says.
 - On a Home whose Aside ownership is unresolved, sync applies every other client, leaves Aside unchanged, reports it unresolved and prints the warning; that alone does not fail the sync.
+
+### `ocx budget status`
+
+Usage: `ocx budget status [--root <id>] [--limit <1-64>] [--json]`
+
+Show what each running workflow has used of its fan-out ceilings.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/workflow-budget` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--root` | string | Show one workflow by its root id. |
+| `--limit` | number | Newest workflows and events to show, 1-64; the server default is 20. |
+| `--json` | boolean | Emit the management payload. |
+
+- A bare ocx budget is equivalent. The counts are memory of the running proxy. An untracked --root is a normal empty answer with exit 0.
+
+### `ocx budget clear`
+
+Usage: `ocx budget clear --root <id> [--json]`
+
+Let one refused workflow continue by clearing its windowed send and subagent counts.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/workflow-budget/clear` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--root` | string | Root id from ocx budget status. |
+| `--json` | boolean | Emit the receipt with the counts from before the clear. |
+
+- Clears one workflow only. Running turns, token spend and the lifetime send count stay. An untracked root exits 4.

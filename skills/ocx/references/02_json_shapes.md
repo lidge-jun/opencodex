@@ -618,3 +618,16 @@ session.updated; close is confirmed/unverified. Success requires actual readines
 and normal closure, with no earlier failure; always inspect the exit code too.
 No key, encoded credential carrier, session ID, raw frame, close reason or tools
 enter this report. It is not a full voice-roundtrip or server lease-release receipt.
+
+## Unified quota
+
+`ocx quota --json` prints `{schema:"ocx.unified-quotas/1",generatedAt,providers[],passiveKeyLimits[]}` unchanged.
+Each provider has `windows[]`, `accounts[]` and optional `creditsUsd` and `circuitState`. A window has `kind`,
+`label`, `usedPercent`, `remainingPercent` and `resetAt` in epoch milliseconds. A missing percentage is unknown,
+not zero. Compare `updatedAt` before trusting a value: after `--refresh` a provider report can be newer than the
+reading of its active account. Ignore windows with `notInEffect` when judging whether an account can serve.
+
+## Workflow budget
+
+`ocx budget status --json` prints `{roots[],events[]}`, or `{root,events[]}` with `--root`, where `root` is null when
+it is not tracked. `ocx budget clear --root <id> --json` prints `{cleared,root,before}`. An untracked root exits 4.

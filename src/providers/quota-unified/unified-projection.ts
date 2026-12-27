@@ -31,7 +31,8 @@ import type { StoredAccountQuota } from "../../codex/quota-types";
 import { validResetAtToMs } from "../../codex/quota-types";
 import { effectiveCodexAuthAccountId, listCodexAuthAccountsSnapshot } from "../../codex/auth-api";
 import { oauthAccountLogLabel } from "../../codex/account-label";
-import { getAccountSet } from "../../oauth/store";
+import { accountNeedsReauthForStatus, getAccountSet } from "../../oauth/store";
+import { isGenericFailoverProvider } from "../../oauth/generic-account-failover";
 import { isPassiveRead, runPassiveRead } from "../../lib/passive-read";
 import { OPENAI_API_PROVIDER_ID, OPENAI_CODEX_PROVIDER_ID } from "../openai-tiers-destination";
 import {
@@ -49,6 +50,13 @@ import {
 } from "../quota/account-cache";
 import { refreshHeldClaudeCliReports } from "../quota/vendor-probes-oauth";
 import { claudeSignedInIdentity, peekClaudeUsageObservation } from "../claude-cli-usage-state";
+import {
+  collectProviderCircuitStates,
+  isApiKeyPoolProvider,
+  type PoolCircuitState,
+  type UnifiedPoolKind,
+} from "../account-pool/unified-pool-contract";
+import { isAnthropicOAuthInstance } from "../anthropic-instance";
 import { listPassiveKeyLimits } from "../passive-key-observation";
 import type { PassiveKeyLimitReading } from "../quota/passive-key-limits";
 import { providerRoutingQuota } from "../../server/management/provider-routing-quota";
@@ -124,6 +132,8 @@ export interface UnifiedAccountQuota {
   quotaUnknownReason?: QuotaUnknownReason;
   quotaReadAt?: number;
   updatedAt?: number;
+  /** Live cooldown state of this account. Absent when the pool tracks none for it. */
+  circuitState?: PoolCircuitState;
   windows: UnifiedQuotaWindow[];
 }
 
@@ -145,6 +155,8 @@ export interface UnifiedProviderQuota {
   windows: UnifiedQuotaWindow[];
   accounts: UnifiedAccountQuota[];
   passiveKeyLimits: UnifiedPassiveKeyLimit[];
+  /** Combined cooldown state of the provider's accounts or keys. Absent when it has no pool. */
+  circuitState?: PoolCircuitState;
   routingQuota?: ProviderRoutingQuota;
   aggregation?: CodexCapacityAggregation;
   creditsUsd?: ProviderQuotaCreditsUsd;
@@ -459,9 +471,18 @@ function buildProviderExtensions(
   return hasAny ? extensions : undefined;
 }
 
+/** Which pool holds the cooldowns of a provider. The sign-in mode decides, since one name can use either. */
+function circuitPoolKind(provider: string, cfg: OcxProviderConfig, codexPool: boolean): UnifiedPoolKind | null {
+  if (provider === OPENAI_CODEX_PROVIDER_ID) return codexPool ? "codex" : null;
+  if (isAnthropicOAuthInstance(provider) && cfg.authMode === "oauth") return "anthropic";
+  if (isGenericFailoverProvider(provider, cfg)) return "generic";
+  return isApiKeyPoolProvider(provider, cfg) ? "api-key" : null;
+}
+
 function projectOAuthAccounts(
   provider: string,
   cfg: OcxProviderConfig,
+  now: number,
 ): UnifiedAccountQuota[] {
   const set = getAccountSet(provider);
   if (!set) return [];
@@ -480,7 +501,7 @@ function projectOAuthAccounts(
       label: displayLabel,
       active: set.activeAccountId === row.id,
       paused: row.paused === true,
-      needsReauth: row.needsReauth === true,
+      needsReauth: accountNeedsReauthForStatus(provider, row, now),
       quotaMode: mode,
       ...(entry?.unavailable ? { quotaUnavailable: true } : {}),
       ...(failure ? { quotaFailure: failure } : {}),
@@ -608,7 +629,7 @@ async function assembleUnifiedQuotas(
     } else if (cfg.adapter === "claude-cli") {
       accounts = projectClaudeCliAccounts(name, options, now);
     } else if (supportsPerAccountQuota(name) || hasPassiveAccountQuota(name)) {
-      accounts = projectOAuthAccounts(name, cfg);
+      accounts = projectOAuthAccounts(name, cfg, now);
     }
 
     if (!report && accounts.length === 0 && passiveRows.length === 0) continue;
@@ -617,6 +638,12 @@ async function assembleUnifiedQuotas(
       ? normalizeProviderQuotaWindows(report.quota, { antigravity: isAntigravityProvider(name, cfg) })
       : [];
     const routingQuota = providerRoutingQuota(config, name, now);
+    const poolKind = circuitPoolKind(name, cfg, codexPool);
+    const circuits = poolKind ? collectProviderCircuitStates(config, name, poolKind, now) : undefined;
+    const accountCircuits = circuits?.accountCircuitStates ?? {};
+    accounts = accounts.map(account => Object.hasOwn(accountCircuits, account.accountId)
+      ? { ...account, circuitState: accountCircuits[account.accountId]! }
+      : account);
     const extensions = buildProviderExtensions(name, cfg, windows, report);
 
     providers.push({
@@ -630,6 +657,7 @@ async function assembleUnifiedQuotas(
       windows,
       accounts,
       passiveKeyLimits: passiveRows,
+      ...(circuits && Object.keys(accountCircuits).length > 0 ? { circuitState: circuits.circuitState } : {}),
       routingQuota,
       ...(report?.aggregation ? { aggregation: report.aggregation } : {}),
       ...(report?.quota.creditsUsd ? { creditsUsd: report.quota.creditsUsd } : {}),

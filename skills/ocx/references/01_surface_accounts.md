@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 45.
+Declared capabilities: 46.
 
 ### `ocx account login`
 
@@ -963,3 +963,25 @@ State-changing: no. JSON mode: `envelope`.
 
 - Optional identity is the exact Anthropic account ID. Omission delegates active/fallback account choice to the server, not the Codex alias resolver.
 - This GET can refresh access/status information upstream. Empty grants, unavailable status, pending operation and unavailable journal remain distinct. Consume remains a GUI-session-only human handoff; no session acquisition or retry is performed.
+
+### `ocx quota`
+
+Usage: `ocx quota [--provider <id>] [--refresh] [--json]`
+
+Show remaining quota, reset times and status for each provider and account that reports quota.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/unified-quotas` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--provider` | string | Show one configured provider id. |
+| `--refresh` | boolean | Ask the providers for new readings first; without it only held readings are shown. |
+| `--json` | boolean | Emit the ocx.unified-quotas/1 payload unchanged. |
+
+- Without --refresh nothing is sent upstream. READ gives the age of each reading.
+- Status is ok, warn from 70% used, critical from 90% and exhausted from 99.5%, or sign in again, paused, read failed or unknown. A spent credit allowance shows critical when a recent routing check says the provider's single API key can still serve. An open or half-open circuit is named beside it.
+- On a Remote Link Child the Home answers and MACHINE names it; --refresh is refused there. ocx provider quota keeps its own report format.

@@ -88,7 +88,9 @@ tool calls, their endpoint and the account switch rules are described in [parked
   `pollGrokLegacyDeviceToken`, `acquireGrokLegacyOAuthToken`) and refresh
   (`refreshGrokLegacyOAuthToken`) with `redirect: "error"` (deterministic
   `GrokLegacyOAuthRedirectError` with fixed wording and no `cause`), clamped poll intervals
-  (`[1s, ttlMs]`) and grant TTLs (`(0, 30m]`), `slow_down` (+5s), and `Retry-After` handling.
+  (`[1s, ttlMs]`) and grant TTLs (`(0, 30m]`), `slow_down` (+5s), and `Retry-After` handling. A
+  refresh retries only HTTP 429, as the
+  [refresh token safety contract](generic-account-pool.md#refresh-token-safety) requires.
 - Runs a 0-turn billing/credits probe (`probeGrokLegacyCreditsQuota`) against
   `https://cli-chat-proxy.grok.com/v1/billing?format=credits` with `redirect: "error"`, 8s
   timeout, and 512 KiB response cap. HTTP 403 `[WKE=privacy-mode:legacy]` returns terminal
@@ -113,7 +115,8 @@ tool calls, their endpoint and the account switch rules are described in [parked
   and declared in `src/server/management/route-registry.ts`) expose
   `GET /api/grok-acp/accounts`, `POST /api/grok-acp/accounts`, `GET /api/grok-acp/quota`,
   `GET /api/grok-legacy-oauth/login`, `POST /api/grok-legacy-oauth/login`, and
-  `GET /api/grok-legacy-oauth/quota`.
+  `GET /api/grok-legacy-oauth/quota`. The quota route answers `needs_login` only when a login is
+  required. A paused account or a failed refresh is `error`, because the saved login may be good.
 
 Tests: `tests/adapters/grok-acp-core.test.ts`, `tests/adapters/grok-acp-adapter.test.ts`,
 `tests/providers/grok-legacy-oauth.test.ts`, and `tests/adapters/grok-acp-wiring.test.ts`.

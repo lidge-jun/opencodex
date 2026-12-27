@@ -89,9 +89,19 @@ links (`native/ocx-acp/`) and `native/ocx-protocol/`.
 every pull request, and `scripts/ci/rust-crates.ts` selects the crates inside the run, so the `rust crates`
 check always reports a result. A crate is selected by its own files, by a crate it depends on by path and by
 the test inputs listed in that script. New crates are found from the tracked manifests. The `goat2` crates,
-a folder under `native/` that may be absent, count as one family. Pull requests run Linux. A manual run from `dev`
+a folder under `native/` with unchanged upstream sources, count as one family: a change in it checks each of
+them, `ocx-acp`, `ocx-child` and `ocx-core-wasm`. The first job runs `bun run family:check` on every pull
+request, which compares the folder with `family.lock` without the network, and compares a changed
+`family.lock` with the upstream repository. On a manual run it also refuses a
+pending patch that is older than the last stable release. `native/BUILDING.md` describes the folder. Pull requests run Linux. A manual run from `dev`
 (`gh workflow run rust-crates.yml --ref dev`) checks every crate on Linux, macOS and Windows. Run it after a
 batch that changed `native/`, because `lane=all` does not include it. It is not release evidence.
+
+A release is refused while its source carries a patch of `native/goat2` that was already pending when the
+previous stable release came out. `scripts/family/release-gate.ts` decides that from the source commit and the
+release tags below the version. The `preflight` job runs it before packaging and `publish` runs it again, with
+the code of the workflow revision. `scripts/release.ts` makes the same check before it dispatches.
+`tests/ci-workflows/family-release-gate.test.ts` covers it.
 
 The npm package contains the source of `ocx-child` and the remote-workspace helper. The `packaged rust
 sources` job of the same workflow runs `tests/ci-workflows/package-native-sources.test.ts` for any change under

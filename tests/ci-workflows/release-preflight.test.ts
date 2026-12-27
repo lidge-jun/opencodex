@@ -13,6 +13,7 @@ import { describe, expect, test } from "bun:test";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { pendingFamily } from "../helpers/family-fixture";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
 import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
@@ -297,6 +298,8 @@ type Scenario = {
   resume?: boolean;
   sourceSha?: string;
   workflowSha?: string;
+  /** Gives the source a pending patch for an imported crate, written at this release. */
+  patchSince?: string;
 };
 
 // The script checks the real version sources (package.json and the desktop manifests) through its own
@@ -352,7 +355,13 @@ function preflight(scenario: Scenario): { status: number | null; output: string;
     };
     run(repo, gitEnv, "git", "init", "-q", "-b", "release");
     writeFileSync(join(repo, "package.json"), JSON.stringify({ version: scenario.version ?? OWN_VERSION }));
-    run(repo, gitEnv, "git", "add", "package.json");
+    if (scenario.patchSince) {
+      const { lock, patch } = pendingFamily(scenario.patchSince);
+      mkdirSync(join(repo, "native/goat2/patches"), { recursive: true });
+      writeFileSync(join(repo, "native/goat2/family.lock"), lock);
+      writeFileSync(join(repo, "native/goat2/patches/0001-x.patch"), patch);
+    }
+    run(repo, gitEnv, "git", "add", "-A");
     run(repo, gitEnv, "git", "commit", "-q", "-m", "release");
     const head = run(repo, gitEnv, "git", "rev-parse", "HEAD");
     for (const tag of scenario.tags ?? []) run(repo, gitEnv, "git", "tag", tag);
@@ -395,6 +404,23 @@ function preflight(scenario: Scenario): { status: number | null; output: string;
 }
 
 describe.skipIf(process.platform === "win32")("scripts/ci/release-preflight.sh, executed", () => {
+  test("refuses a source whose patch of an imported crate outlived a stable release", () => {
+    const stale = preflight({ tags: ["v0.0.1", "v0.0.2"], patchSince: "0.0.1" });
+    expect(stale.status).toBe(1);
+    expect(stale.output).toContain("patches/0001-x.patch was written at release 0.0.1, and 0.0.2 has been released since");
+    expect(stale.summary).toContain("did not pass the check of its patches for native/goat2");
+    expect(stale.output).toContain("Release preflight found 1 blocking problem(s)");
+    const fresh = preflight({ tags: ["v0.0.1", "v0.0.2"], patchSince: "0.0.2" });
+    expect(fresh.status, fresh.output).toBe(0);
+    // The tag of this version, as in a repeated dry run, is not the previous release.
+    const repeated = preflight({ tags: ["v0.0.2", `v${OWN_VERSION}`], patchSince: "0.0.2", dryRun: true });
+    expect(repeated.status, repeated.output).toBe(0);
+    // A stable release that came out after npm took this version cannot stop its completion.
+    const resumed = preflight({ tags: ["v0.0.1", "v0.0.2"], patchSince: "0.0.1", npm: "present", resume: true });
+    expect(resumed.status, resumed.output).toBe(0);
+    expect(preflight({ tags: ["v0.0.1", "v0.0.2"], patchSince: "0.0.1", resume: true }).status).toBe(1);
+  });
+
   test("replays run 35783865160: a higher-core tag refuses the release before packaging", () => {
     const blocker = OWN_IS_PREVIEW ? `v${NEXT_CORE}` : `v${NEXT_CORE}-preview.20260923`;
     const result = preflight({ tags: ["v0.0.1", blocker] });

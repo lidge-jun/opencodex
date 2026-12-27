@@ -89,6 +89,8 @@ Usage:
   ocx message <sub>           Codex queued messages, explicit SSH peers and foreground ownership
   ocx effort [sub]            Inspect and configure reasoning effort caps and defaults
   ocx fallback <sub>          Turn model or provider fallback off per scope; per-device local fallback
+  ocx quota [--provider <id>] Quota left per provider and account, resets, and status
+  ocx budget <sub>            Workflow fan-out use: status, clear
   ocx observe <sub>           Logs, usage, storage, memory, and debug data
   ocx inspect <sub>           Effective config, catalog, analytics, pacing, client-config
   ocx route <sub>             Routing features (to, combo, policy)

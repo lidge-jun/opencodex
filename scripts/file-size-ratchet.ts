@@ -34,6 +34,9 @@ export const EXCLUDED_PREFIXES = [
   // The classic dashboard is a frozen snapshot of the pre-redesign GUI (gui/classic/README.md).
   // It is never edited in place, so a line cap would only measure the old design.
   "gui/classic/",
+  // Unchanged copies of upstream crates (native/BUILDING.md). family:check refuses any edit or added file
+  // here, so their length is upstream's. The native/ocx-* crates keep the Rust limit.
+  "native/goat2/",
 ] as const;
 
 export const EXCLUDED_EXACT = new Set(["bun.lock", "gui/dist"]);

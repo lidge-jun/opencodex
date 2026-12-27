@@ -28,6 +28,7 @@ const USAGE = `Usage:
   ocx inspect catalog [--json]
   ocx inspect routing-analytics [--json]
   ocx inspect pacing [--name <provider>] [--json]
+  ocx inspect accounts --provider <id> [--json]
   ocx inspect key-providers [--json]
   ocx inspect codex-prompt [--text] [--json]
   ocx inspect client-config --client <id> [--json]
@@ -222,6 +223,7 @@ export async function handleInspectCommand(argv: string[], deps: RuntimeApiDeps 
     else if (sub === "key-providers") await read("/api/key-providers", rest, deps);
     else if (sub === "windows-tray") await read("/api/windows-tray", rest, deps);
     else if (sub === "pacing") await pacing(rest, deps);
+    else if (sub === "accounts") await (await import("./inspect-accounts")).inspectAccounts(rest, deps);
     else if (sub === "client-config") await clientConfig(rest, deps);
     else if (sub === "codex-prompt") await codexPrompt(rest, deps);
     else if (sub === "star") await star(rest, deps);
