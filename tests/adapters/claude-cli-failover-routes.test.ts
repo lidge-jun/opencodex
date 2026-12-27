@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -20,6 +20,7 @@ import {
 } from "../../src/adapters/claude-cli/account-pool";
 import { createClaudeCliAdapter } from "../../src/adapters/claude-cli/adapter";
 import { setClaudeDelegationEnvStateForTests } from "../../src/adapters/claude-cli/delegation";
+import { namedClaudeProfileAuthority } from "../../src/adapters/claude-cli/profile-identity";
 import { CLAUDE_CLI_PROFILE } from "../../src/adapters/claude-cli/profiles";
 import {
   claimClaudeSession,
@@ -31,6 +32,7 @@ import {
   type LiveClaudeHandle,
 } from "../../src/adapters/claude-cli/session-pool";
 import { hashCanonicalClaudeMessage } from "../../src/adapters/claude-cli/stable-replay";
+import { resetClaudeToolCallOwnersForTests } from "../../src/adapters/claude-cli/tool-call-owners";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import { SEND_BUDGET_EXHAUSTED_CODE } from "../../src/lib/errors";
 import { CODEX_TEXT_GUARDED_BUDGET_POLICY, createRequestExecutionBudget } from "../../src/lib/request-execution-budget";
@@ -58,6 +60,7 @@ beforeEach(() => {
   mkdirSync(configDir, { recursive: true, mode: 0o700 });
   mkdirSync(defaultClaudeHome, { recursive: true, mode: 0o700 });
   resetClaudeAccountPoolStateForTests();
+  resetClaudeToolCallOwnersForTests();
   clearClaudeProfileUsageMemoryForTests();
   setClaudeDelegationEnvStateForTests();
 });
@@ -65,6 +68,7 @@ beforeEach(() => {
 afterEach(async () => {
   await clearClaudeCliSessionsForTests();
   resetClaudeAccountPoolStateForTests();
+  resetClaudeToolCallOwnersForTests();
   clearClaudeProfileUsageMemoryForTests();
   setClaudeDelegationEnvStateForTests();
   removeTreeWithRetry(workDir);
@@ -127,14 +131,14 @@ function makeProfile(name: string, dir?: string): ClaudeCliAccountProfile {
     name,
     isDefault: name === "default",
     ...(dir ? { configDir: dir } : {}),
-    authority: `auth:${name}`,
+    authority: dir && existsSync(dir) ? namedClaudeProfileAuthority(configDir, name, dir) : `auth:${name}`,
     identity: {},
     displayLabel: name,
     hasLocalCredentials: true,
   };
 }
 
-describe("D12 multi-account selection strategies & zero-output same-turn failover", () => {
+describe("multi-account selection strategies & zero-output same-turn failover", () => {
   test("pool strategies: sticky-cache, round-robin, least-used, and pinned", () => {
     const p1 = makeProfile("default");
     const p2 = makeProfile("account-2", join(workDir, "p2"));
@@ -179,7 +183,7 @@ describe("D12 multi-account selection strategies & zero-output same-turn failove
     expect(pinned.canFailover).toBe(false);
   });
 
-  test("D12: fails over to next profile on zero-output 429 and passes isolated CLAUDE_CONFIG_DIR", async () => {
+  test("fails over to next profile on zero-output 429 and passes isolated CLAUDE_CONFIG_DIR", async () => {
     const dir2 = join(workDir, "p2");
     const dir3 = join(workDir, "p3");
     mkdirSync(dir2, { recursive: true, mode: 0o700 });
@@ -220,7 +224,7 @@ describe("D12 multi-account selection strategies & zero-output same-turn failove
     expect(events.some(e => e.type === "done")).toBe(true);
   });
 
-  test("D12: structured output uses a fresh emitter per attempt so Account B output is never swallowed", async () => {
+  test("structured output uses a fresh emitter per attempt so Account B output is never swallowed", async () => {
     const dir2 = join(workDir, "s2");
     const dir3 = join(workDir, "s3");
     mkdirSync(dir2, { recursive: true, mode: 0o700 });
@@ -275,7 +279,7 @@ describe("D12 multi-account selection strategies & zero-output same-turn failove
     expect(events.some(e => e.type === "done")).toBe(true);
   });
 
-  test("D12: NEVER switches mid-stream after text_delta has been emitted", async () => {
+  test("NEVER switches mid-stream after text_delta has been emitted", async () => {
     const dir2 = join(workDir, "m2");
     const dir3 = join(workDir, "m3");
     mkdirSync(dir2, { recursive: true, mode: 0o700 });
@@ -308,7 +312,7 @@ describe("D12 multi-account selection strategies & zero-output same-turn failove
     expect(events.some(e => e.type === "error" && e.status === 429)).toBe(true);
   });
 
-  test("D12: NEVER switches accounts on a tool-result continuation turn", async () => {
+  test("NEVER switches accounts on a tool-result continuation turn", async () => {
     const dir2 = join(workDir, "t2");
     const dir3 = join(workDir, "t3");
     mkdirSync(dir2, { recursive: true, mode: 0o700 });
@@ -413,7 +417,7 @@ describe("D12 multi-account selection strategies & zero-output same-turn failove
     expect(released).toBe(true);
   });
 
-  test("P1-1: 5-hour exhaustion cools only until 5h reset, not an unexhausted weekly reset", () => {
+  test("5-hour exhaustion cools only until 5h reset, not an unexhausted weekly reset", () => {
     const now = 1_750_000_000_000;
     const fiveHourReset = now + 3_600_000;
     const weeklyReset = now + 144 * 3_600_000;
@@ -434,7 +438,7 @@ describe("D12 multi-account selection strategies & zero-output same-turn failove
     expect(isClaudeProfileCooledDown("account-2", fiveHourReset + 1_000, profileStatePath)).toBe(false);
   });
 
-  test("P1-2: Opus-only exhaustion skips Account A for Opus while leaving Sonnet available on Account A", async () => {
+  test("Opus-only exhaustion skips Account A for Opus while leaving Sonnet available on Account A", async () => {
     const dir2 = join(workDir, "op2");
     const dir3 = join(workDir, "op3");
     mkdirSync(dir2, { recursive: true, mode: 0o700 });
@@ -477,7 +481,7 @@ describe("D12 multi-account selection strategies & zero-output same-turn failove
     expect(isClaudeProfileCooledDown("account-2", now, profileStatePath, "claude-sonnet-5")).toBe(false);
   });
 
-  test("P1-4: stateless round-robin pins tool-result turn to the profile that emitted tool_call_start", async () => {
+  test("stateless round-robin pins tool-result turn to the profile that emitted tool_call_start", async () => {
     const dir2 = join(workDir, "rr2");
     const dir3 = join(workDir, "rr3");
     mkdirSync(dir2, { recursive: true, mode: 0o700 });
@@ -551,7 +555,7 @@ describe("D12 multi-account selection strategies & zero-output same-turn failove
     expect(spawnedDirs).toEqual([dir2, dir2]);
   });
 
-  test("P1-4: persistent session pin prefers newer stateless checkpoint over older kept session", () => {
+  test("persistent session pin prefers newer stateless checkpoint over older kept session", () => {
     const controller = new AbortController();
     const owner = { key: "owner-newer", signal: controller.signal };
     const msg: OcxMessage = { role: "user", content: "Hi", timestamp: 1 };
@@ -578,7 +582,7 @@ describe("D12 multi-account selection strategies & zero-output same-turn failove
     expect(getClaudeSessionProfileName(owner)).toBe("account-3");
   });
 
-  test("P1-5: failover across 3 profiles uses auth-recovery within guarded sendBudget and surfaces provider 429 on budget exhaustion", async () => {
+  test("failover across 3 profiles uses auth-recovery within guarded sendBudget and surfaces provider 429 on budget exhaustion", async () => {
     const dir2 = join(workDir, "b2");
     const dir3 = join(workDir, "b3");
     const dir4 = join(workDir, "b4");
@@ -657,7 +661,7 @@ describe("D12 multi-account selection strategies & zero-output same-turn failove
     expect(err?.code).toBe("rate_limit_exceeded");
   });
 
-  test("P1-6: stateless rate_limit_event is recorded and least-used ranks measured accounts ahead of unknown", async () => {
+  test("stateless rate_limit_event is recorded and least-used ranks measured accounts ahead of unknown", async () => {
     const dir2 = join(workDir, "rl2");
     const dir3 = join(workDir, "rl3");
     mkdirSync(dir2, { recursive: true, mode: 0o700 });
@@ -700,7 +704,7 @@ describe("D12 multi-account selection strategies & zero-output same-turn failove
     expect(least.candidates.map(p => p.name)).toEqual(["account-2", "account-3"]);
   });
 
-  test("R2-1: live Opus seven_day_opus rejection fails over for Opus without cooling Sonnet on Account A", async () => {
+  test("live Opus seven_day_opus rejection fails over for Opus without cooling Sonnet on Account A", async () => {
     const dir2 = join(workDir, "r21-2");
     const dir3 = join(workDir, "r21-3");
     mkdirSync(dir2, { recursive: true, mode: 0o700 });
@@ -751,7 +755,7 @@ describe("D12 multi-account selection strategies & zero-output same-turn failove
     expect(isClaudeProfileCooledDown("account-2", now, profileStatePath, "claude-sonnet-5")).toBe(false);
   });
 
-  test("R2-3: tool_result followed by trailing user text stays pinned under round-robin", async () => {
+  test("tool_result followed by trailing user text stays pinned under round-robin", async () => {
     const dir2 = join(workDir, "r23-2");
     const dir3 = join(workDir, "r23-3");
     mkdirSync(dir2, { recursive: true, mode: 0o700 });
@@ -819,7 +823,7 @@ describe("D12 multi-account selection strategies & zero-output same-turn failove
     expect(spawnedDirs).toEqual([dir2, dir2]);
   });
 
-  test("R2-5: allowed rate_limit_event with overageStatus=rejected followed by upstream 500 stays 502 and does NOT cool or fail over", async () => {
+  test("allowed rate_limit_event with overageStatus=rejected followed by upstream 500 stays 502 and does NOT cool or fail over", async () => {
     const dir2 = join(workDir, "r25-2");
     const dir3 = join(workDir, "r25-3");
     mkdirSync(dir2, { recursive: true, mode: 0o700 });
@@ -894,7 +898,7 @@ describe("Management API routes: /api/claude-cli/accounts*", () => {
     expect(await res.json()).toEqual({ error: "local_only" });
   });
 
-  test("full lifecycle: list, D18 add-with-optional-label, select, refresh-quota, settings, delete", async () => {
+  test("full lifecycle: list, add-with-optional-label, select, refresh-quota, settings, delete", async () => {
     const deps = {
       storeOptions: { configDir, defaultClaudeHome },
       profileStatePath,
@@ -924,7 +928,7 @@ describe("Management API routes: /api/claude-cli/accounts*", () => {
     expect(initial.delegationMode).toBe("open");
     expect(initial.autoQuotaProbe).toBe(true);
 
-    // 2. POST add with EMPTY label -> auto-assigns account-2 (D18)
+    // 2. POST add with EMPTY label -> auto-assigns account-2
     const addRes = await handleClaudeCliAccounts(makeCtx("POST", "/api/claude-cli/accounts", { action: "add" }), deps);
     expect(addRes.status).toBe(201);
     const added = await addRes.json() as { created: ClaudeCliAccountProfile; loginCommand: string; accounts: unknown[] };

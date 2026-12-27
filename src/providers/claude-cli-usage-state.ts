@@ -18,6 +18,12 @@ export type ClaudeUsageSnapshot = {
   checkedAt: number;
   quota?: ProviderQuota;
   refusalUntil?: number;
+  /**
+   * Resets of limits the CLI reported for one model family, by family. Kept apart from `quota`: a
+   * later usage reading replaces the measured windows, and neither that reading nor paid extra usage
+   * takes back a refusal.
+   */
+  modelRefusals?: Record<string, number>;
 };
 
 export type ClaudeUsageObservation = Readonly<ClaudeUsageSnapshot>;
@@ -94,12 +100,34 @@ function validateSnapshotRecord(saved: unknown): ClaudeUsageSnapshot | undefined
   if (typeof rec.identity !== "string" || !finite(rec.checkedAt)) return undefined;
   if (rec.refusalUntil !== undefined && !finite(rec.refusalUntil)) return undefined;
   if (rec.quota !== undefined && !isValidProviderQuota(rec.quota)) return undefined;
+  const refusals = rec.modelRefusals;
+  if (refusals !== undefined && (!refusals || typeof refusals !== "object" || !Object.values(refusals).every(finite))) {
+    return undefined;
+  }
   return {
     identity: rec.identity,
     checkedAt: rec.checkedAt,
     ...(rec.quota !== undefined ? { quota: rec.quota as ProviderQuota } : {}),
     ...(rec.refusalUntil !== undefined ? { refusalUntil: rec.refusalUntil } : {}),
+    ...(refusals !== undefined ? { modelRefusals: refusals as Record<string, number> } : {}),
   };
+}
+
+/**
+ * The model refusals still in force at `now` across these snapshots of one account, as a field to
+ * spread into the next snapshot. The latest reset wins.
+ */
+export function activeModelRefusals(
+  snapshots: readonly (Pick<ClaudeUsageSnapshot, "modelRefusals"> | undefined)[],
+  now: number,
+): { modelRefusals?: Record<string, number> } {
+  const active: Record<string, number> = {};
+  for (const snapshot of snapshots) {
+    for (const [family, until] of Object.entries(snapshot?.modelRefusals ?? {})) {
+      if (until > now) active[family] = Math.max(until, active[family] ?? 0);
+    }
+  }
+  return Object.keys(active).length > 0 ? { modelRefusals: active } : {};
 }
 
 /**

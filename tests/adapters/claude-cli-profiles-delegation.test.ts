@@ -50,13 +50,13 @@ afterEach(() => {
   removeTreeWithRetry(workDir);
 });
 
-describe("Claude Code (SDK) multi-account profile store + D18 zero-friction labels", () => {
+describe("Claude Code (SDK) multi-account profile store + zero-friction labels", () => {
   test("CLAUDE_CLI_PROFILE exposes 1st-class Claude Code (SDK) displayName", () => {
     expect(CLAUDE_CLI_PROFILE.providerId).toBe("claude-cli");
     expect(CLAUDE_CLI_PROFILE.displayName).toBe("Claude Code (SDK)");
   });
 
-  test("D18: creating profiles with omitted/empty label auto-assigns account-2, account-3", async () => {
+  test("creating profiles with omitted/empty label auto-assigns account-2, account-3", async () => {
     const opts = { configDir, defaultClaudeHome };
     const p2 = await createClaudeCliProfile({}, opts);
     expect(p2.name).toBe("account-2");
@@ -69,12 +69,12 @@ describe("Claude Code (SDK) multi-account profile store + D18 zero-friction labe
     expect(p3.displayLabel).toBe("account-3");
 
     // Removing account-2 lets the next zero-friction creation cleanly reuse account-2.
-    removeClaudeCliProfile("account-2", opts);
+    await removeClaudeCliProfile("account-2", opts);
     const reused = await createClaudeCliProfile({}, opts);
     expect(reused.name).toBe("account-2");
   });
 
-  test("D18: free-form optional label derives a clean slug and persists label separately", async () => {
+  test("free-form optional label derives a clean slug and persists label separately", async () => {
     const opts = { configDir, defaultClaudeHome };
     const created = await createClaudeCliProfile({ label: "My Team Seat!" }, opts);
     expect(created.name).toBe("my-team-seat");
@@ -87,7 +87,7 @@ describe("Claude Code (SDK) multi-account profile store + D18 zero-friction labe
     expect(second.label).toBe("My Team Seat!");
   });
 
-  test("D18: real email, org, and subscription tier become primary displayLabel without storing tokens", async () => {
+  test("real email, org, and subscription tier become primary displayLabel without storing tokens", async () => {
     const opts = { configDir, defaultClaudeHome };
     const created = await createClaudeCliProfile({ label: "Secondary" }, opts);
     const dir = created.configDir!;
@@ -195,8 +195,8 @@ describe("Claude Code (SDK) multi-account profile store + D18 zero-friction labe
     selectClaudeCliProfile(p2.name, opts);
     expect(selectedClaudeCliProfile(opts).name).toBe("account-2");
 
-    expect(() => removeClaudeCliProfile(DEFAULT_CLAUDE_CLI_PROFILE_NAME, opts)).toThrow(/named/i);
-    removeClaudeCliProfile(p2.name, opts);
+    await expect(removeClaudeCliProfile(DEFAULT_CLAUDE_CLI_PROFILE_NAME, opts)).rejects.toThrow(/named/i);
+    await removeClaudeCliProfile(p2.name, opts);
     expect(selectedClaudeCliProfile(opts).name).toBe("default");
     expect(lstatSync(p2.configDir!, { throwIfNoEntry: false })).toBeUndefined();
     expect(readClaudeCliSettings(configDir).selected).toBe("default");
@@ -211,7 +211,7 @@ describe("Claude Code (SDK) multi-account profile store + D18 zero-friction labe
   });
 });
 
-describe("D7 default-open delegation + 3-state env semantics + tool lockdown", () => {
+describe("default-open delegation + 3-state env semantics + tool lockdown", () => {
   test("default-open allows local, subagents, combos, Hub, and Child turns", () => {
     setClaudeDelegationEnvStateForTests("unset");
     expect(isClaudeCliDelegationOpen(configDir)).toBe(true);

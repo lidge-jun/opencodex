@@ -915,6 +915,18 @@ El panel de control advierte sobre versiones antiguas o desconocidas de CLI, obj
 
 El dashboard conserva la advertencia de reset de afinidad no confirmado aunque desaparezca la cuenta guardada. Si la carga falla o la cuenta sigue pausada o bloqueada por reautenticación, conserva el reintento con su resultado. Una lista cargada que confirma ausencia permite usar el endpoint de reset de proveedor y solo borra la advertencia tras confirmar éxito. Elimina todos los vínculos, incluidos los creados tras el primer fallo, sin seleccionar ni reanudar cuentas y con lista vacía. Una eliminación con reset pendiente envía `retryAffinityReset=true`; un fallo devuelve 503 con `affinity_reset_not_persisted`, `deletionCommitted: true` y `retryable: true`: la cuenta ya se eliminó; reintenta el reset, no la eliminación. Una eliminación normal conserva afinidad de cuentas supervivientes. La limpieza solo se admite en instancias Anthropic OAuth registradas y mantiene las comprobaciones de autenticación y origen.
 
+### Cuentas de Claude Code
+
+Estas rutas gestionan el grupo de cuentas del proveedor `claude-cli`. Consulta [Varias cuentas de Claude](/es/guides/api-key-catalog/#varias-cuentas-de-claude) para ver cómo funciona el grupo. Solo responden a solicitudes hechas en el equipo que ejecuta OpenCodex. Las demás reciben 403 `local_only`.
+
+| Método y ruta | Propósito | Errores destacados |
+| --- | --- | --- |
+| `GET /api/claude-cli/accounts` | Lista los perfiles con su identidad, última cuota registrada y enfriamientos, además de la cuenta seleccionada y los ajustes del grupo | — |
+| `POST /api/claude-cli/accounts` | Ejecuta una `action`: `add` (`name` y `label` opcionales; responde 201 con `created` y `loginCommand`), `select`, `delete`, `refresh-quota` o `settings` | 400 `invalid_request`; 404 `unknown_profile`; 409 `profile_exists`, `profile_in_use`, `keychain_cleanup_failed` |
+| `DELETE /api/claude-cli/accounts?name=...` | Elimina un perfil con nombre y su inicio de sesión. El perfil `default` no se puede eliminar | 400 `invalid_request`; 409 `profile_in_use`, `keychain_cleanup_failed` |
+| `PUT /api/claude-cli/accounts/settings` | Cambia `strategy`, `delegationMode`, `autoQuotaProbe` o `profileLabels` (un mapa de nombre de perfil a etiqueta, o `null` para borrarla) | 400 `invalid_strategy`, `invalid_delegation_mode`, `invalid_auto_quota_probe`, `invalid_profile_labels`, `invalid_profile_name` |
+| `POST /api/claude-cli/accounts/refresh-quota` | Lee la identidad y la cuota de un `name`, o de todos los perfiles si no se indica. No envía ninguna solicitud a un modelo | 404 `unknown_profile` |
+
 ### Cuota observada de Claude CLI
 
 Para el adaptador `claude-cli`, el informe es la última observación de suscripción guardada, `observed: true`, solo de la cuenta con sesión en Claude Code; no es un sondeo activo. `refresh=1` relee la identidad local y esa instantánea sin iniciar la CLI ni contactar Anthropic, aunque otros proveedores pueden hacer sus sondeos habituales. La fila aparece cuando una comprobación de uso registra ventanas de cuota. Salir o cambiar cuenta la borra al instante con refresh y en hasta un minuto con caché normal. Una nueva observación, incluso sin ventanas, reemplaza la anterior en la siguiente lectura. Las lecturas pasivas usan lo ya registrado, sin resolver credenciales ni sondear. `GET /api/quota-pool` no relee la sesión: puede conservar la cuenta anterior hasta otra lectura de dashboard o un turno Claude; tras reiniciar no muestra fila hasta esa lectura.

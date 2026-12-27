@@ -7,7 +7,7 @@
  * - Named profiles live in isolated `0o700` directories under `<OPENCODEX_HOME>/claude-cli-profiles/<slug>`
  *   (default `~/.opencodex/claude-cli-profiles/<slug>`) and run with `CLAUDE_CONFIG_DIR=<profileDir>`.
  *
- * Owner Rule D18 (Zero-Friction Optional Label):
+ * Optional labels:
  * - Profile creation accepts an empty/omitted label or name and auto-assigns the next clean slug
  *   (`account-2`, `account-3`, ...).
  * - Once signed in or probed, the real account email / organization / subscription tier is extracted
@@ -20,7 +20,7 @@
  * - Named profile credential reads NEVER fall back to the host's default macOS Keychain entry.
  * - OpenCodex never writes or persists OAuth access/refresh tokens into its own config or settings.
  */
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { spawn as nodeSpawn } from "node:child_process";
 import {
   chmodSync,
@@ -41,7 +41,17 @@ import { assertNotRealClaudeConfigUnderTest, assertNotRealHomeUnderTest, isTestH
 import { hardenSecretDirAsync, windowsSecretAclApplies } from "../../lib/windows-secret-acl";
 import { parseClaudeOauthPayload } from "../../oauth/local-token-detect";
 import type { OAuthCredentials } from "../../oauth/types";
+import { claudeSignedInIdentity } from "../../providers/claude-cli-usage-state";
+import {
+  claudeConfigDirKeychainService,
+  deleteNamedProfileKeychainItems,
+  type KeychainDeleteOutcome,
+} from "./named-keychain";
+import { computeCanonicalClaudeIdentityKey, namedClaudeProfileAuthority } from "./profile-identity";
+import { blockClaudeProfileDirectory, retireClaudeProfileDirectory } from "./profile-leases";
 import { retireClaudeSessionsForProfile } from "./session-pool";
+
+export { claudeConfigDirKeychainService } from "./named-keychain";
 
 export const DEFAULT_CLAUDE_CLI_PROFILE_NAME = "default";
 export const CLAUDE_CLI_PROFILES_DIR = "claude-cli-profiles";
@@ -99,6 +109,11 @@ export interface ClaudeCliAccountProfile {
   readonly identity: ClaudeCliProfileIdentity;
   readonly displayLabel: string;
   readonly hasLocalCredentials: boolean;
+  /**
+   * Hashed key of the account signed in right now, from the profile's own files. Absent when only the
+   * macOS Keychain can tell. Never derived from saved metadata, which can describe an earlier sign-in.
+   */
+  readonly accountKey?: string;
 }
 
 export interface ClaudeCliProfileStoreOptions {
@@ -107,12 +122,16 @@ export interface ClaudeCliProfileStoreOptions {
   defaultClaudeHome?: string;
   hostClaudeConfigDir?: string;
   platform?: NodeJS.Platform;
+  /** Override macOS Keychain item deletion (for tests). */
+  deleteKeychainService?: (service: string) => Promise<KeychainDeleteOutcome>;
+  /** How long a removal waits for running turns and CLI processes. */
+  retireTimeoutMs?: number;
 }
 
 export interface CreateClaudeCliProfileInput {
   /** Optional explicit slug; if omitted, derived from `label` or auto-assigned (`account-2`, ...). */
   name?: string;
-  /** Optional user-friendly label (D18: may be omitted or blank). */
+  /** Optional user-friendly label (may be omitted or blank). */
   label?: string;
 }
 
@@ -285,6 +304,9 @@ export function readClaudeProfileLocalIdentity(
   return identity;
 }
 
+// Every pool selection asks for the default account, and `~/.claude.json` can hold megabytes of history.
+let defaultAccountRead: { file: string; mtimeMs: number; size: number; accountUuid: string | undefined } | undefined;
+
 /**
  * Shared default-profile account UUID resolver used by both `usage-admission.ts` and
  * `quota-probe.ts` so both paths always derive the exact same canonical SHA-256 identity key,
@@ -301,21 +323,20 @@ export function readDefaultClaudeAccountUuid(options: {
   const configFile = explicitDir
     ? join(explicitDir, ".claude.json")
     : join(explicitHome || homedir(), ".claude.json");
+  const stat = lstatSync(configFile, { throwIfNoEntry: false });
+  if (!stat) return undefined;
+  const { mtimeMs, size } = stat;
+  if (defaultAccountRead?.file === configFile && defaultAccountRead.mtimeMs === mtimeMs && defaultAccountRead.size === size) {
+    return defaultAccountRead.accountUuid;
+  }
   const claudeJson = readBoundedRegularJson(configFile, options.platform ?? process.platform);
   const oauthAccount = claudeJson?.oauthAccount;
-  if (!oauthAccount || typeof oauthAccount !== "object" || Array.isArray(oauthAccount)) {
-    return undefined;
-  }
-  return sanitizeOptionalString((oauthAccount as Record<string, unknown>).accountUuid, 128);
-}
-
-/**
- * Exact macOS Keychain service name Claude Code uses for an isolated `CLAUDE_CONFIG_DIR`.
- * Never returns the unsuffixed default `"Claude Code-credentials"` item.
- */
-export function claudeConfigDirKeychainService(configDir: string): string {
-  const hash = createHash("sha256").update(configDir).digest("hex").slice(0, 8);
-  return `Claude Code-credentials-${hash}`;
+  const accountUuid = oauthAccount && typeof oauthAccount === "object" && !Array.isArray(oauthAccount)
+    ? sanitizeOptionalString((oauthAccount as Record<string, unknown>).accountUuid, 128)
+    : undefined;
+  // A torn read of a file being rewritten must not be remembered as "no account".
+  if (claudeJson) defaultAccountRead = { file: configFile, mtimeMs, size, accountUuid };
+  return accountUuid;
 }
 
 // One process-wide Keychain slot prevents multiple concurrent unlock prompts across profiles,
@@ -680,7 +701,7 @@ function slugifyOptionalLabel(raw: string): string | undefined {
 }
 
 /**
- * Allocate a clean slug for a new Claude Code (SDK) profile (Owner Rule D18):
+ * Allocate a clean slug for a new Claude Code (SDK) profile:
  * - When `name` and `label` are omitted or empty, assigns the lowest unused `account-2`, `account-3`, ...
  * - When an explicit `name` is supplied, validates it strictly and rejects collisions.
  * - When only a free-form `label` is supplied, derives a clean slug (or falls back to `account-N`).
@@ -743,7 +764,7 @@ async function ensurePrivateDir(dir: string, platform: NodeJS.Platform): Promise
 
 /**
  * Create a new isolated `CLAUDE_CONFIG_DIR` profile under `<OPENCODEX_HOME>/claude-cli-profiles/<slug>`.
- * Supports D18 zero-friction creation with empty/omitted label.
+ * Supports zero-friction creation with empty/omitted label.
  */
 export async function createClaudeCliProfile(
   input: CreateClaudeCliProfileInput = {},
@@ -756,7 +777,7 @@ export async function createClaudeCliProfile(
   await ensurePrivateDir(root, platform);
 
   const label = sanitizeOptionalString(input.label, MAX_LABEL_CHARS);
-  const slug = withConfigMutationLockSync(() => {
+  const { slug, blocked } = withConfigMutationLockSync(() => {
     const existing = existingProfileSlugs(root, platform);
     const allocated = allocateClaudeCliProfileSlug(existing, input);
     const profileDir = join(root, allocated);
@@ -769,28 +790,46 @@ export async function createClaudeCliProfile(
       assertNotRealHomeUnderTest(profileDir);
       assertNotRealClaudeConfigUnderTest(profileDir, "create Claude CLI profile");
     }
-    mkdirSync(profileDir, { mode: 0o700 });
-    if (platform !== "win32") chmodSync(profileDir, 0o700);
-    const settings = readClaudeCliSettings(configDir);
-    const next: ClaudeCliSettings = {
-      ...settings,
-      profiles: {
-        ...settings.profiles,
-        [allocated]: {
-          ...(label ? { label } : {}),
-          createdAt: Date.now(),
+    // No turn may use the directory until it is hardened and free of an earlier Keychain item.
+    const blocked = blockClaudeProfileDirectory(profileDir);
+    if (!blocked) throw new Error(`Claude Code (SDK) profile "${allocated}" is still being removed.`);
+    try {
+      mkdirSync(profileDir, { mode: 0o700 });
+      if (platform !== "win32") chmodSync(profileDir, 0o700);
+      const settings = readClaudeCliSettings(configDir);
+      writeClaudeCliSettingsAtomic({
+        ...settings,
+        profiles: {
+          ...settings.profiles,
+          [allocated]: {
+            ...(label ? { label } : {}),
+            createdAt: Date.now(),
+          },
         },
-      },
-    };
-    writeClaudeCliSettingsAtomic(next, configDir);
-    return allocated;
+      }, configDir);
+    } catch (error) {
+      blocked[Symbol.dispose]();
+      throw error;
+    }
+    return { slug: allocated, blocked };
   }, configDir);
 
   const profileDir = join(root, slug);
-  if (platform === "win32" && windowsSecretAclApplies()) {
-    await hardenSecretDirAsync(profileDir, { required: true });
+  try {
+    if (platform === "win32" && windowsSecretAclApplies()) {
+      await hardenSecretDirAsync(profileDir, { required: true });
+    }
+    assertPrivateDirectory(profileDir, platform);
+    // A directory deleted by hand leaves its Keychain item behind for the next one at this path.
+    await deleteNamedProfileKeychainItems(profileDir, { platform, deleteService: options.deleteKeychainService });
+  } catch (error) {
+    try {
+      detachAndDeleteProfile(slug, root, options);
+    } catch { /* The reason creation failed is the one worth reporting. */ }
+    throw error;
+  } finally {
+    blocked[Symbol.dispose]();
   }
-  assertPrivateDirectory(profileDir, platform);
 
   const created = resolveClaudeCliProfile(slug, options);
   if (!created) {
@@ -799,25 +838,48 @@ export async function createClaudeCliProfile(
   return created;
 }
 
+/** Drop a profile's metadata, moving the selection back to the default sign-in when it was selected. */
+function settingsWithoutProfile(settings: ClaudeCliSettings, name: string): ClaudeCliSettings {
+  const profiles = { ...settings.profiles };
+  delete profiles[name];
+  return {
+    ...settings,
+    selected: settings.selected === name ? DEFAULT_CLAUDE_CLI_PROFILE_NAME : settings.selected,
+    profiles,
+  };
+}
+
 /**
- * Remove a named Claude Code (SDK) profile atomically (detach-before-delete) and retire any
- * retained persistent CLI sessions belonging to it. Refuses removing `"default"`.
+ * Remove a named Claude Code (SDK) profile. New turns stop using it at once. The directory goes
+ * only after running turns and retained CLI processes have ended, and after its Keychain item is
+ * deleted, so a later profile with the same name cannot inherit the sign-in. Throws
+ * `ClaudeProfileInUseError` or `ClaudeKeychainRemovalError` with the profile still in place.
  */
-export function removeClaudeCliProfile(
+export async function removeClaudeCliProfile(
   name: string,
   options: ClaudeCliProfileStoreOptions = {},
-): void {
+): Promise<void> {
   if (!validClaudeCliProfileName(name)) {
     throw new Error("Choose a named Claude Code (SDK) profile to remove.");
   }
-  const configDir = options.configDir ?? getConfigDir();
-  const platform = options.platform ?? process.platform;
   const root = resolveRootPath(options);
   assertIsolatedFromDefaultClaudeHome(root, options);
+  const dir = join(root, name);
+  await retireClaudeProfileDirectory(name, dir, {
+    closeProcesses: () => retireClaudeSessionsForProfile(name),
+    remove: async () => {
+      await deleteNamedProfileKeychainItems(dir, {
+        platform: options.platform,
+        deleteService: options.deleteKeychainService,
+      });
+      detachAndDeleteProfile(name, root, options);
+    },
+  }, options.retireTimeoutMs);
+}
 
-  // Retire retained sessions for this profile BEFORE detaching/deleting its directory.
-  void retireClaudeSessionsForProfile(name);
-
+function detachAndDeleteProfile(name: string, root: string, options: ClaudeCliProfileStoreOptions): void {
+  const configDir = options.configDir ?? getConfigDir();
+  const platform = options.platform ?? process.platform;
   withConfigMutationLockSync(() => {
     const rootStat = lstatSync(root, { throwIfNoEntry: false });
     if (!rootStat) return;
@@ -830,32 +892,17 @@ export function removeClaudeCliProfile(
     }
     const dir = join(root, name);
     assertIsolatedFromDefaultClaudeHome(dir, options);
-    const stat = lstatSync(dir, { throwIfNoEntry: false });
-    if (!stat) {
+    const settings = readClaudeCliSettings(configDir);
+    if (!lstatSync(dir, { throwIfNoEntry: false })) {
       // Still clean stale metadata if directory is gone.
-      const settings = readClaudeCliSettings(configDir);
       if (settings.selected === name || Object.prototype.hasOwnProperty.call(settings.profiles, name)) {
-        const profiles = { ...settings.profiles };
-        delete profiles[name];
-        writeClaudeCliSettingsAtomic({
-          ...settings,
-          selected: settings.selected === name ? DEFAULT_CLAUDE_CLI_PROFILE_NAME : settings.selected,
-          profiles,
-        }, configDir);
+        writeClaudeCliSettingsAtomic(settingsWithoutProfile(settings, name), configDir);
       }
       return;
     }
     assertPrivateDirectory(dir, platform);
     const retired = join(root, `.removing-${name}-${randomUUID().slice(0, 8)}`);
-    const settings = readClaudeCliSettings(configDir);
-    const wasSelected = settings.selected === name;
-    const profiles = { ...settings.profiles };
-    delete profiles[name];
-    writeClaudeCliSettingsAtomic({
-      ...settings,
-      selected: wasSelected ? DEFAULT_CLAUDE_CLI_PROFILE_NAME : settings.selected,
-      profiles,
-    }, configDir);
+    writeClaudeCliSettingsAtomic(settingsWithoutProfile(settings, name), configDir);
     try {
       renameSync(dir, retired);
     } catch (error) {
@@ -892,6 +939,15 @@ export function selectClaudeCliProfile(
   }, configDir);
 }
 
+function accountKeyField(accountUuid?: string, refreshToken?: string): { accountKey?: string } {
+  const accountKey = computeCanonicalClaudeIdentityKey(accountUuid, refreshToken);
+  return accountKey ? { accountKey } : {};
+}
+
+function hasNamedProfileMetadata(settings: ClaudeCliSettings): boolean {
+  return Object.keys(settings.profiles).some(name => name !== DEFAULT_CLAUDE_CLI_PROFILE_NAME);
+}
+
 function buildDefaultProfile(
   settings: ClaudeCliSettings,
   options: ClaudeCliProfileStoreOptions,
@@ -916,6 +972,9 @@ function buildDefaultProfile(
     localDir
     && lstatSync(join(localDir, ".credentials.json"), { throwIfNoEntry: false })?.isFile(),
   );
+  // `~/.claude.json` can be large, so it is read only when there is another profile to choose from.
+  const accountUuid = localIdentity.accountUuid
+    ?? (options.defaultClaudeHome || !hasNamedProfileMetadata(settings) ? undefined : readDefaultClaudeAccountUuid());
   return {
     name: DEFAULT_CLAUDE_CLI_PROFILE_NAME,
     isDefault: true,
@@ -925,6 +984,7 @@ function buildDefaultProfile(
     identity,
     displayLabel: formatClaudeProfileDisplayLabel(DEFAULT_CLAUDE_CLI_PROFILE_NAME, identity, saved.label),
     hasLocalCredentials,
+    ...accountKeyField(accountUuid),
   };
 }
 
@@ -939,7 +999,6 @@ function buildNamedProfile(
   if (!validClaudeCliProfileName(name)) return undefined;
   const dir = join(root, name);
   if (!isPrivateDirectory(dir, platform)) return undefined;
-  const stat = lstatSync(dir, { bigint: true });
   const localIdentity = readClaudeProfileLocalIdentity(dir, platform);
   const saved = settings.profiles[name] ?? {};
   const identity: ClaudeCliProfileIdentity = {
@@ -956,18 +1015,12 @@ function buildNamedProfile(
     name,
     isDefault: false,
     configDir: dir,
-    authority: JSON.stringify([
-      "claude-cli",
-      configDir,
-      name,
-      String(stat.dev),
-      String(stat.ino),
-      String(stat.birthtimeNs),
-    ]),
+    authority: namedClaudeProfileAuthority(configDir, name, dir),
     ...(saved.label ? { label: saved.label } : {}),
     identity,
     displayLabel: formatClaudeProfileDisplayLabel(name, identity, saved.label),
     hasLocalCredentials: credRead !== null,
+    ...accountKeyField(localIdentity.accountUuid, credRead?.credentials.refresh),
   };
 }
 
@@ -987,6 +1040,24 @@ export function listClaudeCliProfiles(options: ClaudeCliProfileStoreOptions = {}
     if (built) profiles.push(built);
   }
   return profiles;
+}
+
+/**
+ * Hashed key of the account signed in to a profile at this moment, without a Keychain read. For the
+ * default sign-in it falls back to the last account this process read.
+ */
+export function readLiveClaudeAccountKey(
+  profile: Pick<ClaudeCliAccountProfile, "isDefault" | "configDir">,
+): string | undefined {
+  if (profile.isDefault) {
+    return computeCanonicalClaudeIdentityKey(readDefaultClaudeAccountUuid({ configDir: profile.configDir }))
+      ?? claudeSignedInIdentity() ?? undefined;
+  }
+  if (!profile.configDir) return undefined;
+  return computeCanonicalClaudeIdentityKey(
+    readClaudeProfileLocalIdentity(profile.configDir).accountUuid,
+    readNamedProfileCredentialsFile(profile.configDir)?.credentials.refresh,
+  );
 }
 
 /** Resolve one profile (`"default"` or a valid named slug). */

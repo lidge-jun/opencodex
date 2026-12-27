@@ -1,5 +1,5 @@
 /**
- * Multi-account pool selection & strict D12 zero-output same-turn failover for `Claude Code (SDK)`.
+ * Multi-account pool selection & strict zero-output same-turn failover for `Claude Code (SDK)`.
  *
  * Strategies:
  * - `"sticky-cache"` (default): prefers the last healthy profile (or currently selected profile)
@@ -9,25 +9,29 @@
  *   (ranking measured profiles ahead of unmeasured profiles).
  * - `"pinned"`: restricts strictly to the selected profile; never rotates or fails over.
  *
- * Strict D12 Same-Turn Failover Invariants:
+ * Strict Same-Turn Failover Invariants:
  * - Failover is ONLY eligible on quota refusal (429 / rate_limit_exceeded / claude_subscription_cooldown)
  *   or auth refusal (401 / claude_cli_not_logged_in) when ZERO output (`text_delta`, `thinking_delta`,
  *   `tool_call_start`, `tool_call_delta`, `tool_call_end`, or buffered structured text) has been emitted
  *   on the current HTTP request AND the request is not aborted AND `error.code !== SEND_BUDGET_EXHAUSTED_CODE`.
  * - NEVER switches mid-stream or while waiting for / returning tool results (pinned for both
- *   persistent sessions AND stateless tool-call turns via bounded tool-call ownership memory).
+ *   persistent sessions AND stateless tool-call turns via `tool-call-owners.ts`). When the owning
+ *   profile is gone, the turn is refused instead of moving to another account.
  * - Model-scoped quota exhaustion cools only that model family on the account, never poisoning
  *   other model families (e.g. Opus full leaves Sonnet available).
  */
 import type { AdapterEvent, OcxParsedRequest } from "../../types";
 import { SEND_BUDGET_EXHAUSTED_CODE } from "../../lib/errors";
 import {
+  activeModelRefusals,
   claudeProfileUsageStatePath,
   peekClaudeProfileUsageObservation,
   readClaudeProfileUsageSnapshots,
   saveClaudeProfileUsageSnapshot,
 } from "../../providers/claude-cli-usage-state";
 import type { ProviderQuota } from "../../providers/quota-types";
+import { isClaudeAccountKey } from "./profile-identity";
+import { isClaudeToolCallOwner, type ClaudeToolCallOwner } from "./tool-call-owners";
 import {
   DEFAULT_CLAUDE_CLI_PROFILE_NAME,
   listClaudeCliProfiles,
@@ -39,8 +43,6 @@ import {
 
 const FALLBACK_QUOTA_COOLDOWN_MS = 60_000;
 const FALLBACK_AUTH_COOLDOWN_MS = 30_000;
-const TOOL_CALL_OWNER_TTL_MS = 30 * 60_000;
-const MAX_TOOL_CALL_OWNERS = 1_024;
 
 export interface ClaudeProfileRuntimeHealth {
   cooldownUntil?: number;
@@ -49,20 +51,19 @@ export interface ClaudeProfileRuntimeHealth {
   consecutiveFailures: number;
   lastUsedAt?: number;
   lastErrorKind?: "quota" | "auth";
+  /** Account these cooldowns were recorded for, when known. */
+  identityKey?: string;
 }
 
 interface PoolRuntimeState {
   stickyProfile?: string;
   roundRobinCursor: number;
   health: Map<string, ClaudeProfileRuntimeHealth>;
-  /** Bounded TTL map pinning stateless `toolCallId -> profileName` for D12 tool-result turns. */
-  toolCallOwners: Map<string, { profileName: string; expiresAt: number }>;
 }
 
 const runtimeState: PoolRuntimeState = {
   roundRobinCursor: 0,
   health: new Map(),
-  toolCallOwners: new Map(),
 };
 
 export type ClaudeFailoverErrorKind = "quota" | "auth";
@@ -85,7 +86,7 @@ export function isClaudeClientVisibleOutput(event: AdapterEvent): boolean {
 }
 
 /**
- * Classify whether a terminal adapter error is eligible for D12 zero-output same-turn failover.
+ * Classify whether a terminal adapter error is eligible for zero-output same-turn failover.
  * Never classifies local `send_budget_exhausted` as a provider quota failure.
  */
 export function classifyClaudeFailoverError(
@@ -113,7 +114,7 @@ export function classifyClaudeFailoverError(
 /**
  * Detect whether the incoming request is returning tool results after the last assistant message,
  * including Messages requests that carry a trailing user text block after `tool_result` blocks.
- * Per D12, tool-result continuations MUST NOT switch accounts mid-tool-loop.
+ * Tool-result continuations MUST NOT switch accounts mid-tool-loop.
  */
 export function isClaudeToolResultContinuation(parsed: OcxParsedRequest): boolean {
   const messages = parsed.context.messages;
@@ -137,42 +138,6 @@ export function extractTrailingToolResultCallIds(parsed: OcxParsedRequest): stri
     }
   }
   return ids;
-}
-
-/** Record which profile emitted a tool call so the subsequent tool-result turn stays pinned (D12). */
-export function rememberClaudeToolCallProfile(
-  toolCallId: string,
-  profileName: string,
-  now = Date.now(),
-): void {
-  const key = toolCallId.trim();
-  if (!key) return;
-  for (const [id, entry] of runtimeState.toolCallOwners) {
-    if (entry.expiresAt <= now) runtimeState.toolCallOwners.delete(id);
-  }
-  while (runtimeState.toolCallOwners.size >= MAX_TOOL_CALL_OWNERS) {
-    const oldest = runtimeState.toolCallOwners.keys().next().value;
-    if (oldest === undefined) break;
-    runtimeState.toolCallOwners.delete(oldest);
-  }
-  runtimeState.toolCallOwners.set(key, { profileName, expiresAt: now + TOOL_CALL_OWNER_TTL_MS });
-}
-
-/** Look up the profile that emitted any of the given trailing tool-call IDs. */
-export function lookupClaudeToolCallProfile(
-  toolCallIds: readonly string[],
-  now = Date.now(),
-): string | undefined {
-  for (const rawId of toolCallIds) {
-    const entry = runtimeState.toolCallOwners.get(rawId.trim());
-    if (!entry) continue;
-    if (entry.expiresAt <= now) {
-      runtimeState.toolCallOwners.delete(rawId.trim());
-      continue;
-    }
-    return entry.profileName;
-  }
-  return undefined;
 }
 
 function finite(value: unknown): value is number {
@@ -201,6 +166,21 @@ function maxApplicableQuotaUtilization(
 }
 
 /**
+ * Whether a cooldown cannot be shown to belong to the account signed in now. While the sign-in is
+ * unreadable every cooldown holds. Once it is readable, one recorded without an account is dropped too:
+ * at worst that costs a launch, and keeping it could block the wrong account for days.
+ */
+function isOtherAccount(recordedKey: string | undefined, currentKey: string | undefined): boolean {
+  return currentKey !== undefined && recordedKey !== currentKey;
+}
+
+/** The newest usage reading of a profile, unless it describes an account no longer signed in there. */
+function currentObservation(profileName: string, statePath: string | undefined, accountKey: string | undefined) {
+  const obs = peekClaudeProfileUsageObservation(profileName, { statePath });
+  return obs && !isOtherAccount(obs.identity, accountKey) ? obs : undefined;
+}
+
+/**
  * Compute active persisted cooldown for a profile and optional model.
  * Only windows that are actually full (`>= 100%`) contribute their reset time — an unexhausted
  * weekly window (e.g. 30%) NEVER extends a 5-hour cooldown! Model-scoped windows apply only to
@@ -211,12 +191,18 @@ function persistedProfileCooldownUntil(
   now: number,
   profileStatePath?: string,
   modelId?: string,
+  accountKey?: string,
 ): number | undefined {
-  const obs = peekClaudeProfileUsageObservation(profileName, { statePath: profileStatePath });
+  const obs = currentObservation(profileName, profileStatePath, accountKey);
   if (!obs) return undefined;
   let until: number | undefined;
   if (finite(obs.refusalUntil) && obs.refusalUntil > now) {
     until = obs.refusalUntil;
+  }
+  const refusedFamily = claudeModelFamily(modelId);
+  const modelRefusalUntil = refusedFamily ? obs.modelRefusals?.[refusedFamily] : undefined;
+  if (finite(modelRefusalUntil) && modelRefusalUntil > now) {
+    until = Math.max(until ?? 0, modelRefusalUntil);
   }
   const quota = obs.quota;
   if (quota && quota.claudeExtraUsage !== "enabled") {
@@ -249,15 +235,20 @@ function persistedProfileCooldownUntil(
   return until;
 }
 
-/** Read current runtime + persisted cooldown health for one profile. */
+/**
+ * Read current runtime + persisted cooldown health for one profile. With `accountKey`, cooldowns
+ * recorded for a different account that used to be signed in there are left out.
+ */
 export function getClaudeProfileRuntimeHealth(
   profileName: string,
   now = Date.now(),
   profileStatePath?: string,
   modelId?: string,
+  accountKey?: string,
 ): ClaudeProfileRuntimeHealth {
-  const mem = runtimeState.health.get(profileName);
-  const persistedCooldown = persistedProfileCooldownUntil(profileName, now, profileStatePath, modelId);
+  const recorded = runtimeState.health.get(profileName);
+  const mem = isOtherAccount(recorded?.identityKey, accountKey) ? undefined : recorded;
+  const persistedCooldown = persistedProfileCooldownUntil(profileName, now, profileStatePath, modelId, accountKey);
   const memCooldown = mem?.cooldownUntil && mem.cooldownUntil > now ? mem.cooldownUntil : undefined;
   const family = claudeModelFamily(modelId);
   const familyCooldown = family && mem?.modelCooldowns?.[family] && mem.modelCooldowns[family]! > now
@@ -290,8 +281,9 @@ export function isClaudeProfileCooledDown(
   now = Date.now(),
   profileStatePath?: string,
   modelId?: string,
+  accountKey?: string,
 ): boolean {
-  const health = getClaudeProfileRuntimeHealth(profileName, now, profileStatePath, modelId);
+  const health = getClaudeProfileRuntimeHealth(profileName, now, profileStatePath, modelId, accountKey);
   return (health.cooldownUntil !== undefined && health.cooldownUntil > now)
     || (health.authUnavailableUntil !== undefined && health.authUnavailableUntil > now);
 }
@@ -315,7 +307,11 @@ export function recordClaudeProfileFailure(
   } = {},
 ): void {
   const now = options.now ?? Date.now();
-  const prev = runtimeState.health.get(profileName) ?? { consecutiveFailures: 0 };
+  const recorded = runtimeState.health.get(profileName);
+  const prev: ClaudeProfileRuntimeHealth = {
+    ...(recorded && recorded.identityKey === options.identityKey ? recorded : { consecutiveFailures: 0 }),
+    ...(options.identityKey ? { identityKey: options.identityKey } : {}),
+  };
   if (kind === "quota") {
     const until = finite(options.resetAt) && options.resetAt > now
       ? options.resetAt
@@ -341,13 +337,17 @@ export function recordClaudeProfileFailure(
       lastErrorKind: "quota",
     });
     const path = claudeProfileUsageStatePath(options.profileStatePath);
-    const existing = readClaudeProfileUsageSnapshots(path, profileName)[0];
+    const rows = readClaudeProfileUsageSnapshots(path, profileName);
+    // A limit of an unknown account stays in memory rather than being saved over a known account's.
+    if (!options.identityKey && rows[0] && isClaudeAccountKey(rows[0].identity)) return;
+    const existing = rows.find(row => !isOtherAccount(row.identity, options.identityKey));
     saveClaudeProfileUsageSnapshot(path, profileName, {
       identity: options.identityKey ?? existing?.identity ?? `profile:${profileName}`,
       checkedAt: now,
       status: "quota_exhausted",
       ...(existing?.quota ? { quota: existing.quota } : {}),
       refusalUntil: Math.max(until, existing?.refusalUntil ?? 0),
+      ...activeModelRefusals([existing], now),
     });
     return;
   }
@@ -362,14 +362,19 @@ export function recordClaudeProfileFailure(
   });
 }
 
-/** Clear cooldown state for a profile (e.g. after explicit quota refresh or profile removal). */
+/**
+ * Clear in-memory cooldowns, e.g. after an explicit quota refresh. Tool-call ownership is untouched:
+ * a result that is still outstanding has to return to the same account.
+ */
 export function clearClaudeProfileHealth(profileName: string): void {
   runtimeState.health.delete(profileName);
+}
+
+/** Forget a removed profile: its cooldowns and its place as the preferred cache-warm account. */
+export function forgetClaudeProfile(profileName: string): void {
+  clearClaudeProfileHealth(profileName);
   if (runtimeState.stickyProfile === profileName) {
     runtimeState.stickyProfile = undefined;
-  }
-  for (const [callId, entry] of runtimeState.toolCallOwners) {
-    if (entry.profileName === profileName) runtimeState.toolCallOwners.delete(callId);
   }
 }
 
@@ -382,6 +387,7 @@ export function noteClaudeProfileTurnSucceeded(profileName: string, now = Date.n
     lastUsedAt: now,
     ...(prev?.cooldownUntil && prev.cooldownUntil > now ? { cooldownUntil: prev.cooldownUntil } : {}),
     ...(prev?.modelCooldowns ? { modelCooldowns: prev.modelCooldowns } : {}),
+    ...(prev?.identityKey ? { identityKey: prev.identityKey } : {}),
   });
 }
 
@@ -395,6 +401,8 @@ export interface SelectClaudeCandidatesOptions extends ClaudeCliProfileStoreOpti
   selectedProfile?: string;
   /** Pin strictly to this profile when continuing an existing session's tool-result turn. */
   pinnedSessionProfile?: string;
+  /** The recorded issuer of the tool call being answered. Takes precedence over `pinnedSessionProfile`. */
+  toolCallOwner?: ClaudeToolCallOwner;
   /** Override available profiles list (primarily for tests). */
   profiles?: readonly ClaudeCliAccountProfile[];
   /** Advance round-robin cursor when true (default true on actual turn selection, false on preflight). */
@@ -403,17 +411,24 @@ export interface SelectClaudeCandidatesOptions extends ClaudeCliProfileStoreOpti
 
 export interface ClaudeCandidateSelection {
   strategy: ClaudeCliPoolStrategy;
+  /** Every configured profile, eligible or not. */
+  profileCount: number;
   /** Ordered eligible candidates to attempt (at most one under `"pinned"` or tool-result pin). */
   candidates: ClaudeCliAccountProfile[];
   /** True when failover across multiple candidates is permitted for this turn. */
   canFailover: boolean;
   /** True when every configured profile is currently on cooldown/auth-unavailable. */
   allCooledDown: boolean;
+  /**
+   * Set, with no candidates, when the turn may run on one profile only and that profile does not
+   * exist any more. The turn must be refused, because any other profile is another account.
+   */
+  unavailableProfile?: string;
 }
 
 /**
  * Select ordered `Claude Code (SDK)` candidate profiles for a turn according to the configured
- * pool strategy (`sticky-cache` | `round-robin` | `least-used` | `pinned`) and D12 session pin.
+ * pool strategy (`sticky-cache` | `round-robin` | `least-used` | `pinned`) and session pin.
  */
 export function selectClaudeCliCandidateProfiles(
   options: SelectClaudeCandidatesOptions = {},
@@ -423,50 +438,53 @@ export function selectClaudeCliCandidateProfiles(
   const strategy = options.strategy ?? settings.strategy;
   const modelId = options.modelId ?? "";
   const allProfiles = [...(options.profiles ?? listClaudeCliProfiles(options))];
-  if (allProfiles.length === 0) {
-    return { strategy, candidates: [], canFailover: false, allCooledDown: false };
+  const profileCount = allProfiles.length;
+  if (profileCount === 0) {
+    return { strategy, profileCount, candidates: [], canFailover: false, allCooledDown: false };
   }
 
   const byName = new Map(allProfiles.map(p => [p.name, p]));
+  const unavailable = (unavailableProfile: string): ClaudeCandidateSelection => (
+    { strategy, profileCount, candidates: [], canFailover: false, allCooledDown: false, unavailableProfile }
+  );
+  const cooledDown = (p: ClaudeCliAccountProfile): boolean => (
+    isClaudeProfileCooledDown(p.name, now, options.profileStatePath, modelId, p.accountKey)
+  );
   const selectedName = options.selectedProfile ?? settings.selected;
   const selected = byName.get(selectedName)
     ?? byName.get(DEFAULT_CLAUDE_CLI_PROFILE_NAME)
     ?? allProfiles[0]!;
 
-  // D12 tool-result continuation pin: never switch away from the session/tool-call owning profile.
-  if (options.pinnedSessionProfile) {
-    const pinned = byName.get(options.pinnedSessionProfile);
-    if (pinned) {
-      return {
-        strategy,
-        candidates: [pinned],
-        canFailover: false,
-        allCooledDown: isClaudeProfileCooledDown(pinned.name, now, options.profileStatePath, modelId),
-      };
+  // tool-result continuation pin: never switch away from the session/tool-call owning profile.
+  const pinnedName = options.toolCallOwner?.profileName ?? options.pinnedSessionProfile;
+  if (pinnedName) {
+    const pinned = byName.get(pinnedName);
+    if (!pinned || (options.toolCallOwner && !isClaudeToolCallOwner(options.toolCallOwner, pinned))) {
+      return unavailable(pinnedName);
     }
+    return { strategy, profileCount, candidates: [pinned], canFailover: false, allCooledDown: cooledDown(pinned) };
   }
 
   // Pinned strategy: strictly serve only the operator-selected profile.
-  if (strategy === "pinned" || allProfiles.length === 1) {
+  if (strategy === "pinned" && !byName.has(selectedName)) return unavailable(selectedName);
+  if (strategy === "pinned" || profileCount === 1) {
     return {
       strategy,
+      profileCount,
       candidates: [selected],
       canFailover: false,
-      allCooledDown: isClaudeProfileCooledDown(selected.name, now, options.profileStatePath, modelId),
+      allCooledDown: cooledDown(selected),
     };
   }
 
-  const healthy = allProfiles.filter(p => !isClaudeProfileCooledDown(p.name, now, options.profileStatePath, modelId));
-  const cooled = allProfiles.filter(p => isClaudeProfileCooledDown(p.name, now, options.profileStatePath, modelId));
+  const cooled = allProfiles.filter(cooledDown);
+  const healthy = allProfiles.filter(p => !cooled.includes(p));
   const pool = healthy.length > 0 ? healthy : allProfiles;
 
   let ordered: ClaudeCliAccountProfile[];
   if (strategy === "sticky-cache") {
-    const preferredName = runtimeState.stickyProfile && byName.has(runtimeState.stickyProfile)
-      && !isClaudeProfileCooledDown(runtimeState.stickyProfile, now, options.profileStatePath, modelId)
-      ? runtimeState.stickyProfile
-      : selected.name;
-    const primary = pool.find(p => p.name === preferredName);
+    const primary = healthy.find(p => p.name === runtimeState.stickyProfile)
+      ?? pool.find(p => p.name === selected.name);
     ordered = primary
       ? [primary, ...pool.filter(p => p.name !== primary.name)]
       : [...pool];
@@ -479,8 +497,8 @@ export function selectClaudeCliCandidateProfiles(
   } else {
     // "least-used": lowest max applicable quota utilization first; unknown ranked AFTER known.
     ordered = [...pool].sort((a, b) => {
-      const qa = peekClaudeProfileUsageObservation(a.name, { statePath: options.profileStatePath })?.quota;
-      const qb = peekClaudeProfileUsageObservation(b.name, { statePath: options.profileStatePath })?.quota;
+      const qa = currentObservation(a.name, options.profileStatePath, a.accountKey)?.quota;
+      const qb = currentObservation(b.name, options.profileStatePath, b.accountKey)?.quota;
       const ua = maxApplicableQuotaUtilization(qa, modelId);
       const ub = maxApplicableQuotaUtilization(qb, modelId);
       const rankA = ua ?? Number.POSITIVE_INFINITY;
@@ -495,8 +513,8 @@ export function selectClaudeCliCandidateProfiles(
   // If every profile is cooled down, order by earliest recovery time so admission reports accurately.
   if (healthy.length === 0 && cooled.length > 0) {
     ordered = [...cooled].sort((a, b) => {
-      const ha = getClaudeProfileRuntimeHealth(a.name, now, options.profileStatePath, modelId);
-      const hb = getClaudeProfileRuntimeHealth(b.name, now, options.profileStatePath, modelId);
+      const ha = getClaudeProfileRuntimeHealth(a.name, now, options.profileStatePath, modelId, a.accountKey);
+      const hb = getClaudeProfileRuntimeHealth(b.name, now, options.profileStatePath, modelId, b.accountKey);
       const ta = ha.cooldownUntil ?? ha.authUnavailableUntil ?? Number.MAX_SAFE_INTEGER;
       const tb = hb.cooldownUntil ?? hb.authUnavailableUntil ?? Number.MAX_SAFE_INTEGER;
       return ta - tb;
@@ -505,16 +523,16 @@ export function selectClaudeCliCandidateProfiles(
 
   return {
     strategy,
+    profileCount,
     candidates: ordered,
     canFailover: healthy.length > 1,
     allCooledDown: healthy.length === 0,
   };
 }
 
-/** Reset in-memory pool cursor, sticky selection, tool-call pins, and cooldowns (tests only). */
+/** Reset in-memory pool cursor, sticky selection, and cooldowns (tests only). */
 export function resetClaudeAccountPoolStateForTests(): void {
   runtimeState.stickyProfile = undefined;
   runtimeState.roundRobinCursor = 0;
   runtimeState.health.clear();
-  runtimeState.toolCallOwners.clear();
 }

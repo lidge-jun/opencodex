@@ -1,5 +1,5 @@
 /**
- * Default-open delegation policy for `Claude Code (SDK)` (`claude-cli`, D7).
+ * Default-open delegation policy for `Claude Code (SDK)` (`claude-cli`).
  *
  * Unlike `agy-acp` (which defaults to local interactive-only), `claude-cli` is **default-open**
  * across local, subagents, combos, Hub, and Child turns, with an explicit opt-out toggle in
@@ -174,7 +174,7 @@ function isUnattendedTurn(signals: ClaudeCliPolicySignals): boolean {
 }
 
 /**
- * Evaluate the D7 delegation policy for one `claude-cli` turn.
+ * Evaluate the delegation policy for one `claude-cli` turn.
  * Returns `undefined` when delegation is open (default) or the turn satisfies the opt-out restriction.
  */
 export function claudeCliPolicyRefusal(

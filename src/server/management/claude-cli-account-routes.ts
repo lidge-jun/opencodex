@@ -1,6 +1,6 @@
 /**
  * Management API routes for `Claude Code (SDK)` (`claude-cli`) multi-account profiles,
- * 0-turn quota refresh, pool strategy, auto-quota-probe toggle, and D7 delegation opt-out.
+ * 0-turn quota refresh, pool strategy, auto-quota-probe toggle, and delegation opt-out.
  *
  * Lazy-loaded from `src/server/management-api.ts` on `/api/claude-cli/accounts` so unrelated
  * management requests never pull adapter or child-process modules onto the hot path.
@@ -29,6 +29,7 @@ import {
 } from "../../adapters/claude-cli/account-profiles";
 import {
   clearClaudeProfileHealth,
+  forgetClaudeProfile,
   getClaudeProfileRuntimeHealth,
 } from "../../adapters/claude-cli/account-pool";
 import { findClaudeCliBinary } from "../../adapters/claude-cli/adapter";
@@ -38,6 +39,10 @@ import {
   type ClaudeProfileProbeDeps,
   type ClaudeProfileProbeResult,
 } from "../../adapters/claude-cli/quota-probe";
+import { claudeLoginCommand } from "../../adapters/claude-cli/login-command";
+import { ClaudeKeychainRemovalError } from "../../adapters/claude-cli/named-keychain";
+import { isClaudeProfileCurrent } from "../../adapters/claude-cli/profile-identity";
+import { ClaudeProfileInUseError } from "../../adapters/claude-cli/profile-leases";
 import { getConfigDir } from "../../config/paths";
 import { desktopGuiOrigin, hasDesktopForwardingHeaders } from "../../lib/desktop-gui-origin";
 import {
@@ -104,7 +109,7 @@ function buildAccountsPayload(
 
   const accounts = profiles.map(profile => {
     const obs = quotaMap[profile.name];
-    const health = getClaudeProfileRuntimeHealth(profile.name, now, deps.profileStatePath);
+    const health = getClaudeProfileRuntimeHealth(profile.name, now, deps.profileStatePath, undefined, profile.accountKey);
     return {
       name: profile.name,
       isDefault: profile.isDefault,
@@ -213,12 +218,31 @@ async function runRefreshQuota(
   const probed: ClaudeProfileProbeResult[] = [];
   for (const profile of targets) {
     const result = await probeFn(profile, probeDeps);
-    if (result.status === "ok") {
+    if (result.status === "ok" && isClaudeProfileCurrent(profile)) {
       clearClaudeProfileHealth(profile.name);
     }
     probed.push(result);
   }
   return { status: 200, probed };
+}
+
+async function removeAccount(
+  name: string,
+  ctx: ManagementContext,
+  deps: ClaudeCliAccountRoutesDeps,
+): Promise<Response> {
+  try {
+    await removeClaudeCliProfile(name, deps.storeOptions);
+  } catch (err) {
+    const error = err instanceof ClaudeProfileInUseError
+      ? "profile_in_use"
+      : err instanceof ClaudeKeychainRemovalError ? "keychain_cleanup_failed" : undefined;
+    if (!error) throw err;
+    return jsonResponse({ error, message: (err as Error).message }, 409);
+  }
+  clearClaudeProfileUsageSnapshot(claudeProfileUsageStatePath(deps.profileStatePath), name);
+  forgetClaudeProfile(name);
+  return jsonResponse(buildAccountsPayload(ctx, deps));
 }
 
 export async function handleClaudeCliAccounts(
@@ -268,10 +292,7 @@ export async function handleClaudeCliAccounts(
     if (!name || !validClaudeCliProfileName(name)) {
       return jsonResponse({ error: "invalid_request" }, 400);
     }
-    removeClaudeCliProfile(name, deps.storeOptions);
-    clearClaudeProfileUsageSnapshot(claudeProfileUsageStatePath(deps.profileStatePath), name);
-    clearClaudeProfileHealth(name);
-    return jsonResponse(buildAccountsPayload(ctx, deps));
+    return removeAccount(name, ctx, deps);
   }
 
   if (pathname === "/api/claude-cli/accounts" && ctx.req.method === "POST") {
@@ -283,7 +304,7 @@ export async function handleClaudeCliAccounts(
     const action = typeof rec.action === "string" ? rec.action.trim() : "";
 
     if (action === "add") {
-      // D18 Zero-Friction Optional Label: both `name` and `label` are optional.
+      // Both `name` and `label` are optional.
       const name = typeof rec.name === "string" ? rec.name : undefined;
       const label = typeof rec.label === "string" ? rec.label : undefined;
       let created: ClaudeCliAccountProfile;
@@ -291,6 +312,9 @@ export async function handleClaudeCliAccounts(
         created = await createClaudeCliProfile({ name, label }, deps.storeOptions);
       } catch (err) {
         const message = err instanceof Error ? err.message : "Failed to create Claude Code profile.";
+        if (err instanceof ClaudeKeychainRemovalError) {
+          return jsonResponse({ error: "keychain_cleanup_failed", message }, 409);
+        }
         const status = /already exists/i.test(message) ? 409 : 400;
         return jsonResponse({ error: status === 409 ? "profile_exists" : "invalid_request", message }, status);
       }
@@ -304,9 +328,7 @@ export async function handleClaudeCliAccounts(
           terminalOpened = false;
         }
       }
-      const loginCommand = created.configDir
-        ? `CLAUDE_CONFIG_DIR=${shellQuote(created.configDir)} claude`
-        : "claude";
+      const loginCommand = claudeLoginCommand(created.configDir);
       return jsonResponse(
         { created, loginCommand, terminalOpened, ...buildAccountsPayload(ctx, deps) },
         201,
@@ -330,10 +352,7 @@ export async function handleClaudeCliAccounts(
       if (!name || !validClaudeCliProfileName(name)) {
         return jsonResponse({ error: "invalid_request" }, 400);
       }
-      removeClaudeCliProfile(name, deps.storeOptions);
-      clearClaudeProfileUsageSnapshot(claudeProfileUsageStatePath(deps.profileStatePath), name);
-      clearClaudeProfileHealth(name);
-      return jsonResponse(buildAccountsPayload(ctx, deps));
+      return removeAccount(name, ctx, deps);
     }
 
     if (action === "refresh-quota") {

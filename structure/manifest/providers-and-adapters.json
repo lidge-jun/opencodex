@@ -205,7 +205,7 @@
     "path": "providers/claude-cli-replay.md",
     "tier": 4,
     "title": "Claude CLI Replay",
-    "scope": "Claude Code (SDK) stable replay, canonical tool schemas, capture-only client tool ownership, multi-account CLAUDE_CONFIG_DIR profiles, 0-turn quota probing, D7 default-open delegation, and D12 zero-output same-turn failover.",
+    "scope": "Claude Code (SDK) stable replay, canonical tool schemas, capture-only client tool ownership, multi-account CLAUDE_CONFIG_DIR profiles, 0-turn quota probing, default-open delegation, and zero-output same-turn failover.",
     "documents": [
       "src/adapters/",
       "src/adapters/claude-cli/",

@@ -10,7 +10,6 @@ import { mapReasoningEffort } from "../../reasoning-effort";
 import { modelIdWithoutBracketSuffix } from "../../lib/model-suffix";
 import { SEND_BUDGET_EXHAUSTED_CODE } from "../../lib/errors";
 import { SendBudgetExhaustedError } from "../../lib/upstream-retry";
-import { claudeSignedInIdentity } from "../../providers/claude-cli-usage-state";
 import { buildSystemPrompt, type StreamMessage } from "../coding-agent/protocol";
 import { baseScopedEnv, runCodingAgentTurn, type CodingAgentFailure, type CodingAgentToolBridgeInput } from "../coding-agent/turn";
 import { isBatchDispatcher, whichFromPath, type WhichFn } from "../coding-agent/profile";
@@ -22,6 +21,8 @@ import {
 import { CLAUDE_CLI_PROFILES, type ClaudeCliProfile } from "./profiles";
 import {
   DEFAULT_CLAUDE_CLI_PROFILE_NAME,
+  listClaudeCliProfiles,
+  readLiveClaudeAccountKey,
   type ClaudeCliAccountProfile,
   type ClaudeCliPoolStrategy,
 } from "./account-profiles";
@@ -30,24 +31,32 @@ import {
   extractTrailingToolResultCallIds,
   isClaudeClientVisibleOutput,
   isClaudeToolResultContinuation,
-  lookupClaudeToolCallProfile,
   noteClaudeProfileTurnSucceeded,
   recordClaudeProfileFailure,
-  rememberClaudeToolCallProfile,
   selectClaudeCliCandidateProfiles,
 } from "./account-pool";
 import { claudeCliPolicyRefusal, type ClaudeCliPolicyRefusal } from "./delegation";
+import { claudeLoginCommand } from "./login-command";
+import { acquireClaudeProfileLease } from "./profile-leases";
 import { parseClaudeRateLimitEvent, recordClaudeProfileRateLimitObservation } from "./quota-probe";
 import {
   checkClaudeUsageAdmission,
   containsClaudeResetClock,
+  currentClaudeIdentityKey,
   parseClaudeReset,
   recordClaudeUsageRefusal,
+  withCooledAccountKeys,
   type ClaudeAdmission,
 } from "./usage-admission";
 import { buildStableClaudeConversationInput, CLAUDE_REPLAY_SYSTEM_PROMPT, stableClaudeToolBridge } from "./stable-replay";
 import { parseValidAutoCompactWindow } from "./stream-control";
 import { prepareClaudeReplay, refuseLossyClaudeReplay, runPersistentClaudeTurn, type PersistentClaudeTurnInput, type ClaudePersistentDeps } from "./sdk-session";
+import {
+  claudeToolCallOwnerPath,
+  lookupClaudeToolCallOwner,
+  persistClaudeToolCallOwners,
+  rememberClaudeToolCallOwner,
+} from "./tool-call-owners";
 import { claudeTranscriptCapacity, type TranscriptAdmission, waitForTranscriptCapacity } from "./transcript-capacity";
 import { getClaudeReplayHistories, getClaudeSessionProfileName } from "./session-pool";
 import {
@@ -86,7 +95,7 @@ export type ClaudeCliAdapterDeps = ClaudePersistentDeps & {
   configDir?: string;
   /** Override profile quota state file path (primarily for tests). */
   profileStatePath?: string;
-  /** Override D7 delegation policy check (primarily for tests). */
+  /** Override delegation policy check (primarily for tests). */
   delegationCheck?: (incoming: IncomingMeta, parsed: OcxParsedRequest) => ClaudeCliPolicyRefusal | undefined;
 };
 
@@ -276,6 +285,7 @@ export function buildArgs(
 export function withClaudeLoginHint(
   emit: (event: AdapterEvent) => void,
   accountProfile?: Pick<ClaudeCliAccountProfile, "name" | "isDefault" | "configDir">,
+  platform: NodeJS.Platform = process.platform,
 ): (event: AdapterEvent) => void {
   return event => {
     if (
@@ -284,7 +294,8 @@ export function withClaudeLoginHint(
       && /not logged in|please run \/login|failed to authenticate|claude\.ai login expired/i.test(event.message)
     ) {
       const loginStep = accountProfile && !accountProfile.isDefault && accountProfile.configDir
-        ? `Run \`CLAUDE_CONFIG_DIR=${accountProfile.configDir} claude\` and sign in for profile "${accountProfile.name}", then retry.`
+        ? `Run \`${claudeLoginCommand(accountProfile.configDir, platform)}\`${platform === "win32" ? " in PowerShell" : ""} `
+          + `and sign in for profile "${accountProfile.name}", then retry.`
         : "Run `claude` once and sign in (or `claude setup-token`), then retry.";
       emit({
         ...event,
@@ -317,7 +328,7 @@ function classifyClaudeFailure(failure: CodingAgentFailure): Extract<AdapterEven
 }
 
 /**
- * Adapt `IncomingMeta.sendBudget` for a D12 failover leg AFTER at least one real physical dispatch
+ * Adapt `IncomingMeta.sendBudget` for a failover leg AFTER at least one real physical dispatch
  * has occurred: uses a live `Proxy` (never copying getters with `Object.assign`) to charge
  * `"auth-recovery"` with an unchanged `targetKey`, matching `request-send-budget.ts` roster rules.
  */
@@ -343,10 +354,21 @@ function buildAttemptIncomingMeta(
   return { ...incoming, sendBudget: scopedBudget };
 }
 
+function claudeAccountUnavailable(message: string): Extract<AdapterEvent, { type: "error" }> {
+  return {
+    type: "error",
+    status: 409,
+    errorType: "invalid_request_error",
+    code: "claude_cli_account_unavailable",
+    message,
+    retryable: false,
+  };
+}
+
 /**
  * Create the Claude Code (SDK) CLI adapter with multi-account `CLAUDE_CONFIG_DIR` isolation,
- * D7 default-open delegation (with opt-out), 0-turn quota / `rate_limit_event` observation, and
- * strict D12 zero-output same-turn 429/401 failover.
+ * default-open delegation (with opt-out), 0-turn quota / `rate_limit_event` observation, and
+ * strict zero-output same-turn 429/401 failover.
  */
 export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: ClaudeCliAdapterDeps = {}): ProviderAdapter {
   return {
@@ -366,7 +388,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
         return;
       }
 
-      // D7 delegation defense-in-depth (default OPEN; refuses only on explicit opt-out).
+      // delegation defense-in-depth (default OPEN; refuses only on explicit opt-out).
       const policyRefusal = deps.delegationCheck
         ? deps.delegationCheck(incoming, parsed)
         : claudeCliPolicyRefusal({
@@ -462,22 +484,34 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
       const owner = parsed._acpResumeOwner;
       const toolResultTurn = isClaudeToolResultContinuation(parsed);
       const sessionProfileName = owner ? getClaudeSessionProfileName(owner) : undefined;
-      const statelessToolProfileName = toolResultTurn
-        ? lookupClaudeToolCallProfile(extractTrailingToolResultCallIds(parsed))
+      // Never switch accounts while waiting for / returning tool results (persistent OR stateless).
+      // A call with no recorded issuer came from another provider or is past its record's lifetime.
+      // No account can be shown to own it, so ordinary selection applies, without failover.
+      const toolCallOwnerPath = claudeToolCallOwnerPath(deps.configDir);
+      const toolCallOwner = toolResultTurn
+        ? lookupClaudeToolCallOwner(extractTrailingToolResultCallIds(parsed), { path: toolCallOwnerPath })
         : undefined;
-      // D12: Never switch accounts while waiting for / returning tool results (persistent OR stateless).
-      const pinnedSessionProfile = toolResultTurn
-        ? (sessionProfileName ?? statelessToolProfileName ?? deps.selectedProfile)
-        : undefined;
+      const pinnedSessionProfile = toolResultTurn ? (sessionProfileName ?? deps.selectedProfile) : undefined;
       const selection = selectClaudeCliCandidateProfiles({
         configDir: deps.configDir,
         profileStatePath: deps.profileStatePath,
         modelId: parsed.modelId,
         strategy: deps.strategy,
         selectedProfile: deps.selectedProfile,
-        profiles: deps.profiles,
+        profiles: await withCooledAccountKeys(
+          deps.profiles ?? listClaudeCliProfiles({ configDir: deps.configDir }),
+          { modelId: parsed.modelId, profileStatePath: deps.profileStatePath },
+        ),
         ...(pinnedSessionProfile ? { pinnedSessionProfile } : {}),
+        ...(toolCallOwner ? { toolCallOwner } : {}),
       });
+      if (selection.unavailableProfile !== undefined) {
+        const name = selection.unavailableProfile;
+        emit(claudeAccountUnavailable(toolCallOwner || pinnedSessionProfile
+          ? `The Claude Code account that issued this tool call ("${name}") is no longer available. Start a new conversation to use another account.`
+          : `Claude Code requests are pinned to account "${name}", which is not available. Select another account or change the pool strategy.`));
+        return;
+      }
       const fallbackDefaultProfile: ClaudeCliAccountProfile = {
         name: DEFAULT_CLAUDE_CLI_PROFILE_NAME,
         isDefault: true,
@@ -504,6 +538,18 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
         const hasRemainingCandidates = (): boolean =>
           failoverPermitted && candidates.some(other => !attemptedProfiles.has(other.name));
 
+        // Held until this attempt ends, so its directory cannot be removed or reused before the CLI runs.
+        using lease = acquireClaudeProfileLease(candidate);
+        if (!lease) {
+          if (hasRemainingCandidates()) continue;
+          if (previousProviderFailure) {
+            withClaudeLoginHint(emit, previousProviderFailure.profile)(previousProviderFailure.error);
+          } else {
+            emit(claudeAccountUnavailable(`The Claude Code account "${candidate.name}" was removed. Retry to use another account.`));
+          }
+          return;
+        }
+
         const admission = await (
           deps.usageAdmission
             ? deps.usageAdmission(parsed.modelId, candidate)
@@ -518,6 +564,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           if (hasRemainingCandidates()) {
             recordClaudeProfileFailure(candidate.name, "quota", {
               resetAt: admission.resetAt,
+              identityKey: await currentClaudeIdentityKey(false, candidate) ?? undefined,
               profileStatePath: deps.profileStatePath,
               ...(admission.scope === "model" && admission.modelFamily ? { modelFamily: admission.modelFamily } : {}),
             });
@@ -533,6 +580,14 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           });
           return;
         }
+
+        // Limits this turn reports belong to the account it starts under. Once another account is
+        // signed in, they are dropped, because they would otherwise be saved over that account's. A profile
+        // without an account id is known by its refresh token, so a renewed token looks like a switch.
+        // That costs one more refused launch, whose limit is then recorded under the new token.
+        const dispatchedAccountKey = await currentClaudeIdentityKey(false, candidate) ?? undefined;
+        const accountUnchanged = (): boolean =>
+          (readLiveClaudeAccountKey(candidate) ?? dispatchedAccountKey) === dispatchedAccountKey;
 
         const attemptIncoming = buildAttemptIncomingMeta(incoming, realDispatchCount);
         const emitWithLoginHint = withClaudeLoginHint(emit, candidate);
@@ -555,7 +610,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           emitWithLoginHint(event);
         };
         // Fresh structuredOutput emitter per attempt so Account A's terminal error never latches
-        // `settled = true` and swallows Account B's events on a D12 zero-output failover.
+        // `settled = true` and swallows Account B's events on a zero-output failover.
         const structuredEmit = structuredOutput
           ? createClaudeStructuredOutputEmitter(structuredOutput, deliverClientEvent)
           : undefined;
@@ -563,7 +618,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
         const turnEmit = (event: AdapterEvent): AdapterEvent | undefined => {
           deliveredTerminal = undefined;
           if (event.type === "tool_call_start" && event.id) {
-            rememberClaudeToolCallProfile(event.id, candidate.name);
+            rememberClaudeToolCallOwner(event.id, candidate, { path: toolCallOwnerPath });
           }
           if (isClaudeClientVisibleOutput(event)) {
             rawOutputEmitted = true;
@@ -580,7 +635,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
             deliveredTerminal = event;
             return event;
           }
-          // D12 zero-output failover gate: intercept eligible 429/401 errors BEFORE they reach
+          // zero-output failover gate: intercept eligible 429/401 errors BEFORE they reach
           // `structuredEmit` or the client whenever ZERO output was emitted and another candidate remains.
           if (
             event.type === "error"
@@ -617,12 +672,12 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
                 : observation.resetAt;
             }
           }
+          if (!accountUnchanged()) return;
           // Pass only a genuine canonical identity key (never synthetic "profile:default") so
           // claude-usage-admission.json and /api/provider-quotas are never clobbered.
-          const canonicalKey = candidate.isDefault ? (claudeSignedInIdentity() ?? undefined) : undefined;
           recordClaudeProfileRateLimitObservation(
             candidate.name,
-            canonicalKey,
+            dispatchedAccountKey,
             observation,
             { profileStatePath: deps.profileStatePath },
           );
@@ -642,6 +697,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           const modelScopedFamily = lastObservedRateLimitScope === "model"
             ? lastObservedRateLimitModelFamily
             : undefined;
+          if (!accountUnchanged() || (!dispatchedAccountKey && !deps.usageRefusal)) return;
           void Promise.resolve()
             .then(() => deps.usageRefusal
               ? deps.usageRefusal(refusalText, rateLimitResetAt, candidate)
@@ -651,6 +707,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
                     ...(candidate.isDefault ? {} : { profile: candidate }),
                     configDir: deps.configDir,
                     profileStatePath: deps.profileStatePath,
+                    ...(dispatchedAccountKey ? { dispatchedAccountKey } : {}),
                     ...(modelScopedFamily ? { modelFamily: modelScopedFamily } : {}),
                   },
                   rateLimitResetAt,
@@ -776,6 +833,9 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           }
         }
 
+        // With one account there is nothing a restart could mix up, so nothing is written.
+        if (selection.profileCount > 1) persistClaudeToolCallOwners(toolCallOwnerPath);
+
         if (budgetRefusedFailoverHop && previousProviderFailure) {
           withClaudeLoginHint(emit, previousProviderFailure.profile)(previousProviderFailure.error);
           return;
@@ -789,8 +849,11 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
               ? lastObservedRateLimitModelFamily
               : undefined;
             // Synchronously record cooldown/auth-failure on this exact profile before trying the next.
-            recordClaudeProfileFailure(candidate.name, failureKind, {
-              resetAt: lastObservedRateLimitResetAt ?? parseClaudeReset(heldFailoverError.message),
+            if (accountUnchanged()) recordClaudeProfileFailure(candidate.name, failureKind, {
+              // The model id is the caller's text, so a reset clock in it says nothing about the account.
+              resetAt: lastObservedRateLimitResetAt
+                ?? (containsClaudeResetClock(parsed.modelId) ? undefined : parseClaudeReset(heldFailoverError.message)),
+              identityKey: dispatchedAccountKey,
               profileStatePath: deps.profileStatePath,
               ...(modelScopedFamily ? { modelFamily: modelScopedFamily } : {}),
             });

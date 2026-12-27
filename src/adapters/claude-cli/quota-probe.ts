@@ -11,12 +11,12 @@
  *   back from a named profile to the host's default macOS Keychain entry.
  */
 import { execFile as nodeExecFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { isTestHomeGuardArmed } from "../../lib/test-home-guard";
 import { detectClaudeCodeTokenAsync } from "../../oauth/local-token-detect";
 import { readClaudeCliUsageQuota } from "../../providers/claude-cli-usage";
 import {
+  activeModelRefusals,
   claudeProfileUsageStatePath,
   claudeUsageStatePath,
   loadClaudeUsageSnapshot,
@@ -37,6 +37,10 @@ import {
   type ClaudeCliProfileIdentity,
 } from "./account-profiles";
 import { clearClaudeProfileHealth } from "./account-pool";
+import { computeCanonicalClaudeIdentityKey, isClaudeAccountKey, isClaudeProfileCurrent } from "./profile-identity";
+import { acquireClaudeProfileLease } from "./profile-leases";
+
+export { computeCanonicalClaudeIdentityKey } from "./profile-identity";
 
 const execFileAsync = promisify(nodeExecFile);
 const STATUS_PROBE_TIMEOUT_MS = 8_000;
@@ -514,10 +518,6 @@ async function defaultExecStatus(
   }
 }
 
-function hashIdentitySeed(seed: string): string {
-  return createHash("sha256").update(seed).digest("hex");
-}
-
 function isQuotaExhausted(quota: ProviderQuota | undefined, now: number): { exhausted: boolean; resetAt?: number } {
   if (!quota || quota.claudeExtraUsage === "enabled") return { exhausted: false };
   const windows = [
@@ -527,17 +527,6 @@ function isQuotaExhausted(quota: ProviderQuota | undefined, now: number): { exha
   if (windows.length === 0) return { exhausted: false };
   const resets = windows.map(w => w.resetAt).filter((r): r is number => typeof r === "number" && Number.isFinite(r));
   return { exhausted: true, ...(resets.length > 0 ? { resetAt: Math.max(...resets) } : {}) };
-}
-
-const CANONICAL_IDENTITY_HEX_RE = /^[0-9a-f]{64}$/i;
-
-/** Canonical SHA-256 identity key shared by usage-admission and 0-turn quota probing. */
-export function computeCanonicalClaudeIdentityKey(
-  accountUuid?: string,
-  refreshToken?: string,
-): string | undefined {
-  const seed = asNonEmptyString(accountUuid) ?? asNonEmptyString(refreshToken);
-  return seed ? hashIdentitySeed(seed) : undefined;
 }
 
 /**
@@ -557,6 +546,8 @@ export function recordClaudeProfileRateLimitObservation(
   const now = options.now ?? Date.now();
   const profilePath = claudeProfileUsageStatePath(options.profileStatePath);
   const existing = readClaudeProfileUsageSnapshots(profilePath, profileName)[0];
+  // Nothing ties a reading of an unknown account to the known one already on record.
+  if (!canonicalIdentityKey && existing && isClaudeAccountKey(existing.identity)) return;
   const resolvedIdentity = canonicalIdentityKey ?? existing?.identity ?? `profile:${profileName}`;
   const sameAccount = existing !== undefined && existing.identity === resolvedIdentity;
   if (existing && !sameAccount) {
@@ -578,17 +569,23 @@ export function recordClaudeProfileRateLimitObservation(
     ? "quota_exhausted"
     : (refusalUntil !== undefined ? "quota_exhausted" : "ok");
 
+  const newModelRefusal = observation.modelFamily && observation.rejected && observation.resetAt
+    ? { modelRefusals: { [observation.modelFamily]: observation.resetAt } }
+    : undefined;
+  const modelRefusals = activeModelRefusals([sameAccount ? existing : undefined, newModelRefusal], now);
+
   saveClaudeProfileUsageSnapshot(profilePath, profileName, {
     identity: resolvedIdentity,
     checkedAt: now,
     quota: mergedQuota,
     status,
     ...(refusalUntil !== undefined ? { refusalUntil } : {}),
+    ...modelRefusals,
   });
 
   const canWriteDefaultFile = profileName === DEFAULT_CLAUDE_CLI_PROFILE_NAME
     && typeof canonicalIdentityKey === "string"
-    && CANONICAL_IDENTITY_HEX_RE.test(canonicalIdentityKey)
+    && isClaudeAccountKey(canonicalIdentityKey)
     && (options.profileStatePath === undefined || options.statePath !== undefined);
   if (canWriteDefaultFile) {
     saveClaudeUsageSnapshot(claudeUsageStatePath(options.statePath), {
@@ -596,13 +593,40 @@ export function recordClaudeProfileRateLimitObservation(
       checkedAt: now,
       quota: mergedQuota,
       ...(refusalUntil !== undefined ? { refusalUntil } : {}),
+      ...modelRefusals,
     });
   }
+}
+
+/** Key of the account signed in to this profile now, from the same local sources a probe starts from. */
+async function readSignedInKey(profile: ClaudeCliAccountProfile, deps: ClaudeProfileProbeDeps): Promise<string | undefined> {
+  if (profile.isDefault) {
+    const accountUuid = readDefaultClaudeAccountUuid({
+      configDir: deps.defaultHomeDir ? undefined : profile.configDir,
+      homeDir: deps.defaultHomeDir,
+    });
+    if (accountUuid) return computeCanonicalClaudeIdentityKey(accountUuid);
+    const cred = await (deps.detectDefaultToken ?? detectClaudeCodeTokenAsync)().catch(() => null);
+    return computeCanonicalClaudeIdentityKey(undefined, cred?.access ? cred.refresh : undefined);
+  }
+  if (!profile.configDir) return undefined;
+  const { accountUuid } = readClaudeProfileLocalIdentity(profile.configDir);
+  if (accountUuid) return computeCanonicalClaudeIdentityKey(accountUuid);
+  const cred = await readNamedProfileCredentialsAsync(profile.configDir, {
+    readKeychainService: deps.readNamedKeychainService,
+  });
+  return computeCanonicalClaudeIdentityKey(undefined, cred?.credentials.refresh);
+}
+
+/** A result that belongs to no current account. Nothing is saved from it. */
+function discardedProbe(profile: ClaudeCliAccountProfile, checkedAt: number, detail: string): ClaudeProfileProbeResult {
+  return { profileName: profile.name, status: "unavailable", identity: {}, checkedAt, detail };
 }
 
 /**
  * Official 0-turn quota & identity probe for one `Claude Code (SDK)` profile.
  * Never sends a model prompt/turn, and never falls back to default macOS Keychain for named profiles.
+ * Saves nothing when the profile was replaced or signed in to another account in the meantime.
  */
 export async function probeClaudeProfileQuota(
   profile: ClaudeCliAccountProfile,
@@ -620,6 +644,10 @@ export async function probeClaudeProfileQuota(
       detail: "Skipped real OS credential probe under test home guard.",
     };
   }
+
+  using lease = acquireClaudeProfileLease(profile);
+  if (!lease) return discardedProbe(profile, now, "The profile was removed or replaced.");
+  const startingKey = await readSignedInKey(profile, deps);
 
   let identity: ClaudeCliProfileIdentity = { ...profile.identity };
   let liveAccountUuid: string | undefined;
@@ -704,13 +732,6 @@ export async function probeClaudeProfileQuota(
     }
   }
 
-  // Persist extracted identity (never secrets) so displayLabel shows email/org/tier immediately.
-  if (identity.email || identity.organizationName || identity.subscriptionTier || identity.accountUuid) {
-    try {
-      recordClaudeCliProfileIdentity(profile.name, identity, deps.configDir, now);
-    } catch { /* best-effort identity persistence */ }
-  }
-
   // Step 3: Official 0-turn usage endpoint read when we have an isolated token.
   let quota: ProviderQuota | undefined = cliStatus?.quota;
   if (accessToken && cliStatus?.status !== "needs_login" && cliStatus?.status !== "not_eligible") {
@@ -725,7 +746,22 @@ export async function probeClaudeProfileQuota(
   // Build canonical identity key strictly from live data (live .claude.json / auth status UUID,
   // else live refresh token), never falling back to stale saved settings metadata.
   const canonicalIdentityKey = computeCanonicalClaudeIdentityKey(liveAccountUuid, refreshSeed);
-  const identityKey = canonicalIdentityKey ?? hashIdentitySeed(`profile:${profile.name}`);
+  const identityKey = canonicalIdentityKey ?? computeCanonicalClaudeIdentityKey(`profile:${profile.name}`)!;
+
+  // Nothing awaits between these checks and the writes below.
+  if (await readSignedInKey(profile, deps) !== startingKey) {
+    return discardedProbe(profile, now, "The signed-in account changed during the check. Refresh again.");
+  }
+  if (!isClaudeProfileCurrent(profile)) {
+    return discardedProbe(profile, now, "The profile was removed or replaced.");
+  }
+
+  // Persist extracted identity (never secrets) so displayLabel shows email/org/tier immediately.
+  if (identity.email || identity.organizationName || identity.subscriptionTier || identity.accountUuid) {
+    try {
+      recordClaudeCliProfileIdentity(profile.name, identity, deps.configDir, now);
+    } catch { /* best-effort identity persistence */ }
+  }
 
   let status: ClaudeQuotaProbeStatus;
   let resetAt: number | undefined = cliStatus?.resetAt;
@@ -767,6 +803,7 @@ export async function probeClaudeProfileQuota(
     status,
     ...(quota ? { quota } : {}),
     ...(refusalUntil !== undefined ? { refusalUntil } : {}),
+    ...activeModelRefusals([sameAccount ? existing : undefined], now),
     ...(detail ? { detail } : {}),
   });
 
@@ -778,10 +815,9 @@ export async function probeClaudeProfileQuota(
     // Also preserve an active refusal from the default admission file ONLY when the identity matches.
     const defaultPath = claudeUsageStatePath(deps.statePath);
     const defaultExisting = loadClaudeUsageSnapshot(defaultPath);
-    const sameDefaultRefusal = defaultExisting?.identity === canonicalIdentityKey
-      && defaultExisting.refusalUntil
-      && defaultExisting.refusalUntil > now
-      ? defaultExisting.refusalUntil
+    const sameDefault = defaultExisting?.identity === canonicalIdentityKey ? defaultExisting : undefined;
+    const sameDefaultRefusal = sameDefault?.refusalUntil && sameDefault.refusalUntil > now
+      ? sameDefault.refusalUntil
       : undefined;
     const defaultRefusal = sameDefaultRefusal !== undefined && refusalUntil !== undefined
       ? Math.max(sameDefaultRefusal, refusalUntil)
@@ -791,6 +827,7 @@ export async function probeClaudeProfileQuota(
       checkedAt: now,
       quota,
       ...(defaultRefusal !== undefined ? { refusalUntil: defaultRefusal } : {}),
+      ...activeModelRefusals([sameDefault, sameAccount ? existing : undefined], now),
     });
   }
 

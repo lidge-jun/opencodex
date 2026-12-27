@@ -1075,10 +1075,12 @@ without an active conversation owner, and persistent/resumable sessions with `--
   it as paid and shows **Subscription CLI** as its auth mode. Any provider with
   `"adapter": "claude-cli"` is treated the same way, including a renamed or hand-written row: the
   dashboard lists it as ready without a key and never prompts for one.
-- **One sign-in serves the whole proxy:** the harness reads the Claude Code sign-in of the user
-  OpenCodex runs as, so every request routed through this row — from any client of the proxy —
-  spends that one Claude account. There is no per-client account, no pooling and no multiplexing;
-  giving several people their own Claude usage needs one proxy user per sign-in.
+- **Accounts are shared by the whole proxy:** by default the harness reads the Claude Code sign-in of
+  the user OpenCodex runs as, and every request routed through this row, from any client of the proxy,
+  spends that account. You can add more accounts to form a pool
+  ([Several Claude accounts](#several-claude-accounts)). Every client draws from the same pool. No
+  client gets an account of its own, so giving several people their own Claude usage still needs one
+  proxy user per person.
 - **Subscription usage:** the Providers workspace shows the plan's 5-hour, weekly and model-scoped
   windows from the last usage check OpenCodex recorded before a turn, for the account Claude Code is
   signed in to now. Opening the page never probes or launches the CLI, and **Refresh all quotas**
@@ -1187,6 +1189,54 @@ without an active conversation owner, and persistent/resumable sessions with `--
 > driving that harness headlessly from a proxy fits your plan's terms is a question between you and
 > Anthropic. OpenCodex does not convert the login into an API key and does not reproduce the CLI's
 > HTTP identity.
+
+### Several Claude accounts
+
+Each additional account is a profile with its own Claude Code directory under
+`~/.opencodex/claude-cli-profiles/`. The existing sign-in is the `default` profile and OpenCodex never
+changes it. Profiles are managed through the [management API](/reference/management-api/#claude-code-accounts)
+on the machine that runs OpenCodex. There is no dashboard page or `ocx` command for them yet.
+
+1. Send `{"action":"add"}` to `POST /api/claude-cli/accounts`. You may add a `label` or `name`. Without
+   them the profile is called `account-2`, `account-3` and so on.
+2. Run the `loginCommand` from the response and sign in. It is written for PowerShell on Windows and
+   for a POSIX shell elsewhere.
+3. Send `{"name":"account-2"}` to `POST /api/claude-cli/accounts/refresh-quota` to read the account's
+   email, plan and quota. This sends no model request.
+
+The pool strategy decides which account serves a request. Set it with
+`PUT /api/claude-cli/accounts/settings`:
+
+| `strategy` | Behavior |
+| --- | --- |
+| `sticky-cache` (default) | Stays on the last account that worked, which keeps Anthropic's prompt cache useful. It starts with the selected account and moves when that account is unavailable. |
+| `round-robin` | Takes the available accounts in turn. |
+| `least-used` | Prefers the account with the lowest recorded usage for the requested model. Accounts without a reading come last. |
+| `pinned` | Uses only the selected account. If it is missing, requests fail with `claude_cli_account_unavailable`. |
+
+Select an account with `{"action":"select","name":"account-2"}`.
+
+- **Switching accounts during a request:** when an account reports a usage limit or a sign-in error
+  before any output, OpenCodex can repeat the request on the next available account. Once output has
+  started, the error goes to the client. A limit for one model family leaves the account available for
+  other models.
+- **Tool calls:** the result of a tool call goes back to the account that issued the call. OpenCodex
+  remembers that account for 24 hours, across restarts too. If the profile has been removed since then,
+  the request fails with HTTP 409 `claude_cli_account_unavailable` and you need to start a new
+  conversation. A tool call from another provider, or one older than 24 hours, has no known account and is
+  served by the pool.
+- **Subagents, combos and remote devices:** they may use this provider by default. To allow only local
+  interactive requests, set `"delegationMode":"local-interactive-only"` or start OpenCodex with
+  `OCX_CLAUDE_CLI_DELEGATION=0`. The environment variable overrides the saved setting, and `1` allows
+  every request.
+- **Removing an account:** use `DELETE /api/claude-cli/accounts?name=account-2`. OpenCodex waits up to 10
+  seconds for running requests and answers HTTP 409 `profile_in_use` if they are still going. Removal
+  deletes the profile directory, including its Claude Code transcripts, and on macOS its Keychain item. If
+  the Keychain item cannot be deleted, the profile stays and the answer is HTTP 409
+  `keychain_cleanup_failed`.
+
+Automatic usage checks can be turned off with `"autoQuotaProbe":false`. Limits that the CLI reports itself
+still apply.
 
 ## Antigravity CLI (ACP, local)
 

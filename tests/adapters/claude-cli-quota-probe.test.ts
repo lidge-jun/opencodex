@@ -265,7 +265,7 @@ describe("Claude Code (SDK) 0-turn quota probe & rate_limit_event observation", 
     expect(second.state).toBe("available");
   });
 
-  test("P0-1: healthy rate_limit_event with status=allowed and overageStatus=rejected does NOT reject or cool down", () => {
+  test("healthy rate_limit_event with status=allowed and overageStatus=rejected does NOT reject or cool down", () => {
     const now = 1_750_000_000_000;
     const obs = parseClaudeRateLimitEvent({
       type: "rate_limit_event",
@@ -289,7 +289,7 @@ describe("Claude Code (SDK) 0-turn quota probe & rate_limit_event observation", 
     expect(stored?.refusalUntil).toBeUndefined();
   });
 
-  test("P1-6: usage/status outputs treat 1 and 1% as 1%, never scaling to 100%", () => {
+  test("usage/status outputs treat 1 and 1% as 1%, never scaling to 100%", () => {
     const now = 1_750_000_000_000;
     const jsonParsed = parseClaudeUsageStatusOutput(JSON.stringify({
       loggedIn: true,
@@ -308,7 +308,7 @@ describe("Claude Code (SDK) 0-turn quota probe & rate_limit_event observation", 
     expect(textParsed.quota?.weeklyPercent).toBe(1);
   });
 
-  test("P1-3: rate_limit_event without canonical key never clobbers default claude-usage-admission.json", () => {
+  test("rate_limit_event without canonical key never clobbers default claude-usage-admission.json", () => {
     const now = 1_750_000_000_000;
     const defaultStatePath = join(configDir, "claude-usage-admission.json");
     const realIdentity = "a".repeat(64);
@@ -331,7 +331,7 @@ describe("Claude Code (SDK) 0-turn quota probe & rate_limit_event observation", 
     expect(retained?.refusalUntil).toBe(now + 600_000);
   });
 
-  test("P1-7: named profile macOS Keychain lookup queries ONLY exact suffixed service name", async () => {
+  test("named profile macOS Keychain lookup queries ONLY exact suffixed service name", async () => {
     const opts = { configDir, defaultClaudeHome };
     const profile = await createClaudeCliProfile({}, opts);
     const queriedServices: string[] = [];
@@ -358,7 +358,7 @@ describe("Claude Code (SDK) 0-turn quota probe & rate_limit_event observation", 
     expect(read?.subscriptionTier).toBe("Max 5x");
   });
 
-  test("R2-1: rejected seven_day_opus rate_limit_event sets model-scoped Opus window, NOT account weekly=100%", () => {
+  test("rejected seven_day_opus rate_limit_event sets model-scoped Opus window, NOT account weekly=100%", () => {
     const now = 1_750_000_000_000;
     const resetAt = now + 100 * 3_600_000;
     const obs = parseClaudeRateLimitEvent({
@@ -387,7 +387,7 @@ describe("Claude Code (SDK) 0-turn quota probe & rate_limit_event observation", 
     expect(isClaudeProfileCooledDown("account-2", now, profileStatePath, "claude-sonnet-5")).toBe(false);
   });
 
-  test("R2-2: probing default account without CLAUDE_CONFIG_DIR resolves ~/.claude.json accountUuid and preserves live refusal", async () => {
+  test("probing default account without CLAUDE_CONFIG_DIR resolves ~/.claude.json accountUuid and preserves live refusal", async () => {
     const now = 1_750_000_000_000;
     const fakeHome = join(workDir, "fake-home");
     mkdirSync(fakeHome, { recursive: true, mode: 0o700 });
@@ -425,7 +425,7 @@ describe("Claude Code (SDK) 0-turn quota probe & rate_limit_event observation", 
     expect(saved?.quota?.fiveHourPercent).toBe(12);
   });
 
-  test("R2-4: signing a profile in as a different account clears the previous account's refusal and cooldown", async () => {
+  test("signing a profile in as a different account clears the previous account's refusal and cooldown", async () => {
     resetClaudeAccountPoolStateForTests();
     const opts = { configDir, defaultClaudeHome };
     const profile = await createClaudeCliProfile({}, opts);
@@ -470,7 +470,7 @@ describe("Claude Code (SDK) 0-turn quota probe & rate_limit_event observation", 
     resetClaudeAccountPoolStateForTests();
   });
 
-  test("R3-1: seven_day_overage_included (Fable) allowed and rejected events stay Fable model-scoped without mutating account weekly or cooling Opus/Sonnet", () => {
+  test("seven_day_overage_included (Fable) allowed and rejected events stay Fable model-scoped without mutating account weekly or cooling Opus/Sonnet", () => {
     resetClaudeAccountPoolStateForTests();
     const now = 1_750_000_000_000;
     const acctKey = "c".repeat(64);
