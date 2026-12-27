@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ocx_acp::{AcpClientConfig, ChatMessage, PolicySignals, SessionOwnerKey, TurnRequest};
+use ocx_acp::{
+    AGY_ACP_DELEGATION_ENV, AcpClientConfig, ChatMessage, PolicySignals, SessionOwnerKey,
+    TurnRequest, current_host_env,
+};
 use serde_json::Value;
 
 static DIR_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -161,6 +164,10 @@ impl TestEnv {
 
     pub fn config_with_binary(&self, binary: &Path) -> AcpClientConfig {
         let mut cfg = AcpClientConfig::new(binary, &self.opencodex_home);
+        // A developer shell may carry the opt-out; tests set the admission mode themselves.
+        let mut host_env = current_host_env();
+        host_env.remove(AGY_ACP_DELEGATION_ENV);
+        cfg.host_env_override = Some(host_env);
         cfg.temp_root = Some(self.temp_root.clone());
         cfg.turn_timeout = Duration::from_secs(20);
         cfg.version_timeout = Duration::from_secs(10);
@@ -207,4 +214,27 @@ pub fn interactive_request(prompt: &str, owner: Option<&str>) -> TurnRequest {
         policy: PolicySignals::local_interactive(),
         session_owner: owner.and_then(|o| SessionOwnerKey::http(o, Some("thread-1"))),
     }
+}
+
+/// Wait for a script to write its complete PID line.
+pub async fn wait_for_pid(file: &Path) -> u32 {
+    for _ in 0..1000 {
+        if let Ok(text) = fs::read_to_string(file)
+            && text.ends_with('\n')
+        {
+            return text.trim().parse().expect("a PID");
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no PID in {}", file.display());
+}
+
+pub async fn wait_until_gone(pid: u32) {
+    for _ in 0..500 {
+        if !ocx_acp::is_pid_alive(pid) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("process {pid} is still running");
 }

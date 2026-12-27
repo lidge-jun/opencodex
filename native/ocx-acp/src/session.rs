@@ -1,4 +1,4 @@
-//! ACP runtime orchestration: zero-trust policy gate, cached version probe,
+//! ACP runtime orchestration: admission policy gate, cached version probe,
 //! keyed/keyless session isolation, idle stdout refresh, and clean process-group teardown.
 
 use std::collections::BTreeMap;
@@ -16,7 +16,10 @@ use crate::binary::{
 use crate::env::current_host_env;
 use crate::idle::{IdleStdoutMonitor, ReclaimOutcome, wait_reclaim};
 use crate::options::{effort_labels, is_requested_model_supported_family};
-use crate::policy::agy_acp_policy_refusal;
+use crate::policy::{
+    AGY_ACP_DELEGATION_ENV, agy_acp_policy_refusal, restricted_from_env_value,
+    restricted_from_process_env,
+};
 use crate::pool::{
     ChatMessage, KeptSession, LiveProcess, ReclaimTicket, SessionLiveState, SessionPool,
     TakeOutcome, TakenSession, end_turn_session_key, retire_kept_sessions, system_key_of,
@@ -82,7 +85,15 @@ pub struct AcpRuntime {
 }
 
 impl AcpRuntime {
-    pub fn new(config: AcpClientConfig) -> Self {
+    /// The admission mode is fixed here for the lifetime of the runtime: the config flag, or
+    /// `OCX_AGY_ACP_DELEGATION=0` in the host environment, restricts it.
+    pub fn new(mut config: AcpClientConfig) -> Self {
+        config.restrict_to_local_interactive |= match &config.host_env_override {
+            Some(env) => {
+                restricted_from_env_value(env.get(AGY_ACP_DELEGATION_ENV).map(String::as_str))
+            }
+            None => restricted_from_process_env(),
+        };
         let limits = config.pool_limits;
         Self {
             config,
@@ -141,10 +152,12 @@ impl AcpRuntime {
     where
         F: FnMut(&TurnEvent),
     {
-        // 1. ZERO-TRUST POLICY GATE FIRST — before binary check, version probe, or spawn.
-        // Only the process-level opt-in counts; a request cannot lift the refusals.
-        let delegation_opt_in = self.config.delegation_opt_in;
-        if let Some(refusal) = agy_acp_policy_refusal(&request.policy, delegation_opt_in) {
+        // 1. POLICY GATE FIRST: before binary check, version probe, or spawn.
+        // Only host configuration and the process environment set the mode, never a request.
+        let restrict_to_local_interactive = self.config.restrict_to_local_interactive;
+        if let Some(refusal) =
+            agy_acp_policy_refusal(&request.policy, restrict_to_local_interactive)
+        {
             return Err(AcpError::PolicyRefusal(refusal));
         }
         if is_cancelled(&cancel_rx) {
@@ -190,7 +203,7 @@ impl AcpRuntime {
 
         // 4. Keyed session checkout & process preparation.
         let taken = self
-            .checkout_keyed_session(&request, delegation_opt_in, &requested_model)
+            .checkout_keyed_session(&request, restrict_to_local_interactive, &requested_model)
             .await;
         let PreparedProcess {
             mut child,
@@ -207,7 +220,7 @@ impl AcpRuntime {
             &self.pool,
             &identity,
             &host_env,
-            delegation_opt_in,
+            restrict_to_local_interactive,
             taken,
         )
         .await?;
@@ -229,7 +242,6 @@ impl AcpRuntime {
             thought_wanted,
             client_version: &self.config.client_version,
             workspace_dir: &workspace.dir,
-            delegation_opt_in,
             child_pid,
             reused_live,
             resume_session_id: taken.as_ref().map(|t| t.session_id.clone()),
@@ -266,7 +278,9 @@ impl AcpRuntime {
                 drop(stdin);
                 drop(stdout);
                 let immediate = matches!(error, AcpError::Cancelled { .. });
-                let _ = self.teardown_child(child, &workspace, immediate, true).await;
+                let _ = self
+                    .teardown_child(child, &workspace, immediate, true)
+                    .await;
                 return Err(error);
             }
         };
@@ -311,8 +325,7 @@ impl AcpRuntime {
                 let mut history = request.messages.clone();
                 history.push(ChatMessage::assistant(&output.text));
                 end_turn_session_key(&requested_model, &history)
-            }
-        {
+            } {
             let stats_handle = child.stderr_stats_handle();
             let config_opts = output.last_config_options.unwrap_or(Value::Null);
             let monitor = IdleStdoutMonitor::start(
@@ -329,7 +342,7 @@ impl AcpRuntime {
                 next_id: output.next_id,
                 executable_identity: identity.fingerprint,
                 profile_key: profile_key.clone(),
-                delegation_opt_in,
+                restrict_to_local_interactive,
                 last_used: Instant::now(),
             };
             let entry = KeptSession {
@@ -338,7 +351,7 @@ impl AcpRuntime {
                 model: requested_model,
                 system_key: system_key_of(request.system_prompt.as_deref()),
                 profile_key: profile_key.clone(),
-                delegation_opt_in,
+                restrict_to_local_interactive,
                 kept_at: Instant::now(),
                 state: SessionLiveState::Live(Box::new(live)),
             };
@@ -437,14 +450,14 @@ impl AcpRuntime {
     async fn checkout_keyed_session(
         &self,
         request: &TurnRequest,
-        delegation_opt_in: bool,
+        restrict_to_local_interactive: bool,
         requested_model: &str,
     ) -> Option<TakenSession> {
         let owner = request.session_owner.as_ref()?;
         for _ in 0..2 {
             let (outcome, evicted) = self.pool.lock().await.take_for_turn(
                 owner,
-                delegation_opt_in,
+                restrict_to_local_interactive,
                 requested_model,
                 request.system_prompt.as_deref(),
                 &request.messages,
@@ -509,10 +522,10 @@ impl AcpRuntime {
         )
         .await;
         if verdict != VersionProbeResult::Unreadable {
-            self.version_cache
-                .lock()
-                .await
-                .insert(identity.path.clone(), (identity.fingerprint.clone(), verdict.clone()));
+            self.version_cache.lock().await.insert(
+                identity.path.clone(),
+                (identity.fingerprint.clone(), verdict.clone()),
+            );
         }
         map_version_verdict(&verdict)
     }
@@ -536,7 +549,10 @@ fn map_version_verdict(verdict: &VersionProbeResult) -> Result<(), AcpError> {
 }
 
 fn wire_model_id(model: &str) -> &str {
-    model.rsplit_once('/').map(|(_, bare)| bare).unwrap_or(model)
+    model
+        .rsplit_once('/')
+        .map(|(_, bare)| bare)
+        .unwrap_or(model)
 }
 
 fn is_cancelled(rx: &Option<watch::Receiver<bool>>) -> bool {

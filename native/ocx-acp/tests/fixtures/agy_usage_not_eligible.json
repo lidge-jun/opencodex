@@ -1,0 +1,5 @@
+{
+  "status": "ERROR",
+  "num_turns": 0,
+  "error": "Eligibility check failed: PERMISSION_DENIED (code 403)"
+}

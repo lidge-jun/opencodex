@@ -254,6 +254,34 @@ impl TurnWorkspace {
     }
 }
 
+/// Removes a probe workspace when it goes out of scope, also when the probe's future is
+/// dropped. Declare it before the child, so that the child is killed first.
+pub(crate) struct WorkspaceGuard(Option<TurnWorkspace>);
+
+impl WorkspaceGuard {
+    pub(crate) fn new(workspace: TurnWorkspace) -> Self {
+        Self(Some(workspace))
+    }
+
+    /// Leave the workspace on disk because a process may still use it.
+    pub(crate) fn keep(self) {
+        let _ = self.release();
+    }
+
+    /// Hand the workspace back for a different cleanup.
+    pub(crate) fn release(mut self) -> Option<TurnWorkspace> {
+        self.0.take()
+    }
+}
+
+impl Drop for WorkspaceGuard {
+    fn drop(&mut self) {
+        if let Some(workspace) = &self.0 {
+            let _ = workspace.remove();
+        }
+    }
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
