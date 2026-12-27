@@ -99,6 +99,11 @@ describe("assessPrDescription", () => {
     assert.deepEqual(failures.map(failure => failure.code), ["bad_description"]);
   });
 
+  const authoredPortAnswers = [
+    "- [x] S07 The decoder now counts UTF-16 units when a surrogate pair straddles two input chunks.",
+    "- [x] S19 I replayed the split input against both engines and verified the same output bytes.",
+  ].join("\n");
+
   it("ignores copied port rows without headings but preserves authored answers", () => {
     const template = readFileSync(join(__dirname, "../PULL_REQUEST_TEMPLATE/port.md"), "utf8");
     const rows = template.match(/^- \[ \] .+$/gm);
@@ -108,21 +113,27 @@ describe("assessPrDescription", () => {
     }
     const copied = rows.map(row => row.replace("- [ ]", "* [X]")).join("\r\n");
     assert.equal(assessPrDescription(copied).ok, false);
-    const answers = [
-      "- [x] S07 The decoder now counts UTF-16 units when a surrogate pair straddles two input chunks.",
-      "- [x] S19 I replayed the split input against both engines and verified the same output bytes.",
-    ].join("\n");
-    assert.equal(assessPrDescription(answers).ok, true);
-    assert.equal(assessPrDescription(copied + "\n" + answers).ok, true);
+    assert.equal(assessPrDescription(authoredPortAnswers).ok, true);
+    assert.equal(assessPrDescription(copied + "\n" + authoredPortAnswers).ok, true);
+  });
+
+  it("preserves authored checkbox evidence under either port checklist heading", () => {
+    for (const heading of ["### Implementer checklist", "### Reviewer checklist"]) {
+      for (const section of [heading, heading + "\n#### Evidence"]) {
+        const body = section + "\n" + authoredPortAnswers;
+        assert.equal(assessPrDescription(body).ok, true, section);
+        assert.deepEqual(collectPrQualityFailures({ baseRef: "dev", allowedBases: ["dev"], body }), []);
+      }
+    }
   });
 
   it("does not count port checklist boxes as evidence, checked or unchecked", () => {
     const boxes = [
       "## Checklist",
       "### Implementer checklist",
-      "- [ ] I compared the new implementation with the original code and checked its behavior.",
+      "- [ ] I verified the TypeScript behavior against source lines or a live run.",
       "### Reviewer checklist",
-      "- [x] I verified the test coverage and reviewed changes since the original base commit.",
+      "- [x] I compared early returns, defaults, error messages, logs and usage accounting line by line.",
     ].join("\n");
     assert.equal(assessPrDescription(boxes).ok, false);
     const evidence = [
