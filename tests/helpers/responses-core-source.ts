@@ -13,6 +13,9 @@ export const RESPONSES_CORE_MODULES = [
   "hosted-advisor-spend.ts",
   "image-context-recovery.ts",
   "compaction-retention.ts",
+  // Reached from core-pipeline.ts: opt-in routed compaction history budgeting and rapid-loop refusal (#10078).
+  "compaction-loop-guard.ts",
+  "compaction-protection.ts",
   "core-options.ts",
   "native-response-control.ts",
   "native-continuation-refusal.ts",
