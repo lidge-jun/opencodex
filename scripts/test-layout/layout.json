@@ -1434,6 +1434,7 @@
     "release-helper.test.ts": "ci-workflows",
     "release-notes.test.ts": "ci-workflows",
     "release-outcome-report.test.ts": "ci-workflows",
+    "release-evidence-policy-append.test.ts": "ci-workflows",
     "release-pipeline-contract.test.ts": "ci-workflows",
     "release-preflight.test.ts": "ci-workflows",
     "release-resume-identity.test.ts": "ci-workflows",

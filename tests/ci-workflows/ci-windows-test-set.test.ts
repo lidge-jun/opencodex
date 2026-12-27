@@ -20,6 +20,8 @@ const allTests = (): string[] => readdirSync(repoPath("tests"), { recursive: tru
 
 describe("the rules", () => {
   test("a listed directory or a core name is enough", () => {
+    // Written out, because a loop over the exported list cannot notice a folder that left it.
+    expect([...WINDOWS_DIRECTORIES].sort()).toEqual(["clients", "config", "e2e-style", "service", "tray", "update", "windows"]);
     for (const directory of WINDOWS_DIRECTORIES) expect(isWindowsSensitive("tests/" + directory + "/a.test.ts", plain)).toBe(true);
     for (const name of ["server-kiro-e2e", "messages-endpoint", "gemini-inbound-x", "proxy-startup", "shutdown-drain", "a-restart", "home-lifecycle"]) {
       expect(name + ":" + isWindowsSensitive("tests/server/" + name + ".test.ts", plain)).toBe(name + ":true");
@@ -32,6 +34,7 @@ describe("the rules", () => {
 
   test.each([
     'if (process.platform === "win32") run();', 'spawn("icacls", []);', 'spawn("powershell.exe");', 'run("schtasks");',
+    'spawn("pwsh");', 'spawn("taskkill", []);', 'spawn("cmd.exe");', 'import "../../src/lib/windows-secret-acl";', 'await waitForAclHardening();',
     'process.env.LOCALAPPDATA;', 'setAsyncIcaclsRunnerForTests(null);', 'await settleQuotaPersistenceForTests();',
     'await removeTreeAfterBackgroundWork(home);', 'realpathSync.native(home);',
   ])("%s belongs to the set", source => {
@@ -57,15 +60,26 @@ describe("the rules", () => {
 });
 
 describe("the set of this repository", () => {
-  const set = new Set(allTests().filter(path => isWindowsSensitive(path, readFileSync(repoPath(path), "utf8"))));
+  const sources = new Map(allTests().map(path => [path, readFileSync(repoPath(path), "utf8")]));
+  const set = new Set([...sources].filter(([path, source]) => isWindowsSensitive(path, source)).map(([path]) => path));
 
-  test("keeps its size and the tests that found real Windows failures", () => {
-    // 1,197 of 3,726 files on 2026-12-22. A large drop means that a rule stopped matching.
-    expect(set.size).toBeGreaterThan(1_100);
+  // There is no floor for the number of files, because merging test files lowers it without losing a test.
+  test("keeps the tests that found real Windows failures", () => {
     for (const path of [
       "tests/codex-integration/codex-catalog-restore.test.ts", "tests/codex-integration/main-account-hard-lock-auth.test.ts",
       "tests/codex-integration/codex-quota-persistence.test.ts", "tests/claude-integration/claude-messages-endpoint.test.ts",
     ]) expect(path + ":" + set.has(path)).toBe(path + ":true");
+  }, SPAWN_BUDGET_MS);
+
+  test("keeps every test that selects Windows, and tests from every listed folder", () => {
+    // Nothing else would run these. The scan does not use the rules, so it notices one that stopped matching.
+    const selectsWindows = /\b(?:runIf\(\s*process\.platform === "win32"|skipIf\(\s*process\.platform !== "win32")/;
+    const selected = [...sources].filter(([, source]) => selectsWindows.test(source)).map(([path]) => path);
+    expect(selected).not.toEqual([]);
+    expect(selected.filter(path => !set.has(path))).toEqual([]);
+    // The tray tests are in tests/windows, so that folder may be empty.
+    const empty = WINDOWS_DIRECTORIES.filter(directory => ![...set].some(path => path.startsWith("tests/" + directory + "/")));
+    expect(empty.filter(directory => directory !== "tray")).toEqual([]);
   }, SPAWN_BUDGET_MS);
 
   test("the command prints the same set and refuses to print an empty one", () => {
