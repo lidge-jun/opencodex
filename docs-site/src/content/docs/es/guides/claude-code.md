@@ -701,6 +701,15 @@ Es una medida de compatibilidad, no una afirmación de que cada backend personal
 
 <a id="prompt-caching-and-token-usage"></a>
 
+### Turnos que solo producen razonamiento oculto
+
+Algunos modelos de Responses devuelven el razonamiento oculto como un bloque `thinking` vacío y firmado. OpenCodex entrega
+estos bloques y los reenvía en la siguiente solicitud para que el modelo conserve su razonamiento. Si un proveedor
+transmite más de 256 seguidos sin texto ni llamadas a herramientas, OpenCodex detiene el turno con el
+código de error `empty_reasoning_loop_detected`. De lo contrario, Claude Code no mostraría ningún avance mientras su
+historial seguiría creciendo. El error se marca como no reintentable. Envía un mensaje nuevo para continuar o elige
+otro modelo con `/model` si vuelve a ocurrir.
+
 ## Uso rápido de caché y token
 
 **Solicitudes enrutadas a Anthropic:** el adaptador administra puntos de interrupción de la caché para herramientas, contenido del sistema y el penúltimo mensaje de usuario, además de `cache_control` automático de nivel superior. Los giros estables normalmente producen una tasa de éxito de caché del 99.9%.
