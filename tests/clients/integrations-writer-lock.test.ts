@@ -140,7 +140,9 @@ describe("a lock found in place", () => {
     await expectHeld();
     plant(`${process.pid}\n`, 60 * MINUTE);
     await expectHeld();
-    plant(`${findDeadPid()}\n`, MINUTE);
+    plant(`${findDeadPid()}\n`, 9 * MINUTE);
+    await expectHeld();
+    plant(`${findDeadPid()}\n`, 11 * MINUTE);
     expect(await enter()).toBe("entered");
   });
 
@@ -224,7 +226,12 @@ describe("taking over an abandoned lock", () => {
     plant(abandoned);
     const claim = record({ pid: process.pid, processStartTime: selfStartIdentity() });
     plant(claim, 0, `${lockPath}.takeover`);
-    await expect(enter()).rejects.toBeInstanceOf(IntegrationWriterLockBusyError);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(enter()).rejects.toBeInstanceOf(IntegrationWriterLockBusyError);
+      // Clearing only the lock would leave the claim to block the next recovery, so the message names both.
+      expect(String(warn.mock.calls.at(-1)?.[0])).toContain(`${lockPath}.takeover (process ${process.pid})`);
+    } finally { warn.mockRestore(); }
     expect(readFileSync(lockPath, "utf8")).toBe(abandoned);
     expect(readFileSync(`${lockPath}.takeover`, "utf8")).toBe(claim);
   });
@@ -382,6 +389,73 @@ describe("the files a mutation locks", () => {
     expect(existsSync(dirname(path))).toBe(false);
     expect(await restoreIntegrationCoordinated({ ...undo, confirmDrift: true }, { lockSeams: seams })).toMatchObject({ ok: true });
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ user_note: "keep" });
+  });
+
+  test("an undo into a removed home is still validated under the lock, as the confirmation saw it", async () => {
+    const path = install("opencode");
+    expect((await applyIntegrationCoordinated(input("opencode"))).ok).toBe(true);
+    const home = INTEGRATION_CLIENTS.opencode.detectDir({}, join(root, "home"));
+    const opId = store.listOperations("opencode")[0]!.opId;
+    removeTreeWithRetry(home);
+    const seen: Array<{ locked: boolean; home: string }> = [];
+    const undone = await restoreIntegrationCoordinated({ ...input("opencode"), opId, confirmDrift: true }, {
+      lockSeams: fastSeams(),
+      revalidate: async frozen => {
+        seen.push({ locked: existsSync(`${path}.lock`), home: frozen.io!.statKind(home) });
+        return { ok: false, clientId: "opencode", reason: "conflict", state: "conflict", message: "the roster changed" };
+      },
+    });
+    expect(undone).toMatchObject({ ok: false, message: "the roster changed" });
+    expect(seen).toEqual([{ locked: true, home: "missing" }]);
+    expect(existsSync(home)).toBe(false);
+  });
+
+  test("an undo does not bring back a home that went away while it waited, for a client that requires one", async () => {
+    const path = install("mcode");
+    writeFileSync(path, "user_note: keep\n");
+    expect((await applyIntegrationCoordinated(input("mcode"))).ok).toBe(true);
+    const opId = store.listOperations("mcode")[0]!.opId;
+    const undone = await restoreIntegrationCoordinated({ ...input("mcode"), opId, confirmDrift: true }, {
+      lockSeams: fastSeams(), revalidate: async () => { removeTreeWithRetry(dirname(path)); return null; },
+    });
+    expect(undone).toMatchObject({ ok: false, reason: "unsafe" });
+    expect(existsSync(dirname(path))).toBe(false);
+  });
+
+  test("a config directory that could not be created once is not created later without the lock", async () => {
+    mkdirSync(INTEGRATION_CLIENTS.pi.detectDir({}, home), { recursive: true });
+    const path = INTEGRATION_CLIENTS.pi.configPath({}, home);
+    const base = store.io();
+    let attempts = 0;
+    const io = { ...base, mkdirp: (target: string) => {
+      if (++attempts === 1) throw Object.assign(new Error("busy directory"), { code: "EPERM" });
+      base.mkdirp(target);
+    } };
+    expect(await applyIntegrationCoordinated(input("pi", { io }))).toMatchObject({ ok: false, reason: "write_failed" });
+    expect(existsSync(path)).toBe(false);
+    expect((await applyIntegrationCoordinated(input("pi"))).ok).toBe(true);
+  });
+
+  test("ZCode locks the data root its settings name when the write happens", async () => {
+    const first = install("zcode");
+    const moved = join(root, "moved");
+    const second = join(moved, ".zcode", "v2", "config.json");
+    mkdirSync(dirname(second), { recursive: true });
+    const { locks, seams } = recording();
+    let validations = 0;
+    const applied = await applyIntegrationCoordinated(input("zcode"), {
+      lockSeams: seams,
+      revalidate: async () => {
+        if (++validations === 1) writeFileSync(join(dirname(first), "setting.json"), JSON.stringify({ dataBaseDir: moved }));
+        else expect(existsSync(`${second}.lock`)).toBe(true);
+        return null;
+      },
+    });
+    expect(applied.ok).toBe(true);
+    expect(locks).toContain(`${second}.lock`);
+    for (const path of [first, second]) {
+      if (existsSync(path)) expect(locks).toContain(`${path}.lock`);
+    }
   });
 
   test("a refused first apply leaves no empty config directory", async () => {

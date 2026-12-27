@@ -22,12 +22,12 @@ The lock of `<file>` is its sibling `<file>.lock`. A mutation locks, in this ord
 3. the client's current store. ZCode locks the store file itself. DSH locks the profile's `package.json`, as DSH does.
 
 Two spellings of one file, for example through a linked home, count as one lock. The list is computed again synchronously
-inside the transaction. A file that appeared meanwhile is locked first and the confirmation is validated again.
+inside the transaction, from the paths the transaction itself uses: ZCode's data root is read from its settings each time. A file that appeared meanwhile is locked first and the confirmation is validated again.
 
 A directory that accepts no new file has no lock, because a commit there fails for the same reason. When the config
 directory is missing, an apply into an installed client, and an undo, create it before locking and remove it again when it
 stays empty. Without an installed client there is nothing to lock: an apply is refused and a disable finds no document.
-DSH, MCode, Command Code and Cline declare `restoreRequiresHome`, so an undo never creates their home.
+When that directory cannot be created, a write that needs it is refused. DSH, MCode, Command Code and Cline declare `restoreRequiresHome`, so an undo never creates their home.
 
 Before each lock file is created or removed, the caller's guarded IO and store are asked again. An Aside account or a
 Hermes profile directory that was replaced by a link therefore gets no lock file.
@@ -62,14 +62,15 @@ A contender retries for two seconds and then reports `integration_mutation_busy`
 | Contents | Removed when |
 | --- | --- |
 | Version 1 record | `observeRecordedHolder` answers `gone`: the PID is unused, or belongs to a process with another start time, in a PID space the record proves. |
-| Bare PID, or JSON with a PID that is not a valid record | The PID is unused and the file is at least 30 seconds old. |
-| Empty, truncated or unknown | The file is at least 10 minutes old, the bound after which the in-process flight also gives up. |
+| Bare PID, or JSON with a PID that is not a valid record | The PID is unused and the file is at least 10 minutes old. |
+| Empty, truncated or unknown | The file is at least 10 minutes old. |
 
 A lock that is not a regular file, cannot be read, or belongs to another user is never removed. A process may also remove
 a lock it created itself and failed to release, and treats a lock carrying its own token as its own even when the create
 reported an error.
 
-The last two rows rest on age because those forms prove nothing. A foreign writer that is paused for longer than that
+The last two rows rest on age because those forms prove nothing: a PID that is unused here can be in use in another PID
+space. Ten minutes is also the bound after which the in-process flight gives up. A foreign writer that is paused for longer than that
 while it holds such a lock can be overtaken.
 
 ## Takeover
@@ -83,8 +84,8 @@ rule through `<lock>.takeover.takeover`, and so on; each level exists only after
 
 These keep a lock whose holder is gone, because the evidence is missing: a container restarted into a new PID namespace, a
 host renamed since the crash, a start time the OS did not report whose PID was reused, and a bare PID that was reused. The
-process that gives up logs the lock path and the recorded PID locally. The HTTP answer carries no path. Deleting the file
-by hand is the recovery.
+process that gives up logs the lock, any `.takeover` claim beside it, and the recorded PIDs locally. The HTTP answer carries
+no path. Deleting every named file by hand is the recovery: a claim left behind would block the next takeover.
 
 ## Not covered
 

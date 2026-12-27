@@ -32,7 +32,7 @@ digests, so no host name is stored. `processStartTime` is null where the OS iden
   A file system without hard links falls back to `wx` plus a read-back of our own bytes.
 - **Judge.** Abandoned only when:
   - version 1 record: `observeRecordedHolder` answers `gone` (ESRCH, or another start time, in a proven PID space);
-  - bare PID, or JSON with a PID that is not a valid record: ESRCH and at least 30 s old, because it cannot prove its
+  - bare PID, or JSON with a PID that is not a valid record: ESRCH and at least 10 min old, because it cannot prove its
     PID space;
   - empty, truncated or unrecognized: at least 10 min old, the bound after which `mutation-flight.ts` also gives up;
   - a newer version, a non-regular file, an unreadable file or another user's file: never.
@@ -67,6 +67,13 @@ First round found one regression: a ZCode home reached through a link named one 
 waited for its own lock. Locks are now compared by directory identity. The same round closed three smaller gaps: a config
 directory that appears or disappears while a mutation waits, a config file written while only the store was locked, and a
 create that reports an error after it made the lock.
+
+## Pull request review
+
+Folded: an undo into an absent home is validated under the lock; a required home is not recreated after a wait; a
+directory that could not be created is never written without its lock; ZCode's data root is read again for the locks as it
+is for the write; a bare PID needs 10 minutes instead of 30 seconds; the busy message names a leftover claim. Not changed:
+the moment between a boundary check and the path-based file call, which every write in this subsystem has.
 
 ## Verification
 

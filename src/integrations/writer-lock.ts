@@ -11,7 +11,7 @@
  * Contract and field list: structure/clients/integration-writer-lock.md.
  */
 import { randomUUID } from "node:crypto";
-import { lstatSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { link, open, readFile, rm, writeFile } from "node:fs/promises";
 import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
 import { holderPidMayBeAlive, observeRecordedHolder, selfHolderIdentity, type ProcessHolderIo } from "../lib/process-holder.mjs";
@@ -20,10 +20,11 @@ const LOCK_DEADLINE_MS = 2_000;
 const LOCK_DELAYS_MS = [20, 40, 80, 160, 200] as const;
 const LOCK_VERSION = 1;
 const MAX_LOCK_BYTES = 4_096;
-/** A bare PID proves nothing about its PID space, so a free PID alone does not release a lock younger than this. */
-const BARE_PID_ABANDONED_MS = 30_000;
-/** A lock that names no holder. Same bound as INTEGRATION_MUTATION_TERMINAL_MS: no mutation runs this long. */
-const UNATTRIBUTED_ABANDONED_MS = 10 * 60_000;
+/**
+ * How old a lock without a valid record must be before it can be recovered. A bare PID counts: it may come from
+ * another PID space, where an unused PID here says nothing. Same bound as INTEGRATION_MUTATION_TERMINAL_MS.
+ */
+const UNPROVEN_ABANDONED_MS = 10 * 60_000;
 /** Windows refuses a create or delete for a moment while a scanner or a pending delete holds the entry. */
 const WINDOWS_TRANSIENT_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
 const WINDOWS_TRANSIENT_RETRIES = 5;
@@ -203,12 +204,9 @@ function abandonedLock(lockPath: string, holderIo?: ProcessHolderIo): ObservedLo
     return observeRecordedHolder(holder, holderIo) === "gone" ? lock : null;
   }
   if (typeof value?.version === "number" && value.version > LOCK_VERSION) return null;
-  const ageMs = Date.now() - Number(lock.mtimeNs / 1_000_000n);
-  if (Number.isSafeInteger(value?.pid)) {
-    return ageMs >= BARE_PID_ABANDONED_MS && !holderPidMayBeAlive(value!.pid as number, holderIo) ? lock : null;
-  }
-  // Empty, truncated or unknown: a writer still creating it, until it is too old to be one.
-  return ageMs >= UNATTRIBUTED_ABANDONED_MS ? lock : null;
+  // Empty, truncated or unknown: a writer may still be creating it, until it is too old for that.
+  if (Date.now() - Number(lock.mtimeNs / 1_000_000n) < UNPROVEN_ABANDONED_MS) return null;
+  return Number.isSafeInteger(value?.pid) && holderPidMayBeAlive(value!.pid as number, holderIo) ? null : lock;
 }
 
 function newRecord(ownerScope: string, seams: IntegrationWriterLockSeams): { token: string; payload: string } {
@@ -299,10 +297,15 @@ async function removeAbandonedLock(
   }
 }
 
-function describeHolder(lockPath: string): string {
-  const lock = readLock(lockPath);
-  const pid = lock && parseLock(lock.text)?.pid;
-  return Number.isSafeInteger(pid) ? `process ${pid}` : "an unidentified process";
+/** The lock and any takeover claim beside it, for a person who has to clear them by hand. */
+function describeLockFiles(lockPath: string): string {
+  const files: string[] = [];
+  for (let path = lockPath; existsSync(path); path = `${path}.takeover`) {
+    const lock = readLock(path);
+    const pid = lock && parseLock(lock.text)?.pid;
+    files.push(`${path} (${Number.isSafeInteger(pid) ? `process ${pid}` : "unidentified process"})`);
+  }
+  return files.join(", ") || lockPath;
 }
 
 async function acquireLock(lockPath: string, ownerScope: string, seams: IntegrationWriterLockSeams): Promise<string> {
@@ -330,7 +333,7 @@ async function acquireLock(lockPath: string, ownerScope: string, seams: Integrat
     if (elapsedMs >= LOCK_DEADLINE_MS) {
       unreleasedTokens.add(record.token);
       // The typed error carries no path to the client. A person clearing a lock by hand needs one.
-      console.warn(`[integrations] ${lockPath} is still held by ${describeHolder(lockPath)}. If no opencodex or client process is writing, delete that file.`);
+console.warn(`[integrations] still locked: ${describeLockFiles(lockPath)}. If no opencodex or client process is writing, delete every file named here.`);
       throw new IntegrationWriterLockBusyError(lockPath);
     }
     const backoffMs = LOCK_DELAYS_MS[Math.min(delayIndex, LOCK_DELAYS_MS.length - 1)]!;

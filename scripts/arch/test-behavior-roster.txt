@@ -60763,14 +60763,18 @@
 # the files a mutation locks
 1	ZCode locks a relocated store even when its own config directory does not exist
 1	ZCode locks its config file too when an empty relocated store sends the write there
+1	ZCode locks the data root its settings name when the write happens
 1	ZCode writes an established store although its own config directory cannot be created
 1	`${clientId} takes its config lock for apply and disable`
 1	a client installed while its apply is validated is still written under the lock
+1	a config directory that could not be created once is not created later without the lock
 1	a directory another writer cleans up while this one waits is created again
 1	a directory that never stays reports busy instead of writing without the lock
 1	a guarded directory that changes while the lock is contended gets no lock file
 1	a read-only config directory keeps its answers: a no-op succeeds and a change is refused
 1	a refused first apply leaves no empty config directory
+1	an undo does not bring back a home that went away while it waited, for a client that requires one
+1	an undo into a removed home is still validated under the lock, as the confirmation saw it
 1	an undo locks the file it writes when the client now resolves another one
 1	an undo that brings back a removed client home does it under the lock
 1	two spellings of one ZCode config are one lock

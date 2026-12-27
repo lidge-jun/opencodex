@@ -973,11 +973,26 @@ function canHoldLock(io: IntegrationIO, directory: string): boolean {
   }
 }
 
+/**
+ * The paths a mutation would use right now. The planner and the undo read ZCode's data root again after every wait,
+ * so the locks have to follow the same answer. Every other client keeps the paths its input was frozen with.
+ */
+function currentPaths(frozen: FrozenIntegrationInput): ResolvedIntegrationPaths {
+  if (frozen.clientId !== "zcode") return frozen.resolvedPaths;
+  try {
+    return resolveIntegrationPaths(frozen.clientId, frozen.env, frozen.home, undefined, frozen.io);
+  } catch (error) {
+    // The mutation reports an unresolvable path itself, and writes nothing.
+    if (error instanceof ClientPathError) return frozen.resolvedPaths;
+    throw error;
+  }
+}
+
 /** Whether "path", taken from an ownership record or a journal row, is still a file this client may write. */
 function isDeclaredTarget(frozen: FrozenIntegrationInput, path: string): boolean {
   try {
     return declaredIntegrationTarget({
-      clientId: frozen.clientId, configPath: path, resolvedConfigPath: frozen.resolvedPaths.configPath,
+      clientId: frozen.clientId, configPath: path, resolvedConfigPath: currentPaths(frozen).configPath,
       env: frozen.env, home: frozen.home, io: frozen.io,
     }) !== null;
   } catch (error) {
@@ -998,11 +1013,12 @@ function isDeclaredTarget(frozen: FrozenIntegrationInput, path: string): boolean
  * are one lock, and a mutation that took both would wait for itself.
  */
 function lockFiles(frozen: FrozenIntegrationInput, journaledPath?: string): Map<string, string> {
-  const { configPath } = frozen.resolvedPaths;
+  const paths = currentPaths(frozen);
+  const { configPath } = paths;
   const declared = INTEGRATION_CLIENTS[frozen.clientId].currentStore;
   let storePath: string | undefined;
   try {
-    storePath = frozen.resolvedPaths.storePath ?? declared?.path(frozen.env, frozen.home, frozen.io);
+    storePath = paths.storePath ?? declared?.path(frozen.env, frozen.home, frozen.io);
   } catch (error) {
     // A store path that cannot be resolved names nothing to lock; target resolution reports it on its own.
     if (!(error instanceof ClientPathError)) throw error;
@@ -1103,44 +1119,50 @@ async function withClientLocksCreatingDirectory(
   options?: CoordinatedIntegrationOptions,
   journaledPath?: string,
 ): Promise<WriteOutcome> {
-  const { io, resolvedPaths: { configPath, detectDir } } = frozen;
-  const target = journaledPath ?? configPath;
-  const directory = dirname(target);
-  const installed = () => io.statKind(detectDir) === "dir";
+  const { io } = frozen;
+  const { restoreRequiresHome } = INTEGRATION_CLIENTS[frozen.clientId];
+  const target = () => journaledPath ?? currentPaths(frozen).configPath;
+  const installed = () => io.statKind(currentPaths(frozen).detectDir) === "dir";
   // Only an undo may bring back an absent client home, and only for a file this client may still write.
-  const needsDirectory = () => (journaledPath === undefined ? installed()
-    : isDeclaredTarget(frozen, target) && restoreStoreDirectoryRefusal(frozen, target, io) === null)
-    && io.statKind(directory) === "missing";
+  const mayCreate = () => journaledPath === undefined ? installed()
+    : (!restoreRequiresHome || installed())
+      && isDeclaredTarget(frozen, target()) && restoreStoreDirectoryRefusal(frozen, target(), io) === null;
+  const needsDirectory = () => mayCreate() && io.statKind(dirname(target())) === "missing";
   const created = new Set<string>();
   try {
     for (let attempt = 0; ; attempt += 1) {
       let lockedOptions = options;
-      let creatable = true;
       if (needsDirectory()) {
-        if (!installed() && options?.revalidate) {
-          // The confirmation described an absent home, so it is answered before the home exists. Under the lock an
-          // absent document is that same state; anything else is validated again.
-          const refused = await options.revalidate(frozen);
-          if (refused) return refused;
-          const { revalidate } = options;
-          lockedOptions = { ...options, revalidate: async bound => io.statKind(target) === "missing" ? null : revalidate(bound) };
+        const directory = dirname(target());
+        const { revalidate } = options ?? {};
+        if (!installed() && revalidate) {
+          // The confirmation described an absent home. This mutation creates it only to hold the lock, so the check
+          // made under the lock is still told that it is absent, for as long as the document is.
+          const { detectDir } = currentPaths(frozen);
+          const statKind: IntegrationIO["statKind"] = path => path === detectDir && io.statKind(target()) === "missing"
+            ? "missing" : io.statKind(path);
+          lockedOptions = { ...options, revalidate: bound => revalidate({ ...bound, io: { ...io, statKind } }) };
         }
         for (let path = directory; !existsSync(path) && dirname(path) !== path; path = dirname(path)) created.add(path);
         try {
           io.mkdirp(directory);
-        } catch {
-          // The write may go to a store elsewhere. One that does need this directory fails in its commit, which says why.
-          creatable = false;
+        } catch (error) {
+          // The write may go to a store elsewhere, so go on. One that does need this directory would be unlocked:
+          // it gets this same error from its commit, even when a later attempt could succeed.
+          frozen.io = { ...io, mkdirp: path => {
+            if (path === directory && io.statKind(path) === "missing") throw error;
+            io.mkdirp(path);
+          } };
         }
       }
       let startOver = false;
       const outcome = await withClientLocks(frozen, () => {
         // While this mutation waited, the client was installed, or another one removed the empty directory.
-        startOver = creatable && needsDirectory();
+        startOver = frozen.io === io && needsDirectory();
         return startOver ? refuse(frozen.clientId, "not_installed", "absent", "the config directory is missing") : operation();
       }, lockedOptions, journaledPath);
       if (!startOver) return outcome;
-      if (attempt >= MAX_DIRECTORY_RETRIES) throw new IntegrationWriterLockBusyError(`${target}.lock`);
+      if (attempt >= MAX_DIRECTORY_RETRIES) throw new IntegrationWriterLockBusyError(`${target()}.lock`);
     }
   } finally {
     for (const path of created) {
@@ -1227,17 +1249,15 @@ export async function restoreIntegrationCoordinated(
   if (!prepared.ok) return prepared.refusal;
   const frozen = prepared.value;
   const spec = INTEGRATION_CLIENTS[frozen.clientId];
-  // Nothing awaits between restoreGuard and the restore transaction.
-  const run = () => options?.restoreGuard?.(frozen)
+  const homeRefusal = () => spec.restoreRequiresHome && frozen.io.statKind(frozen.resolvedPaths.detectDir) !== "dir"
+    ? refuse(frozen.clientId, "unsafe", "unsafe",
+      `${frozen.resolvedPaths.detectDir} is missing; restore will not create the client home`)
+    : null;
+  // Nothing awaits between restoreGuard and the restore transaction. The home can go while the lock is awaited.
+  const run = () => options?.restoreGuard?.(frozen) ?? homeRefusal()
     ?? restoreIntegration({ ...frozen, opId: input.opId, confirmDrift: input.confirmDrift });
-  if (spec.restoreRequiresHome && frozen.io.statKind(frozen.resolvedPaths.detectDir) !== "dir") {
-    return refuse(
-      frozen.clientId,
-      "unsafe",
-      "unsafe",
-      `${frozen.resolvedPaths.detectDir} is missing; restore will not create the client home`,
-    );
-  }
+  const missingHome = homeRefusal();
+  if (missingHome) return missingHome;
   const journaledPath = frozen.store.findOperation(input.opId)?.configPath ?? frozen.resolvedPaths.configPath;
   return withClientLocksCreatingDirectory(frozen, run, options, journaledPath);
 }
