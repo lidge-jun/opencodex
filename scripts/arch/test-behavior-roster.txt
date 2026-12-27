@@ -26207,6 +26207,16 @@
 2	while rows keep arriving in the old files: %s, %s %d
 # a create that fails after it made the lock
 2	`${code} is not contention when the lock carries our token`
+# a crate that reads files outside its folder
+1	a crate that depends on one that is not imported is refused
+1	an import that brings such a line stops, too
+1	gets a note when the path is put together from parts
+1	is not refused for a comment, a generated file or a file of its own
+1	is refused for a folder it opens
+1	is refused for a path that its build script takes from the crate folder
+1	is refused for the other ways to name a file
+1	is refused when upstream does not have the file
+1	is refused while the file is not named
 # a credential hop is settled by whichever layer dispatches its replay
 1	a retry helper's report settles the booking instead of charging again
 1	an adapter that reserves for itself takes the booking over rather than adding to it
@@ -26421,6 +26431,16 @@
 2	a model id known only from live discovery is dropped (%d)
 3	the faster-model hint naming %s
 2	upstream reports %s
+# a patch that changes a file mode
+1	stays through an unrelated import, and goes once upstream has it
+# a patch that conflicts
+1	stops the import and leaves the index and the files alone
+# a patch that upstream does not have
+1	an added and a removed file are recognized once upstream has them
+1	stays when upstream made the same edit in a similar place
+# a patch that upstream has by now
+1	is removed when upstream took it with further changes
+1	is removed, and the ones after it stay
 # a pause committed while a refresh waits for its lock
 2	`${provider} refresh re-reads pause under the lock and never calls the IdP`
 # a permanent credential or billing failure
@@ -27140,6 +27160,15 @@
 1	openai-chat: an effort map keyed to grok-4.7 applies and the model line carries the lane id
 1	passthrough: a ladder declared only for grok-4.7 governs the Fast request
 1	passthrough: a ladder declared only for the lane id is not consulted
+# add, check, export and import without surprises
+1	a license text that the notices stop naming goes away
+1	a new file in a crate is part of the patch
+1	an edit becomes a patch that upstream can apply, and a later import keeps it
+1	export refuses a new file that .gitignore hides
+1	export refuses edits outside the imported files
+1	files whose line endings upstream's attributes change on export keep their bytes
+1	import refuses a commit that does not follow the recorded one
+1	the first import holds upstream's objects and what the crate needs
 # add-provider catalog presets (WP050a)
 1	NVIDIA classifies Free while its auth remains key-required
 1	a provider that already has a login row is not also listed as a preset
@@ -37863,6 +37892,19 @@
 1	none keeps Thinking off when the Thinking-off row has no rung
 1	ranks an exact axis match ahead of missing and extra axes
 1	scores distinct family axes without a members-by-axes cross-product
+# family.lock
+1	is read back as written, and refuses what is not a plain record
+# family:check
+1	a changed file mode fails
+1	a checkout with other line endings passes
+1	a file and its recorded ID that change together fail against upstream
+1	a lock that the scripts did not write fails
+1	a patch older than the last stable release fails
+1	an added, removed or edited file fails
+1	an edited patch fails
+1	an unknown last release is a note, and a failure before a release
+1	one changed byte in a crate fails
+1	what the scripts make from upstream files is compared with upstream, too
 # fanout process ownership
 1	an elapsed deadline does not spawn a process
 1	escalates and waits for a child that ignores TERM
@@ -38179,6 +38221,8 @@
 1	면제: --update는 면제 경로에 캡을 만들지 않고 기존 캡을 올리지도 않는다
 1	분류: generated로 분류된 파일만 생성기 배너를 가진다
 1	분류: 세 목록은 서로소이고 합집합이 면제 목록이다
+# file-size ratchet: native/goat2
+1	unchanged upstream crates have no limit and the ocx crates keep theirs
 # file-size ratchet: repository
 1	저장소 스캔: 커밋된 기준선 대비 offender가 없다
 # file-size ratchet: scan filter
@@ -49670,6 +49714,15 @@
 1	a record written before this field existed reads as CLI-owned, not unowned-and-free
 1	a validated claim is returned as-is so a newer writer's fields survive a preserve
 1	the revision must be a non-negative integer, and absent still parses
+# partial copies
+1	a copy of a crate that is imported fails
+1	a copy that other crates can reach fails
+1	a copy without the header on line 1 fails
+1	a file that names goat2 without the header fails unless it is listed
+1	a marked, private and listed copy passes
+1	a private module that passes a copy on counts, too
+1	code of an imported crate fails without the header, wherever it is
+1	the list and the headers have to agree
 # partialUsageFromEventState
 1	carries prior context usage on failure when the current turn had no checkpoint
 1	does not report seeded carry when a fresh turn failed before any token signal
@@ -49795,6 +49848,8 @@
 1	buildRequest uses original auth when no override
 1	selectForwardHeaders applies override after forwarding
 1	selectForwardHeaders works without override (backward compat)
+# patches
+1	a home directory is a finding in a Rust source and in a patch
 # path binding
 1	normalizes lexical segments without following the recorded path
 1	uses case-insensitive identity only on Windows
@@ -60496,6 +60551,9 @@
 1	every transient-retry send takes its attempts from that resolver
 1	no dispatch or exhaustion check is left on the fixed constant
 1	the ladder is resolved from the provider row, not a constant
+# the Rust reader
+1	keeps strings and leaves comments out
+1	reads module declarations at the top level only
 # the Rust sources in the npm package
 1	a missing dependency or declared target is noticed
 2	manifest + " compiles from the packed files"
@@ -60578,6 +60636,10 @@
 1	still fails a requested native job that reports skipped
 1	swaps the full shards for test changed only on a fast-lane pull request
 1	treats an unselected native job as not-requested and stays green over skips
+# the allowance for upstream test data
+1	every value allowed in this repository is still there
+1	needs the path and the value
+1	the file holds hashes for paths in native/goat2 and nothing else
 # the ambiguous override
 1	a grant of two is spent exactly twice
 1	one logical request buys one replacement, whichever stage asks first
@@ -61057,6 +61119,7 @@
 1	keep macOS off pull requests and leave desktop-shell on the native filter
 # the native/goat2 family
 1	a change anywhere in it selects every member and the crates that depend on it
+1	a change of the real family checks its crates and each ocx crate that is built with it
 1	a dependency declared in the workspace manifest selects the members
 1	each member is checked, and the workspace manifest is not a crate
 1	its absence is not an error
@@ -61353,6 +61416,9 @@
 1	an entry saved by another process is kept
 1	holds no URL and only the ids that need decoding, and is written once per change
 1	ids and providers are bounded, and odd provider names are plain keys
+# the scan of a checkout
+1	a home directory in a Rust source or a patch fails it
+1	passes with the known values, and one new made-up value fails it
 # the scanner reads or refuses each request shape
 9	%s
 4	%s is not a tracked write
@@ -61544,7 +61610,9 @@
 # the wire encoder receives the image on field #10
 1	a user image produces an ImageData submessage in the request frame
 # the workflow
+1	a changed lock is compared with the upstream repository itself
 1	a pull request is compared with its base and a manual run takes every crate
+1	each run compares native/goat2 with its lock before anything can be skipped
 1	ocx-acp gets Bun and ocx-core-wasm gets both WebAssembly builds
 1	pull requests run Linux only
 1	starts on every pull request, never on a push, and reads only the repository
@@ -61565,6 +61633,7 @@
 1	non-toggle models on the same provider keep the reasoning_effort wire
 1	opencode-go registry routes mimo/glm5 through the toggle with a five-step picker ladder
 # this repository
+1	native/goat2 passes the check
 1	the scan finds every import that Bun's parser finds in reachable production code
 # thought-signature validator-bypass fallback (#2693)
 1	Vertex-prefixed Gemini turns still receive the sentinel end to end
