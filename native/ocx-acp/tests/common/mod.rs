@@ -37,6 +37,15 @@ pub fn fake_agy_fixture_path() -> PathBuf {
 }
 
 pub fn resolve_bun_binary() -> PathBuf {
+    // resolve_program leaves a bare name to the operating system on Windows, where the file is bun.exe.
+    #[cfg(windows)]
+    if let Some(found) = std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join("bun.exe"))
+            .find(|candidate| candidate.is_absolute() && candidate.is_file())
+    }) {
+        return found;
+    }
     if let Ok(resolved) =
         ocx_acp::resolve_program(Path::new("bun"), std::env::var_os("PATH").as_deref(), None)
         && resolved.is_absolute()
