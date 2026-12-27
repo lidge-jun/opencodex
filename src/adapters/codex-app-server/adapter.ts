@@ -239,19 +239,21 @@ export function createCodexAppServerAdapter(
     const readOutput = createTurnOutput();
     // Output waits for the turn/start result, so a rejection is always the first thing reported.
     let accepted = false;
-    let earlyTerminal: { id: string; event: AdapterEvent } | undefined;
+    const earlyTerminals = new Map<string, AdapterEvent>();
     let sawOutput = false;
     const heldOutput: AdapterEvent[] = [];
     let heldCodeUnits = 0;
+    const canHold = (event: AdapterEvent, id = ""): boolean => {
+      heldCodeUnits += id.length + retainedEventCodeUnits(event);
+      if (earlyTerminals.size + heldOutput.length < MAX_HELD_OUTPUT_EVENTS && heldCodeUnits <= MAX_HELD_OUTPUT_CODE_UNITS) {
+        return true;
+      }
+      finish({ event: codexAppServerFailure("codex_app_server_protocol", "too much output before the turn was accepted") });
+      return false;
+    };
     const emitOutput = (event: AdapterEvent): void => {
       if (!accepted) {
-        if (settled) return;
-        heldCodeUnits += retainedEventCodeUnits(event);
-        if (heldOutput.length >= MAX_HELD_OUTPUT_EVENTS || heldCodeUnits > MAX_HELD_OUTPUT_CODE_UNITS) {
-          heldOutput.length = 0;
-          finish({ event: codexAppServerFailure("codex_app_server_protocol", "too much output before the turn was accepted") });
-          return;
-        }
+        if (settled || !canHold(event)) return;
         heldOutput.push(event);
         return;
       }
@@ -308,6 +310,17 @@ export function createCodexAppServerAdapter(
 
     const unsubscribeNotify = client.onNotification((method, params) => {
       if (settled || !threadId || !turnStarted) return;
+      // Until turn/start identifies the isolated turn, no terminal notification is authoritative.
+      // Keep the first terminal per candidate so a later foreign completion cannot erase it.
+      if (tools && !accepted && !cancelling && (method === "turn/completed" || method === "error")) {
+        if (!isRecord(params) || params.threadId !== threadId) return;
+        const id = method === "turn/completed" && isRecord(params.turn) ? params.turn.id : params.turnId;
+        if (typeof id !== "string" || !id.trim() || earlyTerminals.has(id)) return;
+        const event = readOutput(method, params, threadId, id);
+        if (event?.type !== "error" && event?.type !== "done") return;
+        if (canHold(event, id)) earlyTerminals.set(id, event);
+        return;
+      }
       if (!turnId && isRecord(params) && params.threadId === threadId) {
         if (typeof params.turnId === "string" && params.turnId) {
           turnId = params.turnId;
@@ -322,13 +335,6 @@ export function createCodexAppServerAdapter(
       const event = readOutput(method, params, threadId, turnId);
       if (!event) return;
       if (event.type === "done" || event.type === "error") {
-        // An isolated thread requires the authoritative turn/start result. A completion
-        // alone cannot establish which turn may receive later tool results.
-        if (tools && !accepted && !cancelling && isRecord(params)) {
-          const id = isRecord(params.turn) ? params.turn.id : params.turnId;
-          if (typeof id === "string" && id.trim()) earlyTerminal = { id, event };
-          return;
-        }
         if (isRecord(params)) acceptTurn({ turn: params.turn });
         finish(cancelling ? {} : { event });
       } else if (!cancelling) {
@@ -454,8 +460,10 @@ export function createCodexAppServerAdapter(
             onResult: result => {
               acceptTurn(result);
               if (!tools || !accepted || settled || cancelling || !threadId || !turnId) return;
-              if (earlyTerminal?.id === turnId) {
-                finish({ event: earlyTerminal.event });
+              const terminal = earlyTerminals.get(turnId);
+              earlyTerminals.clear();
+              if (terminal) {
+                finish({ event: terminal });
                 return;
               }
               // Transfer the listeners synchronously, before the next line in this stdout chunk.

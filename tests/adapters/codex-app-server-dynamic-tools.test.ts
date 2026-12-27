@@ -429,8 +429,11 @@ describe("codex-app-server dynamic tools", () => {
     expect(ids).toHaveLength(1);
     child.send(terminal());
     expect(await child.run(request(lifetime, ids))).toEqual([{ type: "done" }]);
-    const valid = peer([], true, [terminal()]);
-    expect(await valid.run()).toEqual([{ type: "done" }]);
+    for (const batch of [[terminal()], [terminal(), ...early], [...early, terminal()]]) {
+      expect(await peer([], true, batch).run()).toEqual([{ type: "done" }]);
+    }
+    expect(await peer([], true, [terminal("failed"), ...early]).run())
+      .toMatchObject([{ type: "error", code: "codex_app_server_protocol" }]);
   });
 
   test("retains text and reasoning across delivery and parking through promotion and terminal", async () => {
