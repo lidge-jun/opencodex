@@ -395,6 +395,10 @@ shared route.
 
 In Orca's usage menu select the **local** computer. Following a remote workspace
 shows that host's own usage, even when the local proxy switch is on.
+Orca and the dashboard refresh at different times. Refresh Codex usage in Orca
+before comparing the same quota window. If Orca was open during an OpenCodex
+update, finish any active work, quit Orca and use **Launch Orca** again to
+load the updated helper.
 
 - **On** routes Orca's built-in Codex chats through OpenCodex. The default account's
   usage panel shows fresh capacity-weighted GPT usage for matching weekly or five-hour

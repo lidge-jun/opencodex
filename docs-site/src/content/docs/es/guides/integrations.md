@@ -238,6 +238,8 @@ En Windows x64, si ejecutas OpenCodex desde npm o el código fuente, abre **Ruta
 
 Si el panel no puede leer la configuración, pulsa **Reintentar** en la tarjeta o en la pestaña. Así vuelves a consultarla sin modificarla ni abrir Orca.
 
+Orca y el panel actualizan el uso en momentos distintos. Actualiza el uso de Codex en Orca antes de comparar el mismo intervalo. Si Orca estaba abierto durante una actualización de OpenCodex, termina el trabajo pendiente, cierra Orca por completo y pulsa **Abrir Orca** para usar el nuevo ejecutable.
+
 Al pulsar **Abrir Orca**, OpenCodex usa su propio Bun para crear un ejecutable privado en `<OPENCODEX_HOME>/orca-launcher/`. Reserva unos 350 MB de espacio libre durante la sustitución. La versión de OpenCodex distribuida como ejecutable independiente comparte la ruta de Codex.
 
 Elige el equipo local en el menú de uso. Los equipos remotos muestran su propio uso.
