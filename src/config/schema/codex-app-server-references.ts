@@ -18,7 +18,7 @@ import {
 export const CODEX_APP_SERVER_PROVIDER_ID = "codex-app-server";
 export const CODEX_APP_SERVER_ADAPTER = "codex-app-server";
 export const CODEX_APP_SERVER_SIGN_IN =
-  "Codex (App Server) uses isolated named CODEX_HOME profiles managed via /api/codex-app-server/accounts (`CODEX_HOME=<profile> codex login`). OpenCodex stores no API key for it.";
+  "Codex (App Server) uses isolated named CODEX_HOME profiles managed with `ocx account codex-app-server`. OpenCodex stores no API key for it.";
 
 const LABEL = "Codex (App Server)";
 const CREDENTIAL_MESSAGE =

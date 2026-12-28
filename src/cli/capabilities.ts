@@ -10,6 +10,7 @@ import { ACCOUNT_PROFILE_CAPABILITIES } from "./capabilities-account-profiles";
 import { SETTINGS_CAPABILITIES } from "./capabilities-settings";
 import { PROVIDER_MODEL_CAPABILITIES } from "./capabilities-provider-models";
 import { ACCOUNT_CAPABILITIES } from "./capabilities-accounts";
+import { PROVIDER_ACCOUNT_CAPABILITIES } from "./capabilities-provider-accounts";
 import { AGENT_ROUTING_CAPABILITIES } from "./capabilities-agents-routing";
 import { INTEGRATION_CAPABILITIES } from "./capabilities-integrations";
 import { OBSERVE_SYSTEM_CAPABILITIES } from "./capabilities-observe-system";
@@ -26,6 +27,7 @@ export const CAPABILITIES: readonly Capability[] = [
   ...SETTINGS_CAPABILITIES,
   ...PROVIDER_MODEL_CAPABILITIES,
   ...ACCOUNT_CAPABILITIES,
+  ...PROVIDER_ACCOUNT_CAPABILITIES,
   ...AGENT_ROUTING_CAPABILITIES,
   ...INTEGRATION_CAPABILITIES,
   ...OBSERVE_SYSTEM_CAPABILITIES,

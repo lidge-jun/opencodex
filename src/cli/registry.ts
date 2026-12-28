@@ -404,7 +404,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   },
   {
     name: "account",
-    usage: "ocx account <list|history|low-quota-events|quota|diagnostics|failover|current|use|clear|refresh|auto-switch|alias|preserve-signed-in|priority|pause|resume|pause-exhausted|reset-affinity|routes|pool|credits|use-remaining|quota-activation|login|reauth|code|cancel|remove|clear-cooldown|probe|add-key|import|import-orca|agy|reset-credits|grok-reset-coupons|anthropic-reset-grants|main> ...",
+    usage: "ocx account <list|history|low-quota-events|quota|diagnostics|failover|current|use|clear|refresh|auto-switch|alias|preserve-signed-in|priority|pause|resume|pause-exhausted|reset-affinity|routes|pool|credits|use-remaining|quota-activation|login|reauth|code|cancel|remove|clear-cooldown|probe|add-key|import|import-orca|agy|codex-app-server|grok-acp|grok-legacy-oauth|claude-cli|vibe-acp|reset-credits|grok-reset-coupons|anthropic-reset-grants|main> ...",
     summary: "List and switch provider accounts and API-key pools (GUI parity).",
     details: [
       "list [provider]     Codex account pool, OAuth accounts and API keys (identifiers shown masked as the API returns them).",
@@ -414,6 +414,8 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
       "failover openai [0-20]  Read or set the transient-failure threshold of the running proxy.",
       "auto-switch <provider> <status|on|off|threshold N>  Read or set the pool threshold.",
       "agy [status|list]   Antigravity CLI accounts: quota, strategy, accounts in use and cooldowns.",
+      "codex-app-server|grok-acp|claude-cli|vibe-acp [list]  Accounts of the CLI-backed providers on the proxy host: add, use, label, remove, quota and pool settings.",
+      "grok-legacy-oauth [status]  Device sign-in, accounts and billing credits of xAI Grok (Legacy OAuth).",
       "current <provider>  Show the active account or key.",
       "use <provider> <id> Switch the active credential; 'main' selects the Codex App login.",
       "refresh <provider>  Force-refresh Codex or provider quota reports.",

@@ -5,6 +5,7 @@
  *   with D18 optional display labels and observed `account/read` email/planType metadata.
  * - `POST /api/codex-app-server/accounts` — create, select (`use`), label (D18), or remove
  *   isolated named profiles while strictly enforcing the D8 SIWC no-account-rotation guard.
+ *   `add` also answers `created` with the sign-in command for the new profile.
  * - `GET  /api/codex-app-server/quota`    — 0-turn `account/read` + `account/rateLimits/read`
  *   probe for a single explicitly selected profile, persisting real email/planType metadata.
  */
@@ -33,6 +34,7 @@ import {
 } from "../../adapters/codex-app-server/index";
 import { ProfileLabelError, normalizeOptionalProfileLabel } from "../../adapters/acp-core/index";
 import { getConfigDir } from "../../config/paths";
+import { commandWithEnv } from "../../lib/env-command";
 import { desktopGuiOrigin, hasDesktopForwardingHeaders } from "../../lib/desktop-gui-origin";
 import { emailMaskingEnabled, projectEmail } from "../../lib/privacy";
 import { jsonResponse } from "../auth-cors";
@@ -185,6 +187,7 @@ export async function handleCodexAppServerAccounts(
   }
 
   if (action === "add") {
+    let codexHome: string;
     try {
       if ("label" in rec && rec.label !== undefined) {
         // Validate D18 label before creating the profile directory so invalid input leaves no orphan.
@@ -194,7 +197,7 @@ export async function handleCodexAppServerAccounts(
       if (existing.some(p => p.name === name)) {
         return jsonResponse({ error: "profile_exists" }, 409);
       }
-      await ensureCodexAppServerProfile(name, { configDir, profilesRoot });
+      ({ codexHome } = await ensureCodexAppServerProfile(name, { configDir, profilesRoot }));
       if ("label" in rec && rec.label !== undefined) {
         setCodexAppServerProfileLabel(name, rec.label, { configDir, profilesRoot });
       }
@@ -204,7 +207,10 @@ export async function handleCodexAppServerAccounts(
       }
       return jsonResponse({ error: "profile_create_failed" }, 400);
     }
-    return jsonResponse(projectProfileList(ctx, configDir, profilesRoot, binaryAvailable), 201);
+    return jsonResponse({
+      created: { name, signInCommand: commandWithEnv("CODEX_HOME", codexHome, "codex login") },
+      ...projectProfileList(ctx, configDir, profilesRoot, binaryAvailable),
+    }, 201);
   }
 
   if (action === "use") {
