@@ -50,6 +50,17 @@
     ]
   },
   {
+    "path": "dashboard-version-mismatch.md",
+    "tier": 5,
+    "title": "Dashboard Version Mismatch",
+    "scope": "Comparison of the loaded dashboard with the running server, the management write guard, and automatic reloads.",
+    "documents": [
+      "gui/",
+      "src/protocols/",
+      "src/server/"
+    ]
+  },
+  {
     "path": "dashboard-and-usage.md",
     "tier": 5,
     "title": "Dashboard Surfaces And Usage",
