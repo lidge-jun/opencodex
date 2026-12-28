@@ -1,3 +1,4 @@
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
 import { ensureManagementClaudeIntercept, interceptStartRefusal } from "./claude-intercept-routes";
 /**
  * Claude Desktop picker mode over the management API, and the transition helpers every Desktop
@@ -77,6 +78,8 @@ export async function handleClaudeDesktopPickerRoutes(ctx: ManagementContext): P
     }
     const body = parsePickerBody(raw);
     if (typeof body === "string") return jsonResponse({ error: body }, 400);
+    // Without persist, turning the picker off is local cleanup and does not need the file.
+    if (body.persist) assertPersistedConfigNotNewer();
     if (body.enabled) {
       const refusal = interceptStartRefusal(ctx);
       if (refusal) return refusal;

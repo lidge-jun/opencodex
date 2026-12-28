@@ -564,6 +564,7 @@ if (options.mode === "retry") {
       ...(options.finishStopBeforeRollback ? { retainedStop: after.clientStopRequested === false } : {}), sync, admission });
     process.exit(0);
   }
+  if (options.newerFile) writeFileSync(join(home, "config.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(home, "config.json"), "utf8")), openaiProviderTierVersion: 3 }));
   if (options.lateFileSync) {
     const { clientSyncRuntimeGuard } = await import("../../src/client/sync-runtime");
     const { withConfigMutationLockSync } = await import("../../src/config");

@@ -8,11 +8,13 @@
  * restore discipline used by PATCH /api/protocols/settings — a refused or failed write never
  * leaves the live config serving a state the file does not hold.
  */
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { activateAdvisor } from "../../lib/advisor-activation";
 import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBodyOr } from "./body";
 import type { ManagementContext } from "./context";
-import { getConfigDir, withConfigDirHardeningSettled } from "../../config/paths";
+import { ConfigNewerVersionError } from "../../config/newer-version";
+import { getConfigDir, getConfigPath, withConfigDirHardeningSettled } from "../../config/paths";
 import { readConfigDiagnostics } from "../../config/diagnostics";
 import { adoptPersistedAdvisor, armDetachedConfigBaseline } from "../../config/live-reconcile";
 import {
@@ -282,6 +284,7 @@ async function putAdvisorSettings(ctx: ManagementContext): Promise<Response> {
   try {
     return await withConfigDirHardeningSettled(getConfigDir(), () => {
       const disk = ctx.deps.saveConfigPreservingClaudeCode ? undefined : readConfigDiagnostics();
+      if (disk?.newerVersion) throw new ConfigNewerVersionError(disk.newerVersion, getConfigPath());
       if (disk?.source === "fallback" || disk?.error) throw new Error("config_unavailable");
       const candidate = disk?.source === "file" ? disk.config : config;
       // This fresh authority owns no live socket. Arm the same object passed to the
@@ -303,7 +306,7 @@ async function putAdvisorSettings(ctx: ManagementContext): Promise<Response> {
       return jsonResponse(advisorInfo(config, mcpSync), 200, req, config);
     });
   } catch (error) {
-    if (published) throw error;
+    if (published || isConfigWriteRefusal(error)) throw error;
     return isConfigLockContention(error)
       ? jsonResponse({ error: { code: "config_busy", message: "Another process is saving the configuration. Try again in a moment." } }, 409, req, config)
       : jsonResponse({ error: { code: "write_failed", message: "The configuration could not be saved." } }, 500, req, config);

@@ -13,6 +13,8 @@ import {
 } from "../config";
 import { atomicWriteFileNoFollowUnclaimed } from "../config/atomic-write";
 import { readConfigFileSnapshot } from "../config/diagnostics";
+import { readableNewerConfig } from "../config/newer-config-view";
+import { readOnlyViewOfNewerConfigAllowed } from "../config/newer-version";
 import type { OcxClientConnectionConfig } from "../types";
 import { inspectRemoteDesktopStore, readDesktopDisconnectReceipt } from "../claude/desktop-remote-store";
 import { withClientLifecycleSync, type ClientLifecycleLockDeps } from "./lifecycle-lock";
@@ -115,7 +117,11 @@ export function readClientConnectionStateWithEvidence(): ClientConnectionState {
   return classifyClientConnection(parsed as Record<string, unknown>, snapshot.diagnostics);
 }
 
-export function readClientConnectionState(): ClientConnectionState {
+/**
+ * `forTeardown` also reads the link out of a file from a later build, as the commands that take OpenCodex
+ * down do. Any other caller gets "invalid" there, because it could change files and then fail to save.
+ */
+export function readClientConnectionState({ forTeardown = false }: { forTeardown?: boolean } = {}): ClientConnectionState {
   const raw = rawTopLevelConfig();
   const diagnostics = readConfigDiagnostics({ passive: true });
   if (!raw) {
@@ -123,7 +129,9 @@ export function readClientConnectionState(): ClientConnectionState {
       ? { kind: "disconnected" }
       : { kind: "invalid", reason: "config.json is missing or unreadable" };
   }
-  return classifyClientConnection(raw, diagnostics);
+  const newer = diagnostics.newerVersion && (forTeardown || readOnlyViewOfNewerConfigAllowed())
+    ? readableNewerConfig(raw, diagnostics.newerVersion) : null;
+  return classifyClientConnection(raw, newer ? { config: newer } : diagnostics);
 }
 
 /** The client verdict for one saved top-level object and the diagnostics of the same bytes. */

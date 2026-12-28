@@ -110,3 +110,102 @@ test("tierModels still replaces every tier, whatever the disk holds", async () =
   expect((await put({ tierModels: { opus: "a/new" } })).status).toBe(200);
   expect(onDisk().claudeCode?.tierModels).toEqual({ opus: "a/new" });
 });
+
+test("a tier that only a later build knows survives every edit except an explicit reset", async () => {
+  start({ opus: "a/old", mythos: "a/later" });
+  expect((await put({ tierModelEdits: { sonnet: "a/new" } })).status).toBe(200);
+  expect(onDisk().claudeCode?.tierModels).toEqual({ opus: "a/old", sonnet: "a/new", mythos: "a/later" });
+  // One that is only on disk is kept as well, and so is the whole block around it.
+  editDisk({ opus: "a/old", mythos: "a/later", epic: "a/disk" });
+  expect((await put({ tierModelEdits: { opus: null } })).status).toBe(200);
+  expect(onDisk().claudeCode?.tierModels).toEqual({ mythos: "a/later", epic: "a/disk" });
+  // The dashboard sends the tiers it knows with every change.
+  expect((await put({ tierModels: { haiku: "a/dashboard" }, autoContext: false })).status).toBe(200);
+  expect(onDisk().claudeCode?.tierModels).toEqual({ haiku: "a/dashboard", mythos: "a/later", epic: "a/disk" });
+  expect((await put({ tierModels: null })).status).toBe(200);
+  expect(onDisk().claudeCode).not.toHaveProperty("tierModels");
+});
+
+test("a tier edit refused for a newer config file changes neither the file nor the running server", async () => {
+  start({ opus: "a/old", mythos: "a/later" });
+  writeFileSync(getConfigPath(), JSON.stringify({ ...onDisk(), openaiProviderTierVersion: 3 }));
+  const bytes = readFileSync(getConfigPath(), "utf8");
+  const response = await put({ tierModelEdits: { opus: "a/new", sonnet: "a/new" } });
+  expect([response.status, ((await response.json()) as { code?: string }).code]).toEqual([409, "CONFIG_NEWER_VERSION"]);
+  expect(readFileSync(getConfigPath(), "utf8")).toBe(bytes);
+  expect(await served()).toEqual({ opus: "a/old", mythos: "a/later" });
+});
+
+test("a tier edit keeps unknown fields beside it and stays out of a refused later request", async () => {
+  start({ opus: "a/old" });
+  const config = onDisk() as Record<string, any>;
+  config.claudeCode.desktopProfile = { version: 1, assignments: {}, defaults: {}, futureField: { nested: true } };
+  config.privacy = { maskEmails: false, futureField: 1 };
+  writeFileSync(getConfigPath(), JSON.stringify(config));
+  expect((await put({ tierModelEdits: { opus: "a/new" } })).status).toBe(200);
+  const saved = onDisk() as Record<string, any>;
+  expect(saved.claudeCode).toMatchObject({ tierModels: { opus: "a/new" }, desktopProfile: { futureField: { nested: true } } });
+  expect(saved.privacy).toEqual(config.privacy);
+  // The saved tier is the state a refused request goes back to.
+  writeFileSync(getConfigPath(), JSON.stringify({ ...saved, openaiProviderTierVersion: 3 }));
+  expect((await put({ tierModelEdits: { opus: "a/refused" } })).status).toBe(409);
+  expect(await served()).toEqual({ opus: "a/new" });
+});
+
+test("what a later build changes in the file while the server runs survives a Claude settings save", async () => {
+  start({ opus: "a/old", mythos: "a/v1" });
+  const edit = (change: (claudeCode: Record<string, any>) => void) => {
+    const config = onDisk() as Record<string, any>;
+    change(config.claudeCode);
+    writeFileSync(getConfigPath(), JSON.stringify(config));
+  };
+  edit(block => { block.tierModels = { opus: "a/old", mythos: "a/v2", epic: "a/added" }; block.futureField = { nested: 1 }; });
+  expect((await put({ autoContext: false })).status).toBe(200);
+  expect(onDisk().claudeCode).toMatchObject({ autoContext: false, tierModels: { opus: "a/old", mythos: "a/v2", epic: "a/added" }, futureField: { nested: 1 } });
+  edit(block => { block.tierModels.saga = "a/added"; block.futureField = { nested: 2 }; });
+  expect((await put({ tierModels: { haiku: "a/new" } })).status).toBe(200);
+  expect(onDisk().claudeCode).toMatchObject({ futureField: { nested: 2 } });
+  expect(onDisk().claudeCode?.tierModels).toEqual({ haiku: "a/new", mythos: "a/v2", epic: "a/added", saga: "a/added" });
+  // One the later build removed stays removed, and an explicit reset clears them all.
+  edit(block => { delete block.tierModels.saga; delete block.futureField; });
+  expect((await put({ autoContext: true })).status).toBe(200);
+  expect(onDisk().claudeCode).not.toHaveProperty("futureField");
+  expect(onDisk().claudeCode?.tierModels).toEqual({ haiku: "a/new", mythos: "a/v2", epic: "a/added" });
+  edit(block => { block.tierModels.saga = "a/added"; });
+  expect((await put({ tierModels: null })).status).toBe(200);
+  expect(onDisk().claudeCode).not.toHaveProperty("tierModels");
+});
+
+test("clearing the last known tier keeps a later build's tier that is only on disk", async () => {
+  start({ opus: "a/old" });
+  editDisk({ opus: "a/old", mythos: "a/later" });
+  expect((await put({ tierModels: { opus: "", sonnet: "", haiku: "", fable: "" } })).status).toBe(200);
+  expect(onDisk().claudeCode?.tierModels).toEqual({ mythos: "a/later" });
+  expect(await served()).toEqual({ mythos: "a/later" });
+});
+
+test.each([[{}], [{ autoContext: false }]])("tierModels: null clears tiers the server never held, with %o", async extra => {
+  start();
+  editDisk({ opus: "a/x", mythos: "a/later" });
+  expect((await put({ tierModels: null, ...extra })).status).toBe(200);
+  expect(onDisk().claudeCode).not.toHaveProperty("tierModels");
+  expect(await served()).toEqual({});
+});
+
+test("a tier edit drops a known tier that is not a string on disk", async () => {
+  start({ opus: "a/old" });
+  editDisk({ opus: 42 as unknown as string, mythos: "a/later" });
+  expect((await put({ tierModelEdits: { sonnet: "a/s" } })).status).toBe(200);
+  expect(onDisk().claudeCode?.tierModels).toEqual({ sonnet: "a/s", mythos: "a/later" });
+  expect(await served()).toEqual({ sonnet: "a/s", mythos: "a/later" });
+});
+
+test("later fields do not return after the whole block was removed from the file", async () => {
+  start({ opus: "a/old", mythos: "a/later" });
+  const config = onDisk() as Record<string, unknown>;
+  delete config.claudeCode;
+  writeFileSync(getConfigPath(), JSON.stringify(config));
+  expect((await put({ autoContext: false })).status).toBe(200);
+  expect(onDisk().claudeCode).toMatchObject({ autoContext: false, tierModels: { opus: "a/old" } });
+  expect(onDisk().claudeCode?.tierModels).not.toHaveProperty("mythos");
+});
