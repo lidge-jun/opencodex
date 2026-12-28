@@ -1,3 +1,6 @@
+import { describeDifference, judge, type JudgedDifference, type LedgerInput } from "../compare/judge";
+import { bothSecrets, maskSecrets, withheld } from "../compare/secrets";
+import { normalizeTrace, secretsOf } from "./trace-view";
 import type {
   ComparisonResult,
   ScenarioId,
@@ -5,53 +8,14 @@ import type {
   SseEvent,
   TerminalTuple,
   TurnTrace,
-  UpstreamDispatchRecord,
 } from "./types";
-import { preOutputFailureClass, validateR09Invariants, withR09RetryAdviceNormalized } from "./wave2-cooldown";
-import { normalizeDashboardProbe, validateR10Invariants } from "./wave2-dashboard";
+import { validateR09Invariants } from "./wave2-cooldown";
+import { validateR10Invariants } from "./wave2-dashboard";
 
 export const MAX_R04_ABORT_PROPAGATION_MS = 2_000;
 
-const VOLATILE_RESPONSE_HEADERS = new Set([
-  "date",
-  "x-opencodex-request-id",
-  "x-opencodex-served-by",
-  "x-request-id",
-  "content-length",
-  "transfer-encoding",
-  "connection",
-  "keep-alive",
-]);
-
-const VOLATILE_UPSTREAM_REQUEST_HEADERS = new Set([
-  "host",
-  "content-length",
-  "user-agent",
-  "connection",
-  "accept-encoding",
-  "x-request-id",
-  "transfer-encoding",
-  "keep-alive",
-]);
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-/**
- * Normalize ONLY explicitly documented nondeterminism:
- * - loopback ephemeral ports (`127.0.0.1:<port>`)
- * - temp paths (`/tmp/...`, `/var/folders/...`)
- * - ISO timestamps
- */
-export function normalizeVolatileText(text: string): string {
-  return text
-    .replace(/\b(?:127\.0\.0\.1|localhost):\d+/g, (m) =>
-      m.startsWith("localhost:") ? "localhost:<port>" : "127.0.0.1:<port>",
-    )
-    .replace(/\[::1\]:\d+/g, "[::1]:<port>")
-    .replace(/\/(?:private\/)?(?:tmp|var\/folders)\/[^\s"'`]+/g, "<tmp-path>")
-    .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g, "<iso-ts>");
 }
 
 export function normalizeMediaType(contentType: string | null): string | null {
@@ -60,112 +24,21 @@ export function normalizeMediaType(contentType: string | null): string | null {
   return (semi >= 0 ? contentType.slice(0, semi) : contentType).trim().toLowerCase();
 }
 
-export function normalizeResponseHeaders(headers: Record<string, string>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const key of Object.keys(headers).sort()) {
-    const lower = key.toLowerCase();
-    if (VOLATILE_RESPONSE_HEADERS.has(lower)) continue;
-    const raw = headers[key]!;
-    out[lower] = lower === "content-type" ? (normalizeMediaType(raw) ?? raw) : normalizeVolatileText(raw);
-  }
-  return out;
-}
-
-function normalizeUpstreamRequestHeaders(
-  headers: Record<string, string | string[] | undefined>,
-  reqIdSlots?: Map<string, string>,
-): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const key of Object.keys(headers).sort()) {
-    const lower = key.toLowerCase();
-    if (VOLATILE_UPSTREAM_REQUEST_HEADERS.has(lower)) continue;
-    const rawVal = headers[key];
-    if (rawVal === undefined) continue;
-    const joined = Array.isArray(rawVal) ? rawVal.join(", ") : rawVal;
-    const normalized = normalizeVolatileText(joined);
-    out[lower] = reqIdSlots?.get(normalized) ?? normalized;
-  }
-  return out;
-}
-
-const ISO_TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
-
-function isValidTimestampValue(value: unknown): boolean {
-  if (typeof value === "number") {
-    return Number.isFinite(value) && value > 0;
-  }
-  if (typeof value === "string") {
-    return ISO_TS_RE.test(value) && !Number.isNaN(Date.parse(value));
-  }
-  return false;
-}
-
-function normalizeJsonValue(value: unknown, reqIdSlots?: Map<string, string>): unknown {
-  if (value === null || value === undefined) return value;
-  if (typeof value === "string") {
-    if (reqIdSlots?.has(value)) return reqIdSlots.get(value)!;
-    return normalizeVolatileText(value);
-  }
-  if (typeof value === "number" || typeof value === "boolean") return value;
-  if (Array.isArray(value)) return value.map((item) => normalizeJsonValue(item, reqIdSlots));
-  if (isRecord(value)) {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value).sort()) {
-      if (
-        (key === "created_at" || key === "completed_at" || key === "timestamp" || key === "generatedAt") &&
-        isValidTimestampValue(value[key])
-      ) {
-        out[key] = "<ts>";
-      } else if ((key === "requestId" || key === "request_id") && typeof value[key] === "string") {
-        out[key] = reqIdSlots?.get(value[key] as string) ?? "<request-id>";
-      } else {
-        out[key] = normalizeJsonValue(value[key], reqIdSlots);
-      }
-    }
-    return out;
-  }
-  return value;
-}
-
-function summarizeDispatchInputOrder(body: unknown): Array<{
-  kind: string;
-  role: string | null;
-  callId: string | null;
-  name: string | null;
-  arguments: string | null;
-  output: unknown;
-}> | null {
+/** The parts of the forwarded input items that R03 checks. */
+function summarizeDispatchInputOrder(body: unknown) {
   if (!isRecord(body) || !Array.isArray(body.input)) return null;
-  return body.input.map((item) => {
-    if (!isRecord(item)) {
-      return { kind: typeof item, role: null, callId: null, name: null, arguments: null, output: null };
-    }
-    const type = typeof item.type === "string" ? item.type : typeof item.role === "string" ? "message" : "unknown";
-    const role = typeof item.role === "string" ? item.role : null;
-    const callId = typeof item.call_id === "string" ? item.call_id : null;
-    const name = typeof item.name === "string" ? item.name : null;
-    const args = typeof item.arguments === "string" ? item.arguments : null;
-    const output = "output" in item && item.output !== undefined ? normalizeJsonValue(item.output) : null;
-    return { kind: type, role, callId, name, arguments: args, output };
+  const text = (value: unknown) => (typeof value === "string" ? value : null);
+  return body.input.map((item: unknown) => {
+    const record = isRecord(item) ? item : {};
+    return {
+      kind: text(record.type) ?? (typeof record.role === "string" ? "message" : "unknown"),
+      role: text(record.role),
+      callId: text(record.call_id),
+      name: text(record.name),
+      arguments: text(record.arguments),
+      output: record.output ?? null,
+    };
   });
-}
-
-function normalizeDispatch(d: UpstreamDispatchRecord, reqIdSlots?: Map<string, string>) {
-  const model = isRecord(d.body) && typeof d.body.model === "string" ? d.body.model : null;
-  return {
-    seq: d.seq,
-    target: d.target,
-    method: d.method,
-    path: d.path,
-    model,
-    headers: normalizeUpstreamRequestHeaders(d.headers, reqIdSlots),
-    body: normalizeJsonValue(d.body, reqIdSlots),
-    aborted: d.aborted,
-    completed: d.completed,
-    statusSent: d.statusSent,
-    rstInjected: d.rstInjected === true,
-    inputOrder: summarizeDispatchInputOrder(d.body),
-  };
 }
 
 function extractEventIds(ev: SseEvent): {
@@ -221,61 +94,6 @@ function assertTerminalFollowedByDone(
   }
 }
 
-const UPSTREAM_RESET_MESSAGE_PREFIX = "Upstream stream terminated unexpectedly: ";
-const MAX_UPSTREAM_RESET_DETAIL_LEN = 256;
-const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
-const FORBIDDEN_RESET_DETAIL_RE = /(?:\bbearer\s|sk-|\bpanic\b|\btodo\b|\bfixme\b|token=)/i;
-const RUNTIME_IO_DETAIL_TOKEN_RE =
-  /(?:econnreset|socket|connection|closed|reset|eof|unexpected|stream|hyper|broken pipe|abort|timeout|body|incomplete|\bio\b)/i;
-
-function isAllowedUpstreamResetDetail(detail: string): boolean {
-  if (detail.trim().length === 0) return false;
-  if (detail.length > MAX_UPSTREAM_RESET_DETAIL_LEN) return false;
-  if (CONTROL_CHAR_RE.test(detail)) return false;
-  if (FORBIDDEN_RESET_DETAIL_RE.test(detail)) return false;
-  return RUNTIME_IO_DETAIL_TOKEN_RE.test(detail);
-}
-
-function normalizeUpstreamResetErrorObject(value: unknown): unknown {
-  if (!isRecord(value)) return value;
-  if (value.code !== "upstream_reset" || typeof value.message !== "string") return value;
-  if (!value.message.startsWith(UPSTREAM_RESET_MESSAGE_PREFIX)) return value;
-  const detail = value.message.slice(UPSTREAM_RESET_MESSAGE_PREFIX.length);
-  if (!isAllowedUpstreamResetDetail(detail)) return value;
-  return {
-    ...value,
-    message: `${UPSTREAM_RESET_MESSAGE_PREFIX}<runtime-io-error>`,
-  };
-}
-
-function normalizeSseEventJson(ev: SseEvent, reqIdSlots?: Map<string, string>): unknown {
-  if (!ev.json) return null;
-  const normalized = normalizeJsonValue(ev.json, reqIdSlots);
-  if (ev.effectiveType !== "response.failed" || !isRecord(normalized) || !isRecord(normalized.response)) {
-    return normalized;
-  }
-  const resp = normalized.response;
-  const rawResp = isRecord(ev.json.response) ? ev.json.response : null;
-  const rawErr = rawResp && isRecord(rawResp.error) ? rawResp.error : null;
-  const rawLastErr = rawResp && isRecord(rawResp.last_error) ? rawResp.last_error : null;
-  if (rawErr && rawLastErr && rawErr.message !== rawLastErr.message) {
-    return normalized;
-  }
-  const nextError = "error" in resp ? normalizeUpstreamResetErrorObject(resp.error) : undefined;
-  const nextLastError = "last_error" in resp ? normalizeUpstreamResetErrorObject(resp.last_error) : undefined;
-  if (nextError === resp.error && nextLastError === resp.last_error) {
-    return normalized;
-  }
-  return {
-    ...normalized,
-    response: {
-      ...resp,
-      ...("error" in resp ? { error: nextError } : {}),
-      ...("last_error" in resp ? { last_error: nextLastError } : {}),
-    },
-  };
-}
-
 function checkUpstreamResetErrorConsistency(errors: string[], label: string, sse: NonNullable<TurnTrace["sse"]>): void {
   const term = sse.terminalEvents[0]?.event;
   const resp = term?.json && isRecord(term.json.response) ? term.json.response : null;
@@ -286,93 +104,6 @@ function checkUpstreamResetErrorConsistency(errors: string[], label: string, sse
       `${label}: response.error.message !== response.last_error.message (${JSON.stringify(errObj.message)} vs ${JSON.stringify(lastErrObj.message)})`,
     );
   }
-}
-
-function normalizeTurn(turn: TurnTrace, reqIdSlots?: Map<string, string>) {
-  return {
-    turnIndex: turn.turnIndex,
-    model: turn.model,
-    status: turn.status,
-    mediaType: normalizeMediaType(turn.contentType),
-    headers: normalizeResponseHeaders(turn.headers),
-    firstDeltaBeforeRelease: turn.firstDeltaBeforeRelease,
-    abortedByClient: turn.abortedByClient,
-    networkError: turn.networkError ? normalizeVolatileText(turn.networkError) : null,
-    sse: turn.sse
-      ? {
-          eventTypes: turn.sse.eventTypes,
-          eventFrames: turn.sse.events.map((ev) => ({
-            event: ev.event,
-            explicitEvent: ev.explicitEvent,
-            effectiveType: ev.effectiveType,
-            sseId: ev.id,
-            sseRetry: ev.retry,
-            ...extractEventIds(ev),
-            json: normalizeSseEventJson(ev, reqIdSlots),
-            hasJsonError: ev.jsonError !== null,
-          })),
-          terminalCount: turn.sse.terminalCount,
-          terminalTuple: turn.sse.terminalTuple,
-          terminalTuplesAll: turn.sse.terminalEvents.map((t) => t.tuple),
-          textDeltas: turn.sse.textDeltas,
-          textConcat: turn.sse.textConcat,
-          functionCalls: turn.sse.functionCalls,
-          usage: turn.sse.usage,
-          hadReplacementChar: turn.sse.hadReplacementChar,
-          hasMalformedJson: turn.sse.hasMalformedJson,
-          malformedJsonCount: turn.sse.malformedJsonCount,
-          hasTrailingTruncatedFrame: turn.sse.hasTrailingTruncatedFrame,
-        }
-      : null,
-    jsonBody: turn.jsonBody ? normalizeJsonValue(turn.jsonBody, reqIdSlots) : null,
-    nonSseRawBody: !turn.sse && turn.jsonBody === null ? normalizeVolatileText(turn.rawBodyText) : null,
-  };
-}
-
-export function normalizeTraceForDiff(trace: ScenarioTrace) {
-  const turnReqIdToSlot = new Map<string, string>();
-  for (const turn of trace.turns) {
-    const reqId = turn.headers["x-opencodex-request-id"];
-    if (typeof reqId === "string" && reqId.trim().length > 0 && !turnReqIdToSlot.has(reqId)) {
-      turnReqIdToSlot.set(reqId, `<turn-${turn.turnIndex}-request-id>`);
-    }
-  }
-  // R09 turn[2] is compared by failure class; see R09_DECLARED_PROJECTION in wave2-cooldown.ts.
-  const projectedTurn = (index: number) => trace.scenario === "R09" && index === 2;
-  const normalizedLogs = trace.management.logs.map((row, index) => ({
-    ...row,
-    ...(projectedTurn(index) ? { closeReason: "<projected: final-target failure presentation>" } : {}),
-    requestId:
-      row.requestId === null
-        ? null
-        : (turnReqIdToSlot.get(row.requestId) ?? "<unmatched-request-id>"),
-  }));
-
-  return {
-    scenario: trace.scenario,
-    turns: trace.turns.map((turn, index) =>
-      projectedTurn(index)
-        ? { turnIndex: turn.turnIndex, model: turn.model, preOutputFailure: preOutputFailureClass(turn) }
-        : normalizeTurn(trace.scenario === "R09" && index === 3 ? withR09RetryAdviceNormalized(turn) : turn, turnReqIdToSlot),
-    ),
-    upstream: {
-      scenario: trace.upstream.scenario,
-      activeResponses: trace.upstream.activeResponses,
-      dispatchesByTarget: {
-        p1: trace.upstream.dispatchesByTarget.p1,
-        p2: trace.upstream.dispatchesByTarget.p2,
-      },
-      dispatches: trace.upstream.dispatches.map((d) => normalizeDispatch(d, turnReqIdToSlot)),
-    },
-    management: {
-      activeTurnCount: trace.management.activeTurnCount,
-      isDraining: trace.management.isDraining,
-      logsTotal: trace.management.logsTotal,
-      logs: normalizedLogs,
-      usageTotals: ["R08", "R09", "R10"].includes(trace.scenario) ? trace.management.usageTotals : null,
-    },
-    dashboard: trace.scenario === "R10" ? normalizeDashboardProbe(trace.dashboard) : null,
-  };
 }
 
 function tuplesEqual(a: TerminalTuple | null, b: TerminalTuple | null): boolean {
@@ -1023,58 +754,64 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
   return errors;
 }
 
-function deepDiff(path: string, a: unknown, b: unknown, out: string[]): void {
-  if (Object.is(a, b)) return;
-  if (typeof a !== typeof b || a === null || b === null) {
-    out.push(`${path}: A=${JSON.stringify(a)} !== B=${JSON.stringify(b)}`);
-    return;
-  }
-  if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b)) {
-      out.push(`${path}: array mismatch A=${JSON.stringify(a)} !== B=${JSON.stringify(b)}`);
-      return;
-    }
-    if (a.length !== b.length) {
-      out.push(`${path}.length: A=${a.length} !== B=${b.length} (A=${JSON.stringify(a)} B=${JSON.stringify(b)})`);
-      return;
-    }
-    for (let i = 0; i < a.length; i++) {
-      deepDiff(`${path}[${i}]`, a[i], b[i], out);
-    }
-    return;
-  }
-  if (isRecord(a) && isRecord(b)) {
-    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-    for (const key of [...keys].sort()) {
-      deepDiff(`${path}.${key}`, a[key], b[key], out);
-    }
-    return;
-  }
-  out.push(`${path}: A=${JSON.stringify(a)} !== B=${JSON.stringify(b)}`);
+export interface TraceComparison extends ComparisonResult {
+  /** The mismatches that are no differences. Neither the ledger nor the list of known differences can cover one. */
+  problems: string[];
+  /** Whether an output shows a secret. The comparison then reports only where. */
+  hasLeak: boolean;
+  differences: JudgedDifference[];
+  /** Expired, unused and forbidden entries for this scenario. Each of them is a mismatch too. */
+  ledgerProblems: string[];
 }
 
-export function compareTraces(traceA: ScenarioTrace, traceB: ScenarioTrace): ComparisonResult {
+/** Broken invariants and unusable recordings always fail. A ledger entry excuses only the exact difference it pins. */
+export function compareTraces(traceA: ScenarioTrace, traceB: ScenarioTrace, ledger?: LedgerInput): TraceComparison {
   const invariantErrorsA = validateScenarioInvariants(traceA);
   const invariantErrorsB = validateScenarioInvariants(traceB);
-  const normalizedA = normalizeTraceForDiff(traceA);
-  const normalizedB = normalizeTraceForDiff(traceB);
-
-  const mismatches: string[] = [];
-  for (const err of invariantErrorsA) mismatches.push(`[invariant:A] ${err}`);
-  for (const err of invariantErrorsB) mismatches.push(`[invariant:B] ${err}`);
-
-  if (traceA.scenario !== traceB.scenario) {
-    mismatches.push(`scenario mismatch: A=${traceA.scenario} !== B=${traceB.scenario}`);
-  } else {
-    deepDiff(traceA.scenario, normalizedA, normalizedB, mismatches);
+  const secrets = bothSecrets(secretsOf(traceA), secretsOf(traceB));
+  const normalizedA = normalizeTrace(traceA, secrets);
+  const normalizedB = normalizeTrace(traceB, secrets);
+  if (normalizedA.leaks.length + normalizedB.leaks.length > 0) {
+    const problems = withheld(normalizedA.leaks, normalizedB.leaks);
+    return {
+      ok: false, hasLeak: true, mismatches: problems, problems, differences: [], ledgerProblems: [],
+      invariantErrorsA: [], invariantErrorsB: [], normalizedA: null, normalizedB: null,
+    };
   }
+  const { differences: found, ledgerProblems } = judge({
+    caseId: traceA.scenario,
+    a: { engine: traceA.engine, output: normalizedA.output },
+    b: { engine: traceB.engine, output: normalizedB.output },
+    ledger,
+  });
+  // Before they are described, because a description can show a part of a value.
+  const differences = maskSecrets(found, secrets);
+  const labels = traceA.engine === "rust" && traceB.engine === "ts" ? { ts: "B", rust: "A" } : { ts: "A", rust: "B" };
 
-  return {
+  const problems = [
+    ...invariantErrorsA.map((error) => "[invariant:A] " + error),
+    ...invariantErrorsB.map((error) => "[invariant:B] " + error),
+    ...normalizedA.problems.map((problem) => "[recording:A] " + problem),
+    ...normalizedB.problems.map((problem) => "[recording:B] " + problem),
+    ...(traceA.scenario === traceB.scenario ? [] : ["scenario mismatch: A=" + traceA.scenario + " !== B=" + traceB.scenario]),
+    ...ledgerProblems.map((problem) => "[ledger] " + problem),
+  ];
+  const mismatches = [
+    ...problems,
+    ...differences.filter((difference) => difference.excusedBy === null)
+      .map((difference) => traceA.scenario + " " + describeDifference(difference, labels)),
+  ];
+
+  return maskSecrets({
     ok: mismatches.length === 0,
+    hasLeak: false,
     mismatches,
+    problems,
     invariantErrorsA,
     invariantErrorsB,
-    normalizedA,
-    normalizedB,
-  };
+    normalizedA: normalizedA.output,
+    normalizedB: normalizedB.output,
+    differences,
+    ledgerProblems,
+  }, secrets);
 }

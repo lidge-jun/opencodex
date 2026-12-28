@@ -29,35 +29,20 @@ export function r09ComboUnavailableMessage(retryAfterSeconds: number): string {
   return R09_COMBO_UNAVAILABLE_PREFIX + " (retry in ~" + formatRetryIn(retryAfterSeconds) + ")";
 }
 
-const RETRY_ADVICE_PLACEHOLDER = "<retry advice checked per engine>";
+const R09_COOLDOWN_SECONDS = 60;
 
 /**
- * R09 turn[3] with its remaining-cooldown advice replaced: the header and the message suffix
- * depend on how long each engine took to reach the fourth turn, so validateR09Invariants checks
- * them per engine (55..60 s, suffix derived from the header) and the diff compares the rest.
+ * The refusal on turn[3] states the rest of the cooldown, which depends on how fast the run was. The header must
+ * lie between the full cooldown and what remains after all turns. Returns null for one that the run cannot explain.
  */
-export function withR09RetryAdviceNormalized(turn: TurnTrace): TurnTrace {
-  const headers = { ...turn.headers };
-  if ("retry-after" in headers) headers["retry-after"] = RETRY_ADVICE_PLACEHOLDER;
-  const error = turn.jsonBody?.error;
-  if (!error || typeof error !== "object" || Array.isArray(error)) return { ...turn, headers };
-  const record = error as Record<string, unknown>;
-  const message = typeof record.message === "string" && record.message.startsWith(R09_COMBO_UNAVAILABLE_PREFIX)
-    ? R09_COMBO_UNAVAILABLE_PREFIX + " (retry in ~" + RETRY_ADVICE_PLACEHOLDER + ")"
-    : record.message;
-  return { ...turn, headers, jsonBody: { ...turn.jsonBody, error: { ...record, message } } };
+export function r09RetryAfter(trace: ScenarioTrace): { header: string; message: string } | null {
+  const header = trace.turns[3]?.headers["retry-after"];
+  const seconds = Number(header);
+  const elapsedMs = trace.turns.reduce((sum, turn) => sum + turn.elapsedMs, 0);
+  const earliest = R09_COOLDOWN_SECONDS - Math.ceil(elapsedMs / 1_000) - 1;
+  if (header === undefined || String(seconds) !== header || !Number.isInteger(seconds) || seconds < earliest || seconds > R09_COOLDOWN_SECONDS) return null;
+  return { header, message: r09ComboUnavailableMessage(seconds) };
 }
-
-/**
- * Declared projection, reported in the run evidence: how the final combo target's pre-output
- * failure reaches the client differs. TypeScript preflights the last target too and answers a
- * `consumeComboFailure` JSON envelope (HTTP 503, "Provider error 503: ..."); ocx-host relays the
- * last target live, so the client sees HTTP 200 SSE `response.failed`. Turn 3 is compared on its
- * failure class (pre-output, code, no output text) and its log row on everything except
- * closeReason; every other turn, dispatch, row and usage total is compared exactly.
- */
-export const R09_DECLARED_PROJECTION =
-  "R09 turn[2]: final combo target pre-output failure compared by class (TS HTTP 503 JSON envelope vs ocx-host SSE response.failed); turn[3] Retry-After and its retry advice checked per engine";
 
 export interface PreOutputFailureClass {
   failedBeforeOutput: boolean;

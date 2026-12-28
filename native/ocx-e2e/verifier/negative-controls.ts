@@ -9,7 +9,13 @@ export interface NegativeControlResult {
   reasons: string[];
 }
 
-function buildBaselineR01Trace(engine: "ts" | "rust"): ScenarioTrace {
+/** A request as the upstream records it, parsed and raw. */
+export function recordedRequest(body: unknown, headers: Record<string, string> = {}) {
+  const rawHeaders = Object.entries(headers);
+  return { connection: 1, headers, rawHeaders, body, bodyBase64: Buffer.from(JSON.stringify(body)).toString("base64") };
+}
+
+export function buildBaselineR01Trace(engine: "ts" | "rust"): ScenarioTrace {
   const rawSse = [
     'event: response.created\ndata: {"type":"response.created","response":{"id":"resp_r01","status":"in_progress","output":[]}}\n\n',
     'event: response.output_item.added\ndata: {"type":"response.output_item.added","output_index":0,"item":{"id":"msg_r01","type":"message","role":"assistant","content":[]}}\n\n',
@@ -48,6 +54,7 @@ function buildBaselineR01Trace(engine: "ts" | "rust"): ScenarioTrace {
     upstream: {
       scenario: "R01",
       activeResponses: 0,
+      receivedRequests: 1, otherRequests: [],
       dispatchesByTarget: { p1: 1, p2: 0 },
       dispatches: [
         {
@@ -56,8 +63,7 @@ function buildBaselineR01Trace(engine: "ts" | "rust"): ScenarioTrace {
           scenario: "R01",
           method: "POST",
           path: "/p1/v1/responses",
-          headers: {},
-          body: { model: "m1", stream: true, input: [{ role: "user", content: "r01" }] },
+          ...recordedRequest({ model: "m1", stream: true, input: [{ role: "user", content: "r01" }] }),
           startedAtMs: 1000,
           aborted: false,
           abortedAtMs: null,

@@ -112,7 +112,7 @@ Before selecting crates on a pull request, the workflow runs the base commit's
 `scripts/ci/check-oracle-protection.ts` against the base and the proposed merge. Changes under
 `src/` or a native crate's immediate `src/` (except the harness) must land separately from edits,
 deletions or renames of existing parity oracles or the checker itself. The protected paths under
-`native/ocx-e2e` are the vectors, verifier, cases and coverage directories and the files
+`native/ocx-e2e` are the vectors, verifier, compare, cases and coverage directories and the files
 rules.json, ledger.json and frozen-areas.json. A port can add files, including cases that
 supersede older ones. The check uses Git paths and statuses only. It runs even when the engine
 comparison is skipped. `tests/ci-workflows/check-oracle-protection.test.ts` exercises the workflow step.
@@ -134,6 +134,15 @@ The harness runs the engines in a network namespace that cannot reach the public
 without one. Ubuntu's AppArmor keeps ordinary users from using such a namespace, so the job lifts that restriction on
 its own machine first. It never passes `--allow-open-egress`, which is for developer machines without namespaces.
 `tests/ci-workflows/native-parity.test.ts` and `tests/ci-workflows/rust-crates-workflow.test.ts` pin this.
+
+Outputs are compared in full, apart from the run-specific values in `native/ocx-e2e/rules.json`. What `ocx-host` still does
+differently is listed in `native/ocx-e2e/known-differences.json` by scenario and fingerprint, in groups with a reason, an
+owner and an expiry of at most 90 days. The comparison with Rust fails on a difference that is not listed, on a listed one
+that no longer occurs and on an expired group. The job summary counts the listed ones. The file is outside the protected
+oracle paths, so that a pull request which fixes the engine can remove its lines. It can do nothing else there:
+`check-oracle-protection.ts` compares the list at both commits and rejects an engine change that adds or changes a line
+or a group. The trusted PR gate sees only file names, so it rejects any edit of the list next to an engine change. Two TypeScript runs may not differ at all.
+A change under `src/` can make lines stale or add new ones, so start the workflow by hand from `dev` after a batch of such changes.
 
 The npm package contains the source of `ocx-child` and the remote-workspace helper. The `packaged rust
 sources` job of the same workflow runs `tests/ci-workflows/package-native-sources.test.ts` for any change under
