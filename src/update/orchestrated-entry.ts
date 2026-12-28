@@ -231,7 +231,7 @@ export async function applyOrchestratedBun(plan: Plan, request: Request, deps: B
         restarted = after.runtime.pid !== live?.runtime.pid;
       }
       } catch {
-        return { exitCode: 12 as const, result: { ...uncertain().result, applied: targetVerified, error: "runtime-unverified" } };
+        return { exitCode: 12 as const, result: { ...uncertain().result, applied: targetVerified, error: outcome?.phase === "failed" && outcome.stateRestoreFailed === true ? "state-restore-failed" : "runtime-unverified" } };
       }
     }
     return classifyOrchestratedOutcome({ ...base, childExited: true, childExitCode: waited.code, outcome,

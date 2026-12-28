@@ -12,6 +12,7 @@ const REASONS = {
   "cli-not-serving-install": "the running proxy is served by a different installation than this ocx.",
   "runtime-ownership-refused": "the runtime's owner does not permit replacing the package now, or the owner could not be determined.",
   "target-unresolved": "the requested version could not be resolved (it is not published, or the registry or package manager is unavailable).",
+  "state-restore-unfinished": "an earlier update did not finish putting the previous settings back. Run 'ocx start' to see which folder to check.",
   "downgrade-refused": "the requested version is older than the installed version.",
   "plan-changed": "the installation or runtime changed since the plan; plan again.",
   "deadline-passed": "the --not-after deadline has passed.",

@@ -16,8 +16,13 @@
  * - Do not delete the row of a store that a release has shipped, not even with its feature. Homes keep
  *   the store in their manifest, and the updater may refuse a build that does not know it.
  * - A new store starts at format 1, and then `ocx update` can still go back to a build that does not know
- *   it. If ignoring the file would do harm, check the file before a downgrade. Starting at format 2
- *   makes the npm updater refuse every such build, but pnpm, Bun and manual installs have no such check.
+ *   it. If ignoring the file would do harm, check the file before a downgrade. Starting an
+ *   authoritative or credential store at format 2 makes the npm updater refuse such a build. An
+ *   unknown derived store never blocks a downgrade on that advice, and pnpm, Bun and manual installs
+ *   have no such check.
+ * - Format 2 does not protect a home without `state-manifest.json` (for example a connected client).
+ *   The updater then checks only the fixed pre-contract record. Check the real file wherever ignoring
+ *   it would cause harm.
  * - `filename` is relative to `root`. `*` stands for a part chosen at run time.
  *
  * `bun run check:state-registry` fails when a filename literal in `src/` is neither here nor in the
@@ -90,6 +95,10 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   authoritative("config-mutation", "config-mutation.sqlite", "src/config/mutation-lock.ts"),
   authoritative("config-owner", ".opencodex-owner.json", "src/lib/config-ownership-create.mjs"),
   authoritative("config-uninstall", ".opencodex-uninstall.json", "src/lib/config-ownership-create.mjs"),
+  coordination("update-snapshot-manifest", "update-snapshot-manifest.json", "src/update/state-snapshot.mjs"),
+  coordination("update-snapshot-complete", "update-snapshot-complete.json", "src/update/state-snapshot.mjs"),
+  coordination("update-snapshot-fence", "update-snapshot-fence.json", "src/update/state-restore.mjs"),
+  coordination("update-snapshot-receipt", "update-snapshot-receipt.json", "src/update/state-restore.mjs"),
   authoritative("companion-settings", "companion.json", "src/companion/settings.ts"),
   // Kept on a rollback: an older copy could turn a feature back on that someone switched off.
   authoritative("feature-safety", "feature-safety.json", "src/features/feature-safety-store.ts"),

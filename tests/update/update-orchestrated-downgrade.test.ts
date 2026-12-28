@@ -1,3 +1,4 @@
+import { orchestratedUpdateStderrLine } from "../../src/update/orchestrated-stderr.mjs";
 import { expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -99,6 +100,21 @@ test("the Node launcher's npm apply asks its Bun plan for the same downgrade per
     expect(seen).toEqual([[{ path: "/fixture/bun" }, "2.97.0", undefined, allowDowngrade]]);
     expect(result).toMatchObject({ exitCode: 10, result: { error: "downgrade-refused" } });
   }
+});
+
+test("while a state restore is unfinished, an orchestrated apply is refused before anything is asked", async () => {
+  const home = mkdtempSync(join(tmpdir(), "ocx-orchestrated-unfinished-"));
+  const never = () => { throw new Error("must not be reached"); };
+  try {
+    mkdirSync(join(home, "backups/update-attempt-0001"), { recursive: true });
+    writeFileSync(join(home, "backups/update-attempt-0001/update-snapshot-fence.json"), JSON.stringify({ schema: 1, attemptId: "attempt-0001", state: "in-progress" }));
+    const result = await applyNodeOrchestratedUpdate({ ok: true, mode: "apply", version: "2.97.0" }, {
+      installer: "npm", currentVersion: "2.98.0", cliRoot: "/", home, launcher: "/fixture/bin/ocx.mjs",
+      resolveBun: never, plan: never, identity: never, spawn: never,
+    });
+    expect(result).toMatchObject({ exitCode: 10, result: { applied: false, error: "state-restore-unfinished" } });
+    expect(orchestratedUpdateStderrLine(result.exitCode, result.result)).toContain("ocx start");
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
 // A real pinned downgrade through the Node launcher, with the transactional npm install and its

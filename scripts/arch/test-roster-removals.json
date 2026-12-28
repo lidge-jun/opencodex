@@ -1,6 +1,17 @@
 {
   "removals": [
     {
+      "name": "%s driver retains verified install when its post-install identity probe throws",
+      "count": 2,
+      "reason": "renamed: the same table now also covers a failed state restore, with the outcome in the name",
+      "replacedBy": "%s driver %s when its post-install identity probe throws"
+    },
+    {
+      "name": "U-06 transactional snapshot hook > keeps N's rejected package when state restore fails",
+      "reason": "the rollback now restores the state before it moves a package, so a failed restore leaves both packages in place",
+      "replacedBy": "U-06 transactional snapshot hook > a state restore that %s leaves both packages where they are"
+    },
+    {
       "name": "\"namespace bootstrap \" + [ \"round-trips a published home and preserves accounts and unknown fields\", \"fails the round-trip contract when a transition drops an unknown field\", \"checks preservation after current before a later engine can restore it\", \"ignores object key order while checking preserved JSON\", \"rejects a server that exits before the driver sends SIGTERM\", \"bounds a readiness probe that never replies\", \"refuses a future state format with identical bytes and SHA-256\", \"requires an engine refusal before returning a future-format refusal\", \"rejects a refusal that changes only the isolated root mode\", \"rejects a real user home before materializing or starting anything\", \"strictly rejects a duplicate key and a non-future format in a home case\", \"rejects port 10100 at the driver boundary\", ].join(\" | \")",
       "reason": "the namespace bootstrap became a literal batch-safe wrapper so filtered runs execute the selected PH-12 case in the loopback namespace"
     },

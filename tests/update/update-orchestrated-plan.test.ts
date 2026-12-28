@@ -75,7 +75,14 @@ const base: PlanInputs = {
   cliRoot: "/fixture/ocx", identity: { kind: "absent" }, ownershipPermits: true, updateInFlight: false,
 };
 
-test.each(["bun", "npm"] as const)("%s driver retains verified install when its post-install identity probe throws", async installer => {
+test.each([
+  ["bun", "retains verified install", { phase: "installed" }, { applied: true, error: "runtime-unverified" }],
+  ["npm", "retains verified install", { phase: "installed" }, { applied: true, error: "runtime-unverified" }],
+  ["bun", "keeps a failed state restore", { phase: "failed", rollbackPerformed: false, stateRestoreFailed: true }, { applied: false, error: "state-restore-failed" }],
+  ["npm", "keeps a failed state restore", { phase: "failed", rollbackPerformed: false, stateRestoreFailed: true }, { applied: false, error: "state-restore-failed" }],
+  ["bun", "does not call another failure a failed state restore", { phase: "failed", rollbackPerformed: true }, { applied: false, error: "runtime-unverified" }],
+  ["npm", "does not call another failure a failed state restore", { phase: "failed", rollbackPerformed: true }, { applied: false, error: "runtime-unverified" }],
+] as const)("%s driver %s when its post-install identity probe throws", async (installer, _name, outcome, expected) => {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), "ocx-probe-throw-"))), root = join(home, "package");
   try {
     for (const dir of ["bin", "src/cli", "node_modules/bun/bin", "node_modules/zod"]) mkdirSync(join(root, dir), { recursive: true });
@@ -89,8 +96,8 @@ test.each(["bun", "npm"] as const)("%s driver retains verified install when its 
     const probe = () => { if (++calls > 1) throw new Error("identity unavailable"); return identity; };
     const spawn = (_exe: string, args: string[]) => {
       const child = new EventEmitter(); Object.assign(child, { kill: () => true, unref: () => {} });
-      writeFileSync(args[args.indexOf("--orchestrated-result") + 1]!, JSON.stringify({ phase: "installed", activeRoot: root }));
-      queueMicrotask(() => child.emit("close", 0, null)); return child as never;
+      writeFileSync(args[args.indexOf("--orchestrated-result") + 1]!, JSON.stringify({ ...outcome, ...(outcome.phase === "installed" ? { activeRoot: root } : {}) }));
+      queueMicrotask(() => child.emit("close", outcome.phase === "installed" ? 0 : 1, null)); return child as never;
     };
     const result = installer === "bun"
       ? await applyOrchestratedBun(plan, { ok: true, mode: "apply" }, { home, identity: async () => probe(), now: () => 100, spawn })
@@ -98,7 +105,7 @@ test.each(["bun", "npm"] as const)("%s driver retains verified install when its 
         installer, currentVersion: "2.0.0", cliRoot: root, home, launcher: join(root, "bin/ocx.mjs"), resolveBun: () => ({ path: bun }),
         plan: () => ({ status: 0, stdout: JSON.stringify(plan) }), identity: probe, spawn,
       });
-    expect(result).toMatchObject({ exitCode: 12, result: { applied: true, healthy: false, error: "runtime-unverified" } });
+    expect(result).toMatchObject({ exitCode: 12, result: { ...expected, healthy: false, rolledBack: false } });
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 

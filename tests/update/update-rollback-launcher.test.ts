@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { createIsolatedTestEnvironment } from "../../scripts/test";
@@ -47,6 +47,7 @@ function writePackage(dir: string, version: string, homeKind: string): void {
   patch("src/update/backup-confirmation.ts", "CONFIRMATION_INTERVAL_MS = 5_000", "CONFIRMATION_INTERVAL_MS = 500");
 }
 
+const hostControl = () => join(isolated.root, "host-control.log");
 const versionOf = (dir: string) => JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).version;
 const backups = () => readdirSync(scopeDir).filter(name => name.startsWith(".ocx-backup-"));
 const health = async () => {
@@ -89,13 +90,24 @@ case "$1" in
 esac
 `);
     chmodSync(join(root, "fake-bin", "npm"), 0o755);
+    // The host's service manager addresses the developer's own proxy by name, whatever HOME says.
+    for (const name of ["systemctl", "launchctl", "sudo"]) {
+      writeFileSync(join(root, "fake-bin", name), "#!/bin/sh\necho \"" + name + " $*\" >> '" + hostControl() + "'\nexit 1\n", { mode: 0o755 });
+    }
   });
 
   afterEach(async () => {
     launch("stop");
     await until(async () => await health() === null, 10_000);
+    const asked = existsSync(hostControl()) ? readFileSync(hostControl(), "utf8").split("\n") : [];
     isolated.cleanup();
+    expect(asked.filter(line => /^sudo|\b(start|stop|restart|kill|kickstart|bootstrap|bootout|enable|disable|daemon-reload)\b/.test(line))).toEqual([]);
   });
+
+  const snapshots = () => {
+    const dir = join(isolated.env.OPENCODEX_HOME!, "backups");
+    return existsSync(dir) ? readdirSync(dir).filter(name => name.startsWith("update-")) : [];
+  };
 
   test("a new version that crashes on startup is replaced by the previous one, which serves again", async () => {
     writePackage(live, "1.0.0", '"absent"');
@@ -108,6 +120,15 @@ esac
     expect(versionOf(live)).toBe("1.0.0");
     expect(backups()).toEqual([]);
     expect((await health())?.version).toBe("1.0.0");
+    // The update failed, so its snapshot outlives a later update that succeeds.
+    const [failed] = snapshots();
+    expect(snapshots()).toHaveLength(1);
+    rmSync(staged, { recursive: true });
+    writePackage(staged, "2.0.0", '"absent"');
+    const retry = launch("update");
+    expect(retry.status, retry.output).toBe(0);
+    expect(snapshots()).toHaveLength(2);
+    expect(snapshots()).toContain(failed);
   }, 120_000);
 
   test("a new version that serves keeps the backup until it proved healthy, then removes it", async () => {
@@ -119,6 +140,100 @@ esac
     expect((await health())?.version).toBe("2.0.0");
     expect(await until(() => backups().length === 0), run.output).toBe(true);
     expect((await health())?.version).toBe("2.0.0");
+  }, 120_000);
+
+  test("four updates of a stopped proxy leave only the snapshot of the last one", () => {
+    // Without a runtime record there is nothing to stop, so nothing is started after the swap either.
+    rmSync(join(isolated.env.OPENCODEX_HOME!, "runtime-port.json"));
+    writePackage(live, "1.0.0", '"absent"');
+    writePackage(staged, "2.0.0", '"absent"');
+    const seen = new Set<string>();
+    for (let round = 1; round <= 4; round++) {
+      const run = launch("update");
+      expect(run.status, run.output).toBe(0);
+      expect(run.output).not.toContain("Stopping the running proxy");
+      expect(versionOf(live)).toBe("2.0.0");
+      expect(snapshots(), run.output).toHaveLength(1);
+      seen.add(snapshots()[0]!);
+      expect(seen.size).toBe(round);
+      const manifest = join(live, "package.json");
+      writeFileSync(manifest, readFileSync(manifest, "utf8").replace('"version":"2.0.0"', '"version":"1.0.0"'));
+      expect(versionOf(live)).toBe("1.0.0");
+    }
+  }, 240_000);
+
+  test("a rollback whose state cannot be restored keeps the new package and starts nothing", async () => {
+    writePackage(live, "1.0.0", '"absent"');
+    writePackage(staged, "2.0.0", '"absent"');
+    const config = join(isolated.env.OPENCODEX_HOME!, "config.json");
+    writeFileSync(join(staged, "src", "cli", "index.ts"), 'import { writeFileSync } from "node:fs"; writeFileSync(' + JSON.stringify(config) + ', "damaged"); process.exit(41);\n');
+    const run = launch("update");
+    expect(run.status, run.output).toBe(1);
+    expect(run.output).toContain("could not be restored");
+    expect(run.output).toContain("They are saved in this folder: " + realpathSync.native(join(isolated.env.OPENCODEX_HOME!, "backups", snapshots()[0]!)));
+    expect(run.output.slice(run.output.indexOf("v2.0.0 did not start"))).not.toContain("ocx start");
+    expect(versionOf(live)).toBe("2.0.0");
+    expect(versionOf(join(scopeDir, backups()[0]!, "opencodex"))).toBe("1.0.0");
+    expect(readFileSync(config, "utf8")).toBe("damaged");
+    expect(await health()).toBeNull();
+    writeFileSync(config, JSON.stringify({ port }));
+  }, 120_000);
+
+  test("the launcher starts nothing while a state restore is unfinished", async () => {
+    writePackage(live, "2.0.0", '"absent"');
+    const attempt = join(isolated.env.OPENCODEX_HOME!, "backups", "update-attempt-0001");
+    mkdirSync(attempt, { recursive: true });
+    writeFileSync(join(attempt, "update-snapshot-fence.json"), JSON.stringify({ schema: 1, attemptId: "attempt-0001", state: "in-progress" }));
+    for (const args of [["start", "--port", String(port)], ["restart"], ["service", "start"]]) {
+      const run = launch(...args);
+      expect(run.status, run.output).toBe(1);
+      expect(run.output).toContain("Nothing was started");
+      expect(run.output).toContain(realpathSync.native(attempt));
+    }
+    expect(await health()).toBeNull();
+    expect(launch("status", "--json").output).toContain('"proxy"');
+    // systemd and launchd may run this launcher, and they repeat a failed start within seconds.
+    const service = spawnSync(node, [join(live, "bin", "ocx.mjs"), "start", "--port", String(port)], { cwd: isolated.root, encoding: "utf8", timeout: 40_000,
+      env: { ...isolated.env, PATH: join(isolated.root, "fake-bin") + ":" + (isolated.env.PATH ?? ""), OCX_SERVICE: "1", OCX_NO_DESKTOP_HANDOFF: "1", OPENCODEX_BUN_PATH: process.execPath } });
+    expect(service.status, service.stdout + service.stderr).toBe(1);
+    expect(service.stderr).toContain("waiting 5s before exiting");
+  }, 60_000);
+
+  test("a home that only a project .env names is checked as well", async () => {
+    writePackage(live, "2.0.0", '"absent"');
+    const project = join(isolated.root, "project"), home = join(isolated.root, "fenced-home"), attempt = join(home, "backups", "update-attempt-0001");
+    mkdirSync(project);
+    mkdirSync(attempt, { recursive: true });
+    writeFileSync(join(home, "config.json"), JSON.stringify({ port }));
+    writeFileSync(join(attempt, "update-snapshot-fence.json"), JSON.stringify({ schema: 1, attemptId: "attempt-0001", state: "in-progress" }));
+    writeFileSync(join(project, ".env"), "OPENCODEX_HOME=" + home + "\n");
+    const { OPENCODEX_HOME: _unset, ...env } = isolated.env;
+    const run = spawnSync(node, [join(live, "bin", "ocx.mjs"), "start", "--port", String(port)], { cwd: project, encoding: "utf8", timeout: 40_000,
+      env: { ...env, PATH: `${join(isolated.root, "fake-bin")}:${env.PATH ?? ""}`, OCX_NO_DESKTOP_HANDOFF: "1", OPENCODEX_BUN_PATH: process.execPath } });
+    expect(run.stderr).toContain(realpathSync.native(attempt));
+    expect(run.status, run.stdout + run.stderr).toBe(1);
+    expect(await health()).toBeNull();
+  }, 60_000);
+
+  test.each(["before the update began", "while the update looked up the new version"])("an update changes nothing and leaves the proxy running if a state restore was cut off %s", async when => {
+    writePackage(live, "1.0.0", '"absent"');
+    writePackage(staged, "2.0.0", '"absent"');
+    expect(launch("ensure").output).toContain(String(port));
+    expect(await until(async () => (await health())?.version === "1.0.0")).toBe(true);
+    const attempt = join(isolated.env.OPENCODEX_HOME!, "backups", "update-attempt-0001");
+    mkdirSync(attempt, { recursive: true });
+    const fence = join(attempt, "update-snapshot-fence.json"), failed = JSON.stringify({ schema: 1, attemptId: "attempt-0001", state: "failed" });
+    if (when.startsWith("before")) writeFileSync(fence, failed);
+    else {
+      const npm = join(isolated.root, "fake-bin", "npm");
+      writeFileSync(npm, readFileSync(npm, "utf8").replace("view) ", () => "view) echo '" + failed + "' > '" + fence + "'; "));
+    }
+    const run = launch("update");
+    expect(run.status, run.output).toBe(1);
+    expect(run.output).toContain("Nothing was started or updated");
+    expect(versionOf(live)).toBe("1.0.0");
+    expect(snapshots()).toEqual(["update-attempt-0001"]);
+    expect((await health())?.version).toBe("1.0.0");
   }, 120_000);
 
   describe("commands other than start", () => {
@@ -146,6 +261,19 @@ esac
       expect(versionOf(live)).toBe("2.0.1");
       expect(readFileSync(join(container, ".ocx-swap-closed"), "utf8")).toBe("cancelled");
       expect(backupVersion()).toBe("1.0.0");
+    }, 60_000);
+
+    test("missing dependencies do not bring the previous version back while a state restore is unfinished", () => {
+      const attempt = join(isolated.env.OPENCODEX_HOME!, "backups", "update-attempt-0001");
+      mkdirSync(attempt, { recursive: true });
+      writeFileSync(join(attempt, "update-snapshot-fence.json"), JSON.stringify({ schema: 1, attemptId: "attempt-0001", state: "failed" }));
+      breakLive();
+      expect(launch("status").output).not.toContain("restored the backup");
+      expect(versionOf(live)).toBe("2.0.0");
+      expect(backupVersion()).toBe("1.0.0");
+      rmSync(attempt, { recursive: true });
+      expect(launch("status").output).toContain("restored the backup");
+      expect(versionOf(live)).toBe("1.0.0");
     }, 60_000);
 
     test("missing dependencies bring the previous version back only while the swap is open", () => {
@@ -185,7 +313,7 @@ async function rollBackManaged(over: Record<string, unknown> = {}) {
     await rollBackFailedNpmStart(); return { childOutcome, failedStart, npmBackup }; })(); }`);
   let restored = false;
   const state = await run({
-    failedStart: {}, npmBackup: "/scope/.ocx-backup-1/opencodex", latest: "2.0.0", current: "1.0.0", here: "/scope/opencodex/bin",
+    failedStart: {}, npmBackup: "/scope/.ocx-backup-1/opencodex", latestStateSnapshot: null, latest: "2.0.0", current: "1.0.0", here: "/scope/opencodex/bin",
     childOutcome: { phase: "installed", activeRoot: "/scope/opencodex" }, postUpdateLauncher: "/scope/opencodex/bin/ocx.mjs", postUpdateLauncherUsable: true,
     homePolicy: createUpdateServiceHomePolicy(() => ({ kind: "same" }), say), serviceWasInstalled: true, bakePort: 10100, bakeHostname: "127.0.0.1",
     trayBeforeUpdate: { refreshAfterReplacement: false }, process: { platform: "linux", execPath: "node", env: {} }, console: { warn: say, error: say },
@@ -232,6 +360,20 @@ test.each([
   expect(output).toContain("/scope/.ocx-backup-1/opencodex");
 });
 
+test.each([
+  ["a home without a snapshot moves the package only", null, false],
+  ["a home with a snapshot restores its state", { path: "/home/backups/update-1" }, true],
+])("the rollback of %s", async (_name, latestStateSnapshot, restores) => {
+  const seen: unknown[] = [];
+  const { events, state } = await rollBackManaged({ latestStateSnapshot, rollbackUnhealthyUpdate: ({ deps }: { deps: { restoreState?: unknown } }) => {
+    seen.push(typeof deps.restoreState === "function");
+    return { ok: true, phase: "done" };
+  } });
+  expect(seen).toEqual([restores]);
+  expect(events).toContain("service");
+  expect(state.childOutcome).toEqual({ phase: "failed", rollbackPerformed: true });
+});
+
 test("a start that answers after the deadline is not rolled back, and a restore that fails to serve says so", async () => {
   const late = await rollBackManaged({ settleFailedStart: async () => "live" });
   expect(late.events).toEqual([]);
@@ -264,6 +406,12 @@ test("a refusal after the service was stopped starts it again on the installed v
   const locked = await rollBackManaged({ rollbackUnhealthyUpdate: () => ({ ok: false, phase: "swap", error: "locked" }) });
   expect(locked.events).toContain("service");
   expect(locked.state.childOutcome.phase).toBe("installed");
+  const stateRefused = await rollBackManaged({ rollbackUnhealthyUpdate: () => ({ ok: false, phase: "state-restore", error: "authority changed" }) });
+  expect(stateRefused.events).not.toContain("service");
+  expect(stateRefused.events).not.toContain("shim");
+  expect(stateRefused.state.childOutcome).toEqual({ phase: "failed", rollbackPerformed: false, stateRestoreFailed: true });
+  expect(stateRefused.output).toContain("could not be restored (authority changed)");
+  expect(stateRefused.output).toContain("/scope/.ocx-backup-1/opencodex");
   // A home refusal is final for this attempt: only the tray this updater stopped may come back.
   const homes = ["same", "same", "same"] as const;
   let reads = 0;
