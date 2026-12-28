@@ -163,6 +163,8 @@ fn oversized_zero_send_still_counts_live_and_warns_on_reload() {
     assert_eq!(state.summarize_usage().requests, 1);
     assert!(state.usage_persistence_warning());
     state.release_home_lock();
+    assert!(state.acquire_home_lock().is_err());
+    assert_eq!(state.summarize_usage().requests, 1);
     let (saved, skipped) = LogStore::load_jsonl(&ledger.path(), unix_now_ms()).unwrap();
     assert_eq!((saved.summary.requests, skipped), (0, 0));
     assert!(saved.persistence_warning);
@@ -496,6 +498,32 @@ fn opaque_sink_gets_only_caller_lines_even_after_refusal_and_failure() {
             ("last".to_string(), "two".to_string()),
         ]
     );
+}
+
+#[test]
+fn opaque_admission_returns_the_original_record_on_refusal() {
+    let (send, received) = mpsc::channel();
+    let writer = UsageLogWriter::spawn_with_sink(move |id, line| {
+        send.send((id.to_owned(), line.len())).unwrap();
+        Ok(())
+    });
+    let budget = MAX_PENDING_LOG_BYTES;
+    let too_big = "x".repeat(budget);
+    let address = too_big.as_ptr();
+    let (id, line) = writer.try_enqueue_line("a".into(), too_big).unwrap_err();
+    assert_eq!(
+        (id.as_str(), line.as_ptr(), line.len()),
+        ("a", address, budget)
+    );
+    assert!(writer.flush_bounded(Duration::from_secs(5)));
+    assert_eq!(writer.failures(), 1);
+    assert!(received.try_recv().is_err());
+    drop(line);
+    writer.try_enqueue_line(id, "x".repeat(budget - 1)).unwrap();
+    assert!(writer.flush_bounded(Duration::from_secs(5)));
+    assert_eq!(received.try_recv().unwrap(), ("a".into(), budget - 1));
+    assert!(received.try_recv().is_err());
+    assert_eq!(writer.failures(), 1);
 }
 
 #[test]

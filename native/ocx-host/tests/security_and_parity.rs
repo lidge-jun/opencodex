@@ -156,7 +156,7 @@ async fn p1_sec_1_and_4_api_preauth_csrf_host_origin_and_content_type() {
     .await;
     assert_eq!(st, StatusCode::NOT_FOUND);
 
-    // These four rejections happen at the headers. An unread payload can
+    // These rejections happen at the headers. An unread payload can
     // reset the connection on Windows before the status reaches the client.
     // Check the response type as well, so a different rejection cannot pass.
     let local = format!("127.0.0.1:{port}");
@@ -187,6 +187,15 @@ async fn p1_sec_1_and_4_api_preauth_csrf_host_origin_and_content_type() {
             "text/plain",
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "unsupported_media_type",
+        ),
+        (
+            Method::POST,
+            "/v1/responses",
+            local.as_str(),
+            &["http://localhost:3000", "http://127.0.0.1:3000"],
+            "application/json",
+            StatusCode::FORBIDDEN,
+            "forbidden_origin",
         ),
         (
             Method::POST,

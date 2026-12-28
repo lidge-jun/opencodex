@@ -368,21 +368,35 @@ impl UsageLogWriter {
         }
     }
 
-    fn set_home(&self, file: Option<fs::File>) {
-        let previous = {
-            let mut q = self.shared.queue();
-            q.retired = file.is_none();
-            std::mem::replace(&mut q.home, file.map(Arc::new))
-        };
+    fn set_home(&self, file: Option<fs::File>) -> bool {
+        let mut q = self.shared.queue();
+        q.retired = file.is_none();
+        let previous = std::mem::replace(&mut q.home, file.map(Arc::new));
+        let settled =
+            previous.is_some() && q.completed_seq == q.enqueued_seq && self.failures() == 0;
+        drop(q);
         drop(previous);
+        settled
     }
 
     pub fn enqueue_line(&self, request_id: String, line: String) {
-        // Opaque lines belong to custom sinks. HostState classifies its typed entries.
-        self.enqueue(UsageLine::Request(request_id, line, UsageKind::Accounting));
+        let _ = self.try_enqueue_line(request_id, line);
+    }
+
+    /// Return both strings intact on refusal. Admission alone does not confirm persistence.
+    pub fn try_enqueue_line(&self, id: String, line: String) -> Result<(), (String, String)> {
+        match self.admit(UsageLine::Request(id, line, UsageKind::Accounting)) {
+            Ok(()) => Ok(()),
+            Err(UsageLine::Request(id, line, _)) => Err((id, line)),
+            Err(UsageLine::Gap) => unreachable!("only a caller record was submitted"),
+        }
     }
 
     fn enqueue(&self, item: UsageLine) {
+        let _ = self.admit(item);
+    }
+
+    fn admit(&self, item: UsageLine) -> Result<(), UsageLine> {
         {
             let mut q = self.shared.queue();
             let active = !q.shutdown && !q.retired && !q.worker_exited;
@@ -397,7 +411,7 @@ impl UsageLogWriter {
                 q.lines.push_back((item, home));
                 q.enqueued_seq = q.enqueued_seq.saturating_add(1);
                 self.shared.work_cv.notify_one();
-                return;
+                return Ok(());
             }
             // Reserve one metadata slot beyond the request limit. A gap owns
             // no strings, but participates in the flush barrier and home lock.
@@ -411,7 +425,7 @@ impl UsageLogWriter {
         }
         // The failure is counted first; the diagnostic is queued after the lock is released.
         self.shared.write_failures.fetch_add(1, Ordering::Relaxed);
-        diagnostics::emit(match item {
+        diagnostics::emit(match &item {
             UsageLine::Request(id, _, _) => {
                 format!("usage.jsonl writer dropped entry for request_id={id}")
             }
@@ -419,6 +433,7 @@ impl UsageLogWriter {
                 "usage.jsonl entry could not be encoded within the replay limit".into()
             }
         });
+        Err(item)
     }
 
     fn record_failure(&self) {
@@ -648,8 +663,11 @@ impl HostState {
     }
 
     fn retire_home(&self) {
-        let _store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
-        self.usage_writer.set_home(None);
+        let mut store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+        // Only a drained, previously owned ledger can replace this snapshot on reacquisition.
+        if self.usage_writer.set_home(None) {
+            store.has_local_records = false;
+        }
     }
 
     /// Write the attestation secret for local verifiers once this process owns its

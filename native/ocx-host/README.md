@@ -37,6 +37,10 @@ The native ledger writes its own gap markers. Custom `spawn_with_sink`
 callbacks receive only caller records and should check `failures()` for drops.
 Their payloads use the queue's count and byte limits, including the allocated
 capacity of the ID and line. The 4 MiB replay limit applies only to native rows.
+A single record can exceed 16 MiB even when the queue is empty. Use
+`try_enqueue_line` to get the original ID and line back immediately if refused.
+Only accepted rows can reach the callback. A later I/O failure still increments
+`failures()`. The existing `enqueue_line` discards a refused row.
 
 ## Before upgrading
 
@@ -55,6 +59,13 @@ check ran only when a request used the combo. An ID over 1,024 UTF-8 bytes,
 including whitespace, prevents startup. The error identifies the combo and
 zero-based target index. Set that field to a valid provider model ID within
 the limit before restarting.
+
+After a normal shutdown, an embedder can call `acquire_home_lock()` on the
+drained state before resuming direct accounting. The state reloads the ledger
+under the lock, including any work another owner completed in between.
+This does not restart the listener. If local rows could still be missing
+because writes were pending or failed, preserve the live totals and reconcile
+them before using a fresh state. A flush alone does not prove delivery.
 
 ## Recovering append capacity
 
