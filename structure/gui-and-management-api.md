@@ -111,6 +111,8 @@ The proxy publishes its engine name, state manifest schema, build commit and a r
 
 The authenticated `GET /api/system/capabilities` in `src/server/management/system-routes.ts` returns the proxy identity, protocol, readable state ranges, required and optional features and ABI versions. Only the identity subset belongs on public health. For a scoped local read the server also signs the response status and exact body with the request nonce, method, path, PID and port (`src/lib/runtime-capability-proof.ts`). The caller checks both proofs before negotiating. Older proxies without the new marker use the existing health challenge when a protected record is available.
 
+Authenticated capabilities and system health include `engineSelection` from `src/server/management/engine-settings.ts`. It observes the persisted request independently of the live routing snapshot. The fields are diagnostic and have no role in protocol negotiation. An invalid or newer file yields `engineSelectionUnavailable`. A blocked `PUT /api/settings` engine change returns 409 before any sibling can apply. A permitted change requires a single-field request and rebases only that field after persistence.
+
 ## Authentication boundaries
 
 Kiro management login starts the native device flow only when `POST /api/oauth/login`
@@ -321,10 +323,8 @@ after the save, and a non-retryable skip (no managed catalog) is a clean save. C
 `src/server/management/oauth-account-routes.ts` filters `GET /api/oauth/providers` by the
 same server-resolved principal predicate enforced by login start and manual continuation.
 Meta Muse is advertised only to `gui-session`; discovery does not grant authority, and the
-POST checks remain independent. The direct CLI provider roster and consent policy are unchanged. The list omits login-only accounts such as [Google Colab](colab.md). These accounts have no models. Login, status and logout accept them.
-
-[Colab operator controls](colab.md) require a human dashboard session or a matching local CLI proof.
-Only the dashboard can edit limits and client connections over HTTP.
+POST checks remain independent. The direct CLI provider roster and consent policy are unchanged. The list omits login-only providers such as [Google Colab](colab.md).
+Their sign-in, status and logout routes follow the dedicated operator controls there.
 
 `src/oauth/login-flow-state.ts` retains one transient `hint` per active provider login. The
 controller in `src/oauth/index.ts` replaces it on every owned, non-aborted `onAuth` callback,

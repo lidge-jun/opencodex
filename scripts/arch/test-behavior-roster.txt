@@ -3376,6 +3376,7 @@
 1	a home flip between the tray handoff and the update command refuses before replacement
 1	a home flip during the worker preflight refuses before any command is shaped
 1	a home rebound while its write is still blocked gets its pending hold back at once
+2	a home requesting %s boots on TS and keeps its exact selection through unrelated saves
 1	a home that becomes unknown before stop blocks package replacement
 1	a home whose lock is busy when another home takes over keeps its pending holds and writes them later
 1	a home without an ownership manifest still persists affinity and gains no manifest
@@ -3571,6 +3572,7 @@
 1	a local-read response carries the server's proof over the request nonce
 1	a lock directory inside the real OpenCodex home is refused under test before anything is created
 1	a lock is cleared when its owner is gone or its PID names another process
+1	a lock restriction first discovered during CLI admission vetoes a reset
 1	a lock that records its owner's identity is not evicted by age while that owner lives
 1	a lock-unsupported home records a real managed child privately and leaves other owners untouched
 1	a locked coordinator returns the exact typed busy outcome
@@ -4685,6 +4687,7 @@
 1	a well-formed section survives the load intact
 1	a whitespace-wrapped stale marker cannot follow an external destination
 1	a whole-config save from a stale snapshot keeps a newer decline on disk
+1	a whole-config save from before the preference was added cannot erase it
 1	a wide retained row is refused even when its individual fields are small
 1	a wide socket history over the resident limit is refused without spilling or evicting another socket
 1	a wire key that differs from routing's cached key cannot claim the account
@@ -5674,6 +5677,7 @@
 1	blocked main and all refused pool accounts return a local refusal without a send
 1	blocked main reroutes to its configured fallback when all pool accounts are refused
 1	blocked main uses the pool account without an observed refusal
+1	blocked settings refuse the whole patch and CLI set and import leave the same bytes
 1	blocked worker completion preserves concurrent policy PUT edits
 1	body byte cap cancels and explains how to reduce the window
 1	body refusal maps after its row, preserves retry advice and recovers
@@ -6214,6 +6218,7 @@
 10	config display $args preserves the offline, redacted show contract
 2	config export JSON=%s preserves content and emits the selected receipt
 1	config export and import preserve a reasoning choice and reject a malformed mark
+2	config export and import restore %s on the original and a fresh home without switching
 6	config fallback %j warns and returns exit 1 with parseable stdout
 2	config help %j documents optional show and display flags
 1	config import cannot add a plaintext model entry without the dedicated transition (#8953)
@@ -6647,6 +6652,7 @@
 1	discovery survives restart and failed discovery with actual adapter wire effort selection
 1	disk sanitizer preserves valid precise plan credits only
 1	disk-only destination with a settled move can retry a bounded check
+1	disk-only engine edits survive live saves and invalid or newer files never report cached intent
 1	disk-only interrupted slots can keep a new capture memory-only
 1	dispatch override on completion fallback sends the rebuilt initial request
 1	dispatch readmission observes the refreshed key interval and releases its replacement lease
@@ -6781,6 +6787,9 @@
 1	endpoint wiring: configured bodyStallSec bounds a stalled native passthrough stream
 1	enforced spend counts a local refusal after beforeSend as one started send
 1	enforces the existing model contract and bounded input and nesting
+2	engine %s retries a released unsupported lease when locking recovers
+2	engine settings wait for parent ACL admission before saving or adopting (timeout=%s)
+1	engine validation and blocker responses do not wait for parent ACL admission
 1	enriched key rows retain per-key values without activating or exposing credentials
 1	enrolled peers together never occupy the owner's reserved connections
 1	enrollment appearing during stdin refuses before operation
@@ -7478,6 +7487,7 @@
 1	import accepts a profile saved with a UTF-8 byte-order mark
 1	import rejects invalid profiles without replacing saved state
 1	import retargets the real key and leaves assignment-shaped multiline prose untouched
+1	import without an engine preserves the preference and a blocked CLI change names the home restriction
 1	importing the unactivated subsystem allocates no listener, timer, child or socket
 1	in-flight observation is fail-closed and distinguishes a sync-only holder
 1	in-flight second fork on a matched parent: off and deleted
@@ -8839,6 +8849,7 @@
 1	oversized database is disabled without changing its bytes
 1	oversized image async construction preserves current JSON schema downgrade
 2	oversized injection is refused while another result awaits acknowledgement (public API = %s)
+1	oversized names remain exact on disk without exceeding the signed capabilities budget
 2	oversized removal metadata preserves all files with selected gateway=%s
 1	oversized retained fields are refused before cloning any picker rows
 1	oversized rich continuation is refused before send; original call remains available
@@ -10524,6 +10535,7 @@
 1	static and disabled Kiro discovery never start a roster request
 1	static catalog keeps B provider identity and needs no credential resolution
 1	static usage and human output escape terminal controls
+1	status and dashboard health follow a CLI reset without restarting and a later live save keeps the explicit choice
 1	status is observational; disabling preserves and restores custom priorities
 1	status is read-only and reports inheritance instead of guessing on an old proxy
 1	status never attests a snapshot that raced an OAuth publication, even while another process holds the config lock
@@ -11485,6 +11497,7 @@
 6	unrelated removal withholds proof until a %s routing reread
 2	unrelated saves cannot resurrect retired Claude routes (healthy disk edit: %s)
 1	unrelated settings saves do not activate a direct config edit
+1	unrelated writes preserve the exact opaque engine JSON until explicit repair
 1	unreported credits and other units do not become measured zero
 1	unresolvable owner paths and journals fail closed without a blocking read
 1	unrestricted search remains offered and deferred functions are included normally

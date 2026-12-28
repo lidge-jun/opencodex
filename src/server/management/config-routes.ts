@@ -1,3 +1,4 @@
+import { checkEngineSetting, putEngineSetting } from "./engine-settings";
 import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
 import { autoSpeedSchema, autoSpeedSettings } from "../../config/schema/auto-speed";
 import { readConfigForAdmittedMutation } from "../../config/persisted-mutation";
@@ -530,6 +531,12 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     let parsedBody: unknown;
     try { parsedBody = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
     if (!isPlainRecord(parsedBody)) return jsonResponse({ error: "settings body must be an object" }, 400);
+    if (Object.hasOwn(parsedBody, "engine")) {
+      // A hardening timeout must not mask a validation error or a structured engine refusal.
+      const checked = checkEngineSetting(parsedBody);
+      if (checked instanceof Response) return checked;
+      return settleConfigRoot(configRoot(), () => putEngineSetting(config, parsedBody));
+    }
     if (Object.hasOwn(parsedBody, MAIN_HARD_LOCK_UNLOCK_KEY) || Object.hasOwn(parsedBody, MAIN_HARD_LOCK_RESUME_KEY)) {
       return handleMainHardLockUnlockRequest(parsedBody, config, req.signal);
     }

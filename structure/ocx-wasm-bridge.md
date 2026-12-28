@@ -7,13 +7,16 @@ multi-account pool selection, and a sans-IO circuit breaker.
 ## Pure Rust Core (`native/ocx-core-wasm/`)
 
 - Enforces `#![forbid(unsafe_code)]` across `[lib]` and `[[bin]]` with `edition = "2024"`
-  and `rust-version = "1.90"`.
+  and `rust-version = "1.95"`.
 - Re-uses `native/ocx-protocol/` (`SseDecoder`, `TurnCoordinatorState`, `OutputCommitGate`,
-  `TurnReplaySeal`, `is_body_replay_veto`) with `serde` and `serde_json` only; the library
-  target performs no filesystem, network, environment, randomness, or wall-clock I/O.
+  `TurnReplaySeal`, `is_body_replay_veto`) and `native/goat2/crates/goat2-usage/`, which depends on
+  `serde` and `serde_json` only. The library target performs no filesystem,
+  network, environment, randomness, or wall-clock I/O.
 - `native/ocx-core-wasm/src/quota.rs` parses official `agy` usage JSON payloads with strict
   UTC ISO-8601 timestamps, finite-float clamping (`-0.0 -> 0.0`), and privacy-safe failure
-  classification (`not_eligible`, `needs_login`, `error`).
+  classification (`not_eligible`, `needs_login`, `error`). `goat2-usage` reads each bucket and its reset
+  time. `quota.rs` keeps the groups, the first of equal ids, the exact fraction and the error codes, and it
+  passes on only the UTC times that the TypeScript copy accepts, because `goat2-usage` accepts more.
 - `native/ocx-core-wasm/src/circuit_breaker.rs` implements a deterministic `Closed -> Open -> Half-Open`
   circuit breaker with `failureThreshold`, `successThreshold`, `openTimeoutMs`,
   `halfOpenMaxProbes` concurrency caps, monotonic `generation` fencing, double-settlement
@@ -153,8 +156,9 @@ still needs the harness's upstream closures, process tree and home snapshots.
   single read, strict failures and the startup report. `tests/ci-workflows/native-set-release.test.ts` covers the generator
   and runs the release step against packed tarballs.
 - `native/ocx-core-wasm/tests/` covers circuit-breaker lifecycles, pool preflight and quota
-  parsing, protocol JSON ABI, the `ocx-core-wasm-wasi` stdin/stdout binary, and the shared
-  golden corpus in `native/ocx-e2e/vectors/wasm/golden_parity_vectors.json`.
+  parsing, the inputs that `goat2-usage` alone answers differently (`quota_goat2.rs`),
+  protocol JSON ABI, the `ocx-core-wasm-wasi` stdin/stdout binary, and the shared golden corpus in
+  `native/ocx-e2e/vectors/wasm/golden_parity_vectors.json`.
 - `native/ocx-e2e/vectors/` holds the answers both languages must give for account selection, 429
   failover, quota parsing, the circuit breaker and credential generations.
   `native/ocx-core-wasm/tests/shared_vectors.rs` and `tests/lib/ocx-core-shared-vectors.test.ts` read

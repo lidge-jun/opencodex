@@ -1,11 +1,12 @@
 # Pure Core WASM Brain (`ocx-core-wasm`)
 
 Zero-I/O, deterministic Rust core (`#![forbid(unsafe_code)]`, `edition = "2024"`,
-`rust-version = "1.90"`) combining:
+`rust-version = "1.95"`) combining:
 
 - `ocx-protocol` re-use (`SseDecoder`, `TurnCoordinatorState`, `OutputCommitGate`,
   `TurnReplaySeal`, `is_body_replay_veto`)
-- Pure JSON quota parser and failure classifier (`src/quota.rs`)
+- Pure JSON quota parser and failure classifier (`src/quota.rs`). The unchanged upstream crate
+  `native/goat2/crates/goat2-usage` reads the buckets and their reset times
 - Pure sans-IO Circuit Breaker (`Closed -> Open -> Half-Open`, `src/circuit_breaker.rs`)
 - Pure multi-account pool selector with circuit-breaker preflight (`src/pool.rs`)
 - Credential generation digest, equal to `credentialGeneration` in TypeScript (`src/credential.rs`)
