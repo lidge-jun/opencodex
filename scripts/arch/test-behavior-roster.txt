@@ -121,6 +121,7 @@
 3	%s gateway apply reports first-party cleanup exception as partial
 3	%s gateway inspection exception rolls back first-party settings
 3	%s general exception after intent reports committed state
+3	%s has the specified TCP ending after fragmented Expect and chunked upload
 13	%s initial credit evidence stays refused until recovery observes spendable funds
 17	%s is a usage error before any request
 4	%s is no refusal, so nothing is repaired or opened again
@@ -199,6 +200,7 @@
 2	(stream ? "streaming" : "buffered") + " Copilot quota refusal after empty thinking advances planners to GPT"
 1	--allow-downgrade is accepted only with an exact --version, and never reaches legacy update
 1	--first-party off tells the operator when Claude Desktop keeps the shared proxy env
+1	--ledger routes only four text classes through the PH05 judge and fails closed
 1	--left names a test that lost its marker, was deleted or was renamed out of the set
 1	/api/sync never enters Desktop discovery for a first-party install
 1	/v1/chat/completions non-OK upstream preserves structured model_not_found
@@ -227,6 +229,7 @@
 1	402 credit refusals from every pool account still cool the combo target
 1	403 continuation after assistant output never switches accounts
 2	403 with $label cannot cool the selected stored credential
+1	404 body budget includes concurrent uploads before encoding or inspection
 1	429 replacement stays bound after other conversations and cooldown expiry
 1	429 rotation reports the rotator's recovery kind
 1	45-second flight deadline bounds an uncooperative executor and next load succeeds
@@ -3424,6 +3427,7 @@
 1	a late orphan surfaced by the WRITER still maps to 409, never to absent
 1	a late package failure uses the child's exit and dashboard stop reason
 1	a late permission failure reports already-applied row and file progress
+1	a late request to a diagnostic upstream fails the run after engine shutdown
 1	a late result keeps its text and image together after intervening conversation
 1	a late row is moved although another program appends the same row at that moment
 1	a late same-home owner keeps its PID and generation when a connected client starts
@@ -3609,6 +3613,7 @@
 1	a microtask-only empty producer still lets queued tasks run before the deadline
 1	a mid-gather configuration change falls back to the pre-gather projection
 1	a mid-stream upstream reset ends the native stream with an Anthropic error event and logs a failed turn
+1	a midnight retry cannot discard a late model probe carrying the admin token
 1	a missing GROK_HOME refuses not_installed
 1	a missing coordinator with only the generated profile refuses initialization
 1	a missing database initializes only from clean integration and native state
@@ -3966,6 +3971,7 @@
 1	a read-only negotiated session rejects writes before touching its approved root
 1	a readable journal bound to another live home is still refused as foreign
 1	a readable parent that is not Desktop is positive none and clears a latch
+1	a reader decoding each R02 terminal fragment independently corrupts UTF-8
 1	a reading younger than 60 s refuses without a WHAM read
 1	a ready Child's /readyz names its current tunnel connection, and a pending or unknown one omits it
 1	a real Codex first turn (environment context plus prompt, after developer items) starts a history
@@ -4150,6 +4156,7 @@
 1	a replayed committed enrollment that planted the Child prints planted: true
 1	a replayed residual plant gets the CLI's own purge guidance for both platforms, never the disconnect step
 1	a reported external receipt cannot be taken over by an adapter
+1	a request after the startup inspection is not erased by another reset
 1	a request cancelled during the post-decision recheck keeps its usage and sends nothing
 1	a request carrying the header is tagged grok; one without is not
 1	a request refused beside a config file from a later build names the cause, never the server's text
@@ -6115,6 +6122,7 @@
 1	concurrent completions use the same ratio
 1	concurrent handshakes replace idle sockets without over-admitting or leaking leases
 1	concurrent identity-less CLI slots both require explicit reauth
+1	concurrent incomplete 404 headers share the byte budget from the first read
 1	concurrent native requests do not share plaintext alias metadata
 1	concurrent processes publish one complete secret and retain the same identity
 1	concurrent readers both receive the reconciled Claude CLI observation
@@ -6950,6 +6958,7 @@
 1	failed enqueue disposes held bytes and emits no rescue frame
 1	failed enrollment compensation retires override/revision rows and prior orphans
 1	failed enrollment preserves a later user edit to the temporary Codex intent
+1	failed epochs bound the diagnostic reset separately and keep rejecting data traffic
 1	failed export plus ledger does not persist a targetless tombstone
 1	failed export plus sqlite still rebuilds projection from the unchanged ledger
 1	failed export purge is omitted from the durable tombstone action set
@@ -7024,6 +7033,7 @@
 1	file cleanup refuses a connection replaced across its asynchronous writer boundary
 1	file identities that differ only beyond 2^53 still count as a replacement
 1	file ids beyond double precision still distinguish a replaced directory
+1	file ranges and splitAt operate on bytes and preserve irregular SSE framing
 1	file sync failure cannot publish a replacement or reach the directory sync
 1	file transcription refuses a provider the key may not reach
 1	file transcription still runs when the scope names its destination
@@ -7176,6 +7186,7 @@
 1	gate normalizes a non-finite busyMs to one immediate attempt
 1	gate propagates a non-busy BEGIN failure without retrying
 1	gate rejects redirected, hardlinked and non-file paths without touching targets
+2	gate requires a client delta through the relay (buffering=%s)
 1	gates reports what leaves the set in the fast and in the full lane
 1	gateway apply rebases its committed subtree before a later hand edit
 4	gateway maintenance: %s
@@ -7976,6 +7987,7 @@
 1	manual switch while native throttle waits must win
 1	manual, affinity and identity-less strategy priorities remain unchanged
 1	many registration orders finish
+1	many small chunks and a large final chunk retain the exact 404 body across capture pages
 1	many tiny fragments retain one bounded error copy and a second block starts cleanly
 1	mapped non-loopback IPv4 remains eligible for the bind proof
 1	maps the per-image upload deadline to a structured turn error
@@ -8588,6 +8600,7 @@
 1	only authenticated local dashboard mutations reach the service
 1	only automatic moves keep a selection on the same line
 1	only closed xAI error vocabulary is returned
+1	only complete empty GET probes to configured model lists are exempt after startup
 1	only construction identity can carry a local frame or echo flag
 1	only declared config writes are refused, and reads and process control are not
 1	only directories representable as one PATH entry qualify for discovery
@@ -8722,6 +8735,7 @@
 1	overlapping sign-in reads publish the newer account after an older sign-out finishes
 1	overlapping sweeps share one credit renewal and release ownership
 1	overlaps admitted before timeout stay guarded until the last child reaps
+2	oversized 404 upload fails before its body arrives with %s
 2	oversized Desktop %s output refuses before file mutation
 1	oversized Desktop replacement is refused before writing a backup
 1	oversized JSON snapshots are rejected before creating any image artifacts
@@ -8804,6 +8818,7 @@
 1	partial pending flush preserves reserve dispatch and terminal order without duplicate liability
 1	partial refresh scope governs later login even when the profile repeats a conflicting organization
 1	partial refresh scope survives a same-bearer account write and protects an identity-less legacy slot
+1	partial request heads fail closed and cannot cross a reset
 1	partial tiers keep their wire identity even with identical display labels
 1	partial write failure removes only the unpublished temporary name
 1	partially observed Desktop evidence fails closed when its sibling or permissions are invalid
@@ -9744,6 +9759,7 @@
 1	requires the armed home guard even for an owned fixture
 1	requires valid complete JSON, including after an apparent model
 1	reserved provider IDs cannot claim consent
+1	reset cancels unfinished 404 uploads and releases the epoch budget
 1	reset drains a worker that is still blocked mid-run
 1	reset expires before TTL and missing or invalid resets cannot prove a rise
 1	reset recovery keeps rebuilt credentials bound to their destination
@@ -10262,6 +10278,7 @@
 1	sliding idle resets do not rearm steering, but a new window does
 1	slot admission and cleanup apply the read budget in the same order
 2	slow Windows ACL work yields and bounds the queue (clock rolls back: %s)
+1	slow response headers and length framing preserve a binary upload
 1	small legacy JSON remains readable
 1	small nested metadata is independently cloned on both Desktop surfaces
 1	snapshot and injected-state writers fill legacy, refresh owned native snapshots, and adopt stale bindings
@@ -10381,6 +10398,7 @@
 1	startup readiness follows the child signal across a wall-clock jump
 1	startup retries CA contention after the publisher releases its lease
 1	startup settings migration after the proxy bind waits for a parent flight over a nested Claude home
+2	startup traffic to %s cannot disappear before a case starts
 1	startup, profiles, request headers and reconciliation agree across a native rollover
 1	stat milliseconds use whole seconds plus the nanosecond remainder
 1	stat seam refuses foreign ownership for either path without requiring root
@@ -10794,6 +10812,7 @@
 1	the guard rejects an over-long label
 1	the guarded launcher argv carries the parent baseline; the raw bun lane stays raw
 1	the handle reveals neither the upstream id nor the model
+1	the harness hash uses the comparator's loaded rule snapshot
 1	the harness starts its children without the user's service manager or a transpiler cache
 1	the headless updater's request window admits a connected client's bound restart
 1	the history job does not resolve before its Worker closes
@@ -11059,6 +11078,7 @@
 1	the transaction release frees the lease for a child outside the process tree
 1	the translator independently filters failure counters and inherited opaque usage
 1	the traversal deadline stops a later send
+1	the twelve scripts preserve PH05 replies, byte for byte, and aliases
 1	the unavoidable selector refuses non-dev manual dispatches
 1	the unit runs the real transition under H
 1	the update preflight accepts a file only a later build can read
@@ -11195,6 +11215,7 @@
 1	turning the integration on fetches no models and leaves the roster to launch-time sync
 1	two CAs never share a serial or key
 1	two Copilot quota refusals advance to the next provider in planners
+1	two aborted scripted uploads compare the received bytes without a completed dispatch
 1	two accounts of one provider send through their own proxies, and a moved request follows its account
 1	two bound conversations can send together
 1	two cells after one reasoning item stay in one assistant turn with that reasoning

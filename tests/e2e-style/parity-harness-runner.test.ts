@@ -638,10 +638,10 @@ test("a late exit, a crash and a process that survives SIGKILL fail", () => {
   expect(() => assertCleanTeardown("It", { ...clean, treeGone: false, survivors: [{ pid: 5, startTime: "1", executable: "stuck", ppid: 1 }] })).toThrow("still running after SIGKILL: stuck (pid 5)");
 });
 
-const FIXTURES = ["native/ocx-e2e/upstream/server.ts", "native/ocx-e2e/verifier/test-stub-upstream.ts"];
+const FIXTURES = ["native/ocx-e2e/upstream/server.ts", "in-process"];
 
 test.skipIf(!LINUX).each(FIXTURES)("%s records the exact bytes of every request and whether it ended", async (upstreamScript) => {
-  const upstream = await startUpstream({ upstreamScript, allowOpenEgress: true });
+  const upstream = await startUpstream({ upstreamScript: upstreamScript === "in-process" ? undefined : upstreamScript, allowOpenEgress: true });
   const sockets: Socket[] = [];
   try {
     await resetUpstream(upstream.baseUrl, "R01");
@@ -697,7 +697,7 @@ test.skipIf(!LINUX).each(FIXTURES)("%s records the exact bytes of every request 
 describe.skipIf(!LINUX)("the R07A gate", () => {
 
   test.each(FIXTURES)("%s keeps the connection open until the gate is released", async (upstreamScript) => {
-    const upstream = await startUpstream({ upstreamScript, allowOpenEgress: true });
+    const upstream = await startUpstream({ upstreamScript: upstreamScript === "in-process" ? undefined : upstreamScript, allowOpenEgress: true });
     try {
       await resetUpstream(upstream.baseUrl, "R07A");
       const response = await fetch(upstream.baseUrl + "/p1/v1/responses", { method: "POST", body: "{}" });
@@ -725,12 +725,13 @@ describe.skipIf(!LINUX)("the R07A gate", () => {
 
   test.skipIf(NAMESPACE !== null)("the client releases it when the whole text has arrived", () => {
     const program = writeProgram([
-      "import { executeScenario, startEngine, startUpstream } from " + JSON.stringify(repoPath("native/ocx-e2e/verifier/engine-runner.ts")) + ";",
+      "import { executeScenario, resetUpstream, startEngine, startUpstream } from " + JSON.stringify(repoPath("native/ocx-e2e/verifier/engine-runner.ts")) + ";",
       "const seen = [];",
       "for (const upstreamScript of " + JSON.stringify(FIXTURES) + ") {",
-      "  const upstream = await startUpstream({ upstreamScript });",
+      "  const upstream = await startUpstream({ upstreamScript: upstreamScript === 'in-process' ? undefined : upstreamScript });",
       "  const engine = await startEngine({ kind: 'ts', upstreamBaseUrl: upstream.baseUrl });",
       "  for (const scenario of ['R07A', 'R07C']) {",
+      "    await resetUpstream(upstream.baseUrl, scenario);",
       "    const [turn] = (await executeScenario(engine, upstream.baseUrl, scenario)).turns;",
       "    seen.push([scenario, turn.firstDeltaBeforeRelease, turn.sse.textConcat]);",
       "  }",
@@ -963,7 +964,7 @@ describe.skipIf(!LINUX)("public network", () => {
       const engine = fakeEngine({ setup: 'Bun.spawnSync(["sh", "-c", ' + JSON.stringify(orphan) + "]);" });
       const { exitCode, rows } = run("stale", ["--engine-a", "rust", "--engine-b", "rust", "--cases", "R01", "--rust-bin", engine]);
       expect(exitCode).toBe(3);
-      expect(rows[0]).toMatchObject({ verdict: "STALE", isolation: { teardowns: [{ process: "rust", killed: [{ executable: "sleep" }] }, { process: "upstream", killed: [] }] } });
+      expect(rows[0]).toMatchObject({ verdict: "STALE", isolation: { teardowns: [{ process: "rust", killed: [{ executable: "sleep" }] }] } });
       expect(rows[0].evidence).toContain("The rust engine did not shut down cleanly");
     }, 60_000);
 
@@ -971,7 +972,7 @@ describe.skipIf(!LINUX)("public network", () => {
       const engine = writeProgram('Bun.spawnSync(["sh", "-c", ' + JSON.stringify(orphan) + "]); process.exit(4);");
       const { exitCode, rows } = run("early", ["--engine-a", "rust", "--engine-b", "rust", "--cases", "R01", "--rust-bin", engine]);
       expect(exitCode).toBe(1);
-      expect(rows[0]).toMatchObject({ rust: "NOT_RUN", verdict: "FAIL", isolation: { teardowns: [{ process: "rust", exit: { code: 4 }, killed: [{ executable: "sleep" }] }, { process: "upstream" }] } });
+      expect(rows[0]).toMatchObject({ rust: "NOT_RUN", verdict: "FAIL", isolation: { teardowns: [{ process: "rust", exit: { code: 4 }, killed: [{ executable: "sleep" }] }] } });
       expect(rows[0].evidence).toMatch(/exited early \(code=4[\s\S]*Stopping failed as well/);
     }, 60_000);
   });

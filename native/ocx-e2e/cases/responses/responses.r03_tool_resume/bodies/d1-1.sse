@@ -1,0 +1,15 @@
+event: response.created
+data: {"type":"response.created","response":{"id":"resp_r03_1","object":"response","status":"in_progress","model":"m1","output":[]}}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","output_index":0,"item":{"id":"fc_r03_1","type":"function_call","call_id":"call_r03_1","name":"probe","arguments":"","status":"in_progress"}}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","item_id":"fc_r03_1","output_index":0,"delta":"{\"q\":\"ok\"}"}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","output_index":0,"item":{"id":"fc_r03_1","type":"function_call","call_id":"call_r03_1","name":"probe","arguments":"{\"q\":\"ok\"}","status":"completed"}}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"resp_r03_1","object":"response","status":"completed","model":"m1","output":[{"id":"fc_r03_1","type":"function_call","call_id":"call_r03_1","name":"probe","arguments":"{\"q\":\"ok\"}","status":"completed"}],"usage":{"input_tokens":15,"output_tokens":7,"total_tokens":22}}}
+
