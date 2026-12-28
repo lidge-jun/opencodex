@@ -431,7 +431,7 @@ impl Drop for KillOnDrop {
         if let Some(pid) = self.0
             && ocx_child::platform::process_is_alive(pid)
         {
-            let _ = std::process::Command::new("kill")
+            let _ = common::process::command("kill")
                 .args(["-9", &pid.to_string()])
                 .status();
         }
@@ -735,17 +735,10 @@ fn lifecycle_start_requires_the_recorded_generation_and_a_commit() {
     assert!(reaper.join().unwrap().success());
 }
 
-/// Attach without a daemon, then run an operator foreground relay whose exit is reaped by a
-/// background thread (as init reaps a detached daemon).
-fn attached_foreground_relay(
+fn spawn_foreground_relay(
     scratch: &Scratch,
     home: &MockHomeServer,
-) -> (
-    std::path::PathBuf,
-    std::path::PathBuf,
-    u16,
-    std::thread::JoinHandle<std::process::ExitStatus>,
-) {
+) -> (std::path::PathBuf, std::path::PathBuf, u16, Child) {
     let ocx = scratch.0.join("ocx");
     let codex = scratch.0.join("codex");
     fs::create_dir_all(&ocx).unwrap();
@@ -768,7 +761,21 @@ fn attached_foreground_relay(
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let mut child = cmd.spawn().unwrap();
+    (ocx, codex, port, cmd.spawn().unwrap())
+}
+
+/// Attach without a daemon, then run an operator foreground relay whose exit is reaped by a
+/// background thread (as init reaps a detached daemon).
+fn attached_foreground_relay(
+    scratch: &Scratch,
+    home: &MockHomeServer,
+) -> (
+    std::path::PathBuf,
+    std::path::PathBuf,
+    u16,
+    std::thread::JoinHandle<std::process::ExitStatus>,
+) {
+    let (ocx, codex, port, mut child) = spawn_foreground_relay(scratch, home);
     let healthz =
         format!("GET /healthz HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
     assert!(
@@ -849,82 +856,78 @@ fn detach_stops_a_relay_whose_workers_are_all_busy() {
 }
 
 #[cfg(unix)]
+#[path = "common/trickle.rs"]
+mod trickle;
+
+#[cfg(unix)]
 #[test]
 fn control_connections_that_trickle_their_request_head_are_cut_off() {
-    use std::io::Read;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::net::TcpStream;
+    use std::time::Instant;
 
     let scratch = Scratch::new("control-trickle");
     let home = MockHomeServer::start(&raw_token(), KEY_ID, LINK_ID);
-    let (ocx, codex, port, reaper) = attached_foreground_relay(&scratch, &home);
-    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    // Every worker blocks reading a request head that never completes.
-    let mut idle = Vec::new();
-    for _ in 0..40 {
-        let mut sock = std::net::TcpStream::connect(addr).unwrap();
-        sock.write_all(b"GET /healthz HTTP/1.1\r\n").unwrap();
-        idle.push(sock);
-    }
-    std::thread::sleep(Duration::from_millis(300));
-    // Fill every control slot with a sender that writes one header byte every 300 ms, inside
-    // the per-read timeout, and record when the relay closes each connection.
-    let started = std::time::Instant::now();
-    let closed = Arc::new(AtomicUsize::new(0));
-    let mut senders = Vec::new();
-    for _ in 0..256 {
-        let closed = Arc::clone(&closed);
-        senders.push(std::thread::spawn(move || {
-            let Ok(mut sock) = std::net::TcpStream::connect(addr) else {
-                closed.fetch_add(1, Ordering::SeqCst);
-                return;
+    let (ocx, codex, port, mut child) = spawn_foreground_relay(&scratch, &home);
+    std::thread::scope(|scope| {
+        // Detach waits for process exit. On panic the sender drops and the scope
+        // joins the reaper before the temporary homes disappear.
+        let (_running, teardown) = std::sync::mpsc::channel::<()>();
+        let reaper = scope.spawn(move || {
+            use std::sync::mpsc::RecvTimeoutError::Timeout;
+            while let Err(Timeout) = teardown.recv_timeout(Duration::from_millis(20)) {
+                if let Some(status) = child.try_wait().unwrap() {
+                    return status;
+                }
+            }
+            let _ = child.kill();
+            child.wait().unwrap()
+        });
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+
+        // EOF on a readiness probe can precede its WorkerPermit drop. Keep the first
+        // successful connection as a blocker so all 32 workers stay occupied.
+        let mut idle = Vec::new();
+        assert!(wait_until(Duration::from_secs(5), || {
+            let Ok(sock) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else {
+                return false;
             };
-            let _ = sock.set_read_timeout(Some(Duration::from_millis(300)));
-            let mut head = b"GET /healthz HTTP/1.1\r\nx-slow: "
-                .iter()
-                .copied()
-                .chain(std::iter::repeat(b'a'));
-            let mut buf = [0u8; 256];
-            while started.elapsed() < Duration::from_secs(8) {
-                let byte = [head.next().unwrap()];
-                if sock.write_all(&byte).is_err() {
-                    break;
-                }
-                match sock.read(&mut buf) {
-                    Err(e)
-                        if matches!(
-                            e.kind(),
-                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                        ) => {}
-                    _ => break,
-                }
-            }
-            if started.elapsed() < Duration::from_secs(8) {
-                closed.fetch_add(1, Ordering::SeqCst);
-            }
+            idle.push(sock);
+            true
         }));
-    }
-    let all_cut = wait_until(Duration::from_millis(4_500), || {
-        closed.load(Ordering::SeqCst) == 256
+        while idle.len() < 32 {
+            idle.push(TcpStream::connect(addr).unwrap());
+        }
+        for sock in &mut idle {
+            sock.write_all(b"GET /healthz HTTP/1.1\r\n").unwrap();
+        }
+
+        let cut_count = trickle::count_cutoffs(addr);
+        assert!(!reaper.is_finished(), "relay exited before detach");
+        let mut cmd = child_command(&ocx, &codex, port, &["detach"]);
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit());
+        let detach_started = Instant::now();
+        let mut detach = spawn_child(&mut cmd).unwrap();
+        let remaining = Duration::from_secs(4).saturating_sub(detach_started.elapsed());
+        let status = wait_exit(&mut detach, remaining).expect("detach exceeded 4 s");
+        let elapsed = detach_started.elapsed();
+        assert!(
+            wait_until(Duration::from_secs(2), || reaper.is_finished()),
+            "relay process still running after detach"
+        );
+        assert!(reaper.join().unwrap().success(), "relay exited abnormally");
+        assert_eq!(
+            cut_count, 256,
+            "only {cut_count} of 256 trickling control connections were closed within 4.5 s"
+        );
+        assert!(
+            status.success(),
+            "detach failed after {elapsed:?}: {status}"
+        );
+        assert!(elapsed < Duration::from_secs(4), "detach took {elapsed:?}");
+        drop(idle);
     });
-    let cut_count = closed.load(Ordering::SeqCst);
-    let detach_started = std::time::Instant::now();
-    let (code, _, err) = run_bin(&ocx, &codex, port, &["detach"], None);
-    let elapsed = detach_started.elapsed();
-    for sender in senders {
-        let _ = sender.join();
-    }
-    assert!(
-        all_cut,
-        "only {cut_count} of 256 trickling control connections were closed within 4.5 s"
-    );
-    assert_eq!(code, 0, "detach failed after {elapsed:?}: {err}");
-    assert!(elapsed < Duration::from_secs(4), "detach took {elapsed:?}");
-    assert!(
-        join_within(reaper, Duration::from_secs(2)),
-        "relay process still running after detach"
-    );
-    drop(idle);
 }
 
 #[cfg(unix)]

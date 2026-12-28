@@ -1,16 +1,16 @@
 #![cfg(unix)]
-//! Wave 2C: TS session and security invariants merged on `dev`, mirrored in `ocx-acp`.
-//! - #9838 / #9860: delegation is a process-level exact `"1"`; no request can lift refusals.
-//! - #9837: the local-and-interactive classifier is independent of the delegation opt-in.
+//! Wave 2C: session and security invariants of `ocx-acp`.
+//! - Delegated turns run by default; the opt-out is an exact `"0"` that no request can lift.
+//! - #9837: the local-and-interactive classifier is independent of the admission mode.
 //! - #9826: HTTP session reuse needs a principal AND a nonblank `thread-id`.
 
 mod common;
 
 use common::{TestEnv, interactive_request};
 use ocx_acp::{
-    AGY_ACP_INTERACTIVE_ONLY, AGY_ACP_LOCAL_ONLY, AcpError, AcpRuntime, ChatMessage, PolicySignals,
-    SessionOwnerKey, TurnRequest, agy_acp_policy_refusal, delegation_opt_in_from_value,
-    local_interactive_acp_refusal,
+    AGY_ACP_DELEGATION_ENV, AGY_ACP_INTERACTIVE_ONLY, AGY_ACP_LOCAL_ONLY, AcpClientConfig,
+    AcpError, AcpFailureCode, AcpRuntime, ChatMessage, PolicySignals, SessionOwnerKey, TurnRequest,
+    agy_acp_policy_refusal, local_interactive_acp_refusal, restricted_from_env_value,
 };
 
 fn acp_spawns(env: &TestEnv) -> usize {
@@ -21,31 +21,68 @@ fn acp_spawns(env: &TestEnv) -> usize {
 }
 
 #[test]
-fn delegation_requires_an_exact_process_opt_in() {
-    assert!(delegation_opt_in_from_value(Some("1")));
+fn only_an_exact_zero_opts_out_of_delegation() {
+    assert!(restricted_from_env_value(Some("0")));
     for value in [
         None,
         Some(""),
-        Some("0"),
-        Some("true"),
-        Some(" 1"),
-        Some("1 "),
-        Some("01"),
+        Some("1"),
+        Some("false"),
+        Some(" 0"),
+        Some("0 "),
+        Some("00"),
     ] {
-        assert!(!delegation_opt_in_from_value(value), "{value:?}");
+        assert!(!restricted_from_env_value(value), "{value:?}");
+    }
+}
+
+/// Reads the real process environment, so each case runs this test again in a child process.
+#[tokio::test]
+async fn the_process_environment_opts_out() {
+    const EXPECTED: &str = "OCX_ACP_TEST_EXPECT_CODE";
+    if let Ok(expected) = common::config::var(EXPECTED) {
+        let mut config = AcpClientConfig::new("/nonexistent/agy", "/nonexistent/home");
+        config.host_env_override = None;
+        let mut req = interactive_request("hi", None);
+        req.policy = req.policy.with_header("x-codex-parent-thread-id", "p");
+        let result = AcpRuntime::new(config).run_turn(req, None, |_| {}).await;
+        assert_eq!(result.expect_err("no CLI").code(), expected);
+        return;
+    }
+    // An admitted turn gets as far as the missing CLI.
+    let admitted = AcpFailureCode::Unavailable.as_str();
+    for (value, expected) in [
+        (None, admitted),
+        (Some("1"), admitted),
+        (Some("0"), AGY_ACP_INTERACTIVE_ONLY),
+    ] {
+        let mut child = common::process::command(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", "the_process_environment_opts_out"])
+            .env_remove(AGY_ACP_DELEGATION_ENV)
+            .env(EXPECTED, expected);
+        if let Some(value) = value {
+            child.env(AGY_ACP_DELEGATION_ENV, value);
+        }
+        let output = child.output().unwrap();
+        assert!(output.status.success(), "{value:?}: {output:?}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("1 passed"), "{stdout}");
     }
 }
 
 #[tokio::test]
-async fn a_request_cannot_lift_the_refusals_only_the_process_opt_in_can() {
+async fn a_request_cannot_lift_the_refusals_only_the_host_can() {
     let env = TestEnv::new("w2c-deleg");
     let delegated_turn = || {
         let mut req = interactive_request("hi", None);
         req.policy = req.policy.with_header("x-codex-parent-thread-id", "parent");
         req
     };
-    let stock = AcpRuntime::new(env.config());
-    let err = stock
+    let mut cfg = env.config();
+    cfg.restrict_to_local_interactive = true;
+    let restricted = AcpRuntime::new(cfg);
+    let err = restricted
         .run_turn(delegated_turn(), None, |_| {})
         .await
         .expect_err("refused");
@@ -55,19 +92,17 @@ async fn a_request_cannot_lift_the_refusals_only_the_process_opt_in_can() {
     );
     assert_eq!(acp_spawns(&env), 0, "a refusal spawns nothing");
 
-    let mut cfg = env.config();
-    cfg.delegation_opt_in = true;
-    let opted_in = AcpRuntime::new(cfg);
-    opted_in
+    let stock = AcpRuntime::new(env.config());
+    stock
         .run_turn(delegated_turn(), None, |_| {})
         .await
-        .expect("process opt-in lifts it");
+        .expect("the default admits it");
     assert_eq!(acp_spawns(&env), 1);
-    opted_in.shutdown().await;
+    stock.shutdown().await;
 }
 
 #[test]
-fn local_interactive_classification_ignores_the_delegation_opt_in() {
+fn local_interactive_classification_ignores_the_admission_mode() {
     let base = || PolicySignals::local_interactive();
     let with = |set: fn(&mut PolicySignals)| {
         let mut signals = base();
@@ -106,11 +141,11 @@ fn local_interactive_classification_ignores_the_delegation_opt_in() {
         let shared = local_interactive_acp_refusal(&signals).map(|r| r.code);
         assert_eq!(shared, expected, "{signals:?}");
         assert_eq!(
-            agy_acp_policy_refusal(&signals, false).map(|r| r.code),
+            agy_acp_policy_refusal(&signals, true).map(|r| r.code),
             expected
         );
-        // The Antigravity opt-in short-circuits only Antigravity's own check.
-        assert_eq!(agy_acp_policy_refusal(&signals, true), None);
+        // The default mode short-circuits only Antigravity's own check.
+        assert_eq!(agy_acp_policy_refusal(&signals, false), None);
         assert_eq!(
             local_interactive_acp_refusal(&signals).map(|r| r.code),
             expected

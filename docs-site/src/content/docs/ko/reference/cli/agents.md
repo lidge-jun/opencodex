@@ -7,10 +7,12 @@ description: 멀티 에이전트, 콤보, 관측성, 접근, 통합, 시스템, 
 
 ## 에이전트 정책
 
-### `ocx agent <status|injection|effort|subagents|fallback|sidecar> ...`
+### `ocx agent <status|injection|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...`
 
-헤드리스 멀티 에이전트 목록, effort 상한, 프롬프트 주입, fallback, sidecar 설정을 관리합니다.
+헤드리스 멀티 에이전트 목록, 프롬프트 주입, fallback, sidecar 설정을 관리합니다.
 현재 정책은 `status`로 확인합니다. surface mode, delegation, effort, fallback 동작이 어떻게 맞물리는지는 [Sub-agent surfaces](/guides/sub-agent-surface/)를 보십시오.
+
+effort 상한을 확인하거나 설정하려면 `ocx effort`를 사용하세요.
 
 ```bash
 ocx agent subagents set ark/model-a,openai/gpt-5.5
@@ -25,7 +27,7 @@ Codex 쪽 쓰기(`--json`에서는 `codexWebSearch`, 그 밖에는 마지막
 `Codex config:` 줄)를 보고하고, 쓰기가 불가능했다면 `ocx sync`를 안내합니다.
 이 플래그는 `vision`에도 동작합니다.
 
-### `ocx effort [status|set|clear]`
+### `ocx effort [status|<level>|set|clear|model <provider/model|model>]`
 
 실행 중인 프록시를 통해 메인·서브에이전트의 reasoning-effort 상한을 조회하거나 변경하며,
 프록시가 없으면 로컬 설정을 사용합니다. 상한은 `low`, `medium`, `high`, `xhigh`, `max`,
@@ -80,7 +82,7 @@ Subagents 대시보드의 Ultra 모드 스위치는 네이티브 기능이 켜�
 
 ## 콤보 라우팅
 
-### `ocx combo <list|show|set|remove> ...` · `ocx route combo ...`
+### `ocx combo <list|show|set|remove|test|discover|stats> ...` · `ocx route combo ...`
 
 콤보 failover와 round-robin 가상 모델을 관리합니다. `ocx route combo`는 계층형 별칭이며,
 현재 지원되는 라우팅 리소스는 combo입니다. 대상은 `provider/model[:weight],provider/model[:weight]` 형식을 사용합니다.

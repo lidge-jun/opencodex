@@ -26,7 +26,7 @@ Colab's API needs a Google client of your own. You make it once:
 3. Choose the file in the dashboard, or import it in a terminal:
 
    ```bash
-   ocx colab setup <client-file.json>
+   ocx colab setup <client-json-path>
    ```
 
 4. Sign in, in the dashboard or with:
@@ -110,8 +110,9 @@ Agents can still cancel jobs and stop runtimes in the selected account. OpenCode
 output while access is off. Agents can check the progress of file transfers they already started.
 The MCP server checks access before reading local files or preparing a download. Before creating
 or replacing the destination, it confirms that access is still on and the original account is
-still signed in. If you switch saved accounts just before a save, OpenCodex checks the original
-sign-in again once, without downloading the file again. A second change during that check or
+still signed in. If a switch is in progress, OpenCodex waits up to one second for the account
+update to finish. It checks the original sign-in again once without downloading the file again.
+If the account stays busy, the download stops. A second change during the check or
 a change to the access settings can cancel the save. Removing the original sign-in invalidates
 a pending save, even if you add the account again. A file operation already submitted to the operating
 system, including a copy, can finish. Folders created during preparation remain. If the proxy
@@ -125,7 +126,7 @@ settings. If you have to start over, follow these steps in your own terminal and
 1. Sign out of all Colab accounts. Check any unconfirmed runtime stops in **Manage sessions** in Colab.
    Move the damaged file aside only after signing out. Skip that step if the file is missing.
 2. Run `ocx colab agents off` so agents cannot start work during recovery.
-3. If you imported a Google client, import it again with `ocx colab setup <client-file.json>`.
+3. If you imported a Google client, import it again with `ocx colab setup <client-json-path>`.
    Use the original Desktop app JSON file.
 4. Sign in with `ocx login google-colab`. Restore your limits under **Advanced** in the dashboard.
    Check the limits and the selected account before turning access back on, if you want it.

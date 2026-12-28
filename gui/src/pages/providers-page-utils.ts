@@ -21,8 +21,6 @@ export function buildAddModalAccountRows(
         kind: "codex" as const,
         href: "#codex-set",
       })),
-    ...Object.entries(config.providers).filter(([, row]) => row.adapter === "agy-acp")
-      .map(([id]) => ({ id, label: formatProviderDisplayName(id, t), kind: "agy" as const, statusLabel: t("agyAccounts.hint") })),
     ...[...oauthProviders, ...(colabAvailable ? [GOOGLE_COLAB_PROVIDER_ID] : [])]
       .toSorted((a, b) => a.localeCompare(b))
       .map(id => id === GOOGLE_COLAB_PROVIDER_ID

@@ -428,7 +428,9 @@ describe("Mistral APIKeyScope.* request-local key-pool failover", () => {
       `${lane}: scope refusal then %i with %i keys (%s) visits only eligible keys`, async (status, size, mode) => {
       releaseSpendHome = acquireOwnedSpendHome();
       const keyA = `synthetic-vibe-a-${lane}`;
-      const keyB = `synthetic-std-b-${lane}-${status}-${size}`;
+      // The Mistral pacer keeps a refused key on hold for its whole Retry-After, across cases in this
+      // process. A key shared by two cases would make the second one wait out the first one's 30 s.
+      const keyB = `synthetic-std-b-${lane}-${status}-${size}-${mode}`;
       const keyC = `synthetic-std-c-${lane}`;
       const auths: (string | null)[] = [];
       globalThis.fetch = (async (_input, init) => {

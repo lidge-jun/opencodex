@@ -146,7 +146,7 @@ describe("ocx account main", () => {
     expect(JSON.stringify(requests)).not.toContain("refresh_token");
 
     const before = requests.length;
-    expect(await cmdAccount(["main", "switch", "work"], deps)).toBe(1);
+    expect(await cmdAccount(["main", "switch", "work"], deps)).toBe(2);
     expect(requests).toHaveLength(before);
     expect(errors.join("\n")).toContain("--yes");
 
@@ -155,7 +155,7 @@ describe("ocx account main", () => {
     expect(output.join("\n")).toContain("Restart Codex App/CLI");
 
     const recoveryBefore = requests.length;
-    expect(await cmdAccount(["main", "recover", "--rollback"], deps)).toBe(1);
+    expect(await cmdAccount(["main", "recover", "--rollback"], deps)).toBe(2);
     expect(requests).toHaveLength(recoveryBefore);
     expect(await cmdAccount(["main", "recover", "--rollback", "--yes"], deps)).toBe(0);
     expect(requests.at(-1)?.body).toEqual({ rollback: true, confirmedStopped: true });
@@ -212,8 +212,8 @@ describe("ocx account main", () => {
     expect(requests.at(-1)).toEqual({ method: "DELETE", path: "/api/codex-auth/main/reauth-device?flowId=flow-1" });
     expect(output.join(" ")).toContain("cancelled");
 
-    expect(await cmdAccount(["main", "reauth", "--device", "extra"], deps)).toBe(1);
-    expect(await cmdAccount(["main", "reauth"], deps)).toBe(1);
+    expect(await cmdAccount(["main", "reauth", "--device", "extra"], deps)).toBe(2);
+    expect(await cmdAccount(["main", "reauth"], deps)).toBe(2);
     // The pool login route is never touched for __main__.
     expect(JSON.stringify(requests)).not.toContain("/api/codex-auth/login");
     expect(errors.join(" ")).not.toContain("access_token");

@@ -12,7 +12,7 @@ import type { ConfigFormat } from "../clients/config-export";
 import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
 import { canonicalizeJsonc } from "../lib/jsonc";
 import { MAX_JSON_NESTING } from "./serialize";
-import { atomicWriteFileNoFollow, isMissingPathError } from "../config/atomic-write";
+import { atomicWriteFileNoFollow, isMissingPathError, syncParentDirectory } from "../config/atomic-write";
 import type { JournalEntry } from "./journal";
 import type { OwnershipRecord } from "./ownership";
 import type { IntegrationClientId } from "./registry";
@@ -333,6 +333,8 @@ export function fileIO(): Omit<IntegrationIO, "appendJournal" | "putRecord" | "d
       }
       assertIntegrationWriteOwnership(path);
       atomicWriteFileNoFollow(path, text, undefined, {
+        // The ownership record written next must not reach the disk before the bytes it describes.
+        syncBeforeRename: true,
         // The pre-check above rejects a symlink already in place; this one runs
         // inside the atomic write immediately before the rename, so a link
         // exchanged after validation is refused rather than followed. Even a
@@ -350,7 +352,10 @@ export function fileIO(): Omit<IntegrationIO, "appendJournal" | "putRecord" | "d
         },
       });
     },
-    removeFile: path => rmSync(path, { force: true }),
+    removeFile: path => {
+      rmSync(path, { force: true });
+      syncParentDirectory(path);
+    },
     mkdirp: path => mkdirSync(path, { recursive: true, mode: 0o700 }),
     now: () => Date.now(),
   };

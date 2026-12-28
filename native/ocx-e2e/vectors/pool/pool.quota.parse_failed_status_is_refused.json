@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "id": "pool.quota.parse_failed_status_is_refused",
+  "kernel": "quota.parse_usage_output",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/lib/ocx-wasm-bridge.ts#parseAntigravityUsageOutput",
+      "src/adapters/agy-acp/usage.ts#parseAgyUsageGroups"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "source": "agy_usage_json",
+    "stdout": "{\"status\":\"ERROR\",\"num_turns\":0,\"command\":{\"name\":\"usage\",\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[{\"id\":\"gemini-5h\",\"window\":\"5h\",\"remaining_fraction\":0.5}]}]}}}"
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "not_usage"
+    }
+  }
+}

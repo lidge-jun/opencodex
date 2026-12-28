@@ -31,10 +31,10 @@ export const DECLARATION = /\.d\.[cm]?ts$/;
 /** The tests of gui/ run in `gates` on every pull request, so they are not candidates here. */
 const TEST = /^tests\/.+\.test\.tsx?$/;
 /** Guards over files that are read as data. They are cheap and break most often after a clean merge. */
-const ALWAYS = /^tests\/(?:test-layout[^/]*|ci-workflows\/(?:[^/]*ratchet[^/]*|fixture-dir-uniqueness))\.test\.ts$/;
-/** What those guards read. Almost every new test file changes one, and nothing else depends on them. */
-const GUARD_DATA = /^(?:scripts\/test-layout\/|tests\/fixtures\/(?:test-layout-expected[^/]*|file-size-baseline)\.json$)/;
-/** These need a process of their own and run in the storage-policy and api-usage jobs. */
+const ALWAYS = /^tests\/(?:test-layout|ci-workflows\/(?:[^/]*ratchet[^/]*|fixture-dir-uniqueness))\.test\.ts$/;
+/** Data that only a guard or a static check reads. Many changes touch one, and no other test depends on them. */
+const GUARD_DATA = /^(?:scripts\/arch\/test-[^/]+$|tests\/fixtures\/file-size-baseline\.json$)/;
+/** These need a process of their own and run as steps of `gates`. */
 const DEDICATED = /\/(?:api-storage-policy[^/]*|api-storage|api-usage)\.test\.ts$/;
 /** File names too common to identify one file. Their last two path segments still do. */
 const COMMON_NAMES = new Set([

@@ -29,22 +29,31 @@ export class UnsupportedInputModalityError extends Error {
   override readonly name = "UnsupportedInputModalityError";
 }
 
+/** Why this wire cannot hold the request's input, or `undefined` when it can hold all of it. */
+export function inputMediaRefusal(
+  parsed: OcxParsedRequest,
+  wire: AdapterWire,
+  provider?: OcxProviderConfig,
+): { message: string; video: boolean } | undefined {
+  // Chat Completions has a native input_audio user-content part. The adapter promotes
+  // tool-result audio into a follow-up user message, so these blocks no longer lose bytes.
+  // A codex app-server turn has a native audio input for user content and none for tool output.
+  // Messages has no audio block at all. Tool-result audio is replayed on every later turn, so
+  // refusing it would lock the whole conversation; the Anthropic adapter states the omission.
+  const kind = untranslatedResponsesInputMedia(parsed._rawBody, {
+    allowUserAudio: wire === "openai-chat" || wire === "codex-app-server",
+    allowToolOutputAudio: wire === "openai-chat",
+    describeToolOutputAudio: wire === "anthropic",
+  });
+  if (kind) return { message: untranslatedInputMediaMessage(kind), video: kind === "video" };
+  const declaration = unrepresentableDeclaration(parsed, wire);
+  if (declaration) return { message: declaration, video: false };
+  const video = unrepresentableVideo(parsed, wire, provider);
+  return video ? { message: video, video: true } : undefined;
+}
+
 export function withInputMediaGuard<T extends ProviderAdapter>(adapter: T, wire: AdapterWire, provider?: OcxProviderConfig): T {
-  const refusal = (parsed: OcxParsedRequest): { message: string; video: boolean } | undefined => {
-    // Chat Completions has a native input_audio user-content part. The adapter promotes
-    // tool-result audio into a follow-up user message, so these blocks no longer lose bytes.
-    // Messages has no audio block at all. Tool-result audio is replayed on every later turn, so
-    // refusing it would lock the whole conversation; the Anthropic adapter states the omission.
-    const kind = untranslatedResponsesInputMedia(parsed._rawBody, {
-      allowAudio: wire === "openai-chat",
-      describeToolOutputAudio: wire === "anthropic",
-    });
-    if (kind) return { message: untranslatedInputMediaMessage(kind), video: kind === "video" };
-    const declaration = unrepresentableDeclaration(parsed, wire);
-    if (declaration) return { message: declaration, video: false };
-    const video = unrepresentableVideo(parsed, wire, provider);
-    return video ? { message: video, video: true } : undefined;
-  };
+  const refusal = (parsed: OcxParsedRequest) => inputMediaRefusal(parsed, wire, provider);
   const build = adapter.buildRequest.bind(adapter);
   adapter.buildRequest = (parsed, incoming) => {
     const refused = refusal(parsed);

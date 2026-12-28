@@ -169,14 +169,15 @@ describe("gui typecheck if-changed gate", () => {
     });
   });
 
-  test("ci gates keeps the GUI build step under the gui path filter", () => {
+  test("ci gates builds the GUI for every change it runs for", () => {
     const workflow = Bun.YAML.parse(readFileSync(repoPath(".github", "workflows", "ci.yml"), "utf8")) as {
       jobs: Record<string, { steps?: Array<{ name?: string; if?: string; run?: string }> }>;
     };
     const gatesSteps = workflow.jobs.gates?.steps ?? [];
     const guiBuild = gatesSteps.find(step => step.name === "GUI build");
     expect(guiBuild).toBeDefined();
-    expect(guiBuild!.if).toBe("needs.changes.outputs.gui == 'true'");
+    // The storage-policy and api-usage tests in this job serve the build, so no path filter may skip it.
+    expect(guiBuild!.if).toBeUndefined();
     expect((guiBuild!.run ?? "").split(/\r?\n/).map(line => line.trim()).filter(Boolean)).toEqual(["cd gui", "bun run build"]);
   });
 });

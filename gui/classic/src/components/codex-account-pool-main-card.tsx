@@ -292,6 +292,7 @@ export function CodexAccountPoolMainCard({
               quota={main?.quota ?? null}
               plan={main?.plan}
               threshold={mainSwitchEntry.autoSwitchThresholdOverride ?? threshold}
+              displayMode="remaining"
               t={t}
               pending={main != null && main.quota == null && (loading || !showCredits)}
               afterWeekly={showCredits && !loading ? <CodexCreditsRow credits={main?.credits} t={t} locale={locale} /> : undefined}

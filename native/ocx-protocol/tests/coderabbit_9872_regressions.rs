@@ -1,8 +1,8 @@
 //! Red-to-Green regression tests for PR #9872 CodeRabbit review findings (#1a, #1b, #2-#6).
 
 use ocx_protocol::{
-    BoundaryClose, CommitDecision, OutputCommitGate, SseFrameError, TerminalBoundary,
-    TerminalKind, TurnCoordinatorState, is_body_replay_veto,
+    BoundaryClose, CommitDecision, OutputCommitGate, SseFrameError, TerminalBoundary, TerminalKind,
+    TurnCoordinatorState, is_body_replay_veto,
 };
 
 #[test]
@@ -67,9 +67,11 @@ fn cr9872_2_nonblank_matches_ecmascript_trim_character_set() {
     assert_eq!(b2.terminal_seen(), Some(TerminalKind::Failed));
 
     // U+FEFF around "cyber_policy" is trimmed by JS -> matches cyber_policy!
-    let bom_policy = "{\"error\":{\"code\":\"\u{FEFF}cyber_policy\u{FEFF}\",\"message\":\"blocked\"}}";
+    let bom_policy =
+        "{\"error\":{\"code\":\"\u{FEFF}cyber_policy\u{FEFF}\",\"message\":\"blocked\"}}";
     let mut b3 = TerminalBoundary::new();
-    b3.feed(format!("data: {bom_policy}\n\n").as_bytes()).unwrap();
+    b3.feed(format!("data: {bom_policy}\n\n").as_bytes())
+        .unwrap();
     assert_eq!(b3.terminal_seen(), Some(TerminalKind::Failed));
 }
 
@@ -83,7 +85,11 @@ fn cr9872_3_untyped_bare_code_applies_128_utf16_limit_before_first_code_selectio
     let frames = b.feed(format!("data: {payload}\n\n").as_bytes()).unwrap();
     assert_eq!(frames.len(), 1);
     assert_eq!(b.terminal_seen(), Some(TerminalKind::Failed));
-    assert!(std::str::from_utf8(&frames[0].block).unwrap().contains("event: response.failed"));
+    assert!(
+        std::str::from_utf8(&frames[0].block)
+            .unwrap()
+            .contains("event: response.failed")
+    );
 
     // 65 non-BMP chars = 130 UTF-16 code units (> 128) -> also skipped so cyber_policy wins!
     let overlong_non_bmp = "🚀".repeat(65);
@@ -108,11 +114,11 @@ fn cr9872_3_untyped_bare_code_applies_128_utf16_limit_before_first_code_selectio
 
 #[test]
 fn cr9872_4_completion_excludes_provider_only_legacy_error_last_error() {
-    let legacy_completed =
-        r#"{"type":"response.completed","error":{"last_error":{"code":"upstream_response_refused"}}}"#;
+    let legacy_completed = r#"{"type":"response.completed","error":{"last_error":{"code":"upstream_response_refused"}}}"#;
     // In TS, responsesCompletionError uses canonical replayRefusalVerdict (no error.last_error).
     let mut b = TerminalBoundary::new();
-    b.feed(format!("data: {legacy_completed}\n\n").as_bytes()).unwrap();
+    b.feed(format!("data: {legacy_completed}\n\n").as_bytes())
+        .unwrap();
     assert_eq!(b.terminal_seen(), Some(TerminalKind::Completed));
 
     let mut gate = OutputCommitGate::new();
@@ -125,7 +131,8 @@ fn cr9872_4_completion_excludes_provider_only_legacy_error_last_error() {
     let canonical_completed =
         r#"{"type":"response.completed","error":{"cause":{"code":"upstream_response_refused"}}}"#;
     let mut b2 = TerminalBoundary::new();
-    b2.feed(format!("data: {canonical_completed}\n\n").as_bytes()).unwrap();
+    b2.feed(format!("data: {canonical_completed}\n\n").as_bytes())
+        .unwrap();
     assert_eq!(b2.terminal_seen(), Some(TerminalKind::Failed));
 
     // Legacy error.last_error still seals body-veto via `is_body_replay_veto`.

@@ -337,7 +337,13 @@ async function fetchProviderModelsUncached(
   // discovery failure left by an older live configuration even when the account is logged out.
   // The local Mistral Vibe ACP adapter has no model listing at all: its URL is identity only.
   const liveKiro = name === "kiro" && prov.adapter === "kiro" && prov.liveModels === true;
-  if (liveKiro || prov.liveModels === false || prov.adapter === "vibe-acp") {
+  if (
+    liveKiro
+    || prov.liveModels === false
+    || prov.adapter === "vibe-acp"
+    || prov.adapter === "codex-app-server"
+    || prov.adapter === "grok-acp"
+  ) {
     if (!liveKiro) clearProviderDiscoveryStatus(name);
     if (name === "kiro") {
       // Kiro has no OpenAI GET /models. Never discard shipped IDs on partial account coverage.

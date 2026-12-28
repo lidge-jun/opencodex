@@ -887,11 +887,7 @@ veya `ANTHROPIC_AUTH_TOKEN` ayarlanmıştır. `ocx claude` kasıtlı olarak
 `ANTHROPIC_BASE_URL`, keşif, otomatik bağlam ve yapılandırılmış model yuvalarını
 enjekte eder — ancak asla `ANTHROPIC_API_KEY` enjekte etmez.
 
-**Modeller /model seçicisinde görünmüyor** —
-`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` değerinin ayarlandığını
-doğrulayın (`ocx claude` ile otomatik). `~/.claude/cache/gateway-models.json`
-konumundaki ağ geçidi model önbelleğini yenilemek için `ocx claude` komutunu
-çalıştırın. `claudeCode.enabled` değerinin `false` olmadığını kontrol edin.
+**Modeller /model seçicisinde görünmüyor** — `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` değerinin ayarlandığını doğrulayın (`ocx claude` ile otomatik). Ağ geçidini kullanmak istiyorsanız önce API sayfasında Messages'ı açın (`apiSurfaces.messages.enabled`) ve Claude yönlendirmenin etkin olduğunu doğrulayın (`claudeCode.enabled` değeri `false` olmamalı). Model listesi için açıkça ayarlanmış Messages değeri önceliklidir. Ayar belirtilmemişse eski davranış geçerlidir: `claudeCode.enabled` değeri `false` olmadığı sürece liste etkindir. `claudeCode.enabled` yönlendirmeyi bağımsız olarak kontrol eder. Ardından `ocx claude` komutunu çalıştırarak `~/.claude/cache/gateway-models.json` önbelleğini yenileyin.
 
 **Port değişikliğinden sonra eski ortam** — Proxy portu değiştiyse eski kabuklar
 eski bir `ANTHROPIC_BASE_URL` değerine sahip olabilir. Yeni bir terminal açın

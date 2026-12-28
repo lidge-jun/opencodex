@@ -139,6 +139,10 @@ bir girdi yerinde bırakılır ve kalan yol olarak listelenir; çalıştırma k�
 O bağlantıyı gerçek dizinle değiştirin veya kaldırın, ardından tamamlamak için `ocx uninstall`
 komutunu yeniden çalıştırın.
 
+Bir istemcinin yapılandırmasındaki değişiklik yarıda kaldıysa ve sonuçlandırılamıyorsa (örneğin istemcinin dizini yoksa veya
+değişikliği daha yeni bir opencodex sürümü yaptıysa) kaldırma işlemi yapılandırma dizinini korur, istemciyi ve nedeni bildirir.
+Her durumu güvenle tamamlamak için [Yarıda kalan değişiklikler](/tr/guides/integrations/#interrupted-changes) bölümüne bakın.
+
 ## Durum ve sağlık
 
 ### `ocx status [--json]`

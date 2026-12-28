@@ -156,12 +156,12 @@ describe("desktop startup surface", () => {
     expect(sidecar).toContain("CommandEvent::Terminated(payload)");
   });
 
-  test("the desktop passes its delegation choice before the bundled runtime starts", () => {
+  test("the bundled runtime inherits the desktop's delegation override unchanged", () => {
     const sidecar = code(SIDECAR);
-    expect(sidecar).toContain('const DELEGATION_ENV: &str = "OCX_AGY_ACP_DELEGATION";');
     const start = sidecar.slice(sidecar.indexOf("pub fn start("), sidecar.indexOf("command.spawn()"));
-    expect(start).toContain("std::env::var(DELEGATION_ENV)");
-    expect(start).toMatch(/\.env\(\s*DELEGATION_ENV,\s*delegation_value\(delegation\.as_deref\(\)\.ok\(\)\),?\s*\)/);
+    // A value written here would override the saved setting for every desktop user.
+    expect(start).not.toContain("OCX_AGY_ACP_DELEGATION");
+    expect(start).not.toContain("env_clear");
   });
 
   test("the child's exit code is what ends the wait early", () => {

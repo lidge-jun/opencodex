@@ -206,9 +206,8 @@ pub fn error_with_request_id(
     err_type: &str,
     message: &str,
 ) -> Response<RespBody> {
-    let body = Bytes::from(
-        json!({ "error": { "type": err_type, "message": message } }).to_string(),
-    );
+    let body =
+        Bytes::from(json!({ "error": { "type": err_type, "message": message } }).to_string());
     build_passthrough_response(status, "application/json", request_id, None, body)
 }
 
@@ -358,7 +357,9 @@ pub fn combo_target_send_allowance(
         .saturating_sub(held_for_later)
         .max(1);
     let allowed_cumulative = ceiling.min(spent_before_target.saturating_add(target_base));
-    let per_target_cap = allowed_cumulative.saturating_sub(spent_before_target).max(1);
+    let per_target_cap = allowed_cumulative
+        .saturating_sub(spent_before_target)
+        .max(1);
     configured_attempts.min(per_target_cap)
 }
 

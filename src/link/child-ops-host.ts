@@ -98,9 +98,9 @@ export function hostChildOpsEnv(binding: ChildOpsHostBinding, runner: Pick<SshRu
       now: () => new Date() }),
     readObservation: linkId => readChildObservations(childObservationsPath()).children[linkId] ?? null,
     // ChildOpsEnv contract: never throws (child-ops-types.ts); same shape as childOpsEnvFor.
-    writeObservation: (linkId, patch) => {
-      try { updateChildObservations(file => patchChildObservation(file, linkId, patch, new Date())); }
-      catch (error) { console.warn(`[link] child observation write failed linkId=${linkId} error=${errorName(error)}`); }
+    writeObservation: (linkId, patch, at) => {
+      try { updateChildObservations(file => patchChildObservation(file, linkId, patch, at ?? new Date())); return true; }
+      catch (error) { console.warn(`[link] child observation write failed linkId=${linkId} error=${errorName(error)}`); return false; }
     },
     catalogEtag: () => { try { return binding.catalogRevision().current()?.etag ?? null; } catch { return null; } },
   };

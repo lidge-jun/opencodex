@@ -1,0 +1,733 @@
+[
+  {
+    "name": "turn_response_failed_ordinary_holds",
+    "request": {
+      "op": "protocol_evaluate_turn",
+      "payload": {
+        "events": [
+          {
+            "event": "response.failed",
+            "data": "{\"type\":\"response.failed\",\"response\":{\"output\":[],\"error\":{\"code\":\"server_is_overloaded\"}}}"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": {
+        "sealed": false,
+        "outputCommitted": false,
+        "canReplay": true,
+        "decisions": [{ "kind": "hold" }]
+      }
+    }
+  },
+  {
+    "name": "turn_response_failed_retryable_false_accepted_terminal",
+    "request": {
+      "op": "protocol_evaluate_turn",
+      "payload": {
+        "events": [
+          {
+            "event": "response.failed",
+            "data": "{\"type\":\"response.failed\",\"response\":{\"output\":[],\"error\":{\"retryable\":false,\"message\":\"stop\"}}}"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": {
+        "sealed": true,
+        "sealReason": "body_veto",
+        "outputCommitted": false,
+        "canReplay": false,
+        "decisions": [{ "kind": "accepted_terminal", "terminal": "failed" }]
+      }
+    }
+  },
+  {
+    "name": "turn_response_incomplete_max_output_tokens_holds",
+    "request": {
+      "op": "protocol_evaluate_turn",
+      "payload": {
+        "events": [
+          {
+            "event": "response.incomplete",
+            "data": "{\"type\":\"response.incomplete\",\"response\":{\"output\":[],\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": {
+        "sealed": false,
+        "outputCommitted": false,
+        "canReplay": true,
+        "decisions": [{ "kind": "hold" }]
+      }
+    }
+  },
+  {
+    "name": "turn_response_incomplete_content_filter_accepted_terminal",
+    "request": {
+      "op": "protocol_evaluate_turn",
+      "payload": {
+        "events": [
+          {
+            "event": "response.incomplete",
+            "data": "{\"type\":\"response.incomplete\",\"response\":{\"output\":[],\"incomplete_details\":{\"reason\":\"content_filter\"}}}"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": {
+        "sealed": true,
+        "sealReason": "non_replayable",
+        "outputCommitted": false,
+        "canReplay": false,
+        "decisions": [{ "kind": "accepted_terminal", "terminal": "incomplete" }]
+      }
+    }
+  },
+  {
+    "name": "turn_response_incomplete_cyber_policy_failed_terminal",
+    "request": {
+      "op": "protocol_evaluate_turn",
+      "payload": {
+        "events": [
+          {
+            "event": "response.incomplete",
+            "data": "{\"type\":\"response.incomplete\",\"response\":{\"output\":[],\"error\":{\"code\":\"cyber_policy\"}}}"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": {
+        "sealed": true,
+        "sealReason": "non_replayable",
+        "outputCommitted": false,
+        "canReplay": false,
+        "decisions": [{ "kind": "accepted_terminal", "terminal": "failed" }]
+      }
+    }
+  },
+  {
+    "name": "turn_keepalive_bare_holds_extra_field_commits",
+    "request": {
+      "op": "protocol_evaluate_turn",
+      "payload": {
+        "events": [
+          { "event": "keepalive", "data": "{\"type\":\"keepalive\"}" },
+          { "event": "keepalive", "data": "{\"type\":\"keepalive\",\"extra\":true}" }
+        ]
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": {
+        "sealed": true,
+        "sealReason": "committed_output",
+        "outputCommitted": true,
+        "canReplay": false,
+        "decisions": [
+          { "kind": "hold" },
+          { "kind": "committed", "reason": { "code": "opaque_or_unknown" } }
+        ]
+      }
+    }
+  },
+  {
+    "name": "turn_response_completed_embedded_error_failed_terminal",
+    "request": {
+      "op": "protocol_evaluate_turn",
+      "payload": {
+        "events": [
+          {
+            "event": "response.completed",
+            "data": "{\"type\":\"response.completed\",\"response\":{\"output\":[],\"error\":{\"message\":\"upstream failed\"}}}"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": {
+        "sealed": true,
+        "sealReason": "non_replayable",
+        "outputCommitted": false,
+        "canReplay": false,
+        "decisions": [{ "kind": "accepted_terminal", "terminal": "failed" }]
+      }
+    }
+  },
+  {
+    "name": "turn_response_completed_null_output_commits",
+    "request": {
+      "op": "protocol_evaluate_turn",
+      "payload": {
+        "events": [
+          {
+            "event": "response.completed",
+            "data": "{\"type\":\"response.completed\",\"response\":{\"output\":null}}"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": {
+        "sealed": true,
+        "sealReason": "committed_output",
+        "outputCommitted": true,
+        "canReplay": false,
+        "decisions": [
+          {
+            "kind": "committed",
+            "reason": { "code": "output_event", "eventType": "response.completed" }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "turn_response_created_unknown_field_commits_opaque",
+    "request": {
+      "op": "protocol_evaluate_turn",
+      "payload": {
+        "events": [
+          {
+            "event": "response.created",
+            "data": "{\"type\":\"response.created\",\"extra_field\":1}"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": {
+        "sealed": true,
+        "sealReason": "committed_output",
+        "outputCommitted": true,
+        "canReplay": false,
+        "decisions": [{ "kind": "committed", "reason": { "code": "opaque_or_unknown" } }]
+      }
+    }
+  },
+  {
+    "name": "turn_codex_rate_limits_with_output_holds",
+    "request": {
+      "op": "protocol_evaluate_turn",
+      "payload": {
+        "events": [
+          {
+            "event": "codex.rate_limits",
+            "data": "{\"type\":\"codex.rate_limits\",\"output\":[{\"x\":1}]}"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": {
+        "sealed": false,
+        "outputCommitted": false,
+        "canReplay": true,
+        "decisions": [{ "kind": "hold" }]
+      }
+    }
+  },
+  {
+    "name": "turn_unknown_event_type_commits_opaque",
+    "request": {
+      "op": "protocol_evaluate_turn",
+      "payload": {
+        "events": [
+          { "event": "vendor.unknown", "data": "{\"type\":\"vendor.unknown\"}" }
+        ]
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": {
+        "sealed": true,
+        "sealReason": "committed_output",
+        "outputCommitted": true,
+        "canReplay": false,
+        "decisions": [{ "kind": "committed", "reason": { "code": "opaque_or_unknown" } }]
+      }
+    }
+  },
+  {
+    "name": "turn_5mib_event_hits_default_4mib_cap",
+    "request": {
+      "op": "protocol_evaluate_turn",
+      "payload": {
+        "events": [
+          {
+            "event": "response.heartbeat",
+            "data": "{\"type\":\"response.heartbeat\"}",
+            "rawBytes": 5242880
+          }
+        ]
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": {
+        "sealed": true,
+        "sealReason": "committed_output",
+        "outputCommitted": true,
+        "canReplay": false,
+        "decisions": [
+          {
+            "kind": "committed",
+            "reason": {
+              "code": "buffer_limit_exceeded",
+              "maxBytes": 4194304,
+              "actualBytes": 5242880
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "body_veto_strict_code_and_carrier_scope",
+    "request": {
+      "op": "protocol_inspect_body_veto",
+      "payload": {
+        "payload": "{\"error\":{\"reason\":\"upstream_response_refused\",\"code\":\" UPSTREAM_RESPONSE_REFUSED \",\"error\":{\"retryable\":false}}}"
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": { "veto": false }
+    }
+  },
+  {
+    "name": "body_veto_cause_resets_in_details",
+    "request": {
+      "op": "protocol_inspect_body_veto",
+      "payload": {
+        "payload": "{\"error\":{\"details\":{\"cause\":[{\"retryable\":false}]}}}"
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": { "veto": false }
+    }
+  },
+  {
+    "name": "body_veto_details_array_matches_exact_code",
+    "request": {
+      "op": "protocol_inspect_body_veto",
+      "payload": {
+        "payload": "{\"error\":{\"details\":[{\"code\":\"upstream_reset_replay_refused\"}]}}"
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": { "veto": true }
+    }
+  },
+  {
+    "name": "pool_select_null_option_fields_treated_as_absent",
+    "request": {
+      "op": "select_account",
+      "payload": {
+        "nowMs": 1796000000000,
+        "target": { "family": "gemini", "window": null },
+        "pinnedAccountId": null,
+        "accounts": [
+          {
+            "id": "exhausted-5h",
+            "cooldownUntilMs": null,
+            "quota": {
+              "provider": "antigravity",
+              "status": "ok",
+              "checkedAtMs": 1795999999000,
+              "groups": [
+                {
+                  "family": "gemini",
+                  "name": "Gemini",
+                  "buckets": [
+                    {
+                      "id": "g-5h",
+                      "window": "five_hour",
+                      "remainingFraction": 0.0,
+                      "resetAtMs": 1796000005000
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          { "id": "other", "quota": null, "circuit": null }
+        ]
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": {
+        "accountId": "other",
+        "reason": "next_in_order",
+        "skipped": [
+          {
+            "accountId": "exhausted-5h",
+            "reason": "quota_exhausted",
+            "retryAtMs": 1796000005000
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "largest_u64_rounds_up_and_is_refused",
+    "request": {
+      "op": "select_account",
+      "payload": {
+        "nowMs": 1,
+        "target": { "family": "gemini" },
+        "accounts": [{ "id": "a", "cooldownUntilMs": 18446744073709551615 }]
+      }
+    },
+    "expectedErrorCode": "invalid_json"
+  },
+  {
+    "name": "integral_numbers_are_integers_however_they_are_written",
+    "request": {
+      "op": "fail_over_after_429",
+      "payload": {
+        "request": {
+          "nowMs": 1796000000000.0,
+          "target": { "family": "gemini" },
+          "accounts": [
+            { "id": "a", "cooldownUntilMs": -0 },
+            { "id": "b", "cooldownUntilMs": 1e3 }
+          ],
+          "maxFailovers": 5.0
+        },
+        "failedAccountId": "a",
+        "cooldownUntilMs": 1796000010000.0
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": {
+        "decision": {
+          "accountId": "b",
+          "reason": "next_in_order",
+          "skipped": [
+            {
+              "accountId": "a",
+              "reason": "attempted",
+              "retryAtMs": 1796000010000
+            }
+          ]
+        },
+        "request": {
+          "strategy": "sticky_cache",
+          "nowMs": 1796000000000,
+          "target": { "family": "gemini" },
+          "accounts": [
+            { "id": "a", "cooldownUntilMs": 1796000010000 },
+            { "id": "b", "cooldownUntilMs": 1000 }
+          ],
+          "attemptedAccountIds": ["a"],
+          "maxFailovers": 5
+        }
+      }
+    }
+  },
+  {
+    "name": "fail_over_after_429_returns_normalized_request",
+    "request": {
+      "op": "fail_over_after_429",
+      "payload": {
+        "request": {
+          "nowMs": 1796000000000,
+          "target": { "family": "gemini" },
+          "accounts": [
+            { "id": "a" },
+            { "id": "b" }
+          ]
+        },
+        "failedAccountId": "a",
+        "cooldownUntilMs": 1796000010000
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": {
+        "decision": {
+          "accountId": "b",
+          "reason": "next_in_order",
+          "skipped": [
+            {
+              "accountId": "a",
+              "reason": "attempted",
+              "retryAtMs": 1796000010000
+            }
+          ]
+        },
+        "request": {
+          "strategy": "sticky_cache",
+          "nowMs": 1796000000000,
+          "target": { "family": "gemini" },
+          "accounts": [
+            { "id": "a", "cooldownUntilMs": 1796000010000 },
+            { "id": "b" }
+          ],
+          "attemptedAccountIds": ["a"],
+          "maxFailovers": 5
+        }
+      }
+    }
+  },
+  {
+    "name": "circuit_record_double_settlement_when_in_flight_zero_is_stale",
+    "request": {
+      "op": "circuit_record",
+      "payload": {
+        "snapshot": {
+          "state": "half_open",
+          "consecutiveFailures": 5,
+          "halfOpenSuccesses": 1,
+          "halfOpenInFlight": 0,
+          "generation": 3,
+          "openedAtMs": 1795999960000,
+          "openUntilMs": 1795999990000,
+          "lastTransitionAtMs": 1795999995000
+        },
+        "config": {
+          "failureThreshold": 5,
+          "successThreshold": 2,
+          "openTimeoutMs": 30000,
+          "halfOpenMaxProbes": 1
+        },
+        "outcome": "success",
+        "nowMs": 1796000000000,
+        "generation": 3
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": {
+        "transitioned": false,
+        "stale": true,
+        "previousState": "half_open",
+        "currentState": "half_open",
+        "snapshot": {
+          "state": "half_open",
+          "consecutiveFailures": 5,
+          "halfOpenSuccesses": 1,
+          "halfOpenInFlight": 0,
+          "generation": 3,
+          "openedAtMs": 1795999960000,
+          "openUntilMs": 1795999990000,
+          "lastTransitionAtMs": 1795999995000
+        }
+      }
+    }
+  },
+  {
+    "name": "invalid_missing_accounts_returns_invalid_json",
+    "request": {
+      "op": "select_account",
+      "payload": {
+        "nowMs": 1796000000000,
+        "target": { "family": "gemini" }
+      }
+    },
+    "expectedErrorCode": "invalid_json"
+  },
+  {
+    "name": "circuit_admit_ignores_snapshot_fields_from_a_newer_build",
+    "request": {
+      "op": "circuit_admit",
+      "payload": {
+        "snapshot": {
+          "state": "open",
+          "consecutiveFailures": 5,
+          "generation": 2,
+          "openedAtMs": 1795999990000,
+          "openUntilMs": 1796000020000,
+          "lastTransitionAtMs": 1795999990000,
+          "ewmaLatencyMs": 12.5,
+          "regions": { "us": ["a", null] }
+        },
+        "nowMs": 1796000000000
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": {
+        "allowed": false,
+        "probe": false,
+        "reason": "open_cooldown",
+        "generation": 2,
+        "retryAtMs": 1796000020000,
+        "snapshot": {
+          "state": "open",
+          "consecutiveFailures": 5,
+          "halfOpenSuccesses": 0,
+          "halfOpenInFlight": 0,
+          "generation": 2,
+          "openedAtMs": 1795999990000,
+          "openUntilMs": 1796000020000,
+          "lastTransitionAtMs": 1795999990000
+        }
+      }
+    }
+  },
+  {
+    "name": "select_account_ignores_circuit_snapshot_fields_from_a_newer_build",
+    "request": {
+      "op": "select_account",
+      "payload": {
+        "nowMs": 1796000000000,
+        "target": { "family": "gemini" },
+        "accounts": [
+          {
+            "id": "a",
+            "circuit": { "state": "open", "generation": 2, "openUntilMs": 1796000020000, "fromTheFuture": true }
+          }
+        ]
+      }
+    },
+    "expected": {
+      "ok": true,
+      "abiVersion": 1,
+      "data": {
+        "accountId": null,
+        "reason": "no_usable_account",
+        "skipped": [{ "accountId": "a", "reason": "circuit_open", "retryAtMs": 1796000020000 }],
+        "retryAtMs": 1796000020000
+      }
+    }
+  },
+  {
+    "name": "invalid_known_snapshot_field_rejected_beside_a_newer_one",
+    "request": {
+      "op": "circuit_admit",
+      "payload": {
+        "snapshot": { "state": "quarter_open", "generation": 2, "fromTheFuture": true },
+        "nowMs": 1796000000000
+      }
+    },
+    "expectedErrorCode": "invalid_json"
+  },
+  {
+    "name": "invalid_unknown_circuit_config_field_rejected",
+    "request": {
+      "op": "circuit_admit",
+      "payload": {
+        "config": { "fromTheFuture": 1 },
+        "nowMs": 1796000000000
+      }
+    },
+    "expectedErrorCode": "invalid_json"
+  },
+  {
+    "name": "invalid_unknown_field_rejected",
+    "request": {
+      "op": "select_account",
+      "payload": {
+        "nowMs": 1796000000000,
+        "target": { "family": "gemini" },
+        "accounts": [],
+        "extraBogus": true
+      }
+    },
+    "expectedErrorCode": "invalid_json"
+  },
+  {
+    "name": "invalid_max_failovers_string_rejected",
+    "request": {
+      "op": "select_account",
+      "payload": {
+        "nowMs": 1796000000000,
+        "target": { "family": "gemini" },
+        "accounts": [],
+        "maxFailovers": "x"
+      }
+    },
+    "expectedErrorCode": "invalid_json"
+  },
+  {
+    "name": "invalid_circuit_outcome_rejected_without_mutation",
+    "request": {
+      "op": "circuit_record",
+      "payload": {
+        "snapshot": {
+          "state": "half_open",
+          "consecutiveFailures": 1,
+          "halfOpenSuccesses": 0,
+          "halfOpenInFlight": 1,
+          "generation": 3
+        },
+        "outcome": "bogus",
+        "nowMs": 1796000000000,
+        "generation": 3
+      }
+    },
+    "expectedErrorCode": "invalid_json"
+  },
+  {
+    "name": "invalid_missing_sse_chunks_rejected",
+    "request": {
+      "op": "protocol_decode_sse",
+      "payload": {}
+    },
+    "expectedErrorCode": "invalid_json"
+  },
+  {
+    "name": "invalid_non_object_circuit_config_rejected",
+    "request": {
+      "op": "circuit_peek",
+      "payload": {
+        "config": "abc",
+        "nowMs": 1796000000000
+      }
+    },
+    "expectedErrorCode": "invalid_json"
+  },
+  {
+    "name": "invalid_numeric_account_id_rejected",
+    "request": {
+      "op": "select_account",
+      "payload": {
+        "nowMs": 1796000000000,
+        "target": { "family": "gemini" },
+        "accounts": [{ "id": 123 }]
+      }
+    },
+    "expectedErrorCode": "invalid_json"
+  }
+]

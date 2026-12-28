@@ -31,8 +31,16 @@ Bounded mitigation and visibility help diagnose retention; they do not establish
   retention. When zero turns are active and free JavaScriptCore heap reserve
   (`heapCapacity - heapSize` from `bun:jsc`) is at least 32 MiB, the watchdog
   also runs a conservative idle `Bun.gc(true)` at most once every 60 seconds so
-  reclaimed reserve does not sit idle between bursts; it never runs during an
-  active turn.
+  reclaimed reserve does not sit idle between bursts.
+- **Reclaim while other turns run** — overlapping sessions may never leave a
+  moment with zero active turns, so the watchdog also counts the decoded request
+  bodies of turns that ended, including history restored for
+  `previous_response_id`. Once they add up to 32 MiB, which one turn with many
+  screenshots can reach, it runs one `Bun.gc(true)` even if other turns are still
+  active ([#10279](https://github.com/lidge-jun/opencodex/issues/10279)). A full
+  collection briefly pauses the proxy. The next one therefore waits at least one
+  second and at least 20 times as long as the last one took, up to 60 seconds.
+  Sessions with small text requests rarely trigger it.
 - **`ocx doctor`** — a "Memory / runtime" section shows the *service*
   process's Bun version, RSS, external/ArrayBuffers counters, JS-heap context,
   and stream-mode decision. On older Bun 1.3.14 runtimes, `heapUsed` /
@@ -40,7 +48,7 @@ Bounded mitigation and visibility help diagnose retention; they do not establish
   `responseState` and repeated samples before assigning an app-level leak.
 - **`GET /api/system/memory`** — the same data over the authenticated
   management API for dashboards or scripts, including `watchdog.gcRuns` (the
-  cumulative idle GC count for the currently running watchdog instance).
+  cumulative count of collections this watchdog instance ran, idle or not).
   Alongside RSS/heap/external counters
   it reports a scalar `responseState` block (entry count, total/largest
   serialized bytes, oldest-entry age) for the proxy's in-memory

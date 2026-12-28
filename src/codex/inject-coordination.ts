@@ -28,6 +28,7 @@ import {
   type CodexWriteCoordination,
   type CodexWriteEvidence,
 } from "./write-coordination";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 /** Bounded so a stuck holder cannot wedge `ocx start` indefinitely. */
 export const DEFAULT_INJECT_LOCK_TIMEOUT_MS = 5_000;
@@ -524,10 +525,12 @@ export function codexInjectLockOutcome(
       success: true,
       status: "skipped",
       skippedReason: result.reason,
-      // Four distinct facts, four sentences. The hub gate in particular must not borrow the
+      // Five distinct facts, five sentences. The hub gate in particular must not borrow the
       // toggle's wording — that is the phantom "integration is OFF" report from #4236.
       message: result.reason === "hub-gated"
         ? `${HUB_GATED_SKIP_MESSAGE} No Codex config, catalog, cache, or history was changed.`
+        : result.reason === "client-writers"
+        ? clientWriteRefusal() ?? "Writing client configs was turned off (client-writers), so nothing was changed."
         : result.reason === "sibling"
         ? `${siblingSkipMessage()} No Codex config, catalog, cache, or history was changed.`
         : result.reason === "desired_disabled"

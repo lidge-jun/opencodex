@@ -1,22 +1,16 @@
 /** Kiro login identity and persisted evidence entrypoints. */
-import { createHash } from "node:crypto";
-import type { ProviderAccount } from "../oauth/types";
+import { normalizeKiroCreditPools } from "./quota-types";
+import { kiroEvidenceIdentity } from "../oauth/generic-account-health-store";
 import type { ProviderQuota } from "./quota-types";
 import { hydrateAccountQuotaCache, persistAccountQuotaCache } from "./quota/account-cache";
 
-export function kiroEvidenceIdentity(account: ProviderAccount): string {
-  const cred = account.credential;
-  return createHash("sha256").update(JSON.stringify([
-    account.id, account.loginId ?? String(account.addedAt ?? ""),
-    cred.accountId ?? cred.email ?? "", cred.kiro?.profileArn ?? "",
-    cred.kiro?.clientId ?? "",
-  ])).digest("hex");
-}
+export { kiroEvidenceIdentity };
 
 export interface KiroPersistedQuota extends ProviderQuota { identity: string; }
 
 /** Keep only the closed set emitted by the Kiro parser when disk data is rewritten. */
 export function sanitizeKiroQuota(quota: ProviderQuota): ProviderQuota {
+  const pools = normalizeKiroCreditPools(quota.kiroCreditPools);
   const windows = (quota.customWindows ?? []).filter(window => (window.label === "Free trial"
     || window.label === "Bonus credits")
     && typeof window.percent === "number" && Number.isFinite(window.percent)
@@ -25,6 +19,7 @@ export function sanitizeKiroQuota(quota: ProviderQuota): ProviderQuota {
       ...(window.label === "Bonus credits" && typeof window.resetAt === "number" && Number.isFinite(window.resetAt)
         ? { resetAt: window.resetAt } : {}) }));
   return {
+    ...(pools ? { kiroCreditPools: pools } : {}),
     monthlyPercent: quota.monthlyPercent,
     ...(typeof quota.kiroCreditsUsed === "number" && Number.isFinite(quota.kiroCreditsUsed)
       && quota.kiroCreditsUsed >= 0 ? { kiroCreditsUsed: quota.kiroCreditsUsed } : {}),

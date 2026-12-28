@@ -4,10 +4,13 @@ import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { detectInitial, LOCALES } from "../../gui/src/i18n/shared";
 
-// The inline <head> script in gui/index.html sets <html lang> before first paint so the
-// :lang() font stacks in styles.css apply without a flash. It must agree with detectInitial().
-const html = readFileSync(join(import.meta.dir, "../../gui/index.html"), "utf8");
-const bootScript = html.match(/<script>([\s\S]*?)<\/script>/)?.[1] ?? "";
+// The inline <head> scripts in gui/index.html and gui/classic/index.html set <html lang> before
+// first paint so the :lang() font stacks in styles.css apply without a flash. Both must agree
+// with detectInitial() across all 12 supported locales.
+const BOOT_SCRIPTS = [
+  ["gui/index.html", readFileSync(join(import.meta.dir, "../../gui/index.html"), "utf8")],
+  ["gui/classic/index.html", readFileSync(join(import.meta.dir, "../../gui/classic/index.html"), "utf8")],
+].map(([name, html]) => [name, html.match(/<script>([\s\S]*?)<\/script>/)?.[1] ?? ""] as const);
 
 const originalLocalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
 const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
@@ -27,9 +30,10 @@ function storageWith(lang: string | null, blocked = false) {
   };
 }
 
-function bootLang(storage: ReturnType<typeof storageWith>, language: string): string {
-  const documentElement = { lang: "en", setAttribute() {} };
-  runInNewContext(bootScript, { localStorage: storage, navigator: { language }, document: { documentElement } });
+function bootLang(script: string, storage: ReturnType<typeof storageWith>, language: string): string {
+  const documentElement = { lang: "en", setAttribute() {}, removeAttribute() {} };
+  const location = { hash: "", search: "", replace() {} };
+  runInNewContext(script, { localStorage: storage, navigator: { language }, document: { documentElement }, location });
   return documentElement.lang;
 }
 
@@ -41,6 +45,7 @@ function expectedLang(storage: ReturnType<typeof storageWith>, language: string)
 }
 
 const cases: [string | null, boolean, string][] = [
+  [null, false, "en-US"],
   [null, false, "zh-CN"],
   [null, false, "zh-HK"],
   [null, false, "zh-Hant-TW"],
@@ -52,19 +57,24 @@ const cases: [string | null, boolean, string][] = [
   [null, false, "tr-TR"],
   [null, false, "vi-VN"],
   [null, false, "pt-BR"],
+  [null, false, "es-MX"],
+  [null, false, "es-419"],
   ["zh", false, "en-US"],
   ["zh-TW", false, "en-US"],
+  ["es", false, "en-US"],
   ["ko", false, "ja-JP"],
   ["bogus", false, "ja-JP"],
   ["zh", true, "zh-TW"],
 ];
 
-test("index.html boot script sets <html lang> exactly like detectInitial()", () => {
-  expect(bootScript).toContain("ocx-lang");
-  for (const [stored, blocked, language] of cases) {
-    const storage = storageWith(stored, blocked);
-    expect(`${stored}/${blocked}/${language} -> ${bootLang(storage, language)}`).toBe(
-      `${stored}/${blocked}/${language} -> ${expectedLang(storage, language)}`,
-    );
+test("index.html and classic/index.html boot scripts set <html lang> exactly like detectInitial()", () => {
+  for (const [name, script] of BOOT_SCRIPTS) {
+    expect(script, name).toContain("ocx-lang");
+    for (const [stored, blocked, language] of cases) {
+      const storage = storageWith(stored, blocked);
+      expect(`${name}:${stored}/${blocked}/${language} -> ${bootLang(script, storage, language)}`).toBe(
+        `${name}:${stored}/${blocked}/${language} -> ${expectedLang(storage, language)}`,
+      );
+    }
   }
 });

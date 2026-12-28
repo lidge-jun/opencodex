@@ -7,9 +7,8 @@ use std::fs;
 
 use common::{TestEnv, interactive_request};
 use ocx_acp::{
-    AGY_ACP_INTERACTIVE_ONLY, AGY_ACP_LOCAL_ONLY, AcpFailureCode, AcpRuntime, DENIED_ENV_KEYS,
-    InboundTransport, PolicySignals, ProxyConfig, STDERR_LINE_LIMIT, TurnEvent, TurnRequest,
-    TurnStopReason, classify_request_peer, is_pid_alive,
+    AcpFailureCode, AcpRuntime, DENIED_ENV_KEYS, ProxyConfig, STDERR_LINE_LIMIT, TurnEvent,
+    TurnRequest, TurnStopReason, is_pid_alive,
 };
 use serde_json::{Value, json};
 
@@ -33,8 +32,14 @@ async fn scenario_1_local_interactive_streaming_turn_succeeds() {
         "fake acp answer for gemini-4-argon".to_string()
     )));
     assert!(!outcome.reused_live_process);
-    assert!(!outcome.workspace_dir.exists(), "keyless workspace must be cleaned up");
-    assert!(!is_pid_alive(outcome.child_pid), "keyless child must be reaped");
+    assert!(
+        !outcome.workspace_dir.exists(),
+        "keyless workspace must be cleaned up"
+    );
+    assert!(
+        !is_pid_alive(outcome.child_pid),
+        "keyless child must be reaped"
+    );
 
     let launches = env.recorded_launches();
     assert_eq!(
@@ -42,11 +47,19 @@ async fn scenario_1_local_interactive_streaming_turn_succeeds() {
         vec![vec!["--version"], vec!["acp", "--sandbox"]]
     );
     assert!(launches[1].1.contains("ocx-agy-acp-"));
-    assert!(!launches[1].1.starts_with(env.opencodex_home.to_string_lossy().as_ref()));
+    assert!(
+        !launches[1]
+            .1
+            .starts_with(env.opencodex_home.to_string_lossy().as_ref())
+    );
 
     // Reasoning-first fixture preserves thinking before text delta.
     let reasoning = runtime
-        .run_turn(interactive_request("fixture reasoning first", None), None, |_| {})
+        .run_turn(
+            interactive_request("fixture reasoning first", None),
+            None,
+            |_| {},
+        )
         .await
         .expect("reasoning turn succeeds");
     assert_eq!(reasoning.thinking, "o");
@@ -62,7 +75,10 @@ async fn scenario_1_local_interactive_streaming_turn_succeeds() {
     // Global effort on a model without thought_level (gemini-4-argon) succeeds cleanly.
     let mut with_effort = interactive_request("hello", None);
     with_effort.reasoning_effort = Some("high".to_string());
-    let effort_out = runtime.run_turn(with_effort, None, |_| {}).await.expect("fixed thinking model succeeds");
+    let effort_out = runtime
+        .run_turn(with_effort, None, |_| {})
+        .await
+        .expect("fixed thinking model succeeds");
     assert_eq!(effort_out.text, "fake acp answer for gemini-4-argon");
 
     // Refusal stopReason surfaces Refusal + usage.
@@ -89,7 +105,10 @@ async fn scenario_1b_utf8_bom_and_lenient_fields_and_version_guard() {
         .unwrap_err();
     assert_eq!(err.code(), AcpFailureCode::Unavailable.as_str());
     assert_eq!(
-        env.recorded_launches().iter().map(|(a, _)| a.clone()).collect::<Vec<_>>(),
+        env.recorded_launches()
+            .iter()
+            .map(|(a, _)| a.clone())
+            .collect::<Vec<_>>(),
         vec![vec!["--version"]]
     );
 
@@ -128,116 +147,6 @@ process.stdin.on("data", (c: string) => {
         .await
         .expect("BOM + unknown fields accepted");
     assert_eq!(out.text, "bom-ok");
-}
-
-/// Scenario 2: Unattended and remote requests are refused with 403 BEFORE any child spawn (0 spawns).
-#[tokio::test]
-async fn scenario_2_unattended_and_remote_refused_403_with_zero_spawns() {
-    let env = TestEnv::new("s2-policy");
-    let runtime = AcpRuntime::new(env.config());
-
-    let memory_meta = json!({ "request_kind": "memory" }).to_string();
-    let spawn_meta = json!({ "subagent_kind": "thread_spawn" }).to_string();
-    let auto_compact = json!({ "request_kind": "compaction", "compaction": { "trigger": "auto" } }).to_string();
-
-    let unattended_cases: Vec<(&str, PolicySignals)> = vec![
-        ("parent-thread header", PolicySignals::local_interactive().with_header("x-codex-parent-thread-id", "parent-1")),
-        ("memgen header", PolicySignals::local_interactive().with_header("x-openai-memgen-request", "true")),
-        ("memory_consolidation subagent", PolicySignals::local_interactive().with_header("x-openai-subagent", "memory_consolidation")),
-        ("collab_spawn subagent", PolicySignals::local_interactive().with_header("x-openai-subagent", "collab_spawn")),
-        ("memory metadata header", PolicySignals::local_interactive().with_header("x-codex-turn-metadata", &memory_meta)),
-        ("thread_spawn metadata header", PolicySignals::local_interactive().with_header("x-codex-turn-metadata", &spawn_meta)),
-        ("auto compaction header", PolicySignals::local_interactive().with_header("x-codex-turn-metadata", &auto_compact)),
-        ("auto compaction body", PolicySignals::local_interactive().with_body(json!({ "client_metadata": { "x-codex-turn-metadata": auto_compact } }))),
-        ("memory body", PolicySignals::local_interactive().with_body(json!({ "client_metadata": { "x-codex-turn-metadata": memory_meta } }))),
-        ("thread_spawn body", PolicySignals::local_interactive().with_body(json!({ "client_metadata": { "x-codex-turn-metadata": spawn_meta } }))),
-        ("ws spawned handshake unlabeled", {
-            let mut s = PolicySignals::local_interactive().with_header("x-codex-turn-metadata", &spawn_meta);
-            s.inbound_transport = InboundTransport::WebSocket;
-            s
-        }),
-        ("combo attempt", { let mut s = PolicySignals::local_interactive(); s.combo_attempt = true; s }),
-        ("subagent fallback", { let mut s = PolicySignals::local_interactive(); s.subagent_fallback = true; s }),
-        ("internal decision call", { let mut s = PolicySignals::local_interactive(); s.internal_decision_call = true; s }),
-    ];
-
-    for (name, signals) in unattended_cases {
-        let mut req = interactive_request("hello", None);
-        req.policy = signals;
-        let err = runtime.run_turn(req, None, |_| {}).await.expect_err(name);
-        assert_eq!(err.status(), 403, "{name} must return 403");
-        assert_eq!(err.code(), AGY_ACP_INTERACTIVE_ONLY, "{name} code mismatch");
-    }
-
-    // Remote / relayed / fail-closed locality cases.
-    let mut declared_headers = BTreeMap::new();
-    declared_headers.insert("content-type".to_string(), "application/json".to_string());
-    let declared_proxy = classify_request_peer(
-        "public",
-        Some("127.0.0.1"),
-        &["127.0.0.1".to_string()],
-        &declared_headers,
-    );
-    assert!(!declared_proxy.local);
-    let hub_peer = classify_request_peer("hub", Some("127.0.0.1"), &[], &declared_headers);
-    assert!(!hub_peer.local);
-
-    let remote_cases: Vec<(&str, PolicySignals)> = vec![
-        ("unspecified locality fails closed", PolicySignals::default()),
-        ("explicit remote", PolicySignals::default().with_local(false)),
-        ("declared loopback proxy", PolicySignals::default().with_local(declared_proxy.local)),
-        ("hub ingress", PolicySignals::default().with_local(hub_peer.local)),
-        ("x-forwarded-for", PolicySignals::local_interactive().with_header("X-Forwarded-For", "203.0.113.9")),
-        ("tailscale-user-login", PolicySignals::local_interactive().with_header("Tailscale-User-Login", "user@example.test")),
-        ("cf-connecting-ip", PolicySignals::local_interactive().with_header("CF-Connecting-IP", "203.0.113.9")),
-    ];
-
-    for (name, signals) in remote_cases {
-        let mut req = interactive_request("hello", None);
-        req.policy = signals;
-        let err = runtime.run_turn(req, None, |_| {}).await.expect_err(name);
-        assert_eq!(err.status(), 403, "{name} must return 403");
-        assert_eq!(err.code(), AGY_ACP_LOCAL_ONLY, "{name} code mismatch");
-    }
-
-    // CRITICAL PROOF: zero child processes spawned across all 21 refused cases!
-    assert!(
-        !env.args_file.exists(),
-        "refused requests must spawn 0 processes, but args_file exists: {:?}",
-        env.recorded_launches()
-    );
-
-    // Positive control: manual compaction & explicit WS user frame after spawned handshake succeed.
-    let manual_compact = json!({ "request_kind": "compaction", "compaction": { "trigger": "manual" } }).to_string();
-    let mut manual_req = interactive_request("hello", None);
-    manual_req.policy = PolicySignals::local_interactive().with_header("x-codex-turn-metadata", manual_compact);
-    let ok = runtime.run_turn(manual_req, None, |_| {}).await.expect("manual compact allowed");
-    assert_eq!(ok.text, "fake acp answer for gemini-4-argon");
-
-    let user_turn_meta = json!({ "request_kind": "turn", "thread_source": "user" }).to_string();
-    let mut ws_user_req = interactive_request("hello", None);
-    ws_user_req.policy = PolicySignals::local_interactive()
-        .with_header("x-codex-turn-metadata", &spawn_meta)
-        .with_body(json!({ "client_metadata": { "x-codex-turn-metadata": user_turn_meta } }));
-    ws_user_req.policy.inbound_transport = InboundTransport::WebSocket;
-    let ok_ws = runtime.run_turn(ws_user_req, None, |_| {}).await.expect("explicit ws user turn allowed");
-    assert_eq!(ok_ws.text, "fake acp answer for gemini-4-argon");
-
-    // IPv6 canonicalization: hex IPv4-mapped & expanded ::1 match declared loopback proxy.
-    let v6_mapped = classify_request_peer(
-        "public",
-        Some("127.0.0.1"),
-        &["::ffff:7f00:1".to_string()],
-        &declared_headers,
-    );
-    assert!(!v6_mapped.local, "::ffff:7f00:1 must canonicalize to 127.0.0.1");
-    let v6_loopback = classify_request_peer(
-        "public",
-        Some("::1"),
-        &["0:0:0:0:0:0:0:1".to_string()],
-        &declared_headers,
-    );
-    assert!(!v6_loopback.local, "0:0:0:0:0:0:0:1 must canonicalize to ::1");
 }
 
 /// Scenario 3: `session/request_permission` is unconditionally cancelled/refused (0 approvals).
@@ -318,7 +227,11 @@ process.stdin.on("data", (c: string) => {
 
     // Case A: Child continues with text after refusal -> succeeds with permission_refusals == 1.
     let out = runtime
-        .run_turn(interactive_request("recover-after-deny", None), None, |_| {})
+        .run_turn(
+            interactive_request("recover-after-deny", None),
+            None,
+            |_| {},
+        )
         .await
         .expect("turn recovers after permission cancelled");
     assert_eq!(out.text, "continued without tool");
@@ -338,12 +251,22 @@ process.stdin.on("data", (c: string) => {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    let init_caps: Vec<&Value> = records.iter().filter(|r| r["kind"] == "init_caps").collect();
+    let init_caps: Vec<&Value> = records
+        .iter()
+        .filter(|r| r["kind"] == "init_caps")
+        .collect();
     assert_eq!(init_caps.len(), 2);
     for ic in init_caps {
-        assert_eq!(ic["caps"], json!({}), "clientCapabilities MUST be empty {{}}");
+        assert_eq!(
+            ic["caps"],
+            json!({}),
+            "clientCapabilities MUST be empty {{}}"
+        );
     }
-    let perm_replies: Vec<&Value> = records.iter().filter(|r| r["kind"] == "perm_reply").collect();
+    let perm_replies: Vec<&Value> = records
+        .iter()
+        .filter(|r| r["kind"] == "perm_reply")
+        .collect();
     assert_eq!(perm_replies.len(), 2);
     for pr in perm_replies {
         assert_eq!(
@@ -413,10 +336,22 @@ process.stdin.on("data", (c: string) => {
     for key in DENIED_ENV_KEYS {
         host_env.insert(key.to_string(), format!("FORBIDDEN_VALUE_{key}"));
     }
-    host_env.insert("gemini_api_key".to_string(), "FORBIDDEN_LOWERCASE".to_string());
-    host_env.insert("OPENAI_API_KEY".to_string(), "sk-secret-openai-host".to_string());
-    host_env.insert("ANTHROPIC_API_KEY".to_string(), "sk-ant-secret-host".to_string());
-    host_env.insert("SSL_CERT_FILE".to_string(), "/fixture/test-ca.pem".to_string());
+    host_env.insert(
+        "gemini_api_key".to_string(),
+        "FORBIDDEN_LOWERCASE".to_string(),
+    );
+    host_env.insert(
+        "OPENAI_API_KEY".to_string(),
+        "sk-secret-openai-host".to_string(),
+    );
+    host_env.insert(
+        "ANTHROPIC_API_KEY".to_string(),
+        "sk-ant-secret-host".to_string(),
+    );
+    host_env.insert(
+        "SSL_CERT_FILE".to_string(),
+        "/fixture/test-ca.pem".to_string(),
+    );
 
     let mut cfg = env.config_with_binary(&bin);
     cfg.host_env_override = Some(host_env);
@@ -467,68 +402,24 @@ process.stdin.on("data", (c: string) => {
 
     // Harness failure on stderr fails turn with fixed text and NEVER leaks raw stderr canary.
     let err = runtime
-        .run_turn(TurnRequest {
-            messages: vec![ocx_acp::ChatMessage::user("trigger-harness-failure")],
-            ..interactive_request("", None)
-        }, None, |_| {})
+        .run_turn(
+            TurnRequest {
+                messages: vec![ocx_acp::ChatMessage::user("trigger-harness-failure")],
+                ..interactive_request("", None)
+            },
+            None,
+            |_| {},
+        )
         .await
         .expect_err("harness stderr failure must abort turn");
     assert_eq!(err.code(), AcpFailureCode::HarnessFailed.as_str());
     let rendered = err.to_string();
-    assert!(!rendered.contains("SECRET_STDERR_CANARY"), "raw stderr leaked: {rendered}");
-    assert!(!rendered.contains("SECRET_OVERSIZE_PAYLOAD"), "raw stderr leaked: {rendered}");
-}
-
-/// Regression test for C-Gate P1 #1: delegation opt-in always couples to local builtin restriction.
-#[tokio::test]
-async fn delegation_opt_in_always_disables_local_builtins() {
-    let env = TestEnv::new("p1-delegation");
-    let captured_file = env.root.join("session-new.json");
-    let script = r#"
-import { writeFileSync } from "node:fs";
-const args = process.argv.slice(2);
-if (args[0] === "--version") { process.stdout.write("1.5.5\n"); process.exit(0); }
-const write = (obj: unknown) => process.stdout.write(JSON.stringify(obj) + "\n");
-const cfg = [{ id: "model", name: "Model", category: "model", type: "select", currentValue: "gemini-4-argon",
-  options: [{ value: "gemini-4-argon", name: "Gemini 4 Argon" }] }];
-let buf = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (c: string) => {
-  buf += c;
-  for (let i = buf.indexOf("\n"); i >= 0; i = buf.indexOf("\n")) {
-    const f = JSON.parse(buf.slice(0, i));
-    buf = buf.slice(i + 1);
-    if (f.method === "initialize") write({ jsonrpc: "2.0", id: f.id, result: { protocolVersion: 1, agentCapabilities: {} } });
-    else if (f.method === "session/new") {
-      writeFileSync(process.env.CAP_FILE!, JSON.stringify(f.params));
-      write({ jsonrpc: "2.0", id: f.id, result: { sessionId: "del-s1", configOptions: cfg } });
-    } else if (f.method === "session/prompt") {
-      write({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "del-s1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "delegated-ok" } } } });
-      write({ jsonrpc: "2.0", id: f.id, result: { stopReason: "end_turn" } });
-    }
-  }
-});
-"#;
-    let bin = env.install_custom_bun_script(
-        "del-agy",
-        script,
-        &[("CAP_FILE", captured_file.to_string_lossy().into_owned())],
+    assert!(
+        !rendered.contains("SECRET_STDERR_CANARY"),
+        "raw stderr leaked: {rendered}"
     );
-    let mut cfg = env.config_with_binary(&bin);
-    cfg.delegation_opt_in = true;
-    let runtime = AcpRuntime::new(cfg);
-    let mut req = interactive_request("hello", None);
-    req.policy = PolicySignals::default().with_header("x-codex-parent-thread-id", "p1");
-    let out = runtime.run_turn(req, None, |_| {}).await.expect("delegated turn runs");
-    assert_eq!(out.text, "delegated-ok");
-    let params: Value = serde_json::from_str(&fs::read_to_string(&captured_file).unwrap()).unwrap();
-    let disabled = params["_meta"]["antigravity"]["disabledTools"]
-        .as_array()
-        .expect("disabledTools array");
-    for tool in ["schedule", "read_file", "write_file", "edit_file", "run_command", "invoke_subagent"] {
-        assert!(
-            disabled.iter().any(|v| v.as_str() == Some(tool)),
-            "delegation must disable builtin {tool}, got {disabled:?}"
-        );
-    }
+    assert!(
+        !rendered.contains("SECRET_OVERSIZE_PAYLOAD"),
+        "raw stderr leaked: {rendered}"
+    );
 }

@@ -1106,7 +1106,7 @@ describe("OAuth code-display login", () => {
   // The spec's CLI half: `ocx login anthropic --headless`.
   test("ocx login --headless runs the code flow, launches nothing, and reads the code back", async () => {
     const { handleLogin, listCodeLoginProviders } = await import("../../src/oauth/login-cli");
-    expect(listCodeLoginProviders()).toEqual(["xai", "anthropic", "anthropic2"]);
+    expect(listCodeLoginProviders()).toEqual(["xai", "grok-legacy-oauth", "anthropic", "anthropic2"]);
 
     const launched: string[] = [];
     const asked: string[] = [];

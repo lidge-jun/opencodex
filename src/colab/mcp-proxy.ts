@@ -67,7 +67,7 @@ export async function checkFileAccess(send: SendToColab, signal: AbortSignal, pu
 
 /** Pin settings across every attempt to save one staged file. Only the proxy checks the original sign-in. */
 export async function prepareFilePublication(send: SendToColab, signal: AbortSignal, origin: DownloadOrigin): Promise<() => Promise<FileGrant>> {
-  const { withConfigMutationLockSync } = await import("../config/mutation-lock");
+  const { withConfigMutationLockSync, configGenerationFailureReason } = await import("../config/mutation-lock");
   const { withCredentialPublicationFence } = await import("../local-credentials/publication-fence");
   const { colabPolicySnapshot } = await import("./file-policy");
   const { getConfigDir } = await import("../config/config-dir");
@@ -75,28 +75,58 @@ export async function prepareFilePublication(send: SendToColab, signal: AbortSig
   const settings = colabPolicySnapshot(dir)?.settings;
   let refreshed = false;
   const unconfirmed = () => new ColabToolError("access_unverified", "OpenCodex could not confirm permission to save this download. Check colab_status.");
+  // The login writer takes the settings lock first. Only an acquisition failure is retryable.
+  const tryLocked = (run: () => void): boolean => {
+    let entered = false;
+    try {
+      withConfigMutationLockSync(() => withCredentialPublicationFence(dir, () => {
+        entered = true;
+        run();
+      }, 0), dir);
+      return true;
+    } catch (error) {
+      if (!entered && configGenerationFailureReason(error) === "busy") return false;
+      throw unconfirmed();
+    }
+  };
+  let waitForWriter = false;
   return async () => {
+    if (waitForWriter) {
+      waitForWriter = false;
+      // Do not spend the one fresh grant while the switch is still committing.
+      // Never hold a lock while sleeping or talking to the proxy.
+      const deadline = performance.now() + 1_000;
+      for (let delay = 10; ; delay = Math.min(100, delay * 2)) {
+        signal.throwIfAborted();
+        if (tryLocked(() => {})) break;
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) throw unconfirmed();
+        await Bun.sleep(Math.min(delay, remaining));
+      }
+    }
     const revision = await checkFileAccess(send, signal, origin);
     if (!settings || !revision) throw unconfirmed();
     return <T>(issue: () => Promise<T>): Promise<T> | "refresh" => {
       let submitted: Promise<T> | undefined;
       let credentialsChanged = false;
+      let acquired: boolean;
       try {
-        // Match the login writer's lock order. Release both locks before awaiting the operation.
-        withConfigMutationLockSync(() => withCredentialPublicationFence(dir, () => {
+        acquired = tryLocked(() => {
           const current = colabPolicySnapshot(dir);
           if (signal.aborted || current?.settings !== settings) return;
           if (current.revision !== revision) { credentialsChanged = true; return; }
           submitted = issue();
-        }, 0), dir);
-      } catch {
-        if (!submitted) throw unconfirmed();
+        });
+      } catch (error) {
+        if (submitted) return submitted;
+        throw error;
       }
-      // A change of selection also replaces auth.json. Recheck the same receipt once, only
-      // before submission. A pause followed by a resume has changed the pinned settings.
       if (submitted) return submitted;
-      if (credentialsChanged && !refreshed) {
+      // Contention and a stale revision share one retry. Recheck the original registration
+      // and the staged path even if the active account is the only thing that changed.
+      if ((!acquired || credentialsChanged) && !refreshed && !signal.aborted) {
         refreshed = true;
+        waitForWriter = !acquired;
         return "refresh";
       }
       throw unconfirmed();

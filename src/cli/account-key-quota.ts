@@ -1,5 +1,6 @@
 /** Public API-key quota projection; private probe identity stays on the server. */
 import { parseQuotaFailureCode, parseQuotaUnknownReason, type AccountQuotaFields, type ProviderQuota, type ProviderQuotaWindow, type ProviderQuotaCreditsUsd, type QuotaUnknownReason } from "../providers/quota-types";
+import { projectCircuitState } from "./account-next-actions";
 import { terminalSafeText } from "./runtime-api";
 import type { AccountRow, FamilyRows } from "./account-api";
 import { accountPauseDetailsSchema } from "../config/schema/account-auto-pause";
@@ -105,7 +106,7 @@ export function projectApiKeyQuotaRows(value: unknown, provider: string): Family
     if (typeof row.quotaReadAt === "number" && Number.isFinite(row.quotaReadAt) && row.quotaReadAt >= 0) fields.quotaReadAt = row.quotaReadAt;
     const masked = optionalString(row, "masked");
     return { provider, type: "api-key", id, label: optionalString(row, "label") ?? masked,
-      masked, active: optionalBoolean(row, "active") ?? id === activeId,
+      ...projectCircuitState(row.circuitState), masked, active: optionalBoolean(row, "active") ?? id === activeId,
       // Same projection as the plain key listing: disabled keeps the key paused, unknown details drop.
       paused: row.disabled === true, pauseDetails: accountPauseDetailsSchema.safeParse(row.pauseDetails).data, ...fields };
   });

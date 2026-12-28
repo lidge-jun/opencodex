@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ComboPolicyFields } from "./combo-workspace-policies";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { useManagedDialog } from "./shared/use-managed-dialog";
 import {
   type ComboItem,
   type ProviderQuotaStates,
   comboQuotaState,
   comboPublicModelId,
   emptyDraft,
-  intersectComboEfforts,
+  comboDefaultEfforts,
   validateComboDraft,
 } from "../combo-workspace-data";
 import { IconX } from "../icons";
@@ -65,10 +67,8 @@ export function AddComboModal({
     }
     return map;
   }, [capabilityModels]);
-  const allowedEfforts = useMemo(
-    () => intersectComboEfforts(draft.targets, effortMap, draft.reasoningEffortMode ?? "strict"),
-    [draft.targets, effortMap, draft.reasoningEffortMode],
-  );
+  const allowedEfforts = comboDefaultEfforts(draft, effortMap);
+  const unionEffort = draft.capabilityPolicy === "union" && draft.reasoningEffortMode === "adaptive";
   const allTargetsExhausted = comboQuotaState(draft.targets, providerQuotaStates, providerMap) === "exhausted";
   const isJevPreset = initialDraft?.strategy === "jev";
   const jevCollision = isJevPreset && (
@@ -76,10 +76,9 @@ export function AddComboModal({
     || (!!draft.alias?.trim() && existingAliases.includes(draft.alias.trim()))
   );
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
+  const idInputRef = useRef<HTMLInputElement>(null);
+
+  useManagedDialog(dialogRef, idInputRef);
 
   const requestClose = useCallback(() => {
     if (!busy) onClose();
@@ -147,6 +146,7 @@ export function AddComboModal({
           <div className="cwi-field">
             <label htmlFor="cwi-new-id">{t("cws.field.id")}</label>
             <input
+              ref={idInputRef}
               id="cwi-new-id"
               className="input mono"
               value={draft.id}
@@ -220,10 +220,11 @@ export function AddComboModal({
               value={draft.defaultEffort}
               disabled={busy}
               allowedEfforts={allowedEfforts}
+              unionEffort={unionEffort}
               onChange={(defaultEffort) => setDraft((d) => ({ ...d, defaultEffort }))}
             />
             <p className="muted" style={{ fontSize: 12, margin: "8px 0 0" }}>
-              {t("cws.field.defaultEffortHint")}
+              {t(unionEffort ? "cws.policy.unionEfforts" : "cws.field.defaultEffortHint")}
             </p>
           </div>
           {draft.strategy === "round-robin" && (
@@ -251,11 +252,14 @@ export function AddComboModal({
           <ComboCapabilities
             targets={draft.targets}
             models={capabilityModels}
+            capabilityPolicy={draft.capabilityPolicy}
             imageInput={draft.imageInput ?? "auto"}
             reasoningEffortMode={draft.reasoningEffortMode ?? "strict"}
             disabled={busy}
             onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
           />
+          <ComboPolicyFields draft={draft} disabled={busy} inDialog
+            onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))} />
         </div>
         <div className="cwi-modal-actions">
           <button type="button" className="btn btn-ghost" onClick={requestClose} disabled={busy}>{t("common.cancel")}</button>

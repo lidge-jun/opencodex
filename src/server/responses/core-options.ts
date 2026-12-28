@@ -324,6 +324,8 @@ export interface HandleResponsesOptions {
   comboExpectedCodexAccount?: { namespace: string; accountId: string };
   /** Explicit speeds the selected Combo target permits for this concrete attempt. */
   comboSpeedTiers?: readonly OcxComboSpeedTier[];
+  /** This child belongs to a JEV Combo with `jevQuotaPacing`: choose its speed automatically. */
+  jevQuotaPacing?: boolean;
   /**
    * Filled by a Combo bridge child with the route it settled on and that route's identity, so the Combo loop
    * checks paid consent and a pinned continuation's route against the destination the child sends to.

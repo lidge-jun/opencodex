@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { StatusPill } from "../components/shared/StatusPill";
 import { useDataSurface } from "../data-surface";
 import { useT, type TKey } from "../i18n/shared";
 import { loadConnections, type ConnectionObserved, type ConnectionView } from "./integrations/connections-api";
@@ -32,12 +33,16 @@ export default function ClaudeHomesStatus({ apiBase }: { apiBase: string }) {
           {homes.map(view => (
             <li key={view.home ?? view.configPath} data-claude-home={view.homeSource}>
               <code>{view.home}</code>{" "}
-              <span className="badge badge-muted">{view.homeSource === "extra"
+              <StatusPill surface="legacy" tone="muted">{view.homeSource === "extra"
                 ? t("connections.homeExtra", { n: String(view.homeOrdinal ?? "") })
-                : t("connections.homeDefault")}</span>{" "}
-              <span className={view.driftReasons.length > 0 ? "badge badge-amber" : "badge badge-green"} data-claude-home-observed={view.observed}>
+                : t("connections.homeDefault")}</StatusPill>{" "}
+              <StatusPill
+                surface="legacy"
+                tone={view.driftReasons.length > 0 ? "warn" : "ok"}
+                dataAttrs={{ "data-claude-home-observed": view.observed }}
+              >
                 {t(OBSERVED_KEYS[view.observed])}
-              </span>
+              </StatusPill>
             </li>
           ))}
         </ul>

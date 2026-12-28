@@ -17,18 +17,33 @@ fn cargo_and_source_invariants_hold() {
     let manifest = fs::read_to_string(crate_root.join("Cargo.toml")).expect("read Cargo.toml");
     let lockfile = fs::read_to_string(crate_root.join("Cargo.lock")).expect("read Cargo.lock");
 
-    assert!(manifest.contains("debug = false"), "dev profile must disable debug");
-    assert!(manifest.contains("incremental = false"), "dev profile must disable incremental");
+    assert!(
+        manifest.contains("debug = false"),
+        "dev profile must disable debug"
+    );
+    assert!(
+        manifest.contains("incremental = false"),
+        "dev profile must disable incremental"
+    );
     assert!(
         manifest.contains("[lints.rust]") && manifest.contains("unsafe_code = \"forbid\""),
         "Cargo.toml must enforce [lints.rust] unsafe_code = \"forbid\""
     );
-    assert!(!manifest.contains("preserve_order"), "serde_json/preserve_order is forbidden");
-    assert!(!manifest.contains("agent-client-protocol"), "agent-client-protocol crate is forbidden");
+    assert!(
+        !manifest.contains("preserve_order"),
+        "serde_json/preserve_order is forbidden"
+    );
+    assert!(
+        !manifest.contains("agent-client-protocol"),
+        "agent-client-protocol crate is forbidden"
+    );
     assert!(!lockfile.contains("name = \"agent-client-protocol\""));
 
     let lib_rs = fs::read_to_string(crate_root.join("src/lib.rs")).expect("read src/lib.rs");
-    assert!(lib_rs.starts_with("#![forbid(unsafe_code)]"), "lib.rs must forbid unsafe_code");
+    assert!(
+        lib_rs.starts_with("#![forbid(unsafe_code)]"),
+        "lib.rs must forbid unsafe_code"
+    );
 
     for entry in fs::read_dir(crate_root.join("src")).expect("read src") {
         let path = entry.unwrap().path();
@@ -117,7 +132,10 @@ fn env_builders_scrub_all_16_denied_keys_and_validate_proxy() {
         &host,
     )
     .expect("valid socks5 proxy");
-    assert_eq!(ok.get("ALL_PROXY").map(String::as_str), Some("socks5://127.0.0.1:1080"));
+    assert_eq!(
+        ok.get("ALL_PROXY").map(String::as_str),
+        Some("socks5://127.0.0.1:1080")
+    );
     assert!(ok.get("NO_PROXY").unwrap().contains("127.0.0.1"));
     assert!(ok.get("NO_PROXY").unwrap().contains("corp.internal"));
     for key in DENIED_ENV_KEYS {
@@ -203,7 +221,10 @@ fn decoder_bom_and_version_and_usage_contracts() {
     assert_eq!(frames[0]["result"]["ok"], json!(true));
 
     assert_eq!(parse_agy_version("1.5.3\n"), Some((1, 5, 3)));
-    assert_eq!(parse_agy_version("agy_acp_server_1.6.0-rc.1"), Some((1, 6, 0)));
+    assert_eq!(
+        parse_agy_version("agy_acp_server_1.6.0-rc.1"),
+        Some((1, 6, 0))
+    );
     assert_eq!(parse_agy_version("dependency 9.9.9"), None);
     assert!(version_at_least((1, 5, 3), AGY_ACP_MIN_VERSION));
     assert!(!version_at_least((1, 5, 2), AGY_ACP_MIN_VERSION));
@@ -220,8 +241,14 @@ fn decoder_bom_and_version_and_usage_contracts() {
     assert_eq!(usage.output_tokens, 25);
     assert_eq!(usage.reasoning_output_tokens, Some(5));
 
-    assert_eq!(acp_terminal(Some("end_turn"), false), AcpTerminal::Done { max_tokens: false });
-    assert_eq!(acp_terminal(Some("max_tokens"), false), AcpTerminal::Done { max_tokens: true });
+    assert_eq!(
+        acp_terminal(Some("end_turn"), false),
+        AcpTerminal::Done { max_tokens: false }
+    );
+    assert_eq!(
+        acp_terminal(Some("max_tokens"), false),
+        AcpTerminal::Done { max_tokens: true }
+    );
     assert_eq!(acp_terminal(Some("refusal"), false), AcpTerminal::Refusal);
     assert_eq!(acp_terminal(Some("cancelled"), true), AcpTerminal::Aborted);
     assert_eq!(

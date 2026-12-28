@@ -20,6 +20,10 @@ unowned look the same as a directory that held someone's files first, so uninsta
 `src/lib/config-ownership-refusal.ts` explains the cause and prints a command that moves it aside
 (`tests/config/config-ownership-first-command.test.ts`).
 
+Managing the Advisor table in the operator's Codex `config.toml` leaves this manifest unchanged,
+including when the Codex home sits inside the OpenCodex state root. Advisor marks the table
+in the file and records its canonical path and block digest for cleanup.
+
 ## One lock for every manifest update
 
 Every manifest read-modify-write holds one cross-process lock, `.opencodex-uninstall.lock` in the

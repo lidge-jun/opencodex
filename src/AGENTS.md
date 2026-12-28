@@ -19,6 +19,15 @@ This file applies to `src/` and inherits the repository-wide rules in `/AGENTS.m
 - Adapter changes must preserve the internal event contract, streaming behavior, tool calls, cancellation, error mapping, and image handling relevant to that adapter.
 - Authentication, OAuth, token, credential, management API, and CORS changes are security-boundary changes.
 
+## Replacement cutover
+
+The rules in [`/AGENTS.md`](../AGENTS.md#replacement-cutover) apply. In `src/` they mean:
+
+- Every module is reachable from `scripts/arch/entrypoints.json`. An import from a test or from `gui/classic/` does not count. `bun run check:arch` checks this.
+- A shared helper replaces the local copies in the same pull request. Do not add the helper and leave the copies for later.
+- A new management route has a live caller in the GUI, the CLI or the desktop app. If only something outside this repository calls it, name that consumer in the route's entry in `src/server/management/route-registry.ts`.
+- A compatibility alias or flag states its removal version beside the code.
+
 ## Tests and validation
 
 - Place focused regression coverage near the existing tests for the affected subsystem.

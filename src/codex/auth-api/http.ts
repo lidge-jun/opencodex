@@ -36,10 +36,3 @@ export function nativeMainProfileBusyResponse(): Response {
   response.headers.set("Retry-After", "1");
   return response;
 }
-
-export function manualImportDisabledResponse(): Response {
-  return jsonResponse({
-    error: "Manual Codex account import is disabled. Use OAuth login to add a pool account.",
-    code: "manual_import_disabled",
-  }, 403);
-}

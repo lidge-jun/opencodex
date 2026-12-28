@@ -14,7 +14,7 @@ type ColabSettings = Pick<ColabState, "agentAccess" | "limits">;
 
 const USAGE = `Usage:
   ocx colab [status] [--json]
-  ocx colab setup [<client-file.json> | --remove] [--json]
+  ocx colab setup [<client-json-path> | --remove] [--json]
   ocx colab accounts [--json]
   ocx colab use [<number> | <alias> | <part of the address>] [--json]
   ocx colab agents [on|off] [--json]
@@ -30,7 +30,7 @@ const SETUP_STEPS = [
   "  2. Choose the application type \"Desktop app\", accept Google's terms and continue.",
   "  3. Choose \"Download JSON\" in the last window. Google shows the full secret only there.",
   "  4. Enable the Colab API in the same project: https://console.cloud.google.com/apis/library/colaboratory.googleapis.com",
-  "  5. Import the file: ocx colab setup <client-file.json>",
+  "  5. Import the file: ocx colab setup <client-json-path>",
   "  6. Sign in: ocx login google-colab",
   "If Google says that the app is only for its organization (org_internal), open Audience in the same project (https://console.cloud.google.com/auth/audience), set it to External and add the account as a test user. The sign-in then ends after 7 days. Or create the client in Personal mode as above, where it does not.",
   "The file holds a secret. Never paste it into a chat, not even with an AI assistant: the import needs only its path.",

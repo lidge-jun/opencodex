@@ -1,3 +1,4 @@
+import type { AffinityResetRetry } from "../../provider-affinity-reset-retries";
 import type { QuotaFailureCode, QuotaUnknownReason } from "../../../../src/providers/quota-types";
 import type { AccountPauseEvidence } from "../../../../src/types/account-auto-pause";
 import type { OpenRouterProviderRouting } from "../../../../src/providers/openrouter-routing-contract";
@@ -86,10 +87,11 @@ export type OAuthAccountRow = AccountQuotaReading & {
   plan?: string | null;
   /** Anthropic: display-only name of the organization the grant serves. */
   organizationName?: string;
-  health?: { status: OAuthAccountHealthStatus; reason?: string; until?: string };
+  health?: { status: OAuthAccountHealthStatus; reason?: string; until?: string; scope?: "account" | "family" };
   healthLabel?: string;
   healthSummary?: string;
   healthAction?: string;
+  circuitState?: "closed" | "open" | "half-open";
 };
 
 export type ApiKeyRow = AccountQuotaReading & {
@@ -99,6 +101,8 @@ export type ApiKeyRow = AccountQuotaReading & {
   label?: string;
   masked: string;
   active: boolean;
+  cooldownUntil?: number;
+  circuitState?: "closed" | "open" | "half-open";
 };
 
 export type LoginHint = {
@@ -118,8 +122,8 @@ export interface ProviderAuthHandlers {
   onLogout: (provider: string) => void | Promise<void>;
   onReauth: (provider: string, accountId?: string) => void | Promise<void>;
   onSwitchAccount: (provider: string, account: OAuthAccountRow) => void | Promise<void>;
-  onPauseAccount: (provider: string, account: OAuthAccountRow, paused: boolean) => void | Promise<void>;
-  pendingAffinityResets?: Readonly<Record<string, { accountId: string }>>;
+  onPauseAccount: (provider: string, account: OAuthAccountRow, paused: boolean, mode?: "ifHealthy") => void | Promise<void>;
+  pendingAffinityResets?: Readonly<Record<string, AffinityResetRetry>>;
   onRetryAffinityReset?: (provider: string) => void | Promise<void>;
   onAccountThreshold?: (provider: string, account: OAuthAccountRow, threshold: number | null) => Promise<boolean>;
   onAccountPriority?: (provider: string, account: OAuthAccountRow, priority: number) => Promise<boolean>;
@@ -174,6 +178,10 @@ export type ProviderUpdatePatch = {
   openRouterRouting?: OpenRouterProviderRouting | null;
   /** Merged per model: an entry replaces that model's rule, a null entry removes it. */
   modelOpenRouterRouting?: Record<string, OpenRouterProviderRouting | null> | null;
+  /** Antigravity CLI (ACP) rows: serve only local, interactive requests. */
+  restrictToLocalInteractive?: boolean;
+  /** Antigravity CLI (ACP) rows: read account quota automatically. */
+  quotaPolling?: boolean;
   /** Provider-wide auto-review reviewer selector; null clears it and keeps the per-model entries. */
   autoReviewModel?: string | null;
   /** Merged per model: an entry sets that model's reviewer, a null entry removes only that model. */

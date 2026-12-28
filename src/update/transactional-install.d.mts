@@ -6,12 +6,24 @@ export function pnpmPackageUsesGlobalStoreLinks(packageDir: string): boolean;
 export function bootRestoreProbe(
   packageDir: string,
   deps?: { rename?: (from: string, to: string) => void },
-): { action: "none" | "reaped" | "restored" | "failed"; count?: number; from?: string; error?: string };
+): { action: "none" | "retained" | "restored" | "failed"; count?: number; from?: string; error?: string; /** A backup whose record this version cannot read, kept beside a broken tree. */ unreadable?: string };
+/** Backup container names next to the package, oldest first. */
+export function listUpdateBackups(packageDir: string): string[];
+export function installedPackageVersion(packageDir: string): string | undefined;
+export type SwapState = { kind: "open"; installed: string } | { kind: "closed" | "legacy" | "unknown" };
+export function readSwapState(container: string): SwapState;
+/** False when the settlement could not be recorded. */
+export function closeSwap(container: string, reason: "committed" | "cancelled"): boolean;
+export function recoveryMarkerPath(scopeDir: string): string;
+export function writeRecoveryMarker(fault: { packageDir: string; backup: string; error: string; rollbackError: unknown }): string;
+export function renameWithRetry(rename: ((from: string, to: string) => void) | undefined, from: string, to: string,
+  authorize?: () => boolean, sleep?: (ms: number) => void): void;
 export type UpdateFsDeps = {
   rename?: (from: string, to: string) => void;
   mkdir?: (path: string) => void;
   rm?: (path: string, options: { recursive: true; force: true }) => void;
   now?: () => number;
+  writeRecord?: (path: string, text: string) => void;
 };
 export const UPDATE_OWNER_MARKER: string;
 export const STALE_STAGE_MIN_AGE_MS: number;
@@ -41,16 +53,21 @@ type NpmUpdateOptions = {
   runNpm: (args: string[]) => NpmInstallResult;
   /** npm cache root the pre-flight resolved and checked; pinned with `--cache` for staging. */
   cachePath?: string;
+  /** The OpenCodex home whose recorded formats the staged package has to read. */
+  stateHome: string;
   /** Synchronous authorization after staging/verification, immediately before the live swap. */
   mayReplacePackage?: () => boolean;
+  /** Asks the verified staged package to prove it can run; a returned reason aborts before the swap. */
+  checkStagedPackage?: (stagedPackage: string) => string | undefined;
   log?: (line: string) => void;
   deps?: UpdateFsDeps;
 };
 type NpmUpdateResult = {
   ok: boolean;
-  phase: "stage" | "verify" | "authorize" | "swap-backup" | "swap-live" | "post-verify" | "double-fault" | "done";
+  phase: "stage" | "verify" | "compatibility" | "authorize" | "swap-backup" | "swap-live" | "post-verify" | "double-fault" | "done";
   error?: string;
   rolledBack?: boolean;
+  code?: string;
   backup?: string;
 };
 export function transactionalNpmUpdate(args: NpmUpdateOptions): NpmUpdateResult;

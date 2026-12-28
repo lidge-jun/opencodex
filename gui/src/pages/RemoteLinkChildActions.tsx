@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { LinkApiError, type LinkRowWire } from "../remote-link-api";
 import {
   CHILD_JOB_POLL_MS, CHILD_JOB_POLL_TIMEOUT_MS, changedPolicyKeys, codexRestartNeeded, getChildJob, getChildPolicy, postChildOperation, putChildPolicy,
@@ -147,44 +147,51 @@ export function ChildRowBadges({ row }: { row: ChildOpsRowView }): ReactElement 
 /** The `<dialog>` shell used by the disconnect dialog, shared by the child confirmations. */
 function ChildConfirmDialog(props: { open: boolean; title: string; body: string; confirm: string; onCancel(): void; onConfirm(): void }): ReactElement {
   const t = useT();
+  const titleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    if (props.open && !dialog.open) { if (typeof dialog.showModal === "function") dialog.showModal(); else dialog.setAttribute("open", ""); }
+    if (props.open && !dialog.open) {
+      if (typeof dialog.showModal === "function") dialog.showModal();
+      else dialog.setAttribute("open", "");
+      // Destructive confirmations must focus the safe Cancel action, never the danger confirm button.
+      cancelRef.current?.focus();
+    }
     if (!props.open && dialog.open) dialog.close();
   }, [props.open]);
   return (
-    <dialog ref={ref} aria-labelledby="remote-link-child-confirm-title" onCancel={event => { event.preventDefault(); props.onCancel(); }}
+    <dialog ref={ref} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); props.onCancel(); }}
       className="remote-link-confirm-dialog m-auto w-[min(440px,calc(100vw-24px))] rounded-[14px] border-0 bg-surface p-1 text-fg shadow-lg ring-1 ring-line backdrop:bg-black/40">
       {props.open && <>
         <div className="flex flex-col gap-2 rounded-[10px] bg-bg px-5 py-4 ring-1 ring-line">
-          <h3 id="remote-link-child-confirm-title" className="m-0 text-[16px] leading-6 font-semibold tracking-[-0.015em]">{props.title}</h3>
+          <h3 id={titleId} className="m-0 text-[16px] leading-6 font-semibold tracking-[-0.015em]">{props.title}</h3>
           <p className="m-0 text-[14px] leading-[21px] text-fg-muted">{props.body}</p>
         </div>
         <div className="flex justify-end gap-2 px-2 py-2">
-          <Button variant="ghost" onClick={props.onCancel}>{t("link.cancel")}</Button>
-          <Button variant="danger" autoFocus onClick={props.onConfirm}>{props.confirm}</Button>
+          <Button ref={cancelRef} variant="ghost" onClick={props.onCancel}>{t("link.cancel")}</Button>
+          <Button variant="danger" onClick={props.onConfirm}>{props.confirm}</Button>
         </div>
       </>}
     </dialog>
   );
 }
 
-function RestartCodexBody(props: { alias: string; onCancel(): void;
+function RestartCodexBody(props: { alias: string; titleId: string; radioName: string; onCancel(): void;
   onConfirm(scope: "app-server" | "codex"): void }): ReactElement {
   const t = useT();
   // The body unmounts with the dialog, so every open starts from the per-click default scope.
   const [scope, setScope] = useState<"app-server" | "codex">("app-server");
   return <>
     <div className="flex flex-col gap-2 rounded-[10px] bg-bg px-5 py-4 ring-1 ring-line">
-      <h3 id="remote-link-restart-title" className="m-0 text-[16px] leading-6 font-semibold tracking-[-0.015em]">{t("remoteLink.child.restartCodex")}</h3>
+      <h3 id={props.titleId} className="m-0 text-[16px] leading-6 font-semibold tracking-[-0.015em]">{t("remoteLink.child.restartCodex")}</h3>
       <label className="flex items-start gap-2 text-[13px] leading-5">
-        <input type="radio" name="ocx-restart-scope" checked={scope === "app-server"} onChange={() => setScope("app-server")} className="mt-1" />
+        <input type="radio" name={props.radioName} checked={scope === "app-server"} onChange={() => setScope("app-server")} className="mt-1" />
         <span><strong>{t("remoteLink.restart.scope.appServer")}</strong><span className="mt-0.5 block text-fg-muted">{t("remoteLink.restart.scope.appServerBody")}</span></span>
       </label>
       <label className="flex items-start gap-2 text-[13px] leading-5">
-        <input type="radio" name="ocx-restart-scope" checked={scope === "codex"} onChange={() => setScope("codex")} className="mt-1" />
+        <input type="radio" name={props.radioName} checked={scope === "codex"} onChange={() => setScope("codex")} className="mt-1" />
         <span><strong>{t("remoteLink.restart.scope.codex")}</strong><span className="mt-0.5 block text-fg-muted">{t("remoteLink.restart.scope.codexBody", { alias: props.alias })}</span></span>
       </label>
     </div>
@@ -197,6 +204,8 @@ function RestartCodexBody(props: { alias: string; onCancel(): void;
 
 export function RestartCodexDialog(props: { alias: string; open: boolean; onCancel(): void;
   onConfirm(scope: "app-server" | "codex"): void }): ReactElement {
+  const titleId = useId();
+  const radioName = useId();
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -205,9 +214,9 @@ export function RestartCodexDialog(props: { alias: string; open: boolean; onCanc
     if (!props.open && dialog.open) dialog.close();
   }, [props.open]);
   return (
-    <dialog ref={ref} aria-labelledby="remote-link-restart-title" onCancel={event => { event.preventDefault(); props.onCancel(); }}
+    <dialog ref={ref} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); props.onCancel(); }}
       className="remote-link-confirm-dialog m-auto w-[min(440px,calc(100vw-24px))] rounded-[14px] border-0 bg-surface p-1 text-fg shadow-lg ring-1 ring-line backdrop:bg-black/40">
-      {props.open && <RestartCodexBody alias={props.alias} onCancel={props.onCancel} onConfirm={props.onConfirm} />}
+      {props.open && <RestartCodexBody alias={props.alias} titleId={titleId} radioName={radioName} onCancel={props.onCancel} onConfirm={props.onConfirm} />}
     </dialog>
   );
 }
@@ -238,7 +247,7 @@ export function ChildRowActions(props: { apiBase: string; link: LinkRowWire; dis
   // A Child the Home cannot update says why, instead of claiming it is up to date.
   const ownerReason = row!.update.route === "owner-action" && row!.update.reason ? OWNER_ACTION_KEYS[row!.update.reason] : undefined;
   return (
-    <span className="remote-link-child-actions flex shrink-0 flex-wrap items-center gap-1">
+    <span className="remote-link-child-actions flex max-w-full shrink-0 flex-wrap items-center gap-1">
       <Button variant="ghost" size="sm" onClick={() => single("observe")} disabled={held}>{t("remoteLink.child.check")}</Button>
       <Button variant="ghost" size="sm" onClick={() => single("sync")} disabled={held}>{t("remoteLink.child.syncNow")}</Button>
       <Button variant="ghost" size="sm" onClick={() => { setRestarting(true); props.onDialog(true); }} disabled={busy}>{t("remoteLink.child.restartCodex")}</Button>

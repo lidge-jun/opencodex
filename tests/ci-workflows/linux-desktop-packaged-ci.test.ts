@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { CI_AGGREGATE_RUN, ciAggregateScript } from "../helpers/ci-aggregate";
 import { repoPath } from "../helpers/repo-root";
 
 // Workflow wiring for the Linux packaged-shell E2E. The driver's own behaviour is covered by
@@ -72,7 +73,8 @@ describe("Linux packaged desktop E2E in CI", () => {
 
     const aggregate = workflow.jobs?.ci?.steps?.find(step => step.name === "Assert every job this event requested succeeded");
     expect(aggregate?.env?.CHANGES_DESKTOP).toBe("${{ needs.changes.outputs.desktop }}");
-    expect(aggregate?.run).toContain("desktop-shell) echo \"$desktop_shell\"");
+    expect(aggregate?.run).toBe(CI_AGGREGATE_RUN);
+    expect(ciAggregateScript()).toContain("desktop-shell) echo \"$desktop_shell\"");
 
     const e2e = shell?.steps?.find(step => step.name === "Run Linux packaged-shell E2E");
     expect(e2e?.if).toBe("needs.changes.outputs.desktop == 'true'");

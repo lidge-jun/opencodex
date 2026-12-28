@@ -43,7 +43,8 @@
  * 3. REPLAY VALIDATES. Every journal record is checked field by field before it moves a
  *    counter. A corrupt record in the MIDDLE of the file would silently undercount, so it
  *    fails accounting closed instead; only an unparseable FINAL line -- a torn tail write --
- *    is dropped quietly.
+ *    is dropped quietly. A newer build's record is skipped only when it is marked
+ *    `"ignorable": true` and its kind is not one that moves a counter.
  * 4. BOUNDED RETENTION. Cleanup runs automatically, writes durable tombstones so replay
  *    cannot resurrect what it removed, and compacts the journal to a checkpoint. When
  *    nothing can be evicted safely, admission is refused rather than made room for by
@@ -60,6 +61,7 @@ import { hashSpendAlias, validatePoolAliasOwners } from "./spend-pool-alias-vali
 import {
   assertSafeLedgerFile,
   createOwnedFileSpendJournal,
+  isIgnorableSpendJournalRecord,
   ledgerEntryExists,
   loadOrCreateSpendLedgerSalt,
   parseSpendJournalRecord,
@@ -603,6 +605,7 @@ export function createSpendReservationLedger(options: {
       const line = lines[index] as string;
       const record = parseSpendJournalRecord(line);
       if (!record) {
+        if (isIgnorableSpendJournalRecord(line)) continue;
         // A malformed final JSON line can be an incomplete tail write. Rejected records
         // elsewhere cannot be skipped: later complete writes may have authorized spend.
         // Only malformed JSON can be a torn tail. A complete unknown/invalid final

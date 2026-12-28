@@ -71,7 +71,10 @@ Before publication, the writer checks its parent/ancestor replacement permission
 new file's ownership, type and permissions using the shared POSIX filesystem policy.
 An unsafe path refuses publication. The strict helper mode refuses a missing or empty root,
 failed canonicalization or a target outside the recorded root's canonical `Contents/`.
-It always verifies that root and binary, even if the bundle is renamed or its identifier changes.
+Every accepted invocation verifies both the root and binary, even after a rename or identifier change.
+After filesystem checks, both drivers strictly precheck a CLI wrapper of at most 4 KiB at
+`Contents/Resources/codex-cli/bin/codex`. Failure rejects early. Success still requires full bundle
+and executable verification, including both OpenAI team checks, on this invocation.
 Same-user processes, the installed CLI/runtime and the launcher code remain trusted; these
 checks do not attest extended ACLs or make verification and exec an atomic operation.
 Restore uses the same trust policy for the bundle and its main app executable before

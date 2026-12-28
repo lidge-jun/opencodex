@@ -29,7 +29,7 @@ La API de Colab necesita un cliente de Google propio. Se crea una sola vez:
 3. Elige el archivo en el panel o impórtalo en un terminal:
 
    ```bash
-   ocx colab setup <client-file.json>
+   ocx colab setup <client-json-path>
    ```
 
 4. Inicia sesión en el panel o con:
@@ -118,8 +118,9 @@ seleccionada. Mientras el acceso está desactivado, no reciben los resultados de
 pueden consultar el progreso de las transferencias que ya iniciaron.
 El servidor MCP comprueba el permiso antes de leer archivos locales o preparar una descarga.
 Antes de crear o sustituir el archivo de destino, confirma que el acceso sigue activo y que la
-sesión de la cuenta original sigue abierta. Si cambias de cuenta justo antes de guardar,
-OpenCodex vuelve a comprobar la sesión original una vez sin descargar de nuevo el archivo.
+sesión de la cuenta original sigue abierta. Si estás cambiando de cuenta, OpenCodex espera hasta
+un segundo a que termine el cambio. Vuelve a comprobar la sesión original una vez sin descargar
+de nuevo el archivo. Si la cuenta sigue ocupada, la descarga se detiene.
 Un segundo cambio durante la comprobación o un cambio en los permisos puede cancelar el guardado.
 Si cierras la sesión original, la descarga pendiente no se guarda, aunque vuelvas a añadir la cuenta. Una operación
 ya enviada al sistema, incluida una copia, puede terminar. Se conservan las carpetas creadas
@@ -135,7 +136,7 @@ Si necesitas empezar de nuevo, sigue estos pasos en tu terminal y en el panel.
    si quedó algún entorno sin detener. Después de cerrar sesión, mueve el archivo dañado a otra
    carpeta si existe.
 2. Ejecuta `ocx colab agents off` para impedir que los agentes inicien trabajos durante la recuperación.
-3. Si importaste un cliente de Google, vuelve a importarlo con `ocx colab setup <client-file.json>`.
+3. Si importaste un cliente de Google, vuelve a importarlo con `ocx colab setup <client-json-path>`.
    Usa el archivo JSON original de la aplicación de escritorio.
 4. Inicia sesión con `ocx login google-colab`. Restablece los límites en **Avanzado** en el panel.
    Comprueba los límites y la cuenta seleccionada antes de volver a activar el acceso si lo deseas.

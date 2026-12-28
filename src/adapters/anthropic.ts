@@ -27,6 +27,7 @@ import { enforceAnthropicImageLimits } from "./anthropic-image-guard";
 import { normalizeAnthropicImages } from "./anthropic-image-normalize";
 import { normalizeAnthropicOutputSchema } from "./anthropic-output-schema";
 import { decodeServerSentEvents } from "../lib/sse-decoder";
+import { appendedUtf8Bytes } from "../chat/outbound";
 import {
   isTranslatorBudgetExceededError,
   retainTranslatedEventBatch,
@@ -485,11 +486,13 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       }
 
       const replayCapture = createAnthropicReplayCapture(response, budget);
-      const budgetEncoder = new TextEncoder();
       let currentBlockType = "";
       let currentToolCallId = "";
       let currentToolCallName = "";
       let currentToolCallJson = "";
+      let currentToolCallJsonBytes = 0;
+      // Last code unit of the last non-empty fragment. Reading the end of the growing string itself would flatten it on every delta.
+      let currentToolCallJsonTail = "";
       let pendingUsage: PendingAnthropicUsage;
       let pendingStopReason: string | undefined;
       let emittedDone = false;
@@ -586,6 +589,8 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
                   currentToolCallId = usableToolUseId(block.id);
                   currentToolCallName = toolNames.fromWire(typeof block.name === "string" ? block.name : "");
                   currentToolCallJson = "";
+                  currentToolCallJsonBytes = 0;
+                  currentToolCallJsonTail = "";
                   budget.openCall(currentToolCallId);
                   yield { type: "tool_call_start", id: currentToolCallId, name: currentToolCallName };
                 }
@@ -662,13 +667,15 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
                   // response.function_call_arguments.delta frame, so withholding fragments until
                   // block close would leave a started call showing empty arguments. A copy is kept
                   // to validate the assembled payload at content_block_stop.
-                  const previousBytes = budgetEncoder.encode(currentToolCallJson).byteLength;
-                  const nextBytes = previousBytes + budgetEncoder.encode(delta.partial_json).byteLength;
+                  const previousBytes = currentToolCallJsonBytes;
+                  const nextBytes = appendedUtf8Bytes(currentToolCallJsonTail, previousBytes, delta.partial_json);
                   const reservation = budget.reserveTransient(nextBytes, { kind: "tool_args", callId: currentToolCallId });
                   try {
                     currentToolCallJson += delta.partial_json;
                     reservation.commitRetained();
                     budget.releaseRetained(previousBytes, { kind: "tool_args", callId: currentToolCallId });
+                    currentToolCallJsonBytes = nextBytes;
+                    if (delta.partial_json) currentToolCallJsonTail = delta.partial_json.charAt(delta.partial_json.length - 1);
                   } catch (error) {
                     reservation.release();
                     throw error;
@@ -700,6 +707,8 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
                   budget.closeCall(currentToolCallId);
                   currentToolCallId = "";
                   currentToolCallJson = "";
+                  currentToolCallJsonTail = "";
+                  currentToolCallJsonBytes = 0;
                 }
                 currentBlockType = "";
                 break;

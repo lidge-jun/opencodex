@@ -1,0 +1,10 @@
+{
+  "config": {
+    "creditUsagePercent": 37.5,
+    "currentPeriod": {
+      "type": "USAGE_PERIOD_TYPE_WEEKLY",
+      "start": "2026-11-28T00:00:00Z",
+      "end": "2026-12-05T00:00:00Z"
+    }
+  }
+}

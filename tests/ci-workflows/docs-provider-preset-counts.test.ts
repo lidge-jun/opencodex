@@ -26,7 +26,6 @@ const KEY_PRESETS = PROVIDER_REGISTRY.filter(entry => entry.authKind === "key").
 
 /** Guides state the total and the key-based split on one line. */
 const GUIDES = [
-  { locale: "es", path: "docs-site/src/content/docs/es/guides/api-key-catalog.md", anchor: "preajustes integrados" },
   { locale: "en", path: "docs-site/src/content/docs/guides/api-key-catalog.md", anchor: "opencodex ships" },
   { locale: "ja", path: "docs-site/src/content/docs/ja/guides/providers.md", anchor: "組み込みプリセットが" },
   { locale: "ko", path: "docs-site/src/content/docs/ko/guides/providers.md", anchor: "빌트인 프리셋이" },
@@ -39,7 +38,6 @@ const GUIDES = [
 
 /** Quickstarts count selectable wizard presets, excluding deprecated registry rows and custom. */
 const QUICKSTARTS = [
-  { locale: "es", path: "docs-site/src/content/docs/es/getting-started/quickstart.md", anchor: "preajustes integrados disponibles" },
   { locale: "en", path: "docs-site/src/content/docs/getting-started/quickstart.md", anchor: "selectable built-in presets" },
   { locale: "ja", path: "docs-site/src/content/docs/ja/getting-started/quickstart.md", anchor: "選択可能な組み込みプリセット" },
   { locale: "ko", path: "docs-site/src/content/docs/ko/getting-started/quickstart.md", anchor: "선택 가능한 내장 프리셋" },

@@ -58,9 +58,7 @@ export default function CatalogAccountRow({
           <div className="sub">{statusText}</div>
         </div>
         <div className="provider-catalog-badges">
-          {row.kind === "agy" ? (
-            <button type="button" className="btn btn-ghost" onClick={() => onManage?.(row.id)}>{t("modal.accountManage")}</button>
-          ) : row.kind === "colab" ? (
+          {row.kind === "colab" ? (
             <button type="button" className={loggedIn ? "btn btn-ghost" : "btn btn-primary"} onClick={() => onManage?.(row.id)}>
               {t(loggedIn ? "modal.accountManage" : "modal.accountLogin")}
             </button>

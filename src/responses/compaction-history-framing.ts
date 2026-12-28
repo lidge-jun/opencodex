@@ -73,12 +73,12 @@ function isContext(text: string): boolean {
 }
 
 /** Text of a user request that framing applies to, whether or not it is framed already. */
-function retainedRequestText(item: unknown): string | null {
+export function retainedRequestText(item: unknown): string | null {
   const text = plainUserText(item);
   return text === null || !text.trim() || text.startsWith(SUMMARY_PREFIX) || isContext(text) ? null : text;
 }
 
-function isCheckpoint(item: unknown): boolean {
+export function isCheckpoint(item: unknown): boolean {
   if (plainUserText(item)?.startsWith(SUMMARY_PREFIX)) return true;
   if (!isRecord(item) || !isCompactionItemType(item.type) || typeof item.encrypted_content !== "string") return false;
   // Detect portable checkpoints before either parser or passthrough lowers them to text.

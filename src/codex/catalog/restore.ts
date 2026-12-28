@@ -36,10 +36,12 @@ export function restoreCodexCatalogWithPermit(
    */
   injectedCatalogPath?: string | null,
   requireReadable = false,
+  validatePublication?: () => void,
 ): { removed: number; kept: number; path: string } {
   const catalogPath = injectedCatalogPath ?? readCodexCatalogPath();
   const catalog = readCatalog(catalogPath, requireReadable);
   if (!catalog || !Array.isArray(catalog.models)) {
+    validatePublication?.();
     notifyCatalogPublication({ kind: "published", path: catalogPath, intent: "restore" });
     return { removed: 0, kept: 0, path: catalogPath };
   }
@@ -66,6 +68,7 @@ export function restoreCodexCatalogWithPermit(
     };
     const replacement = replaceActiveCodexCatalog(permit, owningCodexHome, {
       path: catalogPath,
+      validateBeforeRename: validatePublication,
       content: `${JSON.stringify(restored, null, 2)}\n`,
     });
     if (replacement.kind === "refused") throw new CatalogWritePermitRefusal("Catalog restoration was refused.");
@@ -83,11 +86,15 @@ export function restoreCodexCatalogWithPermit(
     catalog.models = native;
     const replacement = replaceActiveCodexCatalog(permit, owningCodexHome, {
       path: catalogPath,
+      validateBeforeRename: validatePublication,
       content: `${JSON.stringify(catalog, null, 2)}\n`,
     });
     if (replacement.kind === "refused") throw new CatalogWritePermitRefusal("Catalog restoration was refused.");
   }
-  if (removed === 0) notifyCatalogPublication({ kind: "published", path: catalogPath, intent: "restore" });
+  if (removed === 0) {
+    validatePublication?.();
+    notifyCatalogPublication({ kind: "published", path: catalogPath, intent: "restore" });
+  }
   return { removed, kept: native.length, path: catalogPath };
 }
 

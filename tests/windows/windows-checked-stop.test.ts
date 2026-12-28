@@ -392,6 +392,28 @@ describe("checked Windows stop, part A", () => {
     if (outcome === "unknown") expect(result.detail).toContain("the task end command timed out (2000 ms budget)");
   });
 
+  // No caller sets both flags. The install limit wins, including the unused termination window.
+  test("an install flag set with the update flag keeps the install task-end limit", async () => {
+    const h = harness({}, []);
+    h.deps.enumerate = () => { h.clock.advance(4_400); return []; };
+    let observedCap = 0;
+    h.deps.endTask = timeoutMs => {
+      observedCap = timeoutMs;
+      h.clock.advance(2_928);
+      return "not-running";
+    };
+    const result = await stopWindowsServiceChecked(h.deps, {
+      admission: {
+        deadlineAt: h.clock.now + 60_000,
+        budget: { orphanDiscovery: true },
+        schedulerInstall: true,
+        preUpdate: true,
+      },
+    });
+    expect(observedCap).toBe(9_100);
+    expect(result.outcome).toBe("stopped");
+  });
+
   test("ending the task keeps its usual cap when binding used more than its share", async () => {
     const h = harness();
     const caps: number[] = [];

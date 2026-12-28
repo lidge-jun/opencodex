@@ -55,7 +55,7 @@ export type AcpSystemPromptMode = "session" | "antigravity_meta";
 
 /**
  * Built-in `agy` tools disabled whenever client tools are staged via the `opencodex` MCP server, and on every
- * routed-provider session when `OCX_AGY_ACP_DELEGATION=1` admits unattended or remote turns (the adapter passes
+ * routed-provider session with or without client tools (the adapter always passes
  * `restrictLocalBuiltins`). Explicit `agy-task` delegation builds its own frames and keeps the CLI's tools.
  * Prevents the model from invoking `agy`'s local file/command/subagent tools against its empty
  * private workspace (which triggers refused `session/request_permission` asks, #9683), while
@@ -79,8 +79,7 @@ export const AGY_CLIENT_TOOL_DISABLED_BUILTINS = [
   "read_resource",
 ] as const;
 
-/** Startup opt-in shared with `./policy` and the adapter: lifts the request refusals, and the adapter then disables
- * the built-ins above on every routed-provider session. */
+/** Startup override of the saved restriction, shared with `./policy`. It never changes the built-ins above. */
 export { AGY_ACP_DELEGATION } from "./delegation";
 
 export function agyDisabledTools(version?: string, hasClientTools = false): string[] {

@@ -6,6 +6,7 @@ export interface QuotaWindowReading {
   displayLabel?: string;
   percent: number;
   resetAt?: number;
+  scope?: "model";
   modelId?: string;
   /** Share of the weekly limit this model family may use ("up to 50% of your weekly limit"). */
   weeklyAllowancePercent?: number;
@@ -18,6 +19,8 @@ export interface AccountQuota {
   /** Codex account API aliases for the same five-hour window. */
   shortPercent?: number;
   monthlyPercent?: number;
+  /** Display-only credit counts matching Kiro's pooled and individual percentages. */
+  kiroCreditPools?: import("../../src/providers/quota-types").KiroCreditPools;
   weeklyResetAt?: number;
   fiveHourResetAt?: number;
   shortResetAt?: number;
@@ -70,6 +73,7 @@ export function normalizeQuotaForPlan(quota: AccountQuota | null, plan: string |
       };
   if (!isThirtyDayOnlyPlan(plan)) return normalized;
   return {
+    ...(normalized.kiroCreditPools ? { kiroCreditPools: normalized.kiroCreditPools } : {}),
     ...(normalized.monthlyPercent !== undefined ? { monthlyPercent: normalized.monthlyPercent } : {}),
     ...(normalized.monthlyResetAt !== undefined ? { monthlyResetAt: normalized.monthlyResetAt } : {}),
     ...(normalized.workbuddyCredits !== undefined ? { workbuddyCredits: normalized.workbuddyCredits } : {}),

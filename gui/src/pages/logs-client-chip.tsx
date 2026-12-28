@@ -7,6 +7,7 @@ const CLIENT_LABELS = {
   codex_cli: "Codex",
   codex_desktop: "Codex",
   codex_ide: "Codex",
+  orca: "Orca",
   claude_code: "Claude Code",
   claude_desktop: "Claude Desktop",
   grok: "Grok",
@@ -24,7 +25,7 @@ const CLIENT_LABELS = {
 
 const CLIENT_ICONS: Record<UsageClient, string | null> = {
   codex_cli: "openai.svg", codex_desktop: "openai.svg", codex_ide: "openai.svg",
-  claude_code: "claude-color.svg", claude_desktop: "claude-color.svg",
+  orca: "orca.svg", claude_code: "claude-color.svg", claude_desktop: "claude-color.svg",
   grok: "grok.svg", opencode: "opencode.svg", hermes: "hermes-agent.svg", aside: "aside.svg",
   antigravity: "antigravity-color.svg", agy: "antigravity-color.svg", t3code: "t3code.svg", goat: "goat.svg",
   "openviking-vlm": null, "openviking-planner": null, vikingbot: null, other: null, unknown: null,

@@ -187,11 +187,18 @@ function inlineValueAfterKey(line: string, indent: number, key: string): string 
   return rest.slice(head.length).trim();
 }
 
-/** Exactly `key: {}` (any inner spacing) — an empty inline map, no inline comment. */
-function isEmptyInlineMapKey(line: string, indent: number, key: string): boolean {
+/** Trailing inline comment on an empty inline map `key: {}` (empty string when none), or null if not an empty inline map. */
+function emptyInlineMapComment(line: string, indent: number, key: string): string | null {
   const value = inlineValueAfterKey(line, indent, key);
-  if (value === null) return false;
-  return value.startsWith("{") && value.endsWith("}") && value.slice(1, -1).trim().length === 0;
+  if (value === null) return null;
+  const match = /^\{\s*\}(?:[ ]+(#.*))?$/u.exec(value);
+  if (match === null) return null;
+  return match[1] ?? "";
+}
+
+/** Exactly `key: {}` (any inner spacing, optional trailing inline comment). */
+function isEmptyInlineMapKey(line: string, indent: number, key: string): boolean {
+  return emptyInlineMapComment(line, indent, key) !== null;
 }
 
 /** `key: { ... }` or `key: [ ... ]` on one line: content we would have to re-render. */
@@ -349,7 +356,12 @@ function immediateIndent(
 }
 
 /** Locate a path only when every present segment is a plain block-map key. */
-function locatePath(text: string, parsed: unknown, path: readonly string[]): LocatedPath | null {
+function locatePath(
+  text: string,
+  parsed: unknown,
+  path: readonly string[],
+  options: { allowLeafComment?: boolean; headerOnly?: boolean } = {},
+): LocatedPath | null {
   if (path.length === 0 || !isPlainRecord(parsed)) return null;
   const lines = sourceLines(text);
   if (lines.some(line => leadingSpaces(line.body) === null)) return null;
@@ -380,6 +392,9 @@ function locatePath(text: string, parsed: unknown, path: readonly string[]): Loc
         else if (isPopulatedInlineFlowKey(body, indent, path[depth]!)) populatedFlow.push(index);
       }
       if (inline.length === 1 && isPlainRecord(seen) && Object.keys(seen).length === 0) {
+        if (depth === path.length - 1 && hasInlineComment(lines[inline[0]!]!.body) && options.allowLeafComment !== true) {
+          return null;
+        }
         return { kind: "replace-line", entry: { lines, index: inline[0]!, indent, missingDepth: depth } };
       }
       if (populatedFlow.length === 1 && seen !== undefined) return { kind: "unsupported-style" };
@@ -394,7 +409,10 @@ function locatePath(text: string, parsed: unknown, path: readonly string[]): Loc
     const end = containerEnd(lines, index, indent);
     if (end === null) return null;
     if (depth === path.length - 1) {
-      if (hasInlineComment(lines[index]!.body)) return null;
+      if (hasInlineComment(lines[index]!.body) && options.allowLeafComment !== true) return null;
+      if (options.headerOnly === true) {
+        return { kind: "existing", entry: { lines, index, indent, endIndex: end } };
+      }
       const leafEnd = childEnd(lines, index, end, indent);
       if (leafEnd === null) return null;
       return { kind: "existing", entry: { lines, index, indent, endIndex: leafEnd } };
@@ -458,7 +476,14 @@ function upsertSource(
     const { lines, index, indent, missingDepth } = located.entry;
     const startOffset = lines[index]!.start;
     const endOffset = index + 1 < lines.length ? lines[index + 1]!.start : text.length;
-    const insertion = rendered(nestedValue(path.slice(missingDepth), value), indent, eol);
+    const comment = emptyInlineMapComment(lines[index]!.body, indent, path[missingDepth]!);
+    let insertion = rendered(nestedValue(path.slice(missingDepth), value), indent, eol);
+    if (comment) {
+      const firstBreak = insertion.indexOf(eol);
+      insertion = firstBreak >= 0
+        ? `${insertion.slice(0, firstBreak)} ${comment}${insertion.slice(firstBreak)}`
+        : `${insertion} ${comment}`;
+    }
     return preserveFinalNewline(`${text.slice(0, startOffset)}${insertion}${text.slice(endOffset)}`, text, eol);
   }
 
@@ -650,7 +675,22 @@ function removeExactPath(text: string, path: readonly string[], requireEmpty: bo
   }
   if (leadingSelector(path) !== null) return removeSequenceEntryPath(text, parsed, path, requireEmpty);
   const located = locatePath(text, parsed, path);
-  if (located === null || located.kind !== "existing") return null;
+  if (located === null) return null;
+  if (located.kind === "replace-line") {
+    // A `key: {}` line is an empty map on its own; removing it can leave its
+    // parent block map empty, which the helper below rewrites as `key: {}`.
+    const { lines, index, indent } = located.entry;
+    if (requireEmpty) {
+      const end = containerEnd(lines, index, indent);
+      if (end === null) return null;
+      const sourceBody = text.slice(lines[index]!.end, end < lines.length ? lines[end]!.start : text.length);
+      if (sourceBody.trim().length > 0) return null;
+    }
+    const line = lines[index]!;
+    const candidate = `${text.slice(0, line.start)}${text.slice(line.end)}`;
+    return emptyParentAfterRemoval(candidate, text, parsed, path);
+  }
+  if (located.kind !== "existing") return null;
   const { lines, index, endIndex } = located.entry;
   const startOffset = lines[index]!.start;
   const endOffset = endIndex < lines.length ? lines[endIndex]!.start : text.length;
@@ -658,7 +698,39 @@ function removeExactPath(text: string, path: readonly string[], requireEmpty: bo
     const sourceBody = text.slice(lines[index]!.end, endOffset);
     if (sourceBody.trim().length > 0) return null;
   }
-  return `${text.slice(0, startOffset)}${text.slice(endOffset)}`;
+  return emptyParentAfterRemoval(`${text.slice(0, startOffset)}${text.slice(endOffset)}`, text, parsed, path);
+}
+
+/**
+ * A block map whose last child was removed is spelled `key:` by the splice,
+ * and YAML parses that as null instead of the empty map the document merge
+ * leaves behind. Rewrite just that key line as `key: {}` (keeping any inline
+ * comment), so a user-owned container survives while recorded containers can
+ * still be pruned by the caller's next pass.
+ */
+function emptyParentAfterRemoval(
+  candidate: string,
+  source: string,
+  parsed: unknown,
+  path: readonly string[],
+): string | null {
+  const parentPath = path.slice(0, -1);
+  if (parentPath.length === 0) return candidate;
+  const leaf = path[path.length - 1]!;
+  const parentValue = readPath(parsed, parentPath);
+  if (!isPlainRecord(parentValue) || Object.keys(parentValue).length !== 1 || !Object.hasOwn(parentValue, leaf)) {
+    return candidate;
+  }
+  const parent = locatePath(source, parsed, parentPath, { allowLeafComment: true, headerOnly: true });
+  if (parent?.kind !== "existing") return null;
+  const { lines, index, indent } = parent.entry;
+  const line = lines[index]!;
+  const parentKey = parentPath[parentPath.length - 1]!;
+  const suffix = line.body.slice(indent + parentKey.length + 1);
+  const comment = suffix.trim();
+  if (comment.length > 0 && !comment.startsWith("#")) return null;
+  const replacement = `${" ".repeat(indent)}${parentKey}: {}${comment ? ` ${comment}` : ""}`;
+  return `${candidate.slice(0, line.start)}${replacement}${candidate.slice(line.start + line.body.length)}`;
 }
 
 function planSourceRemoval(

@@ -16,7 +16,10 @@ import {
 } from "../codebuddy-models";
 import { QODER_CN_MODELS, QODER_GLOBAL_MODELS, QODER_REASONING_EFFORTS } from "../qoder-models";
 import { AGY_ACP_DEFAULT_MODEL, AGY_ACP_SEED_MODELS } from "./agy-acp-models";
+import { CODEX_APP_SERVER_REGISTRY_ENTRY } from "./codex-app-server-models";
 import { CURSOR_ACP_REGISTRY_ENTRY } from "./cursor-acp-models";
+import { GROK_ACP_REGISTRY_ENTRY } from "./grok-acp-models";
+import { GROK_LEGACY_OAUTH_REGISTRY_ENTRY } from "./grok-legacy-oauth-models";
 import {
   MINIMAX_MODELS,
   MINIMAX_MODEL_CONTEXT_WINDOWS,
@@ -212,7 +215,7 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     models: ["vibe"],
     liveModels: false,
     inputModalities: ["text"],
-    note: "Drives Mistral Vibe's local ACP agent (`vibe-acp`, installed with `uv tool install mistral-vibe`) for local, interactive, user-directed turns; subagent, memory, automatic compaction, combo, routing-profile and fallback requests are refused. Vibe owns its sign-in (run `vibe` once); OpenCodex stores no credential, never passes a Mistral API key to the agent, and this row accepts no key. Each turn uses the model configured in Vibe and runs in an empty private workspace. OpenCodex declines every tool permission request Vibe sends, but that is not a sandbox: Vibe runs as your user, so tools your Vibe approval policy runs without asking (file edits by default, everything under auto-approve) and MCP servers configured in Vibe still act. A missing `vibe-acp`, a signed-out Vibe or an exhausted allowance ends the turn with that reason; it is never retried on the Mistral API. Which Mistral allowance a turn consumes follows Vibe's own sign-in. Set OPENCODEX_VIBE_ACP_BIN to an absolute path if `vibe-acp` is not on the proxy's PATH.",
+    note: "Install Mistral Vibe with `uv tool install mistral-vibe` and run `vibe` once on the proxy host to sign in. Remote and delegated turns can use this sign-in by default. Set restrictToLocalInteractive to true or start with OCX_VIBE_ACP_DELEGATION=0 to restrict Vibe to local interactive turns. Vibe runs as your OS user in a private workspace with built-in tools and MCP disabled and permission requests declined. The adapter accepts no Mistral API key and never retries a turn on the Mistral API. A zero-output rate limit can switch to another signed-in Vibe profile. Set OPENCODEX_VIBE_ACP_BIN to an absolute path if `vibe-acp` is outside PATH.",
   },
   {
     id: "minimax", label: "MiniMax — Coding Plan", baseUrl: "https://api.minimax.io/v1", adapter: "openai-chat", authKind: "key",
@@ -882,6 +885,99 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     modelInputModalities: NODEHELIX_MODEL_INPUT_MODALITIES,
     note: "Pay-as-you-go AI inference gateway operated by PT Trifidia Cipta Korpora with prepaid IDR billing (QRIS and Virtual Account). Create an API key at nodehelix.io/dashboard/ai. Seeds the 12 DeepSeek, GLM, and Seed chat models with deepseek-v4.1-flash as the default; live discovery is off and key validation reports unknown because GET /api/v1/models is public and also lists image and video models. Sends every client through Chat Completions.",
   },
+  {
+    // OpenLux, operated by COGNIS AI PTE. LTD. (Singapore; https://www.openlux.ai/policies/imprint,
+    // https://www.openlux.ai/policies/terms, https://www.openlux.ai/policies/compliance). Contract
+    // checked 2026-12-23 against https://doc.openlux.ai/en/reference/v1/chat/completions and
+    // https://doc.openlux.ai/en/reference/v1/models. GET /v1/models answers 401 without a key and
+    // with an invalid key, so default discovery doubles as key validation. The authenticated
+    // catalog mixes chat, image, video, speech, embedding and rerank rows; every row declares
+    // supported_endpoint_types and a comma-separated tags string, and discovery keeps rows served
+    // on "openai" (Chat Completions) that carry the tool-calling tag "工具" (89 of 285 rows on
+    // 2026-12-23). All eight seeds streamed a function tool call on Chat Completions on 2026-12-23,
+    // with and without reasoning_effort, so every inbound stays on Chat.
+    // The env reference derived from the id is ${OPENLUX_API_KEY}.
+    id: "openlux",
+    label: "OpenLux",
+    adapter: "openai-chat",
+    baseUrl: "https://api.openlux.ai/v1",
+    authKind: "key",
+    dashboardUrl: "https://www.openlux.ai/console/token",
+    liveModels: true,
+    preserveCustomDestination: true,
+    defaultModel: "deepseek-v4.1-flash",
+    models: [
+      "deepseek-v4.1-flash",
+      "claude-sonnet-5-6",
+      "claude-opus-5-6",
+      "gpt-6.2-sol",
+      "gemini-3.5-flash",
+      "glm-5.3",
+      "qwen3.8-max",
+      "kimi-k3",
+    ],
+    modelDiscovery: {
+      path: "models",
+      filter: {
+        allOf: [
+          { path: ["supported_endpoint_types"], containsAny: ["openai"] },
+          { path: ["tags"], containsAny: ["工具"] },
+        ],
+      },
+    },
+    note: "Pay-as-you-go AI API gateway operated by COGNIS AI PTE. LTD. (Singapore): one OpenAI-compatible key for Claude, GPT, Gemini, DeepSeek, GLM, Qwen, Kimi and more. Create an API key at openlux.ai/console/token. Live /v1/models discovery validates the key and lists the tool-capable chat models it can use (image, video, speech, embedding and rerank rows are filtered out). Sends every client through Chat Completions; deepseek-v4.1-flash is the default.",
+  },
+  {
+    // AIGROW (PeakCore LLC; https://aigrow.gg/terms), checked 2026-12-24 and 2026-12-26 against
+    // https://aigrow.gg/ai-api/guide and GET https://aigrow.gg/v1/models, which answers 200 without a
+    // key and 401 to an invalid Bearer token, so key validation works. The list also carries an image
+    // model; every row has architecture.output_modalities, so discovery keeps the rows that answer
+    // with text. Every inbound stays on Chat Completions: the gateway's /v1/responses serves some GPT
+    // models only and answers 400 to hosted tools, and Codex declares web_search on its turns. On
+    // Chat, Claude models answer 400 to a JSON response_format, and Claude Opus 5.6 and Sonnet 5.6 also
+    // to temperature, top_p and a forced tool_choice. Per-model restricted reasoning ladders mirror
+    // each row's published `reasoning.supported_efforts` in GET /v1/models so discovered models such
+    // as gemini-4-carbon clamp `xhigh`/`max` instead of forwarding unsupported levels.
+    // The env reference derived from the id is ${AIGROW_API_KEY}.
+    id: "aigrow",
+    label: "AIGROW",
+    adapter: "openai-chat",
+    baseUrl: "https://aigrow.gg/v1",
+    authKind: "key",
+    dashboardUrl: "https://aigrow.gg/dashboard",
+    liveModels: true,
+    preserveCustomDestination: true,
+    defaultModel: "claude-sonnet-5.5",
+    models: [
+      "claude-sonnet-5.5", "claude-opus-5.5", "claude-haiku-5.5", "claude-sonnet-5.6", "claude-opus-5.6",
+      "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra", "gemini-4-hydrogen", "grok-4.7",
+    ],
+    modelReasoningEfforts: {
+      "gemini-4-hydrogen": ["low", "medium", "high"],
+      "gemini-4-carbon": ["low", "medium", "high"],
+      "gemini-4-argon": ["low", "medium", "high"],
+      "gemini-3.8-flash": ["low", "medium", "high"],
+      "gemini-4-neon": ["low", "medium", "high", "xhigh"],
+      "gemini-helium": ["minimal", "low", "medium", "high", "xhigh"],
+      "grok-4.7": ["low", "medium", "high", "xhigh"],
+      "qwen3.8-max": ["low", "medium", "xhigh"],
+      "qwen4-max": ["none", "low", "high", "xhigh"],
+      "kimi-k3.1-pro": ["low", "high", "max"],
+      "glm-5.4": ["low", "high", "max"],
+    },
+    noTemperatureModels: ["claude-sonnet-5.6", "claude-opus-5.6"],
+    noTopPModels: ["claude-sonnet-5.6", "claude-opus-5.6"],
+    autoToolChoiceOnlyModels: ["claude-sonnet-5.6", "claude-opus-5.6"],
+    noStructuredOutputModels: [
+      "claude-sonnet-5.5", "claude-opus-5.5", "claude-haiku-5.5", "claude-sonnet-5.6", "claude-opus-5.6",
+      "claude-fable-5.1", "claude-fable-5.2",
+    ],
+    modelDiscovery: {
+      path: "models",
+      filter: { allOf: [{ path: ["architecture", "output_modalities"], containsAny: ["text"] }] },
+    },
+    note: "Prepaid API gateway with one key for Claude, GPT, Gemini, Grok and other chat models. Create an API key at aigrow.gg/dashboard. Live discovery lists the chat models with their context windows; image models are left out. claude-sonnet-5.5 is the default. Chat Completions only.",
+  },
   // Xiaomi retires mimo-v2.5 and mimo-v2.5-pro on 2026-10-21 with no redirect
   // (https://mimo.mi.com/docs/en-US/updates/deprecate), so the first-party presets default to V2.6.
   // Saved defaults are not rewritten; V2.5 stays listed until it stops answering.
@@ -1286,7 +1382,10 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     // ACP prompts carry inline image blocks when the session advertises promptCapabilities.image.
     inputModalities: ["text", "image"],
     reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
-    note: "Drives the official Antigravity CLI (`agy acp`, 1.5.3 or newer) as a local child process over the Agent Client Protocol. The CLI owns its Google sign-in (`agy acp --login`); OpenCodex never reads or stores it, so no key or account belongs on this row. Google permits the unmodified CLI through supported interfaces, including ACP clients and calls to the CLI as a tool or subagent. By default, this OpenCodex preset limits use to local, interactive, user-directed turns and refuses subagent, spawned-thread and Codex memory turns, combo members and decision calls, subagent-fallback routing and requests classified as remote from the observed connection. An undeclared loopback relay that forwards no recognized forwarding headers can appear local. On the public listener, declare a reverse proxy in dashboardTrustedProxy or keep this port out of the relay. Starting the proxy with OCX_AGY_ACP_DELEGATION=1 lifts these request refusals, and every client the proxy admits can then spend this account's quota. Config validation still refuses it as a direct combo member, combo decision model, subagent fallback or other automatic selector, though an existing redirect can resolve to it, and every new or resumed session disables agy's local built-in tools. OpenCodex serves Gemini and Claude models only. Use a Gemini API key or Gemini Enterprise Agent Platform for programmatic or shared workloads. Each session runs with `--sandbox` in a private workspace that starts empty and can be reused by a matching follow-up turn, and refuses every CLI permission request; host client tools are relayed through the capture-only MCP helper, inline image attachments require ACP image capability, and allow rules in your own agy settings still apply.",
+    note: "Drives the official Antigravity CLI (`agy acp`, 1.5.3 or newer) as a local child process over the Agent Client Protocol. The CLI owns its Google sign-in (`agy acp --login`); OpenCodex never reads or stores it, so no key or account belongs on this row. Google permits the unmodified CLI through supported interfaces, including ACP clients and calls to the CLI as a tool or subagent. By default, every client the proxy admits can use this row, including subagent, spawned-thread and Codex memory turns, automatic compaction, combo members and decision calls, subagent-fallback routing and hub-linked clients, and each request spends this account's quota. Set restrictToLocalInteractive on the row, or start the proxy with OCX_AGY_ACP_DELEGATION=0, to serve only local, interactive, user-directed turns. A restricted row judges locality from the observed connection, so an undeclared loopback relay that forwards no recognized forwarding headers can appear local; declare a reverse proxy in dashboardTrustedProxy or keep this port out of the relay. Every new or resumed session disables agy's local built-in tools. OpenCodex serves Gemini and Claude models only. Use a Gemini API key or Gemini Enterprise Agent Platform for programmatic or shared workloads. Each session runs with `--sandbox` in a private workspace that starts empty and can be reused by a matching follow-up turn, and refuses every CLI permission request; host client tools are relayed through the capture-only MCP helper, inline image attachments require ACP image capability, and allow rules in your own agy settings still apply.",
   },
   CURSOR_ACP_REGISTRY_ENTRY,
+  CODEX_APP_SERVER_REGISTRY_ENTRY,
+  GROK_ACP_REGISTRY_ENTRY,
+  GROK_LEGACY_OAUTH_REGISTRY_ENTRY,
 ];

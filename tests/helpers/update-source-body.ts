@@ -12,6 +12,7 @@ export function updateSourceFunction(...args: string[]) {
         get serviceAllowed() { return policy.serviceAllowed ?? true; },
       });
     }
-    return execute({ ...deps, ...guardedUpdateIo(deps) });
+    // Rollback evidence of the npm lane; own bindings, so an extracted body cannot leak them as globals.
+    return execute({ failedStart: null, npmBackup: null, ...deps, ...guardedUpdateIo(deps) });
   };
 }

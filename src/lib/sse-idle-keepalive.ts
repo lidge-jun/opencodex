@@ -1,6 +1,13 @@
 /** Idle interval for client-facing SSE comments. */
 export const SSE_IDLE_KEEPALIVE_MS = 15_000;
 
+let defaultIdleMs = SSE_IDLE_KEEPALIVE_MS;
+
+/** Shortens the default interval only for tests that drive a real server; null restores it. */
+export function setSseIdleKeepaliveMsForTests(value: number | null): void {
+  defaultIdleMs = value ?? SSE_IDLE_KEEPALIVE_MS;
+}
+
 export type SseKeepaliveClock = {
   now(): number;
   setTimeout(callback: () => void, ms: number): ReturnType<typeof setTimeout>;
@@ -27,7 +34,7 @@ export function withSseIdleKeepalive(
   options: { idleMs?: number; clock?: SseKeepaliveClock } = {},
 ): ReadableStream<Uint8Array> {
   const clock = options.clock ?? defaultClock;
-  const idleMs = options.idleMs ?? SSE_IDLE_KEEPALIVE_MS;
+  const idleMs = options.idleMs ?? defaultIdleMs;
   if (!Number.isFinite(idleMs) || idleMs <= 0) throw new RangeError("idleMs must be positive");
   const reader = source.getReader();
   let pending: ReturnType<typeof reader.read> | undefined;

@@ -112,11 +112,12 @@ export function script(onFrame?: (frame: Frame, api: AgentApi, state: { config: 
 export async function run(agent: ReturnType<typeof script>, opts: {
   parsed?: OcxParsedRequest; headers?: Headers; comboAttempt?: boolean; subagentFallback?: boolean; internalDecisionCall?: boolean; local?: boolean;
   agyAcpUnattendedHttpTurn?: boolean;
+  provider?: Partial<OcxProviderConfig>;
   deps?: Partial<AgyAcpDeps>; abort?: AbortController; beforeRun?: (child: FakeChild) => void;
   sendAccounting?: Pick<IncomingMeta, "sendBudget" | "beforePhysicalSend" | "onPhysicalSend">;
 } = {}): Promise<Harness> {
   const h: Harness = { events: [], sent: [], spawned: 0, probed: 0, args: [], env: {}, cwd: "", removed: false };
-  const adapter = createAgyAcpAdapter(provider, {
+  const adapter = createAgyAcpAdapter({ ...provider, ...opts.provider }, {
     resolveBinary: () => process.execPath,
     probeVersion: async () => { h.probed++; return { ok: true, version: "1.5.3" }; },
     createWorkspace: async () => ({ dir: "/tmp/ocx-agy-acp-test", tmp: "/tmp/ocx-agy-acp-test/.tmp", remove: async () => { h.removed = true; } }),

@@ -122,7 +122,13 @@ They sit next to the package in npm's global folder, usually
 |---|---|---|
 | `.opencodex-<random>` | npm itself, while replacing the package during a direct `npm install -g` | Delete it once no OpenCodex process runs from it |
 | `.ocx-staging-<timestamp>` | the OpenCodex updater's staging install | A marked stage older than half an hour is reported but left in place; delete it by hand once no OpenCodex process runs from it. A stage without an `.ocx-update-owner.json` marker has an unverified origin — an interrupted update can leave one, but so can anything else that chose the prefix — so confirm it belongs to OpenCodex before deleting it |
-| `.ocx-backup-<timestamp>` | the updater's copy of the previous version | Leave it; it is removed automatically after the new version starts healthy, and restored if it does not |
+| `.ocx-backup-<timestamp>` | the updater's copy of the previous version | Leave it; it is removed automatically after the new version starts healthy, and restored if it does not. At most two are kept |
+
+When `ocx update` cannot start the new version, it puts the previous one back, restarts it and exits
+with code 1. If it cannot show that the new version is stopped, or that it may still change the
+installation, it leaves the new version in place and prints the path of the kept backup. In that case
+run `ocx status` first, then retry the update or reinstall as described above. A different
+version that you install by hand afterwards is never replaced by a kept backup when an `ocx` command starts.
 
 None of these folders blocks the next update by pathname: every attempt stages into a new folder.
 Retained staging contents still consume disk space, though, and enough leftovers can make a later

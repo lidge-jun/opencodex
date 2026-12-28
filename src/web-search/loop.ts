@@ -35,6 +35,7 @@ import { formatClientRetryAfter } from "../lib/client-retry-after";
 import { REPLAY_REFUSAL_MESSAGE, UPSTREAM_RESET_REPLAY_REFUSED_CODE, applyUpstreamRecoveryInit, fetchWithResetRetry, prepareSameTarget429Wait, isAutomaticReplayBlocked, isReplayRefusalCode, hasExplicitClientReplayVeto, hasUpstreamReplayRefusal, markResponseNonReplayable, observedReplayRefusalCode, replayRefusalBodyVerdict, replayRefusalEvent, isSameTargetRetryHold, RESET_RETRY_MAX_ATTEMPTS, SendBudgetExhaustedError } from "../lib/upstream-retry";
 import { unwrapUpstreamRetryEvidenceError } from "../codex/auth-context";
 import { HostedAdvisorSpendRefusal } from "../server/responses/policy-request-scope";
+import { isLocalOAuthPoolRefusal, localOAuthPoolRefusalEvent, localOAuthPoolRefusalResponse } from "../server/responses/core-errors";
 import { rateLimitRetryDelayMs } from "../providers/key-failover";
 import { RequestPacingQueueOverloadError } from "../providers/request-pacing";
 import {
@@ -871,6 +872,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
           if (headerDeadline.didExpire()) throw headerDeadlineError(connectTimeoutMs);
           const refusal = unwrapUpstreamRetryEvidenceError(error);
           if (refusal instanceof HostedAdvisorSpendRefusal) throw new LoopError(400, refusal.message, refusal.event());
+          if (isLocalOAuthPoolRefusal(refusal)) throw refusal;
           if (error instanceof LoopError || error instanceof SendBudgetExhaustedError || isTranslatorBudgetExceededError(error)) throw error;
           throw new LoopError(502, `Provider unreachable: ${error instanceof Error ? error.message : String(error)}`);
         } finally {
@@ -983,6 +985,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
       if (signal.aborted) throw new LoopError(499, "client closed request during web-search");
       const refusal = unwrapUpstreamRetryEvidenceError(error);
       if (refusal instanceof HostedAdvisorSpendRefusal) throw new LoopError(400, refusal.message, refusal.event());
+      if (isLocalOAuthPoolRefusal(refusal)) throw refusal;
       if (error instanceof LoopError || error instanceof RequestPacingQueueOverloadError) throw error;
       throw new LoopError(502, `Provider unreachable: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
@@ -1069,7 +1072,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
         }
       }
     } catch (error) {
-      if (isTranslatorBudgetExceededError(error) || error instanceof SendBudgetExhaustedError) throw error;
+      if (isTranslatorBudgetExceededError(error) || error instanceof SendBudgetExhaustedError || isLocalOAuthPoolRefusal(error)) throw error;
       if (signal.aborted) throw new LoopError(499, "client closed request during web-search");
       if (error instanceof WebSearchAdapterEventError) {
         const replacement = await prepared.recover?.(error);
@@ -1300,6 +1303,11 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
     firstPrepared = await prepareIterationDrained(false);
   } catch (e) {
     if (abortSignal) abortSignal.removeEventListener("abort", linkAbort);
+    const localRefusal = localOAuthPoolRefusalResponse(e, {
+      comboAttempt: deps.incomingMeta.comboAttempt,
+      logCtx: deps.proxyErrorContext as { errorCode?: string } | undefined,
+    });
+    if (localRefusal) return localRefusal;
     if (e instanceof LoopError) {
       recordLocalLoopFailure(e);
       const failure = loopFailure(e);
@@ -1513,7 +1521,12 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
         } catch (e) {
           recordLocalLoopFailure(e);
           takeUsage(e instanceof LoopError ? e.event?.usage : undefined);
-          const event: AdapterEvent = isTranslatorBudgetExceededError(e)
+          const localEvent = localOAuthPoolRefusalEvent(e, {
+            comboAttempt: deps.incomingMeta.comboAttempt,
+            logCtx: deps.proxyErrorContext as { errorCode?: string } | undefined,
+          });
+          const event: AdapterEvent = localEvent
+            ?? (isTranslatorBudgetExceededError(e)
             ? {
               type: "error",
               status: 502,
@@ -1529,7 +1542,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
               ?? (e instanceof LoopError && e.event ? e.event
               : e instanceof LoopError && deps.thinkingRecovery
                 ? { type: "error", status: e.status, errorType: "upstream_error", message: e.message }
-                : { type: "error", message: e instanceof Error ? e.message : String(e) });
+                : { type: "error", message: e instanceof Error ? e.message : String(e) }));
           // The bridge reports an error only if it carries usage. Settle exactly once: after a
           // terminal re-ask the failed terminal itself carries the sum (#8877), and the bridge
           // reports it; otherwise the hidden legs are reported here.

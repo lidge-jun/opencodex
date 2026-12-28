@@ -9,7 +9,7 @@ export type AccountLoginRow = {
   id: string;
   label: string;
   /** "colab" signs in on its own card, because it brings no models. */
-  kind: "oauth" | "key" | "codex" | "agy" | "colab";
+  kind: "oauth" | "key" | "codex" | "colab";
   statusLabel?: string;
   /** Optional deep-link for codex/account-pool management. */
   href?: string;

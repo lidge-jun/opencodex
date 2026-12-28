@@ -515,6 +515,60 @@ describe("a transfer that takes longer than one call", () => {
     expect(readdirSync(project).filter(name => name.endsWith(".part"))).toEqual([]);
   });
 
+  test.each(["switch", "removal", "settings", "cancel"])("a credential writer overlaps a staged download: %s", async reason => {
+    const db = new Database(join(openCodexHome, CREDENTIAL_FENCE_FILENAME), { create: true });
+    const transfers = new Transfers();
+    const replace = spyOn(fs, "rename");
+    const locked = mutation.withConfigMutationLockSync;
+    let reads = 0, checks = 0, busy = false;
+    const observed = Promise.withResolvers<void>();
+    const watch = spyOn(mutation, "withConfigMutationLockSync").mockImplementation((run, dir) => {
+      try { return locked(run, dir); }
+      catch (error) {
+        if (busy) observed.resolve();
+        throw error;
+      }
+    });
+    const send: SendToColab = async (url, request) => {
+      if (!url.includes("accessOnly=1")) { reads++; return complete(); }
+      expect(request.publication).toBe(origin.receipt);
+      if (++checks === 1) {
+        const decision = grant();
+        db.exec("BEGIN EXCLUSIVE");
+        busy = true;
+        return decision;
+      }
+      expect(busy).toBe(false);
+      if (reason === "removal") throw new ColabToolError("access_unverified", "Original registration is gone");
+      return grant();
+    };
+    try {
+      const id = await startDownload(transfers, send,
+        { remotePath: "result", path: "code.py", runtime: "ocx-one", client: origin.client, overwrite: true }, allowed);
+      const outcome = transfers.wait(id, 5_000);
+      const result = codeOf(outcome);
+      await Promise.race([observed.promise, result]);
+      expect(busy).toBe(true);
+      expect(replace).not.toHaveBeenCalled();
+      changeSelection(1);
+      if (reason === "settings") {
+        updateColabSettings({ agentAccess: false });
+        updateColabSettings({ agentAccess: true });
+      }
+      if (reason === "cancel") transfers.cancel(id);
+      db.exec("ROLLBACK");
+      busy = false;
+      if (reason === "switch") expect(await outcome).toMatchObject({ status: "done", bytes: 2 });
+      else if (reason === "cancel") expect(await outcome).toMatchObject({ status: "cancelled" });
+      else expect(await result).toBe("access_unverified");
+      expect(reads).toBe(1);
+      expect(checks).toBe(reason === "cancel" ? 1 : 2);
+      expect(replace).toHaveBeenCalledTimes(reason === "switch" ? 1 : 0);
+      expect(readFileSync(join(project, "code.py"), "utf8")).toBe(reason === "switch" ? "ok" : "print(1)");
+      expect(readdirSync(project).filter(name => name.endsWith(".part"))).toEqual([]);
+    } finally { watch.mockRestore(); replace.mockRestore(); db.close(); }
+  });
+
   test("a credential writer blocks a grant without submitting the filesystem operation", async () => {
     const authorize = await prepareFilePublication(async () => grant(), new AbortController().signal, origin);
     const submit = await authorize();
@@ -522,8 +576,27 @@ describe("a transfer that takes longer than one call", () => {
     const issued: number[] = [];
     try {
       db.exec("BEGIN EXCLUSIVE");
-      expect(() => submit(async () => { issued.push(1); })).toThrow("could not confirm permission");
+      const issue = async () => { issued.push(1); };
+      expect(submit(issue)).toBe("refresh");
       expect(issued).toHaveLength(0);
+      db.exec("ROLLBACK");
+      const retry = await authorize();
+      db.exec("BEGIN EXCLUSIVE");
+      expect(() => retry(issue)).toThrow("could not confirm permission");
+      expect(issued).toHaveLength(0);
+    } finally { db.close(); }
+  });
+
+  test("a stalled writer cannot consume a second grant or publish the file", async () => {
+    let checks = 0;
+    const authorize = await prepareFilePublication(async () => { checks++; return grant(); }, new AbortController().signal, origin);
+    const submit = await authorize();
+    const db = new Database(join(openCodexHome, CREDENTIAL_FENCE_FILENAME), { create: true });
+    try {
+      db.exec("BEGIN EXCLUSIVE");
+      expect(submit(async () => { throw new Error("unexpected submission"); })).toBe("refresh");
+      expect(await codeOf(authorize())).toBe("access_unverified");
+      expect(checks).toBe(1);
     } finally { db.close(); }
   });
 

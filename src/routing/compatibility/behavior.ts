@@ -27,7 +27,9 @@ export function upstreamProtocolForAdapter(adapter: string): string {
     case "google":
       return "google-generate";
     case "agy-acp":
+    case "codex-app-server":
     case "cursor-acp":
+    case "grok-acp":
     case "vibe-acp":
       return "agent-client-protocol";
     default:

@@ -1,0 +1,260 @@
+import { existsSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { atomicWriteFileAsync, chmodIfDrifted, resolveWriteTarget } from "../../config";
+import type { StoredResponseState } from "../state";
+import { snapshotOnDiskMatches, type SnapshotLoadResult } from "./snapshot-codec";
+import { selectSnapshotEntriesWithIds, snapshotPayload } from "./snapshot-select";
+import {
+  appendDeltaJournalAsync,
+  baseSnapshotIdentityStillIntact,
+  buildDeltaJournalChunk,
+  captureSnapshotDiskIdentity,
+  deltaCompactAgeMs,
+  deltaCompactByteThreshold,
+  deltaCompactRecordThreshold,
+  deltaJournalEnableFromBytes,
+  deltaJournalPathForTarget,
+  unlinkDeltaJournal,
+  type SnapshotDiskIdentity,
+} from "./delta-journal";
+
+export type SnapshotWriteOutcome = "stable" | "unstable" | "failed";
+
+export interface PersistWriteParams {
+  path: string;
+  attemptLimit: number;
+  forceCompact: boolean;
+  states: ReadonlyMap<string, StoredResponseState>;
+  snapshotTotalBytes: number;
+  residentEntryMaxBytes: number;
+  nowMs: () => number;
+  readRevision: () => number;
+  onAttempt?: () => void;
+  onStable: () => void;
+}
+
+/**
+ * Coordinates incremental delta-journal appends and bounded full-snapshot
+ * compaction for `responses-state.json` (#10282).
+ */
+export class ResponseStatePersistWriter {
+  private readonly dirtyIds = new Set<string>();
+  private readonly deletedIds = new Set<string>();
+  private readonly persistedIds = new Set<string>();
+  private baseIdentity: SnapshotDiskIdentity | null = null;
+  private lastSnapshotBytes = 0;
+  private lastSnapshotDigest: string | null = null;
+  private lastSnapshotTarget: string | null = null;
+  private journalBytes = 0;
+  private journalRecords = 0;
+  private lastCompactionAt = 0;
+
+  notePut(id: string): void {
+    this.dirtyIds.add(id);
+    this.deletedIds.delete(id);
+  }
+
+  noteDelete(id: string): void {
+    this.deletedIds.add(id);
+    this.dirtyIds.delete(id);
+  }
+
+  noteLoaded(result: SnapshotLoadResult, loadedIds: Iterable<string>, nowMs: number): void {
+    this.dirtyIds.clear();
+    this.deletedIds.clear();
+    this.persistedIds.clear();
+    for (const id of loadedIds) this.persistedIds.add(id);
+    this.baseIdentity = result.baseIdentity ?? null;
+    this.lastSnapshotBytes = result.baseIdentity?.size ?? 0;
+    this.lastSnapshotDigest = null;
+    this.lastSnapshotTarget = result.baseIdentity?.target ?? null;
+    this.journalBytes = result.journalBytes;
+    this.journalRecords = result.journalRecords;
+    this.lastCompactionAt = nowMs;
+  }
+
+  hasActiveJournal(): boolean {
+    return this.journalRecords > 0 || this.journalBytes > 0;
+  }
+
+  debounceMs(baseMs: number, scaleFromBytes: number, maxMs: number): number {
+    if (this.lastSnapshotBytes <= scaleFromBytes) return baseMs;
+    const scaled = Math.round(baseMs * (this.lastSnapshotBytes / scaleFromBytes));
+    return Math.min(scaled, maxMs);
+  }
+
+  metricsForTests(): {
+    baseSnapshotBytes: number;
+    journalBytes: number;
+    journalRecords: number;
+    dirtyCount: number;
+    deletedCount: number;
+  } {
+    return {
+      baseSnapshotBytes: this.lastSnapshotBytes,
+      journalBytes: this.journalBytes,
+      journalRecords: this.journalRecords,
+      dirtyCount: this.dirtyIds.size,
+      deletedCount: this.deletedIds.size,
+    };
+  }
+
+  reset(): void {
+    this.dirtyIds.clear();
+    this.deletedIds.clear();
+    this.persistedIds.clear();
+    this.baseIdentity = null;
+    this.lastSnapshotBytes = 0;
+    this.lastSnapshotDigest = null;
+    this.lastSnapshotTarget = null;
+    this.journalBytes = 0;
+    this.journalRecords = 0;
+    this.lastCompactionAt = 0;
+  }
+
+  private restoreBatch(batchDirty: ReadonlySet<string>, batchDeleted: ReadonlySet<string>): void {
+    for (const id of batchDirty) {
+      if (!this.deletedIds.has(id)) this.dirtyIds.add(id);
+    }
+    for (const id of batchDeleted) {
+      if (!this.dirtyIds.has(id)) this.deletedIds.add(id);
+    }
+  }
+
+  async write(params: PersistWriteParams): Promise<SnapshotWriteOutcome> {
+    const {
+      path,
+      attemptLimit,
+      forceCompact,
+      states,
+      snapshotTotalBytes,
+      residentEntryMaxBytes,
+      nowMs,
+      readRevision,
+      onAttempt,
+      onStable,
+    } = params;
+    try {
+      for (let attempt = 0; attempt < attemptLimit; attempt += 1) {
+        const revision = readRevision();
+        const batchDirty = new Set(this.dirtyIds);
+        const batchDeleted = new Set(this.deletedIds);
+
+        // Background debounced persist: append only changed entries to the sibling
+        // delta journal whenever a large intact base snapshot is on disk, durable
+        // entries remain (an empty store compacts immediately to reclaim disk), and
+        // the journal stays within its compaction bounds.
+        let hasDurableEntries = false;
+        for (const entry of states.values()) {
+          if (entry.kind !== "resident" || entry.connectionOwned !== true) {
+            hasDurableEntries = true;
+            break;
+          }
+        }
+        if (
+          !forceCompact
+          && hasDurableEntries
+          && this.baseIdentity !== null
+          && this.baseIdentity.size >= deltaJournalEnableFromBytes()
+          && baseSnapshotIdentityStillIntact(path, this.baseIdentity)
+        ) {
+          const createNew = this.journalRecords === 0 && this.journalBytes === 0;
+          const chunk = buildDeltaJournalChunk({
+            dirtyIds: batchDirty,
+            deletedIds: batchDeleted,
+            persistedIds: this.persistedIds,
+            states,
+            residentEntryMaxBytes,
+            ...(createNew
+              ? { includeBaseHeader: { digest: this.baseIdentity.digest, bytes: this.baseIdentity.size } }
+              : {}),
+          });
+          const ageExceeded = this.journalRecords > 0 && nowMs() - this.lastCompactionAt >= deltaCompactAgeMs();
+          if (chunk.recordCount === 0 && !ageExceeded) {
+            for (const id of batchDirty) this.dirtyIds.delete(id);
+            for (const id of batchDeleted) this.deletedIds.delete(id);
+            onAttempt?.();
+            if (revision === readRevision()) {
+              onStable();
+              return "stable";
+            }
+            continue;
+          }
+          const nextBytes = this.journalBytes + chunk.buffer.byteLength;
+          const nextRecords = this.journalRecords + chunk.recordCount;
+          const byteCeiling = Math.min(deltaCompactByteThreshold(this.baseIdentity.size), snapshotTotalBytes);
+          if (chunk.recordCount > 0 && nextBytes <= byteCeiling && nextRecords <= deltaCompactRecordThreshold() && !ageExceeded) {
+            for (const id of batchDirty) this.dirtyIds.delete(id);
+            for (const id of batchDeleted) this.deletedIds.delete(id);
+            const journalPath = deltaJournalPathForTarget(this.baseIdentity.target);
+            const appended = await appendDeltaJournalAsync(journalPath, chunk.buffer, createNew);
+            if (appended) {
+              this.journalBytes = nextBytes;
+              this.journalRecords = nextRecords;
+              for (const id of chunk.putIds) this.persistedIds.add(id);
+              for (const id of chunk.delIds) this.persistedIds.delete(id);
+              onAttempt?.();
+              if (revision === readRevision()) {
+                onStable();
+                return "stable";
+              }
+              continue;
+            }
+            // Append failed (permissions/symlink/IO): restore batch and compact cleanly below.
+            this.restoreBatch(batchDirty, batchDeleted);
+          }
+        }
+
+        // Full bounded snapshot write / compaction.
+        const selected = selectSnapshotEntriesWithIds(states, snapshotTotalBytes, residentEntryMaxBytes);
+        const payload = snapshotPayload(selected.entries);
+        const payloadBytes = payload.byteLength;
+        const payloadDigest = Bun.hash(payload).toString(36);
+        const resolvedTarget = resolveWriteTarget(path);
+        const journalPath = deltaJournalPathForTarget(resolvedTarget);
+        const journalExists = this.hasActiveJournal() || existsSync(journalPath);
+        const unchanged = !journalExists
+          && this.lastSnapshotDigest !== null
+          && payloadDigest === this.lastSnapshotDigest
+          && payloadBytes === this.lastSnapshotBytes
+          && this.lastSnapshotTarget === resolvedTarget
+          && existsSync(path)
+          && await snapshotOnDiskMatches(path, payload);
+
+        for (const id of batchDirty) this.dirtyIds.delete(id);
+        for (const id of batchDeleted) this.deletedIds.delete(id);
+
+        if (!unchanged) {
+          try {
+            mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+            try { chmodIfDrifted(dirname(path), 0o700); } catch { /* best-effort (e.g. Windows) */ }
+            await atomicWriteFileAsync(path, payload);
+            unlinkDeltaJournal(path);
+            this.lastSnapshotDigest = payloadDigest;
+            this.lastSnapshotBytes = payloadBytes;
+            this.lastSnapshotTarget = resolveWriteTarget(path);
+            this.baseIdentity = captureSnapshotDiskIdentity(path, payload);
+            this.journalBytes = 0;
+            this.journalRecords = 0;
+            this.lastCompactionAt = nowMs();
+            this.persistedIds.clear();
+            for (const id of selected.ids) this.persistedIds.add(id);
+          } catch (error) {
+            this.restoreBatch(batchDirty, batchDeleted);
+            throw error;
+          }
+        } else {
+          this.baseIdentity ??= captureSnapshotDiskIdentity(path, payload);
+        }
+        onAttempt?.();
+        if (revision === readRevision()) {
+          onStable();
+          return "stable";
+        }
+      }
+      return "unstable";
+    } catch {
+      return "failed";
+    }
+  }
+}

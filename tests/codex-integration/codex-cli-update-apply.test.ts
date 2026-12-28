@@ -1,5 +1,5 @@
 import { createCodexCliTestRoot } from "../helpers/codex-cli-fixture-root";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -9,7 +9,7 @@ import { applyCodexCliUpdate, verifyInstalledCodexVersion, type CodexCliApplyDep
 import { admitCodexCliUpdateJob, finishCodexCliUpdateJob, runCodexCliUpdateJob, type CodexCliUpdateJobDto } from "../../src/codex/cli-update-job";
 import { createCodexCliUpdatePlan } from "../../src/codex/cli-update-plan";
 import { acquireCodexCliApplyLease } from "../../src/codex/cli-update-lease";
-import { createCodexCliApplyFixture, resolveCodexCliFixtureNode, waitForApplyAdmission, writeFixtureNpmWrapper } from "../helpers/codex-cli-apply-fixture";
+import { createCodexCliApplyFixture, removeCodexCliApplyTemplates, resolveCodexCliFixtureNode, waitForApplyAdmission, writeFixtureNpmWrapper } from "../helpers/codex-cli-apply-fixture";
 import { fixtureArtifactSet } from "../helpers/codex-cli-apply-artifact";
 import { repoPath, repoRoot } from "../helpers/repo-root";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -20,6 +20,8 @@ import {
   codexCliUpdateSelectionGate, beginCodexCliSelectionParentWrite,
   createWorkerCommitWindow,
 } from "../../src/codex/cli-update-selection-gate";
+
+afterAll(removeCodexCliApplyTemplates);
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) removeTreeWithRetry(root); });

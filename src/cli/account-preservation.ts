@@ -1,7 +1,9 @@
 import { apiError, apiJson, proxyUnreachable, resolveBaseUrl, type AccountDeps } from "./account-api";
+import { accountUsage } from "./account-usage";
 
 /** This operation follows the selected runtime; never read a local account/config roster. */
 export async function cmdPreserveSignedIn(args: string[], deps: AccountDeps): Promise<number> {
+  const usage = accountUsage("preserve-signed-in", args, "Usage: ocx account preserve-signed-in openai [on|off|status] [--apply-to-bound] [--json]");
   const provider = args.shift();
   let mode = "status";
   let hasMode = false;
@@ -36,9 +38,4 @@ export async function cmdPreserveSignedIn(args: string[], deps: AccountDeps): Pr
     console.log("Use on --apply-to-bound to release affected bindings and pins for the next request.");
   }
   return 0;
-}
-
-function usage(): number {
-  console.error("Usage: ocx account preserve-signed-in openai [on|off|status] [--apply-to-bound] [--json]");
-  return 1;
 }

@@ -39,11 +39,8 @@ function parseIntent(argv: string[]): Intent {
   const defaults = integrationDroidDefaults(args);
   const overwrite = integrationFlag(args, "--overwrite-conflict");
   const confirmDrift = integrationFlag(args, "--confirm-drift");
-  const op = integrationOption(args, "--op");
-  const opAlias = integrationOption(args, "--op-id");
+  const opId = integrationOption(args, "--op");
   const selectedOperation = integrationOption(args, "--operation");
-  if (op !== undefined && opAlias !== undefined) throw new CliUsageError("Use only one of --op and --op-id", USAGE);
-  const opId = op ?? opAlias;
   if (previewFlag && action !== "restore") throw new CliUsageError("--preview applies only to restore; use the preview command", USAGE);
   const preview = action === "preview" || previewFlag;
   if (preview && token !== undefined) throw new CliUsageError("Preview cannot be combined with --plan-fingerprint", USAGE);

@@ -10,8 +10,11 @@ import {
   clearRequestLogsForTests,
   evictOldestRequestLogForBudget,
   getRequestLogEntries,
+  hydrateRequestLogsFromDisk,
+  rehydrateRequestLogsAfterLedgerReplacement,
   type RequestLogEntry,
 } from "../../src/server/request-log";
+import { mergeLogDelta } from "../../gui/src/pages/log-poll";
 import type { OcxConfig } from "../../src/types";
 import { markNativeGeminiProtocol, protocolTraceForRequest } from "../../src/protocols/trace";
 import { buildRouteDecisionTrace } from "../../src/routing/trace";
@@ -27,6 +30,7 @@ interface LogPollEnvelope {
   generatedAt: number;
   timeZone: string;
   total: number;
+  classifierStage?: "all" | "stage1" | "stage2";
 }
 
 async function readLogPoll(query = "", cursor?: string): Promise<LogPollEnvelope> {
@@ -92,6 +96,59 @@ function baseEntry(overrides: Partial<RequestLogEntry>): RequestLogEntry {
 }
 
 describe("GET /api/logs display metrics", () => {
+  test("classifier selectors compose before live pagination and distinguish marked from all traffic", async () => {
+    addRequestLog(baseEntry({ requestId: "one", timestamp: 1000, classifierStage: "stage1" }));
+    for (let index = 0; index < 130; index += 1) addRequestLog(baseEntry({ requestId: `ordinary-${index}`, timestamp: 1000 }));
+    addRequestLog(baseEntry({ requestId: "two", timestamp: 1000, classifierStage: "stage2" }));
+    addRequestLog(baseEntry({ requestId: "one-new", timestamp: 1000, classifierStage: "stage1" }));
+    addRequestLog(baseEntry({ requestId: "other-provider", timestamp: 1000, provider: "openai", classifierStage: "stage1" }));
+    for (const [query, expected, total] of [
+      ["classifierStage=all&provider=anthropic&limit=1", ["one-new"], 3],
+      ["classifierStage=all&provider=anthropic&limit=1&offset=1", ["two"], 3],
+      ["classifierStage=all&provider=anthropic&limit=1&offset=2", ["one"], 3],
+      ["classifierStage=stage1&provider=anthropic&tail=1", ["one-new"], 1],
+      ["classifierStage=stage2&model=claude-3-haiku-20240307", ["two"], 1],
+      ["classifierStage=stage2&status=500", [], 0],
+      ["classifierStage=all&provider=missing", [], 0],
+      ["limit=1", ["other-provider"], 134],
+    ] as const) {
+      const body = await readLogPoll(query);
+      expect(body.logs.map(row => row.requestId)).toEqual([...expected]);
+      expect(body.total).toBe(total);
+      const selector = new URLSearchParams(query).get("classifierStage");
+      if (selector === null) expect(body).not.toHaveProperty("classifierStage");
+      else expect(body.classifierStage).toBe(selector);
+    }
+    const first = await readLogPoll("classifierStage=stage1");
+    const switched = await readLogPoll("classifierStage=stage2", first.cursor);
+    expect(switched.reset).toBe(true);
+    expect(switched.logs.map(row => row.requestId)).toEqual(["two"]);
+    for (const selector of ["all", "stage1", "stage2"] as const) {
+      const query = `classifierStage=${selector}`;
+      const snapshot = await readLogPoll(query);
+      expect(snapshot.classifierStage).toBe(selector);
+      const empty = await readLogPoll(query, snapshot.cursor);
+      expect(empty.logs).toEqual([]);
+      expect(empty.classifierStage).toBe(selector);
+      addRequestLog(baseEntry({ requestId: `follow-${selector}`, classifierStage: selector === "all" ? "stage1" : selector }));
+      const appended = await readLogPoll(query, empty.cursor);
+      expect(appended.logs.map(row => row.requestId)).toEqual([`follow-${selector}`]);
+      expect(appended.classifierStage).toBe(selector);
+    }
+    const unfiltered = await readLogPoll();
+    expect(unfiltered).not.toHaveProperty("classifierStage");
+    expect(await readLogPoll("", unfiltered.cursor)).not.toHaveProperty("classifierStage");
+  });
+
+  test("live API rejects invalid or repeated classifier selectors instead of silently widening", async () => {
+    for (const selector of ["", "unknown", "STAGE1", "stage1&classifierStage=stage2", "all&classifierStage=all"]) {
+      const url = new URL(`http://localhost/api/logs?classifierStage=${selector}`);
+      const response = await handleManagementAPI(new Request(url), url, config);
+      expect(response?.status).toBe(400);
+      expect(await response!.json()).toMatchObject({ error: { code: "invalid_classifier_stage" } });
+    }
+  });
+
   test("native Gemini OAuth replay reports only the subtotal of priced attempts", async () => {
     const provider = "google-antigravity", model = "gemini-4-neon-medium";
     const usage = { inputTokens: 100, outputTokens: 10 };
@@ -440,6 +497,74 @@ describe("GET /api/logs snapshot polling", () => {
       expect(getRequestLogEntries()).toEqual(rawBefore);
     } finally {
       refreshUserCostOverlays(config);
+    }
+  });
+
+  test("a full ring sends only the rows logged since the cursor and still resets for every other change", async () => {
+    const seed = (prefix: string) => () => Array.from({ length: 2000 }, (_, index) =>
+      ({ ...baseEntry({ requestId: `${prefix}-${index}`, timestamp: index + 1 }), client: "unknown" as const }));
+    const append = (count: number) => { for (let index = 0; index < count; index++) addRequestLog(baseEntry({})); };
+    expect(hydrateRequestLogsFromDisk(seed("seed"))).toBe(2000);
+    let held = await readLogPoll("limit=2000");
+    const check = async (reset: boolean, sent: number) => {
+      const poll = await readLogPoll("limit=2000", held.cursor);
+      expect({ reset: poll.reset, sent: poll.logs.length }).toEqual({ reset, sent });
+      const logs = poll.reset ? poll.logs : mergeLogDelta(held.logs, poll.logs);
+      expect(logs).toEqual((await readLogPoll("limit=2000")).logs);
+      held = { ...poll, logs };
+    };
+    append(1);
+    await check(false, 1);
+    append(3);
+    await check(false, 3);
+    await check(false, 0);
+    append(1);
+    getRequestLogEntries()[7]!.status = 500;
+    await check(true, 2000);
+    // A budget eviction can be hidden by the next append before the client polls.
+    evictOldestRequestLogForBudget();
+    append(1);
+    await check(true, 2000);
+    evictOldestRequestLogForBudget();
+    await check(true, 1999);
+    append(2);
+    await check(false, 2);
+    rehydrateRequestLogsAfterLedgerReplacement(seed("replacement"));
+    await check(true, 2000);
+  });
+
+  test("a page of the newest rows follows new ones by the same rule, filtered or not", async () => {
+    const append = (...ids: string[]) => {
+      for (const requestId of ids) addRequestLog(baseEntry({ requestId, provider: requestId.startsWith("x") ? "openai" : "anthropic" }));
+    };
+    const ids = (poll: LogPollEnvelope) => poll.logs.map(row => row.requestId);
+    append("a", "x1", "b", "c");
+    const page = await readLogPoll("limit=3");
+    const filtered = await readLogPoll("provider=anthropic&limit=3");
+    append("x2", "d");
+    const nextPage = await readLogPoll("limit=3", page.cursor);
+    expect({ reset: nextPage.reset, ids: ids(nextPage) }).toEqual({ reset: false, ids: ["x2", "d"] });
+    const nextFiltered = await readLogPoll("provider=anthropic&limit=3", filtered.cursor);
+    expect({ reset: nextFiltered.reset, ids: ids(nextFiltered) }).toEqual({ reset: false, ids: ["d"] });
+    // The row that left the filtered page was edited afterwards, so what the client holds is unproven.
+    getRequestLogEntries()[0]!.status = 500;
+    expect((await readLogPoll("provider=anthropic&limit=3", filtered.cursor)).reset).toBe(true);
+    // A burst as large as the page keeps nothing the client already has.
+    append("e", "f", "g");
+    const burst = await readLogPoll("limit=3", nextPage.cursor);
+    expect({ reset: burst.reset, ids: ids(burst) }).toEqual({ reset: true, ids: ["e", "f", "g"] });
+  });
+
+  test("a cursor whose count disagrees with its fingerprint resets the window", async () => {
+    addRequestLog(baseEntry({ requestId: "first" }));
+    addRequestLog(baseEntry({ requestId: "second" }));
+    const initial = await readLogPoll("limit=2");
+    const payload = JSON.parse(Buffer.from(initial.cursor, "base64url").toString());
+    for (const n of [0, 3]) {
+      const stale = Buffer.from(JSON.stringify({ ...payload, n })).toString("base64url");
+      const poll = await readLogPoll("limit=2", stale);
+      expect(poll.reset).toBe(true);
+      expect(poll.logs).toEqual(initial.logs);
     }
   });
 

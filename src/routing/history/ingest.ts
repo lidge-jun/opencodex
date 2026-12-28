@@ -125,8 +125,8 @@ INSERT OR IGNORE INTO history_rows (
   byte_offset, byte_length, line_hash, request_id, timestamp, provider_ref, model_ref, requested_model_ref,
   status, surface_ref, inbound_protocol_ref, api_key_ref, conversation_ref, profile_ref,
   profile_revision_ref, duration_ms, first_output_ms, usage_status_ref, terminal_status_ref,
-  close_reason_ref, attempt_count, sent_upstream
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  close_reason_ref, attempt_count, sent_upstream, classifier_stage
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 const ATTEMPT_INSERT = `
 INSERT OR IGNORE INTO history_attempts (
@@ -196,6 +196,7 @@ export function ingestSourceTail(
       ref(profile?.id), ref(profile?.revision), entry.durationMs, numberOrNull(entry.firstOutputMs),
       ref(entry.usageStatus), ref(entry.terminalStatus), ref(entry.closeReason),
       usageAttemptCount(entry) ?? 1, facts.sentUpstream ? 1 : 0,
+      entry.classifierStage === "stage1" || entry.classifierStage === "stage2" ? entry.classifierStage : null,
     );
     if (changes === 0) return;
     inserted += 1;

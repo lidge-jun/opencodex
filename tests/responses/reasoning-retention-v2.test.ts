@@ -275,7 +275,7 @@ describe("retained compaction encoding", () => {
     expect(decodeCompactionSummary(encodeRetainedCompaction("summary", [original]))).toContain(original);
     expect(decodeCompactionSummary("native-ciphertext")).toBeNull();
   });
-  test.each(["not-base64", Buffer.from('{"version":3,"summary":"x","reasoning":[]}').toString("base64"),
+  test.each(["not-base64", Buffer.from('{"version":1,"summary":"x","reasoning":[]}').toString("base64"),
     Buffer.from('{"version":2,"summary":"x","reasoning":[123]}').toString("base64")])("malformed proxy envelopes fail explicitly (%s)", payload => {
     expect(() => parseRequest({ model: "gw/some-model", input: [{ type: "compaction", encrypted_content: "ocx2:" + payload }] })).toThrow();
   });

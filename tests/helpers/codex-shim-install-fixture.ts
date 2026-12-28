@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { installCodexShim } from "../../src/codex/shim";
+import { installCodexShim, setCodexShimProbeObservationMsForTests } from "../../src/codex/shim";
 import { removeTreeWithRetry } from "./remove-tree";
 
 /**
@@ -74,7 +74,13 @@ export function withInstalledShim(run: (paths: {
   }
 }
 
-/** Isolate template and direct-install tests that do not use withInstalledShim. */
+/**
+ * Isolate template and direct-install tests that do not use withInstalledShim.
+ *
+ * In-process installs also get a short launcher observation window: the 5 s default only watches for
+ * a launcher that starts a delayed background process, which codex-shim.test.ts covers explicitly.
+ * A CLI child these files spawn keeps the shipped window.
+ */
 export function isolateCodexShimEnvironment(): void {
   const keys = ["HOME", "OPENCODEX_HOME", "CODEX_HOME"] as const;
   let root: string;
@@ -86,8 +92,10 @@ export function isolateCodexShimEnvironment(): void {
       process.env[key] = join(root, key);
       mkdirSync(process.env[key]!);
     }
+    setCodexShimProbeObservationMsForTests(20);
   });
   afterAll(() => {
+    setCodexShimProbeObservationMsForTests(null);
     keys.forEach((key, index) => {
       if (saved[index] === undefined) delete process.env[key];
       else process.env[key] = saved[index];
