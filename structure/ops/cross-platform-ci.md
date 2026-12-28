@@ -164,6 +164,13 @@ without one. Ubuntu's AppArmor keeps ordinary users from using such a namespace,
 its own machine first. It never passes `--allow-open-egress`, which is for developer machines without namespaces.
 `tests/ci-workflows/native-parity.test.ts` and `tests/ci-workflows/rust-crates-workflow.test.ts` pin this.
 
+The twelve Responses cases in `native/ocx-e2e/cases/responses/` supply the requests, scripts and
+per-engine expectations. The verifier runs the built-in `native/ocx-e2e/sim/` listener in its own
+process and orders the client's observed deltas and gate releases on a shared monotonic timeline.
+Each engine starts with a fresh home per case. CI uses the R aliases and the exact registry below.
+Local TS/Rust comparisons can also supply a ledger of approved wording differences. The verifier
+rejects expired or unused approvals. See [Responses parity cases](../../native/BUILDING.md#responses-parity-cases).
+
 Outputs are compared in full, apart from the run-specific values in `native/ocx-e2e/rules.json`. What `ocx-host` still does
 differently is listed in `native/ocx-e2e/known-differences.json` by scenario and fingerprint, in groups with a reason, an
 owner and an expiry of at most 90 days. The comparison with Rust fails on a difference that is not listed, on a listed one

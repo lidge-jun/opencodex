@@ -1,0 +1,25 @@
+{
+  "turns": [
+    {
+      "tuple": {
+        "type": "response.completed",
+        "responseStatus": "completed",
+        "errorCode": null,
+        "incompleteReason": null
+      },
+      "responseId": "resp_r10_1",
+      "usage": {
+        "input_tokens": 4,
+        "output_tokens": 3,
+        "total_tokens": 7
+      }
+    }
+  ],
+  "settleUsage": true,
+  "dashboard": {
+    "redactedProvider": "p3",
+    "unauthorized": {
+      "error": "opencodex admin token required"
+    }
+  }
+}

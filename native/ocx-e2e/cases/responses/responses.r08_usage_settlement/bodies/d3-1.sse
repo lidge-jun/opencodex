@@ -1,0 +1,15 @@
+event: codex.rate_limits
+data: {"type":"codex.rate_limits","rate_limits":{"primary":{"used_percent":99,"window_minutes":300}}}
+
+event: codex.response.metadata
+data: {"type":"codex.response.metadata","headers":{"x-ratelimit-remaining-requests":"0","x-codex-primary-used-percent":"99"}}
+
+event: response.created
+data: {"type":"response.created","response":{"id":"resp_r08_overload_3","object":"response","status":"in_progress","model":"m-combo-fail","output":[]}}
+
+event: response.in_progress
+data: {"type":"response.in_progress","response":{"id":"resp_r08_overload_3","object":"response","status":"in_progress","model":"m-combo-fail","output":[]}}
+
+event: error
+data: {"type":"error","status":503,"error":{"type":"server_error","code":"server_is_overloaded","message":"p1 overloaded"}}
+
