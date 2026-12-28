@@ -144,6 +144,7 @@ describe("Advisor MCP stdio", () => {
       send("tools/list", { _meta: metadata }, 2);
       expect((await reply(2)).result).toMatchObject({ tools: [{
         name: "consult_advisor", annotations: { readOnlyHint: false, openWorldHint: true },
+        description: expect.stringContaining("do not resubmit the question"),
         inputSchema: { type: "object", properties: { question: { type: "string" }, consultationId: { type: "string" } } },
       }] });
 

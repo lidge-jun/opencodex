@@ -17,10 +17,9 @@ Es distinto de los [subagentes](/es/reference/configuration/agents/), que el mod
 La aplicación cliente decide si reutiliza un proceso entre chats. La compatibilidad con el protocolo por sí sola no garantiza la reutilización ni un proceso independiente para cada proyecto o cuenta.
 Al cerrarse, el proceso deja de esperar las respuestas a las llamadas MCP y da hasta un segundo para entregar los últimos mensajes.
 Si se agota ese plazo, el comando devuelve el código 1 o conserva el código de error anterior.
-Las aplicaciones que integran `serveAdvisorMcp` pueden detectar el vencimiento mediante `onShutdownTimeout`.
-Sigue leyendo la salida hasta que se cierre el proceso. Si no se confirma la entrega, comprueba el estado de la consulta antes de volver a enviarla.
-El proxy puede seguir procesando las consultas que ya aceptó. El cierre no confirma que el proveedor haya cancelado la consulta.
-Si la aplicación deja de leer, puede perder el resultado o el identificador necesario para consultarlo.
+Sigue leyendo la salida hasta que se cierre el proceso. Si recibiste un `consultationId`, consulta el estado con ese mismo identificador.
+Si se perdió la respuesta antes de recibirlo, ni la CLI ni MCP pueden recuperarlo a partir del identificador de la tarea o la actividad.
+No vuelvas a enviar la pregunta automáticamente. El proveedor puede completar la consulta original después del cierre y una nueva solicitud puede volver a consumir parte del presupuesto.
 
 `autoMountMcp` está desactivado por defecto. Actívalo con `ocx advisor set --auto-mount-mcp on` para seguir rutas compatibles, o elige clientes con `--mcp-clients <ids>`. `auto` borra la lista explícita y `none` no selecciona clientes. Los clientes externos pueden usar `consult_advisor` mediante `ocx advisor mcp`, o `ocx advisor consult --question "..."` y consultar el resultado con `ocx advisor consult --consultation-id <id>`. Se exige consentimiento vigente.
 

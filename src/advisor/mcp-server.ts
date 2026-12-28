@@ -187,7 +187,7 @@ export async function callAdvisorConsultApi(
     if (deadline.signal.aborted && !signal?.aborted) {
       const timeout = `The local Advisor ${runtimePrepared ? "request" : "setup"} timed out`;
       const detail = consultationId ? `${timeout}. Poll the same consultationId again.`
-        : runtimePrepared ? `${timeout}; the consultation may still be running.`
+        : runtimePrepared ? `${timeout}; the consultation may still be running. Do not resubmit the question.`
         : `${timeout}. You can retry after setup completes.`;
       return { isError: true, content: [{ type: "text", text: formatAdvisorUnavailable(kind, detail) }] };
     }
@@ -218,7 +218,7 @@ function createAdvisorServer(options: AdvisorMcpOptions, shutdown: AbortSignal, 
     "consult_advisor",
     {
       description:
-        "Consult OpenCodex's configured stronger advisor model for architecture review, root-cause debugging, or stuck repair analysis. It cannot execute commands or edit files. If status='in_progress' is returned, immediately call consult_advisor with nextCallArguments ({ consultationId, afterElapsedMs }) to receive the finished advice.",
+        "Consult OpenCodex's configured stronger advisor model for architecture review, root-cause debugging, or stuck repair analysis. It cannot execute commands or edit files. If status='in_progress' is returned, immediately call consult_advisor with nextCallArguments ({ consultationId, afterElapsedMs }) to receive the finished advice. If the reply is lost, do not resubmit the question. Poll only with the original consultationId.",
       inputSchema: z.object(consultAdvisorInput),
       annotations: CONSULT_ADVISOR_TOOL_ANNOTATIONS,
     },
