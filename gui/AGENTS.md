@@ -13,9 +13,19 @@ This file applies to `gui/` and inherits the repository-wide rules in `/AGENTS.m
 ## Text and i18n
 
 - **No hardcoded visible UI text** in `src/pages`, `src/components`, `src/App.tsx`, or `src/ui.tsx`.
-- Every new user-facing string goes into **all** locale files:
-  - `src/i18n/en.ts` — source of truth / `TKey`
-  - plus every other `src/i18n/{locale}.ts` module (discovered automatically by `bun run lint:i18n`; when adding a language, add `{locale}.ts` and wire it in `src/i18n/shared.ts`)
+- Every new user-facing string goes into **all** locales. The strings are in
+  `src/i18n/locales/{locale}/{domain}.ts`, and English is the source of truth for `TKey`:
+  - Put the key in the domain module of its prefix. `scripts/lib/i18n-domains.ts` lists the prefixes, and a
+    new prefix needs a line there.
+  - `src/i18n/{locale}.ts` only assembles the modules and the shared copy tables. Import a catalog from it,
+    and write no string in it.
+  - `bun run check:i18n --fix-layout` (from the repository root) moves misplaced keys, sorts every locale in
+    English order and rewrites the assembling files. `bun run check:i18n` fails while something is misplaced
+    or a file under `src/i18n/` is over 48 KiB. Split such a file by topic.
+  - `bun run check:i18n --compare-ref origin/dev` proves that a move changed no key and no value. It does not
+    compare code that formats texts, such as `interpolate`, and it runs the locale modules and the loader of that ref.
+  - When adding a language, also add it to `GUI_LOCALES` in `scripts/lib/i18n-layout.ts` and wire it in
+    `src/i18n/shared.ts`, `loader.ts` and `catalogs.ts`.
 - Render copy with `useT()` / `t("key")` or `<Trans k="key" cmd="..." />` for `{cmd}` chips.
 - **Allowed literals without i18n keys** (see `.eslint/i18n-allowlist.ts`):
   - **Company / product names** (e.g. OpenAI, Anthropic, GitHub, Codex).

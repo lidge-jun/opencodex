@@ -49,7 +49,7 @@ test("health remains additive and the authenticated endpoint describes the actua
     const result = await discoverRuntimeCapabilities({ ...identity!, port, source: "runtime" });
     expect(result).toEqual({
       schema: 1, component: "proxy", version: packageVersion(), engine: "ts", buildSha: health.buildSha,
-      protocol: PROTOCOL_CONTRACT_VERSION, required: ["management-read/1"], optional: ["system-restart/1"],
+      protocol: PROTOCOL_CONTRACT_VERSION, required: ["management-read/1"], optional: ["system-restart/1", "expected-build/1"],
       stateRead: Object.fromEntries(STATE_STORE_FORMATS.map(row => [row.id, [row.oldestReadable, row.format]])),
       abi: { "core-wasm": OCX_CORE_ABI_VERSION },
     });

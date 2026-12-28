@@ -16,7 +16,7 @@ use serde::Deserialize;
 use std::time::Duration;
 use tauri::AppHandle;
 use tauri_plugin_shell::ShellExt;
-use tokio::time::{timeout_at, Instant};
+use tokio::time::Instant;
 
 /// The wire version this shell understands.
 pub const SCHEMA: &str = "ocx-stop/1";
@@ -514,7 +514,7 @@ async fn run_with_args(
     margin: Duration,
     argv: Vec<String>,
 ) -> StopResult {
-    let mut command = match app.shell().sidecar("ocx") {
+    let command = match app.shell().sidecar("ocx") {
         Ok(command) => command.args(argv),
         Err(error) => {
             return StopResult::Failed(StopFailure::unknown(format!(
@@ -522,17 +522,17 @@ async fn run_with_args(
             )))
         }
     };
-    // Measured immediately before the spawn, so the CLI's clock and this one start together.
-    // Always set, so a value inherited from this process's own environment never reaches the
-    // child: an empty value means "no deadline" to the CLI, the same as an absent one.
-    let value = deadline_env_value(deadline.saturating_duration_since(Instant::now()), margin);
-    command = command.env(DEADLINE_ENV, value.unwrap_or_default());
-    match timeout_at(
-        deadline,
-        crate::process_spawn::with_spawn_async(command.output()),
-    )
-    .await
-    {
+    // Measured in the poll that spawns, after any wait for the spawn guard, so the CLI's clock and
+    // this one start together. Always set, so a value inherited from this process's own environment
+    // never reaches the child: an empty value means "no deadline" to the CLI, the same as an absent one.
+    let stop = async {
+        let value = deadline_env_value(deadline.saturating_duration_since(Instant::now()), margin);
+        command
+            .env(DEADLINE_ENV, value.unwrap_or_default())
+            .output()
+            .await
+    };
+    match crate::process_spawn::with_spawn_by(deadline, stop).await {
         Ok(Ok(output)) => read(output.status.code(), &output.stdout, &output.stderr),
         Ok(Err(error)) => StopResult::Failed(StopFailure::unknown(format!(
             "the bundled CLI could not be run ({error})"

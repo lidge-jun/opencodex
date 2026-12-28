@@ -68,6 +68,7 @@ export const TABS: readonly TabDefinition[] = [
   { id: "t3code", hash: "integrations/t3code", labelKey: "integrations.tab.t3code" },
   { id: "github-copilot-app", hash: "integrations/github-copilot-app", labelKey: "integrations.tab.githubCopilotApp" },
   { id: "github-copilot", hash: "integrations/github-copilot", labelKey: "integrations.tab.githubCopilot" },
+  { id: "gemini-cli", hash: "integrations/gemini-cli", labelKey: "integrations.tab.geminiCli" },
 ] as const;
 
 export const FILE_CLIENTS = new Set<FileIntegrationClientId>([
@@ -97,4 +98,5 @@ export const FILE_CLIENTS = new Set<FileIntegrationClientId>([
   "t3code",
   "github-copilot-app",
   "github-copilot",
+  "gemini-cli",
 ]);

@@ -31,11 +31,13 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readSync,
+  realpathSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { chmodIfDrifted, resolveWriteTarget } from "../../config";
 import { hardenSecretPathAsync } from "../../lib/windows-secret-acl";
 import {
@@ -102,14 +104,28 @@ export function deltaJournalPathForSnapshot(snapshotPath: string): string {
   }
 }
 
+/** The journals a save removes: beside the path itself and, when that is a link, beside its target. */
+export function deltaJournalPathsToRemove(snapshotPath: string): Set<string> {
+  const besidePath = deltaJournalPathForTarget(snapshotPath);
+  const besideTarget = deltaJournalPathForSnapshot(snapshotPath);
+  // Only the directory is a link: both name one journal.
+  try { if (join(realpathSync(dirname(besidePath)), basename(besidePath)) === besideTarget) return new Set([besideTarget]); }
+  catch { /* no directory yet */ }
+  return new Set([besidePath, besideTarget]);
+}
+
 /**
- * Throws `StateStoreForwardFormatError` when any record of the journal is in a newer format. A newer
- * build can add such records to a journal this build started, and replay skips what it does not know.
+ * Throws `StateStoreForwardFormatError` when any record of a journal a save would remove is in a newer
+ * format. A newer build can add such records to a journal this build started, and replay skips what it
+ * does not know.
  * A journal above the size replay accepts is judged by its first record. One that cannot be read counts
  * as absent, as it does for replay.
  */
 export function assertDeltaJournalSupported(snapshotPath: string): void {
-  const journalPath = deltaJournalPathForSnapshot(snapshotPath);
+  for (const journalPath of deltaJournalPathsToRemove(snapshotPath)) assertJournalFileSupported(journalPath);
+}
+
+function assertJournalFileSupported(journalPath: string): void {
   const id = "responses-state-delta";
   try {
     checkOncePerFileState(journalPath, size => {
@@ -137,7 +153,7 @@ export interface SnapshotDiskIdentity {
   target: string;
 }
 
-export function captureSnapshotDiskIdentity(path: string, bytes: Uint8Array): SnapshotDiskIdentity | null {
+export function captureSnapshotDiskIdentity(path: string, bytes: Uint8Array, digest = snapshotBytesDigest(bytes)): SnapshotDiskIdentity | null {
   try {
     const target = resolveWriteTarget(path);
     const stat = statSync(target, { bigint: true });
@@ -145,7 +161,7 @@ export function captureSnapshotDiskIdentity(path: string, bytes: Uint8Array): Sn
     if (process.platform !== "win32" && (stat.mode & 0o777n) !== 0o600n) return null;
     const size = Number(stat.size);
     if (size !== bytes.byteLength) return null;
-    return { dev: stat.dev, ino: stat.ino, size, digest: snapshotBytesDigest(bytes), target };
+    return { dev: stat.dev, ino: stat.ino, size, digest, target };
   } catch {
     return null;
   }
@@ -233,16 +249,35 @@ export function buildDeltaJournalChunk(params: {
   return { buffer, recordCount, putIds, delIds };
 }
 
+/** Whether a new record starts on its own line. A write that failed halfway or a crash leaves the last one cut short. */
+function endsWithCompleteRecord(fd: number, size: bigint): boolean {
+  if (size === 0n) return true;
+  const last = Buffer.alloc(1);
+  return readSync(fd, last, 0, 1, size - 1n) === 1 && last.toString() === "\n";
+}
+
+function writeRecords(fd: number, chunk: Buffer, onWritten: (bytes?: number) => void): void {
+  const { size } = fstatSync(fd);
+  try { writeFileSync(fd, chunk); }
+  finally {
+    let written: number | undefined;
+    try { written = fstatSync(fd).size - size; } catch { /* it may hold some */ }
+    if (written !== 0) onWritten(written);
+  }
+}
+
 /**
  * Append a prepared NDJSON chunk to the delta journal with owner-only permissions
  * and symlink refusal. Returns false when safety/mode/IO checks fail so the caller
- * falls back cleanly to a full atomic snapshot compaction.
+ * falls back cleanly to a full atomic snapshot compaction. `onWritten` runs once the journal
+ * holds any part of the chunk, also when writing it failed halfway, with the bytes added if known.
  */
 export async function appendDeltaJournalAsync(
   journalPath: string,
   chunk: Buffer,
   createNew: boolean,
   assertWritable: () => void = () => {},
+  onWritten: (bytes?: number) => void = () => {},
 ): Promise<boolean> {
   if (chunk.byteLength === 0) return true;
   try {
@@ -271,7 +306,7 @@ export async function appendDeltaJournalAsync(
         // Hardening can take a while on Windows. After a refusal since then the journal stays as it is:
         // empty, or with what a newer build has written to it by now.
         assertWritable();
-        writeFileSync(fd, chunk);
+        writeRecords(fd, chunk, onWritten);
       } finally {
         closeSync(fd);
       }
@@ -281,12 +316,13 @@ export async function appendDeltaJournalAsync(
     const before = lstatSync(journalPath, { bigint: true });
     if (!before.isFile() || before.isSymbolicLink()) return false;
     if (process.platform !== "win32" && (before.mode & 0o777n) !== 0o600n) return false;
-    const fd = openSync(journalPath, "a", 0o600);
+    const fd = openSync(journalPath, "a+", 0o600);
     try {
       const opened = fstatSync(fd, { bigint: true });
       if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) return false;
       if (process.platform !== "win32" && (opened.mode & 0o777n) !== 0o600n) return false;
-      writeFileSync(fd, chunk);
+      if (!endsWithCompleteRecord(fd, opened.size)) return false;
+      writeRecords(fd, chunk, onWritten);
     } finally {
       closeSync(fd);
     }
@@ -297,10 +333,19 @@ export async function appendDeltaJournalAsync(
 }
 
 export function unlinkDeltaJournal(snapshotPath: string): void {
-  const candidates = new Set<string>([`${snapshotPath}.delta.jsonl`, deltaJournalPathForSnapshot(snapshotPath)]);
-  for (const candidate of candidates) {
+  for (const candidate of deltaJournalPathsToRemove(snapshotPath)) {
     try { unlinkSync(candidate); } catch { /* best-effort */ }
   }
+}
+
+/** Hash of the journal a snapshot has, usable or not, which later appends continue. */
+export function hashDeltaJournal(snapshotPath: string): Bun.CryptoHasher | undefined {
+  const journalPath = deltaJournalPathForSnapshot(snapshotPath);
+  try {
+    const stat = lstatSync(journalPath);
+    if (!stat.isFile() || stat.size > DELTA_JOURNAL_FILE_MAX_BYTES) return undefined;
+    return new Bun.CryptoHasher("sha256").update(readFileSync(journalPath));
+  } catch { return undefined; }
 }
 
 export interface DeltaJournalReplayResult {

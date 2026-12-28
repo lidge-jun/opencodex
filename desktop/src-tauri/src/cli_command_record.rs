@@ -1592,13 +1592,10 @@ pub(crate) mod tests {
             command.arg("-N");
         }
         assert!(
-            with_spawn(|| command
-                .arg(path)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status())
-            .unwrap()
-            .success(),
+            crate::process_spawn::output(command.arg(path))
+                .unwrap()
+                .status
+                .success(),
             "acl-command-failed"
         );
     }
@@ -1669,14 +1666,12 @@ pub(crate) mod tests {
     fn linux_acl_inheritance_clear_and_existing_child_refusal() {
         let t = Temp::new();
         let set = |path: &Path, spec: &str| {
-            with_spawn(|| {
+            crate::process_spawn::output(
                 std::process::Command::new("setfacl")
                     .args(["-m", spec])
-                    .arg(path)
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status()
-            })
+                    .arg(path),
+            )
+            .map(|output| output.status)
         };
         let result = set(&t.0, "d:u:65534:rwx");
         if result
@@ -1946,7 +1941,9 @@ pub(crate) mod tests {
                         ready.wait();
                         let mut spawns = 0;
                         while !stop.load(Ordering::Relaxed) {
-                            assert!(with_spawn(|| Command::new(TRUE).status())
+                            assert!(with_spawn(|| Command::new(TRUE).spawn())
+                                .unwrap()
+                                .wait()
                                 .unwrap()
                                 .success());
                             spawns += 1;

@@ -62,7 +62,7 @@ export function parseUpdateContract(text, expectedVersion) {
 }
 
 /** What the manifest records, or a reason why the formats of this home are unknown. */
-function readHomeStores(stateHome) {
+function readHomeStores(stateHome, reads) {
   const unknown = why => ({ reason: `${STATE_MANIFEST_FILENAME} in this OpenCodex home ${why}` });
   let text;
   try { text = readOptional(join(stateHome, STATE_MANIFEST_FILENAME)); }
@@ -83,6 +83,8 @@ function readHomeStores(stateHome) {
     // For those stores the kind is known, so a row cannot say that one of them may be lost.
     const known = Object.hasOwn(PRE_CONTRACT_HOME, id) ? PRE_CONTRACT_HOME[id] : undefined;
     if (!known && isRecord(row) && row.rollback === "rebuild") continue;
+    if (!known && isRecord(row) && row.kind === "derived" && !isFormat(row.format)
+      && !reads?.[id]) continue;
     // A start copies a row it does not know unchanged, so only a build that knows the store can repair it.
     if (!isRecord(row) || !isFormat(row.format)) return unknown(known ? damaged : `has no valid format for ${id}. Start a version that knows this store once, then update again`);
     stores.push([id, { format: row.format, kind: known ? known.kind : row.kind }]);
@@ -116,7 +118,7 @@ export function stateCompatibilityRefusal({ packageDir, packageVersion, stateHom
     reads = parsed.contract.reads;
   }
   if (typeof stateHome !== "string" || !stateHome) return "the OpenCodex home to check was not given";
-  const home = readHomeStores(stateHome);
+  const home = readHomeStores(stateHome, reads);
   if (home.reason) return home.reason;
   const problems = [];
   for (const [id, row] of home.stores) {

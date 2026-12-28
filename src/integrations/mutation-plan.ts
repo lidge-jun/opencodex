@@ -15,7 +15,10 @@
  */
 import { createHash } from "node:crypto";
 import { dirname } from "node:path";
+import type { ClientPlanOperation } from "./client-contract";
 import { canonicalContribution, fingerprint, type OwnershipRecord } from "./ownership";
+import { ownedRemainder } from "./ownership-policy";
+import { movedEntryRefusal, namesProxy } from "./moved-entry";
 import { ClientPathError } from "../clients/client-path";
 import { EXPORT_CLIENTS, type ExportModel, type ManagedContribution } from "../clients/config-export";
 import { OPENCODE_PROVIDER_ID } from "../clients/config-export/constants";
@@ -25,7 +28,7 @@ import {
   ZCODE_STORE_PROVIDER_RULES_PATH,
 } from "../clients/config-export/zcode-store";
 import { createClineIO, ClineTransactionError } from "./cline-io";
-import { createGithubCopilotAppIO } from "./github-copilot-app-io";
+import { clientFileIO } from "./client-file-io";
 import { parseClineDocument } from "./cline-document";
 import { PARSE_FAILED, defaultIntegrationIO, loadTarget, parseConfig, type IntegrationIO, type IntegrationWriteRefusal } from "./config-io";
 import {
@@ -39,7 +42,7 @@ import {
   restoreOwnershipCollision,
   type IntegrationClientId,
 } from "./registry";
-import { declaredIntegrationTarget, resolveIntegrationTarget, type IneffectiveWrite, type IneffectiveWriteReason, type IntegrationTarget } from "./target";
+import { declaredIntegrationTarget, recordedBlockStillPresent, resolveIntegrationTarget, type IneffectiveWrite, type IneffectiveWriteReason, type IntegrationTarget } from "./target";
 import { shouldInjectApiAuthHeader } from "../codex/inject";
 import { buildIntegrationContribution, classifyIntegration, exportContextOf, qoderLegacyCatalogConflict, readPath, type IntegrationState, type StateReason } from "./state";
 import { inspectKiloCandidates } from "./kilo-candidates";
@@ -64,7 +67,7 @@ export type RefusalReason =
   | "snapshot_expired"
   | "write_failed";
 
-export type IntegrationPlanOperation = "apply" | "overwrite" | "disable" | "restore";
+export type IntegrationPlanOperation = ClientPlanOperation;
 export type IntegrationPlanChangeKind = "add" | "replace" | "remove" | "snapshot" | "ownership" | "journal";
 export type IntegrationPlanForeignEdit = "none" | "unowned" | "foreign-edit" | "drift";
 
@@ -179,6 +182,7 @@ const CLIENT_MANAGED_PATHS = {
   t3code: [["providerInstances", OPENCODE_PROVIDER_ID]],
   "github-copilot-app": [["model_providers", OPENCODE_PROVIDER_ID], ["provider_models", OPENCODE_PROVIDER_ID]],
   "github-copilot": [["providers", `[name=${OPENCODE_PROVIDER_ID}]`], ["models", DYNAMIC_SEGMENT]],
+  "gemini-cli": [["env", "GOOGLE_GEMINI_BASE_URL"], ["env", "GEMINI_API_KEY"], ["settings", "security", "auth", "selectedType"]],
 } satisfies Record<IntegrationClientId, readonly (readonly string[])[]>;
 
 /** Not a configuration surface. Exported so a parity case can compare it against the shipped clients. */
@@ -284,6 +288,8 @@ export interface PlanFingerprintInput {
   readonly before: string | null;
   readonly contribution: ManagedContribution | null;
   readonly record: OwnershipRecord | null;
+  /** The record as it is stored, where "record" is only what is left of it for this operation. */
+  readonly storedRecord?: OwnershipRecord | null;
   readonly models: readonly ExportModel[];
   readonly restore?: {
     readonly opId: string;
@@ -317,6 +323,7 @@ function digest(value: string): string {
  */
 export function planFingerprint(input: PlanFingerprintInput): string {
   const restore = input.restore;
+  const record = input.storedRecord ?? input.record;
   const components = [
     PLAN_FINGERPRINT_VERSION,
     input.operation,
@@ -331,7 +338,7 @@ export function planFingerprint(input: PlanFingerprintInput): string {
     input.ineffectiveWrite,
     input.before === null ? "\u0000absent" : fingerprint(input.before),
     input.contribution === null ? null : fingerprint(canonicalContribution(input.contribution)),
-    input.record === null ? null : fingerprint(JSON.stringify(input.record)),
+    record === null ? null : fingerprint(JSON.stringify(record)),
     fingerprint(JSON.stringify(input.models)),
     restore === undefined ? null : [
       restore.opId,
@@ -686,7 +693,7 @@ export function observeRestore(
       return { failed: { ...observationFailure("unsafe", "unsafe", error.message, error.snapshotPath), residual: true } } as const;
     }
   }
-  if (clientId === "github-copilot-app") io = createGithubCopilotAppIO(io, configPath);
+  io = clientFileIO(clientId, io, configPath, input.env);
   const snapshot = store.readSnapshot(entry);
   /*
    * Expiry is decided before the target is read, exactly as the writer decides it. Reading first
@@ -755,6 +762,7 @@ export function previewIntegration(input: IntegrationWriteInput, request: Previe
     before: observed.before,
     contribution: observed.contribution,
     record: observed.record,
+    storedRecord: observed.storedRecord,
     requestedModelNames: input.modelNames,
     modelNames: observed.modelNames,
     models: input.models,
@@ -764,7 +772,8 @@ export function previewIntegration(input: IntegrationWriteInput, request: Previe
   };
 
   const plan = buildMutationPlan(shared);
-  if (plan.willChange && observed.io.validateWrite) {
+  // Giving up the ownership writes nothing to the client.
+  if (plan.willChange && !observed.retiresOwnership && observed.io.validateWrite) {
     const next = request.operation === "disable" ? "{}" : JSON.stringify(
       Object.fromEntries(observed.contribution.fragments.map(({ path, value }) => [path[0], { [path[1]!]: value }])),
     );
@@ -923,6 +932,42 @@ export interface ObservationEffects {
 }
 
 /**
+ * Whether the file a record names is known to hold none of its entries. "absent" already says so for the file in use.
+ *
+ * A record can name another one: the client reads a newer store now, or the person deleted the Kilo file it was for.
+ * That file counts when this client may still write it and it can be read. A directory that is missing proves nothing,
+ * because the entries come back with it.
+ */
+function recordedEntriesAreGone({ record, configPath, resolvedConfigPath, files, input, baseUrl }: {
+  record: OwnershipRecord;
+  configPath: string;
+  resolvedConfigPath: string;
+  files: IntegrationIO;
+  input: Pick<IntegrationWriteInput, "env" | "home">;
+  /** The address of the proxy: an entry that leads there under another name counts too. */
+  baseUrl?: string;
+}): boolean {
+  if (files.statKind(dirname(record.configPath)) !== "dir") return false;
+  if (record.configPath === configPath) return true;
+  const target = declaredIntegrationTarget({
+    clientId: record.clientId, configPath: record.configPath, resolvedConfigPath, env: input.env, home: input.home, io: files,
+  });
+  return target !== null
+    && !recordedBlockStillPresent(files, target.format, record.configPath, record, { jsonc: EXPORT_CLIENTS[record.clientId].jsonc, baseUrl });
+}
+
+/**
+ * Why a client that lost the entries in "configPath" can still have them in another file: the one the record names, or
+ * one more the client reads. Null when neither has them.
+ */
+export function entriesElsewhereRefusal(args: Parameters<typeof recordedEntriesAreGone>[0] & { baseUrl: string }): string | null {
+  const { record, configPath, files, input, baseUrl } = args;
+  return recordedEntriesAreGone(args)
+    ? movedEntryRefusal({ clientId: record.clientId, io: files, configPath, baseUrl, env: input.env, home: input.home })
+    : `${record.configPath} may hold opencodex entries again. Take them out of it and try again`;
+}
+
+/**
  * Detect, gate, read, parse and classify, once, for both preview and mutation.
  *
  * Extracted from the writer so a plan and the mutation it authorizes rest on the same
@@ -950,6 +995,7 @@ export function observeIntegration(
   let detectDir: string;
   let effective: IntegrationTarget;
   let stored: OwnershipRecord | null;
+  let resolvedConfigPath: string;
   try {
     /*
      * Resolve the PAIR, never one half.
@@ -965,6 +1011,7 @@ export function observeIntegration(
       ? resolveIntegrationPaths(clientId, input.env, input.home, context, io) : input.resolvedPaths;
     if (clientId === "droid" && input.resolvedPaths) assertDroidPathsUnambiguous(resolved.detectDir, context);
     detectDir = resolved.detectDir;
+    resolvedConfigPath = resolved.configPath;
     if (clientId === "cline") io = createClineIO(io, resolved.configPath, store, effects.recover);
     /*
      * A record proves ownership of the file it was written FOR, and it is also
@@ -1008,7 +1055,8 @@ export function observeIntegration(
   }
   if (effects.maintenance) store.retryPendingPrunes();
 
-  if (clientId === "github-copilot-app") io = createGithubCopilotAppIO(io, configPath);
+  const files = io;
+  io = clientFileIO(clientId, io, configPath, input.env);
   const loaded = loadTarget(io, configPath);
   if (!loaded.ok) {
     return {
@@ -1039,7 +1087,7 @@ export function observeIntegration(
     ? stored
     : null;
   if (operation !== "disable" && !(clientId === "github-copilot-app" && before === null)) {
-    const refusal = exportSpec.validateApply?.({ ...exportContextOf(input), document: parsed });
+    const refusal = exportSpec.validateApply?.({ ...exportContextOf(input), document: parsed }) ?? io.validateApply?.(before)?.message;
     if (refusal) return { failed: observationFailure("unsafe", "unsafe", refusal) } as const;
   }
   let contribution: ManagedContribution;
@@ -1058,12 +1106,52 @@ export function observeIntegration(
   // ownership of ONE file, and the writer mutates whatever path resolves NOW.
   // Without them a record written for another home directory would grant
   // ownership here and disable would delete fragments it never wrote.
-  const classified = classifyIntegration({
-    fileText: before, fileIsRegular: true, parsed, record, contribution, configPath, clientId,
-    format: effective.format, sourcePreserving: effective.sourcePreservingYaml !== null || effective.sourcePreservingToml,
+  const classify = (owner: OwnershipRecord | null, wanted: ManagedContribution) => classifyIntegration({
+    fileText: before, fileIsRegular: true, parsed, record: owner, contribution: wanted, configPath, clientId,
+    format: effective.format, sourcePreserving: effective.sourcePreservingYaml !== null || effective.sourcePreserving,
   });
-  if (clientId === "droid" && record && (classified.state === "current" || classified.state === "stale")) {
-    try { assertDroidRecordedSettingsUnambiguous(detectDir, parsed, record); }
+  let classified = classify(record, contribution);
+  /*
+   * A client whose entries are single settings can still be disconnected after the user changed one: that one is theirs,
+   * and only the others come out. With none left, changed or deleted, the ownership is all there is to give up.
+   */
+  let owned = record;
+  let storedRecord = record;
+  let retiresOwnership = false;
+  /** Asked again right before the ownership goes: why an entry could be back, or null. Nothing else guards it, as no file is written. */
+  let retirementRefusal = (): string | null => {
+    const now = loadTarget(io, configPath);
+    return now.ok && now.before === before ? null : `${configPath} changed while disabling`;
+  };
+  if (operation === "disable" && (classified.state === "conflict" || classified.state === "absent") && record?.fragmentFingerprints) {
+    owned = ownedRemainder(record, parsed);
+    retiresOwnership = owned === null;
+    const paths = new Set(owned?.fragmentPaths.map(path => path.join("\u0000")));
+    contribution = { ...contribution, fragments: contribution.fragments.filter(({ path }) => paths.has(path.join("\u0000"))) };
+    classified = owned === null ? { state: "stale" } : classify(owned, contribution);
+  } else if (operation === "disable" && classified.state === "absent" && stored?.clientId === clientId
+    && recordedEntriesAreGone({ record: stored, configPath, resolvedConfigPath, files, input })) {
+    const retired = stored;
+    /*
+     * The person took the whole block out of the file, so the record is all that is left to take back. It can still be
+     * there under another name, or in another file the client reads.
+     */
+    const { baseUrl } = exportContextOf(input);
+    const elsewhere = () => entriesElsewhereRefusal({ record: retired, configPath, resolvedConfigPath, files, input, baseUrl });
+    const fileRefusal = retirementRefusal;
+    retirementRefusal = () => fileRefusal() ?? elsewhere();
+    const remains = namesProxy(parsed, baseUrl)
+      ? `${configPath} no longer holds the entry opencodex wrote, but one under another name still uses ${baseUrl}. Take it out or give it another address, and try again`
+      : elsewhere();
+    if (remains) return { failed: observationFailure("conflict", "conflict", remains) } as const;
+    owned = null;
+    storedRecord = stored;
+    retiresOwnership = true;
+    contribution = { ...contribution, fragments: [] };
+    classified = { state: "stale" };
+  }
+  if (clientId === "droid" && owned && (classified.state === "current" || classified.state === "stale")) {
+    try { assertDroidRecordedSettingsUnambiguous(detectDir, parsed, owned); }
     catch (error) {
       if (!(error instanceof ClientPathError)) throw error;
       return { failed: observationFailure("unsafe", "unsafe", error.message) } as const;
@@ -1079,6 +1167,6 @@ export function observeIntegration(
     ineffectiveWrite: effective.ineffective === null
       ? null
       : `${effective.ineffective.why}\u0000${effective.ineffective.store}`,
-    before, parsed, contribution, record, classified, modelNames,
+    before, parsed, contribution, record: owned, storedRecord, retiresOwnership, retirementRefusal, classified, modelNames,
   } as const;
 }

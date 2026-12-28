@@ -67,7 +67,7 @@ fn opens_in_default_browser(url: &Url) -> bool {
 
 pub fn open_in_default_browser(url: &Url) {
     if opens_in_default_browser(url) {
-        let _ = crate::process_spawn::with_spawn(|| {
+        let _ = crate::process_spawn::with_launcher(|| {
             tauri_plugin_opener::open_url(url.as_str(), None::<&str>)
         });
     }
@@ -109,6 +109,15 @@ fn is_app_origin(url: &Url) -> bool {
         "tauri" => url.host_str() == Some("localhost") && url.port().is_none(),
         "http" => url.host_str() == Some("tauri.localhost") && url.port().is_none(),
         _ => false,
+    }
+}
+
+/// Tell an open update page that the update state changed, so it reads the status again. Only the app's own page is told.
+pub fn announce_update_status(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        if require_update_page(&window).is_ok() {
+            let _ = window.eval("window.dispatchEvent(new Event('ocx-update-status'))");
+        }
     }
 }
 

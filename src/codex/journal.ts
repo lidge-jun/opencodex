@@ -1,13 +1,13 @@
-import { beginCodexWriteSection, publishCodexArtifact, publishCodexConfigIfUnchanged } from "./inject/config-write-section";
+import { beginCodexWriteSection, publishCodexArtifact, publishCodexConfigIfUnchanged, replaceIfUnchanged } from "./inject/config-write-section";
 import { createHash } from "node:crypto";
 import type { AtomicWriteHooks } from "../config/atomic-write";
-import { existsSync, lstatSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFile, withConfigMutationLockSync } from "../config";
 import { assertCodexHomeOwner, codexHomeIsAbsent, CODEX_HOME_JOURNAL_FILE, CodexHomeOwnerRefusal, opencodexHomeForInjection, readCodexHomeJournal, type CodexHomeOwnerRefusalReason } from "./codex-home-owner";
 import { hasInjectedCodexRouting } from "./injected-marker";
 import { readBoundedCodexConfig } from "./inject/bounded-config-reader";
-import { ConfigWriteContentChanged, configWriteLockFailureMessage, withConfigWriteLockHeld } from "./config-write-lock";
+import { ConfigWriteContentChanged, configWriteLockFailureMessage, recordPublishedCodexProfile, withConfigWriteLockHeld } from "./config-write-lock";
 import type { LockHandle } from "./config-write-lock";
 import { CODEX_HOME, CODEX_CONFIG_PATH, CODEX_PROFILE_PATH, resolveCodexCatalogPath } from "./paths";
 import { holderPidMayBeAlive, observeRecordedHolder, selfHolderIdentity, type ProcessHolderIo } from "../lib/process-holder.mjs";
@@ -594,8 +594,11 @@ export function restoreJournalState(
     configRestored = true;
   }
   if (profileUnchanged && !profileRestored) {
+    const publish = replaceIfUnchanged(currentProfile, comparison.originalProfile, {
+      site: "profile", published: () => recordPublishedCodexProfile(held, comparison.originalProfile),
+    });
     if (comparison.originalProfile !== null) {
-      publishCodexArtifact(CODEX_PROFILE_PATH, held, (path, hooks) => atomicWriteFile(path, comparison.originalProfile!, undefined, hooks));
+      publishCodexArtifact(CODEX_PROFILE_PATH, held, publish);
       profileRestored = true;
       profileRewritten = true;
     } else if (existsSync(CODEX_PROFILE_PATH)) {
@@ -605,10 +608,12 @@ export function restoreJournalState(
       // not be there. ENOENT is the one benign outcome: the file is already gone, which is
       // the state we wanted.
       try {
-        publishCodexArtifact(CODEX_PROFILE_PATH, held, (path, hooks) => { hooks.validateBeforeRename?.(path); unlinkSync(path); hooks.afterRename?.(path); });
+        publishCodexArtifact(CODEX_PROFILE_PATH, held, publish);
         profileRestored = true;
         profileRewritten = true;
       } catch (error) {
+        // An edit since the comparison is refused like one of config.toml, and can be retried.
+        if (error instanceof ConfigWriteContentChanged) throw error;
         profileRestored = (error as NodeJS.ErrnoException).code === "ENOENT";
       }
     } else {
@@ -720,14 +725,14 @@ export function adoptJournalForClient(apiKeyId: string, beforeWrite: () => void 
 }
 
 /**
- * A recovery that found config.toml changed after it read it wrote nothing and kept the journal.
+ * A recovery that found a file changed after it read it left that file alone and kept the journal.
  * That is a reason to retry on a later start, not to abort this one.
  */
 function deferOnConcurrentWrite(restore: () => RestoreJournalResult): RestoreJournalResult | null {
   try { return restore(); }
   catch (error) {
     if (!(error instanceof ConfigWriteContentChanged)) throw error;
-    console.error("⚠️ Codex config.toml changed during journal recovery; nothing was overwritten and the journal was kept for the next start.");
+    console.error("⚠️ A Codex configuration file changed during journal recovery; the change was not overwritten and the journal was kept for the next start.");
     return null;
   }
 }

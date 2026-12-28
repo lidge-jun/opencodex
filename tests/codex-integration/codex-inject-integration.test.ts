@@ -10,6 +10,7 @@ import {
   MANAGED_SUBAGENT_DEFAULT_MARKER,
 } from "../../src/codex/subagent-defaults";
 import { OCX_ROUTING_MARKER_LINE } from "../../src/codex/injected-marker";
+import { buildProfileFile } from "../../src/codex/inject/config-toml";
 import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -467,7 +468,8 @@ describe("injectCodexConfig integration (Design B)", () => {
         const beforeState = readState();
         if (${JSON.stringify(path)} === "journal") writeJournal();
         const routed = 'model_provider="opencodex"\\n[model_providers.opencodex]\\nname="OpenCodex"\\nbase_url="http://127.0.0.1:10100/v1"\\nwire_api="responses"\\n';
-        const profile = ${JSON.stringify(kind === "legacy-uncoordinated" ? "[invalid profile\n" : "# generated profile\n")};
+        const profile = ${JSON.stringify(path === "fallback" ? buildProfileFile(10100) : kind === "legacy-uncoordinated" ? "[invalid profile\n" : "# generated profile\n")};
+        if (${JSON.stringify(path === "fallback" && kind === "legacy-uncoordinated")}) fs.writeFileSync(join(home, "opencodex-catalog.json"), "{ broken"); // Keeps the home uncoordinated.
         fs.writeFileSync(configPath, routed);
         fs.writeFileSync(profilePath, profile);
         if (${JSON.stringify(path)} === "journal") markJournalInjectedState(routed, profile, {
@@ -660,7 +662,7 @@ describe("injectCodexConfig integration (Design B)", () => {
       'value = "preserve"',
       "",
     ].join("\n"));
-    writeFileSync(profilePath, "# generated profile\n");
+    writeFileSync(profilePath, buildProfileFile(10100));
     writeFileSync(catalogPath, '{"models":[]}\n');
     const rolloutBytes = JSON.stringify({
       ordinal: 0,

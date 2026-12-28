@@ -8,10 +8,11 @@
  * Design of record: devlog/_fin/260802_client_toggle_api/021 §5-6.
  */
 import { lstatSync, mkdirSync, rmSync, statSync } from "node:fs";
-import type { ConfigFormat } from "../clients/config-export";
 import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
 import { canonicalizeJsonc } from "../lib/jsonc";
-import { MAX_JSON_NESTING } from "./serialize";
+import { parseDotenv } from "./dotenv-source";
+import { decodeGeminiCliFiles } from "./gemini-cli-document";
+import { MAX_JSON_NESTING, type TargetFormat } from "./serialize";
 import { atomicWriteFileNoFollow, isMissingPathError, syncParentDirectory } from "../config/atomic-write";
 import type { JournalEntry } from "./journal";
 import type { OwnershipRecord } from "./ownership";
@@ -25,7 +26,7 @@ import type { IntegrationClientId } from "./registry";
  * then overwritten.
  */
 export const PARSE_FAILED = Symbol("parse-failed");
-const MAX_INTEGRATION_CONFIG_FILE_BYTES = 4 * 1024 * 1024;
+export const MAX_INTEGRATION_CONFIG_FILE_BYTES = 4 * 1024 * 1024;
 
 /** Raised before any target mutation, including pending-marker creation. */
 export class IntegrationWriteSizeError extends Error {}
@@ -140,7 +141,7 @@ function jsonTextSafeToRewrite(text: string): boolean {
 /** Parse a client config, tolerating absence. PARSE_FAILED on garbage. */
 export function parseConfig(
   text: string | null,
-  format: ConfigFormat,
+  format: TargetFormat,
   options?: { jsonc?: boolean },
 ): unknown | typeof PARSE_FAILED {
   if (text === null || text.trim().length === 0) return {};
@@ -193,6 +194,17 @@ export function parseConfig(
         }
         return document;
       }
+      case "dotenv": return parseDotenv(text);
+      case "dotenv+json": {
+        // A file that does not exist is absent from the document, so that taking our values out removes it again.
+        const files = decodeGeminiCliFiles(text);
+        const settings = parseConfig(files.settings, "json", { jsonc: true });
+        if (settings === PARSE_FAILED) return PARSE_FAILED;
+        return {
+          ...(files.env === null ? {} : { env: parseDotenv(files.env) }),
+          ...(files.settings === null ? {} : { settings }),
+        };
+      }
     }
   } catch {
     return PARSE_FAILED;
@@ -230,12 +242,26 @@ export interface IntegrationIO {
   statKind: (path: string) => StatKind;
   /** Optional no-follow probe for paired-file clients. */
   lstatKind?: (path: string) => StatKind;
+  /** Fails when the file no longer holds "expected", which is checked again right before it is replaced. */
   writeText: (path: string, text: string, expected?: string | null) => void;
   /** Logical targets can refuse mutations that cannot safely be journaled or applied. */
   validateWrite?: (before: string | null, next: string | null) => IntegrationWriteRefusal | null;
+  /** Why nothing may be connected now, from files beside the target. Disconnect and undo never ask. */
+  validateApply?: (before: string | null) => IntegrationWriteRefusal | null;
+  /** The files behind a target that stands for more than one, and what each holds when the target holds "text". */
+  physicalFiles?: (text: string | null) => readonly { path: string; text: string | null }[];
+  /**
+   * Settle a change that died between two such files. Null when the ordinary rules of recovery decide. "recorded" says
+   * that the new ownership was written, so both files had been, and only putting them back can have been interrupted.
+   */
+  settlePartialWrite?: (
+    operation: Pick<IntegrationTransaction, "entry" | "before" | "nextText" | "record" | "priorRecord">,
+    recorded: boolean,
+  ) => SettledPartialWrite | null;
   /** Read-only active-session model IDs observed during the latest readText. */
   readActiveModels?: () => readonly string[];
-  removeFile: (path: string) => void;
+  /** Fails like "writeText" when the file no longer holds "expected". */
+  removeFile: (path: string, expected?: string | null) => void;
   mkdirp: (path: string) => void;
   now: () => number;
   /** Bookkeeping seams, bound to one store so a test can redirect them. */
@@ -252,6 +278,15 @@ export interface IntegrationTransaction {
   nextText: string | null;
   record: OwnershipRecord | null;
   priorRecord: OwnershipRecord | null;
+}
+
+export interface SettledPartialWrite {
+  /** Whether the change counts as finished. Null when nothing tells, as in the table for a single file. */
+  landed: boolean | null;
+  /** Managed paths the record that is kept may not claim. */
+  released: readonly (readonly string[])[];
+  /** What the files hold, for the values of the record that is kept. A file that cannot be read is missing from it alone. */
+  document: unknown;
 }
 
 export type TargetState =
@@ -295,16 +330,28 @@ export function loadTarget(io: IntegrationIO, configPath: string): TargetState {
  * decides WHERE bookkeeping goes.
  */
 export function fileIO(): Omit<IntegrationIO, "appendJournal" | "putRecord" | "dropRecord"> {
+  const readText = (path: string): ReadResult => {
+    try {
+      return { kind: "text", text: readBoundedRegularFileSync(path, MAX_INTEGRATION_CONFIG_FILE_BYTES).toString("utf8") };
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      return code === "ENOENT" ? { kind: "missing" } : { kind: "failed", ...(code ? { code } : {}) };
+    }
+  };
+  /**
+   * The last look before a file is replaced or removed. Editors and the clients do not use our lock.
+   *
+   * No file system replaces or removes a file on the condition of its content. A save between this look and the system
+   * call that follows it is still lost, and nothing here can prevent or notice that.
+   */
+  const assertStillHolds = (path: string, expected: string | null | undefined): void => {
+    if (expected === undefined) return;
+    const read = readText(path);
+    if (read.kind === "failed" || (read.kind === "text" ? read.text : null) !== expected) throw new Error(`${path} changed meanwhile`);
+  };
   return {
     lstatKind,
-    readText: path => {
-      try {
-        return { kind: "text", text: readBoundedRegularFileSync(path, MAX_INTEGRATION_CONFIG_FILE_BYTES).toString("utf8") };
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        return code === "ENOENT" ? { kind: "missing" } : { kind: "failed", ...(code ? { code } : {}) };
-      }
-    },
+    readText,
     statKind: path => {
       try {
         const stats = statSync(path);
@@ -313,7 +360,7 @@ export function fileIO(): Omit<IntegrationIO, "appendJournal" | "putRecord" | "d
         return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "failed";
       }
     },
-    writeText: (path, text) => {
+    writeText: (path, text, expected) => {
       /*
        * One bound on both halves of the seam: a file past this size is one
        * readText refuses, so writing it would strand the integration against
@@ -346,13 +393,14 @@ export function fileIO(): Omit<IntegrationIO, "appendJournal" | "putRecord" | "d
               throw new Error(`refusing to replace symbolic-link integration target: ${target}`);
             }
           } catch (error) {
-            if (isMissingPathError(error)) return;
-            throw error;
+            if (!isMissingPathError(error)) throw error;
           }
+          assertStillHolds(target, expected);
         },
       });
     },
-    removeFile: path => {
+    removeFile: (path, expected) => {
+      assertStillHolds(path, expected);
       rmSync(path, { force: true });
       syncParentDirectory(path);
     },

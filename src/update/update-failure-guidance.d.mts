@@ -4,10 +4,13 @@ export function manualUpdateFailureGuidance(command: {
   owner?: import("./pnpm-global-install.mjs").PnpmGlobalOwner;
   platform?: NodeJS.Platform;
 }): string[];
+/** Offline steps after a state restore that failed or stopped. */
+export function stateRestoreRecoverySteps(snapshotDir?: string, situation?: string, platform?: NodeJS.Platform): string[];
 export function npmUpdateFailureGuidance(failure: {
   phase?: string;
   rolledBack?: boolean;
   code?: string;
+  snapshotDir?: string;
   pkgName: string;
   version?: string;
   tag?: string;

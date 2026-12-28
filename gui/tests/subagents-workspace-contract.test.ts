@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { DICTS } from "../src/i18n/catalogs";
 
 /**
  * Subagents ships a single denser workspace layout with a featured main pane.
@@ -57,8 +58,7 @@ test("Subagents workspace assets and i18n keys are present", async () => {
   const workspaceCss = Bun.file(new URL("../src/styles-subagents-workspace.css", import.meta.url));
   expect(await workspaceCss.exists()).toBe(true);
 
-  for (const locale of ["en", "fr", "ko", "ja", "de", "ru", "zh", "zh-TW"]) {
-    const src = await Bun.file(new URL(`../src/i18n/${locale}.ts`, import.meta.url)).text();
-    expect(src).toContain("sub.workspace.");
+  for (const locale of ["en", "fr", "ko", "ja", "de", "ru", "zh", "zh-TW"] as const) {
+    expect(Object.keys(DICTS[locale]).some(key => key.startsWith("sub.workspace.")), locale).toBe(true);
   }
 });

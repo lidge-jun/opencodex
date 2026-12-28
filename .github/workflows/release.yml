@@ -441,10 +441,9 @@ jobs:
             tar -czf "../../ocx-${RELEASE_VERSION}-${STANDALONE_TARGET}.tar.gz" ocx gui keyring
           fi
           cd ../..
-          # The pre-publication verifier resolves every recorded checksum from
-          # dist/release, where the artifact download lands these files flat; the
-          # checksum therefore records the bare file name, which sha256sum takes
-          # verbatim from its argument.
+          # The pre-publication verifier resolves every recorded checksum from dist/release, where the artifact
+          # download lands these files flat; the checksum therefore records the bare file name, which sha256sum
+          # takes verbatim from its argument.
           if [[ "$RUNNER_OS" == "Windows" ]]; then sha256sum "ocx-${RELEASE_VERSION}-${STANDALONE_TARGET}.zip" > "ocx-${RELEASE_VERSION}-${STANDALONE_TARGET}.zip.sha256"
           else sha256sum "ocx-${RELEASE_VERSION}-${STANDALONE_TARGET}.tar.gz" > "ocx-${RELEASE_VERSION}-${STANDALONE_TARGET}.tar.gz.sha256"
           fi
@@ -581,12 +580,11 @@ jobs:
         shell: bash
         run: bash scripts/ci/windows-signing-outcome.sh desktop "$RUNNER_TEMP/windows-signing-outcome"
 
-      # The desktop build takes its version from tauri.conf.json and Cargo.toml (the widget
-      # plist inherits it), not from package.json or this input, while the updater manifest is
-      # derived from the input. A mismatch ships an app that reports the previous version under a
-      # manifest naming this one, so the updater re-offers the same release forever. Refuse
-      # before anything is built. Bash on every runner: Windows would otherwise run PowerShell,
-      # where "$RELEASE_VERSION" is not the environment variable.
+      # The desktop build takes its version from tauri.conf.json and Cargo.toml (the widget plist inherits it), not
+      # from package.json or this input, while the updater manifest is derived from the input. A mismatch ships an app
+      # that reports the previous version under a manifest naming this one, so the updater re-offers the same release
+      # forever. Refuse before anything is built. Bash on every runner: Windows would otherwise run PowerShell, where
+      # "$RELEASE_VERSION" is not the environment variable.
       - name: Verify every version source matches the release
         shell: bash
         env:
@@ -1091,8 +1089,7 @@ jobs:
           set -euo pipefail
           npm run prepublishOnly
           npm run prepack
-          # All candidate lifecycle scripts have finished. Bind the packed manifest
-          # to the selected commit; npm pack below runs with scripts disabled.
+          # Candidate lifecycle scripts have finished. Bind the manifest to the commit; npm pack below runs no scripts.
           node - <<'NODE'
           const fs = require('node:fs'), { spawnSync } = require('node:child_process');
           const source = process.env.SOURCE_SHA;
@@ -1266,11 +1263,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Pre-publication verification. Everything that will be published is checked
-  # here — expected platform set, every checksum, the updater signatures, and the
-  # manifest parse-back — and publication consumes this result rather than
-  # verifying after the fact. Runs on dry-run too: a dry run must prove the same
-  # chain a real release will rely on.
+  # Pre-publication verification. Everything that will be published is checked here — expected platform set,
+  # every checksum, the updater signatures, and the manifest parse-back — and publication consumes this result
+  # rather than verifying after the fact. Runs on dry-run too: a dry run must prove the same chain a real release uses.
   verify-release:
     runs-on: ubuntu-latest
     needs: [validate-dispatch, package-standalone, package-desktop, package-ocx-child, package-npm]
@@ -1325,7 +1320,7 @@ jobs:
 
       - name: Verify release assets
         env:
-          RELEASE_VERSION: ${{ needs.validate-dispatch.outputs.version }}
+          FEED_MODE: ${{ inputs.dry-run && 'dry-run' || inputs.resume-after-npm-publish && 'resume' || 'release' }}
         run: |
           set -euo pipefail
           tar -xzOf npm-artifact/package.tgz package/native/ocx-child/SHA256SUMS > verification-ocx-child-SHA256SUMS
@@ -1342,6 +1337,13 @@ jobs:
             args+=(--manifest-out dist/release/latest.json --require-signatures)
           fi
           bun desktop/scripts/verify-release-assets.ts "${args[@]}"
+          bun scripts/desktop-update-feed.ts --version "$RELEASE_VERSION" --dir dist/release --mode "$FEED_MODE"
+          # The commit and lockfile digests a later stable promotion is compared with. The next step binds this file too.
+          if [[ "$RELEASE_VERSION" == *-preview.* ]]; then
+            git fetch --no-tags --depth=1 origin "$SOURCE_SHA"
+            bun scripts/release-promotion-check.ts --channel preview --commit "$SOURCE_SHA" --version "$RELEASE_VERSION" \
+              --manifest-out dist/release/opencodex-preview-evidence.json
+          fi
 
       - name: Bind verified asset digests
         run: |
@@ -1419,11 +1421,8 @@ jobs:
           name: release-verification-receipt
           path: verification
 
-      # The bundle is attached exactly as verified: the receipt must name this
-      # run's version and commit, or nothing uploads.
+      # The bundle is attached exactly as verified: the receipt must name this run's version and commit, or nothing uploads.
       - name: Require the verification receipt for this commit
-        env:
-          RELEASE_VERSION: ${{ needs.validate-dispatch.outputs.version }}
         run: |
           set -euo pipefail
           node - <<'NODE'
@@ -1470,12 +1469,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # Workflow inputs reach shell code through env, never by interpolation into
           # run: source. tests/ci-workflows.test.ts enforces this repo-wide.
-          RELEASE_VERSION: ${{ needs.validate-dispatch.outputs.version }}
+          NPM_DIST_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
           release_tag="v${RELEASE_VERSION}"
-          # The preceding receipt check binds this local set to verified bytes.
-          # Existing assets are reused only when GitHub reports their exact digest.
+          # The preceding receipt check binds this local set. Existing assets are reused only at their exact digest.
           checker="$RUNNER_TEMP/check-release-assets.cjs"
           cat > "$checker" <<'NODE'
           const fs = require('node:fs');
@@ -1504,36 +1502,36 @@ jobs:
           if [ "${#missing[@]}" -gt 0 ]; then
             gh release upload "$release_tag" "${missing[@]}"
           fi
+          # What follows reaches desktop users, long after the check in publish, so holds are read again. This comes before
+          # the last look at the remote assets, because nothing slow may separate that look from publishing the draft.
+          # A refused draft stays for a resume. For a preview only its hold counts here, and that needs no source commit.
+          [ "$NPM_DIST_TAG" = preview ] || git fetch --no-tags --depth=1 origin "$SOURCE_SHA"
+          bun scripts/release-promotion-check.ts --channel "${NPM_DIST_TAG/latest/stable}" --commit "$SOURCE_SHA" \
+            --version "$RELEASE_VERSION" --preview-release --hold-from-dev
           # Re-read the entire remote set before publishing the draft.
           release_info="$(gh release view "$release_tag" --json isDraft,assets)"
           RELEASE_INFO="$release_info" CHECK_FINAL=true node "$checker" > /dev/null
 
-          # A published release is immutable: GitHub rejects every later asset upload
-          # with HTTP 422, which is why v2.55.0 through v2.60.0 shipped with zero
-          # assets and left the desktop updater without anything to download. The
-          # release is therefore created as a draft and becomes public here, once the
-          # verified bundle is attached. The only edit permitted is this flip — the
-          # notes come from the run's validated notes file, written at creation or,
-          # for a draft a resumed run reused, refreshed from that run's file.
+          # A published release is immutable: GitHub rejects every later asset upload with HTTP 422, which is why
+          # v2.55.0 through v2.60.0 shipped with zero assets and left the desktop updater without anything to download.
+          # The release is therefore created as a draft and becomes public here, once the verified bundle is attached.
+          # The only edit permitted is this flip — the notes come from the run's validated notes file, written at
+          # creation or, for a draft a resumed run reused, refreshed from that run's file.
           draft_state="$(gh release view "$release_tag" --json isDraft --jq .isDraft)"
           case "$draft_state" in
             true) gh release edit "$release_tag" --draft=false ;;
             false) ;;
-            # A successful query that answers neither true nor false — an empty body or an
-            # unexpected shape — must not leave the release a silent draft: only an explicit
-            # false may pass.
+            # A successful query that answers neither true nor false — an empty body or an unexpected shape — must
+            # not leave the release a silent draft: only an explicit false may pass.
             *) echo "unexpected draft state: $draft_state" >&2; exit 1 ;;
           esac
 
-  # One row per fact a release run can establish: the public GitHub release, the npm version read
-  # back from the registry, and the npm dist-tag. A green run used to read the same whichever of
-  # them were true, because the registry smoke continues to the GitHub release when its reads stay
-  # pending, which is the intended publishing behaviour. This job only reports; it never changes the
-  # run's result.
-  #
-  # A job of its own, not a step in attach-release: a failed publish skips attach-release entirely,
-  # and that is when the rows matter most. It reads with the job token at contents: read, so a draft
-  # release is invisible to it and reads as not public, which is the question the row answers.
+  # One row per fact a release run can establish: the public GitHub release, the npm version read back from the
+  # registry, and the npm dist-tag. A green run used to read the same whichever of them were true, because the registry
+  # smoke continues to the GitHub release when its reads stay pending, which is the intended publishing behaviour.
+  # This job only reports; it never changes the run's result. A job of its own, not a step in attach-release: a failed
+  # publish skips attach-release entirely, and that is when the rows matter most. It reads with the job token at
+  # contents: read, so a draft release is invisible to it and reads as not public, which is the question the row answers.
   release-outcomes:
     name: release outcomes
     needs: [validate-dispatch, publish, attach-release]
@@ -1616,8 +1614,7 @@ jobs:
           artifact-ids: ${{ needs.verify-npm.outputs.artifact_id }}
           path: npm-artifact
 
-      # Fetch the independently verified release receipt before publication, so
-      # an unavailable handoff cannot strand a newly published npm version.
+      # Fetched before publication, so an unavailable handoff cannot strand a newly published npm version.
       - name: Download verified release receipt for publication
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -1814,9 +1811,12 @@ jobs:
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `resume_checked_sha=${result.sourceSha}\n`);
           NODE
 
+      # A held or untested stable release stops in this step. The last thing the check does before npm publish is to
+      # fetch dev and read the hold file, so a hold merged while this run packaged counts. npm gets no GitHub token.
       - name: Publish verified npm tarball
         id: publication
         env:
+          GH_TOKEN: ${{ github.token }}
           NPM_DIST_TAG: ${{ inputs.tag }}
           RESUME: ${{ inputs.resume-after-npm-publish }}
           VERIFIED_RESUME_SHA: ${{ steps.resume-identity.outputs.resume_sha }}
@@ -1830,6 +1830,9 @@ jobs:
             fi
             echo "::notice::Resume verified; npm publish skipped."
           else
+            bun scripts/release-promotion-check.ts --channel "${NPM_DIST_TAG/latest/stable}" --commit "$SOURCE_SHA" \
+              --version "$RELEASE_VERSION" --preview-release --hold-from-dev
+            unset GH_TOKEN
             npm publish "$NPM_TARBALL" --ignore-scripts --tag "$NPM_DIST_TAG" --access public
           fi
           echo "published=true" >> "$GITHUB_OUTPUT"
@@ -1858,7 +1861,6 @@ jobs:
         id: registry-smoke
         if: ${{ inputs.dry-run != true && steps.publication.outputs.published == 'true' }}
         env:
-          RELEASE_VERSION: ${{ needs.validate-dispatch.outputs.version }}
           NPM_DIST_TAG: ${{ inputs.tag }}
           PUBLISHED: ${{ steps.publication.outputs.published }}
         run: |
@@ -1940,7 +1942,6 @@ jobs:
         if: ${{ inputs.dry-run != true && steps.publication.outputs.published == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_VERSION: ${{ needs.validate-dispatch.outputs.version }}
           RESUME: ${{ inputs.resume-after-npm-publish }}
         run: |
           set -euo pipefail
@@ -1970,9 +1971,8 @@ jobs:
             git push origin "refs/tags/${release_tag}"
           fi
 
-          # Idempotent only for the resume path: a previous run may already have
-          # created the release and then failed before the assets were attached.
-          # Outside resume, finding a release here means the preflight was bypassed
+          # Idempotent only for the resume path: a previous run may already have created the release and then failed
+          # before the assets were attached. Outside resume, finding a release here means the preflight was bypassed
           # or the release appeared mid-run, and that stays a hard failure.
           if gh release view "$release_tag" >/dev/null 2>&1; then
             if [ "$RESUME" = "true" ]; then
@@ -1991,9 +1991,8 @@ jobs:
               exit 1
             fi
           else
-            # Draft first. Publication freezes a release under GitHub's immutable
-            # releases, so attach-release attaches the verified bundle to the draft
-            # and publishes it afterwards.
+            # Draft first. Publication freezes a release under GitHub's immutable releases, so attach-release
+            # attaches the verified bundle to the draft and publishes it afterwards.
             gh release create "$release_tag" --draft --target "$SOURCE_SHA" --title "$release_tag" \
               --notes-file "$notes_file" ${prerelease_flag:+$prerelease_flag}
           fi

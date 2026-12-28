@@ -77,7 +77,8 @@ done. A write that passed its check is therefore ordered before the takeover, as
 honors that lock. `usage.jsonl` and the caches are not fenced.
 
 A new store calls `assertWriterEpoch()`, passing its open transaction if it writes to
-`config-mutation.sqlite`, or `holdWriterEpoch()` around a rename.
+`config-mutation.sqlite`, or `holdWriterEpoch()` around a rename. A rename that a CLI command can make beside a
+server also runs in `withHomePublicationAuthority()`.
 
 ## Managed children
 
@@ -143,6 +144,26 @@ The [state format check](state-formats.md#update-contract) does not establish pr
 server takes the lease with role `cli` for that one write transaction. The command does not keep it until
 it exits, because commands such as `ocx service install` and `ocx restart` start a server and wait for it.
 Read-only commands take no lease.
+
+A transaction that only checks state uses `withConfigMutationCheckSync()`. `ocx stop` repeats its ownership check
+before each client file it restores and before it ends a process. A check locks `home-lease.sqlite` with
+`BEGIN IMMEDIATE`, which excludes every owner and other check, waits for the same owners and open config
+transactions, and has the same refusals. It leaves the epoch, the `holder` record,
+`home-lease.json` and the fence alone, because they order writes and it makes no authoritative one.
+Claiming the home costs three synced commits, about 0.2
+seconds on a hosted Windows runner. A mutation started inside a check is refused. Loading the config is allowed
+and can save its backup of a damaged file, which takes no lease anywhere.
+`tests/lib/home-lease-check.test.ts` covers it.
+
+`BEGIN IMMEDIATE` still admits readers and an owner's `BEGIN EXCLUSIVE` does not. A command that finds the lock
+busy therefore tries to read `home-lease.sqlite` before it trusts `home-lease.json`. Unless that read is refused as
+busy or for want of locks, no server is known to hold the home, and the command retries even when a crash left a
+descriptor whose server cannot be observed. A server can also exit after a write joined it. A check keeps the
+transaction of `config-mutation.sqlite` open while it runs, so a joined `auth.json` save holds that transaction too
+(`withHomePublicationAuthority()`). It takes it before the [credential-publication fence](remote-link.md), the order
+in which a config save takes the two. The opposite order would let them wait for each other. A command waits up to
+five seconds for that transaction, also for a config write or a check. A server does not wait for it, so that its
+event loop keeps running.
 
 Commands with a management route use it while a server runs. The others write directly beside a server of
 the same engine, as before. `config-mutation.sqlite` orders those writes, and they carry the server's epoch.

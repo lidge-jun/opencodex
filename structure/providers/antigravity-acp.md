@@ -69,7 +69,7 @@ never provider text.
 
 - The command is `agy usage --json`. A named account adds `--gemini_dir <dir> --app_data_dir antigravity-cli` before the
   subcommand, because top-level `agy` ignores `GEMINI_HOME`, and forces file token storage, as its turns do. The default
-  account always uses the CLI's own storage, because forcing files makes a keychain login look signed out.
+  account uses the CLI's own storage choice unless the operator explicitly selects file storage for it.
 - CLI 1.5.20 or newer is required. The offline `agy help` output decides whether the `usage` and `login` subcommands exist, so an older
   CLI never receives an unknown word as a prompt. Without the `usage` subcommand the probe runs `agy -p /usage`.
 - When `usage` succeeds on CLI 1.5.28 or newer and `agy help` lists `login`, the probe also runs `agy [--gemini_dir <dir> --app_data_dir antigravity-cli] login --status`
@@ -120,12 +120,57 @@ reading reports, or for five minutes. A served turn ends it. A newer reading tha
 from the refusal, because the CLI can refuse a model while its windows still have quota.
 
 `src/adapters/agy-acp/failover.ts` moves a turn that hits `agy_acp_quota_exhausted` or `agy_login_required` to another
-account while the client has seen no text, reasoning or tool call. Each account is tried once and at most six per request.
-Every further prompt spends the request's send budget as a credential recovery and is logged as `rate-limit-429`, or as
-`oauth-401` after a sign-in refusal alone. An account refused before its prompt counts no send. When no account is left the
-client gets the last 429, or the sign-in error when there was none. A refusal after visible output ends the turn and is only
-recorded. Model discovery and the provider
-quota row keep using the selected account.
+account while the client has seen no text, reasoning or tool call. A quota or sign-in refusal excludes that account for this request.
+The selector admits up to six distinct accounts and the request budget may stop it earlier.
+An account refused before its prompt consumes no send. The first physical prompt counts as the initial send,
+even if another account already refused during setup. A prompt on another account counts as credential recovery
+only after an earlier physical prompt was sent. It is logged as `rate-limit-429` or, after sign-in refusal alone,
+`oauth-401`. When no account is left the client gets the last 429, or the sign-in error when there was none.
+A refusal after visible output ends the turn and is only recorded. Model discovery and the provider quota row
+keep using the selected account.
+
+A prompt RPC reporting a transient transport drop or a 503 overload before output can retry on the same login,
+up to three sends including the first. Each prompt reserves and consumes the same request budget.
+An early child exit alone gives no such permission.
+
+The default child inherits the CLI home. Named children use private profile directories.
+`src/adapters/agy-acp/profiles.ts` fingerprints the credential file generation using the device, inode, timestamps
+and size alongside the account identity and login marker. It reads metadata only.
+`OPENCODEX_AGY_DEFAULT_FILE_STORAGE=1` selects file storage for default login, discovery, quota probes and
+turns by setting `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` on the child. Only in this mode does the default
+credential file at `~/.gemini/antigravity-cli/antigravity-oauth-token` establish a prompt generation. Otherwise
+the CLI can use a keychain even when a file exists. A fresh turn can still run. Without a verifiable generation
+OpenCodex declines automatic same-login retry and does not retain the session. For the default account,
+a bounded set of 30-minute conversation digests can still guide round-robin and least-used routing.
+They are scoped to the admitted owner, model, system prompt, selection and account revision. A matching
+text or tool follow-up starts a new session with full history and goes through normal quota and eligibility
+checks. A changed credential generation stops a pending send or retry.
+
+Quota refusals, sign-out and successful turns use a separate account identity captured at selection. A CLI
+credential refresh preserves that identity, so a refusal still sets the cooldown and a success still clears it.
+A new sign-in invalidates the original account identity and late results cannot update the new login.
+
+The D12 harness writes a synthetic default login into the isolated home before each simulated ACP proxy
+starts (`native/ocx-e2e/cases/pool/proxy.ts`), so its cases also run without the test launcher. With
+`OCX_REQUIRE_NETNS=1`, a failed namespace probe fails the suite. Otherwise the cases skip when
+isolation is unavailable, including on CI runners that restrict unprivileged namespaces.
+
+The capture bridge cancels the open prompt before handing off tools. For a retained tool turn,
+`src/adapters/agy-acp/tool-wait.ts` checks the full batch before claim and collapses identical duplicates
+by call ID. Without a retained turn the supplied results pass through unchanged. A partial or conflicting
+batch leaves the session available. For a matching continuation the pool may waive only the original login's
+cooldown. Sign-out, ineligibility and empty quota windows still apply. Account choice captures the login and
+manual selection revision before preparation. A changed selection disables the preference. A changed login
+before launch or prompt dispatch ends the attempt without retry. After a fresh quota refusal the next account
+receives full history. At handoff the tool child gets the shared 150-second park bound. A positive decimal
+`OPENCODEX_AGY_TOOL_WAIT_MS` can shorten it. Missing, invalid or larger values use the default.
+Expiry releases the live process while keeping the session for a cold resume.
+
+On Linux, `src/adapters/agy-acp/descendants.ts` also checks descendants during group teardown of a model turn.
+It binds helpers outside the original group by pidfd while it can verify the entire chain to the proxy.
+Unconfirmed cleanup of an observed helper retains the workspace. This cannot discover an orphan already
+reparented before observation. The real-process test `tests/e2e-style/parity-pool-d12.test.ts` checks the
+supervisor's independent subreaper report, including any cleanup the supervisor had to perform.
 
 `GET /api/antigravity-acp/accounts` adds `strategy`, the accounts in `current` use and each account's `cooldownUntil`.
 `ocx account agy status` prints this report, including an open or unfinished sign-in.
@@ -134,15 +179,26 @@ quota row keep using the selected account.
 
 An existing account signs in again under its own label, so its place in the pool, its selection and its CLI data stay.
 `src/adapters/agy-acp/relogin.ts` owns the steps, `ocx account agy login <name|default>` runs them and the dashboard opens that
-command in Terminal. The command exits 4 for an account that does not exist and 5 while another sign-in for it is open:
+command in Terminal with the proxy’s explicit default storage choice, including CLI-managed storage.
+The command exits 4 for an account that does not exist and 5 while another sign-in for it is open:
 
-- A named account signs in to a new private directory with `agy acp --login`. Only a complete sign-in moves its credential
-  file over the old one, so a sign-in that is closed, cancelled or fails changes nothing. OpenCodex never reads the file. The
-  default account signs in to the CLI's own storage.
+- A named account signs in to a new private directory with `agy acp --login`. After the CLI succeeds, OpenCodex
+  stages a marker, renames the new credential over the live file and then publishes the marker. The default
+  CLI changes its own storage directly, so its marker is staged before login starts. Even a failure or
+  cancellation can leave a changed credential, so the default revision advances on every CLI exit. A failed default attempt publishes a
+  nonempty marker so the dashboard can distinguish it from a completed sign-in with an empty marker. A staged
+  marker makes the previous identity unavailable. If publication fails, the marker stays pending until a later
+  sign-in publishes a new revision. No old cooldowns or sessions carry over.
 - One private ticket per label, `.relogin-<name>` in the profile directory, admits a single sign-in. The dashboard reserves it
-  for one minute before the Terminal opens, and the command then records its own process in it. A ticket whose process is gone
-  no longer counts. One whose process cannot be inspected counts for an hour. Deleting the ticket cancels the sign-in, and
-  removing the account deletes it. The ticket's id names the temporary directory, so clearing the ticket of a killed sign-in
+  for one minute before Terminal opens. The command records its own process, and for default login also the CLI
+  writer's PID, creation identity when available and PID scope. Each process holds the label independently.
+  A live process in the recorded PID scope keeps its hold until exit. When a process cannot be verified,
+  its hold expires one hour after the sign-in started.
+  While the ticket says `starting`, a shell waits on a private pipe. The wrapper records the PID before
+  allowing the shell to exec the CLI. An earlier wrapper death closes the pipe without launching the CLI,
+  so normal wrapper liveness and timeout rules apply. Cancelling a default login flags its ticket while
+  either process still holds the label. Expiry allows a new login but leaves the pending marker in place
+  until a new revision is published. Cancelling a named login or removing it deletes its ticket. The ticket's id names the temporary directory, so clearing the ticket of a killed sign-in
   also removes the credential it left (`src/adapters/agy-acp/relogin-ticket.ts`).
 - Every completed sign-in rewrites a marker file that is part of the account's login identity. Readings, cooldowns and
   signed-out marks of the old login no longer apply, model discovery runs again, and a kept CLI process is not continued.

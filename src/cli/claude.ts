@@ -7,6 +7,7 @@
  * `claude` CLI with stdio inherited. User-exported env wins except when a stale
  * loopback opencodex base URL points at a different proxy port.
  */
+import { isClaudeShimMaintenance } from "../lib/forwarded-argv.mjs";
 import { negotiateBeforeLaunch } from "../server/runtime-discovery";
 import { resolveSubagentForceModel } from "../claude/subagent-model";
 import { spawn } from "node:child_process";
@@ -883,21 +884,6 @@ export async function resolveHubRosterForClaude(
     warn(`⚠ Hub roster could not be read (${message}); using this machine's local subagentModels instead.`);
     return undefined;
   }
-}
-
-function isClaudeShimMaintenance(args: readonly string[]): boolean {
-  if (["auth", "update", "doctor", "config", "desktop", "intercept"].includes(args[0] ?? "")) return true;
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === "-h" || arg === "--help" || arg === "-v" || arg === "--version") return true;
-    if (arg === "-p" || arg === "--print" || arg?.startsWith("--model=")) continue;
-    if (arg === "--model" && args[i + 1] && !args[i + 1]?.startsWith("-")) {
-      i++;
-      continue;
-    }
-    break;
-  }
-  return false;
 }
 
 export async function cmdClaude(args: string[], fromShim: boolean | "prepare" = false): Promise<number> {

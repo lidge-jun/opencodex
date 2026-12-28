@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act, createElement } from "react";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
+import { DICTS } from "../src/i18n/catalogs";
 import { de } from "../src/i18n/de";
 import { fr } from "../src/i18n/fr";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -111,21 +112,21 @@ test("Usage loading and empty states guard the workspace body", async () => {
   expect(src).toContain("data.summary.requests === 0");
 });
 
-test("usage workspace i18n keys exist in every locale", async () => {
+test("usage workspace i18n keys exist in every locale", () => {
   const locales = ["en", "de", "fr", "ja", "ko", "ru", "tr", "zh", "zh-TW"] as const;
   for (const locale of locales) {
-    const dict = await Bun.file(new URL(`../src/i18n/${locale}.ts`, import.meta.url)).text();
-    expect(dict).toContain('"usage.workspace.report":');
-    expect(dict).toContain('"usage.range.available":');
-    expect(dict).toContain('"usage.historyTruncated":');
-    expect(dict).toContain('"usage.historyTruncatedWindow":');
-    expect(dict).toContain('"api.attribution.sinceAvailable":');
-    expect(dict).toContain('"usage.source.connected":');
-    expect(dict).toContain('"usage.scope.machine":');
-    expect(dict).toContain('"usage.scope.hub":');
-    expect(dict).toContain('"usage.hubOffline":');
-    expect(dict).toContain('"usage.col.apiListPrice":');
-    expect(dict).toContain('"usage.cost.excluded":');
+    const dict = DICTS[locale];
+    expect(dict["usage.workspace.report"], locale).toBeTruthy();
+    expect(dict["usage.range.available"], locale).toBeTruthy();
+    expect(dict["usage.historyTruncated"], locale).toBeTruthy();
+    expect(dict["usage.historyTruncatedWindow"], locale).toBeTruthy();
+    expect(dict["api.attribution.sinceAvailable"], locale).toBeTruthy();
+    expect(dict["usage.source.connected"], locale).toBeTruthy();
+    expect(dict["usage.scope.machine"], locale).toBeTruthy();
+    expect(dict["usage.scope.hub"], locale).toBeTruthy();
+    expect(dict["usage.hubOffline"], locale).toBeTruthy();
+    expect(dict["usage.col.apiListPrice"], locale).toBeTruthy();
+    expect(dict["usage.cost.excluded"], locale).toBeTruthy();
   }
 });
 

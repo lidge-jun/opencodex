@@ -50,6 +50,17 @@
     ]
   },
   {
+    "path": "dashboard-version-mismatch.md",
+    "tier": 5,
+    "title": "Dashboard Version Mismatch",
+    "scope": "Comparison of the loaded dashboard with the running server, the management write guard, and automatic reloads.",
+    "documents": [
+      "gui/",
+      "src/protocols/",
+      "src/server/"
+    ]
+  },
+  {
     "path": "dashboard-and-usage.md",
     "tier": 5,
     "title": "Dashboard Surfaces And Usage",
@@ -214,6 +225,17 @@
     ]
   },
   {
+    "path": "clients/client-contract.md",
+    "tier": 5,
+    "title": "Client Contract",
+    "scope": "Requests, state projection and profile selectors that the dashboard and ocx client share, with the output and exit codes of ocx client.",
+    "documents": [
+      "src/cli/",
+      "src/integrations/",
+      "gui/src/pages/integrations/"
+    ]
+  },
+  {
     "path": "clients/orca.md",
     "tier": 5,
     "title": "Local Orca Launch",
@@ -361,6 +383,16 @@
     "tier": 5,
     "title": "GitHub Copilot Desktop App Client Integration",
     "scope": "SQLite provider and model row ownership, catalog refresh, active sessions, and rollback.",
+    "documents": [
+      "src/clients/",
+      "src/integrations/"
+    ]
+  },
+  {
+    "path": "clients/gemini-cli.md",
+    "tier": 5,
+    "title": "Gemini CLI Client Integration",
+    "scope": "Gemini CLI's .env and settings.json as one target, single-setting ownership and apply refusals.",
     "documents": [
       "src/clients/",
       "src/integrations/"

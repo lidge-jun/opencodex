@@ -12,6 +12,7 @@ import { clearMainAccountCredentialPresence, clearMainAccountInfoCache, mainDeci
 import { notifyLiveConfigObservers, reconcileLiveStateStores, setLiveStateStoreConfig } from "../../src/lib/state-store-registrations";
 import { createOptionalListenerSet } from "../../src/server/index/optional-listeners";
 import { handleComboRoutes } from "../../src/server/management/combo-routes";
+import { handleManagementAPI } from "../../src/server/management-api";
 import { ConfigWritePublishedError } from "../../src/config/persist-unlocked";
 import * as oauthStoreModule from "../../src/oauth/store";
 import { readAnthropicUsageQuota } from "../../src/providers/claude-cli-usage";
@@ -32,6 +33,8 @@ import * as derivedRegistries from "../../src/config/derived-registries";
 import { getConfigPath, saveConfig } from "../../src/config";
 import type { OcxConfig } from "../../src/types";
 import { createTempHome, type TempHome } from "../helpers/temp-home";
+import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
+import { ManagementRequest } from "../helpers/management-auth";
 import { anthropicHelperMessagesUrl, fetchAnthropicHelper, resolveAnthropicHelperSnapshot } from "../../src/sidecar/anthropic-binding";
 
 const targets = [{ provider: "fixture", model: "m" }];
@@ -724,11 +727,13 @@ describe("live owner lifecycle and published combo writes", () => {
       method, ...(method === "PUT" ? { headers: { "content-type": "application/json" },
         body: JSON.stringify({ id: "saved", combo: enabled }) } : {}),
     });
-    await expect(handleComboRoutes({ req, url: new URL(req.url), config: live, deps: {}, version: "fixture",
+    const response = await handleComboRoutes({ req, url: new URL(req.url), config: live, deps: {}, version: "fixture",
       trustedLoopbackIngress: true, guiSessionIssuance: null,
       convergeCodexCatalog: async () => ({ status: "committed", changed: false, degraded: false, notices: [] }),
       syncClaudeAgentDefsBestEffort: async () => {},
-    })).rejects.toBeInstanceOf(ConfigWritePublishedError);
+    });
+    expect(response?.status).toBe(409);
+    expect(await response!.json()).toMatchObject({ published: true, code: "config_save_state_unknown" });
     expect(refresh).toHaveBeenCalled();
     const persisted = JSON.parse(readFileSync(getConfigPath(), "utf8"));
     if (method === "PUT") {
@@ -741,6 +746,36 @@ describe("live owner lifecycle and published combo writes", () => {
       expect(live.combos?.saved).toBeUndefined();
       expectWithdrawn();
     }
+  });
+
+  test("management API reports a published quota-signal save as active", async () => {
+    const live = config({});
+    saveConfig(live);
+    setLiveStateStoreConfig(live);
+    stopOwner = startJevQuotaActivation(live);
+    const request = new ManagementRequest("http://127.0.0.1:10100/api/combos", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: "saved", combo: enabled }),
+    });
+    const response = await handleManagementAPI(request, new URL(request.url), live, {
+      saveConfigPreservingClaudeCode: candidate => {
+        saveConfig(candidate);
+        throw new ConfigWritePublishedError(new Error("private fixture bookkeeping detail"));
+      },
+      createManagementConvergeCodex: catalogConvergenceFactory(),
+    });
+    expect(response?.status).toBe(200);
+    expect(await response!.json()).toMatchObject({
+      ok: true,
+      success: true,
+      published: true,
+      warning: "config_bookkeeping_failed",
+      bookkeepingError: { code: "config_bookkeeping_failed" },
+    });
+    expect(JSON.parse(readFileSync(getConfigPath(), "utf8")).combos.saved.decisionQuotaSignals).toBe(true);
+    expect(live.combos?.saved?.decisionQuotaSignals).toBe(true);
+    expect(decisionQuotaSinkActive()).toBe(true);
   });
 });
 

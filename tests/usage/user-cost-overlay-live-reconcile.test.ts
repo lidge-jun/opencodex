@@ -6,6 +6,7 @@ import { getConfigPath, loadConfig, saveConfig } from "../../src/config";
 import { resolveMatchedPrice } from "../../src/usage/cost";
 import {
   activeUserCostOverlays,
+  refreshPreservedDiskOnlyProviders,
   refreshUserCostOverlays,
   resetPreservedDiskOnlyProvidersForTests,
   userCostOverlayVersion,
@@ -100,6 +101,27 @@ afterEach(() => {
 });
 
 describe("cross-process user cost overlay reconciliation", () => {
+  test("published recovery preserves a provider absent from another active owner", () => {
+    const ownerAConfig = loadConfig();
+    const ownerBConfig = structuredClone(ownerAConfig);
+    ownerBConfig.providers.beta = {
+      adapter: "openai-chat",
+      baseUrl: "https://beta.example.invalid",
+      apiKey: "sk-beta",
+    };
+    const ownerA = startUserCostOverlayReconciler({ intervalMs: 20, liveConfig: ownerAConfig });
+    const ownerB = startUserCostOverlayReconciler({ intervalMs: 20, liveConfig: ownerBConfig });
+    const persisted = structuredClone(ownerBConfig);
+
+    // Recovery is invoked with one config. Its preservation refresh must still
+    // account for every active owner, since another owner may lack this row.
+    refreshPreservedDiskOnlyProviders(ownerBConfig, persisted);
+
+    expect(withPreservedDiskOnlyProviders(ownerAConfig).providers.beta).toBeDefined();
+    ownerB.stop();
+    ownerA.stop();
+  });
+
   test("a CLI-process saveConfig edit becomes live in the running server registry", async () => {
     // "Server" state: the live config object plus the module-level overlay
     // registry, with the reconciler polling the shared disk config.

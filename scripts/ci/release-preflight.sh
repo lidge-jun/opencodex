@@ -10,7 +10,7 @@
 # stable run had waited for the preview run. The order was right and the check came too late.
 #
 # Environment: RELEASE_VERSION, NPM_DIST_TAG, GITHUB_REF, GITHUB_SHA, SOURCE_SHA (required); DRY_RUN, RESUME.
-# Reads the checkout's tags and source commit, `gh release view`, and `npm view`.
+# Reads the checkout's tags, source commit and origin/dev, `gh release view`, `gh api`, and `npm view`.
 # Every problem is reported before the script exits, so one run names all of them.
 set -euo pipefail
 
@@ -37,9 +37,10 @@ fail() {
 [[ "$GITHUB_REF" == "refs/heads/dev" ]] || fail "Release must run from dev; got ${GITHUB_REF}"
 [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "workflow SHA must be a full 40-character commit SHA"
 [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "source SHA must be a full 40-character commit SHA"
+channel=""
 case "$NPM_DIST_TAG" in
-  latest) [[ "$RELEASE_VERSION" != *-* ]] || fail "version does not match npm dist-tag 'latest'" ;;
-  preview) [[ "$RELEASE_VERSION" == *-preview.* ]] || fail "version does not match npm dist-tag 'preview'" ;;
+  latest) if [[ "$RELEASE_VERSION" != *-* ]]; then channel=stable; else fail "version does not match npm dist-tag 'latest'"; fi ;;
+  preview) if [[ "$RELEASE_VERSION" == *-preview.* ]]; then channel=preview; else fail "version does not match npm dist-tag 'preview'"; fi ;;
   *) fail "invalid npm dist-tag '${NPM_DIST_TAG}'" ;;
 esac
 
@@ -109,6 +110,14 @@ fi
 # A resume publishes nothing to npm: it completes a version npm has, which a stable release since then cannot stop.
 if [[ "$resume" != "true" ]] && ! bun "$repo_root/scripts/family/release-gate.ts" --source "$SOURCE_SHA" --before "$RELEASE_VERSION"; then
   fail "${SOURCE_SHA} did not pass the check of its patches for native/goat2"
+fi
+
+# Release holds and preview evidence. A stable release needs a valid hold file on dev that does not name it, and a
+# published preview of the same commit with the same lockfiles. Dry runs and resumes are checked as well: a dry run
+# proves the chain, and a resume still brings the version to desktop users. Without a channel the release has failed.
+if [[ -n "$channel" && "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] && ! bun "$repo_root/scripts/release-promotion-check.ts" \
+  --channel "$channel" --commit "$SOURCE_SHA" --version "$RELEASE_VERSION" --hold-ref refs/remotes/origin/dev --preview-release; then
+  fail "${SOURCE_SHA} did not pass the release promotion check for ${RELEASE_VERSION}"
 fi
 
 if (( problems > 0 )); then

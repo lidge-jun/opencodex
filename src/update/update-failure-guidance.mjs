@@ -45,14 +45,50 @@ export function manualUpdateFailureGuidance({ bin, args, owner, platform = proce
   ];
 }
 
-/** Phases in which the live package was never touched. */
-const UNTOUCHED_PHASES = new Set(["stage", "verify", "compatibility", "authorize", "swap-backup"]);
+const RECOVERY_PAGE = "https://opencodex.me/troubleshooting/update-failed/#if-an-update-could-not-put-your-settings-back";
 
 /**
- * @param {{ phase?: string; rolledBack?: boolean; code?: string; pkgName: string; version?: string; tag?: string; platform?: NodeJS.Platform }} failure
+ * How to settle the files after a state restore that failed or stopped. It works without a runnable package,
+ * because the new version may be broken. Whatever starts before the end would read files of which only some were
+ * put back. The receipt decides: a restore writes it after its last check and before its first change. Without it every
+ * file is still the one of the new version, which is installed again. With it nobody is asked to finish the restore by
+ * hand, because that means to merge keys, compare formats and check owners, which only restoreState does. Until a
+ * command or a start runs it again, such a person needs help, so that has to exist before a release. The snapshot folder
+ * goes last: as long as it is there, the new version refuses to start and its startup repair does not put the previous
+ * one back. A previous version from before this check does neither, so everything that starts a proxy stays stopped to
+ * the end. The Windows task script repairs the package without asking, so its task is disabled before anything is ended.
+ * @param {string} [snapshotDir]
+ * @param {string} [situation]
+ * @param {NodeJS.Platform} [platform]
+ * @returns {string[]}
+ */
+export function stateRestoreRecoverySteps(snapshotDir, situation = "Your settings from before the update were not put back, or only in part, so nothing was started.", platform = process.platform) {
+  const windows = platform === "win32";
+  return [
+    situation,
+    snapshotDir ? "They are saved in this folder: " + snapshotDir : "They are saved in the newest 'update-' folder in 'backups' in your OpenCodex home.",
+    "Next, before you start or update OpenCodex:",
+    "  1. Let running work finish. " + (windows ? "If the scheduled task 'opencodex-proxy' exists, disable and end it now, because it can put the previous version back by itself. " : "")
+      + "End the desktop app by force, because quitting it runs 'ocx stop'. Stop every background service and close clients that start through ocx. Then end every OpenCodex proxy of your account that is left by force, also those of other OpenCodex homes."
+      + " Do not use 'ocx stop', because it can change some of these files. Keep all of them stopped and do not sign out or restart the computer until the last step, because the previous version may start without a check.",
+    "  2. Copy your OpenCodex home, which contains that folder, to a safe place. Make this copy only once. It holds credentials.",
+    "  3. Look into that folder. Do not copy or move any of its files into place by hand, because only the restore merges your current keys and checks the files.",
+    "     If it holds neither update-snapshot-receipt.json nor a 'live' folder, the restore changed nothing. Leave your files as they are and go on with step 4.",
+    "     In every other case, also if you cannot look into it, stop here. Keep everything stopped, keep all folders as they are, and ask for help.",
+    "  4. Install the newer version again, because the installed package may be incomplete.",
+    "  5. Last, move the folder out of 'backups'. Until then the new version refuses to start." + (windows ? " Then enable the scheduled task again." : ""),
+    "The commands for your system are in " + RECOVERY_PAGE,
+  ];
+}
+
+/** Phases in which the live package was never touched. */
+const UNTOUCHED_PHASES = new Set(["stage", "verify", "compatibility", "authorize", "swap-backup", "snapshot"]);
+
+/**
+ * @param {{ phase?: string; rolledBack?: boolean; code?: string; snapshotDir?: string; pkgName: string; version?: string; tag?: string; platform?: NodeJS.Platform }} failure
  * @returns {{ previousVersionKept: boolean; lines: string[] }}
  */
-export function npmUpdateFailureGuidance({ phase, rolledBack, code, pkgName, version, tag, platform = process.platform }) {
+export function npmUpdateFailureGuidance({ phase, rolledBack, code, snapshotDir, pkgName, version, tag, platform = process.platform }) {
   // No install command here: a manual install of the refused version would skip the check.
   if (phase === "compatibility") {
     return {
@@ -62,6 +98,12 @@ export function npmUpdateFailureGuidance({ phase, rolledBack, code, pkgName, ver
         "Next: follow the reason above, or update to a version that can read this home's data.",
         "Do not install the refused version by hand for this home. That skips the check and can lose data.",
       ],
+    };
+  }
+  if (phase === "state-restore") {
+    return {
+      previousVersionKept: false,
+      lines: [...stateRestoreRecoverySteps(snapshotDir, undefined, platform), "Keep the previous version, whose folder is named above, until your settings are in order."],
     };
   }
   const manual = manualUpdateFailureGuidance({

@@ -1,6 +1,7 @@
 import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
 import { readManagementJsonBody, readManagementJsonBodyOr, rethrowManagementBodyTooLarge, readManagementJsonFields } from "../../server/management/body";
 import { rosterCircuits } from "../../server/management/roster-circuits";
+import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { hasHumanDashboardSession } from "../../server/management/consent-session";
 import { resetSessionCapability } from "../../server/management/reset-session";
 import type { ManagementContext } from "../../server/management/context";
@@ -355,7 +356,7 @@ export async function handleCodexAuthAPI(
         setCodexAccountAutoSwitchThresholdOverride(runtimeConfig, body.id, threshold);
         saveRuntimeConfig(config, runtimeConfig);
       } catch (error) {
-        rollback();
+        if (!(error instanceof ConfigWritePublishedError)) rollback();
         throw error;
       }
       return jsonResponse({

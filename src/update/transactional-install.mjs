@@ -28,6 +28,7 @@ import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readF
 import { basename, delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { isInMarkedPnpmCustomStore } from "./pnpm-store-layout.mjs";
 import { stateCompatibilityRefusal } from "./state-compatibility.mjs";
+import { previousPackageMayReturn } from "./npm-state-snapshot.mjs";
 
 /**
  * Dependency lookup confined to the candidate's OWN tree. This is the npm contract and it
@@ -845,7 +846,7 @@ export function sweepUpdateLeftovers({ packageDir, pkgName, log = () => {}, deps
 
 /** Whether the launcher that ran this npm update can still drive service/tray recovery. */
 export function launcherUsableAfterNpmUpdate(tx) {
-  return Boolean(tx?.ok || tx?.rolledBack === true || ["stage", "verify", "compatibility", "authorize", "swap-backup"].includes(tx?.phase));
+  return Boolean(tx?.ok || tx?.rolledBack === true || ["stage", "verify", "compatibility", "authorize", "swap-backup", "snapshot"].includes(tx?.phase));
 }
 
 /** Largest regular file under a directory tree (bounded depth) — locates the Bun binary. */
@@ -901,7 +902,7 @@ export function writeRecoveryMarker({ packageDir, backup, error, rollbackError }
 }
 
 const BACKUP_PREFIX = ".ocx-backup-";
-/** Written into a backup container: the version that replaced the tree it holds. */
+/** Written into a backup container: the version that replaced the tree it holds, and the snapshot of the state that tree used. */
 const SWAP_RECORD = ".ocx-swap.json";
 const SWAP_CLOSED = ".ocx-swap-closed";
 
@@ -965,7 +966,9 @@ export function readSwapState(container) {
   if (/^\0*$/.test(raw)) return settled({ kind: "legacy" });
   try {
     const record = JSON.parse(raw);
-    if (record?.schema === 1 && typeof record.installed === "string") return settled({ kind: "open", installed: record.installed });
+    if (record?.schema === 1 && typeof record.installed === "string" && (record.snapshot === undefined || typeof record.snapshot === "string" && isAbsolute(record.snapshot))) {
+      return settled({ kind: "open", installed: record.installed, ...(record.snapshot ? { snapshot: record.snapshot } : {}) });
+    }
   } catch { /* unknown below */ }
   return { kind: "unknown" };
 }
@@ -1032,7 +1035,8 @@ function pruneSupersededBackups(packageDir, current) {
  * A complete live tree keeps its backups. The files being there does not show that the new
  * version starts, and this probe runs before anything has started; the proxy itself removes the
  * backups once it has served (`backup-confirmation.ts`). A broken tree is restored only while the
- * newest swap is still open, so a manual install or a confirmed version is never rolled back.
+ * newest swap is still open, so a manual install or a confirmed version is never rolled back. The new
+ * version may have run before its tree broke. So the previous one returns only if it can read the user state.
  */
 export function bootRestoreProbe(packageDir, deps = {}) {
   const rename = deps.rename;
@@ -1053,6 +1057,9 @@ export function bootRestoreProbe(packageDir, deps = {}) {
   if (swap.kind === "unknown") return { ...retained, unreadable: join(container, "opencodex") };
   if (cancelled || !mayRestore(container)) return retained;
   const backup = join(container, "opencodex");
+  if (swap.snapshot && !(deps.mayReturn ?? previousPackageMayReturn)(swap.snapshot)) {
+    return { ...retained, unreadable: backup, reason: "your settings may already be in a format that only the new version reads, so the previous version was not put back. Install the new version again" };
+  }
   // Move the broken tree aside instead of deleting it: if another process restored the package
   // meanwhile, the second rename fails and the tree goes back unharmed.
   const aside = join(container, "broken-" + randomBytes(4).toString("hex"));
@@ -1085,12 +1092,18 @@ function* npmUpdateTransaction({
   stateHome,
   mayReplacePackage = () => true,
   checkStagedPackage = () => undefined,
+  beforeSwap = () => undefined,
+  beforeActivate = () => undefined,
+  onAbort = () => undefined,
+  restoreState = () => ({ ok: true }),
   log = () => {},
   deps = {},
 }) {
   const rename = deps.rename;
   const writeRecord = deps.writeRecord ?? writeRecordDurably;
   const sleep = deps.sleep ?? sleepSyncMs;
+  let snapshot;
+  const retireAbortedSnapshot = () => { try { onAbort(snapshot); } catch { /* retention cleanup is best effort */ } };
   const scopeDir = dirname(packageDir);
   // Leftovers from earlier attempts are only reported; fresh unique stages step around them. This never fails.
   try { sweepUpdateLeftovers({ packageDir, pkgName, log, deps }); } catch { /* report-only */ }
@@ -1181,18 +1194,25 @@ function* npmUpdateTransaction({
     discardStage();
     return { ok: false, phase: "authorize", error: "package replacement authority changed; rerun from the beginning" };
   }
+  // U-06: capture rollback evidence after the final authority check and immediately
+  // before the first live-tree rename. The callback is synchronous by contract.
+  try { snapshot = beforeSwap() ?? undefined; } catch (error) {
+    discardStage();
+    return { ok: false, phase: "snapshot", snapshotFailed: true, error: "could not snapshot user state: " + (error?.message ?? String(error)) };
+  }
   // D3: swap. live -> backup, stage -> live, re-verify live, rollback on failure.
   let backupRoot;
   try {
     backupRoot = createBackupRoot(scopeDir);
     // Before any rename: without the record a later boot could not tell this swap from a manual install.
-    writeRecord(join(backupRoot, SWAP_RECORD), JSON.stringify({ schema: 1, installed: installedPackageVersion(stagedPackage) }));
+    writeRecord(join(backupRoot, SWAP_RECORD), JSON.stringify({ schema: 1, installed: installedPackageVersion(stagedPackage), ...(snapshot?.path ? { snapshot: snapshot.path } : {}) }));
   } catch (error) {
     discardStage();
     if (backupRoot) {
       try { ownedArtifactRm(backupRoot, { recursive: true, force: true }); } catch { /* best effort */ }
     }
     const code = typeof error?.code === "string" ? error.code : undefined;
+    retireAbortedSnapshot();
     return { ok: false, phase: "swap-backup", ...(code ? { code } : {}), error: "could not prepare the backup directory: " + (error?.message ?? String(error)) };
   }
   const backupPackage = join(backupRoot, "opencodex");
@@ -1201,9 +1221,12 @@ function* npmUpdateTransaction({
   } catch (error) {
     discardStage();
     try { ownedArtifactRm(backupRoot, { recursive: true, force: true }); } catch { /* best effort */ }
+    retireAbortedSnapshot();
     return { ok: false, phase: error?.code === "EUPDATEAUTHORITY" ? "authorize" : "swap-backup", error: "could not move live tree aside: " + (error?.message ?? String(error)) };
   }
   try {
+    // The new version cannot run before the next rename, so an attempt without this record never needs a recovery.
+    beforeActivate(snapshot);
     renameWithRetry(rename, stagedPackage, packageDir, undefined, sleep);
   } catch (error) {
     // Rollback: reverse the first rename. Double fault leaves the recovery marker.
@@ -1211,6 +1234,7 @@ function* npmUpdateTransaction({
       renameWithRetry(rename, backupPackage, packageDir, undefined, sleep);
       discardStage();
       try { ownedArtifactRm(backupRoot, { recursive: true, force: true }); } catch { /* best effort */ }
+      retireAbortedSnapshot();
       return { ok: false, phase: "swap-live", rolledBack: true, error: "could not place staged tree: " + (error?.message ?? String(error)) };
     } catch (rollbackError) {
       writeRecoveryMarker({ packageDir, backup: backupPackage, rollbackError, error: String(error?.message ?? error) });
@@ -1219,6 +1243,18 @@ function* npmUpdateTransaction({
   }
   const liveCheck = verifyInstallTree(packageDir, targetVersion || undefined);
   if (!liveCheck.ok) {
+    // The new version was live for a moment and may have been run. So its snapshot stays, and the state goes
+    // back before the previous version does, while no proxy runs. Without that, no package moves.
+    if (snapshot) {
+      let restored;
+      try { restored = mayReplacePackage() === true ? restoreState(snapshot) : { ok: false, error: "a proxy may be running, or another owner has the installation" }; }
+      catch (error) { restored = { ok: false, error: error?.message ?? String(error) }; }
+      if (restored?.ok !== true) {
+        discardStage();
+        return { ok: false, phase: "state-restore", rolledBack: false, backup: backupPackage, snapshotDir: snapshot.path, error: "live tree failed post-swap verification: " + liveCheck.failures.join("; ")
+          + "; the user state from before the update could not be restored (" + (restored?.error ?? "no result") + "), so nothing was started. The previous version is kept in " + backupPackage };
+      }
+    }
     try {
       // Move the rejected tree into our own stage instead of deleting it in place: a file held
       // open there must not turn a clean rollback into a double fault. The stage's marker keeps
@@ -1237,7 +1273,7 @@ function* npmUpdateTransaction({
   // the new tree has served (backup-confirmation.ts), or until the updater rolls back to it.
   discardStage();
   pruneSupersededBackups(packageDir, basename(backupRoot));
-  return { ok: true, phase: "done", backup: backupPackage };
+  return { ok: true, phase: "done", backup: backupPackage, ...(snapshot?.relativePath ? { snapshot: snapshot.relativePath } : {}) };
 }
 
 /** Keep synchronous callers while the Node launcher awaits the install/exit barrier. */

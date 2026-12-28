@@ -69,7 +69,10 @@ function isPreviousTree(packageDir, version) {
 }
 
 /**
- * Reverse a completed swap: live -> container/rejected, backup -> live. `mayReplacePackage` is
+ * Put the user state back, then reverse a completed swap: live -> container/rejected, backup -> live.
+ * The state comes first. A restore that fails or is killed leaves the new version installed, which knows
+ * the restore fence, and never hands partly restored state to the previous version. A package move that
+ * fails afterwards is harmless, because the new version reads the previous one's state. `mayReplacePackage` is
  * asked for the first rename only, because the authority probe itself runs from the live path.
  * The rejected tree is deleted only after the previous one is in place and identified.
  */
@@ -84,6 +87,13 @@ export function rollbackUnhealthyUpdate({ packageDir, backup, previousVersion, m
     return swap.kind === "open" && installedPackageVersion(packageDir) === swap.installed && isPreviousTree(backup, previousVersion);
   };
   if (!restorable()) return { ok: false, phase: "backup", error: "the backup is incomplete or settled, or another version was installed meanwhile" };
+  if (mayReplacePackage() !== true || !restorable()) return { ok: false, phase: "authorize", error: "the package may not be replaced right now" };
+  let stateRestore;
+  try { stateRestore = deps.restoreState?.(); }
+  catch (error) { stateRestore = { ok: false, error: error?.message ?? String(error) }; }
+  if (stateRestore && stateRestore.ok !== true) {
+    return { ok: false, phase: "state-restore", stateRestore, error: stateRestore.error ?? "the state restore did not finish" };
+  }
   try {
     // Identified again after the authority probes, which take seconds: a healthy proxy of another home
     // that shares this package may have started to remove the backup meanwhile.
@@ -117,5 +127,5 @@ export function rollbackUnhealthyUpdate({ packageDir, backup, previousVersion, m
     }
   }
   try { ownedArtifactRm(container, { recursive: true, force: true }); } catch { /* holds no restorable tree; a healthy proxy removes it */ }
-  return { ok: true, phase: "done" };
+  return { ok: true, phase: "done", ...(stateRestore ? { stateRestore } : {}) };
 }

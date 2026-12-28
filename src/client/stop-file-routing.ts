@@ -24,10 +24,10 @@ export async function restoreLinkFileRouting(
   // A fenced Link with no owned file route needs no credential or lifecycle mutation. Keep the
   // strict disk proof (including missing-receipt residue) and recheck the owner after its awaits.
   if (!await readConnectedFileRouteIntentForCleanup(expected)) {
-    ownership.run(boundary);
+    ownership.check(boundary);
     return false;
   }
-  const guard = () => ownership.run(() => {
+  const guard = () => ownership.check(() => {
     boundary();
     const token = readServiceApiTokenState();
     if (token.kind !== "present" || token.fingerprint !== expected.tokenFingerprint) throw new Error("client_token_changed");

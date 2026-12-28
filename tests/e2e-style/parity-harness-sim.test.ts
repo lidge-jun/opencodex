@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { namespaceUnavailableReason } from "../../native/ocx-e2e/drive/network";
+import { namespaceGate } from "../helpers/netns";
 import { repoPath } from "../helpers/repo-root";
 import { SCENARIOS } from "../../scripts/ci/native-parity";
 import { parseCliArgs } from "../../native/ocx-e2e/verifier/run-m1";
@@ -330,7 +330,7 @@ async function diagnosticRequest(atStartup: boolean) {
   } finally { rmSync(folder, { recursive: true, force: true }); }
 }
 
-const noNamespace = namespaceUnavailableReason() !== null;
+const noNamespace = namespaceGate() !== null;
 test.skipIf(noNamespace)("a late request to a diagnostic upstream fails the run after engine shutdown", () => diagnosticRequest(false), 45000);
 test.skipIf(noNamespace)("a request after the startup inspection is not erased by another reset", () => diagnosticRequest(true), 45000);
 

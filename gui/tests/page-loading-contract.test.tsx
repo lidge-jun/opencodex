@@ -124,7 +124,7 @@ let testWindow: Window;
 const originalFetch = globalThis.fetch;
 
 const API_BASE = "http://localhost";
-const CACHE_KEY = `ocx.combos.workspace.v3:${API_BASE}`;
+const CACHE_KEY = `ocx.combos.workspace.v4:${API_BASE}`;
 const CACHED_PAGE = {
   combos: [],
   providers: [{ name: "openai", disabled: false, hiddenFromPicker: false, authMode: "forward", adapter: "openai", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-5" }],
@@ -237,7 +237,7 @@ test.each(["timer", "visible", "active", "commit-boundary"])("Combos expires a q
     if (immediateTimers.delete(timer)) return;
     cancel(timer);
   });
-  const item = { id: "alpha", model: "combo/alpha", strategy: "failover", stickyLimit: 1,
+  const item = { id: "alpha", model: "combo/alpha", revision: "rev-alpha", strategy: "failover", stickyLimit: 1,
     targets: [{ provider: "keyed", model: "m1" }] };
   let quotaFetches = 0;
   const workspaceFetches = new Map<string, number>();
@@ -359,7 +359,7 @@ test("Combos evaluates fresh exhaustion beside a retained older quota row withou
       return new Promise<Response>(resolve => { completeRefresh = resolve; });
     }
     if (url.includes("/api/combos")) return Response.json({ combos: [{
-      id: "alpha", model: "combo/alpha", strategy: "failover", stickyLimit: 1,
+      id: "alpha", model: "combo/alpha", revision: "rev-alpha", strategy: "failover", stickyLimit: 1,
       targets: [{ provider: "keyed", model: "m1" }],
     }] });
     if (url.includes("/api/config")) return Response.json({ providers: {

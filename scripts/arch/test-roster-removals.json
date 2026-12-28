@@ -1,8 +1,59 @@
 {
   "removals": [
     {
+      "name": "%s driver retains verified install when its post-install identity probe throws",
+      "count": 2,
+      "reason": "renamed: the same table now also covers a failed state restore, with the outcome in the name",
+      "replacedBy": "%s driver %s when its post-install identity probe throws"
+    },
+    {
+      "name": "U-06 transactional snapshot hook > keeps N's rejected package when state restore fails",
+      "reason": "the rollback now restores the state before it moves a package, so a failed restore leaves both packages in place",
+      "replacedBy": "U-06 transactional snapshot hook > a state restore that %s leaves both packages where they are"
+    },
+    {
       "name": "\"namespace bootstrap \" + [ \"round-trips a published home and preserves accounts and unknown fields\", \"fails the round-trip contract when a transition drops an unknown field\", \"checks preservation after current before a later engine can restore it\", \"ignores object key order while checking preserved JSON\", \"rejects a server that exits before the driver sends SIGTERM\", \"bounds a readiness probe that never replies\", \"refuses a future state format with identical bytes and SHA-256\", \"requires an engine refusal before returning a future-format refusal\", \"rejects a refusal that changes only the isolated root mode\", \"rejects a real user home before materializing or starting anything\", \"strictly rejects a duplicate key and a non-future format in a home case\", \"rejects port 10100 at the driver boundary\", ].join(\" | \")",
       "reason": "the namespace bootstrap became a literal batch-safe wrapper so filtered runs execute the selected PH-12 case in the loopback namespace"
+    },
+    {
+      "name": "combo management API > authoritative GET rejects a combo whose disk account namespace binding differs from live",
+      "reason": "renamed: a combo that the proxy cannot route no longer blocks the verified read, and the live route it protected is still kept",
+      "replacedBy": "combo management API > a verified read keeps the live route of a combo whose disk account namespace binding differs"
+    },
+    {
+      "name": "combo management API > authoritative GET rejects a provider-alias swap that adoption would leave unroutable",
+      "reason": "renamed: a combo that the proxy cannot route no longer blocks the verified read, and the live route it protected is still kept",
+      "replacedBy": "combo management API > a verified read keeps the live provider of a combo when a provider-alias swap would leave it unroutable"
+    },
+    {
+      "name": "combo management API > authoritative GET rejects combos whose disk snapshot lost a target or decision provider",
+      "reason": "renamed: a combo that the proxy cannot route no longer blocks the verified read, and the live route it protected is still kept",
+      "replacedBy": "combo management API > a verified read keeps a routable live combo whose disk row names a provider that is not loaded"
+    },
+    {
+      "name": "combo management API > authoritative GET resolves combo provider aliases from the disk provider map",
+      "reason": "renamed: the verified read is POST /api/combos/verify now, because it changes the live config",
+      "replacedBy": "combo management API > a verified read resolves combo provider aliases from the disk provider map"
+    },
+    {
+      "name": "combo management API > authoritative GET keeps the live route of a combo whose disk account namespace binding differs",
+      "reason": "renamed: the verified read is POST /api/combos/verify now, because it changes the live config",
+      "replacedBy": "combo management API > a verified read keeps the live route of a combo whose disk account namespace binding differs"
+    },
+    {
+      "name": "combo management API > authoritative GET keeps the live provider of a combo when a provider-alias swap would leave it unroutable",
+      "reason": "renamed: the verified read is POST /api/combos/verify now, because it changes the live config",
+      "replacedBy": "combo management API > a verified read keeps the live provider of a combo when a provider-alias swap would leave it unroutable"
+    },
+    {
+      "name": "combo management API > authoritative GET keeps a routable live combo whose disk row names a provider that is not loaded",
+      "reason": "renamed: the verified read is POST /api/combos/verify now, because it changes the live config",
+      "replacedBy": "combo management API > a verified read keeps a routable live combo whose disk row names a provider that is not loaded"
+    },
+    {
+      "name": "combo management API > authoritative GET drops a combo that only the live config has, also when it was the last one",
+      "reason": "renamed: the verified read is POST /api/combos/verify now, because it changes the live config",
+      "replacedBy": "combo management API > a verified read drops a combo that only the live config has, also when it was the last one"
     },
     {
       "name": "runs PH-12 live cases in a loopback-only namespace",
@@ -603,6 +654,11 @@
       "replacedBy": "codex-auth API > a dead pool grant is sent again only after a new credential, never by an explicit refresh command"
     },
     {
+      "name": "recovery at start > a Cline marker of an earlier CLINE_DIR is reported until that directory is configured again",
+      "reason": "renamed: a Cline marker is now settled in the directory it was written for, so only a missing directory is still reported",
+      "replacedBy": "recovery at start > a Cline marker of an earlier CLINE_DIR is settled in that directory, and stops an uninstall while it is away"
+    },
+    {
       "name": "a directory with its own index.html is served as a separate app with the session bootstrap",
       "reason": "retired in D15: the Classic dashboard was deleted and legacy routes now redirect to the modern dashboard"
     },
@@ -629,6 +685,16 @@
       "name": "startup health UI decisions > confirmed absent supervision reaches both dashboard editions and their recovery guidance",
       "reason": "renamed in D15: the Classic dashboard was deleted and the modern dashboard remains covered",
       "replacedBy": "startup health UI decisions > confirmed absent supervision reaches the dashboard and its recovery guidance"
+    },
+    {
+      "name": "release promotion check: wiring > the committed hold file is valid and holds nothing",
+      "reason": "renamed in #10443: merging a hold must not break CI, so only the empty fixture is expected to hold nothing",
+      "replacedBy": "release promotion check: wiring > the committed hold file is valid, whatever it holds"
+    },
+    {
+      "name": "file-size ratchet: exemption classification > 분류: 세 목록은 서로소이고 합집합이 면제 목록이다",
+      "reason": "renamed in 1.1-i18n-4: the locale catalogs were split by domain and lost their exemption, so two lists remain",
+      "replacedBy": "file-size ratchet: exemption classification > 분류: 두 목록은 서로소이고 합집합이 면제 목록이다"
     }
   ]
 }

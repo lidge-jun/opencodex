@@ -48,6 +48,7 @@ opencodex, yapay zekâ kodlama araçlarınız ve modelleriniz için tek bir yere
 | T3 Code | — | JSON | Evet | Anthropic Messages | test-covered ([test](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/t3code-client.test.ts)) | — | Yalnızca yerel dinleyici. Yazmalar yapılandırmanın yanındaki bir kilit dosyasıyla eşgüdümlenir. Uygulamadan önce istemciye özgü bir denetim çalışır ve reddedebilir. |
 | GitHub Copilot Desktop App | — | JSON | Evet | Responses | test-covered ([test](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/desktop-copilot-client.test.ts)) | — | Yalnızca yerel dinleyici. Yazmalar yapılandırmanın yanındaki bir kilit dosyasıyla eşgüdümlenir. Uygulamadan önce istemciye özgü bir denetim çalışır ve reddedebilir. [kılavuz](/tr/guides/github-copilot-app/) |
 | GitHub Copilot CLI | — | JSON | Evet | OpenAI uyumlu (uç noktayı istemci seçer) | test-covered ([test](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/copilot-cli-client.test.ts)) | — | Yalnızca yerel dinleyici. Yazmalar yapılandırmanın yanındaki bir kilit dosyasıyla eşgüdümlenir. Uygulamadan önce istemciye özgü bir denetim çalışır ve reddedebilir. |
+| Gemini CLI | — | DOTENV | Evet | Gemini-compatible (GenAI) | test-covered ([test](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/gemini-cli-client.test.ts)) | — | Yalnızca yerel dinleyici. Yazmalar yapılandırmanın yanındaki bir kilit dosyasıyla eşgüdümlenir. |
 
 ## Ağ geçidi istemcileri
 
