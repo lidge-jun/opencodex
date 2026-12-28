@@ -96,11 +96,11 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
     "bounded probe or ordinary launcher; no update control"
   ],
   [
-    "bin/ocx.mjs:readServiceInstalledFromStatus:probeSpawnSync(process.execPath, [launcherPath, \"status\", \"--json\"], { encoding: \"utf8\", ...statusProbeOptions(launcherPath), timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
+    "src/update/launcher-service-flow.mjs:readServiceInstalledFromStatus:probeSpawnSync(process.execPath, [launcherPath, \"status\", \"--json\"], { encoding: \"utf8\", ...statusProbeOptions(launcherPath), timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
     "bounded probe or ordinary launcher; no update control"
   ],
   [
-    "bin/ocx.mjs:refreshBackgroundServiceOrStartDirect:probeSpawnSync(process.execPath, [postUpdateLauncher, \"status\", \"--json\"], { encoding: \"utf8\", ...statusProbeOptions(postUpdateLauncher), timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
+    "src/update/launcher-service-flow.mjs:refreshBackgroundServiceOrStartDirect:probeSpawnSync(process.execPath, [postUpdateLauncher, \"status\", \"--json\"], { encoding: \"utf8\", ...statusProbeOptions(postUpdateLauncher), timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
     "bounded probe or ordinary launcher; no update control"
   ],
   [

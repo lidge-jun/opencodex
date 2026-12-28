@@ -1,3 +1,4 @@
+import { launcherServiceSource } from "../helpers/launcher-service-source";
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -41,7 +42,8 @@ function freePort(): Promise<number> {
  * exists to stop a HUNG proxy, not to assert a boot deadline the suite never intended to
  * enforce — a slow-but-live proxy must still pass.
  */
-const UPDATE_SPAWN_TIMEOUT_MS = 30_000;
+// The updater alone waits up to 30s for the proxy that it starts again.
+const UPDATE_SPAWN_TIMEOUT_MS = 60_000;
 // 45s exhausted repeatedly on loaded shared runners (46-47s failures recorded
 // on at least four unrelated PRs; the detached Bun proxy can take >45s to
 // serve /healthz there). 90s keeps the derived case budget honest below.
@@ -243,9 +245,6 @@ function instrumentRecoveryLauncher(source: string, directory: string, serviceHo
     source = source.replace(needle, () => replacement);
   };
   replaceOnce('import { probeSpawn, probeSpawnSync } from "../src/update/mutation-guard.mjs";', recoveryInstrumentationPrelude(directory));
-  const boot = 'const probe = bootRestoreProbe(resolve(here, ".."));';
-  replaceOnce(boot, `fixtureStatus("boot-restore-enter");\n    ${boot}\n    fixtureStatus("boot-restore-result", { action: probe.action });`);
-  replaceOnce('} catch { /* the probe must never block launch */ }', '} catch (error) { fixtureStatus("boot-restore-error", recoveryErrorFields(error)); /* the probe must never block launch */ }');
   const runtime = 'const bunRuntime = resolveBun({ allowInstall: !passiveSync && !orchestratedUpdate && !passiveDiscovery && !codexCliUpdateInspection, allowMissing: orchestratedUpdate || passiveSync });';
   replaceOnce(runtime, `fixtureStatus("runtime-resolution-enter");\n${runtime}\nfixtureStatus("runtime-resolved", { source: bunRuntime.source });`);
   const install = 'const r = probeSpawnSync(process.execPath, [installJs], { stdio: "inherit" });';
@@ -347,8 +346,6 @@ describe("bounded recovery diagnostics", () => {
   test("instrumentation fails closed if any selected launcher seam disappears or duplicates", () => {
     const seams = [
       'import { probeSpawn, probeSpawnSync } from "../src/update/mutation-guard.mjs";',
-      'const probe = bootRestoreProbe(resolve(here, ".."));',
-      '} catch { /* the probe must never block launch */ }',
       'const bunRuntime = resolveBun({ allowInstall: !passiveSync && !orchestratedUpdate && !passiveDiscovery && !codexCliUpdateInspection, allowMissing: orchestratedUpdate || passiveSync });',
       'const r = probeSpawnSync(process.execPath, [installJs], { stdio: "inherit" });',
       'const child = probeSpawn(bun,', 'child.on("exit", (code, signal) => {',
@@ -428,10 +425,10 @@ describe("bounded recovery diagnostics", () => {
   });
 
   test("instrumented inert launcher records milestones without changing error/exit handlers", () => {
-    const inertSource = `import { probeSpawn, probeSpawnSync } from "../src/update/mutation-guard.mjs";
+  const inertSource = `import { probeSpawn, probeSpawnSync } from "../src/update/mutation-guard.mjs";
 try {
-  const probe = bootRestoreProbe(resolve(here, ".."));
-} catch { /* the probe must never block launch */ }
+  runLauncherUpdateStartup({ home: configDir(), packageDir: resolve(here, ".."), updaterIsRunning });
+} catch { /* startup recovery never blocks launch */ }
 function resolveBun() {
   const r = probeSpawnSync(process.execPath, [installJs], { stdio: "inherit" });
   return { source: "bundled", path: "fixture-bun" };
@@ -486,7 +483,7 @@ return child;`;
     expect(events.slice(-3)).toEqual(["clear", failure, 1]);
     const decoded = recoveryStatusRecords(records.join(""));
     expect(decoded.map(row => row.event)).toEqual([
-      "launcher-start", "boot-restore-enter", "boot-restore-result", "runtime-resolution-enter",
+      "launcher-start", "runtime-resolution-enter",
       "runtime-install-enter", "runtime-install-result", "runtime-resolved", "runtime-spawn-call",
       "runtime-spawned", "runtime-exit", "runtime-exit", "runtime-spawn-error",
     ]);
@@ -629,18 +626,19 @@ describe("update stops the running proxy before replacing files", () => {
     // stop a working proxy and then fail to bring its service back.
     expect(updateSource).toContain("serviceReinstallArgs()");
     expect(launcherSource).toContain("aborting the update");
-    expect(launcherSource).toContain('"service", "repair"');
+    expect(launcherServiceSource).toContain('"service", "repair"');
     // The launcher reads the shared active/default state-path set for service-installed
     // detection and the authoritative backend on the genuinely-absent install fallback.
     expect(launcherSource).toContain("serviceStateFilesFor");
     // That marker can be STALE, so the fallback asks for structured state rather than
     // parsing a failure message; bin/ocx.mjs is plain Node and cannot import
     // diagnoseService(), so it reads startup.serviceInstalled from `status --json`.
-    expect(launcherSource).toContain("startup?.serviceInstalled");
+    expect(launcherServiceSource).toContain("startup?.serviceInstalled");
     expect(updateSource).toContain("OCX_BAKE_PORT");
     expect(launcherSource).toContain("OCX_BAKE_PORT");
+    expect(launcherServiceSource).toContain("OCX_BAKE_PORT");
     // Live runtime port 10100 must not be discarded as a missing-port sentinel.
-    expect(launcherSource).toContain("sawRuntimePort");
+    expect(launcherServiceSource).toContain("sawRuntimePort");
     expect(updateSource).toContain("runtimeTrusted");
   });
 

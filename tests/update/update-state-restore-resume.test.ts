@@ -5,16 +5,19 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createNpmStateSnapshot, interruptedRestoreRefusal, restoreNpmState } from "../../src/update/npm-state-snapshot.mjs";
+import { openLauncherActivation, runLauncherUpdateStartup } from "../../src/update/launcher-update-flow.mjs";
+import { registerLegacyBackup } from "../../src/update/legacy-promotion.mjs";
+import { createNpmStateSnapshot, interruptedRestoreRefusal, interruptedSnapshot, markStateSnapshotSwapped } from "../../src/update/npm-state-snapshot.mjs";
 import { inspectStateRestore, restoreState } from "../../src/update/state-restore.mjs";
 import { createStateSnapshot } from "../../src/update/state-snapshot.mjs";
 import { bootRestoreProbe } from "../../src/update/transactional-install.mjs";
 import { PRE_CONTRACT_HOME, PRE_CONTRACT_READS } from "../../src/update/pre-contract-stores.mjs";
 import { repoPath } from "../helpers/repo-root";
+import { linkUpdateSource } from "../helpers/update-runtime-tree";
 
 // On Windows every round starts several ACL tools.
 setDefaultTimeout(300_000);
@@ -184,30 +187,52 @@ test.each(["the new version is still installed", "no package is installed"])("a 
 });
 
 test("a rollback killed during the state restore never puts the previous package back", () => {
-  const scope = join(root, "scope"), packageDir = join(scope, "opencodex"), container = join(scope, ".ocx-backup-1"), backup = join(container, "opencodex");
-  for (const [dir, version] of [[packageDir, "2.0.0"], [backup, "1.0.0"]] as const) {
-    mkdirSync(join(dir, "bin"), { recursive: true });
+  const scope = join(root, "scope"), packageDir = join(scope, "opencodex");
+  const tree = (dir: string, version: string) => {
+    for (const name of ["bin", "node_modules/zod"]) mkdirSync(join(dir, name), { recursive: true });
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "opencodex", version }));
-    writeFileSync(join(dir, "bin", "ocx.mjs"), "");
-  }
-  writeFileSync(join(container, ".ocx-swap.json"), JSON.stringify({ schema: 1, installed: "2.0.0" }));
-  const home = changedHome("rollback"), url = (file: string) => JSON.stringify(pathToFileURL(repoPath("src/update/" + file)).href);
-  const script = "import { rollbackUnhealthyUpdate } from " + url("update-rollback.mjs") + "; import { restoreState } from " + url("state-restore.mjs") + ";"
-    + "const result = rollbackUnhealthyUpdate({ ...(" + JSON.stringify({ packageDir, backup, previousVersion: "1.0.0" }) + "), mayReplacePackage: () => true,"
-    + "deps: { restoreState: () => restoreState(" + JSON.stringify(home) + ") } }); if (!result.ok) { console.error(JSON.stringify(result)); process.exit(3); }";
+    writeFileSync(join(dir, "bin/ocx.mjs"), "x".repeat(2048));
+    writeFileSync(join(dir, "node_modules/zod/package.json"), "{}");
+  };
+  tree(packageDir, "1.0.0");
+  const home = changedHome("rollback", undefined, false), before = published(home);
+  rmSync(join(home.home, "backups"), { recursive: true });
+  const active = openLauncherActivation({ home: home.home, packageDir, currentVersion: "1.0.0", targetVersion: "2.0.0", snapshotRequired: true });
+  const { attempt, from } = active.record;
+  try {
+    active.beforeSpawn();
+    tree(join(scope, "staged"), "2.0.0");
+    const snapshot = createStateSnapshot({ home: home.home, roots: home.roots, readerContract, attemptId: attempt, activationPending: true });
+    expect(active.swap({ stagedPackage: join(scope, "staged"), snapshot, beforeActivate: markStateSnapshotSwapped, mayReplacePackage: () => true }).ok).toBe(true);
+    active.probation();
+  } finally { active.release(); }
+  writeFileSync(join(home.home, "state-manifest.json"), JSON.stringify(manifest(3)));
+  writeFileSync(join(home.home, "config.json"), JSON.stringify({ note: "after", defaultProvider: "mine", providers: { mine: { adapter: "openai", baseUrl: "https://a.example", apiKey: "old" } }, apiKeys: [{ id: "old", key: "old" }] }));
+  rmSync(join(packageDir, "bin/ocx.mjs"));
+  // The new version is broken, so the next start rolls back.
+  const script = "import { runLauncherUpdateStartup } from " + JSON.stringify(pathToFileURL(repoPath("src/update/launcher-update-flow.mjs")).href) + ";"
+    + "const result = runLauncherUpdateStartup(" + JSON.stringify({ home: home.home, packageDir, roots: home.roots, argv: ["node", "ocx", "start"] }) + "); if (result.action !== 'startup') { console.error(JSON.stringify(result)); process.exit(3); }";
   const installed = () => JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8")).version;
-  const killed = runKilledAt(script, 8);
-  expect(killed.status, killed.stderr).not.toBe(0);
-  expect(killed.status, killed.stderr).not.toBe(3);
-  expect(installed()).toBe("2.0.0");
-  expect(existsSync(backup)).toBe(true);
-  expect(interruptedRestoreRefusal(["start"], home.home)).toContain("Nothing was started");
-  // Without the kill the same rollback finishes both steps.
+  let interrupted = 0;
+  for (let rename = 1; installed() === "2.0.0"; rename++) {
+    const run = runKilledAt(script, rename);
+    if (run.status === 0) break;
+    expect(run.status, run.stderr).not.toBe(3);
+    if (interruptedSnapshot(home.home) === null) continue;
+    interrupted++;
+    expect(installed()).toBe("2.0.0");
+    expect(existsSync(from.root)).toBe(true);
+    expect(interruptedRestoreRefusal(["start"], home.home)).toContain("Nothing was started");
+  }
+  expect(interrupted).toBeGreaterThan(2);
+  // Whatever the kills left, one more start finishes both steps.
   const finished = runKilledAt(script, 1_000);
   expect(finished.status, finished.stderr).toBe(0);
   expect(installed()).toBe("1.0.0");
+  expect(JSON.parse(published(home)["config.json"]!)).toMatchObject({ note: "before" });
+  expect(published(home)["child/state.json"]).toBe(before["child/state.json"]);
   expect(interruptedRestoreRefusal(["start"], home.home)).toBeNull();
-});
+}, 60_000);
 
 test.skipIf(process.platform === "win32")("a folder that a restore creates again is durable in its parent as well", () => {
   const home = changedHome("directories");
@@ -265,7 +290,7 @@ test.each([
   const home = changedHome("refused"), path = file(home), intact = readFileSync(path, "utf8");
   writeFileSync(path, "damaged");
   const before = published(home);
-  expect(restoreNpmState({ snapshot: { path: home.snapshotDir }, home: home.home, roots: home.roots })).toMatchObject({ ok: false });
+  expect(() => restoreState(home)).toThrow();
   expect(published(home)).toEqual(before);
   expect(JSON.parse(readFileSync(join(home.snapshotDir, "update-snapshot-fence.json"), "utf8"))).toMatchObject({ attemptId: "resume-0001", state: "failed" });
   expect(interruptedRestoreRefusal(["start"], home.home)).toContain(home.snapshotDir);
@@ -292,9 +317,9 @@ test.each([
   expect(interruptedRestoreRefusal(["start"], home.home)).toContain(home.snapshotDir);
 });
 
-/** A swap to a version whose tree broke, with the previous package in its backup. */
+/** A swap to a version whose tree broke, with the previous package in its backup. The updater unpacks a version before it names that folder. */
 function brokenSwap(home: Home) {
-  const scope = join(root, "broken"), packageDir = join(scope, "opencodex"), container = join(scope, ".ocx-backup-2026-12-28T00-00-00-000Z"), backup = join(container, "opencodex");
+  const scope = join(root, "broken"), packageDir = join(scope, "opencodex"), container = join(scope, ".ocx-backup-" + new Date(Date.now() + 60_000).toISOString().replace(/[:.]/g, "-")), backup = join(container, "opencodex");
   for (const [dir, version] of [[packageDir, "2.0.0"], [backup, "1.0.0"]] as const) {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "opencodex", version }));
@@ -327,14 +352,62 @@ test.each([
 ] as [string, (home: Home) => void][])("the startup repair puts the previous package back once %s", (_name, settle) => {
   const home = changedHome("home"), swap = brokenSwap(home);
   settle(home);
-  expect(bootRestoreProbe(swap.packageDir)).toEqual({ action: "restored", from: swap.backup });
+  expect(bootRestoreProbe(swap.packageDir)).toEqual({ action: "restored", from: swap.backup, replaced: expect.stringContaining(".ocx-failed-") });
   expect(swap.version()).toBe("1.0.0");
 });
 
 test("the startup repair still puts the previous package back when the new version changed nothing", () => {
   const home = changedHome("home", undefined, false), swap = brokenSwap(home);
-  expect(bootRestoreProbe(swap.packageDir)).toEqual({ action: "restored", from: swap.backup });
+  expect(bootRestoreProbe(swap.packageDir)).toEqual({ action: "restored", from: swap.backup, replaced: expect.stringContaining(".ocx-failed-") });
   expect(swap.version()).toBe("1.0.0");
+});
+
+/** An update by a version with state snapshots and without a journal, whose backup this version has adopted. */
+function adoptedSwap(home: Home) {
+  const scope = join(root, "lib/node_modules/@bitkyc08"), packageDir = join(scope, "opencodex");
+  const container = join(scope, ".ocx-backup-2026-12-27T00-00-00-000Z"), kept = join(scope, ".ocx-lkg-2.100.39");
+  for (const [dir, version] of [[packageDir, "2.100.40"], [join(container, "opencodex"), "2.100.39"]] as const) {
+    mkdirSync(join(dir, "bin"), { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@bitkyc08/opencodex", version }));
+    writeFileSync(join(dir, "bin/ocx.mjs"), "x".repeat(2048));
+  }
+  writeFileSync(join(container, ".ocx-swap.json"), JSON.stringify({ schema: 1, installed: "2.100.40", snapshot: home.snapshotDir }));
+  expect(registerLegacyBackup({ home: home.home, packageDir }).promoted).toBe(true);
+  const start = () => runLauncherUpdateStartup({ home: home.home, packageDir, roots: home.roots, argv: ["node", "ocx", "start"], updaterIsRunning: () => "free", warn: () => {} });
+  return { packageDir, kept, start, version: () => JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8")).version };
+}
+
+test("an adopted backup does not return over a state that only the new version reads", () => {
+  const home = changedHome("home"), swap = adoptedSwap(home), before = published(home);
+  rmSync(join(swap.packageDir, "bin/ocx.mjs"));
+  expect(swap.start()).toEqual({ action: "fenced", reason: "recovery-failed" });
+  expect(swap.version()).toBe("2.100.40");
+  expect(existsSync(swap.kept)).toBe(true);
+  expect(published(home)).toEqual(before);
+  // Settled by a person, as the startup repair without a journal accepts it too.
+  renameSync(home.snapshotDir, join(root, "moved"));
+  expect(swap.start()).toEqual({ action: "startup" });
+  expect(swap.version()).toBe("2.100.39");
+});
+
+test("an adopted backup returns when the new version changed nothing", () => {
+  const swap = adoptedSwap(changedHome("home", undefined, false));
+  rmSync(join(swap.packageDir, "bin/ocx.mjs"));
+  expect(swap.start()).toEqual({ action: "startup" });
+  expect(swap.version()).toBe("2.100.39");
+});
+
+test.each(["activating", "rolling_back"])("a missing package does not bring back an adopted backup over a newer state: %s", phase => {
+  const home = changedHome("home"), swap = adoptedSwap(home), path = join(home.home, "update/journal.json");
+  writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), phase }) + "\n", { mode: 0o600 });
+  rmSync(swap.packageDir, { recursive: true });
+  // The Windows wrapper gets no folder to put back either.
+  expect(existsSync(join(swap.packageDir, "../.ocx-restore"))).toBe(false);
+  expect(swap.start()).toEqual({ action: "fenced", reason: "recovery-failed" });
+  expect(existsSync(swap.packageDir)).toBe(false);
+  renameSync(home.snapshotDir, join(root, "moved"));
+  expect(swap.start()).toEqual({ action: "startup" });
+  expect(swap.version()).toBe("2.100.39");
 });
 
 test("a snapshot that was copied from another home is refused, and that is recorded", () => {
@@ -355,4 +428,130 @@ test("an unfinished snapshot has no restore state", () => {
   const home = changedHome("unfinished");
   writeFileSync(join(home.snapshotDir, "update-snapshot-fence.json"), JSON.stringify({ schema: 1, attemptId: "resume-0001", state: "creating" }));
   expect(() => inspectStateRestore(home.snapshotDir)).toThrow();
+  expect(interruptedSnapshot(home.home)).toBeNull();
+});
+
+test("discovery skips unfinished creation and returns a single interrupted restore until it finishes", () => {
+  expect(interruptedSnapshot(root)).toBeNull();
+  const attempt = changedHome("discover");
+  const backups = join(attempt.home, "backups");
+  for (const state of ["creating", "incomplete"]) {
+    const dir = join(backups, "update-" + state);
+    mkdirSync(dir);
+    writeFileSync(join(dir, "update-snapshot-fence.json"), JSON.stringify({ schema: 1, attemptId: state, state }));
+  }
+  expect(interruptedSnapshot(attempt.home)).toBeNull();
+  expect(restoreKilledAt(attempt, 8).status).not.toBe(0);
+  expect(interruptedSnapshot(attempt.home)).toBe("backups/update-resume-0001");
+  expect(restoreState(attempt).ok).toBe(true);
+  expect(interruptedSnapshot(attempt.home)).toBeNull();
+});
+
+test("discovery refuses two interrupted restores instead of guessing their order", () => {
+  const { home, roots, snapshotDir } = changedHome("ambiguous");
+  const interrupt = (path: string, attemptId: string) => writeFileSync(join(path, "update-snapshot-fence.json"),
+    JSON.stringify({ schema: 1, attemptId, state: "failed" }));
+  interrupt(snapshotDir, "resume-0001");
+  expect(interruptedSnapshot(home)).toBe("backups/update-resume-0001");
+  const second = createStateSnapshot({ home, roots, readerContract, attemptId: "resume-0002" });
+  interrupt(second.path, second.attemptId);
+  expect(() => interruptedSnapshot(home)).toThrow(/multiple interrupted/i);
+});
+
+test.each(["update-snapshot-manifest.json", "update-snapshot-complete.json", "update-snapshot-fence.json", "files/opencodex-home/config.json"])(
+  "discovery refuses an interrupted restore missing %s", file => {
+    const { home, snapshotDir } = changedHome("damaged");
+    writeFileSync(join(snapshotDir, "update-snapshot-fence.json"), JSON.stringify({ schema: 1, attemptId: "resume-0001", state: "in-progress" }));
+    expect(interruptedSnapshot(home)).toBe("backups/update-resume-0001");
+    rmSync(join(snapshotDir, file));
+    expect(() => interruptedSnapshot(home)).toThrow();
+  });
+
+test("discovery rejects a creation fence that contradicts an interrupted restore receipt", () => {
+  const { home, snapshotDir } = changedHome("contradiction");
+  const attemptId = "resume-0001";
+  writeFileSync(join(snapshotDir, "update-snapshot-fence.json"), JSON.stringify({ schema: 1, attemptId, state: "creating" }));
+  writeFileSync(join(snapshotDir, "update-snapshot-receipt.json"), JSON.stringify({ schema: 1, attemptId, state: "failed" }));
+  expect(() => interruptedSnapshot(home)).toThrow(/receipt/);
+});
+
+/** The real launcher in an npm layout, with a Bun that only leaves a mark and optionally a configured Desktop CLI. */
+function installedLauncher(state: Home, desktop = false) {
+  const packageDir = join(root, "lib/node_modules/@bitkyc08/opencodex"), called = join(root, "bun-called"), bun = join(root, "bun");
+  mkdirSync(join(packageDir, "bin"), { recursive: true });
+  cpSync(repoPath("bin/ocx.mjs"), join(packageDir, "bin/ocx.mjs"));
+  linkUpdateSource(packageDir);
+  writeFileSync(join(packageDir, "package.json"), JSON.stringify({ name: "@bitkyc08/opencodex", version: "2.0.0", type: "module" }));
+  writeFileSync(bun, "#!/bin/sh\necho called >> '" + called + "'\nexit 1\n", { mode: 0o755 });
+  // The launcher takes a small file for the placeholder that npm leaves without install scripts.
+  truncateSync(bun, 2 * 1024 * 1024);
+  const target = join(root, "desktop-cli"), ran = join(root, "desktop-ran");
+  if (desktop) {
+    // The first argument is the launch proof.
+    writeFileSync(target, "#!/bin/sh\necho \"$2\" >> '" + ran + "'\n", { mode: 0o755 });
+    const records = join(state.roots["user-home"], ".opencodex-desktop");
+    mkdirSync(records, { mode: 0o700 });
+    const kind = process.platform === "darwin" ? "macos-app" : "linux-deb";
+    writeFileSync(join(records, "cli.json"), JSON.stringify({ version: 1, enabled: true, bundle: { platform: process.platform, kind, cliExecutable: target } }), { mode: 0o600 });
+  }
+  const run = (command: string[]) => spawnSync("node", [join(packageDir, "bin/ocx.mjs"), ...command], { cwd: root, encoding: "utf8", timeout: 60_000,
+    env: { ...process.env, HOME: state.roots["user-home"], OPENCODEX_HOME: state.home, CODEX_HOME: state.roots["codex-home"], OPENCODEX_BUN_PATH: bun,
+      OCX_TEST_HOME_GUARD: "1", OCX_NO_DESKTOP_HANDOFF: desktop ? "0" : "1", OCX_REAL_HOME: process.env.OCX_REAL_HOME ?? homedir(), PATH: root + ":" + (process.env.PATH ?? "") } });
+  return { run, called, ran };
+}
+
+test.skipIf(process.platform === "win32").each([
+  [["update", "--plan", "--json", "--version", "2.1.0"]], [["update", "--yes", "--json", "--version", "2.1.0"]], [["update"]], [["system", "codex-cli-update", "status"]],
+])("the installed launcher does not run %j on half-restored files", command => {
+  const state = changedHome("home");
+  expect(restoreKilledAt(state, 3).status).not.toBe(0);
+  const interrupted = interruptedSnapshot(state.home), before = published(state);
+  expect(interrupted).not.toBeNull();
+  const { run: launch, called } = installedLauncher(state), run = () => launch(command);
+  const plan = command.includes("--plan");
+  // With a proxy running, the restore cannot be finished either.
+  writeFileSync(join(state.home, "ocx.pid"), "1");
+  const refused = run();
+  expect(refused.status, refused.stderr).toBe(plan ? 0 : 10);
+  if (command.includes("--json")) expect(JSON.parse(refused.stdout)).toMatchObject(plan ? { canApply: false, reason: "plan-unavailable" } : { applied: false, error: "plan-unavailable" });
+  else expect(refused.stderr).toContain(command[0] === "update" ? "state-restore-pending" : "has to finish first");
+  expect(existsSync(called)).toBe(false);
+  expect(published(state)).toEqual(before);
+  expect(interruptedSnapshot(state.home)).toBe(interrupted);
+  if (command.length === 1) return;
+  rmSync(join(state.home, "ocx.pid"));
+  run();
+  // A plan and the Codex CLI update commands leave the restore to the next command that may change the home.
+  const passive = plan || command[0] === "system";
+  expect(interruptedSnapshot(state.home)).toBe(passive ? interrupted : null);
+  expect(existsSync(called)).toBe(!passive);
+});
+
+test.skipIf(process.platform === "win32")("a command that the Desktop CLI takes over also waits for the interrupted restore", () => {
+  const state = changedHome("home");
+  chmodSync(state.roots["user-home"], 0o700);
+  expect(restoreKilledAt(state, 3).status).not.toBe(0);
+  const interrupted = interruptedSnapshot(state.home), before = published(state);
+  const { run, ran, called } = installedLauncher(state, true);
+  const pid = join(state.home, "ocx.pid");
+  writeFileSync(pid, "1");
+  for (const command of [["account", "list"], ["start"]]) {
+    const refused = run(command);
+    expect(refused.status, refused.stderr).toBe(10);
+    expect(refused.stderr).toContain("state-restore-pending");
+  }
+  expect(existsSync(ran)).toBe(false);
+  expect(published(state)).toEqual(before);
+  // Stopping the proxy is what lets the restore finish, the version needs no home, and the status explains what is wrong.
+  for (const command of [["stop"], ["--version"]]) expect(run(command).status).toBe(0);
+  const status = run(["status"]);
+  expect(status.status, status.stderr).toBe(0);
+  expect(status.stderr).toContain("may mix settings");
+  expect(readFileSync(ran, "utf8")).toBe("stop\n--version\nstatus\n");
+  expect(interruptedSnapshot(state.home)).toBe(interrupted);
+  rmSync(pid);
+  expect(run(["account", "list"]).status).toBe(0);
+  expect(readFileSync(ran, "utf8")).toBe("stop\n--version\nstatus\naccount\n");
+  expect(interruptedSnapshot(state.home)).toBeNull();
+  expect(existsSync(called)).toBe(false);
 });

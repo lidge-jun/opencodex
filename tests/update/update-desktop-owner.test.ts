@@ -9,6 +9,7 @@
  * a fix ships on one side only.
  */
 import { describe, expect, test } from "bun:test";
+import { launcherServiceFunction, launcherServiceSource } from "../helpers/launcher-service-source";
 import { updateSourceFunction } from "../helpers/update-source-body";
 import { readFileSync } from "node:fs";
 import { repoPath } from "../helpers/repo-root";
@@ -188,7 +189,7 @@ describe("both updaters consult the shared rule", () => {
   });
 
   test("neither updater reimplements the decision", () => {
-    for (const source of [bunPath, launcher]) {
+    for (const source of [bunPath, launcher, launcherServiceSource]) {
       expect(source).toContain("planUpdateRuntimeHandling({");
       expect(source).not.toMatch(/owner\s*!==\s*"cli"/);
     }
@@ -204,6 +205,7 @@ describe("both updaters consult the shared rule", () => {
     expect(launcher).toContain("selectAuthoritativeServiceState(");
     expect(launcher).toContain("serviceStateFilesFor(");
     expect(launcher).not.toContain("parsed.ownership");
+    expect(launcherServiceSource).not.toContain("parsed.ownership");
     const reader = launcher.slice(launcher.indexOf("const readOwnership = () =>"), launcher.indexOf("const ownershipIdentity ="));
     expect(reader).not.toContain("consentGeneration");
     // The authoritative reader delegates to the same module rather than keeping a twin.
@@ -235,7 +237,6 @@ describe("an unreadable record is not an unowned runtime", () => {
 
 describe("every updater re-reads ownership before it starts a proxy directly", () => {
   const bunPath = readFileSync(repoPath("src", "update", "index.ts"), "utf8");
-  const launcher = readFileSync(repoPath("bin", "ocx.mjs"), "utf8");
   const worker = readFileSync(repoPath("src", "update", "job.ts"), "utf8");
 
   /**
@@ -244,7 +245,7 @@ describe("every updater re-reads ownership before it starts a proxy directly", (
    * that refusal as a generic failure and start an npm proxy beside the app's sidecar.
    */
   test("the two package updaters re-resolve before the direct-start fallback", () => {
-    for (const source of [bunPath, launcher]) {
+    for (const source of [bunPath, launcherServiceSource]) {
       const fallbackAt = source.indexOf("starting the proxy directly instead");
       expect(fallbackAt).toBeGreaterThan(-1);
       const recheckAt = source.lastIndexOf("planUpdateRuntimeHandling({", fallbackAt);
@@ -397,10 +398,8 @@ test("Bun newly uncertain home refuses before stop and package replacement", asy
 describe("Node service refresh mutation boundaries", () => {
   // The same function handles normal restoration and stopped-runtime failure recovery.
   const source = readFileSync(repoPath("bin/ocx.mjs"), "utf8");
-  const start = source.indexOf("  function refreshBackgroundServiceOrStartDirect() {");
-  const end = source.indexOf("  let updateLease =", start);
   const run = updateSourceFunction("deps", `with (deps) {
-    ${source.slice(start, end)}
+    ${launcherServiceFunction("refreshBackgroundServiceOrStartDirect")}
     return refreshBackgroundServiceOrStartDirect();
   }`);
   type ManagerOutcome = "supervised" | "failed" | "unsettled" | "vetoed" | "refused";
@@ -519,7 +518,7 @@ describe("Node service refresh mutation boundaries", () => {
 
 test("Bun and Node replacement, recovery and refresh plans all receive fresh latch verdicts", () => {
   for (const file of ["src/update/index.ts", "bin/ocx.mjs"]) {
-    const source = readFileSync(repoPath(file), "utf8");
+    const source = readFileSync(repoPath(file), "utf8") + (file === "bin/ocx.mjs" ? launcherServiceSource : "");
     expect(source.match(/createSupervisionLatch\(\)/g)).toHaveLength(1);
     for (const call of source.matchAll(/plan(?:UpdateRuntimeHandling|StoppedRuntimeRecovery)\(\{([\s\S]*?)\}\)/g)) {
       expect(call[1]).toMatch(/\bsupervision\b/);

@@ -365,6 +365,93 @@
       "replacedBy": "update runner > final L3: a succeeded update records the version the Child reports, else none"
     },
     {
+      "name": "the previous version outlives an unproven update > a proxy started from the new tree > removes the backup only after consecutive healthy answers",
+      "reason": "renamed in U-07a: confirmation commits the activation journal and no longer deletes the previous package",
+      "replacedBy": "the previous version outlives an unproven update > a proxy started from the new tree > commits the activation only after consecutive healthy answers"
+    },
+    {
+      "name": "the previous version outlives an unproven update > a proxy started from the new tree > a removal that fails keeps the backup whole, and one that stops halfway cannot be restored",
+      "reason": "renamed in U-07a: confirmation commits the activation journal and no longer deletes the previous package",
+      "replacedBy": "the previous version outlives an unproven update > a proxy started from the new tree > a busy activation lock delays confirmation and leaves the backup whole"
+    },
+    {
+      "name": "U-06 Node state snapshots > keeps the snapshot while %s",
+      "count": 6,
+      "reason": "U-07a deleted the rule that judged a snapshot by the runtime after an update. The journal outcome decides, see the settlement cases in the same file"
+    },
+    {
+      "name": "the rollback of %s",
+      "count": 2,
+      "reason": "U-07a moved the npm rollback into the activation journal, which restores the state itself. See 'a rollback of an attempt that has a state snapshot' and 'an updater killed at %s leaves its state snapshot %s' in tests/update/npm-activation.test.ts"
+    },
+    {
+      "name": "U-06 transactional snapshot hook > a package that cannot move after the state restore keeps the new version, which reads that state",
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "a rollback that may not or cannot happen > keeps both packages when %s"
+    },
+    {
+      "name": "U-06 transactional snapshot hook > a rollback restores the state while the new version is still installed, and then moves the package",
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "U-06 transactional snapshot hook > a new package that fails its check after the swap was live: the state goes back first, and the snapshot stays"
+    },
+    {
+      "name": "U-06 transactional snapshot hook > a state restore that %s leaves both packages where they are",
+      "count": 2,
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "U-06 transactional snapshot hook > after a failed check no package moves when %s"
+    },
+    {
+      "name": "U-06 transactional snapshot hook > the swap is recorded while neither version is live, and a failed record puts the previous one back",
+      "reason": "U-07a records the swap before the first rename, so nothing has to be put back. Covered by the case in replacedBy",
+      "replacedBy": "U-06 transactional snapshot hook > the swap is recorded before anything moves, and a failed record leaves the previous version"
+    },
+    {
+      "name": "the previous version outlives an unproven update > a record that cannot be written moves no folder",
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "ENOSPC persisting the pre-move transition causes zero package moves"
+    },
+    {
+      "name": "the previous version outlives an unproven update > disk use stays bounded, and the version before every unproven update survives",
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "updates that nothing started keep the last version that served, and the first proxy that serves commits"
+    },
+    {
+      "name": "the previous version outlives an unproven update > rolling back a version that did not start > keeps both trees when %s",
+      "count": 4,
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "a rollback that may not or cannot happen > keeps both packages when %s"
+    },
+    {
+      "name": "the previous version outlives an unproven update > rolling back a version that did not start > leaves a version that was installed by hand between the two renames, without a restore command",
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "LKG and rollback policy > cancels an external manual install and leaves it untouched"
+    },
+    {
+      "name": "the previous version outlives an unproven update > rolling back a version that did not start > never replaces a version that was installed by hand while the start was awaited",
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "external package replacement during probation cancels the activation without renaming it"
+    },
+    {
+      "name": "the previous version outlives an unproven update > rolling back a version that did not start > never trades the new tree for a backup that another proxy is removing",
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "a rollback that may not or cannot happen > keeps both packages when %s"
+    },
+    {
+      "name": "the previous version outlives an unproven update > rolling back a version that did not start > records the way back when both renames fail",
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "a rollback that may not or cannot happen > records the way back when neither package goes into the live path"
+    },
+    {
+      "name": "the previous version outlives an unproven update > rolling back a version that did not start > reports a double fault even when its marker cannot be written",
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "a rollback that may not or cannot happen > says so even when that record cannot be written"
+    },
+    {
+      "name": "the previous version outlives an unproven update > rolling back a version that did not start > restores the previous tree and leaves nothing behind",
+      "reason": "U-07a deleted rollbackUnhealthyUpdate and the swap without a journal. Covered by the case in replacedBy",
+      "replacedBy": "status preserves the LKG and a failed probation parks only the rejected version"
+    },
+    {
       "name": "writer > maxEntries bounds the file",
       "reason": "the entry cap is gone: the Home downgrade guard may need any linked Child's entry; 'writer > every linked Child keeps its entry, and a write past the size limit is refused' covers the bound that is left"
     },

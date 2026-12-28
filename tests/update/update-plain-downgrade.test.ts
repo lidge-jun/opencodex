@@ -180,6 +180,10 @@ test.skipIf(process.platform !== "linux").each(["npm", "pnpm"] as const)("%s dow
     expect(result.status, result.output).toBe(0);
     expect(result.version).toBe("2.100.38");
     expect(result.service).toEqual([["ocx", "stop", "--json"], ["ocx", "service", "repair"], ["ocx", "status", "--json"]]);
+    // The refreshed service does not answer yet, so npm keeps the previous version until the proxy confirms.
+    const journal = JSON.parse(readFileSync(join(box.home, "update/journal.json"), "utf8"));
+    expect(journal.phase).toBe(installer === "npm" ? "probation" : "committed");
+    if (installer === "npm") expect(existsSync(join(journal.from.root, "package.json"))).toBe(true);
   } finally { box.remove(); }
 }, 90_000);
 

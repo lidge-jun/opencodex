@@ -220,10 +220,12 @@ These steps need no working `ocx` command:
    - **In every other case**, also if you cannot look into the folder, stop here. Keep everything stopped, keep all
      folders as they are, and [ask for help](https://github.com/lidge-jun/opencodex/issues/new/choose). Say which files are in the snapshot folder and what `error`
      in `update-snapshot-fence.json` says. Do not attach any of the files.
-4. Install the newer version again with npm, because the installed package may be incomplete. To find its number, look at
+4. Install the newer version again with npm, because the installed package may be incomplete. To find its number, open
+   `update/journal.json` in your OpenCodex home. If `snapshot` in it names your snapshot folder `update-<id>`, the number
+   is `version` under `to`. Older updaters did not write that file. In that case look at
    the `.ocx-backup-<timestamp>` folders ([where they are](#leftover-folders)). Use only the one whose `.ocx-swap.json`
    names your snapshot folder `update-<id>` under `snapshot`, because another OpenCodex home can have one as well. The
-   number is `installed` in that file. If no folder names your snapshot, ask for help instead of guessing:
+   number is `installed` in that file. If nothing names your snapshot, ask for help instead of guessing:
 
    ```bash
    npm install -g --allow-scripts=bun @bitkyc08/opencodex@<version>
@@ -254,13 +256,21 @@ They sit next to the package in npm's global folder, usually
 |---|---|---|
 | `.opencodex-<random>` | npm itself, while replacing the package during a direct `npm install -g` | Delete it once no OpenCodex process runs from it |
 | `.ocx-staging-<timestamp>` | the OpenCodex updater's staging install | A marked stage older than half an hour is reported but left in place; delete it by hand once no OpenCodex process runs from it. A stage without an `.ocx-update-owner.json` marker has an unverified origin — an interrupted update can leave one, but so can anything else that chose the prefix — so confirm it belongs to OpenCodex before deleting it |
-| `.ocx-backup-<timestamp>` | the updater's copy of the previous version | Leave it; it is removed automatically after the new version starts healthy, and restored if it does not. If your settings could not be put back, it stays until you have [settled them](#if-an-update-could-not-put-your-settings-back). At most two are kept |
+| `.ocx-backup-<timestamp>` | the copy of the previous version that an older updater made | Leave it; it is removed automatically after a new version starts healthy, and restored if it does not. If your settings could not be put back, it stays until you have [settled them](#if-an-update-could-not-put-your-settings-back). At most two are kept |
+| `.ocx-lkg-<version>` | the updater's copy of the last working version | Leave it. The next successful update replaces it |
+| `.ocx-failed-<id>` | a new version that did not start and was rolled back | You can delete it. The next successful update removes it |
+| `.ocx-removing-<id>` | an old version that is being deleted | Leave it. If it stays, the next successful update removes it |
 
 When `ocx update` cannot start the new version, it puts the previous one back, restarts it and exits
 with code 1. If it cannot show that the new version is stopped, or that it may still change the
 installation, it leaves the new version in place and prints the path of the kept backup. In that case
 run `ocx status` first, then retry the update or reinstall as described above. A different
 version that you install by hand afterwards is never replaced by a kept backup when an `ocx` command starts.
+
+If the computer or the updater stops in the short moment between moving the old version out and the new one
+in, the shell reports that `ocx` is not found. Install the package again with the npm command above. OpenCodex keeps
+that installation. If this happens during the update, your configuration is not affected. If it happens while a failed
+update is being undone, your settings are already the ones from before the update.
 
 None of the folders in this table blocks the next update by pathname. An unfinished restore in `backups/update-<id>` in the
 OpenCodex home does block it, see [If an update could not put your settings back](#if-an-update-could-not-put-your-settings-back).

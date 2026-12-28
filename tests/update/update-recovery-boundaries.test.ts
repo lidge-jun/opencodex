@@ -1,3 +1,7 @@
+import { openLauncherActivation } from "../../src/update/launcher-update-flow.mjs";
+import { noSwap } from "../helpers/journaled-npm-update";
+import { launcherServiceFunction, launcherServiceSource } from "../helpers/launcher-service-source";
+import { launcherServiceBody } from "../helpers/update-guarded-io.mjs";
 import { updateSourceFunction } from "../helpers/update-source-body";
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -64,7 +68,7 @@ for (const platform of ["win32", "linux"] as const) {
           expect(command.args).toContain("--update-package-only");
           expect(command.args).toContain("--update-worker-home");
         }
-        const body = section(node, "async function runPackageManagerSelfUpdate(manager, child) {", "function bunBinDir(")
+        const body = launcherServiceBody(launcherServiceSource) + section(node, "async function runPackageManagerSelfUpdate(manager, child) {", "function bunBinDir(")
           .replaceAll("import.meta.url", JSON.stringify(new URL("../../bin/ocx.mjs", import.meta.url).href));
         const stage = (args: string[]) => {
           tree(join(args[args.indexOf("--prefix") + 1]!, "node_modules", "@bitkyc08", "opencodex"), "2.0.0");
@@ -76,7 +80,7 @@ for (const platform of ["win32", "linux"] as const) {
         await execute(body + 'return runPackageManagerSelfUpdate("npm");', {
           process: { argv: packageOnly ? [process.execPath, ...command.args] : [process.execPath, launcher, "update"], env: {}, execPath: process.execPath, platform, once: () => {},
             exit: (code: number) => { exits.push(code); throw code; } },
-          createLegacyUpdateSession,
+          createLegacyUpdateSession, openLauncherActivation,
           console: { log: (line: string) => logs.push(line), warn: (line: string) => logs.push(line), error: (line: string) => logs.push(line) },
           PKG: "@bitkyc08/opencodex", here: join(live, "bin"), dirname, join, resolve, fileURLToPath,
           currentPackageVersion: () => "1.0.0", updateTag: () => "latest",
@@ -133,7 +137,7 @@ for (const outcome of ["false", "throw", "promise"] as const) test(`async transa
   const temp = createTempHome("ocx-swap-refusal-");
   try {
     const live = temp.path("scope", "opencodex"); tree(live, "1.0.0");
-    const result = await transactionalNpmUpdateAsync({ packageDir: live, stateHome: live + "-home", pkgName: "@fixture/opencodex", tag: "latest",
+    const result = await transactionalNpmUpdateAsync({ activation: noSwap, packageDir: live, stateHome: live + "-home", pkgName: "@fixture/opencodex", tag: "latest",
       mayReplacePackage: (() => {
         if (outcome === "throw") throw new Error("private authority detail");
         return outcome === "promise" ? Promise.resolve(true) : false;
@@ -208,12 +212,12 @@ for (const caller of callers) for (const outcome of ["vetoed", "refused", true] 
     let code: string;
     if (isNode) {
       code = section(node, "  const ownershipIdentity =", "  const supervisionLatch =")
-        + section(node, "  function startProxyDirectly()", "  // #7043:");
+        + launcherServiceFunction("startProxyDirectly");
       if (caller === "Node foreground") {
         const from = node.indexOf("    } else if (postInstallPlan.mayStopRuntime");
         const end = node.indexOf("    guardedExit(homePolicy.authorizeMutation, \"publish\", 0);", from) + "    guardedExit(homePolicy.authorizeMutation, \"publish\", 0);".length;
         code += "if (false) {" + node.slice(from, end);
-      } else code += section(node, "  function refreshBackgroundServiceOrStartDirect()", "  let updateLease =")
+      } else code += launcherServiceFunction("refreshBackgroundServiceOrStartDirect")
         + 'const result = refreshBackgroundServiceOrStartDirect(); return result === undefined ? 0 : 1;';
     } else {
       code = section(bun, "  const sameOwner =", "  // #7043:");
@@ -760,7 +764,7 @@ for (const lane of ["Bun entry", "Bun before repair", "Bun before manager", "Nod
         return { ownership: { owner: "desktop", installId: "other" }, ownershipUnknown: false };
       };
       const code = isNode
-        ? section(node, "  function refreshBackgroundServiceOrStartDirect()", "  let updateLease =")
+        ? launcherServiceFunction("refreshBackgroundServiceOrStartDirect")
           + "return refreshBackgroundServiceOrStartDirect();"
         : section(bun, "    if (postInstallPlan.mayRestoreService) {", "    } else if (postInstallPlan.mayStopRuntime) {") + "}";
       const result = await execute(code, {
@@ -797,7 +801,7 @@ for (const lane of ["Bun", "Node"] as const) test(`production ${lane} final owne
     };
     const code = lane === "Bun"
       ? section(bun, "            const fallbackOwnership =", "            console.warn(\n              serviceRefreshed")
-      : section(node, "        const supervision = observeSupervision();\n        const nowOwned =", "        // #7043: the manager first.");
+      : section(launcherServiceSource, "        const supervision = observeSupervision();\n        const nowOwned =", "        // #7043: the manager first.");
     const result = await execute(code + 'return "continued";', {
       homePolicy, readOwnership: ownership, resolvedRuntimeOwnership: async () => { await Promise.resolve(); return ownership(); },
       observeSupervision: () => false, planUpdateRuntimeHandling, console: { warn: (line: string) => warnings.push(line) },

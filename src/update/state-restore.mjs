@@ -7,7 +7,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { trustedWindowsSystemDirectory } from "../service/desktop-supervision.mjs";
@@ -1133,4 +1133,49 @@ export function restoreState(options) {
     recordFailure(error);
     return { ok: false, attemptId: manifest.attemptId, changed, error: receipt.error, relativePath: `backups/update-${manifest.attemptId}` };
   }
+}
+
+/** Without a journal binding there must be exactly one possible restore to resume. */
+export function interruptedSnapshot(home) {
+  if (typeof home !== "string" || !isAbsolute(home)) fail("restore home must be absolute");
+  const root = canonicalRoot(home);
+  const backups = join(root, "backups");
+  let entries;
+  try {
+    if (lstatSync(backups).isSymbolicLink()) fail("snapshot backups directory is a symbolic link");
+    entries = readdirSync(backups, { withFileTypes: true });
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  }
+  let found = null;
+  for (const entry of entries) {
+    if (!entry.name.startsWith("update-")) continue;
+    if (entry.isSymbolicLink()) fail("snapshot directory is a symbolic link");
+    if (!entry.isDirectory()) continue;
+    const relative = `backups/${entry.name}`;
+    const dir = snapshotPath(root, relative);
+    const file = readRegular(join(dir, SNAPSHOT_FENCE_FILENAME));
+    if (!file) {
+      // A crash before the first fence can leave an empty directory or just its temporary file.
+      if (readdirSync(dir).every(name => name.startsWith(SNAPSHOT_FENCE_FILENAME + ".tmp-"))) continue;
+      fail("snapshot fence is missing");
+    }
+    const fence = JSON.parse(file.bytes);
+    if (fence?.schema !== 1 || !SAFE_ID.test(fence.attemptId) || entry.name !== `update-${fence.attemptId}`) fail("invalid snapshot fence");
+    const receiptFile = readRegular(join(dir, SNAPSHOT_RECEIPT_FILENAME));
+    if (receiptFile) {
+      const receipt = JSON.parse(receiptFile.bytes);
+      if (receipt?.schema !== 1 || receipt.attemptId !== fence.attemptId || ["creating", "incomplete"].includes(fence.state)
+        || (fence.state === "complete" && receipt.state !== "complete")) fail("snapshot receipt conflicts with fence");
+    }
+    if (["creating", "incomplete", "complete"].includes(fence.state)) continue;
+    if (!["failed", "in-progress"].includes(fence.state)) fail("unknown snapshot fence state");
+    if (found) fail("multiple interrupted state restores");
+    const manifest = readSnapshotManifest(dir);
+    if (resolve(manifest.home) !== root) fail("snapshot belongs to another OpenCodex home");
+    for (const item of manifest.entries) sourceEntry(dir, item);
+    found = relative;
+  }
+  return found;
 }

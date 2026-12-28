@@ -9,7 +9,9 @@ import { commandNames } from "../../src/cli/registry";
 import { parseCliHead } from "../../src/cli/root";
 import { createStateSnapshot, markStateSnapshotSwapped, readSnapshotManifest } from "../../src/update/state-snapshot.mjs";
 import { restoreState } from "../../src/update/state-restore.mjs";
-import { interruptedRestoreRefusal, restoreNpmState, retireNpmStateSnapshotIfHealthy, startAuthorizer } from "../../src/update/npm-state-snapshot.mjs";
+import {
+  createNpmStateSnapshotIfAllowed, interruptedRestoreRefusal, interruptedSnapshot, settleActivationSnapshot, startAuthorizer,
+} from "../../src/update/npm-state-snapshot.mjs";
 import { RESTORABLE_STATE_STORES } from "../../src/update/state-snapshot-registry.mjs";
 import { repoPath } from "../helpers/repo-root";
 import { PRE_CONTRACT_HOME, PRE_CONTRACT_READS } from "../../src/update/pre-contract-stores.mjs";
@@ -84,11 +86,13 @@ describe("U-06 Node state snapshots", () => {
     expect(() => createStateSnapshot({ home, roots: roots(), readerContract: contract, attemptId: "attempt-0001" })).toThrow();
   });
 
+  const commit = ({ attemptId }: { attemptId: string }) => settleActivationSnapshot({ home, attempt: attemptId, outcome: "committed" });
+
   test("retires cold successful snapshots and bounds the retained attempts", () => {
     seed();
     for (let index = 0; index < 4; index += 1) {
       const snapshot = createStateSnapshot({ home, roots: roots(), readerContract: contract, attemptId: `cold-${String(index).padStart(4, "0")}` });
-      retireNpmStateSnapshotIfHealthy(snapshot, { mayRestoreService: false, mayStopRuntime: true, stopAttempted: false, runtimeLiveness: "dead" });
+      commit(snapshot);
     }
     expect(readdirSync(join(home, "backups"))).toEqual(["update-cold-0003"]);
   });
@@ -98,32 +102,85 @@ describe("U-06 Node state snapshots", () => {
     if (swapped) markStateSnapshotSwapped(snapshot);
     return snapshot;
   };
-  const cold = { mayRestoreService: false, mayStopRuntime: true, stopAttempted: false, runtimeLiveness: "dead" };
   const kept = () => readdirSync(join(home, "backups")).sort();
 
-  test.each([
-    ["a recovery is pending", { ...cold }, true],
-    ["the restarted proxy does not answer", { ...cold, stopAttempted: true }, false],
-    ["the liveness of the restarted proxy is unknown", { ...cold, stopAttempted: true, runtimeLiveness: "unknown" }, false],
-    ["a managed service does not run, even without a stop", { ...cold, mayRestoreService: true }, false],
-    ["a pending recovery meets a live proxy", { ...cold, stopAttempted: true, runtimeLiveness: "live" }, true],
-    ["another owner holds the runtime", { ...cold, mayStopRuntime: false, runtimeLiveness: "live" }, false],
-  ])("keeps the snapshot while %s", (_name, outcome, recoveryPending) => {
-    seed();
-    const snapshot = Object.assign(take("needed-0001"), { recoveryPending });
-    retireNpmStateSnapshotIfHealthy(snapshot, outcome);
-    for (const id of ["later-0001", "later-0002", "later-0003"]) retireNpmStateSnapshotIfHealthy(take(id), cold);
-    expect(kept()).toEqual(["update-later-0003", "update-needed-0001"]);
-    expect(readSnapshotManifest(snapshot.path).attemptId).toBe("needed-0001");
+  const activate = (attemptId: string) => createNpmStateSnapshotIfAllowed({
+    home, roots: roots(), packageDir: root, attemptId,
+    homePolicy: { packageOnly: false, initial: { kind: "absent" }, authorizeMutation: (kind: string) => kind === "package" },
+  })!;
+
+  test("journal snapshots survive legacy retirement and creation until a terminal outcome", () => {
+    const attempt = "dbdf2366-37f3-41b6-89ef-66672822c102";
+    const pending = activate(attempt);
+    expect(pending.relativePath).toBe(`backups/update-${attempt}`);
+    expect(readSnapshotManifest(pending.path).attemptId).toBe(attempt);
+    commit(take("legacy-0001"));
+    expect(existsSync(pending.path)).toBe(true);
+    settleActivationSnapshot({ home, attempt, outcome: "cancelled" });
+    commit(take("legacy-0002"));
+    expect(kept()).toEqual(["update-legacy-0002"]);
+  });
+
+  test("a cancelled attempt whose swap may have begun keeps its snapshot until the next update takes one", () => {
+    settleActivationSnapshot({ home, attempt: take("cancel-0001").attemptId, outcome: "cancelled" });
+    expect(kept()).toEqual(["update-cancel-0001"]);
+    take("commit-0001");
+    expect(kept()).toEqual(["update-commit-0001"]);
+  });
+
+  test("only a newer rollback or commit supersedes a rolled back snapshot, even with reversed clocks", () => {
+    const first = take("rollback-0001");
+    settleActivationSnapshot({ home, attempt: first.attemptId, outcome: "rolled_back" });
+    utimesSync(first.path, new Date(4e12), new Date(4e12));
+    const cancelled = take("cancel-0001", false);
+    settleActivationSnapshot({ home, attempt: cancelled.attemptId, outcome: "cancelled" });
+    const second = take("rollback-0002");
+    expect(existsSync(first.path)).toBe(true);
+    settleActivationSnapshot({ home, attempt: second.attemptId, outcome: "rolled_back" });
+    expect(existsSync(first.path)).toBe(false);
+    const committed = take("commit-0001");
+    expect(existsSync(second.path)).toBe(true);
+    settleActivationSnapshot({ home, attempt: committed.attemptId, outcome: "committed" });
+    expect(kept()).toEqual(["update-commit-0001"]);
+  });
+
+  test("recovery required before or after swap survives later rollbacks and commits", () => {
+    for (const [id, swapped] of [["recover-0001", false], ["recover-0002", true]] as const) {
+      const snapshot = take(id, swapped);
+      settleActivationSnapshot({ home, attempt: id, outcome: "recovery_required" });
+      expect(() => settleActivationSnapshot({ home, attempt: id, outcome: "committed" })).toThrow();
+    }
+    for (const outcome of ["rolled_back", "committed"] as const) {
+      const snapshot = take(outcome);
+      settleActivationSnapshot({ home, attempt: snapshot.attemptId, outcome });
+    }
+    expect(kept()).toEqual(["update-committed", "update-recover-0001", "update-recover-0002"]);
+  });
+
+  test("recovery required during snapshot creation protects the unfinished attempt", () => {
+    const attempt = "recover-early";
+    const dir = join(home, "backups", "update-" + attempt);
+    write(join(dir, "update-snapshot-fence.json"), { schema: 1, attemptId: attempt, state: "incomplete" });
+    settleActivationSnapshot({ home, attempt, outcome: "recovery_required" });
+    commit(take("later-0001"));
+    expect(existsSync(dir)).toBe(true);
+  });
+
+  test("an invalid successor cannot retire the previous rollback", () => {
+    const first = take("rollback-0001");
+    settleActivationSnapshot({ home, attempt: first.attemptId, outcome: "rolled_back" });
+    const broken = take("rollback-0002");
+    rmSync(broken.manifestPath);
+    expect(() => settleActivationSnapshot({ home, attempt: broken.attemptId, outcome: "rolled_back" })).toThrow();
+    expect(readSnapshotManifest(first.path).attemptId).toBe(first.attemptId);
   });
 
   test("a failed restore keeps its snapshot through later updates", () => {
     seed();
     const snapshot = take("needed-0002");
     writeFileSync(join(home, "child/link-key"), "rotated-child-key\n", { mode: 0o600 });
-    expect(restoreNpmState({ snapshot, home, roots: roots() })).toMatchObject({ ok: false });
-    expect(restoreNpmState({ snapshot: null, home, roots: roots() })).toMatchObject({ ok: false });
-    for (const id of ["later-0001", "later-0002"]) retireNpmStateSnapshotIfHealthy(take(id), cold);
+    expect(() => restoreState({ snapshotDir: snapshot.path, home, roots: roots() })).toThrow(/does not match/);
+    for (const id of ["later-0001", "later-0002"]) commit(take(id));
     expect(kept()).toEqual(["update-later-0002", "update-needed-0002"]);
   });
 
@@ -138,7 +195,7 @@ describe("U-06 Node state snapshots", () => {
     const killed = join(home, "backups/update-killed-0001");
     expect(existsSync(join(killed, "files/opencodex-home/config.json"))).toBe(true);
     expect(() => readSnapshotManifest(killed)).toThrow();
-    retireNpmStateSnapshotIfHealthy(take("whole-0001"), cold);
+    commit(take("whole-0001"));
     expect(kept()).toEqual(["update-whole-0001"]);
   });
 
@@ -147,7 +204,7 @@ describe("U-06 Node state snapshots", () => {
     for (const id of ["unswapped-0001", "unswapped-0002", "unswapped-0003"]) expect(readSnapshotManifest(take(id, false).path).attemptId).toBe(id);
     expect(kept()).toEqual(["update-unswapped-0003"]);
     take("swapped-0001");
-    retireNpmStateSnapshotIfHealthy(take("whole-0001"), cold);
+    commit(take("whole-0001"));
     expect(kept()).toEqual(["update-swapped-0001", "update-whole-0001"]);
   });
 
@@ -159,10 +216,30 @@ describe("U-06 Node state snapshots", () => {
     // Cleanup without the lease must not take the directory of an updater that has just made it.
     const first = take("first-0001");
     mkdirSync(join(backups, "update-empty-0002"));
-    retireNpmStateSnapshotIfHealthy(first, cold);
+    commit(first);
     expect(kept()).toEqual(["update-empty-0002", "update-filled-0001", "update-first-0001"]);
     take("second-0001");
     expect(kept()).toEqual(["update-filled-0001", "update-first-0001", "update-second-0001"]);
+  });
+
+  test.each([1, 2, 3, 4, 5, 6])("a removal that is killed at step %i blocks no start and is finished by the next update", step => {
+    seed();
+    const snapshot = take("rejected-0001"), source = JSON.stringify(new URL("../../src/update/state-snapshot.mjs", import.meta.url).href);
+    settleActivationSnapshot({ home, attempt: "rejected-0001", outcome: "rolled_back" });
+    writeFileSync(join(snapshot.path, "update-snapshot-receipt.json"), JSON.stringify({ schema: 1, attemptId: "rejected-0001", state: "complete" }));
+    take("next-0001");
+    // Counts only the changes to the attempt that goes.
+    const preload = join(root, "kill-removal.cjs");
+    writeFileSync(preload, `const fs = require("node:fs"); let calls = 0;
+      for (const name of ["rmSync", "renameSync"]) { const real = fs[name]; fs[name] = (...args) => { real(...args); if (String(args[0]).includes("update-rejected-0001") && ++calls === ${step}) process.kill(process.pid, "SIGKILL"); }; }
+      require("node:module").syncBuiltinESMExports();`);
+    const run = spawnSync("node", ["--require", preload, "--input-type=module", "-e", `import { settleActivationSnapshot } from ${source}; settleActivationSnapshot({ home: ${JSON.stringify(home)}, attempt: "next-0001", outcome: "committed" });`], { encoding: "utf8", windowsHide: true });
+    expect(run.status, run.stderr).not.toBe(0);
+    expect(run.stderr).toBe("");
+    expect(interruptedRestoreRefusal(["start"], home)).toBeNull();
+    expect(interruptedSnapshot(home)).toBeNull();
+    commit(take("last-0001"));
+    expect(kept()).toEqual(["update-last-0001"]);
   });
 
   describe("starting while a state restore is unfinished", () => {
@@ -304,7 +381,8 @@ describe("U-06 Node state snapshots", () => {
     });
 
     test.each(["bin/ocx.mjs", "src/update/index.ts"])("every start in %s asks that", file => {
-      const source = readFileSync(repoPath(file), "utf8");
+      // The launcher keeps its service starts in a module of its own.
+      const source = readFileSync(repoPath(file), "utf8") + (file === "bin/ocx.mjs" ? readFileSync(repoPath("src/update/launcher-service-flow.mjs"), "utf8") : "");
       const starts = [...source.matchAll(/guardedSpawn(?:Sync)?\((\S+), "\w+", [^\n]*(?:"start"|service\w*Args)/g)];
       expect(starts.length).toBe(4);
       expect(starts.map(match => match[1])).toEqual(["mayStart", "mayStart", "mayStart", "mayStart"]);
@@ -331,9 +409,9 @@ describe("U-06 Node state snapshots", () => {
     seed();
     const first = take("first-0001"), second = take("second-0001");
     // The other updater is still copying, then has finished its snapshot, and then swaps.
-    const other = createStateSnapshot({ home, roots: roots(), readerContract: contract, attemptId: "other-0001", now: () => { retireNpmStateSnapshotIfHealthy(first, cold); return ""; } });
+    const other = createStateSnapshot({ home, roots: roots(), readerContract: contract, attemptId: "other-0001", now: () => { commit(first); return ""; } });
     expect(kept()).toEqual(["update-first-0001", "update-other-0001", "update-second-0001"]);
-    retireNpmStateSnapshotIfHealthy(second, cold);
+    commit(second);
     expect(kept()).toEqual(["update-other-0001", "update-second-0001"]);
     markStateSnapshotSwapped(other);
     expect(readSnapshotManifest(other.path).attemptId).toBe("other-0001");
@@ -342,9 +420,9 @@ describe("U-06 Node state snapshots", () => {
   test("an update that retires its snapshot late keeps the snapshot of the later update", () => {
     seed();
     const early = take("order-0002"), late = take("order-0001");
-    retireNpmStateSnapshotIfHealthy(late, cold);
+    commit(late);
     expect(kept()).toEqual(["update-order-0001", "update-order-0002"]);
-    retireNpmStateSnapshotIfHealthy(early, cold);
+    commit(early);
     expect(kept()).toEqual(["update-order-0001"]);
     take("order-0000");
     expect(kept()).toEqual(["update-order-0000", "update-order-0001"]);
@@ -353,9 +431,9 @@ describe("U-06 Node state snapshots", () => {
   test("retiring keeps the retired attempt itself when the clock went back", () => {
     seed();
     const older = take("clock-0001");
-    retireNpmStateSnapshotIfHealthy(older, cold);
+    commit(older);
     utimesSync(older.path, new Date(4e12), new Date(4e12));
-    retireNpmStateSnapshotIfHealthy(take("clock-0002"), cold);
+    commit(take("clock-0002"));
     expect(kept()).toEqual(["update-clock-0002"]);
   });
 
@@ -370,7 +448,7 @@ describe("U-06 Node state snapshots", () => {
     expect(JSON.parse(readFileSync(join(home, "backups/update-broken-0004/update-snapshot-fence.json"), "utf8"))).toMatchObject({ attemptId: "broken-0004", state: "incomplete" });
     expect(kept()).toEqual(["update-broken-0004"]);
     rmSync(secret, { recursive: true });
-    retireNpmStateSnapshotIfHealthy(take("whole-0001"), cold);
+    commit(take("whole-0001"));
     expect(kept()).toEqual(["update-whole-0001"]);
   });
 
@@ -539,10 +617,11 @@ describe("U-06 Node state snapshots", () => {
     const snapshot = createStateSnapshot({ home, roots: roots(), readerContract: contract, attemptId: "attempt-0005q" });
     write(join(home, "config.json"), config);
     write(join(home, "state-manifest.json"), manifestWith({ config: { format: 3, minReader: 3, kind: "authoritative", rollback: "keep" } }));
-    const result = restoreNpmState({ snapshot, home, roots: roots() });
-    expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/provider/) });
+    let error = "";
+    try { restoreState({ snapshotDir: snapshot.path, home, roots: roots() }); } catch (cause) { error = (cause as Error).message; }
+    expect(error).toMatch(/provider/);
     const fence = readFileSync(join(snapshot.path, "update-snapshot-fence.json"), "utf8");
-    expect(JSON.parse(fence)).toMatchObject({ state: "failed", error: result.error });
+    expect(JSON.parse(fence)).toMatchObject({ state: "failed", error });
     expect(fence).not.toContain("acme");
   });
 
@@ -561,10 +640,10 @@ describe("U-06 Node state snapshots", () => {
     const snapshot = createStateSnapshot({ home, roots: roots(), readerContract: contract, attemptId: "attempt-0005r" });
     write(join(home, "config.json"), { providers: { mine: { adapter: "openai", baseUrl: "https://old.example", ...pins } } });
     write(join(home, "state-manifest.json"), manifestWith({ config: { format: 3, minReader: 3, kind: "authoritative", rollback: "keep" } }));
-    const result = restoreNpmState({ snapshot, home, roots: roots() });
-    if (refused) expect(result).toMatchObject({ ok: false, error: "a current provider: " + refused + " has an invalid value" });
+    const restore = () => restoreState({ snapshotDir: snapshot.path, home, roots: roots() });
+    if (refused) expect(restore).toThrow("a current provider: " + refused + " has an invalid value");
     else {
-      expect(result).toMatchObject({ ok: true });
+      expect(restore()).toMatchObject({ ok: true });
       expect(JSON.parse(readFileSync(join(home, "config.json"), "utf8")).providers.mine).toMatchObject(pins);
     }
   });
