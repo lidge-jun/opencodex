@@ -66,28 +66,44 @@ async function login(call: ProviderCall): Promise<void> {
     `Flow: ${cell(flowId)}`,
   ]);
   if (noWait) return;
+  const read = (timeoutMs: number) => call.send("GET", `${LOGIN}?flowId=${encodeURIComponent(flowId)}`, undefined, timeoutMs);
+  /** Report this flow's outcome, or return false while it is pending. */
+  const settled = (state: JsonRecord): boolean => {
+    if (state.status === "error") throw new AccountOperationError(`The sign-in failed: ${cell(state.error)}`);
+    if (state.status !== "complete") return false;
+    // The proxy saves nothing when the account was removed during the wait.
+    if (accountId !== undefined && Array.isArray(state.accounts) && !records(state.accounts).some(row => row.id === accountId)) {
+      throw new AccountOperationError("The proxy no longer has this account, so the sign-in is not saved.");
+    }
+    // `email` in the answer is the active account's, which need not be the one that signed in.
+    call.print(state, [`Signed in to ${TITLE}.`, ...modelSelectionGuidance("grok-legacy-oauth")]);
+    return true;
+  };
   const deadline = Date.now() + WAIT_MS;
   for (;;) {
     await Bun.sleep(Math.max(0, Math.min(POLL_MS, deadline - Date.now())));
     const left = deadline - Date.now();
     if (left <= 0) break;
     let state: JsonRecord;
-    try { state = await call.send("GET", `${LOGIN}?flowId=${encodeURIComponent(flowId)}`, undefined, Math.min(REQUEST_MS, left)); }
+    try { state = await read(Math.min(REQUEST_MS, left)); }
     catch (error) {
       if (isTimeout(error)) continue;
       throw error;
     }
     if (state.flowId !== flowId || state.status === "idle") throw new AccountOperationError("The proxy no longer has this sign-in. Start it again.");
-    if (state.status === "error") throw new AccountOperationError(`The sign-in failed: ${cell(state.error)}`);
-    if (state.status === "complete") {
-      return call.print(state, [
-        `Signed in to ${TITLE}${typeof state.email === "string" ? ` as ${cell(state.email)}` : ""}.`, ...modelSelectionGuidance("grok-legacy-oauth"),
-      ]);
-    }
+    if (settled(state)) return;
   }
-  try { await call.send("POST", LOGIN, { action: "cancel", flowId }, REQUEST_MS); }
-  catch { throw new AccountOperationError(`The sign-in timed out and could not be cancelled. Try: ocx account grok-legacy-oauth cancel --flow ${flowId}`); }
-  throw new AccountOperationError("The sign-in timed out and was cancelled.");
+  let cancelled = false;
+  let last: JsonRecord = {};
+  try {
+    cancelled = (await call.send("POST", LOGIN, { action: "cancel", flowId }, REQUEST_MS)).cancelled === true;
+    // Nothing was left to cancel, so the sign-in may have finished after the last read.
+    if (!cancelled) last = await read(REQUEST_MS);
+  } catch { /* The outcome stays unknown. */ }
+  // The proxy also answers `cancelled` when it only cleared a sign-in that had already failed.
+  if (cancelled) throw new AccountOperationError("The sign-in timed out and is no longer running.");
+  if (last.flowId === flowId && settled(last)) return;
+  throw new AccountOperationError(`The sign-in timed out and the proxy did not confirm that it was cancelled, so it may have completed. Check: ocx account grok-legacy-oauth status --flow ${flowId}`);
 }
 
 const ACTIONS: Record<string, (call: ProviderCall) => Promise<void>> = {
@@ -102,7 +118,7 @@ const ACTIONS: Record<string, (call: ProviderCall) => Promise<void>> = {
     const flowId = nonBlankOption(call, "--flow");
     call.done();
     const answer = await call.send("POST", LOGIN, { action: "cancel", ...(flowId === undefined ? {} : { flowId }) });
-    call.print(answer, [answer.cancelled === true ? `Cancelled the ${TITLE} sign-in.` : "No matching sign-in was running."]);
+    call.print(answer, [answer.cancelled === true ? `The ${TITLE} sign-in is no longer running.` : "No matching sign-in was running."]);
   },
   quota: async call => {
     const accountId = nonBlankOption(call, "--id");

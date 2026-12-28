@@ -186,14 +186,51 @@ describe("waiting for the grok-legacy-oauth sign-in", () => {
   afterEach(() => { for (const spy of spies) spy.mockRestore(); });
   const start: Reply = { json: { flowId: "f1", verificationUri: "https://auth.x.ai/activate", userCode: "ABCD", expiresAt: null } };
   const cancel = { key: "POST /api/grok-legacy-oauth/login", body: { action: "cancel", flowId: "f1" } };
+  const unconfirmed = "Error: The sign-in timed out and the proxy did not confirm that it was cancelled, so it may have completed. Check: ocx account grok-legacy-oauth status --flow f1";
 
   test("a sign-in that stays pending ends after 31 minutes and is cancelled", async () => {
-    const { calls, deps } = proxy((_key, call) => call === 1 ? start : { json: { flowId: "f1", status: "pending" } });
+    const { calls, deps } = proxy((key, call) => call === 1 ? start : { json: key.startsWith("POST") ? { ok: true, cancelled: true } : { flowId: "f1", status: "pending" } });
     const began = clock;
     expect(await cmdAccount(["grok-legacy-oauth", "login"], deps)).toBe(1);
-    expect(errors()).toBe("Error: The sign-in timed out and was cancelled.");
+    expect(errors()).toBe("Error: The sign-in timed out and is no longer running.");
     expect(clock - began).toBe(31 * 60_000);
     expect(calls.at(-1)).toEqual(cancel);
+  });
+
+  // The flow settles between the last read and the cancellation, so the proxy has nothing to cancel.
+  test.each<[string, unknown, number, string]>([
+    ["completed", { flowId: "f1", status: "complete" }, 0, ""],
+    ["failed", { flowId: "f1", status: "error", error: "Access denied" }, 1, "Error: The sign-in failed: Access denied"],
+    ["is gone", { status: "idle" }, 1, unconfirmed],
+    ["belongs to another flow", { flowId: "f2", status: "complete" }, 1, unconfirmed],
+  ])("a timeout does not claim a cancellation when the sign-in %s", async (_name, settled, code, message) => {
+    let cancelled = false;
+    const { calls, deps } = proxy((key, call) => {
+      if (call === 1) return start;
+      if (key.startsWith("POST")) { cancelled = true; return { json: { ok: true, cancelled: false } }; }
+      return { json: cancelled ? settled : { flowId: "f1", status: "pending" } };
+    });
+    expect(await cmdAccount(["grok-legacy-oauth", "login"], deps)).toBe(code);
+    expect(errors()).toBe(message);
+    expect(calls.at(-2)).toEqual(cancel);
+    expect(calls.at(-1)!.key).toBe("GET /api/grok-legacy-oauth/login?flowId=f1");
+    expect(printed().includes("Signed in to xAI Grok (Legacy OAuth).")).toBe(code === 0);
+  });
+
+  test.each([[[]], [["--id", "b"]]])("a finished sign-in does not name the active account %j", async flags => {
+    // The proxy answers the active account's address, whichever account the sign-in was for.
+    const accounts = [{ id: "a", email: "a***e@example.test", active: true }, { id: "b", email: "b***b@example.test", active: false }];
+    const { deps } = proxy((_key, call) => call === 1 ? start : { json: { flowId: "f1", status: "complete", email: "a***e@example.test", accounts } });
+    expect(await cmdAccount(["grok-legacy-oauth", "login", ...flags], deps)).toBe(0);
+    expect(printed()).toContain("Signed in to xAI Grok (Legacy OAuth).");
+    expect(printed()).not.toContain("a***e");
+  });
+
+  test("a sign-in for an account that was removed meanwhile is not a success", async () => {
+    const { deps } = proxy((_key, call) => call === 1 ? start : { json: { flowId: "f1", status: "complete", accounts: [{ id: "a", active: true }] } });
+    expect(await cmdAccount(["grok-legacy-oauth", "login", "--id", "person@example.test"], deps)).toBe(1);
+    expect(errors()).toBe("Error: The proxy no longer has this account, so the sign-in is not saved.");
+    expect(printed()).not.toContain("Signed in");
   });
 
   test("a proxy that stops answering cannot hold the command past the same limit", async () => {
@@ -215,7 +252,7 @@ describe("waiting for the grok-legacy-oauth sign-in", () => {
     }) as typeof fetch;
     const began = clock;
     expect(await cmdAccount(["grok-legacy-oauth", "login"], deps)).toBe(1);
-    expect(errors()).toBe("Error: The sign-in timed out and could not be cancelled. Try: ocx account grok-legacy-oauth cancel --flow f1");
+    expect(errors()).toBe(unconfirmed);
     expect(clock - began).toBeLessThanOrEqual(31 * 60_000 + 10_000);
     expect(calls.at(-1)).toEqual(cancel);
   });

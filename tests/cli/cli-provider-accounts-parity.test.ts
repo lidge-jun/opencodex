@@ -199,17 +199,24 @@ echo '{"config":{"creditUsagePercent":37,"currentPeriod":{"type":"USAGE_PERIOD_T
     const start = await json("grok-legacy-oauth", "login", "--no-wait");
     expect(start).toMatchObject({ verificationUri: "https://auth.x.ai/activate", userCode: "ABCD-EFGH" });
     expect(await ok("grok-legacy-oauth", "status", "--flow", start.flowId)).toContain("Code: ABCD-EFGH");
-    expect(await ok("grok-legacy-oauth", "cancel", "--flow", start.flowId)).toBe("Cancelled the xAI Grok (Legacy OAuth) sign-in.");
+    expect(await ok("grok-legacy-oauth", "cancel", "--flow", start.flowId)).toBe("The xAI Grok (Legacy OAuth) sign-in is no longer running.");
     expect(await json("grok-legacy-oauth", "status", "--flow", start.flowId)).toMatchObject({ status: "error", loggedIn: false });
+    // The proxy also answers `cancelled` when it only clears a sign-in that had already ended in an error.
+    expect(await ok("grok-legacy-oauth", "cancel", "--flow", start.flowId)).toBe("The xAI Grok (Legacy OAuth) sign-in is no longer running.");
+    expect(await ok("grok-legacy-oauth", "cancel", "--flow", start.flowId)).toBe("No matching sign-in was running.");
     expect(await json("grok-legacy-oauth", "cancel", "--flow", "unknown")).toMatchObject({ cancelled: false });
 
     // The waiting form prints the handoff before it polls, so it runs with a real stdout.
     writeFileSync(join(root, "approved"), "");
-    const proc = Bun.spawn([process.execPath, "run", helperPath("provider-accounts-child.ts"), "cli", baseUrl, JSON.stringify(["grok-legacy-oauth", "login"])], {
-      env, cwd: root, stdout: "pipe", stderr: "pipe",
-    });
-    const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-    expect({ code, err }).toEqual({ code: 0, err: "" });
+    const wait = async (...flags: string[]): Promise<string> => {
+      const proc = Bun.spawn([process.execPath, "run", helperPath("provider-accounts-child.ts"), "cli", baseUrl, JSON.stringify(["grok-legacy-oauth", "login", ...flags])], {
+        env, cwd: root, stdout: "pipe", stderr: "pipe",
+      });
+      const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      expect({ code, err }).toEqual({ code: 0, err: "" });
+      return out;
+    };
+    const out = await wait();
     expect(out.indexOf("Device code: ABCD-EFGH")).toBeGreaterThan(-1);
     expect(out.indexOf("Signed in to xAI Grok (Legacy OAuth)")).toBeGreaterThan(out.indexOf("Device code: ABCD-EFGH"));
     expect(out).not.toMatch(/device-secret|refresh-secret|person@example\.test/);
@@ -229,6 +236,16 @@ echo '{"config":{"creditUsagePercent":37,"currentPeriod":{"type":"USAGE_PERIOD_T
     expect(blocked).toMatch(/privacy/i);
     rmSync(join(root, "legacy-privacy"));
     expect((await ocx("grok-legacy-oauth", "login", "--id", "nobody", "--no-wait")).code).toBe(4);
+
+    // Signing in again to the first account leaves the second one active and does not name it.
+    writeFileSync(join(root, "second-user"), "");
+    await wait();
+    rmSync(join(root, "second-user"));
+    const again = await wait("--id", id);
+    expect(again).toContain("Signed in to xAI Grok (Legacy OAuth).");
+    expect(again).not.toMatch(/@example\.test/);
+    const both = (await json("grok-legacy-oauth", "status")).accounts as Array<{ id: string; email: string; active: boolean }>;
+    expect(both.map(row => [row.id === id, row.email, row.active])).toEqual([[true, "p***n@example.test", false], [false, "s***d@example.test", true]]);
     expectEveryRoute("/api/grok-legacy-oauth/");
   }, SPAWN_BUDGET_MS);
 
