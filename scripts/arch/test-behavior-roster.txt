@@ -9923,6 +9923,7 @@
 1	runner enforces stderr byte limit before replacement decoding
 1	runner still rejects invalid UTF-8 stdout
 1	running poller adopts a policy-only edit and leaves identical refreshes stable
+1	runs PH-12 live cases in a loopback-only namespace
 1	runtime PID identity inspection cannot outlive the recovery deadline
 1	runtime directory ACL proof is reused only while its object and metadata match
 1	runtime directory accepts an enabled administrator owner without changing strict private policy
@@ -23167,6 +23168,15 @@
 1	candidates keep the override first and include the per-user runtime dir
 1	fixture placement skips the group-writable candidate and lands where the product check passes
 1	the product check rejects a Bun whose ancestor is only group-writable
+# PH-12 published home swap
+1	bounds a readiness probe that never replies
+1	fails the round-trip contract when a transition drops an unknown field
+1	refuses a future state format with identical bytes and SHA-256
+1	rejects a real user home before materializing or starting anything
+1	rejects a server that exits before the driver sends SIGTERM
+1	rejects port 10100 at the driver boundary
+1	round-trips a published home and preserves accounts and unknown fields
+1	strictly rejects a duplicate key and a non-future format in a home case
 # POSIX plant scripts keep a binary another relay uses
 1	a receipt proves nothing while a planted file remains or its directory cannot be read
 1	the enrollment rollback purge leaves a binary the Child kept
