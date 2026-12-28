@@ -170,10 +170,11 @@ export function readHoldRef(git: Git, ref: string): Read<Hold[]> {
     return parseHolds(git.blob(entry.sha));
   });
 }
-/** The hold file of dev as it is now. A failed fetch throws: an older copy must not decide. */
+/** The hold file of dev as it is now. After a failed fetch it counts as unreadable: an older copy must not decide. */
 export function readHoldDev(git: Git): Read<Hold[]> {
-  git.run(["fetch", "--quiet", "--no-tags", "origin", "+refs/heads/dev:" + DEV_REF]);
-  return readHoldRef(git, DEV_REF);
+  const fetched = git.run(["fetch", "--quiet", "--no-tags", "origin", "+refs/heads/dev:" + DEV_REF], { allowFailure: true });
+  return fetched.ok ? readHoldRef(git, DEV_REF)
+    : { ok: false, problem: { code: "hold_unreadable", message: HOLD_PATH + " cannot be read, because dev cannot be fetched" } };
 }
 
 /** SHA-256 of every tracked dependency lockfile of a commit, sorted by path. */

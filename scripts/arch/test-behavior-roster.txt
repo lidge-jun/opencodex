@@ -55820,6 +55820,7 @@
 1	nothing comes between the check on the current dev and npm publish, and a refusal stops it
 1	nothing that runs on a user's machine reads the hold file or the check
 1	the committed hold file is valid and holds nothing
+1	the committed hold file is valid, whatever it holds
 1	the draft becomes public only after the check passed again on the current dev
 1	the preflight runs it before packaging, for dry runs and resumes too
 # release publication hold

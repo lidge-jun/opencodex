@@ -186,12 +186,24 @@ describe("release promotion check: stable", () => {
       };
       expect(run(repo.commit)).toEqual([]);
       expect(run(held)).toEqual(["held"]);
-      // A dev that cannot be fetched stops both channels. An older copy of the file is not used instead.
+      // dev cannot be fetched any more. The older copy of the clone holds this preview and must not decide either way.
+      repo.write(HOLD_PATH, holdFile(hold({ versions: [PREVIEW] })));
+      const older = repo.save();
+      repo.git("update-ref", "refs/heads/dev", older);
+      Git.checkout(clone).run(["fetch", "-q", "origin", "+refs/heads/dev:refs/remotes/origin/dev"]);
       repo.git("update-ref", "-d", "refs/heads/dev");
-      for (const [channel, version] of [["stable", STABLE], ["preview", PREVIEW]] as const) {
-        const failed = Bun.spawnSync([process.execPath, SCRIPT, "--channel", channel, "--commit", repo.commit, "--version", version, "--hold-from-dev"], { cwd: clone, env: fixtureGitEnv(), stdout: "pipe", stderr: "pipe" });
-        expect(failed.exitCode, channel).toBe(1);
-      }
+      const unfetched = (channel: string, version: string) => {
+        const result = Bun.spawnSync([process.execPath, SCRIPT, "--channel", channel, "--commit", repo.commit, "--version", version, "--hold-from-dev", "--json",
+          ...(channel === "stable" ? ["--preview-evidence", join(work, "asset")] : [])], { cwd: clone, env: fixtureGitEnv(), stdout: "pipe", stderr: "pipe" });
+        const report = JSON.parse(result.stdout.toString() || '{"problems":[],"warnings":[]}') as PromotionReport;
+        return { status: result.exitCode, problems: codes(report), warnings: report.warnings.map(warning => warning.code) };
+      };
+      expect(unfetched("stable", STABLE)).toEqual({ status: 1, problems: ["hold_unreadable"], warnings: [] });
+      // A preview that npm already has would otherwise stay an unfinished draft.
+      expect(unfetched("preview", PREVIEW)).toEqual({ status: 0, problems: [], warnings: ["hold_unreadable"] });
+      // With a readable dev the same hold refuses the preview.
+      repo.git("update-ref", "refs/heads/dev", older);
+      expect(unfetched("preview", PREVIEW)).toEqual({ status: 1, problems: ["held"], warnings: [] });
     } finally { removeTreeWithRetry(work); }
   }));
 
@@ -420,8 +432,11 @@ describe("release promotion check: wiring", () => {
   const release = Bun.YAML.parse(readFileSync(repoPath(".github", "workflows", "release.yml"), "utf8")) as { jobs: Record<string, Job> };
   const CHECK = "bun scripts/release-promotion-check.ts";
 
-  test("the committed hold file is valid and holds nothing", () => {
-    expect(parseHolds(readFileSync(repoPath(HOLD_PATH)))).toEqual([]);
+  test("the committed hold file is valid, whatever it holds", () => {
+    // Not that it is empty: merging a hold is what the file is for, and must not break CI.
+    expect(() => parseHolds(readFileSync(repoPath(HOLD_PATH)))).not.toThrow();
+    expect(parseHolds(Buffer.from(holdFile()))).toEqual([]);
+    expect(parseHolds(Buffer.from(holdFile(hold({ versions: [STABLE] }))))).toHaveLength(1);
   });
 
   test.skipIf(process.platform === "win32")("nothing comes between the check on the current dev and npm publish, and a refusal stops it", () => withRepo(repo => {
