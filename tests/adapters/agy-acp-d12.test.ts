@@ -2,6 +2,9 @@ import { expect, test } from "bun:test";
 import { agyLiveTimeout, toolContinuation } from "../../src/adapters/agy-acp/tool-wait";
 import { createRequestExecutionBudget } from "../../src/lib/request-execution-budget";
 import { parsed, run, script, terminal } from "../fixtures/agy-acp/harness";
+import { useAgyDefaultHome } from "../helpers/agy-default-home";
+
+useAgyDefaultHome();
 
 test("AGY tool wait uses the 150 second park bound without changing end-turn retention", () => {
   expect(agyLiveTimeout(true, "")).toBe(150_000);

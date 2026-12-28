@@ -69,7 +69,7 @@ never provider text.
 
 - The command is `agy usage --json`. A named account adds `--gemini_dir <dir> --app_data_dir antigravity-cli` before the
   subcommand, because top-level `agy` ignores `GEMINI_HOME`, and forces file token storage, as its turns do. The default
-  account always uses the CLI's own storage, because forcing files makes a keychain login look signed out.
+  account uses the CLI's own storage choice unless the operator explicitly selects file storage for it.
 - CLI 1.5.20 or newer is required. The offline `agy help` output decides whether the `usage` and `login` subcommands exist, so an older
   CLI never receives an unknown word as a prompt. Without the `usage` subcommand the probe runs `agy -p /usage`.
 - When `usage` succeeds on CLI 1.5.28 or newer and `agy help` lists `login`, the probe also runs `agy [--gemini_dir <dir> --app_data_dir antigravity-cli] login --status`
@@ -133,11 +133,22 @@ A prompt RPC reporting a transient transport drop or a 503 overload before outpu
 up to three sends including the first. Each prompt reserves and consumes the same request budget.
 An early child exit alone gives no such permission.
 
-For a named account, `src/adapters/agy-acp/profiles.ts` binds the prompt to the generation of the private
-credential file selected by the CLI launch arguments. The fingerprint includes the account identity, login marker,
-device, inode, timestamps and size. OpenCodex checks metadata only. Retry admission, child launch and prompt
-dispatch reject a changed or unverifiable generation without a retry. Retained sessions use that same fingerprint.
-The CLI can refresh the file itself, so quota and cooldown keys keep their separate account identity.
+The default child inherits the CLI home. Named children use private profile directories.
+`src/adapters/agy-acp/profiles.ts` fingerprints the credential file generation using the device, inode, timestamps
+and size alongside the account identity and login marker. It reads metadata only.
+`OPENCODEX_AGY_DEFAULT_FILE_STORAGE=1` selects file storage for default login, discovery, quota probes and
+turns by setting `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` on the child. Only in this mode does the default
+credential file at `~/.gemini/antigravity-cli/antigravity-oauth-token` establish a prompt generation. Otherwise
+the CLI can use a keychain even when a file exists. A fresh turn can still run. Without a verifiable generation
+OpenCodex declines automatic same-login retry and does not retain the session. A changed generation stops
+a pending send or retry.
+
+Quota refusals, sign-out and successful turns use a separate account identity captured at selection. A CLI
+credential refresh preserves that identity, so a refusal still sets the cooldown and a success still clears it.
+A new sign-in invalidates the original account identity and late results cannot update the new login.
+
+The Linux D12 test launcher seeds the isolated default home through
+`tests/fixtures/agy-acp/d12-default-storage.ts` before each simulated ACP proxy starts.
 
 The capture bridge cancels the open prompt before handing off tools. `src/adapters/agy-acp/tool-wait.ts`
 checks the full batch of results before claim and collapses identical duplicates by call ID. A partial or conflicting
@@ -162,15 +173,22 @@ supervisor's independent subreaper report, including any cleanup the supervisor 
 
 An existing account signs in again under its own label, so its place in the pool, its selection and its CLI data stay.
 `src/adapters/agy-acp/relogin.ts` owns the steps, `ocx account agy login <name|default>` runs them and the dashboard opens that
-command in Terminal. The command exits 4 for an account that does not exist and 5 while another sign-in for it is open:
+command in Terminal with the proxy’s explicit default storage choice, including CLI-managed storage.
+The command exits 4 for an account that does not exist and 5 while another sign-in for it is open:
 
 - A named account signs in to a new private directory with `agy acp --login`. After the CLI succeeds, OpenCodex
   stages a marker, renames the new credential over the live file and then publishes the marker. The default
-  account signs in to the CLI's own storage.
+  CLI changes its own storage directly, so its marker is staged before login starts. Even a failure or
+  cancellation can leave a changed credential, so the default revision advances on every CLI exit. A failed default attempt publishes a
+  nonempty marker so the dashboard can distinguish it from a completed sign-in with an empty marker. A staged
+  marker makes the previous identity unavailable. If publication fails, the marker stays pending until a later
+  sign-in publishes a new revision. No old cooldowns or sessions carry over.
 - One private ticket per label, `.relogin-<name>` in the profile directory, admits a single sign-in. The dashboard reserves it
-  for one minute before the Terminal opens, and the command then records its own process in it. A ticket whose process is gone
-  no longer counts. One whose process cannot be inspected counts for an hour. Deleting the ticket cancels the sign-in, and
-  removing the account deletes it. The ticket's id names the temporary directory, so clearing the ticket of a killed sign-in
+  for one minute before Terminal opens. The command records its own process, and for default login also the CLI
+  writer's PID, creation identity when available and PID scope. An uninspectable wrapper holds for an hour.
+  The writer holds until proven gone, even if the wrapper dies. If the wrapper dies between reserving the writer
+  and recording its PID, the ticket stays blocked because writer exit cannot be verified. Cancelling a default login flags its ticket and
+  keeps the label reserved until the CLI exits. Cancelling a named login or removing it deletes its ticket. The ticket's id names the temporary directory, so clearing the ticket of a killed sign-in
   also removes the credential it left (`src/adapters/agy-acp/relogin-ticket.ts`).
 - Every completed sign-in rewrites a marker file that is part of the account's login identity. Readings, cooldowns and
   signed-out marks of the old login no longer apply, model discovery runs again, and a kept CLI process is not continued.

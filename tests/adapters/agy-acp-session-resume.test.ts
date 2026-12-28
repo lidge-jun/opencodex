@@ -22,6 +22,9 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 import {
   FakeChild, OFFERED, fixtureResumeOwner, methods, modelOption, parsed, provider, run, script, terminal, thoughtOption, type Frame,
 } from "../fixtures/agy-acp/harness";
+import { useAgyDefaultHome } from "../helpers/agy-default-home";
+
+useAgyDefaultHome();
 
 afterEach(() => {
   clearAgyVersionCacheForTests();

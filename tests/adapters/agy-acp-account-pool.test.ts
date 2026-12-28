@@ -16,6 +16,9 @@ import { createRequestExecutionBudget } from "../../src/lib/request-execution-bu
 import type { AccountPoolStrategy } from "../../src/providers/account-pool/selector";
 import type { OcxParsedRequest, OcxProviderConfig } from "../../src/types";
 import { FakeChild, parsed, run, script } from "../fixtures/agy-acp/harness";
+import { useAgyDefaultHome } from "../helpers/agy-default-home";
+
+useAgyDefaultHome();
 
 const BANNER = "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits.\n";
 let dir = "", profiles = "", config = "";
@@ -182,8 +185,8 @@ describe.skipIf(process.platform === "win32")("account choice", () => {
 });
 
 /** Run one turn against accounts that either answer or report exhausted quota. */
-async function turn(answers: Record<string, "ok" | "banner" | "rpc" | "late" | "login">, options: {
-  provider?: Partial<OcxProviderConfig>; parsed?: OcxParsedRequest; sendAccounting?: unknown; resume?: boolean;
+async function turn(answers: Record<string, "ok" | "banner" | "rpc" | "late" | "login" | "signed-out">, options: {
+  provider?: Partial<OcxProviderConfig>; parsed?: OcxParsedRequest; sendAccounting?: unknown; resume?: boolean; afterPrompt?: (account: string) => void;
 } = {}) {
   const launched: string[] = [];
   const harness = await run(script(), {
@@ -201,7 +204,13 @@ async function turn(answers: Record<string, "ok" | "banner" | "rpc" | "late" | "
             api.error(frame.id, -32000, "Authentication required");
             return true;
           }
-          if (frame.method !== "session/prompt" || answer === "ok" || answer === "login") return;
+          if (frame.method !== "session/prompt") return;
+          options.afterPrompt?.(label);
+          if (answer === "ok" || answer === "login") return;
+          if (answer === "signed-out") {
+            api.error(frame.id, -32000, "Authentication required");
+            return true;
+          }
           if (answer === "late") api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "partial answer " } });
           if (answer === "banner") {
             api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: BANNER } });
@@ -225,6 +234,31 @@ describe.skipIf(process.platform === "win32")("same-turn failover", () => {
     expect(terminalOf(result.events)).toEqual([{ type: "done" }]);
     // The next turn goes straight to the account that served.
     expect((await turn({ default: kind })).launched).toEqual(["one"]);
+  });
+
+  test.each(["quota", "success", "sign-out"] as const)("credential refresh preserves %s bookkeeping", async outcome => {
+    const provider = { accountPoolStrategy: "round-robin" as const };
+    const pool = context(provider);
+    const model = parsed().modelId;
+    // Start the round on one. Two is the next account after a refusal.
+    expect(choose("round-robin", model)).toBe("default");
+    const result = await turn(outcome === "quota" ? { one: "rpc" } : outcome === "sign-out" ? { one: "signed-out" } : {}, {
+      provider,
+      afterPrompt: account => {
+        if (account !== "one") return;
+        if (outcome === "success") noteAgyQuotaRefusal(pool, account, model);
+        const fresh = join(dir, "refresh");
+        writeFileSync(fresh, "updated", { mode: 0o600 });
+        renameSync(fresh, join(profiles, account, "antigravity-cli", "antigravity-oauth-token"));
+      },
+    });
+    expect(result.launched).toEqual(outcome === "success" ? ["one"] : ["one", "two"]);
+    const status = agyPoolStatus(pool);
+    if (outcome === "quota") expect(status.cooldowns.one).toBeNumber();
+    else expect(status.cooldowns.one).toBeUndefined();
+    if (outcome === "success") expect(choose("round-robin", model)).toBe("two");
+    expect(choose("round-robin", model)).toBe("default");
+    expect(choose("round-robin", model)).toBe(outcome === "success" ? "one" : "two");
   });
 
   test("every account is tried once and the client gets one 429", async () => {
@@ -453,6 +487,82 @@ describe.skipIf(process.platform === "win32")("AGY tool continuation ownership",
       expect(sends).toEqual(retry ? [1] : []);
       expect(budget.used).toBe(target - 1);
       expect(terminalOf(result.events)).toMatchObject([{ type: "error", retryable: false }]);
+    },
+  );
+
+  test.each(["missing", "replaced", "unselected"] as const)("default sessions require the original file generation (%s)", async phase => {
+    const previous = process.env.HOME;
+    const home = join(dir, "default-login");
+    const data = join(home, ".gemini", "antigravity-cli");
+    mkdirSync(data, { recursive: true, mode: 0o700 });
+    const live = join(data, "antigravity-oauth-token");
+    if (phase !== "missing") writeFileSync(live, "first", { mode: 0o600 });
+    try {
+      process.env.HOME = home;
+      if (phase === "unselected") delete process.env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE;
+      const options = { deps: deps(), provider: { quotaPolling: false } };
+      const first = await run(script(undefined, { resume: true }), options);
+      expect(terminalOf(first.events)).toEqual([{ type: "done" }]);
+      if (phase === "replaced") {
+        const fresh = join(dir, "fresh");
+        writeFileSync(fresh, "other", { mode: 0o600 });
+        renameSync(fresh, live);
+      }
+      const follow = parsed();
+      follow.context.messages.push(
+        { role: "assistant", timestamp: 0, content: [{ type: "text", text: "hello" }] },
+        { role: "user", content: "continue", timestamp: 1 },
+      );
+      const next = await run(script(undefined, { resume: true }), { ...options, parsed: follow });
+      expect(next.sent.map(frame => frame.method)).toEqual(["initialize", "session/new", "session/prompt"]);
+      expect(terminalOf(next.events)).toEqual([{ type: "done" }]);
+    } finally {
+      process.env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE = "1";
+      if (previous === undefined) delete process.env.HOME;
+      else process.env.HOME = previous;
+    }
+  });
+
+  test.each(["swap", "unreadable", "missing", "unselected", "unchanged"] as const)(
+    "default retry requires a verified live file generation (%s)", async phase => {
+      const previous = process.env.HOME;
+      const home = join(dir, "user");
+      const data = join(home, ".gemini", "antigravity-cli");
+      mkdirSync(data, { recursive: true, mode: 0o700 });
+      const live = join(data, "antigravity-oauth-token");
+      const staged = join(dir, "staged");
+      const canary = crypto.randomUUID();
+      if (phase !== "missing") writeFileSync(live, crypto.randomUUID(), { mode: 0o600 });
+      writeFileSync(staged, canary, { mode: 0o600 });
+      if (phase === "swap") for (const path of [live, staged]) utimesSync(path, 1700000000, 1700000000);
+      writeFileSync(loginMarkerFile("default", profiles), "original");
+      const marker = loginRevision("default", profiles);
+      const budget = createRequestExecutionBudget();
+      let prompts = 0;
+      try {
+        process.env.HOME = home;
+        if (phase === "unselected") delete process.env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE;
+        const result = await run(script((frame, api) => {
+          if (frame.method !== "session/prompt" || ++prompts !== 1) return;
+          if (phase === "swap") renameSync(staged, live);
+          if (phase === "unreadable") chmodSync(live, 0o000);
+          api.error(frame.id, -32603, "HTTP/2 GOAWAY received");
+          return true;
+        }), { deps: deps(), provider: { quotaPolling: false }, sendAccounting: { sendBudget: budget } });
+        if (phase === "unselected") expect(result.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
+        else expect(result.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("true");
+        expect(loginRevision("default", profiles)).toBe(marker);
+        expect(JSON.stringify(result.events).includes(canary)).toBe(false);
+        expect(prompts).toBe(phase === "unchanged" ? 2 : 1);
+        expect(budget.used).toBe(prompts);
+        expect(result.spawned).toBe(prompts);
+        expect(terminalOf(result.events)).toMatchObject(phase === "unchanged" ? [{ type: "done" }]
+          : [{ type: "error", code: "agy_acp_unavailable", retryable: false }]);
+      } finally {
+        process.env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE = "1";
+        if (previous === undefined) delete process.env.HOME;
+        else process.env.HOME = previous;
+      }
     },
   );
 

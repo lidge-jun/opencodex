@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { withConfigMutationLockSync } from "../../config/mutation-lock";
 import { getConfigDir } from "../../config/paths";
 export { validProfileName } from "./profile-name";
@@ -22,6 +22,15 @@ export function requireProfileVersion(version: string): void {
 const AGY_DATA_DIR = "antigravity-cli";
 export const profileCredentialFile = (dir: string) => join(dir, AGY_DATA_DIR, "antigravity-oauth-token");
 
+/** A leftover token file says nothing about which backend the CLI uses. */
+export function defaultFileStorage(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE === "1";
+}
+
+export function defaultProfileLaunch(): { args: string[]; env: Record<string, string> } {
+  return { args: [], env: defaultFileStorage() ? { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true" } : {} };
+}
+
 export function profileLaunch(dir: string) {
   return {
     args: ["--gemini-dir", dir, "--app-data-dir", AGY_DATA_DIR],
@@ -35,11 +44,15 @@ function privateDirectory(dir: string): boolean {
 }
 
 // agy owns and refreshes the credential. Check only filesystem metadata.
-function credentialStat(dir: string) {
-  if (!privateDirectory(dir) || !lstatSync(join(dir, AGY_DATA_DIR), { throwIfNoEntry: false })?.isDirectory()) return;
+function credentialStat(dir: string, named = true) {
+  if (named ? !privateDirectory(dir) : !lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return;
+  if (!lstatSync(join(dir, AGY_DATA_DIR), { throwIfNoEntry: false })?.isDirectory()) return;
   const file = lstatSync(profileCredentialFile(dir), { bigint: true, throwIfNoEntry: false });
+  if (!file?.isFile() || file.size <= 0n) return;
+  // Windows uses the user profile's ACL rather than POSIX uid and group/other bits.
+  if (!named && process.platform === "win32") return file;
   const uid = process.getuid?.();
-  if (!file?.isFile() || file.size <= 0n || uid === undefined || file.uid !== BigInt(uid) || (file.mode & 0o077n) !== 0n) return;
+  if (uid === undefined || file.uid !== BigInt(uid) || (file.mode & 0o077n) !== 0n) return;
   return file;
 }
 
@@ -94,6 +107,15 @@ export function selectionRevision(config = getConfigDir()): string {
 export const loginMarkerFile = (name: string, root: string): string =>
   name === "default" ? join(root, ".default-login") : join(root, name, ".opencodex-login");
 
+/** Completed logins publish an empty marker. A failed default attempt publishes a nonempty invalidation. */
+export function completedLogin(name: string, root: string): boolean {
+  const marker = lstatSync(loginMarkerFile(name, root), { throwIfNoEntry: false });
+  return !!marker?.isFile() && marker.size === 0;
+}
+
+/** The staged marker is also the fence while the CLI's live login is being replaced. */
+export const pendingLoginMarker = (name: string, root: string) => loginMarkerFile(name, root) + ".pending";
+
 /** Changes when someone signs in to an existing label again; undefined when that never happened. */
 export function loginRevision(name: string, root = profileRoot()): string | undefined {
   const file = lstatSync(loginMarkerFile(name, root), { bigint: true, throwIfNoEntry: false });
@@ -103,29 +125,36 @@ export function loginRevision(name: string, root = profileRoot()): string | unde
 /**
  * Identity of one account's login; undefined when signed out. Deleting a label and registering it again, or signing
  * in to it again, gives a new one, so readings, cooldowns and signed-out marks of the old login no longer apply.
- * Prompt identity additionally binds the file generation the named CLI process starts with.
+ * A prompt identity needs a verifiable credential file. An opaque default keychain can still serve a fresh turn.
  */
 export function agyAccountAuthority(
   name: string, config = getConfigDir(), root = profileRoot(), purpose: "account" | "prompt" = "account",
 ): string | undefined {
   try {
     const scope = ["agy-acp", config, name];
-    if (name !== "default") {
-      const dir = join(root, name);
-      if (!privateDirectory(root)) return undefined;
-      const file = credentialStat(dir);
+    const named = name !== "default";
+    // Bind the same storage choice as the launched process. Without explicit
+    // file selection the CLI can use an opaque keychain even if a file exists.
+    const home = process.platform === "win32" ? process.env.USERPROFILE : process.env.HOME;
+    if (!named) {
+      const files = defaultFileStorage();
+      if (purpose === "prompt" && (!files || !home || !isAbsolute(home))) return undefined;
+      scope.push(files ? "file" : "auto");
+    }
+    const dir = named ? join(root, name) : join(home || homedir(), ".gemini");
+    if (named && !privateDirectory(root)) return undefined;
+    const file = named || purpose === "prompt" ? credentialStat(dir, named) : undefined;
+    if (named) {
       if (!file) return undefined;
       const stat = lstatSync(dir, { bigint: true });
       scope.push(String(stat.dev), String(stat.ino), String(stat.birthtimeNs));
-      if (purpose === "prompt") {
-        // Named sign-in installs a distinct file by rename before it publishes the
-        // marker. Bind sends to that file even if publication never finishes.
-        // A CLI refresh may also change the generation, without changing pool history.
-        if (file.ino === 0n || (file.mode & 0o400n) === 0n) return undefined;
-        scope.push([file.dev, file.ino, file.birthtimeNs, file.ctimeNs, file.mtimeNs, file.size].join(":"));
-      }
+    }
+    if (purpose === "prompt") {
+      if (!file || file.ino === 0n || (file.mode & 0o400n) === 0n) return undefined;
+      scope.push([file.dev, file.ino, file.birthtimeNs, file.ctimeNs, file.mtimeNs, file.size].join(":"));
     }
     const revision = loginRevision(name, root);
+    if (lstatSync(pendingLoginMarker(name, root), { throwIfNoEntry: false }) || revision !== loginRevision(name, root)) return undefined;
     if (revision) scope.push(revision);
     const identity = JSON.stringify(scope);
     return purpose === "prompt" ? createHash("sha256").update(identity).digest("hex") : identity;
@@ -192,7 +221,7 @@ export function selectedLaunch(version: string, config = getConfigDir(), root = 
 }
 
 export function launchForProfile(name: string, version: string, root = profileRoot()) {
-  if (name === "default") return { args: [], env: {} };
+  if (name === "default") return defaultProfileLaunch();
   if (!validProfileName(name)) throw new Error("Invalid Antigravity account label.");
   requireProfileVersion(version);
   return profileLaunch(namedProfileDir(name, root));

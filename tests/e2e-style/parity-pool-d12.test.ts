@@ -1,13 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { namespaceUnavailableReason, namespaceCommand } from "../../native/ocx-e2e/drive/network";
-import { repoPath } from "../helpers/repo-root";
+import { fixturePath, repoPath } from "../helpers/repo-root";
 
 const reason = namespaceUnavailableReason();
 if (reason) console.warn("D12 needs a Linux loopback namespace: " + reason);
 
 const run = (id: string) => async () => {
   const runner = repoPath("native/ocx-e2e/cases/pool/run.ts");
-  const proc = Bun.spawn(namespaceCommand([process.execPath, runner, id]), { stdout: "pipe", stderr: "pipe" });
+  const seed = fixturePath("agy-acp", "d12-default-storage.ts");
+  const proc = Bun.spawn(namespaceCommand([process.execPath, "--preload", seed, runner, id]), { stdout: "pipe", stderr: "pipe" });
   const timer = setTimeout(() => proc.kill("SIGTERM"), 110_000);
   try {
     const [code, stdout, stderr] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()]);

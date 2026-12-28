@@ -53,7 +53,7 @@ import { linuxDescendantObserver, type descendantReaper } from "./descendants";
 import { agyLiveTimeout, toolContinuation } from "./tool-wait";
 import { retryAgyPrompt, retryablePromptError, rememberQuotaReset, runAcrossAccounts, type PoolRefusal } from "./failover";
 import {
-  agyPoolLogin, chooseAgyAccount, noteAgyAccountServed, noteAgyQuotaRefusal, noteAgySignedOut, poolProvider, type AgyPoolContext,
+  agyPoolAuthority, agyPoolLogin, chooseAgyAccount, noteAgyAccountServed, noteAgyQuotaRefusal, noteAgySignedOut, poolProvider, type AgyPoolContext,
 } from "./pool";
 import { launchForProfile, selectionRevision } from "./profiles";
 import { AcpTurnOutput } from "./output-redaction";
@@ -129,7 +129,7 @@ interface PromptCount { count: number }
 /** Fixed at account choice, including across transient retries on this login. */
 interface AccountAttempt {
   account: string;
-  toolOwner: { login: string; selection: string };
+  toolOwner: { authority: string; login?: string; selection: string };
   sameLogin: () => boolean;
 }
 
@@ -660,15 +660,16 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       const owners = new Map<string, AccountAttempt["toolOwner"]>();
       const choose = (tried: readonly string[]) => {
         try {
-          const waiting = !tried.length && held?.toolWait && waitingForTools(parsed, requested) === held
+          const waiting = !tried.length && held?.toolWait?.login && waitingForTools(parsed, requested) === held
             ? { account: held.account, login: held.toolWait.login, selection: held.toolWait.selection } : undefined;
           const selection = selectionRevision(pool.configDir);
           const choice = chooseAgyAccount(pool, {
             model: requested, tried, held: waiting, conversation: () => conversationAccount(parsed, requested),
           });
           if (choice.ok) {
+            const authority = agyPoolAuthority(pool, choice.id);
             const login = agyPoolLogin(pool, choice.id);
-            if (login) owners.set(choice.id, { login, selection });
+            if (authority && (login || choice.id === "default")) owners.set(choice.id, { authority, login, selection });
           }
           return choice;
         } catch {
@@ -676,25 +677,33 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
           return { ok: false, reason: "none" } as const;
         }
       };
+      // Token refresh does not change the account that earned the outcome.
+      // Compare the captured authority at the point where the pool records it.
+      const record = (account: string, apply: (authority: string) => void) => {
+        const owner = owners.get(account);
+        if (owner) apply(owner.authority);
+      };
       const sent = { count: 0 };
-      const sameLogin = (account: string) => owners.has(account) && owners.get(account)!.login === agyPoolLogin(pool, account);
       await runAcrossAccounts({
         emit, signal: incoming.abortSignal, choose,
         attempt: async (account, recovery, emitAttempt) => {
           const toolOwner = owners.get(account);
           if (!toolOwner) return emitAttempt({ ...failure("agy_acp_unavailable", ACCOUNT_HINT), retryable: false });
-          const current = () => sameLogin(account);
+          // The CLI may use an opaque keychain for a fresh default turn. Absence
+          // of a file never authorizes a retry or a retained session.
+          const current = () => toolOwner.authority === agyPoolAuthority(pool, account)
+            && toolOwner.login === agyPoolLogin(pool, account);
           return retryAgyPrompt((publish, retry) => runOnAccount({
             account, toolOwner, sameLogin: current, recovery: retry ?? recovery, sent, binary, initial,
             version: version.version, parsed, incoming, requested, thoughtWanted, emit: publish,
           }), emitAttempt, {
             allowed: () => !!incoming.sendBudget && !incoming.abortSignal?.aborted,
-            loginRefusal: () => current() ? undefined : changedLogin(),
+            loginRefusal: () => toolOwner.login && current() ? undefined : changedLogin(),
           });
         },
-        refused: (account, resetAt) => { if (sameLogin(account)) noteAgyQuotaRefusal(pool, account, requested, resetAt); },
-        signedOut: account => { if (sameLogin(account)) noteAgySignedOut(pool, account, requested); },
-        served: account => { if (sameLogin(account)) noteAgyAccountServed(pool, account, requested); },
+        refused: (account, resetAt) => record(account, authority => noteAgyQuotaRefusal(pool, account, requested, resetAt, Date.now(), authority)),
+        signedOut: account => record(account, authority => noteAgySignedOut(pool, account, requested, Date.now(), authority)),
+        served: account => record(account, authority => noteAgyAccountServed(pool, account, requested, authority)),
         unavailable: refusal => unusable ? failure("agy_acp_unavailable", ACCOUNT_HINT) : poolUnavailable(refusal),
         withheld: () => incoming.onRecoveryWithheld?.({ reason: "rotation-send-budget" }),
       });
@@ -802,7 +811,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     resumeFrom?: ResumeFrom; toolsKey: string;
   }): Promise<void> {
     const { tools, workspace, parsed, incoming, emit, requested, thoughtWanted } = turn;
-    const owner = parsed._acpResumeOwner;
+    const owner = turn.toolOwner.login ? parsed._acpResumeOwner : undefined;
     let resumeFrom = turn.resumeFrom;
     let profile: ReturnType<typeof launchForProfile>;
     try {

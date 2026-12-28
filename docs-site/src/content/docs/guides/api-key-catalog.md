@@ -1313,9 +1313,15 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   models have separate quotas. If an account runs out before any output reached you, OpenCodex repeats the turn on the next
   account. Once output has started, the turn ends with the quota error. The saved selection never changes by itself.
   Before output starts, a transient transport error or a 503 overload from the CLI can retry on the same
-  account, up to three sends including the first, subject to the request budget. For a named account,
-  OpenCodex stops retrying if the CLI's credential file changes or its identity cannot be verified.
-  This can also happen when the CLI refreshes its own credential.
+  account, up to three sends including the first, subject to the request budget. OpenCodex stops
+  retrying if the CLI's credential file changes or its identity cannot be verified. A routine credential
+  refresh preserves the account's quota history.
+- **Default login storage:** The CLI normally chooses its own storage and may use the system keychain.
+  In this mode every request starts fresh, without automatic same-account retry or CLI session reuse.
+  To use file storage, set `OPENCODEX_AGY_DEFAULT_FILE_STORAGE=1` for both the proxy and
+  `ocx account agy login default`. Restart the proxy and sign in using that setting. A keychain-only
+  login is unavailable in file mode. If sign-in was interrupted while saving the new login, sign in again.
+  A failed default sign-in also clears prior quota history because the CLI may already have changed logins.
   To keep every turn on one account, choose `pinned`. Use only accounts that belong to you: Google's terms prohibit
   sharing, pooling or reselling an individual entitlement across users.
 - **Google account use:** Google's terms permit running the unmodified Antigravity CLI through its supported interfaces, including wrapping it in an ACP client, calling it as a tool or subagent from another harness, and headless mode. They prohibit using Antigravity entitlements or credentials outside the official Antigravity runtime, modifying or bypassing that runtime, repurposing the harness as a raw model proxy for an external agent loop or inference backend, and sharing, pooling or reselling an individual entitlement across users. To connect a third-party coding agent directly to Gemini models outside Antigravity, Google's FAQ points to a Gemini API key from Google AI Studio or Gemini Enterprise Agent Platform. [Antigravity terms, section 6](https://antigravity.google/terms/) · [Google FAQ](https://antigravity.google/docs/faq/).

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { getConfigDir } from "../config/paths";
 import { baseScopedEnv } from "../adapters/coding-agent/turn";
 import { resolveAgyBinary } from "../adapters/agy-acp/binary";
-import { nextProfileName, profileLaunch, profileNames, profileRoot, registeredProfileNames, removeProfile, requireProfileVersion, selectedName, selectProfile, signedInProfile, validProfileName } from "../adapters/agy-acp/profiles";
+import { defaultProfileLaunch, nextProfileName, profileLaunch, profileNames, profileRoot, registeredProfileNames, removeProfile, requireProfileVersion, selectedName, selectProfile, signedInProfile, validProfileName } from "../adapters/agy-acp/profiles";
 import { RELOGIN_TICKET_ENV, ReloginOpenError, reloginProfile } from "../adapters/agy-acp/relogin";
 import { readTicket } from "../adapters/agy-acp/relogin-ticket";
 import { cmdAgyStatus, type LocalAgyAccounts } from "./account-agy-status";
@@ -43,8 +43,11 @@ function interactiveCli(name: string): { binary: string; env: Record<string, str
 }
 
 /** The CLI's own sign-in in this terminal. It stops with the terminal or when `signal` aborts. */
-async function signIn({ binary, env }: ReturnType<typeof interactiveCli>, dir: string | undefined, signal: AbortSignal): Promise<void> {
-  const profile = dir === undefined ? { args: [], env: {} } : profileLaunch(dir);
+async function signIn(
+  { binary, env }: ReturnType<typeof interactiveCli>, dir: string | undefined, signal: AbortSignal,
+  recordWriter?: (pid: number) => Promise<void>,
+): Promise<void> {
+  const profile = dir === undefined ? defaultProfileLaunch() : profileLaunch(dir);
   const child = spawn(binary, ["acp", "--login", ...profile.args], { cwd: dir ?? homedir(), env: { ...env, ...profile.env }, stdio: "inherit" });
   let force: ReturnType<typeof setTimeout> | undefined;
   const stop = () => {
@@ -56,8 +59,20 @@ async function signIn({ binary, env }: ReturnType<typeof interactiveCli>, dir: s
   signal.addEventListener("abort", stop, { once: true });
   if (signal.aborted) stop();
   try {
-    const code = await new Promise<number | null>((resolve, reject) => { child.once("error", reject).once("close", resolve); });
-    if (code !== 0) throw new Error("Antigravity account sign-in did not complete.");
+    let failed = false;
+    const closed = new Promise<number | null>(resolve => {
+      child.once("error", () => { failed = true; }).once("close", resolve);
+    });
+    if (recordWriter && child.pid) {
+      try { await recordWriter(child.pid); }
+      catch (error) {
+        stop();
+        await closed;
+        throw error;
+      }
+    }
+    const code = await closed;
+    if (failed || code !== 0) throw new Error("Antigravity account sign-in did not complete.");
   } finally {
     clearTimeout(force);
     process.off("SIGTERM", stop).off("SIGHUP", stop);
@@ -111,7 +126,7 @@ export async function cmdAgyAccount(args: string[], deps: AccountDeps = {}): Pro
     const finish = () => {};
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, finish);
     // The CLI is checked once the label is held, so a failed check also ends the wait in the dashboard.
-    try { await reloginProfile(name, async (dir, signal) => signIn(interactiveCli(name), dir, signal), { config: getConfigDir(), root, reserved }); }
+    try { await reloginProfile(name, (dir, signal, recordWriter) => signIn(interactiveCli(name), dir, signal, recordWriter), { config: getConfigDir(), root, reserved }); }
     catch (error) {
       if (error instanceof ReloginOpenError) return reportAccountSelectorError("busy", error.message, false);
       throw error;

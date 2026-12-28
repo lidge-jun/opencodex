@@ -12554,6 +12554,8 @@
 5	a named retry checks the actual credential generation with a stale marker at %s
 1	a selection made during tool preparation governs the continuation
 1	an unchanged selection permits a held login to waive only the cooldown
+5	default retry requires a verified live file generation (%s)
+3	default sessions require the original file generation (%s)
 # AI Studio foreign function call signature (#7298)
 1	a call issued by another model gets the validator sentinel on Gemini
 1	a non-Gemini model on AI Studio never receives the Gemini-only sentinel
@@ -48913,9 +48915,11 @@
 # one-UAC create/run/rollback elevated script
 1	embeds create, run, and delete rollback without a second RunAs or temp file writes
 # one-click re-login
+1	Terminal explicitly inherits the proxy default storage choice even when unset
 1	a Terminal that cannot open leaves nothing behind
 1	a Terminal that fails late does not hide how the next sign-in ended
 1	a click survives a short config lock, and a cancel that cannot be done is not reported as done
+1	a failed default sign-in invalidates the login without reporting success
 1	a second click is refused, while other labels, cancelling and deleting still answer
 1	a sign-in from the command line is read once too
 1	a sign-in that was closed is reported until the next one
@@ -52182,6 +52186,7 @@
 1	a named account is addressed by directory with file token storage
 1	an outdated, unreadable or missing CLI never receives a usage command
 1	an unconfirmed tree cleanup keeps the probe workspace
+1	explicit default file storage reaches the CLI quota probe
 1	the default account uses the CLI's own login storage and a scoped environment
 # probe state retention
 1	a retired account is forgotten only once it can no longer pace a probe (#4546)
@@ -53990,6 +53995,10 @@
 1	apply appends beside the user's provider, disable removes only ours
 # re-login of an existing agy label
 1	a cancel that breaks the sign-in before it is noticed is still reported as a cancel
+1	a cancelled default writer holds the label until its CLI exits
+1	a default CLI failure after changing live storage cannot revive the prior cooldown
+1	a default CLI still writing after its wrapper dies keeps the login fenced
+1	a failed marker rename after credential replacement cannot keep old account state
 1	a kept CLI process does not serve the next turn with the login it started with
 1	a label admits one sign-in at a time and other labels stay free
 1	a label whose credential the CLI removed is still an account and can sign in again or be deleted
@@ -54003,6 +54012,7 @@
 1	a sign-in whose process is gone does not hold the label
 1	an account deleted and added again during a sign-in keeps its new login
 1	cancelling aborts the open sign-in and discards what it produced
+1	default sign-in suspends the old authority before the CLI can change live storage
 1	deleting the account while its sign-in is open does not bring it back
 1	ocx account agy login signs in through the official CLI in a terminal
 1	only the default login and existing labels are accepted
@@ -58164,6 +58174,7 @@
 1	a signed-out account passes the turn on, unseen and without counting as a send
 1	a spent send budget ends with the account's own refusal
 1	an exhausted account keeps its 429 when only signed-out accounts are left, and serves again after the wait
+3	credential refresh preserves %s bookkeeping
 1	each move spends the send budget and is reported as a rate-limit recovery
 1	every account is tried once and the client gets one 429
 1	pinned and a single account never move

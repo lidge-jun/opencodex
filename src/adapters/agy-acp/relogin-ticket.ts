@@ -17,6 +17,10 @@ export interface ReloginTicket {
   holder?: RecordedHolder;
   startedAt?: number;
   reservedUntil?: number;
+  /** A default login keeps exclusive access until its CLI finishes stopping. */
+  cancelled?: true;
+  /** The default CLI may outlive its wrapper. An interrupted launch has no proof of exit. */
+  writer?: "starting" | RecordedHolder;
 }
 
 const ticketFile = (name: string, root: string): string => join(root, ".relogin-" + name);
@@ -33,11 +37,10 @@ export function readTicket(name: string, root: string): ReloginTicket | undefine
   } catch { return undefined; }
 }
 
-export function replaceFile(file: string, id: string, content: string, before?: () => void): void {
+export function replaceFile(file: string, id: string, content: string): void {
   const temporary = file + "." + id;
   try {
     writeFileSync(temporary, content, { mode: 0o600, flag: "wx" });
-    before?.();
     renameSync(temporary, file);
   } finally { rmSync(temporary, { force: true }); }
 }
@@ -56,6 +59,7 @@ export function dropTicket(name: string, root: string): void {
 
 /** Whether the ticket's sign-in may still be open. One whose process is gone, or never started in time, is not. */
 export function ticketActive(ticket: ReloginTicket, now: number): boolean {
+  if (ticket.writer === "starting" || (ticket.writer && observeRecordedHolder(ticket.writer) !== "gone")) return true;
   if (!ticket.holder) return (ticket.reservedUntil ?? 0) > now;
   const holder = observeRecordedHolder(ticket.holder);
   if (holder === "gone") return false;
