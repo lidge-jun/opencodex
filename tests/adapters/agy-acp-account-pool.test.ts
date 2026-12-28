@@ -8,7 +8,7 @@ import { clearKeptSessionsForTests } from "../../src/adapters/agy-acp/adapter";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
 import { agyPoolStatus, chooseAgyAccount, clearAgyPoolStateForTests, noteAgyQuotaRefusal, noteAgySignedOut, poolProvider, type AgyPoolContext } from "../../src/adapters/agy-acp/pool";
 import type { AgyAcpChild } from "../../src/adapters/agy-acp/process";
-import { selectProfile } from "../../src/adapters/agy-acp/profiles";
+import { loginMarkerFile, selectProfile } from "../../src/adapters/agy-acp/profiles";
 import { runWithFeatureSnapshot } from "../../src/features/kill-switches";
 import { closeFeatureSafetyHome, disableInFile, openFeatureSafetyHome } from "../helpers/feature-safety-home";
 import { clearAgyUsageCacheForTests, readAgyAccountQuota, type AgyUsageDeps } from "../../src/adapters/agy-acp/usage";
@@ -332,4 +332,127 @@ describe.skipIf(process.platform === "win32")("the acp-pool kill switch", () => 
     disableInFile("acp-pool");
     expect(agyPoolStatus({ ...context(), provider: poolProvider(context().provider) })).toMatchObject({ strategy: "pinned", current: ["default"] });
   });
+});
+
+describe.skipIf(process.platform === "win32")("AGY tool continuation ownership", () => {
+  const deps = () => ({
+    pool: { configDir: config, profiles, usage: usageDeps() },
+    probeVersion: async () => ({ ok: true as const, version: "1.6.4" }),
+    createWorkspace: async () => ({ dir, tmp: dir, remove: async () => {} }),
+  });
+
+  async function holdTool(duringPrep?: () => void) {
+    selectProfile("one", config, profiles);
+    const request = parsed();
+    request.context.tools = [{ name: "read_fixture", description: "Read", parameters: { type: "object", properties: {} } }];
+    let prompt: unknown;
+    const first = await run(script((frame, api) => {
+      if (frame.method === "session/prompt" && prompt === undefined) {
+        prompt = frame.id;
+        api.notify({ sessionUpdate: "tool_call", toolCallId: "local", name: "mcp_opencodex_read_fixture", rawInput: {} });
+        return true;
+      }
+      if (frame.method === "session/cancel") {
+        api.reply(prompt, { stopReason: "cancelled" });
+        return true;
+      }
+    }, { resume: true }), {
+      parsed: request, provider: { quotaPolling: false },
+      deps: { ...deps(), fitImages: async input => { duringPrep?.(); return input; } },
+    });
+    expect(labelOf(first.args)).toBe("one");
+    const call = first.events.find(event => event.type === "tool_call_start");
+    if (!call) throw new Error("missing tool call");
+    const follow = parsed();
+    follow.context.tools = request.context.tools;
+    follow.context.messages.push(
+      { role: "assistant", timestamp: 0, content: [{ type: "toolCall", id: call.id, name: call.name, arguments: {} }] },
+      { role: "toolResult", toolCallId: call.id, toolName: call.name, content: "result", isError: false, timestamp: 0 },
+    );
+    return async () => {
+      const next = await run(script(), { parsed: follow, provider: { quotaPolling: false }, deps: deps() });
+      expect(terminalOf(next.events)).toEqual([{ type: "done" }]);
+      const dispatches = [first, next].flatMap(h => h.sent.filter(f => f.method === "session/prompt").map(() => labelOf(h.args)));
+      return dispatches;
+    };
+  }
+
+  test.each(["signed out", "ineligible", "empty window"] as const)("a held login marked %s cannot receive the next prompt", async verdict => {
+    const resume = await holdTool();
+    if (verdict === "signed out") noteAgySignedOut(context(), "one", "gemini-3.8-flash");
+    else {
+      usage = { one: verdict === "ineligible" ? { code: 1, stdout: "", stderr: "Eligibility check failed" } : reading(0) };
+      await readAll();
+    }
+    expect(await resume()).toEqual(["one", "two"]);
+  });
+
+  test("a selection made during tool preparation governs the continuation", async () => {
+    const resume = await holdTool(() => selectProfile("two", config, profiles));
+    expect(await resume()).toEqual(["one", "two"]);
+  });
+
+  test("an unchanged selection permits a held login to waive only the cooldown", async () => {
+    const resume = await holdTool();
+    noteAgyQuotaRefusal(context(), "one", "gemini-3.8-flash");
+    expect(choose(undefined, "gemini-3.8-flash")).toBe("two");
+    expect(await resume()).toEqual(["one", "one"]);
+    expect(choose(undefined, "gemini-3.8-flash")).toBe("two");
+  });
+
+  test("a login replaced while reaping a transient failure refuses caller and adapter retries", async () => {
+    selectProfile("one", config, profiles);
+    const budget = createRequestExecutionBudget();
+    const sends: number[] = [];
+    const result = await run(script((frame, api) => {
+      if (frame.method !== "session/prompt") return;
+      api.error(frame.id, -32603, "HTTP/2 GOAWAY received");
+      return true;
+    }), {
+      provider: { quotaPolling: false },
+      deps: { ...deps(), reap: async () => {
+        writeFileSync(loginMarkerFile("one", profiles), "new-login");
+      } },
+      sendAccounting: { sendBudget: budget, onPhysicalSend: send => sends.push(send.ordinal) },
+    });
+    expect(result.spawned).toBe(1);
+    expect(result.sent.filter(frame => frame.method === "session/prompt")).toHaveLength(1);
+    expect(sends).toEqual([1]);
+    expect(budget.used).toBe(1);
+    expect(terminalOf(result.events)).toMatchObject([{ type: "error", code: "agy_acp_unavailable", retryable: false }]);
+  });
+
+  test.each(["initial prep", "retry prep", "initial dispatch", "retry dispatch"] as const)(
+    "a fresh sign-in during %s stops the turn before it writes to the new login", async phase => {
+      selectProfile("one", config, profiles);
+      const retry = phase.startsWith("retry");
+      const target = retry ? 2 : 1;
+      let preparations = 0, dispatches = 0;
+      const replaceLogin = () => writeFileSync(loginMarkerFile("one", profiles), "new-login");
+      const budget = createRequestExecutionBudget();
+      const sends: number[] = [];
+      const result = await run(script((frame, api) => {
+        if (frame.method !== "session/prompt" || !retry || preparations !== 1) return;
+        api.error(frame.id, -32603, "HTTP/2 GOAWAY received");
+        return true;
+      }), {
+        provider: { quotaPolling: false },
+        deps: { ...deps(), fitImages: async input => {
+          if (++preparations === target && phase.endsWith("prep")) replaceLogin();
+          return input;
+        } },
+        sendAccounting: {
+          sendBudget: budget,
+          beforePhysicalSend: () => { if (++dispatches === target && phase.endsWith("dispatch")) replaceLogin(); },
+          onPhysicalSend: send => sends.push(send.ordinal),
+        },
+      });
+      expect(preparations).toBe(target);
+      expect(result.spawned).toBe(phase.endsWith("prep") ? target - 1 : target);
+      expect(result.sent.filter(frame => frame.method === "session/prompt")).toHaveLength(target - 1);
+      expect(sends).toEqual(retry ? [1] : []);
+      expect(budget.used).toBe(target - 1);
+      expect(terminalOf(result.events)).toMatchObject([{ type: "error", retryable: false }]);
+    },
+  );
 });

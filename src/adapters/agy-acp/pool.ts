@@ -10,7 +10,7 @@
 import { getConfigDir } from "../../config/paths";
 import {
   DEFAULT_ACCOUNT_POOL_STRATEGY, DEFAULT_QUOTA_COOLDOWN_MS, poolAccountFromQuota, quotaCooldownUntil, selectPoolAccount, SIGN_IN_VERDICT_TTL_MS,
-  type AccountPoolStrategy, type PoolDecision,
+  type AccountPoolStrategy, type PoolAccount, type PoolDecision,
 } from "../../providers/account-pool/selector";
 import type { UnifiedAccountQuota } from "../../providers/quota-unified/types";
 import { featureDisabled } from "../../features/kill-switches";
@@ -102,7 +102,14 @@ function readInBackground(context: AgyPoolContext, account: string, refresh: boo
   void readAgyAccountQuota(quotaRequest(context, account), refresh).catch(() => { /* the next turn asks again */ });
 }
 
-export interface AgyAccountRequest { model: string; tried?: readonly string[]; conversation?: () => string | undefined; now?: number }
+export interface AgyAccountRequest {
+  model: string;
+  tried?: readonly string[];
+  conversation?: () => string | undefined;
+  /** The first tool result prompt may bypass a concurrent cooldown on its original login. */
+  held?: { account: string; login: string; selection: string };
+  now?: number;
+}
 
 /** Throws when the saved selection or the account directory is unusable. */
 export function chooseAgyAccount(context: AgyPoolContext, request: AgyAccountRequest): PoolDecision {
@@ -114,7 +121,7 @@ export function chooseAgyAccount(context: AgyPoolContext, request: AgyAccountReq
   const state = stateFor(config, root);
   // Readings matter only when there is another account to move to.
   const choosing = names.length > 1 && strategy !== "pinned";
-  const accounts = names.map(id => {
+  const accounts = names.map((id): PoolAccount => {
     if (!choosing) return { id };
     const authority = agyAccountAuthority(id, config, root);
     if (authority === undefined) return { id, blocked: "needs_login" as const };
@@ -123,6 +130,16 @@ export function chooseAgyAccount(context: AgyPoolContext, request: AgyAccountReq
     if (foundSignedOut(authority, quota, now)) return { id, blocked: "needs_login" as const };
     return poolAccountFromQuota(id, quota, family, now, cooldownOf(authority, family, quota, now));
   });
+  const held = request.held;
+  if (choosing && !request.tried?.length && held && held.selection === state.selection) {
+    // Keep the normal login and quota-window verdicts. The quota mapper has already
+    // discarded expired windows. Serving this result must not move the pool cursor.
+    const account = accounts.find(candidate => candidate.id === held.account);
+    if (account && !account.blocked && (account.remainingFraction ?? 1) > 0
+      && held.login === agyAccountAuthority(held.account, config, root)) {
+      return { ok: true, id: held.account };
+    }
+  }
   const decision = selectPoolAccount({
     strategy, accounts, now, tried: request.tried,
     current: strategy === "sticky-cache" ? state.current.get(family) ?? selected : selected,

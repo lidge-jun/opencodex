@@ -55,6 +55,7 @@ export function descendantReaper(pid: number, inspect: Inspector) {
 
   return async (reapGroup: () => Promise<void>) => {
     const detached = new Map<string, { node: Entry; handle: ParentPidfd }>();
+    const refused = new Map<string, Entry>();
     let uncertain = unavailable;
     const scan = () => {
       try {
@@ -75,8 +76,10 @@ export function descendantReaper(pid: number, inspect: Inspector) {
             const key = id + "@" + node.start;
             if (node.group === pid || detached.has(key)) continue;
             const bound = inspect.bind(id, () => path.every(belongs));
-            if (bound.kind === "bound") detached.set(key, { node, handle: bound.handle });
-            else if (inspect.entry(id)?.start === node.start) uncertain = true;
+            if (bound.kind === "bound") {
+              detached.set(key, { node, handle: bound.handle });
+              refused.delete(key);
+            } else refused.set(key, node);
           }
         }
       } catch { uncertain = true; }
@@ -97,6 +100,11 @@ export function descendantReaper(pid: number, inspect: Inspector) {
           if (performance.now() >= deadline) throw new AgyAcpTreeCleanupError();
           await Bun.sleep(10);
         }
+      }
+      // A helper can lose its parent during binding and then exit with the group.
+      // Never signal an unbound PID. Only absence or a different start time clears it.
+      for (const node of refused.values()) {
+        if (inspect.entry(node.pid)?.start === node.start) throw new AgyAcpTreeCleanupError();
       }
       if (uncertain) throw new AgyAcpTreeCleanupError();
     } catch (error) {

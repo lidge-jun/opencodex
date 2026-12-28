@@ -122,11 +122,12 @@ from the refusal, because the CLI can refuse a model while its windows still hav
 `src/adapters/agy-acp/failover.ts` moves a turn that hits `agy_acp_quota_exhausted` or `agy_login_required` to another
 account while the client has seen no text, reasoning or tool call. A quota or sign-in refusal excludes that account for this request.
 The selector admits up to six distinct accounts and the request budget may stop it earlier.
-Each switch spends the request's send budget as a credential recovery and is logged as `rate-limit-429`, or as
-`oauth-401` after a sign-in refusal alone. An account refused before its prompt counts no send. When no account is left the
-client gets the last 429, or the sign-in error when there was none. A refusal after visible output ends the turn and is only
-recorded. Model discovery and the provider
-quota row keep using the selected account.
+An account refused before its prompt consumes no send. The first physical prompt counts as the initial send,
+even if another account already refused during setup. A prompt on another account counts as credential recovery
+only after an earlier physical prompt was sent. It is logged as `rate-limit-429` or, after sign-in refusal alone,
+`oauth-401`. When no account is left the client gets the last 429, or the sign-in error when there was none.
+A refusal after visible output ends the turn and is only recorded. Model discovery and the provider quota row
+keep using the selected account.
 
 A prompt RPC reporting a transient transport drop or a 503 overload before output can retry on the same login,
 up to three sends including the first. Each prompt reserves and consumes the same request budget.
@@ -134,8 +135,10 @@ An early child exit alone gives no such permission.
 
 The capture bridge cancels the open prompt before handing off tools. `src/adapters/agy-acp/tool-wait.ts`
 checks the full batch of results before claim and collapses identical duplicates by call ID. A partial or conflicting
-batch leaves the session available. The matching request first uses the original login despite another turn's
-cooldown, subject to manual selection, login identity and the pool switch. After a fresh refusal the next account
+batch leaves the session available. For a matching continuation the pool may waive only the original login's
+cooldown. Sign-out, ineligibility and empty quota windows still apply. Account choice captures the login and
+manual selection revision before preparation. A changed selection disables the preference. A changed login
+before launch or prompt dispatch ends the attempt without retry. After a fresh quota refusal the next account
 receives full history. At handoff the tool child gets the shared 150-second park bound. A positive decimal
 `OPENCODEX_AGY_TOOL_WAIT_MS` can shorten it. Missing, invalid or larger values use the default.
 Expiry releases the live process while keeping the session for a cold resume.

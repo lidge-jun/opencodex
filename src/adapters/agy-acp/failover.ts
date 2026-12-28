@@ -87,7 +87,7 @@ export function retryablePromptError(event: ErrorEvent, kind: Transient): ErrorE
 export async function retryAgyPrompt(
   attempt: (emit: AccountTurn["emit"], recovery?: Transient) => Promise<void>,
   emit: AccountTurn["emit"],
-  allowed: () => boolean,
+  admission: { allowed: () => boolean; loginRefusal: () => ErrorEvent | undefined },
 ): Promise<void> {
   let previous: ErrorEvent | undefined;
   for (let number = 1; ; number++) {
@@ -95,15 +95,21 @@ export async function retryAgyPrompt(
     let retry: ErrorEvent | undefined;
     try {
       await attempt(event => {
-        if (!started && event.type === "error" && transient.has(event) && number < TRANSIENT_RETRY_MAX_ATTEMPTS && allowed()) {
-          retry = event;
-          return;
+        if (event.type === "error" && transient.has(event)) {
+          // Cleanup can outlive the login. Do not hand a retryable failure to the
+          // caller when the original login is no longer available.
+          const refusal = admission.loginRefusal();
+          if (refusal) return emit(refusal);
+          if (!started && number < TRANSIENT_RETRY_MAX_ATTEMPTS && admission.allowed()) {
+            retry = event;
+            return;
+          }
         }
         if (event.type !== "heartbeat" || event.replayUnsafe || event.preflightReady) started = true;
         emit(event);
       }, previous && transient.get(previous));
     } catch (error) {
-      if (previous && error instanceof SendBudgetExhaustedError) return emit(previous);
+      if (previous && error instanceof SendBudgetExhaustedError) return emit(admission.loginRefusal() ?? previous);
       throw error;
     }
     if (!retry) return;

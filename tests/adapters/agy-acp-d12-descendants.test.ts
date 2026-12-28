@@ -72,3 +72,22 @@ test("AGY closes bound handles even when the original group reap fails", async (
   await expect(descendantReaper(leader.pid, inspector)(async () => { throw new AgyAcpTreeCleanupError(); })).rejects.toBeInstanceOf(AgyAcpTreeCleanupError);
   expect(closed).toEqual([detached.pid]);
 });
+
+test("AGY rechecks refused descendants after group teardown and accepts only a proven exit", async () => {
+  for (const outcome of ["exit", "replacement", "unreadable"]) {
+    const { leader, helper, detached, rows, inspector, killed } = tree();
+    const bind = inspector.bind;
+    inspector.bind = (id, verify) => {
+      rows.delete(helper.pid);
+      return bind(id, verify);
+    };
+    const result = descendantReaper(leader.pid, inspector)(async () => {
+      if (outcome === "exit") rows.delete(detached.pid);
+      else if (outcome === "replacement") rows.set(detached.pid, { ...detached, start: "4" });
+      else inspector.entry = () => { throw new Error("unreadable process status"); };
+    });
+    if (outcome === "unreadable") await expect(result).rejects.toBeInstanceOf(AgyAcpTreeCleanupError);
+    else await result;
+    expect(killed).toEqual([]);
+  }
+});

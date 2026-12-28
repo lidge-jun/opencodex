@@ -258,6 +258,7 @@
 1	AGY never binds below an exited or reused leader
 1	AGY observes a late detached fork during grace and releases the handle after adoption
 1	AGY parallel tool claims require the complete original batch and identical duplicates
+1	AGY rechecks refused descendants after group teardown and accepts only a proven exit
 1	AGY refuses unproven detached descendants without signalling a replacement
 1	AGY retries a pre-output transient through the send budget and stops on output
 1	AGY tool wait uses the 150 second park bound without changing end-turn retention
@@ -12545,6 +12546,12 @@
 1	streams normal prose immediately and never misclassifies multi-line or non-quota warnings
 # ACP usage mapping
 1	normalizes exclusive ACP inputTokens plus cache read/write into inclusive OcxUsage and rejects invalid or overflowing counts
+# AGY tool continuation ownership
+4	a fresh sign-in during %s stops the turn before it writes to the new login
+3	a held login marked %s cannot receive the next prompt
+1	a login replaced while reaping a transient failure refuses caller and adapter retries
+1	a selection made during tool preparation governs the continuation
+1	an unchanged selection permits a held login to waive only the cooldown
 # AI Studio foreign function call signature (#7298)
 1	a call issued by another model gets the validator sentinel on Gemini
 1	a non-Gemini model on AI Studio never receives the Gemini-only sentinel
