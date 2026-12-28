@@ -1,0 +1,140 @@
+{
+  "v": 1,
+  "id": "responses.r04_cancel_after_output",
+  "summary": "Cancel after output",
+  "origin": {
+    "kind": "ported-test",
+    "refs": [
+      "ec8bdaf993:R04"
+    ],
+    "behaviours": [
+      "cancel_after_output"
+    ]
+  },
+  "covers": {
+    "endpoint": "/v1/responses",
+    "client": "http",
+    "adapter": "openai-responses",
+    "scenario": "R04",
+    "phase": "M1"
+  },
+  "home": {
+    "config": {
+      "file": "cases/responses/homes/default.json"
+    },
+    "files": {}
+  },
+  "time": {
+    "mode": "real",
+    "timeZone": "UTC"
+  },
+  "upstreams": {
+    "p1": {
+      "origin": "http://loopback.invalid",
+      "script": [
+        {
+          "match": {
+            "method": "POST",
+            "path": "/p1/v1/responses"
+          },
+          "times": 1,
+          "reply": {
+            "status": 200,
+            "headers": [
+              [
+                "content-type",
+                "text/event-stream; charset=utf-8"
+              ],
+              [
+                "cache-control",
+                "no-cache, no-transform"
+              ],
+              [
+                "connection",
+                "keep-alive"
+              ]
+            ],
+            "body": [
+              {
+                "file": "cases/responses/responses.r04_cancel_after_output/bodies/d1-1.sse"
+              }
+            ],
+            "end": "hold"
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "do": "http",
+      "id": "t1",
+      "request": {
+        "method": "POST",
+        "path": "/v1/responses",
+        "auth": "none",
+        "body": {
+          "json": {
+            "model": "combo/ov",
+            "stream": true,
+            "input": [
+              {
+                "role": "user",
+                "content": "r04-cancel-after-output"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "do": "await",
+      "event": "client.delta",
+      "of": "t1",
+      "text": "abort-me"
+    },
+    {
+      "do": "abort",
+      "of": "t1"
+    },
+    {
+      "do": "await",
+      "event": "client.closed",
+      "of": "t1"
+    }
+  ],
+  "expect": {
+    "dispatches": [
+      {
+        "id": "d1",
+        "upstream": "p1"
+      }
+    ],
+    "client": {
+      "t1": {
+        "status": 200,
+        "text": "abort-me"
+      }
+    },
+    "happensBefore": [
+      [
+        "t1.delta:abort-me",
+        "d1.closed"
+      ]
+    ],
+    "state": [],
+    "after": {
+      "activeTurns": 0,
+      "openUpstreamSockets": 0,
+      "engineChildren": 0,
+      "stopSignal": "SIGTERM"
+    }
+  },
+  "targets": {
+    "ts": "supported",
+    "rust": "supported"
+  },
+  "supersedes": [
+    "R04"
+  ]
+}

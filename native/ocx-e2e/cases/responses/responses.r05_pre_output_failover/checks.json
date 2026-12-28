@@ -1,0 +1,38 @@
+{
+  "turns": [
+    {
+      "tuple": {
+        "type": "response.completed",
+        "responseStatus": "completed",
+        "errorCode": null,
+        "incompleteReason": null
+      },
+      "responseId": "resp_p2",
+      "usage": {
+        "input_tokens": 20,
+        "output_tokens": 10,
+        "total_tokens": 30
+      },
+      "forbidId": "resp_p1",
+      "log": {
+        "provider": "combo",
+        "status": 200,
+        "attemptCount": 2,
+        "spendSends": 2
+      },
+      "forbidden": {
+        "headerTokens": {
+          "x-ratelimit-remaining-requests": "0",
+          "x-codex-primary-used-percent": "99"
+        },
+        "eventTypes": [
+          "codex.rate_limits",
+          "codex.response.metadata"
+        ],
+        "dataSubstrings": [
+          "server_is_overloaded"
+        ]
+      }
+    }
+  ]
+}

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { buildIsolatedEnv, type IsolatedHomes } from "../../native/ocx-e2e/drive/guards";
 import { runNegativeControls } from "../../native/ocx-e2e/verifier/negative-controls";
-import { M1_SCENARIOS } from "../../native/ocx-e2e/verifier/types";
+import { M1_SCENARIOS } from "../../native/ocx-e2e/sim/cases";
 import { CONTROLS, SCENARIOS, checkComparison, checkControls, type Expected } from "../../scripts/ci/native-parity";
 import { fixtureGitEnv } from "../helpers/git-fixture";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
