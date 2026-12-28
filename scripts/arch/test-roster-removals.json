@@ -636,6 +636,11 @@
       "replacedBy": "startup health UI decisions > confirmed absent supervision reaches the dashboard and its recovery guidance"
     },
     {
+      "name": "release promotion check: wiring > the committed hold file is valid and holds nothing",
+      "reason": "renamed in #10443: merging a hold must not break CI, so only the empty fixture is expected to hold nothing",
+      "replacedBy": "release promotion check: wiring > the committed hold file is valid, whatever it holds"
+    },
+    {
       "name": "the account commands > the guarded command prevents a competing switch until removal commits",
       "reason": "The reservation test now exercises the guard directly because an agent cannot start named removal.",
       "replacedBy": "the account commands > the guarded reservation prevents a competing switch until removal commits"

@@ -37661,6 +37661,9 @@
 1	watch command locates the latest dev release without dispatching
 1	watches the dispatched run when dev advances before dispatch
 1	watches the returned ID when an unrelated earlier run is also listed
+# dev release helper: holds and preview evidence
+6	%s stops a stable release before the dispatch
+1	they do not stop a preview
 # dev release helper: patches of imported crates
 1	a failed lookup stops it, and git's error text stays private
 1	a patch of the current release line does not
@@ -56305,6 +56308,45 @@
 1	lookup failure propagates even when stdout says true
 1	publication failure remains a failed step
 1	upload failure prevents lookup and publication
+# release promotion check: arguments
+10	%j is wrong usage
+# release promotion check: evidence on GitHub
+1	a failed request refuses it
+1	refuses drafts, other channels, incomplete uploads and changed bytes
+1	refuses when no preview has this commit, or an annotated tag hides it
+1	takes the evidence of the published preview of exactly this commit
+1	the release helper reads the hold file from GitHub's dev
+# release promotion check: preview
+1	a hold on this very preview refuses it and writes nothing
+1	an invalid hold file, or a hold for the stable release, only warns
+1	only a stable release and the evidence itself need the source commit
+1	writes the same evidence every time, and a stable release accepts it
+# release promotion check: stable
+1	--hold-from-dev fetches dev after the evidence was read, so a hold merged meanwhile counts
+1	--hold-ref reads the hold file of that ref and ignores the checkout
+1	a commit that the preview did not test is refused, even with equal lockfiles
+1	a folder at the path of the hold file is no hold file
+7	a hold by %s refuses the candidate and says why
+1	a hold file that is not UTF-8 refuses it
+21	a hold file with %s refuses it
+1	a hold on something else does not refuse it
+1	a lockfile on one side only refuses it
+1	a missing or unreadable hold file refuses it
+1	an unheld candidate with the commit and lockfiles of its preview passes
+1	every problem is reported in one run, one line each
+1	every valid JSON notation is read, and a repeated key is found behind any of them
+1	lockfiles come from the commit, not from a stamped work tree
+1	lockfiles of a new package or package manager are covered, and a commit without a required one is refused
+1	missing, damaged or foreign evidence refuses it
+1	one changed digest of any lockfile refuses the same commit
+# release promotion check: wiring
+1	a preview packs its evidence after the bundle was verified and before its digests are bound
+1	nothing comes between the check on the current dev and npm publish, and a refusal stops it
+1	nothing that runs on a user's machine reads the hold file or the check
+1	the committed hold file is valid and holds nothing
+1	the committed hold file is valid, whatever it holds
+1	the draft becomes public only after the check passed again on the current dev
+1	the preflight runs it before packaging, for dry runs and resumes too
 # release publication hold
 1	does not run the outcome script after dispatch validation fails
 1	refuses real publication unless the repository variable is exactly true
@@ -59160,6 +59202,9 @@
 1	the flag overrides activity only: Windows and ocx-child stay unsupported
 1	the override is logged with the link id and the activity it passed, nothing else
 1	without the flag a busy link is still withheld (unchanged)
+# running a refused restore again
+3	%s is reported
+2	a usage.jsonl created at %s is refused without a loss, and the second run restores every row
 # running code
 1	a client that gives up cancels nothing; the agent can
 1	a connection that breaks after the code was sent does not invite to send it again
@@ -59518,6 +59563,8 @@
 1	a run that never reached the registry reports nothing as confirmed and does not fail
 1	each unconfirmed fact gets its own row and warning
 # scripts/ci/release-preflight.sh, executed
+1	a damaged hold file or a missing preview does not stop a preview
+1	a stable release needs a valid hold file that does not name it, and a preview of its commit
 1	does not require a dev pre-move and uses source rather than workflow SHA for tags
 1	passes a release every check can already approve
 1	refuses a resume with nothing on npm to resume from
