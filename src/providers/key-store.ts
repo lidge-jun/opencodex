@@ -89,11 +89,12 @@ export function storeProviderKeyInKeychain(config: OcxConfig, name: string): { o
   };
   /**
    * Another OpenCodex home can use the same entry. So an earlier value is put back, and an entry that no
-   * longer holds what this call wrote belongs to a later writer and stays.
+   * longer holds what this call wrote belongs to a later writer and stays. The last write is undone first,
+   * because two pool rows can share an id and so an entry.
    */
   const undoKeychain = (): void => {
     let left = 0;
-    for (const { account, secret, previous } of written) {
+    for (const { account, secret, previous } of written.toReversed()) {
       try {
         const entry = providerKeychainEntry(account);
         if (entry.getPassword() !== secret) continue;

@@ -93,15 +93,18 @@ every command that reads the config print the reason and the path, and exit with
 `readConfigDiagnostics` does not throw, because status surfaces read it. It returns `source: "fallback"`
 with `newerVersion` set. The write boundary checks the bytes again.
 
-A management request that writes `config.json` is refused with 409 before it changes anything outside the
-file. `src/server/management/config-write-routes.ts` lists the routes where every request does, and
-`src/server/management/config-refusal-boundary.ts` checks them before the handler runs. A new route belongs on
-that list only if all its requests save the config. Otherwise the handler calls
+A management request that writes `config.json` while the file is already newer is refused with 409 before it
+changes anything outside the file. `src/server/management/config-write-routes.ts` lists the routes where every
+request does, and `src/server/management/config-refusal-boundary.ts` checks them before the handler runs. A
+new route belongs on that list only if all its requests save the config. Otherwise the handler calls
 `assertPersistedConfigNotNewer` before its first change, so that cancelling a sign-in, revoking an ephemeral
 lease or a decision for one Child still works. The save checks the file again, because it can change while a
-request runs. A credential from a sign-in is stored only after another check, and a refused move of a provider key
-to the keychain puts the keychain back. The defaults a Child inherits are saved once and for good, so they are
-never taken from the memory of a server whose file is newer.
+request runs. Such a late 409 does not always mean that nothing happened: when the file turns newer while
+`POST /api/claude-remote` provisions the remote host, the host stays set up. The answer then has
+`provisioned: true`, the host record is not saved and no new tunnel starts. A credential from a sign-in is stored
+only after another check, and a refused move of a provider key to the keychain puts the keychain back. The
+defaults a Child inherits are saved once and for good, so they are never taken from the memory of a server
+whose file is newer.
 
 Two readers get an answer from `src/config/newer-config-view.ts` instead, and neither may write:
 

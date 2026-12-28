@@ -3,6 +3,7 @@
  * anything else: credential stores, client files, route policy or a remote host.
  */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,12 +20,16 @@ import { setNativeMainRefreshResolutionForTests } from "../../src/codex/native-m
 import * as signedInIdentity from "../../src/codex/signed-in-identity";
 import { persistAsidePolicy } from "../../src/integrations/aside-profile-context";
 import { keepRunningConfig } from "../../src/config/newer-version";
+import { accountSwitchBodyDigest, createLocalAccountSwitchCapability, LOCAL_ACCOUNT_SWITCH_BODY_HEADER } from "../../src/lib/local-account-switch-capability";
+import { createLocalAttestationSecret } from "../../src/lib/local-management-attestation";
+import { LOCAL_MANAGEMENT_CAPABILITY_EXPIRES_AT_HEADER, LOCAL_MANAGEMENT_CAPABILITY_HEADER, LOCAL_MANAGEMENT_EXPECTED_PID_HEADER, LOCAL_MANAGEMENT_NONCE_HEADER } from "../../src/lib/local-management-capability";
 import { linkStorePath } from "../../src/link/paths";
 import { writeLinkStore } from "../../src/link/store";
 import { OAUTH_PROVIDERS, runLogin } from "../../src/oauth";
 import { mutateStore, saveAccountCredential, saveCredential, saveCredentialWithReceipt } from "../../src/oauth/store";
 import { setProviderKeychainEntryFactoryForTests, storeProviderKeyInKeychain } from "../../src/providers/key-store";
 import { readRouteIntentState, routeIntentStatePath, writeRouteIntentState } from "../../src/routing/route-intent-state";
+import { hasLocalAccountSwitchCapability } from "../../src/server/local-account-switch-auth";
 import { handleManagementAPI } from "../../src/server/management-api";
 import { CONFIG_WRITE_ROUTES, writesConfigFile } from "../../src/server/management/config-write-routes";
 import { MANAGEMENT_ROUTES } from "../../src/server/management/route-registry";
@@ -277,6 +282,64 @@ describe("a file that turns newer after the request started", () => {
     expect(() => storeProviderKeyInKeychain(live, "custom")).toThrow("written by newer version");
     expect([...stored]).toEqual([["custom/k2", "from-another-home"]]);
     expect(live.providers.custom).toEqual(before!);
+  });
+
+  test.each([["nothing", undefined], ["an earlier key", "original"]])("a refused keychain move of two rows with one id puts back %s", (_name, earlier) => {
+    const live = running({ providers: { ...getDefaultConfig().providers, custom: {
+      adapter: "openai-chat", baseUrl: "https://custom.example.test/v1", apiKey: "first", apiKeyPool: [{ id: "a", key: "first" }, { id: "a", key: "second" }],
+    } } });
+    const stored = new Map<string, string>(earlier ? [["custom/a", earlier]] : []);
+    const writes: string[] = [];
+    setProviderKeychainEntryFactoryForTests((_service, account) => ({
+      getPassword: () => stored.get(account) ?? null,
+      setPassword: value => { stored.set(account, value); if (account === "custom/a") writes.push(value); if (value === "second") writeNewer(); },
+      deletePassword: () => stored.delete(account),
+    }));
+    expect(() => storeProviderKeyInKeychain(live, "custom")).toThrow("written by newer version");
+    expect(writes.slice(0, 2)).toEqual(["first", "second"]);
+    expect([...stored]).toEqual(earlier ? [["custom/a", earlier]] : []);
+    expect(live.providers.custom!.apiKeyPool!.map(entry => entry.key)).toEqual(["first", "second"]);
+  });
+
+  describe("provider keys", () => {
+    test("the account-switch caller, which skips the early check, gets the reason", async () => {
+      const live = running();
+      const choose = async (id: string): Promise<[number | undefined, Json]> => {
+        const url = new URL("http://localhost/api/providers/keys/active"), body = JSON.stringify({ name: "custom", id });
+        const local = { pid: process.pid, port: 10100, attestationSecret: createLocalAttestationSecret() };
+        const nonce = randomBytes(32).toString("base64url"), expiresAt = Date.now() + 5_000, digest = accountSwitchBodyDigest(new TextEncoder().encode(body));
+        const request = new Request(url, { method: "PUT", body, headers: {
+          "content-type": "application/json", host: "localhost", [LOCAL_ACCOUNT_SWITCH_BODY_HEADER]: digest,
+          [LOCAL_MANAGEMENT_EXPECTED_PID_HEADER]: String(local.pid), [LOCAL_MANAGEMENT_NONCE_HEADER]: nonce, [LOCAL_MANAGEMENT_CAPABILITY_EXPIRES_AT_HEADER]: String(expiresAt),
+          [LOCAL_MANAGEMENT_CAPABILITY_HEADER]: createLocalAccountSwitchCapability(local.attestationSecret, nonce, "PUT", url.pathname, local.pid, local.port, expiresAt, digest)!,
+        } });
+        expect(hasLocalAccountSwitchCapability(request, local)).toBe(true);
+        const response = await handleManagementAPI(request, url, live, {}, "local-account-switch-capability");
+        return [response?.status, await response?.json() as Json];
+      };
+      expect((await choose("k2"))[0]).toBe(200);
+      expect(await choose("missing")).toEqual([404, { error: "key not found" }]);
+      writeNewer();
+      const before = files();
+      const [status, answer] = await choose("k1");
+      expect([status, answer.code, answer.error]).toEqual([...refused, expect.stringContaining("written by newer version")]);
+      expect(live.providers.custom!.apiKey).toBe("second-key");
+      expect(files()).toEqual(before);
+    });
+
+    test.each([
+      ["PUT", "/api/providers/keys/active", { name: "custom", id: "k2" }],
+      ["PUT", "/api/providers/keys/pause", { name: "custom", id: "k2", paused: true }],
+      ["POST", "/api/providers/keys", { name: "custom", key: "third-key" }],
+      ["DELETE", "/api/providers/keys?name=custom&id=k2", undefined],
+    ])("%s %s gives the reason when the file changes after the early check", async (method, path, body) => {
+      const live = running(), before = structuredClone(live.providers.custom);
+      const pending = send(live, method, path, body && lateBody(body));
+      if (!body) writeNewer();
+      const [status, answer] = await pending;
+      expect([status, answer.code]).toEqual(refused);
+      expect(live.providers.custom).toEqual(before!);
+    });
   });
 
   test("a sign-in does not start, and one that already ran stores no credential", async () => {

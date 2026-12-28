@@ -7,6 +7,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { hasOwnProvider, isValidProviderName, saveConfigPreservingClaudeCode } from "../../config";
 import { isCodexAppServerProvider } from "../../config/schema/codex-app-server-references";
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
 import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { reconcileLiveStateStores } from "../../lib/state-store-registrations";
 import { getKeyCooldownUntil } from "../../providers/api-key-cooldowns";
@@ -111,6 +112,15 @@ export function revokeApiKeyInProcess(config: OcxConfig, id: string): boolean {
   return true;
 }
 
+/**
+ * The key pool reports a config it could not write like a key it does not know. Name a file from a later build
+ * instead: a caller limited to switching accounts skips the early check, and the file can change after it.
+ */
+function keyChangeFailed(error: string, status: number): Response {
+  assertPersistedConfigNotNewer();
+  return jsonResponse({ error }, status);
+}
+
 export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<Response | null> {
   const { req, url, config, principal } = ctx;
   // Multi-key pool for API-key providers (same GUI dropdown as OAuth multiauth): list masked
@@ -173,7 +183,7 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     if (typeof body.key !== "string" || !body.key.trim()) return jsonResponse({ error: "key is required" }, 400);
     const { addProviderApiKey } = await import("../../providers/api-keys");
     const result = addProviderApiKey(config, name, body.key, body.label);
-    if ("error" in result) return jsonResponse({ error: result.error }, 400);
+    if ("error" in result) return keyChangeFailed(result.error, 400);
     const { clearModelCache } = await import("../../codex/model-cache");
     clearModelCache(name);
     const { clearProviderQuotaCache } = await import("../../providers/quota");
@@ -222,7 +232,7 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     if (!isValidProviderName(body.name) || !hasOwnProvider(config.providers, body.name)) return jsonResponse({ error: "unknown provider" }, 404);
     const { setProviderApiKeyPausedWithResult } = await import("../../providers/api-key-pause");
     const result = setProviderApiKeyPausedWithResult(config, body.name, body.id, body.paused);
-    return result.ok ? jsonResponse(result) : jsonResponse({ error: "key not found" }, 404);
+    return result.ok ? jsonResponse(result) : keyChangeFailed("key not found", 404);
   }
   if (url.pathname === "/api/providers/keys/active" && req.method === "PUT") {
     const body = await readManagementJsonFields(req) as { name?: string; id?: string };
@@ -230,7 +240,7 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     if (!name || !isValidProviderName(name) || !hasOwnProvider(config.providers, name)) return jsonResponse({ error: "unknown provider" }, 404);
     if (!body.id) return jsonResponse({ error: "missing id" }, 400);
     const { setActiveProviderApiKey } = await import("../../providers/api-keys");
-    if (!setActiveProviderApiKey(config, name, body.id)) return jsonResponse({ error: "key not found" }, 404);
+    if (!setActiveProviderApiKey(config, name, body.id)) return keyChangeFailed("key not found", 404);
     const { clearModelCache } = await import("../../codex/model-cache");
     clearModelCache(name);
     const { clearProviderQuotaCache } = await import("../../providers/quota");
@@ -262,7 +272,7 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     if (!name || !isValidProviderName(name) || !hasOwnProvider(config.providers, name)) return jsonResponse({ error: "unknown provider" }, 404);
     if (!id) return jsonResponse({ error: "missing id" }, 400);
     const { removeProviderApiKey } = await import("../../providers/api-keys");
-    if (!removeProviderApiKey(config, name, id)) return jsonResponse({ error: "key not found" }, 404);
+    if (!removeProviderApiKey(config, name, id)) return keyChangeFailed("key not found", 404);
     const { clearModelCache } = await import("../../codex/model-cache");
     clearModelCache(name);
     const { clearProviderQuotaCache } = await import("../../providers/quota");

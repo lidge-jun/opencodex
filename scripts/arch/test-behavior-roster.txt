@@ -26654,6 +26654,7 @@
 3	PUT %s on a linked Home saves no route policy
 2	a refused %s of the main login keeps the login Codex is rewriting
 2	a refused keychain move keeps what another home stored meanwhile, over %s
+2	a refused keychain move of two rows with one id puts back %s
 1	a sign-in does not start, and one that already ran stores no credential
 1	an Aside change gives the reason
 1	the keychain keeps no copy of a key whose reference could not be saved
@@ -26667,6 +26668,9 @@
 1	gives the reason when a later step is refused and its key was taken back
 1	gives the reason when its key is refused, and leaves no key
 1	keeps the answer for an ordinary storage failure
+# a file that turns newer after the request started > provider keys
+4	%s %s gives the reason when the file changes after the early check
+1	the account-switch caller, which skips the early check, gets the reason
 # a finished child and its observer
 2	policy + ": an observer that does not end in time leaves the state unknown until it has ended"
 2	policy + ": an observer that fails is noted and does not change the result"
