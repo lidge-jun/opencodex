@@ -8,42 +8,16 @@ import { escapePointerPart } from "../compare/json-view";
 import type { JsonValue } from "../schema";
 import type { DashboardProbe, DashboardRead } from "./types";
 
-/**
- * Secrets R10 plants; no dashboard response may echo any of them. Both engines refuse a
- * provider baseUrl with userinfo, a query or a fragment at load, so the key is the planted one.
- */
-export const R10_SECRET_SENTINELS = ["sk-r10-api-key-secret", "synth-key"] as const;
+import { cases, type M1Case } from "../sim/cases";
 
-/**
- * R10: black-box reads of the Tier 1 dashboard surface. Each engine is probed with the same requests, and the
- * comparator compares every header and body in full. What ocx-host does not send yet is listed in
- * known-differences.json.
- */
-
-export const R10_MANAGEMENT_PATHS = [
-  "/api/system/health",
-  "/api/config",
-  "/api/providers",
-  "/api/models",
-  "/api/combos",
-  "/api/settings",
-  "/api/usage?range=today",
-  "/api/usage?range=7d",
-  "/api/usage?range=30d",
-  "/api/usage?range=all",
-] as const;
-
-export const R10_NOT_FOUND_READS: ReadonlyArray<{ method: string; path: string }> = [
-  { method: "GET", path: "/readyz/" },
-  { method: "GET", path: "/readyz%2F" },
-  { method: "GET", path: "/readyz%2f" },
-  { method: "POST", path: "/readyz" },
-];
-
-/** A fixed, valid 43-character base64url challenge and a malformed one. */
-export const R10_VALID_CHALLENGE = "r10ChallengeAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-export const R10_INVALID_CHALLENGE = "not-a-challenge";
-export const UNAUTHORIZED_BODY = { error: "opencodex admin token required" } as const;
+export const providerKeys = new Map<string, Set<string>>();
+for (const { config, value } of cases.values()) {
+  for (const [name, provider] of Object.entries(config.providers)) {
+    const targets = providerKeys.get(provider.apiKey) ?? new Set<string>();
+    if (Object.hasOwn(value.upstreams, name)) targets.add(name);
+    providerKeys.set(provider.apiKey, targets);
+  }
+}
 
 function rawRequest(
   baseUrl: string,
@@ -111,23 +85,25 @@ export function expectedAttestationProof(secret: string, challenge: string, pid:
 
 export async function collectDashboardProbe(
   engine: { baseUrl: string; port: number; adminToken: string; homeDir: string },
+  spec: M1Case,
   turnWindow: { startedAtMs: number; finishedAtMs: number } | null = null,
 ): Promise<DashboardProbe> {
   const auth = { authorization: "Bearer " + engine.adminToken };
   const reads: DashboardRead[] = [];
-  for (const path of ["/healthz", "/readyz"]) {
-    reads.push(await read(engine.baseUrl, "GET", path, {}, false));
+  const challenges: { value: string; response: DashboardRead }[] = [];
+  for (const step of spec.reads) {
+    const { method, path, headers } = step.request;
+    const supplied = Object.fromEntries(headers ?? []);
+    const admin = step.do === "admin";
+    const response = await read(engine.baseUrl, method, path, admin ? { ...supplied, ...auth } : supplied, admin);
+    if (response.status !== spec.value.expect.client[step.id]!.status) throw new Error("Unexpected status on " + step.id);
+    reads.push(response);
+    const value = supplied["x-opencodex-attestation-challenge"];
+    if (value) challenges.push({ value, response });
   }
-  for (const path of R10_MANAGEMENT_PATHS) {
-    reads.push(await read(engine.baseUrl, "GET", path, auth, true));
-    reads.push(await read(engine.baseUrl, "GET", path, {}, false));
-  }
-  for (const r of R10_NOT_FOUND_READS) {
-    reads.push(await read(engine.baseUrl, r.method, r.path, {}, false));
-  }
-  const valid = await read(engine.baseUrl, "GET", "/healthz", { "x-opencodex-attestation-challenge": R10_VALID_CHALLENGE }, false);
-  const invalid = await read(engine.baseUrl, "GET", "/healthz", { "x-opencodex-attestation-challenge": R10_INVALID_CHALLENGE }, false);
-  reads.push(valid, invalid);
+  const valid = challenges.find(c => /^[A-Za-z0-9_-]{43}$/.test(c.value));
+  const invalid = challenges.find(c => c !== valid);
+  if (!valid || !invalid) throw new Error("Dashboard requires both attestation challenges");
   const healthPid = (reads[0]?.json as { pid?: unknown } | null)?.pid;
   const pid = typeof healthPid === "number" ? healthPid : null;
   const secret = readAttestationSecret(join(engine.homeDir, "ocx-home"));
@@ -140,9 +116,9 @@ export async function collectDashboardProbe(
     turnFinishedAtMs: turnWindow?.finishedAtMs ?? null,
     reads,
     attestation: {
-      proof: valid.headers["x-opencodex-attestation-proof"] ?? null,
-      expectedProof: secret && pid !== null ? expectedAttestationProof(secret, R10_VALID_CHALLENGE, pid, engine.port) : null,
-      invalidChallengeProof: invalid.headers["x-opencodex-attestation-proof"] ?? null,
+      proof: valid.response.headers["x-opencodex-attestation-proof"] ?? null,
+      expectedProof: secret && pid !== null ? expectedAttestationProof(secret, valid.value, pid, engine.port) : null,
+      invalidChallengeProof: invalid.response.headers["x-opencodex-attestation-proof"] ?? null,
       secretFound: secret !== null,
     },
   };
@@ -284,7 +260,7 @@ export function viewDashboardProbe(probe: DashboardProbe, run: RunView, pointer:
 
 /** Planted secrets and the admin token echoed anywhere in a dashboard response body. */
 export function dashboardSecretLeaks(probe: DashboardProbe): string[] {
-  const secrets = [...R10_SECRET_SENTINELS, probe.adminToken];
+  const secrets = [...providerKeys.keys(), probe.adminToken];
   const leaks: string[] = [];
   for (const r of probe.reads) {
     const text = r.rawText.toLowerCase();
@@ -293,67 +269,63 @@ export function dashboardSecretLeaks(probe: DashboardProbe): string[] {
   return leaks;
 }
 
-/** R10 invariants a single engine must satisfy on its own. */
-export function validateR10Invariants(probe: DashboardProbe | null | undefined): string[] {
+/** Contract checks for the management reads specified by the case. */
+export function validateDashboard(probe: DashboardProbe | null | undefined, spec: M1Case): string[] {
   const errors: string[] = [];
-  if (!probe) return ["R10: dashboard probe missing"];
+  if (!probe) return [spec.value.covers.scenario + ": dashboard probe missing"];
   const get = (method: string, path: string, auth: boolean) =>
     probe.reads.find((r) => r.method === method && r.path === path && r.auth === auth);
-  for (const path of ["/healthz", "/readyz"]) {
-    const r = get("GET", path, false);
-    if (r?.status !== 200) errors.push("R10 GET " + path + ": expected 200 without a token, got " + r?.status);
+  const { unauthorized, redactedProvider } = spec.checks.dashboard!;
+  const ranges: string[] = [];
+  for (const { id, request, do: action } of spec.reads) {
+    const { method, path } = request;
+    const expected = spec.value.expect.client[id]!.status;
+    const r = get(method, path, action === "admin");
+    if (expected === 401) {
+      if (r?.status !== expected || JSON.stringify(r.json) !== JSON.stringify(unauthorized)) errors.push(path + " without a token: expected 401 and the denial body");
+    } else if (expected === 404) {
+      if (r?.status !== expected || !isRecord(r.json) || !isRecord(r.json.error) || r.json.error.code !== "not_found") errors.push(path + ": expected JSON 404 not_found");
+    } else if (r?.status !== expected) errors.push(path + ": expected HTTP " + expected);
+    if (action === "admin" && path.startsWith("/api/usage?range=")) ranges.push(path.slice(path.indexOf("=") + 1));
   }
-  for (const path of R10_MANAGEMENT_PATHS) {
-    const ok = get("GET", path, true);
-    if (ok?.status !== 200) errors.push("R10 GET " + path + " (admin): expected 200, got " + ok?.status);
-    const denied = get("GET", path, false);
-    if (denied?.status !== 401 || JSON.stringify(denied.json) !== JSON.stringify(UNAUTHORIZED_BODY)) {
-      errors.push("R10 GET " + path + " without a token: expected 401 " + JSON.stringify(UNAUTHORIZED_BODY) + ", got " + denied?.status + " " + denied?.rawText.slice(0, 160));
-    }
-  }
-  for (const nf of R10_NOT_FOUND_READS) {
-    const r = get(nf.method, nf.path, false);
-    const code = isRecord(r?.json) && isRecord(r.json.error) ? r.json.error.code : undefined;
-    if (r?.status !== 404 || code !== "not_found") errors.push("R10 " + nf.method + " " + nf.path + ": expected JSON 404 not_found, got " + r?.status);
-  }
-  for (const range of ["today", "7d", "30d", "all"]) {
+  for (const range of ranges) {
     const r = get("GET", "/api/usage?range=" + range, true);
     const body = isRecord(r?.json) ? r.json : null;
     const summary = body && isRecord(body.summary) ? body.summary : null;
     // Required per engine: the diff alone would accept two engines that are wrong the same way.
     if (!r || body?.range !== range || !sinceFitsRead(range, r, body.since)) {
       const expected = r ? expectedUsageSince(range, r.startedAtMs) : null;
-      errors.push("R10 /api/usage?range=" + range + ": expected range=" + range + " since=" + expected + ", got range=" + JSON.stringify(body?.range) + " since=" + JSON.stringify(body?.since));
+      errors.push(spec.value.covers.scenario + " /api/usage?range=" + range + ": expected range=" + range + " since=" + expected + ", got range=" + JSON.stringify(body?.range) + " since=" + JSON.stringify(body?.since));
     }
     const allowed = allowedTurnCounts(body?.since, probe);
     if (!allowed.includes(summary?.requests as number)) {
-      errors.push("R10 /api/usage?range=" + range + ": expected the R10 turn counted " + allowed.join(" or ") + " time(s), got " + JSON.stringify(summary?.requests));
+      errors.push(spec.value.covers.scenario + " /api/usage?range=" + range + ": expected the " + spec.value.covers.scenario + " turn counted " + allowed.join(" or ") + " time(s), got " + JSON.stringify(summary?.requests));
     }
-    if (typeof body?.generatedAt !== "number") errors.push("R10 /api/usage?range=" + range + ": generatedAt must be epoch ms, got " + JSON.stringify(body?.generatedAt));
+    if (typeof body?.generatedAt !== "number") errors.push(spec.value.covers.scenario + " /api/usage?range=" + range + ": generatedAt must be epoch ms, got " + JSON.stringify(body?.generatedAt));
   }
   if (!todaySummaryFitsTurnWindow(probe)) {
-    errors.push("R10 /api/usage?range=today: summary must equal range=all when the turn is counted, or be all zero when it is not");
+    errors.push(spec.value.covers.scenario + " /api/usage?range=today: summary must equal range=all when the turn is counted, or be all zero when it is not");
   }
   for (const path of ["/healthz", "/readyz"]) {
     const body = get("GET", path, false)?.json;
     if (!isRecord(body) || body.port !== probe.enginePort || typeof body.pid !== "number") {
-      errors.push("R10 GET " + path + ": expected this engine's port and a numeric pid, got " + JSON.stringify(isRecord(body) ? { port: body.port, pid: body.pid } : body));
+      errors.push(spec.value.covers.scenario + " GET " + path + ": expected this engine's port and a numeric pid, got " + JSON.stringify(isRecord(body) ? { port: body.port, pid: body.pid } : body));
     }
   }
   const ready = get("GET", "/readyz", false)?.json;
   if (!isRecord(ready) || ready.managementUrl !== "http://127.0.0.1:" + probe.enginePort) {
-    errors.push("R10 GET /readyz: managementUrl must name this engine, got " + JSON.stringify(isRecord(ready) ? ready.managementUrl : ready));
+    errors.push(spec.value.covers.scenario + " GET /readyz: managementUrl must name this engine, got " + JSON.stringify(isRecord(ready) ? ready.managementUrl : ready));
   }
-  if (!probe.attestation.secretFound) errors.push("R10: attestation secret not found under the engine home");
+  if (!probe.attestation.secretFound) errors.push(spec.value.covers.scenario + ": attestation secret not found under the engine home");
   if (probe.attestation.proof === null || probe.attestation.proof !== probe.attestation.expectedProof) {
-    errors.push("R10: /healthz attestation proof " + JSON.stringify(probe.attestation.proof) + " does not match the HMAC " + JSON.stringify(probe.attestation.expectedProof));
+    errors.push(spec.value.covers.scenario + ": /healthz attestation proof " + JSON.stringify(probe.attestation.proof) + " does not match the HMAC " + JSON.stringify(probe.attestation.expectedProof));
   }
-  if (get("GET", "/healthz", false)?.headers["x-opencodex-attestation-proof"] !== undefined) errors.push("R10: /healthz sent a proof without a challenge");
-  if (probe.attestation.invalidChallengeProof !== null) errors.push("R10: a malformed challenge was answered with a proof");
+  if (get("GET", "/healthz", false)?.headers["x-opencodex-attestation-proof"] !== undefined) errors.push(spec.value.covers.scenario + ": /healthz sent a proof without a challenge");
+  if (probe.attestation.invalidChallengeProof !== null) errors.push(spec.value.covers.scenario + ": a malformed challenge was answered with a proof");
   const config = get("GET", "/api/config", true)?.json;
-  const p3 = isRecord(config) && isRecord(config.providers) ? config.providers.p3 : null;
-  if (!isRecord(p3) || p3.hasApiKey !== true || "apiKey" in p3) errors.push("R10 /api/config: p3 must report hasApiKey=true without its key");
-  for (const leak of dashboardSecretLeaks(probe)) errors.push("R10 secret leak: " + leak);
+  const provider = isRecord(config) && isRecord(config.providers) ? config.providers[redactedProvider] : null;
+  if (!isRecord(provider) || provider.hasApiKey !== true || "apiKey" in provider) errors.push(spec.value.covers.scenario + " /api/config: " + redactedProvider + " must report hasApiKey=true without its key");
+  for (const leak of dashboardSecretLeaks(probe)) errors.push(spec.value.covers.scenario + " secret leak: " + leak);
   return errors;
 }
 

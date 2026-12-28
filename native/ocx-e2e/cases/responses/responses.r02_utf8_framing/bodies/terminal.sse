@@ -1,0 +1,3 @@
+event:response.completed
+data:{"type":"response.completed","response":{"id":"resp_r02","object":"response","status":"completed","model":"m1","output":[{"id":"msg_r02","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"한글테스트𐐀🚀","annotations":[]}]},{"id":"fc_r02_1","type":"function_call","call_id":"call_r02_1","name":"utf8_tool","arguments":"{\"text\":\"한글𐐀\"}","status":"completed"}],"usage":{"input_tokens":12,"output_tokens":8,"total_tokens":20}}}
+

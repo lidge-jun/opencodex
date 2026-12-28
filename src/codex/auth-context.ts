@@ -13,6 +13,7 @@ import {
   getValidCodexToken, capturePoolQuotaWriter,
   isCodexAccountGenerationLive, readCodexAccountRecord,
 } from "./account-store";
+import { evidenceOf, quarantineGeneration } from "./refresh-grant-state";
 import { isAccountNeedsReauth, markAccountNeedsReauth } from "./account-runtime-state";
 import {
   codexAccountUnusableReason, codexPoolOnlyExcludesMain, isCodexAccountUsable,
@@ -56,7 +57,7 @@ import type { CodexAccountMode, OcxConfig, OcxProviderConfig } from "../types";
 import { FORWARD_HEADERS } from "../adapters/openai-responses";
 import { isolateCodexPoolAccountHeaders } from "./forward-transport-headers";
 import { captureConfigGeneration } from "../lib/state-store-sweeper";
-import { extractAccountId } from "../oauth/chatgpt";
+import { explicitChatGptAccountId } from "../oauth/chatgpt";
 import { getMainAccountHardLockStatus, isMainAccountHardLockEnabled, signalMainHardLockRecheck } from "./main-account-hard-lock";
 import {
   captureMainAccountIdentityGeneration, captureMainQuotaWriter, captureMainQuotaDispatch,
@@ -258,6 +259,8 @@ export type CodexAuthContext =
       accountId: string;
       writerGeneration: number;
       generation: number;
+      /** The last counted 401 round of the token when this request took it. */
+      bearerRound?: string | null;
       poolQuotaWriter?: PoolQuotaWriter;
       accessToken: string;
       chatgptAccountId: string;
@@ -706,7 +709,7 @@ function callerOwnedMainRefusal(
   // An explicit stored-account selection resolves the proxy-owned credential, whatever bearer arrived.
   if (options.accountId !== undefined && options.requestScopedMainCredential !== true) return undefined;
   const bearer = authorizationCredential(headers);
-  const accountId = headers.get("chatgpt-account-id") ?? (bearer ? extractAccountId(undefined, bearer) : undefined);
+  const accountId = headers.get("chatgpt-account-id") ?? (bearer ? explicitChatGptAccountId(bearer) : undefined);
   // Caller-owned without a usable credential: no read at all, never the physical one.
   return bearer && accountId ? { bearer, accountId } : null;
 }
@@ -1439,6 +1442,7 @@ async function resolveCodexAuthContextUnannotated(
       accountId,
       writerGeneration,
       generation: token.generation,
+      ...(token.bearerRound !== undefined ? { bearerRound: token.bearerRound } : {}),
       poolQuotaWriter: capturePoolQuotaWriter(accountId, token),
       accessToken: token.accessToken,
       chatgptAccountId: token.chatgptAccountId,
@@ -1458,7 +1462,8 @@ async function resolveCodexAuthContextUnannotated(
     // Post-refresh eligibility refusals do not invalidate a healthy credential.
     if (cause instanceof CodexPoolAccountCreditsOffError || cause instanceof CodexPoolAuthenticationError) throw cause;
     if (!options.signal?.aborted && shouldMarkAccountNeedsReauthForCodexAuthFailure(cause)) {
-      markAccountNeedsReauth(accountId, writerGeneration);
+      const credentialGeneration = quarantineGeneration(accountId, cause);
+      if (credentialGeneration !== undefined) markAccountNeedsReauth(accountId, writerGeneration, credentialGeneration, evidenceOf(cause)?.get(accountId));
     }
     throw new CodexAuthContextError(accountId, cause);
   }
@@ -1505,7 +1510,7 @@ export class CodexMainSubstitutionUnavailableError extends Error {
 function selectedMainQuotaDispatch(selected: Headers): MainQuotaDispatch | undefined {
   const bearer = authorizationCredential(selected);
   if (!bearer) return undefined;
-  const accountId = selected.get("chatgpt-account-id") ?? extractAccountId(undefined, bearer);
+  const accountId = selected.get("chatgpt-account-id") ?? explicitChatGptAccountId(bearer);
   return captureMainQuotaDispatch(bearer, accountId, captureConfigGeneration());
 }
 
@@ -1555,7 +1560,7 @@ export function materializeCodexUpstreamAuth(
   if (ctx.kind === "main" && options.substituteMainCredential !== true
     && !selected.has("chatgpt-account-id")) {
     const bearer = authorizationCredential(selected);
-    const accountId = bearer ? extractAccountId(undefined, bearer) : undefined;
+    const accountId = bearer ? explicitChatGptAccountId(bearer) : undefined;
     if (accountId) selected.set("chatgpt-account-id", accountId);
   }
   if (ctx.kind === "main" && options.substituteMainCredential === true) {

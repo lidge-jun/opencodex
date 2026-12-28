@@ -12,16 +12,6 @@ export function sameNativeWorkspaceUser(idToken: string, accessToken: string): b
     && Boolean(idEmail) && idEmail === accessEmail;
 }
 
-/** The account a token itself names: its trimmed top-level or namespaced chatgpt_account_id, never organizations[]. */
-function explicitAccountId(token?: string): string | undefined {
-  const payload = token ? decodeJwtPayload(token) : null;
-  if (!payload) return undefined;
-  const usable = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : undefined;
-  const ns = payload["https://api.openai.com/auth"];
-  const nested = ns && typeof ns === "object" ? (ns as Record<string, unknown>).chatgpt_account_id : undefined;
-  return usable(payload.chatgpt_account_id) ?? usable(nested);
-}
-
 /** A JWT whose payload is an object; opaque bearers carry no identity claims. */
 function decodes(token?: string): boolean {
   const payload: unknown = token ? decodeJwtPayload(token) : undefined;
@@ -53,18 +43,16 @@ export function resolveNativeWorkspace(tokens: { id_token?: unknown; access_toke
   const conflict = idClaim.conflict || accessClaim.conflict;
   const changed = Boolean(idAccount && accessAccount && idAccount !== accessAccount);
   // Only an explicit chatgpt_account_id names a workspace; an organizations[] membership never does.
-  const idNamed = explicitAccountId(id), accessNamed = explicitAccountId(access);
+  const idNamed = idAccount, accessNamed = accessAccount;
   // A token that does not itself name the workspace cannot lend a different user, subject or email to it.
   const contradicts = !!id && !!access && !(idNamed && accessNamed)
     && decodes(id) && decodes(access) && identityContradicts(id, access);
   const accessPlan = changed ? extractChatgptPlanType(undefined, access) : undefined;
-  // Memberships in organizations[] are a legacy fallback, not proof of a new workspace.
   const rollover = changed && !conflict && !!id && !!access && envelope === accessAccount
     && inspectChatGptDomainClaim(id).kind === "valid" && inspectChatGptDomainClaim(access).kind === "valid"
     && !!accessPlan && sameNativeWorkspaceUser(id, access);
-  // Explicit claims first, then the envelope Codex itself sends; an organization membership is only a last resort.
-  const accountId = rollover ? accessAccount
-    : idNamed ?? accessNamed ?? (envelope?.trim() || undefined) ?? idAccount ?? accessAccount;
+  // Explicit claims first, then the envelope Codex itself sends.
+  const accountId = rollover ? accessAccount : idNamed ?? accessNamed ?? (envelope?.trim() || undefined);
   const consistent = !conflict && !contradicts && (!changed || rollover) && (!envelope || envelope.trim() === accountId);
   // Only a token that names the workspace may describe its plan or member email. When neither does,
   // a decodable access token is the current bearer's evidence and the retained ID token lends nothing;

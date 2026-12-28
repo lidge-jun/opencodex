@@ -1,3 +1,4 @@
+import { issuedTokenExpiresAt } from "../codex/token-expiry";
 import type { OAuthCredentials } from "./types";
 
 /**
@@ -25,6 +26,11 @@ export function decodeJwtPayload(token: string): Record<string, unknown> | undef
   }
 }
 
+/**
+ * Display identity of a generic ChatGPT login. The last resort, a sole organizations entry, is a
+ * membership and not a workspace claim, so nothing that stores a pool account, sends an account
+ * header or binds a request may use this. Those callers use `explicitChatGptAccountId`.
+ */
 export function extractAccountId(idToken?: string, accessToken?: string): string | undefined {
   for (const token of [idToken, accessToken]) {
     if (!token) continue;
@@ -36,7 +42,7 @@ export function extractAccountId(idToken?: string, accessToken?: string): string
       return (ns as Record<string, unknown>).chatgpt_account_id as string;
     }
     const orgs = payload.organizations;
-    if (Array.isArray(orgs) && orgs[0] && typeof orgs[0].id === "string") return orgs[0].id as string;
+    if (Array.isArray(orgs) && orgs.length === 1 && typeof orgs[0]?.id === "string") return orgs[0].id as string;
   }
   return undefined;
 }
@@ -77,21 +83,10 @@ export function credsFromToken(data: Record<string, unknown>, refreshFallback = 
   const refreshToken = typeof data.refresh_token === "string" && data.refresh_token.length > 0
     ? data.refresh_token
     : refreshFallback;
-  // ?? only guards null/undefined; NaN or a string expires_in would otherwise
-  // produce a NaN expiry that never compares as expired, and a negative duration
-  // would stamp an already-past expiry — both block refresh semantics.
-  const expiresIn =
-    typeof data.expires_in === "number" && Number.isFinite(data.expires_in) && data.expires_in >= 0
-      ? data.expires_in
-      : 3600;
-  // The computed timestamp itself must stay finite: Number.MAX_VALUE passes
-  // Number.isFinite but overflows to Infinity once multiplied by 1000.
-  const computedExpires = Date.now() + expiresIn * 1000;
-  const expires = Number.isFinite(computedExpires) ? computedExpires : Date.now() + 3600 * 1000;
   return {
     access: accessToken,
     refresh: refreshToken,
-    expires,
+    expires: issuedTokenExpiresAt(accessToken, data.expires_in),
     accountId: extractAccountId(idToken, accessToken),
     email: extractEmail(idToken, accessToken),
   };

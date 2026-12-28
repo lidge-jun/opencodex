@@ -8,7 +8,7 @@ import { githubCopilotHostConfigError } from "../oauth/github-copilot-host";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { matchLeaseKey, type LeaseAdmissionKey } from "../lib/link-lease-keys";
 import { initialModelSelection } from "../providers/initial-model-selection";
-import { extractAccountId } from "../oauth/chatgpt";
+import { explicitChatGptAccountId } from "../oauth/chatgpt";
 import { formatErrorResponse } from "../bridge";
 import {
   codexAutoStartEnabled,
@@ -812,7 +812,7 @@ export function validateForwardAdmissionCredential(headers: Headers, config: Ocx
 export function hasForwardableCodexBearer(headers: Headers, config: OcxConfig): boolean {
   const bearer = authorizationCredential(headers);
   const accountId = headers.get("chatgpt-account-id")?.trim()
-    || (bearer ? extractAccountId(undefined, bearer) : undefined);
+    || (bearer ? explicitChatGptAccountId(bearer) : undefined);
   return !!bearer && !!accountId && !isProxyAdmissionSecret(bearer, config);
 }
 

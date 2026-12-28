@@ -1,0 +1,62 @@
+{
+  "turns": [
+    {
+      "tuple": {
+        "type": "response.completed",
+        "responseStatus": "completed",
+        "errorCode": null,
+        "incompleteReason": null
+      },
+      "log": {
+        "attemptCount": 2
+      }
+    },
+    {
+      "tuple": {
+        "type": "response.completed",
+        "responseStatus": "completed",
+        "errorCode": null,
+        "incompleteReason": null
+      },
+      "log": {
+        "attemptCount": 1
+      }
+    },
+    {
+      "preOutputError": "server_is_overloaded",
+      "alternateStreamStatus": 200,
+      "log": {
+        "attemptCount": 1
+      }
+    },
+    {
+      "errorCode": "combo_unavailable",
+      "retry": {
+        "min": 55,
+        "max": 60,
+        "prefix": "No available targets for combo (2 targets; target 1 (p1): cooldown; target 2 (p2): cooldown)",
+        "combo": {
+          "cause": "transient",
+          "targets": 2,
+          "attempted": 0,
+          "causes": {
+            "transient": 2
+          }
+        },
+        "errorType": "server_error"
+      },
+      "log": {
+        "attemptCount": 0,
+        "spendSends": null,
+        "status": 503
+      }
+    }
+  ],
+  "settleUsage": true,
+  "totals": {
+    "requests": 4,
+    "sends": 4,
+    "settledSends": 4,
+    "unresolvedSends": 0
+  }
+}

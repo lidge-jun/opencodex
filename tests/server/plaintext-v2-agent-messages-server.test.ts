@@ -749,7 +749,7 @@ describe("plaintext v2 agent messages at the Responses server boundary", () => {
         saveCodexAccountCredential(id, {
           accessToken: `${id}-access-token`,
           refreshToken: `${id}-refresh-token`,
-          expiresAt: Date.now() + 300_000,
+          expiresAt: Date.now() + 60 * 60_000,
           chatgptAccountId: `${id}_chatgpt`,
         });
         updateAccountQuota(id, 10 + index * 10);

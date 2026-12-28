@@ -109,7 +109,7 @@ test("Ultra Fast dispatch observes updated quota without changing standard credi
   cfg.activeCodexAccountId = "pool-a";
   cfg.ultraFastAccountIds = ["pool-a"];
   cfg.creditCodexAccountIds = ["pool-a"];
-  saveCodexAccountCredential("pool-a", { accessToken: "pool-token", refreshToken: "pool-refresh", expiresAt: Date.now() + 300_000, chatgptAccountId: "pool-workspace" });
+  saveCodexAccountCredential("pool-a", { accessToken: "pool-token", refreshToken: "pool-refresh", expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "pool-workspace" });
   const weeklyResetAt = Math.floor(Date.now() / 1000) + 3600;
   setAccountQuotaFromParsed("pool-a", { weeklyPercent: 10, weeklyResetAt });
   const modelsByAccount = new Map([["pool-a", new Set(["gpt-5.3"])]]);
@@ -142,7 +142,7 @@ test("a request-scoped Responses config uses the managed Ultra Fast policy at di
   cfg.codexAccounts = [{ id: "pool-a", email: "pool-a@example.test", isMain: false }];
   cfg.activeCodexAccountId = "pool-a";
   cfg.ultraFastAccountIds = ["pool-a"];
-  saveCodexAccountCredential("pool-a", { accessToken: "pool-token", refreshToken: "pool-refresh", expiresAt: Date.now() + 300_000, chatgptAccountId: "pool-workspace" });
+  saveCodexAccountCredential("pool-a", { accessToken: "pool-token", refreshToken: "pool-refresh", expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "pool-workspace" });
   setAccountQuotaFromParsed("pool-a", { weeklyPercent: 10 });
   const view = linkAdvisorPlanConfig(cfg, { ...cfg });
 
@@ -176,7 +176,7 @@ test.each([
   cfg.codexMainAccountHardLockFallback = { model: "gateway/routed-a" };
   cfg.codexAccounts = [{ id: "pool-a", email: "pool-a@example.test", isMain: false }];
   cfg.activeCodexAccountId = "pool-a"; cfg.ultraFastAccountIds = allow ? ["pool-a"] : [];
-  saveCodexAccountCredential("pool-a", { accessToken: "pool-token", refreshToken: "pool-refresh", expiresAt: Date.now() + 300_000, chatgptAccountId: "pool-workspace" });
+  saveCodexAccountCredential("pool-a", { accessToken: "pool-token", refreshToken: "pool-refresh", expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "pool-workspace" });
   setAccountQuotaFromParsed("pool-a", { weeklyPercent: 10 });
   const response = await handleResponses(request("", { model: "gpt-5.3", service_tier: tier, stream: false, input }), cfg, { model: "", provider: "" }, { admission: principal } as never);
   const body = await response.text();
@@ -197,7 +197,7 @@ test("locked main serves native Ultra Fast generation with an eligible pool acco
   const cfg = config();
   cfg.codexAccounts = [{ id: "pool-a", email: "pool-a@example.test", isMain: false }];
   cfg.activeCodexAccountId = "pool-a"; cfg.ultraFastAccountIds = ["pool-a"];
-  saveCodexAccountCredential("pool-a", { accessToken: "pool-token", refreshToken: "pool-refresh", expiresAt: Date.now() + 300_000, chatgptAccountId: "pool-workspace" });
+  saveCodexAccountCredential("pool-a", { accessToken: "pool-token", refreshToken: "pool-refresh", expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "pool-workspace" });
   setAccountQuotaFromParsed("pool-a", { weeklyPercent: 10 });
   expect(getMainAccountHardLockStatus(cfg).state).toBe("blocked");
   const response = await handleResponses(request("", { model: "gpt-5.3", service_tier: "ultrafast", stream: false, input }, { "x-codex-turn-metadata": JSON.stringify({ request_kind: "turn", thread_source: "user" }) }), cfg, { model: "", provider: "" }, { admission: principal } as never);
@@ -214,7 +214,7 @@ test.each([
   const cfg = config();
   cfg.codexAccounts = [{ id: "pool-a", email: "pool-a@example.test", isMain: false }];
   cfg.activeCodexAccountId = "pool-a"; cfg.ultraFastAccountIds = ["pool-a"];
-  saveCodexAccountCredential("pool-a", { accessToken: "pool-token", refreshToken: "pool-refresh", expiresAt: Date.now() + 300_000, chatgptAccountId: "pool-workspace" });
+  saveCodexAccountCredential("pool-a", { accessToken: "pool-token", refreshToken: "pool-refresh", expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "pool-workspace" });
   setAccountQuotaFromParsed("pool-a", { weeklyPercent: 10 });
   globalThis.fetch = (async (input, init) => {
     const req = input instanceof Request ? input : new Request(String(input), init);

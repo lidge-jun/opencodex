@@ -1491,7 +1491,7 @@ describe("server combo failover 030 activation matrix", () => {
     saveCodexAccountCredential(rawAccountId, {
       accessToken: "pool-access-token",
       refreshToken: "pool-refresh-token",
-      expiresAt: Date.now() + 300_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-pool-safe",
     });
     customTransientResponse = async () => Response.json(responsesSuccess("pool success", "gpt-5.6-luna"));
@@ -1539,7 +1539,7 @@ describe("server combo failover 030 activation matrix", () => {
     saveCodexAccountCredential(rawAccountId, {
       accessToken: "combo-terminal-access",
       refreshToken: "combo-terminal-refresh",
-      expiresAt: Date.now() + 300_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-combo-terminal",
     });
     customTransientResponse = async () => new Response([
@@ -1584,7 +1584,7 @@ describe("server combo failover 030 activation matrix", () => {
     saveCodexAccountCredential(rawAccountId, {
       accessToken: "combo-reset-access",
       refreshToken: "combo-reset-refresh",
-      expiresAt: Date.now() + 300_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-combo-reset",
     });
     // A manually saved target can still dispatch; retirement removes native support and evidence.
@@ -1649,7 +1649,7 @@ describe("server combo failover 030 activation matrix", () => {
     saveCodexAccountCredential(rawAccountId, {
       accessToken: "combo-retry-after-access",
       refreshToken: "combo-retry-after-refresh",
-      expiresAt: Date.now() + 300_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-combo-retry-after",
     });
     let calls = 0;
@@ -1702,7 +1702,7 @@ describe("server combo failover 030 activation matrix", () => {
     saveCodexAccountCredential(rawAccountId, {
       accessToken: "pool-access-token",
       refreshToken: "pool-refresh-token",
-      expiresAt: Date.now() + 300_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-pool-spark",
     });
 

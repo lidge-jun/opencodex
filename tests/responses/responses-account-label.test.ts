@@ -69,7 +69,7 @@ function savePoolCredential(id: string): void {
   saveCodexAccountCredential(id, {
     accessToken: `${id}-access-token`,
     refreshToken: `${id}-refresh-token`,
-    expiresAt: Date.now() + 300_000,
+    expiresAt: Date.now() + 60 * 60_000,
     chatgptAccountId: `${id}_chatgpt`,
   });
 }
