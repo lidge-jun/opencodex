@@ -235,7 +235,10 @@ or contradicts itself, and for a nonzero exit code. It sets `CI=true`, with whic
 The script finds a suite in that folder by its source text. The file has to contain one of the words `unshare`,
 `namespaceGate`, `namespaceCommand`, `namespaceUnavailableReason`, `requireNamespace` or `isInNamespace` (`NAMESPACE_USE` in the
 script). Such a suite needs no edit there. One that reaches a namespace only through another module or program is not found, so
-check that a new suite appears in the job summary. The home swap, runner and simulator suites have to be found. A suite that starts a child `bun test` writes the child's report to `OCX_NETNS_REPORT_DIR`, where its cases are
+check that a new suite appears in the job summary. The script requires the home swap, runner and simulator suites.
+The discovery test also checks for `tests/e2e-style/parity-pool-d12.test.ts`, which runs nine real-process
+cases and three controls. The test simulating a denied namespace lives in `tests/ci-workflows/parity-pool-netns.test.ts`.
+A suite that starts a child `bun test` writes the child's report to `OCX_NETNS_REPORT_DIR`, where its cases are
 counted too, as `parity-harness-home-swap.test.ts` does. A case in such a suite may not be skipped on hosted Ubuntu for any reason.
 `rust-crates.yml` starts the job for a change of `src/`, the harness, the suites, their helpers and fixtures or `scripts/`
 (`selectsNetnsParity`), and `rust crates` requires it. `ci.yml` has the same job for manual runs, where `ci` and the release evidence

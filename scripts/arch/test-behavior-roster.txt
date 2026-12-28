@@ -265,6 +265,14 @@
 1	ACL-only release failure deletes only its owned lock and permits a later lease acquisition
 1	ACP continuation authority requires a verified principal and the same thread-bound socket
 1	ACP login prints host sign-in guidance without opening a browser or reading a key
+1	AGY closes bound handles even when the original group reap fails
+1	AGY never binds below an exited or reused leader
+1	AGY observes a late detached fork during grace and releases the handle after adoption
+1	AGY parallel tool claims require the complete original batch and identical duplicates
+1	AGY rechecks refused descendants after group teardown and accepts only a proven exit
+1	AGY refuses unproven detached descendants without signalling a replacement
+1	AGY retries a pre-output transient through the send budget and stops on output
+1	AGY tool wait uses the 150 second park bound without changing end-turn retention
 1	AM-2 record refusal names the record, repair and exact bypass for every issue
 1	AM-8 an executable with a missing interpreter exits 127 without Bun fallback
 1	AM-8 synchronous and asynchronous spawn failures never resume the package
@@ -580,6 +588,7 @@
 1	Command Code releases drained bytes before reading the next fragment
 1	Copilot Desktop applies, refreshes and restores locally without a linked Home's route intent
 1	Cursor Fast listing keeps the advertised Fast identity
+1	D12 namespace requirement fails closed only when explicitly requested
 1	D7: accepted WS receipt remains charged if send and local HTTP admission both fail
 1	D: a routed provider turn replays on the same connection scope
 1	D: the combo path replays on the same connection scope
@@ -5045,6 +5054,7 @@
 1	an arrival whose persistence fails publishes no catalog change
 1	an async OAuth pause cannot commit after policy opt-out
 1	an async write refused right before its rename leaves the target and removes its temp
+1	an async write reports its rename before any other queued work, and only once it is done
 1	an async write through its own file operations is validated before the rename too
 1	an asynchronous authorizer cannot dispatch a wrapper terminate after the outer cap
 1	an asynchronous authorizer never dispatches a primitive
@@ -12847,6 +12857,18 @@
 1	streams normal prose immediately and never misclassifies multi-line or non-quota warnings
 # ACP usage mapping
 1	normalizes exclusive ACP inputTokens plus cache read/write into inclusive OcxUsage and rejects invalid or overflowing counts
+# AGY tool continuation ownership
+4	a fresh sign-in during %s stops the turn before it writes to the new login
+3	a held login marked %s cannot receive the next prompt
+1	a kept child and its session cannot cross a named credential replacement with no marker update
+1	a login replaced while reaping a transient failure refuses caller and adapter retries
+5	a named retry checks the actual credential generation with a stale marker at %s
+1	a selection made during tool preparation governs the continuation
+1	an unchanged selection permits a held login to waive only the cooldown
+2	an unverifiable default tool follow-up respects cooldown (%s)
+5	default retry requires a verified live file generation (%s)
+3	default sessions require the original file generation (%s)
+7	round-robin routes an unverifiable default follow-up without session reuse (%s)
 # AI Studio foreign function call signature (#7298)
 1	a call issued by another model gets the validator sentinel on Gemini
 1	a non-Gemini model on AI Studio never receives the Gemini-only sentinel
@@ -18496,6 +18518,19 @@
 1	removal takes either shape whole and leaves an unrelated user table byte-identical
 1	restore and retention treat the old and new shapes as the same table
 1	the restore preview lists the capability line the writer emits, in both directions
+# D12 real pool processes
+1	D12-1 switches once before output and respects the physical send ceiling
+1	D12-2 never switches after visible text, reasoning or a tool call
+1	D12-3 keeps a waiting turn on its login despite a concurrent cooldown
+1	D12-4 replays a completed tool result on the next account
+1	D12-5 discards late frames during account switch
+1	D12-6 waits for a complete parallel batch and deduplicates results
+1	D12-7 releases the timed-out child and cold-resumes its session
+1	D12-8 restart reaps a detached grandchild and recovers from history
+1	D12-9 bounds same-login retries and never rotates SIWC on 429
+1	observes exit before a prompt reply
+1	rejects a real extra dispatch after output
+1	rejects a surviving grandchild after reparenting
 # D8 SIWC no-account-rotation guard
 1	allows explicit manual selection of a single SIWC profile
 1	blocks automatic cycling modes on SIWC accounts
@@ -27677,6 +27712,47 @@
 # a stop is only ever claimed when the enumeration agrees (measured on Windows)
 1	a re-probe that cannot run is a survivor, never a silent success
 1	liveness saying dead does not override an enumeration that still lists the process
+# a store behind a symbolic link > responses-state
+2	"a " + name + " whose link moved to a missing file stays pending until the file is there"
+2	"a save publishes nothing while a newer journal lies beside " + name
+1	a background save whose link moved is scheduled again
+1	a copy is accepted once a write that failed halfway has given the store the same records
+1	a copy with more records is accepted once the store has the same ones, although it was refused before
+1	a deleted directory is no moved link, whichever way it is reached
+1	a journal is checked once when the directory of the store is a link
+1	a link that moves because its target's directory was renamed is noticed as well
+1	a link that moves is noticed even if the temporary file cannot be removed
+1	a link that moves right after the rename gets the save as well
+1	a link that moves to a missing file is noticed as well
+1	a link that moves to a place that cannot be inspected is noticed as well
+1	a link that moves to an empty store takes the next save there
+1	a linked directory that moves during the first save is noticed as well
+1	a newer journal beside the file a save started with is enough
+1	a relative link in a linked directory leads where the system follows it
+1	a save creates the target of the link again when it was deleted meanwhile
+1	a save does not replace the file it started with once that is newer, although the link moved on
+1	a save leaves neither the link nor its target to be read again
+1	a save still removes current journals at both places
+1	a shutdown repeats a save whose link moved
+1	a shutdown that could save nowhere reports it
+1	a shutdown whose link moved to a newer file keeps everything in memory
+1	a start with a newer journal beside the link keeps everything in memory
+1	a store file that becomes a link during a save is not replaced
+1	an entry that a failed write got into the journal does not come back once it is deleted
+1	only the file that was written counts as read
+# a store behind a symbolic link > responses-state > that moves to a store with its own data
+2	"a copy is still exact when the store was loaded with " + name
+3	"a save " + (saved ? "goes on in " : "stops at ") + name + " of its store"
+1	a journal without a snapshot counts as data
+1	a move between two saves is no different
+1	a shutdown replaces neither its snapshot nor its journal and reports that
+1	background saves leave it alone until the link leads back
+1	data that arrives while a save writes its file counts
+1	the next start loads it untouched
+1	the spill files beside it are not swept
+# a store behind a symbolic link > thought-signature-replay
+1	a save does not replace the file it started with once that is newer, although the link moved on
+1	a save through a link that stays writes its target and keeps the link
 # a stored Advisor item that fails validation
 1	is dropped instead of becoming an empty web_search
 # a suite on a machine that refuses network namespaces
@@ -49752,9 +49828,11 @@
 # one-UAC create/run/rollback elevated script
 1	embeds create, run, and delete rollback without a second RunAs or temp file writes
 # one-click re-login
+1	Terminal explicitly inherits the proxy default storage choice even when unset
 1	a Terminal that cannot open leaves nothing behind
 1	a Terminal that fails late does not hide how the next sign-in ended
 1	a click survives a short config lock, and a cancel that cannot be done is not reported as done
+1	a failed default sign-in invalidates the login without reporting success
 1	a second click is refused, while other labels, cancelling and deleting still answer
 1	a sign-in from the command line is read once too
 1	a sign-in that was closed is reported until the next one
@@ -51342,6 +51420,7 @@
 6	%s is refused as a form and as a path
 17	%s is reported
 1	an engine import behind another harness file is reported
+1	the D12 runner and its executable child reach nothing outside the harness
 1	the generator guard rejects a dynamic engine import
 1	the real-Bun semantics generator has no engine import
 1	the runner reaches nothing outside the harness
@@ -53161,6 +53240,7 @@
 1	a named account is addressed by directory with file token storage
 1	an outdated, unreadable or missing CLI never receives a usage command
 1	an unconfirmed tree cleanup keeps the probe workspace
+1	explicit default file storage reaches the CLI quota probe
 1	the default account uses the CLI's own login storage and a scoped environment
 # probe state retention
 1	a retired account is forgotten only once it can no longer pace a probe (#4546)
@@ -54974,6 +55054,10 @@
 1	apply appends beside the user's provider, disable removes only ours
 # re-login of an existing agy label
 1	a cancel that breaks the sign-in before it is noticed is still reported as a cancel
+1	a cancelled default writer holds the label until its CLI exits
+1	a default CLI failure after changing live storage cannot revive the prior cooldown
+1	a default CLI still writing after its wrapper dies keeps the login fenced
+1	a failed marker rename after credential replacement cannot keep old account state
 1	a kept CLI process does not serve the next turn with the login it started with
 1	a label admits one sign-in at a time and other labels stay free
 1	a label whose credential the CLI removed is still an account and can sign in again or be deleted
@@ -54985,13 +55069,19 @@
 1	a running sign-in is not cleared, and a short config lock does not lose a finished one
 1	a sign-in that is not finished changes nothing
 1	a sign-in whose process is gone does not hold the label
+1	a starting ticket protects a live wrapper and recovers after death or an unknown holder timeout
+1	a verified live wrapper or registered default writer still protects the label past one hour
+1	a wrapper killed before registration releases the ticket without launching the default CLI
 1	an account deleted and added again during a sign-in keeps its new login
+1	an unverifiable registered default writer expires after one hour without reviving the pending login
 1	cancelling aborts the open sign-in and discards what it produced
+1	default sign-in suspends the old authority before the CLI can change live storage
 1	deleting the account while its sign-in is open does not bring it back
 1	ocx account agy login signs in through the official CLI in a terminal
 1	only the default login and existing labels are accepted
 1	the credential of a killed sign-in is removed by whoever looks next
 1	the default login has no private directory and only gets a new identity
+1	the default writer cannot touch storage when registration fails
 1	the pool drops the cooldown and the signed-out mark of the old login
 # reachability
 1	a file loaded by path is reachable only while its loader is
@@ -57551,6 +57641,7 @@
 1	eviction keeps the spill files of a snapshot that turned newer after it was loaded
 1	the save check finds a newer minimum reader however the file spells it
 # responses-state incremental delta journal and bounded compaction (#10282)
+2	"a record is not appended to " + name
 1	a stale delta journal whose base digest does not match responses-state.json is ignored
 1	active mutations over a large snapshot append small deltas without rewriting responses-state.json
 1	bounded compaction folds journal into responses-state.json on byte ceiling, record ceiling, and shutdown flush
@@ -59251,6 +59342,7 @@
 1	a signed-out account passes the turn on, unseen and without counting as a send
 1	a spent send budget ends with the account's own refusal
 1	an exhausted account keeps its 429 when only signed-out accounts are left, and serves again after the wait
+3	credential refresh preserves %s bookkeeping
 1	each move spends the send budget and is reported as a rate-limit recovery
 1	every account is tried once and the client gets one 429
 1	pinned and a single account never move
@@ -61077,6 +61169,36 @@
 # spend reservation ledger, send identity
 1	a duplicate send id is refused instead of authorising a free dispatch
 1	an undispatched reservation is released and only a dispatched one becomes unresolved
+# spill files behind a linked config directory
+2	"a continuation survives being asked for while its directory is renamed and the link leads " + name
+2	"a save goes on in " + name + ", and so do later spills"
+3	"a save stays pending while the link leads to " + name
+2	"a spill file has one path from its first byte to its deletion when the config directory " + name
+1	a copy that got two interrupted saves is still known, although the journal of the first store grew between them
+1	a journal beside a linked snapshot counts as data of the other store
+1	a renamed directory is not created again before the link follows it
+1	a renamed directory is not created again while the link leads to another store
+1	a save does not go where its spill files are missing
+1	a save does not name a spill file that went missing, although its entry was replaced meanwhile
+1	a save goes to an empty directory that lacks only a spill file no entry names any more
+1	a save is complete after a journal was cut short while the link led elsewhere
+1	a spill file counts as saved from the moment its snapshot is in place
+1	a store that went its own way keeps files with the same names
+1	an interrupted save to a directory without a snapshot does not count as one to the first store
+1	nothing is deleted while the link of the snapshot alone leads to another store beside the same files
+1	one warning says that a save waits, whatever it waits for
+1	the first store goes on when the link stays there after an interrupted move
+1	the size limit applies to the second store once a repeated save has moved there
+1	the size limit holds as well while the link of the snapshot leads nowhere
+1	the size limit spares the files of the first store when the link moved back and forth during a save
+1	the size limit still holds while a save waits, and spares the files of the last save
+1	what spills while the link leads elsewhere is there after the link came back
+# spill files behind a linked config directory > a spill file that a failed save did not publish
+2	"is " + (written ? "kept" : "evicted") + " when writing a journal failed " + name
+1	can still be evicted after the link moved before the first record of a journal
+1	can still be evicted after the rename of the snapshot failed
+1	can still be evicted when it was written after the snapshot was put together
+1	can still be evicted while Windows waits to repeat the rename
 # spill jobs after a newer snapshot was refused
 2	"continuations stay replayable when their jobs would " + name + " afterwards"
 1	a continuation too large for memory goes alone when its job ends

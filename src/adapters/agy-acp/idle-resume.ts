@@ -2,7 +2,7 @@
  * Planned idle-reclaim tracking and resume handling for Antigravity (`agy acp`).
  *
  * Ported from GOAT2 (`engine/idle_resume.rs`): when OpenCodex cleanly stops an idle
- * `agy acp` child (on `LIVE_TTL_MS` expiry or `MAX_LIVE` eviction) and later resumes the
+ * `agy acp` child (on live timeout or `MAX_LIVE` eviction) and later resumes the
  * kept session via `session/resume` on a fresh child, `agy` can emit a false `"server restart"`
  * notice claiming subagents and background tasks were stopped. Tracking cleanly reclaimed
  * sessions in a bounded in-memory registry lets the adapter suppress that false notice and

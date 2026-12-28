@@ -14,6 +14,9 @@ import { createTurnWorkspace } from "../../src/adapters/agy-acp/process";
 import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
 import type { AdapterEvent, OcxParsedRequest, OcxTool } from "../../src/types";
 import { FakeChild, methods, parsed, provider, run, script, terminal, type Frame } from "../fixtures/agy-acp/harness";
+import { useAgyDefaultHome } from "../helpers/agy-default-home";
+
+useAgyDefaultHome();
 
 afterEach(() => clearKeptSessionsForTests());
 

@@ -24,6 +24,9 @@ import type { OcxParsedRequest, OcxTool } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { errorCode, methods, parsed, provider as acpProvider, run, script, terminal, type Frame } from "../fixtures/agy-acp/harness";
 import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
+import { useAgyDefaultHome } from "../helpers/agy-default-home";
+
+useAgyDefaultHome();
 
 beforeEach(() => resetNormalizeStateForTests());
 afterEach(() => {
