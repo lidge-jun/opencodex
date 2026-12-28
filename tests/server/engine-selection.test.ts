@@ -79,15 +79,19 @@ test("blocked settings refuse the whole patch and CLI set and import leave the s
     const response = await api("/api/settings", { engine, showCodexCredits: true });
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject(expected);
-    const input = home.path("import.json");
-    writeFileSync(input, JSON.stringify({ ...disk(), engine }));
-    for (const args of [["set", " .engine. ", JSON.stringify(engine)], ["import", input, "--yes"]]) {
-      const result = await cli("config", ...args, "--json");
-      expect(result.code).not.toBe(0);
-      expect(JSON.parse(result.stdout)).toMatchObject(expected);
-      expect(bytes()).toBe(before);
-    }
+    const result = await cli("config", "set", " .engine. ", JSON.stringify(engine), "--json");
+    expect(result.code).toBe(5);
+    expect(JSON.parse(result.stdout)).toMatchObject(expected);
+    expect(bytes()).toBe(before);
   }
+  const input = home.path("import.json");
+  for (const invalid of ["{", "null", "[]", JSON.stringify({ ...disk(), engine: { name: "rust" } })]) {
+    writeFileSync(input, invalid);
+    expect((await cli("config", "import", input, "--yes", "--json")).code).not.toBe(0);
+    expect(bytes()).toBe(before);
+  }
+  // The management write is PUT /api/settings. A subpath cannot override it.
+  expect((await api("/api/settings/engine", { engine: "rust" })).ok).toBe(false);
   expect((await api("/api/settings", { engine: 1 })).status).toBe(400);
   expect(bytes()).toBe(before);
   expect(disk()).not.toHaveProperty("engine");
@@ -186,28 +190,109 @@ test("oversized names remain exact on disk without exceeding the signed capabili
   expect(disk().engine).toBe(engine);
 });
 
-test("a lock restriction first discovered during CLI admission vetoes a reset", async () => {
-  const { setCliHomeLeaseForTests } = await import("../../src/runtime/home-lease");
-  const { handleConfigCommand } = await import("../../src/cli/config-command");
-  seed("rust");
-  const before = bytes();
-  const file = home.path("engine-import.json");
-  writeFileSync(file, JSON.stringify({ ...disk(), engine: "ts" }));
+function simulateUnsupportedHomeLock() {
   const original = Database.prototype.exec;
   const exec = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, sql: string, ...rest: never[]) {
     if (this.filename.endsWith("home-lease.sqlite") && sql === "BEGIN EXCLUSIVE") throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR_LOCK" });
     return original.call(this, sql, ...rest);
   });
+  return () => exec.mockRestore();
+}
+
+test("a lock restriction first discovered during CLI admission vetoes a reset", async () => {
+  const { acquireHomeLease, setCliHomeLeaseForTests } = await import("../../src/runtime/home-lease");
+  const { localEngineSelection } = await import("../../src/runtime/engine-selection");
+  const { handleConfigCommand } = await import("../../src/cli/config-command");
+  seed("rust");
+  const before = bytes();
+  const file = home.path("engine-import.json");
+  writeFileSync(file, JSON.stringify({ ...disk(), engine: "ts" }));
+  const restore = simulateUnsupportedHomeLock();
   const log = spyOn(console, "log").mockImplementation(() => {});
   setCliHomeLeaseForTests(true);
   try {
     expect(await handleConfigCommand(["set", "engine", "ts", "--json"])).toBe(5);
+    acquireHomeLease({ role: "server" }).release();
+    expect(localEngineSelection("ts").blockers).toEqual([]);
+    expect(await handleConfigCommand(["unset", "engine", "--json"])).toBe(5);
     expect(await handleConfigCommand(["import", file, "--yes", "--json"])).toBe(5);
     expect(log.mock.calls.flat().join(" ")).toContain("home-lock-unsupported");
     expect(bytes()).toBe(before);
   } finally {
     setCliHomeLeaseForTests(false);
     log.mockRestore();
-    exec.mockRestore();
+    restore();
   }
 });
+
+test.each(["set", "unset"])("engine %s retries a released unsupported lease when locking recovers", async action => {
+  const { acquireHomeLease } = await import("../../src/runtime/home-lease");
+  const { readHomeLeaseDescriptor } = await import("../../src/runtime/home-lease-descriptor");
+  seed("rust");
+  const restore = simulateUnsupportedHomeLock();
+  try {
+    const lease = acquireHomeLease({ role: "server" });
+    lease.release();
+    expect(readHomeLeaseDescriptor(home.root)).toMatchObject({ released: true, engineSwitchBlocked: "home-lock-unsupported" });
+  } finally { restore(); }
+
+  const result = await cli("config", action, "engine", ...(action === "set" ? ["ts"] : []), "--json");
+  expect(result.code).toBe(0);
+  if (action === "set") expect(disk().engine).toBe("ts");
+  else expect(disk()).not.toHaveProperty("engine");
+}, SPAWN_BUDGET_MS);
+
+test.each([["rust", "rust-engine"], [" Future-V4 ", "unknown-engine"]])(
+  "config export and import restore %s on the original and a fresh home without switching", async (engine, id) => {
+    seed(engine);
+    const backup = home.path("backup.json");
+    expect((await cli("config", "export", backup)).code).toBe(0);
+    expect(JSON.parse(readFileSync(backup, "utf8")).engine).toBe(engine);
+    expect((await cli("config", "validate", backup)).code).toBe(0);
+    const restore = async () => {
+      const result = await cli("config", "import", backup, "--yes", "--json");
+      expect(result.code).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, engineSelection: {
+        requested: engine, engine: "ts", blockers: [{ kind: "version", id }],
+      } });
+      expect(disk()).toMatchObject({ engine, futureSetting: { enabled: true } });
+      expect(loadConfig().engine).toBe(engine);
+      server = startServer(0);
+      try {
+        await checkSelection(engine, id);
+        const before = bytes();
+        expect((await cli("config", "set", "engine", engine, "--json")).code).toBe(5);
+        const refused = await api("/api/settings", { engine });
+        expect(refused.status).toBe(409);
+        expect(await refused.json()).toMatchObject({ code: "engine_blocked" });
+        expect(bytes()).toBe(before);
+      } finally { await server.stop(true); server = undefined; }
+    };
+    writeFileSync(getConfigPath(), JSON.stringify({ ...disk(), futureSetting: { enabled: false } }));
+    await restore();
+    const recovery = createTempHome("ocx-engine-recovery-");
+    try { await restore(); }
+    finally { await recovery.removeAfterBackgroundWork(); }
+  }, SPAWN_BUDGET_MS);
+
+test("unrelated writes preserve the exact opaque engine JSON until explicit repair", async () => {
+  const raw = String.raw`{ "name":"rust", "id":9007199254740993, "extra":[1.00, "},\"engine\":0"] }`;
+  const original = JSON.stringify({ ...getDefaultConfig(), port: 0, nested: { engine: 3 } });
+  writeFileSync(getConfigPath(), original.slice(0, -1) + String.raw`,"eng\u0069ne":${raw},"tail":{"engine":false}}`);
+  expect(loadConfig().engine).toBeUndefined();
+  expect((await cli("config", "set", "effortCap", "low")).code).toBe(0);
+  expect(disk().effortCap).toBe("low");
+  expect(bytes()).toContain(raw);
+  saveConfig(loadConfig());
+  expect(bytes()).toContain(raw);
+  expect((await cli("config", "unset", "engine")).code).toBe(0);
+  expect(disk()).not.toHaveProperty("engine");
+  for (const value of ["null", "false", "1.25e+3", "[ 1, 2 ]"]) {
+    writeFileSync(getConfigPath(), original.slice(0, -1) + `,"engine":0,"engine":${value}}`);
+    saveConfig(loadConfig());
+    expect(bytes()).toContain(`"engine": ${value}`);
+    expect(disk().engine).toEqual(JSON.parse(value));
+  }
+  expect((await cli("config", "set", "engine", "ts")).code).toBe(0);
+  expect(disk().engine).toBe("ts");
+}, SPAWN_BUDGET_MS);

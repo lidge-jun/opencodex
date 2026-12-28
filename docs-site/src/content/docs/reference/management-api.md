@@ -1041,9 +1041,14 @@ The file retains the full name.
 To explicitly choose TypeScript, run `ocx config set engine ts` or send
 `PUT /api/settings` with only `{"engine":"ts"}`. To return to the default,
 run `ocx config unset engine`. A blocked change leaves the file untouched.
-The API returns HTTP 409, and `ocx config set` or `ocx config import` exits
-with a nonzero status. Use `--json` to read `code: "engine_blocked"` and
-`engineSelection.blockers`. An import without an engine keeps the existing preference.
+The API returns HTTP 409, and the CLI exits with a nonzero status. Use
+`--json` to read `code: "engine_blocked"` and `engineSelection.blockers`.
+
+To restore a backup, use `ocx config import <path> --yes`. A saved engine name
+such as `rust` is restored even when this build cannot run it. The proxy keeps
+using TypeScript. Add `--json` to see the restored preference and its blockers
+in `engineSelection`. An import without an engine keeps the existing preference.
+An active home-lock restriction still blocks replacing the preference.
 
 ### Home identity and the served-by header
 

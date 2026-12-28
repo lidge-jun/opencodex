@@ -6181,6 +6181,7 @@
 10	config display $args preserves the offline, redacted show contract
 2	config export JSON=%s preserves content and emits the selected receipt
 1	config export and import preserve a reasoning choice and reject a malformed mark
+2	config export and import restore %s on the original and a fresh home without switching
 6	config fallback %j warns and returns exit 1 with parseable stdout
 2	config help %j documents optional show and display flags
 1	config import cannot add a plaintext model entry without the dedicated transition (#8953)
@@ -6748,6 +6749,7 @@
 1	endpoint wiring: configured bodyStallSec bounds a stalled native passthrough stream
 1	enforced spend counts a local refusal after beforeSend as one started send
 1	enforces the existing model contract and bounded input and nesting
+2	engine %s retries a released unsupported lease when locking recovers
 2	engine settings wait for parent ACL admission before saving or adopting (timeout=%s)
 1	engine validation and blocker responses do not wait for parent ACL admission
 1	enriched key rows retain per-key values without activating or exposing credentials
@@ -11439,6 +11441,7 @@
 6	unrelated removal withholds proof until a %s routing reread
 2	unrelated saves cannot resurrect retired Claude routes (healthy disk edit: %s)
 1	unrelated settings saves do not activate a direct config edit
+1	unrelated writes preserve the exact opaque engine JSON until explicit repair
 1	unreported credits and other units do not become measured zero
 1	unresolvable owner paths and journals fail closed without a blocking read
 1	unrestricted search remains offered and deferred functions are included normally

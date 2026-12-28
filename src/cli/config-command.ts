@@ -1,4 +1,4 @@
-import { engineRefusal, localEngineSelection } from "../runtime/engine-selection";
+import { engineRefusal, localEngineSelection, type EngineSelection } from "../runtime/engine-selection";
 import { readFileSync, writeFileSync } from "node:fs";
 import { clearCodexAccountPin } from "../codex/account-priority";
 import { providerConfigSeed } from "../providers/derive";
@@ -324,9 +324,12 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
     const args = [...argv];
     const wantsJson = takeFlag(args, "--json");
     const source = takeFlag(args, "--source");
-    function refuseEngineChange(requested: unknown): boolean {
+    function refuseEngineChange(requested: unknown, intent: "switch" | "restore"): boolean {
       if (typeof requested !== "string") throw new CliUsageError("engine must be a string");
-      const refusal = engineRefusal(localEngineSelection(requested));
+      const selection = localEngineSelection(requested);
+      // Import restores a preference without starting it. A home lock veto still applies.
+      if (intent === "restore" && selection.blockers.every(blocker => blocker.kind === "version")) return false;
+      const refusal = engineRefusal(selection);
       if (!refusal) return false;
       printData(refusal, wantsJson, [refusal.error, ...refusal.engineSelection.blockers.map(
         ({ kind, id, message }) => `${kind}/${id}: ${message}`,
@@ -381,7 +384,7 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       rejectArgs(args, USAGE);
       const [block, ...rest] = pathSegments(path);
       const blocksEngineEdit = () => block === "engine" && !rest.length
-        && refuseEngineChange(raw === undefined ? "ts" : parseValue(raw));
+        && refuseEngineChange(raw === undefined ? "ts" : parseValue(raw), "switch");
       if (blocksEngineEdit()) return;
       if (block === "telemetry") {
         throw new CliUsageError("telemetry cannot be modified via ocx config; use `ocx telemetry enable` or `ocx telemetry disable`", USAGE);
@@ -502,12 +505,11 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       if (!path) throw new CliUsageError("import path is required", USAGE);
       if (!yes) throw new CliUsageError("import requires --yes", USAGE);
       rejectArgs(args, USAGE);
+      let restored: EngineSelection | undefined;
       await withConfigDirHardeningSettled(getConfigDir(), () => {
         // Reject invalid authority before lock preparation creates coordination files.
         const current = readCliConfigForMutation();
         const rawInput = loadInput(path);
-        if (rawInput && typeof rawInput === "object" && Object.hasOwn(rawInput, "engine")
-          && refuseEngineChange((rawInput as Record<string, unknown>).engine)) return;
         if (rawInput && typeof rawInput === "object" && !Array.isArray(rawInput) && Object.hasOwn(rawInput, "telemetry")) {
           delete (rawInput as Record<string, unknown>).telemetry;
           console.warn("Note: ignored telemetry block during config import; use `ocx telemetry` to manage telemetry consent.");
@@ -517,12 +519,13 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
           console.warn("Note: ignored agyDelegation block during config import; use `ocx agy-task` to manage Antigravity task delegation consent.");
         }
         const imported = validate(withAccountRoutesAsLoaded(rawInput));
+        if (imported.engine !== undefined && refuseEngineChange(imported.engine, "restore")) return;
         const importedKeys = new Set(Object.keys(imported));
         // Do not hold the shared lock while reading stdin. Recheck the live mode and
         // the active client connection, then save in the same synchronous transaction;
         // saveConfig reuses this transaction.
         withConfigMutationLockSync(() => {
-          if (imported.engine !== undefined && refuseEngineChange(imported.engine)) return;
+          if (imported.engine !== undefined && refuseEngineChange(imported.engine, "restore")) return;
           const client = readClientConnectionState();
           if (client.kind === "connected" && (imported.runtimeRole !== "client"
             || JSON.stringify(imported.client) !== JSON.stringify(client.value))) {
@@ -542,6 +545,7 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
           }
           requireDedicatedPlaintextTransition(inLockCurrent, imported);
           saveConfig(imported, { replaceEngine: importedKeys.has("engine") });
+          if (imported.engine !== undefined) restored = localEngineSelection(imported.engine);
           const kept = configBlocksWithUnknownFields(readRawConfigJson() ?? {}).filter(key => !importedKeys.has(key));
           if (kept.length > 0) {
             console.warn(`Note: kept ${kept.join(", ")} from the previous config, because this OpenCodex does not know every field in it. Remove a block with: ocx config unset <name>`);
@@ -549,7 +553,10 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
         });
       });
       if (outcome) return;
-      printData({ ok: true, source: path }, wantsJson, [`Imported config from ${path}. Restart or run ocx sync if needed.`]);
+      printData({ ok: true, source: path, engineSelection: restored }, wantsJson, [
+        `Imported config from ${path}. Restart or run ocx sync if needed.`,
+        ...(restored?.blockers ?? []).map(({ kind, id, message }) => `${kind}/${id}: ${message}`),
+      ]);
       return;
     }
     throw new CliUsageError(`unknown config command ${action}`, USAGE);

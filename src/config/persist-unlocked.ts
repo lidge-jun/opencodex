@@ -30,14 +30,19 @@ export class ConfigWritePublishedError extends Error {
 
 /** The literal file, with no schema merge or default injection; preserve-only leaves it unprojected. */
 export function readRawConfigJson(projectRetired: boolean | "preserve-only" = false): Record<string, unknown> | undefined {
+  return readConfigDocument(projectRetired)?.value;
+}
+
+function readConfigDocument(projectRetired: boolean | "preserve-only") {
   let configPath: string;
+  let raw: string;
   let bytes: Buffer;
   let parsed: unknown;
   try {
     configPath = getConfigPath();
     if (!existsSync(configPath)) return undefined;
     bytes = readFileSync(configPath);
-    const raw = bytes.toString("utf-8").replace(/^\uFEFF/, "");
+    raw = bytes.toString("utf-8").replace(/^\uFEFF/, "");
     parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
   } catch {
@@ -62,7 +67,7 @@ export function readRawConfigJson(projectRetired: boolean | "preserve-only" = fa
       return undefined;
     }
   }
-  return parsed as Record<string, unknown>;
+  return { value: parsed as Record<string, unknown>, raw };
 }
 
 function failClosedClientPersistenceError(
@@ -104,7 +109,8 @@ export function persistConfigUnlocked(
   if (pinError) throw new Error(pinError);
   const configPath = getConfigPath();
   // Protect late disk edits from these same bytes, retaining raw rows for guards and credential accounting.
-  const rawBeforeWrite = readRawConfigJson("preserve-only");
+  const snapshot = readConfigDocument("preserve-only");
+  const rawBeforeWrite = snapshot?.value;
   const clientPersistenceError = failClosedClientPersistenceError(rawBeforeWrite, config);
   if (clientPersistenceError) throw new Error(clientPersistenceError);
   // External editors can add provider rows the live config deliberately does
@@ -125,11 +131,18 @@ export function persistConfigUnlocked(
   // Whole snapshots can predate an engine set or reset. Only a scoped change or an
   // explicit, admitted import owns this slot. Leave the live projection untouched.
   const output = { ...document };
-  if (rawBeforeWrite && !replaceEngine) {
-    if (typeof rawBeforeWrite.engine === "string") output.engine = rawBeforeWrite.engine;
-    else delete output.engine;
+  let opaqueEngine: string | undefined;
+  if (snapshot && !replaceEngine && !deleted.has("engine")) {
+    const { value, raw } = snapshot;
+    if (typeof value.engine === "string") output.engine = value.engine;
+    else {
+      delete output.engine;
+      if (Object.hasOwn(value, "engine")) opaqueEngine = opaqueEngineJson(raw);
+    }
   }
-  const bytes = JSON.stringify(output, null, 2) + "\n";
+  const json = JSON.stringify(output, null, 2);
+  const bytes = opaqueEngine === undefined ? json + "\n"
+    : `{\n  "engine": ${opaqueEngine}${json === "{}" ? "\n}" : "," + json.slice(1)}\n`;
   let unchanged = false;
   try {
     unchanged = readFileSync(configPath, "utf8") === bytes;
@@ -166,4 +179,37 @@ export function persistConfigUnlocked(
     }
     throw error;
   }
+}
+
+/**
+ * Called only on a validated JSON object with a non-string engine. Preserve the
+ * original token, including numeric precision, escapes and internal whitespace.
+ * Only depth-one delimiters count. Like JSON.parse, the last matching key wins.
+ */
+function opaqueEngineJson(raw: string): string {
+  let depth = 0, keyStart = 0, valueStart = -1;
+  let result: string | undefined;
+  for (let i = 0; i < raw.length; i++) {
+    const char = raw[i];
+    if (char === '"') {
+      while (++i < raw.length && raw[i] !== '"') {
+        if (raw[i] === "\\") i++;
+      }
+      continue;
+    }
+    if (depth === 1 && char === ":" && JSON.parse(raw.slice(keyStart, i)) === "engine") {
+      valueStart = i + 1;
+    }
+    if (depth === 1 && (char === "," || char === "}")) {
+      if (valueStart !== -1) result = raw.slice(valueStart, i).trim();
+      valueStart = -1;
+      keyStart = i + 1;
+    }
+    if (char === "{" || char === "[") {
+      if (depth === 0) keyStart = i + 1;
+      depth++;
+    } else if (char === "}" || char === "]") depth--;
+  }
+  if (result === undefined) throw new Error("Could not preserve the engine field in config.json");
+  return result;
 }

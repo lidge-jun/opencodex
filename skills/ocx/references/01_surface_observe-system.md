@@ -1753,6 +1753,7 @@ Drives no management route.
 
 - Local config/file operation; no management API request or automatic live convergence.
 - Replaces local configuration after schema validation; requires --yes. Restart or explicitly sync if needed.
+- A saved engine name is restored even if this version cannot run it. With --json, engineSelection reports that preference and its blockers.
 
 ### `ocx companion show`
 
