@@ -97,6 +97,11 @@ esac
     isolated.cleanup();
   });
 
+  const snapshots = () => {
+    const dir = join(isolated.env.OPENCODEX_HOME!, "backups");
+    return existsSync(dir) ? readdirSync(dir).filter(name => name.startsWith("update-")) : [];
+  };
+
   test("a new version that crashes on startup is replaced by the previous one, which serves again", async () => {
     writePackage(live, "1.0.0", '"absent"');
     writePackage(staged, "2.0.0", '"absent"');
@@ -108,6 +113,15 @@ esac
     expect(versionOf(live)).toBe("1.0.0");
     expect(backups()).toEqual([]);
     expect((await health())?.version).toBe("1.0.0");
+    // The update failed, so its snapshot outlives a later update that succeeds.
+    const [failed] = snapshots();
+    expect(snapshots()).toHaveLength(1);
+    rmSync(staged, { recursive: true });
+    writePackage(staged, "2.0.0", '"absent"');
+    const retry = launch("update");
+    expect(retry.status, retry.output).toBe(0);
+    expect(snapshots()).toHaveLength(2);
+    expect(snapshots()).toContain(failed);
   }, 120_000);
 
   test("a new version that serves keeps the backup until it proved healthy, then removes it", async () => {
@@ -120,6 +134,26 @@ esac
     expect(await until(() => backups().length === 0), run.output).toBe(true);
     expect((await health())?.version).toBe("2.0.0");
   }, 120_000);
+
+  test("four updates of a stopped proxy leave only the snapshot of the last one", () => {
+    // Without a runtime record there is nothing to stop, so nothing is started after the swap either.
+    rmSync(join(isolated.env.OPENCODEX_HOME!, "runtime-port.json"));
+    writePackage(live, "1.0.0", '"absent"');
+    writePackage(staged, "2.0.0", '"absent"');
+    const seen = new Set<string>();
+    for (let round = 1; round <= 4; round++) {
+      const run = launch("update");
+      expect(run.status, run.output).toBe(0);
+      expect(run.output).not.toContain("Stopping the running proxy");
+      expect(versionOf(live)).toBe("2.0.0");
+      expect(snapshots(), run.output).toHaveLength(1);
+      seen.add(snapshots()[0]!);
+      expect(seen.size).toBe(round);
+      const manifest = join(live, "package.json");
+      writeFileSync(manifest, readFileSync(manifest, "utf8").replace('"version":"2.0.0"', '"version":"1.0.0"'));
+      expect(versionOf(live)).toBe("1.0.0");
+    }
+  }, 240_000);
 
   describe("commands other than start", () => {
     let container: string;
@@ -185,7 +219,7 @@ async function rollBackManaged(over: Record<string, unknown> = {}) {
     await rollBackFailedNpmStart(); return { childOutcome, failedStart, npmBackup }; })(); }`);
   let restored = false;
   const state = await run({
-    failedStart: {}, npmBackup: "/scope/.ocx-backup-1/opencodex", latest: "2.0.0", current: "1.0.0", here: "/scope/opencodex/bin",
+    failedStart: {}, npmBackup: "/scope/.ocx-backup-1/opencodex", latestStateSnapshot: null, latest: "2.0.0", current: "1.0.0", here: "/scope/opencodex/bin",
     childOutcome: { phase: "installed", activeRoot: "/scope/opencodex" }, postUpdateLauncher: "/scope/opencodex/bin/ocx.mjs", postUpdateLauncherUsable: true,
     homePolicy: createUpdateServiceHomePolicy(() => ({ kind: "same" }), say), serviceWasInstalled: true, bakePort: 10100, bakeHostname: "127.0.0.1",
     trayBeforeUpdate: { refreshAfterReplacement: false }, process: { platform: "linux", execPath: "node", env: {} }, console: { warn: say, error: say },
@@ -264,6 +298,10 @@ test("a refusal after the service was stopped starts it again on the installed v
   const locked = await rollBackManaged({ rollbackUnhealthyUpdate: () => ({ ok: false, phase: "swap", error: "locked" }) });
   expect(locked.events).toContain("service");
   expect(locked.state.childOutcome.phase).toBe("installed");
+  const stateRefused = await rollBackManaged({ rollbackUnhealthyUpdate: () => ({ ok: false, phase: "state-restore", rejected: "/scope/rejected", stateRestore: { ok: false, error: "authority changed" } }) });
+  expect(stateRefused.events).not.toContain("service");
+  expect(stateRefused.output).toContain("state restore failed");
+  expect(stateRefused.output).toContain("/scope/rejected");
   // A home refusal is final for this attempt: only the tray this updater stopped may come back.
   const homes = ["same", "same", "same"] as const;
   let reads = 0;

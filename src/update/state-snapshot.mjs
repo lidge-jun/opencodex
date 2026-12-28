@@ -1,0 +1,458 @@
+/**
+ * Pure Node state snapshot writer for the supervised npm updater.
+ *
+ * This module deliberately has no Bun or TypeScript imports. It only writes a new
+ * attempt directory and publishes its completion marker after every file and the
+ * manifest are durable enough for the next updater to validate.
+ */
+import { createHash, randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { homedir } from "node:os";
+import { trustedWindowsSystemDirectory } from "../service/desktop-supervision.mjs";
+import { parseUpdateContract } from "./state-compatibility.mjs";
+import { PRE_CONTRACT_READS } from "./pre-contract-stores.mjs";
+import { RESTORABLE_STATE_STORES, SNAPSHOT_COMPLETE_FILENAME, SNAPSHOT_FENCE_FILENAME, SNAPSHOT_MANIFEST_FILENAME, SNAPSHOT_RECEIPT_FILENAME } from "./state-snapshot-registry.mjs";
+
+export const STATE_SNAPSHOT_SCHEMA = 1;
+export const SNAPSHOT_RELATIVE_PREFIX = "backups";
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._+-]{7,127}$/;
+const MAX_FILES = 256;
+const MAX_FILE_BYTES = 256 * 1024 * 1024;
+const ROOT_NAMES = new Set(["opencodex-home", "codex-home", "user-home"]);
+
+function fail(message, code = "ESTATESNAPSHOT") {
+  const error = new Error(message);
+  error.code = code;
+  throw error;
+}
+
+function assertSafeRelative(value) {
+  if (typeof value !== "string" || !value || value.includes("\\") || value.includes("\0")) fail("invalid snapshot path");
+  if (value.startsWith("/") || /^[A-Za-z]:/.test(value)) fail("absolute snapshot path");
+  const parts = value.split("/");
+  if (parts.some(part => !part || part === "." || part === "..")) fail("path escapes snapshot root");
+  return value;
+}
+
+function ensureRegular(path) {
+  let stat;
+  try { stat = lstatSync(path); } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  }
+  if (!stat.isFile() || stat.isSymbolicLink()) fail(`snapshot source is not a regular file: ${path}`);
+  if (stat.size > MAX_FILE_BYTES) fail(`snapshot source is too large: ${path}`);
+  return stat;
+}
+
+function safeJoin(root, rel) {
+  assertSafeRelative(rel);
+  const rootResolved = resolve(root);
+  let current = rootResolved;
+  try { if (lstatSync(current).isSymbolicLink()) fail("snapshot root is a symbolic link"); }
+  catch (error) { if (error?.code !== "ENOENT") throw error; }
+  for (const part of rel.split("/").slice(0, -1)) {
+    current = join(current, part);
+    try { if (lstatSync(current).isSymbolicLink()) fail("snapshot path contains a symbolic link"); }
+    catch (error) { if (error?.code !== "ENOENT") throw error; }
+  }
+  const target = resolve(root, ...rel.split("/"));
+  const prefix = rootResolved.endsWith(sep) ? rootResolved : rootResolved + sep;
+  if (target !== rootResolved && !target.startsWith(prefix)) fail("snapshot path escapes root");
+  return target;
+}
+
+function syncDirectory(path) {
+  if (process.platform === "win32") return;
+  let fd;
+  try {
+    fd = openSync(path, "r");
+    fsyncSync(fd);
+  } catch (error) {
+    if (!["EINVAL", "ENOTSUP", "EBADF"].includes(error?.code)) throw error;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function syncDirectoryChain(root, path) {
+  let current = path;
+  for (;;) {
+    syncDirectory(current);
+    if (current === root || dirname(current) === current) return;
+    current = dirname(current);
+  }
+}
+
+function writeExclusiveDurable(path, bytes, mode = 0o600, privateAcl = false, aclDeadline) {
+  const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
+  const fd = openSync(temp, "wx", mode);
+  try {
+    if (privateAcl) applyWindowsPrivateAcl(temp, aclDeadline);
+    writeFileSync(fd, bytes);
+    if (process.platform !== "win32") chmodSync(temp, mode & 0o7777);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(temp, path);
+  syncDirectory(dirname(path));
+}
+
+function writeReplaceDurable(path, bytes, mode = 0o600) {
+  const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
+  const fd = openSync(temp, "wx", mode);
+  try { writeFileSync(fd, bytes); if (process.platform !== "win32") chmodSync(temp, mode & 0o7777); fsyncSync(fd); }
+  finally { closeSync(fd); }
+  renameSync(temp, path);
+  syncDirectory(dirname(path));
+}
+
+function canonicalJson(value) {
+  return Buffer.from(JSON.stringify(value) + "\n", "utf8");
+}
+
+function sha256(bytes) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+function sourceMode(stat, rel) {
+  if (process.platform === "win32") return 0o600;
+  return rel === "config.json" ? 0o600 : stat.mode & 0o7777;
+}
+
+function resolveRoots({ home, roots = {} }) {
+  if (typeof home !== "string" || !isAbsolute(home)) fail("snapshot home must be absolute");
+  const canonical = value => {
+    const expanded = value === "~" ? homedir() : value.startsWith("~/") || value.startsWith("~\\") ? join(homedir(), value.slice(2)) : value;
+    const absolute = resolve(expanded);
+    try { return realpathSync.native(absolute); } catch { return absolute; }
+  };
+  const result = {
+    "opencodex-home": canonical(home),
+    "codex-home": roots["codex-home"] ? canonical(roots["codex-home"]) : undefined,
+    "user-home": roots["user-home"] ? canonical(roots["user-home"]) : undefined,
+  };
+  for (const [name, value] of Object.entries(result)) {
+    if (value !== undefined && !ROOT_NAMES.has(name)) fail("unknown snapshot root");
+  }
+  return result;
+}
+
+function addCandidate(candidates, root, rel, storeId = null) {
+  if (!root || !ROOT_NAMES.has(root)) return;
+  assertSafeRelative(rel);
+  candidates.set(`${root}:${rel}`, { root, rel, storeId });
+}
+
+function expandPattern(rootPath, pattern) {
+  if (!pattern.includes("*")) return [pattern];
+  const prefix = pattern.slice(0, pattern.indexOf("*"));
+  const suffix = pattern.slice(pattern.lastIndexOf("*") + 1);
+  const dir = prefix.includes("/") ? prefix.slice(0, prefix.lastIndexOf("/") + 1) : "";
+  const base = dir ? safeJoin(rootPath, dir.slice(0, -1)) : rootPath;
+  let names;
+  try { names = readdirSync(base); } catch (error) {
+    if (error?.code === "ENOENT") return [];
+    throw error;
+  }
+  const patternStart = prefix.slice(prefix.lastIndexOf("/") + 1);
+  return names
+    .filter(name => name.startsWith(patternStart) && name.endsWith(suffix))
+    .map(name => `${dir}${name}`);
+}
+
+function readReaderEvidence({ readerContract, readerContractPath, readerVersion }) {
+  if (readerContract && typeof readerContract === "object") {
+    return { kind: "contract", version: readerContract.version, reads: readerContract.reads };
+  }
+  if (readerContractPath) {
+    const text = readFileSync(readerContractPath, "utf8");
+    const expectedVersion = readerVersion ?? JSON.parse(readFileSync(join(dirname(readerContractPath), "package.json"), "utf8")).version;
+    const parsed = parseUpdateContract(text, expectedVersion);
+    if (!parsed.ok) fail(`N-1 update contract is invalid: ${parsed.reason}`);
+    return { kind: "contract", version: parsed.contract.version, reads: parsed.contract.reads, buildSha: parsed.contract.buildSha };
+  }
+  return { kind: "pre-contract", reads: PRE_CONTRACT_READS };
+}
+
+function applyWindowsPrivateAcl(path, aclDeadline = Date.now() + 10_000) {
+  if (process.platform !== "win32") return;
+  const trustedSystem32 = realpathSync(resolve(trustedWindowsSystemDirectory()));
+  if (basename(trustedSystem32).toLowerCase() !== "system32") fail("Windows system directory is not trusted", "EACL");
+  const executable = name => {
+    const target = join(trustedSystem32, name);
+    let stat;
+    try { stat = lstatSync(target); } catch { fail(`Windows ACL tool is unavailable: ${name}`, "EACL"); }
+    if (!stat?.isFile() || stat.isSymbolicLink()) fail(`Windows ACL tool is not a regular file: ${name}`, "EACL");
+    return target;
+  };
+  const run = (name, args) => {
+    const remaining = aclDeadline - Date.now();
+    if (remaining <= 0) fail("Windows ACL operation exceeded its deadline", "EACL");
+    const result = spawnSync(executable(name), args, { encoding: "utf8", timeout: remaining, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    if (result.error || result.status !== 0) fail(`Windows ACL command failed: ${name}`, "EACL");
+    return String(result.stdout ?? "");
+  };
+  const findSid = sid => {
+    const remaining = aclDeadline - Date.now();
+    if (remaining <= 0) fail("Windows ACL operation exceeded its deadline", "EACL");
+    const result = spawnSync(executable("icacls.exe"), [path, "/findsid", `*${sid}`], { encoding: "utf8", timeout: remaining, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    if (result.error || result.status !== 0) fail("Windows ACL SID verification failed", "EACL");
+    return String(result.stdout ?? "").includes(path);
+  };
+  const removeSid = sid => {
+    const remaining = aclDeadline - Date.now();
+    if (remaining <= 0) fail("Windows ACL operation exceeded its deadline", "EACL");
+    const result = spawnSync(executable("icacls.exe"), [path, "/remove:g", `*${sid}`], { encoding: "utf8", timeout: remaining, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    if (result.error || result.status === null) fail("Windows ACL removal failed", "EACL");
+    if (result.status !== 0 && findSid(sid)) fail("Windows ACL broad grant remains", "EACL");
+  };
+  const identity = run("whoami.exe", ["/user", "/fo", "csv", "/nh"]).match(/S-\d-\d+(?:-\d+)+/i)?.[0];
+  if (!identity) fail("Windows user SID is unavailable", "EACL");
+  run("icacls.exe", [path, "/inheritance:r"]);
+  const grant = statSync(path).isDirectory() ? `*${identity}:(OI)(CI)(F)` : `*${identity}:(F)`;
+  run("icacls.exe", [path, "/grant:r", grant]);
+  for (const sid of ["S-1-1-0", "S-1-5-32-545", "S-1-5-11"]) removeSid(sid);
+  if (!findSid(identity)) fail("Windows ACL owner grant could not be verified", "EACL");
+  if (["S-1-1-0", "S-1-5-32-545", "S-1-5-11"].some(findSid)) fail("Windows ACL broad grant remains", "EACL");
+}
+
+function snapshotRelativePath(root, rel) {
+  return `files/${root}/${rel}`;
+}
+
+function registryEntryMatches(store, root, source) {
+  if (store.root !== root) return false;
+  const pattern = store.filename
+    .split("*")
+    .map(part => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("[^/]+");
+  return new RegExp(`^${pattern}$`).test(source);
+}
+
+function snapshotStoreForEntry(entry) {
+  const stores = [
+    { id: "config", root: "opencodex-home", filename: "config.json" },
+    { id: "state-manifest", root: "opencodex-home", filename: "state-manifest.json" },
+    ...RESTORABLE_STATE_STORES,
+  ];
+  return stores.find(store => store.id === entry.storeId && registryEntryMatches(store, entry.root, entry.source));
+}
+
+function readExisting(path) {
+  const stat = ensureRegular(path);
+  if (!stat) return null;
+  const bytes = readFileSync(path);
+  if (bytes.byteLength !== stat.size) fail(`snapshot source changed while reading: ${path}`, "EAGAIN");
+  return { stat, bytes };
+}
+
+/**
+ * Remove attempts that nothing needs any more. Retired is final, so those go at any time, except the latest
+ * one while a new attempt is `creating`. An attempt without a finished snapshot or a recorded swap may
+ * belong to a running updater. Only `creating` removes it, because that caller holds the update lease from
+ * the snapshot to the end of the swap, so the updater that left it is gone and its new version never ran.
+ * Every other attempt may still be needed for a recovery and stays.
+ */
+function pruneSnapshots(backupsDir, currentAttempt, creating) {
+  let entries;
+  try { entries = readdirSync(backupsDir, { withFileTypes: true }); } catch { return; }
+  const retired = [];
+  const abandoned = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !/^update-/.test(entry.name) || entry.name === `update-${currentAttempt}`) continue;
+    const dir = join(backupsDir, entry.name);
+    try {
+      const fence = JSON.parse(readFileSync(join(dir, SNAPSHOT_FENCE_FILENAME), "utf8"));
+      const unfinished = fence?.state === "creating" || fence?.state === "incomplete";
+      const marker = unfinished ? undefined : JSON.parse(readFileSync(join(dir, SNAPSHOT_COMPLETE_FILENAME), "utf8"));
+      if (fence?.schema !== 1 || !unfinished && (fence.state !== "complete" || marker?.schema !== STATE_SNAPSHOT_SCHEMA)) continue;
+      if (marker?.retired === true) retired.push({ dir, mtime: statSync(dir).mtimeMs });
+      else if (creating && marker?.swapped !== true) abandoned.push({ dir });
+    } catch { /* unreadable or recovery-needed attempts are retained */ }
+  }
+  retired.sort((a, b) => b.mtime - a.mtime || b.dir.localeCompare(a.dir));
+  for (const old of [...abandoned, ...retired.slice(creating ? 1 : 0)]) {
+    try { rmSync(old.dir, { recursive: true, force: true }); } catch { /* the next update tries again */ }
+  }
+}
+
+/** Create a new, complete state snapshot. */
+export function createStateSnapshot(options) {
+  const {
+    home,
+    roots,
+    attemptId = randomUUID(),
+    readerContract,
+    readerContractPath,
+    readerVersion,
+    now = () => new Date().toISOString(),
+  } = options ?? {};
+  if (!SAFE_ID.test(attemptId)) fail("invalid update attempt id");
+  const rootPaths = resolveRoots({ home, roots });
+  const aclDeadline = process.platform === "win32" ? Date.now() + 30_000 : undefined;
+  const backupsDir = join(rootPaths["opencodex-home"], SNAPSHOT_RELATIVE_PREFIX);
+  try { if (lstatSync(backupsDir).isSymbolicLink()) fail("snapshot backups directory is a symbolic link"); }
+  catch (error) { if (error?.code !== "ENOENT") throw error; }
+  const attemptDir = join(rootPaths["opencodex-home"], SNAPSHOT_RELATIVE_PREFIX, `update-${attemptId}`);
+  if (existsSync(attemptDir)) fail(`snapshot attempt already exists: ${attemptId}`, "EEXIST");
+  mkdirSync(attemptDir, { recursive: true, mode: 0o700 });
+  syncDirectoryChain(rootPaths["opencodex-home"], attemptDir);
+  try {
+    applyWindowsPrivateAcl(attemptDir, aclDeadline);
+  } catch (error) {
+    try { rmSync(attemptDir, { recursive: true, force: true }); } catch {}
+    throw error;
+  }
+
+  const candidates = new Map();
+  addCandidate(candidates, "opencodex-home", "config.json", "config");
+  addCandidate(candidates, "opencodex-home", "state-manifest.json", "state-manifest");
+  for (const store of RESTORABLE_STATE_STORES) {
+    const rootPath = rootPaths[store.root];
+    if (!rootPath) continue;
+    for (const rel of expandPattern(rootPath, store.filename)) addCandidate(candidates, store.root, rel, store.id);
+  }
+  if (candidates.size > MAX_FILES) fail("too many state snapshot files");
+
+  const entries = [];
+  try {
+    // Before the first copy, so that an attempt killed halfway is recognized and removed later.
+    writeExclusiveDurable(join(attemptDir, SNAPSHOT_FENCE_FILENAME), canonicalJson({ schema: 1, attemptId, state: "creating" }), 0o600);
+    pruneSnapshots(backupsDir, attemptId, true);
+    const reader = readReaderEvidence({ readerContract, readerContractPath, readerVersion });
+    for (const candidate of candidates.values()) {
+      const sourceRoot = rootPaths[candidate.root];
+      const sourcePath = safeJoin(sourceRoot, candidate.rel);
+      const source = readExisting(sourcePath);
+      const relativeTarget = snapshotRelativePath(candidate.root, candidate.rel);
+      if (!source) {
+        entries.push({ root: candidate.root, source: candidate.rel, storeId: candidate.storeId, snapshot: null, present: false, size: 0, sha256: null, mode: 0o600 });
+        continue;
+      }
+      const target = safeJoin(attemptDir, relativeTarget);
+      mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+      syncDirectoryChain(attemptDir, dirname(target));
+      const mode = sourceMode(source.stat, candidate.rel);
+      writeExclusiveDurable(target, source.bytes, mode, candidate.rel === "config.json", aclDeadline);
+      entries.push({
+        root: candidate.root,
+        source: candidate.rel,
+        storeId: candidate.storeId,
+        snapshot: relativeTarget,
+        present: true,
+        size: source.bytes.byteLength,
+        sha256: sha256(source.bytes),
+        mode,
+      });
+    }
+    entries.sort((a, b) => `${a.root}:${a.source}`.localeCompare(`${b.root}:${b.source}`));
+    const manifest = {
+      schema: STATE_SNAPSHOT_SCHEMA,
+      attemptId,
+      createdAt: now(),
+      home: rootPaths["opencodex-home"],
+      roots: Object.fromEntries(Object.entries(rootPaths).filter(([, value]) => value !== undefined)),
+      reader,
+      entries,
+    };
+    const manifestBytes = canonicalJson(manifest);
+    const manifestPath = join(attemptDir, SNAPSHOT_MANIFEST_FILENAME);
+    writeExclusiveDurable(manifestPath, manifestBytes, 0o600);
+    const complete = {
+      schema: STATE_SNAPSHOT_SCHEMA,
+      attemptId,
+      manifestSha256: sha256(manifestBytes),
+      entryCount: entries.length,
+    };
+    writeExclusiveDurable(join(attemptDir, SNAPSHOT_COMPLETE_FILENAME), canonicalJson(complete), 0o600);
+    // Last: only this fence makes the attempt usable.
+    writeReplaceDurable(join(attemptDir, SNAPSHOT_FENCE_FILENAME), canonicalJson({ schema: 1, attemptId, state: "complete", completedAt: now() }), 0o600);
+    return {
+      attemptId,
+      relativePath: `${SNAPSHOT_RELATIVE_PREFIX}/update-${attemptId}`,
+      path: attemptDir,
+      manifestPath,
+      entries,
+      reader,
+    };
+  } catch (error) {
+    // An incomplete attempt cannot be restored, so its copies of user state go. Its fence stays for diagnosis.
+    try { rmSync(join(attemptDir, "files"), { recursive: true, force: true }); } catch {}
+    try { writeReplaceDurable(join(attemptDir, SNAPSHOT_FENCE_FILENAME), canonicalJson({ schema: 1, attemptId, state: "incomplete", error: String(error?.message ?? error) })); } catch {}
+    throw error;
+  }
+}
+
+export function snapshotPath(home, relativePath) {
+  if (typeof home !== "string" || !isAbsolute(home)) fail("snapshot home must be absolute");
+  if (typeof relativePath !== "string" || !relativePath.startsWith("backups/update-")) fail("invalid snapshot relative path");
+  return safeJoin(resolve(home), relativePath);
+}
+
+function recordInMarker(snapshot, change) {
+  const path = join(snapshot.path, SNAPSHOT_COMPLETE_FILENAME);
+  writeReplaceDurable(path, canonicalJson({ ...JSON.parse(readFileSync(path, "utf8")), ...change }), 0o600);
+}
+
+/** Record that the new version goes live now. From here on the attempt may be needed for a recovery. */
+export function markStateSnapshotSwapped(snapshot) {
+  if (snapshot?.path) recordInMarker(snapshot, { swapped: true });
+}
+
+export function retireStateSnapshot(snapshot) {
+  if (!snapshot?.path) return;
+  recordInMarker(snapshot, { retired: true });
+  pruneSnapshots(dirname(snapshot.path), basename(snapshot.path).slice("update-".length), false);
+}
+
+export function readSnapshotManifest(snapshotDir) {
+  const manifestPath = join(snapshotDir, SNAPSHOT_MANIFEST_FILENAME);
+  const completePath = join(snapshotDir, SNAPSHOT_COMPLETE_FILENAME);
+  const fencePath = join(snapshotDir, SNAPSHOT_FENCE_FILENAME);
+  const manifestBytes = readFileSync(manifestPath);
+  const complete = JSON.parse(readFileSync(completePath, "utf8"));
+  const fence = JSON.parse(readFileSync(fencePath, "utf8"));
+  if (complete?.schema !== STATE_SNAPSHOT_SCHEMA || !SAFE_ID.test(complete.attemptId)
+    || !Number.isSafeInteger(complete.entryCount) || complete.entryCount < 0
+    || complete.manifestSha256 !== sha256(manifestBytes)) fail("snapshot completion marker does not match manifest");
+  if (fence?.schema !== 1 || !["complete", "in-progress", "failed"].includes(fence.state) || fence.attemptId !== complete.attemptId) fail("snapshot fence is incomplete or belongs to another attempt");
+  const manifest = JSON.parse(manifestBytes);
+  if (manifest?.schema !== STATE_SNAPSHOT_SCHEMA || !SAFE_ID.test(manifest.attemptId)
+    || typeof manifest.home !== "string" || !isAbsolute(manifest.home)
+    || !manifest.roots || typeof manifest.roots !== "object" || Array.isArray(manifest.roots)
+    || !Array.isArray(manifest.entries)) fail("invalid state snapshot manifest");
+  if (resolve(manifest.home) !== resolve(manifest.roots["opencodex-home"] ?? "")) fail("snapshot home root is not bound to its manifest");
+  for (const [root, value] of Object.entries(manifest.roots)) {
+    if (!ROOT_NAMES.has(root) || typeof value !== "string" || !isAbsolute(value)) fail("invalid snapshot root metadata");
+  }
+  if (complete.attemptId !== manifest.attemptId || complete.entryCount !== manifest.entries.length) fail("snapshot completion marker has the wrong attempt or entry count");
+  if (basename(resolve(snapshotDir)) !== `update-${manifest.attemptId}`) fail("snapshot directory does not match its attempt");
+  const seen = new Set();
+  for (const entry of manifest.entries) {
+    if (!entry || typeof entry !== "object" || !ROOT_NAMES.has(entry.root) || typeof entry.source !== "string"
+      || typeof entry.storeId !== "string" || !snapshotStoreForEntry(entry)
+      || typeof entry.present !== "boolean"
+      || (entry.present !== false && typeof entry.snapshot !== "string")
+      || (entry.present !== false && (!Number.isSafeInteger(entry.size) || entry.size < 0))
+      || (entry.present !== false && (typeof entry.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(entry.sha256)))
+      || !Number.isSafeInteger(entry.mode) || entry.mode < 0 || entry.mode > 0o7777 || (entry.mode & ~0o7777) !== 0
+      || (entry.present === false && (entry.snapshot !== null || entry.size !== 0 || entry.sha256 !== null))
+      || seen.has(`${entry.root}:${entry.source}`)) fail("invalid state snapshot entry");
+    assertSafeRelative(entry.source);
+    if (entry.present !== false) assertSafeRelative(entry.snapshot);
+    seen.add(`${entry.root}:${entry.source}`);
+  }
+  const requiredRoots = new Set(Object.keys(manifest.roots ?? {}));
+  for (const store of RESTORABLE_STATE_STORES) {
+    if (requiredRoots.has(store.root) && !manifest.entries.some(entry => entry.storeId === store.id)) fail(`snapshot is missing registered store ${store.id}`);
+  }
+  return manifest;
+}
+
+export const snapshotInternalFilenames = Object.freeze([
+  SNAPSHOT_MANIFEST_FILENAME, SNAPSHOT_COMPLETE_FILENAME, SNAPSHOT_FENCE_FILENAME, SNAPSHOT_RECEIPT_FILENAME,
+]);

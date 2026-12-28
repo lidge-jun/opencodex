@@ -76,6 +76,7 @@ import {
 import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate, windowsTrayStopConfirmed } from "../src/update/tray-update-plan.mjs";
 import { bootRestoreProbe, launcherUsableAfterNpmUpdate, transactionalNpmUpdate as transactionalNpmUpdateSync, transactionalNpmUpdateAsync } from "../src/update/transactional-install.mjs";
 import { rollbackUnhealthyUpdate, settleFailedStart } from "../src/update/update-rollback.mjs";
+import { createNpmStateSnapshotIfAllowed, markStateSnapshotSwapped, npmRollbackFailure, restoreNpmStateAfterRollback, retireNpmStateSnapshot, retireNpmStateSnapshotIfHealthy } from "../src/update/npm-state-snapshot.mjs";
 import { dashboardStopMarker, manualUpdateFailureGuidance, npmUpdateFailureGuidance, takeDashboardStopToken } from "../src/update/update-failure-guidance.mjs";
 import {
   captureCodexCliTransportEnv,
@@ -574,7 +575,6 @@ async function runPackageManagerSelfUpdate(manager, child) {
       probe: target => probeProxyLiveness(target.port, target.hostname),
     }).overall;
   }
-
   const launcher = fileURLToPath(import.meta.url);
   // The pnpm owner preflight has verified this package tree and global group. Keep that exact
   // package path as the recovery starting point; a path returned by the pnpm transaction
@@ -586,12 +586,12 @@ async function runPackageManagerSelfUpdate(manager, child) {
   // Rollback evidence of an npm update: the tree the swap moved aside, and a direct start of the
   // new version that never became healthy. Both are needed; see rollBackFailedNpmStart.
   let npmBackup = null;
+  let latestStateSnapshot = null;
   let failedStart = null;
   let delegatedOwnershipMutationToken = null;
   const mutationChildEnvironment = () => delegatedOwnershipMutationToken
     ? ownershipMutationLeaseChildEnvironment(process.env, delegatedOwnershipMutationToken)
     : unprivilegedOwnershipMutationEnvironment(process.env);
-
   /** Returns true, false, or "vetoed" when another owner holds the runtime (not a failure). */
   function startProxyDirectly() {
     try { reacquireUpdateLease(); } catch {
@@ -647,7 +647,6 @@ async function runPackageManagerSelfUpdate(manager, child) {
     failedStart = child;
     return false;
   }
-
   // #7043: before any detached start, ask launchd/systemd to restart the job it already holds,
   // and count it only when the serving proxy is that job (or its launcher's child). Returns
   // "supervised", "failed", or "unsettled" when the manager may still finish the restart.
@@ -868,11 +867,12 @@ async function runPackageManagerSelfUpdate(manager, child) {
    */
   async function rollBackFailedNpmStart() {
     const started = failedStart, backup = npmBackup;
+    if (latestStateSnapshot) latestStateSnapshot.recoveryPending = true;
     failedStart = npmBackup = null;
     if (!started || !backup) return;
     const packageDir = resolve(here, "..");
     const target = latest ? `v${latest}` : "the new version";
-    const keep = reason => console.error(`opencodex: ${target} did not start, and v${current} was not restored automatically: ${reason}. It is kept in ${backup}.`);
+    const keep = (reason, keptPath = backup) => console.error(`opencodex: ${target} did not start, and v${current} was not restored automatically: ${reason}. It is kept in ${keptPath}.`);
     const settled = await settleFailedStart(started, { isLive: () => currentPackageRuntimeLiveness() === "live" });
     if (settled === "live") {
       console.warn(`opencodex: ${target} answered after the recovery deadline and stays installed. Check 'ocx status'.`);
@@ -905,7 +905,8 @@ async function runPackageManagerSelfUpdate(manager, child) {
       try { reacquireUpdateLease(); } catch { keep("another operation holds the runtime ownership"); return; }
       if (!mayRollBack()) { keep("a proxy or another service may be using the port, or this update may no longer change the installation"); return; }
       const rollback = stopServiceForRollback(join(backup, "bin", "ocx.mjs"))
-        ? rollbackUnhealthyUpdate({ packageDir, backup, previousVersion: current === "?" ? undefined : current, mayReplacePackage: mayRollBack })
+        ? rollbackUnhealthyUpdate({ packageDir, backup, previousVersion: current === "?" ? undefined : current, mayReplacePackage: mayRollBack,
+          deps: { afterPackageRollback: () => restoreNpmStateAfterRollback({ snapshot: latestStateSnapshot, home: configDir() }) } })
         : { ok: false, phase: "service", error: "the background service or the tray could not be stopped" };
       if (rollback.phase === "double-fault") {
         postUpdateLauncherUsable = false;
@@ -914,9 +915,10 @@ async function runPackageManagerSelfUpdate(manager, child) {
         return;
       }
       if (!rollback.ok) {
-        keep(rollback.error);
-        // The stop may have taken the service and the tray down: hand them back to the installed version.
-        if (serviceWasInstalled || trayBeforeUpdate.refreshAfterReplacement) startInstalledVersion();
+        const failure = npmRollbackFailure(rollback, backup);
+        if (failure.childOutcome) childOutcome = failure.childOutcome;
+        keep(failure.reason, failure.path);
+        if (failure.restart && (serviceWasInstalled || trayBeforeUpdate.refreshAfterReplacement)) startInstalledVersion();
         return;
       }
       childOutcome = { phase: "failed", rollbackPerformed: true };
@@ -932,7 +934,6 @@ async function runPackageManagerSelfUpdate(manager, child) {
       releaseUpdateLease();
     }
   }
-
   let updateLease = acquireOwnershipMutationLease(serviceStatePaths);
   delegatedOwnershipMutationToken = updateLease.token;
   let updateLeaseReleased = false;
@@ -948,7 +949,6 @@ async function runPackageManagerSelfUpdate(manager, child) {
     updateLeaseReleased = false;
     delegatedOwnershipMutationToken = updateLease.token;
   };
-
   let res;
   let stopAttempted = false;
   let npmFailure = null;
@@ -1011,7 +1011,6 @@ async function runPackageManagerSelfUpdate(manager, child) {
     }
     const hasRuntimeState =
       existsSync(join(configDir(), "ocx.pid")) || existsSync(join(configDir(), "runtime-port.json"));
-
     function recoverStoppedRuntimeAfterFailure(reason) {
       authorityLauncher = postUpdateLauncher;
       if (!homePolicy.authorizeMutation("runtime")) return;
@@ -1060,7 +1059,6 @@ async function runPackageManagerSelfUpdate(manager, child) {
       }
       return recovery;
     }
-
     /**
      * Restore the previous background service after a certified failed stop (#9273).
      * Only one service repair runs, and success requires healthy/version-matched status;
@@ -1125,7 +1123,6 @@ async function runPackageManagerSelfUpdate(manager, child) {
         return fail("recovery-error");
       }
     }
-
     // An outstanding pending-teardown receipt is a fourth reason to run the stop. After a
     // parent crashed mid-deferral the service, pid and runtime records can all be absent
     // while the shared client config still points at a proxy that is gone; installing over
@@ -1245,7 +1242,6 @@ async function runPackageManagerSelfUpdate(manager, child) {
         );
       }
     }
-
     const replacementOwnership = readOwnership();
     const replacementPlan = planUpdateRuntimeHandling({ ...replacementOwnership, serviceInstalled: serviceWasInstalled, supervision: observeSupervision() });
     const replacementLiveness = currentPackageRuntimeLiveness();
@@ -1259,7 +1255,6 @@ async function runPackageManagerSelfUpdate(manager, child) {
         ?? "opencodex: update stopped because runtime ownership or liveness changed after the stop decision; rerun from the beginning.");
       process.exit(1);
     }
-
     // npm keeps the existing stage -> verify -> swap -> rollback flow. pnpm owns a
     // content-addressable store and generated global shims, so its path uses pnpm's own
     // global update operation and verifies the active group instead of renaming files.
@@ -1284,6 +1279,9 @@ async function runPackageManagerSelfUpdate(manager, child) {
             const answers = readNodeUpdateHome(stagedLauncher).kind !== "unknown" || readNodeUpdateHome(stagedLauncher).kind !== "unknown";
             return answers ? undefined : "the staged version could not run its own service check";
           },
+          beforeSwap: () => (latestStateSnapshot = createNpmStateSnapshotIfAllowed({ homePolicy, home: configDir(), packageDir, readerVersion: current })),
+          beforeActivate: snapshot => markStateSnapshotSwapped(snapshot),
+          onAbort: snapshot => retireNpmStateSnapshot(snapshot),
           mayReplacePackage: () => {
             const ownership = readOwnership();
             const plan = planUpdateRuntimeHandling({ ...ownership, serviceInstalled: serviceWasInstalled, supervision: observeSupervision() });
@@ -1488,6 +1486,8 @@ async function runPackageManagerSelfUpdate(manager, child) {
         if (started !== true && started !== "vetoed") process.exit(1);
       } else console.log(`Restart the proxy:  ${launcherStartHint(postUpdateLauncher, bakePort)}`);
     }
+    const runtimeLiveness = typeof currentPackageRuntimeLiveness === "function" ? currentPackageRuntimeLiveness() : "unknown";
+    retireNpmStateSnapshotIfHealthy(latestStateSnapshot, { mayRestoreService: postInstallPlan.mayRestoreService, mayStopRuntime: postInstallPlan.mayStopRuntime, stopAttempted, runtimeLiveness });
     if (!homePolicy.authorizeMutation("publish")) process.exit(1);
     guardedExit(homePolicy.authorizeMutation, "publish", 0);
   }

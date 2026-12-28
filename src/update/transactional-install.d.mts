@@ -59,16 +59,24 @@ type NpmUpdateOptions = {
   mayReplacePackage?: () => boolean;
   /** Asks the verified staged package to prove it can run; a returned reason aborts before the swap. */
   checkStagedPackage?: (stagedPackage: string) => string | undefined;
+  /** Captures rollback-eligible state immediately before the first live-tree rename. */
+  beforeSwap?: () => { relativePath?: string; path?: string } | undefined;
+  /** Runs after a successful live swap. */
+  beforeActivate?: (snapshot?: { relativePath?: string; path?: string }) => void;
+  /** Retires a snapshot when the transaction aborts after snapshot creation but before a live swap settles. */
+  onAbort?: (snapshot?: { relativePath?: string; path?: string }) => void;
   log?: (line: string) => void;
   deps?: UpdateFsDeps;
 };
 type NpmUpdateResult = {
   ok: boolean;
-  phase: "stage" | "verify" | "compatibility" | "authorize" | "swap-backup" | "swap-live" | "post-verify" | "double-fault" | "done";
+  phase: "stage" | "verify" | "compatibility" | "authorize" | "snapshot" | "swap-backup" | "swap-live" | "post-verify" | "double-fault" | "done";
   error?: string;
   rolledBack?: boolean;
   code?: string;
   backup?: string;
+  snapshot?: string;
+  snapshotFailed?: boolean;
 };
 export function transactionalNpmUpdate(args: NpmUpdateOptions): NpmUpdateResult;
 export function transactionalNpmUpdateAsync(args: Omit<NpmUpdateOptions, "runNpm"> & {

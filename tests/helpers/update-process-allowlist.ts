@@ -25,7 +25,7 @@ const baseProcessAllowlist: readonly (readonly [string, string, number])[] = [
   ["bin/ocx.mjs:fail:process.exit(1)","terminal failure only; cannot publish successful update",1],
   ["bin/ocx.mjs:<module>:process.exit(0)","ordinary launcher/help/probe or terminal prompt outcome; update success remains guarded",4],
   ["bin/ocx.mjs:<module>:process.exit(2)","ordinary launcher/help/probe or terminal prompt outcome; update success remains guarded",1],
-  ["bin/ocx.mjs:<module>:process.exit(1)","terminal failure only; cannot publish successful update",8],
+  ["bin/ocx.mjs:<module>:process.exit(1)","terminal failure only; cannot publish successful update",9],
   ["bin/ocx.mjs:<module>:process.exit(127)","ordinary launcher/help/probe or terminal prompt outcome; update success remains guarded",1],
   ["bin/ocx.mjs:<module>:process.exit(result.code)","ordinary launcher/help/probe or terminal prompt outcome; update success remains guarded",1],
   ["bin/ocx.mjs:<module>:process.on(sig, handler)","ordinary launcher signal relay registration/cleanup",1],

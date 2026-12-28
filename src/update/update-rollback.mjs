@@ -84,6 +84,7 @@ export function rollbackUnhealthyUpdate({ packageDir, backup, previousVersion, m
     return swap.kind === "open" && installedPackageVersion(packageDir) === swap.installed && isPreviousTree(backup, previousVersion);
   };
   if (!restorable()) return { ok: false, phase: "backup", error: "the backup is incomplete or settled, or another version was installed meanwhile" };
+  if (mayReplacePackage() !== true || !restorable()) return { ok: false, phase: "authorize", error: "the package may not be replaced right now" };
   try {
     // Identified again after the authority probes, which take seconds: a healthy proxy of another home
     // that shares this package may have started to remove the backup meanwhile.
@@ -116,6 +117,17 @@ export function rollbackUnhealthyUpdate({ packageDir, backup, previousVersion, m
         + (marker ? "recovery marker written at " + marker : "the recovery marker could not be written, so move the backup back by hand") };
     }
   }
+  if (mayReplacePackage() !== true || !isPreviousTree(packageDir, previousVersion)) {
+    return { ok: false, phase: "state-restore", rejected, stateRestore: { ok: false, error: "package authority changed after rollback; state restore was refused" }, error: "package authority changed after rollback; state restore was refused" };
+  }
+  let afterPackageRollback;
+  try { afterPackageRollback = deps.afterPackageRollback?.({ rejected, packageDir, backup }); }
+  catch (error) {
+    return { ok: false, phase: "state-restore", rejected, error: "state restore callback failed: " + (error?.message ?? String(error)) };
+  }
+  if (afterPackageRollback?.keepRejected === true) {
+    return { ok: false, phase: "state-restore", rejected, ...(afterPackageRollback.result ? { stateRestore: afterPackageRollback.result } : {}) };
+  }
   try { ownedArtifactRm(container, { recursive: true, force: true }); } catch { /* holds no restorable tree; a healthy proxy removes it */ }
-  return { ok: true, phase: "done" };
+  return { ok: true, phase: "done", ...(afterPackageRollback?.result ? { stateRestore: afterPackageRollback.result } : {}) };
 }

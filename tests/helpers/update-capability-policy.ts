@@ -34,6 +34,22 @@ export function sensitiveModule(module: string): boolean {
   return !module.startsWith("./") && !module.startsWith("../")
     && !utilityModules.has(module.replace(/^node:/, ""));
 }
+// U-06's Node-only snapshot/restore has an explicit, per-file import allowlist.
+// This keeps the policy boundary active while admitting only the reviewed Node
+// primitives used by these synchronous leaves.
+const trustedStateImports = new Map([
+  ["src/update/state-snapshot.mjs", new Set([
+    "node:crypto:createHash", "node:crypto:randomUUID", "node:fs:chmodSync", "node:fs:closeSync", "node:fs:existsSync",
+    "node:fs:fsyncSync", "node:fs:lstatSync", "node:fs:mkdirSync", "node:fs:openSync", "node:fs:readFileSync",
+    "node:fs:readdirSync", "node:fs:renameSync", "node:fs:rmSync", "node:fs:statSync", "node:fs:writeFileSync",
+    "node:child_process:spawnSync",
+  ])],
+  ["src/update/state-restore.mjs", new Set([
+    "node:crypto:createHash", "node:crypto:randomUUID", "node:fs:chmodSync", "node:fs:closeSync", "node:fs:existsSync",
+    "node:fs:fsyncSync", "node:fs:lstatSync", "node:fs:mkdirSync", "node:fs:openSync", "node:fs:readFileSync",
+    "node:fs:renameSync", "node:fs:statSync", "node:fs:unlinkSync", "node:fs:writeFileSync", "node:child_process:spawnSync",
+  ])],
+]);
 const text = (node: ts.Node) => node.getText().replace(/\s+/g, " ");
 const member = (node: ts.Node): { base: ts.Expression; name?: string } | undefined => {
   if (ts.isPropertyAccessExpression(node)) return { base: node.expression, name: node.name.text };
@@ -103,7 +119,8 @@ export function capabilityPolicy(source: ts.SourceFile, file = "") {
     if (named && ts.isNamedImports(named)) for (const binding of named.elements)
       if (!binding.isTypeOnly) bindings.set(binding.name.text, { module, name: (binding.propertyName ?? binding.name).text });
   }
-  const safeImport = (module: string, name?: string) => name !== undefined && !!readsFor(module)?.has(name);
+  const safeImport = (module: string, name?: string) => name !== undefined && (!!readsFor(module)?.has(name)
+    || !!trustedStateImports.get(file)?.has(`${module}:${name}`));
   // Propagate forbidden acquisition identity through declarations, assignments,
   // destructuring and call results. The root itself is rejected even if unused;
   // this propagation also makes the inventory report downstream loader aliases.

@@ -62,6 +62,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { bootRestoreProbe, launcherUsableAfterNpmUpdate, transactionalNpmUpdate as transactionalNpmUpdateSync, transactionalNpmUpdateAsync } from \"../src/update/transactional-install.mjs\";",
     // Rollback of an npm swap whose new version did not start; the caller authorizes the live rename.
     'import { rollbackUnhealthyUpdate, settleFailedStart } from "../src/update/update-rollback.mjs";',
+    'import { createNpmStateSnapshotIfAllowed, markStateSnapshotSwapped, npmRollbackFailure, restoreNpmStateAfterRollback, retireNpmStateSnapshot, retireNpmStateSnapshotIfHealthy } from "../src/update/npm-state-snapshot.mjs";',
     "import { dashboardStopMarker, manualUpdateFailureGuidance, npmUpdateFailureGuidance, takeDashboardStopToken } from \"../src/update/update-failure-guidance.mjs\";",
     "import { captureCodexCliTransportEnv, CODEX_CLI_TRANSPORT_ENV_KEYS, CODEX_CLI_VERSION_MANAGER_ROOT_ENV_SLOTS, codexCliInspectionLookupSeeds, carriesCodexCliUpdateInspectionContext, isCodexCliUpdateInspectionArgv, launchContextCarriesEnvNames, } from \"../src/update/codex-cli-update-launch-policy.mjs\";",
     "import { freshServingPid, hasRestartableServiceManager, readParentPid, readServiceManagerPid, restartServiceManagerJob, supervisionVerdict, unsettledManagerWarning, unsupervisedRuntimeWarning, } from \"../src/update/supervised-recovery.mjs\";"
@@ -461,6 +462,43 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { isInMarkedPnpmCustomStore } from \"./pnpm-store-layout.mjs\";",
     // Reads the staged package's update contract and the home's state manifest; writes nothing.
     "import { stateCompatibilityRefusal } from \"./state-compatibility.mjs\";"
+  ],
+  "src/update/state-snapshot.mjs": [
+    "import { createHash, randomUUID } from \"node:crypto\";",
+    "import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from \"node:fs\";",
+    "import { spawnSync } from \"node:child_process\";",
+    "import { spawnSync } from \"node:child_process\";",
+    "import { basename, dirname, isAbsolute, join, relative, resolve, sep } from \"node:path\";",
+    "import { trustedWindowsSystemDirectory } from \"../service/desktop-supervision.mjs\";",
+    "import { parseUpdateContract } from \"./state-compatibility.mjs\";",
+    "import { PRE_CONTRACT_READS } from \"./pre-contract-stores.mjs\";",
+    "import { RESTORABLE_STATE_STORES, SNAPSHOT_COMPLETE_FILENAME, SNAPSHOT_FENCE_FILENAME, SNAPSHOT_MANIFEST_FILENAME, SNAPSHOT_RECEIPT_FILENAME } from \"./state-snapshot-registry.mjs\";",
+  ],
+  "src/update/state-restore.mjs": [
+    "import { createHash, randomUUID } from \"node:crypto\";",
+    "import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from \"node:fs\";",
+    "import { spawnSync } from \"node:child_process\";",
+    "import { basename, dirname, isAbsolute, join, resolve, sep } from \"node:path\";",
+    "import { trustedWindowsSystemDirectory } from \"../service/desktop-supervision.mjs\";",
+    "import { PRE_CONTRACT_HOME } from \"./pre-contract-stores.mjs\";",
+    "import { RESTORABLE_STATE_STORES, SNAPSHOT_FENCE_FILENAME, SNAPSHOT_RECEIPT_FILENAME } from \"./state-snapshot-registry.mjs\";",
+    "import { ownerRecordIdentities, readDirectoryIdentities, sameDirectoryIdentity, withoutVerbatimPrefix } from \"./directory-identity.mjs\";",
+    "import { readSnapshotManifest, snapshotPath } from \"./state-snapshot.mjs\";",
+  ],
+  // Read-only: directory identities of a Codex home ownership record, through stat or one bounded PowerShell query.
+  "src/update/directory-identity.mjs": [
+    "import { statSync } from \"node:fs\";",
+    "import { tmpdir } from \"node:os\";",
+    "import { win32 } from \"node:path\";",
+    "import { trustedWindowsSystemDirectory } from \"../service/desktop-supervision.mjs\";",
+    "import { probeSpawnSync } from \"./mutation-guard.mjs\";",
+  ],
+  "src/update/npm-state-snapshot.mjs": [
+    "import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from \"node:fs\";",
+    "import { homedir } from \"node:os\";",
+    "import { join, resolve } from \"node:path\";",
+    "import { createStateSnapshot, markStateSnapshotSwapped, retireStateSnapshot } from \"./state-snapshot.mjs\";",
+    "import { restoreState } from \"./state-restore.mjs\";",
   ],
   "src/update/state-compatibility.mjs": [
     "import { readFileSync } from \"node:fs\";",

@@ -46,7 +46,7 @@ export function manualUpdateFailureGuidance({ bin, args, owner, platform = proce
 }
 
 /** Phases in which the live package was never touched. */
-const UNTOUCHED_PHASES = new Set(["stage", "verify", "compatibility", "authorize", "swap-backup"]);
+const UNTOUCHED_PHASES = new Set(["stage", "verify", "compatibility", "authorize", "swap-backup", "snapshot"]);
 
 /**
  * @param {{ phase?: string; rolledBack?: boolean; code?: string; pkgName: string; version?: string; tag?: string; platform?: NodeJS.Platform }} failure

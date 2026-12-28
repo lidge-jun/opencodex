@@ -57,6 +57,7 @@ const baseHelperControlContracts: readonly Contract[] = [
   ["src/update/async-check.ts","latestVersionAsync","deps.spawnFn(target.bin, target.args,",1,"read-only bounded process/registration/registry probe"],
   ["src/update/async-check.ts","latestVersionAsync","child.kill()",2,"terminate only this function's exact disposable probe child"],
   ["src/update/bind-probe.ts","spawnBindProbe","probeSpawnSync(bin, [\"-e\", script],",1,"read-only bounded process/registration/registry probe"],
+  ["src/update/directory-identity.mjs","windowsIdentities","spawnProbe(win32.join(system, \"WindowsPowerShell\", \"v1.0\", \"powershell.exe\"),",1,"read-only bounded FILE_ID_INFO query of the given directories"],
   ["src/update/notify.ts","triggerBackgroundRefreshIfStale","probeSpawn(process.execPath, args,",1,"version-cache refresh child; no package/runtime/service controls"],
   ["src/update/npm-cache-preflight.mjs","runPreflightWorker","probeSpawn( options.execPath ?? process.execPath, workerArgs,",1,"private cache preflight worker, no live package/runtime mutation"],
   ["src/update/npm-install.mjs","runNpmInstall","guardedSpawn(authorizeMutation, \"package\", supervisor,",1,"single package dispatch from guarded bin/ocx.mjs callback; live swap separately reauthorized"],
