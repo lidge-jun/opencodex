@@ -31,10 +31,13 @@ const LEGACY_JOBS = Object.freeze([
 // Set 3 has the checks of four former jobs as steps of others: `changes` picks the Windows runner, `static`
 // runs the structure gate, and `gates` runs the storage policy and api usage tests.
 const FOLDED_JOBS = ['select windows runner', 'storage policy', 'api usage', 'structure gate'];
+const THIRD_JOBS = Object.freeze([...LEGACY_JOBS.filter(name => !FOLDED_JOBS.includes(name)), 'static']);
 const JOB_SETS = new Map([
   [1, LEGACY_JOBS],
   [2, Object.freeze([...LEGACY_JOBS, 'static'])],
-  [3, Object.freeze([...LEGACY_JOBS.filter(name => !FOLDED_JOBS.includes(name)), 'static'])],
+  [3, THIRD_JOBS],
+  // Set 4 adds the hosted run of the suites that skip on the self-hosted pool.
+  [4, Object.freeze([...THIRD_JOBS, 'netns parity'])],
 ]);
 // What a ci entry says about the jobs its pinned workflow produces. An entry written before a
 // field existed has the legacy value, never the newest one. A run is held to the entry its
