@@ -5,7 +5,7 @@
  * deleted by name, and a copy of a store has files with the same names. So the process stays with the
  * directory its store was loaded from until a save has moved the store.
  */
-import { realpathSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { getConfigDir } from "../config";
 import { writeDestination } from "../lib/write-destination";
 
@@ -17,14 +17,12 @@ interface PinnedHome {
 }
 
 let pinned: PinnedHome | null = null;
-/** Spill files written since the last save began, which no snapshot or journal names yet. */
+/** Spill files that no snapshot or journal names yet. */
 const unsaved = new Set<string>();
 
 export function noteUnsavedSpill(fileName: string): void { unsaved.add(fileName); }
 export function isUnsavedSpill(fileName: string): boolean { return unsaved.has(fileName); }
 export function forgetUnsavedSpill(fileName: string): void { unsaved.delete(fileName); }
-/** Called right before a save publishes something that may name any spill file there is. */
-export function forgetUnsavedSpills(): void { unsaved.clear(); }
 
 /**
  * What a directory keeps when it is renamed. The time of its creation tells it from a later one that got
@@ -62,16 +60,11 @@ export function spillHomeGone(): boolean {
   return identity === undefined || (pinned.identity !== undefined && identity !== pinned.identity);
 }
 
-/**
- * Where a new spill file goes, without links, because the link can move while the file is written. Throws
- * when a link leads elsewhere and the directory of the state is gone, so that none is created anew.
- */
+/** Where a new spill file goes. Throws when a link leads elsewhere and the directory of the state is gone, so that none is created anew. */
 export function writableSpillHome(): string {
   if (pinned === null || pinned.configured !== getConfigDir()) return getConfigDir();
   if (spillHomeMoved() && spillHomeGone()) throw new Error("The directory of the Responses state is gone");
-  const home = spillHome();
-  // A link to nothing stays as it is, so that creating a directory there fails.
-  try { return realpathSync.native(home); } catch { return home; }
+  return spillHome();
 }
 
 export function spillHome(): string {

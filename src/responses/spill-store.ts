@@ -20,6 +20,7 @@ import {
 import { createHash, randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { forgetUnsavedSpill, noteUnsavedSpill, spillHome, writableSpillHome } from "./spill-home";
+import { realDirectory } from "../lib/write-destination";
 import {
   forgetEphemeralSecretPath,
   forgetHardenedSecretPath,
@@ -233,8 +234,13 @@ export function noteStubSwapForTest(): void {
   record("stub-swap");
 }
 
+/**
+ * Where the spill files of a config directory are, without the links that lead to it. A link can move
+ * while a file is written. Every use of a spill file goes through here, because permission checks and
+ * failed deletions are remembered by path, so a file must not have a second one.
+ */
 export function responseSpillDirectory(dir = spillHome()): string {
-  return join(dir, RESPONSE_SPILL_DIR_NAME);
+  return join(realDirectory(dir), RESPONSE_SPILL_DIR_NAME);
 }
 
 function sha256(value: string | Uint8Array): string {

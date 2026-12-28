@@ -4894,6 +4894,7 @@
 1	an arrival whose persistence fails publishes no catalog change
 1	an async OAuth pause cannot commit after policy opt-out
 1	an async write refused right before its rename leaves the target and removes its temp
+1	an async write reports its rename before any other queued work, and only once it is done
 1	an async write through its own file operations is validated before the rename too
 1	an asynchronous authorizer cannot dispatch a wrapper terminate after the outer cap
 1	an asynchronous authorizer never dispatches a primitive
@@ -27108,6 +27109,8 @@
 2	"a " + name + " whose link moved to a missing file stays pending until the file is there"
 2	"a save publishes nothing while a newer journal lies beside " + name
 1	a background save whose link moved is scheduled again
+1	a copy is accepted once a write that failed halfway has given the store the same records
+1	a copy with more records is accepted once the store has the same ones, although it was refused before
 1	a deleted directory is no moved link, whichever way it is reached
 1	a journal is checked once when the directory of the store is a link
 1	a link that moves because its target's directory was renamed is noticed as well
@@ -27128,6 +27131,7 @@
 1	a shutdown whose link moved to a newer file keeps everything in memory
 1	a start with a newer journal beside the link keeps everything in memory
 1	a store file that becomes a link during a save is not replaced
+1	an entry that a failed write got into the journal does not come back once it is deleted
 1	only the file that was written counts as read
 # a store behind a symbolic link > responses-state > that moves to a store with its own data
 2	"a copy is still exact when the store was loaded with " + name
@@ -56524,6 +56528,7 @@
 1	eviction keeps the spill files of a snapshot that turned newer after it was loaded
 1	the save check finds a newer minimum reader however the file spells it
 # responses-state incremental delta journal and bounded compaction (#10282)
+2	"a record is not appended to " + name
 1	a stale delta journal whose base digest does not match responses-state.json is ignored
 1	active mutations over a large snapshot append small deltas without rewriting responses-state.json
 1	bounded compaction folds journal into responses-state.json on byte ceiling, record ceiling, and shutdown flush
@@ -59971,16 +59976,32 @@
 2	"a continuation survives being asked for while its directory is renamed and the link leads " + name
 2	"a save goes on in " + name + ", and so do later spills"
 3	"a save stays pending while the link leads to " + name
+2	"a spill file has one path from its first byte to its deletion when the config directory " + name
+1	a copy that got two interrupted saves is still known, although the journal of the first store grew between them
 1	a journal beside a linked snapshot counts as data of the other store
 1	a renamed directory is not created again before the link follows it
 1	a renamed directory is not created again while the link leads to another store
 1	a save does not go where its spill files are missing
+1	a save does not name a spill file that went missing, although its entry was replaced meanwhile
+1	a save goes to an empty directory that lacks only a spill file no entry names any more
+1	a save is complete after a journal was cut short while the link led elsewhere
+1	a spill file counts as saved from the moment its snapshot is in place
 1	a store that went its own way keeps files with the same names
+1	an interrupted save to a directory without a snapshot does not count as one to the first store
 1	nothing is deleted while the link of the snapshot alone leads to another store beside the same files
 1	one warning says that a save waits, whatever it waits for
+1	the first store goes on when the link stays there after an interrupted move
+1	the size limit applies to the second store once a repeated save has moved there
 1	the size limit holds as well while the link of the snapshot leads nowhere
+1	the size limit spares the files of the first store when the link moved back and forth during a save
 1	the size limit still holds while a save waits, and spares the files of the last save
 1	what spills while the link leads elsewhere is there after the link came back
+# spill files behind a linked config directory > a spill file that a failed save did not publish
+2	"is " + (written ? "kept" : "evicted") + " when writing a journal failed " + name
+1	can still be evicted after the link moved before the first record of a journal
+1	can still be evicted after the rename of the snapshot failed
+1	can still be evicted when it was written after the snapshot was put together
+1	can still be evicted while Windows waits to repeat the rename
 # spill jobs after a newer snapshot was refused
 2	"continuations stay replayable when their jobs would " + name + " afterwards"
 1	a continuation too large for memory goes alone when its job ends

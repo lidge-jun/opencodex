@@ -31,6 +31,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readSync,
   realpathSync,
   statSync,
   unlinkSync,
@@ -248,16 +249,35 @@ export function buildDeltaJournalChunk(params: {
   return { buffer, recordCount, putIds, delIds };
 }
 
+/** Whether a new record starts on its own line. A write that failed halfway or a crash leaves the last one cut short. */
+function endsWithCompleteRecord(fd: number, size: bigint): boolean {
+  if (size === 0n) return true;
+  const last = Buffer.alloc(1);
+  return readSync(fd, last, 0, 1, size - 1n) === 1 && last.toString() === "\n";
+}
+
+function writeRecords(fd: number, chunk: Buffer, onWritten: (bytes?: number) => void): void {
+  const { size } = fstatSync(fd);
+  try { writeFileSync(fd, chunk); }
+  finally {
+    let written: number | undefined;
+    try { written = fstatSync(fd).size - size; } catch { /* it may hold some */ }
+    if (written !== 0) onWritten(written);
+  }
+}
+
 /**
  * Append a prepared NDJSON chunk to the delta journal with owner-only permissions
  * and symlink refusal. Returns false when safety/mode/IO checks fail so the caller
- * falls back cleanly to a full atomic snapshot compaction.
+ * falls back cleanly to a full atomic snapshot compaction. `onWritten` runs once the journal
+ * holds any part of the chunk, also when writing it failed halfway, with the bytes added if known.
  */
 export async function appendDeltaJournalAsync(
   journalPath: string,
   chunk: Buffer,
   createNew: boolean,
   assertWritable: () => void = () => {},
+  onWritten: (bytes?: number) => void = () => {},
 ): Promise<boolean> {
   if (chunk.byteLength === 0) return true;
   try {
@@ -286,7 +306,7 @@ export async function appendDeltaJournalAsync(
         // Hardening can take a while on Windows. After a refusal since then the journal stays as it is:
         // empty, or with what a newer build has written to it by now.
         assertWritable();
-        writeFileSync(fd, chunk);
+        writeRecords(fd, chunk, onWritten);
       } finally {
         closeSync(fd);
       }
@@ -296,12 +316,13 @@ export async function appendDeltaJournalAsync(
     const before = lstatSync(journalPath, { bigint: true });
     if (!before.isFile() || before.isSymbolicLink()) return false;
     if (process.platform !== "win32" && (before.mode & 0o777n) !== 0o600n) return false;
-    const fd = openSync(journalPath, "a", 0o600);
+    const fd = openSync(journalPath, "a+", 0o600);
     try {
       const opened = fstatSync(fd, { bigint: true });
       if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) return false;
       if (process.platform !== "win32" && (opened.mode & 0o777n) !== 0o600n) return false;
-      writeFileSync(fd, chunk);
+      if (!endsWithCompleteRecord(fd, opened.size)) return false;
+      writeRecords(fd, chunk, onWritten);
     } finally {
       closeSync(fd);
     }

@@ -734,7 +734,7 @@ function writeBoundedSnapshot(path: string, attemptLimit: number, forceCompact: 
     nowMs: now,
     readRevision: () => durableRevision,
     onAttempt: () => { persistAttemptHookForTests?.(); },
-    spillFileNames: () => spillQueuePendingBytes() > 0 ? null : ownedSpillFileNames(),
+    spillFileNames: () => spillQueuePendingBytes() > 0 ? null : collectReferencedSpillFileNames(states.values(), []),
     onStable: () => {
       // Cancel only the timer whose mutation this stable revision includes,
       // before an awaiting caller's microtask can record a newer revision.

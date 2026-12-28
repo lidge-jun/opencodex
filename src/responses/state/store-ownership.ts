@@ -22,13 +22,14 @@ export interface OwnedStore {
 }
 
 /**
- * Whether the config directory has moved to a place that lacks a spill file the state still needs, so a
- * snapshot saved there would name files that do not exist. `fileNames` gives null while spill jobs run,
- * because the files they are about to publish have no name yet.
+ * Whether the config directory has moved to a place that lacks a spill file the entries or the snapshot
+ * under way name, so a store saved there would name files that do not exist. A replaced file that only
+ * waits for its deletion may be missing. `fileNames` gives null while spill jobs run, because the files
+ * they are about to publish have no name yet.
  */
-export function lacksSpillFiles(fileNames?: () => ReadonlySet<string> | null): boolean {
+export function lacksSpillFiles(fileNames: () => ReadonlySet<string> | null): boolean {
   if (!spillHomeMoved()) return false;
-  const needed = fileNames?.();
+  const needed = fileNames();
   if (!needed) return true;
   const directory = responseSpillDirectory(getConfigDir());
   return [...needed].some(name => !existsSync(join(directory, name)));

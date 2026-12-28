@@ -1,5 +1,6 @@
 /** A store behind a symbolic link: the file and the journals a save really touches are the ones that get checked. */
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test, type Mock } from "bun:test";
+import * as fs from "node:fs";
 import { appendFileSync, chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -99,8 +100,8 @@ describe.skipIf(!canSymlink)("a store behind a symbolic link", () => {
     const CURRENT = JSON.stringify({ version: format, states: [] });
     const NEWER = JSON.stringify({ version: format + 1, states: [], fromNewerBuild: true });
     let writer: ResponseStatePersistWriter;
-    const states = new Map([["resp_pending", { kind: "spill-failed" as const, createdAt: Date.now(), sizeBytes: 50 }]]);
-    const save = () => writer.write({ path: link, attemptLimit: 1, forceCompact: true, states, snapshotTotalBytes: 1e6, snapshotFileMaxBytes: 1e6,
+    const entry = { kind: "spill-failed" as const, createdAt: Date.now(), sizeBytes: 50 };
+    const save = (states = new Map([["resp_pending", entry]]), forceCompact = true) => writer.write({ path: link, attemptLimit: 1, forceCompact, states, snapshotTotalBytes: 1e6, snapshotFileMaxBytes: 1e6,
       residentEntryMaxBytes: 1e6, nowMs: Date.now, readRevision: () => 0, onStable: () => {} });
 
     beforeEach(() => {
@@ -244,6 +245,102 @@ describe.skipIf(!canSymlink)("a store behind a symbolic link", () => {
       removeTreeWithRetry(join(home, "a"));
       expect(await saving).toBe("failed");
       expect(writer.unsavedSinceMove).toBe(false);
+    });
+
+    test("a copy with more records is accepted once the store has the same ones, although it was refused before", async () => {
+      const states = new Map([["resp_pending", entry]]);
+      const append = (id: string) => {
+        states.set(id, entry);
+        writer.notePut(id);
+        return save(states, false);
+      };
+      const files = (path: string) => [text(path), text(path + JOURNAL)];
+      expect(await save()).toBe("stable");
+      setResponseStateDeltaCompactionThresholdsForTests({ enableFromBytes: 1 });
+      try {
+        expect(await append("resp_1")).toBe("stable");
+        for (const suffix of ["", JOURNAL]) copyFileSync(a + suffix, b + suffix);
+        const record = text(b + JOURNAL).split("\n").at(-2)!;
+        appendFileSync(b + JOURNAL, record.replace("resp_1", "resp_2") + "\n");
+        const ahead = files(b);
+        repoint(b);
+        expect(await append("resp_2")).toBe("moved");
+        expect(await save(states, false)).toBe("moved");
+        repoint(a);
+        expect(await save(states, false)).toBe("stable");
+        expect(files(a)).toEqual(ahead);
+        expect(files(b)).toEqual(ahead);
+        repoint(b);
+        expect(await append("resp_3")).toBe("stable");
+        for (const id of states.keys()) expect(text(b)).toContain(id);
+        // One more record there makes it a different store again.
+        repoint(a);
+        writeFileSync(a + JOURNAL, ahead[1] + record + "\n");
+        expect(await append("resp_4")).toBe("moved");
+        expect(files(a)).toEqual([ahead[0]!, ahead[1] + record + "\n"]);
+      } finally { setResponseStateDeltaCompactionThresholdsForTests(null); }
+    });
+
+    test("a copy is accepted once a write that failed halfway has given the store the same records", async () => {
+      const states = new Map([["resp_pending", entry]]);
+      const append = (...ids: string[]) => {
+        for (const id of ids) {
+          states.set(id, entry);
+          writer.notePut(id);
+        }
+        return save(states, false);
+      };
+      expect(await save()).toBe("stable");
+      setResponseStateDeltaCompactionThresholdsForTests({ enableFromBytes: 1 });
+      const write = fs.writeFileSync;
+      try {
+        expect(await append("resp_1")).toBe("stable");
+        for (const suffix of ["", JOURNAL]) copyFileSync(a + suffix, b + suffix);
+        const record = text(b + JOURNAL).split("\n").at(-2)! + "\n";
+        appendFileSync(b + JOURNAL, record.replace("resp_1", "resp_2"));
+        repoint(b);
+        expect(await append("resp_2", "resp_3")).toBe("moved");
+        repoint(a);
+        const spy = spyOn(fs, "writeFileSync").mockImplementation((target, data, options) => {
+          if (typeof target !== "number") return write(target, data, options);
+          write(target, (data as Buffer).subarray(0, record.length));
+          repoint(b);
+          throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+        });
+        try { expect(await save(states, false)).toBe("moved"); } finally { spy.mockRestore(); }
+        expect(text(a + JOURNAL)).toBe(text(b + JOURNAL));
+        expect(await save(states, false)).toBe("stable");
+        for (const id of states.keys()) expect(text(b)).toContain(id);
+      } finally { setResponseStateDeltaCompactionThresholdsForTests(null); }
+    });
+
+    test("an entry that a failed write got into the journal does not come back once it is deleted", async () => {
+      const states = new Map([["resp_pending", entry]]);
+      expect(await save()).toBe("stable");
+      setResponseStateDeltaCompactionThresholdsForTests({ enableFromBytes: 1 });
+      const write = fs.writeFileSync;
+      try {
+        for (const id of ["resp_first", "resp_gone", "resp_kept"]) {
+          states.set(id, entry);
+          writer.notePut(id);
+          if (id === "resp_first") expect(await save(states, false)).toBe("stable");
+        }
+        const spy = spyOn(fs, "writeFileSync").mockImplementation((target, data, options) => {
+          if (typeof target !== "number") return write(target, data, options);
+          write(target, (data as Buffer).subarray(0, (data as Buffer).indexOf("\n") + 1));
+          repoint(join(home, "elsewhere", "nothing.json"));
+          throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+        });
+        try { expect(await save(states, false)).toBe("moved"); } finally { spy.mockRestore(); }
+        expect(text(a + JOURNAL)).toContain("resp_gone");
+        repoint(a);
+        states.delete("resp_gone");
+        writer.noteDelete("resp_gone");
+        expect(await save(states, false)).toBe("stable");
+        const saved = [a, a + JOURNAL].filter(path => existsSync(path)).map(text).join("");
+        expect(saved).toContain("resp_kept");
+        expect(saved).not.toContain("resp_gone");
+      } finally { setResponseStateDeltaCompactionThresholdsForTests(null); }
     });
 
     test("a journal is checked once when the directory of the store is a link", () => {

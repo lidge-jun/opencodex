@@ -2,7 +2,7 @@ import { readlinkSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 
 /** The real path of a directory. What does not exist keeps its name below the nearest parent that does. */
-function realDirectory(path: string): string {
+export function realDirectory(path: string): string {
   try { return realpathSync.native(path); }
   catch {
     const parent = dirname(path);

@@ -1,14 +1,17 @@
 /** The config directory is a link that moves: spill files stay with the store that names them. */
 import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import * as fs from "node:fs";
+import { chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
-  clearResponseStateForTests, clearResponseStateMemoryForTests, configureResponseStatePersistence, expandPreviousResponseInput, flushResponseState,
+  clearResponseStateForTests, clearResponseStateMemoryForTests, configureResponseStatePersistence, expandPreviousResponseInput, flushPendingResponseSpillsForTests, flushResponseState,
   rememberResponseState, responseStatePersistPendingForTests, runPendingResponseStatePersistForTests, setResponseStateByteCapForTests,
   setSpilledResponseByteCapForTests, sweepExpiredResponseStates,
 } from "../../src/responses/state";
-import { responseSpillDirectory } from "../../src/responses/spill-store";
+import { responseSpillDirectory, setResponseSpillPayloadCapForTests, setSpillIoForTest } from "../../src/responses/spill-store";
+import { setResponseStateDeltaCompactionThresholdsForTests } from "../../src/responses/state/delta-journal";
+import * as formatGuard from "../../src/state/format-guard";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 describe("spill files behind a linked config directory", () => {
@@ -214,6 +217,333 @@ describe("spill files behind a linked config directory", () => {
       expect(["resp_a", "resp_other", "resp_small"].filter(id => !replays(id))).toEqual([]);
     });
   }
+
+  /** A save to a copy of the store reaches its file, but the link has moved back when that is checked. */
+  async function interruptHandoff(prepare = () => cpSync(a, b, { recursive: true }), id = "resp_small"): Promise<void> {
+    prepare();
+    lead(b);
+    rememberSmall(id);
+    const note = formatGuard.noteWrittenStoreFile;
+    const spy = spyOn(formatGuard, "noteWrittenStoreFile").mockImplementationOnce((...args) => { lead(a); note(...args); });
+    try {
+      await runPendingResponseStatePersistForTests();
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally { spy.mockRestore(); }
+    expect(readFileSync(snapshot(b), "utf8")).toContain(id);
+    expect(readFileSync(snapshot(a), "utf8")).not.toContain(id);
+    expect(responseStatePersistPendingForTests()).toBe(true);
+  }
+
+  test("the size limit spares the files of the first store when the link moved back and forth during a save", async () => {
+    const saved = spills(a);
+    await interruptHandoff();
+    lead(b);
+    setSpilledResponseByteCapForTests(1);
+    sweepExpiredResponseStates();
+    expect(spills(a)).toEqual(saved);
+    expect(spills(b)).toEqual(saved);
+    setSpilledResponseByteCapForTests(null);
+    expect(await flushError()).toBe("");
+    restart();
+    expect(["resp_a", "resp_other", "resp_small"].filter(id => !replays(id))).toEqual([]);
+  });
+
+  test("the size limit applies to the second store once a repeated save has moved there", async () => {
+    const saved = spills(a);
+    await interruptHandoff();
+    lead(b);
+    expect(await flushError()).toBe("");
+    setSpilledResponseByteCapForTests(1);
+    sweepExpiredResponseStates();
+    expect(spills(b)).toEqual([]);
+    expect(spills(a)).toEqual(saved);
+  });
+
+  test("the first store goes on when the link stays there after an interrupted move", async () => {
+    await interruptHandoff();
+    remember("resp_later");
+    expect(await flushError()).toBe("");
+    expect(spills(a).some(file => file.startsWith("resp_later."))).toBe(true);
+    expect(spills(b).some(file => file.startsWith("resp_later."))).toBe(false);
+    restart();
+    expect(["resp_a", "resp_other", "resp_small", "resp_later"].filter(id => !replays(id))).toEqual([]);
+  });
+
+  for (const [name, directory] of [["is a link", () => home], ["lies below one, as in the temporary directory of macOS", () => join(home, "nested")]] as const) {
+    test("a spill file has one path from its first byte to its deletion when the config directory " + name, async () => {
+      // Permission checks and failed deletions are remembered by path.
+      clearResponseStateForTests();
+      mkdirSync(directory(), { recursive: true });
+      process.env.OPENCODEX_HOME = directory();
+      const published: string[] = [];
+      const deleted: string[] = [];
+      setSpillIoForTest({
+        link: (from, to) => { published.push(to); linkSync(from, to); },
+        unlink: path => { deleted.push(path); unlinkSync(path); },
+      });
+      try {
+        remember("resp_new");
+        await flushPendingResponseSpillsForTests();
+        await flushResponseState();
+        expect(replays("resp_new")).toBe(true);
+        sweepExpiredResponseStates(Date.now() + 365 * 86_400_000);
+      } finally { setSpillIoForTest(null); }
+      expect(published).toHaveLength(1);
+      expect(deleted.filter(path => path.endsWith(".spill.json"))).toEqual(published);
+      expect(dirname(published[0]!)).toBe(responseSpillDirectory());
+      expect(responseSpillDirectory(directory())).toBe(responseSpillDirectory());
+      expect(realpathSync.native(responseSpillDirectory())).toBe(responseSpillDirectory());
+    });
+  }
+
+  test("a save goes to an empty directory that lacks only a spill file no entry names any more", async () => {
+    const superseded = spills(a).find(file => file.startsWith("resp_a."))!;
+    remember("resp_a");
+    await flushPendingResponseSpillsForTests();
+    const before = spills(a);
+    expect(before).toHaveLength(3);
+    cpSync(responseSpillDirectory(a), responseSpillDirectory(b), { recursive: true });
+    unlinkSync(join(responseSpillDirectory(b), superseded));
+    lead(b);
+    expect(await flushError()).toBe("");
+    expect(spills(a)).toEqual(before);
+    restart();
+    expect(["resp_a", "resp_other"].filter(id => !replays(id))).toEqual([]);
+  });
+
+  test("a copy that got two interrupted saves is still known, although the journal of the first store grew between them", async () => {
+    setResponseStateDeltaCompactionThresholdsForTests({ enableFromBytes: 1 });
+    try {
+      const journal = (dir: string): string => readFileSync(snapshot(dir) + ".delta.jsonl", "utf8");
+      rememberSmall("resp_first");
+      await runPendingResponseStatePersistForTests();
+      await interruptHandoff();
+      rememberSmall("resp_between");
+      await runPendingResponseStatePersistForTests();
+      expect(journal(a)).toContain("resp_between");
+      expect(journal(b)).not.toContain("resp_between");
+      await interruptHandoff(() => {}, "resp_last");
+      lead(b);
+      expect(await flushError()).toBe("");
+    } finally { setResponseStateDeltaCompactionThresholdsForTests(null); }
+    restart();
+    expect(["resp_a", "resp_other", "resp_first", "resp_small", "resp_between", "resp_last"].filter(id => !replays(id))).toEqual([]);
+  });
+
+  test("a save is complete after a journal was cut short while the link led elsewhere", async () => {
+    setResponseStateDeltaCompactionThresholdsForTests({ enableFromBytes: 1 });
+    const write = fs.writeFileSync;
+    try {
+      rememberSmall("resp_first");
+      await runPendingResponseStatePersistForTests();
+      rememberSmall("resp_small");
+      const spy = spyOn(fs, "writeFileSync").mockImplementation((target, data, options) => {
+        if (typeof target !== "number") return write(target, data, options);
+        write(target, (data as Buffer).subarray(0, 20));
+        lead(b);
+        throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+      });
+      try { await runPendingResponseStatePersistForTests(); } finally { spy.mockRestore(); }
+      expect(readFileSync(snapshot(a) + ".delta.jsonl", "utf8").endsWith("\n")).toBe(false);
+      lead(a);
+      await runPendingResponseStatePersistForTests();
+      expect(responseStatePersistPendingForTests()).toBe(false);
+    } finally { setResponseStateDeltaCompactionThresholdsForTests(null); }
+    restart();
+    expect(["resp_a", "resp_other", "resp_first", "resp_small"].filter(id => !replays(id))).toEqual([]);
+  });
+
+  test("an interrupted save to a directory without a snapshot does not count as one to the first store", async () => {
+    const c = join(root, "c");
+    await interruptHandoff(() => cpSync(responseSpillDirectory(a), responseSpillDirectory(b), { recursive: true }));
+    cpSync(a, c, { recursive: true });
+    lead(c);
+    expect(await flushError()).toBe("");
+    expect(readFileSync(snapshot(c), "utf8")).toContain("resp_small");
+    restart();
+    expect(["resp_a", "resp_other", "resp_small"].filter(id => !replays(id))).toEqual([]);
+  });
+
+  test("a save does not name a spill file that went missing, although its entry was replaced meanwhile", async () => {
+    cpSync(a, b, { recursive: true });
+    const before = readFileSync(snapshot(b), "utf8");
+    const replaced = spills(b).find(file => file.startsWith("resp_a."))!;
+    lead(b);
+    rememberSmall("resp_small");
+    const check = formatGuard.assertJsonStoreFileSupported;
+    const spy = spyOn(formatGuard, "assertJsonStoreFileSupported").mockImplementation((id, path, limit) => {
+      check(id, path, limit);
+      const file = join(responseSpillDirectory(b), replaced);
+      if (path !== snapshot(b) || !existsSync(file) || !readdirSync(b).some(name => name.includes(".ocx."))) return;
+      unlinkSync(file);
+      // Too large to keep, so the entry goes without a new file.
+      setResponseSpillPayloadCapForTests(1);
+      remember("resp_a");
+      setResponseSpillPayloadCapForTests(null);
+    });
+    try { await runPendingResponseStatePersistForTests(); } finally {
+      setResponseSpillPayloadCapForTests(null);
+      spy.mockRestore();
+    }
+    expect(spills(b)).not.toContain(replaced);
+    expect(readFileSync(snapshot(b), "utf8")).toBe(before);
+    expect(await flushError()).toBe("");
+    expect(readFileSync(snapshot(b), "utf8")).not.toContain(replaced);
+    restart();
+    expect(["resp_other", "resp_small"].filter(id => !replays(id))).toEqual([]);
+  });
+
+  test("a spill file counts as saved from the moment its snapshot is in place", async () => {
+    writeFileSync(snapshot(b), readFileSync(snapshot(a), "utf8").replace("resp_other", "resp_newer"));
+    remember("resp_new");
+    await flushPendingResponseSpillsForTests();
+    const before = spills(a);
+    const rename = fs.renameSync;
+    const spy = spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      rename(from, to);
+      if (to !== snapshot(a)) return;
+      // Runs before the save goes on.
+      queueMicrotask(() => {
+        lead(b);
+        setSpilledResponseByteCapForTests(1);
+        sweepExpiredResponseStates();
+      });
+    });
+    try { await runPendingResponseStatePersistForTests(); } finally { spy.mockRestore(); }
+    expect(realpathSync.native(home)).toBe(b);
+    expect(readFileSync(snapshot(a), "utf8")).toContain("resp_new");
+    expect(spills(a)).toEqual(before);
+    setSpilledResponseByteCapForTests(null);
+    lead(a);
+    restart();
+    expect(["resp_a", "resp_other", "resp_new"].filter(id => !replays(id))).toEqual([]);
+  });
+
+  describe("a spill file that a failed save did not publish", () => {
+    /** The link leads to another store, and nothing fits the size limit. */
+    function evictElsewhere(): void {
+      setSpilledResponseByteCapForTests(1);
+      sweepExpiredResponseStates();
+    }
+    beforeEach(() => writeFileSync(snapshot(b), readFileSync(snapshot(a), "utf8").replace("resp_other", "resp_newer")));
+
+    test("can still be evicted after the rename of the snapshot failed", async () => {
+      const saved = spills(a);
+      remember("resp_meanwhile");
+      await flushPendingResponseSpillsForTests();
+      expect(spills(a)).toHaveLength(3);
+      const kept = join(root, "kept.json");
+      const check = formatGuard.assertJsonStoreFileSupported;
+      const spy = spyOn(formatGuard, "assertJsonStoreFileSupported").mockImplementation((id, path, limit) => {
+        check(id, path, limit);
+        // The last check before the rename. A file cannot replace a directory.
+        if (path !== snapshot(a) || existsSync(kept) || !readdirSync(a).some(file => file.includes(".ocx."))) return;
+        renameSync(path, kept);
+        mkdirSync(path);
+      });
+      try { await runPendingResponseStatePersistForTests(); } finally { spy.mockRestore(); }
+      rmdirSync(snapshot(a));
+      renameSync(kept, snapshot(a));
+      expect(readFileSync(snapshot(a), "utf8")).not.toContain("resp_meanwhile");
+      lead(b);
+      evictElsewhere();
+      expect(spills(a)).toEqual(saved);
+    });
+
+    test("can still be evicted while Windows waits to repeat the rename", async () => {
+      const saved = spills(a);
+      remember("resp_meanwhile");
+      await flushPendingResponseSpillsForTests();
+      const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+      const rename = fs.renameSync;
+      const renameSpy = spyOn(fs, "renameSync").mockImplementation((from, to) => {
+        if (to !== snapshot(a)) return rename(from, to);
+        // Only the code that decides about a repetition sees this platform.
+        Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+        throw Object.assign(new Error("in use"), { code: "EPERM" });
+      });
+      let waited = false;
+      const sleep = spyOn(Bun, "sleep").mockImplementation(async () => {
+        Object.defineProperty(process, "platform", platform);
+        waited = true;
+        lead(b);
+        evictElsewhere();
+        expect(spills(a)).toEqual(saved);
+      });
+      try { await runPendingResponseStatePersistForTests(); } finally {
+        Object.defineProperty(process, "platform", platform);
+        sleep.mockRestore();
+        renameSpy.mockRestore();
+      }
+      expect(waited).toBe(true);
+      expect(spills(a)).toEqual(saved);
+    });
+
+    test("can still be evicted when it was written after the snapshot was put together", async () => {
+      const saved = spills(a);
+      rememberSmall("resp_small");
+      const check = formatGuard.assertJsonStoreFileSupported;
+      let during = false;
+      const spy = spyOn(formatGuard, "assertJsonStoreFileSupported").mockImplementation((id, path, limit) => {
+        check(id, path, limit);
+        if (during || path !== snapshot(a) || !readdirSync(a).some(file => file.includes(".ocx."))) return;
+        during = true;
+        remember("resp_during");
+      });
+      try { await runPendingResponseStatePersistForTests(); } finally { spy.mockRestore(); }
+      await flushPendingResponseSpillsForTests();
+      expect(readFileSync(snapshot(a), "utf8")).toContain("resp_small");
+      expect(readFileSync(snapshot(a), "utf8")).not.toContain("resp_during");
+      expect(spills(a)).toHaveLength(3);
+      lead(b);
+      evictElsewhere();
+      expect(spills(a)).toEqual(saved);
+    });
+
+    for (const [name, written, left] of [["before its first byte", 0, 2], ["after some records", 1, 3]] as const) {
+      test("is " + (written ? "kept" : "evicted") + " when writing a journal failed " + name, async () => {
+        remember("resp_meanwhile");
+        await flushPendingResponseSpillsForTests();
+        const write = fs.writeFileSync;
+        const spy = spyOn(fs, "writeFileSync").mockImplementation((target, data, options) => {
+          if (typeof target !== "number" || !existsSync(snapshot(a) + ".delta.jsonl")) return write(target, data, options);
+          if (written) write(target, data);
+          // The snapshot is the next thing to try, and it is not saved either.
+          lead(b);
+          throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+        });
+        setResponseStateDeltaCompactionThresholdsForTests({ enableFromBytes: 1 });
+        try { await runPendingResponseStatePersistForTests(); } finally {
+          setResponseStateDeltaCompactionThresholdsForTests(null);
+          spy.mockRestore();
+        }
+        expect(realpathSync.native(home)).toBe(b);
+        expect(statSync(snapshot(a) + ".delta.jsonl").size > 0).toBe(written > 0);
+        evictElsewhere();
+        expect(spills(a)).toHaveLength(left);
+      });
+    }
+
+    test("can still be evicted after the link moved before the first record of a journal", async () => {
+      const saved = spills(a);
+      remember("resp_meanwhile");
+      await flushPendingResponseSpillsForTests();
+      const check = formatGuard.assertJsonStoreFileSupported;
+      const spy = spyOn(formatGuard, "assertJsonStoreFileSupported").mockImplementation((id, path, limit) => {
+        check(id, path, limit);
+        if (path === snapshot(a) && existsSync(snapshot(a) + ".delta.jsonl")) lead(b);
+      });
+      setResponseStateDeltaCompactionThresholdsForTests({ enableFromBytes: 1 });
+      try { await runPendingResponseStatePersistForTests(); } finally {
+        setResponseStateDeltaCompactionThresholdsForTests(null);
+        spy.mockRestore();
+      }
+      expect(realpathSync.native(home)).toBe(b);
+      expect(readFileSync(snapshot(a) + ".delta.jsonl", "utf8")).toBe("");
+      evictElsewhere();
+      expect(spills(a)).toEqual(saved);
+    });
+  });
 
   test("one warning says that a save waits, whatever it waits for", async () => {
     lead(b);
