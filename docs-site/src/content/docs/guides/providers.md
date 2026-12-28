@@ -705,6 +705,13 @@ from provider enforcement, rate limits, or account actions.
 
 Terminal refresh failures mark the account as needing reauthentication instead of retrying forever.
 
+If `auth.json` or `codex-accounts.json` in `OPENCODEX_HOME` contains broken JSON, automatic
+refresh and settings changes leave the file in place. To recover, start a new provider or Codex
+pool login. Before writing fresh credentials, opencodex saves the damaged file beside the original
+with an `.invalid-*` suffix. Keep that copy private because it can contain tokens. You may need to
+sign in again for other accounts that shared the file. If the file indicates that it requires a
+newer version, update opencodex first. Signing in leaves a newer file untouched.
+
 For the native main Codex credential in `CODEX_HOME/auth.json`, cancelling a request stops a
 waiting refresh before the token exchange starts. An exchange already started finishes within
 its own 30-second timeout and saves successful access and refresh tokens before reporting the

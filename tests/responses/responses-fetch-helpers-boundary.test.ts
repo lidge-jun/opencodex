@@ -285,11 +285,17 @@ describe("Responses fetch-helper import boundary", () => {
       "./codex-ws-incremental",
       // Opt-in outbound Codex history slimming at the final send.
       "./history-slim",
+      "./pre-send",
       "./request-compression",
       // Combo admission checked again at the send (src/server/responses/send-admission.ts); node: built-ins only.
       "./send-admission",
       "./ws-upstream",
     ]);
+  });
+
+  test("the pre-send slot reaches only the Bun test entrypoint guard", () => {
+    expect(expectRuntimeImportBoundary(readFileSync(resolve(repoRoot, "src/server/responses/pre-send.ts"), "utf8")))
+      .toEqual(["../../lib/test-home-guard"]);
   });
 
   test("the physical-send receipt is an import-free runtime leaf", () => {

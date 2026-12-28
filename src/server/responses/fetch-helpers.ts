@@ -1,3 +1,4 @@
+import { preSend } from "./pre-send";
 import { slimOutboundCodexHistory } from "./history-slim";
 import type { PhysicalSendRecovery } from "../../lib/request-execution-budget";
 import type { NativeResponseControl } from "./native-response-control";
@@ -305,15 +306,23 @@ export function sendWithConnectionPolicy(
   outboundCredentials().remember(headers);
   const signal = sendInit.signal ?? (input instanceof Request ? input.signal : undefined);
   if (signal?.aborted) return Promise.reject(signal.reason);
-  (init as Record<symbol, ((body: BodyInit | null | undefined) => void) | undefined> | undefined)?.[PHYSICAL_DISPATCH]?.(body);
+  const dispatchInit = init as Record<symbol, ((body: BodyInit | null | undefined) => void) | undefined> | undefined;
+  let build: object | undefined;
+  if (preSend) build = preSend.captureDispatch(() => dispatchInit?.[PHYSICAL_DISPATCH]?.(body));
+  else dispatchInit?.[PHYSICAL_DISPATCH]?.(body);
   (init as Record<symbol, ((destination: string, headers: Headers) => void) | undefined> | undefined)?.[PHYSICAL_SEND_OBSERVER]?.(target, headers);
   (init as { [HTTP_WIRE_SEND]?: (body: BodyInit | null | undefined) => void } | undefined)?.[HTTP_WIRE_SEND]?.(body);
   // #9434: the bytes and coding this send actually puts on the wire, and its time to headers.
   const requestBytes = sentBodyBytes(sendInit.body);
   const bodyEncoding = attemptBodyEncoding(headers.get("content-encoding"));
+  // An override can pass this same rewritten init through a second policy wrapper.
+  const confirmSend = preSend && !rewriteDone
+    ? preSend.upstream(target, method, headers, sendInit.body ?? (input instanceof Request ? input.body : null), build)
+    : undefined;
   const sentAt = performance.now();
   return physicalFetch(input, sendInit).then(response => {
     if (response instanceof Response) {
+      confirmSend?.();
       markAttemptWire(response, { transport: "https", responseHeadersMs: wireElapsedMs(sentAt, performance.now()),
         ...(requestBytes !== undefined ? { requestBytes } : {}), ...(bodyEncoding ? { bodyEncoding } : {}) });
     }

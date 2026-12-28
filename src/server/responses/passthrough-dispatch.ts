@@ -58,9 +58,8 @@ import {
   codexProbeQuotaScope,
   codexTransientProbeGrant,
 } from "../../codex/auth-context";
-import {
-  restoreRoutedNamespaceCalls,
-} from "../../responses/namespace-tool-compat";
+import { restoreRoutedNamespaceCalls } from "../../responses/namespace-tool-compat";
+import { preSend } from "./pre-send";
 import { restoreRoutedCustomCalls } from "../../responses/custom-tool-compat";
 import { formatErrorResponse } from "../../bridge";
 import { redactSecretString } from "../../lib/redact";
@@ -803,6 +802,7 @@ export async function preparePassthroughExchange(
     });
     // Native Codex skips alias selection for Blue, so inspect the serialized request after admission.
     const observePhysicalSend = (sent: AdapterRequest) => {
+      preSend?.dispatched(sent.headers);
       if (options.comboAttempt) recordComboSpend = captureCurrentPhysicalSendUsage();
       beginDaybreakObservation(logCtx, sent.outboundDaybreakBlue === true && isCanonicalOpenAiForwardProvider(route.provider));
     };

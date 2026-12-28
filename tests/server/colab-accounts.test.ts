@@ -4,7 +4,7 @@ import { setColabServiceForTests } from "../../src/colab/service";
 import { statusFields } from "../../src/colab/mcp-results";
 import { prepareFilePublication } from "../../src/colab/mcp-proxy";
 import type { ColabStatus } from "../../src/colab/status";
-import { getAccountSet, getCredential, listAccounts, removeAccount, saveAccountCredential, setAccountAlias } from "../../src/oauth/store";
+import { getAccountSet, getCredential, listAccounts, removeAccount, replaceProviderAccountSet, saveAccountCredential, setAccountAlias } from "../../src/oauth/store";
 import { MARKER } from "../helpers/google-colab-fixture";
 import { settle, ColabHarness, MINUTE, type FakeColab } from "../helpers/google-colab-server";
 
@@ -476,6 +476,27 @@ describe("removing an account", () => {
       } finally { swap.mockRestore(); }
     });
   }
+
+  test("restoring a Colab snapshot keeps extensions without reopening old jobs", async () => {
+    const job = await ocx.job("run");
+    const snapshot = getAccountSet(ID)!;
+    const original = snapshot.accounts.find(row => row.id === first)!;
+    expect(original.loginOnlyRegistrationId).toBeTruthy();
+    expect(job.status).toBe("done");
+    await replaceProviderAccountSet(ID, {
+      ...snapshot, accounts: snapshot.accounts.map(row => ({ ...row, futureColabMetadata: { version: 2 } })),
+    });
+    const saved = getAccountSet(ID)!.accounts.find(row => row.id === first)!;
+    expect(saved.loginOnlyRegistrationId).toBeTruthy();
+    expect(saved.loginOnlyRegistrationId).not.toBe(original.loginOnlyRegistrationId);
+    expect(inUse()).toBe(first);
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const disk = JSON.parse(readFileSync(join(ocx.google.home, "auth.json"), "utf8"));
+    expect(disk[ID].accounts[0].futureColabMetadata).toEqual({ version: 2 });
+    expect(await ocx.call("POST", `/api/colab/jobs/${job.jobId}`, { action: "wait", waitMs: 0 }))
+      .toMatchObject({ status: 404, body: { code: "job_not_found" } });
+  });
 
   test("removal in another proxy fences cached transfers, including after the same account is added back", async () => {
     const id = await ocx.ready();

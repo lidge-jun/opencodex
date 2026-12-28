@@ -1266,6 +1266,7 @@ export async function runLogin(
       if (written) accountPersisted(opts.reauthAccountId);
     } else {
       const saveOptions = {
+        explicitLogin: true,
         preserveIdentityless: opts?.forceLogin === true || (provider === "anthropic" && cred.source === "local-cli"),
         assertBeforePersist,
       };
