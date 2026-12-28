@@ -302,14 +302,18 @@ function lockfileProblems(candidate: Lockfiles, preview: Lockfiles): Problem[] {
   });
 }
 
-/** The decision itself. version may be null only where the release version is not derived yet (scripts/release.ts). */
+/**
+ * The decision itself. version may be null only where the release version is not derived yet (scripts/release.ts).
+ * lockfiles may be null only for a preview that writes no evidence: nothing is compared then. For a stable release
+ * null is a refusal.
+ */
 export function evaluatePromotion(input: {
-  channel: Channel; commit: string; version: string | null; holds: Read<Hold[]>; lockfiles: Read<Lockfiles>; evidence: Read<PreviewEvidence>;
+  channel: Channel; commit: string; version: string | null; holds: Read<Hold[]>; lockfiles: Read<Lockfiles> | null; evidence: Read<PreviewEvidence>;
 }): PromotionReport {
   const { channel, commit, version, holds, lockfiles, evidence } = input;
   const problems: Problem[] = [], warnings: Problem[] = [];
   const own = version === null ? [] : [version];
-  if (!lockfiles.ok) problems.push(lockfiles.problem);
+  if (lockfiles && !lockfiles.ok) problems.push(lockfiles.problem);
   if (channel === "preview") {
     if (!holds.ok) warnings.push({ code: holds.problem.code, message: holds.problem.message + ". A stable release is refused until this is repaired" });
     else {
@@ -319,19 +323,20 @@ export function evaluatePromotion(input: {
       warnings.push(...later.map(({ message }) => ({ code: "held_for_stable", message: message + ". The hold does not stop this preview" })));
     }
   } else {
+    if (!lockfiles) problems.push({ code: "lockfile_unreadable", message: "The lockfiles of the candidate were not read" });
     if (!evidence.ok) problems.push(evidence.problem);
     if (!holds.ok) problems.push(holds.problem);
     else problems.push(...holdProblems(holds.value, commit, evidence.ok ? [...own, evidence.value.version] : own));
     if (evidence.ok && evidence.value.commit !== commit) {
       problems.push({ code: "commit_mismatch", message: "The preview " + evidence.value.tag + " tested commit " + evidence.value.commit + " and the candidate is " + commit });
     }
-    if (evidence.ok && lockfiles.ok) problems.push(...lockfileProblems(lockfiles.value, evidence.value.lockfiles));
+    if (evidence.ok && lockfiles?.ok) problems.push(...lockfileProblems(lockfiles.value, evidence.value.lockfiles));
   }
   return {
     ok: problems.length === 0, channel,
     candidate: { commit, version, tag: version === null ? null : "v" + version },
     preview: channel === "stable" && evidence.ok ? { version: evidence.value.version, tag: evidence.value.tag, commit: evidence.value.commit } : null,
-    lockfiles: lockfiles.ok ? lockfiles.value : null, problems, warnings,
+    lockfiles: lockfiles?.ok ? lockfiles.value : null, problems, warnings,
   };
 }
 
@@ -373,7 +378,8 @@ async function main(argv: string[]): Promise<void> {
 
   const root = resolve(values["repo-root"] ?? ".");
   const git = Git.checkout(root);
-  const lockfiles = readLockfiles(git, commit);
+  // A preview that npm already has must not depend on the source commit being available here.
+  const lockfiles = channel === "stable" || values["manifest-out"] !== undefined ? readLockfiles(git, commit) : null;
   const evidence: Read<PreviewEvidence> = channel === "stable" && values["preview-release"] ? await readEvidenceGitHub(runGh, repository, commit)
     : channel === "stable" && values["preview-evidence"] !== undefined ? readEvidenceFile(resolve(values["preview-evidence"]))
     : { ok: false, problem: { code: "evidence_missing", message: "A stable release needs --preview-evidence or --preview-release" } };
@@ -397,7 +403,7 @@ async function main(argv: string[]): Promise<void> {
     const subject = "v" + version + " at " + commit;
     if (!report.ok) console.log("Release promotion check refused " + subject + " (" + report.problems.length + " problem(s)).");
     else console.log("Release promotion check passed for " + subject + (report.preview ? ", tested as " + report.preview.tag : "")
-      + " with " + Object.keys(report.lockfiles!).length + " lockfiles.");
+      + (report.lockfiles ? " with " + Object.keys(report.lockfiles).length + " lockfiles" : "") + ".");
   }
   if (!report.ok) process.exitCode = 1;
 }

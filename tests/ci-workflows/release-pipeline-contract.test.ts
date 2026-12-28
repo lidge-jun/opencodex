@@ -178,12 +178,13 @@ describe("release pipeline contract", () => {
             *) return 92 ;;
           esac
         }
+        git() { :; }; bun() { :; }
       `;
       const calls = join(root, "calls");
       const run = (assetDigest: string) => {
         writeFileSync(calls, "");
         const result = Bun.spawnSync(["bash", "-e", "-c", mock + attach!], { cwd: root, env: {
-          PATH: process.env.PATH ?? "/usr/bin:/bin", RELEASE_VERSION: "2.1.0", RUNNER_TEMP: root, CALLS: calls,
+          PATH: process.env.PATH ?? "/usr/bin:/bin", RELEASE_VERSION: "2.1.0", NPM_DIST_TAG: "latest", SOURCE_SHA: "a".repeat(40), RUNNER_TEMP: root, CALLS: calls,
           RELEASE_INFO: JSON.stringify({ isDraft: false, assets: [{ name: "app.zip", state: "uploaded", digest: assetDigest }] }),
         }, stdout: "pipe", stderr: "pipe" });
         return { result, calls: readFileSync(calls, "utf8") };

@@ -55796,6 +55796,7 @@
 # release promotion check: preview
 1	a hold on this very preview refuses it and writes nothing
 1	an invalid hold file, or a hold for the stable release, only warns
+1	only a stable release and the evidence itself need the source commit
 1	writes the same evidence every time, and a stable release accepts it
 # release promotion check: stable
 1	--hold-from-dev fetches dev after the evidence was read, so a hold merged meanwhile counts

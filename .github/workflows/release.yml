@@ -1499,6 +1499,12 @@ jobs:
           if [ "${#missing[@]}" -gt 0 ]; then
             gh release upload "$release_tag" "${missing[@]}"
           fi
+          # What follows reaches desktop users, long after the check in publish, so holds are read again. This comes before
+          # the last look at the remote assets, because nothing slow may separate that look from publishing the draft.
+          # A refused draft stays for a resume. For a preview only its hold counts here, and that needs no source commit.
+          [ "$NPM_DIST_TAG" = preview ] || git fetch --no-tags --depth=1 origin "$SOURCE_SHA"
+          bun scripts/release-promotion-check.ts --channel "${NPM_DIST_TAG/latest/stable}" --commit "$SOURCE_SHA" \
+            --version "$RELEASE_VERSION" --preview-release --hold-from-dev
           # Re-read the entire remote set before publishing the draft.
           release_info="$(gh release view "$release_tag" --json isDraft,assets)"
           RELEASE_INFO="$release_info" CHECK_FINAL=true node "$checker" > /dev/null
@@ -1510,12 +1516,7 @@ jobs:
           # creation or, for a draft a resumed run reused, refreshed from that run's file.
           draft_state="$(gh release view "$release_tag" --json isDraft --jq .isDraft)"
           case "$draft_state" in
-            true)
-              # This reaches desktop users, long after the check in publish. A refused draft stays for a resume.
-              git fetch --no-tags --depth=1 origin "$SOURCE_SHA"
-              bun scripts/release-promotion-check.ts --channel "${NPM_DIST_TAG/latest/stable}" --commit "$SOURCE_SHA" \
-                --version "$RELEASE_VERSION" --preview-release --hold-from-dev
-              gh release edit "$release_tag" --draft=false ;;
+            true) gh release edit "$release_tag" --draft=false ;;
             false) ;;
             # A successful query that answers neither true nor false — an empty body or an unexpected shape — must
             # not leave the release a silent draft: only an explicit false may pass.

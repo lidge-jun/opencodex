@@ -341,6 +341,24 @@ describe("release promotion check: preview", () => {
     expect(held.report.warnings.map(warning => warning.code)).toEqual(["held_for_stable", "held_for_stable"]);
   }));
 
+  test("only a stable release and the evidence itself need the source commit", () => withRepo(repo => {
+    const absent = "a".repeat(40), path = join(repo.root, ".git", "evidence.json");
+    const passed = repo.check("--channel", "preview", "--commit", absent, "--version", PREVIEW);
+    expect(passed.status, passed.output).toBe(0);
+    expect(passed.report).toMatchObject({ problems: [], warnings: [], lockfiles: null });
+    const text = Bun.spawnSync([process.execPath, SCRIPT, "--channel", "preview", "--commit", absent, "--version", PREVIEW], { cwd: repo.root, env: fixtureGitEnv(), stdout: "pipe", stderr: "pipe" });
+    expect(text.stdout.toString()).toContain("passed for v" + PREVIEW + " at " + absent + ".");
+    const unwritten = repo.check("--channel", "preview", "--commit", absent, "--version", PREVIEW, "--manifest-out", path);
+    expect([unwritten.status, existsSync(path)]).toEqual([1, false]);
+    const evidence = repo.evidence(value => { value.commit = absent; });
+    const stable = repo.check("--channel", "stable", "--commit", absent, "--version", STABLE, "--preview-evidence", evidence);
+    expect(stable.status).toBe(1);
+    expect(codes(stable.report)).toHaveLength(1);
+    // The hold of this preview still counts without the commit.
+    repo.write(HOLD_PATH, holdFile(hold({ tags: ["v" + PREVIEW] })));
+    expect(codes(repo.check("--channel", "preview", "--commit", absent, "--version", PREVIEW).report)).toEqual(["held"]);
+  }));
+
   test("a hold on this very preview refuses it and writes nothing", () => withRepo(repo => {
     const path = join(repo.root, ".git", "evidence.json");
     for (const selector of [{ versions: [PREVIEW] }, { tags: ["v" + PREVIEW] }]) {
@@ -476,25 +494,35 @@ describe("release promotion check: wiring", () => {
   test.skipIf(process.platform === "win32")("the draft becomes public only after the check passed again on the current dev", () => {
     const step = release.jobs["attach-release"]!.steps.find(candidate => candidate.name === "Attach to the release")!;
     expect(step.env).toEqual({ GH_TOKEN: "${{ github.token }}", NPM_DIST_TAG: "${{ inputs.tag }}" });
-    // The assets are attached by now. Only the part that publishes the draft runs here.
-    const publishDraft = step.run!.slice(step.run!.indexOf('draft_state="$('));
-    const run = (state: string, status: string): { status: number; calls: string[] } => {
-      const mock = 'release_tag="v$RELEASE_VERSION"; git() { echo "git $*"; }; bun() { echo "bun $*"; return "$STATUS"; }\n'
+    // Everything after the upload runs here: the check, the last look at the remote assets and the publication.
+    const upload = 'gh release upload "$release_tag" "${missing[@]}"\nfi\n';
+    expect(step.run!.split(upload)).toHaveLength(2);
+    const publishDraft = step.run!.split(upload)[1]!;
+    const run = (tag: string, state: string, status: string, fetched = "0"): { status: number; calls: string[] } => {
+      const mock = 'release_tag="v$RELEASE_VERSION"; git() { echo "git $*"; return "$FETCHED"; }; bun() { echo "bun $*"; return "$STATUS"; }\n'
+        + 'checker=checker; node() { echo "verify assets final=$CHECK_FINAL" >&3; }; exec 3>&1\n'
         + 'gh() { if [ "$2" = view ]; then echo "$STATE"; else echo "gh $*"; fi; }\n';
       const result = Bun.spawnSync(["bash", "-e", "-c", mock + publishDraft], { stdout: "pipe", stderr: "pipe", env: {
-        PATH: process.env.PATH ?? "/usr/bin:/bin", NPM_DIST_TAG: "latest", SOURCE_SHA: "a".repeat(40), RELEASE_VERSION: STABLE, STATE: state, STATUS: status } });
+        PATH: process.env.PATH ?? "/usr/bin:/bin", NPM_DIST_TAG: tag, SOURCE_SHA: "a".repeat(40), RELEASE_VERSION: STABLE, STATE: state, STATUS: status, FETCHED: fetched } });
       return { status: result.exitCode, calls: result.stdout.toString().trim().split("\n") };
     };
-    const passed = run("true", "0");
-    expect(passed.status).toBe(0);
-    expect(passed.calls).toEqual([
-      "git fetch --no-tags --depth=1 origin " + "a".repeat(40),
-      CHECK + " --channel stable --commit " + "a".repeat(40) + " --version " + STABLE + " --preview-release --hold-from-dev",
-      "gh release edit v" + STABLE + " --draft=false",
-    ]);
-    const refused = run("true", "1");
-    expect(refused.status).not.toBe(0);
-    expect(refused.calls.some(call => call.startsWith("gh release edit"))).toBe(false);
+    const fetch = "git fetch --no-tags --depth=1 origin " + "a".repeat(40);
+    const check = (channel: string) => CHECK + " --channel " + channel + " --commit " + "a".repeat(40) + " --version " + STABLE + " --preview-release --hold-from-dev";
+    const publication = ["verify assets final=true", "gh release edit v" + STABLE + " --draft=false"];
+    expect(run("latest", "true", "0")).toEqual({ status: 0, calls: [fetch, check("stable"), ...publication] });
+    // A preview needs no source commit here. One that npm already has must not depend on that fetch.
+    expect(run("preview", "true", "0")).toEqual({ status: 0, calls: [check("preview"), ...publication] });
+    for (const tag of ["latest", "preview"]) {
+      const refused = run(tag, "true", "1");
+      expect(refused.status, tag).not.toBe(0);
+      expect(refused.calls.at(-1), tag).toStartWith(CHECK);
+    }
+    // Without its source commit a stable release stops, and a preview does not notice.
+    expect(run("latest", "true", "0", "1")).toEqual({ status: 1, calls: [fetch] });
+    expect(run("preview", "true", "0", "1").status).toBe(0);
+    // The check also runs for a release that is public already. Nothing is edited then.
+    expect(run("latest", "false", "0")).toEqual({ status: 0, calls: [fetch, check("stable"), publication[0]!] });
+    expect(run("latest", "false", "1").status).not.toBe(0);
   });
 
   test("the preflight runs it before packaging, for dry runs and resumes too", () => {
