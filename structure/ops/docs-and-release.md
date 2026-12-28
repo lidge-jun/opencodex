@@ -173,8 +173,7 @@ compatible input. No `COPY` includes `.git`, and the Git executable does not rea
 `docker/verify-compatibility.ts` compares all file hashes and the complete source inventory in the
 read-only build context before source copy and again in the copied runtime tree. It rejects symlinks,
 missing/mismatched entries, and extra source files.
-The required roots are `package.json`, `bun.lock`, and `scripts/model-metadata.source.json`;
-the context also admits the canonical generator, while the runtime includes only the metadata source.
+The required roots are `package.json`, `bun.lock`, `scripts/model-metadata.source.json` and the registry, schema and capability map under `data/providers/`. The build context also admits the canonical generator.
 Operators must still prove liveness, readiness, authenticated
 catalog access, and a real routed response before promotion.
 
@@ -220,6 +219,7 @@ cannot supply a write-job PR number. If no unique local current-head candidate r
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
 | `.github/workflows/ci.yml` | Pull requests and manual dispatch | Scoped Ubuntu checks on PRs, plus the full Linux suite, the Windows release set or the macOS suite by label; release evidence via manual `lane=all` on `dev`. The aggregate validates the requested job graph. `windows-full.yml` runs the complete Windows suite by manual dispatch from `dev`, without blocking a release, and `windows-files.yml` runs named test files there for a branch. |
+| `.github/workflows/update-compatibility.yml` | Pull requests into `dev` and manual dispatch from `dev` | Read-only [update compatibility matrix](cross-platform-ci.md#update-compatibility) and per-row receipts. |
 | `.github/workflows/dev-version-bump.yml` | Manual dispatch | Legacy pre-move and repair tool; it is not part of the new release path. |
 | `.github/workflows/release.yml` | Manual dispatch from `dev` | Resolves qualifying source evidence, stamps build checkouts and reconciles publication history; publication is held pending the remaining cutover gates, and an attested resume recovers a run that already published npm. |
 | `.github/workflows/deploy-docs.yml` | Manual dispatch from `dev` | Builds a published stable release at its resolved commit and deploys to Pages; the PR build gate is `docs-site-build`. |

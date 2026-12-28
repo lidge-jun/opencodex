@@ -69,6 +69,9 @@ export type LinkJoinDenied = typeof LINK_JOIN_DENIALS[number];
 
 export interface LinkCandidateView { alias: string; source: string }
 export interface LinkProbeView { alias: string; fingerprint: string; keyType: string }
+export interface ExplicitRouteView { proxyCommand: string; user: string; port: number; identityFile?: string }
+export interface LinkRouteStatusView { name: string; eligibleAt: string | null; lastOutcome: { class: string; at: string } | null }
+export interface LinkRouteListView { linkId: string; pin: string; routes: string[]; exclusive?: true }
 export interface LinkConfirmHostView {
   alias: string;
   fingerprint: string;
@@ -88,6 +91,11 @@ export interface LinkRowWire {
   reason: string | null;
   tunnelPort: number;
   childKind?: "full" | "ephemeral" | null;
+  exclusive?: true;
+  explicitRoute?: ExplicitRouteView;
+  routes?: LinkRouteStatusView[];
+  route?: { name: string; index: number; since: string } | null;
+  routeBlocked?: string | null;
   appliedCodexSettingsDigest?: string | null;
   /** Present only on a Home that runs wp2 or later; absent rows render exactly as before. */
   child?: ChildOpsRowView | null;
@@ -137,14 +145,16 @@ export class LinkApiError extends Error {
   readonly hint: string | null;
   /** Set when the server says the Child may still be connected; null otherwise. */
   readonly residual: LinkResidual | null;
+  readonly details: Record<string, unknown> | null;
 
-  constructor(code: string, status: number, hint: string | null = null, residual: LinkResidual | null = null) {
+  constructor(code: string, status: number, hint: string | null = null, residual: LinkResidual | null = null, details: Record<string, unknown> | null = null) {
     super(code);
     this.name = "LinkApiError";
     this.code = code;
     this.status = status;
     this.hint = hint;
     this.residual = residual;
+    this.details = details;
   }
 }
 
@@ -183,6 +193,21 @@ const LINK_ID = /^lnk_[0-9a-f]{16}$/;
 function isLinkId(value: unknown): value is string { return typeof value === "string" && LINK_ID.test(value); }
 function isLinkState(value: unknown): value is LinkWireState { return typeof value === "string" && LINK_STATES.includes(value as LinkWireState); }
 
+function parseExplicitRoute(value: unknown): ExplicitRouteView | undefined {
+  if (!isRecord(value) || typeof value.proxyCommand !== "string" || typeof value.user !== "string"
+    || typeof value.port !== "number" || !Number.isInteger(value.port) || value.port < 1 || value.port > 65535
+    || (value.identityFile !== undefined && typeof value.identityFile !== "string")) return undefined;
+  return { proxyCommand: value.proxyCommand, user: value.user, port: value.port, ...(value.identityFile === undefined ? {} : { identityFile: value.identityFile }) };
+}
+
+function parseRouteStatus(value: unknown): LinkRouteStatusView[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.every(item => isRecord(item) && typeof item.name === "string")
+    ? value.map(item => ({ name: item.name as string, eligibleAt: typeof item.eligibleAt === "string" ? item.eligibleAt : null,
+      lastOutcome: isRecord(item.lastOutcome) && typeof item.lastOutcome.class === "string" && typeof item.lastOutcome.at === "string"
+        ? { class: item.lastOutcome.class, at: item.lastOutcome.at } : null })) : undefined;
+}
+
 export function parseRemoteLinkStatus(value: unknown): RemoteLinkStatusWire {
   if (!isRecord(value) || !LINK_ROLES.includes(value.role as typeof LINK_ROLES[number])) throw new Error("invalid status");
   const listener = value.listener;
@@ -192,7 +217,12 @@ export function parseRemoteLinkStatus(value: unknown): RemoteLinkStatusWire {
     if (!isRecord(item) || !isLinkId(item.id) || !nonEmpty(item.alias) || !["hub-initiated", "client-initiated"].includes(String(item.direction)) || !isLinkState(item.state) || !nonEmpty(item.since) || (item.reason !== null && typeof item.reason !== "string") || typeof item.tunnelPort !== "number") throw new Error("invalid link");
     const childKind: "full" | "ephemeral" | null = item.childKind === "full" || item.childKind === "ephemeral" ? item.childKind : null;
     const appliedCodexSettingsDigest = nonEmpty(item.appliedCodexSettingsDigest) ? item.appliedCodexSettingsDigest : null;
-    return { id: item.id, alias: item.alias, direction: item.direction as LinkWireDirection, state: item.state, since: item.since, reason: item.reason as string | null, tunnelPort: item.tunnelPort, childKind, appliedCodexSettingsDigest,
+    const explicitRoute = parseExplicitRoute(item.explicitRoute);
+    const route = isRecord(item.route) && typeof item.route.name === "string" && typeof item.route.index === "number" && typeof item.route.since === "string"
+      ? { name: item.route.name, index: item.route.index, since: item.route.since } : null;
+    return { id: item.id, alias: item.alias, direction: item.direction as LinkWireDirection, state: item.state, since: item.since, reason: item.reason as string | null, tunnelPort: item.tunnelPort, childKind,
+      ...(item.exclusive === true ? { exclusive: true as const } : {}), ...(explicitRoute ? { explicitRoute } : {}), routes: parseRouteStatus(item.routes), route,
+      routeBlocked: typeof item.routeBlocked === "string" ? item.routeBlocked : null, appliedCodexSettingsDigest,
       child: parseChildOps(item.child) };
   });
   let child: RemoteLinkStatusWire["child"] = null;
@@ -241,7 +271,7 @@ export async function readLinkJson<T>(response: Response): Promise<T> {
     const error = isRecord(body) && isRecord(body.error) ? body.error : null;
     const code = error && typeof error.code === "string" ? error.code : "unknown";
     const residual = isRecord(body) && body.residual === true ? residualStep(body) : null;
-    throw new LinkApiError(code, response.status, boundLinkHint(error?.hint), residual);
+    throw new LinkApiError(code, response.status, boundLinkHint(error?.hint), residual, error);
   }
   if (body === null || body === undefined) throw new LinkApiError("invalid_body", response.status);
   return body as T;

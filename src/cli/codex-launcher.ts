@@ -21,6 +21,7 @@
  * (--help/-h, --version/-V, internal subcommands, global options with values) is
  * mirrored here so both `codex` entry points behave identically for the same argv.
  */
+import { negotiateBeforeLaunch } from "../server/runtime-discovery";
 import { spawn } from "node:child_process";
 import { loadConfig } from "../config";
 import { getCodexRoutingKind, type CodexRoutingKind } from "../codex/inject";
@@ -132,7 +133,7 @@ export type CodexProxyEnsureDeps = {
 export async function ensureProxyForCodex(deps: CodexProxyEnsureDeps = {}): Promise<LiveProxy | null> {
   const probe = deps.findLiveProxy ?? findLiveProxy;
   const live = await probe({ attempts: 3 });
-  if (live) return live;
+  if (live) return negotiateBeforeLaunch(live);
   const cfgPort = loadConfig().port;
   const pinPort = typeof cfgPort === "number" && cfgPort > 0 ? cfgPort : 10100;
   const child = spawn(process.execPath, selfLaunchArgv(["start", "--port", String(pinPort)]), {
@@ -149,7 +150,7 @@ export async function ensureProxyForCodex(deps: CodexProxyEnsureDeps = {}): Prom
   const deadline = Date.now() + 8_000;
   while (Date.now() < deadline) {
     const started = await probe();
-    if (started) return started;
+    if (started) return negotiateBeforeLaunch(started);
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   return null;

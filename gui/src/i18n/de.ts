@@ -4,6 +4,8 @@ import { shellV2Copy } from "./shell-v2-copy";
 import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { replyLabelCopy } from "./reply-label-copy";
+import { logsHistoryCopy } from "./logs-history-copy";
+import { remoteLinkParityCopy } from "./remote-link-parity-copy";
 import { clientDeliveryCopy } from "./client-delivery-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { remoteLinkChildQuotaCopy } from "./remote-link-child-quota-copy";
@@ -172,6 +174,8 @@ export const de: Record<TKey, string> = {
   ...codexCliUpdateCopy("de"),
   ...remoteLinkDiagnosticsCopy("de"),
   ...replyLabelCopy("de"),
+  ...logsHistoryCopy("de"),
+  ...remoteLinkParityCopy("de"),
   ...clientDeliveryCopy("de"),
   ...remoteLinkChildCopy("de"),
   ...remoteLinkChildQuotaCopy("de"),
@@ -543,7 +547,6 @@ export const de: Record<TKey, string> = {
   "connection.forgetDevice": "Dieses Gerät vergessen",
   "connection.forgetDeviceFailed": "Dieses Gerät konnte nicht vergessen werden. Die Sitzung wurde beibehalten.",
   "auth.adminTokenDocsLink": "So finden Sie ihn",
-  "theme.label": "Design",
   "theme.light": "Hell",
   "theme.dark": "Dunkel",
   "theme.system": "System",
@@ -664,6 +667,12 @@ export const de: Record<TKey, string> = {
   "dash.status": "Status",
   "dash.online": "Online",
   "dash.offline": "Offline",
+  "dash.engine.running": "Aktive Engine",
+  "dash.engine.requested": "Angeforderte Engine",
+  "dash.engine.rust": "Rust ist in dieser Version nicht verfügbar.",
+  "dash.engine.unknown": "Diese Version erkennt die angeforderte Engine nicht.",
+  "dash.engine.lock": "OpenCodex kann dieses Stammverzeichnis nicht sperren. Ein Wechsel der Engine ist gesperrt.",
+  "dash.engine.unavailable": "Engine-Auswahl nicht verfügbar. Prüfen Sie config.json.",
   "dash.version": "Version",
   "dash.uptime": "Laufzeit",
   "dash.providers": "Anbieter",
@@ -1317,7 +1326,6 @@ export const de: Record<TKey, string> = {
   "logs.autoRefresh": "Auto-Aktualisierung",
   "logs.noRequests": "Noch keine Anfragen.",
   "logs.loadError": "Anfrageprotokolle konnten nicht geladen werden.",
-  "logs.filter.surface.label": "Oberfläche",
   "logs.filter.model.all": "Alle Modelle",
   "logs.filter.provider.label": "Anbieter",
   "logs.filter.provider.all": "Alle Anbieter",
@@ -1371,8 +1379,6 @@ export const de: Record<TKey, string> = {
   "logs.cost.lowerBound": "≥{amount}",
   "logs.cost.unavailable": "nicht verfügbar",
   "logs.detail.conversation": "Konversation",
-  "logs.badge.claude": "Claude",
-  "logs.badge.grok": "Grok",
   "logs.col.time": "Zeit",
   "logs.col.request": "Anfrage",
   "logs.col.model": "Modell",
@@ -1754,7 +1760,6 @@ export const de: Record<TKey, string> = {
   "usage.companion.modelsShowAll": "Alle anzeigen",
   "usage.companion.hideProviders": "Provider ausblenden",
   "usage.workspace.report": "Nutzungsbericht",
-  "usage.workspace.sections": "Nutzungsabschnitte",
   "usage.coverage.measured": "Gemessen",
   "usage.coverage.reported": "Anbieter gemeldet",
   "usage.coverage.estimated": "Geschätzt",
@@ -1766,8 +1771,6 @@ export const de: Record<TKey, string> = {
   "usage.col.inputTokens": "Eingabe-Tokens",
   "usage.col.outputTokens": "Ausgabe-Tokens",
   "usage.col.tokPerSec": "Ausgabe tok/s",
-  "usage.col.cacheHits": "Cache-Treffer",
-  "usage.col.cacheWrites": "Cache-Schreibvorgänge",
   "usage.col.cacheHitRate": "Trefferquote",
   "usage.throughput.title": "End-to-End-Ausgabedurchsatz: Summe der Ausgabe-Tokens geteilt durch die Summe der Wanduhrzeiten über {samples} gemessene Versuche. Enthält die Wartezeit vor der Dekodierung und liegt daher unter der stabilen Dekodiergeschwindigkeit; Anfragen ohne gemessene Tokens oder Dauer werden ausgeschlossen.",
   "usage.throughput.unmeasured": "Keine Anfrage dieser Zeile hat sowohl Ausgabe-Tokens als auch Dauer gemeldet, daher gibt es keinen Durchschnitt.",
@@ -1985,7 +1988,6 @@ export const de: Record<TKey, string> = {
   "nav.expandSidebar": "Seitenleiste ausklappen",
   "pws.refreshAllQuotas": "Alle Kontingente aktualisieren",
   "pws.quotaRefreshDone": "Kontingentprüfung abgeschlossen",
-  "integrations.subtitle": "Clients mit opencodex verbinden, Zugangsdaten verwalten und Client-Konfigurationen wiederherstellen.",
   "integrations.tabsLabel": "Integrationsbereiche",
   "integrations.tab.overview": "Übersicht",
   "integrations.tab.keys": "API-Schlüssel",
@@ -3410,7 +3412,7 @@ export const de: Record<TKey, string> = {
   "pws.noMatchFilters": "Keine Provider entsprechen den Filtern.",
   "pws.noProvidersConfigured": "Keine Provider konfiguriert.",
   "pws.workspaceMainAria": "Provider-Details",
-  "pws.detailComingSoon": "Detailansicht folgt — nutze die klassische Ansicht zur Verwaltung.",
+  "pws.detailComingSoon": "Anbieterdetails folgen in Kürze.",
   "pws.selectPrompt": "Wähle einen Provider aus der Liste.",
   "pws.connectFirst": "Verbinde deinen ersten Provider",
   "pws.empty.browseFree": "Kostenlose Provider ansehen",

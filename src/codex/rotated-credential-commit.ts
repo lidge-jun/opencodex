@@ -9,6 +9,7 @@
  * credential, so callers bound their own wait and the commit runs until it settles.
  */
 
+import { writeSync } from "node:fs";
 import { didRunOptionalShutdownHooks, registerAsyncOptionalShutdownHook } from "../lib/optional-shutdown-hooks";
 import { CODEX_REFRESH_COMMIT_WAIT_MS, CODEX_REFRESH_FLIGHT_CEILING_MS } from "./quota-recovery-timing";
 
@@ -80,7 +81,7 @@ export async function commitWhenUnlocked<T>(
     if (!overdue && timing.now() >= deadline) {
       overdue = true;
       onOverdue();
-      console.warn("[codex-auth] the config lock is still busy; a refreshed Codex credential is waiting to be saved");
+      console.warn("[codex-auth] the config lock is still busy; a Codex credential update is waiting to be saved");
     }
     // Shutdown leaves about two seconds, so an overdue commit returns to the short interval for them.
     const slow = overdue && !didRunOptionalShutdownHooks();
@@ -90,6 +91,21 @@ export async function commitWhenUnlocked<T>(
     await pauseUntilRetry(overdue ? delay : Math.min(delay, Math.max(0, deadline - timing.now())), overdue);
     ceiling = Math.min(ceiling * 2, RETRY_MAX_MS);
   }
+}
+
+/** What a grant lock file says. Its length never changes, so a renewal can write over it. */
+export const heldLockContent = (): string => JSON.stringify({ acquiredAt: Date.now(), pid: process.pid }) + "\n";
+
+/**
+ * Keep the lock file behind `fd` young while its owner works. Peers take over a lock by its age, and an
+ * owner whose result waits for a busy config lock can need longer than that. A dead owner renews nothing.
+ */
+export function renewHeldLock(fd: number, everyMs: number): () => void {
+  const timer = setInterval(() => {
+    try { writeSync(fd, heldLockContent(), 0); } catch { /* The next renewal tries again. */ }
+  }, everyMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
 }
 
 const unsettledRefreshes = new Set<Promise<unknown>>();

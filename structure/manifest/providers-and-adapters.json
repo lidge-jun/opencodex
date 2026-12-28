@@ -42,8 +42,8 @@
     "title": "Cursor CLI (ACP)",
     "scope": "Official cursor-agent ACP transport, Grok Build refusal, capture-only client tools, and prefix-guarded live session cache.",
     "documents": [
-      "src/adapters/cursor-acp/",
-      "src/providers/registry/"
+      "data/providers/",
+      "src/adapters/cursor-acp/"
     ]
   },
   {
@@ -55,7 +55,6 @@
       "src/adapters/acp-core/",
       "src/adapters/grok-acp/",
       "src/providers/",
-      "src/providers/registry/",
       "src/server/management/"
     ]
   },
@@ -104,7 +103,6 @@
     "documents": [
       "src/adapters/codex-app-server/",
       "src/config/schema/",
-      "src/providers/registry/",
       "src/server/management/"
     ]
   },
@@ -220,12 +218,14 @@
     "title": "Providers And Adapters",
     "scope": "Provider and adapter selection, the adapter inventory, live model discovery, and the hosted-search continuation bridge.",
     "documents": [
+      "data/providers/",
       "src/adapters/",
       "src/chat/",
       "src/combos/",
       "src/lib/",
       "src/oauth/",
       "src/providers/",
+      "src/providers/registry/",
       "src/responses/",
       "src/server/",
       "src/types/",
@@ -267,7 +267,7 @@
     "title": "AI/ML API",
     "scope": "Type-filtered Chat discovery, seeded models and attribution headers bound to the preset destination.",
     "documents": [
-      "src/providers/registry/",
+      "data/providers/",
       "src/providers/",
       "src/oauth/"
     ]
@@ -383,6 +383,16 @@
     ]
   },
   {
+    "path": "providers/codex-pool-token-lifecycle.md",
+    "tier": 4,
+    "title": "Codex Pool Token Lifecycle",
+    "scope": "When pool access and refresh tokens may be sent, what a refusal of either proves, and which credential a quarantine names.",
+    "documents": [
+      "src/codex/",
+      "src/oauth/"
+    ]
+  },
+  {
     "path": "providers/pool-credit-renewal.md",
     "tier": 4,
     "title": "Pool credit renewal",
@@ -494,8 +504,8 @@
     "title": "Canonical Mistral Chat Wire Policy",
     "scope": "Canonical Mistral request-field projection, native effort clamping and typed-content normalization.",
     "documents": [
-      "src/adapters/openai-chat/",
-      "src/providers/registry/"
+      "data/providers/",
+      "src/adapters/openai-chat/"
     ]
   },
   {

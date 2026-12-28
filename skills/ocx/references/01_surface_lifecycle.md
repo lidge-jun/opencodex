@@ -70,7 +70,7 @@ Drives no management route.
 
 ### `ocx status`
 
-Proxy status, injection state, and version skew between this CLI and the running proxy.
+Proxy status, engine selection and blockers, injection state, and version skew between this CLI and the running proxy.
 
 State-changing: no. JSON mode: `envelope`.
 
@@ -81,6 +81,7 @@ Drives no management route.
 | `--json` | boolean | Emit the status envelope as JSON. |
 
 - Reads /healthz plus local config; drives no management API route.
+- --json reports the local engineSelection (requested, engine, blockers) separately from the running proxy.engine.
 - --json includes install: {method: bun|npm|pnpm|mise|source|standalone|unknown, evidence: {basis, mise?, error?}} from the updater's install detector.
 
 ### `ocx resolve`
@@ -89,7 +90,9 @@ One JSON document naming the config home, the effective port, and the identity-c
 
 State-changing: no. JSON mode: `envelope`.
 
-Drives no management route.
+| Method | Route |
+|---|---|
+| GET | `/api/system/capabilities` |
 
 | Flag | Value | Meaning |
 |---|---|---|

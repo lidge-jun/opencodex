@@ -1,3 +1,5 @@
+import { providerCapabilityRefusal } from "../provider-capability-refusal";
+import { ProviderCapabilityError } from "../../providers/registry";
 import { CodexDaybreakGrantError } from "../../codex/daybreak-model-choice";
 import { applyJevQuotaPacing } from "./jev-quota-pacing-apply";
 import { blueAccountSelection, prepareCodexDaybreakWire, prepareDaybreakSelection } from "./codex-daybreak-wire";
@@ -125,10 +127,7 @@ import {
 } from "../../codex/subagent-model-fallback";
 import { codexAccountSelectionForTurn } from "../lifecycle";
 import { isNativeMainTrafficBlocked } from "../../codex/native-profile-startup";
-import type {
-  SubagentPoolAccountPreview,
-  SubagentModelEligibleAccountIds,
-} from "../../codex/subagent-model-fallback";
+import type { SubagentPoolAccountPreview, SubagentModelEligibleAccountIds } from "../../codex/subagent-model-fallback";
 import {
   codexRouteCredentialDomainHeaders,
   codexRouteCredentialOwnership,
@@ -1028,6 +1027,7 @@ export async function prepareResponsesRequest(
     logCtx.routeDecision = route.routeDecision;
     logCtx.policyEligibility = route.policyEligibility;
   } catch (err) {
+    if (err instanceof ProviderCapabilityError) return providerCapabilityRefusal(err);
     if (err instanceof AnthropicSecondaryInstanceUnavailableError) {
       return markProxyError(formatErrorResponse(401, "authentication_error", err.message));
     }
@@ -1035,9 +1035,7 @@ export async function prepareResponsesRequest(
     if (policyRefusal) return policyRefusal;
     if (err instanceof AdmissionModelDeniedError) return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(err, logCtx));
     if (err instanceof ModelDeniedError) return modelDeniedResponse(projectModelDeniedLog(err, logCtx, clientFacingModelText(inboundSelector)));
-    if (err instanceof NoAvailableComboTargetsError) {
-      return comboUnavailable(err.comboId, undefined, err.exclusion);
-    }
+    if (err instanceof NoAvailableComboTargetsError) return comboUnavailable(err.comboId, undefined, err.exclusion);
     if (err instanceof ComboRouteRefusal) return err.response();
     if (err instanceof NoEligiblePolicyCandidateError) {
       // Persist the evaluation trace (per-candidate exclusions + the

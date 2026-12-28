@@ -24,14 +24,11 @@ import {
   buildClaudeRemoteTunnelArgv,
   createClaudeRemoteTunnelSupervisor,
   isValidRemoteSshHost,
-  readRemoteTunnelPids,
-  reapOrphanRemoteTunnels,
-  remoteTunnelsPidFilePath,
   setClaudeRemoteTunnelSupervisor,
   type TunnelChildProcess,
 } from "../../src/claude/remote-tunnel";
 import { handleClaudeRemoteCommand } from "../../src/cli/claude-remote";
-import { loadConfig, saveConfig } from "../../src/config";
+import { getConfigPath, loadConfig, saveConfig } from "../../src/config";
 import { flushConfigDirHardeningAndReaps } from "../../src/config/paths";
 import { handleManagementAPI } from "../../src/server/management-api";
 import type { OcxConfig } from "../../src/types";
@@ -253,27 +250,9 @@ test("a failed restricted remote bind degrades to unavailable instead of throwin
 });
 
 test("tunnel supervisor tracks PIDs, reaps orphans safely, reconnects with bounded backoff, and tears down cleanly", async () => {
-  // Seed an orphan PID record and verify reapOrphanRemoteTunnels kills only verified tunnel PIDs.
-  mkdirSync(join(root, "claude-intercept"), { recursive: true });
-  writeFileSync(remoteTunnelsPidFilePath(root), JSON.stringify([
-    { host: "old-box", pid: 44444, remotePort: 10200, localProxyPort: 10200, startedAt: "2026-12-07T00:00:00Z" },
-    { host: "reused-pid", pid: 55555, remotePort: 10201, localProxyPort: 10200, startedAt: "2026-12-07T00:00:00Z" },
-  ]));
-  const killed: Array<{ pid: number; signal: NodeJS.Signals }> = [];
-  const reaped = reapOrphanRemoteTunnels(root, {
-    isPidAlive: pid => pid === 44444 || pid === 55555,
-    isOurTunnelPid: pid => pid === 44444,
-    kill: (pid, signal) => { killed.push({ pid, signal }); },
-  });
-  expect(reaped).toBe(1);
-  expect(killed).toEqual([{ pid: 44444, signal: "SIGTERM" }]);
-  expect(readRemoteTunnelPids(root)).toEqual([]);
-
-  // Now exercise live supervisor lifecycle with mock child processes.
   const spawned: Array<{ argv: string[]; proc: TunnelChildProcess; emitExit: (code: number | null) => void; signals: string[] }> = [];
   let nextPid = 9001;
   const supervisor = createClaudeRemoteTunnelSupervisor({
-    configDir: root,
     baseBackoffMs: 15,
     maxBackoffMs: 40,
     stableAfterMs: 25,
@@ -299,8 +278,7 @@ test("tunnel supervisor tracks PIDs, reaps orphans safely, reconnects with bound
 
   supervisor.syncHosts([{ host: "gpu-box", remotePort: 10200, enabled: true }], 10200);
   expect(spawned).toHaveLength(1);
-  expect(readRemoteTunnelPids(root)).toHaveLength(1);
-  expect(readRemoteTunnelPids(root)[0]!.pid).toBe(9001);
+  expect(supervisor.status()).toMatchObject([{ host: "gpu-box", pid: 9001, state: "starting" }]);
 
   // Wait for stability window -> connected.
   await Bun.sleep(45);
@@ -308,16 +286,16 @@ test("tunnel supervisor tracks PIDs, reaps orphans safely, reconnects with bound
 
   // Simulate unexpected tunnel drop -> transitions to reconnecting and respawns after backoff.
   spawned[0]!.emitExit(255);
-  expect(supervisor.hostStatus("gpu-box")?.state).toBe("reconnecting");
+  expect(supervisor.hostStatus("gpu-box")).toMatchObject({ state: "reconnecting", pid: null });
   await Bun.sleep(50);
   expect(spawned).toHaveLength(2);
-  expect(readRemoteTunnelPids(root)[0]!.pid).toBe(9002);
+  expect(supervisor.hostStatus("gpu-box")).toMatchObject({ pid: 9002, attempts: 2 });
 
-  // Stop tears down cleanly and removes PID file entries.
+  // Only the current child needs a shutdown signal.
   await supervisor.stop();
-  expect(spawned[1]!.signals).toContain("SIGTERM");
-  expect(supervisor.hostStatus("gpu-box")?.state).toBe("stopped");
-  expect(readRemoteTunnelPids(root)).toEqual([]);
+  expect(spawned[0]!.signals).toEqual([]);
+  expect(spawned[1]!.signals).toEqual(["SIGTERM"]);
+  expect(supervisor.hostStatus("gpu-box")).toMatchObject({ state: "stopped", pid: null });
 });
 
 test("provision, inspect, foreign-proxy guard, drift detection, and deprovision work end-to-end via POSIX sh", async () => {
@@ -469,12 +447,47 @@ test("an unavailable default intercept port stops remote add before provisioning
   expect(starts).toBe(2);
 });
 
+test("a config file from a later build is refused before the remote host changes, and again at the save", async () => {
+  const live = loadConfig();
+  const url = new URL("http://127.0.0.1:10100/api/claude-remote");
+  const older = readFileSync(getConfigPath(), "utf8");
+  const newer = JSON.stringify({ ...JSON.parse(older), openaiProviderTierVersion: 3 });
+  const synced: unknown[] = [];
+  setClaudeRemoteTunnelSupervisor({ syncHosts: (...values: unknown[]) => { synced.push(values); } } as never);
+  let provisioned = 0;
+  let message = "";
+  const add = async (duringProvision: () => void) => {
+    const response = await handleManagementAPI(
+      new Request(url, { method: "POST", headers: { Host: url.host, "Content-Type": "application/json" }, body: JSON.stringify({ host: "gpu-box", remotePort: 10200 }) }),
+      url, live, {
+        ensureClaudeRemoteProxy: async () => 12001,
+        provisionRemoteHost: async ({ host }) => { provisioned++; duringProvision(); return { ok: true, host, caPath: "ca", settingsPath: "settings" } as never; },
+      }, "admin-token", undefined, { trustedLoopback: true },
+    );
+    const answer = (await response!.json()) as { code?: string; provisioned?: boolean; error?: string };
+    message = answer.error ?? "";
+    return [response?.status, answer.code, answer.provisioned];
+  };
+  writeFileSync(getConfigPath(), newer);
+  expect(await add(() => {})).toEqual([409, "CONFIG_NEWER_VERSION", undefined]);
+  expect(provisioned).toBe(0);
+  writeFileSync(getConfigPath(), older);
+  // Too late to undo the remote host, so the answer says that it was set up.
+  expect(await add(() => writeFileSync(getConfigPath(), newer))).toEqual([409, "CONFIG_NEWER_VERSION", true]);
+  // The host may already have had a tunnel, and that one was left alone.
+  expect(message).toContain("no new tunnel was started");
+  expect(message).not.toContain("has no tunnel");
+  expect(provisioned).toBe(1);
+  expect(readFileSync(getConfigPath(), "utf8")).toBe(newer);
+  expect(synced).toEqual([]);
+  expect(live.claudeCode?.remoteHosts).toBeUndefined();
+});
+
 test("management API /api/claude-remote and CLI add/list/status/remove enforce auth and manage lifecycle", async () => {
   const live = loadConfig();
   const managementDeps = { ensureClaudeRemoteProxy: async () => 12001 };
   const spawned: string[][] = [];
   const supervisor = createClaudeRemoteTunnelSupervisor({
-    configDir: root,
     spawnImpl: argv => {
       spawned.push([...argv]);
       let exitCb: ((code: number | null, signal: NodeJS.Signals | null) => void) | null = null;

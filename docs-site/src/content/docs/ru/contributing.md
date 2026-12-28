@@ -84,21 +84,39 @@ Pull request'ы с ребейзом приветствуются: ребейз �
 
 ## Добавление провайдера в каталог
 
-Все селекторы провайдеров и seed-данные выводятся из канонического реестра
-(`src/providers/registry/entries-extended.ts`):
+Добавьте пресет в конец массива `providers` в `data/providers/registry.v1.json`. При совпадении адресов приоритет имеет первая подходящая запись. Для каждого поля найдите соответствующую возможность в `data/providers/capability-map.json` и добавьте её в `requires`. Укажите первоисточники в `evidence`. Выполните `bun test tests/providers/provider-registry-data.test.ts` и проверьте изменения порядка и содержимого перед обновлением ожидаемых хешей.
 
-```ts
+```json
 {
-  id: "my-provider",
-  label: "My Provider",
-  baseUrl: "https://api.example.com/v1",
-  adapter: "openai-chat",
-  authKind: "key",
-  dashboardUrl: "https://example.com/keys",
-  models: ["model-a", "model-b"],
-  defaultModel: "model-a",
-  noVisionModels: ["model-a"],   // text-only models → vision sidecar describes images
-},
+  "id": "my-provider",
+  "label": "My Provider",
+  "baseUrl": "https://api.example.com/v1",
+  "adapter": "openai-chat",
+  "authKind": "key",
+  "dashboardUrl": "https://example.com/keys",
+  "models": [
+    "model-a",
+    "model-b"
+  ],
+  "defaultModel": "model-a",
+  "noVisionModels": [
+    "model-a"
+  ],
+  "requires": [
+    "provider.id",
+    "provider.label",
+    "provider.baseUrl",
+    "provider.adapter",
+    "provider.authKind",
+    "provider.dashboardUrl",
+    "provider.models",
+    "provider.defaultModel",
+    "provider.noVisionModels"
+  ],
+  "evidence": [
+    "https://example.com/docs/chat"
+  ]
+}
 ```
 
 `src/providers/derive.ts` передаёт эту запись в `ocx init`, `ocx provider`, пресеты дашборда, вход

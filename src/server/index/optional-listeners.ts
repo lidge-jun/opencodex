@@ -320,9 +320,8 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
         maxRequestBodySize: ctx.maxRequestBodySize,
         dispatch: ctx.dispatch,
       });
-      // Reverse SSH tunnels for host-less remote Claude 1P hosts: reap orphans and sync once
-      // the local intercept pair binds so remote forwards target the actual bound proxy port.
-      const supervisorRemote = createClaudeRemoteTunnelSupervisor({ reapOrphansOnCreate: true });
+      // Sync reverse SSH tunnels only once the restricted CONNECT listener has a bound port.
+      const supervisorRemote = createClaudeRemoteTunnelSupervisor();
       remoteTunnelSupervisor = supervisorRemote;
       setClaudeRemoteTunnelSupervisor(supervisorRemote);
       void claudeIntercept.ensure().then(async outcome => {

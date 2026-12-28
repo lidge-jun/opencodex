@@ -14,6 +14,23 @@
     ]
   },
   {
+    "path": "home-lease.md",
+    "tier": 1,
+    "title": "Home Lease",
+    "scope": "Single-writer ownership of OPENCODEX_HOME, writer epochs, managed child registration and crash recovery.",
+    "documents": [
+      "src/runtime/",
+      "src/link/",
+      "src/adapters/acp-core/",
+      "src/config/",
+      "src/codex/",
+      "src/oauth/",
+      "src/lib/",
+      "src/server/index/",
+      "src/cli/"
+    ]
+  },
+  {
     "path": "runtime.md",
     "tier": 1,
     "title": "Runtime",
@@ -39,11 +56,13 @@
       "src/lab/",
       "src/lib/",
       "src/oauth/",
+      "src/protocols/",
       "src/providers/",
       "src/reasoning-effort.ts",
       "src/remote/",
       "src/responses/",
       "src/router.ts",
+      "src/runtime/",
       "src/server/",
       "src/service.ts",
       "src/service/",

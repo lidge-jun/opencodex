@@ -71,7 +71,7 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
   ["src/update/transactional-install.mjs:createOwnedStage:mkdir = deps.mkdir ?? mkdirSync", "private stage mkdir alias; only the two exact stage paths below"],
   ["src/update/transactional-install.mjs:createOwnedStage:mkdir(stageRoot)", "exclusive new randomly named private stage; existing directory fails"],
   ["src/update/transactional-install.mjs:createOwnedStage:mkdir(join(stageRoot, \"lib\"))", "npm layout inside the exclusively owned stage"],
-  ["src/update/transactional-install.mjs:npmUpdateTransaction:mkdirSync(backupRoot, { recursive: true })", "empty backup container only; moving live package into it is separately guarded"],
+  ["src/update/transactional-install.mjs:createBackupRoot:mkdirSync(candidate)", "exclusive creation of an empty backup container only; moving the live package into it is separately guarded"],
   ["src/update/transactional-install.mjs:removeOwnedStage:rm = deps.rm", "injected private-stage removal forwarded only to ownedArtifactRm"],
   ["src/update/transactional-install.mjs:bootRestoreProbe:rename = deps.rename", "injected boot-recovery rename forwarded only to guardedRenameSync"],
   ["src/update/transactional-install.mjs:npmUpdateTransaction:rename = deps.rename", "injected package rename forwarded only to guardedRenameSync"],

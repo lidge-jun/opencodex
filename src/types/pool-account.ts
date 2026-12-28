@@ -9,4 +9,9 @@
 export interface PoolAccountEgress {
   proxy?: string | null;
   noProxy?: string | string[];
+  /**
+   * Set on load: the route of the file, which holds a field this build does not know. Every send with it
+   * is refused. A write or an export puts the route itself back (`withUnreadableEgressRestored`).
+   */
+  unreadable?: Readonly<Record<string, unknown>>;
 }

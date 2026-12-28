@@ -596,6 +596,37 @@ if the variable is later removed):
 
 `ocx config set telemetry` and `ocx config unset telemetry` are refused for all callers, and `ocx config import` ignores any imported `telemetry` block for every caller and preserves persisted `telemetry` state unchanged. Use `ocx telemetry enable` (requires an interactive human TTY; prints the disclosure block and confirmation prompt, or exits non-zero with `agent_consent_required` / `tty_required`), `ocx telemetry disable`, `ocx telemetry status [--json]`, or the dashboard **Proxy details** toggle instead. See [Telemetry and Privacy](/guides/telemetry/) for the full payload schema and retention policy.
 
+## Child process recovery
+
+When the proxy restarts after a crash, it checks for SSH tunnels and CLI or ACP processes
+left by an earlier server in the same OpenCodex home. It stops a process only after verifying
+its identity. If recovery is uncertain, the proxy suspends new managed launches. Check
+`owned-processes.json` and the running processes before restarting.
+
+If your filesystem cannot lock the home, the proxy still launches managed children and
+tracks them in a separate `owned-processes-<digest>.json` file for each server. It skips
+automatic recovery of those processes. After a crash, check for leftover processes manually.
+
+To skip automatic cleanup, set `OPENCODEX_DISABLE_ORPHAN_CLEANUP=1` in the server environment
+before starting the proxy. Child tracking and normal shutdown stay active. Unset the variable
+and restart to resume cleanup.
+
+### After replacing a container or rolling back
+
+If you reuse a home in a new PID namespace, the new server cannot tell whether the old
+processes have exited. Restarting alone will not clear the launch block.
+
+1. Stop every server using that home and pause automatic restarts.
+2. On the original host or through its container manager, verify that every recorded owner
+   and child has exited. Confirm the remote SSH forwards have closed. Never stop a process
+   based only on a matching PID in the new container.
+3. Only after verifying every entry, move `owned-processes.json` to a private backup location
+   outside the home. Start one server and check the links. If you cannot verify an entry,
+   leave the file in place.
+
+Before rolling back to a version that uses per-link PID files, verify child exit and closed
+forwards **before starting the older version**. It cannot see tunnels in the new registry.
+
 ## Storage cleanup
 
 `storageCleanupPolicy` is disabled by default. When enabled, it runs on `startup`, `daily`, `weekly`,
@@ -912,7 +943,7 @@ These settings govern `/v1/messages`, `/v1/messages/count_tokens`, the `ocx clau
 | `claudeCode.classifierStage1?` | `string` | unset | Optional Stage-1 fast-screen target for Auto Mode security checks (tool-free security-monitor requests with `stop_sequences: ["</block>"]` and `max_tokens < 8192`). Accepts a qualified `provider/model` or `"native"` to pass Stage 1 straight through to Anthropic even when `modelMap` or `classifierModel` reroutes other models. |
 | `claudeCode.classifierEffort?` | `"none" \| "minimal" \| "low" \| "medium" \| "high" \| "xhigh" \| "max"` | unset | Optional thinking/reasoning effort override for Stage-2 / default classifier turns. `"none"` disables thinking; other levels set `output_config.effort`. Never inherited by Stage 1. |
 | `claudeCode.classifierStage1Effort?` | `"none" \| "minimal" \| "low" \| "medium" \| "high" \| "xhigh" \| "max"` | unset | Optional thinking/reasoning effort override for Stage-1 fast-screen classifier turns only. |
-| `claudeCode.desktopModelVisibility?` | `{ mode: "include" \| "exclude"; routes: string[] }` | unset | Which `provider/model` routes the Claude Desktop gateway list carries. `include` lists only `routes` (new models stay hidden); `exclude` lists all but `routes` (new models appear). Unset lists every available model. If the selection leaves no available models, the writer falls back to every available model, including normally hidden routes; update the selection to narrow it again. Affects only Claude Desktop's static and hybrid lists; set it from **Connect → Claude Desktop**. |
+| `claudeCode.desktopModelVisibility?` | `{ mode: "include" \| "exclude"; routes: string[] }` | unset | Which `provider/model` routes the Claude Desktop gateway list carries. `include` lists only `routes` (new models stay hidden); `exclude` lists all but `routes` (new models appear). Unset lists every available model. If the selection leaves no available models, the writer falls back to every available model, including normally hidden routes; update the selection to narrow it again. Affects only Claude Desktop's static and hybrid lists; set it from **Route → Claude Desktop**. |
 | `claudeCode.subagentEffort?` | `"low" \| "medium" \| "high" \| "xhigh" \| "max" \| "persistent"` | inherit | Effort written to generated `~/.claude/agents/ocx-*.md`; separate from Codex guidance and proxy caps. `persistent` selects Codex Persistent on routes that support it and the top standard effort elsewhere; it is written only to the proxy directive because Claude Code has no such level. Native Claude subagents using Anthropic passthrough retain the client’s thinking settings instead of this fallback. Restart through `ocx claude` to regenerate. |
 
 The compatibility policy applies to Claude Code, Desktop and other clients using translated
@@ -1520,4 +1551,4 @@ Disabling the header clock preserves client cancellation and any enclosing overa
 
 Optional `opencodeClientExport` controls the generated OpenCode provider's `headerTimeoutMs`, `chunkTimeoutMs`, and `timeoutMs` (positive milliseconds or `false` to disable). Unset values preserve OpenCode defaults; malformed fields are omitted. These provider-wide settings are emitted into V1 options and V2 settings. See [slow local models](/guides/opencode/#slow-local-models-prefill-timeouts).
 
-Optional, config-file-only `omoClientExport.api` selects the dialect of the managed Pi-based omo provider block: `openai-completions` (default) or `openai-responses`. Other values are ignored. Only omo reads it. After adding, changing or removing this key, restart the proxy (`ocx service restart` for a service install, or `ocx stop`, then `ocx start`), then refresh **Connect → omo** in the dashboard. Refresh uses the running proxy's config; it does not reload the file. See [integrations](/guides/integrations/).
+Optional, config-file-only `omoClientExport.api` selects the dialect of the managed Pi-based omo provider block: `openai-completions` (default) or `openai-responses`. Other values are ignored. Only omo reads it. After adding, changing or removing this key, restart the proxy (`ocx service restart` for a service install, or `ocx stop`, then `ocx start`), then refresh **Route → omo** in the dashboard. Refresh uses the running proxy's config; it does not reload the file. See [integrations](/guides/integrations/).

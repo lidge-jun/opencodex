@@ -1,3 +1,5 @@
+import { noteArrivedRejection } from "../codex/refresh-grant-state";
+import { providerCapabilityRefusal } from "./provider-capability-refusal";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { isolateCodexPoolClientMetadata, mergeCodexSelectedHeaders } from "../codex/forward-transport-headers";
 import { resolveProviderHeaders } from "../providers/provider-header-resolve";
@@ -39,7 +41,7 @@ import { isProviderApiKeyPaused, ProviderApiKeyPausedError } from "../providers/
 import { resolveCurrentProviderApiKeyTransport } from "../providers/api-key-selection";
 import { recordDistributedKeyFailure, selectProactiveApiKeyTransport } from "../providers/key-failover";
 import { requestPacingOverloadResponse } from "./responses/pacing-overload";
-import { getProviderRegistryEntry } from "../providers/registry";
+import { getProviderRegistryEntry, providerCapabilityError, ProviderCapabilityError } from "../providers/registry";
 import { readJsonRequestBody, resolveInboundBodyLimitBytes } from "./request-decompress";
 import { ForwardAdmissionCredentialError, validateForwardAdmissionCredential } from "./auth-cors";
 import type { DataPlaneAdmission } from "./auth-cors";
@@ -380,6 +382,8 @@ async function tryCcaImageGeneration(
   if (endpoint !== "generations") return undefined;
   const provider = config.providers?.["google-antigravity"];
   if (!provider || provider.disabled) return undefined;
+  const unsupported = providerCapabilityError("google-antigravity", provider);
+  if (unsupported) return providerCapabilityRefusal(unsupported);
 
   if (strictModel) {
     const requested = requestedImageSelector(body);
@@ -819,7 +823,12 @@ export async function handleImages(
   const strictModel = rawStrictHeader !== null;
   // The standalone bridge destination is selected by configuration before reading the body.
   // An explicit provider owns its route, including its own validation errors.
-  const xai = resolveStandaloneXaiImageBridgeTarget(config)?.provider;
+  let xai;
+  try { xai = resolveStandaloneXaiImageBridgeTarget(config)?.provider; }
+  catch (error) {
+    if (error instanceof ProviderCapabilityError) return providerCapabilityRefusal(error);
+    throw error;
+  }
   const configuredLimit = resolveInboundBodyLimitBytes(config.maxInboundBodyBytes);
   const fixedEditLimit = !!xai && endpoint === "edits" && configuredLimit >= XAI_EDIT_MAX_REQUEST_BYTES;
   const bodyLimit = fixedEditLimit ? XAI_EDIT_MAX_REQUEST_BYTES : configuredLimit;
@@ -842,6 +851,7 @@ export async function handleImages(
 
   if (xai) return handleXaiImageRelay(body, config, xai, logCtx, req.signal, endpoint, admission, strictModel);
   const candidates = selectImagesProvider(config);
+  if (candidates.unsupported && !candidates.forwardCandidates.length) return providerCapabilityRefusal(candidates.unsupported);
   if (candidates.error && (config.images?.provider !== undefined || !candidates.paused)) {
     return formatErrorResponse(candidates.paused ? 403 : 400, candidates.paused ? "permission_error" : "invalid_request_error", candidates.error);
   }
@@ -878,6 +888,7 @@ export async function handleImages(
   const canUseOpenAiForward = eligibleForwardCandidates.length > 0;
 
   if (!canUseOpenAiForward && !candidates.keyed) {
+    if (candidates.unsupported) return providerCapabilityRefusal(candidates.unsupported);
     const ccaResponse = await tryCcaImageGeneration(body, config, logCtx, req.signal, endpoint, admission, strictModel);
     if (ccaResponse) return ccaResponse;
     if (forwardScopeDenial) return forwardScopeDenial;
@@ -966,6 +977,7 @@ export async function handleImages(
     // The ChatGPT codex backend takes bare paths (matches the adapter's `${baseUrl}/responses`).
     url = `${provider.baseUrl}/images/${endpoint}`;
   } else if (forwardAuthError) {
+    if (candidates.unsupported) return providerCapabilityRefusal(candidates.unsupported);
     // Before surfacing the OpenAI auth failure, try CCA — the user may have a
     // valid Google Antigravity login even though their OpenAI pool is broken.
     const ccaResponse = await tryCcaImageGeneration(body, config, logCtx, req.signal, endpoint, admission, strictModel);
@@ -1044,6 +1056,7 @@ export async function handleImages(
     // Keyed providers tolerate baseUrl with or without /v1 (mirrors openai-responses.ts).
     url = `${provider.baseUrl.replace(/\/v1\/?$/, "")}/v1/images/${endpoint}`;
   } else {
+    if (candidates.unsupported) return providerCapabilityRefusal(candidates.unsupported);
     // No usable OpenAI credential — try CCA before giving up.
     const ccaResponse = await tryCcaImageGeneration(body, config, logCtx, req.signal, endpoint, admission, strictModel);
     if (ccaResponse) return ccaResponse;
@@ -1086,6 +1099,7 @@ export async function handleImages(
     if ((upstreamResponse.status === 401 || upstreamResponse.status === 429) && !isNonReplayableResponse(upstreamResponse)) {
       recordKeyFailure(upstreamResponse.status, upstreamResponse.headers.get("retry-after"));
     }
+    noteArrivedRejection(forward?.authContext, upstreamResponse.status);
     const observed = await readImageResponseBytes(upstreamResponse, {
       maxBytes: IMAGES_RESPONSE_MAX_BYTES,
       signal: linkedSignal.signal,

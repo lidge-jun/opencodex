@@ -216,7 +216,7 @@ export const CAPABILITIES: readonly Capability[] = [
   },
   {
     command: ["status"],
-    summary: "Proxy status, injection state, and version skew between this CLI and the running proxy.",
+    summary: "Proxy status, engine selection and blockers, injection state, and version skew between this CLI and the running proxy.",
     // No management route: `collectStatus` identity-probes `/healthz` through
     // `findLiveProxy` and reads local config. Declaring `GET /api/status` here was wrong
     // -- that route does not exist, and the registry cross-check caught it.
@@ -224,15 +224,12 @@ export const CAPABILITIES: readonly Capability[] = [
     flags: [{ name: "--json", value: "boolean", summary: "Emit the status envelope as JSON." }],
     mutates: false,
     json: "envelope",
-    details: ["Reads /healthz plus local config; drives no management API route.", "--json includes install: {method: bun|npm|pnpm|mise|source|standalone|unknown, evidence: {basis, mise?, error?}} from the updater's install detector."],
+    details: ["Reads /healthz plus local config; drives no management API route.", "--json reports the local engineSelection (requested, engine, blockers) separately from the running proxy.engine.", "--json includes install: {method: bun|npm|pnpm|mise|source|standalone|unknown, evidence: {basis, mise?, error?}} from the updater's install detector."],
   },
   {
     command: ["resolve"],
     summary: "One JSON document naming the config home, the effective port, and the identity-checked proxy liveness verdict.",
-    // No management route, same split as status: discovery is the identity-checked
-    // /healthz probe inside findLiveProxy plus local config and the home from
-    // src/config/paths.ts.
-    routes: [],
+    routes: [{ method: "GET", path: "/api/system/capabilities" }],
     flags: [{ name: "--json", value: "boolean", summary: "Emit the resolve document as JSON (the shell contract)." }],
     mutates: false,
     json: "envelope",

@@ -1,0 +1,154 @@
+{
+  "v": 1,
+  "id": "responses.r01_gated_stream",
+  "summary": "Gated stream",
+  "origin": {
+    "kind": "ported-test",
+    "refs": [
+      "ec8bdaf993:R01"
+    ],
+    "behaviours": [
+      "gated_stream"
+    ]
+  },
+  "covers": {
+    "endpoint": "/v1/responses",
+    "client": "http",
+    "adapter": "openai-responses",
+    "scenario": "R01",
+    "phase": "M1"
+  },
+  "home": {
+    "config": {
+      "file": "cases/responses/homes/default.json"
+    },
+    "files": {}
+  },
+  "time": {
+    "mode": "real",
+    "timeZone": "UTC"
+  },
+  "upstreams": {
+    "p1": {
+      "origin": "http://loopback.invalid",
+      "script": [
+        {
+          "match": {
+            "method": "POST",
+            "path": "/p1/v1/responses"
+          },
+          "times": 1,
+          "reply": {
+            "status": 200,
+            "headers": [
+              [
+                "content-type",
+                "text/event-stream; charset=utf-8"
+              ],
+              [
+                "cache-control",
+                "no-cache, no-transform"
+              ],
+              [
+                "connection",
+                "keep-alive"
+              ]
+            ],
+            "body": [
+              {
+                "file": "cases/responses/responses.r01_gated_stream/bodies/turn.sse",
+                "until": "event:first-text-delta"
+              },
+              {
+                "gate": "r01_completion"
+              },
+              {
+                "file": "cases/responses/responses.r01_gated_stream/bodies/turn.sse",
+                "from": "event:first-text-delta"
+              }
+            ],
+            "end": "complete"
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "do": "http",
+      "id": "t1",
+      "request": {
+        "method": "POST",
+        "path": "/v1/responses",
+        "auth": "none",
+        "body": {
+          "json": {
+            "model": "p1/m1",
+            "stream": true,
+            "input": [
+              {
+                "role": "user",
+                "content": "r01-gated-stream"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "do": "await",
+      "event": "client.delta",
+      "of": "t1",
+      "text": "first"
+    },
+    {
+      "do": "release",
+      "gate": "r01_completion"
+    },
+    {
+      "do": "await",
+      "event": "client.closed",
+      "of": "t1"
+    }
+  ],
+  "expect": {
+    "dispatches": [
+      {
+        "id": "d1",
+        "upstream": "p1"
+      }
+    ],
+    "client": {
+      "t1": {
+        "status": 200,
+        "terminal": "response.completed",
+        "terminalCount": 1,
+        "text": "first second"
+      }
+    },
+    "happensBefore": [
+      [
+        "t1.delta:first",
+        "gate:r01_completion"
+      ],
+      [
+        "gate:r01_completion",
+        "t1.closed"
+      ]
+    ],
+    "state": [],
+    "after": {
+      "activeTurns": 0,
+      "openUpstreamSockets": 0,
+      "engineChildren": 0,
+      "stopSignal": "SIGTERM"
+    }
+  },
+  "targets": {
+    "ts": "supported",
+    "rust": "supported"
+  },
+  "supersedes": [
+    "R01"
+  ]
+}

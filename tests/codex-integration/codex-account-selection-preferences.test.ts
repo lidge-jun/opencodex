@@ -99,7 +99,7 @@ function saveTestCredential(id: string): void {
   saveCodexAccountCredential(id, {
     accessToken: `access-${id}`,
     refreshToken: `refresh-${id}`,
-    expiresAt: Date.now() + 5 * 60_000,
+    expiresAt: Date.now() + 60 * 60_000,
     chatgptAccountId: `acct-${id}`,
   });
 }
@@ -835,7 +835,7 @@ describe("automatic pool all-account refusal acceptance", () => {
       }
       if (recovery === "credential") saveCodexAccountCredential("a", {
         accessToken: "access-a-replaced", refreshToken: "refresh-a-replaced",
-        expiresAt: Date.now() + 300_000, chatgptAccountId: "acct-a-replaced",
+        expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "acct-a-replaced",
       });
       if (recovery === "success") clearCodexModelDenialEvidence("a", model, readCodexAccountRecord("a")!.generation);
       recovered = ["grant", "credential", "success"].includes(recovery);

@@ -4,6 +4,8 @@ import { shellV2Copy } from "./shell-v2-copy";
 import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { replyLabelCopy } from "./reply-label-copy";
+import { logsHistoryCopy } from "./logs-history-copy";
+import { remoteLinkParityCopy } from "./remote-link-parity-copy";
 import { clientDeliveryCopy } from "./client-delivery-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { remoteLinkChildQuotaCopy } from "./remote-link-child-quota-copy";
@@ -171,6 +173,8 @@ export const fr: Record<TKey, string> = {
   ...codexCliUpdateCopy("fr"),
   ...remoteLinkDiagnosticsCopy("fr"),
   ...replyLabelCopy("fr"),
+  ...logsHistoryCopy("fr"),
+  ...remoteLinkParityCopy("fr"),
   ...clientDeliveryCopy("fr"),
   ...remoteLinkChildCopy("fr"),
   ...remoteLinkChildQuotaCopy("fr"),
@@ -476,7 +480,6 @@ export const fr: Record<TKey, string> = {
   "app.logoAria": "Logo opencodex",
   "app.claudeOn": "Claude ACTIVÉ",
   "app.claudeOff": "Claude DÉSACTIVÉ",
-  "theme.label": "Thème",
   "theme.light": "Clair",
   "theme.dark": "Sombre",
   "theme.system": "Système",
@@ -666,6 +669,12 @@ export const fr: Record<TKey, string> = {
   "dash.status": "État",
   "dash.online": "En ligne",
   "dash.offline": "Hors ligne",
+  "dash.engine.running": "Moteur actif",
+  "dash.engine.requested": "Moteur demandé",
+  "dash.engine.rust": "Rust est indisponible dans cette version.",
+  "dash.engine.unknown": "Cette version ne reconnaît pas le moteur demandé.",
+  "dash.engine.lock": "OpenCodex ne peut pas verrouiller ce répertoire personnel. Le changement de moteur est bloqué.",
+  "dash.engine.unavailable": "Sélection du moteur indisponible. Vérifiez config.json.",
   "dash.version": "Version",
   "dash.uptime": "Durée de fonctionnement",
   "dash.providers": "Fournisseurs",
@@ -1358,7 +1367,6 @@ export const fr: Record<TKey, string> = {
   "logs.autoRefresh": "Actualisation automatique",
   "logs.noRequests": "Aucune requête pour le moment.",
   "logs.loadError": "Impossible de charger les journaux des requêtes.",
-  "logs.filter.surface.label": "Interface",
   "logs.filter.model.all": "Tous les modèles",
   "logs.filter.provider.label": "Fournisseur",
   "logs.filter.provider.all": "Tous les fournisseurs",
@@ -1412,8 +1420,6 @@ export const fr: Record<TKey, string> = {
   "logs.cost.lowerBound": "≥{amount}",
   "logs.cost.unavailable": "indisponible",
   "logs.detail.conversation": "Conversation",
-  "logs.badge.claude": "Claude",
-  "logs.badge.grok": "Grok",
   "logs.col.time": "Heure",
   "logs.col.request": "Requête",
   "logs.col.model": "Modèle",
@@ -1795,7 +1801,6 @@ export const fr: Record<TKey, string> = {
   "usage.companion.modelsShowAll": "Tout afficher",
   "usage.companion.hideProviders": "Masquer les fournisseurs",
   "usage.workspace.report": "Rapport d’utilisation",
-  "usage.workspace.sections": "Sections d’utilisation",
   "usage.coverage.measured": "Mesurée",
   "usage.coverage.reported": "Communiquée par le fournisseur",
   "usage.coverage.estimated": "Estimée",
@@ -1807,8 +1812,6 @@ export const fr: Record<TKey, string> = {
   "usage.col.inputTokens": "Jetons d’entrée",
   "usage.col.outputTokens": "Jetons de sortie",
   "usage.col.tokPerSec": "Sortie tok/s",
-  "usage.col.cacheHits": "Lectures du cache",
-  "usage.col.cacheWrites": "Écritures dans le cache",
   "usage.col.cacheHitRate": "Taux de succès du cache",
   "usage.throughput.title": "Débit de sortie de bout en bout : somme des jetons de sortie divisée par la somme des durées horloge sur {samples} tentative(s) mesurée(s). Il inclut l'attente avant décodage, donc il reste sous la vitesse de décodage stable ; les requêtes sans jetons mesurés ou sans durée mesurée sont exclues.",
   "usage.throughput.unmeasured": "Aucune requête de cette ligne n'a rapporté à la fois des jetons de sortie et une durée ; aucun débit à moyenner.",
@@ -2124,7 +2127,7 @@ export const fr: Record<TKey, string> = {
   "pws.noMatchFilters": "Aucun fournisseur ne correspond aux filtres.",
   "pws.noProvidersConfigured": "Aucun fournisseur configuré.",
   "pws.workspaceMainAria": "Détails du fournisseur",
-  "pws.detailComingSoon": "La vue détaillée sera bientôt disponible — utilisez la vue classique pour gérer ce fournisseur.",
+  "pws.detailComingSoon": "Les détails du fournisseur seront bientôt disponibles.",
   "pws.selectPrompt": "Sélectionnez un fournisseur dans la liste.",
   "pws.connectFirst": "Connecter votre premier fournisseur",
   "pws.empty.browseFree": "Parcourir les fournisseurs gratuits",
@@ -2687,7 +2690,6 @@ export const fr: Record<TKey, string> = {
   "nav.expandSidebar": "Déplier la barre latérale",
   "pws.refreshAllQuotas": "Actualiser tous les quotas",
   "pws.quotaRefreshDone": "Vérification des quotas terminée",
-  "integrations.subtitle": "Connectez des clients à opencodex, gérez les identifiants et restaurez la configuration des clients.",
   "integrations.tabsLabel": "Surfaces d’intégration",
   "integrations.tab.overview": "Vue d’ensemble",
   "integrations.tab.keys": "Clés API",

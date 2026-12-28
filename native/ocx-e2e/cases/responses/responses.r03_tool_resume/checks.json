@@ -1,0 +1,35 @@
+{
+  "turns": [
+    {
+      "tuple": {
+        "type": "response.completed",
+        "responseStatus": "completed",
+        "errorCode": null,
+        "incompleteReason": null
+      },
+      "responseId": "resp_r03_1",
+      "tool": {
+        "callId": "call_r03_1",
+        "name": "probe",
+        "arguments": "{\"q\":\"ok\"}",
+        "deltaArguments": "{\"q\":\"ok\"}"
+      },
+      "forwardTool": true
+    },
+    {
+      "tuple": {
+        "type": "response.completed",
+        "responseStatus": "completed",
+        "errorCode": null,
+        "incompleteReason": null
+      },
+      "responseId": "resp_r03_2",
+      "usage": {
+        "input_tokens": 25,
+        "output_tokens": 6,
+        "total_tokens": 31
+      },
+      "forwardInput": true
+    }
+  ]
+}

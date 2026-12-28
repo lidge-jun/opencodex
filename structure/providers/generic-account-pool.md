@@ -31,6 +31,35 @@ are excluded. `tests/oauth/generic-session-affinity.test.ts` and
 
 `src/types/provider.ts` declares the optional `sessionAffinity` mode; omission keeps existing behavior. The OAuth provider table lives in `src/oauth/provider-table.ts` and remains exported from `src/oauth/index.ts`.
 
+## Credential storage
+
+Under the auth lock, `src/oauth/store.ts` normalizes only usable accounts for routing.
+`src/oauth/store-fields.ts` keeps unknown provider entries, account-set fields, unreadable rows
+and per-account and token extensions for the write. The stable account ID binds extensions to
+their owner across refresh and selection. This includes unknown keys within provider token
+metadata and per-model fields on a validated Microsoft 365 roster, matched by account and
+model ID. Removing a row retains the relative order of readable and unreadable survivors.
+Pause evidence and credential proof extensions remain bound to their own revisions.
+Legacy flat extensions move into the credential.
+Validation still owns known fields, including rejected request prompts and headers.
+Logout drops the account and its extensions and scrubs its provider from the downgrade backup.
+If the selected row is unreadable, a fallback used by this reader leaves the stored choice and
+its revisions intact on unrelated writes. Selection changes and routing policy revisions, including
+a pause that promotes another account, publish their own choice and revision. Removing a row
+advances the revision even when every remaining row is unreadable. A surviving opaque
+selection keeps its account ID and moves its selection markers to the new revision.
+Unreadable siblings survive the last usable account's logout. Deleting the entire provider slot
+removes its whole section.
+
+Both this store and the [Codex pool](codex-pool-token-lifecycle.md) read the original bytes
+through `src/local-credentials/store-document.ts`. The [state format guard](../state-formats.md#stores-in-a-newer-format)
+checks the root version and minimum reader before recovery. A newer format stays untouched
+even on explicit login. Reads create no backup. Writers refuse I/O
+errors, unsupported JSON roots and changes to the bytes before atomic replacement. Only an
+explicit login can replace undecodable or syntactically broken JSON. It first saves the exact
+bytes in a private, exclusive `.invalid-*` file and registers the path in an owned home.
+Backup or registration failure stops replacement. See `tests/oauth/oauth-store-preservation.test.ts`.
+
 ## Refresh token safety
 
 Providers may retire a refresh token as soon as they answer a refresh. A lost answer must not
@@ -80,6 +109,16 @@ Antigravity sibling discovery passes its root/cache authority through `src/oauth
 generic refresh dispatch. `src/oauth/refresh-intent.ts` owns refresh intent and file-lock operations; `src/oauth/store.ts` preserves their public exports. `src/oauth/refresh-lock.ts` owns locked refresh execution, re-exported by the OAuth runtime. After the account lock is acquired and newer credentials are adopted,
 stale discovery stops before the token request without marking the account for reauthentication.
 A rotation already dispatched still persists its result under the existing credential CAS.
+
+For generic, xAI and Anthropic refreshes, `src/oauth/refresh-commit.ts` keeps the account lock
+and the bounded refresh slot when the [home fence](../home-lease.md#taking-over-and-the-writer-epoch)
+refuses a rotated credential. Callers see the refusal. The owner renews its lock and retries only
+the store mutation with backoff outside the store queue. A queue refusal or a timeout acquiring
+`auth.store.lock` during this retry leaves the successor pending. It rechecks the home, epoch, account
+login, credential generation, lock ownership and any Anthropic attempt before publication.
+A replacement wins. The pending credential exists only in memory, so process exit before repair
+can require a new login.
+
 An independent consumer sharing a discovery-cancelled flight releases its waiter permit before
 one new resolution attempt. Callers carrying discovery authority keep the cancellation; unknown
 stale outcomes, including post-dispatch uncertainty, never receive this automatic retry.

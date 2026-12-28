@@ -1,13 +1,19 @@
+import { engineRefusal, localEngineSelection, type EngineSelection } from "../runtime/engine-selection";
 import { readFileSync, writeFileSync } from "node:fs";
 import { clearCodexAccountPin } from "../codex/account-priority";
 import { providerConfigSeed } from "../providers/derive";
 import { getProviderRegistryEntry } from "../providers/registry";
 import { markReasoningConfigWrite } from "../providers/user-reasoning-ladders";
-import { getConfigPath, mutatePersistedConfig, readConfigDiagnostics, sanitizeModelCostsForDisplay, saveConfig, validateConfigCandidate, withConfigMutationLockSync } from "../config";
+import { deleteConfigTopLevelKey, getConfigPath, loadConfig, mutatePersistedConfig, readConfigDiagnostics, sanitizeModelCostsForDisplay, saveConfig, validateConfigCandidate, withConfigMutationLockSync } from "../config";
 import { sanitizeModelPriceReferencesForDisplay } from "../config/schema/leaf-validators";
 import { MALFORMED_CODEX_AUTH_METHOD_WARNING } from "../config/load-degrade";
 import { resolveMultiAgentModeByModel } from "../config/multi-agent-surface";
 import { readClientConnectionState } from "../client/state";
+import { ConfigNewerVersionError } from "../config/newer-version";
+import { readQuietly, readRawConfigJson } from "../config/persist-unlocked";
+import { assertReadableConfigEdits, configBlocksWithUnknownFields, knownConfigBlock } from "../config/unknown-config-fields";
+import { ConfigUnreadableBlockError } from "../config/unknown-fields";
+import { withUnreadableEgressRestored } from "../lib/provider-egress";
 import { getConfigDir, withConfigDirHardeningSettled } from "../config/paths";
 import { readCliConfigForMutation } from "./config-mutation";
 import { VISION_REASONING_EFFORTS, isVisionReasoningEffort } from "../reasoning-effort";
@@ -133,6 +139,8 @@ function redact(value: unknown, key = ""): unknown {
   if (key === "priorCatalog" && typeof value === "string") {
     return value ? `<omitted: ${Buffer.byteLength(value)} bytes>` : value;
   }
+  // A pool account's route with a field this build does not know. Which parts of it are secret is unknown too.
+  if (key === "unreadable") return "<omitted: this OpenCodex does not know every field of this route>";
   // modelCosts rows are keyed by model id; a pasted API key in a key position
   // must not be echoed back by config show/get (values are already redacted).
   if (key === "modelCosts") return sanitizeModelCostsForDisplay(value);
@@ -223,6 +231,15 @@ function visionReasoningError(value: unknown): string | null {
   return `schema_invalid: visionSidecar.reasoning: must be one of ${VISION_REASONING_EFFORTS.join(", ")}`;
 }
 
+/**
+ * An export holds a pool account's route as the file has it. One with a field this build does not know is
+ * read as config.json itself is: the account sends nothing, and the route is written back unchanged.
+ */
+function withAccountRoutesAsLoaded(input: unknown): unknown {
+  if (!input || typeof input !== "object" || Array.isArray(input) || !Object.hasOwn(input, "codexAccounts")) return input;
+  return { ...input, codexAccounts: knownConfigBlock(input as Record<string, unknown>, "codexAccounts") };
+}
+
 function validateCandidate(value: unknown): ReturnType<typeof validateConfigCandidate> {
   const error = visionReasoningError(value);
   return error ? { ok: false, error } : validateConfigCandidate(value);
@@ -258,18 +275,74 @@ function requireDedicatedPlaintextTransition(current: OcxConfig, candidate: OcxC
   }
 }
 
+/**
+ * A block with a field this build does not know that reads as unset although it is in the file. The
+ * client link is left to `ocx disconnect`, because it only goes together with the runtime role.
+ */
+function isUnreadableConfigBlock(config: OcxConfig, block: string): boolean {
+  return block !== "client" && config[block as keyof OcxConfig] === undefined
+    && configBlocksWithUnknownFields(readRawConfigJson() ?? {}).includes(block);
+}
+
+/** Whether the file itself holds a value there, whatever this build reads. */
+function storedInFile(path: string): boolean {
+  let value: unknown = readRawConfigJson();
+  for (const segment of pathSegments(path)) {
+    if (!value || typeof value !== "object" || !Object.hasOwn(value, segment)) return false;
+    value = (value as Record<string, unknown>)[segment];
+  }
+  return true;
+}
+
+/**
+ * Refuse to unset something inside a nested block this build cannot read. It reads as unset already, so
+ * the save would keep the file's block while the command reports success.
+ */
+function assertRemovable(config: OcxConfig, path: string): void {
+  const raw = readRawConfigJson() ?? {};
+  if (!storedInFile(path)) return;
+  const [stored, probe] = [structuredClone(raw), structuredClone(config) as unknown as Record<string, unknown>];
+  // Writing the file's own value there is an edit of the block, which is refused with its name.
+  let [target, source] = [probe, stored];
+  for (const segment of pathSegments(path)) {
+    if (!target[segment] || typeof target[segment] !== "object") { target[segment] = source[segment]; break; }
+    [target, source] = [target[segment] as Record<string, unknown>, source[segment] as Record<string, unknown>];
+  }
+  assertReadableConfigEdits(raw, probe, readQuietly);
+}
+
+/** The saved config for display or export. A later build's file has no reading here, only a reason. */
+function readReadableConfigDiagnostics(options: { passive?: boolean } = {}): ReturnType<typeof readConfigDiagnostics> {
+  const diagnostics = readConfigDiagnostics(options);
+  if (diagnostics.newerVersion) throw new ConfigNewerVersionError(diagnostics.newerVersion, getConfigPath());
+  return diagnostics;
+}
+
 export async function handleConfigCommand(argv: string[]): Promise<number> {
   let outcome = 0;
   const status = await runCliAction(async () => {
     const args = [...argv];
     const wantsJson = takeFlag(args, "--json");
     const source = takeFlag(args, "--source");
+    function refuseEngineChange(requested: unknown, intent: "switch" | "restore"): boolean {
+      if (typeof requested !== "string") throw new CliUsageError("engine must be a string");
+      const selection = localEngineSelection(requested);
+      // Import restores a preference without starting it. A home lock veto still applies.
+      if (intent === "restore" && selection.blockers.every(blocker => blocker.kind === "version")) return false;
+      const refusal = engineRefusal(selection);
+      if (!refusal) return false;
+      printData(refusal, wantsJson, [refusal.error, ...refusal.engineSelection.blockers.map(
+        ({ kind, id, message }) => `${kind}/${id}: ${message}`,
+      )]);
+      outcome = 5;
+      return true;
+    }
     if (args.includes("--json") || args.includes("--source")) throw new CliUsageError("config flags may only be specified once", USAGE);
     const action = (args.shift() ?? "show").toLowerCase();
     if (source && action !== "show") throw new CliUsageError("--source is only supported for config show", USAGE);
     if (action === "show") {
       rejectArgs(args, USAGE);
-      const diagnostics = readConfigDiagnostics();
+      const diagnostics = readReadableConfigDiagnostics();
       if (diagnostics.source === "fallback" || diagnostics.error) {
         console.error(`Warning: Config at ${getConfigPath()} is invalid or unreadable; defaults are being shown for invalid settings. Run: ocx config validate. Inspect: ocx config show --source.`);
         if (!source) outcome = 1;
@@ -290,12 +363,15 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       if (!path) throw new CliUsageError("config path is required", USAGE);
       rejectArgs(args, USAGE);
       await (await import("./link-child")).printLinkChildLocalNotice("The values");
-      const diagnostics = readConfigDiagnostics();
+      const diagnostics = readReadableConfigDiagnostics();
       if (diagnostics.source === "fallback" || diagnostics.error) {
         console.error(`Warning: Config at ${getConfigPath()} is invalid or unreadable; defaults are being shown for invalid settings. Run: ocx config validate. Inspect: ocx config show --source.`);
         outcome = 1;
       }
-      const value = redact(getPath(diagnostics.config, path), pathSegments(path).at(-1));
+      const segments = pathSegments(path);
+      const hidden = segments[0] === "codexAccounts" ? segments.indexOf("unreadable") : -1;
+      const value = hidden < 0 ? redact(getPath(diagnostics.config, path), segments.at(-1))
+        : redact(getPath(diagnostics.config, segments.slice(0, hidden + 1).join(".")), "unreadable");
       if (wantsJson || typeof value === "object") console.log(JSON.stringify(value, null, 2));
       else console.log(String(value));
       return;
@@ -306,10 +382,16 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       const raw = action === "set" ? args.shift() : undefined;
       if (!path || (action === "set" && raw === undefined)) throw new CliUsageError(action === "unset" ? "config path is required" : "config path and value are required", USAGE);
       rejectArgs(args, USAGE);
-      if (pathSegments(path)[0] === "telemetry") {
+      const [block, ...rest] = pathSegments(path);
+      const blocksEngineEdit = () => block === "engine" && !rest.length
+        && refuseEngineChange(raw === undefined ? "ts" : parseValue(raw), "switch");
+      if (blocksEngineEdit()) return;
+      if (block === "telemetry") {
         throw new CliUsageError("telemetry cannot be modified via ocx config; use `ocx telemetry enable` or `ocx telemetry disable`", USAGE);
       }
-      if (pathSegments(path)[0] === "agyDelegation") {
+      // A block this build cannot read is off for every agy-task command, so only its removal is left.
+      if (pathSegments(path)[0] === "agyDelegation"
+        && !(action === "unset" && pathSegments(path).length === 1 && isUnreadableConfigBlock(loadConfig(), "agyDelegation"))) {
         throw new CliUsageError("agyDelegation cannot be modified via ocx config; use `ocx agy-task enable`, `ocx agy-task disable`, or `ocx agy-task config`", USAGE);
       }
       // #1835/#1838: the read used to happen OUTSIDE the mutation lock, so a concurrent
@@ -317,10 +399,28 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       // `mutatePersistedConfig` reruns this callback against the latest validated disk
       // state, so the operation is applied to what is actually there at commit time.
       let savedValue: unknown = null;
-      const outcome = await withConfigDirHardeningSettled(getConfigDir(), () => mutatePersistedConfig(fresh => {
+      const { salvaged } = readReadableConfigDiagnostics({ passive: true });
+      // An unreadable combo beside it makes the file invalid for a mutation, but not for this removal.
+      const removesBlock = action === "unset" && rest.length === 0 && salvaged !== undefined && isUnreadableConfigBlock(loadConfig(), block!);
+      const mutation = await withConfigDirHardeningSettled(getConfigDir(), () => removesBlock ? withConfigMutationLockSync(() => {
+        const current = loadConfig();
+        if (!isUnreadableConfigBlock(current, block!)) return { status: "unavailable" as const, reason: "conflict" as const };
+        deleteConfigTopLevelKey(current, block as keyof OcxConfig);
+        saveConfig(current);
+        return { status: "committed" as const, value: undefined };
+      }) : mutatePersistedConfig(fresh => {
+        // Taking the CLI writer lease can be the first observation of unsupported locks.
+        if (blocksEngineEdit()) return { changed: false, value: undefined };
         // Snapshot BEFORE mutating: comparing after the write compares a value with
         // itself and would report every no-op as a change, bumping the generation.
         const before = JSON.stringify(fresh);
+        // A block with a field this build does not know reads as unset, but it is in the file.
+        if (isUnreadableConfigBlock(fresh, block!)) {
+          if (action !== "unset" || rest.length > 0) throw new ConfigUnreadableBlockError([block!], block!);
+          deleteConfigTopLevelKey(fresh, block as keyof OcxConfig);
+          return { changed: true, value: undefined };
+        }
+        if (action === "unset") assertRemovable(fresh, path);
         const candidate = structuredClone(fresh) as unknown as Record<string, unknown>;
         setPath(candidate, path, raw === undefined ? undefined : parseValue(raw), action === "unset");
         markReasoningConfigWrite(candidate, pathSegments(path), action === "unset", fresh.providers, name => {
@@ -346,17 +446,23 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
           }
         }
         Object.assign(fresh, config);
-        return { changed: JSON.stringify(fresh) !== before, value: undefined };
+        if (block === "engine" && action === "unset") deleteConfigTopLevelKey(fresh, "engine");
+        // A malformed value reads as unset, so the reading alone does not show that it goes away.
+        return { changed: JSON.stringify(fresh) !== before || (action === "unset" && storedInFile(path)), value: undefined };
       }));
-      if (outcome.status === "unavailable") {
-        throw new CliUsageError(outcome.reason === "conflict"
+      if (outcome) return;
+      if (mutation.status === "unavailable") {
+        throw new CliUsageError(mutation.reason === "conflict"
           ? "config changed while applying this update; retry"
-          : `config is ${outcome.reason}`);
+          : `config is ${mutation.reason}`);
+      }
+      if (action === "unset" && rest.length > 0 && storedInFile(path)) {
+        throw new Error(`${path} is still in config.json, because this OpenCodex cannot read all of it. Remove it from the file.`);
       }
       printData({ ok: true, path, value: redact(savedValue, pathSegments(path).at(-1)) }, wantsJson,
         [
           `${action === "unset" ? "Unset" : "Set"} ${path}.`,
-          ...(outcome.status === "committed" ? startupOnlyConfigNotes(path) : []),
+          ...(mutation.status === "committed" ? startupOnlyConfigNotes(path) : []),
         ]);
       return;
     }
@@ -366,7 +472,7 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       const diagnostics = path ? undefined : readConfigDiagnostics();
       const result = diagnostics?.error
         ? { ok: false as const, error: diagnostics.error }
-        : validateCandidate(path ? loadInput(path) : diagnostics?.config);
+        : validateCandidate(path ? withAccountRoutesAsLoaded(loadInput(path)) : diagnostics?.config);
       // General diagnostics can include file contents. Validate emits only the fixed policy warning.
       const warnings = diagnostics?.warnings?.includes(MALFORMED_CODEX_AUTH_METHOD_WARNING)
         ? [MALFORMED_CODEX_AUTH_METHOD_WARNING] : [];
@@ -384,7 +490,7 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       const path = args.shift();
       if (!path) throw new CliUsageError("export path is required", USAGE);
       rejectArgs(args, USAGE);
-      const content = `${JSON.stringify(readConfigDiagnostics().config, null, 2)}\n`;
+      const content = `${JSON.stringify(withUnreadableEgressRestored(readReadableConfigDiagnostics().config), null, 2)}\n`;
       if (path === "-") process.stdout.write(content);
       else {
         writeFileSync(path, content, { encoding: "utf8", mode: 0o600 });
@@ -399,6 +505,7 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       if (!path) throw new CliUsageError("import path is required", USAGE);
       if (!yes) throw new CliUsageError("import requires --yes", USAGE);
       rejectArgs(args, USAGE);
+      let restored: EngineSelection | undefined;
       await withConfigDirHardeningSettled(getConfigDir(), () => {
         // Reject invalid authority before lock preparation creates coordination files.
         const current = readCliConfigForMutation();
@@ -411,11 +518,14 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
           delete (rawInput as Record<string, unknown>).agyDelegation;
           console.warn("Note: ignored agyDelegation block during config import; use `ocx agy-task` to manage Antigravity task delegation consent.");
         }
-        const imported = validate(rawInput);
+        const imported = validate(withAccountRoutesAsLoaded(rawInput));
+        if (imported.engine !== undefined && refuseEngineChange(imported.engine, "restore")) return;
+        const importedKeys = new Set(Object.keys(imported));
         // Do not hold the shared lock while reading stdin. Recheck the live mode and
         // the active client connection, then save in the same synchronous transaction;
         // saveConfig reuses this transaction.
         withConfigMutationLockSync(() => {
+          if (imported.engine !== undefined && refuseEngineChange(imported.engine, "restore")) return;
           const client = readClientConnectionState();
           if (client.kind === "connected" && (imported.runtimeRole !== "client"
             || JSON.stringify(imported.client) !== JSON.stringify(client.value))) {
@@ -434,10 +544,19 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
             delete imported.agyDelegation;
           }
           requireDedicatedPlaintextTransition(inLockCurrent, imported);
-          saveConfig(imported);
+          saveConfig(imported, { replaceEngine: importedKeys.has("engine") });
+          if (imported.engine !== undefined) restored = localEngineSelection(imported.engine);
+          const kept = configBlocksWithUnknownFields(readRawConfigJson() ?? {}).filter(key => !importedKeys.has(key));
+          if (kept.length > 0) {
+            console.warn(`Note: kept ${kept.join(", ")} from the previous config, because this OpenCodex does not know every field in it. Remove a block with: ocx config unset <name>`);
+          }
         });
       });
-      printData({ ok: true, source: path }, wantsJson, [`Imported config from ${path}. Restart or run ocx sync if needed.`]);
+      if (outcome) return;
+      printData({ ok: true, source: path, engineSelection: restored }, wantsJson, [
+        `Imported config from ${path}. Restart or run ocx sync if needed.`,
+        ...(restored?.blockers ?? []).map(({ kind, id, message }) => `${kind}/${id}: ${message}`),
+      ]);
       return;
     }
     throw new CliUsageError(`unknown config command ${action}`, USAGE);

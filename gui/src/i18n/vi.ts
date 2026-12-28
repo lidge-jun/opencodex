@@ -4,6 +4,8 @@ import { shellV2Copy } from "./shell-v2-copy";
 import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { replyLabelCopy } from "./reply-label-copy";
+import { logsHistoryCopy } from "./logs-history-copy";
+import { remoteLinkParityCopy } from "./remote-link-parity-copy";
 import { clientDeliveryCopy } from "./client-delivery-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { remoteLinkChildQuotaCopy } from "./remote-link-child-quota-copy";
@@ -173,6 +175,8 @@ export const vi: Record<TKey, string> = {
   ...codexCliUpdateCopy("vi"),
   ...remoteLinkDiagnosticsCopy("vi"),
   ...replyLabelCopy("vi"),
+  ...logsHistoryCopy("vi"),
+  ...remoteLinkParityCopy("vi"),
   ...clientDeliveryCopy("vi"),
   ...remoteLinkChildCopy("vi"),
   ...remoteLinkChildQuotaCopy("vi"),
@@ -459,7 +463,6 @@ export const vi: Record<TKey, string> = {
   "app.logoAria": "logo opencodex",
   "app.claudeOn": "Claude BẬT",
   "app.claudeOff": "Claude TẮT",
-  "theme.label": "Giao diện",
   "theme.light": "Sáng",
   "theme.dark": "Tối",
   "theme.system": "Hệ thống",
@@ -649,6 +652,12 @@ export const vi: Record<TKey, string> = {
   "dash.status": "Trạng thái",
   "dash.online": "Trực tuyến",
   "dash.offline": "Ngoại tuyến",
+  "dash.engine.running": "Bộ máy đang chạy",
+  "dash.engine.requested": "Bộ máy được yêu cầu",
+  "dash.engine.rust": "Phiên bản này chưa hỗ trợ Rust.",
+  "dash.engine.unknown": "Phiên bản này không nhận dạng được bộ máy được yêu cầu.",
+  "dash.engine.lock": "OpenCodex không thể khóa thư mục chính này nên không thể đổi bộ máy.",
+  "dash.engine.unavailable": "Không đọc được lựa chọn bộ máy. Hãy kiểm tra config.json.",
   "dash.version": "Phiên bản",
   "dash.uptime": "Thời gian hoạt động",
   "dash.providers": "Nhà cung cấp",
@@ -1341,7 +1350,6 @@ export const vi: Record<TKey, string> = {
   "logs.autoRefresh": "Tự động làm mới",
   "logs.noRequests": "Chưa có request nào.",
   "logs.loadError": "Không thể tải logs request.",
-  "logs.filter.surface.label": "Giao diện (Surface)",
   "logs.filter.model.all": "Tất cả model",
   "logs.filter.provider.label": "Nhà cung cấp",
   "logs.filter.provider.all": "Tất cả provider",
@@ -1394,8 +1402,6 @@ export const vi: Record<TKey, string> = {
   "logs.cost.lowerBound": "≥{amount}",
   "logs.cost.unavailable": "—",
   "logs.detail.conversation": "Cuộc hội thoại",
-  "logs.badge.claude": "Claude",
-  "logs.badge.grok": "Grok",
   "logs.col.time": "Thời gian",
   "logs.col.request": "Yêu cầu",
   "logs.col.model": "Model",
@@ -1777,7 +1783,6 @@ export const vi: Record<TKey, string> = {
   "usage.companion.modelsShowAll": "Hiện tất cả",
   "usage.companion.hideProviders": "Ẩn nhà cung cấp",
   "usage.workspace.report": "Báo cáo sử dụng",
-  "usage.workspace.sections": "Các phần sử dụng",
   "usage.coverage.measured": "Đã đo",
   "usage.coverage.reported": "Provider báo cáo",
   "usage.coverage.estimated": "Ước tính",
@@ -1789,8 +1794,6 @@ export const vi: Record<TKey, string> = {
   "usage.col.inputTokens": "Token đầu vào",
   "usage.col.outputTokens": "Token đầu ra",
   "usage.col.tokPerSec": "Đầu ra tok/s",
-  "usage.col.cacheHits": "Lượt truy cập cache",
-  "usage.col.cacheWrites": "Lần ghi cache",
   "usage.col.cacheHitRate": "Tỷ lệ truy cập cache",
   "usage.throughput.title": "Thông lượng đầu ra end-to-end: tổng token đầu ra chia cho tổng thời gian đồng hồ qua {samples} lần thử được đo. Bao gồm thời gian chờ trước khi giải mã nên thấp hơn tốc độ giải mã ổn định; các yêu cầu không đo được token và thời lượng bị loại.",
   "usage.throughput.unmeasured": "Không có yêu cầu nào trong dòng này báo cả token đầu ra lẫn thời lượng, nên không có thông lượng để trung bình.",
@@ -2105,7 +2108,7 @@ export const vi: Record<TKey, string> = {
   "pws.noMatchFilters": "Không có provider nào khớp với các bộ lọc.",
   "pws.noProvidersConfigured": "Chưa có provider nào được cấu hình.",
   "pws.workspaceMainAria": "Chi tiết provider",
-  "pws.detailComingSoon": "Chế độ xem chi tiết sắp ra mắt — sử dụng chế độ xem cổ điển để quản lý provider này.",
+  "pws.detailComingSoon": "Chi tiết nhà cung cấp sẽ sớm có.",
   "pws.selectPrompt": "Chọn một provider từ danh sách.",
   "pws.connectFirst": "Kết nối provider đầu tiên của bạn",
   "pws.empty.browseFree": "Duyệt các provider miễn phí",
@@ -2645,7 +2648,6 @@ export const vi: Record<TKey, string> = {
   "nav.expandSidebar": "Mở rộng thanh bên",
   "pws.refreshAllQuotas": "Làm mới tất cả hạn mức",
   "pws.quotaRefreshDone": "Đã kiểm tra hạn mức xong",
-  "integrations.subtitle": "Kết nối các client với opencodex, quản lý thông tin xác thực, và khôi phục cấu hình client.",
   "integrations.tabsLabel": "Các bề mặt tích hợp",
   "integrations.tab.overview": "Tổng quan",
   "integrations.tab.keys": "Khóa API",

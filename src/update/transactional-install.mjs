@@ -905,6 +905,28 @@ const BACKUP_PREFIX = ".ocx-backup-";
 const SWAP_RECORD = ".ocx-swap.json";
 const SWAP_CLOSED = ".ocx-swap-closed";
 
+function createBackupRoot(scopeDir) {
+  const stamp = stampedName(".ocx-backup");
+  // Pruning keeps the oldest and newest backups, so filling a gap could put a new
+  // swap before its predecessor in both listUpdateBackups and Windows dir /o-n.
+  let sequence = 0;
+  for (const name of readdirSync(scopeDir)) {
+    if (!name.startsWith(stamp + "-")) continue;
+    const suffix = name.slice(stamp.length + 1);
+    if (/^\d{4}$/.test(suffix)) sequence = Math.max(sequence, Number(suffix) + 1);
+  }
+  for (; sequence <= 9999; sequence++) {
+    const candidate = join(scopeDir, sequence === 0 ? stamp : stamp + "-" + String(sequence).padStart(4, "0"));
+    try {
+      mkdirSync(candidate);
+      return candidate;
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+    }
+  }
+  throw Object.assign(new Error("backup sequence exhausted for " + stamp), { code: "EEXIST" });
+}
+
 /** Backup containers next to the package, oldest first. The stamp in the name sorts by time. */
 export function listUpdateBackups(packageDir) {
   try {
@@ -1160,18 +1182,20 @@ function* npmUpdateTransaction({
     return { ok: false, phase: "authorize", error: "package replacement authority changed; rerun from the beginning" };
   }
   // D3: swap. live -> backup, stage -> live, re-verify live, rollback on failure.
-  const backupRoot = join(scopeDir, stampedName(".ocx-backup"));
-  const backupPackage = join(backupRoot, "opencodex");
+  let backupRoot;
   try {
-    mkdirSync(backupRoot, { recursive: true });
+    backupRoot = createBackupRoot(scopeDir);
     // Before any rename: without the record a later boot could not tell this swap from a manual install.
     writeRecord(join(backupRoot, SWAP_RECORD), JSON.stringify({ schema: 1, installed: installedPackageVersion(stagedPackage) }));
   } catch (error) {
     discardStage();
-    try { ownedArtifactRm(backupRoot, { recursive: true, force: true }); } catch { /* best effort */ }
+    if (backupRoot) {
+      try { ownedArtifactRm(backupRoot, { recursive: true, force: true }); } catch { /* best effort */ }
+    }
     const code = typeof error?.code === "string" ? error.code : undefined;
     return { ok: false, phase: "swap-backup", ...(code ? { code } : {}), error: "could not prepare the backup directory: " + (error?.message ?? String(error)) };
   }
+  const backupPackage = join(backupRoot, "opencodex");
   try {
     renameWithRetry(rename, packageDir, backupPackage, () => mayReplacePackage() === true, sleep);
   } catch (error) {

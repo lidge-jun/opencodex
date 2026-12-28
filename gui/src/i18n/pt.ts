@@ -4,6 +4,8 @@ import { shellV2Copy } from "./shell-v2-copy";
 import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { replyLabelCopy } from "./reply-label-copy";
+import { logsHistoryCopy } from "./logs-history-copy";
+import { remoteLinkParityCopy } from "./remote-link-parity-copy";
 import { clientDeliveryCopy } from "./client-delivery-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { remoteLinkChildQuotaCopy } from "./remote-link-child-quota-copy";
@@ -173,6 +175,8 @@ export const pt: Record<TKey, string> = {
   ...codexCliUpdateCopy("pt"),
   ...remoteLinkDiagnosticsCopy("pt"),
   ...replyLabelCopy("pt"),
+  ...logsHistoryCopy("pt"),
+  ...remoteLinkParityCopy("pt"),
   ...clientDeliveryCopy("pt"),
   ...remoteLinkChildCopy("pt"),
   ...remoteLinkChildQuotaCopy("pt"),
@@ -501,7 +505,6 @@ export const pt: Record<TKey, string> = {
   "app.logoAria": "logotipo do opencodex",
   "app.claudeOn": "Claude ON",
   "app.claudeOff": "Claude OFF",
-  "theme.label": "Tema",
   "theme.light": "Claro",
   "theme.dark": "Escuro",
   "theme.system": "Sistema",
@@ -691,6 +694,12 @@ export const pt: Record<TKey, string> = {
   "dash.status": "Status",
   "dash.online": "Online",
   "dash.offline": "Offline",
+  "dash.engine.running": "Motor em execução",
+  "dash.engine.requested": "Motor solicitado",
+  "dash.engine.rust": "O Rust não está disponível nesta versão.",
+  "dash.engine.unknown": "Esta versão não reconhece o motor solicitado.",
+  "dash.engine.lock": "O OpenCodex não consegue bloquear este diretório inicial. A troca de motor está bloqueada.",
+  "dash.engine.unavailable": "Seleção de motor indisponível. Verifique o arquivo config.json.",
   "dash.version": "Versão",
   "dash.uptime": "Tempo ativo",
   "dash.providers": "Provedores",
@@ -1372,7 +1381,6 @@ export const pt: Record<TKey, string> = {
   "logs.autoRefresh": "Atualização automática",
   "logs.noRequests": "Nenhuma requisição ainda.",
   "logs.loadError": "Não foi possível carregar os logs de requisições.",
-  "logs.filter.surface.label": "Superfície",
   "logs.filter.model.all": "Todos os modelos",
   "logs.filter.provider.label": "Provedor",
   "logs.filter.provider.all": "Todos os provedores",
@@ -1426,8 +1434,6 @@ export const pt: Record<TKey, string> = {
   "logs.cost.lowerBound": "≥{amount}",
   "logs.cost.unavailable": "—",
   "logs.detail.conversation": "Conversa",
-  "logs.badge.claude": "Claude",
-  "logs.badge.grok": "Grok",
   "logs.col.time": "Hora",
   "logs.col.request": "Requisição",
   "logs.col.model": "Modelo",
@@ -1809,7 +1815,6 @@ export const pt: Record<TKey, string> = {
   "usage.companion.modelsShowAll": "Mostrar todos",
   "usage.companion.hideProviders": "Ocultar provedores",
   "usage.workspace.report": "Relatório de uso",
-  "usage.workspace.sections": "Seções de uso",
   "usage.coverage.measured": "Medido",
   "usage.coverage.reported": "Informado pelo provedor",
   "usage.coverage.estimated": "Estimado",
@@ -1820,8 +1825,6 @@ export const pt: Record<TKey, string> = {
   "usage.col.reported": "Informado",
   "usage.col.inputTokens": "Tokens de entrada",
   "usage.col.outputTokens": "Tokens de saída",
-  "usage.col.cacheHits": "Acertos de cache",
-  "usage.col.cacheWrites": "Gravações em cache",
   "usage.col.cacheHitRate": "Taxa de acerto",
   "usage.cacheHitRate.partial": "Média sobre {measured} de {total} tokens de entrada; as demais requisições não informaram detalhes de cache.",
   "usage.cacheHitRate.unmeasured": "Nenhuma requisição desta linha informou detalhes de cache, então não há taxa de acerto para calcular a média.",
@@ -2135,7 +2138,7 @@ export const pt: Record<TKey, string> = {
   "pws.noMatchFilters": "Nenhum provedor corresponde aos filtros.",
   "pws.noProvidersConfigured": "Nenhum provedor configurado.",
   "pws.workspaceMainAria": "Detalhes do provedor",
-  "pws.detailComingSoon": "Visão detalhada em breve — use a visão clássica para gerenciar este provedor.",
+  "pws.detailComingSoon": "Os detalhes do provedor estarão disponíveis em breve.",
   "pws.selectPrompt": "Selecione um provedor na lista.",
   "pws.connectFirst": "Conecte seu primeiro provedor",
   "pws.empty.browseFree": "Explorar provedores gratuitos",
@@ -2698,7 +2701,6 @@ export const pt: Record<TKey, string> = {
   "nav.expandSidebar": "Expandir barra lateral",
   "pws.refreshAllQuotas": "Atualizar todas as cotas",
   "pws.quotaRefreshDone": "Verificação de cotas concluída",
-  "integrations.subtitle": "Conecte clientes ao opencodex, gerencie credenciais e restaure a configuração dos clientes.",
   "integrations.tabsLabel": "Superfícies de integração",
   "integrations.tab.overview": "Visão geral",
   "integrations.tab.keys": "Chaves de API",

@@ -4,6 +4,8 @@ import { shellV2Copy } from "./shell-v2-copy";
 import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { replyLabelCopy } from "./reply-label-copy";
+import { logsHistoryCopy } from "./logs-history-copy";
+import { remoteLinkParityCopy } from "./remote-link-parity-copy";
 import { clientDeliveryCopy } from "./client-delivery-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { remoteLinkChildQuotaCopy } from "./remote-link-child-quota-copy";
@@ -172,6 +174,8 @@ export const tr: Record<TKey, string> = {
   ...codexCliUpdateCopy("tr"),
   ...remoteLinkDiagnosticsCopy("tr"),
   ...replyLabelCopy("tr"),
+  ...logsHistoryCopy("tr"),
+  ...remoteLinkParityCopy("tr"),
   ...clientDeliveryCopy("tr"),
   ...remoteLinkChildCopy("tr"),
   ...remoteLinkChildQuotaCopy("tr"),
@@ -478,7 +482,6 @@ export const tr: Record<TKey, string> = {
   "app.logoAria": "opencodex logosu",
   "app.claudeOn": "Claude AÇIK",
   "app.claudeOff": "Claude KAPALI",
-  "theme.label": "Tema",
   "theme.light": "Açık",
   "theme.dark": "Koyu",
   "theme.system": "Sistem",
@@ -674,6 +677,12 @@ export const tr: Record<TKey, string> = {
   "dash.status": "Durum",
   "dash.online": "Çevrimiçi",
   "dash.offline": "Çevrimdışı",
+  "dash.engine.running": "Çalışan motor",
+  "dash.engine.requested": "İstenen motor",
+  "dash.engine.rust": "Bu sürümde Rust kullanılamıyor.",
+  "dash.engine.unknown": "Bu sürüm istenen motoru tanımıyor.",
+  "dash.engine.lock": "OpenCodex bu ana dizini kilitleyemediği için motor değiştirilemiyor.",
+  "dash.engine.unavailable": "Motor seçimi bilgisi alınamadı. config.json dosyasını kontrol edin.",
   "dash.version": "Sürüm",
   "dash.uptime": "Çalışma Süresi",
   "dash.providers": "Sağlayıcılar",
@@ -1361,7 +1370,6 @@ export const tr: Record<TKey, string> = {
   "logs.autoRefresh": "Otomatik yenile",
   "logs.noRequests": "Henüz istek yok.",
   "logs.loadError": "İstek günlükleri yüklenemedi.",
-  "logs.filter.surface.label": "Yüzey",
   "logs.filter.model.all": "Tüm modeller",
   "logs.filter.provider.label": "Sağlayıcı",
   "logs.filter.provider.all": "Tüm sağlayıcılar",
@@ -1415,8 +1423,6 @@ export const tr: Record<TKey, string> = {
   "logs.cost.lowerBound": "≥{amount}",
   "logs.cost.unavailable": "kullanılamıyor",
   "logs.detail.conversation": "Sohbet",
-  "logs.badge.claude": "Claude",
-  "logs.badge.grok": "Grok",
   "logs.col.time": "Zaman",
   "logs.col.request": "İstek",
   "logs.col.model": "Model",
@@ -1802,7 +1808,6 @@ export const tr: Record<TKey, string> = {
   "usage.companion.modelsShowAll": "Tümünü göster",
   "usage.companion.hideProviders": "Sağlayıcıları gizle",
   "usage.workspace.report": "Kullanım raporu",
-  "usage.workspace.sections": "Kullanım bölümleri",
   "usage.coverage.measured": "Ölçülen",
   "usage.coverage.reported": "Bildirilen",
   "usage.coverage.estimated": "Tahmin edilen",
@@ -1814,8 +1819,6 @@ export const tr: Record<TKey, string> = {
   "usage.col.inputTokens": "Girdi jetonları",
   "usage.col.outputTokens": "Çıktı jetonları",
   "usage.col.tokPerSec": "Çıktı tok/s",
-  "usage.col.cacheHits": "Önbellek isabetleri",
-  "usage.col.cacheWrites": "Önbellek yazma",
   "usage.col.cacheHitRate": "İsabet oranı",
   "usage.throughput.title": "Uçtan uca çıktı verimi: {samples} ölçülen deneme için çıktı jetonları toplamı ÷ geçen süre toplamı. Kod çözme öncesi bekleme süresini içerir, bu yüzden kararlı kod çözme hızının altındadır; ölçülen jetonu ve süresi olmayan istekler hariç tutulur.",
   "usage.throughput.unmeasured": "Bu satırdaki hiçbir istek hem çıktı jetonlarını hem de süreyi bildirmedi; ortalanacak verim yok.",
@@ -2135,7 +2138,7 @@ export const tr: Record<TKey, string> = {
   "pws.noMatchFilters": "Filtrelerle eşleşen sağlayıcı yok.",
   "pws.noProvidersConfigured": "Yapılandırılmış sağlayıcı yok.",
   "pws.workspaceMainAria": "Sağlayıcı detayları",
-  "pws.detailComingSoon": "Detay görünümü yakında geliyor.",
+  "pws.detailComingSoon": "Sağlayıcı ayrıntıları yakında sunulacak.",
   "pws.selectPrompt": "Listeden bir sağlayıcı seçin.",
   "pws.connectFirst": "İlk sağlayıcınızı bağlayın",
   "pws.empty.browseFree": "Ücretsiz sağlayıcılara göz atın",
@@ -2698,7 +2701,6 @@ export const tr: Record<TKey, string> = {
   "nav.expandSidebar": "Kenar çubuğunu genişlet",
   "pws.refreshAllQuotas": "Tüm kotaları yenile",
   "pws.quotaRefreshDone": "Kota kontrolü tamamlandı",
-  "integrations.subtitle": "İstemcileri opencodex'e bağlayın, kimlik bilgilerini yönetin.",
   "integrations.tabsLabel": "Entegrasyon yüzeyleri",
   "integrations.tab.overview": "Genel Bakış",
   "integrations.tab.keys": "API Anahtarları",

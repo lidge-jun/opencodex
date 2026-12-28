@@ -16,7 +16,6 @@ const methods = [
 const reviewedCopies = {
   "agents/grok_xai_oauth.rs": "08a542bb5161c8fb57af0723b32b8109d316f2b84c293f5ebd1941da7f4aee05",
   "agents/grok_xai_oauth_tests.rs": "6434cb0979f46b85498f0149db24dbe9bd4e2d481818e9bc3a5cc783020719e4",
-  "usage_grok.rs": "4b19ed0ccd561184a0c6c1ecaaf8ba77b95492ffad1b2e00dbc355a9a42a6c91",
 };
 
 function requireRust(version: unknown, path: string) {

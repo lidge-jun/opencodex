@@ -300,3 +300,16 @@ describe("ocx link", () => {
     ]);
   });
 });
+
+test("a request refused beside a config file from a later build names the cause, never the server's text", async () => {
+  const output = captureOutput();
+  try {
+    const code = await runLinkCommand(["issue", "--alias", "child-home", "--tunnel-port", "19200"], {
+      baseUrl: "http://127.0.0.1:10100", readAdminToken: () => "admin-token",
+      fetchImpl: fakeFetch({ error: "/private/config.json was written by newer version", code: "CONFIG_NEWER_VERSION" }, [], 409),
+    });
+    expect(code).not.toBe(0);
+    expect(output.stderr.join("\n")).toContain("Link management request failed (409): config_newer_version");
+    expect(output.stderr.join("\n")).not.toContain("/private/");
+  } finally { output.restore(); }
+});

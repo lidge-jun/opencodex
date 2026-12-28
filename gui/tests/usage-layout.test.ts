@@ -115,7 +115,6 @@ test("usage workspace i18n keys exist in every locale", async () => {
   const locales = ["en", "de", "fr", "ja", "ko", "ru", "tr", "zh", "zh-TW"] as const;
   for (const locale of locales) {
     const dict = await Bun.file(new URL(`../src/i18n/${locale}.ts`, import.meta.url)).text();
-    expect(dict).toContain('"usage.workspace.sections":');
     expect(dict).toContain('"usage.workspace.report":');
     expect(dict).toContain('"usage.range.available":');
     expect(dict).toContain('"usage.historyTruncated":');

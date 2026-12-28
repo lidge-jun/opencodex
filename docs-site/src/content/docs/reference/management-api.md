@@ -992,6 +992,64 @@ When an asynchronous native-profile update waits for another local process to re
 credential-publication lock, `/healthz` can still answer. The update keeps its existing 10-second
 lock-acquisition deadline and starts writing only after it owns the lock.
 
+### Proxy engine and capabilities
+
+Run `ocx resolve --json` to see the running proxy's `liveness.engine` when available.
+The public `GET /healthz` response also includes `stateSchema`, a per-start `bootId` and
+`buildSha` (null for an unpackaged build). Engine names are for display.
+
+Use authenticated `GET /api/system/capabilities` for feature checks. Schema 1 includes
+`component`, `version`, `engine`, `buildSha`, `protocol`, readable format ranges in
+`stateRead`, feature lists in `required` and `optional`, and native interface versions in `abi`.
+Ignore unfamiliar optional features. If a required feature is unknown, update the client
+before starting a turn. Older servers without this endpoint support only baseline behavior.
+Discard cached results whenever the process, boot ID or build changes.
+
+### Proxy engine selection
+
+Open **Proxy → Overview** in the Modern dashboard or run `ocx status` to compare
+the requested engine with the one this build runs. The optional `engine` string
+in `config.json` applies to the entire proxy. This release runs TypeScript (`ts`).
+If you open a home configured for `rust` or a newer engine, the proxy starts on
+TypeScript and keeps the saved name across unrelated edits. Provider routing stays unchanged.
+
+`ocx status --json`, authenticated `GET /api/system/capabilities` and
+`GET /api/system/health` report the selection. For example, a Rust request returns
+
+```json
+{
+  "engineSelection": {
+    "requested": "rust",
+    "engine": "ts",
+    "blockers": [
+      {
+        "kind": "version",
+        "id": "rust-engine",
+        "message": "Rust is unavailable in this version. The proxy uses TypeScript."
+      }
+    ]
+  }
+}
+```
+
+An unfamiliar name produces `unknown-engine`. If the home cannot be locked,
+`home-lock-unsupported` also blocks engine changes. An unreadable or newer
+configuration can produce `engineSelectionUnavailable: true`. The HTTP diagnostics
+shorten names longer than 4,096 UTF-16 code units and set `requestedTruncated: true`.
+The file retains the full name.
+
+To explicitly choose TypeScript, run `ocx config set engine ts` or send
+`PUT /api/settings` with only `{"engine":"ts"}`. To return to the default,
+run `ocx config unset engine`. A blocked change leaves the file untouched.
+The API returns HTTP 409, and the CLI exits with a nonzero status. Use
+`--json` to read `code: "engine_blocked"` and `engineSelection.blockers`.
+
+To restore a backup, use `ocx config import <path> --yes`. A saved engine name
+such as `rust` is restored even when this build cannot run it. The proxy keeps
+using TypeScript. Add `--json` to see the restored preference and its blockers
+in `engineSelection`. An import without an engine keeps the existing preference.
+An active home-lock restriction still blocks replacing the preference.
+
 ### Home identity and the served-by header
 
 `GET /healthz` includes `instanceId`, this install's opaque Home id: `home_` followed by 32 hex

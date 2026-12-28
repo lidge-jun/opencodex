@@ -1,3 +1,4 @@
+import { withUnreadableEgressRestored } from "../lib/provider-egress";
 import { publishCredentialSync } from "../local-credentials/generation";
 import { osStoreAccounts } from "../local-credentials/references";
 import { normalizeAccountAutoPauseRevisions, observeAccountAutoPauseRevisions, snapshotAutoPauseFingerprints } from "./account-auto-pause-revisions";
@@ -8,9 +9,16 @@ import { withPreservedDiskOnlyProviders } from "../usage/user-cost-overlays";
 import { refreshConfigDerivedRegistries } from "./derived-registries";
 import { atomicWriteFile, isMissingPathError } from "./atomic-write";
 import { getConfigPath } from "./paths";
-import { configRebaseDeletionKeys, projectConfigRebaseProvenance } from "./rebase-provenance";
+import { assertWriterEpoch } from "../runtime/home-lease";
+import { configRebaseDeletionKeys, pendingConfigDeletionKeys, projectConfigRebaseProvenance } from "./rebase-provenance";
 import { clientConnectionSchema } from "./schema/leaf-validators";
 import { projectRemovedOpenCodeFreeSnapshot } from "./removed-opencode-free-backup";
+import { configDiagnosticsFromRaw } from "./diagnostics";
+import { assertConfigNotNewer } from "./newer-version";
+import { knownConfigBlock, restoreUnknownConfigFields, type ConfigWriterIntent } from "./unknown-config-fields";
+
+export const readQuietly = (document: object): ReturnType<typeof configDiagnosticsFromRaw> =>
+  configDiagnosticsFromRaw(JSON.stringify(document), { warn: () => {} });
 
 /** The requested bytes are current; callers must not roll back only live state. */
 export class ConfigWritePublishedError extends Error {
@@ -22,20 +30,27 @@ export class ConfigWritePublishedError extends Error {
 
 /** The literal file, with no schema merge or default injection; preserve-only leaves it unprojected. */
 export function readRawConfigJson(projectRetired: boolean | "preserve-only" = false): Record<string, unknown> | undefined {
+  return readConfigDocument(projectRetired)?.value;
+}
+
+function readConfigDocument(projectRetired: boolean | "preserve-only") {
   let configPath: string;
+  let raw: string;
   let bytes: Buffer;
   let parsed: unknown;
   try {
     configPath = getConfigPath();
     if (!existsSync(configPath)) return undefined;
     bytes = readFileSync(configPath);
-    const raw = bytes.toString("utf-8").replace(/^\uFEFF/, "");
+    raw = bytes.toString("utf-8").replace(/^\uFEFF/, "");
     parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
   } catch {
     // Unreadable or corrupt: behave exactly as before. Never fail a save over protection.
     return undefined;
   }
+  // Both projections belong to a write and may publish a recovery copy first.
+  if (projectRetired) assertConfigNotNewer(parsed, configPath);
   if (projectRetired === "preserve-only") {
     // Preservation is optional; its failure must not discard the parsed snapshot that the
     // client-state guard and OS-store reference accounting depend on.
@@ -52,7 +67,7 @@ export function readRawConfigJson(projectRetired: boolean | "preserve-only" = fa
       return undefined;
     }
   }
-  return parsed as Record<string, unknown>;
+  return { value: parsed as Record<string, unknown>, raw };
 }
 
 function failClosedClientPersistenceError(
@@ -66,7 +81,7 @@ function failClosedClientPersistenceError(
     || rawRole === "standalone"
     || rawRole === "hub"
     || rawRole === "client";
-  const rawClientValid = !rawHasClient || clientConnectionSchema.safeParse(raw.client).success;
+  const rawClientValid = !rawHasClient || clientConnectionSchema.safeParse(knownConfigBlock(raw, "client")).success;
   const rawPairValid = rawRoleValid
     && ((rawRole === "client" && rawHasClient && rawClientValid)
       || (rawRole !== "client" && !rawHasClient));
@@ -84,14 +99,18 @@ function failClosedClientPersistenceError(
  * Atomic config.json write WITHOUT the mutation lock; callers must hold
  * `withConfigMutationLockSync`. Returns true when bytes changed. Refreshes the
  * cost-overlay registry from the persisted config so runtime estimates follow
- * every save path.
+ * every save path. Refuses a file from a later build, and keeps the fields of the file that this
+ * build does not know.
  */
-export function persistConfigUnlocked(config: OcxConfig): boolean {
+export function persistConfigUnlocked(
+  config: OcxConfig, { deleted = pendingConfigDeletionKeys(config), held, removed, editsChecked, replaceEngine }: ConfigWriterIntent & { replaceEngine?: boolean } = {},
+): boolean {
   const pinError = configReasoningPinsConfigError(config);
   if (pinError) throw new Error(pinError);
   const configPath = getConfigPath();
   // Protect late disk edits from these same bytes, retaining raw rows for guards and credential accounting.
-  const rawBeforeWrite = readRawConfigJson("preserve-only");
+  const snapshot = readConfigDocument("preserve-only");
+  const rawBeforeWrite = snapshot?.value;
   const clientPersistenceError = failClosedClientPersistenceError(rawBeforeWrite, config);
   if (clientPersistenceError) throw new Error(clientPersistenceError);
   // External editors can add provider rows the live config deliberately does
@@ -105,7 +124,25 @@ export function persistConfigUnlocked(config: OcxConfig): boolean {
   else persisted.configRebaseProvenance = provenanceProjection.configRebaseProvenance;
   normalizeAccountAutoPauseRevisions(rawBeforeWrite, persisted);
   const beforeFingerprints = snapshotAutoPauseFingerprints(rawBeforeWrite ?? {});
-  const bytes = JSON.stringify(persisted, null, 2) + "\n";
+  // Only the file gets the fields this build does not know. Runtime registries keep the typed view.
+  const document = withUnreadableEgressRestored(restoreUnknownConfigFields(rawBeforeWrite, persisted, {
+    deleted, held, removed, editsChecked, read: readQuietly,
+  }), rawBeforeWrite);
+  // Whole snapshots can predate an engine set or reset. Only a scoped change or an
+  // explicit, admitted import owns this slot. Leave the live projection untouched.
+  const output = { ...document };
+  let opaqueEngine: string | undefined;
+  if (snapshot && !replaceEngine && !deleted.has("engine")) {
+    const { value, raw } = snapshot;
+    if (typeof value.engine === "string") output.engine = value.engine;
+    else {
+      delete output.engine;
+      if (Object.hasOwn(value, "engine")) opaqueEngine = opaqueEngineJson(raw);
+    }
+  }
+  const json = JSON.stringify(output, null, 2);
+  const bytes = opaqueEngine === undefined ? json + "\n"
+    : `{\n  "engine": ${opaqueEngine}${json === "{}" ? "\n}" : "," + json.slice(1)}\n`;
   let unchanged = false;
   try {
     unchanged = readFileSync(configPath, "utf8") === bytes;
@@ -121,8 +158,12 @@ export function persistConfigUnlocked(config: OcxConfig): boolean {
   try {
     if (!unchanged) {
       // Register every OS-store reference on either side before a removal can land.
-      publishCredentialSync(() => atomicWriteFile(configPath, bytes, undefined, { afterRename: () => { published = true; } }),
-        { references: [...new Set([...osStoreAccounts(rawBeforeWrite), ...osStoreAccounts(persisted)])] });
+      publishCredentialSync(() => atomicWriteFile(configPath, bytes, undefined, {
+        // The last step before the bytes become the config: a process that slept until now is refused here.
+        beforeRename: () => { assertWriterEpoch(); },
+        afterRename: () => { published = true; },
+      }),
+        { references: [...new Set([...osStoreAccounts(rawBeforeWrite), ...osStoreAccounts(document)])] });
       published = true;
     }
     // Publication, not successful cache refresh, is the rollback boundary. A
@@ -138,4 +179,37 @@ export function persistConfigUnlocked(config: OcxConfig): boolean {
     }
     throw error;
   }
+}
+
+/**
+ * Called only on a validated JSON object with a non-string engine. Preserve the
+ * original token, including numeric precision, escapes and internal whitespace.
+ * Only depth-one delimiters count. Like JSON.parse, the last matching key wins.
+ */
+function opaqueEngineJson(raw: string): string {
+  let depth = 0, keyStart = 0, valueStart = -1;
+  let result: string | undefined;
+  for (let i = 0; i < raw.length; i++) {
+    const char = raw[i];
+    if (char === '"') {
+      while (++i < raw.length && raw[i] !== '"') {
+        if (raw[i] === "\\") i++;
+      }
+      continue;
+    }
+    if (depth === 1 && char === ":" && JSON.parse(raw.slice(keyStart, i)) === "engine") {
+      valueStart = i + 1;
+    }
+    if (depth === 1 && (char === "," || char === "}")) {
+      if (valueStart !== -1) result = raw.slice(valueStart, i).trim();
+      valueStart = -1;
+      keyStart = i + 1;
+    }
+    if (char === "{" || char === "[") {
+      if (depth === 0) keyStart = i + 1;
+      depth++;
+    } else if (char === "}" || char === "]") depth--;
+  }
+  if (result === undefined) throw new Error("Could not preserve the engine field in config.json");
+  return result;
 }

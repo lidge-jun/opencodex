@@ -22,7 +22,7 @@ test("Logs surface filter matches Usage buckets including Grok", () => {
   expect(logMatchesSurface({ surface: "grok" }, "codex")).toBe(false);
 });
 
-test("Classic Logs surface radios support wrapping arrows and Home/End with roving focus", () => {
+test("Logs surface radios support wrapping arrows and Home/End with roving focus", () => {
   const previousDocument = globalThis.document;
   const win = new Window();
   Object.defineProperty(globalThis, "document", { configurable: true, value: win.document });

@@ -4,6 +4,8 @@ import { shellV2Copy } from "./shell-v2-copy";
 import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { replyLabelCopy } from "./reply-label-copy";
+import { logsHistoryCopy } from "./logs-history-copy";
+import { remoteLinkParityCopy } from "./remote-link-parity-copy";
 import { clientDeliveryCopy } from "./client-delivery-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { remoteLinkChildQuotaCopy } from "./remote-link-child-quota-copy";
@@ -171,6 +173,8 @@ export const ja: Record<TKey, string> = {
   ...codexCliUpdateCopy("ja"),
   ...remoteLinkDiagnosticsCopy("ja"),
   ...replyLabelCopy("ja"),
+  ...logsHistoryCopy("ja"),
+  ...remoteLinkParityCopy("ja"),
   ...clientDeliveryCopy("ja"),
   ...remoteLinkChildCopy("ja"),
   ...remoteLinkChildQuotaCopy("ja"),
@@ -548,7 +552,6 @@ export const ja: Record<TKey, string> = {
   "app.logoAria": "opencodex ロゴ",
   "app.claudeOn": "Claude オン",
   "app.claudeOff": "Claude オフ",
-  "theme.label": "テーマ",
   "theme.light": "ライト",
   "theme.dark": "ダーク",
   "theme.system": "システム",
@@ -673,6 +676,12 @@ export const ja: Record<TKey, string> = {
   "dash.status": "状態",
   "dash.online": "オンライン",
   "dash.offline": "オフライン",
+  "dash.engine.running": "稼働中のエンジン",
+  "dash.engine.requested": "指定したエンジン",
+  "dash.engine.rust": "このバージョンでは Rust を使用できません。",
+  "dash.engine.unknown": "このバージョンでは指定したエンジンを認識できません。",
+  "dash.engine.lock": "OpenCodex がこのホームをロックできないため、エンジンを変更できません。",
+  "dash.engine.unavailable": "エンジンの選択情報を取得できません。config.json を確認してください。",
   "dash.version": "バージョン",
   "dash.uptime": "稼働時間",
   "dash.providers": "プロバイダー",
@@ -1258,7 +1267,6 @@ export const ja: Record<TKey, string> = {
   "logs.autoRefresh": "自動更新",
   "logs.noRequests": "まだリクエストがありません。",
   "logs.loadError": "リクエストログを読み込めませんでした。",
-  "logs.filter.surface.label": "サーフェス",
   "logs.filter.model.all": "すべてのモデル",
   "logs.filter.provider.label": "プロバイダー",
   "logs.filter.provider.all": "すべてのプロバイダー",
@@ -1312,8 +1320,6 @@ export const ja: Record<TKey, string> = {
   "logs.cost.lowerBound": "≥{amount}",
   "logs.cost.unavailable": "利用不可",
   "logs.detail.conversation": "会話",
-  "logs.badge.claude": "Claude",
-  "logs.badge.grok": "Grok",
   "logs.col.time": "時刻",
   "logs.col.request": "リクエスト",
   "logs.col.model": "モデル",
@@ -1699,7 +1705,6 @@ export const ja: Record<TKey, string> = {
   "usage.companion.modelsShowAll": "すべて表示",
   "usage.companion.hideProviders": "プロバイダーを非表示",
   "usage.workspace.report": "使用量レポート",
-  "usage.workspace.sections": "使用量セクション",
   "usage.coverage.measured": "計測",
   "usage.coverage.reported": "プロバイダー報告",
   "usage.coverage.estimated": "推定",
@@ -1711,8 +1716,6 @@ export const ja: Record<TKey, string> = {
   "usage.col.inputTokens": "入力トークン",
   "usage.col.outputTokens": "出力トークン",
   "usage.col.tokPerSec": "出力 tok/s",
-  "usage.col.cacheHits": "キャッシュヒット",
-  "usage.col.cacheWrites": "キャッシュ書き込み",
   "usage.col.cacheHitRate": "ヒット率",
   "usage.throughput.title": "エンドツーエンドの出力スループット: 出力トークンの合計 ÷ 経過時間の合計。トークンと時間の両方を報告した {samples} 件の試行が対象です。デコード前の待ち時間を含むため定常デコード速度より低く、トークンまたは時間が未報告のリクエストは対象外です。",
   "usage.throughput.unmeasured": "この行には出力トークンと時間の両方を報告したリクエストがなく、スループットを平均できません。",
@@ -2032,7 +2035,7 @@ export const ja: Record<TKey, string> = {
   "pws.noMatchFilters": "フィルタに一致するプロバイダーがありません。",
   "pws.noProvidersConfigured": "プロバイダーが設定されていません。",
   "pws.workspaceMainAria": "プロバイダーの詳細",
-  "pws.detailComingSoon": "詳細ビューは近日対応 — このプロバイダーの管理にはクラシックビューを使用してください。",
+  "pws.detailComingSoon": "プロバイダーの詳細は近日対応予定です。",
   "pws.selectPrompt": "リストからプロバイダーを選択してください。",
   "pws.connectFirst": "最初のプロバイダーを接続",
   "pws.empty.browseFree": "無料プロバイダーを見る",
@@ -2579,7 +2582,6 @@ export const ja: Record<TKey, string> = {
   "nav.expandSidebar": "サイドバーを展開",
   "pws.refreshAllQuotas": "すべてのクォータを更新",
   "pws.quotaRefreshDone": "クォータの確認が完了しました",
-  "integrations.subtitle": "クライアントを opencodex に接続し、認証情報の管理とクライアント設定の復元を行います。",
   "integrations.tabsLabel": "連携画面",
   "integrations.tab.overview": "概要",
   "integrations.tab.keys": "API キー",

@@ -607,7 +607,7 @@ describe("opaque blob recovery through /v1/responses", () => {
     seedNativeReplayIdentity(threadId);
     saveCodexAccountCredential("pool-retention", {
       accessToken: "test-native-retention-token", refreshToken: "test-native-retention-refresh",
-      expiresAt: Date.now() + 300_000, chatgptAccountId: "workspace-retention",
+      expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "workspace-retention",
     });
     const settings = nativeConfig();
     settings.providers.openai!.codexAccountMode = "pool";
@@ -1277,7 +1277,7 @@ data: ${JSON.stringify(created)}
       saveCodexAccountCredential(account.id, {
         accessToken: account.accessToken,
         refreshToken: `${account.id}-refresh-token`,
-        expiresAt: Date.now() + 300_000,
+        expiresAt: Date.now() + 60 * 60_000,
         chatgptAccountId: account.chatgptAccountId,
       });
     }

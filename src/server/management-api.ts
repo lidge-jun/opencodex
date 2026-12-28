@@ -1,3 +1,4 @@
+import { assertConfigWriteAllowed, withConfigRefusalBoundary } from "./management/config-refusal-boundary";
 import { remoteWorkspaceEnabled } from "../remote-control/workspace-activation";
 import { randomUUID } from "node:crypto";
 import type { CatalogModel } from "../codex/catalog";
@@ -307,7 +308,12 @@ async function handleClaudeRemoteRoutesOnDemand(ctx: ManagementContext): Promise
   return handleClaudeRemoteRoutes(ctx);
 }
 
-export async function handleManagementAPI(
+export function handleManagementAPI(...args: Parameters<typeof routeManagementRequest>): Promise<Response | null> {
+  const [req, , config, , principal] = args;
+  return withConfigRefusalBoundary(req, config, principal, () => routeManagementRequest(...args));
+}
+
+async function routeManagementRequest(
   req: Request,
   url: URL,
   config: OcxConfig,
@@ -424,6 +430,7 @@ export async function handleManagementAPI(
   if (siblingRefusesManagementRequest(req.method, url.pathname)) {
     return jsonResponse({ error: siblingSkipMessage(), code: "sibling_instance" }, 409, req, config);
   }
+  assertConfigWriteAllowed(req.method, url.pathname, principal);
   let routed: Response | null | undefined;
   try {
     const routes = await import("./management/route-handlers");

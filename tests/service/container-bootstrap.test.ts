@@ -131,7 +131,8 @@ describe("container deployment contract", () => {
 
 const snapshotDirs: string[] = [];
 const manifestPath = "src/generated/compatibility-version.json";
-const snapshotPaths = ["package.json", "bun.lock", "scripts/model-metadata.source.json", "src/main.ts"];
+const snapshotPaths = ["package.json", "bun.lock", "scripts/model-metadata.source.json",
+  "data/providers/registry.v1.json", "data/providers/registry.schema.json", "data/providers/capability-map.json", "src/main.ts"];
 // Independent SHA-256 test vector for the bytes "abc", not computed by the verifier.
 const abcDigest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 

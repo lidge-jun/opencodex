@@ -1,0 +1,37 @@
+{
+  "v": 1,
+  "id": "formats.zstd",
+  "kernel": "formats.zstd",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/server/responses/request-compression.ts#compressUpstreamRequestBody",
+      "src/server/request-decompress.ts#decodeRequestBody"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-28T00:00:00Z",
+  "random": [],
+  "input": {
+    "target": "https://chatgpt.com/backend-api/codex/responses",
+    "repeat": "é",
+    "count": 512,
+    "frame": "KLUv/WAAA00AABDDqQEA+6scFg==",
+    "invalid": "AAAA"
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "frame": "KLUv/WAAA00AABDDqQEA+6scFg==",
+      "encoding": "zstd",
+      "decodedBytes": 1024,
+      "exact": true,
+      "belowThreshold": null,
+      "overLimit": "decoded_lower_bound",
+      "invalid": "rejected"
+    }
+  },
+  "byteExact": [
+    "/data/frame"
+  ]
+}

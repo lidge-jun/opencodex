@@ -154,6 +154,8 @@ function salvageQuotaActivationHolds(value: unknown) {
 }
 
 export const configSchema = z.object({
+  // Do not normalize or inject the running engine into the saved preference.
+  engine: z.string().optional().catch(undefined),
   // Malformed hand edits disable only this opt-in. Candidate writes reject them.
   subscriptionReserve: subscriptionReserveSchema.optional().catch(undefined),
   chatgptDesktop: chatgptDesktopSchema.optional().catch(undefined),
@@ -664,8 +666,9 @@ export const configSchema = z.object({
 
   // A pool account's own route follows the provider egress rules (src/lib/provider-egress.ts).
   if (Array.isArray(config.codexAccounts)) config.codexAccounts.forEach((account: unknown, index: number) => {
-    const { id, egress } = (account ?? {}) as { id?: unknown; egress?: unknown };
-    const error = poolAccountEgressConfigError(`codexAccounts.${typeof id === "string" ? id : index}.egress`, egress);
+    const { egress } = (account ?? {}) as { egress?: unknown };
+    // The position, because this message is printed and the id identifies the account.
+    const error = poolAccountEgressConfigError(`codexAccounts.${index}.egress`, egress);
     if (error) ctx.addIssue({ code: "custom", path: ["codexAccounts", index, "egress"], message: error });
   });
   const accountNamespaces = config.codexAccountNamespaces;

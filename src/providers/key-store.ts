@@ -1,3 +1,4 @@
+import { isConfigWriteRefusal } from "../config/write-refusal";
 import { resolveEnvValue, saveConfigPreservingClaudeCode } from "../config";
 import type { OcxConfig, OcxProviderConfig } from "../types";
 import type { ProviderRegistryEntry } from "./registry";
@@ -61,9 +62,10 @@ export function providerUsesKeyAuthOverride(
  * (headless service, locked session) refuses rather than half-migrating.
  */
 
-function writeVerified(account: string, secret: string): void {
+function writeVerified(account: string, secret: string, onWritten?: () => void): void {
   const entry = providerKeychainEntry(account);
   entry.setPassword(secret);
+  onWritten?.();
   if (entry.getPassword() !== secret) throw new Error(`keychain read-back mismatch for ${account}`);
 }
 
@@ -81,8 +83,38 @@ export function storeProviderKeyInKeychain(config: OcxConfig, name: string): { o
   const probe = probeProviderKeychain();
   if (!probe.available) return { ok: false, error: `OS keychain unavailable: ${probe.reason}`, status: 503 };
 
-  const written: string[] = [];
+  const writes: { account: string; secret: string; previous: string | null; done: boolean }[] = [];
+  const store = (account: string, secret: string): void => {
+    const write = { account, secret, previous: providerKeychainEntry(account).getPassword(), done: false };
+    writes.push(write);
+    writeVerified(account, secret, () => { write.done = true; });
+  };
+  /**
+   * Another OpenCodex home can use the same entry. So an earlier value is put back, and an entry that no
+   * longer holds what this call wrote belongs to a later writer and stays. Two pool rows can share an id and
+   * so an entry: the last write is undone first, and once one cannot be undone the entry's earlier ones stay,
+   * because they could match a later writer's value. A write that failed and changed nothing is passed over.
+   */
+  const undoKeychain = (): void => {
+    let left = 0;
+    const settled = new Set<string>();
+    for (const { account, secret, previous, done } of writes.toReversed()) {
+      if (settled.has(account)) continue;
+      try {
+        const entry = providerKeychainEntry(account), current = entry.getPassword();
+        if (!done && current === previous) continue;
+        if (current !== secret) settled.add(account);
+        else if (previous === null) entry.deletePassword();
+        else entry.setPassword(previous);
+      } catch {
+        settled.add(account);
+        left += 1;
+      }
+    }
+    if (left > 0) console.warn(`⚠️  ${left} new key(s) of a provider could not be removed from the OS keychain. config.json still holds them too.`);
+  };
   const planned: Array<() => void> = [];
+  const [activeBefore, poolBefore] = [provider.apiKey, (provider.apiKeyPool ?? []).map(entry => entry.key)];
   const pool = provider.apiKeyPool ?? [];
   try {
     for (const entry of pool) {
@@ -90,8 +122,7 @@ export function storeProviderKeyInKeychain(config: OcxConfig, name: string): { o
       const secret = resolveEnvValue(entry.key);
       if (!secret) continue; // unresolved env reference stays as-is
       const account = `${name}/${entry.id}`;
-      writeVerified(account, secret);
-      written.push(account);
+      store(account, secret);
       planned.push(() => { entry.key = `${KEYCHAIN_REFERENCE_PREFIX}${account}`; });
     }
     if (provider.apiKey && !provider.apiKey.startsWith(GCP_CREDENTIAL_MARKER_PREFIX) && !isKeychainReference(provider.apiKey)) {
@@ -102,22 +133,30 @@ export function storeProviderKeyInKeychain(config: OcxConfig, name: string): { o
           // Mirror the pool reference so failover keeps comparing equal strings.
           planned.push(() => { provider.apiKey = `${KEYCHAIN_REFERENCE_PREFIX}${name}/${active.id}`; });
         } else {
-          writeVerified(name, secret);
-          written.push(name);
+          store(name, secret);
           planned.push(() => { provider.apiKey = `${KEYCHAIN_REFERENCE_PREFIX}${name}`; });
         }
       }
     }
   } catch (error) {
-    for (const account of written) {
-      try { providerKeychainEntry(account).deletePassword(); } catch { /* best effort */ }
-    }
+    undoKeychain();
     return { ok: false, error: `OS keychain write failed: ${error instanceof Error ? error.message : "unknown"}`, status: 503 };
   }
   for (const apply of planned) apply();
   invalidateResolvedProviderKeyCache({ preservePassiveKeychainProofs: true });
-  saveConfigPreservingClaudeCode(config);
-  return { ok: true, moved: written.length };
+  try {
+    saveConfigPreservingClaudeCode(config);
+  } catch (error) {
+    // Refused before anything was written: config.json still holds the keys, so no copy may stay behind.
+    if (isConfigWriteRefusal(error)) {
+      provider.apiKey = activeBefore;
+      pool.forEach((entry, index) => { entry.key = poolBefore[index]!; });
+      undoKeychain();
+      invalidateResolvedProviderKeyCache({ preservePassiveKeychainProofs: true });
+    }
+    throw error;
+  }
+  return { ok: true, moved: writes.length };
 }
 
 /**

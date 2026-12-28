@@ -18,6 +18,7 @@
   "files": [
     "bin",
     "src",
+    "data/providers",
     "skills/ocx",
     "update-contract.json",
     "gui/dist",
@@ -54,6 +55,8 @@
     "native/goat2/PROVENANCE.md",
     "native/goat2/crates/goat2-secret-redaction/Cargo.toml",
     "native/goat2/crates/goat2-secret-redaction/src",
+    "native/goat2/crates/goat2-usage/Cargo.toml",
+    "native/goat2/crates/goat2-usage/src",
     "native/goat2/packages/secret-redaction/fixtures.json",
     "native/goat2/packages/secret-redaction/rules.json",
     "native/native-set.json",

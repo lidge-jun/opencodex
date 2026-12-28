@@ -846,6 +846,8 @@ export interface ResponseSpillDirInspection {
   /** Spill/temp-shaped regular files unreferenced and past the orphan grace. */
   orphanFiles: number;
   orphanBytes: number;
+  /** Set when a newer build wrote the snapshot: `orphanFiles` may then count files that build still needs. */
+  formatRefusal?: string;
 }
 
 /**

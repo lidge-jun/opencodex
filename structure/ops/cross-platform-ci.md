@@ -2,6 +2,35 @@
 
 `.github/workflows/catalog-async-contracts.yml` runs the Rust-owned Bun-module catalog contracts on Linux, macOS and Windows for affected pull requests or manual dispatch. A pull request is affected when it changes a module that the contracts load, a direct import of one, the fixture or the toolchain; `tests/ci-workflows/ci-catalog-contract-paths.test.ts` compares the filter with the imports. The portable fixture uses synthetic homes and cleared child environments. This read-only workflow has no secrets, publication step or release-eligibility effect.
 
+## Update compatibility
+
+`.github/workflows/update-compatibility.yml` runs on Ubuntu for every pull request into `dev`
+and on manual dispatch from `dev`. Its read-only job runs
+`bun scripts/ci/update-compatibility/run.ts` and uploads the JSON report, including failed rows.
+It contributes no release evidence. The matrix in `tests/fixtures/update-peer/matrix.json` records
+both peers, initial state, outcome and owning units for M01 through M14. Activating a row requires
+a matching probe and an update to the expected scopes in `tests/update/update-compatibility.test.ts`.
+
+Each active row requires all three peer fixtures and the verified Linux x64
+[release home](release-home-fixtures.md) from v2.100.38. The runner reads the captured config's
+unknown block and checks its format. It runs the candidate in fresh temporary homes.
+
+- M10 exercises the candidate as the compatible reader. It starts the server on loopback,
+  checks the configured provider and compares unknown JSON values after startup, a nested
+  edit and deletion, and another save. It does not execute a previous proxy binary.
+- M12 exercises the config and the eight [guarded stores](../state-formats.md#stores-in-a-newer-format)
+  independently at their current format plus one. Each owner must report the expected refusal.
+  The supervisor checks SHA-256 after worker exit, including SQLite sidecars and Responses spill
+  data. Other files such as locks may change.
+
+The schema 1 report names the checked-out commit. Each receipt hashes the JSON array of that
+commit, the peer fixture hash and the receipt without its hash, serialized with `JSON.stringify`.
+A pass covers only the executed portion. The report counts rows with nonempty `pending` arrays,
+including U-04b on M10 and U-10b safe mode on M12. The other twelve receipts remain pending.
+The test removes each of the three guards in isolation and checks that the corresponding row fails.
+
+## Platform coverage
+
 The [desktop membership contract](../runtime.md#codex-desktop-process-membership) has adapter regression coverage on every host and real PowerShell prefilter regression coverage with synthetic CIM rows on Windows in `tests/clients/desktop-app-restart.test.ts`. A skipped Windows lane does not exercise that native filter; uid-dependent POSIX cases in `tests/clients/desktop-app-restart-posix.test.ts` are skipped on Windows.
 
 `.github/workflows/ci.yml` runs scoped Ubuntu checks for pull requests and has no push or
@@ -38,7 +67,9 @@ another open pull request has the same branch.
 
 `test changed` runs the tests closest to the change (`scripts/ci/affected-tests.ts`). A test is one step
 away when it imports a changed module, or names a changed file or its folder as data. Changed tests and the
-ratchet and layout guards always run. Direct tests are added up to 1,200 recorded seconds and more distant
+ratchet and layout guards always run. Any change under `gui/src/`, including a deletion, also runs
+`tests/cli/cli-headless-parity.test.ts` regardless of the budget because it scans that tree for endpoints.
+Direct tests are added up to 1,200 recorded seconds and more distant
 ones up to 600. The job summary counts what was deferred to the next batch run, and the log lists it. An
 edge that neither an import nor a path in a test shows, such as a script that reads a changed file as data,
 is not followed.
@@ -111,15 +142,73 @@ the code of the workflow revision. `scripts/release.ts` makes the same check bef
 Before selecting crates on a pull request, the workflow runs the base commit's
 `scripts/ci/check-oracle-protection.ts` against the base and the proposed merge. Changes under
 `src/` or a native crate's immediate `src/` (except the harness) must land separately from edits,
-deletions or renames of existing parity oracles or the checker itself. The protected paths under
-`native/ocx-e2e` are the vectors, verifier, cases and coverage directories and the files
+deletions or renames of existing parity oracles or either parity checker. The protected paths under
+`native/ocx-e2e` are the vectors, verifier, compare, cases, ledger, mutate, schema and coverage directories and the files
 rules.json, ledger.json and frozen-areas.json. A port can add files, including cases that
-supersede older ones. The check uses Git paths and statuses only. It runs even when the engine
+supersede older ones. The check uses Git paths and statuses for these oracles and compares the
+contents of the known differences list separately. It runs even when the engine
 comparison is skipped. `tests/ci-workflows/check-oracle-protection.test.ts` exercises the workflow step.
 
 If a pull request edits or moves the Rust workflow itself, the trusted PR gate applies the
 same classifier from `dev` to GitHub's file statuses. An incomplete or stale file list fails
 the gate because the omitted paths could include the workflow.
+
+**Frozen parity areas.** The separate `scripts/ci/check-parity-moving-target.ts` CLI checks the
+proposed merge against `native/ocx-e2e/frozen-areas.json` from the target tip. The v1 manifest
+starts with an empty areas array. Each area has a unique id, a frozenAt commit (40 lowercase hex
+digits), a phase such as 14a and nonempty tsPaths, rustPaths and casePaths lists. Patterns are
+repository-relative under src, native/<crate>/src and native/ocx-e2e/cases respectively. A star
+matches within a path component and a whole double-star component spans directories. Both manifests
+must validate. Dropping an area or any listed pattern requires a separate change with no engine edits.
+
+For each affected area, add a new case under its casePaths with a fresh id and a supported TS target.
+The normal path also requires a changed Rust source under rustPaths and a supported Rust target.
+A new rust-pending ledger entry can cover the added case by id through the end of its explicit UTC
+expiry date. An existing exception cannot excuse a new change. The guard validates case, vector
+and ledger schemas together, rejects conflicting IDs and resolves case file
+references in the proposed Git tree. The engine comparison still owns execution and behavioral coverage.
+
+Ordinary comments, erased types and exact moves of TypeScript files qualify for exemption only
+when the parsed runtime structure and comment-free JavaScript agree. Parse errors, enums,
+namespaces, decorators and side-effect imports forfeit the exemption, as do parameter properties.
+Both ends of an exact move must stay inside the same frozen area. The guard checks both Git trees
+for literal path references and computed script names in shell launchers. It also checks potential callers
+in the module directories, their source ancestors and files that mention those directories.
+Index modules, possible references and computed loads in those callers forfeit the exemption.
+This includes entrypoint paths read through `Bun.main` or `process.argv[1]` and Bun and Node
+process launches whose executable, module or argument list cannot be resolved. The guard checks
+shell commands passed to `exec` and `execSync`, including named import aliases.
+Even an unrelated wrapper that forwards a command can require evidence for moves
+throughout its subtree. The guard cannot prove the behavior of arbitrary external launchers.
+
+**CI integration.** The workflow currently runs only the oracle protection step of these two guards.
+To run the freeze guard on every proposed merge, use an isolated checkout of the trusted first
+parent with full Git history and the proposed merge available as a Git object. Install the frozen root and GUI dependencies
+there (the GUI lockfile pins the TypeScript compiler API). Run from that trusted directory before
+running any proposed code or local action. Pass both SHAs explicitly because HEAD there is the base.
+
+```sh
+bun scripts/ci/check-parity-moving-target.ts --base "$base_sha" --head "$merge_sha" --json
+```
+
+Exit 0 permits the PR, 1 reports missing parity evidence or a mixed removal, and 2 means the
+comparison could not be made. Require success even if the engine comparison is skipped. A passing
+report can still set `blocksPhaseExit`. The `blockers` list pairs each outstanding rust-pending
+entry with its case and matching frozen areas. Expiry ends permission to use the exception.
+The blocker remains until the pending entry is resolved.
+
+Even an oracle-only change must preserve the area IDs and phases that an unresolved case blocks.
+Narrowing a pattern is allowed if it still covers the case. The guard follows the trusted base's
+first-parent history back to the start of the current uninterrupted rust-pending period for each
+case ID. It retains the earliest phase for each matching area during that period. Removal or
+relabeling fails the check and reports the original association, even on a same-commit comparison.
+Shallow history cannot establish those associations. If no area covers the case's original
+`covers.phase`, the check fails and also reports that phase with a null area. Resolving the last
+pending entry ends that history for the case, so a later exception can start under a different policy.
+
+When introducing the checker, keep the bootstrap PR free of
+engine edits and enable the job once the trusted base contains the checker and manifest.
+`tests/ci-workflows/check-parity-moving-target.test.ts` covers the decisions and the trust boundary.
 
 The `native parity` job of the same workflow compares the TypeScript proxy with `ocx-host` over loopback. It
 builds the host from the checked-out commit and runs `scripts/ci/native-parity.ts`: both self-checks of
@@ -134,6 +223,39 @@ The harness runs the engines in a network namespace that cannot reach the public
 without one. Ubuntu's AppArmor keeps ordinary users from using such a namespace, so the job lifts that restriction on
 its own machine first. It never passes `--allow-open-egress`, which is for developer machines without namespaces.
 `tests/ci-workflows/native-parity.test.ts` and `tests/ci-workflows/rust-crates-workflow.test.ts` pin this.
+
+The twelve Responses cases in `native/ocx-e2e/cases/responses/` supply the requests, scripts and
+per-engine expectations. The verifier runs the built-in `native/ocx-e2e/sim/` listener in its own
+process and orders the client's observed deltas and gate releases on a shared monotonic timeline.
+Each engine starts with a fresh home per case. CI uses the R aliases and the exact registry below.
+Local TS/Rust comparisons can also supply a ledger of approved wording differences. The verifier
+rejects expired or unused approvals. See [Responses parity cases](../../native/BUILDING.md#responses-parity-cases).
+
+**Checks of the comparator itself.** `native/ocx-e2e/mutate/` breaks things on purpose and requires the comparator to
+notice. `trace.ts` takes two recordings of one engine, changes the second in one place at a time (values, keys, events,
+order, number spelling) and requires a report at that place. It derives the changes from the recording and fails when no
+change of a value is aimed at a compared one, or when a rule of `rules.json` covers a changed place. A rule for a new place
+fails as well until the list in `trace.ts` names it too. Rules for dashboard reads and stored state are exempt from that.
+The four negative controls are named mutations of this kind. `live.ts` runs the real TypeScript engine between two
+loopback relays, which drop, repeat or hold back data, repeat a request, or keep or delay the end of a canceled one. Other
+faults leave a child process or a file behind. The trace of each run goes through the normal recording steps. Each fault must
+produce its own mismatches and no others, and the same run with idle relays must equal a run without relays.
+`tests/e2e-style/parity-harness-live-faults.test.ts` runs a part of the faults where a network namespace is available, and
+fails without one when `OCX_REQUIRE_NETNS=1` is set. The self-check of the verifier runs all of them
+(`bun native/ocx-e2e/mutate/run-live.ts`).
+
+A trace also records what the engine left behind: an unclean shutdown, open upstream connections and the files below its
+temporary homes. Two runs of one engine must leave the same files, except for the price list that the TypeScript engine
+downloads in the background.
+
+Outputs are compared in full, apart from the run-specific values in `native/ocx-e2e/rules.json`. What `ocx-host` still does
+differently is listed in `native/ocx-e2e/known-differences.json` by scenario and fingerprint, in groups with a reason, an
+owner and an expiry of at most 90 days. The comparison with Rust fails on a difference that is not listed, on a listed one
+that no longer occurs and on an expired group. The job summary counts the listed ones. The file is outside the protected
+oracle paths, so that a pull request which fixes the engine can remove its lines. It can do nothing else there:
+`check-oracle-protection.ts` compares the list at both commits and rejects an engine change that adds or changes a line
+or a group. The trusted PR gate sees only file names, so it rejects any edit of the list next to an engine change. Two TypeScript runs may not differ at all.
+A change under `src/` can make lines stale or add new ones, so start the workflow by hand from `dev` after a batch of such changes.
 
 The npm package contains the source of `ocx-child` and the remote-workspace helper. The `packaged rust
 sources` job of the same workflow runs `tests/ci-workflows/package-native-sources.test.ts` for any change under

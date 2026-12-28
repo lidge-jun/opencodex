@@ -66,6 +66,8 @@ If the sibling serves a saved Remote Link, `ocx stop` verifies the running insta
 Link ownership and stops only that process. Unverified Link ownership or conflicting service
 manager approval leaves the process running and reports an ownership refusal.
 
+A running server locks its `OPENCODEX_HOME` (`home-lease.sqlite`); `home-lease.json` names the process. Without a server, a command that changes settings or credentials takes the lock for that change only. A start waits up to five seconds for such a command, then exits with code 1. If the filesystem has no file locks, the server warns, cannot save settings and reports `home-lock-unsupported` in `ocx system health --json`. Use a local disk instead.
+
 When startup is refused because proxy ownership is unverified, the error names the reason. For the
 two PID reasons (`pid-probe-failed`, `pid-identity-unverified`) it also names the recovery: if no
 OpenCodex proxy is running for this home, delete `runtime-port.json` and `ocx.pid` in
@@ -614,12 +616,11 @@ ocx system health --json
 ```
 
 Root health is the liveness probe. System health is a separate management
-observation: `{status:"ok",service:"opencodex",version,uptime,pid,spendLedger}`,
+observation: `{status:"ok",service:"opencodex",version,uptime,pid,spendLedger,homeLease}`,
 with uptime in seconds. `system status` remains its settings/startup/memory aggregate.
 A valid system-health observation exits 0 even if the spend ledger is degraded.
 Read ownership held/unheld, initialized, configured, degraded, persistFailures and
-corruptRecords; status ok does not certify every subsystem healthy. Failed/malformed
-reads remain nonzero with safe stderr, not fabricated healthy data.
+corruptRecords; status ok does not certify every subsystem healthy. `homeLease` holds state (held, unheld, unsupported or lost), writerEpoch and engineSwitchBlocked. Restart a server whose state is lost: another process took over its home, so it cannot save. Failed/malformed reads remain nonzero with safe stderr, not fabricated healthy data.
 
 For bounded diagnostics, [request/injection follow](/reference/cli/agents/#follow-request-windows-or-injection-sequences)
 stops on error or detected target change instead of reconnecting automatically.
@@ -1944,7 +1945,7 @@ See [Hub observation and recovery](/guides/remote-workspace/#inspect-the-hub-wit
 
 ## Remote Hub client lifecycle
 
-Use `ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync`, and `ocx connect rotate --pairing-code-stdin`. The initial catalog download fails after five seconds without incoming bytes, but active transfers may run longer; use `--catalog-timeout <seconds>` (1–120) to override that inactivity window. `ocx disconnect` restores local state offline and does not revoke the hub key. While connected only, `ocx connect revoke --admin-token-stdin` revokes the persisted `apiKeyId`; after disconnect use the hub's **Connect → API Keys** page. Secrets are stdin-only and never belong in argv.
+Use `ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync`, and `ocx connect rotate --pairing-code-stdin`. The initial catalog download fails after five seconds without incoming bytes, but active transfers may run longer; use `--catalog-timeout <seconds>` (1–120) to override that inactivity window. `ocx disconnect` restores local state offline and does not revoke the hub key. While connected only, `ocx connect revoke --admin-token-stdin` revokes the persisted `apiKeyId`; after disconnect use the hub's **Route → API Keys** page. Secrets are stdin-only and never belong in argv.
 
 On a Remote Link Child, `ocx connect status` also prints a `Link tunnel:` line (`up`, `down (<reason>)` or `unknown (<reason>)`) read from the running Child's `/readyz`, and `--json` adds `linkTunnel`. `Connection: connected` still means only that the machine is linked; see the [Remote Link guide](/guides/remote-link/).
 

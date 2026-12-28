@@ -4,6 +4,8 @@ import { shellV2Copy } from "./shell-v2-copy";
 import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { replyLabelCopy } from "./reply-label-copy";
+import { logsHistoryCopy } from "./logs-history-copy";
+import { remoteLinkParityCopy } from "./remote-link-parity-copy";
 import { clientDeliveryCopy } from "./client-delivery-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { remoteLinkChildQuotaCopy } from "./remote-link-child-quota-copy";
@@ -171,6 +173,8 @@ export const ru: Record<TKey, string> = {
   ...codexCliUpdateCopy("ru"),
   ...remoteLinkDiagnosticsCopy("ru"),
   ...replyLabelCopy("ru"),
+  ...logsHistoryCopy("ru"),
+  ...remoteLinkParityCopy("ru"),
   ...clientDeliveryCopy("ru"),
   ...remoteLinkChildCopy("ru"),
   ...remoteLinkChildQuotaCopy("ru"),
@@ -548,7 +552,6 @@ export const ru: Record<TKey, string> = {
   "app.logoAria": "Логотип opencodex",
   "app.claudeOn": "Claude ВКЛ",
   "app.claudeOff": "Claude ВЫКЛ",
-  "theme.label": "Тема",
   "theme.light": "Светлая",
   "theme.dark": "Тёмная",
   "theme.system": "Системная",
@@ -673,6 +676,12 @@ export const ru: Record<TKey, string> = {
   "dash.status": "Статус",
   "dash.online": "В сети",
   "dash.offline": "Не в сети",
+  "dash.engine.running": "Активный движок",
+  "dash.engine.requested": "Запрошенный движок",
+  "dash.engine.rust": "В этой версии Rust недоступен.",
+  "dash.engine.unknown": "Эта версия не распознаёт запрошенный движок.",
+  "dash.engine.lock": "OpenCodex не может заблокировать этот домашний каталог. Смена движка запрещена.",
+  "dash.engine.unavailable": "Сведения о выборе движка недоступны. Проверьте config.json.",
   "dash.version": "Версия",
   "dash.uptime": "Время работы",
   "dash.providers": "Провайдеры",
@@ -1334,7 +1343,6 @@ export const ru: Record<TKey, string> = {
   "logs.autoRefresh": "Автообновление",
   "logs.noRequests": "Запросов пока нет.",
   "logs.loadError": "Не удалось загрузить журнал запросов.",
-  "logs.filter.surface.label": "Источник",
   "logs.filter.model.all": "Все модели",
   "logs.filter.provider.label": "Провайдер",
   "logs.filter.provider.all": "Все провайдеры",
@@ -1388,8 +1396,6 @@ export const ru: Record<TKey, string> = {
   "logs.cost.lowerBound": "≥{amount}",
   "logs.cost.unavailable": "недоступно",
   "logs.detail.conversation": "Диалог",
-  "logs.badge.claude": "Claude",
-  "logs.badge.grok": "Grok",
   "logs.col.time": "Время",
   "logs.col.request": "Запрос",
   "logs.col.model": "Модель",
@@ -1775,7 +1781,6 @@ export const ru: Record<TKey, string> = {
   "usage.companion.modelsShowAll": "Показать все",
   "usage.companion.hideProviders": "Скрыть провайдеров",
   "usage.workspace.report": "Отчёт об использовании",
-  "usage.workspace.sections": "Разделы использования",
   "usage.coverage.measured": "Измерено",
   "usage.coverage.reported": "Сообщено провайдером",
   "usage.coverage.estimated": "Оценено",
@@ -1787,8 +1792,6 @@ export const ru: Record<TKey, string> = {
   "usage.col.inputTokens": "Входные токены",
   "usage.col.outputTokens": "Выходные токены",
   "usage.col.tokPerSec": "Выходные tok/s",
-  "usage.col.cacheHits": "Попадания в кэш",
-  "usage.col.cacheWrites": "Записи в кэш",
   "usage.col.cacheHitRate": "Доля попаданий",
   "usage.throughput.title": "Сквозная пропускная способность вывода: сумма выходных токенов, делённая на сумму астрономических длительностей (число измеренных попыток — {samples}). Включает ожидание до декодирования, поэтому ниже установившейся скорости декодирования; запросы без измеренных токенов и длительности исключаются.",
   "usage.throughput.unmeasured": "Ни один запрос этой строки не сообщил одновременно токены вывода и длительность — усреднять нечего.",
@@ -2108,7 +2111,7 @@ export const ru: Record<TKey, string> = {
   "pws.noMatchFilters": "Нет провайдеров, соответствующих фильтрам.",
   "pws.noProvidersConfigured": "Провайдеры не настроены.",
   "pws.workspaceMainAria": "Сведения о провайдере",
-  "pws.detailComingSoon": "Подробный вид скоро появится — для управления этим провайдером используйте классический вид.",
+  "pws.detailComingSoon": "Подробности о провайдере появятся в ближайшее время.",
   "pws.selectPrompt": "Выберите провайдера из списка.",
   "pws.connectFirst": "Подключите первого провайдера",
   "pws.empty.browseFree": "Посмотреть бесплатных провайдеров",
@@ -2671,7 +2674,6 @@ export const ru: Record<TKey, string> = {
   "nav.expandSidebar": "Развернуть боковую панель",
   "pws.refreshAllQuotas": "Обновить все квоты",
   "pws.quotaRefreshDone": "Проверка квот завершена",
-  "integrations.subtitle": "Подключайте клиенты к opencodex, управляйте учётными данными и восстанавливайте конфигурацию клиентов.",
   "integrations.tabsLabel": "Разделы интеграций",
   "integrations.tab.overview": "Обзор",
   "integrations.tab.keys": "Ключи API",

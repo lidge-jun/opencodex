@@ -4,6 +4,8 @@ import { shellV2Copy } from "./shell-v2-copy";
 import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { replyLabelCopy } from "./reply-label-copy";
+import { logsHistoryCopy } from "./logs-history-copy";
+import { remoteLinkParityCopy } from "./remote-link-parity-copy";
 import { clientDeliveryCopy } from "./client-delivery-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { remoteLinkChildQuotaCopy } from "./remote-link-child-quota-copy";
@@ -171,6 +173,8 @@ export const zh: Record<TKey, string> = {
   ...codexCliUpdateCopy("zh"),
   ...remoteLinkDiagnosticsCopy("zh"),
   ...replyLabelCopy("zh"),
+  ...logsHistoryCopy("zh"),
+  ...remoteLinkParityCopy("zh"),
   ...clientDeliveryCopy("zh"),
   ...remoteLinkChildCopy("zh"),
   ...remoteLinkChildQuotaCopy("zh"),
@@ -543,7 +547,6 @@ export const zh: Record<TKey, string> = {
   "connection.forgetDevice": "忘记此设备",
   "connection.forgetDeviceFailed": "无法忘记此设备。会话已保留。",
   "auth.adminTokenDocsLink": "如何查找",
-  "theme.label": "主题",
   "theme.light": "浅色",
   "theme.dark": "深色",
   "theme.system": "跟随系统",
@@ -668,6 +671,12 @@ export const zh: Record<TKey, string> = {
   "dash.status": "状态",
   "dash.online": "在线",
   "dash.offline": "离线",
+  "dash.engine.running": "运行中的引擎",
+  "dash.engine.requested": "请求的引擎",
+  "dash.engine.rust": "此版本不支持 Rust。",
+  "dash.engine.unknown": "此版本无法识别请求的引擎。",
+  "dash.engine.lock": "OpenCodex 无法锁定此主目录，因此无法切换引擎。",
+  "dash.engine.unavailable": "无法获取引擎选择信息。请检查 config.json。",
   "dash.version": "版本",
   "dash.uptime": "运行时间",
   "dash.providers": "提供方",
@@ -1329,7 +1338,6 @@ export const zh: Record<TKey, string> = {
   "logs.autoRefresh": "自动刷新",
   "logs.noRequests": "暂无请求。",
   "logs.loadError": "无法加载请求日志。",
-  "logs.filter.surface.label": "界面",
   "logs.filter.model.all": "所有模型",
   "logs.filter.provider.label": "提供商",
   "logs.filter.provider.all": "所有提供商",
@@ -1383,8 +1391,6 @@ export const zh: Record<TKey, string> = {
   "logs.cost.lowerBound": "≥{amount}",
   "logs.cost.unavailable": "无法估算",
   "logs.detail.conversation": "会话",
-  "logs.badge.claude": "Claude",
-  "logs.badge.grok": "Grok",
   "logs.col.time": "时间",
   "logs.col.request": "请求",
   "logs.col.model": "模型",
@@ -1769,7 +1775,6 @@ export const zh: Record<TKey, string> = {
   "usage.companion.modelsShowAll": "显示全部",
   "usage.companion.hideProviders": "隐藏提供商",
   "usage.workspace.report": "用量报告",
-  "usage.workspace.sections": "用量分区",
   "usage.coverage.measured": "已计量",
   "usage.coverage.reported": "提供方上报",
   "usage.coverage.estimated": "估算",
@@ -1781,8 +1786,6 @@ export const zh: Record<TKey, string> = {
   "usage.col.inputTokens": "输入 Token",
   "usage.col.outputTokens": "输出 Token",
   "usage.col.tokPerSec": "输出 tok/s",
-  "usage.col.cacheHits": "缓存命中",
-  "usage.col.cacheWrites": "缓存写入",
   "usage.col.cacheHitRate": "命中率",
   "usage.throughput.title": "端到端输出吞吐：输出 token 总和 ÷ 墙钟时长总和，样本为 {samples} 个同时上报了 token 与时长的尝试。包含解码前的等待时间，因此低于稳态解码速度；未上报 token 或时长的请求不计入。",
   "usage.throughput.unmeasured": "该行没有请求同时上报输出 token 与时长，无法计算吞吐。",
@@ -2002,7 +2005,6 @@ export const zh: Record<TKey, string> = {
   "nav.expandSidebar": "展开侧边栏",
   "pws.refreshAllQuotas": "刷新全部额度",
   "pws.quotaRefreshDone": "额度检查完成",
-  "integrations.subtitle": "将客户端连接到 opencodex，管理凭据并恢复客户端配置。",
   "integrations.tabsLabel": "集成页面",
   "integrations.tab.overview": "概览",
   "integrations.tab.keys": "API 密钥",
@@ -3430,7 +3432,7 @@ export const zh: Record<TKey, string> = {
   "pws.noMatchFilters": "没有匹配筛选的提供商。",
   "pws.noProvidersConfigured": "尚未配置提供商。",
   "pws.workspaceMainAria": "提供商详情",
-  "pws.detailComingSoon": "详情视图即将推出 — 请在经典视图中管理。",
+  "pws.detailComingSoon": "提供商详情即将推出。",
   "pws.selectPrompt": "从列表中选择一个提供商。",
   "pws.connectFirst": "连接你的第一个提供商",
   "pws.empty.browseFree": "浏览免费提供商",

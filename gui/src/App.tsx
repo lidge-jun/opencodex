@@ -10,8 +10,7 @@ import { useSidebarUpdateBadge } from "./components/use-sidebar-update-badge";
 import { SidebarRailFoot } from "./components/sidebar-rail-foot";
 import { DesktopStarOnboarding } from "./components/desktop-star-onboarding";
 import { TelemetryConsentCard } from "./components/telemetry-consent-card";
-import { IconMenu, IconGlobe, IconPower, IconX, IconRefresh, IconHistory } from "./icons";
-import { switchDashboardEdition } from "./lib/dashboard-edition";
+import { IconMenu, IconGlobe, IconPower, IconX, IconRefresh } from "./icons";
 import { groupForPage, visibleGroupPages } from "./nav-groups";
 import { SidebarNav } from "./components/sidebar-nav";
 import { SectionSwitcher } from "./components/SectionSwitcher";
@@ -564,10 +563,6 @@ export default function App() {
             style={{ flex: 1, minWidth: 0, width: "100%" }}
           />
         </div>
-        <button type="button" className="sidebar-orb" onClick={() => switchDashboardEdition("classic")}
-          aria-label={t("shellV2.uiClassic")} title={t("shellV2.uiClassicHint")}>
-          <IconHistory />
-        </button>
         {themeSwitch}
       </div>
       <SidebarGithubRow
