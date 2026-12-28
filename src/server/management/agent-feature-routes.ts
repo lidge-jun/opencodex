@@ -1,3 +1,4 @@
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
 /**
  * Codex feature routes served by the agent-settings handler.
  *
@@ -266,6 +267,8 @@ if (url.pathname === "/api/v2" && req.method === "PUT") {
       if (!selectionWrite.entered) return jsonResponse({ error: "codex_cli_selection_busy", retryable: true }, 503);
     }
     const commit = () => {
+      // Before Codex's own config changes. A request for that file alone does not need ours.
+      if (wantsMode || wantsKeepNative || modelModePatch !== undefined || body.multiAgentSurfaceAdvisoryAcknowledged === true) assertPersistedConfigNotNewer();
       const currentPlan = readModePlan();
       if (currentPlan instanceof Response) return currentPlan;
       const { effectiveMode } = currentPlan;

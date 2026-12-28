@@ -594,8 +594,8 @@ async function verifyR07C(baseUrl: string): Promise<void> {
 
   const res = await fetch(`${baseUrl}/p1/v1/responses`, {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: "Bearer synth-key" },
-    body: JSON.stringify({ model: "m-r07c", input: "rst" }),
+    headers: { "content-type": "application/json", authorization: "Bearer synth-key", "user-agent": "self-check/1.0" },
+    body: '{"model":"m-r07c","input":"rst","top_p":1.0}',
   });
   assert.equal(res.status, 200);
   assert.ok(res.body);
@@ -642,7 +642,10 @@ async function verifyR07C(baseUrl: string): Promise<void> {
   assert.equal(inspect.dispatches[0]!.statusSent, 200);
   assert.equal(inspect.dispatches[0]!.rstInjected, true, "R07C must record rstInjected===true");
   assert.equal(inspect.dispatches[0]!.headers["authorization"], "Bearer synth-key");
-  assert.equal("host" in inspect.dispatches[0]!.headers, false, "volatile host header must be stripped");
+  // The comparator decides what may differ, so the upstream records every header and the exact body.
+  assert.equal(inspect.dispatches[0]!.headers["host"], new URL(baseUrl).host);
+  assert.equal(inspect.dispatches[0]!.headers["user-agent"], "self-check/1.0");
+  assert.equal(Buffer.from(inspect.dispatches[0]!.bodyBase64, "base64").toString("utf8"), '{"model":"m-r07c","input":"rst","top_p":1.0}');
 }
 
 async function verifyR08(baseUrl: string): Promise<void> {

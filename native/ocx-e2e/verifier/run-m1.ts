@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix, relative, resolve } from "node:path";
 import { checkCustomCa, type CustomCaReport } from "../drive/custom-ca";
 import { createTemporaryFolder, removeTemporaryFolder } from "../drive/guards";
@@ -7,8 +7,10 @@ import { errorText, stopAfter, TeardownError } from "../drive/launch";
 import { isInNamespace } from "../drive/loopback";
 import { checkEgress, requireNamespace } from "../drive/network";
 import type { TeardownReport } from "../drive/protocol";
+import { checkKnownDifferences } from "../compare/known-differences";
 import { compareTraces, validateScenarioInvariants } from "./comparator";
-import { R09_DECLARED_PROJECTION } from "./wave2-cooldown";
+import { parseKnownDifferences, writeKnownDifferences } from "./known-registry";
+import { crossesMidnight } from "./wave2-dashboard";
 import {
   executeScenario,
   REPO_ROOT,
@@ -30,10 +32,14 @@ import {
   type VerdictState,
 } from "./types";
 
+const { version: packageVersion } = JSON.parse(readFileSync(resolve(REPO_ROOT, "package.json"), "utf8")) as { version: string };
 const DEFAULT_UPSTREAM_SCRIPT = "native/ocx-e2e/upstream/server.ts";
 const UPSTREAM_DIR_REL = "native/ocx-e2e/upstream";
-const VERIFIER_DIR_REL = "native/ocx-e2e/verifier";
-const DRIVE_DIR_REL = "native/ocx-e2e/drive";
+/** The verifier, the code that runs the engines and the code that decides what is compared. */
+const HARNESS_DIRS_REL = ["native/ocx-e2e/compare", "native/ocx-e2e/drive", "native/ocx-e2e/schema", "native/ocx-e2e/verifier"];
+/** What decides the result besides them. */
+const RULES_REL = "native/ocx-e2e/rules.json";
+const KNOWN_DIFFERENCES_REL = "native/ocx-e2e/known-differences.json";
 const KNOWN_CLI_FLAGS = new Set([
   "--engine-a",
   "--engine-b",
@@ -46,6 +52,7 @@ const KNOWN_CLI_FLAGS = new Set([
   "--out-jsonl",
   "--cases",
   "--run-id",
+  "--update-known-differences",
   "--help",
   "-h",
 ]);
@@ -63,6 +70,8 @@ export interface CliArgs {
   outJsonl?: string;
   cases: ScenarioId[];
   runId: string;
+  /** Rewrite known-differences.json with what this run finds. */
+  updateKnownDifferences: boolean;
   rawCommand: string;
 }
 
@@ -116,6 +125,7 @@ export function parseCliArgs(argv: string[]): CliArgs {
   let upstreamUrl: string | undefined;
   let outJsonl: string | undefined;
   let casesRaw: string | undefined;
+  let updateKnown = false;
   let runId = `m1-${new Date().toISOString().replace(/[:.]/g, "-")}`;
 
   for (let i = 0; i < argv.length; i++) {
@@ -151,9 +161,11 @@ export function parseCliArgs(argv: string[]): CliArgs {
     } else if (arg === "--run-id") {
       runId = requireOperand(argv, i, "--run-id");
       i++;
+    } else if (arg === "--update-known-differences") {
+      updateKnown = true;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: bun native/ocx-e2e/verifier/run-m1.ts --engine-a ts --engine-b ts|rust [--rust-bin <path>] [--allow-stale-rust-bin] [--allow-open-egress] [--upstream-script <path>|--upstream-cmd <cmd>|--upstream-url <url>] [--out-jsonl <path>] [--cases R01,R02,...] [--run-id <id>]",
+        "Usage: bun native/ocx-e2e/verifier/run-m1.ts --engine-a ts --engine-b ts|rust [--rust-bin <path>] [--allow-stale-rust-bin] [--allow-open-egress] [--upstream-script <path>|--upstream-cmd <cmd>|--upstream-url <url>] [--out-jsonl <path>] [--cases R01,R02,...] [--run-id <id>] [--update-known-differences]",
       );
       process.exit(0);
     } else {
@@ -168,6 +180,10 @@ export function parseCliArgs(argv: string[]): CliArgs {
     );
   }
 
+  if (updateKnown && (engineA !== "ts" || engineB !== "rust" || casesRaw !== undefined || allowStaleRustBin || upstreamCount > 0)) {
+    throw new Error("--update-known-differences needs --engine-a ts --engine-b rust, all scenarios, a current binary and the built-in upstream");
+  }
+
   return {
     engineA,
     engineB,
@@ -180,6 +196,7 @@ export function parseCliArgs(argv: string[]): CliArgs {
     outJsonl,
     cases: casesRaw !== undefined ? parseCases(casesRaw) : [...M1_SCENARIOS],
     runId,
+    updateKnownDifferences: updateKnown,
     rawCommand: ["bun", "native/ocx-e2e/verifier/run-m1.ts", ...argv.map(quoteShellArg)].join(" "),
   };
 }
@@ -233,25 +250,38 @@ function listTsFilesSorted(dirRel: string): string[] {
   return results;
 }
 
-function hashFiles(relPaths: string[]): string | null {
-  if (relPaths.length === 0) return null;
-  const hash = createHash("sha256");
-  let foundAny = false;
-  for (const rel of relPaths) {
+/** File contents by path, or null for a file that does not exist. */
+type FileContents = Map<string, Buffer | null>;
+
+function readFiles(relPaths: string[]): FileContents {
+  return new Map(relPaths.map((rel) => {
     const abs = resolve(REPO_ROOT, rel);
-    hash.update(rel);
-    hash.update("\0");
-    if (existsSync(abs)) {
-      foundAny = true;
-      hash.update(readFileSync(abs));
-    }
-    hash.update("\0");
-  }
-  return foundAny ? hash.digest("hex").slice(0, 16) : null;
+    return [rel, existsSync(abs) ? readFileSync(abs) : null];
+  }));
 }
 
-export function computeHarnessHash(): string {
-  return hashFiles([...listTsFilesSorted(DRIVE_DIR_REL), ...listTsFilesSorted(VERIFIER_DIR_REL)]) ?? createHash("sha256").digest("hex").slice(0, 16);
+function hashContents(files: FileContents): string | null {
+  if ([...files.values()].every((bytes) => bytes === null)) return null;
+  const hash = createHash("sha256");
+  for (const [rel, bytes] of files) {
+    hash.update(rel);
+    hash.update("\0");
+    if (bytes !== null) hash.update(bytes);
+    hash.update("\0");
+  }
+  return hash.digest("hex").slice(0, 16);
+}
+
+export function listHarnessFiles(): string[] {
+  return [...HARNESS_DIRS_REL.flatMap(listTsFilesSorted), KNOWN_DIFFERENCES_REL, RULES_REL];
+}
+
+export function readHarnessFiles(): FileContents {
+  return readFiles(listHarnessFiles());
+}
+
+export function computeHarnessHash(files: FileContents = readHarnessFiles()): string {
+  return hashContents(files) ?? createHash("sha256").digest("hex").slice(0, 16);
 }
 
 type ResolvedUpstreamSource =
@@ -293,7 +323,7 @@ export function computeFixtureHash(source: ResolvedUpstreamSource): string | nul
     return hash.digest("hex").slice(0, 16);
   }
   if (source.isUpstreamDirFixture) {
-    return hashFiles(listTsFilesSorted(UPSTREAM_DIR_REL));
+    return hashContents(readFiles(listTsFilesSorted(UPSTREAM_DIR_REL)));
   }
   const abs = resolve(REPO_ROOT, source.script);
   if (existsSync(abs)) {
@@ -410,7 +440,7 @@ async function runEngineSuite(
   let buildSha: string | null = null;
   let buildDirty: boolean | null = null;
 
-  for (const sessionCases of sessions) {
+  for (let sessionCases = sessions.shift(); sessionCases; sessionCases = sessions.shift()) {
     const engine = await startRecorded(engineOptions.kind, () => startEngine({
       ...engineOptions,
       upstreamBaseUrl,
@@ -436,7 +466,13 @@ async function runEngineSuite(
       }
       for (const scenario of sessionCases) {
         const trace = await executeScenario(engine, upstreamBaseUrl, scenario);
-        traces.set(scenario, trace);
+        if (trace.dashboard && crossesMidnight(trace.dashboard)) {
+          console.log(scenario + " of the " + engineOptions.kind + " engine ran across midnight UTC, so it is repeated with a new engine.");
+          sessions.unshift([scenario]);
+          continue;
+        }
+        const assigned = { enginePort: engine.port, upstreamPort: Number(new URL(upstreamBaseUrl).port), adminToken: engine.adminToken, packageVersion };
+        traces.set(scenario, { ...trace, assigned });
       }
     } catch (err) {
       failure = err;
@@ -535,7 +571,9 @@ export function computeEngineColumns(
 export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: RunsJsonlRow[] }> {
   const upstreamSource = resolveUpstreamSource(args);
   const headSha = getGitHeadSha();
-  const harnessHash = computeHarnessHash();
+  // The list of known differences is judged by these bytes too, so that the hash names the list that decided the run.
+  const harnessFiles = readHarnessFiles();
+  let harnessHash = computeHarnessHash(harnessFiles);
   const fixtureHash = computeFixtureHash(upstreamSource);
   const os = osLabel();
   const toolchain = `bun ${Bun.version}`;
@@ -620,7 +658,8 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
     printIsolation(isolation);
     const { allowOpenEgress } = args;
 
-    const compareEngines = async (upstream: UpstreamHandle): Promise<{ exitCode: number; rows: RunsJsonlRow[] }> => {
+    // The result is worked out after the upstream has stopped too, because an update needs a clean shutdown.
+    const compareEngines = async (upstream: UpstreamHandle): Promise<() => { exitCode: number; rows: RunsJsonlRow[] }> => {
       let rustBuildSha: string | null = null;
       let rustBuildDirty: boolean | null = null;
 
@@ -667,7 +706,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
             command: args.rawCommand,
             evidence: `STALE rust binary: ${prov.reason}`,
           }));
-          return { exitCode: 3, rows };
+          return () => ({ exitCode: 3, rows });
         }
       }
 
@@ -702,7 +741,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
           command: args.rawCommand,
           evidence: `STALE rust binary: ${suiteA.staleReason}`,
         }));
-        return { exitCode: 3, rows };
+        return () => ({ exitCode: 3, rows });
       }
       const suiteB = await runEngineSuite(
         { kind: args.engineB, rustBin: stagedRustBin ?? undefined, allowOpenEgress },
@@ -735,7 +774,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
           command: args.rawCommand,
           evidence: `STALE rust binary: ${suiteB.staleReason}`,
         }));
-        return { exitCode: 3, rows };
+        return () => ({ exitCode: 3, rows });
       }
 
       const tracesA = suiteA.traces;
@@ -748,54 +787,66 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
         rustBuildDirty = suiteA.buildDirty ?? rustBuildDirty;
       }
 
-      const rows: RunsJsonlRow[] = [];
-      let anyFail = false;
+      const comparisons = new Map(args.cases.map((id) => [id, compareTraces(tracesA.get(id)!, tracesB.get(id)!)]));
+      return () => {
+        if (args.updateKnownDifferences) {
+          harnessFiles.set(KNOWN_DIFFERENCES_REL, writeKnownDifferences(resolve(REPO_ROOT, KNOWN_DIFFERENCES_REL), comparisons, log.problems));
+          harnessHash = computeHarnessHash(harnessFiles);
+        }
+        const known = args.engineA === args.engineB ? null : { list: parseKnownDifferences(harnessFiles.get(KNOWN_DIFFERENCES_REL) ?? null), now: new Date() };
+        const rows: RunsJsonlRow[] = [];
+        let anyFail = false;
 
-      for (const id of args.cases) {
-        const traceA = tracesA.get(id)!;
-        const traceB = tracesB.get(id)!;
-        const cmp = compareTraces(traceA, traceB);
-        const errA = validateScenarioInvariants(traceA);
-        const errB = validateScenarioInvariants(traceB);
+        for (const id of args.cases) {
+          const traceA = tracesA.get(id)!;
+          const traceB = tracesB.get(id)!;
+          const cmp = comparisons.get(id)!;
+          const listed = known && !cmp.hasLeak && checkKnownDifferences(id, cmp.differences.filter((difference) => difference.excusedBy === null), known);
+          const mismatches = listed ? [...cmp.problems, ...listed.problems] : cmp.mismatches;
+          const ok = mismatches.length === 0;
+          const errA = validateScenarioInvariants(traceA);
+          const errB = validateScenarioInvariants(traceB);
 
-        const statusA: VerdictState = errA.length === 0 ? "PASS" : "FAIL";
-        const statusB: VerdictState = errB.length === 0 ? "PASS" : "FAIL";
-        const diffState: VerdictState = cmp.ok ? "PASS" : "FAIL";
-        const verdict: VerdictState = cmp.ok ? "PASS" : "FAIL";
-        if (verdict !== "PASS") anyFail = true;
+          const statusA: VerdictState = errA.length === 0 ? "PASS" : "FAIL";
+          const statusB: VerdictState = errB.length === 0 ? "PASS" : "FAIL";
+          const diffState: VerdictState = ok ? "PASS" : "FAIL";
+          const verdict: VerdictState = ok ? "PASS" : "FAIL";
+          if (verdict !== "PASS") anyFail = true;
 
-        const { tsState, rustState } = computeEngineColumns(args.engineA, args.engineB, statusA, statusB);
+          const { tsState, rustState } = computeEngineColumns(args.engineA, args.engineB, statusA, statusB);
 
-        const evidence = cmp.ok
-          ? `dispatches=${JSON.stringify(traceA.upstream.dispatchesByTarget)} turns=${traceA.turns.length}${id === "R09" ? ` declared-projection: ${R09_DECLARED_PROJECTION}` : ""}`
-          : cmp.mismatches.slice(0, 4).join(" | ");
+          const evidence = ok
+            ? `dispatches=${JSON.stringify(traceA.upstream.dispatchesByTarget)} turns=${traceA.turns.length}${listed ? ` known-differences=${listed.known}` : ""}`
+            : mismatches.slice(0, 4).join(" | ");
 
-        rows.push({
-          run: args.runId,
-          scope: "M1-v1",
-          id,
-          ts_sha: headSha,
-          candidate_sha: headSha,
-          os,
-          toolchain,
-          rustcVersion,
-          rustBinSha256,
-          buildSha: rustBuildSha,
-          buildDirty: rustBuildDirty,
-          allowStaleRustBin: args.allowStaleRustBin,
-          partialRun,
-          fixture_hash: fixtureHash,
-          harness_hash: harnessHash,
-          ts: tsState,
-          rust: rustState,
-          diff: diffState,
-          verdict,
-          command: args.rawCommand,
-          evidence,
-        });
-      }
+          rows.push({
+            run: args.runId,
+            scope: "M1-v1",
+            id,
+            ts_sha: headSha,
+            candidate_sha: headSha,
+            os,
+            toolchain,
+            rustcVersion,
+            rustBinSha256,
+            buildSha: rustBuildSha,
+            buildDirty: rustBuildDirty,
+            allowStaleRustBin: args.allowStaleRustBin,
+            partialRun,
+            fixture_hash: fixtureHash,
+            harness_hash: harnessHash,
+            ts: tsState,
+            rust: rustState,
+            diff: diffState,
+            verdict,
+            ...(listed ? { knownDifferences: listed.known } : {}),
+            command: args.rawCommand,
+            evidence,
+          });
+        }
 
-      return { exitCode: anyFail ? 1 : 0, rows };
+        return { exitCode: anyFail ? 1 : 0, rows };
+      };
     };
 
     // Called only after everything has stopped, so a failed shutdown cannot follow a passing result.
@@ -816,16 +867,18 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
     try {
       const upstream = await startRecorded("upstream", () => startUpstream({ ...upstreamOpts, allowOpenEgress }), log);
       let failure: unknown;
+      let judgeRun: () => { exitCode: number; rows: RunsJsonlRow[] };
       try {
-        result = await compareEngines(upstream);
+        judgeRun = await compareEngines(upstream);
       } catch (err) {
         failure = err;
         throw err;
       } finally {
         await stopRecorded("upstream", upstream.stop, failure, log);
       }
+      result = judgeRun();
     } catch (err) {
-      // The run broke off before there was anything to compare.
+      // The run broke off, or the list of known differences cannot be used.
       const message = err instanceof Error ? err.message : String(err);
       console.error(message);
       const rows = args.cases.map((id): RunsJsonlRow => ({

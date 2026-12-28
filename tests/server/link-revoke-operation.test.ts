@@ -8,6 +8,7 @@ import { ownsRetirement, resumedRevokeJournal, revokeOperationDigest } from "../
 import { acquireAliasLock } from "../../src/link/alias-lock";
 import { claimLinkRetirement, disownLinkRetirement, readLinkRetirement } from "../../src/link/retirement";
 import { linkSuspendedByRevoke, OPERATION_JOURNAL_MAX_RECENT_SETTLED, OPERATION_JOURNAL_MAX_UNSETTLED, readOperationsJournal, resolveLinkOperation, writeOperationsJournal, type LinkOperation } from "../../src/link/operations-journal";
+import { getConfigPath, getDefaultConfig } from "../../src/config";
 import type { OcxConfig } from "../../src/types";
 import type { LinkRecord, LinkStore } from "../../src/link/store";
 import type { SshRunner, SshRunResult } from "../../src/link/ssh-runner";
@@ -448,6 +449,27 @@ test("a journalled revoke that died after claiming its receipt, with the link st
   expect(readLinkRetirement(LINK, root)).toBeNull();
   expect(h.journal().operations[0]!.state).toBe("committed");
   expect(h.ssh).toEqual([]);
+});
+
+test.each(["the operation", "a force that took its receipt over"])("a resumed revoke is refused beside a config file from a later build before anything stops, receipt held by %s", async holder => {
+  const h = harness();
+  const receipt = claimLinkRetirement(record(), root, () => h.store, "purge", OP);
+  if (holder !== "the operation") disownLinkRetirement(receipt, root);
+  const held = readLinkRetirement(LINK, root);
+  const at = new Date(NOW).toISOString();
+  writeOperationsJournal(h.journalPath, { version: 1, operations: [{
+    operationId: OP, kind: "revoke", alias: ALIAS, linkId: LINK, digest: revokeOperationDigest({ linkId: LINK, purge: true, force: false }),
+    createdAt: at, updatedAt: at, state: "open", effects: [],
+  } as LinkOperation] });
+  writeFileSync(getConfigPath(), JSON.stringify({ ...getDefaultConfig(), openaiProviderTierVersion: 3 }));
+  await expect(h.revoke({ purge: true, operationId: OP })).rejects.toThrow("written by newer version");
+  expect([h.stops, h.ssh, h.store.links.length, h.config.apiKeys!.length]).toEqual([[], [], 1, 1]);
+  expect(h.journal().operations[0]!.state).toBe("open");
+  expect(readLinkRetirement(LINK, root)).toEqual(held);
+  // Once this version can read the file again, the same request finishes the revoke.
+  writeFileSync(getConfigPath(), JSON.stringify(getDefaultConfig()));
+  expect((await h.revoke({ purge: true, operationId: OP })).body.outcome).toBe("committed");
+  expect(h.store.links).toEqual([]);
 });
 
 test("a resolved unknown revoke whose cleanup then finishes on repeat settles committed without its resolution", async () => {

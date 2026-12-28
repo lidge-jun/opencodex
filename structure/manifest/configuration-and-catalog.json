@@ -14,6 +14,15 @@
     ]
   },
   {
+    "path": "config-forward-compatibility.md",
+    "tier": 2,
+    "title": "Config From a Later Build",
+    "scope": "Unknown config fields across load and save, refusal of newer config versions, and the gate for one-time migrations.",
+    "documents": [
+      "src/config/"
+    ]
+  },
+  {
     "path": "state-formats.md",
     "tier": 2,
     "title": "On-Disk State Formats",
