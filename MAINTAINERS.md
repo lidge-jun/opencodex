@@ -116,6 +116,11 @@ when a maintainer steps down.
   `OCX_DEV_RELEASE_PUBLISH_ENABLED` must equal `true` for a real publication; missing
   or other values keep the hold in place. A hosted release dry-run uses the trusted
   `dev` workflow and does not publish.
+- A stable release needs a published preview of the same commit with the same dependency
+  lockfiles. To stop one candidate, merge an entry for its commit, version or tag into
+  `.github/release-hold.json`. A hold blocks stable promotion only, and a damaged file blocks
+  every stable release until it is repaired. The rules and the format are in
+  [release promotion](structure/ops/release-promotion.md).
 
 ## The retired `dev2-go` line
 
