@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { join, resolve } from "node:path";
 import { createIsolatedHomes, removeTemporaryFolder } from "../../drive/guards";
 import { allocateLoopbackPort } from "../../drive/loopback";
-import { launchIsolated, stopAfter, within, type IsolatedProcess } from "../../drive/launch";
+import { errorText, launchIsolated, stopAfter, within, type IsolatedProcess } from "../../drive/launch";
 import { waitUntil } from "../../drive/tree";
 import { createSseSpecParser } from "../../verifier/sse-spec-parser";
 import type { SseParseResult } from "../../verifier/types";
@@ -33,6 +33,17 @@ async function drain(stream: ReadableStream<Uint8Array>, secret: string) {
   return clean;
 }
 
+/** Runs every step, also after a failure, and then fails with all that went wrong, each message once. */
+async function runAll(steps: (() => unknown)[], failure?: unknown) {
+  for (const step of steps) {
+    try { await step(); } catch (error) {
+      if (failure !== undefined && errorText(failure).includes(errorText(error))) continue;
+      failure = await stopAfter(() => Promise.reject(error), failure).catch(combined => combined);
+    }
+  }
+  if (failure !== undefined) throw failure;
+}
+
 export class ProxyRun {
   readonly homes = createIsolatedHomes("ocx-d12");
   readonly key = "ocx_data_" + crypto.randomUUID().replaceAll("-", "");
@@ -40,18 +51,21 @@ export class ProxyRun {
   readonly bin = join(this.homes.bin, "agy.ts");
   readonly expected: string[] = [];
   private engine?: IsolatedProcess;
+  /** Starts and stops run one after another. The first failure stays, even when a scenario catches it. */
+  private last: Promise<void> = Promise.resolve();
   private drains: Promise<boolean>[] = [];
   private base = "";
   tree!: TreeObserver;
 
   constructor(readonly scenario: Scenario) {}
 
+  /** The complete rows. While the engine runs, a simulator may be in the middle of appending the last one. */
   records(): RecordLine[] {
     const file = join(this.homes.bin, "records");
     if (!existsSync(file)) return [];
     const data = readFileSync(file, "utf8");
     assert(!data.includes(this.secret) && !data.includes(this.key), "secret in simulator record");
-    assert(data.endsWith("\n"), "incomplete simulator ledger");
+    assert(this.engine || data.endsWith("\n"), "incomplete simulator ledger");
     return data.split("\n").slice(0, -1).map(row => JSON.parse(row));
   }
 
@@ -118,7 +132,18 @@ export class ProxyRun {
     }
   }
 
-  async start() {
+  start() {
+    return this.last = this.last.then(() => this.launch());
+  }
+
+  /** Every call audits the ledger. `failure` is what the caller already knows, and it is told first. */
+  stop(failure?: unknown) {
+    return this.last = this.last.then(() => runAll(this.ending(), failure),
+      earlier => runAll([() => { throw earlier; }, ...this.ending()], failure));
+  }
+
+  private async launch() {
+    assert(!this.engine, "the proxy is already running");
     const port = await allocateLoopbackPort();
     this.base = "http://127.0.0.1:" + port;
     const { name, model, ...settings } = this.route();
@@ -147,15 +172,16 @@ export class ProxyRun {
     await within(Promise.race([ready(), this.engine.exited.then(() => { throw new Error("proxy exited before ready"); })]), 25_000, "proxy readiness");
   }
 
-  async stop() {
-    if (!this.engine) return;
-    this.tree.capture();
+  private ending(): (() => unknown)[] {
     const engine = this.engine;
-    this.engine = undefined;
-    const report = await engine.stop();
-    this.tree.assertGone(report);
-    assert((await Promise.all(this.drains)).every(Boolean), "canary in proxy output");
-    this.audit();
+    const audit = () => this.audit();
+    if (!engine) return [audit];
+    return [() => this.tree.capture(), async () => {
+      // Once stopping has settled, records() rejects an unfinished row, also when something here failed.
+      const report = await engine.stop().finally(() => { this.engine = undefined; });
+      this.tree.assertGone(report);
+      assert((await Promise.all(this.drains)).every(Boolean), "canary in proxy output");
+    }, audit];
   }
 
   async request(dispatches: string[], input: unknown[] = initial, thread = "A"): Promise<SseParseResult> {
@@ -219,7 +245,7 @@ export async function withProxy(scenario: Scenario, body: (proxy: ProxyRun) => P
     failure = error;
     throw error;
   } finally {
-    try { await stopAfter(() => proxy.stop(), failure); }
+    try { await proxy.stop(failure); }
     finally { removeTemporaryFolder(proxy.homes.root); }
   }
 }
