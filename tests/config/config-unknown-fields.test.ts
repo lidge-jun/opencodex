@@ -134,6 +134,7 @@ function everyBlock(): Json {
     codexMainAccountHardLockFallback: { enabled: false, model: "custom/m" },
     fallback: { model: false, providers: { custom: { model: true } }, routes: { "custom/m": { provider: true } }, devices: { dev1: { localFallback: true } } },
     agentTaskRecovery: { enabled: false },
+    routedReplyLabels: { enabled: true, locale: "en" },
     quotaResetNotify: { enabled: false },
     catalogAutoRefresh: { enabled: false },
     spend: { root: { maxTokens: 10 }, identity: { maxTokens: 20 }, pool: { maxTokens: 30 } },
