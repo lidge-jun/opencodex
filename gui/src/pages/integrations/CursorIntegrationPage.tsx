@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { CURSOR_SEEN_WINDOW_MS } from "../../../../src/integrations/client-contract";
 import { useDataSurface } from "../../data-surface";
 import { DataSurfaceSkeleton } from "../../components/data-surface";
 import { StatusPill } from "../../components/shared/StatusPill";
@@ -7,7 +8,7 @@ import { navigateHash } from "../../hash-routing";
 import { useI18n, useT, type TKey } from "../../i18n/shared";
 import { Notice } from "../../ui";
 import { formatRelativeTime, relativeTimeLabelsFromT } from "../../provider-workspace/usage";
-import { CURSOR_SEEN_WINDOW_MS, loadCursorIntegrationStatus, loadCursorLocalInstaller, type CursorIntegrationStatus, type CursorLocalInstaller } from "./cursor-api";
+import { loadCursorIntegrationStatus, loadCursorLocalInstaller, type CursorIntegrationStatus, type CursorLocalInstaller } from "./cursor-api";
 
 /**
  * The Cursor tab is a read-only companion, not a switch.

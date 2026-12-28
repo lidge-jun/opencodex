@@ -636,6 +636,20 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
     summary: "Manage and apply the Grok Build model fence.",
   },
   {
+    name: "client",
+    usage: "ocx client [list|status|on|off|doctor|recover|profiles|history|restore|preview|sync] [<client>] ...",
+    summary: "List, switch and check every client OpenCodex can connect.",
+    details: [
+      "One command for the clients on the dashboard's Connect page: Codex, Claude Code, Claude Desktop, Grok, Antigravity, agy, Cursor (read-only) and every client with a managed file.",
+      "on adds only OpenCodex's own settings and off removes only those. A conflict is refused until --overwrite-conflict is given.",
+      "doctor lists what needs attention with the command for it. doctor --retry settles interrupted changes; recover settles one.",
+      "--profile selects an Aside account ID or a Hermes profile name; profiles lists them.",
+      "--json prints what the management API sent. list and doctor have their own versioned shape.",
+      "Exit codes: 0 done or nothing to fix, 1 needs attention or failed, 2 usage, 4 not found, 5 refused.",
+      "ocx integration client also accepts on, off, doctor, recover and profiles. Its older subcommands keep their own operands and output.",
+    ],
+  },
+  {
     name: "integration",
     usage: "ocx integration <claude|grok|client|native|connections> ...",
     summary: "Manage supported client integrations, and the native client toggles.",

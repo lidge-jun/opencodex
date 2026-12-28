@@ -3,12 +3,14 @@
  * (src/server/management/gateway-client-routes.ts). Every note, override and refusal carries a
  * code; the page translates the code and never shows the server's English sentence.
  */
+import {
+  gatewayActionRequest, gatewayClientState, gatewayClientsRequest, type GatewayClientId, type GatewaySafetyState,
+} from "../../../../src/integrations/client-contract";
+import type { UnifiedIntegrationState } from "../../../../src/integrations/unified-state";
 import { invalidateClientResource } from "../../client-resource";
 import { readJsonIfOk } from "../../fetch-json";
+import { sendClientRequest } from "./client-request";
 
-export type GatewayClientId = "antigravity" | "agy";
-export type GatewayClientState = "connected" | "disconnected" | "drifted";
-export type GatewayUnifiedState = "off" | "on" | "modified" | "conflict" | "recovering" | "unavailable";
 export type GatewayClientAction = "connect" | "disconnect";
 export type GatewayNoteCode =
   | "restart-app" | "no-google-sign-in" | "agy-follows-app" | "settings-not-json" | "settings-not-object"
@@ -20,9 +22,9 @@ const OVERRIDE_CODES = new Set<string>(["admin-gateway", "admin-unreadable", "en
 export interface GatewayClientStatus {
   id: GatewayClientId;
   label: string;
-  state: GatewayClientState;
-  unifiedState?: GatewayUnifiedState;
-  safetyState?: "connected" | "disconnected" | "drifted";
+  state: GatewaySafetyState;
+  unifiedState?: UnifiedIntegrationState;
+  safetyState?: GatewaySafetyState;
   files: { path: string; role: string; exists: boolean }[];
   overrides: { source: "admin_settings" | "env"; code: GatewayOverrideCode; detail: string }[];
   notes: { code: GatewayNoteCode; text: string }[];
@@ -47,7 +49,7 @@ export interface GatewayClientActionOutcome {
 export async function loadGatewayClients(apiBase: string, signal?: AbortSignal): Promise<GatewayClientStatus[] | null> {
   if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
   try {
-    const response = await fetch(`${apiBase}/api/gateway-clients`, { signal });
+    const response = await sendClientRequest(apiBase, gatewayClientsRequest(), signal);
     const body = await readJsonIfOk<{ clients?: unknown }>(response);
     if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
     return Array.isArray(body?.clients) ? body.clients as GatewayClientStatus[] : null;
@@ -57,11 +59,7 @@ export async function loadGatewayClients(apiBase: string, signal?: AbortSignal):
   }
 }
 
-type GatewayClientOverview = Partial<Record<GatewayClientId, { state: GatewayUnifiedState; overridden: boolean }>>;
-
-function unifiedGatewayState(client: Pick<GatewayClientStatus, "state" | "unifiedState">): GatewayUnifiedState {
-  return client.unifiedState ?? (client.state === "connected" ? "on" : client.state === "drifted" ? "modified" : "off");
-}
+type GatewayClientOverview = Partial<Record<GatewayClientId, { state: UnifiedIntegrationState; overridden: boolean }>>;
 
 function hasValidOverrides(value: unknown): value is { code: GatewayOverrideCode }[] {
   return Array.isArray(value)
@@ -92,7 +90,7 @@ export async function loadGatewayClientOverview(apiBase: string, signal?: AbortS
       && hasValidNotes(client.notes)
     ) {
       // The connected agy function sets these variables itself, so an exported URL does not win.
-      const unifiedState = unifiedGatewayState(client);
+      const unifiedState = gatewayClientState(client);
       const wrapped = client.id === "agy" && client.state === "connected";
       const overridden = client.overrides.some(override =>
         override.code === "admin-gateway" || (override.code === "env-gateway" && !wrapped));
@@ -130,11 +128,7 @@ export async function runGatewayClientAction(
   model?: string,
 ): Promise<GatewayClientActionOutcome> {
   try {
-    const response = await fetch(`${apiBase}/api/gateway-clients/${id}/${action}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(model ? { model } : {}),
-    });
+    const response = await sendClientRequest(apiBase, gatewayActionRequest(id, action, model));
     if (!response.ok) {
       // A 4xx refusal may carry an action code. Other failure statuses have no action body.
       if (response.status < 400 || response.status >= 500) {
