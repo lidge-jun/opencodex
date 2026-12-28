@@ -8,7 +8,7 @@ export interface SectionSwitcherItem {
 }
 
 /**
- * Moves between the pages of one sidebar group (Usage & Logs, Remote Link).
+ * Moves between the pages of one sidebar group (Home, Route, Usage & Logs, Remote Link).
  *
  * This is page navigation, so it is a named <nav> whose current entry carries
  * aria-current="page" - not a tablist, which would claim a tabpanel relationship and

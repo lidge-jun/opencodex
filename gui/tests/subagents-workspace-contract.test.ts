@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 
 /**
- * Subagents ships a single denser workspace layout (rail + featured main pane).
- * Classic stacked cards and the view-mode toggle are gone.
+ * Subagents ships a single denser workspace layout with a featured main pane.
+ * Older stacked cards and the view-mode toggle are gone.
  */
 
 test("Subagents mounts the denser workspace as the only layout", async () => {
