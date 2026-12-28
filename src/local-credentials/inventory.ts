@@ -66,7 +66,7 @@ export type WatchEntry = {
    * alias is a target. Absent means the entry is treated as unresolvable and reconciles.
    */
   targetIdentities?: Map<string, string>;
-  /** Stamp of each target and ancestor at install, for the dropped-events signal (missedChange). */
+  /** Last stamp of each target and ancestor, first taken at install, for the dropped-events signal (missedChange). */
   stamps?: Map<string, WatchStamp>;
 };
 /** `state` is "<dev>:<ino>", "absent" or "unreadable"; the times tell a rename from a write inside. */
