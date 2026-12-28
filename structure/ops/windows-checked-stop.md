@@ -244,6 +244,8 @@ outcome. `restoreSharedClientStateAfterStop` (`src/cli/stop-restore.ts`) perform
 transient lock/busy and Windows sharing errors before failing, and `readPendingTeardown`,
 `clearPendingTeardown`, `readLinkNativeTeardownEvidence` and `clearRestoredStopReceipts` retry
 transient Windows sharing or pre-entry `C`-lock busy errors without loosening fail-closed rules.
+Before that restore, `restoreBoundaryOwnership` retries a busy client lifecycle lock. No retry starts
+after 1.5 s, half of the 3 s final reserve, or after the stop deadline.
 The deadline lives in
 `src/service/windows-stop-deadline.ts`, and its origin depends on who is stopping. `ocx stop`
 takes `--deadline-ms <n>`, else `OCX_STOP_DEADLINE_MS` (empty or invalid counts as absent), else
