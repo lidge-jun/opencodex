@@ -1409,9 +1409,10 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   one, as described above.
   A follow-up can reuse a CLI session while the same WebSocket connection and conversation remain active, or, over HTTP,
   when the request carries the same current OpenCodex API key and nonblank `thread-id` header as the earlier turn.
-  When the CLI requests several tools, send all their results together. OpenCodex ignores identical duplicate
-  results in that batch. A matching continuation first uses the same login even if another request has hit its
-  quota. A new quota refusal before output can move the complete history, including results, to another account.
+  When the CLI requests several tools, send all their results together. In a retained session, OpenCodex
+  ignores identical duplicate results in that batch and tries the same login first even if another request
+  has hit its quota. Without a retained session, OpenCodex forwards every result as supplied.
+  A new quota refusal before output can move the complete history, including results, to another account.
   OpenCodex keeps the child live for up to 150 seconds after a tool handoff. Set
   `OPENCODEX_AGY_TOOL_WAIT_MS` on the proxy to shorten this wait (whole milliseconds from 1 to 150000).
   A later result can still resume the session in a new child. Ordinary completed turns retain their 15-minute idle limit.

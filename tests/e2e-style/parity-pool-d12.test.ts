@@ -1,13 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { namespaceUnavailableReason, namespaceCommand } from "../../native/ocx-e2e/drive/network";
+import { namespaceCommand } from "../../native/ocx-e2e/drive/network";
+import { namespaceGate } from "../helpers/netns";
 import { fixturePath, repoPath } from "../helpers/repo-root";
 
-const reason = namespaceUnavailableReason();
-if (reason !== null) {
-  const message = "D12 needs a Linux loopback namespace: " + reason;
-  if (process.env.OCX_REQUIRE_NETNS === "1") throw new Error("OCX_REQUIRE_NETNS=1: " + message);
-  console.warn(message);
-}
+const reason = namespaceGate();
+if (reason !== null) console.warn("D12 needs a Linux loopback namespace: " + reason);
 
 const run = (id: string) => async () => {
   const runner = repoPath("native/ocx-e2e/cases/pool/run.ts");

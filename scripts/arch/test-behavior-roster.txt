@@ -54720,8 +54720,10 @@
 1	a sign-in that is not finished changes nothing
 1	a sign-in whose process is gone does not hold the label
 1	a starting ticket protects a live wrapper and recovers after death or an unknown holder timeout
+1	a verified live wrapper or registered default writer still protects the label past one hour
 1	a wrapper killed before registration releases the ticket without launching the default CLI
 1	an account deleted and added again during a sign-in keeps its new login
+1	an unverifiable registered default writer expires after one hour without reviving the pending login
 1	cancelling aborts the open sign-in and discards what it produced
 1	default sign-in suspends the old authority before the CLI can change live storage
 1	deleting the account while its sign-in is open does not bring it back

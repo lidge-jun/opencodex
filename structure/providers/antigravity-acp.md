@@ -155,8 +155,9 @@ The Linux D12 test launcher seeds the isolated default home through
 `OCX_REQUIRE_NETNS=1`, a failed namespace probe fails the suite. Otherwise the cases skip when
 isolation is unavailable, including on CI runners that restrict unprivileged namespaces.
 
-The capture bridge cancels the open prompt before handing off tools. `src/adapters/agy-acp/tool-wait.ts`
-checks the full batch of results before claim and collapses identical duplicates by call ID. A partial or conflicting
+The capture bridge cancels the open prompt before handing off tools. For a retained tool turn,
+`src/adapters/agy-acp/tool-wait.ts` checks the full batch before claim and collapses identical duplicates
+by call ID. Without a retained turn the supplied results pass through unchanged. A partial or conflicting
 batch leaves the session available. For a matching continuation the pool may waive only the original login's
 cooldown. Sign-out, ineligibility and empty quota windows still apply. Account choice captures the login and
 manual selection revision before preparation. A changed selection disables the preference. A changed login
@@ -190,11 +191,14 @@ The command exits 4 for an account that does not exist and 5 while another sign-
   sign-in publishes a new revision. No old cooldowns or sessions carry over.
 - One private ticket per label, `.relogin-<name>` in the profile directory, admits a single sign-in. The dashboard reserves it
   for one minute before Terminal opens. The command records its own process, and for default login also the CLI
-  writer's PID, creation identity when available and PID scope. An uninspectable wrapper holds for an hour.
+  writer's PID, creation identity when available and PID scope. Each process holds the label independently.
+  A live process in the recorded PID scope keeps its hold until exit. When a process cannot be verified,
+  its hold expires one hour after the sign-in started.
   While the ticket says `starting`, a shell waits on a private pipe. The wrapper records the PID before
   allowing the shell to exec the CLI. An earlier wrapper death closes the pipe without launching the CLI,
-  so normal wrapper liveness and timeout rules apply. A registered writer holds until proven gone, even
-  if the wrapper dies. Cancelling a default login flags its ticket and keeps the label reserved until the CLI exits. Cancelling a named login or removing it deletes its ticket. The ticket's id names the temporary directory, so clearing the ticket of a killed sign-in
+  so normal wrapper liveness and timeout rules apply. Cancelling a default login flags its ticket while
+  either process still holds the label. Expiry allows a new login but leaves the pending marker in place
+  until a new revision is published. Cancelling a named login or removing it deletes its ticket. The ticket's id names the temporary directory, so clearing the ticket of a killed sign-in
   also removes the credential it left (`src/adapters/agy-acp/relogin-ticket.ts`).
 - Every completed sign-in rewrites a marker file that is part of the account's login identity. Readings, cooldowns and
   signed-out marks of the old login no longer apply, model discovery runs again, and a kept CLI process is not continued.

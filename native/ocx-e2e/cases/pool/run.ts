@@ -68,7 +68,13 @@ const cases: Record<string, () => Promise<void>> = {
     assert.equal(identity.parentPid, held.child.pid);
     signalProcess(held.child, "SIGKILL");
     try {
-      assert(await waitUntil(() => readProcess(identity.pid)?.parentPid !== held.child.pid, 1000));
+      // Reparenting can precede the last thread of the killed parent exiting.
+      // Only the original detached child should trigger the leak assertion.
+      assert(await waitUntil(() => {
+        if (presenceOf(held.child, readProcess(held.child.pid)) === "running") return false;
+        const current = readProcess(identity.pid);
+        return current !== null && current.parentPid !== held.child.pid && presenceOf(identity, current) === "running";
+      }, 4000), "parent did not exit with the original grandchild still running after reparenting");
       assert.throws(() => p.tree.assertGone(), new RegExp("surviving descendant " + identity.pid + "@"));
     }
     finally { signalProcess(identity, "SIGKILL"); }

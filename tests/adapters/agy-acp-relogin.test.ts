@@ -11,13 +11,13 @@ import {
 } from "../../src/adapters/agy-acp/pool";
 import type { AgyAcpChild } from "../../src/adapters/agy-acp/process";
 import {
-  agyAccountAuthority, loginMarkerFile, loginRevision, nextProfileName, profileNames, registeredProfileNames, removeProfile, selectedName, selectProfile,
+  agyAccountAuthority, loginMarkerFile, loginRevision, nextProfileName, pendingLoginMarker, profileNames, registeredProfileNames, removeProfile, selectedName, selectProfile,
 } from "../../src/adapters/agy-acp/profiles";
 import { activeRelogin, cancelRelogin, clearDeadRelogin, RELOGIN_TICKET_ENV, reloginProfile, reserveRelogin } from "../../src/adapters/agy-acp/relogin";
 import { readTicket } from "../../src/adapters/agy-acp/relogin-ticket";
 import { clearAgyUsageCacheForTests } from "../../src/adapters/agy-acp/usage";
 import { signInAgy } from "../../src/cli/account-agy";
-import { ownerScope, selfHolderIdentity } from "../../src/lib/process-holder.mjs";
+import { ownerScope, selfHolderIdentity, UNPROVABLE_OWNER_SCOPE } from "../../src/lib/process-holder.mjs";
 import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
 import { FakeChild, parsed, provider, script, type Frame } from "../fixtures/agy-acp/harness";
 import { repoPath } from "../helpers/repo-root";
@@ -281,6 +281,43 @@ describe.skipIf(process.platform === "win32")("re-login of an existing agy label
     expect(readTicket("default", root)).toBeUndefined();
     save({ pid: gone, ownerScope: ownerScope() });
     expect(await reserveRelogin("default", config, root)).toBeString();
+  });
+
+  test("an unverifiable registered default writer expires after one hour without reviving the pending login", async () => {
+    const hour = 60 * 60_000;
+    const startedAt = Date.now() - hour;
+    const gone = Number(Bun.spawnSync(["/bin/sh", "-c", "echo $$"]).stdout.toString());
+    const unknown = { pid: gone, ownerScope: UNPROVABLE_OWNER_SCOPE };
+    writeFileSync(pendingLoginMarker("default", root), "", { mode: 0o600 });
+    writeFileSync(ticketFile("default"), JSON.stringify({
+      id: DEAD, startedAt, holder: unknown, writer: unknown, cancelled: true,
+    }), { mode: 0o600 });
+    expect(activeRelogin("default", root, startedAt + hour - 1)).toBe(DEAD);
+    expect(activeRelogin("default", root, startedAt + hour)).toBeUndefined();
+    const reserved = await reserveRelogin("default", config, root);
+    expect(reserved).toBeString();
+    expect(authority("default")).toBeUndefined();
+    await reloginProfile("default", async () => {}, { config, root, reserved });
+    expect(authority("default")).toBeDefined();
+  });
+
+  test("a verified live wrapper or registered default writer still protects the label past one hour", async () => {
+    const startedAt = Date.now() - 61 * 60_000;
+    const live = { pid: process.pid, ...selfHolderIdentity() };
+    const unknown = { pid: process.pid, ownerScope: UNPROVABLE_OWNER_SCOPE };
+    const gone = { pid: Number(Bun.spawnSync(["/bin/sh", "-c", "echo $$"]).stdout.toString()), ownerScope: ownerScope() };
+    const save = (holder: object, writer: object) => writeFileSync(ticketFile("default"), JSON.stringify({
+      id: DEAD, startedAt, holder, writer,
+    }), { mode: 0o600 });
+    for (const [holder, writer] of [[gone, live], [live, unknown]] as const) {
+      save(holder, writer);
+      await cancelRelogin("default", config, root);
+      expect(activeRelogin("default", root)).toBe(DEAD);
+      expect(await reserveRelogin("default", config, root)).toBeUndefined();
+    }
+    save(gone, unknown);
+    await cancelRelogin("default", config, root);
+    expect(readTicket("default", root)).toBeUndefined();
   });
 
   test("a cancelled default writer holds the label until its CLI exits", async () => {
