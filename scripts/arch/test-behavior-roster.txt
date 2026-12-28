@@ -3343,6 +3343,7 @@
 1	a healthy subscription serves the aliased id with the same wire body as the plain route
 1	a held Kiro capacity lease cannot invalidate its own affinity or dispatch admission
 1	a held REAL config transaction refuses 409 config_busy, and release lets a retry through
+1	a held answer ends the turn with a gate that opened unseen, and only when a fault run asks for it
 1	a held picker CA lock never permits publication outside the critical section
 1	a held report cannot be relabeled as another provider with the same configuration
 1	a helper whose identity cannot be read is never handed the lock, and a scoped record never names a process by number
@@ -3362,6 +3363,7 @@
 1	a home flip between the tray handoff and the update command refuses before replacement
 1	a home flip during the worker preflight refuses before any command is shaped
 1	a home rebound while its write is still blocked gets its pending hold back at once
+2	a home requesting %s boots on TS and keeps its exact selection through unrelated saves
 1	a home that becomes unknown before stop blocks package replacement
 1	a home whose lock is busy when another home takes over keeps its pending holds and writes them later
 1	a home without an ownership manifest still persists affinity and gains no manifest
@@ -3557,6 +3559,7 @@
 1	a local-read response carries the server's proof over the request nonce
 1	a lock directory inside the real OpenCodex home is refused under test before anything is created
 1	a lock is cleared when its owner is gone or its PID names another process
+1	a lock restriction first discovered during CLI admission vetoes a reset
 1	a lock that records its owner's identity is not evicted by age while that owner lives
 1	a lock-unsupported home records a real managed child privately and leaves other owners untouched
 1	a locked coordinator returns the exact typed busy outcome
@@ -4665,6 +4668,7 @@
 1	a well-formed section survives the load intact
 1	a whitespace-wrapped stale marker cannot follow an external destination
 1	a whole-config save from a stale snapshot keeps a newer decline on disk
+1	a whole-config save from before the preference was added cannot erase it
 1	a wide retained row is refused even when its individual fields are small
 1	a wide socket history over the resident limit is refused without spilling or evicting another socket
 1	a wire key that differs from routing's cached key cannot claim the account
@@ -5652,6 +5656,7 @@
 1	blocked main and all refused pool accounts return a local refusal without a send
 1	blocked main reroutes to its configured fallback when all pool accounts are refused
 1	blocked main uses the pool account without an observed refusal
+1	blocked settings refuse the whole patch and CLI set and import leave the same bytes
 1	blocked worker completion preserves concurrent policy PUT edits
 1	body byte cap cancels and explains how to reduce the window
 1	body refusal maps after its row, preserves retry advice and recovers
@@ -6192,6 +6197,7 @@
 10	config display $args preserves the offline, redacted show contract
 2	config export JSON=%s preserves content and emits the selected receipt
 1	config export and import preserve a reasoning choice and reject a malformed mark
+2	config export and import restore %s on the original and a fresh home without switching
 6	config fallback %j warns and returns exit 1 with parseable stdout
 2	config help %j documents optional show and display flags
 1	config import cannot add a plaintext model entry without the dedicated transition (#8953)
@@ -6624,6 +6630,7 @@
 1	discovery survives restart and failed discovery with actual adapter wire effort selection
 1	disk sanitizer preserves valid precise plan credits only
 1	disk-only destination with a settled move can retry a bounded check
+1	disk-only engine edits survive live saves and invalid or newer files never report cached intent
 1	disk-only interrupted slots can keep a new capture memory-only
 1	dispatch override on completion fallback sends the rebuilt initial request
 1	dispatch readmission observes the refreshed key interval and releases its replacement lease
@@ -6758,6 +6765,9 @@
 1	endpoint wiring: configured bodyStallSec bounds a stalled native passthrough stream
 1	enforced spend counts a local refusal after beforeSend as one started send
 1	enforces the existing model contract and bounded input and nesting
+2	engine %s retries a released unsupported lease when locking recovers
+2	engine settings wait for parent ACL admission before saving or adopting (timeout=%s)
+1	engine validation and blocker responses do not wait for parent ACL admission
 1	enriched key rows retain per-key values without activating or exposing credentials
 1	enrolled peers together never occupy the owner's reserved connections
 1	enrollment appearing during stdin refuses before operation
@@ -7454,6 +7464,7 @@
 1	import accepts a profile saved with a UTF-8 byte-order mark
 1	import rejects invalid profiles without replacing saved state
 1	import retargets the real key and leaves assignment-shaped multiline prose untouched
+1	import without an engine preserves the preference and a blocked CLI change names the home restriction
 1	importing the unactivated subsystem allocates no listener, timer, child or socket
 1	in-flight observation is fail-closed and distinguishes a sync-only holder
 1	in-flight second fork on a matched parent: off and deleted
@@ -8811,6 +8822,7 @@
 1	oversized database is disabled without changing its bytes
 1	oversized image async construction preserves current JSON schema downgrade
 2	oversized injection is refused while another result awaits acknowledgement (public API = %s)
+1	oversized names remain exact on disk without exceeding the signed capabilities budget
 2	oversized removal metadata preserves all files with selected gateway=%s
 1	oversized retained fields are refused before cloning any picker rows
 1	oversized rich continuation is refused before send; original call remains available
@@ -10492,6 +10504,7 @@
 1	static and disabled Kiro discovery never start a roster request
 1	static catalog keeps B provider identity and needs no credential resolution
 1	static usage and human output escape terminal controls
+1	status and dashboard health follow a CLI reset without restarting and a later live save keeps the explicit choice
 1	status is observational; disabling preserves and restores custom priorities
 1	status is read-only and reports inheritance instead of guessing on an old proxy
 1	status never attests a snapshot that raced an OAuth publication, even while another process holds the config lock
@@ -11069,6 +11082,7 @@
 1	the reported reset is the last quota window to reopen, not the admission deadline that wins
 1	the repository's suites are found, and a change of anything they import starts them
 1	the request preview does not name a pinned main under pool-only
+1	the request reader finds every request wherever the reads split
 1	the request's client_version reaches entitlement discovery (#2886)
 1	the reserved functions namespace does not create a same-name collision
 1	the resolver keeps invalid direct callers finite even without schema validation
@@ -11453,6 +11467,7 @@
 6	unrelated removal withholds proof until a %s routing reread
 2	unrelated saves cannot resurrect retired Claude routes (healthy disk edit: %s)
 1	unrelated settings saves do not activate a direct config edit
+1	unrelated writes preserve the exact opaque engine JSON until explicit repair
 1	unreported credits and other units do not become measured zero
 1	unresolvable owner paths and journals fail closed without a blocking read
 1	unrestricted search remains offered and deferred functions are included normally
@@ -43793,6 +43808,12 @@
 1	complete provider roster distinguishes a self-namespaced model
 1	dot-segment stored IDs cannot select a different route
 1	self-namespaced encoded collision refuses even the exact spelling
+# live faults around the real engine
+1	a cancellation reaches the upstream, stays there under the fault, and nothing outlives the run
+1	the comparator rejects %s for the expected reason only
+2	the comparator sees no difference in %s when the relays only pass bytes on
+1	the recorded mutations of the engine's own trace are all noticed
+1	the run has exactly the expected steps
 # live model provenance (#448 custom-model misclassification)
 1	a failed refresh keeps the last successful count so a stale catalog stays live-origin
 1	a non-empty discovery records how many rows it actually returned
@@ -55160,6 +55181,17 @@
 1	never throws into the request, whatever it is handed
 1	with the switch off or absent nothing is recorded and no field appears
 1	with the switch on the dispatch plan is compared at finalize
+# recorded mutations
+1	a JSON document is changed in one place at a time
+1	a mutation that the comparator misses is a problem
+1	a rule for one more place fails, also when the recording does not have the place
+1	a value that no change is aimed at is a problem, also when its whole record is deleted
+1	each rule is noticed when it is widened, and the comparator really loses a difference
+1	every change is reported at its place, and every compared value is changed
+1	the four controls of the native parity job are among them
+1	the mutation engines are part of the harness hash
+4	the whole check fails when %s also covers %s
+1	two recordings that differ or share their ports prove nothing
 # records of finished updates
 3	%i finished ones: the newest few stay and nothing is refused
 1	a file that only Windows writes is of an unknown kind elsewhere, and its record stays and refuses as before
@@ -63018,6 +63050,13 @@
 # the live account selector
 2	agrees on %s
 1	agrees with the bridge on 5000 generated requests
+# the live faults
+1	a canceled request is followed to the upstream, with and without the fault
+1	a connection that outlives the relays or a failed relay is a problem of any run
+1	a failed stop is left to the comparator only when it is about the processes and the home is gone
+1	a fault that did not happen, was not reported or came with something else is not detected
+1	cover every defect class, with one of each part of a recording on every pull request
+1	the command line names its faults
 # the live quota parser
 1	classifies %s
 1	every known difference names a vector
@@ -63280,6 +63319,13 @@
 1	a dist-tag that names the release is confirmed
 1	an unreadable dist-tag list stays unconfirmed
 1	pending registry reads leave both npm outcomes unconfirmed and still continue
+# the relay
+1	close() also ends a repeated request that never gets a complete answer
+1	close() does not wait for a delayed cancellation, an idle connection or an open answer
+1	keeps only the connection of a POST open when it ignores a cancellation, and close() ends it
+1	names the reason when it cannot edit an answer, and ends both sides
+1	passes an answer through unchanged and ends the far side with the near one
+1	recognizes each POST of a connection, also when the reads split its method
 # the relayed rejection lands on the shared cause
 1	a ciphertext refusal after output reached the caller is not repaired either
 1	is a ciphertext refusal, repaired rather than repeated
@@ -63316,6 +63362,11 @@
 1	the burst refusal counts only entries younger than the floor: 1024 settled three hours ago no longer refuse
 1	the guarantee: a repeat within 2 hours of the answer gets it; pruning waits for 2 hours plus the lock wait and a minute
 1	under a burst, an entry settled 2 hours minus a second ago stays, and one just past the floor can go
+# the reply editor
+1	gives the same answer wherever the reads split, also with several answers on a connection
+1	holds a body back until its end only when the fault asks for it
+1	refuses a stream that it cannot edit
+1	sends a frame as soon as it is complete, so a gate behind it can open
 # the report of the pinned Bun
 1	a file that ends the process leaves no usable report
 1	names each file that fails, whatever the kind of failure
@@ -66042,6 +66093,8 @@
 1	a real WHAM weekly value always wins over the carry
 1	an invalid reset clears only the explicitly measured window's deadline
 1	measured updates retain omitted reset times and replace valid ones
+# what an engine leaves behind
+1	only decides between two runs of one engine, and needs both
 # what counts as a correct result
 7	%s
 1	a list that is no longer protected is not accepted
