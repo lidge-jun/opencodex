@@ -21,10 +21,11 @@ function buildCommit(): string | null {
   }
 }
 const proxyTarget = process.env.OPENCODEX_PROXY_TARGET
-// Only pure static locale catalog/data files under src/i18n/ are side-effect-free; stateful
+// Only pure static locale catalog/data files under src/i18n/ (the locale entries, their domain modules
+// in locales/, native-main/ and the copy tables) are side-effect-free; stateful
 // runtime modules (provider.tsx, shared.ts, loader.ts) keep default side-effect semantics.
 const PURE_I18N_DATA_RE =
-  /\/src\/i18n\/(?:catalogs|lab-translations|lab-en-overrides|en|de|fr|ko|zh|zh-TW|ru|ja|tr|vi|pt|es|[^/]+-(?:copy|labels|translations)|v2-pages\/[^/]+)\.ts$/
+  /\/src\/i18n\/(?:catalogs|lab-translations|lab-en-overrides|en|de|fr|ko|zh|zh-TW|ru|ja|tr|vi|pt|es|[^/]+-(?:copy|labels|translations)|v2-pages\/[^/]+|native-main\/[^/]+|locales\/[^/]+\/[^/]+)\.ts$/
 
 // https://vite.dev/config/
 export default defineConfig({

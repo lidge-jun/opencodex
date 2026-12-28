@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { modelTitle, type ModelTitleEntry } from "../../gui/src/pages/logs-model-title";
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
-import { repoPath } from "../helpers/repo-root";
+import { DICTS } from "../../gui/src/i18n/catalogs";
 
 /**
  * #2455: a user routing gpt-5.x through the proxy asked for `service_tier: priority`,
@@ -85,27 +83,12 @@ describe("model tooltip tier confirmation (#2455)", () => {
 
   test("every confirmation value is translated in every locale", () => {
     // The label is this proxy's own judgement about the turn, so it is visible text and
-    // must not fall back to a raw key in any dashboard language. Read the catalogs as
-    // files: importing the barrel pulls in the whole GUI dependency graph.
-    // Named explicitly: the directory also holds label modules that are not catalogs,
-    // and this list is the same one LOCALES declares in i18n/shared.ts.
-    const LOCALE_FILES = [
-      "en.ts", "de.ts", "fr.ts", "ko.ts", "zh.ts", "zh-TW.ts", "ru.ts", "ja.ts", "tr.ts",
-    ];
-    const dir = repoPath("gui", "src", "i18n");
-    const present = readdirSync(dir);
-    for (const file of LOCALE_FILES) {
-      expect(present, `${file} disappeared from i18n/`).toContain(file);
-    }
-
-    for (const file of LOCALE_FILES) {
-      const text = readFileSync(join(dir, file), "utf8");
+    // must not fall back to a raw key in any dashboard language.
+    for (const locale of ["en", "de", "fr", "ko", "zh", "zh-TW", "ru", "ja", "tr"] as const) {
       for (const confirmation of CONFIRMATIONS) {
-        const key = `"logs.modelTooltip.tierOutcome.${confirmation}":`;
-        const line = text.split("\n").find(l => l.includes(key));
-        expect(line, `${file} is missing ${key}`).toBeTruthy();
-        const value = line!.slice(line!.indexOf(key) + key.length).trim().replace(/^"|",?$/g, "");
-        expect(value.length, `${file} ${key} is empty`).toBeGreaterThan(0);
+        const key = `logs.modelTooltip.tierOutcome.${confirmation}`;
+        const value = (DICTS[locale] as Record<string, string>)[key];
+        expect(value, `${locale} is missing ${key}`).toBeTruthy();
       }
     }
   });

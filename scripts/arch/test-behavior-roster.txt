@@ -12477,6 +12477,27 @@
 2	with a %s manifest no row is read twice and no older row is missing
 # %s: our entry under another name
 1	still leads to the proxy, so an uninstall keeps the ownership or takes the entry out
+# --compare-ref
+1	a change that only the registry or the loader makes is a difference
+1	a copy table of the catalogs may be split, unless it also exports something else
+1	a lab override does not hide a changed key under it
+1	a table that disappeared counts as removed keys
+1	an unknown ref or an incomplete side is an error, never zero differences
+1	names each added, removed and changed key, also on a second run in one process
+1	splitting the catalogs is no difference, and the index and tree stay as they were
+1	text that a component reads without a catalog is compared by module
+# --fix-layout
+15	`refuses ${name} and writes nothing`
+1	a CRLF checkout has no drift
+1	a file that appears at a new path is kept, and no partial file is left
+1	an undone run keeps a file that was saved after it had been written
+1	keeps a key that English lacks, for the catalog check to report
+1	leaves another run's work directory and an edit made after planning alone
+1	moves a key from the entry file or a wrong module to its domain, by the longest prefix
+1	moves single-file catalogs into domain modules without changing a literal
+1	never replaces a file that is saved while it runs
+1	puts every file back when a write fails part way
+1	seeds missing keys from English only when asked
 # --ignore-activity (T5d3b)
 3	%s %p without a single-link restart is a usage error
 1	a restart on one link sends ignoreActivity: true
@@ -32090,6 +32111,8 @@
 # cheapestSufficientCandidate
 1	prefers the lowest sufficient tier, then the lowest price
 1	steps up a tier when the requested one is empty and returns null when none reach it
+# check:i18n arguments
+1	reads values in both forms and rejects what it does not know
 # check:i18n unified gate
 1	detects invalid static t() references
 1	passes cleanly on a fully translated fixture with zero hardcoded UI text
@@ -39773,6 +39796,7 @@
 # file-size ratchet: exemption classification
 1	면제: --update는 면제 경로에 캡을 만들지 않고 기존 캡을 올리지도 않는다
 1	분류: generated로 분류된 파일만 생성기 배너를 가진다
+1	분류: 두 목록은 서로소이고 합집합이 면제 목록이다
 1	분류: 세 목록은 서로소이고 합집합이 면제 목록이다
 # file-size ratchet: native/goat2
 1	unchanged upstream crates have no limit and the ocx crates keep theirs
@@ -41811,6 +41835,12 @@
 # human logs request identity
 2	preserves %s data
 1	prints persisted request IDs and omits absent IDs
+# i18n layout check
+1	a copy table that only English has is added to the other locales
+1	a key that a copy table and a domain module both define stops the fix
+1	a prefix in two domains is an error, and the longest prefix wins
+1	reports a file over the size limit
+1	this repository follows its own layout in every locale
 # icacls executable authority
 1	default runners resolve icacls from the trusted System32 path, not PATH
 # icacls failure paths (injected seams)
