@@ -1,0 +1,31 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { repoPath } from "../helpers/repo-root";
+
+test("update compatibility always runs read-only on dev pull requests and retains exact-run receipts", () => {
+  const source = readFileSync(repoPath(".github/workflows/update-compatibility.yml"), "utf8");
+  const workflow = Bun.YAML.parse(source) as any;
+  expect(workflow.on).toEqual({ pull_request: { branches: ["dev"] }, workflow_dispatch: null });
+  expect(workflow.permissions).toEqual({ contents: "read" });
+  expect(Object.keys(workflow.jobs)).toEqual(["compatibility"]);
+  const job = workflow.jobs.compatibility;
+  expect(job.if).toBeUndefined();
+  expect(job.permissions).toBeUndefined();
+  expect(job["timeout-minutes"]).toBeGreaterThan(0);
+  expect(job["runs-on"]).toBe("ubuntu-latest");
+  expect(source).not.toMatch(/continue-on-error|secrets\.|github\.event\.|github-hosted/);
+  const [dispatch, checkout, setup, install, runner, controls, upload] = job.steps;
+  expect(dispatch.run).toContain("refs/heads/dev");
+  expect(checkout.with["persist-credentials"]).toBe(false);
+  expect(setup.uses).toBe("./.github/actions/setup-project-bun");
+  expect(setup.with.role).toBe("test-runner");
+  expect(install.run).toBe("bun install --frozen-lockfile");
+  expect(runner.run).toBe("bun scripts/ci/update-compatibility/run.ts > update-compatibility.json");
+  expect(controls.run).toContain("bun test tests/update/update-compatibility.test.ts");
+  for (const step of [runner, controls]) expect(step.if).toBeUndefined();
+  expect(upload.if).toBe("always()");
+  expect(upload.with.path).toBe("update-compatibility.json");
+  expect(upload.with["if-no-files-found"]).toBe("error");
+  expect(source).toMatch(/actions\/checkout@[a-f0-9]{40} # v/);
+  expect(source).toMatch(/actions\/upload-artifact@[a-f0-9]{40} # v/);
+});
