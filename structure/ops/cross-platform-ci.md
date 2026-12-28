@@ -143,7 +143,7 @@ Before selecting crates on a pull request, the workflow runs the base commit's
 `scripts/ci/check-oracle-protection.ts` against the base and the proposed merge. Changes under
 `src/` or a native crate's immediate `src/` (except the harness) must land separately from edits,
 deletions or renames of existing parity oracles or either parity checker. The protected paths under
-`native/ocx-e2e` are the vectors, verifier, compare, cases, ledger, schema and coverage directories and the files
+`native/ocx-e2e` are the vectors, verifier, compare, cases, ledger, mutate, schema and coverage directories and the files
 rules.json, ledger.json and frozen-areas.json. A port can add files, including cases that
 supersede older ones. The check uses Git paths and statuses for these oracles and compares the
 contents of the known differences list separately. It runs even when the engine
@@ -230,6 +230,23 @@ process and orders the client's observed deltas and gate releases on a shared mo
 Each engine starts with a fresh home per case. CI uses the R aliases and the exact registry below.
 Local TS/Rust comparisons can also supply a ledger of approved wording differences. The verifier
 rejects expired or unused approvals. See [Responses parity cases](../../native/BUILDING.md#responses-parity-cases).
+
+**Checks of the comparator itself.** `native/ocx-e2e/mutate/` breaks things on purpose and requires the comparator to
+notice. `trace.ts` takes two recordings of one engine, changes the second in one place at a time (values, keys, events,
+order, number spelling) and requires a report at that place. It derives the changes from the recording and fails when no
+change of a value is aimed at a compared one, or when a rule of `rules.json` covers a changed place. A rule for a new place
+fails as well until the list in `trace.ts` names it too. Rules for dashboard reads and stored state are exempt from that.
+The four negative controls are named mutations of this kind. `live.ts` runs the real TypeScript engine between two
+loopback relays, which drop, repeat or hold back data, repeat a request, or keep or delay the end of a canceled one. Other
+faults leave a child process or a file behind. The trace of each run goes through the normal recording steps. Each fault must
+produce its own mismatches and no others, and the same run with idle relays must equal a run without relays.
+`tests/e2e-style/parity-harness-live-faults.test.ts` runs a part of the faults where a network namespace is available, and
+fails without one when `OCX_REQUIRE_NETNS=1` is set. The self-check of the verifier runs all of them
+(`bun native/ocx-e2e/mutate/run-live.ts`).
+
+A trace also records what the engine left behind: an unclean shutdown, open upstream connections and the files below its
+temporary homes. Two runs of one engine must leave the same files, except for the price list that the TypeScript engine
+downloads in the background.
 
 Outputs are compared in full, apart from the run-specific values in `native/ocx-e2e/rules.json`. What `ocx-host` still does
 differently is listed in `native/ocx-e2e/known-differences.json` by scenario and fingerprint, in groups with a reason, an

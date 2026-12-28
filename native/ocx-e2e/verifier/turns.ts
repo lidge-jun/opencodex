@@ -17,8 +17,13 @@ export function createDeltaSentinelWatch(sentinel: string) {
   };
 }
 
-/** M1 runs serial turns. Every release and abort must be preceded by its own client observation. */
-export async function driveTurns(baseUrl: string, upstreamUrl: string, spec: M1Case, gateMs = 3000) {
+/**
+ * M1 runs serial turns. Every release and abort must be preceded by its own client observation.
+ * An engine that holds its answer back would wait for the gate forever, so the run normally breaks off after gateMs.
+ * With releaseUnseen the driver opens the gate then and records that the client had seen nothing. That needs the
+ * built-in simulator.
+ */
+export async function driveTurns(baseUrl: string, upstreamUrl: string, spec: M1Case, gateMs = 3000, releaseUnseen = false) {
   const simulator = localSimulator(upstreamUrl);
   const timeline = simulator?.timeline ?? new Timeline();
   const turns: TurnTrace[] = [];
@@ -45,12 +50,25 @@ export async function driveTurns(baseUrl: string, upstreamUrl: string, spec: M1C
     if (!body || !("json" in body) || !body.json || typeof body.json !== "object" || Array.isArray(body.json) ||
       typeof body.json.model !== "string") throw new Error("Missing JSON request model");
     const pending: Promise<void>[] = [];
-    let next = 0, gateObserved = false;
+    let next = 0, gateObserved = false, closed = false;
+    const unseen = new Set<string>();
+    const openUnseenGates = async () => {
+      const deadline = performance.now() + gateMs;
+      while (!closed) {
+        const waitingFor = actions[next]?.action;
+        if (performance.now() >= deadline && waitingFor?.do === "release" && !unseen.has(waitingFor.gate) && simulator?.isWaiting(waitingFor.gate)) {
+          unseen.add(waitingFor.gate);
+          simulator.release(waitingFor.gate);
+        }
+        await Bun.sleep(10);
+      }
+    };
     let failure: Error | undefined;
     timeline.mark(request.id + ".sent");
+    const watch = releaseUnseen && actions.some(({ action }) => action.do === "release") ? openUnseenGates() : undefined;
     const turn = await sendResponsesRequest({
       engineBaseUrl: baseUrl, model: body.json.model, body: body.json, turnIndex: turns.length,
-      timeoutMs: actions.length ? gateMs : undefined,
+      timeoutMs: actions.length ? (watch ? 2 : 1) * gateMs : undefined,
       onHead: () => timeline.mark(request.id + ".head"),
       onEvent(event, { abortClient }) {
         timeline.mark(request.id + ".event:" + event.effectiveType);
@@ -64,6 +82,7 @@ export async function driveTurns(baseUrl: string, upstreamUrl: string, spec: M1C
           abortClient();
           return;
         }
+        if (unseen.has(action.gate)) return;
         if (simulator) {
           if (!simulator.isWaiting(action.gate)) {
             failure = new Error("No upstream waiting at gate " + action.gate);
@@ -79,11 +98,14 @@ export async function driveTurns(baseUrl: string, upstreamUrl: string, spec: M1C
       },
     });
     timeline.mark(request.id + ".closed");
+    closed = true;
+    await watch;
     await Promise.all(pending);
     if (failure) throw failure;
-    const missing = actions[next];
+    const missing = actions.slice(next).find(({ action }) => action.do !== "release" || !unseen.has(action.gate));
     if (missing) throw new Error("No client delta before " + (missing.action.do === "release" ? "gate " + missing.action.gate : "abort"));
-    if (gateObserved) turn.firstDeltaBeforeRelease = true;
+    if (unseen.size) turn.firstDeltaBeforeRelease = false;
+    else if (gateObserved) turn.firstDeltaBeforeRelease = true;
     turns.push(turn);
   }
   if (i + spec.reads.length !== steps.length) throw new Error("Unconsumed M1 steps");
