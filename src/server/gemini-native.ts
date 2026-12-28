@@ -9,7 +9,7 @@ import {
   antigravityModelRefusal, isProactivePreferenceEnabled, noteGenericPoolSelection, preferredInitialAccount, routeAntigravityModel,
 } from "../oauth/generic-account-failover";
 import { stampOAuthAccountLabel } from "../providers/label";
-import { getProviderRegistryEntry } from "../providers/registry";
+import { providerCapabilityError, getProviderRegistryEntry } from "../providers/registry";
 import { sendTrackingRequestSlot, waitForProviderRequestSlot, RequestPacingQueueOverloadError, RequestPacingProviderRemovedError } from "../providers/request-pacing";
 import { usageFromGemini } from "../adapters/google-usage";
 import { antigravityUserAgentForWireModel } from "../adapters/google-antigravity-wire";
@@ -78,6 +78,8 @@ export async function handleGeminiNative(
     }
   }
   const provider = config.providers[GEMINI_NATIVE_PROVIDER];
+  const unsupported = providerCapabilityError(GEMINI_NATIVE_PROVIDER, provider);
+  if (unsupported) return geminiNativeError(400, unsupported.message, unsupported.code);
   if (!provider || provider.disabled === true) return geminiNativeError(503, "Enable google-antigravity and sign in before using Gemini native requests");
   if (provider.adapter !== "google" || (provider.authMode && provider.authMode !== "oauth") || (provider.googleMode && provider.googleMode !== "cloud-code-assist")) {
     return geminiNativeError(503, "Gemini native requests require a Google Antigravity OAuth provider");

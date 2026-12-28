@@ -3,7 +3,7 @@ import { isTerminalRefusalCode, terminalRefusalFallbackMessage } from "./errors"
 import { appendClientRetryIn } from "./client-retry-after";
 import {
   ANTHROPIC_ERROR_CODES, ANTHROPIC_ERROR_TYPES, CLAUDE_CONTEXT_OVERFLOW_MESSAGE,
-  CLIENT_ERROR_CONTRACTS, clientErrorCodeMessage, actionableRefusalMessage, isProxyError, attachComboFailureEvidence, carryProxyError, proxyErrorPresentation, comboFailureEvidence, markProxyError, fixedProxyErrorMessage, type ProxyErrorPresentation, type ClientErrorContract,
+  CLIENT_ERROR_CONTRACTS, clientErrorCodeMessage, actionableRefusalMessage, isProxyError, proxyErrorCode, attachComboFailureEvidence, carryProxyError, proxyErrorPresentation, comboFailureEvidence, markProxyError, fixedProxyErrorMessage, type ProxyErrorPresentation, type ClientErrorContract,
 } from "./client-error-body";
 import { classifyUpstreamCondition, isClaudeVerificationNotice, upstreamConditionMessage, type UpstreamCondition, type UpstreamConditionEvidence } from "./upstream-condition";
 
@@ -87,7 +87,10 @@ export interface OwnedAnthropicErrorOptions {
 export function ownedAnthropicErrorPayload(options: OwnedAnthropicErrorOptions): Rec {
   const type = ANTHROPIC_ERROR_TYPES.get(options.type ?? "")
     ?? STATUS_TYPES.get(options.status) ?? (options.status >= 500 ? "api_error" : "invalid_request_error");
-  const code = options.code === "combo_unavailable" && options.localError && isProxyError(options.localError)
+  const localCode = options.localError && isProxyError(options.localError)
+    && (options.code === "combo_unavailable" || (options.code === "provider_capability_unsupported"
+      && proxyErrorCode(options.localError) === options.code));
+  const code = localCode
     ? options.code : ANTHROPIC_ERROR_CODES.get(options.code === "thread_unsupported_request" ? "" : options.code ?? "");
   const message = options.overflow ? CLAUDE_CONTEXT_OVERFLOW_MESSAGE
     : options.localError && isProxyError(options.localError) ? fixedLocalMessage(options.localError, options.evidence.code ?? code, options.evidence.type) ?? options.localError.message

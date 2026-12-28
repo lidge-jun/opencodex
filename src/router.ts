@@ -16,6 +16,7 @@ import {
 } from "./combos";
 import type { NormalizedComboConfig } from "./combos/types";
 import { cachedProviderQuotaIsExhausted, comboCodexAccountBindingUsable } from "./combos/resolve";
+import { resolveComboId } from "./combos/identifiers";
 import { resolveComboTargetProvider, type ComboCodexAccountBinding } from "./combos/target-provider";
 import { openCodeGoSkipsSharedAllowance } from "./providers/opencode-go-allowance";
 import { getCachedProviderRoutingQuota } from "./providers/quota-routing-cache";
@@ -29,7 +30,7 @@ import { isLoginOnlyProviderId, reservedProviderNameAdvice } from "./providers/l
 import { reconcileRouterWarningMemos, routedProviderConfig } from "./providers/routed-config";
 import { assertProviderDestinationAllowed } from "./lib/destination-policy";
 import {
-  PROVIDER_REGISTRY,
+  assertProviderAvailable, providerCapabilityError, PROVIDER_REGISTRY, unavailableProviders,
   providerCodexAccountMode,
 } from "./providers/registry";
 // Imported from the module directly rather than through the registry facade, which is at its
@@ -369,6 +370,7 @@ export function crossProviderRedirectTarget(config: OcxConfig, providerName: str
   const slash = value.indexOf("/");
   if (slash <= 0) return undefined;
   const targetProvider = value.slice(0, slash);
+  assertProviderAvailable(targetProvider, config.providers[targetProvider]);
   if (targetProvider === providerName || !hasOwnProvider(config.providers, targetProvider)) return undefined;
   const configured = config.providers[targetProvider];
   if (configured.disabled === true) return undefined;
@@ -409,6 +411,7 @@ function routeResult(
   routeReason: string,
   redirectState: BlockedModelRedirectState,
 ): RouteResult {
+  assertProviderAvailable(providerName, provider);
   if (providerName === "anthropic2" && provider.authMode === "oauth" && !anthropicInstanceRowShapeMatches(providerName, provider)) {
     throw new AnthropicSecondaryInstanceUnavailableError();
   }
@@ -509,6 +512,16 @@ function comboRouteCandidates(
   });
 }
 
+/** Reject before selection can skip an unsupported primary and charge a sibling. */
+export function comboCapabilityError(config: OcxConfig, combo: NormalizedComboConfig) {
+  if (!unavailableProviders.size) return;
+  for (const target of combo.targets) {
+    const resolved = resolveComboTargetProvider(config, target);
+    const error = providerCapabilityError(target.provider) ?? providerCapabilityError(resolved.providerName, resolved.provider);
+    if (error) return error;
+  }
+}
+
 function routeModelInternal(
   config: OcxConfig,
   modelId: string,
@@ -519,6 +532,7 @@ function routeModelInternal(
   redirectState: BlockedModelRedirectState = { visited: new Set<string>(), edges: 0, requestedModel: modelId },
 ): RouteResult {
   const slash = modelId.indexOf("/");
+  if (slash > 0) assertProviderAvailable(modelId.slice(0, slash));
   // Policy namespace is system-reserved: an explicit `policy/<id>` or a
   // configured profile alias executes the policy evaluator and routes the
   // selected candidate. Only explicit requests reach this branch; concrete
@@ -531,6 +545,9 @@ function routeModelInternal(
     throw new UnknownRoutingPolicyError(policyId ?? modelId.slice(POLICY_NAMESPACE.length + 1));
   }
   if (profile && policyId) {
+    if (unavailableProviders.size) {
+      for (const { provider } of profile.candidates) assertProviderAvailable(provider, config.providers[provider]);
+    }
     // One clock read per decision keeps candidate evidence, exclusions, and
     // scores mutually consistent and reproducible.
     const now = Date.now();
@@ -602,6 +619,12 @@ function routeModelInternal(
     // A denied member is passed over here exactly as the Responses ladder passes it over, so every
     // wire that resolves a combo through this router picks a permitted sibling first. When every
     // member is denied the unfiltered pick stands and routes into the denial below.
+    if (unavailableProviders.size) {
+      const id = resolveComboId(config, modelId);
+      const selected = id && getCombo(config, id);
+      const error = selected && comboCapabilityError(config, selected);
+      if (error) throw error;
+    }
     const combo = tryPickComboModel(config, modelId, preview, (target, now) => comboDestinationQuotaExhausted(config, target, now),
       Array.isArray(config.deniedModels) && config.deniedModels.length > 0
         ? target => !comboMemberDenied(config, target)
@@ -736,6 +759,7 @@ function routeModelInternal(
     return routeResult(config, match.provider, config.providers[match.provider], match.model, "explicit-provider", "model-alias", redirectState);
   }
 
+  assertProviderAvailable(config.defaultProvider, config.providers[config.defaultProvider]);
   if (config.defaultProvider === LEGACY_CHATGPT_PROVIDER_ID) {
     throw new Error(`No provider configured for model: ${modelId}`);
   }
@@ -817,6 +841,7 @@ function routeComboTargetInternal(
   codexAccountBinding?: ComboCodexAccountBinding,
 ): RouteResult {
   const provider = resolveComboTargetProvider(config, target);
+  assertProviderAvailable(provider.providerName, provider.provider);
   if (!provider.provider) {
     if (codexAccountBinding) throw new ComboCodexAccountBindingUnavailableError(target.provider);
     if (provider.namespaced) throw new NoEnabledOpenAiProviderError(target.model);
