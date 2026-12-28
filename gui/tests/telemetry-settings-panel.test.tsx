@@ -235,7 +235,7 @@ test("Preview the JSON button opens the preview dialog with autoFocus on Close a
   expect(pre?.textContent).toBe(JSON.stringify(statusResponse.preview, null, 2));
   expect(dialog?.querySelector(".telemetry-preview-ineligible")).toBeNull();
 
-  const closeBtn = dialog?.querySelector<HTMLButtonElement>(".modal-actions .btn-primary")!;
+  const closeBtn = dialog!.querySelector<HTMLButtonElement>(".modal-actions .btn-primary")!;
   expect(win.document.activeElement).toBe(closeBtn as unknown as Element);
 
   let dialogPresentDuringFocusRestore = true;
@@ -418,4 +418,35 @@ test("a save whose request drops or times out is treated as unconfirmed, since t
   expect(calls.filter(call => call.method === "GET").length).toBeGreaterThanOrEqual(2);
   expect(host.querySelector(".notice-warn")).toBeNull();
   expect(toggleSwitch().disabled).toBe(false);
+});
+
+const publishedReply = () => Response.json({ ok: false, published: true, bookkeepingError: { code: "config_bookkeeping_failed" } }, { status: 500 });
+
+test("a published choice whose bookkeeping failed is shown as saved once the status confirms it", async () => {
+  await mountPanel();
+  putReply = () => {
+    statusResponse = { ...statusResponse, effective: false, reason: "declined", decision: "declined" };
+    return publishedReply();
+  };
+  await act(async () => { click(toggleSwitch()); await new Promise(r => setTimeout(r, 30)); });
+  expect(host.querySelector(".notice-err")).toBeNull();
+  expect([toggleSwitch().getAttribute("aria-checked"), toggleSwitch().disabled]).toEqual(["false", false]);
+});
+
+test("a published choice that the status contradicts is not shown as saved", async () => {
+  await mountPanel();
+  putReply = publishedReply;
+  await act(async () => { click(toggleSwitch()); await new Promise(r => setTimeout(r, 30)); });
+  expect(host.querySelector(".notice-err")).not.toBeNull();
+  expect(toggleSwitch().getAttribute("aria-checked")).toBe("true");
+});
+
+test("a published choice whose status cannot be read holds the switch", async () => {
+  await mountPanel();
+  putReply = publishedReply;
+  failMethods.add("GET /api/telemetry");
+  await act(async () => { click(toggleSwitch()); await new Promise(r => setTimeout(r, 30)); });
+  expect(host.querySelector(".notice-err")).toBeNull();
+  expect(host.querySelector(".notice-warn")?.textContent).toContain("Could not confirm the telemetry setting yet");
+  expect(toggleSwitch().disabled).toBe(true);
 });

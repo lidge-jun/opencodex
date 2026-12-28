@@ -322,6 +322,21 @@ test("a refused deletion puts a combo back in its place, in the object routing h
   expect(Object.keys(held)).toEqual(["first", "mine", "last"]);
 });
 
+test("a deletion refused by the save itself answers with the reason and keeps the combo", async () => {
+  const live = running(document({ workflowBudget: { maxConcurrentChildren: 9 } }));
+  // The file is readable, so the request gets as far as the save. An earlier edit cannot be written there.
+  write(document({ workflowBudget: { maxConcurrentChildren: 9, futureField: 1 } }));
+  live.workflowBudget!.maxConcurrentChildren = 2;
+  const before = structuredClone(live.combos);
+  const [status, answer] = await send(live, "DELETE", "/api/combos?id=mine");
+  expect([status, answer.code]).toEqual([409, "CONFIG_UNREADABLE_BLOCK"]);
+  expect(live.combos).toEqual(before);
+  expect(disk().combos).toEqual(document().combos);
+  live.connectTimeoutMs = 4321;
+  saveConfigPreservingClaudeCode(live);
+  expect(disk()).toMatchObject({ connectTimeoutMs: 4321, combos: document().combos });
+});
+
 test("the key list stays readable when an expired rotation cannot be cleaned up", async () => {
   const key = { id: "key-1", name: "ci", key: "ocx_data_" + "a".repeat(40), createdAt: AT };
   const live = running(document({ apiKeys: [{ ...key, pendingRotation: { id: "rot", key: "ocx_data_" + "b".repeat(40), createdAt: AT, expiresAt: AT } }] }));

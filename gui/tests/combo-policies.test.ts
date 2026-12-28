@@ -173,3 +173,22 @@ test("competing provider and model choices from TypeSafe stay atomic with or wit
     }
   }
 });
+
+test("a target keeps last-resort and cost-tier changes of both sides", () => {
+  const target = (extra = {}) => parse({ targets: [{ provider: "local", model: "small", ...extra }] });
+  const merged = (saved: object, local: object, remote: object) => {
+    const result = mergeComboDraft(target(saved), target(local), target(remote));
+    const { lastResort, costTier } = result.merged.targets[0]!;
+    return [lastResort, costTier, result.conflicts];
+  };
+  expect(merged({}, { lastResort: true }, { costTier: "low" })).toEqual([true, "low", []]);
+  expect(merged({ costTier: "low" }, { costTier: "high" }, { costTier: "low", lastResort: true })).toEqual([true, "high", []]);
+  expect(merged({ lastResort: true }, {}, { lastResort: true, costTier: "low" })).toEqual([undefined, "low", []]);
+  expect(merged({}, { costTier: "high" }, { costTier: "low" })).toEqual([undefined, "high", ["targets"]]);
+  // Off and absent are the same setting.
+  const saved = target();
+  const draft = { ...saved, targets: [{ ...saved.targets[0]!, lastResort: false, costTier: null }] };
+  expect(mergeComboDraft(saved, draft, target({ lastResort: true, costTier: "low" })).merged.targets[0]).toMatchObject({ lastResort: true, costTier: "low" });
+  const added = (lastResort?: boolean) => ({ ...saved, targets: [...saved.targets, { provider: "local", model: "large", ...(lastResort === undefined ? {} : { lastResort }) }] });
+  expect(mergeComboDraft(saved, added(false), added()).conflicts).toEqual([]);
+});

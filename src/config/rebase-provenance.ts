@@ -119,7 +119,10 @@ export function deleteConfigObjectChildKey<K extends keyof OcxConfig>(
  * Materialize record containers so the normal recursive three-way merge can adopt
  * concurrent sibling keys. Returned child tombstones must be applied after that merge.
  */
-export function prepareConfigObjectChildDeletionRebase(config: OcxConfig): ConfigObjectChildDeletions {
+export function prepareConfigObjectChildDeletionRebase(
+  config: OcxConfig,
+  options: { materialize?: boolean } = {},
+): ConfigObjectChildDeletions {
   const pending = pendingObjectChildDeletions.get(config);
   const active: ConfigObjectChildDeletions = new Map();
   if (!pending) return active;
@@ -130,7 +133,8 @@ export function prepareConfigObjectChildDeletionRebase(config: OcxConfig): Confi
       !isPlainRecord(current) || !Object.hasOwn(current, child) || current[child] === undefined));
     if (deleted.size === 0) continue;
     active.set(key, deleted);
-    if (!isPlainRecord(current)) record[key] = {};
+    if (!isPlainRecord(current) && options.materialize !== false
+      && !(pendingTopLevelDeletions.get(config)?.has(key) === true)) record[key] = {};
   }
   return active;
 }
@@ -176,6 +180,20 @@ export function clearConfigTopLevelDeletionIntent(config: OcxConfig, keys: reado
 
 export function clearPendingConfigObjectChildDeletions(config: OcxConfig): void {
   pendingObjectChildDeletions.delete(config);
+}
+
+/** Consume only child deletion intent confirmed by an authoritative persisted snapshot. */
+export function clearConfigObjectChildDeletionIntent(
+  config: OcxConfig,
+  key: keyof OcxConfig,
+  children: Iterable<string>,
+): void {
+  const pending = pendingObjectChildDeletions.get(config);
+  const current = pending?.get(key as string);
+  if (!current) return;
+  for (const child of children) current.delete(child);
+  if (current.size === 0) pending!.delete(key as string);
+  if (pending!.size === 0) pendingObjectChildDeletions.delete(config);
 }
 
 /** Consume both kinds of pending deletion only after a successful config publication. */

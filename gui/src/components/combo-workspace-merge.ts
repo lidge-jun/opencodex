@@ -2,7 +2,7 @@ import { REPROBE_DEFAULT_MS, tierValues } from "../combo-policies";
 import type { ComboItem, ComboTarget } from "../combo-workspace-data";
 
 function comparable(value: unknown, key: string): string | undefined {
-  if (key === "decisionProvider" || key === "decisionModel" || key === "decisionTimeoutMs") return JSON.stringify(value ?? null);
+  if (key === "decisionProvider" || key === "decisionModel" || key === "decisionTimeoutMs" || key === "costTier") return JSON.stringify(value ?? null);
   if (key === "decisionQuotaTiers") return JSON.stringify(tierValues(value as ComboItem["decisionQuotaTiers"]));
   if (key === "cooldownReprobe") {
     const probe = value as ComboItem["cooldownReprobe"];
@@ -11,7 +11,7 @@ function comparable(value: unknown, key: string): string | undefined {
   if (key === "contextWindowPolicy") return String(value ?? "min");
   if (key === "capabilityPolicy") return String(value ?? "intersection");
   if (key === "jevEffortMode") return String(value ?? "decide");
-  if (["decisionQuotaSignals", "jevSubscriptionFallback", "allowMeteredTargets", "quotaOnlyFallback", "preserveFallbackModel", "metered"].includes(key)) return JSON.stringify(Boolean(value));
+  if (["decisionQuotaSignals", "jevSubscriptionFallback", "allowMeteredTargets", "quotaOnlyFallback", "preserveFallbackModel", "metered", "lastResort"].includes(key)) return JSON.stringify(Boolean(value));
   if (key === "speedTiers" && Array.isArray(value)) return JSON.stringify(value.toSorted());
   return JSON.stringify(value);
 }
@@ -20,8 +20,8 @@ const identity = (target: ComboTarget) => !target.provider.trim() || !target.mod
   ? JSON.stringify(["draft", target.clientKey, null])
   : JSON.stringify([target.provider.trim(), target.model.trim()]);
 const targetValue = (target: ComboTarget) => {
-  const { clientKey: _clientKey, speedTiers, ...rest } = target;
-  return JSON.stringify({ ...rest, metered: Boolean(target.metered), speedTiers: speedTiers?.toSorted() });
+  const { clientKey: _clientKey, speedTiers, metered, lastResort, costTier, ...rest } = target;
+  return JSON.stringify({ ...rest, metered: Boolean(metered), lastResort: Boolean(lastResort), costTier: costTier ?? null, speedTiers: speedTiers?.toSorted() });
 };
 
 function mergeTargets(previous: ComboTarget[], draft: ComboTarget[], remote: ComboTarget[]) {
@@ -49,7 +49,7 @@ function mergeTargets(previous: ComboTarget[], draft: ComboTarget[], remote: Com
       continue;
     }
     const target = { ...theirs, clientKey: mine.clientKey ?? theirs.clientKey };
-    for (const field of ["weight", "reasoningEfforts", "speedTiers", "modelProfile", "metered"] as const) {
+    for (const field of ["weight", "reasoningEfforts", "speedTiers", "modelProfile", "metered", "lastResort", "costTier"] as const) {
       const prior = comparable(before[field], field);
       const myValue = comparable(mine[field], field);
       const theirValue = comparable(theirs[field], field);
@@ -105,6 +105,7 @@ const recipientFields = ["decisionProvider", "decisionModel"] as const;
 const jevFields = [
   ...recipientFields, "decisionTimeoutMs", "sessionPin",
   "decisionQuotaSignals", "decisionQuotaTiers", "jevSubscriptionFallback", "jevEffortMode",
+  "jevQuotaPacing", "decisionTrustModelProfiles",
 ] as const;
 
 // Keep dependent fields together so both conflict actions restore a coherent choice.
