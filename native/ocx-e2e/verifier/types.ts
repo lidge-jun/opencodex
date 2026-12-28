@@ -205,6 +205,19 @@ export interface ScenarioTrace {
   assigned?: { enginePort: number; upstreamPort: number; adminToken: string; packageVersion: string | null };
   /** R10 only: the dashboard reads taken after the turn. */
   dashboard?: DashboardProbe | null;
+  /** What was left when the engine had ended. Absent in traces that are written by hand. */
+  remains?: EngineRemains;
+  /** Live checks that failed. A normal run breaks off at the first one, so only a fault run has any, see mutate/live.ts. */
+  failedChecks?: string[];
+}
+
+export interface EngineRemains {
+  /** Why the shutdown was not clean, as drive/protocol.ts judges it. */
+  shutdownProblems: string[];
+  /** Connections to the upstream that outlived the engine. null when the upstream runs in another process. */
+  upstreamSockets: number | null;
+  /** Every file below the temporary homes, sorted, with "/" between the parts. */
+  homeFiles: string[];
 }
 
 export interface DashboardRead {
