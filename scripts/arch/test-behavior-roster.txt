@@ -496,6 +496,7 @@
 1	Child reads write nothing; enrollment saves the defaults they project
 1	Child route apply and disconnect leave locally owned Copilot Desktop settings alone
 1	Child-initiated links have no routes to edit
+1	Child-owned tunnel readiness rechecks a refusal without a data request and survives failed proof
 1	Claude 5.6 models are in scope and keep a change point instead of rewriting the effort
 3	Claude Auto edits clear persisted %s while retaining activation intent
 1	Claude Code import for an organization lands in that organization's row, not a legacy one
@@ -3712,6 +3713,7 @@
 2	a newer 429 %s fences the catalog candidate
 1	a newer Child's bound parity report ignores extensions and still validates every known field
 1	a newer OAuth format is unavailable even to explicit login and buffer observation
+1	a newer authenticated refusal blocks older HTTP and WebSocket attempts before dispatch
 1	a newer client's opaque active selection survives unrelated writes until an explicit switch
 1	a newer pool format blocks refresh, deletion and login recovery even when truncated
 1	a newer refusal replaces the earned backoff and is read on the next sweep
@@ -4075,6 +4077,7 @@
 1	a refused gateway cleanup restores the previous settings env
 1	a refused helper gives back only its seed and preserves a pending parent booking
 3	a refused image_gen iteration stops and meters usage: %j
+1	a refused newer preflight publishes its verified generation and fences a delayed older answer
 1	a refused or reparse prefix-local Node is not treated as absent for PATH fallback
 1	a refused port change leaves the port of the open socket
 1	a refused proxy cannot reap live children and a post-SIGKILL restart reaps every managed child
@@ -5315,6 +5318,7 @@
 1	an ssh client that is not OpenSSH blocks multi-route links without probing, keeping their routes
 1	an unacknowledged steer keeps its deadline during a tool wait for another steer
 1	an unanswered loadCodeAssist leaves the stored Antigravity plan in place
+1	an unanswered successor cannot hide an authenticated refusal from cached readiness or relay
 1	an unarmed config saves without reconciliation
 2	an unarmed file-backed caller rejects stale discovery (detached baseline: %s)
 1	an unauthenticated request gets 401 when only the forward provider exists
@@ -7588,6 +7592,7 @@
 1	invalid selected Pool bearer is refused before send and releases its probe lease
 1	invalid settings are preserved and a competing preference blocks replay
 4	invalid short %j reports effective fallback
+1	invalid signed extensions preserve refusal while a genuine v2-only rollback recovers
 1	invalid state, symlinked state or definition, EACCES and unstable reads refuse
 1	invalid timing or token values never poison a valid throughput sample
 1	invalid usage allocates no timer, socket, helper or runtime-selection work
@@ -9550,6 +9555,7 @@
 1	refunded seed with failed forgetting refuses the retry helper before fetch and recovers NORMAL admission
 1	refusal cancellation starts before replacement selection without awaiting deferred disposal
 1	refusal guidance is static and points to manual service status
+1	refusal order follows authenticated answers per key while only the newest attempt can publish auth
 1	refusal-aware first admission prefers a sibling that lists the model
 1	refusals expose fixed diagnostics and preserve upstream channel restrictions
 6	refuses %s before mkdir or mock registration

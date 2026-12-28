@@ -61,15 +61,23 @@ fn verified<'a>(
     headers: &'a Headers,
     creds: &RelayCredentials,
     nonce: &str,
-) -> Result<Vec<&'a str>, UpstreamError> {
+) -> Result<Option<Vec<&'a str>>, UpstreamError> {
+    // Only an absent pair confirms a legacy v2 Home. An invalid extension
+    // keeps baseline features but cannot lift an authenticated refusal.
+    if !headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case(CAPS) || name.eq_ignore_ascii_case(PROOF))
+    {
+        return Ok(Some(vec![]));
+    }
     let Some(raw) = only(headers, CAPS) else {
-        return Ok(vec![]);
+        return Ok(None);
     };
     let Some(ids) = parse(raw) else {
-        return Ok(vec![]);
+        return Ok(None);
     };
     if !relay_proof_matches(only(headers, PROOF), proof(creds, nonce, raw).as_deref()) {
-        return Ok(vec![]);
+        return Ok(None);
     }
     let mut supported = Vec::new();
     for (id, required) in ids {
@@ -79,7 +87,7 @@ fn verified<'a>(
             return Err(UpstreamError::UnsupportedRequired);
         }
     }
-    Ok(supported)
+    Ok(Some(supported))
 }
 
 fn generation<'a>(headers: &'a Headers, creds: &RelayCredentials, nonce: &str) -> Option<&'a str> {
@@ -108,8 +116,6 @@ struct Slot {
     link: String,
     seq: u64,
     observation: Option<Observation>,
-    // Status only. Never grants a mechanism or enables a WebSocket.
-    refused_key: Option<String>,
 }
 
 static LINKS: Mutex<VecDeque<Slot>> = Mutex::new(VecDeque::new());
@@ -133,7 +139,6 @@ fn begin(links: &mut VecDeque<Slot>, link: &str, seq: u64) -> Attempt {
         link: link.to_owned(),
         seq,
         observation: None,
-        refused_key: previous.as_ref().and_then(|s| s.refused_key.clone()),
     });
     Attempt {
         seq,
@@ -145,10 +150,41 @@ fn lock_links() -> std::sync::MutexGuard<'static, VecDeque<Slot>> {
     LINKS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+// Separate from the newest-started upgrade slot. An unanswered successor
+// cannot suppress a refusal or a recovery. An older answer cannot undo either.
+struct Answer {
+    link: String,
+    key: String,
+    seq: u64,
+    refused: bool,
+}
+
+static ANSWERS: Mutex<VecDeque<Answer>> = Mutex::new(VecDeque::new());
+
+fn record_answer(answers: &mut VecDeque<Answer>, link: &str, key: &str, seq: u64, refused: bool) {
+    if let Some(i) = answers.iter().position(|a| a.link == link && a.key == key) {
+        if answers[i].seq >= seq {
+            return;
+        }
+        answers.remove(i);
+    }
+    if answers.len() == 256 {
+        answers.pop_front();
+    }
+    answers.push_back(Answer {
+        link: link.to_owned(),
+        key: key.to_owned(),
+        seq,
+        refused,
+    });
+}
+
 pub(super) fn refused(link: &str, key: &str) -> bool {
-    lock_links()
+    ANSWERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
         .iter()
-        .any(|s| s.link == link && s.refused_key.as_deref() == Some(key))
+        .any(|a| a.link == link && a.key == key && a.refused)
 }
 
 impl Attempt {
@@ -168,7 +204,6 @@ impl Attempt {
         let Some(slot) = links.iter_mut().find(|s| s.seq == self.seq) else {
             return V2;
         };
-        slot.refused_key = None;
         let Some(id) = generation else { return V2 };
         let available = supported.iter().copied().filter(|v| caps.contains(v));
         let selected = self
@@ -205,11 +240,16 @@ impl Attempt {
             ));
         }
         let nonce = &challenge.nonce;
-        let caps = verified(headers, creds, nonce).inspect_err(|_| {
-            if let Some(slot) = lock_links().iter_mut().find(|s| s.seq == self.seq) {
-                slot.refused_key = Some(creds.api_key_id.clone());
-            }
-        })?;
+        let caps = verified(headers, creds, nonce);
+        if !matches!(caps, Ok(None)) {
+            record_answer(
+                &mut ANSWERS.lock().unwrap_or_else(|e| e.into_inner()),
+                &creds.link_id,
+                &creds.api_key_id,
+                self.seq,
+                caps.is_err(),
+            );
+        }
         let id = generation(headers, creds, nonce);
         let on = crate::link_ws_advert::answer_is_on(
             headers,
@@ -219,6 +259,10 @@ impl Attempt {
             nonce,
         );
         crate::link_ws_advert::apply(&creds.link_id, self.seq, on);
+        let caps = caps?.unwrap_or_default();
+        if creds.requirement_refused() {
+            return Err(UpstreamError::UnsupportedRequired);
+        }
         let auth = self.choose(&mut lock_links(), &creds.api_key_id, id, &caps, AUTH);
         Ok((id.map(str::to_owned), on, auth))
     }
@@ -263,17 +307,17 @@ mod tests {
             Err(UpstreamError::UnsupportedRequired)
         ));
         headers[1].1.replace_range(..1, "6");
-        assert!(verified(&headers, &creds, &nonce).unwrap().is_empty());
+        assert!(verified(&headers, &creds, &nonce).unwrap().is_none());
         headers[1].1 = mac.into();
         for i in 0..2 {
             headers.push((headers[i].0.to_uppercase(), headers[i].1.clone()));
-            assert!(verified(&headers, &creds, &nonce).unwrap().is_empty());
+            assert!(verified(&headers, &creds, &nonce).unwrap().is_none());
             headers.pop();
         }
         headers[0].1 = "future/1,relay-auth/2;req".into();
         headers[1].1 = proof(&creds, &nonce, &headers[0].1).unwrap();
-        assert_eq!(verified(&headers, &creds, &nonce).unwrap(), [V2]);
-        assert!(verified(&[], &creds, &nonce).unwrap().is_empty());
+        assert_eq!(verified(&headers, &creds, &nonce).unwrap(), Some(vec![V2]));
+        assert_eq!(verified(&[], &creds, &nonce).unwrap(), Some(vec![]));
     }
 
     #[test]
@@ -314,6 +358,19 @@ mod tests {
         headers[0].1 = "swap:1".into();
         assert_eq!(generation(&headers, &creds, &nonce), None);
         assert_eq!(generation(&[], &creds, &nonce), None);
+    }
+
+    #[test]
+    fn only_newer_authenticated_answers_change_a_pairs_refusal() {
+        let mut answers = VecDeque::new();
+        record_answer(&mut answers, "link", "key", 2, true);
+        record_answer(&mut answers, "link", "other", 3, false);
+        record_answer(&mut answers, "link", "key", 1, false);
+        assert!(answers[0].refused);
+        record_answer(&mut answers, "link", "key", 5, false);
+        record_answer(&mut answers, "link", "key", 4, true);
+        assert!(!answers[1].refused);
+        assert_eq!(answers[1].seq, 5);
     }
 
     #[test]

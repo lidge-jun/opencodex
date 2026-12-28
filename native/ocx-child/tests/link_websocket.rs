@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -45,6 +45,8 @@ struct HomeFlags {
     /// Answer relay-auth with 404 (a failed preflight).
     refuse_auth: AtomicBool,
     require_future: AtomicBool,
+    bad_caps: AtomicBool,
+    hold_answer: Mutex<Option<mpsc::Sender<mpsc::Sender<()>>>>,
     /// Answer the parity report with 404, which stops the Child's parity loop.
     parity_404: AtomicBool,
     /// Connections accepted so far.
@@ -135,6 +137,12 @@ fn home_connection(stream: TcpStream, flags: &HomeFlags, log: HomeLog) {
             &fp, KEY_ID, LINK_ID, &nonce,
         ));
     }
+    if flags.bad_caps.load(Ordering::SeqCst) {
+        answer.push_str(&format!(
+            "x-opencodex-link-caps: relay-auth/2\r\nx-opencodex-link-caps-proof: {}\r\n",
+            "0".repeat(64)
+        ));
+    }
     if flags.advertise.load(Ordering::SeqCst) {
         answer.push_str(&format!(
             "x-opencodex-link-ws-state: on\r\nx-opencodex-link-ws-proof: {}\r\n",
@@ -142,6 +150,12 @@ fn home_connection(stream: TcpStream, flags: &HomeFlags, log: HomeLog) {
         ));
     }
     answer.push_str("\r\n");
+    let hold = flags.hold_answer.lock().unwrap().take();
+    if let Some(hold) = hold {
+        let (release, wait) = mpsc::channel();
+        hold.send(release).unwrap();
+        wait.recv().unwrap();
+    }
     if writer.write_all(answer.as_bytes()).is_err()
         || pre
             .headers
@@ -584,4 +598,47 @@ fn known_refusal_precedes_cached_off_and_closed_gate() {
         relayed_http(relay.port);
         assert_eq!(upgrade(relay.port, "").0, 426);
     }
+}
+
+#[test]
+fn a_bad_caps_proof_cannot_clear_a_refusal_but_legacy_v2_can() {
+    let scratch = Scratch::new("link-ws-bad-caps");
+    let home = home(true, true);
+    let relay = relay(&scratch, home.port, &home.parity, true);
+    home.flags.require_future.store(true, Ordering::SeqCst);
+    assert_eq!(relayed_http_status(relay.port), 503);
+    home.flags.require_future.store(false, Ordering::SeqCst);
+    home.flags.bad_caps.store(true, Ordering::SeqCst);
+    assert_eq!(relayed_http_status(relay.port), 503);
+    home.flags.bad_caps.store(false, Ordering::SeqCst);
+    relayed_http(relay.port);
+}
+
+#[test]
+fn a_newer_refusal_stops_delayed_http_and_websocket_dispatch() {
+    let scratch = Scratch::new("link-ws-delayed");
+    let home = home(true, true);
+    let relay = relay(&scratch, home.port, &home.parity, true);
+    let port = relay.port;
+    let mut results = Vec::new();
+    for ws in [false, true] {
+        home.flags.require_future.store(false, Ordering::SeqCst);
+        relayed_http(port);
+        let (hold, arrived) = mpsc::channel();
+        *home.flags.hold_answer.lock().unwrap() = Some(hold);
+        let older = thread::spawn(move || {
+            if ws {
+                upgrade(port, "").0
+            } else {
+                relayed_http_status(port)
+            }
+        });
+        let release = arrived.recv_timeout(Duration::from_secs(10)).unwrap();
+        home.flags.require_future.store(true, Ordering::SeqCst);
+        assert_eq!(relayed_http_status(port), 503);
+        release.send(()).unwrap();
+        results.push(older.join().unwrap());
+    }
+    assert_eq!(results, [503, 503]);
+    assert!(home.upgrades.try_recv().is_err());
 }

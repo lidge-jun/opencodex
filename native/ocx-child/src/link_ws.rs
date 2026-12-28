@@ -933,12 +933,11 @@ fn open(
         after.push_str(&format!("{k}: {v}\r\n"));
     }
     after.push_str("\r\n");
-    let head = token_request_head(
-        &before,
-        RelayAuthKind::Bearer,
-        creds.raw_token.as_slice(),
-        &after,
-    );
+    let token = creds.raw_token.as_slice();
+    let head = token_request_head(&before, RelayAuthKind::Bearer, token, &after);
+    if creds.requirement_refused() {
+        return Err(Fallback::UnsupportedRequired);
+    }
     // Each write call gets only the time left before the setup deadline.
     write_all_before(
         &mut upstream.writer,

@@ -480,6 +480,9 @@ fn fetch_home_inner(
     }
     after.push_str("\r\n");
     let head = token_request_head(&before, auth_kind, creds.raw_token.as_slice(), &after);
+    if creds.requirement_refused() {
+        return Err(UpstreamError::UnsupportedRequired);
+    }
     upstream
         .writer
         .write_all(head.as_slice())
@@ -1373,6 +1376,9 @@ fn relay_data_request(
     after.push_str("\r\n");
     let out_head = token_request_head(&before, auth_kind, creds.raw_token.as_slice(), &after);
 
+    if creds.requirement_refused() {
+        return write_required_refusal(client_writer);
+    }
     let upstream_writer = upstream.writer.try_clone();
     let exchanged = exchange_heads(
         &mut upstream.writer,

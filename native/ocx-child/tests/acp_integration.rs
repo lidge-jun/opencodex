@@ -404,6 +404,7 @@ if [ "$1" = "usage" ] && [ "$2" = "--json" ]; then
   exit 0
 fi
 if [ "$1" = "acp" ]; then
+  echo "acp" >> "{counter}"
   while IFS= read -r line; do
     id=$(printf '%s\n' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
     case "$line" in
@@ -680,6 +681,33 @@ fn live_ocx_child_serve_falls_back_on_home_unreachable_but_never_on_relay_auth_f
     // An unanswered recheck cannot turn a known protocol refusal into a local turn.
     let eligible = json!({ "model": "antigravity-acp/gemini-3.8-flash", "input": "held" });
     home.state.require_future.store(true, Ordering::SeqCst);
+    // A verifies an unsupported requirement after B has started. B never gets
+    // a response. Its deadline must leave the signed refusal in force for ACP.
+    let (gate, arrived) = std::sync::mpsc::channel();
+    *home.state.probe_gate.lock().unwrap() = Some(gate);
+    let ready = move || {
+        let mut s = TcpStream::connect(SocketAddr::from(([127, 0, 0, 1], listen_port))).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+        write!(
+            s,
+            "GET /readyz HTTP/1.1\r\nHost: 127.0.0.1:{listen_port}\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut response = String::new();
+        s.read_to_string(&mut response).unwrap();
+        response
+    };
+    let first = thread::spawn(ready);
+    let release = arrived.recv_timeout(Duration::from_secs(10)).unwrap();
+    let second = thread::spawn(ready);
+    let unanswered = arrived.recv_timeout(Duration::from_secs(10)).unwrap();
+    release.send(()).unwrap();
+    let refused = first.join().unwrap();
+    let timed_out = second.join().unwrap();
+    drop(unanswered);
+    let after_timeout = send_post(eligible.clone());
+    let ran_after_timeout = counter.exists();
+    *home.state.probe_gate.lock().unwrap() = None;
     let required = send_post(eligible.clone());
     *home.state.data_fault.lock().unwrap() = common::DataFault::DropDuringPreflight;
     let interrupted = send_post(eligible);
@@ -723,6 +751,19 @@ fn live_ocx_child_serve_falls_back_on_home_unreachable_but_never_on_relay_auth_f
     // Cleanly stop the detached relay via authenticated detach.
     let mut detach_cmd = common::child_command(&ocx_home, &codex_home, listen_port, &["detach"]);
     let _ = common::output_child(&mut detach_cmd);
+    let launched_on_recovery = counter.exists();
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(launched_on_recovery);
+    assert!(refused.contains("link_required_capability_unsupported"));
+    assert_eq!(
+        (
+            timed_out.contains("link_required_capability_unsupported"),
+            after_timeout.contains("link_relay_auth_failed"),
+            ran_after_timeout
+        ),
+        (true, true, false),
+        "timed-out readiness, relay refusal, local ACP execution"
+    );
     assert!(required.contains("link_relay_auth_failed"));
     assert!(
         interrupted.contains("link_relay_auth_failed"),
@@ -730,5 +771,4 @@ fn live_ocx_child_serve_falls_back_on_home_unreachable_but_never_on_relay_auth_f
     );
     assert!(!ran_locally);
     assert!(recovered.starts_with("HTTP/1.1 200"));
-    let _ = std::fs::remove_dir_all(&root);
 }

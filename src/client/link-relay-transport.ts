@@ -288,14 +288,17 @@ export function noteHomeConnection(
   const verified = generation && linkRelayProofMatches(proof, linkConnectionProof(fingerprint, keyId, linkId, nonce, generation))
     ? generation : undefined;
   const auth = negotiate(verified, features);
-  if (features === UNSUPPORTED_REQUIRED) throw new LinkRelayAuthenticationError(false, true);
-
+  // A refusal still proves the independent connection metadata and orders
+  // advertisements. A delayed older answer must not replace either of them.
   const websocket = linkWebsocketAnswer(headers, identity);
   if (applyLinkWebsocketAnswer(linkId, preflight, websocket)) {
     // A hint may pay the cost of preparing zstd, never select its bytes for the wire.
     recordLinkHomeFeatures(linkId, singleLinkHeader(rawHeaders, LINK_HOME_FEATURES_HEADER));
     if (verified) recordVerifiedHomeConnection(linkId, verified);
     else forgetVerifiedHomeConnection(linkId);
+  }
+  if (features === UNSUPPORTED_REQUIRED || linkAuthNegotiation.refused(linkId, keyId)) {
+    throw new LinkRelayAuthenticationError(false, true);
   }
   return { features, websocket, auth };
 }
@@ -400,6 +403,8 @@ export async function fetchBoundLinkRelay(
       body = chosen.body;
       for (const [name, value] of Object.entries(chosen.headers)) headers.set(name, value);
     }
+    // Draining the response yielded to other preflights on this link.
+    if (linkAuthNegotiation.refused(target.linkId, target.apiKeyId)) throw new LinkRelayAuthenticationError(false, true);
     dataRequestStarted = true;
     options.onDataRequestStarted?.();
     flow = target.linkId ? untilBothSettled((options.traffic ?? childLinkTraffic).begin(target.linkId)) : undefined;

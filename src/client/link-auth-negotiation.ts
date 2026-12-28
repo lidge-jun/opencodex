@@ -4,7 +4,6 @@ interface Entry {
   keyId: string;
   generation?: string;
   auth?: string[];
-  refused: boolean;
 }
 
 /**
@@ -15,20 +14,30 @@ interface Entry {
  */
 export function createLinkAuthNegotiation(supported: readonly string[] = SUPPORTED_AUTH) {
   const links = new Map<string, Entry>();
+  // An attempt can retire upgrade eligibility immediately. Only an authenticated
+  // answer may change refusal status, ordered by preflight start for each pair.
+  const answers = new Map<string, { sequence: number; refused: boolean }>();
+  const identity = (linkId: string, keyId: string) => JSON.stringify([linkId, keyId]);
+  let sequence = 0;
   return {
     refused(linkId: string, keyId: string): boolean {
-      const entry = links.get(linkId);
-      return entry?.keyId === keyId && entry.refused;
+      return answers.get(identity(linkId, keyId))?.refused === true;
     },
     begin(linkId: string, keyId: string) {
       const previous = links.get(linkId);
-      const current: Entry = { keyId, refused: previous?.keyId === keyId && previous.refused };
+      const current: Entry = { keyId };
+      const started = ++sequence;
+      const pair = identity(linkId, keyId);
       links.delete(linkId);
       links.set(linkId, current);
       if (links.size > 256) links.delete(links.keys().next().value!);
       return (generation: string | undefined, caps: readonly string[] | null | typeof UNSUPPORTED_REQUIRED) => {
+        if (caps !== null && started > (answers.get(pair)?.sequence ?? 0)) {
+          answers.delete(pair);
+          answers.set(pair, { sequence: started, refused: caps === UNSUPPORTED_REQUIRED });
+          if (answers.size > 256) answers.delete(answers.keys().next().value!);
+        }
         if (links.get(linkId) !== current) return BASE_AUTH;
-        current.refused = caps === UNSUPPORTED_REQUIRED;
         if (!generation || !caps || caps === UNSUPPORTED_REQUIRED) return BASE_AUTH;
         current.generation = generation;
         current.auth = supported.filter(id => caps.includes(id));

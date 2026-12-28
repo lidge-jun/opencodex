@@ -61,6 +61,9 @@ export function singleLinkHeader(lines: readonly string[], name: string): string
 }
 
 export function verifiedLinkCapabilities(identity: ChallengeIdentity, lines: readonly string[], supported: readonly string[]) {
+  // A v2-only Home has neither extension. An empty list confirms baseline
+  // compatibility. Null means present but unverifiable and cannot lift a refusal.
+  if (!lines.some((field, i) => i % 2 === 0 && [LINK_CAPS, LINK_CAPS_PROOF].includes(field.toLowerCase()))) return [];
   const raw = singleLinkHeader(lines, LINK_CAPS);
   if (!raw) return null;
   const tokens = parseCapabilities(raw);

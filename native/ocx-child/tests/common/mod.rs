@@ -21,7 +21,11 @@ use ocx_child::relay_auth::{
     compute_connection_proof, compute_relay_proof, relay_proof_matches, token_fingerprint_hex,
 };
 
+type ProbeGate = std::sync::mpsc::Sender<std::sync::mpsc::Sender<()>>;
+
 pub struct MockHomeState {
+    /// Let a test order probe responses independently of the background parity loop.
+    pub probe_gate: Mutex<Option<ProbeGate>>,
     pub spoof_listener_proof: AtomicBool,
     pub require_future: AtomicBool,
     pub fast_mode: Mutex<Option<bool>>,
@@ -83,6 +87,7 @@ impl MockHomeServer {
         let key_id = key_id.to_owned();
         let link_id = link_id.to_owned();
         let state = Arc::new(MockHomeState {
+            probe_gate: Mutex::new(None),
             spoof_listener_proof: AtomicBool::new(false),
             require_future: AtomicBool::new(false),
             fast_mode: Mutex::new(None),
@@ -180,7 +185,16 @@ fn handle_mock_home_socket(
     }
     assert!(pre.header("authorization").is_none());
     assert!(pre.header("x-opencodex-api-key").is_none());
-    if *st.data_fault.lock().unwrap() == DataFault::DropDuringPreflight {
+    let gate = st.probe_gate.lock().unwrap().clone();
+    if let Some(gate) = gate {
+        if pre.header("x-opencodex-link-probe") != Some("1") {
+            return;
+        }
+        let (release, wait) = std::sync::mpsc::channel();
+        if gate.send(release).is_err() || wait.recv().is_err() {
+            return;
+        }
+    } else if *st.data_fault.lock().unwrap() == DataFault::DropDuringPreflight {
         return;
     }
     let ver = parse_query_param(&pre.query, "version").unwrap_or_default();

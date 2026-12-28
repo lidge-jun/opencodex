@@ -11,8 +11,6 @@ import { currentServingCommand, recordServingRuntime } from "../config/serving-r
 import { packageVersion } from "../lib/package-version";
 import { installCrashGuards } from "../lib/crash-guard";
 import { observeLocalCredentials } from "../local-credentials/runtime-observation";
-import { linkAuthNegotiation } from "./link-auth-negotiation";
-import { UNSUPPORTED_REQUIRED } from "../link/relay-capabilities";
 import { verifiedHomeConnection } from "./link-connection";
 import { createLocalAttestationSecret } from "../lib/local-management-attestation";
 import { loadServiceTokenFromFile, serviceApiTokenFingerprint } from "../lib/service-secrets";
@@ -32,7 +30,7 @@ import { requestPolicyView } from "../server/auth-cors";
 import { createLinkedChildClaudeInterceptLifecycle, type LinkedChildClaudeInterceptLifecycle } from "./claude-intercept-child";
 import { createLinkKeySource } from "./link-ingress";
 import { HOME_INITIATED_LINK_TUNNEL } from "./link-relay";
-import { clientInitiatedLinkReadiness, createHomeInitiatedLinkReadiness } from "./link-readiness";
+import { createClientInitiatedLinkReadiness, createHomeInitiatedLinkReadiness } from "./link-readiness";
 import { createClientLinkSupervisor, type ClientLinkSupervisor } from "./link-tunnel";
 import { clientLinkStatePath, isChildInitiatedLink, recordChildInitiatedLink } from "./link-state";
 import { startMachineListener, type MachineListenerDeps } from "./machine-listener";
@@ -446,12 +444,11 @@ export async function startClientRuntime(
     // What `/readyz` reports about the link: the supervisor's tunnel, or for a Home-initiated
     // link the shared relay preflight. A link with neither refuses every relayed request.
     const link = state.value.link;
+    const target = link && { tunnelPort: link.tunnelPort, linkId: link.linkId, apiKeyId: state.value.apiKeyId };
     const linkReadiness: MachineListenerDeps["linkReadiness"] = !linkMode ? undefined
-      : supervisor ? () => link && linkAuthNegotiation.refused(link.linkId, state.value.apiKeyId)
-        ? { ready: false, reason: UNSUPPORTED_REQUIRED } : clientInitiatedLinkReadiness(supervisor.status())
-      : homeInitiated && link && linkKey
-        ? createHomeInitiatedLinkReadiness({ target: { tunnelPort: link.tunnelPort, linkId: link.linkId, apiKeyId: state.value.apiKeyId }, linkKey })
-        : () => ({ ready: false, reason: "tunnel_unavailable" });
+      : supervisor && target && linkKey ? createClientInitiatedLinkReadiness(supervisor, target, linkKey)
+      : homeInitiated && target && linkKey ? createHomeInitiatedLinkReadiness({ target, linkKey })
+      : () => ({ ready: false, reason: "tunnel_unavailable" });
     const { server, port: boundPort } = await bindClientListener({
       state: state.value,
       linkMode,

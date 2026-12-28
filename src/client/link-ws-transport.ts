@@ -2,6 +2,7 @@ import { request, type IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
 import { createHash, randomBytes } from "node:crypto";
 import { clearableDeadline } from "../lib/abort";
+import { linkAuthNegotiation } from "./link-auth-negotiation";
 import { LINK_RELAY_SESSION_HEADER } from "../link/relay-auth";
 import {
   LinkRelayAuthenticationError, noteHomeConnection, relayChallenge, requestOnConnection, SingleConnectionAgent, type BoundLinkRelayTarget,
@@ -140,6 +141,7 @@ export async function openLinkWebsocket(
       return { ok: false, reason: signal.aborted ? "aborted" : "preflight" };
     }
     deadline.clear();
+    if (linkAuthNegotiation.refused(target.linkId, target.apiKeyId)) return { ok: false, reason: "unsupported_required" };
     if (websocket !== "on") return { ok: false, reason: "not_advertised" };
     if (signal.aborted) return { ok: false, reason: "aborted" };
     const socket = agent.socket;
