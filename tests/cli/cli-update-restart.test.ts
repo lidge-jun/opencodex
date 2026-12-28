@@ -1,4 +1,8 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import * as direct from "../../src/server/direct-local-http";
+import { LOCAL_MANAGEMENT_NONCE_HEADER } from "../../src/lib/local-management-capability";
+import { CAPABILITIES_PROOF_HEADER, capabilitiesProof } from "../../src/lib/runtime-capability-proof";
+import future from "../fixtures/runtime-capabilities.json";
 import { readFileSync } from "node:fs";
 import { describeUpdateRestartFailure, observeUpdateRestartReplacement, reportUpdateRestartFailure, runUpdateRestart, UpdateRestartEligibilityError, type UpdateRestartIo } from "../../src/cli/update-restart";
 import { repoPath } from "../helpers/repo-root";
@@ -127,6 +131,51 @@ test.each(["", " \t "])("composed restart reports blank record %j without a stop
   expect(s.calls).toEqual(["acquire", "release"]);
 });
 describe("CLI update restart transaction", () => {
+  test("a different observed port is a terminal replacement mismatch before capability discovery", async () => {
+    const { live } = setup();
+    const wrong = { ...live, port: live.port + 1, engine: "ts" };
+    await expect(observeUpdateRestartReplacement(candidate, Date.now() + 5000, 456, {
+      findLive: async () => wrong,
+      readRuntime: () => ({ ...candidate.runtime, pid: 456, engine: "ts" }),
+      attest: async () => wrong,
+    })).rejects.toThrow("update_restart_replacement_changed");
+  });
+
+
+  for (const mode of ["reset", "incompatible", "identity mismatch", "record changed"] as const) {
+    test(`replacement capabilities after health attestation handle ${mode} without relaunching`, async () => {
+      const { io, calls, live } = setup();
+      const observed = { ...live, engine: future.engine, buildSha: null };
+      const record = { ...candidate.runtime, pid: 456, engine: future.engine, attestationSecret: "b".repeat(43) };
+      let reads = 0;
+      const transport = spyOn(direct, "directLocalHttpFetch").mockImplementation(async (_url, init) => {
+        reads++;
+        if (reads === 1 && (mode === "reset" || mode === "record changed")) throw new Error("connection reset");
+        const nonce = new Headers(init?.headers).get(LOCAL_MANAGEMENT_NONCE_HEADER)!;
+        const { pid, port, attestationSecret } = record;
+        const text = JSON.stringify({ ...future, version: mode === "identity mismatch" ? "9.9.9" : live.version,
+          required: mode === "incompatible" ? ["future/2"] : future.required });
+        return new Response(text, { headers: {
+          [LOCAL_ATTESTATION_PROOF_HEADER]: createLocalAttestationProof(attestationSecret, nonce, pid, port)!,
+          [CAPABILITIES_PROOF_HEADER]: capabilitiesProof(attestationSecret, nonce, pid, port, 200, Buffer.from(text)),
+        } });
+      });
+      try {
+        io.observe = (deadline, pid) => observeUpdateRestartReplacement(candidate, Date.now() + deadline - io.now(), pid, {
+          findLive: async () => observed,
+          readRuntime: () => mode === "record changed" && reads ? null : record,
+          attest: async () => { calls.push("attest"); return live; },
+        });
+        const result = await runUpdateRestart(candidate, 5000, io);
+        if (mode === "reset") expect(result).toEqual({ ok: true, live });
+        else expect(result).toEqual({ ok: false, code: "update_restart_replacement_failed" });
+        expect(reads).toBe(mode === "reset" ? 2 : 1);
+        expect(calls.filter(call => call === "attest")).toHaveLength(reads);
+        expect(calls.filter(call => call === "start")).toHaveLength(1);
+      } finally { transport.mockRestore(); }
+    });
+  }
+
   test("an oversized child handoff refuses before stopping", async () => {
     const s = setup();
     const bad = { ...candidate, home: { ...candidate.home, config: { ...candidate.home.config, path: "x".repeat(8192) } } };

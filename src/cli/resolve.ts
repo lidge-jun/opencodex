@@ -35,6 +35,8 @@
  * Lives outside cli/index.ts (which dispatches argv at module top level) so tests can
  * import it, the same split as ready.ts.
  */
+import { terminalSafeText } from "../lib/terminal-safe-text";
+import { discoverRuntimeCapabilities } from "../server/runtime-discovery";
 import { realpathSync } from "node:fs";
 import { readConfigDiagnostics, type ConfigDiagnostics } from "../config";
 import { getConfigDir } from "../config/paths";
@@ -93,6 +95,7 @@ export interface ResolveLivenessJson {
   source: LiveProxy["source"] | null;
   /** Version the live proxy reported on /healthz, when it reported one. */
   version?: string;
+  engine?: string;
   /** Listener role the live proxy reported, when it reported one ("client" = connected client). */
   role?: string;
 }
@@ -253,6 +256,7 @@ function livenessJson(live: LiveProxy | null): ResolveLivenessJson {
     port: live.port,
     source: live.source,
     ...(live.hostname === undefined ? {} : { hostname: live.hostname }),
+    ...(live.engine === undefined ? {} : { engine: live.engine }),
     ...(live.version === undefined ? {} : { version: live.version }),
     ...(live.role === undefined ? {} : { role: live.role }),
   };
@@ -309,7 +313,7 @@ function reportHuman(json: ResolveJson, stdout: { log: (s: string) => void }): v
   const live = json.liveness;
   if (live.status === "live") {
     const pidText = live.pid === null ? "unknown" : String(live.pid);
-    const versionText = live.version ?? "unknown version";
+    const versionText = (live.version ?? "unknown version") + (live.engine ? `, ${terminalSafeText(live.engine)}` : "");
     const supervisor = json.supervisor?.kind === "desktop" ? `; supervisor: desktop (pid ${json.supervisor.supervisorPid})` : "";
     stdout.log(`Proxy live on port ${json.port.effective} (PID ${pidText}, ${versionText}); effective port ${json.port.effective}${supervisor}.`);
   } else {
@@ -398,6 +402,7 @@ export async function runResolve(args: ResolveArgs, io: ResolveIo = {}): Promise
   let live: LiveProxy | null;
   try {
     live = await findLive();
+    if (live) await discoverRuntimeCapabilities(live);
   } catch (error) {
     return fail("discovery_failed", `resolve failed: ${error instanceof Error ? error.message : String(error)}`);
   }

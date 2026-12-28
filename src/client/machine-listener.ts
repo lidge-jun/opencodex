@@ -1,3 +1,4 @@
+import { runtimeHealth } from "../server/runtime-capabilities";
 import { isAllowedRequestOrigin } from "../server/auth-cors";
 import { recordLinkDiagnostic } from "../link/diagnostics";
 import type { Server } from "bun";
@@ -207,6 +208,7 @@ export function startMachineListener(
       ...(linkWebsocket ? { websocket: linkWebsocket } : {}),
     }
     : null;
+  const bootId = crypto.randomUUID();
   const server = (deps.serve ?? (options => Bun.serve(options)))({
     port: port ?? config.port ?? 10100,
     hostname: "127.0.0.1",
@@ -226,6 +228,7 @@ export function startMachineListener(
       if (url.pathname === "/healthz" && req.method === "GET") {
         const restart = deps.restart;
         const response = Response.json({
+          ...runtimeHealth, bootId,
           service: "opencodex", version: VERSION, role: "client", uptime: process.uptime(), pid: process.pid, port: server.port,
           ...(restart ? { startedAt: restart.startedAt, restartCapability: SYSTEM_RESTART_CAPABILITY_VERSION, restartBudgetMs: CLIENT_RESTART_BUDGET_MS } : {}),
           ...(restart?.linkStopFence ? { linkStopFence: true } : {}),

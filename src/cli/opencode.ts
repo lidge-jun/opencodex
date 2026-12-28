@@ -15,6 +15,7 @@
  * carries opencode's documented `{env:VAR}` reference and the real value is passed
  * only through the child process environment.
  */
+import { negotiateBeforeLaunch } from "../server/runtime-discovery";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -623,7 +624,7 @@ export function opencodeApiKey(config: OcxConfig, env: OpencodeLaunchEnv = proce
 
 async function ensureProxyForOpencode(config: OcxConfig): Promise<LiveProxy | null> {
   const live = await findLiveProxy();
-  if (live) return live;
+  if (live) return negotiateBeforeLaunch(live);
   const cfgPort = config.port;
   const pinPort = typeof cfgPort === "number" && cfgPort > 0 ? cfgPort : 10100;
   const child = spawn(process.execPath, selfLaunchArgv(["start", "--port", String(pinPort)]), {
@@ -640,7 +641,7 @@ async function ensureProxyForOpencode(config: OcxConfig): Promise<LiveProxy | nu
   const deadline = Date.now() + 8_000;
   while (Date.now() < deadline) {
     const started = await findLiveProxy();
-    if (started) return started;
+    if (started) return negotiateBeforeLaunch(started);
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   return null;
