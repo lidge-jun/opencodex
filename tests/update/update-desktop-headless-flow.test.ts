@@ -16,7 +16,7 @@ function signer() {
   const id = Buffer.from("8899aabbccddeeff", "hex");
   const pubkey = Buffer.from(`untrusted comment: fixture\n${Buffer.concat([Buffer.from("Ed"), id, raw]).toString("base64")}\n`).toString("base64");
   const signBytes = (bytes: Uint8Array, version: string) => {
-    const comment = `timestamp:1\tfile:OpenCodex_${version}_x64_en-US.msi`;
+    const comment = `timestamp:1\tfile:OpenCodex_${version}_x64_en-US.msi\tversion:${version}`;
     const signature = sign(null, createHash("blake2b512").update(bytes).digest(), privateKey);
     const global = sign(null, Buffer.concat([signature, Buffer.from(comment)]), privateKey);
     const packet = Buffer.concat([Buffer.from("ED"), id, signature]).toString("base64");
@@ -227,7 +227,7 @@ describe("Desktop installation and stale-runtime advice", () => {
   test("argument and version parsing are exact", () => {
     expect(parseHeadlessArgs(["--desktop"])).toEqual({ ok: true, check: false, json: false });
     expect(parseHeadlessArgs(["--desktop", "--check", "--json"])).toEqual({ ok: true, check: true, json: true });
-    for (const args of [[], ["--check"], ["--desktop", "--desktop"], ["--desktop", "--tag", "preview"], ["--desktop", "--yes"]]) {
+    for (const args of [[], ["--check"], ["--desktop", "--desktop"], ["--desktop", "--tag"], ["--desktop", "--tag", "nightly"], ["--desktop", "--tag", "preview", "--tag", "latest"], ["--desktop", "--yes"]]) {
       expect(parseHeadlessArgs(args)).toEqual({ ok: false });
     }
     expect(parseVersionOutput("opencodex 2.100.3\r\n")).toBe("2.100.3");

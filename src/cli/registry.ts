@@ -348,13 +348,14 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   },
   {
     name: "update",
-    usage: "ocx update [--tag latest|preview] | --plan --json [--tag latest|preview | --version <version> [--allow-downgrade]] | --yes --json [--tag latest|preview | --version <version> [--allow-downgrade]] [--expect-plan <token>] [--not-after <unix-ms>] | --desktop [--check] [--json] [--version <version>]",
+    usage: "ocx update [--tag latest|preview] | --plan --json [--tag latest|preview | --version <version> [--allow-downgrade]] | --yes --json [--tag latest|preview | --version <version> [--allow-downgrade]] [--expect-plan <token>] [--not-after <unix-ms>] | --desktop [--check] [--json] [--tag <latest|preview>] [--version <version>]",
     summary: "Update opencodex. Preview installs stay on the preview tag unless overridden.",
     details: [
       "--plan --json previews an orchestrated update; --yes --json applies it. --expect-plan binds apply to the returned planToken; --not-after sets a Unix millisecond mutation deadline. --allow-downgrade permits an exact --version older than the installed one, down to 2.97.0.",
       "Orchestrated exit codes: 0 verified or up-to-date; 10 refused; 11 failed with previous version verified; 12 unverified or still running; 64 invalid usage.",
       "--desktop updates an OpenCodex Desktop installation without its window: it verifies the published package with the app's updater key and its SHA-256, installs it (Windows MSI silently, the macOS app bundle by an atomic swap, the Linux Debian package through dpkg as root or with sudo -n) and replaces the runtime that still serves the old version where that is supported (Linux reports the command instead). Run it with that installation's own ocx. --check only reports; --json prints one ocx.desktop.headless-update/1 document on every exit; exit 77 means the account lacks the rights to install.",
       "Desktop exit codes: 0 done or up to date; 1 nothing installed; 2 installed but the old runtime still serves (or a reboot is pending); 3 installer outcome uncertain; 64 invalid usage or not a Desktop installation.",
+      "With --desktop, only stable releases are considered unless --tag preview adds signed previews for that run. The app's own Get preview updates setting is separate.",
       "With --desktop, --version pins the target. If that version is already installed, the updater checks its runtime even when a newer release exists. Otherwise the published release must match. Use --desktop --check without --version to look for updates.",
     ],
   },
@@ -634,6 +635,20 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
     name: "grok",
     usage: "ocx grok <status|exclude|include|set|clear|apply> ...",
     summary: "Manage and apply the Grok Build model fence.",
+  },
+  {
+    name: "client",
+    usage: "ocx client [list|status|on|off|doctor|recover|profiles|history|restore|preview|sync] [<client>] ...",
+    summary: "List, switch and check every client OpenCodex can connect.",
+    details: [
+      "One command for the clients on the dashboard's Connect page: Codex, Claude Code, Claude Desktop, Grok, Antigravity, agy, Cursor (read-only) and every client with a managed file.",
+      "on adds only OpenCodex's own settings and off removes only those. A conflict is refused until --overwrite-conflict is given.",
+      "doctor lists what needs attention with the command for it. doctor --retry settles interrupted changes; recover settles one.",
+      "--profile selects an Aside account ID or a Hermes profile name; profiles lists them.",
+      "--json prints what the management API sent. list and doctor have their own versioned shape.",
+      "Exit codes: 0 done or nothing to fix, 1 needs attention or failed, 2 usage, 4 not found, 5 refused.",
+      "ocx integration client also accepts on, off, doctor, recover and profiles. Its older subcommands keep their own operands and output.",
+    ],
   },
   {
     name: "integration",

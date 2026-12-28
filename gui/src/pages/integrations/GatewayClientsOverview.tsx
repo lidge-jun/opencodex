@@ -1,17 +1,19 @@
 import { useCallback } from "react";
+import type { GatewayClientId } from "../../../../src/integrations/client-contract";
+import type { UnifiedIntegrationState } from "../../../../src/integrations/unified-state";
 import ClientMark from "../../components/ClientMark";
 import { INTEGRATION_MARKS } from "../../components/integration-marks";
 import { StatusPill, type StatusPillTone } from "../../components/shared/StatusPill";
 import { useDataSurface } from "../../data-surface";
 import { navigateHash } from "../../hash-routing";
 import { useT, type TKey } from "../../i18n/shared";
-import { loadGatewayClientOverview, type GatewayClientId, type GatewayUnifiedState } from "./gateway-clients-api";
+import { loadGatewayClientOverview } from "./gateway-clients-api";
 
 const clients: readonly { id: GatewayClientId; label: TKey }[] = [
   { id: "antigravity", label: "gatewayClients.overviewDesktop" },
   { id: "agy", label: "gatewayClients.overviewCli" },
 ];
-const GATEWAY_BADGE_TONE: Record<GatewayUnifiedState, { key: TKey; visual: "current" | "absent" | "stale"; tone: StatusPillTone }> = {
+const GATEWAY_BADGE_TONE: Record<UnifiedIntegrationState, { key: TKey; visual: "current" | "absent" | "stale"; tone: StatusPillTone }> = {
   on: { key: "gatewayClients.connected", visual: "current", tone: "ok" },
   off: { key: "gatewayClients.notConnected", visual: "absent", tone: "muted" },
   modified: { key: "integrations.state.modified", visual: "stale", tone: "warn" },

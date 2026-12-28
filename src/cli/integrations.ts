@@ -13,7 +13,10 @@ import {
   takeOption,
   type RuntimeApiDeps,
 } from "./runtime-api";
-import { clientIntegrationPath, validateAsideProfile } from "./integration-input";
+import { clientTarget, integrationFingerprint, integrationFlag, integrationOption, sendClientRequest, validateClientProfile, type ClientOutput } from "./integration-input";
+import type { LinkChildContext } from "./link-child";
+import { fileClientRequest, fileClientsRequest, fileHistoryRequest, fileRestoreRequest, fileSwitchRequest } from "../integrations/client-contract";
+import { EXPORT_CLIENT_IDS, ROUTE_CLIENT_IDS } from "../clients/client-ids";
 import { asideProfileRecoveryLines } from "./aside-profile-recovery";
 import { CLAUDE_CLASSIFIER_EFFORTS, isClaudeClassifierEffort } from "../claude/classifier-routing";
 import type { IntegrationClientId } from "../integrations/registry";
@@ -45,15 +48,20 @@ const CLIENT_USAGE = `Usage:
   ocx integration client [status] [--client <id>] [--profile <id>] [--json]
   ocx integration client <enable|disable> --client <id> [--profile <id>] [--overwrite-conflict] [--json]
   ocx integration client history [--client <id>] [--profile <id>] [--json]
-  ocx integration client restore --op <opId> [--client aside --profile <id>] [--confirm-drift] [--json]
+  ocx integration client restore --op <opId> [--client <aside|hermes> --profile <id>] [--confirm-drift] [--json]
   ocx integration client preview --client <id> --operation <apply|overwrite|disable> [--profile <id>] [--json]
-  ocx integration client restore --op <opId> --preview [--client aside --profile <id>] [--confirm-drift] [--json]
-  ocx integration client history remove --op <opId> --yes [--client aside] [--profile <id>] [--json]
+  ocx integration client restore --op <opId> --preview [--client <aside|hermes> --profile <id>] [--confirm-drift] [--json]
+  ocx integration client history remove --op <opId> --yes [--client <aside|hermes>] [--profile <id>] [--json]
+  ocx integration client <on|off|recover> <id> [--profile <id>] [--json]
+  ocx integration client profiles <aside|hermes> [--json]
+  ocx integration client doctor [<id>] [--profile <id>] [--retry] [--json]
   ocx integration client sync --client aside [--json]
   enable/disable/restore accept --plan-fingerprint <token>; bound Aside operations require one profile.
   Droid enable/preview accept repeatable --reasoning-default <model=effort> or --clear-reasoning-defaults.
   Hermes/Command Code enable and apply/overwrite preview accept --model-names <alias|routed>.
-  --profile selects one Aside account-backed profile; omitted Aside toggles affect all profiles.`;
+  --profile selects one Aside account-backed profile or one Hermes profile by name.
+  Omitted Aside toggles affect all profiles; without it Hermes means its default profile.
+  Every subcommand also works as ocx client <subcommand>.`;
 
 function parseMap(raw: string): Record<string, string> {
   if (raw === "-") return {};
@@ -299,13 +307,14 @@ export async function handleClientIntegrationCommand(
   argv: string[],
   deps: RuntimeApiDeps = {},
   expectedClientId?: IntegrationClientId,
+  output: ClientOutput = {},
 ): Promise<number> {
   if (expectedClientId !== undefined && argv.some(arg => ["--client", "--profile"].some(flag => arg === flag || arg.startsWith(`${flag}=`)))) {
     return runCliAction(async () => { throw new CliUsageError("client-specific restore does not accept --client or --profile", CLIENT_USAGE); });
   }
   if ((argv[0] === "history" || argv[0] === "journal") && argv[1] === "remove") {
     const { handleIntegrationJournalRemove } = await import("./integration-journal");
-    return handleIntegrationJournalRemove(argv.slice(2), deps);
+    return handleIntegrationJournalRemove(argv.slice(2), deps, output);
   }
   if (argv[0] === "sync") {
     const { handleIntegrationAsideSync } = await import("./integration-aside-sync");
@@ -316,25 +325,18 @@ export async function handleClientIntegrationCommand(
   // changes those). On a Child the Home decides, so a plain toggle goes to route-to, which refuses
   // and prints the Home command.
   const toggle = ["enable", "disable"].includes(argv[0] ?? "");
-  if (toggle && !argv.some(arg => ["--profile", "--preview", "--plan-fingerprint", "--reasoning-default", "--clear-reasoning-defaults"]
-    .some(flag => arg === flag || arg.startsWith(`${flag}=`)))) {
+  if (toggle && !hasOption(argv, ["--preview"])) {
     const { readLinkChildContext } = await import("./link-child");
-    if (((deps as RouteToDeps).readChildContext ?? readLinkChildContext)()) {
-      return runCliAction(async () => {
-        const { integrationOption } = await import("./integration-input");
-        const { routeToAction } = await import("./route-to");
-        const args = argv.slice(1);
-        const client = integrationOption(args, "--client");
-        if (!client) throw new CliUsageError("--client <id> is required", CLIENT_USAGE);
-        await routeToAction([client, argv[0] === "enable" ? "on" : "off", ...args], deps);
-      });
-    }
+    const child = ((deps as RouteToDeps).readChildContext ?? readLinkChildContext)();
+    // The older spelling leaves these options of a routed client to the general refusal of a Child.
+    const plain = !hasOption(argv, ["--plan-fingerprint", ...HOME_FILE_OPTIONS]);
+    if (child && (plain || output.serverPayload || outsideRemoteLink(namedClient(argv)))) return runCliAction(() => switchOnChild(argv, child, deps));
   }
   if (argv[0] === "preview" || argv.some(arg => ["--preview", "--plan-fingerprint", "--reasoning-default", "--clear-reasoning-defaults", "--model-names"]
     .some(flag => arg === flag || arg.startsWith(`${flag}=`)))) {
     const { handleIntegrationPreviewCommand } = await import("./integration-preview");
-    const code = await handleIntegrationPreviewCommand(argv, deps, expectedClientId);
-    if (code === 0 && toggle) console.error(HOME_ONLY_NOTE);
+    const code = await handleIntegrationPreviewCommand(argv, deps, expectedClientId, output);
+    if (code === 0 && toggle && childrenHaveOwnDefault(argv)) console.error(HOME_ONLY_NOTE);
     return code;
   }
   return runCliAction(async () => {
@@ -345,12 +347,10 @@ export async function handleClientIntegrationCommand(
 
     if (action === "status" || action === "show" || action === "list") {
       const client = takeOption(args, "--client");
-      validateAsideProfile(profile, client, CLIENT_USAGE);
+      validateClientProfile(profile, client, CLIENT_USAGE);
       rejectArgs(args, CLIENT_USAGE);
-      const path = client
-        ? clientIntegrationPath(client, profile)
-        : "/api/client-integrations";
-      const result = await runtimeRequest(path, {}, deps, { readTimeoutMs: 10_000 });
+      const request = client ? fileClientRequest(clientTarget(client, profile)) : fileClientsRequest();
+      const result = await sendClientRequest(request, deps, {}, { readTimeoutMs: 10_000 });
       const rows = (result as { clients?: Array<Record<string, unknown>> }).clients;
       const profiles = (result as { profiles?: Array<Record<string, unknown>> }).profiles;
       const aggregateState = (result as { unifiedState?: unknown }).unifiedState;
@@ -377,11 +377,9 @@ export async function handleClientIntegrationCommand(
 
     if (action === "history" || action === "journal") {
       const client = takeOption(args, "--client");
-      validateAsideProfile(profile, client, CLIENT_USAGE);
+      validateClientProfile(profile, client, CLIENT_USAGE);
       rejectArgs(args, CLIENT_USAGE);
-      const path = client === "aside" ? `${clientIntegrationPath(client, profile)}/journal`
-        : `/api/client-integrations/journal${client ? `?client=${encodeURIComponent(client)}` : ""}`;
-      const result = await runtimeRequest(path, {}, deps);
+      const result = await sendClientRequest(fileHistoryRequest(clientTarget(client || undefined, profile)), deps);
       const operations = (result as { operations?: Array<Record<string, unknown>> }).operations ?? [];
       printData(result, wantsJson, operations.length === 0
         ? ["No integration operations recorded yet."]
@@ -399,17 +397,12 @@ export async function handleClientIntegrationCommand(
       const opId = takeOption(args, "--op");
       const confirmDrift = takeFlag(args, "--confirm-drift");
       const client = takeOption(args, "--client");
-      validateAsideProfile(profile, client, CLIENT_USAGE);
+      validateClientProfile(profile, client, CLIENT_USAGE);
       if (client !== undefined && profile === undefined) throw new CliUsageError("restore --client requires --profile", CLIENT_USAGE);
       rejectArgs(args, CLIENT_USAGE);
       if (!opId) throw new CliUsageError("--op <opId> is required", CLIENT_USAGE);
-      const restorePath = expectedClientId !== undefined ? `${clientIntegrationPath(expectedClientId)}/restore`
-        : profile === undefined ? "/api/client-integrations/restore" : `${clientIntegrationPath("aside", profile)}/restore`;
-      const result = await runtimeRequest(restorePath, {
-        method: "POST",
-        ...(expectedClientId === undefined ? {} : { redirect: "error" as const }),
-        body: JSON.stringify({ opId, confirmDrift, ...(expectedClientId === undefined ? {} : { expectedClientId }) }),
-      }, deps);
+      const request = fileRestoreRequest(clientTarget(client, profile), { opId, confirmDrift, ...(expectedClientId === undefined ? {} : { expectedClientId }) });
+      const result = await sendClientRequest(request, deps, expectedClientId === undefined ? {} : { redirect: "error" });
       printData(result, wantsJson, [String((result as Record<string, unknown>).message ?? "Restored.")]);
       return;
     }
@@ -418,7 +411,7 @@ export async function handleClientIntegrationCommand(
       throw new CliUsageError(`unknown client integration command ${action}`, CLIENT_USAGE);
     }
     const client = takeOption(args, "--client");
-    validateAsideProfile(profile, client, CLIENT_USAGE);
+    validateClientProfile(profile, client, CLIENT_USAGE);
     /*
      * The conflict escape hatch, spelled the way `restore --confirm-drift` is: the
      * refusal is the default and the waiver has to be typed.
@@ -439,21 +432,68 @@ export async function handleClientIntegrationCommand(
     if (overwriteConflict && action === "disable") {
       throw new CliUsageError("--overwrite-conflict applies only to enable", CLIENT_USAGE);
     }
-    const result = await runtimeRequest(clientIntegrationPath(client, profile), {
-      method: "PUT",
-      // Sent only when asked for, so a proxy on an older build sees the request it
-      // has always seen rather than an unknown field.
-      body: JSON.stringify(overwriteConflict
-        ? { enabled: true, overwriteConflict: true }
-        : { enabled: action === "enable" }),
-    }, deps);
+    const result = await sendClientRequest(fileSwitchRequest(clientTarget(client, profile), { enabled: action === "enable", overwriteConflict }), deps);
     const batch = result as { ok?: boolean; message?: string; results?: Array<Record<string, unknown>> };
     printData(result, wantsJson, batch.results
       ? batch.results.map(row => `aside:${String(row.profileId)}  ${String(row.message ?? (row.ok ? "updated" : "refused"))}${row.residual === true ? " Recovery did not finish." : ""}${typeof row.snapshotPath === "string" ? ` Backup: ${row.snapshotPath}` : ""}`)
+      : output.serverPayload ? [switchLine(result, client, profile, action === "enable")]
       : [String(batch.message ?? `${client} ${action}d.`)]);
     if (batch.ok === false) throw new RuntimeApiError(batch.message ?? "Some Aside profiles could not be updated", 207, result);
-    console.error(HOME_ONLY_NOTE);
+    if (childrenHaveOwnDefault(argv)) console.error(HOME_ONLY_NOTE);
   });
+}
+
+/** What the switch did. The server's own message is a bare "ok". */
+function switchLine(result: unknown, client: string, profile: string | undefined, on: boolean): string {
+  const { changed, opId } = result as { changed?: unknown; opId?: unknown };
+  const name = profile === undefined ? client : `${client} (${profile})`;
+  if (changed === false) return `${name}: already ${on ? "connected" : "disconnected"}.`;
+  return `${name}: ${on ? "connected" : "disconnected"}.${typeof opId === "string" ? ` To undo: ocx client restore --op ${opId}${profile === undefined ? "" : ` --client ${client} --profile ${profile}`}` : ""}`;
+}
+
+const hasOption = (argv: readonly string[], flags: readonly string[]): boolean =>
+  argv.some(arg => flags.some(flag => arg === flag || arg.startsWith(`${flag}=`)));
+const namedClient = (argv: readonly string[]): string | undefined =>
+  argv.find((_, index) => argv[index - 1] === "--client") ?? argv.find(arg => arg.startsWith("--client="))?.slice("--client=".length);
+
+/** Clients with a managed file that Remote Link's route intent does not name, so no Child has a setting for them. */
+const outsideRemoteLink = (client: string | undefined): client is string =>
+  (EXPORT_CLIENT_IDS as readonly unknown[]).includes(client) && !(ROUTE_CLIENT_IDS as readonly unknown[]).includes(client);
+
+/** Options of a switch that ocx route to has no words for, because they belong to the Home's own file. */
+const HOME_FILE_OPTIONS = ["--profile", "--reasoning-default", "--clear-reasoning-defaults"];
+
+/** Model IDs may hold characters a shell expands, such as the brackets of a context suffix. */
+const shellWord = (word: string): string => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
+
+/** Always refuses, with a command that works on the Home: for this Child where it has a setting, else for the Home itself. */
+async function switchOnChild(argv: readonly string[], child: LinkChildContext, deps: RuntimeApiDeps): Promise<void> {
+  const [verb, ...args] = argv;
+  const client = integrationOption(args, "--client");
+  if (!client) throw new CliUsageError("--client <id> is required", CLIENT_USAGE);
+  const bound = hasOption(argv, ["--plan-fingerprint"]);
+  const outside = outsideRemoteLink(client);
+  const ownFile = outside || hasOption(argv, HOME_FILE_OPTIONS);
+  if (bound || ownFile) (await import("./integration-preview")).parseIntegrationIntent([...argv]);
+  integrationFingerprint(args);
+  const state = verb === "enable" ? "on" : "off";
+  if (!ownFile) return (await import("./route-to")).routeToAction([client, state, ...args], deps);
+  integrationFlag(args, "--json");
+  const { linkChildRefusal } = await import("./link-child");
+  const command = ["ocx client", state, client, ...args.map(shellWord)].join(" ");
+  throw new RuntimeApiError([
+    linkChildRefusal(child),
+    `${outside ? `Remote Link does not set up ${client} on a Child.` : "These options change the Home's own file, not this Child's."} To switch it for the Home itself, run on the Home: ${command}`,
+    ...(bound ? ["A preview counts only on the machine it was made on. Make it again there first, with --preview."] : []),
+  ].join("\n"), 409, null);
+}
+
+/** Of Hermes, Remote Link routes only the default profile. */
+function childrenHaveOwnDefault(argv: readonly string[]): boolean {
+  const args = [...argv];
+  const profile = integrationOption(args, "--profile");
+  const client = integrationOption(args, "--client");
+  return !(client === "hermes" && profile !== undefined && profile !== "default") && !outsideRemoteLink(client);
 }
 
 const HOME_ONLY_NOTE = "This changed this machine only; linked Children keep their route defaults (ocx route to <client> on|off changes those).";

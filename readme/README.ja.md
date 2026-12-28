@@ -110,7 +110,7 @@ ocx start                         # プロキシとダッシュボードが loca
 | Grok Build | ローカルリスナーで Grok 連携が有効かつ `~/.grok` が存在する場合、`ocx start` がモデルを登録します。Grok Build で `ocx-*` モデルを選択してください。リモート設定は [Grok Build ガイド](https://opencodex.me/ja/guides/grok-build/)を参照してください。プロバイダーを追加した後は、プロキシを再起動する（または Codex 自動起動が有効なら `ocx ensure` を実行する）と一覧を更新できます。 |
 | Google Antigravity（デスクトップ） | ダッシュボードの **ルート → Antigravity** を開くか（**ルート → クライアント** からも移動できます）、インストール済みのマシンで `ocx connect antigravity` を実行します。 |
 | agy (CLI) | **ルート → Antigravity** を開くか、インストール済みのマシンで `ocx connect agy` を実行します。`agy` を起動する前に、案内されたシェルプロファイルを再読み込みしてください。 |
-| 管理対象の統合があるツール | ダッシュボードの **ルート** ページか `ocx integration client enable --client <id>` を使います。 |
+| 管理対象の統合があるツール | ダッシュボードの **ルート** ページか `ocx client on <id>` を使います。 |
 | その他のツール | カスタムの OpenAI 互換ベース URL に `http://localhost:10100/v1` を、または Anthropic ベース URL に `http://localhost:10100` を設定します。 |
 
 各ツールの接続方法と対応プロトコルは[クライアント対応ページ](https://opencodex.me/ja/reference/client-support/)に記載しています。

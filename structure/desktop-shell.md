@@ -218,11 +218,11 @@ carries a bounded `StopFailureCategory` from `drain_current` through `RestartRea
 
 Without the window, `ocx update --desktop` installs the same signed Windows MSI from the bundled
 `ocx.exe` and restarts the runtime still serving the old version; the app's own updater path is
-unchanged ([headless Windows Desktop update](ops/desktop-supervision.md#headless-windows-desktop-update)).
+unchanged ([headless Windows Desktop update](ops/desktop-supervision.md#headless-windows-desktop-update)). Both offer stable releases only, unless a person opts in to previews ([desktop update channels](ops/desktop-update-channels.md)).
 
 > Decision record: [ADR-6033](decisions/ADR-6033-desktop-update-intent.md)
 
-The Tauri updater also publishes a bounded desktop snapshot over its identity-bound ProxyClient. A random process-session id travels in the embedded dashboard URL, and the dashboard requests GET /api/update/badge?surface=desktop&session=<id>. A normal browser keeps the package badge. The shell posts each updater-state change and a 60-second heartbeat; if the proxy loses the snapshot or the shell stops, the desktop badge becomes unknown after 180 seconds. This display path never installs an update or replaces the signed Tauri result. The tray shows the same pending state: macOS draws a blue child NSView dot over the template status-item image; Windows/Linux swap a generated dotted PNG when a tray host exists. The Windows base glyph is unchanged.
+The Tauri updater also publishes a bounded desktop snapshot over its identity-bound ProxyClient. A random process-session id travels in the embedded dashboard URL, and the dashboard requests GET /api/update/badge?surface=desktop&session=<id>. A normal browser keeps the package badge. The shell posts each updater-state change and a 60-second heartbeat; while the person gets preview updates the snapshot also names that channel (`report` in `desktop/src-tauri/src/updater_channel.rs`), and without it the badge reports the stable one; if the proxy loses the snapshot or the shell stops, the desktop badge becomes unknown after 180 seconds. This display path never installs an update or replaces the signed Tauri result. The tray shows the same pending state: macOS draws a blue child NSView dot over the template status-item image; Windows/Linux swap a generated dotted PNG when a tray host exists. The Windows base glyph is unchanged.
 
 The embedded dashboard sends both update entries to the bundled `desktop/ui/update.html`
 on the app origin. Its page is the only WebView route accepted by the four native update
@@ -507,7 +507,7 @@ signed updater artifacts also carry `.sig` files. A pre-publication verification
 combines the standalone and desktop assets, derives the expected file set from the
 packaging matrices, verifies every checksum and every updater signature, and writes
 `latest.json` only when the updater key secret is configured, requiring all four
-platforms to have updater signatures. Publication waits for that verification, and the
+platforms to have updater signatures. `scripts/desktop-update-feed.ts` then checks that feed with the clients' rules and refuses to publish a release without one ([release check](ops/desktop-update-channels.md#release-check)). Publication waits for that verification, and the
 attachment job uploads the verified bundle only after the verification receipt names
 the same version and commit.
 Updater signature verification uses the shared offline minisign primitive in

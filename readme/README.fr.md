@@ -111,7 +111,7 @@ Connectez l’outil que vous utilisez déjà :
 | Grok Build | Sur une écoute locale avec l’intégration Grok activée, `ocx start` enregistre les modèles lorsque `~/.grok` existe ; choisissez un modèle `ocx-*` dans Grok Build. Pour une configuration distante, consultez le [guide Grok Build](https://opencodex.me/fr/guides/grok-build/). Après avoir ajouté des fournisseurs, redémarrez le proxy (ou lancez `ocx ensure` lorsque le démarrage automatique de Codex est activé) pour actualiser la liste. |
 | Google Antigravity (bureau) | Dans le tableau de bord, ouvrez **Routage → Antigravity** (également accessible depuis **Routage → Clients**) ou exécutez `ocx connect antigravity` sur la machine où il est installé. |
 | agy (CLI) | Ouvrez **Routage → Antigravity** ou exécutez `ocx connect agy` sur la machine où il est installé. Rechargez le profil de shell indiqué avant de lancer `agy`. |
-| Outils avec intégration gérée | Utilisez la page **Routage** du tableau de bord ou `ocx integration client enable --client <id>`. |
+| Outils avec intégration gérée | Utilisez la page **Routage** du tableau de bord ou `ocx client on <id>`. |
 | Tout autre outil | Définissez l’URL de base compatible OpenAI `http://localhost:10100/v1` ou l’URL de base Anthropic `http://localhost:10100`. |
 
 La [page des clients pris en charge](https://opencodex.me/fr/reference/client-support/) indique la méthode de connexion et le protocole de chaque outil.

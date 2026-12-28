@@ -33,6 +33,7 @@ const LISTED_BY_ROOT_ONLY: Readonly<Record<string, readonly string[]>> = {
   mmx: ["text"],
   zcode: ["status", "enable", "disable", "history", "restore"],
   cmd: ["status", "show", "list", "enable", "disable", "history", "journal", "restore"],
+  client: ["list", "status", "on", "off", "doctor", "recover", "profiles", "history", "restore", "preview", "sync"],
   "api-key": ["list", "get", "create", "set", "rename", "rotate", "remove"],
 };
 

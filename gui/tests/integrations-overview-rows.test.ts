@@ -352,3 +352,11 @@ test("each row points at its own tab", () => {
   expect(rowById(rows, "omp").hash).toBe("integrations/omp");
   expect(rowById(rows, "dsh").hash).toBe("integrations/dsh");
 });
+
+test.each(["modified", "conflict"] as const)("a Claude that is switched on and %s keeps its switch on", unifiedState => {
+  const claude = codexNative({ clientId: "claude", state: unifiedState === "modified" ? "stale" : "conflict", unifiedState });
+  const row = rowById(buildOverviewRows(sources({ native: [claude], claude: { enabled: true } })), "claude");
+  expect(row).toMatchObject({ state: unifiedState, toggleOn: true, applied: unifiedState === "modified" });
+  const off = rowById(buildOverviewRows(sources({ native: [{ ...claude, desiredEnabled: false }], claude: { enabled: false } })), "claude");
+  expect(off.toggleOn).toBe(false);
+});

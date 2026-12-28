@@ -1,6 +1,7 @@
 import { StatusPill, type StatusPillTone } from "../../components/shared/StatusPill";
 import { useT, type TKey } from "../../i18n/shared";
-import type { IntegrationState, UnifiedIntegrationState } from "./integration-api";
+import type { UnifiedIntegrationState } from "../../../../src/integrations/unified-state";
+import type { IntegrationState } from "./integration-api";
 
 /**
  * `unknown` remains a loading/read-failure visual only. Settled integration
