@@ -19,7 +19,7 @@ import {
 } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
-import { getConfigDir } from "../config";
+import { forgetUnsavedSpill, noteUnsavedSpill, spillHome, writableSpillHome } from "./spill-home";
 import {
   forgetEphemeralSecretPath,
   forgetHardenedSecretPath,
@@ -233,7 +233,7 @@ export function noteStubSwapForTest(): void {
   record("stub-swap");
 }
 
-export function responseSpillDirectory(dir = getConfigDir()): string {
+export function responseSpillDirectory(dir = spillHome()): string {
   return join(dir, RESPONSE_SPILL_DIR_NAME);
 }
 
@@ -597,7 +597,7 @@ export function writeResponseSpillDurably(
   try {
     const aclBudget = spillAclBudget(options.aclBudgetMs);
     const { bytes, digest, idDigest, contentDigest } = serializedSpill(responseId, state);
-    const dir = responseSpillDirectory();
+    const dir = responseSpillDirectory(writableSpillHome());
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     harden(dir, 0o700, aclBudget);
 
@@ -621,6 +621,7 @@ export function writeResponseSpillDurably(
         fsyncDirectoryBestEffort(dir);
         unlinkEphemeral(publishTempPath);
         tempPath = null;
+        noteUnsavedSpill(fileName);
         return { version: 1, fileName, digest, payloadBytes: bytes.byteLength };
       } catch (error) {
         if (isErrno(error, "EEXIST")) continue;
@@ -660,7 +661,7 @@ export async function writeResponseSpillDurablyAsync(
   try {
     throwIfPublicationSuperseded(publicationControl);
     const { bytes, digest, idDigest, contentDigest } = serializedSpill(responseId, state);
-    const dir = responseSpillDirectory();
+    const dir = responseSpillDirectory(writableSpillHome());
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     await hardenAsync(dir, 0o700, aclBudget, options.retryTimedOutOnce === true);
     throwIfPublicationSuperseded(publicationControl);
@@ -701,6 +702,7 @@ export async function writeResponseSpillDurablyAsync(
           publicationControl.tempPath = null;
           publicationControl.destinationPath = null;
         }
+        noteUnsavedSpill(fileName);
         return { version: 1, fileName, digest, payloadBytes: bytes.byteLength };
       } catch (error) {
         if (publicationControl?.superseded) throw error;
@@ -777,6 +779,7 @@ export function deleteResponseSpill(ref: ResponseSpillRef): void {
   const path = join(dir, ref.fileName);
   try {
     unlink(path);
+    forgetUnsavedSpill(ref.fileName);
     fsyncDirectoryBestEffort(dir);
   } catch (error) {
     // Still best effort, but no longer invisible: a file a failed unlink left behind occupies

@@ -1,13 +1,14 @@
 /** A store behind a symbolic link: the file and the journals a save really touches are the ones that get checked. */
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test, type Mock } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  clearResponseStateForTests, configureResponseStatePersistence, flushResponseState, rememberResponseState, responseStatePersistMetricsForTests,
-  responseStatePersistPendingForTests, runPendingResponseStatePersistForTests,
+  clearResponseStateForTests, clearResponseStateMemoryForTests, configureResponseStatePersistence, flushResponseState, rememberResponseState,
+  responseStatePersistMetricsForTests, responseStatePersistPendingForTests, runPendingResponseStatePersistForTests, sweepOrphanedResponseSpills,
 } from "../../src/responses/state";
-import { assertDeltaJournalSupported, DELTA_JOURNAL_VERSION } from "../../src/responses/state/delta-journal";
+import { assertDeltaJournalSupported, DELTA_JOURNAL_VERSION, setResponseStateDeltaCompactionThresholdsForTests, snapshotBytesDigest } from "../../src/responses/state/delta-journal";
+import { resetPeriodicSpillSweepCursorForTests, responseSpillDirectory } from "../../src/responses/spill-store";
 import { ResponseStatePersistWriter } from "../../src/responses/state/persist-writer";
 import { responseStateFormatRefusal } from "../../src/responses/state/persistence-mode";
 import {
@@ -131,14 +132,13 @@ describe.skipIf(!canSymlink)("a store behind a symbolic link", () => {
       expect([text(a), text(a + JOURNAL), text(b)]).toEqual([CURRENT, NEWER_JOURNAL, CURRENT]);
     });
 
-    test("a link that moves between current files keeps the journal at its new target, and the next save goes there", async () => {
+    test("a link that moves to an empty store takes the next save there", async () => {
       const saving = save();
       await untilTempFile();
       repoint();
-      writeFileSync(b + JOURNAL, CURRENT_JOURNAL);
       expect(await saving).toBe("moved");
       expect(responseStateFormatRefusal()).toBeUndefined();
-      expect([text(a), text(b), text(b + JOURNAL)]).toEqual([CURRENT, CURRENT, CURRENT_JOURNAL]);
+      expect([text(a), text(b)]).toEqual([CURRENT, CURRENT]);
       expect(writer.metricsForTests().dirtyCount).toBe(1);
       expect(temps()).toEqual([]);
       expect(await save()).toBe("stable");
@@ -341,6 +341,173 @@ describe.skipIf(!canSymlink)("a store behind a symbolic link", () => {
       expect(responseStatePersistPendingForTests()).toBe(true);
       await flushResponseState();
       expect(text(b)).toContain("resp_new");
+    });
+
+    describe("that moves to a store with its own data", () => {
+      /** Both files hold a response of their own, and the second has a journal that adds another one. */
+      async function populate(): Promise<void> {
+        for (const [target, id] of [[b, "resp_b"], [a, "resp_a"]] as const) {
+          clearResponseStateMemoryForTests();
+          repoint(target);
+          remember(id);
+          await flushResponseState();
+          expect(text(target)).toContain(id);
+        }
+        writeFileSync(b + JOURNAL, journalFor(b, "resp_b_journal"), { mode: 0o600 });
+      }
+      const journalFor = (snapshot: string, id: string): string => {
+        const bytes = readFileSync(snapshot);
+        return [{ v: DELTA_JOURNAL_VERSION, op: "base", digest: snapshotBytesDigest(bytes), bytes: bytes.byteLength },
+          { v: DELTA_JOURNAL_VERSION, op: "put", id, state: JSON.parse(text(b)).states[0][1] }].map(record => JSON.stringify(record) + "\n").join("");
+      };
+      const files = () => [a, b, b + JOURNAL].map(path => existsSync(path) ? text(path) : undefined);
+      async function flushError(): Promise<string> {
+        let error: unknown;
+        await flushResponseState().catch(cause => { error = cause; });
+        return String(error);
+      }
+
+      test("a shutdown replaces neither its snapshot nor its journal and reports that", async () => {
+        await populate();
+        const before = files();
+        remember("resp_new");
+        let error = "";
+        expect(await whileLinkMoves(1, async () => { error = await flushError(); })).toBe(1);
+        expect(files()).toEqual(before);
+        expect(error).toContain("link moved");
+        expect(await flushError()).toContain("link moved");
+        expect(files()).toEqual(before);
+        expect(temps()).toEqual([]);
+        expect(responseStatePersistMetricsForTests().dirtyCount).toBe(1);
+      });
+
+      test("background saves leave it alone until the link leads back", async () => {
+        await populate();
+        const before = files();
+        remember("resp_new");
+        expect(await whileLinkMoves(1, runPendingResponseStatePersistForTests)).toBe(1);
+        for (let turn = 0; turn < 2; turn += 1) {
+          expect(responseStatePersistPendingForTests()).toBe(true);
+          await runPendingResponseStatePersistForTests();
+          expect(files()).toEqual(before);
+        }
+        repoint(a);
+        await flushResponseState();
+        expect(text(a)).toContain("resp_new");
+        expect(files().slice(1)).toEqual(before.slice(1));
+      });
+
+      test("a move between two saves is no different", async () => {
+        await populate();
+        const before = files();
+        repoint(b);
+        remember("resp_new");
+        expect(await flushError()).toContain("link moved");
+        expect(files()).toEqual(before);
+      });
+
+      test("a journal without a snapshot counts as data", async () => {
+        await populate();
+        writeFileSync(b, CURRENT);
+        const before = files();
+        remember("resp_new");
+        await whileLinkMoves(1, async () => { await flushError(); });
+        expect(files()).toEqual(before);
+      });
+
+      test("data that arrives while a save writes its file counts", async () => {
+        await populate();
+        const [, snapshot] = files();
+        unlinkSync(b + JOURNAL);
+        writeFileSync(b, CURRENT);
+        repoint(b);
+        remember("resp_new");
+        const saving = flushError();
+        await untilTempFile(join(home, "b"));
+        writeFileSync(b, snapshot!);
+        expect(await saving).toContain("link moved");
+        expect(text(b)).toBe(snapshot!);
+      });
+
+      test("the spill files beside it are not swept", async () => {
+        const directory = join(home, "cfg");
+        process.env.OPENCODEX_HOME = directory;
+        symlinkSync(join(home, "a"), directory, "dir");
+        remember("resp_a");
+        await flushResponseState();
+        const spill = join(responseSpillDirectory(join(home, "b")), ["resp_b", "0".repeat(12), "0".repeat(24), 1, 1, "spill.json"].join("."));
+        mkdirSync(join(spill, ".."), { recursive: true });
+        writeFileSync(spill, "{}");
+        utimesSync(spill, new Date(0), new Date(0));
+        writeFileSync(b, JSON.stringify({ version: format, states: [["resp_b", { createdAt: 1 }]] }));
+        unlinkSync(directory);
+        symlinkSync(join(home, "b"), directory, "dir");
+        resetPeriodicSpillSweepCursorForTests();
+        sweepOrphanedResponseSpills();
+        expect(existsSync(spill)).toBe(true);
+      });
+
+      for (const [name, prepare, saved] of [
+        ["an exact copy", () => {}, true],
+        ["a copy whose journal has grown", (copy: string) => appendFileSync(copy + JOURNAL, CURRENT_JOURNAL), false],
+        ["a copy whose snapshot was replaced", (copy: string) => writeFileSync(copy, text(a)), false],
+      ] as const) {
+        test("a save " + (saved ? "goes on in " : "stops at ") + name + " of its store", async () => {
+          await populate();
+          clearResponseStateMemoryForTests();
+          repoint(b);
+          setResponseStateDeltaCompactionThresholdsForTests({ enableFromBytes: 1 });
+          try {
+            // Loads the journal and adds a record of its own, so the copy has to match both.
+            remember("resp_more");
+            await runPendingResponseStatePersistForTests();
+            expect(text(b + JOURNAL)).toContain("resp_more");
+            const copy = join(home, "copy.json");
+            for (const suffix of ["", JOURNAL]) copyFileSync(b + suffix, copy + suffix);
+            prepare(copy);
+            const before = [copy, copy + JOURNAL].map(text);
+            repoint(copy);
+            remember("resp_new");
+            const error = await flushError();
+            if (saved) {
+              expect(error).toBe("undefined");
+              for (const id of ["resp_b", "resp_b_journal", "resp_more", "resp_new"]) expect(text(copy)).toContain(id);
+              expect(existsSync(copy + JOURNAL)).toBe(false);
+            } else {
+              expect(error).toContain("link moved");
+              expect([copy, copy + JOURNAL].map(text)).toEqual(before);
+            }
+          } finally { setResponseStateDeltaCompactionThresholdsForTests(null); }
+        });
+      }
+
+      for (const [name, write] of [
+        ["a journal that belongs to no snapshot", (path: string) => writeFileSync(path + JOURNAL, CURRENT_JOURNAL)],
+        ["a snapshot that cannot be read", (path: string) => writeFileSync(path, "{ cut short")],
+      ] as const) {
+        test("a copy is still exact when the store was loaded with " + name, async () => {
+          await populate();
+          clearResponseStateMemoryForTests();
+          write(a);
+          remember("resp_new");
+          const copy = join(home, "copy.json");
+          for (const suffix of ["", JOURNAL]) if (existsSync(a + suffix)) copyFileSync(a + suffix, copy + suffix);
+          repoint(copy);
+          await flushResponseState();
+          expect(text(copy)).toContain("resp_new");
+        });
+      }
+
+      test("the next start loads it untouched", async () => {
+        await populate();
+        remember("resp_new");
+        await whileLinkMoves(1, async () => { await flushError(); });
+        clearResponseStateMemoryForTests();
+        remember("resp_after");
+        await flushResponseState();
+        for (const id of ["resp_b", "resp_b_journal", "resp_after"]) expect(text(b)).toContain(id);
+        expect(text(b)).not.toContain("resp_new");
+      });
     });
 
     for (const [name, beside] of [["the link", () => link], ["its target", () => a]] as const) {

@@ -27111,11 +27111,11 @@
 1	a deleted directory is no moved link, whichever way it is reached
 1	a journal is checked once when the directory of the store is a link
 1	a link that moves because its target's directory was renamed is noticed as well
-1	a link that moves between current files keeps the journal at its new target, and the next save goes there
 1	a link that moves is noticed even if the temporary file cannot be removed
 1	a link that moves right after the rename gets the save as well
 1	a link that moves to a missing file is noticed as well
 1	a link that moves to a place that cannot be inspected is noticed as well
+1	a link that moves to an empty store takes the next save there
 1	a linked directory that moves during the first save is noticed as well
 1	a newer journal beside the file a save started with is enough
 1	a relative link in a linked directory leads where the system follows it
@@ -27129,6 +27129,16 @@
 1	a start with a newer journal beside the link keeps everything in memory
 1	a store file that becomes a link during a save is not replaced
 1	only the file that was written counts as read
+# a store behind a symbolic link > responses-state > that moves to a store with its own data
+2	"a copy is still exact when the store was loaded with " + name
+3	"a save " + (saved ? "goes on in " : "stops at ") + name + " of its store"
+1	a journal without a snapshot counts as data
+1	a move between two saves is no different
+1	a shutdown replaces neither its snapshot nor its journal and reports that
+1	background saves leave it alone until the link leads back
+1	data that arrives while a save writes its file counts
+1	the next start loads it untouched
+1	the spill files beside it are not swept
 # a store behind a symbolic link > thought-signature-replay
 1	a save does not replace the file it started with once that is newer, although the link moved on
 1	a save through a link that stays writes its target and keeps the link
@@ -59957,6 +59967,20 @@
 # spend reservation ledger, send identity
 1	a duplicate send id is refused instead of authorising a free dispatch
 1	an undispatched reservation is released and only a dispatched one becomes unresolved
+# spill files behind a linked config directory
+2	"a continuation survives being asked for while its directory is renamed and the link leads " + name
+2	"a save goes on in " + name + ", and so do later spills"
+3	"a save stays pending while the link leads to " + name
+1	a journal beside a linked snapshot counts as data of the other store
+1	a renamed directory is not created again before the link follows it
+1	a renamed directory is not created again while the link leads to another store
+1	a save does not go where its spill files are missing
+1	a store that went its own way keeps files with the same names
+1	nothing is deleted while the link of the snapshot alone leads to another store beside the same files
+1	one warning says that a save waits, whatever it waits for
+1	the size limit holds as well while the link of the snapshot leads nowhere
+1	the size limit still holds while a save waits, and spares the files of the last save
+1	what spills while the link leads elsewhere is there after the link came back
 # spill jobs after a newer snapshot was refused
 2	"continuations stay replayable when their jobs would " + name + " afterwards"
 1	a continuation too large for memory goes alone when its job ends

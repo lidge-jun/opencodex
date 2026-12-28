@@ -104,7 +104,7 @@ export function deltaJournalPathForSnapshot(snapshotPath: string): string {
 }
 
 /** The journals a save removes: beside the path itself and, when that is a link, beside its target. */
-function deltaJournalPathsToRemove(snapshotPath: string): Set<string> {
+export function deltaJournalPathsToRemove(snapshotPath: string): Set<string> {
   const besidePath = deltaJournalPathForTarget(snapshotPath);
   const besideTarget = deltaJournalPathForSnapshot(snapshotPath);
   // Only the directory is a link: both name one journal.
@@ -152,7 +152,7 @@ export interface SnapshotDiskIdentity {
   target: string;
 }
 
-export function captureSnapshotDiskIdentity(path: string, bytes: Uint8Array): SnapshotDiskIdentity | null {
+export function captureSnapshotDiskIdentity(path: string, bytes: Uint8Array, digest = snapshotBytesDigest(bytes)): SnapshotDiskIdentity | null {
   try {
     const target = resolveWriteTarget(path);
     const stat = statSync(target, { bigint: true });
@@ -160,7 +160,7 @@ export function captureSnapshotDiskIdentity(path: string, bytes: Uint8Array): Sn
     if (process.platform !== "win32" && (stat.mode & 0o777n) !== 0o600n) return null;
     const size = Number(stat.size);
     if (size !== bytes.byteLength) return null;
-    return { dev: stat.dev, ino: stat.ino, size, digest: snapshotBytesDigest(bytes), target };
+    return { dev: stat.dev, ino: stat.ino, size, digest, target };
   } catch {
     return null;
   }
@@ -315,6 +315,16 @@ export function unlinkDeltaJournal(snapshotPath: string): void {
   for (const candidate of deltaJournalPathsToRemove(snapshotPath)) {
     try { unlinkSync(candidate); } catch { /* best-effort */ }
   }
+}
+
+/** Hash of the journal a snapshot has, usable or not, which later appends continue. */
+export function hashDeltaJournal(snapshotPath: string): Bun.CryptoHasher | undefined {
+  const journalPath = deltaJournalPathForSnapshot(snapshotPath);
+  try {
+    const stat = lstatSync(journalPath);
+    if (!stat.isFile() || stat.size > DELTA_JOURNAL_FILE_MAX_BYTES) return undefined;
+    return new Bun.CryptoHasher("sha256").update(readFileSync(journalPath));
+  } catch { return undefined; }
 }
 
 export interface DeltaJournalReplayResult {
