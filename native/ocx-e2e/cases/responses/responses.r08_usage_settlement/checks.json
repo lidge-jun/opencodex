@@ -1,0 +1,76 @@
+{
+  "turns": [
+    {
+      "tuple": {
+        "type": "response.completed",
+        "responseStatus": "completed",
+        "errorCode": null,
+        "incompleteReason": null
+      },
+      "responseId": "resp_r08_p1*",
+      "usage": {
+        "input_tokens": 100,
+        "output_tokens": 40,
+        "total_tokens": 140
+      },
+      "log": {
+        "spendSends": 1,
+        "inputTokens": 100,
+        "outputTokens": 40,
+        "totalTokens": 140
+      }
+    },
+    {
+      "errorCode": "invalid_request",
+      "log": {
+        "spendSends": 1
+      }
+    },
+    {
+      "tuple": {
+        "type": "response.completed",
+        "responseStatus": "completed",
+        "errorCode": null,
+        "incompleteReason": null
+      },
+      "responseId": "resp_r08_p2*",
+      "usage": {
+        "input_tokens": 200,
+        "output_tokens": 50,
+        "total_tokens": 250
+      },
+      "log": {
+        "provider": "combo",
+        "status": 200,
+        "attemptCount": 2,
+        "spendSends": 2,
+        "inputTokens": 200,
+        "outputTokens": 50,
+        "totalTokens": 250
+      },
+      "forbidden": {
+        "headerTokens": {
+          "x-ratelimit-remaining-requests": "0",
+          "x-codex-primary-used-percent": "99"
+        },
+        "eventTypes": [
+          "codex.rate_limits",
+          "codex.response.metadata"
+        ],
+        "dataSubstrings": [
+          "server_is_overloaded"
+        ]
+      }
+    }
+  ],
+  "settleUsage": true,
+  "totals": {
+    "requests": 3,
+    "sends": 4,
+    "settledSends": 4,
+    "unresolvedSends": 0,
+    "inputTokens": 300,
+    "outputTokens": 90,
+    "totalTokens": 390
+  }
+}

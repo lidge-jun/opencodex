@@ -78,9 +78,10 @@ describe("parity harness imports", () => {
   });
 
   test("the runner reaches nothing outside the harness", () => {
-    const { violations, visited } = violationsFrom(repoRoot(), [RUNNER, ...modulesIn(DRIVE)]);
+    const { violations, visited } = violationsFrom(repoRoot(), [RUNNER, HARNESS + "verifier/run-m1.ts", ...modulesIn(DRIVE), ...modulesIn(HARNESS + "sim")]);
     expect(violations).toEqual([]);
     expect(visited).toContain(DRIVE + "/supervisor.ts");
+    expect(visited).toContain(HARNESS + "sim/server.ts");
   });
 
   test.each([

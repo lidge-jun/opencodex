@@ -686,7 +686,7 @@ test("a Remote Link Child sends its own link status and diagnostics reads with i
     seen.push([url.pathname, headers.get("X-OpenCodex-API-Key")]);
     return Response.json({});
   }) as typeof fetch);
-  await fetch("/api/link/status?children=1");
+  await fetch("/api/link/status?children=1&routes=1");
   await fetch("/api/link/diagnostics?limit=100");
   expect(seen).toEqual([["/api/link/status", "ocx_session_child"], ["/api/link/diagnostics", "ocx_session_child"]]);
   // A hub client has no link of its own on this listener; its classification is unchanged.

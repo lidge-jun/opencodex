@@ -1,0 +1,221 @@
+{
+  "v": 1,
+  "id": "responses.r03_tool_resume",
+  "summary": "Tool resume",
+  "origin": {
+    "kind": "ported-test",
+    "refs": [
+      "ec8bdaf993:R03"
+    ],
+    "behaviours": [
+      "tool_resume"
+    ]
+  },
+  "covers": {
+    "endpoint": "/v1/responses",
+    "client": "http",
+    "adapter": "openai-responses",
+    "scenario": "R03",
+    "phase": "M1"
+  },
+  "home": {
+    "config": {
+      "file": "cases/responses/homes/default.json"
+    },
+    "files": {}
+  },
+  "time": {
+    "mode": "real",
+    "timeZone": "UTC"
+  },
+  "upstreams": {
+    "p1": {
+      "origin": "http://loopback.invalid",
+      "script": [
+        {
+          "match": {
+            "method": "POST",
+            "path": "/p1/v1/responses"
+          },
+          "times": 1,
+          "reply": {
+            "status": 200,
+            "headers": [
+              [
+                "content-type",
+                "text/event-stream; charset=utf-8"
+              ],
+              [
+                "cache-control",
+                "no-cache, no-transform"
+              ],
+              [
+                "connection",
+                "keep-alive"
+              ]
+            ],
+            "body": [
+              {
+                "file": "cases/responses/responses.r03_tool_resume/bodies/d1-1.sse"
+              }
+            ],
+            "end": "complete"
+          }
+        },
+        {
+          "match": {
+            "method": "POST",
+            "path": "/p1/v1/responses"
+          },
+          "times": 1,
+          "reply": {
+            "status": 200,
+            "headers": [
+              [
+                "content-type",
+                "text/event-stream; charset=utf-8"
+              ],
+              [
+                "cache-control",
+                "no-cache, no-transform"
+              ],
+              [
+                "connection",
+                "keep-alive"
+              ]
+            ],
+            "body": [
+              {
+                "file": "cases/responses/responses.r03_tool_resume/bodies/d2-1.sse"
+              }
+            ],
+            "end": "complete"
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "do": "http",
+      "id": "t1",
+      "request": {
+        "method": "POST",
+        "path": "/v1/responses",
+        "auth": "none",
+        "body": {
+          "json": {
+            "model": "p1/m1",
+            "stream": true,
+            "input": [
+              {
+                "role": "user",
+                "content": "r03-turn-1"
+              }
+            ],
+            "tools": [
+              {
+                "type": "function",
+                "name": "probe",
+                "description": "synthetic probe tool",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "q": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "q"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "do": "await",
+      "event": "client.closed",
+      "of": "t1"
+    },
+    {
+      "do": "http",
+      "id": "t2",
+      "request": {
+        "method": "POST",
+        "path": "/v1/responses",
+        "auth": "none",
+        "body": {
+          "json": {
+            "model": "p1/m1",
+            "stream": true,
+            "input": [
+              {
+                "role": "user",
+                "content": "r03-turn-1"
+              },
+              {
+                "type": "function_call",
+                "call_id": "call_r03_1",
+                "name": "probe",
+                "arguments": "{\"q\":\"ok\"}"
+              },
+              {
+                "type": "function_call_output",
+                "call_id": "call_r03_1",
+                "output": "{\"status\":\"probe-ok\"}"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "do": "await",
+      "event": "client.closed",
+      "of": "t2"
+    }
+  ],
+  "expect": {
+    "dispatches": [
+      {
+        "id": "d1",
+        "upstream": "p1"
+      },
+      {
+        "id": "d2",
+        "upstream": "p1"
+      }
+    ],
+    "client": {
+      "t1": {
+        "status": 200,
+        "terminal": "response.completed",
+        "terminalCount": 1
+      },
+      "t2": {
+        "status": 200,
+        "terminal": "response.completed",
+        "terminalCount": 1,
+        "text": "tool-resumed-ok"
+      }
+    },
+    "happensBefore": [],
+    "state": [],
+    "after": {
+      "activeTurns": 0,
+      "openUpstreamSockets": 0,
+      "engineChildren": 0,
+      "stopSignal": "SIGTERM"
+    }
+  },
+  "targets": {
+    "ts": "supported",
+    "rust": "supported"
+  },
+  "supersedes": [
+    "R03"
+  ]
+}

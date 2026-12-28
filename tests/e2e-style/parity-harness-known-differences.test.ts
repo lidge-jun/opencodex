@@ -13,7 +13,7 @@ import type { JsonValue } from "../../native/ocx-e2e/schema";
 import type { TraceComparison } from "../../native/ocx-e2e/verifier/comparator";
 import { parseKnownDifferences, writeKnownDifferences } from "../../native/ocx-e2e/verifier/known-registry";
 import { computeHarnessHash, parseCliArgs, readHarnessFiles } from "../../native/ocx-e2e/verifier/run-m1";
-import { M1_SCENARIOS } from "../../native/ocx-e2e/verifier/types";
+import { M1_SCENARIOS } from "../../native/ocx-e2e/sim/cases";
 import { repoPath } from "../helpers/repo-root";
 
 const NOW = new Date("2027-01-10T12:00:00.000Z");
@@ -178,4 +178,15 @@ describe("known differences between the engines", () => {
     const lines = [[1, 2], [null, "null"], [{ $number: "1.0" }, 1]].map(([ts, rust]) => describeKnown("R01", differ({ a: ts! }, { a: rust! })[0]!));
     expect(new Set(lines.map((text) => text.replace(/^.*?ts=/, ""))).size).toBe(3);
   });
+});
+
+test("the harness hash uses the comparator's loaded rule snapshot", async () => {
+  const { ALLOW_RULES } = await import("../../native/ocx-e2e/compare/allowlist");
+  const file = "native/ocx-e2e/rules.json";
+  const files = readHarnessFiles();
+  expect(files.get(file)?.toString()).toBe(JSON.stringify({ rules: ALLOW_RULES }));
+  const original = computeHarnessHash(files);
+  files.set(file, Buffer.from('{"rules":[]}'));
+  expect(computeHarnessHash(files)).not.toBe(original);
+  expect(computeHarnessHash()).toBe(original);
 });

@@ -1,4 +1,5 @@
-import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { spawnOwnedCli } from "../../runtime/owned-processes";
+import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 
@@ -290,7 +291,7 @@ export class StepCliSession {
     }
     // A deadline-aware close can take ownership while workspace creation is pending.
     if (this.#closed) return;
-    const spawn = this.#deps.spawn ?? nodeSpawn;
+    const spawn = this.#deps.spawn ?? spawnOwnedCli;
     const child = spawn(invocation.file, invocation.args, {
       ...invocation.options,
       env: this.#options.env,

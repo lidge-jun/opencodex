@@ -1,4 +1,5 @@
-import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
+import { spawnOwnedCli } from "../../runtime/owned-processes";
+import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -885,7 +886,7 @@ export function refuseLossyClaudeReplay(input: PersistentClaudeTurnInput, busy =
  */
 export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput): Promise<void> {
   const { provider, parsed, incoming, emit, owner, toolBridge, stagedSystemPrompt, deps } = input;
-  const spawnFn = deps.spawn ?? nodeSpawn;
+  const spawnFn = deps.spawn ?? spawnOwnedCli;
   const timeoutMs = deps.timeoutMs ?? provider.turnTimeoutMs ?? DEFAULT_TIMEOUT_MS;
   const killGraceMs = deps.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
   const reapTimeoutMs = deps.reapTimeoutMs ?? (killGraceMs * 2 + 250);

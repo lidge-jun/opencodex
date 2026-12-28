@@ -578,7 +578,7 @@ describe("OAuth status privacy", () => {
       access: "new-access",
       refresh: "new-refresh",
       expires: Date.now() + 60_000,
-    });
+    }, { explicitLogin: true });
 
     const backups = readdirSync(TEST_DIR).filter(name => name.startsWith("auth.json.invalid-"));
     expect(backups).toHaveLength(1);

@@ -121,6 +121,7 @@
 3	%s gateway apply reports first-party cleanup exception as partial
 3	%s gateway inspection exception rolls back first-party settings
 3	%s general exception after intent reports committed state
+3	%s has the specified TCP ending after fragmented Expect and chunked upload
 13	%s initial credit evidence stays refused until recovery observes spendable funds
 17	%s is a usage error before any request
 4	%s is no refusal, so nothing is repaired or opened again
@@ -199,6 +200,7 @@
 2	(stream ? "streaming" : "buffered") + " Copilot quota refusal after empty thinking advances planners to GPT"
 1	--allow-downgrade is accepted only with an exact --version, and never reaches legacy update
 1	--first-party off tells the operator when Claude Desktop keeps the shared proxy env
+1	--ledger routes only four text classes through the PH05 judge and fails closed
 1	--left names a test that lost its marker, was deleted or was renamed out of the set
 1	/api/sync never enters Desktop discovery for a first-party install
 1	/v1/chat/completions non-OK upstream preserves structured model_not_found
@@ -227,6 +229,7 @@
 1	402 credit refusals from every pool account still cool the combo target
 1	403 continuation after assistant output never switches accounts
 2	403 with $label cannot cool the selected stored credential
+1	404 body budget includes concurrent uploads before encoding or inspection
 1	429 replacement stays bound after other conversations and cooldown expiry
 1	429 rotation reports the rotator's recovery kind
 1	45-second flight deadline bounds an uncooperative executor and next load succeeds
@@ -848,6 +851,7 @@
 11	MiMo empty-input recovery leaves $label unchanged
 1	MiMo empty-input recovery requires the exact wire tool name
 2	MiMo parameter wrapper recovers JavaScript containing an operator: %s
+1	Microsoft 365 roster extensions follow validated model IDs and stay private through logout
 1	Mistral pacing does not make an opaque executor trusted for passive limits
 1	Models mounts RoutingProfiles as a tab, and App no longer owns a Routing row
 1	Mythos: a model ID that merely contains mythos is treated as Mythos (fails closed)
@@ -885,16 +889,25 @@
 1	OAuth automatic commit fails fast under a separate-process config lock, then retries
 1	OAuth betas survive, hidden summaries still allow updates, and old models stay summarized
 1	OAuth cheap rows carry probe mode and enriched rows clear stale failure flags
+1	OAuth corrupt bytes survive ordinary reads, refresh, settings, import and deletion without backup
 1	OAuth disk adoption keeps the running hub topology until restart
+1	OAuth duplicate IDs retain their own extensions until the ID is removed
+1	OAuth explicit deletion can remove an opaque account by ID without losing unrelated siblings
 1	OAuth final projection rejects a replaced configured provider object
 1	OAuth final projection rejects quota from a replaced stored identity
+1	OAuth legacy extras follow the account through migration and rekey without seeding a second slot
+1	OAuth login cannot reset an unsupported root or proceed without backup ownership capacity
+1	OAuth nested metadata keeps extensions private across refresh and logout
+1	OAuth opaque-only input stays unavailable to catalog reads and survives unrelated writes
 1	OAuth policy ABA while waiting for the auth writer never commits the old pause
 1	OAuth preflight releases Messages headers at the first text, before a late signature
 2	OAuth provider override pins manual dispatch after adapter init for %i
+1	OAuth publication refuses corruption that arrived while the mutation was awaiting work
 1	OAuth reconciliation adopts a guarded Claude edit that predates its disk snapshot
 1	OAuth reconciliation adopts a modelCosts edit and refreshes the overlay registry
 1	OAuth reconciliation keeps a pending live Claude subtree authoritative
 1	OAuth reconciliation preserves a cleared account threshold and adopts a disk sibling
+1	OAuth refresh, selection, settings and logout keep private extensions and opaque siblings
 2	OAuth replay preserves unsafe activity through heartbeat eviction (stream=%s)
 1	OAuth scoped rows follow the passive active credential and never repair malformed storage
 1	OAuth threshold, transient neutrality, stored reason, skip and manual resume
@@ -1145,6 +1158,7 @@
 2	Windows %s terminal EOF with native CloseHandle failure retains owner and reports cleanup
 1	Windows (#9230): a different creation time is released; equal or unreadable is not
 1	Windows ACL hardening applies to restore records and leaves client files inherited
+1	Windows ARM64 reads live same-user holder and child ticks without enabling service stop
 1	Windows CMD invocation keeps its interpreter options and launch environment
 1	Windows CONNECT chooser separates browser claude.ai from CLI api.anthropic.com
 1	Windows Node apply launches with an absent runtime
@@ -1556,6 +1570,8 @@
 2	`${protocol} upstream failure delivers 502 and releases ${input === "buffered" ? "a buffered" : "an"} unfinished upload`
 12	`${protocol}: ${scenario} invokes real admission and real native parser/handler`
 2	`${provider} orders full and partial observations per window and generation`
+3	`${provider} refuses an unreadable writer fence before the OAuth exchange`
+3	`${provider} retains a rotated OAuth successor across a writer fence refusal`
 3	`${rejection} refusal has no fabricated history ID`
 6	`${removal} revocation ignores an unrelated malformed journal (${malformed})`
 2	`${resumed ? "resumed" : "enrolled"} remembered session can still log out`
@@ -2035,6 +2051,8 @@
 4	`disk-only destination refuses unresolved move (legacy ${legacy}, source rejected ${rejectSource})`
 5	`disposed budget ignores late ${operation} without resurrecting either accounting scope`
 3	`distributed pause rejects stale or unowned ${change}`
+2	`doctor finds a surviving private tunnel with a ${descriptor} lease descriptor`
+2	`doctor keeps a down forward unverified with ${evidence} in the child registry`
 9	`does not memoize a ${variant} replacement`
 2	`echo flag survives guard, tap and rewrite=${rewrite}`
 2	`empty choice error retains ordinary SSE framing: ${error}`
@@ -2937,6 +2955,7 @@
 1	a compiled resolver fails closed when its catalog objects change
 1	a complete caller pair built from public inputs cannot address a synthesized identity
 1	a complete create upload that waits for the shared budget is not refused as a slow upload
+1	a complete passthrough build refused before the send tap cannot borrow another dispatch
 1	a complete process table survives interrupted owner enrichment with ownership left unknown
 1	a completed CLI update invalidates the settings runtime even at the same path
 2	a completed commentary terminal honors a refusal reason on either carrier (%j)
@@ -3415,6 +3434,7 @@
 1	a late orphan surfaced by the WRITER still maps to 409, never to absent
 1	a late package failure uses the child's exit and dashboard stop reason
 1	a late permission failure reports already-applied row and file progress
+1	a late request to a diagnostic upstream fails the run after engine shutdown
 1	a late result keeps its text and image together after intervening conversation
 1	a late row is moved although another program appends the same row at that moment
 1	a late same-home owner keeps its PID and generation when a connected client starts
@@ -3507,6 +3527,7 @@
 1	a live snapshot token without the process capability grants no policy authority
 1	a live task allowance change refreshes both spent and unspent cached state
 1	a live tunnel whose argv cannot be read is not taken as gone
+1	a live unrelated PID with a mismatched startId survives recovery
 1	a live worker PID remains active after the legacy stale window
 1	a loaded launchd job without a process still blocks the update restart
 1	a loaded move receipt protects the completed source outside the load window
@@ -3524,6 +3545,7 @@
 1	a lock directory inside the real OpenCodex home is refused under test before anything is created
 1	a lock is cleared when its owner is gone or its PID names another process
 1	a lock that records its owner's identity is not evicted by age while that owner lives
+1	a lock-unsupported home records a real managed child privately and leaves other owners untouched
 1	a locked coordinator returns the exact typed busy outcome
 1	a log created, rotated or replaced after the mark is read from its start
 1	a login registration for another app cannot credit the observed supervisor
@@ -3599,6 +3621,7 @@
 1	a microtask-only empty producer still lets queued tasks run before the deadline
 1	a mid-gather configuration change falls back to the pre-gather projection
 1	a mid-stream upstream reset ends the native stream with an Anthropic error event and logs a failed turn
+1	a midnight retry cannot discard a late model probe carrying the admin token
 1	a missing GROK_HOME refuses not_installed
 1	a missing coordinator with only the generated profile refuses initialization
 1	a missing database initializes only from clean integration and native state
@@ -3688,6 +3711,9 @@
 1	a new steer cannot rescue an expired submission when timers are delayed
 2	a newer 429 %s fences the catalog candidate
 1	a newer Child's bound parity report ignores extensions and still validates every known field
+1	a newer OAuth format is unavailable even to explicit login and buffer observation
+1	a newer client's opaque active selection survives unrelated writes until an explicit switch
+1	a newer pool format blocks refresh, deletion and login recovery even when truncated
 1	a newer refusal replaces the earned backoff and is read on the next sweep
 1	a newer roster omitting the requested model does not suppress valid model-denial recovery
 1	a newer runtime restores Persistent on a retained native Astra row after an earlier clamp
@@ -3774,6 +3800,7 @@
 1	a peer that releases during the final wait is still acquired before the deadline
 1	a peer's clear also drops this process's in-memory hold, so a later refusal is not extended by it
 1	a peer's pending holds from before a clear never come back, however late it flushes
+1	a pending OAuth save stops on a higher writer epoch
 1	a pending crash publication withholds zero and explicit restart changes epoch
 1	a pending exclusive reservation physically excludes another listener
 1	a pending hold is restored on rebind even when the file cannot be read
@@ -3840,6 +3867,7 @@
 1	a plugin directory writable by group or others is refused
 1	a plugin path that cannot be read is reported, not treated as empty
 1	a policy preserves required MCP ownership across translator-budget fallback
+1	a policy revision survives reload when the previous selection was unreadable
 1	a policy skips an empty translated required catalog and retains its native tools
 1	a policy skips incompatible Chat and preserves the mandatory selector for Responses
 1	a polled env A to B to A transition revokes cached and in-flight observations only for that account
@@ -3849,6 +3877,7 @@
 2	a pool account's model refusal does not replace the hard-lock refusal for %s main login
 1	a pool account's quota refusal is still returned while main is locked
 1	a pool edit takes effect beside an unknown field in the same block, which stays in the file
+1	a pool login cannot inherit extensions from a retired ID or a different upstream account
 1	a pool whose every account refuses on spent quota answers the usage limit and its reset (#6991 parity)
 1	a positive fractional inference never publishes zero capacity after rounding
 1	a positive generation cannot carry a null direction
@@ -3877,6 +3906,7 @@
 1	a private file without permissions is repaired by its owner
 1	a private object starts no process, and a link is left to PowerShell
 1	a probe that cannot answer fails closed, and the spend-ledger owner reports it as unavailable
+1	a probe that exited before registration keeps its output and permits the next launch
 1	a probe that failed while lifecycle work ran counts once, at the time it settled
 1	a probe that hangs never delays noticing a disconnect, and stop() aborts it instead of waiting
 1	a probe that succeeded while lifecycle work ran is neither timed out nor failed, and its tunnel starts afterwards
@@ -3957,6 +3987,8 @@
 1	a read-only negotiated session rejects writes before touching its approved root
 1	a readable journal bound to another live home is still refused as foreign
 1	a readable parent that is not Desktop is positive none and clears a latch
+1	a readable pool sibling cannot acknowledge a pending verdict for an opaque account
+1	a reader decoding each R02 terminal fragment independently corrupts UTF-8
 1	a reading younger than 60 s refuses without a WHAM read
 1	a ready Child's /readyz names its current tunnel connection, and a pending or unknown one omits it
 1	a real Codex first turn (environment context plus prompt, after developer items) starts a history
@@ -4045,6 +4077,7 @@
 3	a refused image_gen iteration stops and meters usage: %j
 1	a refused or reparse prefix-local Node is not treated as absent for PATH fallback
 1	a refused port change leaves the port of the open socket
+1	a refused proxy cannot reap live children and a post-SIGKILL restart reaps every managed child
 1	a refused rename elsewhere, and any other error on Windows, is not retried
 1	a refused replay owner never reaches the link observer, while the owner does
 1	a refused reporter cannot abandon a seed that already started
@@ -4056,6 +4089,7 @@
 1	a refused second stop after wrapper cleanup says the proxy is unsupervised and starts nothing
 1	a refused service restart reports the service's own reason, not its log path
 1	a refused signal stop can reschedule a canceled recycle after disconnect recovery
+1	a refused spend lock cannot sweep and a corrupt registry prevents managed launches
 1	a refused stop keeps the proxy serving and never reports a completed restart
 1	a refused task budget removes only the runtime worker notice
 1	a refused tracked stop leaves the wrappers that supervise the proxy in place
@@ -4129,6 +4163,7 @@
 1	a replacement listener receives no client proof, bearer or message without server identity proof
 1	a replacement lock after original handle close cannot retain the old authority
 1	a replacement lock survives while the original offline apply Worker closes
+1	a replacement login wins over the pending OAuth save
 1	a replacement or metadata change during verification cannot skip hardening
 1	a replacement pidfile that reuses the original pid with another start time keeps the link blocked while it lives
 1	a replacement process mints a fresh authority and records the outgoing public root
@@ -4141,6 +4176,7 @@
 1	a replayed committed enrollment that planted the Child prints planted: true
 1	a replayed residual plant gets the CLI's own purge guidance for both platforms, never the disconnect step
 1	a reported external receipt cannot be taken over by an adapter
+1	a request after the startup inspection is not erased by another reset
 1	a request cancelled during the post-decision recheck keeps its usage and sends nothing
 1	a request carrying the header is tagged grok; one without is not
 1	a request refused beside a config file from a later build names the cause, never the server's text
@@ -4177,6 +4213,7 @@
 1	a resumed removal that skips a recorded cleanup still runs as an open revoke, so a failed commit leaves the owner unresolved and suspended
 1	a resumed retirement settles its entry before clearing the receipt, so a failed settle is resumed again
 2	a resumed revoke is refused beside a config file from a later build before anything stops, receipt held by %s
+1	a retained OAuth successor survives an auth store lock timeout after fence repair
 8	a retained child deadline refuses %s without publishing or losing cleanup ownership
 1	a retained command delays a later overlapping step
 1	a retained stop defers periodic sync while Home requests keep their original result
@@ -4346,6 +4383,7 @@
 1	a setup that resumes after its deadline cannot leave registrations behind
 1	a shadow-intercepted policy route retries a compatible candidate on the real endpoint
 1	a shadowed alias never advertises a different provider's route
+1	a shared acceptance retries only the opaque alias after partial publication
 1	a shared unpublished inode is never scrubbed
 1	a shell-exported Anthropic key survives the dotenv strip
 1	a short connectTimeoutMs does NOT cut a slow search (total deadline is search.timeoutMs)
@@ -4560,6 +4598,7 @@
 1	a translated route refuses message threads with Claude Code's unsupported code before inference
 1	a translator budget overflow still errors the tapped stream for callers that map it
 1	a transport failure remains attempted instead of recording a definitive failure
+1	a transport refusal after the pre-send tap cannot yield a completed request
 1	a trial disarms on native credential replacement and a fresh runtime can bind the replacement
 1	a trickling create upload through the real server is refused at the deadline and releases its turn and body slots
 1	a truncated listing is a failed read: untrust fails and trust stays unknown
@@ -4691,6 +4730,7 @@
 1	account label validation stays linear on adversarial domain labels
 3	account list refuses malformed %s rows in one JSON result
 1	account list rejects incomplete provider discovery before claiming an empty roster
+1	account metadata extensions remain bound to the original pause and credential revision
 1	account refresh strips terminal controls from custom window labels
 1	account refresh strips terminal controls from unknown budget labels
 1	account refresh validates pending accounts only for ordinary dashboard sessions
@@ -4842,6 +4882,7 @@
 1	an ACL on the plugin directory blocks plugin loading
 1	an API-key compact request carries every configured header
 2	an Anthropic %s probe that only retires the monthly fallback cannot authorize retained bars
+1	an Anthropic intent replacement cannot be cleared or committed through by a pending save
 1	an Anthropic refresh with an unknown outcome still asks for a login
 1	an Anthropic worker answer with only a stale Advisor call needs no continuation
 1	an Antigravity Terms of Service ban pauses the sending account through normalization
@@ -5047,6 +5088,7 @@
 1	an existing snapshot is kept even after the config legitimately changes
 1	an existingCall join reaches the upstream as the caller in Pool mode
 1	an exit that never arrives settles within the bound and says so
+1	an exit while a second listener owns the lease cannot overwrite a replacement registry
 1	an exit whose stderr cannot be read still reaches the reducer
 4	an exited recorded owner goes through the journal and PID fences after %s
 1	an expired lease with a queued waiter is counted out without admitting the waiter
@@ -5347,6 +5389,7 @@
 1	an unreadable ledger during omitted-account lookup keeps the caller on its operation
 1	an unreadable ledger refuses new spends and preserves its bytes
 1	an unreadable listener on a managed port vetoes shared writes end to end
+1	an unreadable live child identity still kills the handle and suspends launches
 1	an unreadable login registration does not prove supervision failed
 1	an unreadable or malformed device store fails closed without issuing a cookie or overwriting it
 1	an unreadable pidfile that becomes readable is watched like any earlier tunnel until its process is gone
@@ -5974,12 +6017,16 @@
 1	client compatibility and multi-candidate probes handle persistent evidence boundaries
 2	client connect/disconnect remain paired through repeated saves (OAuth adoption=%s)
 1	client disconnect after send (abandon): nothing committed, pending cleared
+1	client disconnect after server completion cannot be counted as a complete delivery
 2	client disconnect waits for parent ACL admission before its first phase (timeout=%p)
+1	client head preserves separate HTTP header lines and masks each credential
 1	client link sidecar clear is owner checked
 1	client link sidecar rejects unknown fields, invalid ports, fingerprints, and JSON
 1	client link sidecar round-trips with private POSIX permissions
 1	client listener without enrollment refuses
+1	client observation preserves split UTF-8 reads, offsets, cancellation and errors
 1	client reads refuse an oversized profile and a non-regular settings file
+1	client reads retain their timing and boundaries independently of the pre-send stream
 1	client runtime publication includes its creation identity
 1	client tool execution stays protected, and all-busy saturation keeps the 503 refusal
 1	client-filtered hub usage requires a matching safe scope echo
@@ -6100,6 +6147,7 @@
 1	concurrent completions use the same ratio
 1	concurrent handshakes replace idle sockets without over-admitting or leaking leases
 1	concurrent identity-less CLI slots both require explicit reauth
+1	concurrent incomplete 404 headers share the byte budget from the first read
 1	concurrent native requests do not share plaintext alias metadata
 1	concurrent processes publish one complete secret and retain the same identity
 1	concurrent readers both receive the reconciled Claude CLI observation
@@ -6172,6 +6220,7 @@
 1	confirmed main roster projects only its bounded message onto a bare native row
 1	confirmed redemption exhausts five local settlement attempts without another spend
 1	confirmed redemption settles after a real child releases the config mutation lock
+1	confirmed sends require observed upstream connection evidence
 1	confirmed service disappearance skips service control while retaining foreground and package-only contracts
 2	confirming another key for an alias a Home-initiated link owns (%s) is refused and writes nothing
 1	confirming the same key again is allowed, and a case variant leaves exactly one matching line
@@ -6275,6 +6324,7 @@
 1	corrupt or unknown state refuses update without replacing existing bytes
 1	corrupt origin classification makes export purge report incomplete instead of clean success
 1	corrupt origin provenance cannot retain mandatory local export bytes and reports incomplete classification
+1	corrupt pool store refuses refresh, validation, removal and ordinary saves without backup
 1	corrupt settings.json is reported, never overwritten
 1	corrupt sidecar fails closed without spawning
 1	count preflight accounts for the active turn removed by the same settings change
@@ -6418,8 +6468,10 @@
 2	delayed response repair sheds duplicate raw input (active child %s)
 3	delegated sync refuses %s lease in plain and JSON mode
 2	deleted reset target remains retryable across publication failure and restart (restart before delete: %p)
+1	deleting a different opaque account keeps the selected row and advances its revision
 1	deleting a recovered destination retries an unreadable sole source
 1	deleting a saved split child releases its source claim exactly once
+1	deleting accounts preserves the relative order of readable and opaque survivors
 1	deleting an unsaved split child never edits its saved parent
 1	deleting first-login defaults while the browser runs does not recreate the config
 1	deleting one recovered destination leaves all unrelated saved turns above the live cap
@@ -6564,14 +6616,19 @@
 1	dispose leaves the channel in place when an ancestor could be replaced or the platform is Windows
 1	distinct Team/Business workspace members sharing chatgptAccountId remain eligible during rotation
 1	distributed image 401 cools the failed key without replaying the paid POST
+1	divergent client bytes cannot release unsafe pre-send chunks
 1	doctor classifies and explicitly backs up a stable zero-byte coordinator
+1	doctor confirms a remote forward is stopped when no legacy record remains
+1	doctor considers unreadable private registries but ignores lookalike filenames
 1	doctor detects adjacent large file identities
 1	doctor distinguishes unversioned, rowless, and authoritative coordinators
 1	doctor distinguishes zero, pending, retryable, and integrity restore states
 1	doctor inspection is immutable and refuses sidecars, unsafe modes, and symlinks
+1	doctor marks a remote forward without an owned tunnel as unverified
 1	doctor mentions a file that cannot be written and ignores the read-only attribute
 1	doctor names the refusal and its recovery step instead of a restart command
 1	doctor recognizes the native ID retained on an alias row
+1	doctor reports a legacy Claude tunnel as unverified without authorizing a signal
 1	doctor skips an unavailable default intercept port and probes only a valid override
 1	does not bind a cookie to token claims without independent web identity
 1	does not create a database or adopt an incompatible or foreign provider store
@@ -6862,6 +6919,7 @@
 1	explicit off full cap waits and returns account_capacity without moving
 1	explicit output metadata takes precedence and survives Fast expansion
 1	explicit pause reset retry survives loss of process-local pending state
+1	explicit pool login preserves corrupt bytes and needs a successful backup
 1	explicit proactive off keeps the healthy active account despite model evidence
 1	explicit profile model naming keeps its legacy scoped path
 1	explicit provisioning selection survives ticks/defaults, and Home inherit revision clears only that client
@@ -6934,6 +6992,7 @@
 1	failed enqueue disposes held bytes and emits no rescue frame
 1	failed enrollment compensation retires override/revision rows and prior orphans
 1	failed enrollment preserves a later user edit to the temporary Codex intent
+1	failed epochs bound the diagnostic reset separately and keep rejecting data traffic
 1	failed export plus ledger does not persist a targetless tombstone
 1	failed export plus sqlite still rebuilds projection from the unchanged ledger
 1	failed export purge is omitted from the durable tombstone action set
@@ -7008,6 +7067,7 @@
 1	file cleanup refuses a connection replaced across its asynchronous writer boundary
 1	file identities that differ only beyond 2^53 still count as a replacement
 1	file ids beyond double precision still distinguish a replaced directory
+1	file ranges and splitAt operate on bytes and preserve irregular SSE framing
 1	file sync failure cannot publish a replacement or reach the directory sync
 1	file transcription refuses a provider the key may not reach
 1	file transcription still runs when the scope names its destination
@@ -7059,6 +7119,7 @@
 1	fixed proxy diagnostics retain cyber and context contract precedence
 1	fixed sequential reads project safe DTO fields and preserve window/completeness metadata
 1	fixed snapshot GET refuses a real redirect without contacting its destination
+1	fixed translation order and privacy-safe PH-05 fingerprints
 1	fixture capture reads skip a line another process is still appending
 1	fixture cleanup restores env and attempts later roots when a removal throws
 1	fixture cleanup restores environment and retains trees when drain fails
@@ -7159,6 +7220,7 @@
 1	gate normalizes a non-finite busyMs to one immediate attempt
 1	gate propagates a non-busy BEGIN failure without retrying
 1	gate rejects redirected, hardlinked and non-file paths without touching targets
+2	gate requires a client delta through the relay (buffering=%s)
 1	gates reports what leaves the set in the fast and in the full lane
 1	gateway apply rebases its committed subtree before a later hand edit
 4	gateway maintenance: %s
@@ -7200,6 +7262,7 @@
 1	google-antigravity requires a resolved baseUrl once override is enabled
 1	gpt-6.3-astra carries the 128K output ceiling into native and API admission
 1	gpt-6.3-astra retains its native windows, modalities, ladder and distinct public API limits
+1	grant-only rotation retains each holder's private bearer metadata without copying claim extensions
 1	grok config.toml writer scanner ignores comments but catches code writes
 1	group-only supervision keeps the fence even after a successful install
 1	guard replacement retires a colliding echo flag and preserves callback-before-output
@@ -7816,6 +7879,7 @@
 1	loopback hub reads only the explicitly authenticated key and strips account attribution
 1	loopback inspection failure is joined and never treated as a lost candidate
 1	loopback metered consent is explicit on/off, survives partial edits and rejects malformed input before transport
+1	losing the account guard during a delayed interim save stops the remaining refresh
 1	lost enrollment reply retains transaction; repeating the exact command reconciles rather than replaces credentials
 1	lstat to open replacement and every descriptor identity field fail closed
 1	macOS ACL inspection distinguishes plain metadata from access entries
@@ -7958,6 +8022,7 @@
 1	manual switch while native throttle waits must win
 1	manual, affinity and identity-less strategy priorities remain unchanged
 1	many registration orders finish
+1	many small chunks and a large final chunk retain the exact 404 body across capture pages
 1	many tiny fragments retain one bounded error copy and a second block starts cleanly
 1	mapped non-loopback IPv4 remains eligible for the bind proof
 1	maps the per-image upload deadline to a structured turn error
@@ -8212,6 +8277,7 @@
 1	native WebSocket preserves incomplete framing with global opt-in enabled
 1	native Windows own evidence has a registry host and unknown start
 1	native Windows owner observation binds argv to the same identity and refuses unavailable proof
+1	native Windows reads stable creation identities for the holder and its live child
 1	native admission refuses history, unknown flags, rich inputs and duplicate semantics
 1	native aliases retain upstream multi-agent pins in default mode
 1	native and reference typecheck honor root scope and declarations without running a check script or emitting files
@@ -8339,6 +8405,7 @@
 4	no limit headers for: %s
 1	no lineage signal: a new chat never starts a history
 1	no live-config writer calls saveConfig directly
+1	no lock or disabled recovery leaves legacy SSH records and processes untouched
 1	no production module outside the inventory calls a history mutator inline
 1	no refusal is reported when the owner is absent or live, the observation fails, or only its time ran out
 1	no resend without send budget, for a failure after connect, or after a client abort (original error kept)
@@ -8569,12 +8636,14 @@
 1	only authenticated local dashboard mutations reach the service
 1	only automatic moves keep a selection on the same line
 1	only closed xAI error vocabulary is returned
+1	only complete empty GET probes to configured model lists are exempt after startup
 1	only construction identity can carry a local frame or echo flag
 1	only declared config writes are refused, and reads and process control are not
 1	only directories representable as one PATH entry qualify for discovery
 1	only dispatched attempts participate in credit completeness
 1	only drive-absolute images are evidence: relative, UNC, device and rooted forms prove nothing
 1	only edits routed to the xAI bridge use its request limit
+1	only explicit OAuth login can salvage corrupt bytes and uninstall removes the private copy
 1	only explicit service absence receives unloaded registration credit
 1	only family buckets become decision windows; per-model and Argon rows stay display-only
 1	only inline keys are persisted; every value the resolver reads elsewhere stays in memory
@@ -8703,6 +8772,7 @@
 1	overlapping sign-in reads publish the newer account after an older sign-out finishes
 1	overlapping sweeps share one credit renewal and release ownership
 1	overlaps admitted before timeout stay guarded until the last child reaps
+2	oversized 404 upload fails before its body arrives with %s
 2	oversized Desktop %s output refuses before file mutation
 1	oversized Desktop replacement is refused before writing a backup
 1	oversized JSON snapshots are rejected before creating any image artifacts
@@ -8785,6 +8855,7 @@
 1	partial pending flush preserves reserve dispatch and terminal order without duplicate liability
 1	partial refresh scope governs later login even when the profile repeats a conflicting organization
 1	partial refresh scope survives a same-bearer account write and protects an identity-less legacy slot
+1	partial request heads fail closed and cannot cross a reset
 1	partial tiers keep their wire identity even with identical display labels
 1	partial write failure removes only the unpublished temporary name
 1	partially observed Desktop evidence fails closed when its sibling or permissions are invalid
@@ -8829,6 +8900,7 @@
 2	pause while queued for pacing never sends the cached bearer (enabled=%s)
 2	paused Antigravity account API publishes only current model quota (replaced=%s)
 1	paused and drained accounts are ineligible
+1	pausing a readable fallback publishes the next choice and fences stale selections
 1	pausing an already-sent successful turn does not cancel its result
 1	pausing an enabled duplicate preserves an enabled same-reference selection
 1	pausing an inactive pool account retires the cached pooled report
@@ -8877,6 +8949,7 @@
 1	persists strict compensation markers atomically with private permissions
 2	phase + ": config retry refuses newer in-place peer bytes and keeps the journal"
 1	physical Fable refusal switches bearer, while another Sonnet session keeps A eligible
+1	physical HTTP recording follows compression, ignores nested passes and excludes aborted sends
 1	physical WS A->B upgrades and response.create frames use each selected identity
 1	physical WS exchange sends delta on the same explicit proxy and new request id
 1	physical combo provider without configured combos preserves routed decoding
@@ -8929,6 +9002,7 @@
 4	plan upgrade retires an exhausted short window without credit consent (hard lock=%j, tertiary null=%j)
 1	plan-only mode does not read any token
 1	plans that report no Fable row get no Fable bar
+1	planted credentials never appear in output, even inside edits, encoded bytes and split SSE
 1	platform + '/' + format + '/' + client + '/' + cache
 2	platform discovery, inspection and purge with route %p
 1	plugin setup exceptions expose only a bounded category
@@ -8960,11 +9034,15 @@
 1	pool binds multiple turns and separates sessions while preserving the native session
 1	pool default, explicit opt-out, preview and actual count ingress agree without credentials or network
 1	pool exhaustion never falls back to an observed paused main caller
+1	pool failure evidence retries with disk extensions and is acknowledged only on success
 1	pool history records fresh windows only and preserves identity across token refresh
+1	pool legacy token extensions survive CAS and cannot leak into another account
 2	pool login fills a missing Team balance (%s)
 1	pool login keeps WHAM observation and succeeds when workspace balance lookup fails
+1	pool login refuses an opaque target and unsupported parsed roots without recovery
 2	pool reads honor Retry-After %s even when forced
 5	pool reauth remains bound to its own flow when %s
+1	pool refresh, active switch, validation and logout keep extensions scoped to each alias
 2	pool rows require an enabled provider and registered account (disabled=%s)
 1	pool-off proactive and reactive recovery ignore stored per-account thresholds
 1	pool-on fill-first 429 successors use candidate thresholds without escaping route
@@ -9011,6 +9089,8 @@
 4	pre-output 429 reaches Grok as HTTP 429 (stream=$stream heartbeat=$heartbeat)
 1	pre-output refusal failover transfers lease before retry
 2	pre-pacing %s returns an unused reservation without acquiring a slot
+1	pre-send observation is off by default, exclusive and unavailable to an ordinary Bun entrypoint
+1	pre-send responses require a matching status line from the client
 1	preabort and SIGTERM retain signal exits without late output
 1	preabort does no discovery, fetch or output and removes signal listeners
 1	prechecks distinguish client role and ephemeral public ports
@@ -9335,6 +9415,7 @@
 1	real HTTP translation carries audio and refuses media the Chat wire cannot hold
 1	real Node launcher regenerates proof, forwards argv/stdin, mirrors exit and bypasses Bun lookup
 1	real Pi RPC starts with only the explicit Remote Workspace extension
+1	real Responses turns record each edit group and the exact HTTP bytes on both sides
 1	real Vertex hosted search refunds replay cancelled after reservation while queued for pacing
 4	real WebSocket ingress refuses owned continuation for %s despite body identity claims
 1	real bytes after empty chunks pause and then reset the window
@@ -9411,6 +9492,7 @@
 2	recorded field evidence survives marker removal: %s
 1	recorded macOS ls output accepts harmless runner ancestor ACLs
 1	recorded macOS ls output rejects effective non-owner write grants
+1	recorded upstream targets include safe queries and preserve connection reuse
 1	recordedPidIsForeign compares a creation identity only when one is passed
 1	records above 1 MiB are rejected before any read
 1	records an oversized forward response status before returning the size error
@@ -9618,6 +9700,7 @@
 1	remove: the alias is the pin and stays; removing the last extra route restores the one-route record
 1	removed fallback route account returns 429 using cooling ordinary-pool accounts
 1	removed file-less Aside profiles retire their ownership before selecting userIds
+3	removing %s from a mixed OAuth bundle fences prior selection proposals
 1	removing a port override does not report an active intercept as stopped
 1	removing a port override keeps live routing until the operator disables interception
 1	removing a retained signing key refuses normalization without rewriting the history
@@ -9629,6 +9712,7 @@
 1	removing only the oldest thinking preserves the remaining valid run
 1	removing the Auto overlay cannot restore a withdrawn default
 1	removing the last custom model deletes the key rather than leaving []
+1	removing the readable fallback keeps the opaque choice and promotes a usable survivor
 1	rename exact id and name only, projects secret-free receipt
 1	renamed CommandCode gathered effort tables reach DSH and ZCode exports
 1	renaming routed or custom models marks both profile and toggle Desktop gateways stale and guards preview labels (#9327)
@@ -9655,8 +9739,10 @@
 1	replacement admission failure is reported separately from no eligible account
 1	replacement clears uncertainty provenance, without reviving credit authority
 1	replacement defers a pending certificate still published by a live owner
+1	replacement during registration kills the new handle and blocks further launches
 1	replacement registration after client cleanup is preserved before normal scheduler stop
 1	replacing a provider credential rechecks its quota before any paid fallback
+1	replacing a registry between observation and signal protects its live target
 1	replacing an alias with a non-alias removes only its matching generated label
 1	replacing an environment-backed secret fences the old response
 1	replay boundary: ordinary buffered native Chat error retains its existing failure status
@@ -9723,6 +9809,7 @@
 1	requires the armed home guard even for an owned fixture
 1	requires valid complete JSON, including after an apparent model
 1	reserved provider IDs cannot claim consent
+1	reset cancels unfinished 404 uploads and releases the epoch budget
 1	reset drains a worker that is still blocked mid-run
 1	reset expires before TTL and missing or invalid resets cannot prove a rise
 1	reset recovery keeps rebuilt credentials bound to their destination
@@ -10239,6 +10326,7 @@
 1	sliding idle resets do not rearm steering, but a new window does
 1	slot admission and cleanup apply the read budget in the same order
 2	slow Windows ACL work yields and bounds the queue (clock rolls back: %s)
+1	slow response headers and length framing preserve a binary upload
 1	small legacy JSON remains readable
 1	small nested metadata is independently cloned on both Desktop surfaces
 1	snapshot and injected-state writers fill legacy, refresh owned native snapshots, and adopt stale bindings
@@ -10358,6 +10446,7 @@
 1	startup readiness follows the child signal across a wall-clock jump
 1	startup retries CA contention after the publisher releases its lease
 1	startup settings migration after the proxy bind waits for a parent flight over a nested Claude home
+2	startup traffic to %s cannot disappear before a case starts
 1	startup, profiles, request headers and reconciliation agree across a native rollover
 1	stat milliseconds use whole seconds plus the nanosecond remainder
 1	stat seam refuses foreign ownership for either path without requiring root
@@ -10771,6 +10860,7 @@
 1	the guard rejects an over-long label
 1	the guarded launcher argv carries the parent baseline; the raw bun lane stays raw
 1	the handle reveals neither the upstream id nor the model
+1	the harness hash uses the comparator's loaded rule snapshot
 1	the harness starts its children without the user's service manager or a transpiler cache
 1	the headless updater's request window admits a connected client's bound restart
 1	the history job does not resolve before its Worker closes
@@ -11035,6 +11125,7 @@
 1	the transaction release frees the lease for a child outside the process tree
 1	the translator independently filters failure counters and inherited opaque usage
 1	the traversal deadline stops a later send
+1	the twelve scripts preserve PH05 replies, byte for byte, and aliases
 1	the unavoidable selector refuses non-dev manual dispatches
 1	the unit runs the real transition under H
 1	the update preflight accepts a file only a later build can read
@@ -11170,6 +11261,7 @@
 1	turning the integration on fetches no models and leaves the roster to launch-time sync
 1	two CAs never share a serial or key
 1	two Copilot quota refusals advance to the next provider in planners
+1	two aborted scripted uploads compare the received bytes without a completed dispatch
 1	two accounts of one provider send through their own proxies, and a moved request follows its account
 1	two bound conversations can send together
 1	two cells after one reasoning item stay in one assistant turn with that reasoning
@@ -11532,6 +11624,7 @@
 1	with the record still listed, a plain purge runs the Child purge again rather than trusting a receipt
 1	withLedgerMutation rejects async callbacks and invalidates their context
 1	withheld Advisor adds no worker allowance to repeated Anthropic searches
+1	withholding a compressed body alone prevents a successful parity result
 1	withholds an opaque high-entropy path credential with no recognizable prefix
 1	withholds every path segment, not just the credential-looking one
 1	within-bound non-error rename retains suffix fields in original order
@@ -24225,6 +24318,7 @@
 1	the guard recognizes runtime edges and ignores type-only imports
 1	the passive key transport proof is an import-free runtime leaf
 1	the physical-send receipt is an import-free runtime leaf
+1	the pre-send slot reaches only the Bun test entrypoint guard
 # Responses final tool arguments
 2	%s completion echoes stay settled and reused identities belong to the next turn
 2	%s stays protected after EOF until the real handler accepts its result
@@ -26541,9 +26635,17 @@
 1	persistent is removed before Codex 0.177.0, and other new levels stay from 0.138.0
 1	the message names at most three models
 # a change that cannot be saved
+1	a mismatch that cannot acquire the mutation lock retains the pre-exchange alias generations
+1	a partially saved round keeps its lease until the opaque alias is accounted for
+2	a pending workspace mismatch survives opaque holder %s during partial publication
 1	a refused grant is not forgotten while the store is missing
+1	a rotated workspace mismatch waits for fence repair and keeps private alias fields
+2	a second exchange supersedes the first while the alias remains opaque (mismatch: %s)
+2	a successful exchange fences aliases that became opaque in flight (mismatch: %s)
+1	a superseded workspace mismatch cannot enter the next home's recovery queue
 1	a token for another workspace ends the old token, and the next write saves its grant
 1	another process does not take over a claim whose round is not saved
+1	grant cleanup cannot discard the refusal of an opaque holder beside a readable account
 1	it is not dropped, however many there are
 1	it waits for its own config home
 # a change while a large NanoGPT body is compressed (%s)
@@ -50642,6 +50744,12 @@
 1	%s
 1	account flags use underscores and come before the subcommand
 1	each model spends from its family's group
+# parity freeze inputs
+1	AST proof accepts comments and erased types and preserves runtime syntax
+1	ambiguous syntax and runtime-bearing TypeScript refuse even the comment exemption
+4	moving a module that reads %s loses the exemption while in-place type edits still pass
+1	only complete, unambiguous v1 manifests with scoped globs are valid
+1	ordinary arguments and runtime version reads remain path-independent
 # parity harness imports
 6	%s is refused as a form and as a path
 16	%s is reported
@@ -50711,12 +50819,48 @@
 1	the events of one response cannot contradict each other
 1	the first read of a step starts at offset 0
 1	what an engine did wrong is recorded, not refused
+# parity moving target Git guard
+1	a branch predating the freeze must be checked as a proposed merge against the target tip
+1	a case cannot collide with a vector or pass alongside a malformed suite artifact
+2	a historical symlink at the %s root invalidates pending history
+1	a ledger must be new and unambiguous across case IDs and covered locations
+1	a merged exception survives a Rust-backed change but cannot excuse another TS change
+4	a move cannot assume an indirect process launch is unrelated: %s
+2	a previously accepted blocker survives an invalid tip with %s
+1	a same-commit comparison reports every pending ledger location for an existing case
+2	a tracked %s alias cannot compute the moved path
+2	a tracked %s shell launcher cannot compute the moved path
+1	a tracked Bun launcher loses its computed entrypoint after an exact move
+1	a tracked launcher may assemble the entrypoint from separate variables
+1	a waiver cannot start in a replacement phase alongside a frozen change
+1	an empty base and an unrelated change pass without evidence
+1	an invalid first waiver cannot discard the case phase on the same or a later tip
+1	an unrelated comparison retains a merged phase blocker until the ledger entry is removed
+3	an unresolved waiver forbids %s even in a manifest-only change
+1	another matching area cannot replace an outstanding association
+1	bad flags, refs, malformed base and missing head manifest never pass
+1	copied IDs, malformed cases and missing or non-regular references are not evidence
+1	exact renames cannot leave src or strand an importer inside the frozen area
+1	overlapping TS paths cannot borrow another area's case
+1	process launchers require literal entrypoints for the move exemption
+1	renames reject computed loads and entrypoints in scripts outside the module graph
+1	resolved history cannot bind a new exception to a retired area
+1	row 1 rejects TS alone even with a tampered checkout and checker
+1	row 2 rejects a new case without matching Rust or a waiver
+1	row 3 rejects Rust without a new case, including edits and moved cases
+1	row 4 requires both engines in the new case and matching evidence for each area
+1	row 5 reports phase exit blocked only for a valid added and correlated dated entry
+1	row 6 accepts a type edit and pure move but rejects runtime edits, invalid syntax and deletions
+1	row 7 forbids dropping any path or area alongside engine edits, including non-frozen paths
+1	similarly named siblings do not belong to the pending suite
+1	unavailable waiver history prevents a clean phase report
 # parity oracle protection
 1	CODEOWNERS names the oracles and both checks explicitly
 1	Git names can contain tabs and newlines and incomplete records fail closed
 1	a rename removes its source, a copy only adds its destination
 1	existing oracles and the checker may change independently of either engine
 1	only the listed paths count, with complete directory and filename boundaries
+1	schema expiry checks cannot be edited alongside either engine
 # parity report routing digest
 1	the five-key report is unchanged; a sixth routing key is accepted on its own or beside route intent
 1	the kept digest is read only through appliedRouting; get() keeps today's shape
@@ -57308,6 +57452,9 @@
 1	preserves OpenCode Go session affinity across key rotation
 1	re-applies xAI cache affinity without OAuth CLI headers after key rotation
 # rotated Codex credential under config lock contention
+1	Codex rechecks the writer fence between grant lock admission and exchange
+2	`a refused forced refresh settles only after repair or takeover (takeover=${takeover})`
+2	`refresh admission surfaces ${code} without waiting for contention`
 1	a busy publication fence is retried without blocking the event loop
 1	a cancelled caller stops waiting while the commit lands
 1	a conflict after every caller has left is handled and frees the grant
@@ -57315,9 +57462,11 @@
 1	a lock held by another process does not cost the rotated token
 1	a lock held for 20 seconds is waited out inside the normal budget
 1	a login that lands during the wait is not overwritten
+1	a refused post-exchange fence keeps the successor and never resends the spent grant
 1	a rotated refresh token is stored once the busy lock is released
 1	accounts refreshing behind one held lock all keep their successors
 1	callers time out, the spent token is never resent, and the commit still lands
+1	refresh admission still waits for actual writer-fence contention
 1	the request and save budgets fit into the life of the grant lock
 # rotated-JWT plan reconciliation across propagated aliases (#2892 gap 3)
 1	a plan-changing rotated JWT reconciles the alias, not just the refresh owner
@@ -59836,6 +59985,15 @@
 1	the vectors cover every kernel
 # shared flight retention (#8115)
 1	successes under revoked generations or other PATs do not accumulate
+# shared format vectors
+1	formats.body_limits.json
+1	formats.envelopes.json
+1	formats.no_proxy.json
+1	formats.pid.json
+1	formats.runtime_port.json
+1	formats.usage.json
+1	formats.zstd.json
+1	the complete inventory loads together with unique ids
 # shared incremental tool-envelope filter
 1	drops a truncated result marker at normal end after preserved prose
 1	drops a truncated result marker followed by a split CRLF line
@@ -66129,12 +66287,15 @@
 1	permissions: dir 0700, file 0600
 1	the real home is refused under test
 # writer epoch
+1	NOTADB still permits auth saves and spend replacement under the lease
+4	`lease claim refuses a successor above the maximum epoch from ${source}`
 1	a damaged config mutation database does not stop a server from starting
 1	a damaged or hand-edited descriptor does not stop the real holder
 1	a new home records its first epoch, so a lost lock file does not repeat it
 1	a published successor refuses config and spend writes before anything changes
 1	a reset credit reservation is refused when the home was taken over just before its transaction
 1	a rotated Codex token waiting to be saved ends when the home was taken over
+1	a rotated token retry refuses a nonbusy fence open failure and can save after repair
 1	a server that slept through a takeover cannot write when it wakes
 1	a start that cannot publish its epoch fails and gives the lock back
 1	a takeover during spend journal compaction keeps the new owner's journal
@@ -66144,7 +66305,9 @@
 1	a takeover while codex-accounts.json is being written stops it before the file is replaced
 1	a write-ahead log does not let a takeover pass a held check
 1	an epoch committed to a write-ahead log is seen although the database file did not change
+1	auth rename refuses a fence read error after the initial authority check
 1	no takeover can publish its epoch between the last check and the rename
+1	spend replacement refuses a nonbusy fence open failure immediately before rename
 # writing the provider store the client reads
 1	a block applied before the client moved keeps the operation on that file
 1	a catalog refresh updates the store rather than reporting nothing to do

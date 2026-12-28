@@ -85,9 +85,15 @@ export function describeHolder(
   };
 }
 
-/** Bounded far above any real count, so a damaged file cannot leave the next epoch without room. */
+/** The largest valid epoch can be read, but cannot be succeeded. */
 export function isWriterEpoch(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) > 0 && (value as number) < 2 ** 48;
+}
+
+export function nextWriterEpoch(...previous: number[]): number {
+  const next = Math.max(...previous) + 1;
+  if (!isWriterEpoch(next)) throw new RangeError("The home writer epoch has reached its limit.");
+  return next;
 }
 
 export function parseHolder(value: unknown): HomeLeaseHolder | null {

@@ -1,0 +1,53 @@
+{
+  "v": 1,
+  "id": "formats.usage",
+  "kernel": "formats.usage",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/usage/log.ts#appendUsageEntry",
+      "src/usage/log.ts#readRecentUsageEntries"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-28T00:00:00Z",
+  "random": [],
+  "input": {
+    "entry": {
+      "requestId": "r1",
+      "provider": "fixture",
+      "model": "한글\nmodel",
+      "status": 200,
+      "durationMs": 12,
+      "usageStatus": "reported",
+      "usage": {
+        "inputTokens": 7,
+        "outputTokens": 3
+      }
+    }
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "wire": "{\"requestId\":\"r1\",\"timestamp\":1798416000000,\"provider\":\"fixture\",\"model\":\"한글\\nmodel\",\"status\":200,\"durationMs\":12,\"usageStatus\":\"reported\",\"usage\":{\"inputTokens\":7,\"outputTokens\":3}}\n",
+      "rows": [
+        {
+          "requestId": "r1",
+          "timestamp": 1798416000000,
+          "provider": "fixture",
+          "model": "한글\nmodel",
+          "status": 200,
+          "durationMs": 12,
+          "usageStatus": "reported",
+          "usage": {
+            "inputTokens": 7,
+            "outputTokens": 3
+          }
+        }
+      ]
+    }
+  },
+  "byteExact": [
+    "/data/wire"
+  ]
+}

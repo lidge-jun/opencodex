@@ -1,3 +1,4 @@
+import { preSend } from "../../server/responses/pre-send";
 import { ContinuationReplayRequiredError } from "../../responses/continuation-replay-required";
 import { truncationReasonFor } from "../../responses/truncated-stop-reason";
 import { normalizeRoutedAgentMessages } from "../routed-agent-messages";
@@ -235,6 +236,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       // stripPreviousResponseId() intentionally returns its input on a no-op. Detach before the
       // tier write so a force-fast/default decision can never mutate parsed._rawBody.
       outBody = applyTierDecisionToResponsesBody(outBody, parsed.options?.tierDecision);
+      preSend?.edit("up.edit.history", outBody);
       const adjacentToolResults = provider.requiresAdjacentResponsesToolResults === true;
       // Adjacency reorders items the upstream would accept in some order. Pairing synthesizes an
       // item the client never sent, which is a larger claim about the conversation, so it is its
@@ -278,6 +280,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       if (adjacentToolResults) {
         outBody = normalizeResponsesToolResultAdjacency(outBody);
       }
+      preSend?.edit("up.edit.pairing", outBody);
       const hostedToolSubstitutions: NonNullable<AdapterRequest["hostedToolSubstitutions"]>[number][] = [];
       if (forward) {
         // `metadata` is stripped on every forward route for compatibility with the canonical backend.
@@ -358,6 +361,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         // Meta already captured discoveries from the original current-turn slice.
         if (!isMetaAiResponsesDestination(url)) outBody = promoteClientLoadedTools(outBody);
       }
+      preSend?.edit("up.edit.destination", outBody);
       if (!isCanonicalOpenAiForwardProvider(provider)) {
         outBody = stripCanonicalOnlyChatgptTopLevelFields(outBody);
         const rewritten = rewriteRoutedCustomToolsForUpstream(
@@ -445,6 +449,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       // therefore be the last routed transform that may depend on those declarations. Structural
       // sanitizers below can still run after it.
       outBody = normalizeResponsesCodeMode(outBody, parsed, provider);
+      preSend?.edit("up.edit.tools", outBody);
       // Replay/item-index consumers above use canonical input. Only the final outbound view is
       // bounded, for both generation and re-compaction, before portable checkpoints are lowered.
       if (!isOpenAiOperatedResponsesDestination(provider) && isPlainObject(outBody)) {
@@ -497,6 +502,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         isXaiSchemaTarget(provider),
         parsed._chatCompletionsInput === true && isOpenAiOperatedResponsesDestination(provider),
       );
+      preSend?.edit("up.edit.compaction", sanitizedBody);
       const unnormalizedBody = stripDisabledVerbosity(
         stripDisabledReasoningSummaries(
           normalizeConfiguredReasoningSummaryDelivery(sanitizedBody, provider, parsed.modelId),
@@ -620,6 +626,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         && wireBody.previous_response_id.trim()
         ? wireBody.previous_response_id.trim()
         : undefined;
+      preSend?.edit("up.edit.finalize", wireBody, headers);
       const body = JSON.stringify(wireBody);
       const releaseBodyObservation = translatorBudget.observeExternallyCapped(
         "passthrough_serialization",
