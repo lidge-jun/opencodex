@@ -232,11 +232,11 @@ Estos deben ser **Caminos absolutos** o comenzar con `~`. Se rechaza uno relativ
 
 opencodex lee esto desde su propio entorno. Si su puerta de enlace se ejecuta con un perfil o una casa reubicada, inicie opencodex con el mismo conjunto de variables, o seguirá correctamente una instalación diferente.
 
-<a id="the-other-five-surfaces-are-not-switches"></a>
-
 ## Orca
 
 En Windows x64, si ejecutas OpenCodex desde npm o el código fuente, abre **Ruta → Orca** o la tarjeta **Orca** junto a Codex. Termina el trabajo pendiente y cierra Orca por completo. Elige el ajuste del proxy y pulsa **Abrir Orca**. El cambio se aplica la próxima vez que uses este botón. Las sesiones activas se mantienen.
+
+Si el panel no puede leer la configuración, pulsa **Reintentar** en la tarjeta o en la pestaña. Así vuelves a consultarla sin modificarla ni abrir Orca.
 
 Al pulsar **Abrir Orca**, OpenCodex usa su propio Bun para crear un ejecutable privado en `<OPENCODEX_HOME>/orca-launcher/`. Reserva unos 350 MB de espacio libre durante la sustitución. La versión de OpenCodex distribuida como ejecutable independiente comparte la ruta de Codex.
 
@@ -246,6 +246,8 @@ Elige el equipo local en el menú de uso. Los equipos remotos muestran su propio
 - **Desactivado** conecta directamente con ChatGPT y muestra el uso de la cuenta predeterminada aunque la ruta de Codex esté activada.
 
 Se requiere el panel local en modo independiente, las instalaciones estándar de Orca y Codex de npm por usuario y el proveedor predeterminado de ChatGPT. Al abrir Orca de otra forma, se usa el [directorio de Codex](/es/guides/codex-integration/) que elige Orca. **Comparte con Codex** indica que el lanzador no está disponible. No se modifican archivos de Orca, accesos directos ni ajustes globales. Este modo no cubre hosts remotos, WSL ni proveedores personalizados. Las solicitudes identificadas como procedentes de Orca figuran en **Uso** y **Registros**.
+
+<a id="the-other-five-surfaces-are-not-switches"></a>
 
 ## Las otras cinco superficies no son interruptores
 

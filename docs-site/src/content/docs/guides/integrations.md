@@ -385,6 +385,9 @@ or the **Orca** card next to Codex. Finish any active work and quit Orca complet
 Choose the proxy setting and click **Launch Orca**. Changes take effect on the next
 launch from this button. Saving the setting leaves running sessions alone.
 
+If the dashboard cannot read the setting, select **Retry** on the card or tab.
+This checks the setting again without changing it or starting Orca.
+
 When you click **Launch Orca**, OpenCodex uses its own Bun runtime to build a private
 helper under `<OPENCODEX_HOME>/orca-launcher/`. Allow about 350 MB of free disk space
 while it replaces the previous build. The compiled standalone release keeps the

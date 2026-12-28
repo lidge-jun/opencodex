@@ -165,6 +165,31 @@ test("keeps existing app counts when an older proxy omits the Orca, GOAT and T3 
   expect(calls.some(call => call.url.includes("client=goat") || call.url.includes("client=t3code"))).toBe(false);
 });
 
+test("waits for the first valid app roster before allowing a filter that older proxies reject", async () => {
+  const defaultFetch = globalThis.fetch;
+  let finish!: () => void;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    if (!url.includes("source-facets")) return defaultFetch(input, init);
+    const { orca: _orca, ...apps } = counts;
+    return new Promise<Response>(resolve => { finish = () => resolve(response({ ...facets(url), apps })); });
+  }) as typeof fetch;
+  await mount();
+  await click(trigger());
+  expect(radio("Grok").disabled).toBe(false);
+  for (const name of ["Orca", "GOAT", "T3 Code"]) expect(radio(name).disabled).toBe(true);
+  await click(radio("Orca"));
+  expect(calls.some(call => call.url.includes("client=orca"))).toBe(false);
+  await act(async () => finish());
+  expect(radio("Orca").disabled).toBe(true);
+  expect(radio("GOAT").disabled).toBe(false);
+  expect(radio("T3 Code").disabled).toBe(false);
+  await act(async () => win.dispatchEvent(new win.Event("focus")));
+  expect(radio("Orca").disabled).toBe(true);
+  expect(radio("GOAT").disabled).toBe(false);
+  await act(async () => finish());
+});
+
 test("holds the last valid app roster during a refresh until the proxy advertises support", async () => {
   const defaultFetch = globalThis.fetch;
   let finishRefresh!: () => void;
@@ -229,6 +254,7 @@ test("link and unknown connections never request inventory or broad data; missin
   expect(calls[0]!.url).toContain("client=all&device=key&apiKeyId=key-a");
   await click(trigger());
   expect(calls.some(call => call.url.includes("source-facets") || call.url.includes("/devices"))).toBe(false);
+  expect(radio("Orca").disabled).toBe(false);
   expect(host.textContent).not.toContain("Hub-wide");
   await act(async () => root.unmount());
   calls.length = 0;
@@ -305,9 +331,11 @@ test.each(["facet-headers", "facet-body", "device-headers", "device-body"])("a s
     jest.useFakeTimers();
     await act(async () => { timeout.abort(); await Promise.resolve(); });
     expect(document.body.textContent).toContain("Counts unavailable or incomplete");
+    expect(radio("Orca").disabled).toBe(true);
     expect(calls.find(call => call.url.includes("source-facets"))?.init?.signal?.aborted).toBe(true);
     await act(async () => { jest.advanceTimersByTime(15_000); await Promise.resolve(); });
     expect(scans).toBe(2);
+    expect(radio("Orca").disabled).toBe(false);
     expect(radio("Laptop").textContent).toContain("12");
     const stale = facets(calls.find(call => call.url.includes("source-facets"))!.url);
     stale.devices[2]!.requests = 999;

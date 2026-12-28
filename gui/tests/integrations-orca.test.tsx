@@ -11,6 +11,8 @@ let root: Root | undefined;
 let apiBase: string;
 let orcaMode: boolean | undefined;
 let orcaSaveDelay: Promise<void> | undefined;
+let orcaReplyDelay: Promise<void> | undefined;
+let orcaRead: (() => Response | Promise<Response>) | undefined;
 const requests: { url: string; method: string; body: unknown }[] = [];
 
 beforeEach(() => {
@@ -21,6 +23,8 @@ beforeEach(() => {
   apiBase = `http://orca-${crypto.randomUUID()}.invalid`;
   orcaMode = undefined;
   orcaSaveDelay = undefined;
+  orcaReplyDelay = undefined;
+  orcaRead = undefined;
   requests.length = 0;
   const mockFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
@@ -28,9 +32,13 @@ beforeEach(() => {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     requests.push({ url, method, body });
     if (url.endsWith("/api/orca/route")) {
+      if (method === "GET" && orcaRead) return orcaRead();
       if (method === "PUT") {
         await orcaSaveDelay;
         orcaMode = body.enabled;
+        const reply = Response.json({ supported: true, enabled: orcaMode });
+        await orcaReplyDelay;
+        return reply;
       }
       return Response.json({ supported: orcaMode !== undefined, enabled: orcaMode });
     }
@@ -114,6 +122,52 @@ test("Orca preserves the shared route on a host without the local launcher", asy
   expect(testWindow.location.hash).toBe("#integrations/codex");
 });
 
+test("a pending Orca read does not claim a shared route", async () => {
+  let finish!: (response: Response) => void;
+  orcaRead = () => new Promise<Response>(resolve => { finish = resolve; });
+  await mount();
+  const card = container.querySelector('.integration-card[data-client="orca"]')!;
+  expect(card.querySelector(".badge")?.textContent).toBe("Checking…");
+  expect(card.querySelector('[role="switch"]')).toBeNull();
+  await act(async () => { finish(Response.json({ supported: true, enabled: true })); });
+  expect(card.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
+});
+
+test("an older dashboard server without an Orca route still uses the shared settings explanation", async () => {
+  orcaRead = () => new Response(null, { status: 404 });
+  await mount();
+  const card = container.querySelector('.integration-card[data-client="orca"]')!;
+  expect(card.querySelector(".badge")?.textContent).toBe("Shares Codex settings");
+  expect(card.querySelector('[role="alert"]')).toBeNull();
+  expect(card.querySelector('[role="switch"]')).toBeNull();
+});
+
+test("a failed Orca read offers a safe retry in the overview and in the tab, even with a cached setting", async () => {
+  orcaRead = () => Response.json({ error: "orca_unavailable" }, { status: 503 });
+  await mount();
+  const card = container.querySelector('.integration-card[data-client="orca"]')!;
+  async function retry(surface: Element, mode: boolean) {
+    expect(surface.textContent).not.toContain("Shares Codex settings");
+    expect(surface.querySelector('[role="alert"]')?.textContent).toContain("Couldn’t confirm the Orca settings");
+    expect(surface.querySelector('[role="switch"]')).toBeNull();
+    expect(surface.textContent).not.toContain("Launch Orca");
+    orcaRead = undefined;
+    orcaMode = mode;
+    const button = [...surface.querySelectorAll("button")].find(b => b.textContent === "Retry")!;
+    await act(async () => { button.click(); });
+    expect(surface.querySelector('[role="alert"]')).toBeNull();
+    expect(surface.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe(String(mode));
+  }
+  await retry(card, false);
+  orcaRead = () => Response.json({ supported: true, enabled: "invalid" });
+  await act(async () => {
+    card.querySelector<HTMLButtonElement>(".integration-card-link")!.click();
+    await testWindow.happyDOM.waitUntilComplete();
+  });
+  await retry(container.querySelector("#integrations-panel-orca")!, true);
+  expect(requests.filter(r => r.method !== "GET")).toEqual([]);
+});
+
 test("Orca saves a launch preference independently, requires a separate click and never kills a running app", async () => {
   orcaMode = false;
   await mount();
@@ -149,6 +203,30 @@ test("Orca saves a launch preference independently, requires a separate click an
   expect(panel.textContent).toContain("connect directly");
   expect(panel.textContent).not.toContain("Select the local computer");
   expect(orcaMode).toBe(false);
+});
+
+test("a late overview reply cannot replace the newer Orca preference saved in the tab", async () => {
+  orcaMode = false;
+  let finish!: () => void;
+  orcaReplyDelay = new Promise<void>(resolve => { finish = resolve; });
+  await mount();
+  const card = container.querySelector('.integration-card[data-client="orca"]')!;
+  await act(async () => { card.querySelector<HTMLButtonElement>('[role="switch"]')!.click(); });
+  expect(orcaMode).toBe(true);
+  orcaReplyDelay = undefined;
+  await act(async () => {
+    card.querySelector<HTMLButtonElement>(".integration-card-link")!.click();
+    await testWindow.happyDOM.waitUntilComplete();
+  });
+  const panel = container.querySelector("#integrations-panel-orca")!;
+  const toggle = panel.querySelector<HTMLButtonElement>('[role="switch"]')!;
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  await act(async () => { toggle.click(); });
+  expect(orcaMode).toBe(false);
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  await act(async () => { finish(); });
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  expect(requests.filter(r => r.method === "PUT").map(r => r.body)).toEqual([{ enabled: true }, { enabled: false }]);
 });
 
 test("the Orca tab receives a save that finishes after leaving the overview", async () => {

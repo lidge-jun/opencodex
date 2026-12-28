@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { invalidateClientResource, setClientResourceData } from "../../client-resource";
+import { invalidateClientResource } from "../../client-resource";
 import ClientMark from "../../components/ClientMark";
 import { INTEGRATION_MARKS } from "../../components/integration-marks";
 import { StatusPill } from "../../components/shared/StatusPill";
@@ -22,21 +22,25 @@ export default function OrcaRoute({ apiBase, active, onOpen }: Props) {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
   const routeUrl = apiBase + "/api/orca/route";
-  // A save can finish after the user has moved between the overview and the
-  // tab. Publish to their shared resource and supersede any older read.
   const key = `integration-orca:${apiBase}`;
   const read = useCallback(async (signal: AbortSignal): Promise<boolean | null> => {
     const response = await fetch(routeUrl, { signal, cache: "no-store" });
-    const value = response.ok && await response.json();
-    return value?.supported === true && typeof value.enabled === "boolean" ? value.enabled : null;
+    if (response.status === 404) return null; // Predates the launcher.
+    if (!response.ok) throw new Error("Orca route unavailable");
+    const value = await response.json();
+    if (value?.supported === false) return null;
+    if (value?.supported !== true || typeof value.enabled !== "boolean") throw new Error("Invalid Orca route");
+    return value.enabled;
   }, [routeUrl]);
   const route = useDataSurface(key, [apiBase], read, {
     enabled: active, isEmpty: value => value === null, staleAfterMs: 0,
   });
-  const enabled = route.state.showError ? null : route.state.data ?? null;
+  const { showError, showSkeleton, refreshing, data } = route.state;
+  const enabled = showError ? null : data ?? null;
+  const busy = pending || refreshing;
 
   async function act(launch: boolean) {
-    if (enabled === null || pending) return;
+    if (enabled === null || busy) return;
     setMessage(null);
     setPending(true);
     try {
@@ -51,22 +55,31 @@ export default function OrcaRoute({ apiBase, active, onOpen }: Props) {
         if (result?.error === "running") setMessage("running");
         else if (result?.error === "changed") setMessage("changed");
         else setMessage("failed");
-        invalidateClientResource(key);
-      } else if (launch) setMessage("started");
-      else setClientResourceData(key, next);
+      } else if (launch) {
+        setMessage("started");
+        return;
+      }
     } catch {
       setMessage("failed");
-      invalidateClientResource(key);
     } finally {
       setPending(false);
     }
+    // The other surface may already have saved a newer value. Read back the
+    // current setting after a save or failure, even if the first reply was late.
+    invalidateClientResource(key);
   }
 
   const open = () => onOpen?.("integrations/orca");
+  const retry = showError && (
+    <button type="button" className="btn btn-ghost" disabled={refreshing} onClick={() => route.refresh()}>
+      {t("common.retry")}
+    </button>
+  );
   const actions = <>
+    {retry}
     {enabled !== null && <>
-      <Switch on={enabled} onClick={() => void act(false)} disabled={pending} label={t("integrations.orca.toggle")} />
-      <button type="button" className="btn btn-ghost" disabled={pending} onClick={() => void act(true)}>
+      <Switch on={enabled} onClick={() => void act(false)} disabled={busy} label={t("integrations.orca.toggle")} />
+      <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void act(true)}>
         {t("integrations.orca.launch")}
       </button>
     </>}
@@ -76,9 +89,14 @@ export default function OrcaRoute({ apiBase, active, onOpen }: Props) {
       </button>
     )}
   </>;
-  const notice = message && <p role="status" className="integration-meta">{t(`integrations.orca.${message}`)}</p>;
+  const error = showError ? (
+    <p role="alert" className={onOpen ? "integration-meta" : undefined}>{t("integrations.orca.failed")}</p>
+  ) : null;
+  const notice = enabled !== null && message && <p role="status" className="integration-meta">{t(`integrations.orca.${message}`)}</p>;
   const detail = enabled === null ? null : t(enabled ? "integrations.orca.proxy" : "integrations.orca.direct");
 
+  if (!onOpen && showError) return <div className="mb-3">{error}{retry}</div>;
+  if (!onOpen && showSkeleton) return <p role="status">{t("integrations.state.unknown")}</p>;
   if (!onOpen) return enabled === null ? <p>{t("integrations.orca.body")}</p> : <>
     <p>{t("integrations.orca.scope")}</p>
     {enabled && <p>{t("integrations.orca.local")}</p>}
@@ -99,13 +117,14 @@ export default function OrcaRoute({ apiBase, active, onOpen }: Props) {
         </h4>
         <StatusPill
           surface="legacy"
-          tone={enabled ? "ok" : "muted"}
+          tone={showError ? "err" : enabled ? "ok" : "muted"}
           dataState={enabled === null ? undefined : enabled ? "current" : "absent"}
         >
-          {enabled === null ? t("integrations.orca.shared") : t(enabled ? "startup.enabled" : "startup.disabled")}
+          {showError ? t("integrations.state.unsafe") : showSkeleton ? t("integrations.state.unknown")
+            : enabled === null ? t("integrations.orca.shared") : t(enabled ? "startup.enabled" : "startup.disabled")}
         </StatusPill>
       </div>
-      <p className="integration-meta">{detail ?? t("integrations.orca.detail")}</p>
+      {error ?? <p className="integration-meta">{detail ?? t("integrations.orca.detail")}</p>}
       <div className="integration-card-actions">{actions}</div>
       {notice}
     </li>

@@ -289,6 +289,9 @@ Usage opens with **All apps**, **All devices**, and **30d** selected within
 the current access scope. You can narrow the app, device, or time range while the page is
 open; reopening it restores these defaults.
 
+On dashboards that load app counts, **Orca**, **GOAT** and **T3 Code** become
+selectable once the proxy confirms support. Older proxies may leave them disabled.
+
 With **All apps** selected, **Apps** appears after Models and Providers. It shows each app's
 share of total tokens, token count, estimated API list-price cost, request count, and measured
 request count for the selected devices and time range. Codex CLI, desktop, and IDE usage is
