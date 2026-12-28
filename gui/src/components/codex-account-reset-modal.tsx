@@ -45,7 +45,7 @@ function CreditDates({ credit, locale, t }: { credit: CodexResetCredit; locale: 
 }
 
 /**
- * Reset-credit dialog, shared by the current and the classic dashboard. When the proxy reports
+ * Reset-credit dialog for the dashboard. When the proxy reports
  * credit ids it offers a picker and hands the chosen credit to `onRedeemCredit`; without ids it
  * is the count-only spend, says that OpenAI picks the credit, and never names one. A chosen-credit
  * spend with an unknown outcome is held per `holdScope` and account: reopening the dialog shows

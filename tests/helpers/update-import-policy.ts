@@ -8,6 +8,7 @@ import { mergeStaticImports } from "./update-review-table";
 
 const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   "bin/ocx.mjs": [
+    'import { bunProbeFlags, probeOptions, statusProbeOptions } from "../src/update/bun-probe-policy.mjs";',
     // Pre-mutation mutex admission and session/argument verification.
     'import { acquireSyncGuard, inspectUpdateSyncMutex, staleUpdateMarkerHint } from "../src/update/sync-update-mutex.mjs";',
     'import { isOrchestratedUpdateArgv, parseOrchestratedUpdateArgs, parseOrchestratedChildArgs } from "../src/update/orchestrated-arguments.mjs";',
@@ -79,14 +80,16 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { probeSpawnSync } from \"./mutation-guard.mjs\";"
   ],
   "src/update/check-types.ts": [],
+  "src/update/bun-probe-policy.mjs": [
+    'import { lstatSync } from "node:fs";',
+    'import { dirname, isAbsolute, join, resolve } from "node:path";',
+    'import { fileURLToPath } from "node:url";',
+  ],
   "src/update/codex-cli-update-launch-policy.mjs": [],
   "src/update/config-preflight.ts": [
     // Read-only config descriptor inspection and passive raw diagnostics; warnings are discarded, no backup is written.
     'import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";',
     'import { configDiagnosticsFromRaw } from "../config/diagnostics";'
-  ],
-  "src/update/desktop-badge.ts": [
-    "import { defaultUpdateTag } from \"./index\";"
   ],
   "src/update/guarded-port-reclaim.ts": [
     "import { reclaimListenPort, type ReclaimListenPortOptions } from \"../server/port-reclaim\";"
@@ -212,7 +215,10 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { listListenPids, scanListenPids, type ListenPidScan } from \"../server/port-reclaim\";",
     "import { guardedReclaimListenPort as reclaimListenPort } from \"./guarded-port-reclaim\";",
     "import { guardedKillProxy, guardedRemovePid, guardedRemoveRuntimePort, guardedDropWindowsTcp, guardedPublishJob, type KillProxy } from \"./guarded-runtime-ops\";",
-    "import { isHealthzVersion, isOpencodexHealthz, probeHostname, proxyIdentityAt, type HealthzIdentity, } from \"../server/proxy-liveness\";",
+    // Bounded local identity and proof reads. None of these helpers controls a process.
+    "import { observeStartupEndpoint, proxyIdentityAt } from \"../server/proxy-liveness\";",
+    "import { RuntimeCapabilityCache } from \"../protocols/runtime-capabilities\";",
+    "import { discoverRuntimeCapabilities, RuntimeDiscoveryUnavailable } from \"../server/runtime-discovery\";",
     "import { isServiceInstalled, isServiceViable } from \"../service\";",
     "import { stopWindowsServiceForRestart, WINDOWS_SERVICE_STOP_ABORT } from \"./job-windows-restart\";",
     "import { createUpdateServiceHomePolicy, inspectUpdateServiceHome, type UpdateServiceHomeInspector } from \"./service-home-authority\";",
@@ -268,6 +274,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { type Channel, currentVersion, detectInstall, latestVersion, runUpdate, updateCommandStr, updateTag, } from \"./index\";"
   ],
   "src/update/npm-cache-preflight.mjs": [
+    'import { BUN_PROBE_CWD, bunProbeFlags, selfProbeUsesBun } from "./bun-probe-policy.mjs";',
     "import { lstatSync, readdirSync, realpathSync, statSync } from \"node:fs\";",
     "import { probeSpawnSync } from \"./mutation-guard.mjs\";",
     "import { homedir } from \"node:os\";",
@@ -372,6 +379,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { fileURLToPath } from \"node:url\";"
   ],
   "src/update/proxy-liveness-probe.mjs": [
+    'import { BUN_PROBE_CWD, bunProbeFlags, selfProbeUsesBun } from "./bun-probe-policy.mjs";',
     "import { probeSpawnSync } from \"./mutation-guard.mjs\";"
   ],
   "src/update/refresh-scheduler.ts": [
@@ -394,7 +402,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   "src/update/service-home-authority.ts": [
     "import { isDeepStrictEqual } from \"node:util\";",
     "import { createHash } from \"node:crypto\";",
-    "import { resolveCodexSqliteHome } from \"../codex/paths\";",
+    "import { resolveCodexSqliteHome, type CodexSqliteHomeDeps } from \"../codex/paths\";",
     "import { inspectNativeCodexOwnership, type OwnershipDeps } from \"../integrations/native/ownership-preflight\";",
     "import { compareServicePathToInstall, currentServiceHomes, inspectServiceStateEvidence, resolveServiceState, serviceStatePaths } from \"../service/state\";",
     "export { createUpdateServiceHomePolicy, updateServiceHomeRefusal } from \"./service-home-policy.mjs\";"
@@ -404,6 +412,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   ],
   // Pure version comparison and the parser of the probe's answer; the caller passes the spawn.
   "src/update/plain-downgrade-guard.mjs": [
+    'import { bunProbeFlags, probeOptions } from "./bun-probe-policy.mjs";',
     'import { compareReleaseVersions } from "../link/child-binary-cache-fill.mjs";'
   ],
   // Read-only: this Home's link store and Child observations, compared with the target version.
@@ -419,9 +428,10 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { isUpdateHomeProbe } from \"./service-home-policy.mjs\";"
   ],
   "src/update/service-home-probe.mjs": [
+    'import { bunProbeFlags, probeOptions } from "./bun-probe-policy.mjs";',
     "import { parseUpdateHomeProbe, UPDATE_PACKAGE_ONLY_PROTOCOL_VERSION } from \"./service-home-policy.mjs\";",
     "import { readFileSync, statSync } from \"node:fs\";",
-    "import { dirname, join } from \"node:path\";"
+    "import { dirname, isAbsolute, join } from \"node:path\";"
   ],
   "src/update/stop-contract.mjs": [],
   "src/update/stop-decision.mjs": [

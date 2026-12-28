@@ -1,11 +1,12 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { acquireSpendLedgerServerLifecycle } from "../../src/server/index/spend-ledger-lifecycle";
 import { SpendLedgerOwnerError } from "../../src/lib/spend-ledger-owner";
-import { observeOwnedTunnel, serverTracksChildren, spawnOwnedProcess } from "../../src/runtime/owned-processes";
+import { createChildShutdownHooks, observeOwnedTunnel, serverTracksChildren, spawnOwnedProcess } from "../../src/runtime/owned-processes";
 import { createLinkSupervisor } from "../../src/link/supervisor";
 import { startIdentityOf } from "../../src/lib/process-holder.mjs";
 import * as processHolder from "../../src/lib/process-holder.mjs";
@@ -325,4 +326,17 @@ test("an unreadable live child identity still kills the handle and suspends laun
     expect(child.signalCode !== null || child.exitCode !== 0).toBe(true);
     expect(() => spawnOwnedProcess("ssh", () => { throw new Error("launched"); })).toThrow("unconfirmed");
   } finally { unreadable.mockRestore(); lifecycle.release(); }
+});
+
+test("the exit hook signals only children that have not exited", () => {
+  const killed: number[] = [];
+  const hooks = createChildShutdownHooks(pid => { killed.push(pid); });
+  const child = (pid: number, exitCode: number | null = null, signalCode: NodeJS.Signals | null = null) =>
+    Object.assign(new EventEmitter(), { pid, exitCode, signalCode });
+  const reported = child(101);
+  // 102 and 103 have exited, but their "exit" listeners have not run yet.
+  for (const tracked of [reported, child(102, 0), child(103, null, "SIGKILL"), child(104)]) hooks.track(tracked);
+  reported.emit("exit");
+  hooks.killAll();
+  expect(killed).toEqual([104]);
 });

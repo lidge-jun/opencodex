@@ -5,6 +5,8 @@ import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { serviceApiTokenFingerprint } from "../lib/service-secrets";
 import { clearableDeadline } from "../lib/abort";
 import { packageVersion } from "../lib/package-version";
+import { linkAuthNegotiation } from "./link-auth-negotiation";
+import { LINK_OFFER, SUPPORTED_AUTH, UNSUPPORTED_REQUIRED, singleLinkHeader, verifiedLinkCapabilities } from "../link/relay-capabilities";
 import { linkPeerReportHeaders } from "../link/peer-report";
 import { buildPeerFeatures } from "../remote/features";
 import {
@@ -17,7 +19,7 @@ import { linkChildReportFeatures } from "../link/compatibility";
 import { childLinkTraffic, type LinkTrafficBook, type LinkTrafficFlow } from "../link/traffic";
 import { LINK_HOME_FEATURES_HEADER } from "../link/request-compression";
 import { recordLinkHomeFeatures } from "./link-home-features";
-import { applyLinkWebsocketAnswer, linkWebsocketAnswer, nextLinkPreflightSequence, type LinkWebsocketAnswer } from "./link-ws-advertisement";
+import { applyLinkWebsocketAnswer, linkWebsocketAnswer, nextLinkPreflightSequence } from "./link-ws-advertisement";
 
 export interface BoundLinkRelayTarget {
   tunnelPort: number;
@@ -27,9 +29,9 @@ export interface BoundLinkRelayTarget {
 }
 
 export class LinkRelayAuthenticationError extends Error {
-  constructor(readonly unrecognized = false) {
+  constructor(readonly unrecognized = false, readonly unsupportedRequired = false) {
     super(unrecognized ? "link relay authentication unavailable; upgrade the Home and Child or re-link"
-      : "link relay authentication failed");
+      : unsupportedRequired ? "unsupported required link capability" : "link relay authentication failed");
     this.name = "LinkRelayAuthenticationError";
   }
 }
@@ -257,43 +259,57 @@ export function relayChallenge(target: BoundLinkRelayTarget, origin: URL) {
     link: target.linkId!, nonce: challenge.nonce, proof: challenge.caller }).toString();
   // The challenge also carries this Child's version and features for the Home's link status.
   peerReport ??= linkPeerReportHeaders(packageVersion("0.0.0"), linkChildReportFeatures(buildPeerFeatures()));
-  return { challenge, probe, headers: peerReport, preflight };
+  return { challenge, probe, headers: { ...peerReport, [LINK_OFFER]: SUPPORTED_AUTH.join(",") }, preflight,
+    negotiate: linkAuthNegotiation.begin(target.linkId!, target.apiKeyId!) };
 }
 
 /**
- * Called only after the Home's relay proof verified. Keep its connection generation when its own
+ * Verify the v2 listener before reading extensions. Keep the connection generation when its own
  * proof binds it to this nonce and key; otherwise the connection is unknown, never the old value.
  * Its Responses WebSocket state is applied under the preflight ordering rule (link-ws-advertisement.ts)
  * and returned, so an upgrade decides from its own answer.
  */
 export function noteHomeConnection(
-  target: BoundLinkRelayTarget, nonce: string, headers: IncomingMessage["headers"], preflight: number,
-): { features: readonly string[] | null; websocket: LinkWebsocketAnswer } {
-  if (!target.linkId || !target.apiKeyId) return { features: null, websocket: "off" };
+  target: BoundLinkRelayTarget, request: ReturnType<typeof relayChallenge>, response: IncomingMessage,
+) {
+  const { linkId, apiKeyId: keyId } = target;
+  if (!linkId || !keyId) throw new LinkRelayAuthenticationError();
+  const { challenge: { nonce }, preflight, negotiate } = request;
+  const { headers, rawHeaders } = response;
+  if (response.statusCode !== 204
+    || !linkRelayProofMatches(singleLinkHeader(rawHeaders, "x-opencodex-link-proof"), request.challenge.expected)) {
+    throw new LinkRelayAuthenticationError(response.statusCode === 404);
+  }
   const fingerprint = serviceApiTokenFingerprint(target.admissionKey);
-  const websocket = linkWebsocketAnswer(headers, { fingerprint, keyId: target.apiKeyId, linkId: target.linkId, nonce });
-  applyLinkWebsocketAnswer(target.linkId, preflight, websocket);
-  // What this Home serves, as it named it on this verified answer (#3023). Recorded for the next
-  // request's decision and returned so this connection's own body can be chosen from it.
-  const named = headers[LINK_HOME_FEATURES_HEADER];
-  const features = recordLinkHomeFeatures(target.linkId, typeof named === "string" ? named : null);
-  const generation = headers[LINK_RELAY_CONNECTION_HEADER];
-  const proof = headers[LINK_RELAY_CONNECTION_PROOF_HEADER];
-  const expected = typeof generation === "string"
-    ? linkConnectionProof(fingerprint, target.apiKeyId, target.linkId, nonce, generation)
-    : null;
-  if (typeof generation === "string" && typeof proof === "string" && linkRelayProofMatches(proof, expected)) {
-    recordVerifiedHomeConnection(target.linkId, generation);
-  } else forgetVerifiedHomeConnection(target.linkId);
-  return { features, websocket };
+  const identity = { fingerprint, keyId, linkId, nonce };
+  const features = verifiedLinkCapabilities(identity, rawHeaders, buildPeerFeatures());
+  const generation = singleLinkHeader(rawHeaders, LINK_RELAY_CONNECTION_HEADER);
+  const proof = singleLinkHeader(rawHeaders, LINK_RELAY_CONNECTION_PROOF_HEADER);
+  const verified = generation && linkRelayProofMatches(proof, linkConnectionProof(fingerprint, keyId, linkId, nonce, generation))
+    ? generation : undefined;
+  const auth = negotiate(verified, features);
+  // A refusal still proves the independent connection metadata and orders
+  // advertisements. A delayed older answer must not replace either of them.
+  const websocket = linkWebsocketAnswer(headers, identity);
+  if (applyLinkWebsocketAnswer(linkId, preflight, websocket)) {
+    // A hint may pay the cost of preparing zstd, never select its bytes for the wire.
+    recordLinkHomeFeatures(linkId, singleLinkHeader(rawHeaders, LINK_HOME_FEATURES_HEADER));
+    if (verified) recordVerifiedHomeConnection(linkId, verified);
+    else forgetVerifiedHomeConnection(linkId);
+  }
+  if (features === UNSUPPORTED_REQUIRED || linkAuthNegotiation.refused(linkId, keyId)) {
+    throw new LinkRelayAuthenticationError(false, true);
+  }
+  return { features, websocket, auth };
 }
 
 /**
  * The outcome of the credential-free preflight alone: `ok` when the Home answered with a proof
  * only the holder of the link key can make, `unrecognized` for a peer without the route (404),
- * `auth_failed` for any other answer, and `unreachable` when nothing answered in time.
+ * a fixed reason for a signed unsupported requirement, `auth_failed` for other refusals,
+ * and `unreachable` when nothing answered in time.
  */
-export type LinkRelayPreflightResult = "ok" | "unreachable" | "auth_failed" | "unrecognized";
+export type LinkRelayPreflightResult = "ok" | "unreachable" | "auth_failed" | "unrecognized" | typeof UNSUPPORTED_REQUIRED;
 
 /**
  * Run only the preflight a relayed request starts with, on its own connection, and close it. It
@@ -316,13 +332,13 @@ export async function probeLinkRelayPreflight(
     const response = await requestOnConnection(request.probe, {
       method: "GET", signal: deadline.signal, headers: { ...request.headers, [LINK_RELAY_PROBE_HEADER]: "1" },
     }, agent);
-    const proof = response.headers["x-opencodex-link-proof"];
-    if (response.statusCode === 204 && typeof proof === "string" && linkRelayProofMatches(proof, request.challenge.expected)) {
-      noteHomeConnection(target, request.challenge.nonce, response.headers, request.preflight);
-      return "ok";
+    noteHomeConnection(target, request, response);
+    return "ok";
+  } catch (error) {
+    if (error instanceof LinkRelayAuthenticationError) {
+      if (error.unsupportedRequired) return UNSUPPORTED_REQUIRED;
+      return error.unrecognized ? "unrecognized" : "auth_failed";
     }
-    return response.statusCode === 404 ? "unrecognized" : "auth_failed";
-  } catch {
     return "unreachable";
   } finally {
     deadline.clear();
@@ -361,7 +377,8 @@ export async function fetchBoundLinkRelay(
   if (!target.linkId || !target.apiKeyId) throw new LinkRelayAuthenticationError();
   const url = new URL(destination);
   if (url.origin !== `http://127.0.0.1:${target.tunnelPort}`) throw new LinkRelayAuthenticationError();
-  const { challenge, probe, headers: preflightHeaders, preflight } = relayChallenge(target, url);
+  const request = relayChallenge(target, url);
+  const { challenge, probe, headers: preflightHeaders } = request;
   const agent = new SingleConnectionAgent({ keepAlive: true, maxSockets: 1, maxFreeSockets: 1 });
   const deadline = clearableDeadline(authTimeoutMs, init.signal ?? undefined);
   let dataRequestStarted = false;
@@ -369,11 +386,7 @@ export async function fetchBoundLinkRelay(
   try {
     const response = await requestOnConnection(probe, { method: "GET", signal: deadline.signal, headers: preflightHeaders }, agent);
     const socket = agent.socket;
-    const proof = response.headers["x-opencodex-link-proof"];
-    if (response.statusCode !== 204 || typeof proof !== "string" || !linkRelayProofMatches(proof, challenge.expected)) {
-      throw new LinkRelayAuthenticationError(response.statusCode === 404);
-    }
-    const homeFeatures = noteHomeConnection(target, challenge.nonce, response.headers, preflight).features;
+    const homeFeatures = noteHomeConnection(target, request, response).features;
     // Drain the credential-free response before the Agent can reuse its socket.
     for await (const chunk of response) {
       if (chunk.length) throw new LinkRelayAuthenticationError();
@@ -390,6 +403,8 @@ export async function fetchBoundLinkRelay(
       body = chosen.body;
       for (const [name, value] of Object.entries(chosen.headers)) headers.set(name, value);
     }
+    // Draining the response yielded to other preflights on this link.
+    if (linkAuthNegotiation.refused(target.linkId, target.apiKeyId)) throw new LinkRelayAuthenticationError(false, true);
     dataRequestStarted = true;
     options.onDataRequestStarted?.();
     flow = target.linkId ? untilBothSettled((options.traffic ?? childLinkTraffic).begin(target.linkId)) : undefined;

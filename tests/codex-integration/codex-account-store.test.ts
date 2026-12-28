@@ -261,7 +261,7 @@ describe("codex-account-store CRUD", () => {
       refreshToken: "new-refresh",
       expiresAt: Date.now() + 3600_000,
       chatgptAccountId: "new-account",
-    });
+    }, { explicitLogin: true });
 
     const backups = readdirSync(TEST_DIR).filter(name => name.startsWith("codex-accounts.json.invalid-"));
     expect(backups).toHaveLength(1);

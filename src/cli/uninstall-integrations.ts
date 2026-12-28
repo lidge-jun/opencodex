@@ -41,7 +41,8 @@ export async function cleanupOwnedIntegrationsBeforeUninstall(
   deps: UninstallIntegrationCleanupDeps = defaults,
 ): Promise<UninstallIntegrationCleanupResult> {
   const store = deps.createStore();
-  // A change that died before it recorded its ownership left a block the records below do not name.
+  // A change that died before it recorded its ownership left a block the records below do not name. That includes one of a
+  // client only a newer version knows: deleting its pending file would delete the only trace of what it wrote.
   const [unsettled] = await recoverInterruptedIntegrations({
     config: deps.loadConfig, store, ...(deps.env ? { env: deps.env } : {}), ...(deps.home ? { home: deps.home } : {}),
   });

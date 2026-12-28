@@ -103,7 +103,7 @@ describe("desktop exit ownership", () => {
     const updater = code(UPDATER);
     const install = updater.slice(updater.indexOf("pub async fn install("));
     const body = install.slice(0, install.indexOf("\n}"));
-    const downloaded = body.indexOf(".download(");
+    const downloaded = body.indexOf("updater_channel::download(app, &update)");
     const prepared = body.indexOf("crate::exit::prepare_restart(app).await");
     const installed = body.indexOf("update.install(package)");
     expect(downloaded).toBeGreaterThan(-1);
@@ -111,6 +111,12 @@ describe("desktop exit ownership", () => {
     expect(installed).toBeGreaterThan(prepared);
     // The combined call is the shape that cannot drain first.
     expect(body).not.toContain("download_and_install");
+    // The helper is the plugin's verified download and nothing that replaces files.
+    const channel = code(repoPath(`${SRC}/updater_channel.rs`));
+    const download = channel.slice(channel.indexOf("pub async fn download("));
+    const helper = download.slice(0, download.indexOf("\n}"));
+    expect(helper).toContain(".download(");
+    expect(helper).not.toContain("install");
     // A drain that did not complete refuses the install rather than proceeding.
     expect(body.slice(prepared, installed)).toContain("if readiness != RestartReadiness::Ready {");
     expect(body.slice(prepared, installed)).toContain("return Err(");

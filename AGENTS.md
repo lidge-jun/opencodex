@@ -267,7 +267,7 @@ pull request:
 2. Delete the old code, its tests, its locale keys and its feature flag.
 3. Pass `bun run check:arch`.
 
-Test-only callers do not count as use, and neither does `gui/classic/`. `check:arch` walks the
+Test-only callers do not count as use. `check:arch` walks the
 imports, type imports included, from `scripts/arch/entrypoints.json` and fails on any module,
 stylesheet or JSON file under `src/` or `gui/src/` that no production entrypoint reaches. Add an
 entrypoint only for a file that something outside the import graph really starts, and name what
@@ -451,7 +451,7 @@ than nudged.
   order. A pass is reported as flaky in the job summary. Fix a flaky test instead of relying on the repeat.
   A crash or a timeout is never repeated.
 - A manual `lane=all` dispatch is a **batch check on `dev`**, never a per-PR gate.
-  One run is 34 jobs (12 Windows, 9 macOS, 13 Linux) and several runner-hours, and the
+  One run is 35 jobs (12 Windows, 9 macOS, 14 Linux) and several runner-hours, and the
   account has only five macOS slots (a macOS job can queue), so per-PR dispatches starve
   every other check. On 2026-10-27, parallel agent lanes dispatched 48 of them in twelve hours (about 13,000
   runner-minutes). The queue passed 200 runs, and ordinary PR checks waited hours to start.

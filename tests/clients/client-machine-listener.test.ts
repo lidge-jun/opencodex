@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "bun";
+import { STATE_MANIFEST_SCHEMA } from "../../src/state/manifest";
+import { runtimeHealth } from "../../src/server/runtime-capabilities";
 import { startMachineListener } from "../../src/client/machine-listener";
 import { writeHubCredential } from "../../src/client/hub-session";
 import { handleMachineApi } from "../../src/client/machine-api";
@@ -84,6 +86,29 @@ async function guiHeaders(server: Server<unknown>, mutation = false): Promise<He
 }
 
 describe("client machine listener", () => {
+  test("health identifies the engine and keeps a boot ID only for the lifetime of one listener", async () => {
+    const start = () => {
+      const server = startMachineListener(0, { state: connection(), managementAuthState: authState() });
+      servers.push(server);
+      return server;
+    };
+    const health = async (server: Server<unknown>) => {
+      const response = await fetch(new URL("/healthz", server.url));
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body).toMatchObject({
+        service: "opencodex", role: "client", engine: "ts", stateSchema: STATE_MANIFEST_SCHEMA,
+        buildSha: runtimeHealth.buildSha, pid: process.pid, port: server.port,
+      });
+      expect(body.bootId).toMatch(/^[0-9a-f-]{36}$/);
+      return body.bootId;
+    };
+    const first = start();
+    const bootId = await health(first);
+    expect(await health(first)).toBe(bootId);
+    expect(await health(start())).not.toBe(bootId);
+  });
+
   test("refuses dashboard workspace reads and prompts before any Hub call", async () => {
     let upstreamCalls = 0;
     const server = startMachineListener(0, {

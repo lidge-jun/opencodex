@@ -101,6 +101,14 @@ describe("antigravity connector", () => {
     expect(doc.models).toEqual({ defaultModelId: "mine", list: [{ modelId: "mine" }] });
   });
 
+  test("a connection to an earlier target is modified, also where the app cannot be found", () => {
+    mkdirSync(join(ctx.home, ".antigravity"));
+    writeFileSync(settings(), USER_SETTINGS);
+    expect(GATEWAY_CLIENTS.antigravity.connect(ctx, target).ok).toBe(true);
+    const moved = { ...target, url: "http://127.0.0.1:10200" };
+    expect(gatewayClientsStatus(ctx, moved).find(row => row.id === "antigravity")).toMatchObject({ safetyState: "drifted", unifiedState: "modified" });
+  });
+
   test("an edit made while connected survives a reconnect and the later disconnect", () => {
     mkdirSync(join(ctx.home, ".antigravity"));
     writeFileSync(settings(), USER_SETTINGS);
@@ -154,6 +162,77 @@ describe("antigravity connector", () => {
     });
   });
 
+  test("unreadable or non-regular settings evidence projects unavailable", () => {
+    mkdirSync(join(ctx.home, ".gemini", "config"), { recursive: true });
+    mkdirSync(modernSettings());
+    const status = gatewayClientsStatus(ctx, target).find(row => row.id === "antigravity");
+    expect(status).toMatchObject({ unifiedState: "unavailable" });
+  });
+
+  test("a pending settings stash projects recovering", () => {
+    mkdirSync(join(ctx.home, ".antigravity"));
+    writeFileSync(settings(), USER_SETTINGS);
+    const a = GATEWAY_CLIENTS.antigravity;
+    expect(a.connect(ctx, target).ok).toBe(true);
+    const record = join(ctx.stateDir, "gateway-clients", "antigravity.json");
+    const stash = JSON.parse(read(record)) as { files: Array<Record<string, unknown>> };
+    stash.files[0]!.pending = { written: { gateway: null, defaultModelId: null }, writtenSha256: "a".repeat(64) };
+    writeFileSync(record, JSON.stringify(stash));
+    writeFileSync(modernSettings(), "{broken");
+    expect(gatewayClientsStatus(ctx, target).find(row => row.id === "antigravity")).toMatchObject({ unifiedState: "recovering", pending: true });
+  });
+
+  test("valid pending evidence wins over a malformed sibling stash", () => {
+    mkdirSync(join(ctx.home, ".gemini", "config"), { recursive: true });
+    mkdirSync(join(ctx.home, ".antigravity"));
+    writeFileSync(modernSettings(), USER_SETTINGS);
+    writeFileSync(settings(), USER_SETTINGS);
+    expect(GATEWAY_CLIENTS.antigravity.connect(ctx, target).ok).toBe(true);
+    const record = join(ctx.stateDir, "gateway-clients", "antigravity.json");
+    const stash = JSON.parse(read(record)) as { files: Array<Record<string, unknown>> };
+    stash.files[0]!.pending = { written: { gateway: null, defaultModelId: null }, writtenSha256: "a".repeat(64) };
+    stash.files[1]!.originalBytes = "not-base64@@";
+    writeFileSync(record, JSON.stringify(stash));
+    expect(gatewayClientsStatus(ctx, target).find(row => row.id === "antigravity")).toMatchObject({ unifiedState: "recovering", pending: true });
+  });
+
+  test("an invalid restore record projects unavailable", () => {
+    mkdirSync(join(ctx.home, ".antigravity"));
+    writeFileSync(settings(), USER_SETTINGS);
+    expect(GATEWAY_CLIENTS.antigravity.connect(ctx, target).ok).toBe(true);
+    writeFileSync(join(ctx.stateDir, "gateway-clients", "antigravity.json"), JSON.stringify({ version: 1, files: "bad" }));
+    expect(gatewayClientsStatus(ctx, target).find(row => row.id === "antigravity")).toMatchObject({ unifiedState: "unavailable" });
+  });
+
+  test("malformed Antigravity original bytes are unavailable evidence", () => {
+    mkdirSync(join(ctx.home, ".antigravity"));
+    writeFileSync(settings(), USER_SETTINGS);
+    expect(GATEWAY_CLIENTS.antigravity.connect(ctx, target).ok).toBe(true);
+    const record = join(ctx.stateDir, "gateway-clients", "antigravity.json");
+    const stash = JSON.parse(read(record)) as { files: Array<Record<string, unknown>> };
+    stash.files[0]!.originalBytes = "not-base64@@";
+    writeFileSync(record, JSON.stringify(stash));
+    expect(GATEWAY_CLIENTS.antigravity.status(ctx, target)).toMatchObject({ unavailableEvidence: true });
+    expect(gatewayClientsStatus(ctx, target).find(row => row.id === "antigravity")).toMatchObject({ unifiedState: "unavailable" });
+  });
+
+  test("an incomplete Antigravity prior value is unavailable evidence", () => {
+    mkdirSync(join(ctx.home, ".antigravity"));
+    writeFileSync(settings(), USER_SETTINGS);
+    expect(GATEWAY_CLIENTS.antigravity.connect(ctx, target).ok).toBe(true);
+    const record = join(ctx.stateDir, "gateway-clients", "antigravity.json");
+    const stash = JSON.parse(read(record)) as { files: Array<Record<string, unknown>> };
+    stash.files[0]!.prior = { gateway: { present: true }, defaultModelId: { present: false }, list: { present: false }, modelsPresent: false };
+    writeFileSync(record, JSON.stringify(stash));
+    expect(GATEWAY_CLIENTS.antigravity.status(ctx, target)).toMatchObject({ unavailableEvidence: true });
+  });
+
+  test("malformed agy markers are unavailable evidence", () => {
+    mkdirSync(ctx.home, { recursive: true });
+    writeFileSync(join(ctx.home, ".bashrc"), "# >>> opencodex agy >>>\n");
+    expect(GATEWAY_CLIENTS.agy.status(ctx, target)).toMatchObject({ unavailableEvidence: true });
+  });
+
   test.each([undefined, "modern-model"])("status prefers the modern default model when it is %s", modernModel => {
     mkdirSync(join(ctx.home, ".gemini", "config"), { recursive: true });
     mkdirSync(join(ctx.home, ".antigravity"));
@@ -194,6 +273,36 @@ describe("antigravity connector", () => {
 });
 
 describe("agy connector", () => {
+  test("malformed agy original bytes are unavailable evidence", () => {
+    const agy = GATEWAY_CLIENTS.agy;
+    writeFileSync(join(ctx.home, ".bashrc"), "echo hi\n");
+    expect(agy.connect(ctx, target).ok).toBe(true);
+    const record = join(ctx.stateDir, "gateway-clients", "agy.json");
+    const stash = JSON.parse(read(record)) as { files: Array<Record<string, unknown>> };
+    stash.files[0]!.originalBytes = "not-base64@@";
+    writeFileSync(record, JSON.stringify(stash));
+    expect(agy.status(ctx, target)).toMatchObject({ unavailableEvidence: true });
+    expect(gatewayClientsStatus(ctx, target).find(row => row.id === "agy")).toMatchObject({ unifiedState: "unavailable" });
+  });
+
+  test("valid agy pending evidence wins over a malformed sibling stash", () => {
+    const agy = GATEWAY_CLIENTS.agy;
+    writeFileSync(join(ctx.home, ".bashrc"), "echo bash\n");
+    writeFileSync(join(ctx.home, ".zshrc"), "echo zsh\n");
+    expect(agy.connect(ctx, target).ok).toBe(true);
+    const record = join(ctx.stateDir, "gateway-clients", "agy.json");
+    const stash = JSON.parse(read(record)) as { files: Array<Record<string, unknown>> };
+    stash.files[0]!.pendingSha256 = "a".repeat(64);
+    stash.files[1]!.originalBytes = "not-base64@@";
+    writeFileSync(record, JSON.stringify(stash));
+    expect(gatewayClientsStatus(ctx, target).find(row => row.id === "agy")).toMatchObject({ unifiedState: "recovering", pending: true });
+  });
+
+  test("a nonexistent agy override does not count as installed", () => {
+    ctx.env.OPENCODEX_AGY_BIN = join(ctx.home, "missing", "agy");
+    expect(gatewayClientsStatus(ctx, target).find(row => row.id === "agy")).toMatchObject({ unifiedState: "unavailable" });
+  });
+
   test("zsh profile created when none exists, then removed with its file on disconnect", () => {
     const agy = GATEWAY_CLIENTS.agy;
     expect(agy.connect(ctx, target).ok).toBe(true);

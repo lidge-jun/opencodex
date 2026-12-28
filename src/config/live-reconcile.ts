@@ -827,6 +827,8 @@ export function saveConfigPreservingClaudeCode(
             ...RESERVE_CAPABILITY_KEYS,
             // The CLI can enable recovery while the server still has no recovery section.
             "compactionRecovery",
+            // A later build may have added an engine preference since startup.
+            "engine",
             // A cooperating worker can reserve the first idle window after server startup.
             "codexQuotaActivationHolds",
             // The CLI can opt in to Antigravity task delegation while the server still has no agyDelegation section.

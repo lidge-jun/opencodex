@@ -48,6 +48,7 @@ opencodex 是一个本地网关，连接你的 AI 编程工具与模型。它可
 | T3 Code | — | JSON | 是 | Anthropic Messages | test-covered ([测试](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/t3code-client.test.ts)) | — | 仅限本地监听。通过配置文件旁的锁文件协调写入。应用前先运行针对该客户端的检查，可能拒绝。 |
 | GitHub Copilot Desktop App | — | JSON | 是 | Responses | test-covered ([测试](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/desktop-copilot-client.test.ts)) | — | 仅限本地监听。通过配置文件旁的锁文件协调写入。应用前先运行针对该客户端的检查，可能拒绝。 [指南](/zh-cn/guides/github-copilot-app/) |
 | GitHub Copilot CLI | — | JSON | 是 | OpenAI 兼容（端点由客户端选择） | test-covered ([测试](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/copilot-cli-client.test.ts)) | — | 仅限本地监听。通过配置文件旁的锁文件协调写入。应用前先运行针对该客户端的检查，可能拒绝。 |
+| Gemini CLI | — | DOTENV | 是 | Gemini-compatible (GenAI) | test-covered ([测试](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/gemini-cli-client.test.ts)) | — | 仅限本地监听。通过配置文件旁的锁文件协调写入。 |
 
 ## 网关客户端
 

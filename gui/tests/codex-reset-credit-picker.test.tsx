@@ -484,7 +484,7 @@ test("a sign-in that cannot spend sees why before confirming, and nothing is pos
   expect(posts).toEqual([]);
 });
 
-/** Shared-modal checks. The current and the classic pool render this same component with the same props. */
+/** Shared-modal checks for the modern account pool. */
 const enT = (async () => (await import("../src/i18n/shared")))();
 async function renderModal(props: Partial<Parameters<typeof CodexAccountResetModal>[0]>) {
   const { createRoot } = await import("react-dom/client");
@@ -526,14 +526,12 @@ test("a chosen credit that disappears blocks the spend instead of falling back t
   expect(requests).toEqual([]);
 });
 
-test("current and classic account pools use the shared target-bound reset dialog", async () => {
-  for (const path of ["../src/components/CodexAccountPool.tsx", "../classic/src/components/CodexAccountPool.tsx"]) {
-    const src = await Bun.file(new URL(path, import.meta.url)).text();
-    expect(src).toContain("useRenderTargetCapture(apiBase, targetKey)");
-    expect(src).toContain("useCodexResetCreditPopup(apiBase, renderCapture, targetKey, load, showActionFeedback)");
-    expect(src).toContain("onOpenReset={openResetPopup}");
-    expect(src).toContain("{resetDialog}");
-  }
+test("the account pool uses the shared target-bound reset dialog", async () => {
+  const src = await Bun.file(new URL("../src/components/CodexAccountPool.tsx", import.meta.url)).text();
+  expect(src).toContain("useRenderTargetCapture(apiBase, targetKey)");
+  expect(src).toContain("useCodexResetCreditPopup(apiBase, renderCapture, targetKey, load, showActionFeedback)");
+  expect(src).toContain("onOpenReset={openResetPopup}");
+  expect(src).toContain("{resetDialog}");
 });
 
 function setTarget(origin: string, transport: "direct" | "relay", expectedTarget = true) {

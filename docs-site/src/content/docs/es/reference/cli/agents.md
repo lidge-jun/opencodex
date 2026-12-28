@@ -793,7 +793,7 @@ Cambiar un alias durante Aplicar o una actualización puede causar un conflicto 
 reintenta con el catálogo actual. Los alias eliminados o renombrados migran en la siguiente actualización
 correcta, que sigue rechazando ediciones ajenas. Consulta [la guía de integraciones](/es/guides/integrations/#opt-in-alias-model-names).
 
-### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid>`
+### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
 
 Imprima una configuración de cliente conectada al proxy en ejecución. El comando serializa el bloque del proveedor `opencodex` (URL base, lista de modelos y el marcador de posición de referencia de credenciales o loopback del cliente) en el formato nativo del cliente seleccionado.
 
@@ -804,7 +804,7 @@ Las exportaciones de OpenCode y Kilo preservan los límites efectivos del modelo
 
 | Bandera | Medidas adoptadas |
 | --- | --- |
-| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid>` | Requerido. Selecciona el dialecto de configuración del cliente. |
+| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` | Requerido. Selecciona el dialecto de configuración del cliente. |
 | `--json` | Imprima el documento generado como JSON en stdout para scripts. Esto es JSON incluso cuando el formato nativo del cliente seleccionado es YAML, TOML o JSON5. |
 | `--out <path>` | Escriba el formato de configuración nativo del cliente en `<path>`. Se niega a reemplazar un archivo existente. |
 | `--force` | Permite que `--out` reemplace un archivo existente. |
@@ -837,6 +837,9 @@ Sin `--json`, la configuración generada conduce, luego la ruta de destino canó
 | `kilo` | primero existente `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json`, o `config.json` bajo `~/.config/kilo` (`XDG_CONFIG_HOME` reubica ese directorio); utiliza `kilo.jsonc` cuando no existe ninguno | `kilo.jsonc` | `OPENCODEX_KILO_API_KEY` |
 | `commandcode` | `~/.commandcode/providers.json` (en Windows con el inicio predeterminado: usar `HOME ?? USERPROFILE` solo si no está en blanco y Windows-absoluto, de lo contrario `homedir()`; se conserva una vivienda suministrada por separado; adjuntar `.commandcode\providers.json`) | `providers.json` | solo loopback; `apiKey: false`; no hay variable de entorno |
 | `droid` | `~/.factory/settings.json` ( `%USERPROFILE%\.factory\settings.json` en Windows) | `factory-settings.json` | loopback solamente; no hay variable de entorno |
+| `gemini-cli` | dos líneas para `~/.gemini/.env` (`GEMINI_CLI_HOME` cambia la ubicación); también requiere `security.auth.selectedType: gemini-api-key` en `settings.json` | `gemini-cli.env` | ninguna — marcador de loopback |
+
+La exportación de Gemini CLI no incluye lista de modelos e indica 0 modelos. Elige el modelo al iniciarlo con `gemini -m <provider>/<model>`. Si `~/.gemini/.env` ya tiene una `GEMINI_API_KEY`, consérvala y añade solo la otra línea. Si ese archivo no existe y `~/.env` contiene variables, copia al archivo nuevo las que Gemini CLI necesita, porque solo lee el primero que encuentra. Consulta la [sección de Gemini CLI en inglés](/guides/integrations/#gemini-cli).
 
 La exportación DSH administrada requiere DSH 0.1.0-rc.6 o más reciente y solo posee `llm-pi-ai.providers.opencodex`. DSH recarga ese proveedor; el modelo predeterminado del usuario y `deepseek-official` permanecen intactos. Esta exportación es solo loopback y no tiene credenciales reales. La importación de DSH 0.1.7 y más reciente `settings.yaml` una vez en el primer perfil que arranca y luego lo cambia el nombre, por lo que la integración del panel escribe el mismo proveedor en la fila `llm-pi-ai` del perfil de escritorio `$DSH_HOME/profiles/desktop/cordis.patch.yml` una vez que existe ese perfil.
 

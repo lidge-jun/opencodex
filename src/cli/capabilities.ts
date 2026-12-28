@@ -18,6 +18,7 @@ import { LAB_CAPABILITIES } from "./capabilities-lab";
 import { ROUTE_TO_CAPABILITIES } from "./capabilities-route-to";
 import { QUOTA_BUDGET_CAPABILITIES } from "./capabilities-quota-budget";
 import { CONNECTION_CAPABILITIES } from "./capabilities-connections";
+import { CLIENT_CAPABILITIES } from "./capabilities-client";
 
 export const CAPABILITIES: readonly Capability[] = [
   ...BASE_CAPABILITIES,
@@ -33,6 +34,7 @@ export const CAPABILITIES: readonly Capability[] = [
   ...ROUTE_TO_CAPABILITIES,
   ...QUOTA_BUDGET_CAPABILITIES,
   ...CONNECTION_CAPABILITIES,
+  ...CLIENT_CAPABILITIES,
 ];
 
 export { HEAD_CAPABILITIES } from "./capabilities-base";

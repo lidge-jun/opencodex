@@ -22,7 +22,7 @@ export function hermesRefreshRefusal(input: {
   }
   if (before !== null && fingerprint(before) !== record.fileFingerprint) {
     return { ok: false, reason: "conflict", state: "conflict", clientId,
-      message: `${configPath} changed after the last Apply; review and Apply the pending catalog change in Connect → Hermes before automatic refresh resumes` };
+      message: `${configPath} changed after the last Apply; review and Apply the pending catalog change in Route → Hermes before automatic refresh resumes` };
   }
   return null;
 }

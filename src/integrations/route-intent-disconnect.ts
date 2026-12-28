@@ -60,7 +60,7 @@ export async function readConnectedFileRouteIntentForCleanup(connection: OcxClie
       // Older Homes and --no-sync may never invoke the controller. Only disk absence,
       // not selectedClients alone, proves those file clients have nothing to drain.
       const unproved = connection.selectedClients.some(id => id !== "codex" && id !== "claude" && !standalone(id)
-        && (!isIntegrationClientId(id) || readIntegrationState({ clientId: id, config, port: config.port, models: [], store }).state !== "absent"));
+        && (!isIntegrationClientId(id) || readIntegrationState({ clientId: id, config, port: config.port, models: [], store }).safetyState !== "absent"));
       const droidUnproved = connection.selectedClients.includes("droid") && !standalone("droid") && !await droidRoutingAbsent(config.port);
       if (homeReceiptPresent || owned || unproved || droidUnproved) {
         throw new Error("Route intent cleanup receipt is missing; preserve the connection and repair its route ownership evidence before retrying cleanup");

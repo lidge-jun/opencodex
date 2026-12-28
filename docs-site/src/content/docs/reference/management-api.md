@@ -155,8 +155,19 @@ nonnegative integer account ID returned by the profile list; it is not a browser
 | `GET /api/client-integrations/aside/profiles/{profileId}/journal` | List one profile's history, including matching legacy operations | 400 invalid ID; 404 unknown profile |
 | `DELETE /api/client-integrations/aside/profiles/journal?opId=...` | Retire an older operation, resolving its profile from history | 400 missing ID; 404 missing operation; 409 newest operation for its profile |
 | `DELETE /api/client-integrations/aside/profiles/{profileId}/journal?opId=...` | Retire an older operation belonging to the selected profile | Same deletion errors; an operation cannot target a different profile |
+| `POST /api/client-integrations/aside/profiles/{profileId}/recover` | Settle the profile's interrupted change; body `{}`. The saved preference is not changed | 400 nonempty body; 404 unknown profile; 409 busy or a change that cannot be settled |
 | `POST /api/client-integrations/aside/profiles/{profileId}/restore` | Undo an operation using `{ "opId": "..." }`; optional `confirmDrift: true` permits replacing later edits | 404 missing operation/profile; 409 busy, mismatch, or required drift confirmation; 410 expired snapshot; 500 save/write failure |
 | `POST /api/client-integrations/aside/sync` | Refresh enabled profiles through the server's mutation owner; body `{}` | 400 nonempty body/profile selector; 409 busy; 207 per-profile refusals |
+
+## Settling an interrupted change
+
+These routes write. They take the same locks as every other change, and finish or undo one that was interrupted: they can
+update the ownership record and the history, remove the pending record and, for Cline, put both of its files back. They start
+no other change. The Aside route is listed under [Aside profile controls](#aside-profile-controls).
+
+| Route | Purpose | Notable responses |
+| --- | --- | --- |
+| `POST /api/client-integrations/recover` | Settle one client's interrupted change; body `{ "clientId": "..." }`. `resume` names an operation that never took effect and still needs a confirmation | 400 invalid client; 400 `invalid_aside_profile_path`; 409 busy or a change that cannot be settled |
 
 ## Previewing an integration change
 
@@ -991,6 +1002,71 @@ setting interacts with `claudeCode.enabled` across upgrades and downgrades.
 When an asynchronous native-profile update waits for another local process to release the
 credential-publication lock, `/healthz` can still answer. The update keeps its existing 10-second
 lock-acquisition deadline and starts writing only after it owns the lock.
+
+### Proxy engine and capabilities
+
+Run `ocx resolve --json` to see the running proxy's `liveness.engine` when available.
+The public `GET /healthz` response also includes `stateSchema`, a per-start `bootId` and
+`buildSha` (null for an unpackaged build). Engine names are for display.
+
+Use authenticated `GET /api/system/capabilities` for feature checks. Schema 1 includes
+`component`, `version`, `engine`, `buildSha`, `protocol`, readable format ranges in
+`stateRead`, feature lists in `required` and `optional`, and native interface versions in `abi`.
+Ignore unfamiliar optional features. If a required feature is unknown, update the client
+before starting a turn. Older servers without this endpoint support only baseline behavior.
+Discard cached results whenever the process, boot ID or build changes.
+
+A management request can carry `X-OpenCodex-Expected-Build` with `<version>+<buildSha>` from that
+response, leaving the part after `+` empty when `buildSha` is null. If another build is running by
+the time the request arrives, it answers 412 with `code: "server_build_changed"` and changes nothing.
+One request ignores the header. `DELETE /api/hub-relay/credential`, with which a connected
+machine gives up its own relay credential, works on every build.
+The header is optional. A server that supports it lists `expected-build/1` in `optional`.
+
+### Proxy engine selection
+
+Open **Proxy → Overview** in the Modern dashboard or run `ocx status` to compare
+the requested engine with the one this build runs. The optional `engine` string
+in `config.json` applies to the entire proxy. This release runs TypeScript (`ts`).
+If you open a home configured for `rust` or a newer engine, the proxy starts on
+TypeScript and keeps the saved name across unrelated edits. Provider routing stays unchanged.
+
+`ocx status --json`, authenticated `GET /api/system/capabilities` and
+`GET /api/system/health` report the selection. For example, a Rust request returns
+
+```json
+{
+  "engineSelection": {
+    "requested": "rust",
+    "engine": "ts",
+    "blockers": [
+      {
+        "kind": "version",
+        "id": "rust-engine",
+        "message": "Rust is unavailable in this version. The proxy uses TypeScript."
+      }
+    ]
+  }
+}
+```
+
+An unfamiliar name produces `unknown-engine`. If the home cannot be locked,
+`home-lock-unsupported` also blocks engine changes. An unreadable or newer
+configuration can produce `engineSelectionUnavailable: true`. The HTTP diagnostics
+shorten names longer than 4,096 UTF-16 code units and set `requestedTruncated: true`.
+The file retains the full name.
+
+To explicitly choose TypeScript, run `ocx config set engine ts` or send
+`PUT /api/settings` with only `{"engine":"ts"}`. To return to the default,
+run `ocx config unset engine`. A blocked change leaves the file untouched.
+The API returns HTTP 409, and the CLI exits with a nonzero status. Use
+`--json` to read `code: "engine_blocked"` and `engineSelection.blockers`.
+
+To restore a backup, use `ocx config import <path> --yes`. A saved engine name
+such as `rust` is restored even when this build cannot run it. The proxy keeps
+using TypeScript. Add `--json` to see the restored preference and its blockers
+in `engineSelection`. An import without an engine keeps the existing preference.
+An active home-lock restriction still blocks replacing the preference.
 
 ### Home identity and the served-by header
 

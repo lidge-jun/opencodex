@@ -61,6 +61,7 @@ export function clearRetiredSessionsForTests(): void {
 }
 
 export type AgyMidTurnFailureKind =
+  | "overloaded"
   | "transient_transport_drop"
   | "quota_exhausted"
   | "corrupted_thinking_signature";
@@ -457,6 +458,9 @@ export function classifyAgyPromptError(
     };
   }
 
+  if (/\b503 (?:service unavailable|server overloaded)\b/i.test(message)) {
+    return { kind: "overloaded", restartProcess: true, retireSession: false };
+  }
   if (isTransientTransportDrop(lower, true)) {
     return { kind: "transient_transport_drop", restartProcess: true, retireSession: false };
   }

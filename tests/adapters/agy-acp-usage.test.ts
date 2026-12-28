@@ -66,6 +66,13 @@ describe("probe", () => {
     expect(existsSync(calls[0]!.cwd)).toBe(false);
   });
 
+  test("explicit default file storage reaches the CLI quota probe", async () => {
+    const { deps, calls } = stub(() => ({ stdout: reply }));
+    const hostEnv = { OPENCODEX_AGY_DEFAULT_FILE_STORAGE: "1" };
+    expect((await probe("default", { ...deps, hostEnv })).status).toBe("ok");
+    expect(calls[0]!.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("true");
+  });
+
   test("a leftover default token file never forces file storage, which would hide a keychain login", async () => {
     mkdirSync(join(dir, ".gemini", "antigravity-cli"), { recursive: true });
     writeFileSync(join(dir, ".gemini", "antigravity-cli", "antigravity-oauth-token"), "fixture");

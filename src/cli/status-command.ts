@@ -1,3 +1,4 @@
+import { terminalSafeText } from "../lib/terminal-safe-text";
 import { join } from "node:path";
 import { findGuiDist } from "../server/gui-static";
 import { inspectGuiBundleFreshness, staleGuiBundleLines } from "../server/gui-freshness";
@@ -39,6 +40,14 @@ export async function runStatusCommand(argv: string[]): Promise<void> {
     console.log(`✅ Proxy: ${status.proxyLabel}${local}`);
   } else {
     console.log(`❌ Proxy: ${status.proxyLabel}${local}`);
+  }
+  if (status.json.proxy.engine) console.log(`   Engine: ${terminalSafeText(status.json.proxy.engine)}${local}`);
+  const selection = status.json.engineSelection;
+  if (selection) {
+    console.log(`   Engine selection: ${selection.engine} (requested: ${terminalSafeText(selection.requested) || '""'})${local}`);
+    for (const { kind, id, message } of selection.blockers) console.log(`     Blocker ${kind}/${id}: ${message}`);
+  } else if (status.json.engineSelectionUnavailable) {
+    console.log(`   Engine selection: unavailable. Check config.json.${local}`);
   }
   console.log(`   Health: ${status.healthLabel}${local}`);
   if (status.json.claudeDesktop.desiredEnabled && !status.json.claudeDesktop.policy.ok) {

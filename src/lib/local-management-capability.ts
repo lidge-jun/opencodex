@@ -13,6 +13,7 @@ export const LOCAL_MANAGEMENT_READ_PATHS = {
   oauthAccounts: "/api/oauth/accounts",
   providerKeys: "/api/providers/keys",
   config: "/api/config",
+  systemCapabilities: "/api/system/capabilities",
   systemMemory: "/api/system/memory",
   companionSettings: "/api/companion/settings",
   usage: "/api/usage",
@@ -47,6 +48,7 @@ function isLocalManagementReadPath(path: string): path is LocalManagementReadPat
     || path === LOCAL_MANAGEMENT_READ_PATHS.oauthAccounts
     || path === LOCAL_MANAGEMENT_READ_PATHS.providerKeys
     || path === LOCAL_MANAGEMENT_READ_PATHS.config
+    || path === LOCAL_MANAGEMENT_READ_PATHS.systemCapabilities
     || path === LOCAL_MANAGEMENT_READ_PATHS.systemMemory
     || path === LOCAL_MANAGEMENT_READ_PATHS.companionSettings
     || path === LOCAL_MANAGEMENT_READ_PATHS.usage

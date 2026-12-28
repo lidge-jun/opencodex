@@ -22,6 +22,8 @@ import {
   takeOption,
   type RuntimeApiDeps,
 } from "./runtime-api";
+import { sendClientRequest } from "./integration-input";
+import { NATIVE_CLIENT_IDS, nativeClientsRequest, nativeSwitchRequest, type NativeClientId } from "../integrations/client-contract";
 
 const USAGE = `Usage:
   ocx inspect config [--json]
@@ -48,11 +50,10 @@ async function read(path: string, argv: string[], deps: RuntimeApiDeps): Promise
   printData(result, wantsJson, summaryLines(result));
 }
 
-const NATIVE_CLIENTS = ["claude", "claude-desktop", "codex", "grok"] as const;
-
 interface NativeClientRow {
   clientId?: string;
   state?: string;
+  unifiedState?: string;
   installed?: boolean;
   desiredEnabled?: boolean;
   configPath?: string;
@@ -72,7 +73,7 @@ function nativeLines(payload: unknown): string[] {
   for (const row of clients) {
     lines.push([
       (row.clientId ?? "?").padEnd(16),
-      (row.state ?? "?").padEnd(10),
+      (row.unifiedState ?? row.state ?? "?").padEnd(10),
       (row.installed === true ? "yes" : row.installed === false ? "no" : "?").padEnd(10),
       (row.desiredEnabled === true ? "on" : row.desiredEnabled === false ? "off" : "?").padEnd(8),
       row.configPath ?? "",
@@ -93,13 +94,13 @@ async function nativeIntegration(argv: string[], deps: RuntimeApiDeps): Promise<
     const args = [...rest];
     const wantsJson = takeFlag(args, "--json");
     rejectArgs(args, USAGE);
-    const result = await runtimeRequest("/api/native-integrations", {}, deps);
+    const result = await sendClientRequest(nativeClientsRequest(), deps);
     printData(result, wantsJson, nativeLines(result));
     return;
   }
 
-  if (!(NATIVE_CLIENTS as readonly string[]).includes(action)) {
-    throw new CliUsageError(`unknown native client ${action}; expected one of ${NATIVE_CLIENTS.join(", ")}`, USAGE);
+  if (!(NATIVE_CLIENT_IDS as readonly string[]).includes(action)) {
+    throw new CliUsageError(`unknown native client ${action}; expected one of ${NATIVE_CLIENT_IDS.join(", ")}`, USAGE);
   }
 
   const args = [...rest];
@@ -121,11 +122,8 @@ async function nativeIntegration(argv: string[], deps: RuntimeApiDeps): Promise<
     await routeToAction([action, state, ...(wantsJson ? ["--json"] : [])], routeDeps);
     return;
   }
-  const result = await runtimeRequest(`/api/native-integrations/${action}`, {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ enabled: state === "on" }),
-  }, deps);
+  const result = await sendClientRequest(nativeSwitchRequest(action as NativeClientId, state === "on"), deps,
+    { headers: { "content-type": "application/json" } });
   printData(result, wantsJson, summaryLines(result));
 }
 

@@ -48,6 +48,7 @@ opencodex는 AI 코딩 도구와 모델을 잇는 하나의 로컬 게이트웨�
 | T3 Code | — | JSON | 예 | Anthropic Messages | test-covered ([테스트](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/t3code-client.test.ts)) | — | 로컬 리스너 전용. 설정 파일 옆 잠금 파일로 쓰기를 조율합니다. 적용 전에 클라이언트별 검사를 실행하며 거부할 수 있습니다. |
 | GitHub Copilot Desktop App | — | JSON | 예 | Responses | test-covered ([테스트](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/desktop-copilot-client.test.ts)) | — | 로컬 리스너 전용. 설정 파일 옆 잠금 파일로 쓰기를 조율합니다. 적용 전에 클라이언트별 검사를 실행하며 거부할 수 있습니다. [가이드](/ko/guides/github-copilot-app/) |
 | GitHub Copilot CLI | — | JSON | 예 | OpenAI 호환(엔드포인트는 클라이언트가 선택) | test-covered ([테스트](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/copilot-cli-client.test.ts)) | — | 로컬 리스너 전용. 설정 파일 옆 잠금 파일로 쓰기를 조율합니다. 적용 전에 클라이언트별 검사를 실행하며 거부할 수 있습니다. |
+| Gemini CLI | — | DOTENV | 예 | Gemini-compatible (GenAI) | test-covered ([테스트](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/gemini-cli-client.test.ts)) | — | 로컬 리스너 전용. 설정 파일 옆 잠금 파일로 쓰기를 조율합니다. |
 
 ## 게이트웨이 클라이언트
 

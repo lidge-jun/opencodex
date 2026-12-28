@@ -237,7 +237,41 @@ Keeping the original home-probe declaration and response at v1 lets already-runn
 inspect and recover after installing the new package. `src/update/job-update-home.ts` owns the
 capability gate. Markers claim compatibility of trusted installed files, not tamper attestation.
 
-The new Node launcher intercepts this exact private command before Desktop handoff, boot restore
+### Internal Bun probes
+
+`src/update/bun-probe-policy.mjs` anchors launcher diagnostics in the installed package's
+`src/update/` directory. Bun runs the identity, plan, service-home and downgrade entries with
+`--no-env-file` and a single `--config=<absolute path>` argument selecting `src/update/bun-probe.toml`.
+Bun-hosted cache and liveness workers follow the same policy. A target without the dedicated
+config must have no local `bunfig.toml`. The three post-update Node status reads also require
+that clean directory because the target launcher forwards its cwd to Bun. Ordinary CLI dispatch
+retains the caller's working directory and project settings.
+
+Relative home environment paths are resolved before spawning. WSL retains the Windows spelling
+of `USERPROFILE` for Codex profile selection. The direct service-home entry uses the caller's
+cwd for relative `sqlite_home` and its volume for Windows paths rooted without a drive.
+The launcher snapshots Windows per-drive directories before spawning Bun. A drive-relative
+setting uses [the caller's drive context](../codex-home.md#codex-home) even if the installed
+package is on that drive. On Windows the target must acknowledge both the caller cwd and
+the per-drive snapshot to skip legacy confirmation. Legacy confirmation rejects drive-relative
+settings because it cannot establish the same context.
+The config setting takes precedence over the environment. The probe's private acknowledgement
+stays inside the Node launcher. A staged or active v1 entry without that acknowledgement
+can still establish absence. For a registered home, `src/update/service-home-probe.mjs` uses
+the remaining probe time to check the target's service records, manager claims and SQLite
+resolver under the same isolation. It verifies the returned verdict with a final guarded
+SQLite comparison when required, including for targets that ignore the cwd hook.
+The verdict and any foreign subject must match the original response.
+The v1 launcher response and declaration stay unchanged.
+
+Before a possible downgrade, the running launcher checks the current registration against
+legacy path requirements under the ownership lease, before tray handoff or proxy stop.
+It repeats that check before replacement so a newly incompatible home can use the installed
+version's recovery path. Neither check inspects the target or grants mutation authority.
+npm can probe the staged target before the swap. pnpm activates the target before the
+launcher can probe its files.
+
+The Node launcher intercepts `__update-home-probe` before Desktop handoff, boot restore
 and ordinary install-capable Bun resolution. It resolves Bun and its compatibility floor from the
 actual probe target's package with installation disabled, then uses
 `--no-env-file` with `src/update/service-home-probe-entry.ts`, which imports the authoritative
@@ -304,6 +338,23 @@ managed home; foreground recovery does not acquire that authority.
 The preparation callback tests the current `serviceAllowed` after preparation's fresh mutation
 gate: a matching registration disappearing still allows foreground PID/port cleanup, while
 skipping the global wrapper stop selected before that read.
+
+After installation, a capability refusal during restart verification leaves the dashboard job
+`failed` with `restarted: false`. The worker directs the operator to inspect the serving runtime
+and its owner. A refusal cannot authorize a second start. The worker retries transient capability
+read failures within the arrival and stability windows. A responding listener breaks a sequence
+of failed health probes, but the worker must verify it before reporting a stable restart.
+If verification remains uncertain when the window ends, the worker reports an unverified restart.
+A later failed health check at the arrival deadline or three consecutive health failures during
+stability still permit recovery. After the stability window, npm and pnpm retry final identity
+verification up to three times within two seconds, sharing that budget across health, signed
+capability reads and retry delays. This applies both to the service's own restart and to an
+explicit restart. Persistent uncertainty leaves the restart unverified and cannot trigger another
+service install. A confirmed missing listener or a verified stale process still permits recovery.
+If a direct fallback fails verification, times out or becomes unhealthy, the job retains the reason
+and includes the UNSUPERVISED risk and `ocx service repair` guidance without claiming a running proxy.
+The CLI replacement observer in `src/cli/update-restart.ts`
+retries a missed read only for the same attested child within its original deadline.
 
 For a matching managed home, the dashboard restart worker in `src/update/job.ts` follows the same order through
 `src/update/job-supervised-restart.ts`, which sits beside it because `job.ts` is at the repository

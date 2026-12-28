@@ -119,8 +119,6 @@ const ZH_TW_KEEP_ENGLISH: ReadonlySet<string> = new Set([
   "dash.mem.arrayBuffers",
   "dash.mem.external",
   "dash.mem.jsHeapArena",
-  "logs.badge.claude",
-  "logs.badge.grok",
   "logs.col.estimatedCost",
   "logs.col.tokPerSec",
   "logs.detail.ttft",
@@ -200,6 +198,8 @@ const ZH_TW_KEEP_ENGLISH: ReadonlySet<string> = new Set([
   // GitHub Copilot is a product name, identical in every locale.
   "integrations.tab.githubCopilot",
   "api.clientConfig.clientGithubCopilot",
+  // Gemini CLI is a product name, identical in every locale.
+  "integrations.tab.geminiCli",
   // Antigravity is a product name, identical in every locale.
   "gatewayClients.tab",
   "api.clientConfig.clientT3code",

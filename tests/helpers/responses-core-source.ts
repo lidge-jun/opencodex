@@ -117,6 +117,7 @@ export const RESPONSES_CORE_MODULES = [
   "account-auto-pause-recovery.ts",
   "passthrough-execution.ts",
   "passthrough-dispatch.ts",
+  "pre-send.ts",
   "passthrough-build-error.ts",
   // Reached from passthrough-dispatch.ts: exact-URL OpenGateway empty-completion recovery.
   "passthrough-completion.ts",

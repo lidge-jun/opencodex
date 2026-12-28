@@ -52,13 +52,14 @@ import {
   type OpenRouterProviderRouting,
   type OpenRouterRoutingMode,
 } from "../../provider-workspace/openrouter-routing";
+import { loadChunk } from "../../lib/chunk-recovery";
 import { Notice } from "../../ui";
 import { useRenderTargetCapture } from "../../use-render-target-capture";
 import { OPENROUTER_ENDPOINTS_PATH } from "../../../../src/providers/openrouter-routing-contract";
 import type { ProviderUpdateCallback, ProviderUpdatePatch, WorkspaceItem } from "./types";
 
 /** The same lazily loaded feature bundle the segmented controls use (drag + layout projection). */
-const loadMotionFeatures = () => import("../ui-v2/segment-thumb-features").then(mod => mod.default);
+const loadMotionFeatures = () => loadChunk(() => import("../ui-v2/segment-thumb-features"), { part: "segment-thumb-features" }).then(mod => mod.default);
 
 /** Critically damped (no overshoot), ~0.35 s response: the default for anything the UI moves. */
 const SETTLE: Transition = { type: "spring", bounce: 0, duration: 0.35 };

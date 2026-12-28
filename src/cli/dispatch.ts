@@ -924,6 +924,10 @@ const commandRunners: Record<string, CommandRunner> = {
     const { handleGrokCommand } = await import("./integrations");
     return await handleGrokCommand(deps.args.slice(1));
   },
+  client: async deps => {
+    const { handleClientCommand } = await import("./client-command");
+    return await handleClientCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy });
+  },
   integration: async deps => {
     const integration = deps.args[1];
     if (integration === "grok") {
@@ -939,6 +943,8 @@ const commandRunners: Record<string, CommandRunner> = {
       const { handleClaudeConfigCommand } = await import("./integrations");
       return await handleClaudeConfigCommand(deps.args.slice(2));
     } else if (integration === "client") {
+      const { handleClientCommand, isClientCommandVerb } = await import("./client-command");
+      if (isClientCommandVerb(deps.args[2])) return await handleClientCommand(deps.args.slice(2), { findLiveProxy: deps.findLiveProxy });
       const { handleClientIntegrationCommand } = await import("./integrations");
       return await handleClientIntegrationCommand(deps.args.slice(2), { findLiveProxy: deps.findLiveProxy });
     } else if (integration === "connections") {

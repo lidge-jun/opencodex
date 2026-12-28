@@ -10,7 +10,7 @@
 import { getConfigDir } from "../../config/paths";
 import {
   DEFAULT_ACCOUNT_POOL_STRATEGY, DEFAULT_QUOTA_COOLDOWN_MS, poolAccountFromQuota, quotaCooldownUntil, selectPoolAccount, SIGN_IN_VERDICT_TTL_MS,
-  type AccountPoolStrategy, type PoolDecision,
+  type AccountPoolStrategy, type PoolAccount, type PoolDecision,
 } from "../../providers/account-pool/selector";
 import type { UnifiedAccountQuota } from "../../providers/quota-unified/types";
 import { featureDisabled } from "../../features/kill-switches";
@@ -102,7 +102,14 @@ function readInBackground(context: AgyPoolContext, account: string, refresh: boo
   void readAgyAccountQuota(quotaRequest(context, account), refresh).catch(() => { /* the next turn asks again */ });
 }
 
-export interface AgyAccountRequest { model: string; tried?: readonly string[]; conversation?: () => string | undefined; now?: number }
+export interface AgyAccountRequest {
+  model: string;
+  tried?: readonly string[];
+  conversation?: () => string | undefined;
+  /** The first tool result prompt may bypass a concurrent cooldown on its original login. */
+  held?: { account: string; login: string; selection: string };
+  now?: number;
+}
 
 /** Throws when the saved selection or the account directory is unusable. */
 export function chooseAgyAccount(context: AgyPoolContext, request: AgyAccountRequest): PoolDecision {
@@ -114,7 +121,7 @@ export function chooseAgyAccount(context: AgyPoolContext, request: AgyAccountReq
   const state = stateFor(config, root);
   // Readings matter only when there is another account to move to.
   const choosing = names.length > 1 && strategy !== "pinned";
-  const accounts = names.map(id => {
+  const accounts = names.map((id): PoolAccount => {
     if (!choosing) return { id };
     const authority = agyAccountAuthority(id, config, root);
     if (authority === undefined) return { id, blocked: "needs_login" as const };
@@ -123,6 +130,16 @@ export function chooseAgyAccount(context: AgyPoolContext, request: AgyAccountReq
     if (foundSignedOut(authority, quota, now)) return { id, blocked: "needs_login" as const };
     return poolAccountFromQuota(id, quota, family, now, cooldownOf(authority, family, quota, now));
   });
+  const held = request.held;
+  if (choosing && !request.tried?.length && held && held.selection === state.selection) {
+    // Keep the normal login and quota-window verdicts. The quota mapper has already
+    // discarded expired windows. Serving this result must not move the pool cursor.
+    const account = accounts.find(candidate => candidate.id === held.account);
+    if (account && !account.blocked && (account.remainingFraction ?? 1) > 0
+      && held.login === agyPoolLogin(context, held.account)) {
+      return { ok: true, id: held.account };
+    }
+  }
   const decision = selectPoolAccount({
     strategy, accounts, now, tried: request.tried,
     current: strategy === "sticky-cache" ? state.current.get(family) ?? selected : selected,
@@ -136,17 +153,23 @@ export function chooseAgyAccount(context: AgyPoolContext, request: AgyAccountReq
   return decision;
 }
 
-/** The login a turn on this account starts with. What the turn learns says nothing about one that replaced it meanwhile. */
-export function agyPoolLogin(context: AgyPoolContext, account: string): string | undefined {
+/** Stable across CLI token refreshes, invalidated by a new sign-in. */
+export function agyPoolAuthority(context: AgyPoolContext, account: string): string | undefined {
   const { config, root } = resolve(context);
   return agyAccountAuthority(account, config, root);
 }
 
+/** A stricter proof for session reuse and automatic retry. */
+export function agyPoolLogin(context: AgyPoolContext, account: string): string | undefined {
+  const { config, root } = resolve(context);
+  return agyAccountAuthority(account, config, root, "prompt");
+}
+
 /** Record a quota refusal, so the next choices skip this account for this model group until it resets. */
-export function noteAgyQuotaRefusal(context: AgyPoolContext, account: string, model: string, resetAt?: number, now = Date.now()): void {
+export function noteAgyQuotaRefusal(context: AgyPoolContext, account: string, model: string, resetAt?: number, now = Date.now(), expected?: string): void {
   const { config, root } = resolve(context);
   const authority = agyAccountAuthority(account, config, root);
-  if (authority === undefined) return;
+  if (authority === undefined || (expected !== undefined && authority !== expected)) return;
   const family = agyQuotaFamily(model);
   const known = poolAccountFromQuota(account, peekAgyAccountQuota(quotaRequest(context, account), now), family, now).resetAt;
   cooldowns.set(cooldownKey(authority, family), { since: now, until: quotaCooldownUntil(now, resetAt ?? known) });
@@ -154,10 +177,10 @@ export function noteAgyQuotaRefusal(context: AgyPoolContext, account: string, mo
 }
 
 /** Record that a turn found the account signed out. Sticky goes back to the selected account instead of staying here. */
-export function noteAgySignedOut(context: AgyPoolContext, account: string, model: string, now = Date.now()): void {
+export function noteAgySignedOut(context: AgyPoolContext, account: string, model: string, now = Date.now(), expected?: string): void {
   const { config, root } = resolve(context);
   const authority = agyAccountAuthority(account, config, root);
-  if (authority === undefined) return;
+  if (authority === undefined || (expected !== undefined && authority !== expected)) return;
   signedOut.set(authority, now);
   const { current } = stateFor(config, root);
   const family = agyQuotaFamily(model);
@@ -165,10 +188,10 @@ export function noteAgySignedOut(context: AgyPoolContext, account: string, model
 }
 
 /** A served turn proves the account is signed in and has quota again. */
-export function noteAgyAccountServed(context: AgyPoolContext, account: string, model: string): void {
-  const { config, root } = resolve(context);
-  const authority = agyAccountAuthority(account, config, root);
-  if (authority !== undefined) signedOut.delete(authority);
+export function noteAgyAccountServed(context: AgyPoolContext, account: string, model: string, expected?: string): void {
+  const authority = agyPoolAuthority(context, account);
+  if (authority === undefined || (expected !== undefined && authority !== expected)) return;
+  signedOut.delete(authority);
   cooldowns.delete(cooldownKey(authority, agyQuotaFamily(model)));
 }
 

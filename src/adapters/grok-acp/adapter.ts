@@ -56,6 +56,7 @@ import {
   type JsonRpcFrame,
   type JsonRpcId,
 } from "../acp-core/framing";
+import { EXIT_DRAIN_MS, killOrphanedGroup } from "../coding-agent/turn";
 import { InvalidProviderEgressError } from "../acp-core/env";
 import {
   AcpCleanupError,
@@ -225,14 +226,28 @@ export interface GrokAcpDeps {
   captureHooks?: AcpCaptureHooks;
 }
 
+/**
+ * CLIs whose group has had its last signal. After that it is only asked whether it still exists. Shared by all adapters,
+ * like the pool of kept CLIs.
+ */
+const swept = new WeakSet<AcpChildProcess>();
+
 export function createGrokAcpAdapter(provider: OcxProviderConfig, deps: GrokAcpDeps = {}): ProviderAdapter {
   const tracked = new WeakMap<AcpChildProcess, () => void>();
   const pool = deps.sessionPool ?? defaultSessionPool;
   const configDir = deps.configDir ?? getConfigDir();
   const spawnChild: AcpSpawnFn = (binary, args, options) => {
     const child = (deps.spawn ?? defaultAcpSpawn)(binary, args, options);
-    if (!deps.spawn && child.pid !== undefined) {
+    const { pid } = child;
+    if (!deps.spawn && pid !== undefined) {
       tracked.set(child, trackGrokProcess(child));
+      // What the CLI leaves in its group ends with it. A reap can come later, when the group's id may be in use again.
+      if (process.platform !== "win32") {
+        child.once("exit", () => {
+          swept.add(child);
+          killOrphanedGroup(pid);
+        });
+      }
     }
     return child;
   };
@@ -243,13 +258,20 @@ export function createGrokAcpAdapter(provider: OcxProviderConfig, deps: GrokAcpD
     label: GROK_ACP_DISPLAY_NAME,
   }));
   const reap = async (child: AcpChildProcess, immediate = false): Promise<void> => {
-    await (deps.reap
-      ? deps.reap(child)
-      : reapAcpProcessTree(child, {
-          label: GROK_ACP_DISPLAY_NAME,
-          graceMs: immediate ? 0 : KILL_GRACE_MS,
-          reapTimeoutMs: REAP_TIMEOUT_MS,
-        }));
+    try {
+      await (deps.reap
+        ? deps.reap(child)
+        : reapAcpProcessTree(child, {
+            label: GROK_ACP_DISPLAY_NAME,
+            graceMs: immediate ? 0 : KILL_GRACE_MS,
+            reapTimeoutMs: REAP_TIMEOUT_MS,
+            signalGroup: (pid, signal) => { process.kill(-pid, swept.has(child) ? 0 : signal); },
+          }));
+    } finally {
+      // A helper outside of the group would keep these pipes open for as long as it lives.
+      try { child.stdout?.destroy(); } catch { /* already closed */ }
+      try { child.stderr?.destroy(); } catch { /* already closed */ }
+    }
     tracked.get(child)?.();
     tracked.delete(child);
   };
@@ -547,6 +569,7 @@ async function runGrokAcpTurn(params: TurnExecParams): Promise<void> {
 
   let turnTimer: ReturnType<typeof setTimeout> | undefined;
   let cancelTimer: ReturnType<typeof setTimeout> | undefined;
+  let exitTimer: ReturnType<typeof setTimeout> | undefined;
 
   const onStdinError = (): void => {
     /* Handled via writeFrame failure / close; prevents unhandled EPIPE crash. */
@@ -555,11 +578,13 @@ async function runGrokAcpTurn(params: TurnExecParams): Promise<void> {
   const detachListeners = (): void => {
     clearTimeout(turnTimer);
     clearTimeout(cancelTimer);
+    clearTimeout(exitTimer);
     incoming.abortSignal?.removeEventListener("abort", onAbort);
     child.stdin?.off("error", onStdinError);
     child.stdout?.off("data", onStdout);
     child.stderr?.off("data", onStderr);
     child.off("error", onChildError);
+    child.off("exit", onChildExit);
     child.off("close", onChildClose);
   };
 
@@ -1132,6 +1157,12 @@ async function runGrokAcpTurn(params: TurnExecParams): Promise<void> {
     fail("grok_acp_protocol");
   };
 
+  // "close" waits for everyone who holds stdout. Helpers in the CLI's group ended with it, but one that has left the
+  // group can hold stdout for as long as it lives, and must not keep the turn open.
+  const onChildExit = (): void => {
+    if (!settled) exitTimer = setTimeout(onChildClose, EXIT_DRAIN_MS);
+  };
+
   const onAbort = (): void => {
     aborted = true;
     if (settled) return;
@@ -1160,6 +1191,7 @@ async function runGrokAcpTurn(params: TurnExecParams): Promise<void> {
   child.stdout?.on("data", onStdout);
   child.stderr?.on("data", onStderr);
   child.on("error", onChildError);
+  child.once("exit", onChildExit);
   child.once("close", onChildClose);
   incoming.abortSignal?.addEventListener("abort", onAbort, { once: true });
 

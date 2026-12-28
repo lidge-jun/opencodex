@@ -1,10 +1,13 @@
 import type { AsideProfile } from "../clients/aside-profiles";
 import { asideHomeDir } from "../clients/config-export";
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import type { OwnedIntegrationRefreshOutcome } from "./owned-refresh";
 import type { JournalEntry } from "./journal";
 import type { IntegrationStateStore } from "./store";
 import { readIntegrationState, type IntegrationState, type IntegrationStatus } from "./state";
+import { unifiedIntegrationState } from "./unified-state";
+import { settleIntegrationCoordinated, type SettledIntegration } from "./settle";
 import {
   applyIntegrationCoordinated, disableIntegrationCoordinated,
   overwriteIntegrationCoordinated, refreshIntegrationCoordinated,
@@ -12,7 +15,7 @@ import {
 } from "./writer";
 import {
   asideProfileEnabled, asideProfileFailure, asideProfileScope, asideWriteInput,
-  asideRootStore, createAsideProfileContext, persistAsidePolicy, runAsideProfileAction, selectAsideProfiles,
+  asideRootStore, createAsideProfileContext, listAsideProfileStores, persistAsidePolicy, runAsideProfileAction, selectAsideProfiles,
   type AsideProfileContext, type AsideProfilesInput, type AsideProfileWriteOutcome,
 } from "./aside-profile-context";
 import { AsideProfileError as AsideProfileErrorClass } from "./aside-profile-context";
@@ -70,6 +73,8 @@ export interface AsideProfileState extends IntegrationStatus {
 }
 
 export interface AsideProfileList extends IntegrationStatus {
+  /** Set when Aside is there but cannot be read. Without it, "unsafe" and no profiles also mean that Aside is absent. */
+  unavailableEvidence?: boolean;
   profiles: AsideProfileState[];
   allEnabled: boolean;
   enabledCount: number;
@@ -89,7 +94,7 @@ export interface AsideProfileMutationResult {
   result?: AsideProfileWriteOutcome;
 }
 
-function aggregateState(states: readonly IntegrationState[]): IntegrationState {
+function aggregateSafetyState(states: readonly IntegrationState[]): IntegrationState {
   if (states.includes("unsafe")) return "unsafe";
   if (states.includes("conflict")) return "conflict";
   if (states.every(state => state === "absent")) return "absent";
@@ -98,8 +103,8 @@ function aggregateState(states: readonly IntegrationState[]): IntegrationState {
 
 /** A profile the user left unselected that carries no block is neutral, not pending (#8355). */
 function listedAggregateState(profiles: readonly AsideProfileState[]): IntegrationState {
-  const relevant = profiles.filter(profile => profile.enabled || profile.state !== "absent");
-  return aggregateState((relevant.length > 0 ? relevant : profiles).map(profile => profile.state));
+  const relevant = profiles.filter(profile => profile.enabled || profile.safetyState !== "absent");
+  return aggregateSafetyState((relevant.length > 0 ? relevant : profiles).map(profile => profile.safetyState));
 }
 
 async function profileState(ctx: AsideProfileContext, profile: AsideProfile): Promise<AsideProfileState> {
@@ -113,10 +118,42 @@ async function profileState(ctx: AsideProfileContext, profile: AsideProfile): Pr
     return { ...readIntegrationState(input), ...metadata };
   } catch (error) {
     return {
-      clientId: "aside", ...metadata, state: "unsafe", installed: false,
+      clientId: "aside", ...metadata, state: "unsafe", unifiedState: "unavailable", safetyState: "unsafe", installed: false,
       configPath: profile.configPath, reason: "unresolvable-path", snapshotCount: -1,
       retentionDegraded: true, error: asideProfileFailure(profile.id, error).message,
     };
+  }
+}
+
+/**
+ * Whether Aside is not here, or was never signed in to. Links are not followed, because discovery refuses them, and
+ * a path that cannot be inspected is not absent.
+ */
+function asideIsAbsent(asideHome: string): boolean {
+  try {
+    if (lstatSync(asideHome).isDirectory()) lstatSync(join(asideHome, "accounts.json"));
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
+
+/**
+ * Interrupted changes that no listed profile accounts for. The legacy profile used the root store, and its row can
+ * disappear while its durable operation remains, so that store is read even when no profile points back to it.
+ */
+function orphanedChanges(input: AsideProfilesInput, registered: ReadonlySet<number>, root?: IntegrationStateStore): { pending: boolean; unreadable: boolean } {
+  let pending = false;
+  try {
+    const rootStore = root ?? asideRootStore(input);
+    const holdsOne = (store: IntegrationStateStore) => store.listPendingOperations().some(row => row.clientId === "aside");
+    pending = holdsOne(rootStore);
+    for (const child of listAsideProfileStores(rootStore)) {
+      if (!registered.has(child.profileId) && holdsOne(child.store)) pending = true;
+    }
+    return { pending, unreadable: false };
+  } catch {
+    return { pending, unreadable: true };
   }
 }
 
@@ -124,26 +161,43 @@ export async function listAsideProfileStates(input: AsideProfilesInput): Promise
   let ctx: AsideProfileContext;
   try { ctx = createAsideProfileContext(input); }
   catch (error) {
+    const asideHome = asideHomeDir(input.env, input.home);
+    // A change that was interrupted outlives the account list, and even Aside itself.
+    const orphaned = orphanedChanges(input, new Set());
     return {
       clientId: "aside", profiles: [], total: 0, enabledCount: 0, appliedCount: 0, allEnabled: false,
-      state: "unsafe", installed: false, configPath: join(asideHomeDir(input.env, input.home), "u"),
+      state: "unsafe", unifiedState: orphaned.pending ? "recovering" : "unavailable", safetyState: "unsafe", installed: false, configPath: join(asideHome, "u"),
       snapshotCount: -1, retentionDegraded: true, reason: "unresolvable-path",
+      ...(orphaned.unreadable || !asideIsAbsent(asideHome) ? { unavailableEvidence: true } : {}),
       error: asideProfileFailure(0, error).message,
     };
   }
   const profiles: AsideProfileState[] = [];
   for (const profile of ctx.profiles) profiles.push(await profileState(ctx, profile));
+  const orphaned = orphanedChanges(input, new Set(profiles.map(profile => profile.profileId)), ctx.rootStore);
   const enabledCount = profiles.filter(profile => profile.enabled).length;
   const snapshotCount = profiles.some(profile => profile.snapshotCount < 0) ? -1
     : profiles.reduce((sum, profile) => sum + profile.snapshotCount, 0);
+  const relevantProfiles = profiles.filter(profile => profile.enabled || profile.safetyState !== "absent");
   return {
     clientId: "aside", profiles, total: profiles.length, enabledCount,
     allEnabled: profiles.length > 0 && enabledCount === profiles.length,
-    appliedCount: profiles.filter(profile => profile.state === "current" || profile.state === "stale").length,
+    appliedCount: profiles.filter(profile => profile.safetyState === "current" || profile.safetyState === "stale").length,
     state: listedAggregateState(profiles),
+    safetyState: listedAggregateState(profiles),
+    unifiedState: orphaned.pending || profiles.some(profile => profile.unifiedState === "recovering")
+      ? "recovering"
+      : orphaned.unreadable || relevantProfiles.some(profile => profile.unifiedState === "unavailable")
+        ? "unavailable"
+        : unifiedIntegrationState({
+            safetyState: listedAggregateState(profiles),
+            installed: profiles.some(profile => profile.installed),
+            pending: false,
+          }),
     installed: profiles.some(profile => profile.installed),
     configPath: profiles.find(profile => profile.current)?.configPath ?? profiles[0]?.configPath ?? "",
     snapshotCount, retentionDegraded: profiles.some(profile => profile.retentionDegraded),
+    ...(orphaned.unreadable ? { unavailableEvidence: true } : {}),
   };
 }
 
@@ -259,10 +313,30 @@ export function mutateAsideProfiles(
     const ok = results.every(result => result.ok);
     return {
       ok, clientId: "aside", changed: results.some(result => result.ok && result.changed),
-      state: aggregateState(results.map(result => result.state)),
+      state: aggregateSafetyState(results.map(result => result.state)),
       message: ok ? "Aside profile preferences applied" : "Aside preferences saved; some profiles could not be updated",
       results, ...(results.length === 1 ? { result: results[0] } : {}),
     };
+  });
+}
+
+/**
+ * Settle a profile's interrupted change and nothing else.
+ *
+ * The saved preference is never written and has no say in this. It can want the opposite of the interrupted operation, and
+ * it decides what the profile should become afterwards, so the operation itself is never offered again.
+ */
+export function recoverAsideProfile(
+  input: AsideProfilesInput,
+  profileId: number,
+): Promise<AsideProfileWriteOutcome | (Omit<SettledIntegration, "resume"> & { profileId: number })> {
+  return runAsideProfileAction({ ...input, models: [] }, profileId, "recover", async (ctx, profiles) => {
+    try {
+      const bound = await asideWriteInput(ctx, asideProfileScope(ctx, profiles[0]!));
+      const settled = await settleIntegrationCoordinated(bound, { lockSeams: input.lockSeams });
+      if (!settled.ok) return { ...settled, profileId };
+      return { ok: true, clientId: "aside", changed: settled.changed, message: settled.message, profileId };
+    } catch (error) { return asideProfileFailure(profileId, error); }
   });
 }
 

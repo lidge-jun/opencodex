@@ -1,3 +1,5 @@
+import { readCredentialDocument, type CredentialStoreAccess } from "../local-credentials/store-document";
+import { nextDeletedGeneration, normalizePoolStore, poolPublication } from "./account-store-fields";
 import { publishCredentialSync } from "../local-credentials/generation";
 import { codexAccountFetch } from "./account-egress-runtime";
 import { classifyChatgptRefreshFailure, noteChatgptRefreshFailure } from "./chatgpt-refresh-failure";
@@ -12,7 +14,6 @@ import {
   ConfigMutationLockError,
   getConfigDir,
   atomicWriteFile,
-  backupInvalidConfig,
   hardenConfigDir,
   hardenExistingSecret,
   loadConfig,
@@ -32,7 +33,7 @@ import { codexAccountLogLabel, fallbackCodexAccountLogLabel } from "./account-la
 import type { PoolQuotaWriter } from "./quota-types";
 import { CODEX_REFRESH_FLIGHT_CEILING_MS, CODEX_REFRESH_LOCK_STALE_MS } from "./quota-recovery-timing";
 import {
-  accountEvidence, applyUnsavedChanges, bearerFingerprintFor, carriedRefusals, CodexRejectionRefutedError, connectAccountStore, currentBearerRound, deferEarlyRefresh, earlyRefreshDeferred, evidenceOf, evidenceStands, exhaustedBearer, failValidation, failedGrant, failedGrantForgotten, gatherGrantEvidence, holdMismatchedGrant, keepUnsaved, liftGrantFence, liveBearerUntil,
+  accountEvidence, applyUnsavedChanges, bearerFingerprintFor, carriedRefusals, CodexRejectionRefutedError, connectAccountStore, currentBearerRound, deferEarlyRefresh, earlyRefreshDeferred, evidenceOf, evidenceStands, exhaustedBearer, failValidation, failedGrant, failedGrantForgotten, gatherGrantEvidence, holdMismatchedGrant, keepAliasRotation, keepMismatchedGrant, liftGrantFence, liveBearerUntil,
   recordGrantFingerprint, recoverSameBearer, refreshGrantFingerprintForToken, rememberFailedGrant, rememberServedBearer, stampFailedGrant,
   systemErrorCode, SAME_BEARER_CODE, terminalVerdict, unsavedChangesStored, usedUpBearerRecovered, verdictStandsFor, withEvidence, type AccountEvidence, type RefreshGrantFailure, type ValidationFailure, type RefreshGrantFailureCode, type RejectedBearer, type SameBearerRecovery,
 } from "./refresh-grant-state";
@@ -50,7 +51,6 @@ import {
 
 type LegacyCodexAccountStore = Record<string, CodexAccountCredentials>;
 type CodexAccountStore = Record<string, CodexAccountCredentialRecord>;
-type RawCodexAccountStore = Record<string, CodexAccountCredentials | CodexAccountCredentialRecord>;
 
 const REFRESH_LOCK_STALE_MS = CODEX_REFRESH_LOCK_STALE_MS;
 const REFRESH_LOCK_WAIT_MS = REFRESH_LOCK_STALE_MS + 5_000;
@@ -124,9 +124,10 @@ function isCredentialRecord(value: unknown): value is CodexAccountCredentialReco
     && (value.lastCodexValidationTerminal === undefined || typeof value.lastCodexValidationTerminal === "boolean");
 }
 
-function normalizeRecord(value: CodexAccountCredentials | CodexAccountCredentialRecord | undefined): CodexAccountCredentialRecord | undefined {
+function normalizeRecord(value: unknown): CodexAccountCredentialRecord | undefined {
   if (!value) return undefined;
   if (isCredentialRecord(value)) {
+    if (!value.credential && value.deletedAt === undefined) return undefined;
     const refreshGrantFingerprint = recordGrantFingerprint(value);
     return refreshGrantFingerprint ? { ...value, refreshGrantFingerprint } : value;
   }
@@ -145,55 +146,34 @@ function normalizeRecord(value: CodexAccountCredentials | CodexAccountCredential
  * without hardening, invalid-file backup or slot notification. Absent or invalid stores read as empty.
  */
 export function peekCodexAccountRecordStore(): Record<string, CodexAccountCredentialRecord> {
-  const path = codexAccountsPath();
-  if (!existsSync(path)) return {};
-  const normalized: Record<string, CodexAccountCredentialRecord> = {};
-  try {
-    const raw = JSON.parse(readFileSync(path, "utf-8")) as RawCodexAccountStore;
-    for (const [id, value] of Object.entries(raw)) {
-      const record = normalizeRecord(value);
-      if (record) normalized[id] = record;
-    }
-  } catch {
-    return {};
-  }
-  return normalized;
+  try { return normalizePoolStore(readCredentialDocument("codex-accounts", codexAccountsPath(), "read"), normalizeRecord, false); }
+  catch { return {}; }
 }
 
 /** Read the Codex account record store with hardened permissions and publish it when Auto speed or JEV quota signals are active. */
-function loadCodexAccountRecordStore(forWrite = false): CodexAccountStore {
-  const result = loadCodexAccountRecordStoreResult(forWrite);
+function loadCodexAccountRecordStore(access: CredentialStoreAccess = "read"): CodexAccountStore {
+  const result = loadCodexAccountRecordStoreResult(access);
   return result.status === "ok" ? result.records : {};
 }
 
 type CodexAccountRecordStoreResult = { status: "ok"; records: CodexAccountStore } | { status: "failed" };
 
 /** Retain read/parse failure separately for consumers that must preserve existing evidence. */
-function loadCodexAccountRecordStoreResult(forWrite = false): CodexAccountRecordStoreResult {
+function loadCodexAccountRecordStoreResult(access: CredentialStoreAccess = "read"): CodexAccountRecordStoreResult {
   const path = codexAccountsPath();
   hardenConfigDir();
   hardenExistingSecret(path);
-  const normalized: CodexAccountStore = {};
+  let normalized: CodexAccountStore;
   try {
-    const raw = JSON.parse(readFileSync(path, "utf-8")) as RawCodexAccountStore;
-    if (!isObject(raw)) throw new Error("invalid Codex account store shape");
-    for (const [id, value] of Object.entries(raw)) {
-      const record = normalizeRecord(value);
-      if (record) normalized[id] = record;
-    }
+    normalized = normalizePoolStore(readCredentialDocument("codex-accounts", path, access), normalizeRecord, access !== "read");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      notifyCodexStoreLoaded({});
-      return { status: "ok", records: {} };
-    }
-    // A system error code means the file was not read, so a writer must not save or publish the empty fallback.
-    if (forWrite && (error as NodeJS.ErrnoException).code) throw error;
-    backupInvalidConfig(path);
+    if (access !== "read") throw error;
     notifyCodexStoreLoaded({});
     return { status: "failed" };
   }
-  // Outside the parse try: roster publication is advisory and must never route a loaded store into the invalid-config backup path.
-  applyUnsavedChanges(normalized);
+  // A missing or wholly opaque file cannot refute pending evidence. Do not
+  // attach it to a fresh login's write for acknowledgement.
+  if (Object.keys(normalized).length) applyUnsavedChanges(normalized);
   notifyCodexStoreLoaded(normalized);
   return { status: "ok", records: normalized };
 }
@@ -207,7 +187,9 @@ function persist(store: CodexAccountStore, fenceWaitMs?: number): void {
   try {
     publishCredentialSync(() => {
       writeStarted = true;
-      atomicWriteFile(codexAccountsPath(), JSON.stringify(store, null, 2) + "\n", undefined, {
+      const { disk, validateBeforeRename } = poolPublication(store);
+      atomicWriteFile(codexAccountsPath(), JSON.stringify(disk, null, 2) + "\n", undefined, {
+        validateBeforeRename,
         beforeRename: () => { assertWriterEpoch(dir); },
       });
     }, { fenceWaitMs });
@@ -286,10 +268,10 @@ export function getCodexAccountCredential(id: string): CodexAccountCredentials |
 export function saveCodexAccountCredential(
   id: string,
   cred: CodexAccountCredentials,
-  options: { validationPending?: boolean } = {},
+  options: { validationPending?: boolean; explicitLogin?: boolean } = {},
 ): number {
   return withCredentialMutationLockSync(() => {
-    const store = loadCodexAccountRecordStore(true);
+    const store = loadCodexAccountRecordStore(options.explicitLogin ? "login" : "write");
     const refreshGrantFingerprint = store[id]?.credential?.refreshToken === cred.refreshToken
       ? store[id].refreshGrantFingerprint ?? refreshGrantFingerprintForToken(cred.refreshToken)
       : refreshGrantFingerprintForToken(cred.refreshToken);
@@ -321,7 +303,7 @@ export { markCodexAccountValidated } from "./refresh-grant-state";
 /** Returns whether the verdict was actually persisted (false when the fence declined it). */
 export function markCodexAccountValidationFailed(id: string, reason: string, options: ValidationFailure = {}): boolean {
   return withCredentialMutationLockSync(() => {
-    const store = loadCodexAccountRecordStore();
+    const store = loadCodexAccountRecordStore("write");
     if (!failValidation(store, id, reason, options)) return false;
     persist(store);
     return true;
@@ -384,7 +366,7 @@ export function capturePoolQuotaWriter(accountId: string, dispatched: Dispatched
       return { accountId, credentialGeneration: dispatched.generation, historyIdentity: current.quotaHistoryIdentity };
     }
     return withCredentialMutationLockSync(() => {
-      const store = loadCodexAccountRecordStore();
+      const store = loadCodexAccountRecordStore("write");
       const locked = store[accountId];
       if (!matchesDispatchedPoolCredential(locked, dispatched)) return undefined;
       if (!validQuotaHistoryIdentity(locked.quotaHistoryIdentity)) {
@@ -471,7 +453,7 @@ export function saveCodexAccountCredentialIfGeneration(
   options: { fenceWaitMs?: number } = {},
 ): boolean {
   return withCredentialMutationLockSync(() => {
-    const store = loadCodexAccountRecordStore();
+    const store = loadCodexAccountRecordStore("write");
     const current = store[id];
     if (!current || current.generation !== generation || current.deletedAt != null || !current.credential) {
       return false;
@@ -534,10 +516,10 @@ export function commitRefreshedCodexCredentialWithAliases(
   id: string,
   generation: number,
   cred: CodexAccountCredentials,
-  options: { joiners?: ReadonlyMap<string, number>; fenceWaitMs?: number } = {},
+  options: { joiners?: ReadonlyMap<string, number>; fenceWaitMs?: number; dispatched?: CodexAccountStore } = {},
 ): { committed: boolean; propagatedAliases: { id: string; generation: number }[] } {
   return withCredentialMutationLockSync(() => {
-    const store = loadCodexAccountRecordStore();
+    const store = loadCodexAccountRecordStore("write");
     const current = store[id];
     if (!current || current.generation !== generation || current.deletedAt != null || !current.credential || current.credential.sourceAuthPath) {
       return { committed: false, propagatedAliases: [] };
@@ -562,42 +544,49 @@ export function commitRefreshedCodexCredentialWithAliases(
     // Each alias carries its OWN committed generation: aliases need not share one, and the plan
     // reconciliation below is generation-fenced, so an id alone would be reconciled at the wrong fence.
     const propagatedAliases: { id: string; generation: number }[] = [];
+    const pending = new Map<string, number>();
     // Nothing to propagate when the grant did not actually rotate: the aliases already hold it.
     // An absent owner identity fails closed: two empty strings compare equal but prove nothing about
     // which upstream account either record was meant to use, and a matching bearer snapshot only
     // shows they copied the same token once. Leave those dormant records alone.
-    if (
-      priorFingerprint !== undefined
+    const rotated = priorFingerprint !== undefined
       && priorCredential.refreshToken !== cred.refreshToken
       && !!priorCredential.chatgptAccountId
-      && priorCredential.chatgptAccountId === cred.chatgptAccountId
-    ) {
+      && priorCredential.chatgptAccountId === cred.chatgptAccountId;
+    if (rotated) {
+      const eligible = (aliasId: string, alias: CodexAccountCredentialRecord) => {
+        if (aliasId === id || alias.deletedAt != null || !alias.credential || alias.credential.sourceAuthPath) return false;
+        if (recordGrantFingerprint(alias) !== priorFingerprint || alias.credential.chatgptAccountId !== priorCredential.chatgptAccountId) return false;
+        return options.joiners?.get(aliasId) === alias.generation
+          || (alias.credential.accessToken === priorCredential.accessToken && alias.credential.expiresAt === priorCredential.expiresAt);
+      };
       for (const [aliasId, alias] of Object.entries(store)) {
-        if (aliasId === id || alias.deletedAt != null || !alias.credential || alias.credential.sourceAuthPath) continue;
-        if (recordGrantFingerprint(alias) !== priorFingerprint) continue;
-        const joined = options.joiners?.get(aliasId) === alias.generation;
-        if (!joined && alias.credential.accessToken !== priorCredential.accessToken) continue;
-        if (!joined && alias.credential.expiresAt !== priorCredential.expiresAt) continue;
-        if (!alias.credential.chatgptAccountId) continue;
-        if (alias.credential.chatgptAccountId !== priorCredential.chatgptAccountId) continue;
-        const aliasGeneration = alias.generation + 1;
-        store[aliasId] = {
-          // The alias keeps its OWN chatgptAccountId value, which the guard above proved equal.
-          credential: { ...cred, chatgptAccountId: alias.credential.chatgptAccountId },
-          generation: aliasGeneration,
-          refreshGrantFingerprint,
-          replacedAt: alias.replacedAt,
-          quotaHistoryIdentity: alias.quotaHistoryIdentity,
-          ...unchangedAccessTokenGeneration(alias, cred),
-          ...preservedValidationMetadata(alias),
-          ...carriedRefusals(store, alias, cred, current),
-        };
-        propagatedAliases.push({ id: aliasId, generation: aliasGeneration });
+        if (!eligible(aliasId, alias)) continue;
+        store[aliasId] = rotatedAlias(store, alias, cred, current);
+        propagatedAliases.push({ id: aliasId, generation: alias.generation + 1 });
+      }
+      for (const [aliasId, alias] of Object.entries(options.dispatched ?? {})) {
+        if (!store[aliasId] && eligible(aliasId, alias)) pending.set(aliasId, alias.generation);
       }
     }
     persistCredentialMutation(store, options.fenceWaitMs);
+    if (rotated) keepAliasRotation(priorFingerprint, cred, pending, rotatedAlias);
     return { committed: true, propagatedAliases };
   });
+}
+
+function rotatedAlias(
+  store: CodexAccountStore, alias: CodexAccountCredentialRecord, cred: CodexAccountCredentials,
+  owner: CodexAccountCredentialRecord = alias,
+): CodexAccountCredentialRecord {
+  return {
+    credential: { ...cred }, generation: alias.generation + 1,
+    refreshGrantFingerprint: refreshGrantFingerprintForToken(cred.refreshToken),
+    replacedAt: alias.replacedAt, quotaHistoryIdentity: alias.quotaHistoryIdentity,
+    ...unchangedAccessTokenGeneration(alias, cred),
+    ...preservedValidationMetadata(alias),
+    ...carriedRefusals(store, alias, cred, owner),
+  };
 }
 
 /**
@@ -613,7 +602,7 @@ function adoptRefreshedCredentialForJoiners(
   joiners: ReadonlyMap<string, number>,
 ): { id: string; generation: number }[] {
   return withCredentialMutationLockSync(() => {
-    const store = loadCodexAccountRecordStore();
+    const store = loadCodexAccountRecordStore("write");
     const adopted: { id: string; generation: number }[] = [];
     if (!cred.chatgptAccountId) return adopted;
     for (const [id, joinedGeneration] of joiners) {
@@ -623,18 +612,8 @@ function adoptRefreshedCredentialForJoiners(
       if (record.credential.chatgptAccountId !== cred.chatgptAccountId) continue;
       // Neither token is new to this record, so it needs a refresh of its own.
       if (record.credential.accessToken === cred.accessToken && record.credential.refreshToken === cred.refreshToken) continue;
-      const generation = record.generation + 1;
-      store[id] = {
-        credential: { ...cred },
-        generation,
-        refreshGrantFingerprint: refreshGrantFingerprintForToken(cred.refreshToken),
-        replacedAt: record.replacedAt,
-        quotaHistoryIdentity: record.quotaHistoryIdentity,
-        ...unchangedAccessTokenGeneration(record, cred),
-        ...preservedValidationMetadata(record),
-        ...carriedRefusals(store, record, cred),
-      };
-      adopted.push({ id, generation });
+      store[id] = rotatedAlias(store, record, cred);
+      adopted.push({ id, generation: record.generation + 1 });
     }
     if (adopted.length > 0) persistCredentialMutation(store, 0);
     return adopted;
@@ -644,16 +623,15 @@ function adoptRefreshedCredentialForJoiners(
 /** Save the new grant of a refresh whose token names another workspace; see {@link holdMismatchedGrant}. */
 function commitWorkspaceMismatchGrant(hold: (store: CodexAccountStore) => boolean): void {
   withCredentialMutationLockSync(() => {
-    const store = loadCodexAccountRecordStore(true);
+    const store = loadCodexAccountRecordStore("write");
     if (hold(store)) persistCredentialMutation(store, 0);
   });
 }
 
 export function tombstoneCodexAccount(id: string): number {
   return withCredentialMutationLockSync(() => {
-    const store = loadCodexAccountRecordStore(true);
-    const current = store[id];
-    const generation = (current?.generation ?? 0) + 1;
+    const store = loadCodexAccountRecordStore("write");
+    const generation = nextDeletedGeneration(store, id);
     store[id] = { generation, deletedAt: Date.now() };
     persistCredentialMutation(store);
     return generation;
@@ -798,7 +776,7 @@ function isStoreContention(error: unknown): boolean {
 /** `routable`: the change makes an account eligible for requests, so caches derived from credentials are stale. */
 function updateAccountRecords<T>(attempt: (store: CodexAccountStore) => { value: T; changed: boolean; routable?: boolean }): T {
   return withCredentialMutationLockSync(() => {
-    const store = loadCodexAccountRecordStore(true);
+    const store = loadCodexAccountRecordStore("write");
     const { value, changed, routable } = attempt(store);
     if (routable) persistCredentialMutation(store, 0);
     else if (changed) persist(store, 0);
@@ -1359,6 +1337,10 @@ export async function getValidCodexToken(
     // whoever else awaits it, which is what `awaitOwnCancellation` inside the resolver preserves.
     return handedOut(id, await resolveCodexToken(id, undefined, options.signal, 0, { leadMs: options.refreshLeadMs }));
   } catch (error) {
+    // A writer refusal must reach the caller. Do not fall back to a bearer
+    // from a replacement home or hide a retained rotation behind grace.
+    if (isWriterSuperseded(error) || error instanceof WriterFenceUnavailableError
+      || (error instanceof ConfigMutationLockError && error.cause instanceof WriterFenceUnavailableError)) throw error;
     const live = options.signal?.aborted ? undefined : liveBearerAfterFailedRefresh(id, error);
     if (live) return handedOut(id, live);
     if (mayRetry && error instanceof TokenRefreshError && usedUpBearerRecovered(id, error)) return getValidCodexToken(id, options, false);
@@ -1429,7 +1411,7 @@ function readOrcaSourceToken(id: string, initial: CodexAccountCredentialRecord |
   }
 
   return withCredentialMutationLockSync(() => {
-    const store = loadCodexAccountRecordStore();
+    const store = loadCodexAccountRecordStore("write");
     const record = store[id];
     const prior = record?.credential;
     if (!record || record.deletedAt != null || !prior?.sourceAuthPath || !prior.sourceSubject) {
@@ -1652,13 +1634,16 @@ async function resolveCodexToken(
   const flight = { ownerId: id, startedAt: Date.now(), abort, joiners, committing: false, overdue: false } as RefreshFlight;
   const flightHome = getConfigDir();
   const flightEpoch = homeLeaseSnapshot(flightHome).writerEpoch;
+  const assertFlightOwner = () => {
+    if (flightHome !== getConfigDir() || flightEpoch !== homeLeaseSnapshot(flightHome).writerEpoch) {
+      throw new HomeLeaseError("HOME_LEASE_STALE_EPOCH", "The refresh no longer owns this home.");
+    }
+  };
   const commitForFlight = <T>(attempt: () => T, mode: "copy" | "rotated" | "verdict" = "copy"): Promise<T> => {
     flight.committing = true;
     return commitWhenUnlocked(
       () => {
-        if (flightHome !== getConfigDir() || flightEpoch !== homeLeaseSnapshot(flightHome).writerEpoch) {
-          throw new HomeLeaseError("HOME_LEASE_STALE_EPOCH", "The refresh no longer owns this home.");
-        }
+        assertFlightOwner();
         const result = attempt();
         delete flight.fenceFailure;
         // Stored: from this instant new callers may wait for this flight again.
@@ -1812,11 +1797,16 @@ async function resolveCodexToken(
     if (!bearerFitsWorkspace(data.access_token, lockedCred.chatgptAccountId)) {
       let held: { id: string; generation: number }[] = [];
       const hold = (store: CodexAccountStore) => (held = holdMismatchedGrant(store, id, startGeneration, refreshToken)).length > 0;
-      await commitForFlight(() => commitWorkspaceMismatchGrant(hold)).catch((error: unknown) => {
+      await commitForFlight(() => commitWorkspaceMismatchGrant(hold), "rotated").then(() => {
+        assertFlightOwner();
+        if (held.length) keepMismatchedGrant(id, startGeneration, refreshToken, lockedStore, held, true);
+      }, (error: unknown) => {
+        // A superseded flight cannot queue its successor under the new home.
+        if (isWriterSuperseded(error)) throw error;
+        assertFlightOwner();
         // The old grant is spent and the new token is not usable. This process has to know both all the same.
         console.error(`[codex-auth] the grant of a token for another workspace could not be saved (${systemErrorCode(error)}); this process holds it`);
-        keepUnsaved(`mismatched ${id} ${startGeneration}`, hold);
-        loadCodexAccountRecordStore();
+        held = keepMismatchedGrant(id, startGeneration, refreshToken, lockedStore, held);
         advanceCodexCredentialMutationEpoch("pool");
       });
       const own = held.find(account => account.id === id);
@@ -1841,7 +1831,7 @@ async function resolveCodexToken(
     // The old token is spent, so a busy lock must not end the flight. While it waits, the flight
     // keeps the grant's file lock and map entry, and no other caller sends the spent token.
     const commit = await commitForFlight(
-      () => commitRefreshedCodexCredentialWithAliases(id, startGeneration, updated, { joiners, fenceWaitMs: 0 }),
+      () => commitRefreshedCodexCredentialWithAliases(id, startGeneration, updated, { joiners, fenceWaitMs: 0, dispatched: lockedStore }),
       "rotated",
     );
     if (!commit.committed) {

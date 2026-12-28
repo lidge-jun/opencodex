@@ -18,7 +18,7 @@ import type { OcxProviderConfig } from "../../types";
 import { parseAgyVersion, probeAgyVersion, readAgyExecutable, resolveAgyBinary, versionAtLeast } from "./binary";
 import { agyAcpNetworkEnv, agyAcpProbeEnv } from "./env";
 import { AgyAcpCleanupError, createTurnWorkspace, defaultAgyAcpSpawn, reapProcessTree, type AgyAcpChild, type AgyAcpSpawn } from "./process";
-import { agyAccountAuthority, namedProfileDir, profileRoot } from "./profiles";
+import { agyAccountAuthority, defaultFileStorage, namedProfileDir, profileRoot } from "./profiles";
 
 export const MIN_USAGE_VERSION = [1, 5, 20] as const;
 export const MIN_LOGIN_STATUS_VERSION = [1, 5, 28] as const;
@@ -216,12 +216,9 @@ export interface AgyUsageDeps {
   budgetMs?: number;
 }
 
-/**
- * A named account's login is a token file in its directory. The default account keeps its login wherever
- * the CLI put it, often the system keychain, and forcing file storage would report that one as signed out.
- * Turns launch both the same way (./profiles.ts), so a reading always describes the login a turn uses.
- */
-const storageEnv = (name: string): Record<string, string> => name === "default" ? {} : FILE_STORAGE;
+/** Match the backend of the turn, including the default account's explicit opt-in. */
+const storageEnv = (name: string, env?: NodeJS.ProcessEnv): Record<string, string> =>
+  name === "default" && !defaultFileStorage(env) ? {} : FILE_STORAGE;
 
 /** One uncached probe of one account. */
 export async function probeAgyUsage(
@@ -272,7 +269,7 @@ export async function probeAgyUsage(
       usageSubcommand.set(executable.path, support);
     }
     const network = agyAcpNetworkEnv(workspace, provider, deps.hostEnv);
-    const scopedEnv = { ...network, ...storageEnv(name) };
+    const scopedEnv = { ...network, ...storageEnv(name, deps.hostEnv) };
     const result = await command(agyUsageArgs(profileDir, support.supported), scopedEnv, PROBE_BUDGET_MS);
     const reading = result ? classifyAgyUsage(result) : failed;
     if (reading.status !== "ok" || !support.loginStatus || !versionAtLeast(version, MIN_LOGIN_STATUS_VERSION)) return reading;

@@ -31,9 +31,6 @@ export const EXCLUDED_PREFIXES = [
   "docs-site/public/",
   "docs-site/src/assets/",
   "gui/dist/",
-  // The classic dashboard is a frozen snapshot of the pre-redesign GUI (gui/classic/README.md).
-  // It is never edited in place, so a line cap would only measure the old design.
-  "gui/classic/",
   // Unchanged copies of upstream crates (native/BUILDING.md). family:check refuses any edit or added file
   // here, so their length is upstream's. The native/ocx-* crates keep the Rust limit.
   "native/goat2/",
@@ -159,7 +156,9 @@ export function scanRepo(repoRoot: string): FileSize[] {
   const out: FileSize[] = [];
   for (const path of gitLsFiles(repoRoot)) {
     if (!isScannedPath(path)) continue;
-    out.push({ path, lines: countLines(readFileSync(join(repoRoot, path), "utf8")) });
+    const absolute = join(repoRoot, path);
+    if (!existsSync(absolute)) continue;
+    out.push({ path, lines: countLines(readFileSync(absolute, "utf8")) });
   }
   return out;
 }

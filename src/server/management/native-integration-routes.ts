@@ -38,9 +38,11 @@ import { adoptPersistedClaudeCode, getConfigPath, loadConfig, mutatePersistedCon
 import { readRuntimePort } from "../../config/process-state";
 import { desktopVisibleNativeSlugs, filterCatalogVisibleModels, nativeContextLimits } from "../../codex/catalog";
 import { getCodexHome } from "../../codex/paths";
+import { getCodexRoutingKind } from "../../codex/inject/routing-classify";
 import { providerContextCap } from "../../providers/context-cap";
 import { OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
-import { inspectDesktop3pConfigLibrary, removeDesktop3pStandardPivot, writeDesktop3pConfig } from "../../claude/desktop-3p";
+import { desktopAppliedLabelsStale, inspectDesktop3pConfigLibrary, removeDesktop3pStandardPivot, writeDesktop3pConfig } from "../../claude/desktop-3p";
+import { readAppliedDesktopModels } from "../../claude/desktop-model-visibility";
 import {
   applyDesktopFirstParty, withFirstPartySecretsSettled,
   captureDesktopFirstPartyRollback, rollbackDesktopFirstPartySettled,
@@ -67,6 +69,7 @@ import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge, readManagementJsonObject } from "./body";
 import { managementInferencePort, type ManagementContext } from "./context";
 import { clientWriteRefusal, desktopApplyStoppedMessage } from "../../features/kill-switches";
+import { unifiedIntegrationState, type IntegrationSafetyState, type UnifiedIntegrationState } from "../../integrations/unified-state";
 
 export type NativeIntegrationClientId = "claude" | "grok" | "codex" | "claude-desktop";
 
@@ -85,9 +88,9 @@ export type NativeRefusalReason =
   | "foreign_env"
   | "intercept_disabled";
 
-export interface NativeStatus {
+interface NativeSafetyStatus {
   clientId: NativeIntegrationClientId;
-  state: "absent" | "current" | "unsafe";
+  state: IntegrationSafetyState;
   installed: boolean;
   configPath: string;
   desiredEnabled: boolean;
@@ -99,6 +102,12 @@ export interface NativeStatus {
   disableBlocked: { reason: NativeRefusalReason; message: string } | null;
 }
 
+export interface NativeStatus extends Omit<NativeSafetyStatus, "state"> {
+  state: IntegrationSafetyState;
+  unifiedState: UnifiedIntegrationState;
+  safetyState: IntegrationSafetyState;
+}
+
 export interface NativeStatusListEnvelope {
   clients: NativeStatus[];
 }
@@ -107,7 +116,7 @@ export interface NativeToggleEnvelope {
   ok: true;
   clientId: NativeIntegrationClientId;
   changed: boolean;
-  state: NativeStatus["state"];
+  state: IntegrationSafetyState;
   message: string;
   desiredEnabled: boolean;
   /** Present when the outcome needs more than success/failure to be honest. */
@@ -167,12 +176,19 @@ function postCommitRefusal(
   } satisfies NativePostCommitRefusalEnvelope, status);
 }
 
-function desktopStatus(config: ManagementContext["config"]): NativeStatus {
+function desktopStatus(config: ManagementContext["config"]): NativeSafetyStatus {
   const seen = inspectDesktop3pConfigLibrary({
     appliedFingerprint: config.claudeCode?.desktopProfile?.appliedFingerprint ?? null,
   });
-  const gatewayState: NativeStatus["state"] = seen.kind === "gateway_ours"
+  const appliedModels = seen.kind === "gateway_ours" || seen.kind === "gateway_drifted"
+    ? readAppliedDesktopModels(seen.selectedProfilePath)
+    : null;
+  const labelsStale = desktopAppliedLabelsStale(config, appliedModels);
+  const gatewayState: NativeSafetyStatus["state"] = seen.kind === "gateway_ours" && labelsStale
+    ? "stale"
+    : seen.kind === "gateway_ours"
     ? "current"
+    : seen.kind === "gateway_drifted" ? "stale"
     : seen.kind === "unsafe" || seen.kind === "broken" ? "unsafe" : "absent";
   const disableBlocked = seen.kind === "unsafe" || seen.kind === "broken" || seen.kind === "foreign"
     ? {
@@ -185,13 +201,16 @@ function desktopStatus(config: ManagementContext["config"]): NativeStatus {
   const firstParty = resolveClaudeDesktopApplyMode(config, observeClaudeDesktopMode(config)) === "first-party" && gatewayState === "absent"
     ? inspectDesktopFirstParty(config)
     : null;
-  const state: NativeStatus["state"] = firstParty
-    ? firstParty.settings.kind === "unreadable" ? "unsafe" : firstParty.applied ? "current" : "absent"
-    : gatewayState;
+  const state: NativeSafetyStatus["state"] = firstParty
+    ? firstParty.settings.kind === "unreadable" ? "unsafe"
+      : config.clientIntegrations?.["claude-desktop"] === false && (firstParty.applied || firstParty.stale) ? "stale"
+      : firstParty.stale ? "stale" : firstParty.applied ? "current" : "absent"
+    : gatewayState === "unsafe" ? "unsafe"
+      : config.clientIntegrations?.["claude-desktop"] === false && gatewayState !== "absent" ? "stale" : gatewayState;
   return {
     clientId: "claude-desktop",
     state,
-    installed: seen.kind !== "not_installed",
+    installed: seen.kind !== "not_installed" || firstParty?.applied === true || firstParty?.stale === true,
     configPath: seen.libraryPath,
     desiredEnabled: config.clientIntegrations?.["claude-desktop"] !== false,
     disableBlocked,
@@ -203,7 +222,7 @@ export function claudeCodeEnabled(config: ManagementContext["config"]): boolean 
   return config.claudeCode?.enabled !== false;
 }
 
-function claudeStatus(config: ManagementContext["config"], configPath: string): NativeStatus {
+function claudeStatus(config: ManagementContext["config"], configPath: string): NativeSafetyStatus {
   return {
     clientId: "claude",
     state: claudeCodeEnabled(config) ? "current" : "absent",
@@ -223,19 +242,26 @@ function claudeStatus(config: ManagementContext["config"], configPath: string): 
  * restore, and the next GET must not turn those into `current` or `absent`. It applies
  * only while the persisted intent still matches; a restart re-runs startup convergence.
  */
-let codexLastToggle: { desiredEnabled: boolean; state: NativeStatus["state"] } | null = null;
+let codexLastToggle: { desiredEnabled: boolean; state: NativeSafetyStatus["state"]; configPath: string } | null = null;
 
-function rememberCodexToggle(desiredEnabled: boolean, state: NativeStatus["state"]): NativeStatus["state"] {
-  codexLastToggle = { desiredEnabled, state };
+function rememberCodexToggle(desiredEnabled: boolean, state: NativeSafetyStatus["state"], configPath: string): NativeSafetyStatus["state"] {
+  codexLastToggle = { desiredEnabled, state, configPath };
   return state;
 }
 
-function codexStatus(config: ManagementContext["config"], configPath: string): NativeStatus {
+function codexStatus(config: ManagementContext["config"], configPath: string): NativeSafetyStatus {
   const desiredEnabled = config.clientIntegrations?.codex !== false;
-  const reported = codexLastToggle?.desiredEnabled === desiredEnabled ? codexLastToggle.state : null;
+  const reported = codexLastToggle?.desiredEnabled === desiredEnabled && codexLastToggle.configPath === configPath
+    ? codexLastToggle.state : null;
+  const routingKind = getCodexRoutingKind(configPath);
+  const routingInjected = routingKind === "opencodex-local";
+  const observedState: NativeSafetyStatus["state"] = routingKind === "unknown" ? "unsafe" : desiredEnabled === routingInjected
+    ? routingInjected ? "current" : "absent"
+    : "stale";
   return {
     clientId: "codex",
-    state: reported ?? (desiredEnabled ? "current" : "absent"),
+    state: reported === "unsafe" || reported === "absent" && (observedState === "absent" || config.runtimeRole === "hub")
+      ? reported : observedState,
     installed: true,
     configPath,
     desiredEnabled,
@@ -248,9 +274,9 @@ function codexStatus(config: ManagementContext["config"], configPath: string): N
  * can change before the PUT, which re-checks with the same inspector and whose
  * answer is authoritative.
  */
-function grokStatus(config: ManagementContext["config"]): NativeStatus {
+function grokStatus(config: ManagementContext["config"]): NativeSafetyStatus {
   const seen = inspectGrokConfig();
-  let disableBlocked: NativeStatus["disableBlocked"] = null;
+  let disableBlocked: NativeSafetyStatus["disableBlocked"] = null;
   if (seen.kind === "orphaned_marker") {
     disableBlocked = {
       reason: "orphaned_marker",
@@ -262,7 +288,7 @@ function grokStatus(config: ManagementContext["config"]): NativeStatus {
   }
   // A switch with a `never` guard, not a ternary: a future fifth GrokInspection
   // kind must fail to COMPILE here, not silently read as `absent` (C-gate nit).
-  let state: NativeStatus["state"];
+  let state: NativeSafetyStatus["state"];
   switch (seen.kind) {
     case "present": state = "current"; break;
     case "orphaned_marker": state = "unsafe"; break;
@@ -272,13 +298,24 @@ function grokStatus(config: ManagementContext["config"]): NativeStatus {
       throw new Error(`unhandled Grok inspection kind: ${JSON.stringify(exhaustive)}`);
     }
   }
+  const desiredEnabled = config.clientIntegrations?.grok !== false;
+  if (!desiredEnabled && state === "current") state = "stale";
   return {
     clientId: "grok",
     state,
     installed: seen.kind !== "not_installed",
     configPath: grokConfigPath(),
-    desiredEnabled: config.clientIntegrations?.grok !== false,
+    desiredEnabled,
     disableBlocked,
+  };
+}
+
+function publicNativeStatus(status: NativeSafetyStatus): NativeStatus {
+  return {
+    ...status,
+    safetyState: status.state,
+    state: status.state,
+    unifiedState: unifiedIntegrationState({ safetyState: status.state, installed: status.installed, pending: false }),
   };
 }
 
@@ -466,7 +503,7 @@ async function handleCodexToggle(ctx: NativeDecisionContext): Promise<Response> 
       if (applied.status === "skipped") {
         return jsonResponse({
           ok: true, clientId: "codex", connections: "/api/connections", changed: durable && persisted.status === "committed",
-          state: rememberCodexToggle(true, "absent"),
+          state: rememberCodexToggle(true, "absent", join(getCodexHome(), "config.toml")),
           desiredEnabled: enabled,
           message: "Codex integration is OFF; enable did not change Codex.",
           reason: "apply_incomplete",
@@ -474,7 +511,7 @@ async function handleCodexToggle(ctx: NativeDecisionContext): Promise<Response> 
       }
       return jsonResponse({
         ok: true, clientId: "codex", connections: "/api/connections", changed: durable && persisted.status === "committed",
-        state: rememberCodexToggle(true, applied.ok ? "current" : "absent"),
+        state: rememberCodexToggle(true, applied.ok ? "current" : "absent", join(getCodexHome(), "config.toml")),
         desiredEnabled: enabled,
         message: applied.ok
           ? "Codex now routes through opencodex"
@@ -489,7 +526,7 @@ async function handleCodexToggle(ctx: NativeDecisionContext): Promise<Response> 
     if (durable && persisted.status === "unchanged") {
       const { classifyNativeRoutedResidue } = await import("../../codex/native-residue");
       if (classifyNativeRoutedResidue().kind === "clean") {
-        rememberCodexToggle(false, "absent");
+        rememberCodexToggle(false, "absent", join(getCodexHome(), "config.toml"));
         return jsonResponse({
           ok: true, clientId: "codex", connections: "/api/connections", changed: false, state: "absent", desiredEnabled: false,
           message: "Codex integration is already OFF and native; no Codex files changed.",
@@ -501,7 +538,7 @@ async function handleCodexToggle(ctx: NativeDecisionContext): Promise<Response> 
     const restored = await restoreNativeCodexAsync({ revalidateDesiredState: true });
     return jsonResponse({
       ok: true, clientId: "codex", connections: "/api/connections", changed: durable && persisted.status === "committed",
-      state: rememberCodexToggle(false, restored.success ? "absent" : "unsafe"),
+      state: rememberCodexToggle(false, restored.success ? "absent" : "unsafe", join(getCodexHome(), "config.toml")),
       desiredEnabled: enabled,
       message: restored.success
         ? `Codex restored to its native path; the proxy is still serving other clients. ${OCX_NATIVE_REPLAY_RECOVERY_NOTE}`
@@ -1029,7 +1066,8 @@ async function handleNativeIntegrationRoutesUnlocked(ctx: NativeDecisionContext)
     // refresh reflects a completed PUT; fall back to the snapshot if the file is unreadable.
     const persisted = persistedIntentConfig(config);
     return jsonResponse({
-      clients: [claudeStatus(config, getConfigPath()), grokStatus(persisted), codexStatus(persisted, codexConfigPath), desktopStatus(persisted)],
+      clients: [claudeStatus(config, getConfigPath()), grokStatus(persisted), codexStatus(persisted, codexConfigPath), desktopStatus(persisted)]
+        .map(publicNativeStatus),
     } satisfies NativeStatusListEnvelope);
   }
 

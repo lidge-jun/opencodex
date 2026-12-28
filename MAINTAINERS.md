@@ -116,6 +116,16 @@ when a maintainer steps down.
   `OCX_DEV_RELEASE_PUBLISH_ENABLED` must equal `true` for a real publication; missing
   or other values keep the hold in place. A hosted release dry-run uses the trusted
   `dev` workflow and does not publish.
+- A stable release needs a published preview of the same commit with the same dependency
+  lockfiles. To stop one candidate, merge an entry for its commit, version or tag into
+  `.github/release-hold.json`. A hold normally blocks stable promotion only. It also refuses a
+  preview when it names the exact version or tag of that preview. A damaged file blocks every
+  stable release until it is repaired. The rules and the format are in
+  [release promotion](structure/ops/release-promotion.md).
+- Before relying on holds, complete the
+  [cutover checklist](structure/ops/release-promotion.md#cutover-checklist). A release run that
+  started on an older workflow revision does not read the hold file. The same document has the
+  steps for a release that was interrupted between npm and GitHub.
 
 ## The retired `dev2-go` line
 

@@ -74,3 +74,10 @@ contains personal data, the host name or a path of any user account is discarded
 
 The files keep the temporary home's absolute path and ports. The manifest records them under `captured`,
 so a test that relocates a home can substitute them.
+
+The parity harness publishes selected fixture contracts under
+`native/ocx-e2e/cases/homes/`. `native/ocx-e2e/drive/swap.ts` resolves those cases only through
+the checked-in synthetic fixture roots, then materializes them in the existing temporary-home
+guard. The swap driver records exact file bytes and SHA-256 values, proves a previous → current → previous
+reopen sequence using the checkout's current TypeScript engine, then runs a spawned updater refusal check against a synthetic future `state-manifest.json` format.
+The swap driver compares changes observed in its isolated temporary-root snapshot. It uses the checkout's TypeScript engine for each leg and does not execute a published v2.100.38 package binary.

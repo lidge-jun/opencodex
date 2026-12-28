@@ -125,14 +125,14 @@ An explicit `CODEX_HOME` remains authoritative; nothing migrates implicitly. Gen
 
 > Decision record: [ADR-0006](decisions/ADR-0006-codex-home.md)
 
-SQLite-backed thread state may live outside `CODEX_HOME`. The one resolver in `src/codex/paths.ts`
-uses Codex's precedence: root `sqlite_home` in the effective `config.toml`, then
-`CODEX_SQLITE_HOME`, then the effective `CODEX_HOME`; relative SQLite homes resolve from the current
-working directory. History jobs resolve the database and its hashed backup identity together at
-call time, and admission/residue checks consume the same database path. Storage retention still
-owns the Codex-home tree separately and does not gain deletion authority over an external SQLite
-root from this resolver alone. Durable service launchers preserve an explicitly supplied
-`CODEX_SQLITE_HOME` so a background service resolves the same split state as the installing shell.
+For SQLite thread state, `src/codex/paths.ts` checks root `sqlite_home` in `config.toml`, then
+`CODEX_SQLITE_HOME`, then `CODEX_HOME`. Relative paths use the caller's working directory. On Windows,
+a rooted path without a drive uses the caller's volume. A drive-relative path such as `D:sqlite` uses
+the caller's directory on D, then the saved `=D:` directory if on another drive, or the drive root
+if none is saved. Invalid caller context yields unknown. History jobs resolve the database and its
+hashed backup identity together at call time. Admission and residue checks use the same database
+path. Codex-home retention cannot delete an external SQLite root based on this resolution alone.
+Durable service launchers preserve an explicit `CODEX_SQLITE_HOME` to match the installing shell.
 Service install state records that effective SQLite home beside `CODEX_HOME` and `OPENCODEX_HOME`,
 and a lifecycle command requires the recorded value to match the current effective resolution; a
 legacy record without the field keeps its existing behavior.
@@ -441,7 +441,7 @@ serialized publication queue and remains replayable while `hardenSecretDirAsync`
 `hardenSecretPathAsync` run. Publication installs a spill stub only when the map still contains the
 same resident object; a superseded job deletes its newly published file instead of overwriting newer
 state. Pending payloads are pinned and capped at 256 MiB, so an ACL outage cannot grow an unbounded
-queue or be misreported as evictable memory. One caller-owned retry is allowed after a real
+queue or be misreported as evictable memory. Pruning to the in-memory cap leaves them out, so a slow publication pushes no unrelated resident to disk. One caller-owned retry is allowed after a real
 `ETIMEDOUT`; the first timeout does not install a `spill-failed` tombstone. Required ACL failures
 remain fail-closed after that bounded recovery. Optional config-directory hardening uses a separate
 per-directory async single-flight, while required config mutation writers retain their existing

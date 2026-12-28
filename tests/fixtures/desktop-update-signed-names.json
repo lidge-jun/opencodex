@@ -1,0 +1,29 @@
+{
+  "version": "2.102.0-preview.20261228.1",
+  "names": [
+    { "file": "OpenCodex.app.tar.gz", "target": "mac" },
+    { "file": "OpenCodex_2.102.0-preview.20261228.1_x64_en-US.msi", "target": "msi" },
+    { "file": "OpenCodex_2.102.0-preview.20261228.1_x64_de.msi", "target": "msi" },
+    { "file": "OpenCodex_2.102.0-preview.20261228.1_x64_zh-Hant-TW.msi", "target": "msi" },
+    { "file": "OpenCodex_2.102.0-preview.20261228.1_amd64.AppImage", "target": "appimage" },
+    { "file": "OpenCodex_2.102.0-preview.20261228.1_amd64.deb", "target": "deb" },
+    { "file": "OpenCodex_2.102.0-preview.20261228.1_x64_en-US-TOOLONGGG.msi", "target": null },
+    { "file": "OpenCodex_2.102.0-preview.20261228.1_x64_engl.msi", "target": null },
+    { "file": "OpenCodex_2.102.0-preview.20261228.1_x64_e.msi", "target": null },
+    { "file": "OpenCodex_2.102.0-preview.20261228.1_x64_en-U.msi", "target": null },
+    { "file": "OpenCodex_2.102.0-preview.20261228.1_x64_e1-US.msi", "target": null },
+    { "file": "OpenCodex_2.102.0-preview.20261228.1_x64_en-.msi", "target": null },
+    { "file": "OpenCodex_2.102.0-preview.20261228.1_x64_-US.msi", "target": null },
+    { "file": "OpenCodex_2.102.0-preview.20261228.1_x64_.msi", "target": null },
+    { "file": "OpenCodex_2.102.0-preview.20261228.1_x64_en_US.msi", "target": null },
+    { "file": "OpenCodex_2.102.0-preview.20261228.1_x64_en/US.msi", "target": null },
+    { "file": "OpenCodex_2.102.0-preview.20261228.1_arm64_en-US.msi", "target": null },
+    { "file": "OpenCodex_2.102.0-preview.20261228.1_x64_en-US.msi.exe", "target": null },
+    { "file": "OpenCodex_2.102.0_x64_en-US.msi", "target": null },
+    { "file": "OpenCodex_2.102.0_amd64.deb", "target": null },
+    { "file": "OpenCodex_2.102.0-preview.20261228.1_arm64.deb", "target": null },
+    { "file": "OpenCodex_2.102.0-preview.20261228.1.app.tar.gz", "target": null },
+    { "file": "opencodex.app.tar.gz", "target": null },
+    { "file": "", "target": null }
+  ]
+}
