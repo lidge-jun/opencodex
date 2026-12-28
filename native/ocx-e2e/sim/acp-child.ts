@@ -33,6 +33,8 @@ const account = codex ? readFileSync(join(process.env.CODEX_HOME!, "label"), "ut
 function log(kind: RecordLine["kind"], fields: Partial<RecordLine> = {}) {
   const data = JSON.stringify({ kind, pid: process.pid, account, ...fields }) + "\n";
   if ((statSync(path, { throwIfNoEntry: false })?.size ?? 0) + Buffer.byteLength(data) > 2 ** 20) process.exit(72);
+  // Each row is a single write to the end of the file, so the rows of two simulators cannot mix. Only the last row can be
+  // seen unfinished, while it is written.
   appendFileSync(path, data, { mode: 0o600 });
 }
 log("start", { argv, cwd: process.cwd(), names: Object.keys(process.env).sort() });
@@ -150,7 +152,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (method === "session/resume") sessionId = params.sessionId;
     send({ id, result: { sessionId, configOptions } });
   } else if (method === "session/prompt") {
-    const ordinal = readFileSync(path, "utf8").trim().split("\n").filter(row => {
+    // Another simulator may be writing the last row, which is not complete without its line break.
+    const ordinal = readFileSync(path, "utf8").split("\n").slice(0, -1).filter(row => {
       const record: RecordLine = JSON.parse(row);
       return record.line && JSON.parse(record.line).method === "session/prompt";
     }).length - 1;

@@ -967,6 +967,8 @@
 1	PATH manager shim cannot authorize stopping or spawning when trusted systemd is active
 1	PH-12 published home swap namespace bootstrap round-trips a published home and preserves accounts and unknown fields | fails the round-trip contract when a transition drops an unknown field | checks preservation after current before a later engine can restore it | ignores object key order while checking preserved JSON | rejects a server that exits before the driver sends SIGTERM | bounds a readiness probe that never replies | refuses a future state format with identical bytes and SHA-256 | requires an engine refusal before returning a future-format refusal | rejects a refusal that changes only the isolated root mode | rejects a real user home before materializing or starting anything | strictly rejects a duplicate key and a non-future format in a home case | rejects port 10100 at the driver boundary
 1	PH-13 ACP names every case of the runner
+1	PH-13 ACP stops the proxy also when its process tree cannot be recorded
+2	PH-13 link %s tells a failed case together with what its command left running
 1	PH-13 link names every case of the runner
 5	PH-13 link refuses a fixture that %s
 1	PID markers are invisible until complete atomic publication
@@ -2742,6 +2744,7 @@
 1	a Combo child that settles on a paid destination the parent never saw needs paid-call consent
 1	a Compact upstream 429 with a no-retry header still cools only the sending key
 1	a Cursor-routed over-cap clip is refused before the usage estimate serializes it
+1	a D12 simulator answers its prompt while another one is still writing a row
 1	a DNS answer that arrives after the wait limit does not authorize a resend
 1	a DNS answer that lands after the client left does not resend
 1	a DNS probe that never settles ends at the wait limit and keeps the original failure
@@ -2902,6 +2905,7 @@
 1	a capability refusal expires after its TTL, and is remembered until then
 1	a capped caller budget retains its own reservations and refuses unshareable prepayment
 1	a captured roster does not hide a different live account or a login page
+1	a case and every teardown around it are told, and each one runs
 1	a case variant with the same key is the same pin
 1	a catalog changed after connect names what was found and --keep-catalog
 1	a catalog failure refuses and writes nothing
@@ -11517,6 +11521,7 @@
 1	two deferred moves preserve sibling completion and release source persistence after both saves
 1	two different new chats on the same scope and frame both start (no shared placeholder)
 1	two different state databases under one home do not exclude each other
+1	two failures with the same text are both told, and one that is passed on is told once
 1	two forks from one parent: the second deletes the pending slot, the first commit is dropped
 1	two full refusal alternates return the original status and body
 1	two homes take two different K databases
@@ -23701,6 +23706,14 @@
 1	requires an engine refusal before returning a future-format refusal
 1	round-trips a published home and preserves accounts and unknown fields
 1	strictly rejects a duplicate key and a non-future format in a home case
+# PH-13 link teardown
+1	a Home whose supervisor is lost still ends its upstream and removes its folder
+1	a command whose processes were not all confirmed gone is refused
+1	a supervisor that is lost keeps nothing else from being stopped
+1	an unclean end is told together with the failure of the command
+1	an unclean end is told together with what the command answered, without the link key
+1	the reason of a refused attach is complete, also when the exit is known first
+1	what a command has written is told also when its output never ends
 # PH-13 real CLI processes
 1	%s
 # PH-13 real Home and ocx-child

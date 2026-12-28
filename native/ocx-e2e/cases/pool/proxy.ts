@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { join, resolve } from "node:path";
 import { createIsolatedHomes, removeTemporaryFolder } from "../../drive/guards";
 import { allocateLoopbackPort } from "../../drive/loopback";
-import { errorText, launchIsolated, stopAfter, within, type IsolatedProcess } from "../../drive/launch";
+import { launchIsolated, runAll, within, type IsolatedProcess } from "../../drive/launch";
 import { waitUntil } from "../../drive/tree";
 import { createSseSpecParser } from "../../verifier/sse-spec-parser";
 import type { SseParseResult } from "../../verifier/types";
@@ -31,17 +31,6 @@ async function drain(stream: ReadableStream<Uint8Array>, secret: string) {
     tail = tail.slice(-secret.length);
   }
   return clean;
-}
-
-/** Runs every step, also after a failure, and then fails with all that went wrong, each message once. */
-async function runAll(steps: (() => unknown)[], failure?: unknown) {
-  for (const step of steps) {
-    try { await step(); } catch (error) {
-      if (failure !== undefined && errorText(failure).includes(errorText(error))) continue;
-      failure = await stopAfter(() => Promise.reject(error), failure).catch(combined => combined);
-    }
-  }
-  if (failure !== undefined) throw failure;
 }
 
 export class ProxyRun {
