@@ -5,6 +5,32 @@ holds what a refusal proves, and `src/codex/account-store.ts` owns the file and 
 `tests/codex-integration/codex-team-token-lifecycle.test.ts` covers this document, and
 `tests/codex-integration/codex-team-token-crossing.test.ts` the order of failures and successes.
 
+## Credential storage
+
+`codex-accounts.json` is a flat map. `src/codex/account-store-fields.ts` keeps opaque rows and
+sections out of routing, and binds unknown record and credential fields to the original account ID.
+A rotated grant may reach several aliases, each of which retains its own extensions.
+Private bearer and claim fields stay with the same token and claim on that account. Logout writes
+only a generation and deletion time. A later login at that ID inherits no deleted fields.
+The disk projection is separate from the working store that receives pending changes. Only a
+successful publication acknowledges those changes on that same object. A readable sibling cannot
+acknowledge evidence for an opaque or missing row. A shared acceptance, claim settlement or
+workspace mismatch saved for some holders retries only the outstanding holders. A workspace
+mismatch keeps the generations that held the grant before the exchange as well as those seen
+at publication, so even a failed lock acquisition leaves the aliases covered.
+If an eligible alias becomes unreadable during the exchange, the owner can still commit.
+This process keeps the rotation pending for that alias at its original generation, grant
+and workspace. A further rotation of that grant updates the pending credential. A mismatched
+workspace leaves only the grant and the reauthentication verdict. As with other unsaved
+changes, a process exit before the alias becomes readable can require a new login.
+A settlement keeps its lease until all affected holders have been accounted for or the
+writer loses its authority. `tests/codex-integration/codex-team-token-recovery.test.ts`
+covers failed writes and lease lifetime.
+
+The [credential storage rules](generic-account-pool.md#credential-storage) also apply here.
+Only pool login publication in `src/codex/auth-api/login-flow.ts` can recover broken JSON.
+`tests/codex-integration/codex-account-store-preservation.test.ts` covers these writes.
+
 ## Expiry
 
 A request refreshes a token five minutes before it expires, the token guardian thirty

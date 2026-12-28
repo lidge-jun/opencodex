@@ -130,6 +130,108 @@ describe("a change that cannot be saved", () => {
     expect(sent).toHaveLength(1);
   });
 
+  test.each(["a", "alias"])("a pending workspace mismatch survives opaque holder %s during partial publication", async hidden => {
+    seed("a", { access: withWorkspaceClaim("old", "workspace-a"), expiresIn: 4 * MINUTE });
+    seed("alias", { expiresIn: MINUTE });
+    seed("b", { access: "bearer-b", grant: "grant-b" });
+    const visible = hidden === "a" ? "alias" : "a";
+    const original = { ...record(hidden), extension: "private-field" };
+    tokenEndpoint(() => Response.json({
+      access_token: withWorkspaceClaim("new", "workspace-other"), refresh_token: "grant-2", expires_in: 3600,
+    }));
+    expect(await unwritable(() => failure(getValidCodexToken("a")))).toMatchObject({ code: "workspace_mismatch" });
+    const opaque = { generation: 1, credential: { future: true } };
+    writeFileSync(storePath(), JSON.stringify({ ...readStore(), [hidden]: opaque }));
+    markCodexAccountValidated("b", 10, 1);
+    expect(record(hidden)).toEqual(opaque);
+    expect(record(visible).credential?.refreshToken).toBe("grant-2");
+    writeFileSync(storePath(), JSON.stringify({ ...readStore(), [hidden]: original }));
+    markCodexAccountValidated("b", 11, 1);
+    expect(record(hidden)).toMatchObject({
+      generation: 2, extension: "private-field", credential: { accessToken: "", refreshToken: "grant-2" },
+      lastCodexValidationTerminal: true, lastCodexValidationCode: "workspace_mismatch",
+    });
+    expect(record(visible).generation).toBe(2);
+  });
+
+  test("a mismatch that cannot acquire the mutation lock retains the pre-exchange alias generations", async () => {
+    seed("a", { access: withWorkspaceClaim("old", "workspace-a"), expiresIn: 4 * MINUTE });
+    seed("alias", { expiresIn: MINUTE });
+    seed("replaced", { expiresIn: MINUTE });
+    const alias = record("alias");
+    const lock = spyOn(configModule, "withConfigMutationLockSync");
+    tokenEndpoint(() => {
+      lock.mockImplementationOnce(() => { throw Object.assign(new Error("fixture lock failure"), { code: "EACCES" }); });
+      return Response.json({
+        access_token: withWorkspaceClaim("new", "workspace-other"), refresh_token: "grant-2", expires_in: 3600,
+      });
+    });
+    try {
+      expect(await failure(getValidCodexToken("a"))).toMatchObject({ code: "workspace_mismatch" });
+      expect(record("a").generation).toBe(1);
+    } finally { lock.mockRestore(); }
+    const opaque = { generation: 1, credential: { future: true } };
+    writeFileSync(storePath(), JSON.stringify({ ...readStore(), alias: opaque, replaced: opaque }));
+    seed("b", { access: "bearer-b", grant: "grant-b" });
+    expect(record("a").credential?.refreshToken).toBe("grant-2");
+    expect(record("alias")).toEqual(opaque);
+    writeFileSync(storePath(), JSON.stringify({ ...readStore(), alias, replaced: { ...alias, generation: 2 } }));
+    markCodexAccountValidated("b", 10, 1);
+    expect(record("alias")).toMatchObject({
+      generation: 2, credential: { accessToken: "", refreshToken: "grant-2" },
+      lastCodexValidationTerminal: true, lastCodexValidationCode: "workspace_mismatch",
+    });
+    expect(record("replaced")).toEqual({ ...alias, generation: 2 });
+  });
+
+  test.each([false, true])("a successful exchange fences aliases that became opaque in flight (mismatch: %s)", async mismatch => {
+    seed("a", { access: withWorkspaceClaim("old", "workspace-a"), expiresIn: 4 * MINUTE });
+    const alias = { ...record("a"), generation: 7, extension: "alias-only" };
+    writeFileSync(storePath(), JSON.stringify({ ...readStore(), alias, replaced: alias, other: alias }));
+    const opaque = { generation: 7, credential: { future: true } };
+    const next = withWorkspaceClaim("new", mismatch ? "workspace-other" : "workspace-a");
+    const sent = tokenEndpoint(() => {
+      writeFileSync(storePath(), JSON.stringify({ ...readStore(), alias: opaque, replaced: opaque, other: opaque }));
+      return Response.json({ access_token: next, refresh_token: "grant-2", expires_in: 3600 });
+    });
+    if (mismatch) expect(await failure(getValidCodexToken("a"))).toMatchObject({ code: "workspace_mismatch" });
+    else expect((await getValidCodexToken("a")).accessToken).toBe(next);
+    expect(record("a").credential?.refreshToken).toBe("grant-2");
+    expect(record("alias")).toEqual(opaque);
+    const other = { ...alias, credential: { ...alias.credential!, chatgptAccountId: "different" } };
+    writeFileSync(storePath(), JSON.stringify({ ...readStore(), alias, replaced: { ...alias, generation: 8 }, other }));
+    expect(readCodexAccountRecord("alias")).toMatchObject({
+      generation: 8, credential: { accessToken: mismatch ? "" : next, refreshToken: "grant-2" },
+    });
+    if (mismatch) expect(await failure(getValidCodexToken("alias"))).toMatchObject({ code: "workspace_mismatch" });
+    else expect((await getValidCodexToken("alias")).accessToken).toBe(next);
+    expect(sent).toHaveLength(1);
+    seed("b", { access: "bearer-b", grant: "grant-b" });
+    expect(record("alias")).toMatchObject({ generation: 8, extension: "alias-only", credential: { refreshToken: "grant-2" } });
+    expect(record("replaced")).toEqual({ ...alias, generation: 8 });
+    expect(record("other")).toEqual(other);
+  });
+
+  test.each([false, true])("a second exchange supersedes the first while the alias remains opaque (mismatch: %s)", async mismatch => {
+    seed("a", { access: withWorkspaceClaim("old", "workspace-a"), expiresIn: 4 * MINUTE });
+    const alias = { ...record("a"), generation: 7, extension: "alias-only" };
+    writeFileSync(storePath(), JSON.stringify({ ...readStore(), alias }));
+    const last = withWorkspaceClaim("last", mismatch ? "workspace-other" : "workspace-a");
+    const sent = tokenEndpoint(call => {
+      if (call === 1) {
+        writeFileSync(storePath(), JSON.stringify({ ...readStore(), alias: { generation: 7, credential: { future: true } } }));
+        return Response.json({ access_token: withWorkspaceClaim("first", "workspace-a"), refresh_token: "grant-2", expires_in: 60 });
+      }
+      return Response.json({ access_token: last, refresh_token: "grant-3", expires_in: 3600 });
+    });
+    await getValidCodexToken("a");
+    if (mismatch) expect(await failure(getValidCodexToken("a"))).toMatchObject({ code: "workspace_mismatch" });
+    else expect((await getValidCodexToken("a")).accessToken).toBe(last);
+    expect(sent).toEqual(["grant-1", "grant-2"]);
+    writeFileSync(storePath(), JSON.stringify({ ...readStore(), alias }));
+    expect(readCodexAccountRecord("alias")?.credential).toMatchObject({ refreshToken: "grant-3", accessToken: mismatch ? "" : last });
+  });
+
   test("it waits for its own config home", async () => {
     seed("a");
     const retries = pauseRetries();
@@ -174,6 +276,40 @@ describe("a change that cannot be saved", () => {
     });
     writeFileSync(storePath(), saved);
     expect(failedGrant(readStore(), grants[0]!, "account-0")).toMatchObject({ code: "invalid_grant" });
+  });
+
+  test("grant cleanup cannot discard the refusal of an opaque holder beside a readable account", () => {
+    seed("a");
+    seed("b", { access: "bearer-b", grant: "grant-b" });
+    const original = readStore();
+    const grant = original.a!.refreshGrantFingerprint!;
+    rememberFailedGrant(grant, { reason: "revoked", code: "invalid_grant", failedAtMs: Date.now() }, gatherGrantEvidence(grant));
+    writeFileSync(storePath(), JSON.stringify({ ...original, a: { generation: 1, credential: { future: true } } }));
+    for (let n = 0; n < 257; n++) {
+      rememberFailedGrant("unused-" + n, { reason: "revoked", code: "invalid_grant", failedAtMs: Date.now() }, new Map());
+    }
+    writeFileSync(storePath(), JSON.stringify(original));
+    expect(failedGrant(readStore(), grant, "a")).toMatchObject({ code: "invalid_grant" });
+  });
+
+  test("a partially saved round keeps its lease until the opaque alias is accounted for", async () => {
+    seed("a");
+    seed("alias");
+    seed("b", { access: "bearer-b", grant: "grant-b" });
+    tokenEndpoint(call => sameBearer(call));
+    await recoverUnsaved();
+    const alias = record("alias");
+    const claimId = alias.sameBearer401State!.activeClaim!.claimId;
+    const held = () => probeProcessLease(home, claimId, "codex-401-claims") === "held";
+    expect(held()).toBe(true);
+    writeFileSync(storePath(), JSON.stringify({ ...readStore(), alias: { generation: 2, credential: { future: true } } }));
+    markCodexAccountValidated("b", 10, 1);
+    expect(record("a").sameBearer401State?.count).toBe(1);
+    expect(held()).toBe(true);
+    writeFileSync(storePath(), JSON.stringify({ ...readStore(), alias }));
+    markCodexAccountValidated("b", 11, 1);
+    expect(record("alias").sameBearer401State?.count).toBe(1);
+    expect(held()).toBe(false);
   });
 
   test("another process does not take over a claim whose round is not saved", async () => {
