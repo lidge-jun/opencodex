@@ -185,21 +185,70 @@ describe("Advisor MCP stdio", () => {
   }, 35_000);
 });
 
+const listen = JSON.stringify({
+  jsonrpc: "2.0", id: 11, method: "subscriptions/listen",
+  params: {
+    _meta: {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "advisor-stdio-test", version: "1.0.0" },
+      "io.modelcontextprotocol/clientCapabilities": {},
+    },
+    notifications: { toolsListChanged: true },
+  },
+}) + "\n";
+
+test("stdin EOF lets an acknowledged subscription finish on a healthy output", async () => {
+  const child = Bun.spawn([process.execPath, "--no-env-file", "-e", advisorStdioFixture], {
+    cwd: repoRoot(), env: { ...process.env, OPENCODEX_HOME: tempHome("ocx-advisor-eof-") },
+    stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 8_000, killSignal: "SIGKILL",
+  });
+  const stderr = child.stderr.text();
+  let buffer = "";
+  let halfClosed = false;
+  try {
+    child.stdin.write(listen);
+    await child.stdin.flush();
+    for await (const chunk of child.stdout.pipeThrough(new TextDecoderStream())) {
+      buffer += chunk;
+      if (!halfClosed && buffer.includes("\n")) {
+        expect(JSON.parse(buffer.split("\n")[0]!).method).toBe("notifications/subscriptions/acknowledged");
+        halfClosed = true;
+        child.stdin.end();
+      }
+    }
+    expect(halfClosed).toBe(true);
+    expect(await child.exited).toBe(0);
+    expect(await stderr).toContain("Fixture host returned");
+    const frames = buffer.trim().split("\n").map(line => JSON.parse(line));
+    expect(frames).toHaveLength(2);
+    expect(frames[1]).toMatchObject({ id: 11, result: { resultType: "complete" } });
+  } finally {
+    if (child.exitCode === null) child.kill("SIGKILL");
+    await child.exited;
+  }
+}, 12_000);
+
 const testShutdown = process.platform === "win32" ? test.skip : test;
-testShutdown.each(["draining", "blocked", "embedded"] as const)("SIGTERM with a live subscription and %s stdout", async mode => {
+testShutdown.each(["draining", "blocked", "embedded", "late-error", "host-listener"] as const)("SIGTERM with a live subscription and %s stdout", async mode => {
   // Do not start reading the pipe in the blocked case. The child acknowledges the
   // subscription on stderr first, then fills the pipe without closing either end.
   const fixture = `
     import { runAdvisorMcpCli, serveAdvisorMcp } from "./src/advisor/mcp-server.ts";
     const mode = process.env.STDIO_TEST_MODE;
+    const embedded = mode !== "draining" && mode !== "blocked";
+    let finish;
+    let errors = 0;
+    if (mode === "host-listener") process.stdout.on("error", () => errors++);
     const listeners = () => [process.listenerCount("SIGINT"), process.listenerCount("SIGTERM"),
-      process.stdin.listenerCount("data"), process.stdout.listenerCount("error")].join(",");
+      process.stdin.listenerCount("data"), process.stdin.listenerCount("end"), process.stdin.listenerCount("close"),
+      process.stdout.listenerCount("error"), process.stdout.listenerCount("close")].join(",");
     const before = listeners();
     const write = process.stdout.write.bind(process.stdout);
     process.stdout.write = (chunk, ...args) => {
       const frame = JSON.parse(chunk.toString());
-      if (mode === "embedded" && frame.id === 11 && frame.result?.resultType === "complete") {
-        // Never complete this write. The embedding application still owns stdout.
+      if (embedded && frame.id === 11 && frame.result?.resultType === "complete") {
+        // Complete the write only after control returns to the embedding application.
+        finish = args.at(-1);
         console.error("held completion");
         return false;
       }
@@ -215,9 +264,20 @@ testShutdown.each(["draining", "blocked", "embedded"] as const)("SIGTERM with a 
       return accepted;
     };
     globalThis.fetch = () => { throw new Error("Unexpected network request"); };
-    if (mode === "embedded") await serveAdvisorMcp();
+    if (embedded) await serveAdvisorMcp();
     else await runAdvisorMcpCli();
     process.stdout.write = write;
+    if (embedded) {
+      if (mode === "embedded") finish();
+      else {
+        const error = Object.assign(new Error("reader closed"), { code: "EPIPE" });
+        finish(error);
+        await new Promise(resolve => setImmediate(resolve));
+        process.stdout.emit("error", error);
+      }
+      await new Promise(resolve => setImmediate(resolve));
+      if (errors !== (mode === "host-listener" ? 1 : 0)) console.error("Unexpected host event count");
+    }
     if (listeners() !== before || process.stdout.destroyed) console.error("Unexpected listener or closed stdout");
     console.error("host returned");
   `;
@@ -227,20 +287,14 @@ testShutdown.each(["draining", "blocked", "embedded"] as const)("SIGTERM with a 
   });
   const stderr = child.stderr.text();
   try {
-    const _meta = {
-      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-      "io.modelcontextprotocol/clientInfo": { name: "advisor-stdio-test", version: "1.0.0" },
-      "io.modelcontextprotocol/clientCapabilities": {},
-    };
-    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 11, method: "subscriptions/listen",
-      params: { _meta, notifications: { toolsListChanged: true } } }) + "\n");
+    child.stdin.write(listen);
     await child.stdin.flush();
     const response = mode === "draining" ? child.stdout.text() : undefined;
     const status = await child.exited;
     const report = await stderr;
     expect(report).toContain("ack");
     expect(report).not.toContain("Unexpected");
-    if (mode === "embedded") {
+    if (mode === "embedded" || mode === "late-error" || mode === "host-listener") {
       expect(report).toContain("held completion");
       expect(report).toContain("host returned");
     } else if (response) {

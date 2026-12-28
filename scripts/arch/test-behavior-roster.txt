@@ -1057,7 +1057,7 @@
 1	S5: our own proxy marker is NOT auth, and is reported as stale
 1	SID failures after name translation retain the reused reader's resource cleanup
 1	SIGKILL releases the OS lock without deleting or reclaiming the database
-3	SIGTERM with a live subscription and %s stdout
+5	SIGTERM with a live subscription and %s stdout
 1	SOCKS5 does not silently downgrade an explicit HTTP/2 protocol pin
 1	SQLITE_FULL triggers one prune-only transaction before retrying the flush
 4	SQLite home %s uses the lifecycle's physical comparison
@@ -10313,6 +10313,7 @@
 1	stays silent for a non-string baseUrl (control: unchanged pre-existing behavior)
 5	stderr %j is a %s route outcome
 1	stderr is discarded without a lifetime capture limit or retained output reservation
+1	stdin EOF lets an acknowledged subscription finish on a healthy output
 1	stdin failure terminates and releases open readers
 1	stdin is bounded UTF-8 including split codepoints, invalid bytes and open pipes
 1	stdin, process exit and output drain share one deadline

@@ -94,7 +94,7 @@ test("standalone compilation preserves workers, dispatches Advisor stdio, and le
       import { observeLaunch } from "../observe-launch";
       import { preflightEvents } from "../preflight-events";
 
-      export async function serveAdvisorMcp({ prepareRuntime }) {
+      export async function runAdvisorMcpCli({ prepareRuntime }) {
         if (process.env.OCX_FIXTURE_ADVISOR_FAIL === "1") throw new Error("fixture startup failure");
         const startupEvents = [...preflightEvents];
         let input = "";
