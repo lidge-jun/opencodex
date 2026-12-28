@@ -4,12 +4,11 @@ import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { detectInitial, LOCALES } from "../../gui/src/i18n/shared";
 
-// The inline <head> scripts in gui/index.html and gui/classic/index.html set <html lang> before
-// first paint so the :lang() font stacks in styles.css apply without a flash. Both must agree
-// with detectInitial() across all 12 supported locales.
+// The inline <head> script in gui/index.html sets <html lang> before first paint so the :lang()
+// font stacks in styles.css apply without a flash. It must agree with detectInitial() across all
+// 12 supported locales.
 const BOOT_SCRIPTS = [
   ["gui/index.html", readFileSync(join(import.meta.dir, "../../gui/index.html"), "utf8")],
-  ["gui/classic/index.html", readFileSync(join(import.meta.dir, "../../gui/classic/index.html"), "utf8")],
 ].map(([name, html]) => [name, html.match(/<script>([\s\S]*?)<\/script>/)?.[1] ?? ""] as const);
 
 const originalLocalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
@@ -22,11 +21,14 @@ afterEach(() => {
 });
 
 function storageWith(lang: string | null, blocked = false) {
+  const removed: string[] = [];
   return {
     getItem: (key: string) => {
       if (blocked) throw new Error("SecurityError");
       return key === "ocx-lang" ? lang : null;
     },
+    removeItem: (key: string) => removed.push(key),
+    removed,
   };
 }
 
@@ -67,7 +69,7 @@ const cases: [string | null, boolean, string][] = [
   ["zh", true, "zh-TW"],
 ];
 
-test("index.html and classic/index.html boot scripts set <html lang> exactly like detectInitial()", () => {
+test("index.html boot script sets <html lang> exactly like detectInitial()", () => {
   for (const [name, script] of BOOT_SCRIPTS) {
     expect(script, name).toContain("ocx-lang");
     for (const [stored, blocked, language] of cases) {
@@ -77,4 +79,22 @@ test("index.html and classic/index.html boot scripts set <html lang> exactly lik
       );
     }
   }
+});
+
+test("index.html clears the retired classic dashboard preference without redirecting", () => {
+  const script = BOOT_SCRIPTS[0]![1];
+  const removed: string[] = [];
+  const replacements: string[] = [];
+  const storage = {
+    getItem: (key: string) => key === "ocx-ui" ? "classic" : null,
+    removeItem: (key: string) => removed.push(key),
+  };
+  runInNewContext(script, {
+    localStorage: storage,
+    navigator: { language: "en-US" },
+    document: { documentElement: { setAttribute() {}, removeAttribute() {} } },
+    location: { hash: "", search: "", replace: (value: string) => replacements.push(value) },
+  });
+  expect(removed).toEqual(["ocx-ui"]);
+  expect(replacements).toEqual([]);
 });

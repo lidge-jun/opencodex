@@ -78,7 +78,7 @@ Kullandığınız araca ait bölümü seçin. Birden fazla araç bağlayabilirsi
 
 ### Codex
 
-1. adımda Codex istemini kabul ettiyseniz Codex artık opencodex ile şeffaf biçimde iletişim kurar. İstemi reddettiyseniz veya mevcut yapılandırma nedeniyle kurulum sona erdiyse Codex’i çalıştırmadan önce panelin **Connect** sayfasındaki Codex anahtarını açın; [Codex Entegrasyonu](/tr/guides/codex-integration/) değişiklikleri ve nasıl geri alınacağını açıklar.
+1. adımda Codex istemini kabul ettiyseniz Codex artık opencodex ile şeffaf biçimde iletişim kurar. İstemi reddettiyseniz veya mevcut yapılandırma nedeniyle kurulum sona erdiyse Codex’i çalıştırmadan önce panelin **Rota** sayfasındaki Codex anahtarını açın; [Codex Entegrasyonu](/tr/guides/codex-integration/) değişiklikleri ve nasıl geri alınacağını açıklar.
 
 ```bash
 codex "Okunabilirlik için bu fonksiyonu yeniden düzenle"
@@ -120,7 +120,7 @@ Sağlayıcı veya model ekledikten sonra Grok Build’in görmesi için `ocx ens
 
 ### Diğer araçlar
 
-Yönetilen entegrasyonu olan araçlar (OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code ve diğerleri) panelin **Connect** sayfasından veya şu komutla bağlanır:
+Yönetilen entegrasyonu olan araçlar (OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code ve diğerleri) panelin **Rota** sayfasından veya şu komutla bağlanır:
 
 ```bash
 ocx integration client enable --client <id>

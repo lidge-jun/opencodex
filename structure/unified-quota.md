@@ -116,7 +116,7 @@ appears as `extensions.openaiPrepaidBalance` in `GET /api/unified-quotas` and as
   `muse-observation.ts` populates `/api/provider-quotas` and `/api/unified-quotas`.
 - `gui/src/i18n/unified-quota-copy.ts` carries all 12 locales in one self-contained module without
   modifying the per-locale catalog files.
-- `gui/src/components/QuotaBars.tsx` stays a classic-compatible wrapper delegating core formatting,
+- `gui/src/components/QuotaBars.tsx` stays a legacy-compatible wrapper delegating core formatting,
   thresholds, and timestamp normalization to `gui/src/quota/unified-model.ts`.
 
 ## Used or remaining display
@@ -125,8 +125,8 @@ appears as `extensions.openaiPrepaidBalance` in `GET /api/unified-quotas` and as
 account rows show. OpenAI (Codex login) shows what is left: the bar is full after a reset and
 shrinks, so 90% used reads "10% left" on a one-tenth bar. Every other provider shows the consumed
 share. `QuotaBars`, `QuotaBarRow`, `AccountQuotaTable` and `UnifiedQuotaCard` take the same
-`displayMode`; there is no second bar component. The Codex account cards of the current and the
-classic dashboard pass `remaining`. The provider Overview and Usage tabs, the header summary strip
+`displayMode`; there is no second bar component. The Codex account cards in the dashboard pass
+`remaining`. The provider Overview and Usage tabs, the header summary strip
 and the web tray keep the consumed share.
 
 The mode changes only the label and the fill. Payloads carry consumed percentages, severity is

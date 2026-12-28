@@ -31,10 +31,10 @@ describe("reachability", () => {
     ]);
   });
 
-  test("tests and the classic dashboard do not make a module reachable", () => {
+  test("tests do not make a module reachable", () => {
     const files = {
       "src/tested.ts": "", "tests/a/tested.test.ts": 'import "../../src/tested";',
-      "gui/src/old.ts": "", "gui/classic/src/App.tsx": 'import "../../src/old";', "gui/tests/old.test.ts": 'import "../src/old";',
+      "gui/src/old.ts": "", "gui/tests/old.test.ts": 'import "../src/old";',
     };
     expect(check(files)).toEqual([
       "gui/src/old.ts is not reachable from any production entrypoint",

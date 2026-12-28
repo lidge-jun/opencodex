@@ -9,7 +9,6 @@ import {
 export interface CheckI18nOptions {
   rootDir?: string;
   json?: boolean;
-  includeClassic?: boolean;
   shrinkHardcodedBaseline?: boolean;
   initHardcodedBaseline?: boolean;
 }
@@ -19,19 +18,13 @@ export async function runCheckI18n(options: CheckI18nOptions = {}) {
   const rootDir = options.rootDir ? resolve(options.rootDir) : DEFAULT_REPO_ROOT;
 
   const catalog = await runCatalogChecks(rootDir);
-  let hardcoded = runHardcodedUiChecks(rootDir, {
-    includeClassic: options.includeClassic,
-  });
+  let hardcoded = runHardcodedUiChecks(rootDir);
 
   if (options.shrinkHardcodedBaseline || options.initHardcodedBaseline) {
     const next = writeShrunkHardcodedBaseline(rootDir, hardcoded.countsByFile, {
       initializeIfMissing: Boolean(options.initHardcodedBaseline),
-      includeClassic: Boolean(options.includeClassic),
     });
-    hardcoded = runHardcodedUiChecks(rootDir, {
-      includeClassic: options.includeClassic,
-      baseline: next,
-    });
+    hardcoded = runHardcodedUiChecks(rootDir, { baseline: next });
   }
 
   const elapsedMs = Math.round(performance.now() - started);
@@ -66,7 +59,6 @@ function parseArgs(argv: string[]): CheckI18nOptions {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === "--json") opts.json = true;
-    else if (arg === "--include-classic") opts.includeClassic = true;
     else if (arg === "--shrink-hardcoded-baseline") opts.shrinkHardcodedBaseline = true;
     else if (arg === "--init-hardcoded-baseline") opts.initHardcodedBaseline = true;
     else if (arg === "--root" && argv[i + 1]) {

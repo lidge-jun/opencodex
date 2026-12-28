@@ -7483,6 +7483,8 @@
 1	independent quota scopes do not use shared-window evidence
 1	independent resets and absent family headers preserve each window without extending the probe clock
 1	index.html and classic/index.html boot scripts set <html lang> exactly like detectInitial()
+1	index.html boot script sets <html lang> exactly like detectInitial()
+1	index.html clears the retired classic dashboard preference without redirecting
 1	ineligible destinations and credentials never invoke the wire model parser
 1	ineligible reauth and family cooldown release bindings without an event
 7	ineligible requests stay one-shot: %j
@@ -7764,6 +7766,7 @@
 1	legacy bare fallback stays intact and main turns have no route override
 1	legacy byte reader still reads and wipes normally without signal
 1	legacy callers without a key still cannot read a bound connection entry
+1	legacy classic routes redirect to the modern dashboard
 1	legacy cleanup failure does not block a later enabled start
 1	legacy cleanup is not attempted before start or after stop
 1	legacy cleanup keeps config-directory resolution failure best-effort
@@ -39080,6 +39083,7 @@
 1	both dashboards offer the slots the proxy keeps
 1	five featured models or fewer keep the published priorities
 1	the CLI capability table states the cap the CLI enforces
+1	the dashboard offers the slots the proxy keeps
 1	the routed picker projection keeps a long roster together
 # features.ts config reader
 1	#1295: [agents] max_threads is read from the parse, not from prose
@@ -54584,6 +54588,7 @@
 1	an import in a comment, a string or a template is not an import
 1	every way production code loads a file is followed
 1	tests and the classic dashboard do not make a module reachable
+1	tests do not make a module reachable
 1	the dashboard alias and stylesheet imports resolve
 # read-only pool-window diagnostic planner (#7206)
 3	N=%i comparable accounts produce observed phases and a hypothetical 300/N gap
@@ -60940,6 +60945,7 @@
 # startup health UI decisions
 1	a running desktop app with unverified Start at Login is not labelled unhealthy (#6963)
 1	confirmed absent supervision reaches both dashboard editions and their recovery guidance
+1	confirmed absent supervision reaches the dashboard and its recovery guidance
 1	custom local routing retains its own guidance when Desktop owns the proxy
 1	custom-local guidance takes precedence over stale owned or supervised desktop guidance
 1	dashboard uses a generic unverified label when Desktop context is absent
