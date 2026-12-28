@@ -18483,7 +18483,9 @@
 1	D12-8 restart reaps a detached grandchild and recovers from history
 1	D12-9 bounds same-login retries and never rotates SIWC on 429
 1	observes exit before a prompt reply
+1	reads complete rows while a simulator is still writing one
 1	rejects a real extra dispatch after output
+1	rejects a row still unfinished after the simulator has ended
 1	rejects a surviving grandchild after reparenting
 # D8 SIWC no-account-rotation guard
 1	allows explicit manual selection of a single SIWC profile
