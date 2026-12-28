@@ -1,5 +1,5 @@
 import { watch, lstatSync, readdirSync, type FSWatcher } from "node:fs";
-import { dirname, join, resolve, parse } from "node:path";
+import { basename, dirname, join, resolve, parse } from "node:path";
 import { getConfigDir } from "../config/paths";
 import { readUnderCredentialPublicationFence } from "./publication-fence";
 import { getCodexHome } from "../codex/paths";
@@ -21,6 +21,7 @@ import {
 export type LocalCredentialSnapshot = { count: number; generation: string };
 const RECONCILE_RETRIES = 20;
 const RECONCILE_RETRY_MS = 100;
+const START_CHECK_MS = 100;
 const FENCED_READ_ATTEMPTS = 40;
 const FENCED_READ_RETRY_MS = 50;
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -65,7 +66,38 @@ export type WatchEntry = {
    * alias is a target. Absent means the entry is treated as unresolvable and reconciles.
    */
   targetIdentities?: Map<string, string>;
+  /** Stamp of each target and ancestor at install, for the dropped-events signal (missedChange). */
+  stamps?: Map<string, WatchStamp>;
 };
+/** `state` is "<dev>:<ino>", "absent" or "unreadable"; the times tell a rename from a write inside. */
+type WatchStamp = { state: string; directory?: boolean; mtimeNs?: bigint; ctimeNs?: bigint };
+function watchStamp(parent: string, child: string): WatchStamp {
+  try {
+    const stat = lstatSync(join(parent, child), { bigint: true });
+    return { state: `${stat.dev}:${stat.ino}`, directory: stat.isDirectory(), mtimeNs: stat.mtimeNs, ctimeNs: stat.ctimeNs };
+  } catch (error) {
+    return { state: missing(error) ? "absent" : "unreadable" };
+  }
+}
+/**
+ * When file activity is high anywhere on the machine, macOS drops events and only asks for a new
+ * look. Bun passes that on as a "change" of the watched folder under its own name, up to 50 times a
+ * second. The lost names are unknown, so compare `names` with their stamps: a target counts when
+ * anything about it moved, including a replacement with identical bytes. An ancestor counts when it
+ * was replaced or renamed. A rename moves only its ctime; a write inside it, such as this observer's
+ * own metadata save, moves both times and is no change. Each difference counts once.
+ */
+function missedChange(parent: string, entry: WatchEntry, names: Iterable<string> = entry.stamps?.keys() ?? []): boolean {
+  let missed = false;
+  for (const name of names) {
+    const before = entry.stamps?.get(name);
+    const now = watchStamp(parent, name);
+    entry.stamps?.set(name, now);
+    if (now.state !== before?.state) missed = true;
+    else if (now.ctimeNs !== before.ctimeNs && (entry.names.has(name) || now.ctimeNs !== now.mtimeNs)) missed = true;
+  }
+  return missed;
+}
 const CREDENTIAL_TMP_NAME = /^(auth|config|codex-accounts)\.json\.ocx\./i;
 /**
  * Watcher names are compared the way a case-insensitive volume resolves them. Windows and
@@ -135,12 +167,22 @@ export function credentialWatchEventAction(
 ): WatchEventAction {
   if (name === null) return "fail";
   const folded = foldWatchName(name);
-  if (foldedLookup(entry.names, n => n, folded) !== undefined) return "reconcile";
+  // May be the dropped-events signal (missedChange), which names a watched folder.
+  const signal = process.platform === "darwin" && event === "change";
+  const target = foldedLookup(entry.names, n => n, folded);
+  if (target !== undefined) {
+    // The signal for a folder also reaches its parent's watcher, where the folder can be a target.
+    const quiet = signal && entry.stamps?.get(target)?.directory && !missedChange(parent, entry, [target]);
+    return quiet ? "ignore" : "reconcile";
+  }
   const match = foldedLookup(entry.ancestors.entries(), ([n]) => n, folded);
   // A known ancestor whose real name merely looks like write residue or a short name
   // (C:\config.json.ocx.home, C:\ocx~1) goes through the identity check below.
   if (match === undefined) {
     if (CREDENTIAL_TMP_NAME.test(name)) return "reconcile";
+    if (signal && folded === foldWatchName(basename(parent))) {
+      return missedChange(parent, entry) ? "reconcile" : "ignore";
+    }
     return SHORT_NAME_ALIAS.test(name) ? shortNameAction(parent, entry, event, name) : "ignore";
   }
   const ancestor = match[1];
@@ -338,12 +380,14 @@ export function startLocalCredentialObservation(): { stop(): void; reconcile(): 
   let watchers: FSWatcher[] = [];
   let owner: string | undefined;
   let releaseLease = () => {};
+  let startCheck: ReturnType<typeof setTimeout> | undefined;
   let failed = false;
   let unregister = () => {};
   const fail = () => {
     if (failed) return;
     failed = true;
     if (retry) clearTimeout(retry);
+    if (startCheck) clearTimeout(startCheck);
     unregister();
     releaseLease();
     for (const watcher of watchers) watcher.close();
@@ -360,10 +404,11 @@ export function startLocalCredentialObservation(): { stop(): void; reconcile(): 
         const parent = dirname(path);
         if (!exists(parent)) continue;
         assertParents(path);
-        const entry = watched.get(parent) ?? { names: new Set<string>(), ancestors: new Map(), targetIdentities: new Map<string, string>() };
+        const entry = watched.get(parent) ?? { names: new Set<string>(), ancestors: new Map(), targetIdentities: new Map<string, string>(), stamps: new Map<string, WatchStamp>() };
         const child = path.slice(parent.length + (parent.endsWith("/") || parent.endsWith("\\") ? 0 : 1));
         if (leaf) { entry.names.add(child); entry.targetIdentities?.set(child, watchEntryIdentity(parent, child)); }
         else if (!entry.ancestors.has(child)) entry.ancestors.set(child, ancestorIdentity(parent, child));
+        if (!entry.stamps?.has(child)) entry.stamps?.set(child, watchStamp(parent, child));
         watched.set(parent, entry);
         leaf = false;
       }
@@ -374,7 +419,8 @@ export function startLocalCredentialObservation(): { stop(): void; reconcile(): 
         const watcher = watch(parent, { persistent: false }, (event, name) => {
           const action = credentialWatchEventAction(parent, entry, event, name === null ? null : String(name));
           if (action === "fail") fail();
-          else if (action === "reconcile") reconcile();
+          // A scheduled retry looks at everything again, so an event before it must not use one up.
+          else if (action === "reconcile" && !retry) reconcile();
         });
         watcher.on("error", fail);
         next.push(watcher);
@@ -383,6 +429,14 @@ export function startLocalCredentialObservation(): { stop(): void; reconcile(): 
     const previous = watchers;
     watchers = next;
     for (const watcher of previous) watcher.close();
+    if (process.platform !== "darwin") return;
+    // macOS starts the event stream a little after watch() returns, and a write in between is never
+    // reported (a few ms, also on a quiet machine). So look once more when the stream surely runs.
+    if (startCheck) clearTimeout(startCheck);
+    startCheck = setTimeout(() => {
+      if ([...watched].some(([parent, entry]) => missedChange(parent, entry))) reconcile();
+    }, START_CHECK_MS);
+    (startCheck as { unref?: () => void }).unref?.();
   };
   const observe = (keys: readonly string[]) => {
     const before = scanLocalCredentials(keys);

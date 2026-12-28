@@ -2855,6 +2855,7 @@
 1	a budgeted key reads windows without opening the budget store
 1	a built-in transparent fetch wrapper keeps the wait; a caller-supplied executor gets none
 1	a bundled executable still reads this process's creation identity
+1	a burst of events while a peer holds the fence does not end the observation
 1	a busy config lock keeps the pending write, which lands on a later flush
 1	a busy database blocks consultations without resetting the budget
 1	a busy error after desired commit reports that the decision remains saved
@@ -3205,6 +3206,9 @@
 1	a downgrade that would leave a linked Child behind is refused, and stderr says how to go on
 1	a drained child the tick already warned about is not warned again by the drain
 1	a dropped attestation probe retries inside the shared deadline
+1	a dropped identical-bytes replacement advances the generation once
+1	a dropped rename of an ancestor away and back advances the generation
+1	a dropped replacement of an ancestor advances the generation when no target exists
 1	a due retry that cannot start ssh counts as a failed retry, so the Child's backoff keeps doubling
 1	a durable Windows Desktop claim reports running and its supervisor only for its own install and a stable live chain
 2	a failed %s dashboard update reports the checked Windows stop before package replacement
@@ -3718,6 +3722,7 @@
 1	a multipart call-create states its model in the session field
 1	a mutation after the stable revision check retains its own pending pass
 1	a named Hermes profile is settled in its own store, and the default profile's is left alone
+1	a named event on a target file always advances the generation
 1	a named frame without data commits combo preflight before a retryable error
 1	a named provider row answers with its own strategy and polling setting
 1	a named tier wins over the disk, also when the running server already had the value
@@ -4743,6 +4748,7 @@
 1	a worker whose PID now names another process no longer fences, even when it cannot be signalled
 1	a wrapped 400 cache miss recovers without projecting the intermediate refusal
 1	a wrapped 503 reaches the final row as an upstream overload instead of a generic 502
+1	a write before the event stream runs is found without any event
 1	a write during worker shutdown fails the byte comparison even after typed refusal
 1	a write error and a closing socket settle at once
 1	a writer holding a live permit performs the real transition
@@ -6748,6 +6754,7 @@
 1	drive-relative SQLite honors a saved directory on a different drive
 1	drive-relative SQLite uses the requested drive root without a saved directory
 1	dropped attempts are counted, and every total stays that of the full request
+1	dropped creations and removals of a target are both seen
 1	dropping a real OpenSSH channel kills the contained remote process
 1	dropping duplicate raw input on load protects the saved original through a later capture
 1	duplicate CLI surfaces share the row expansion limit
@@ -8872,6 +8879,7 @@
 1	other adapters retain the existing compaction deletion behavior
 1	other platforms and CLI or unknown ownership cannot grant Linux desktop protection
 1	other platforms and CLI or unknown ownership cannot grant desktop protection
+1	other platforms still advance on every event of a target folder
 1	other providers retain their existing virtual tiers
 1	our own change wins a conflict and rebases the baseline
 1	outbound enrollment permits one correlated return reply, not other kinds, threads or replay
@@ -9876,6 +9884,7 @@
 1	repeated publication never compounds the native band
 1	repeated required-input notifications share the first parent tool deadline
 1	repeated resumes of a pinned owner do not grow its journal entry
+1	repeated signals during a failing scan count its cause once
 1	repeated spawn/reset cycles leave no live workers
 1	repeating pause on a paused duplicate preserves the healthy active row
 1	replacement admission failure is reported separately from no eligible account
@@ -11261,6 +11270,7 @@
 1	the shutdown hook times out while a Windows tree termination receipt is pending
 1	the sidecar fallback is judged on the model the operator configured
 1	the sidecar fallback refuses the backend it would have spent
+1	the signal alone, or with unrelated writes, leaves the generation unchanged
 1	the size limit does not bring back old parts after a restore that was cut off
 1	the ssh sentinel stops both Bun spawn APIs and passes every other command through
 4	the startup repair leaves the previous package aside after a restore that %s
