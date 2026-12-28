@@ -31,11 +31,12 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  realpathSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { chmodIfDrifted, resolveWriteTarget } from "../../config";
 import { hardenSecretPathAsync } from "../../lib/windows-secret-acl";
 import {
@@ -102,14 +103,28 @@ export function deltaJournalPathForSnapshot(snapshotPath: string): string {
   }
 }
 
+/** The journals a save removes: beside the path itself and, when that is a link, beside its target. */
+function deltaJournalPathsToRemove(snapshotPath: string): Set<string> {
+  const besidePath = deltaJournalPathForTarget(snapshotPath);
+  const besideTarget = deltaJournalPathForSnapshot(snapshotPath);
+  // Only the directory is a link: both name one journal.
+  try { if (join(realpathSync(dirname(besidePath)), basename(besidePath)) === besideTarget) return new Set([besideTarget]); }
+  catch { /* no directory yet */ }
+  return new Set([besidePath, besideTarget]);
+}
+
 /**
- * Throws `StateStoreForwardFormatError` when any record of the journal is in a newer format. A newer
- * build can add such records to a journal this build started, and replay skips what it does not know.
+ * Throws `StateStoreForwardFormatError` when any record of a journal a save would remove is in a newer
+ * format. A newer build can add such records to a journal this build started, and replay skips what it
+ * does not know.
  * A journal above the size replay accepts is judged by its first record. One that cannot be read counts
  * as absent, as it does for replay.
  */
 export function assertDeltaJournalSupported(snapshotPath: string): void {
-  const journalPath = deltaJournalPathForSnapshot(snapshotPath);
+  for (const journalPath of deltaJournalPathsToRemove(snapshotPath)) assertJournalFileSupported(journalPath);
+}
+
+function assertJournalFileSupported(journalPath: string): void {
   const id = "responses-state-delta";
   try {
     checkOncePerFileState(journalPath, size => {
@@ -297,8 +312,7 @@ export async function appendDeltaJournalAsync(
 }
 
 export function unlinkDeltaJournal(snapshotPath: string): void {
-  const candidates = new Set<string>([`${snapshotPath}.delta.jsonl`, deltaJournalPathForSnapshot(snapshotPath)]);
-  for (const candidate of candidates) {
+  for (const candidate of deltaJournalPathsToRemove(snapshotPath)) {
     try { unlinkSync(candidate); } catch { /* best-effort */ }
   }
 }

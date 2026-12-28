@@ -84,8 +84,15 @@ failure behaviour it already had.
   database at exit, so a budget store that is still open then goes through the same check first.
 - The check and the replacement are two steps. A newer build that replaces a JSON file between them is
   not seen. The Responses and thought-signature stores write asynchronously, so they check again right before
-  each rename attempt, and the Responses store also before it removes the delta journal. A recorded refusal
-  ends a save that is already under way: its temporary file is removed and its changes stay in memory. The journal and the cooldown file are checked and written under the config mutation lock.
+  each rename attempt, and the Responses store also before it removes the delta journal. They check the
+  path of the store and, when that is a link, the file the save is about to replace. The Responses store
+  checks the journals beside both, since a save removes both. If the link points elsewhere by then, its save
+  publishes nothing and is repeated. If the link moves right after the rename, the old file has the save,
+  and it is repeated for the new one. A shutdown repeats it once. If that fails too, it reports a failure.
+  The save stays pending until one succeeds. A recorded refusal ends a save that is already under way: it
+  tries to remove its temporary file, which can fail and leave the file behind, and its changes stay in
+  memory.
+  The journal and the cooldown file are checked and written under the config mutation lock.
 - A JSON store is parsed when it is loaded, and before a save if it changed since. When it is not valid
   JSON, the plain members before its first object or array still count, and so does any `minReader`. In
   the delta journal every record is checked. A Responses snapshot above its size limit is judged by its

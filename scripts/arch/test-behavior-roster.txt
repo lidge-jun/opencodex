@@ -27104,6 +27104,34 @@
 # a stop is only ever claimed when the enumeration agrees (measured on Windows)
 1	a re-probe that cannot run is a survivor, never a silent success
 1	liveness saying dead does not override an enumeration that still lists the process
+# a store behind a symbolic link > responses-state
+2	"a " + name + " whose link moved to a missing file stays pending until the file is there"
+2	"a save publishes nothing while a newer journal lies beside " + name
+1	a background save whose link moved is scheduled again
+1	a deleted directory is no moved link, whichever way it is reached
+1	a journal is checked once when the directory of the store is a link
+1	a link that moves because its target's directory was renamed is noticed as well
+1	a link that moves between current files keeps the journal at its new target, and the next save goes there
+1	a link that moves is noticed even if the temporary file cannot be removed
+1	a link that moves right after the rename gets the save as well
+1	a link that moves to a missing file is noticed as well
+1	a link that moves to a place that cannot be inspected is noticed as well
+1	a linked directory that moves during the first save is noticed as well
+1	a newer journal beside the file a save started with is enough
+1	a relative link in a linked directory leads where the system follows it
+1	a save creates the target of the link again when it was deleted meanwhile
+1	a save does not replace the file it started with once that is newer, although the link moved on
+1	a save leaves neither the link nor its target to be read again
+1	a save still removes current journals at both places
+1	a shutdown repeats a save whose link moved
+1	a shutdown that could save nowhere reports it
+1	a shutdown whose link moved to a newer file keeps everything in memory
+1	a start with a newer journal beside the link keeps everything in memory
+1	a store file that becomes a link during a save is not replaced
+1	only the file that was written counts as read
+# a store behind a symbolic link > thought-signature-replay
+1	a save does not replace the file it started with once that is newer, although the link moved on
+1	a save through a link that stays writes its target and keeps the link
 # a stored Advisor item that fails validation
 1	is dropped instead of becoming an empty web_search
 # a supplied roster replaces the gather and keeps the projection

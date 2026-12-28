@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, mkdirSync, readlinkSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { atomicWriteFileAsync, chmodIfDrifted, resolveWriteTarget } from "../../config";
 import type { StoredResponseState } from "../state";
 import { noteWrittenStoreFile, StateStoreForwardFormatError } from "../../state/format-guard";
@@ -20,7 +20,12 @@ import {
   type SnapshotDiskIdentity,
 } from "./delta-journal";
 
-export type SnapshotWriteOutcome = "stable" | "unstable" | "failed";
+/**
+ * "unstable": written, but there are newer changes. "moved": the snapshot is a link that points
+ * elsewhere since the save began, so its file lacks this save. The old one has it if the link moved
+ * after the rename. Both ask for another save.
+ */
+export type SnapshotWriteOutcome = "stable" | "unstable" | "moved" | "failed";
 
 export interface PersistWriteParams {
   path: string;
@@ -35,6 +40,28 @@ export interface PersistWriteParams {
   readRevision: () => number;
   onAttempt?: () => void;
   onStable: () => void;
+}
+
+/** The real path of a directory. What does not exist keeps its name below the nearest parent that does. */
+function realDirectory(path: string): string {
+  try { return realpathSync.native(path); }
+  catch {
+    const parent = dirname(path);
+    return parent === path ? path : join(realDirectory(parent), basename(path));
+  }
+}
+
+/**
+ * Where writing to a path ends up, through links and also when no file is there. The system resolves
+ * each path (`native`), because ".." after a linked directory does not lead back along the text.
+ */
+function writeDestination(path: string, links = 40): string {
+  try { return realpathSync.native(path); } catch { /* missing, or a link to a missing file */ }
+  const directory = realDirectory(dirname(path));
+  let next: string | undefined;
+  try { next = readlinkSync(path); } catch { /* not a link */ }
+  if (next === undefined || links === 0) return join(directory, basename(path));
+  return writeDestination(isAbsolute(next) ? next : directory + sep + next, links - 1);
 }
 
 /**
@@ -114,6 +141,7 @@ export class ResponseStatePersistWriter {
     this.journalBytes = 0;
     this.journalRecords = 0;
     this.lastCompactionAt = 0;
+    this.unsavedSinceMove = false;
   }
 
   private restoreBatch(batchDirty: ReadonlySet<string>, batchDeleted: ReadonlySet<string>): void {
@@ -125,7 +153,16 @@ export class ResponseStatePersistWriter {
     }
   }
 
+  /** Set from a save whose link moved until a later one succeeds, however those in between fail. */
+  unsavedSinceMove = false;
+
   async write(params: PersistWriteParams): Promise<SnapshotWriteOutcome> {
+    const outcome = await this.writeAttempts(params);
+    if (outcome !== "failed") this.unsavedSinceMove = outcome === "moved";
+    return outcome;
+  }
+
+  private async writeAttempts(params: PersistWriteParams): Promise<SnapshotWriteOutcome> {
     const {
       path,
       attemptLimit,
@@ -139,25 +176,41 @@ export class ResponseStatePersistWriter {
       onAttempt,
       onStable,
     } = params;
+    // Where the path led when the attempt began. A link anywhere in it can move while the save waits.
+    let destination = writeDestination(path);
+    let moved = false;
     /**
      * Throws once the files on disk may not be changed any more. A newer build sharing this home may
      * have written them since they were loaded, and a refusal stands until restart, even if files
      * this build supports are back by then. Every wait gives others a turn, so each change to the
-     * files comes right after this check.
+     * files comes right after this check. `target` is the file a save under way is about to change. It
+     * is checked as well, because the path may be a link that points to another file by now.
      */
-    const assertWritable = (): void => {
+    const assertWritable = (target = path): void => {
       const refusal = responseStateFormatRefusal();
       if (refusal) throw refusal;
       if (isResponseStateMemoryOnly()) throw new Error("Responses state is kept in memory only");
-      try { assertSnapshotFormatSupported(path, snapshotFileMaxBytes); }
+      let failure: unknown;
+      // Both outcomes are recorded here, because the code this runs in may handle the error or wrap it.
+      try { for (const file of new Set([path, target])) assertSnapshotFormatSupported(file, snapshotFileMaxBytes); }
       catch (error) {
-        // Recorded here, because the code this runs in may handle the error or wrap it in another.
-        if (error instanceof StateStoreForwardFormatError) refuseResponseStatePersistence(error);
-        throw error;
+        if (error instanceof StateStoreForwardFormatError) {
+          refuseResponseStatePersistence(error);
+          throw error;
+        }
+        failure = error;
       }
+      // Also when the check failed: the link may lead to a place that cannot be inspected by now.
+      const now = writeDestination(path);
+      if (now !== destination || (target !== path && now !== writeDestination(target))) {
+        moved = true;
+        throw new Error("The link to the Responses snapshot moved during the save");
+      }
+      if (failure !== undefined) throw failure;
     };
     try {
       for (let attempt = 0; attempt < attemptLimit; attempt += 1) {
+        destination = writeDestination(path);
         assertWritable();
         const revision = readRevision();
         const batchDirty = new Set(this.dirtyIds);
@@ -209,8 +262,8 @@ export class ResponseStatePersistWriter {
           if (chunk.recordCount > 0 && nextBytes <= byteCeiling && nextRecords <= deltaCompactRecordThreshold() && !ageExceeded) {
             for (const id of batchDirty) this.dirtyIds.delete(id);
             for (const id of batchDeleted) this.deletedIds.delete(id);
-            const journalPath = deltaJournalPathForTarget(this.baseIdentity.target);
-            const appended = await appendDeltaJournalAsync(journalPath, chunk.buffer, createNew, assertWritable);
+            const { target } = this.baseIdentity;
+            const appended = await appendDeltaJournalAsync(deltaJournalPathForTarget(target), chunk.buffer, createNew, () => assertWritable(target));
             if (appended) {
               this.journalBytes = nextBytes;
               this.journalRecords = nextRecords;
@@ -252,9 +305,12 @@ export class ResponseStatePersistWriter {
           try {
             mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
             try { chmodIfDrifted(dirname(path), 0o700); } catch { /* best-effort (e.g. Windows) */ }
-            await atomicWriteFileAsync(path, payload, undefined, { validateBeforeRename: assertWritable });
-            noteWrittenStoreFile(path, payload);
-            assertWritable();
+            let written = path;
+            await atomicWriteFileAsync(path, payload, undefined, {
+              validateBeforeRename: target => { written = target; assertWritable(target); },
+            });
+            noteWrittenStoreFile(path, payload, written);
+            assertWritable(written);
             unlinkDeltaJournal(path);
             this.lastSnapshotDigest = payloadDigest;
             this.lastSnapshotBytes = payloadBytes;
@@ -280,7 +336,9 @@ export class ResponseStatePersistWriter {
       }
       return "unstable";
     } catch {
-      return "failed";
+      if (responseStateFormatRefusal()) return "failed";
+      // A move can also make the save fail before its next check, for instance with its directory.
+      return moved || writeDestination(path) !== destination ? "moved" : "failed";
     }
   }
 }

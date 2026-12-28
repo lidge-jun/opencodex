@@ -793,13 +793,14 @@ async function persistNow(path: string, awaitFollowUp = false): Promise<void> {
   await previous;
   try {
     cancelScheduledPersist();
-    const attemptLimit = awaitFollowUp ? MAX_SNAPSHOT_REWRITE_ATTEMPTS : 1;
-    let outcome = await writeBoundedSnapshot(path, attemptLimit, awaitFollowUp);
-    if (outcome === "unstable" && awaitFollowUp) {
+    let outcome = await writeBoundedSnapshot(path, awaitFollowUp ? MAX_SNAPSHOT_REWRITE_ATTEMPTS : 1, awaitFollowUp);
+    if ((outcome === "moved" || outcome === "unstable") && awaitFollowUp) {
       cancelScheduledPersist();
-      outcome = await writeBoundedSnapshot(path, attemptLimit, true);
+      outcome = await writeBoundedSnapshot(path, MAX_SNAPSHOT_REWRITE_ATTEMPTS, true);
     }
-    if (outcome === "unstable" && !awaitFollowUp) schedulePersistAt(path, true);
+    const unsaved = persistWriter.unsavedSinceMove && !isResponseStateMemoryOnly();
+    if (unsaved || (outcome === "unstable" && !awaitFollowUp)) schedulePersistAt(path, true);
+    if (unsaved && awaitFollowUp) throw new Error("Response state is not saved yet, because its link moved during a save");
   } finally {
     release();
   }

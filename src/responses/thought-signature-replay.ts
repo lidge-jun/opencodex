@@ -230,10 +230,13 @@ function persist(): Promise<void> {
       });
       const path = storePath();
       // A newer build sharing this home may have replaced the file since it was loaded, or do so
-      // while the temporary file is written.
-      const assertWritable = (): void => {
+      // while the temporary file is written. `target` is the file the save is about to replace. It is
+      // checked as well, because the path may be a link that points to another file by now.
+      let replaced = path;
+      const assertWritable = (target = path): void => {
+        replaced = target;
         if (refusal) throw refusal;
-        try { assertJsonStoreFileSupported("thought-signature-replay", path); }
+        try { for (const file of new Set([path, target])) assertJsonStoreFileSupported("thought-signature-replay", file); }
         catch (error) {
           // Recorded here, because the writer wraps the error when it cannot remove its temporary file.
           if (error instanceof StateStoreForwardFormatError) refuseStore(error);
@@ -242,7 +245,7 @@ function persist(): Promise<void> {
       };
       assertWritable();
       await atomicWriteFileAsync(path, snapshot, undefined, { validateBeforeRename: assertWritable });
-      noteWrittenStoreFile(path, Buffer.from(snapshot));
+      noteWrittenStoreFile(path, Buffer.from(snapshot), replaced);
     })
     .catch(() => {
       // Best-effort persistence: the in-memory store still serves the running process.
