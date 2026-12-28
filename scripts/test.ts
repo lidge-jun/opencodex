@@ -466,6 +466,10 @@ export const SERIAL_FULL_SUITE_FILES = [
   // The npm, pnpm and Bun downgrade matrix took 63 s alone on hosted Linux. With
   // its neighbours it exceeded 120 s (run 52207131927). Keep the same deadline.
   "update/update-plain-downgrade.test.ts",
+  // These subprocess matrices took 51.46 s and 68.01 s alone in hosted run 52275312937.
+  // Separate their processes while keeping the shard assignment and default deadline.
+  "integrations/gemini-cli-crash-recovery.test.ts",
+  "integrations/integration-crash-recovery.test.ts",
   // Relays a 50 MiB WebSocket frame end to end against a 15s deadline, so its result is a
   // measurement of the whole process, not of the relay. On a healthy 3-CPU macOS runner the
   // echo leg alone spends 7.4s of that budget; whichever half of `--shard=N/2` it lands in

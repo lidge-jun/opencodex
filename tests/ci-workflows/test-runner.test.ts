@@ -807,6 +807,9 @@ describe("bun test argv", () => {
     expect(rows).toContain("clients/link-ocx-child-conformance.test.ts\t300");
     expect(rows).toContain("codex-integration/codex-shim.test.ts");
     expect(rows).toContain("update/update-plain-downgrade.test.ts");
+    // Both files get their own process under the unmodified hosted deadline.
+    expect(rows).toContain("integrations/gemini-cli-crash-recovery.test.ts");
+    expect(rows).toContain("integrations/integration-crash-recovery.test.ts");
   });
 
   test("a control budget is bounded and changes only the main lane", () => {
