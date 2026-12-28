@@ -574,7 +574,6 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
           CreateNamedPipeW: () => ++nextHandle,
           CreateEventW: () => ++nextHandle,
           CreateFileW: () => ++nextHandle,
-          ConnectNamedPipe: () => 1,
           LocalFree: () => 0,
           InitializeProcThreadAttributeList: (listPtr: number | null, count: number, _flags: number, sizePtr: number) => {
             attrCounts.push(count);

@@ -212,7 +212,8 @@ pub fn read_response_head<R: BufRead>(reader: &mut R) -> Result<HttpResponseHead
         if raw_name.is_empty() {
             return Err(FramingError::Invalid);
         }
-        let value = raw_val.trim().to_owned();
+        // HTTP OWS only. Unicode trimming would change signed field bytes.
+        let value = raw_val.trim_matches([' ', '\t']).to_owned();
         measured_header_bytes =
             measured_header_bytes.saturating_add(raw_name.len() + value.len() + 4);
         if measured_header_bytes > HUB_RELAY_HEADER_MAX_BYTES {

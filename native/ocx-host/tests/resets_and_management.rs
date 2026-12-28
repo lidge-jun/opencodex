@@ -2,7 +2,7 @@ mod common;
 
 use std::fs;
 use std::io::{BufRead, BufReader};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -47,8 +47,14 @@ async fn r07a_mid_stream_reset_synthesizes_failed_no_resend() {
 
     let server = spawn_host(&home, make_host_config(p1, p1)).await;
     let body = Bytes::from(json!({ "model": "p1/m1", "stream": true, "input": "rst" }).to_string());
-    let (status, _, bytes) =
-        send_http(server.port(), Method::POST, "/v1/responses", None, Some(body)).await;
+    let (status, _, bytes) = send_http(
+        server.port(),
+        Method::POST,
+        "/v1/responses",
+        None,
+        Some(body),
+    )
+    .await;
 
     assert_eq!(status, StatusCode::OK);
     let text = String::from_utf8(bytes.to_vec()).unwrap();
@@ -97,8 +103,14 @@ async fn r07b_truncated_sse_clean_eof_flushes_tail_and_synthesizes_incomplete() 
 
     let server = spawn_host(&home, make_host_config(p1, p1)).await;
     let body = Bytes::from(json!({ "model": "p1/m1", "stream": true, "input": "eof" }).to_string());
-    let (status, _, bytes) =
-        send_http(server.port(), Method::POST, "/v1/responses", None, Some(body)).await;
+    let (status, _, bytes) = send_http(
+        server.port(),
+        Method::POST,
+        "/v1/responses",
+        None,
+        Some(body),
+    )
+    .await;
 
     assert_eq!(status, StatusCode::OK);
     let text = String::from_utf8(bytes.to_vec()).unwrap();
@@ -243,7 +255,9 @@ async fn r08_usage_settlement_management_auth_and_usage_jsonl() {
         Method::POST,
         "/v1/responses",
         None,
-        Some(Bytes::from(json!({"model":"p1/m1","stream":true,"input":"a"}).to_string())),
+        Some(Bytes::from(
+            json!({"model":"p1/m1","stream":true,"input":"a"}).to_string(),
+        )),
     )
     .await;
     assert_eq!(s1, StatusCode::OK);
@@ -255,7 +269,9 @@ async fn r08_usage_settlement_management_auth_and_usage_jsonl() {
         Method::POST,
         "/v1/responses",
         None,
-        Some(Bytes::from(json!({"model":"p1/m1","stream":true,"input":"b"}).to_string())),
+        Some(Bytes::from(
+            json!({"model":"p1/m1","stream":true,"input":"b"}).to_string(),
+        )),
     )
     .await;
     assert_eq!(s2, StatusCode::BAD_REQUEST);
@@ -272,7 +288,9 @@ async fn r08_usage_settlement_management_auth_and_usage_jsonl() {
         Method::POST,
         "/v1/responses",
         None,
-        Some(Bytes::from(json!({"model":"combo/fast","stream":true,"input":"c"}).to_string())),
+        Some(Bytes::from(
+            json!({"model":"combo/fast","stream":true,"input":"c"}).to_string(),
+        )),
     )
     .await;
     assert_eq!(s3, StatusCode::OK);
@@ -359,7 +377,10 @@ async fn aside_5_health_ready_404_drain_and_binary_ready() {
 
     let (rs, _, rb) = send_http(server.port(), Method::GET, "/readyz", None, None).await;
     assert_eq!(rs, StatusCode::OK);
-    assert_eq!(serde_json::from_slice::<Value>(&rb).unwrap()["status"], "ready");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&rb).unwrap()["status"],
+        "ready"
+    );
 
     // Aside #5 + P1-SEC-1: POST /readyz, GET /readyz/, unknown non-api paths -> 404 JSON;
     // unauthenticated /api/* -> 401 JSON (no route oracle); authenticated unknown /api/* -> 404 JSON.
@@ -377,7 +398,14 @@ async fn aside_5_health_ready_404_drain_and_binary_ready() {
         let parsed: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(parsed["error"]["type"], "not_found");
     }
-    let (unauth_st, _, _) = send_http(server.port(), Method::GET, "/api/does-not-exist", None, None).await;
+    let (unauth_st, _, _) = send_http(
+        server.port(),
+        Method::GET,
+        "/api/does-not-exist",
+        None,
+        None,
+    )
+    .await;
     assert_eq!(unauth_st, StatusCode::UNAUTHORIZED);
     let (auth_nf_st, auth_nf_hdrs, auth_nf_body) = send_http(
         server.port(),
@@ -399,13 +427,15 @@ async fn aside_5_health_ready_404_drain_and_binary_ready() {
 
     // Drain test: start an active turn, trigger shutdown -> /readyz must return 503 pending.
     let port = server.port();
-    let in_flight = tokio::spawn(async move {
+    let in_flight = common::spawn_fixture(async move {
         send_http(
             port,
             Method::POST,
             "/v1/responses",
             None,
-            Some(Bytes::from(json!({"model":"p1/m1","stream":false,"input":"hold"}).to_string())),
+            Some(Bytes::from(
+                json!({"model":"p1/m1","stream":false,"input":"hold"}).to_string(),
+            )),
         )
         .await
     });
@@ -416,7 +446,10 @@ async fn aside_5_health_ready_404_drain_and_binary_ready() {
 
     let (ds, _, db) = send_http(port, Method::GET, "/readyz", None, None).await;
     assert_eq!(ds, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(serde_json::from_slice::<Value>(&db).unwrap()["status"], "pending");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&db).unwrap()["status"],
+        "pending"
+    );
 
     release.notify_one();
     let (turn_st, _, _) = in_flight.await.unwrap();
@@ -425,7 +458,7 @@ async fn aside_5_health_ready_404_drain_and_binary_ready() {
 
     // Binary READY stdout & admin-api-token creation smoke test.
     let bin_home = TestHome::new("bin_ready");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ocx-host"))
+    let mut child = common::process::command(env!("CARGO_BIN_EXE_ocx-host"))
         .args(["start", "--port", "0"])
         .env("OPENCODEX_HOME", &bin_home.dir)
         .env_remove("OPENCODEX_ADMIN_AUTH_TOKEN")
@@ -459,13 +492,16 @@ async fn aside_5_health_ready_404_drain_and_binary_ready() {
 
     #[cfg(unix)]
     {
-        let status = Command::new("kill")
+        let status = common::process::command("kill")
             .args(["-TERM", &child.id().to_string()])
             .status()
             .expect("send SIGTERM");
         assert!(status.success());
         let exit = child.wait().expect("wait for graceful exit");
-        assert!(exit.success(), "ocx-host must exit 0 on SIGTERM, got {exit}");
+        assert!(
+            exit.success(),
+            "ocx-host must exit 0 on SIGTERM, got {exit}"
+        );
     }
     #[cfg(not(unix))]
     {

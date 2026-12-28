@@ -2,6 +2,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { repoPath } from "../helpers/repo-root";
+import { linkUpdateSource } from "../helpers/update-runtime-tree";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inspectUpdateMarker, inspectUpdateSyncMutex, isUpdateInFlight, tryAcquireUpdateSyncMutex } from "../../src/update/sync-update-mutex";
@@ -99,7 +100,7 @@ test.skipIf(process.platform === "win32")("legacy Node and Bun update refuse a s
   const root = home(), config = join(root, "config"), packageRoot = join(root, "node_modules", "@bitkyc08", "opencodex");
   mkdirSync(join(packageRoot, "bin"), { recursive: true }); mkdirSync(config);
   copyFileSync(repoPath("bin/ocx.mjs"), join(packageRoot, "bin", "ocx.mjs"));
-  symlinkSync(repoPath("src"), join(packageRoot, "src"), "dir");
+  linkUpdateSource(packageRoot);
   writeFileSync(join(packageRoot, "package.json"), JSON.stringify({ name: "@bitkyc08/opencodex", version: "1.0.0", type: "module" }));
   const env = { ...process.env, HOME: root, CODEX_HOME: join(root, "codex"), OPENCODEX_HOME: config,
     OCX_TEST_HOME_GUARD: "1", OCX_NO_DESKTOP_HANDOFF: "1", npm_config_registry: "http://127.0.0.1:9", NPM_CONFIG_REGISTRY: "http://127.0.0.1:9" };
@@ -138,7 +139,7 @@ test("a fresh home is free in plans and sync can acquire its guard", async () =>
     const plan = await observeOrchestratedPlan({ ok: true, mode: "plan" }, {
       install: () => ({ installer: "npm", cliRoot: root, desktopPath: false }), currentVersion: () => "2.0.0",
       identity: async () => ({ kind: "absent" }), ownership: () => ({ runtimeOwner: "none", permits: true }),
-      target: () => "2.1.0", inFlight: () => isUpdateInFlight(fresh),
+      target: () => "2.1.0", inFlight: () => isUpdateInFlight(fresh), children: async () => ({ blocked: false, notice: null }),
     });
     expect(plan.updateInFlight).toBe(false);
     let ran = false;

@@ -33,6 +33,13 @@ import { markAttemptWire } from "./attempt-wire-marks";
 import type { CodexWsPreOutputRefusalHold } from "./codex-ws-wire";
 import { isLoopbackUrl, rewriteWebSocketDial } from "../../plugins/upstream-hooks";
 import { outboundCredentials } from "../../lib/outbound-credential-registry";
+import type { PoolAccountRoute } from "../../lib/provider-egress";
+import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-forward-destination";
+import {
+  CodexWsCooldownTurn, codexWsCooldown, codexWsCooldownKey,
+  type CodexWsCooldownDecision, type CodexWsCooldownOutcome,
+} from "./codex-ws-cooldown";
+export { CodexWsCooldownTurn } from "./codex-ws-cooldown";
 export { CODEX_WS_LIVENESS_PING_INTERVAL_MS, CODEX_WS_RESPONSE_PRELUDE_TIMEOUT_MS, MAX_CODEX_WS_FRAME_BYTES, MAX_CODEX_WS_QUEUE_BYTES,
   MAX_CODEX_WS_CREATE_FRAME_BYTES, CODEX_WS_CREATE_FRAME_LIMIT_BYTES, codexWsCreateFrameExceedsLimit,
   isCodexWsQuotaObservedResponse, isCodexWsUpstreamResponse, isCodexWsPreludeProjection } from "./codex-ws-wire";
@@ -168,6 +175,24 @@ function wsFellBack(response: Promise<Response>, reason: AttemptWsFallback): Pro
   });
 }
 
+export interface CodexWsCooldownOptions {
+  enabled: boolean;
+  provider: { adapter?: string; authMode?: string; baseUrl?: string; codexAccountMode?: string };
+  account?: () => PoolAccountRoute | undefined;
+  turn: CodexWsCooldownTurn;
+}
+
+/**
+ * Codex's forwarded conversation-window id is the only durable client generation here. It is
+ * optional and unauthenticated input, so invalid values simply keep the account-scoped lane.
+ */
+function codexWsConversationWindow(headers: Record<string, string>): string | undefined {
+  const entry = Object.entries(headers).find(([name]) => name.toLowerCase() === "x-codex-window-id");
+  if (!entry) return undefined;
+  const value = entry[1].trim();
+  return value.length > 0 && value.length <= 256 && !/[\u0000-\u001f\u007f]/.test(value) ? value : undefined;
+}
+
 /** Select the bounded WS lane or HTTP fallback, forwarding receipts at physical dispatch. */
 export async function codexWsUpstreamFetch(
   url: string,
@@ -188,6 +213,7 @@ export async function codexWsUpstreamFetch(
   recoverPhysicalSend?: (send: () => Promise<void>, estimatedInputTokens: number) => Promise<boolean>,
   providerName?: string,
   onFrameSent?: (serviceTier: unknown, model?: unknown) => void,
+  cooldown?: CodexWsCooldownOptions,
 ): Promise<Response> {
   const prepared = prepareCodexWsRequest(url, init);
   if (!prepared) return sseFallback(url, prepareCodexHttpInit(url, init));
@@ -234,6 +260,18 @@ export async function codexWsUpstreamFetch(
   } catch (error) {
     return Promise.reject(error);
   }
+  const cooldownEligible = cooldown?.enabled === true && prepared.canonical && url === CODEX_RESPONSES_HTTP_URL
+    && control === undefined
+    && isCanonicalOpenAiForwardProvider(cooldown.provider)
+    && cooldown.provider.codexAccountMode !== "direct"
+    && prepared.replayableOverHttp;
+  let cooldownDecision: CodexWsCooldownDecision | undefined;
+  let cooldownSettled = false;
+  const settleCooldown = (outcome: CodexWsCooldownOutcome): void => {
+    if (cooldownSettled) return;
+    cooldownSettled = true;
+    if (cooldownDecision) codexWsCooldown.settle(cooldownDecision, outcome);
+  };
   let session: CodexWsSession;
   let frameGuard = beforeDispatch;
   try {
@@ -250,6 +288,25 @@ export async function codexWsUpstreamFetch(
       try { finalCredentials(effective); } catch (error) { return Promise.reject(error); }
       frameGuard = actual => { beforeDispatch?.(actual); finalCredentials(effective); };
     }
+    if (cooldownEligible && cooldown) {
+      let account: PoolAccountRoute | undefined;
+      try { account = cooldown.account?.(); } catch { account = undefined; }
+      if (account && typeof account.id === "string" && account.id.trim().length > 0) {
+        const window = codexWsConversationWindow(headers);
+        const key = codexWsCooldownKey({
+          caller: cooldown.turn.caller,
+          ...(window !== undefined ? { window } : {}),
+          account: account.id,
+          destination: url,
+          egress: JSON.stringify([dial.url, dial.proxy ?? null]),
+        });
+        const decision = cooldown.turn.decide(key, codexWsCooldown);
+        if (decision.transport === "https") {
+          return wsFellBack(Promise.resolve().then(() => sseFallback(url, init)), "recent-disconnects");
+        }
+        cooldownDecision = decision;
+      }
+    }
     // The final dial headers, after plugin rewrites, are what the WebSocket upstream receives; the
     // per-turn headers planning drops from the upgrade still reach it inside the frame metadata.
     outboundCredentials().remember(headers);
@@ -263,14 +320,17 @@ export async function codexWsUpstreamFetch(
       : null;
     if (reuseAcrossTurns && signal?.aborted) {
       pooled?.dispose();
+      settleCooldown({ kind: "neutral", closeCode: null, stage: "setup" });
       return Promise.reject(signal.reason ?? new DOMException("The operation was aborted.", "AbortError"));
     }
     session = pooled ?? new CodexWsSession(dial.url, dial.headers, false, undefined, dial.proxy);
     if (!session.busy && !session.reserve()) {
       session.dispose();
+      settleCooldown({ kind: "neutral", closeCode: null, stage: "fallback" });
       return wsFellBack(sseFallback(url, init), "session-unavailable");
     }
   } catch {
+    settleCooldown({ kind: "neutral", closeCode: null, stage: "setup" });
     return wsFellBack(sseFallback(url, init), "session-unavailable");
   }
   // Only this socket knows its accepted prefix and its upload ceiling. The exchange checks
@@ -278,16 +338,30 @@ export async function codexWsUpstreamFetch(
   const incrementalEligible = codexWsIncrementalUploadEnabled() && prepared.canonical && !control && caller !== undefined;
   const incrementalPlan = incrementalEligible ? prepareIncrementalFrame(session, frameText, caller) : undefined;
   const outboundPrepared = incrementalPlan ? { ...prepared, frameText: incrementalPlan.frameText } : prepared;
-  return codexWsExchange({
-    session, url, init, prepared: outboundPrepared, incrementalPlan, sseFallback, onQuota, beforeDispatch: frameGuard,
-    nativeControl: control,
-    // The exchange reports the frame that actually leaves: the delta for an incremental send,
-    // the full create for its cache-miss recovery (#8453 replay guard).
-    beforeContinuation, onPhysicalDispatch, onContinuationDispatch, onFrameSent,
-    recoverPhysicalSend: recoverPhysicalSend && (send => recoverPhysicalSend(send, estimateTokens(frameText, prepared.model))),
-    preOutputRefusalHold,
-    bunVersion: typeof runtime === "string" ? runtime : runtime.version,
-    metadataContext: codexWsMetadataContext(init, prepared.model),
+  let exchange: Promise<Response>;
+  try {
+    exchange = codexWsExchange({
+      session, url, init, prepared: outboundPrepared, incrementalPlan, sseFallback, onQuota, beforeDispatch: frameGuard,
+      nativeControl: control,
+      // The exchange reports the frame that actually leaves: the delta for an incremental send,
+      // the full create for its cache-miss recovery (#8453 replay guard).
+      beforeContinuation, onPhysicalDispatch, onContinuationDispatch, onFrameSent,
+      recoverPhysicalSend: recoverPhysicalSend && (send => recoverPhysicalSend(send, estimateTokens(frameText, prepared.model))),
+      preOutputRefusalHold,
+      bunVersion: typeof runtime === "string" ? runtime : runtime.version,
+      metadataContext: codexWsMetadataContext(init, prepared.model),
+      onSettlement: settleCooldown,
+      onCooldownActivity: () => {
+        if (cooldownDecision) codexWsCooldown.renewProbeLease(cooldownDecision);
+      },
+    });
+  } catch (error) {
+    settleCooldown({ kind: "neutral", closeCode: null, stage: "setup" });
+    throw error;
+  }
+  return exchange.catch(error => {
+    settleCooldown({ kind: "neutral", closeCode: null, stage: "setup" });
+    throw error;
   });
 }
 

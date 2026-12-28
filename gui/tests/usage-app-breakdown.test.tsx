@@ -74,6 +74,13 @@ test("defaults to last 30 days, all apps and all devices without persisting sele
   expect(win.sessionStorage.length).toBe(0);
 });
 
+test("reports Orca separately from native Codex in Apps", async () => {
+  serve([app("codex"), app("orca")]);
+  await render();
+  expect(section()?.textContent).toContain("Codex");
+  expect(section()?.textContent).toContain("Orca");
+});
+
 test("places Apps after Models and Providers, labels unclassified, and renders pricing coverage", async () => {
   await render();
   expect([...host.querySelectorAll('[id^="usage-section-"]')].map(node => node.id)).toEqual([

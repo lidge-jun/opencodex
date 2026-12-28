@@ -156,12 +156,12 @@ describe("desktop startup surface", () => {
     expect(sidecar).toContain("CommandEvent::Terminated(payload)");
   });
 
-  test("the desktop passes its delegation choice before the bundled runtime starts", () => {
+  test("the bundled runtime inherits the desktop's delegation override unchanged", () => {
     const sidecar = code(SIDECAR);
-    expect(sidecar).toContain('const DELEGATION_ENV: &str = "OCX_AGY_ACP_DELEGATION";');
     const start = sidecar.slice(sidecar.indexOf("pub fn start("), sidecar.indexOf("command.spawn()"));
-    expect(start).toContain("std::env::var(DELEGATION_ENV)");
-    expect(start).toMatch(/\.env\(\s*DELEGATION_ENV,\s*delegation_value\(delegation\.as_deref\(\)\.ok\(\)\),?\s*\)/);
+    // A value written here would override the saved setting for every desktop user.
+    expect(start).not.toContain("OCX_AGY_ACP_DELEGATION");
+    expect(start).not.toContain("env_clear");
   });
 
   test("the child's exit code is what ends the wait early", () => {
@@ -195,7 +195,9 @@ describe("desktop startup surface", () => {
     expect(proxy).toContain("timeout_at(deadline, self.is_alive())");
     // The stop is the bundled CLI's now, under its own deadline.
     const stop = code(repoPath("desktop/src-tauri/src/runtime_stop.rs"));
-    expect(stop).toContain("crate::process_spawn::with_spawn_async(command.output())");
+    expect(stop).toContain("crate::process_spawn::with_spawn_by(deadline, stop).await");
+    // The CLI's share is measured in the poll that spawns, after any wait for the spawn guard.
+    expect(stop).toMatch(/let stop = async \{\s*let value = deadline_env_value\([^;]*Instant::now\(\)[^;]*;\s*command\s*\.env\(\s*DEADLINE_ENV,\s*value\.unwrap_or_default\(\),?\s*\)\s*\.output\(\)\s*\.await\s*\};/);
     expect(stop).toContain("pub const DEADLINE: Duration");
   });
 

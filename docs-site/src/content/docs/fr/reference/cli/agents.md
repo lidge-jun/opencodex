@@ -7,11 +7,13 @@ Ces commandes contrôlent la politique et le routage de l'agent, inspectent le p
 
 ## Politique des agents
 
-### `ocx agent <status|injection|effort|subagents|fallback|sidecar> ...`
+### `ocx agent <status|injection|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...`
 
-Gérez la liste multi-agents sans tête, les plafonds d’effort, l’injection rapide, les paramètres de secours et ceux des services auxiliaires.
+Gérez la liste multi-agents sans tête, l’injection rapide, les paramètres de secours et ceux des services auxiliaires.
 Utilisez `status` pour la stratégie actuelle. Voir [Surfaces de sous-agent](/fr/guides/sub-agent-surface/) pour savoir comment
 les modes de surface, la délégation, l'effort et le comportement de repli s'emboîtent.
+
+Utilisez `ocx effort` pour consulter ou modifier les plafonds d’effort.
 
 ```bash
 ocx agent subagents set ark/model-a,openai/gpt-5.5
@@ -71,7 +73,7 @@ gate : il nécessite soit la fonctionnalité native activée avec `ocx v2 mode 
 
 ## Routage combiné
 
-### `ocx combo <list|show|set|remove> ...` · `ocx route combo ...`
+### `ocx combo <list|show|set|remove|test|discover|stats> ...` · `ocx route combo ...`
 
 Gérez les modèles virtuels de basculement combiné et de round robin. `ocx route combo` est l'alias hiérarchique ;
 combo est actuellement la ressource de routage prise en charge. Utilisation des cibles
@@ -219,7 +221,7 @@ Gérez et appliquez la clôture du modèle Grok Build.
 
 ## Exportation de la configuration client
 
-### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid>`
+### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
 
 Imprimez une configuration client connectée au proxy en cours d'exécution. La commande sérialise le
 bloc fournisseur `opencodex` — URL de base, liste de modèles et référence d’identifiant du client
@@ -230,7 +232,7 @@ les modèles Codex peuvent actuellement voir.
 
 | Option | Actions |
 | --- | --- |
-| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid>` | Requis. Sélectionne le dialecte de configuration client. |
+| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` | Requis. Sélectionne le dialecte de configuration client. |
 | `--json` | Imprimez le document généré en tant que JSON sur la sortie standard pour les scripts. Il s'agit de JSON même lorsque le format natif du client sélectionné est YAML, TOML ou JSON5. |
 | `--out <path>` | Écrivez le format de configuration natif du client dans `<path>`. Refuse de remplacer un fichier existant. |
 | `--force` | Autoriser `--out` à remplacer un fichier existant. |
@@ -266,6 +268,9 @@ propres valeurs par défaut à ces lignes.
 | `kilo` | premier fichier existant parmi `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json` ou `config.json` sous `~/.config/kilo` (`XDG_CONFIG_HOME` déplace ce répertoire) ; utilise `kilo.jsonc` si aucun n'existe | `kilo.jsonc` | `OPENCODEX_KILO_API_KEY` |
 | `commandcode` | `~/.commandcode/providers.json` (sous Windows avec le répertoire personnel par défaut : utiliser `HOME ?? USERPROFILE` uniquement si la valeur n’est ni vide ni composée uniquement d’espaces et désigne un chemin absolu Windows, sinon `homedir()` ; un répertoire personnel fourni séparément est conservé ; ajouter `.commandcode\providers.json`) | `providers.json` | boucle locale uniquement ; `apiKey: false` ; aucune variable d’environnement |
 | `droid` | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` on Windows) | `factory-settings.json` | boucle locale uniquement ; aucune variable d’environnement |
+| `gemini-cli` | deux lignes pour `~/.gemini/.env` (`GEMINI_CLI_HOME` change l’emplacement) ; nécessite aussi `security.auth.selectedType: gemini-api-key` dans `settings.json` | `gemini-cli.env` | aucune — valeur fictive de boucle locale |
+
+L'export Gemini CLI ne contient pas de liste de modèles et indique 0 modèle. Choisissez le modèle au lancement avec `gemini -m <provider>/<model>`. Si `~/.gemini/.env` contient déjà une `GEMINI_API_KEY`, gardez-la et ajoutez seulement l'autre ligne. Si ce fichier n'existe pas et que `~/.env` contient des variables, copiez dans le nouveau fichier celles dont Gemini CLI a besoin, car il ne lit que le premier trouvé. Voir la [section Gemini CLI en anglais](/guides/integrations/#gemini-cli).
 
 Ces chemins sont les valeurs par défaut. Un `dataBaseDir` absolu dans `~/.zcode/v2/setting.json`, toujours dans le dossier personnel par défaut, déplace le stockage vers `<dataBaseDir>/.zcode/v2/provider_config.json`. `ZCODE_DATA_DIR` désigne directement la racine `.zcode` et prime sur ce réglage ; `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` prime pour le fichier des fournisseurs. Un réglage illisible, mal formé ou relatif bloque les nouvelles applications et actualisations. Les droits de propriété et les données de restauration existants sont conservés. Voir les [règles de chemin et de restauration en anglais](https://opencodex.me/guides/integrations/#zcode-314-and-later).
 

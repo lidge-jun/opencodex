@@ -6,18 +6,28 @@
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import { hasOwnProvider, isValidProviderName, saveConfigPreservingClaudeCode } from "../../config";
+import { isCodexAppServerProvider } from "../../config/schema/codex-app-server-references";
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { reconcileLiveStateStores } from "../../lib/state-store-registrations";
+import { getKeyCooldownUntil } from "../../providers/api-key-cooldowns";
+import { rosterCircuits } from "./roster-circuits";
+import { deriveAccountCircuitState } from "../../providers/account-pool/unified-pool-contract";
 import { clearProviderQuotaCache, fetchProviderApiKeyQuotas, providerApiKeyQuotaMode } from "../../providers/quota";
 import type { OcxApiKeyEntry, OcxConfig } from "../../types";
 import { AUTH_MATRIX, jsonResponse } from "../auth-cors";
+import { applyApiKeyPolicyInput, type ApiKeyPolicy } from "../api-key-budgets/policy";
+import { acceptMissingApiKeyBudgetUsage, apiKeyBudgetHistoryState } from "../api-key-budgets/runtime";
+import { apiKeyPolicyView } from "../api-key-budgets/view";
 import { buildApiAccessEndpoints } from "./api-access";
 import {
   abortApiKeyRotation,
   commitApiKeyRotation,
+  hasExpiredApiKeyRotation,
   removeExpiredApiKeyRotations,
   startApiKeyRotation,
 } from "./api-key-rotation";
-import { readManagementJsonBody, readManagementJsonBodyOr, rethrowManagementBodyTooLarge } from "./body";
+import { readManagementJsonBody, readManagementJsonBodyOr, rethrowManagementBodyTooLarge, readManagementJsonFields } from "./body";
 import type { ManagementContext } from "./context";
 import { commitProviderPatch } from "./provider-patch-transaction";
 import { isPlainRecord } from "./shared";
@@ -60,7 +70,7 @@ function validateKeyName(
 export type IssuedApiKey = Pick<OcxApiKeyEntry, "id" | "name" | "key" | "createdAt">;
 
 /** Shared one-time data-key issuance used by the dashboard and link transactions. */
-export function issueApiKeyInProcess(config: OcxConfig, name: string, reservedId?: string): IssuedApiKey {
+export function issueApiKeyInProcess(config: OcxConfig, name: string, reservedId?: string, policy: Partial<ApiKeyPolicy> = {}): IssuedApiKey {
   const checked = validateKeyName(name, { required: true });
   if ("error" in checked) throw new Error(checked.error);
   // An operation journal reserves the id before it issues the key, so a crash can be matched to it later.
@@ -74,7 +84,9 @@ export function issueApiKeyInProcess(config: OcxConfig, name: string, reservedId
     createdAt: new Date().toISOString(),
   };
   const previous = config.apiKeys;
-  config.apiKeys = [...(previous ?? []), entry];
+  // The policy is part of the first write, so the key never exists without the limits it was
+  // created with.
+  config.apiKeys = [...(previous ?? []), { ...entry, ...policy }];
   try {
     saveConfigPreservingClaudeCode(config);
     reconcileLiveStateStores();
@@ -100,6 +112,15 @@ export function revokeApiKeyInProcess(config: OcxConfig, id: string): boolean {
   return true;
 }
 
+/**
+ * The key pool reports a config it could not write like a key it does not know. Name a file from a later build
+ * instead: a caller limited to switching accounts skips the early check, and the file can change after it.
+ */
+function keyChangeFailed(error: string, status: number): Response {
+  assertPersistedConfigNotNewer();
+  return jsonResponse({ error }, status);
+}
+
 export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<Response | null> {
   const { req, url, config, principal } = ctx;
   // Multi-key pool for API-key providers (same GUI dropdown as OAuth multiauth): list masked
@@ -113,19 +134,29 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
       const listed = listProviderApiKeys(config, name);
       const provider = config.providers[name];
       const quotaMode = provider ? providerApiKeyQuotaMode(name, provider) : "unsupported";
+      const now = Date.now();
       // #8397: say why a balance is unknown; a destination without a reader has no balance source.
-      return { ...listed, keys: listed.keys.map(key => ({ ...key, quotaMode,
-        ...(quotaMode === "unsupported" ? { quotaUnknownReason: "no_balance_source" as const } : {}) })) };
+      return { ...listed, keys: listed.keys.map(key => {
+        const cooldownUntil = getKeyCooldownUntil(name, key.id, now);
+        return {
+          ...key,
+          quotaMode,
+          ...(cooldownUntil !== null ? { cooldownUntil } : {}),
+          circuitState: deriveAccountCircuitState({ cooldownUntilMs: cooldownUntil, now }),
+          ...(quotaMode === "unsupported" ? { quotaUnknownReason: "no_balance_source" as const } : {}),
+        };
+      }) };
     };
     const initial = projectKeys();
     if (url.searchParams.get("quota") !== "1" || !initial.keys.some(key => key.quotaMode === "probe")) {
-      return jsonResponse(initial);
+      return jsonResponse({ ...initial, ...rosterCircuits(req, config, name, initial.keys) });
     }
     const rows = await fetchProviderApiKeyQuotas(config, name, url.searchParams.get("refresh") === "1");
     const byId = new Map(rows.map(row => [row.keyId, row]));
     const current = projectKeys();
     return jsonResponse({
       activeId: current.activeId,
+      ...rosterCircuits(req, config, name, current.keys),
       keys: current.keys.map(key => {
         const row = byId.get(key.id);
         if (key.quotaMode !== "probe") return key;
@@ -143,13 +174,16 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     });
   }
   if (url.pathname === "/api/providers/keys" && req.method === "POST") {
-    const body = await readManagementJsonBodyOr(req, {}) as { name?: string; key?: string; label?: string };
+    const body = await readManagementJsonFields(req) as { name?: string; key?: string; label?: string };
     const name = (body.name ?? "").trim();
     if (!name || !isValidProviderName(name) || !hasOwnProvider(config.providers, name)) return jsonResponse({ error: "unknown provider" }, 404);
+    if (isCodexAppServerProvider(name, config.providers[name])) {
+      return jsonResponse({ error: "Codex (App Server) uses isolated named CODEX_HOME profiles and does not accept API keys." }, 400);
+    }
     if (typeof body.key !== "string" || !body.key.trim()) return jsonResponse({ error: "key is required" }, 400);
     const { addProviderApiKey } = await import("../../providers/api-keys");
     const result = addProviderApiKey(config, name, body.key, body.label);
-    if ("error" in result) return jsonResponse({ error: result.error }, 400);
+    if ("error" in result) return keyChangeFailed(result.error, 400);
     const { clearModelCache } = await import("../../codex/model-cache");
     clearModelCache(name);
     const { clearProviderQuotaCache } = await import("../../providers/quota");
@@ -177,7 +211,7 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     });
   }
   if (url.pathname === "/api/providers/keychain" && req.method === "POST") {
-    const body = await readManagementJsonBodyOr(req, {}) as { name?: unknown; action?: unknown };
+    const body = await readManagementJsonFields(req) as { name?: unknown; action?: unknown };
     const name = typeof body.name === "string" ? body.name.trim() : "";
     if (!name || !isValidProviderName(name) || !hasOwnProvider(config.providers, name)) return jsonResponse({ error: "unknown provider" }, 404);
     if (body.action !== "store" && body.action !== "restore") return jsonResponse({ error: "action must be store or restore" }, 400);
@@ -198,15 +232,15 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     if (!isValidProviderName(body.name) || !hasOwnProvider(config.providers, body.name)) return jsonResponse({ error: "unknown provider" }, 404);
     const { setProviderApiKeyPausedWithResult } = await import("../../providers/api-key-pause");
     const result = setProviderApiKeyPausedWithResult(config, body.name, body.id, body.paused);
-    return result.ok ? jsonResponse(result) : jsonResponse({ error: "key not found" }, 404);
+    return result.ok ? jsonResponse(result) : keyChangeFailed("key not found", 404);
   }
   if (url.pathname === "/api/providers/keys/active" && req.method === "PUT") {
-    const body = await readManagementJsonBodyOr(req, {}) as { name?: string; id?: string };
+    const body = await readManagementJsonFields(req) as { name?: string; id?: string };
     const name = (body.name ?? "").trim();
     if (!name || !isValidProviderName(name) || !hasOwnProvider(config.providers, name)) return jsonResponse({ error: "unknown provider" }, 404);
     if (!body.id) return jsonResponse({ error: "missing id" }, 400);
     const { setActiveProviderApiKey } = await import("../../providers/api-keys");
-    if (!setActiveProviderApiKey(config, name, body.id)) return jsonResponse({ error: "key not found" }, 404);
+    if (!setActiveProviderApiKey(config, name, body.id)) return keyChangeFailed("key not found", 404);
     const { clearModelCache } = await import("../../codex/model-cache");
     clearModelCache(name);
     const { clearProviderQuotaCache } = await import("../../providers/quota");
@@ -219,7 +253,7 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     return jsonResponse({ ok: true, name, activeId: body.id });
   }
   if (url.pathname === "/api/providers/keys/alias" && req.method === "PUT") {
-    const body = await readManagementJsonBodyOr(req, {}) as { name?: unknown; id?: unknown; alias?: unknown };
+    const body = await readManagementJsonFields(req) as { name?: unknown; id?: unknown; alias?: unknown };
     const name = typeof body.name === "string" ? body.name.trim() : "";
     const id = typeof body.id === "string" ? body.id.trim() : "";
     const alias = typeof body.alias === "string" ? body.alias.trim() : "";
@@ -238,7 +272,7 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     if (!name || !isValidProviderName(name) || !hasOwnProvider(config.providers, name)) return jsonResponse({ error: "unknown provider" }, 404);
     if (!id) return jsonResponse({ error: "missing id" }, 400);
     const { removeProviderApiKey } = await import("../../providers/api-keys");
-    if (!removeProviderApiKey(config, name, id)) return jsonResponse({ error: "key not found" }, 404);
+    if (!removeProviderApiKey(config, name, id)) return keyChangeFailed("key not found", 404);
     const { clearModelCache } = await import("../../codex/model-cache");
     clearModelCache(name);
     const { clearProviderQuotaCache } = await import("../../providers/quota");
@@ -255,9 +289,14 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
   // API Keys management
   // ---------------------------------------------------------------------------
   if (url.pathname === "/api/keys" && req.method === "GET") {
-    if (removeExpiredApiKeyRotations(config)) {
-      saveConfigPreservingClaudeCode(config);
-      reconcileLiveStateStores();
+    if (hasExpiredApiKeyRotation(config)) {
+      try {
+        commitProviderPatch(config, () => { removeExpiredApiKeyRotations(config); }, saveConfigPreservingClaudeCode);
+        reconcileLiveStateStores();
+      } catch (error) {
+        // The list is readable without this cleanup, and an expired rotation no longer authenticates.
+        if (!isConfigWriteRefusal(error)) throw error;
+      }
     }
     const keys = config.apiKeys ?? [];
     const endpoints = buildApiAccessEndpoints(config, {
@@ -267,30 +306,31 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     });
     const { readApiKeyUsageRollup } = await import("./api-key-usage");
     const { rollup, attributionSince, historyTruncated, usageIncomplete, usageIncompleteReason } = await readApiKeyUsageRollup(keys.map(k => k.id), config.managementUsageMaxReadBytes);
+    // 8 random hex past the fixed `ocx_data_` literal: enough to tell two keys
+    // apart in a list, with 128 bits of the tail still unrevealed. Masking only
+    // 8 characters showed `ocx_data...` for every key ever generated.
+    const keyViews = keys.map(k => ({
+      id: k.id,
+      name: k.name,
+      prefix: k.key.slice(0, 17) + "...",
+      createdAt: k.createdAt,
+      ...apiKeyPolicyView(k),
+      ...(k.pendingRotation ? { pendingRotation: {
+        id: k.pendingRotation.id,
+        createdAt: k.pendingRotation.createdAt,
+        expiresAt: k.pendingRotation.expiresAt,
+      } } : {}),
+      usage: rollup.get(k.id) ?? { requests7d: 0, totalRequests: 0 },
+    }));
+    // Read after the views: the first key with budgets is what creates the store this reports on.
+    const budgetHistory = apiKeyBudgetHistoryState();
     return jsonResponse({
-      // 8 random hex past the fixed `ocx_data_` literal: enough to tell two keys
-      // apart in a list, with 128 bits of the tail still unrevealed. Masking only
-      // 8 characters showed `ocx_data...` for every key ever generated.
-      keys: keys.map(k => ({
-        id: k.id,
-        name: k.name,
-        prefix: k.key.slice(0, 17) + "...",
-        createdAt: k.createdAt,
-        // Scope is metadata, not secret: an operator has to be able to read
-        // what a key may reach without minting a replacement to find out.
-        ...(k.allowedProviders ? { allowedProviders: [...k.allowedProviders] } : {}),
-        ...(k.allowedModels ? { allowedModels: [...k.allowedModels] } : {}),
-        ...(k.pendingRotation ? { pendingRotation: {
-          id: k.pendingRotation.id,
-          createdAt: k.pendingRotation.createdAt,
-          expiresAt: k.pendingRotation.expiresAt,
-        } } : {}),
-        usage: rollup.get(k.id) ?? { requests7d: 0, totalRequests: 0 },
-      })),
+      keys: keyViews,
       // Dataset-level and singular: it describes the usage log, not any one key.
       ...(attributionSince ? { attributionSince } : {}),
       ...(historyTruncated ? { historyTruncated: true } : {}),
       ...(usageIncomplete ? { usageIncomplete: true, usageIncompleteReason } : {}),
+      ...(budgetHistory ? { budgetHistory } : {}),
       authMatrix: AUTH_MATRIX,
       ...endpoints,
     }, 200, req, config);
@@ -330,7 +370,8 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
       }, next => {
         if (result && !("error" in result)) saveConfigPreservingClaudeCode(next);
       });
-    } catch {
+    } catch (error) {
+      if (isConfigWriteRefusal(error)) throw error;
       return jsonResponse({ error: "Could not save settings" }, 500, req, config);
     }
     if (!result || "error" in result) {
@@ -357,7 +398,8 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
           saveConfigPreservingClaudeCode(next);
         }
       });
-    } catch {
+    } catch (error) {
+      if (isConfigWriteRefusal(error)) throw error;
       return jsonResponse({ error: "Could not save settings" }, 500, req, config);
     }
     if (!result || "error" in result) {
@@ -382,7 +424,8 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
       }, next => {
         if (aborted) saveConfigPreservingClaudeCode(next);
       });
-    } catch {
+    } catch (error) {
+      if (isConfigWriteRefusal(error)) throw error;
       return jsonResponse({ error: "Could not save settings" }, 500, req, config);
     }
     if (!aborted) {
@@ -398,8 +441,15 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     const nameField = validateKeyName(body.name, { required: false });
     if ("error" in nameField) return jsonResponse({ error: nameField.error }, 400, req, config);
     const name = nameField.value || "default";
-    const entry = issueApiKeyInProcess(config, name); // shared helper uses randomBytes(20)
-    return jsonResponse({ id: entry.id, name: entry.name, key: entry.key, createdAt: entry.createdAt }, 201, req, config);
+    const policy: Partial<ApiKeyPolicy> = {};
+    const applied = applyApiKeyPolicyInput(policy as OcxApiKeyEntry, body);
+    if ("error" in applied) return jsonResponse({ error: applied.error }, 400, req, config);
+    const entry = issueApiKeyInProcess(config, name, undefined, policy); // shared helper uses randomBytes(20)
+    const stored = config.apiKeys?.find(key => key.id === entry.id);
+    return jsonResponse({
+      id: entry.id, name: entry.name, key: entry.key, createdAt: entry.createdAt,
+      ...(stored ? apiKeyPolicyView(stored) : {}),
+    }, 201, req, config);
   }
 
   if (url.pathname === "/api/keys" && req.method === "PATCH") {
@@ -409,45 +459,55 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     const existing = (config.apiKeys ?? []).find(k => k.id === body.id);
     if (!existing) return jsonResponse({ error: "key not found" }, 404, req, config);
     const entry = { ...existing };
-    // Rename and scope are independent edits. A scope-only PATCH must not have
+    // Rename and policy are independent edits. A scope-only PATCH must not have
     // to restate the name, and a rename must not silently widen a scope, so
     // each field is applied only when the caller actually sent it.
     const renaming = body.name !== undefined;
-    const scopingProviders = body.allowedProviders !== undefined;
-    const scopingModels = body.allowedModels !== undefined;
-    if (!renaming && !scopingProviders && !scopingModels) {
-      return jsonResponse({ error: "name, allowedProviders or allowedModels required" }, 400, req, config);
-    }
     if (renaming) {
       const nameField = validateKeyName(body.name, { required: true });
       if ("error" in nameField) return jsonResponse({ error: nameField.error }, 400, req, config);
       entry.name = nameField.value;
     }
-    for (const [field, sent] of [["allowedProviders", scopingProviders], ["allowedModels", scopingModels]] as const) {
-      if (!sent) continue;
-      const value = body[field];
-      // `null` and `[]` both clear the list back to unrestricted; anything else
-      // must be a list of non-empty strings, because a silently ignored malformed
-      // scope would read as "allowed everything" to whoever set it.
-      if (value === null) { delete entry[field]; continue; }
-      if (!Array.isArray(value) || value.some(item => typeof item !== "string" || !item.trim() || item.length > 256)) {
-        return jsonResponse({ error: `${field} must be a list of non-empty names` }, 400, req, config);
-      }
-      const normalized = [...new Set((value as string[]).map(item => item.trim()))];
-      if (normalized.length === 0) delete entry[field];
-      else entry[field] = normalized;
+    const applied = applyApiKeyPolicyInput(entry, body);
+    if ("error" in applied) return jsonResponse({ error: applied.error }, 400, req, config);
+    // Accepting the consumption a restart could not recover changes no config: it lifts the
+    // `unrecovered` state of this key's budgets, after the edits beside it are saved.
+    const acceptingMissing = body.acceptMissingBudgetUsage !== undefined;
+    if (acceptingMissing && body.acceptMissingBudgetUsage !== true) {
+      return jsonResponse({ error: "acceptMissingBudgetUsage must be true" }, 400, req, config);
     }
-    // Publish the validated replacement only after every field is accepted.
-    config.apiKeys = config.apiKeys!.map(key => key === existing ? entry : key);
-    saveConfigPreservingClaudeCode(config);
-    reconcileLiveStateStores();
+    if (!renaming && applied.applied.length === 0 && !acceptingMissing) {
+      return jsonResponse({ error: "name or a policy field required" }, 400, req, config);
+    }
+    // Publish the validated replacement only after every field is accepted. A save refused before
+    // publication rolls it back, as key rotation does, so an enabled key or a lifted budget never
+    // stays live while disk still records the old policy.
+    if (renaming || applied.applied.length > 0) {
+      try {
+        commitProviderPatch(config, () => {
+          config.apiKeys = config.apiKeys!.map(key => key === existing ? entry : key);
+        }, next => saveConfigPreservingClaudeCode(next));
+      } catch (error) {
+        if (isConfigWriteRefusal(error)) throw error;
+        return jsonResponse({ error: "Could not save settings" }, 500, req, config);
+      }
+      reconcileLiveStateStores();
+    }
+    if (acceptingMissing) {
+      try {
+        acceptMissingApiKeyBudgetUsage(entry.id);
+      } catch {
+        return jsonResponse({ error: "Could not save budget state" }, 500, req, config);
+      }
+    }
     // Never echo key material from a rename.
     return jsonResponse({
       id: entry.id,
       name: entry.name,
       createdAt: entry.createdAt,
-      ...(entry.allowedProviders ? { allowedProviders: [...entry.allowedProviders] } : {}),
-      ...(entry.allowedModels ? { allowedModels: [...entry.allowedModels] } : {}),
+      // Reading the budgets here also creates their storage the moment the first one is set, so
+      // its history import starts from this instant rather than from the next request.
+      ...apiKeyPolicyView(entry),
     }, 200, req, config);
   }
 

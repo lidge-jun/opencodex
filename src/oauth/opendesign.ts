@@ -15,11 +15,12 @@
  * `src/oauth/meta-muse-device.ts`). Provider-config inference keys never reach this module
  * and the control key never reaches the model plane.
  *
- * Protocol source: observed 2026-11-27 from the Vela CLI's device flow and the daemon's own
- * implementation (nexu-io/open-design, Apache-2.0, apps/daemon/src/integrations/vela.ts and
- * vela-workspace-context.ts). It is reverse-engineered rather than vendor-documented, so
- * every response is parsed defensively and no upstream text reaches an error message:
- * status codes only, the same discipline as `meta-muse-device.ts`.
+ * Protocol source: Open Design's public daemon source (nexu-io/open-design, Apache-2.0, commit
+ * 84b2d94, apps/daemon/src/integrations/vela.ts, vela-console-origin.ts and
+ * vela-workspace-context.ts) and the npm-published @powerformer/vela-cli device flow, observed
+ * 2026-11-27. There is no separately published API reference, so every response is parsed
+ * defensively and no upstream text reaches an error message: status codes only, the same
+ * discipline as `meta-muse-device.ts`.
  *
  * Provenance of the numbers below: POST /api/v1/cli/device-authorizations with no body
  * returns { deviceAuthorizationId, userCode, verificationUrl, expiresAt, intervalMs }.

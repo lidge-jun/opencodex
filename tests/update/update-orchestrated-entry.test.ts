@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { repoPath } from "../helpers/repo-root";
+import { copyUpdateRuntime, linkUpdateSource } from "../helpers/update-runtime-tree";
 import { assertNotRealHomeUnderTest } from "../../src/lib/test-home-guard";
 import { encodeOrchestratedExpect, issueOrchestratedResultCapability } from "../../src/update/orchestrated-session.mjs";
 import { createUpdatePlanToken } from "../../src/update/orchestrated-token.mjs";
@@ -36,8 +37,7 @@ test.skipIf(process.platform === "win32").each(["child admission", "parent apply
   const result = join(root, "result.json"), log = join(root, "npm.log"), cache = join(root, "cache");
   mkdirSync(home); mkdirSync(path); mkdirSync(cache); mkdirSync(pkg, { recursive: true });
   try {
-    cpSync(repoPath("src"), join(pkg, "src"), { recursive: true });
-    cpSync(repoPath("bin"), join(pkg, "bin"), { recursive: true });
+    copyUpdateRuntime(pkg);
     const launcher = join(pkg, "bin/ocx.mjs");
     const originalLauncher = readFileSync(launcher, "utf8");
     writeFileSync(launcher, originalLauncher.replace("#!/usr/bin/env node\n", `#!/usr/bin/env node\nif (process.env.OCX_UPDATE_ORCHESTRATED_CHILD === '1' && process.env.OCX_FIXTURE_EXIT_EFFECT) {\n  const once = process.once.bind(process);\n  process.once = function(event, listener) {\n    const result = once(event, listener);\n    if (event === 'exit') once('exit', () => {\n      const fs = requireFixtureFs;\n      const output = process.argv[process.argv.indexOf('--orchestrated-result') + 1];\n      if (process.env.OCX_FIXTURE_EXIT_EFFECT === 'missing') fs.unlinkSync(output);\n      if (process.env.OCX_FIXTURE_EXIT_EFFECT === 'damage') fs.unlinkSync(process.env.OCX_FIXTURE_PKG + '/src/cli/index.ts');\n    });\n    return result;\n  };\n}\nimport * as requireFixtureFs from 'node:fs';\n`));
@@ -150,7 +150,11 @@ if (process.env.OCX_FIXTURE_OVERRUN === '1' && process.argv.includes('--yes')) {
       const updated = run(token);
       expect({ status: updated.status, stdout: updated.stdout, stderr: updated.stderr }).toMatchObject({ status: 0 });
       expect(JSON.parse(readFileSync(result, "utf8"))).toEqual({ phase: "installed", activeRoot: pkg });
-      expect(JSON.parse(readFileSync(join(home, "update-orchestrated.json"), "utf8")).fenceUntil).toBeUndefined();
+      const finalMarker = JSON.parse(readFileSync(join(home, "update-orchestrated.json"), "utf8"));
+      expect(finalMarker.fenceUntil).toBeUndefined();
+      expect(finalMarker.installerPid).toBeUndefined();
+      expect(finalMarker.installerStartTime).toBeUndefined();
+      expect(finalMarker.installerPgid).toBeUndefined();
       expect(isUpdateInFlight(home)).toBe(false);
       expectSyncAdmission(pkg, root, env, true);
       expect(JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")).version).toBe("2.1.0");
@@ -235,8 +239,7 @@ test.skipIf(process.platform === "win32")("identity probe is passive through bot
   const home = join(root, "home"), pkg = join(root, "node_modules/@bitkyc08/opencodex");
   mkdirSync(home); mkdirSync(pkg, { recursive: true });
   try {
-    cpSync(repoPath("src"), join(pkg, "src"), { recursive: true });
-    cpSync(repoPath("bin"), join(pkg, "bin"), { recursive: true });
+    copyUpdateRuntime(pkg);
     cpSync(repoPath("package.json"), join(pkg, "package.json"));
     symlinkSync(repoPath("node_modules"), join(pkg, "node_modules"));
     writeFileSync(join(home, "config.json"), JSON.stringify({ port: 1 }));
@@ -258,7 +261,7 @@ test.skipIf(process.platform === "win32")("identity probe is passive through bot
     expect(readFileSync(join(backup, "keep"), "utf8")).toBe("backup");
     const missing = join(root, "missing/node_modules/@bitkyc08/opencodex");
     mkdirSync(join(missing, "bin"), { recursive: true }); mkdirSync(join(missing, "node_modules/bun"), { recursive: true });
-    cpSync(repoPath("bin/ocx.mjs"), join(missing, "bin/ocx.mjs")); symlinkSync(repoPath("src"), join(missing, "src"));
+    cpSync(repoPath("bin/ocx.mjs"), join(missing, "bin/ocx.mjs")); linkUpdateSource(missing);
     writeFileSync(join(missing, "package.json"), JSON.stringify({ name: "@bitkyc08/opencodex", version: "2.0.0" }));
     writeFileSync(join(missing, "node_modules/bun/package.json"), JSON.stringify({ name: "bun", version: "1.0.0" }));
     writeFileSync(join(missing, "node_modules/bun/install.js"), `require('node:fs').writeFileSync(${JSON.stringify(join(root, "bun-installed"))},'bad')`);
@@ -277,7 +280,7 @@ test.skipIf(process.platform === "win32")("authorized npm launcher child writes 
   try {
     mkdirSync(home); mkdirSync(join(pkg, "bin"), { recursive: true });
     cpSync(repoPath("bin/ocx.mjs"), join(pkg, "bin/ocx.mjs"));
-    symlinkSync(repoPath("src"), join(pkg, "src"));
+    linkUpdateSource(pkg);
     writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@bitkyc08/opencodex", version: "2.0.0", type: "module" }));
     const node = Bun.spawnSync(["node", "-p", "process.execPath"], { stdout: "pipe" }).stdout.toString().trim();
     const expected = encodeOrchestratedExpect({ home, cliRoot: pkg, servingRoot: null, runtimePid: null, planToken: "a".repeat(43) });
@@ -327,8 +330,7 @@ test.skipIf(process.platform === "win32")("Bun-global apply runs the real child 
   const pkg = join(home, ".bun/install/global/node_modules/@bitkyc08/opencodex"), log = join(root, "commands");
   mkdirSync(pkg, { recursive: true }); mkdirSync(ocxHome, { recursive: true }); mkdirSync(path);
   writeFileSync(join(ocxHome, "config.json"), JSON.stringify({ port: 1, hostname: "127.0.0.1" }));
-  cpSync(repoPath("src"), join(pkg, "src"), { recursive: true });
-  cpSync(repoPath("bin"), join(pkg, "bin"), { recursive: true });
+  copyUpdateRuntime(pkg);
   const manifest = JSON.parse(readFileSync(repoPath("package.json"), "utf8")); manifest.version = "2.0.0";
   writeFileSync(join(pkg, "package.json"), JSON.stringify(manifest));
   symlinkSync(repoPath("node_modules"), join(pkg, "node_modules"));
@@ -353,7 +355,11 @@ test.skipIf(process.platform === "win32")("Bun-global apply runs the real child 
     const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
     expect({ code, stderr, stdout }).toMatchObject({ code: 0 });
     expect(JSON.parse(stdout)).toMatchObject({ schema: "ocx.update.result/1", applied: true, healthy: true, toVersion: "2.1.0" });
-    expect(JSON.parse(readFileSync(join(ocxHome, "update-orchestrated.json"), "utf8")).fenceUntil).toBeUndefined();
+    const bunFinalMarker = JSON.parse(readFileSync(join(ocxHome, "update-orchestrated.json"), "utf8"));
+    expect(bunFinalMarker.fenceUntil).toBeUndefined();
+    expect(bunFinalMarker.installerPid).toBeUndefined();
+    expect(bunFinalMarker.installerStartTime).toBeUndefined();
+    expect(bunFinalMarker.installerPgid).toBeUndefined();
     expect(isUpdateInFlight(ocxHome)).toBe(false);
     expectSyncAdmission(pkg, root, { ...process.env, HOME: home, USERPROFILE: home, OPENCODEX_HOME: ocxHome,
       CODEX_HOME: join(home, ".codex"), CLAUDE_CONFIG_DIR: join(home, ".claude"), PATH: `${path}:/usr/bin:/bin`,
@@ -370,6 +376,27 @@ test.skipIf(process.platform === "win32")("Bun-global apply runs the real child 
     rmSync(join(pkg, "tag-queried"));
     const updateSource = join(pkg, "src/update/index.ts");
     const source = readFileSync(updateSource, "utf8");
+    // Inject a marker-confirmation write failure after a successful supervised POSIX exit:
+    // post-install completion and runtime restoration must still succeed while the fence stays retained.
+    const confirmPoint = "        if (installerUncertain) session.retainInstallerFence();\n        else {\n          try { session.confirmPosixInstallerExit(); }";
+    if (!source.includes(confirmPoint)) throw new Error("confirmation injection point missing");
+    writeFileSync(updateSource, source.replace(confirmPoint, '        if (installerUncertain) session.retainInstallerFence();\n        else {\n          try { throw new Error("fixture confirmation EIO"); }'));
+    const confirmFailed = Bun.spawn([process.execPath, join(pkg, "src/cli/index.ts"), "update", "--yes", "--json"], {
+      cwd: root, stdout: "pipe", stderr: "pipe", env: { ...process.env, HOME: home, USERPROFILE: home, OPENCODEX_HOME: ocxHome,
+        CODEX_HOME: join(home, ".codex"), CLAUDE_CONFIG_DIR: join(home, ".claude"), PATH: `${path}:/usr/bin:/bin`,
+        OCX_TEST_HOME_GUARD: "1", OCX_REAL_HOME: process.env.OCX_REAL_HOME ?? homedir(), OCX_FIXTURE_LOG: log, OCX_FIXTURE_PKG: pkg },
+    });
+    const [cfOut, cfErr, cfCode] = await Promise.all([new Response(confirmFailed.stdout).text(), new Response(confirmFailed.stderr).text(), confirmFailed.exited]);
+    expect({ code: cfCode, stderr: cfErr, stdout: cfOut }).toMatchObject({ code: 0 });
+    expect(JSON.parse(cfOut)).toMatchObject({ schema: "ocx.update.result/1", applied: true, healthy: true, toVersion: "2.1.0" });
+    const fencedMarker = JSON.parse(readFileSync(join(ocxHome, "update-orchestrated.json"), "utf8"));
+    expect(fencedMarker.phase).toBe("installed");
+    expect(fencedMarker.fenceUntil).toBeGreaterThan(Date.now());
+    expect(fencedMarker.installerPid).toBeNumber();
+    expect(fencedMarker.installerPgid).toBe(fencedMarker.installerPid);
+    expireFixtureFence(ocxHome);
+    writeFileSync(join(pkg, "package.json"), JSON.stringify(reset));
+    rmSync(join(pkg, "tag-queried"), { force: true });
     const point = '  if (r.status === 0) {\n    if (homePolicy.packageOnly)';
     if (!source.includes(point)) throw new Error("recovery injection point missing");
     writeFileSync(updateSource, source.replace(point, '  if (r.status === 0) {\n    throw new Error("fixture recovery failure");\n    if (homePolicy.packageOnly)'));
@@ -451,8 +478,7 @@ test.skipIf(process.platform === "win32")("npm-shaped launcher plans without rep
   writeFileSync(join(backup, "keep"), "backup");
   mkdirSync(join(ocxHome, "codex-shim.json"));
   writeFileSync(join(ocxHome, "config.json"), JSON.stringify({ port: 1 }));
-  cpSync(repoPath("src"), join(pkg, "src"), { recursive: true });
-  cpSync(repoPath("bin"), join(pkg, "bin"), { recursive: true });
+  copyUpdateRuntime(pkg);
   cpSync(repoPath("package.json"), join(pkg, "package.json"));
   mkdirSync(join(pkg, "node_modules"));
   for (const name of readdirSync(repoPath("node_modules"))) {

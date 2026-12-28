@@ -3,7 +3,7 @@ title: 集成
 description: 从仪表盘将 opencodex 连接到 OpenCode、Pi、OMP、Hermes、OpenClaw、Kimi Code、gjc、DeepSeek Harness、MiniMax Code、ZCode、Prime Agent、Aside、Raycast、omo、Cline CLI、Kilo、Command Code 和 Factory Droid；每个客户端都有独立开关，且每次写入前都会备份。
 ---
 
-**连接** 标签页可将 opencodex 的提供商配置块写入客户端自己的配置文件，也可再次移除。以下客户端都采用这种方式，各有独立开关：
+**路由** 标签页可将 opencodex 的提供商配置块写入客户端自己的配置文件，也可再次移除。以下客户端都采用这种方式，各有独立开关：
 
 在 Windows 上，要求绝对路径的覆盖值必须包含盘符（`C:\Users\me\client`）或 UNC 共享（`\\server\share\client`）。`\Users\me\client` 和 `/client/config` 依赖当前驱动器，因此会被拒绝。明确支持 `~` 的选择器仍以有效主目录展开；Gentle Shell 不展开 `~`。
 
@@ -27,6 +27,7 @@ description: 从仪表盘将 opencodex 连接到 OpenCode、Pi、OMP、Hermes、
 | Kilo | `~/.config/kilo` 下最先存在的 `kilo.jsonc`、`kilo.json`、`opencode.jsonc`、`opencode.json` 或 `config.json`（`XDG_CONFIG_HOME` 可迁移目录；均不存在时创建 `kilo.jsonc`） | JSONC | 新会话 | `OPENCODEX_KILO_API_KEY` |
 | Command Code | `~/.commandcode/providers.json` (Windows 使用默认主目录时：仅当 `HOME ?? USERPROFILE` 的值非空、非纯空白且为 Windows 绝对路径时使用，否则使用 `homedir()`；单独传入的主目录保持不变；文件位于其下的 `.commandcode\providers.json`) | JSON | 下次启动 Command Code 时 | 无 — 无密钥回环 (`apiKey: false`)；桌面应用需要自行登录，opencodex 绝不写入 `auth.json` |
 | Factory Droid | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` Windows 上) | JSON | 文件变更时立即生效 | 无密钥回环 |
+| [Gemini CLI](/guides/integrations/#gemini-cli) | `~/.gemini/.env` + `settings.json` (`GEMINI_CLI_HOME`) | dotenv + JSON | 下次启动 | 回环占位符，或已有的密钥 |
 
 生成的目录只包含各提供商选择中已启用的模型。下载文件和托管集成都遵循这一规则，Pi 和 Aside 也不例外。管理模型列表仍显示完整阵容，以便启用更多模型。
 
@@ -54,7 +55,7 @@ Aside 为每个已注册的配置文件（包括本地配置文件）分别保�
 
 Aside 有一项特殊注意事项：运行中的应用会自行重写 `models.json`，因此应用集成后必须完全退出并重新打开 Aside，类似 Claude Desktop 的重启要求。Aside 配置块只适用于回环地址，绝不包含真实凭据。
 
-托管 Raycast 集成支持 **macOS 和 Windows**。Custom Providers 是 **Raycast Pro** 功能：免费方案下仍会写入文件，但 `ocx integration client status --client raycast` 和 **连接** 页面会显示警告，因为 Raycast 不会读取该文件。在 macOS 或 Windows 上，请先打开 Raycast → Settings → AI → **Reveal Providers Config**，确保 `ai` 文件夹存在。在这些受支持的平台上，opencodex 以该文件夹作为安装信号；文件夹不存在时会报告客户端未安装。即使文件夹存在，Linux 仍不受支持。
+托管 Raycast 集成支持 **macOS 和 Windows**。Custom Providers 是 **Raycast Pro** 功能：免费方案下仍会写入文件，但 `ocx integration client status --client raycast` 和 **路由** 页面会显示警告，因为 Raycast 不会读取该文件。在 macOS 或 Windows 上，请先打开 Raycast → Settings → AI → **Reveal Providers Config**，确保 `ai` 文件夹存在。在这些受支持的平台上，opencodex 以该文件夹作为安装信号；文件夹不存在时会报告客户端未安装。即使文件夹存在，Linux 仍不受支持。
 
 状态字段 `aiDirPresent` 只表示 `~/.config/raycast/ai` 是否存在，与 Raycast 应用是否安装或平台是否受支持无关。它不能证明 Raycast 已安装或可用。CLI 会单独打印 `plan` 行；当 `aiDirPresent` 为 false 时，还会添加 macOS/Windows 设置说明。`--json` 保留原始状态，包括嵌套的 `raycast` 配置块。macOS 和 Windows 上的 Raycast 都读取 `~/.config/raycast/ai/providers.yaml`，且不遵循 `XDG_CONFIG_HOME`，因此该路径不可迁移。
 
@@ -76,6 +77,19 @@ OpenClaw 有多个相关变量，作用各异。`OPENCLAW_CONFIG_PATH` 选择文
 
 opencodex 从自己的环境读取这些变量。如果网关使用配置文件或迁移后的主目录，请用相同变量启动 opencodex，否则它会正确地指向另一处安装。
 
+## Orca
+
+在 Windows x64 上通过 npm 或源码运行 OpenCodex 时，打开路由页的 **Orca** 标签或 Codex 旁的 **Orca** 卡片。完成当前工作并完全退出 Orca，选择代理设置，然后点击**启动 Orca**。设置在下次通过该按钮启动时生效，正在运行的会话保持不变。
+
+通过此按钮启动 Orca 时，OpenCodex 会用自带的 Bun 在 `<OPENCODEX_HOME>/orca-launcher/` 中构建专用程序。替换旧版本时请预留约 350 MB 可用空间。以独立可执行文件发布的 OpenCodex 仍与 Codex 共享路由。
+
+请在用量菜单中选择本地计算机。选择远程计算机时会显示该计算机的用量。
+
+- **开启**后，Orca 内置的 Codex 聊天经由 OpenCodex 连接。默认账户面板按容量加权显示 GPT 的五小时和每周汇总使用率。某一时段没有最新汇总数据时，保留该账户的读数。汇总值没有统一的重置时间。套餐、重置额度和限制仍属于原账户。
+- **关闭**后，即使 Codex 的路由已开启，Orca 也会直接连接 ChatGPT 并显示默认账户的使用率。
+
+此模式需要本地独立运行的控制面板、按用户默认安装的 Orca 和 npm 版 Codex，以及默认的 ChatGPT 提供商。以其他方式启动时仍使用 Orca 选择的 [Codex 主目录](/zh-cn/guides/codex-integration/)。**共享 Codex 设置**表示启动器不可用。此功能不会修改 Orca 文件、快捷方式或全局设置。远程主机、WSL 和自定义提供商不在支持范围内。可在用量和日志中查看已识别的 Orca 请求。
+
 ## 另外五个界面不是开关
 
 **API Keys** 管理 opencodex 自己的凭据，根本不是客户端。**Codex CLI** 由代理服务自身连接：启动 opencodex 时应用路由，停止时恢复原生路由，因此没有逐文件开关。**Claude** 保留自己的启用标志和 Desktop 的 Save/Apply 流程；**Grok Build** 保留先选择再应用的模型边界。这些语义早于此功能，且未发生变化。**Cursor** 完全不写入文件：标签页显示检测结果、网关值和最近收到的请求，其余操作在 Cursor Private Inference 中完成。
@@ -88,11 +102,30 @@ opencodex 从自己的环境读取这些变量。如果网关使用配置文件�
 - 较旧的操作，或操作后文件已发生变化时，会显示 **Restore this point…**。跨越此类变更恢复时，会在替换较新编辑内容前再次确认，并先备份这些编辑内容，因此恢复操作本身也可撤销。
 - 每个客户端保留十份备份。超过后会删除最旧的快照文件，对应的历史记录显示 **Backup expired**。
 
-Disable 只移除 opencodex 记录为自己管理的条目。如果文件在写入后发生变化，结果取决于我们的条目是否仍完整以及文件格式。对于严格 JSON 配置（OpenCode、Pi），在配置块**旁边**编辑，例如添加 MCP 服务器或自己的提供商，会显示 **Update needed**：刷新时会绕过并保留这些条目，但格式可能被规范化。有些 JSON 内容无法精确保留：如 `1e999` 这样的非有限数值、重写时会舍入的数字（超大整数或会变成零的极小数字）、`-0`、同一对象中的重复键，或超过 1000 层的嵌套。遇到这些内容时，开关会锁定，以免静默更改或丢弃数据。**OMP、DSH、Hermes 和 Kimi Code** 也不受相邻编辑影响，但原因不同：其写入器只按字节修补自身管理的提供商片段，不重写文件其余部分。对于其他可能带注释的格式（OpenClaw、gjc、MiniMax Code、Raycast——整份写入的 JSON5，或不保留源码的通用 YAML），以及我们管理的条目被编辑时，开关会锁定，Disable 会拒绝执行，而不是猜测哪些编辑来自你。
+Disable 只移除 opencodex 记录为自己管理的条目。如果文件在写入后发生变化，结果取决于我们的条目是否仍完整以及文件格式。对于严格 JSON 配置（如 Pi），在配置块**旁边**编辑，例如添加 MCP 服务器或自己的提供商，会显示 **Update needed**：刷新时会绕过并保留这些条目，但格式可能被规范化。有些 JSON 内容无法精确保留：如 `1e999` 这样的非有限数值、重写时会舍入的数字（超大整数或会变成零的极小数字）、`-0`、同一对象中的重复键，或超过 1000 层的嵌套。遇到这些内容时，开关会锁定，以免静默更改或丢弃数据。**OpenCode、OpenClaw、OMP、DSH、Hermes、Kimi Code 和 Gemini CLI** 也不受相邻编辑影响，但原因不同：其写入器只按字节修补自身管理的提供商片段，不重写文件其余部分。对于其他可能带注释的格式（gjc、MiniMax Code、Raycast——不保留源码的通用 YAML），以及我们管理的条目被编辑时，开关会锁定，Disable 会拒绝执行，而不是猜测哪些编辑来自你。
+
+Gemini CLI 是例外。连接期间即使更改了三项设置中的某一项，仍可关闭开关：你更改的设置会保留，只移除 opencodex 的其余条目。请用 `gemini -m <provider>/<model>` 启动。如果项目有自己的 `.env`，或 Gemini CLI 不信任该文件夹，则不会使用此连接。设置方法和限制见[英文版 Gemini CLI 说明](/guides/integrations/#gemini-cli)。
 
 锁定状态并非无解。有冲突的客户端会在概览卡片和自身页面的开关旁显示 **Replace**。它会将占据我们设置位置的内容替换为 opencodex 将写入的配置块，并事先询问：对话框会显示文件名、说明会丢失什么，并指向可用于撤销的快照。开关本身仍锁定，因为它无法知道你希望保留哪些编辑；只有你能决定。其他限制没有放宽：无法解析或无法可靠理解结构的文件仍会拒绝处理。
 
 Hermes 的会话标识升级是上述冲突规则的特例：已有受管配置仅新增 `session_affinity_header: session-id` 时，可通过 **Apply** 接纳；其他受管字段的修改仍会冲突。升级前，后台刷新会同时暂停该集成的模型列表更新。此设置适用于该 provider 的所有模型，需要支持该能力的 Hermes 版本，且不保证缓存命中率。详见[英文升级说明](/guides/integrations/#hermes-session-affinity)。
+
+<a id="interrupted-changes"></a>
+
+## 中断的变更
+
+如果 opencodex 在修改客户端配置时被强制终止，或机器断电，该变更的记录会保留在 opencodex 配置目录的 `integrations` 文件夹中。下一次 `ocx start`、对同一客户端的下一次变更，或 `ocx uninstall` 会据此完成或撤销该变更。你在此期间对文件所做的编辑会保留。
+
+如果无法处理该变更，`ocx uninstall` 会在删除 opencodex 配置目录之前停止，因为这份记录可能是客户端文件中某个配置块来自 opencodex 的唯一证据。此时服务和代理可能已经停止并移除。消息会给出客户端和原因，必要时还会给出记录文件。
+
+| 消息中的原因 | 处理方法 |
+| --- | --- |
+| 客户端目录不存在（**is missing**） | 重新连接磁盘或恢复该目录，然后再次运行 `ocx uninstall`。如果客户端已永久移除，请删除消息中指出的记录，再重新运行。如果该目录之后又出现，你需要自行删除其中的 opencodex 配置块。 |
+| 由更新的版本写入（**a newer opencodex version wrote it**） | 安装该版本或更高版本，并用它运行 `ocx uninstall`。不要删除记录：旧版本无法判断该变更做了什么。 |
+| 当前配置未指向该文件（**is not a file this configuration names**） | 重新设置变更时使用的变量，例如 `CLINE_DIR` 或 `OPENCODE_CONFIG`，或将目录设为可写，然后再次运行 `ocx uninstall`。 |
+| `integration_mutation_busy` | 另一个进程正在修改该客户端。等待其完成后再次运行 `ocx uninstall`。 |
+
+记录包含客户端配置的副本，可能含有凭据，请勿分享。损坏的记录会以 `.corrupt` 结尾的名称保留在原处，不会阻止任何操作。Cline 是例外，因为它的变更涉及两个文件：记录损坏，或中断后编辑过其中一个文件，都会使卸载停止。请先关闭 Cline，再按消息提示操作。
 
 ## 预览并确认变更
 
@@ -106,7 +139,7 @@ Aside 对单个选中配置文件采用相同的预览和确认流程。**Sync a
 
 ## 实际效果与限制
 
-**通常不会保留格式。** 应用操作会解析配置并重新写出，因此 JSON 和 JSON5 的排版可能变化，JSON5 中的注释也会丢失。OMP、DSH、Hermes 和 Kimi Code 是例外：OMP 和 Hermes 的 YAML 写入器只修补 `providers.opencodex`。DSH 在 Desktop profile 存在时修补 `$DSH_HOME/profiles/desktop/cordis.patch.yml` 中的 `[id=llm-pi-ai].config.providers.opencodex` 行；仅在没有该 profile 时，才修补 `$DSH_HOME/settings.yaml` 中的 `llm-pi-ai.providers.opencodex`。这些写入器逐字节保留无关提供商的注释和格式。如果无法安全确定准确的源码范围，操作会拒绝执行。Kimi Code 的写入器只替换 `config.toml` 中自己的 `[providers.opencodex]` 和 `[models."opencodex/…"]` 表，保留注释和 `[[hooks]]` 表；如果这些表以其他方式写入，则拒绝执行。对于其他客户端，如需先前文件的原始字节，请使用 Restore；快照是逐字节副本，但 GitHub Copilot Desktop App 除外：其 Undo 只恢复受管理的提供方和模型行；如需恢复整个数据库，请另行备份 SQLite 数据库。
+**通常不会保留格式。** 应用操作会解析配置并重新写出，因此 JSON 的排版可能变化。OpenCode、OpenClaw、OMP、DSH、Hermes、Kimi Code 和 Gemini CLI 是例外：OpenCode、OpenClaw 和 Gemini CLI 只更改 opencodex 管理的条目，注释和键顺序保持不变。OMP 和 Hermes 的 YAML 写入器只修补 `providers.opencodex`。DSH 在 Desktop profile 存在时修补 `$DSH_HOME/profiles/desktop/cordis.patch.yml` 中的 `[id=llm-pi-ai].config.providers.opencodex` 行；仅在没有该 profile 时，才修补 `$DSH_HOME/settings.yaml` 中的 `llm-pi-ai.providers.opencodex`。这些写入器逐字节保留无关提供商的注释和格式。如果无法安全确定准确的源码范围，操作会拒绝执行。Kimi Code 的写入器只替换 `config.toml` 中自己的 `[providers.opencodex]` 和 `[models."opencodex/…"]` 表，保留注释和 `[[hooks]]` 表；如果这些表以其他方式写入，则拒绝执行。对于其他客户端，如需先前文件的原始字节，请使用 Restore；快照是逐字节副本，但 GitHub Copilot Desktop App 除外：其 Undo 只恢复受管理的提供方和模型行；如需恢复整个数据库，请另行备份 SQLite 数据库。
 
 **如果无法忠实重写某个值，开关也会拒绝执行。** 往返转换覆盖这些格式实际使用的值类型；无法覆盖时，例如 TOML 使用 `inf` 或 `nan` 而当前解析器无法准确读回，应用操作会停止并说明原因，不会写入改变后的值却声称成功。界面会指出文件名，磁盘内容保持不变。你仍可手动编辑该文件；拒绝的只是自动重写。
 
@@ -149,7 +182,7 @@ ocx mcode
 
 连接后，`ocx sync` 和 `POST /api/sync` 会按当前模型选择、上下文窗口及推理强度级别刷新已管理的 MCode、Pi、Aside、Raycast、omo、OpenCode 和 Kilo 目录。代理启动时会刷新已管理的 Raycast 目录。模型可见性、提供商选择或预设变化，也会刷新已连接的 Pi、Aside、Raycast、omo、OpenCode 和 Kilo 目录。缺失、被外部编辑或不安全的配置块不会被触碰；此前归 OpenCodex 管理、但被你手动删除的配置块也不会重建。已启用的 Aside 配置文件是“仅刷新已管理配置块”规则的例外：如果账户目录存在且从未有过已管理配置块，当该位置为空时，同步可以创建首个配置块。此前连接过 Aside 会默认对所有已注册配置文件启用这一行为。同步不会创建缺失的账户目录，也不会替换手动配置块。拒绝或重叠的刷新会按客户端分别报告。启动新的 Pi、OpenCode 或 Kilo 会话，或完全退出并重新打开 Aside，才能加载更新后的文件。Aside 刷新要求[运行中的兼容代理](#aside-配置文件控制)。
 
-如果 Models 同时显示 **“Model selection saved”** 和客户端刷新警告，说明选择已保存，但一个或多个客户端文件未能更新。警告会指出受影响的客户端，以及适用时的 Aside 配置文件，并解释拒绝原因。启动新会话前，请打开 **连接** 检查该客户端或配置文件。处理报告的问题后，重试 `ocx sync`；重叠操作必须先完成。如果警告包含备份路径，或指出恢复未完成，请在重试前检查恢复状态。仅有选择保存成功的提示，并不能证明客户端文件恢复完成。
+如果 Models 同时显示 **“Model selection saved”** 和客户端刷新警告，说明选择已保存，但一个或多个客户端文件未能更新。警告会指出受影响的客户端，以及适用时的 Aside 配置文件，并解释拒绝原因。启动新会话前，请打开 **路由** 检查该客户端或配置文件。处理报告的问题后，重试 `ocx sync`；重叠操作必须先完成。如果警告包含备份路径，或指出恢复未完成，请在重试前检查恢复状态。仅有选择保存成功的提示，并不能证明客户端文件恢复完成。
 
 独立的 MiniMax 平台 CLI（`mmx`）不是文件开关集成。其文本命令使用 MiniMax 的 Anthropic 兼容端点，因此 OpenCodex 提供隔离凭据且仅限回环地址的启动器：
 
@@ -215,7 +248,7 @@ ocx integration client restore --op <operation-id>
 
 `CLINE_PROVIDER_SETTINGS_PATH` 覆盖主文件路径。否则，`CLINE_DATA_DIR` 选择数据目录，接着 `CLINE_DIR` 选择根目录，最后使用 `~/.cline`。模型文件始终是所选提供商文件旁的 `models.json`。覆盖路径必须为绝对路径或以 `~` 开头。以命令参数指定 Cline `--config` 路径时，启动 OpenCodex 也应设置对应的 `CLINE_PROVIDER_SETTINGS_PATH`。主文件不能命名为 `models.json`，因为两个文件必须不同。
 
-每个文件的替换都是原子的，但文件系统没有同时替换两个文件的单一操作。一条日志操作会为两个原始文件拍摄快照；写入或记账失败时会补偿恢复两者。中断的操作会留下私有恢复记录。状态会将未完成恢复报告为不安全；下一次明确的变更操作只在两个文件及其所有权都没有无关编辑时才执行恢复。如果恢复被拒绝，请保留文件和操作报告的恢复路径，解决冲突后再重试。
+每个文件的替换都是原子的，但文件系统没有同时替换两个文件的单一操作。一条日志操作会为两个原始文件拍摄快照；写入或记账失败时会补偿恢复两者。中断的操作会留下私有恢复记录。状态会将未完成恢复报告为“恢复中”；**重试** 或下一次明确的变更操作只在两个文件及其所有权都没有无关编辑时才执行恢复。如果恢复被拒绝，请保留文件和操作报告的恢复路径，解决冲突后再重试。
 
 Undo 会恢复**两个原始字节串**，包括原本不存在的文件。操作后的编辑需要现有的明确 `--confirm-drift`；编辑后的文件对会先备份。被其他内容占用的 OpenCodex 条目需要现有的 `--overwrite-conflict` 选择。Disable 只移除两个托管条目，不会恢复先前的外来条目；如需恢复，请使用 Undo。快照保留和过期规则与其他集成相同。
 
@@ -229,7 +262,7 @@ Undo 会恢复**两个原始字节串**，包括原本不存在的文件。操�
 { "omoClientExport": { "api": "openai-responses" } }
 ```
 
-重启代理以加载修改后的配置（服务安装使用 `ocx service restart`，否则先 `ocx stop` 再 `ocx start`），然后在仪表盘的 **Connect → omo** 中刷新 omo 集成。仅刷新会使用运行中代理的配置，不会重新读取配置文件。该设置只对 omo 生效；Pi、Gentle Shell 等其他 Pi 格式客户端仍使用 `openai-completions`。要改回 Chat，请删除该键，按同样方式重启代理，再刷新 **Connect → omo**。未知值会被忽略。opencodex 仍只管理 `~/.omo/agent/models.json` 中的 `providers.opencodex`，该文件中的其他提供商保持不变。
+重启代理以加载修改后的配置（服务安装使用 `ocx service restart`，否则先 `ocx stop` 再 `ocx start`），然后在仪表盘的 **路由 → omo** 中刷新 omo 集成。仅刷新会使用运行中代理的配置，不会重新读取配置文件。该设置只对 omo 生效；Pi、Gentle Shell 等其他 Pi 格式客户端仍使用 `openai-completions`。要改回 Chat，请删除该键，按同样方式重启代理，再刷新 **路由 → omo**。未知值会被忽略。opencodex 仍只管理 `~/.omo/agent/models.json` 中的 `providers.opencodex`，该文件中的其他提供商保持不变。
 
 ## omo (Codex / LazyCodex) 角色推理强度
 

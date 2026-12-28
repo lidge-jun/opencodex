@@ -52,6 +52,62 @@ home check after shim or tray work rather than falling through to success.
 Direct recovery checks homes after lease acquisition and again after ownership inspection; service repair checks
 homes and service permission in its caller after the last awaited ownership or recovery plan.
 
+## Previous npm version
+
+The npm swap in `src/update/transactional-install.mjs` moves the previous package to
+`.ocx-backup-<timestamp>/opencodex` beside the live one. File checks decide the swap; only a running
+proxy decides whether that backup is still needed.
+
+- **Retention.** `bootRestoreProbe` runs in the launcher before Bun starts, so it never deletes the
+  backup of a complete live tree. The launcher skips it while an updater holds the update mutex.
+- **Swap state.** Each backup container records the version that replaced it in `.ocx-swap.json`,
+  written and synced before the first rename, so a full disk moves no folder and a power loss does not
+  separate the two. Directory entries are synced where the platform allows it, which excludes Windows.
+  The swap is open until `.ocx-swap-closed` exists; that file is synced the same way. A broken or missing tree is restored only while the newest swap is open,
+  by renames that can be undone. If the version on disk is neither side of the swap, someone installed
+  it by hand: the swap is cancelled and the package folder is not touched. A container without a record,
+  or with an empty one, stays restorable: an older updater made it. A record this version cannot read is neither
+  restored nor deleted, and the launcher names the backup when the live tree is broken. A proxy that
+  may not write the package folder cannot settle the swap; it warns that the owner has to delete the
+  backup.
+- **Removal.** `src/update/backup-confirmation.ts` runs in every npm-installed proxy, connected
+  clients included. After three consecutive `/healthz` answers with its own PID and version, five
+  seconds apart, it closes and removes the backups that existed when it started, provided the package on disk
+  still has its version. `.ocx-recovery.json` stays while any of those
+  backups does. `opencodex/package.json` goes first, because every restore path, the Windows
+  service wrapper included, requires it.
+- **Bound.** After a swap at most two backups remain: the oldest restorable one, which predates every
+  unproven update, and the new one.
+- **State formats.** The staged version must be able to read the data of the active home. The check is
+  in `src/update/state-compatibility.mjs` and follows the
+  [update contract](../state-formats.md#update-contract). A data store added after the contract
+  that the staged version does not know stops the swap only past format 1. The check runs before any code of the staged version
+  and before a rename. A refusal is the `compatibility` phase: the stage is removed, the live package
+  and the home are unchanged, the stopped proxy is recovered, and the output names the stores and
+  formats without offering an install command.
+- **Staged check.** Before the swap the staged version must answer its own service-home probe when it
+  declares one. After the swap that probe authorizes every restart, and one refusal is final, so a
+  broken Bun or module tree could otherwise be neither started nor rolled back.
+- **Rollback.** When the updater's own direct start of the new version misses its deadline,
+  `bin/ocx.mjs` waits until that process has exited or answers (`src/update/update-rollback.mjs`). A
+  start that does neither is terminated on POSIX, where it leads its own process group; on Windows it
+  is left running and nothing is rolled back. Under the ownership lease the updater then requires the
+  same home and owner identity, no Desktop supervision and a dead endpoint. A direct start can also
+  exit because a managed proxy already serves, so this comes before anything is stopped. It stops the
+  Windows tray, which may not be running afterwards, and a managed service through the previous
+  version's launcher, judged by `decidePostStopUpdate`. It repeats the check, requires that the package
+  on disk is still the version this swap installed, reverses the swap and restarts the previous
+  version. That comparison is by version, so a hand reinstall of the same version during the wait is
+  rolled back too. A refusal after the stop starts the
+  installed version's service again, except after a home refusal, which is final for the attempt. The update exits 1 and an orchestrated outcome is `failed` with `rollbackPerformed`. Any
+  refusal keeps the new tree and the backup and prints where the backup is.
+
+A version that answers once and crashes later, a package-only update and a second restart by the
+dashboard worker are not rolled back; their backup stays. The Windows service wrapper does not read
+`.ocx-swap.json`, so a manual `npm install -g` still has to stop the service first. `tests/update/update-backup-health.test.ts`
+covers retention, removal, the bound and the reverse swap. `tests/update/update-rollback-launcher.test.ts`
+runs the published launcher over real proxies and drives the managed-service rollback and its refusals.
+
 ## Service home authority
 
 `src/update/mutation-guard.mjs` supplies the synchronous `authorizeMutation(kind)` attached
@@ -76,7 +132,7 @@ The worker prepares its latest stored job snapshot, directory and serialized pay
 the success-write adapter in `src/update/job.ts`; publishing `succeeded` without an authorizer
 refuses even when reached through an ordinary job-store helper.
 For a Windows npm or pnpm dashboard update, the Node launcher attaches a per-invocation marker to a checked pre-update stop refusal. The marker carries a recognized `serviceStopReason` from its own failed `ocx stop --json` child when present, the launcher's own `proxy-down=service|direct` finding only when the failed stop left a freshly proved dead endpoint, and `proxy-restored=service` when certified recovery restored and verified the previous service; without a recognized reason, `unclassified` stands in only with one of those findings. The worker renders the matching reason's fixed safe recovery step, appends the proxy-down recovery, or reports restoration and the untouched package, while keeping raw stop and installer output out of the job record ([recovery contract](service-and-sidecars.md#bun-updater-ownership-transaction)).
-The package updater requests the [Windows process snapshot allowance](windows-checked-stop.md#part-a-and-part-b) only for its own pre-replacement stop.
+The package updater requests the [Windows process snapshot allowance and the task-end allowance](windows-checked-stop.md#part-a-and-part-b) only for its own pre-replacement stop.
 The adapter carries the same synchronous gate through the atomic writer's
 `validateBeforeRename` hook, after temp preparation and before every native rename attempt,
 including Windows retries. Runtime PID termination similarly authorizes each actual signal:
@@ -181,7 +237,41 @@ Keeping the original home-probe declaration and response at v1 lets already-runn
 inspect and recover after installing the new package. `src/update/job-update-home.ts` owns the
 capability gate. Markers claim compatibility of trusted installed files, not tamper attestation.
 
-The new Node launcher intercepts this exact private command before Desktop handoff, boot restore
+### Internal Bun probes
+
+`src/update/bun-probe-policy.mjs` anchors launcher diagnostics in the installed package's
+`src/update/` directory. Bun runs the identity, plan, service-home and downgrade entries with
+`--no-env-file` and a single `--config=<absolute path>` argument selecting `src/update/bun-probe.toml`.
+Bun-hosted cache and liveness workers follow the same policy. A target without the dedicated
+config must have no local `bunfig.toml`. The three post-update Node status reads also require
+that clean directory because the target launcher forwards its cwd to Bun. Ordinary CLI dispatch
+retains the caller's working directory and project settings.
+
+Relative home environment paths are resolved before spawning. WSL retains the Windows spelling
+of `USERPROFILE` for Codex profile selection. The direct service-home entry uses the caller's
+cwd for relative `sqlite_home` and its volume for Windows paths rooted without a drive.
+The launcher snapshots Windows per-drive directories before spawning Bun. A drive-relative
+setting uses [the caller's drive context](../codex-home.md#codex-home) even if the installed
+package is on that drive. On Windows the target must acknowledge both the caller cwd and
+the per-drive snapshot to skip legacy confirmation. Legacy confirmation rejects drive-relative
+settings because it cannot establish the same context.
+The config setting takes precedence over the environment. The probe's private acknowledgement
+stays inside the Node launcher. A staged or active v1 entry without that acknowledgement
+can still establish absence. For a registered home, `src/update/service-home-probe.mjs` uses
+the remaining probe time to check the target's service records, manager claims and SQLite
+resolver under the same isolation. It verifies the returned verdict with a final guarded
+SQLite comparison when required, including for targets that ignore the cwd hook.
+The verdict and any foreign subject must match the original response.
+The v1 launcher response and declaration stay unchanged.
+
+Before a possible downgrade, the running launcher checks the current registration against
+legacy path requirements under the ownership lease, before tray handoff or proxy stop.
+It repeats that check before replacement so a newly incompatible home can use the installed
+version's recovery path. Neither check inspects the target or grants mutation authority.
+npm can probe the staged target before the swap. pnpm activates the target before the
+launcher can probe its files.
+
+The Node launcher intercepts `__update-home-probe` before Desktop handoff, boot restore
 and ordinary install-capable Bun resolution. It resolves Bun and its compatibility floor from the
 actual probe target's package with installation disabled, then uses
 `--no-env-file` with `src/update/service-home-probe-entry.ts`, which imports the authoritative
@@ -248,6 +338,23 @@ managed home; foreground recovery does not acquire that authority.
 The preparation callback tests the current `serviceAllowed` after preparation's fresh mutation
 gate: a matching registration disappearing still allows foreground PID/port cleanup, while
 skipping the global wrapper stop selected before that read.
+
+After installation, a capability refusal during restart verification leaves the dashboard job
+`failed` with `restarted: false`. The worker directs the operator to inspect the serving runtime
+and its owner. A refusal cannot authorize a second start. The worker retries transient capability
+read failures within the arrival and stability windows. A responding listener breaks a sequence
+of failed health probes, but the worker must verify it before reporting a stable restart.
+If verification remains uncertain when the window ends, the worker reports an unverified restart.
+A later failed health check at the arrival deadline or three consecutive health failures during
+stability still permit recovery. After the stability window, npm and pnpm retry final identity
+verification up to three times within two seconds, sharing that budget across health, signed
+capability reads and retry delays. This applies both to the service's own restart and to an
+explicit restart. Persistent uncertainty leaves the restart unverified and cannot trigger another
+service install. A confirmed missing listener or a verified stale process still permits recovery.
+If a direct fallback fails verification, times out or becomes unhealthy, the job retains the reason
+and includes the UNSUPERVISED risk and `ocx service repair` guidance without claiming a running proxy.
+The CLI replacement observer in `src/cli/update-restart.ts`
+retries a missed read only for the same attested child within its original deadline.
 
 For a matching managed home, the dashboard restart worker in `src/update/job.ts` follows the same order through
 `src/update/job-supervised-restart.ts`, which sits beside it because `job.ts` is at the repository

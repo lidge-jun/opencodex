@@ -8,6 +8,7 @@
  *
  * Design of record: devlog/_fin/260802_client_toggle_api/040_wp4_management_api.md.
  */
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { LinkApplyBusyError, withLinkApply } from "../../client/link-home";
@@ -21,7 +22,9 @@ import { hermesProfileListResponse, hermesRequestScope, scopeHermesProfileReques
 import { HermesProfileError } from "../../integrations/hermes-profiles";
 import type { IntegrationIO } from "../../integrations/config-io";
 import { createClineIO } from "../../integrations/cline-io";
+import { clientFileIO } from "../../integrations/client-file-io";
 import { matchesOperationResult } from "../../integrations/journal";
+import { settleIntegrationCoordinated } from "../../integrations/settle";
 import {
   INTEGRATION_CLIENT_IDS,
   isIntegrationClientId,
@@ -107,6 +110,7 @@ export interface IntegrationJournalEnvelope {
 }
 
 export interface IntegrationJournalRow {
+  omoChanges?: { fields: string[]; beforeCount: number; afterCount: number };
   opId: string;
   clientId: IntegrationClientId;
   kind: "apply" | "disable" | "refresh" | "restore" | "overwrite";
@@ -371,6 +375,27 @@ function buildIntegrationPreviewInput(
   };
 }
 
+// Only field names and counts may leave the journal. Provider values include credentials.
+function omoChanges(before: string | null, after: string | null): IntegrationJournalRow["omoChanges"] {
+  const provider = (text: string | null): Record<string, unknown> =>
+    text === null ? {} : JSON.parse(text)?.providers?.opencodex ?? {};
+  try {
+    const from = provider(before);
+    const to = provider(after);
+    const fields = ["baseUrl", "api", "apiKey", "headers", "authHeader", "models"].filter(
+      key => JSON.stringify(from[key]) !== JSON.stringify(to[key]),
+    );
+    return fields.length ? {
+      fields,
+      beforeCount: Array.isArray(from.models) ? from.models.length : 0,
+      afterCount: Array.isArray(to.models) ? to.models.length : 0,
+    } : undefined;
+  } catch {
+    // A backup may contain malformed JSON from before an overwrite.
+    return undefined;
+  }
+}
+
 /**
  * The file's current bytes, or `null` when it is missing.
  *
@@ -379,6 +404,7 @@ function buildIntegrationPreviewInput(
  * the writer about whether an absence-result operation had drifted.
  * `undefined` means we could not read it at all, which is neither.
  */
+
 function currentConfigText(configPath: string): string | null | undefined {
   try {
     return readFileSync(configPath, "utf8");
@@ -543,6 +569,8 @@ function stalePlanGuard(
 }
 
 function internalErrorResponse(error: unknown, ctx: ManagementContext): Response {
+  // The management boundary answers it with 409 and the reason.
+  if (isConfigWriteRefusal(error)) throw error;
   // A selected Hermes profile whose boundary stopped holding is a refusal, not a server fault.
   if (error instanceof HermesProfileError) {
     return jsonResponse({ error: error.message, code: error.code, clientId: "hermes" }, error.status, ctx.req, ctx.config);
@@ -748,6 +776,10 @@ async function handleJournalDelete(ctx: ManagementContext): Promise<Response> {
 }
 
 export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<Response | null> {
+  if (ctx.url.pathname.startsWith("/api/orca/")) {
+    const { handleOrcaRoutes } = await import("./orca-routes");
+    return handleOrcaRoutes(ctx);
+  }
   // The Antigravity app and agy CLI connectors are only read by their dashboard tab and CLI; load on demand.
   if (ctx.url.pathname === "/api/gateway-clients" || ctx.url.pathname.startsWith("/api/gateway-clients/")) {
     const { handleGatewayClientRoutes } = await import("./gateway-client-routes");
@@ -850,6 +882,9 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
           newestByClient.set(operation.clientId, operation.opId);
         }
       }
+      // In newest-first order the next write's backup is a candidate result for
+      // the preceding write. A fingerprint mismatch rules out intervening edits.
+      let nextOmo: { path: string; before: string | null | undefined } | undefined;
       let operations: IntegrationJournalRow[] = storedOperations.map(operation => {
         /*
          * Resolved against the DISK, not read off the row.
@@ -860,8 +895,21 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
          * the restore route would answer 410. `readSnapshot` is the same
          * resolver that preflight uses, which is what keeps the two agreeing.
          */
-        const snapshot = store.readSnapshot(operation).kind;
+        const backup = store.readSnapshot(operation);
+        const snapshot = backup.kind;
+        let changes: IntegrationJournalRow["omoChanges"];
+        let currentOmo: string | null | undefined;
+        if (operation.clientId === "omo" && requestedClient === "omo") {
+          const before = backup.kind === "stored" ? backup.text : backup.kind === "none" ? null : undefined;
+          if (!nextOmo) currentOmo = currentConfigText(operation.configPath);
+          const after = nextOmo?.path === operation.configPath ? nextOmo.before : currentOmo;
+          if (before !== undefined && after !== undefined && matchesOperationResult(operation, after)) {
+            changes = omoChanges(before, after);
+          }
+          nextOmo = { path: operation.configPath, before };
+        }
         return {
+          ...(changes && { omoChanges: changes }),
           opId: operation.opId,
           clientId: operation.clientId,
           kind: operation.kind,
@@ -884,8 +932,13 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
           undoable: (() => {
             if (snapshot === "expired") return false;
             if (newestByClient.get(operation.clientId) !== operation.opId) return false;
-            const current = operation.clientId === "cline" ? (() => {
-              const io = createClineIO(integrationMutationTestHooks?.io ?? store.io(), operation.configPath, store);
+            if (operation.clientId === "omo" && requestedClient === "omo") {
+              return currentOmo !== undefined && matchesOperationResult(operation, currentOmo);
+            }
+            const current = operation.clientId === "cline" || operation.clientId === "gemini-cli" ? (() => {
+              const base = integrationMutationTestHooks?.io ?? store.io();
+              const io = operation.clientId === "cline" ? createClineIO(base, operation.configPath, store)
+                : clientFileIO(operation.clientId, base, operation.configPath);
               const read = io.readText(operation.configPath);
               return read.kind === "text" ? read.text : read.kind === "missing" ? null : undefined;
             })() : currentConfigText(operation.configPath);
@@ -961,6 +1014,40 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
       }
       return jsonResponse(previewIntegration(captured.input, { operation }), 200, req, ctx.config);
     } catch (error) {
+      return internalErrorResponse(error, ctx);
+    }
+  }
+
+  if (url.pathname === "/api/client-integrations/recover") {
+    if (req.method !== "POST") return null;
+    const parsed = await readJsonBody(ctx);
+    if (parsed instanceof Response) return parsed;
+    const clientId = isPlainRecord(parsed) ? parsed.clientId : undefined;
+    if (typeof clientId !== "string" || !isIntegrationClientId(clientId)) return invalidClientResponse(ctx);
+    // Aside is settled one profile at a time, like every other change to it.
+    if (clientId === "aside") {
+      return jsonResponse({ error: "Use the canonical Aside profile path", code: "invalid_aside_profile_path" }, 400, req, ctx.config);
+    }
+    if (outsideHermesScope(ctx, clientId)) {
+      return jsonResponse({ error: "A Hermes profile recovery must name the Hermes client", code: "invalid_hermes_profile" }, 400, req, ctx.config);
+    }
+    try {
+      const response = await runIntegrationMutationFlight(
+        clientId, scopedFlightKey(ctx, "recover"), integrationMutationTestHooks?.io?.now ?? Date.now,
+        async () => {
+          // Recovery works from what is on disk and its own record. It needs no model roster, so it never waits for one.
+          const result = await settleIntegrationCoordinated({
+            clientId, models: [], config: ctx.config, port: managementInferencePort(ctx),
+            store: integrationStore(ctx), io: integrationMutationTestHooks?.io, ...scopedPathOverrides(ctx, clientId),
+          }, { lockSeams: integrationMutationTestHooks?.lockSeams, guard: () => hermesBoundaryRefusal(ctx) });
+          return result.ok ? jsonResponse(result, 200, req, ctx.config) : writerFailureResponse(clientId, result, ctx);
+        },
+      );
+      return jsonResponse(await response.clone().json(), response.status, req, ctx.config);
+    } catch (error) {
+      if (error instanceof IntegrationMutationBusyError || error instanceof IntegrationWriterLockBusyError) {
+        return jsonResponse({ error: "integration mutation busy", code: "integration_mutation_busy", clientId }, 409, req, ctx.config);
+      }
       return internalErrorResponse(error, ctx);
     }
   }

@@ -85,20 +85,25 @@ type FinalMeta = Pick<RequestLogEntry, "terminalStatus" | "closeReason">;
  * Hold the core's final-log request until the translated response has settled, then write it the
  * ordinary way. Returns the callback that releases the hold. An outer owner that already
  * intercepts this context keeps its ownership, and the callback does nothing.
+ *
+ * The callback takes the outcome when the translator itself ended the turn. The core then only saw
+ * its body cancelled, or finished reading ahead, and would record a client cancel or a success.
  */
 export function deferFinalRequestLogUntilTranslated(
   logIds: { requestId: string; start: number },
   logCtx: RequestLogContext,
-): () => void {
+): (translatorOutcome?: { status: number; meta: FinalMeta }) => void {
   if (hasFinalRequestLogInterceptor(logCtx)) return () => {};
   let pending: { status: number; meta?: FinalMeta } | undefined;
+  let outcome: { status: number; meta: FinalMeta } | undefined;
   let settled = false;
   let committed = false;
   const commit = () => {
     if (committed || !pending || !settled) return;
     committed = true;
     releaseFinalRequestLogInterceptor(logCtx, hold);
-    addFinalRequestLog(logIds.requestId, logIds.start, logCtx, pending.status, pending.meta);
+    const final = outcome ?? pending;
+    addFinalRequestLog(logIds.requestId, logIds.start, logCtx, final.status, final.meta);
   };
   const hold = (status: number, meta?: FinalMeta) => {
     if (pending) return;
@@ -106,6 +111,10 @@ export function deferFinalRequestLogUntilTranslated(
     commit();
   };
   interceptFinalRequestLog(logCtx, hold);
-  return () => { settled = true; commit(); };
+  return translatorOutcome => {
+    settled = true;
+    outcome ??= translatorOutcome;
+    commit();
+  };
 }
 

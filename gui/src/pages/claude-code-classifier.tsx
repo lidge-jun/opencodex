@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
+import { buildModelSelectOptions } from "../components/shared/model-picker-options";
+import { SettingRow } from "../components/shared/SettingRow";
 import { useT } from "../i18n/shared";
-import { modelLabel } from "../model-display";
 import { Select } from "../ui";
 import type { ClaudeClassifierEffort, ClaudeCodeState } from "./claude-code-types";
 
@@ -13,14 +13,6 @@ const CLASSIFIER_EFFORT_VALUES: readonly ClaudeClassifierEffort[] = [
   "xhigh",
   "max",
 ];
-
-function appendSavedOption(
-  options: { value: string; label: ReactNode }[],
-  current: string,
-): { value: string; label: ReactNode }[] {
-  if (!current || options.some(option => option.value === current)) return options;
-  return [...options, { value: current, label: modelLabel(current) }];
-}
 
 function parseEffort(raw: string): ClaudeClassifierEffort | null {
   return CLASSIFIER_EFFORT_VALUES.includes(raw as ClaudeClassifierEffort)
@@ -38,20 +30,19 @@ export function ClaudeCodeClassifierSection({
   onChange: (next: ClaudeCodeState) => void;
 }) {
   const t = useT();
-  const modelChoices = availableModels.map(model => ({ value: model, label: modelLabel(model) }));
   const stage1Value = state.classifierStage1 ?? "";
   const stage2Value = state.classifierModel ?? "";
 
-  const stage1Options = appendSavedOption([
-    { value: "", label: t("claude.classifier.stage1Default") },
-    { value: "native", label: t("claude.classifier.stage1Native") },
-    ...modelChoices,
-  ], stage1Value);
+  const stage1Options = buildModelSelectOptions(availableModels, {
+    unsetLabel: t("claude.classifier.stage1Default"),
+    extraPrefix: [{ value: "native", label: t("claude.classifier.stage1Native") }],
+    current: stage1Value === "native" ? "" : stage1Value,
+  });
 
-  const stage2Options = appendSavedOption([
-    { value: "", label: t("claude.classifier.defaultUnset") },
-    ...modelChoices,
-  ], stage2Value);
+  const stage2Options = buildModelSelectOptions(availableModels, {
+    unsetLabel: t("claude.classifier.defaultUnset"),
+    current: stage2Value,
+  });
 
   const effortOptions: { value: string; label: string }[] = [
     { value: "", label: t("claude.classifier.effortDefault") },
@@ -63,12 +54,11 @@ export function ClaudeCodeClassifierSection({
 
   return (
     <div className="card" style={{ overflow: "hidden" }}>
-      <div className="setting-row">
-        <div className="setting-label">
-          <span className="title">{t("claude.classifier.stage1")}</span>
-          <span className="desc">{t("claude.classifier.stage1Desc")}</span>
-        </div>
-        <div className="setting-controls">
+      <SettingRow
+        variant="legacy"
+        label={t("claude.classifier.stage1")}
+        hint={t("claude.classifier.stage1Desc")}
+        control={
           <Select
             value={stage1Value}
             options={stage1Options}
@@ -78,15 +68,14 @@ export function ClaudeCodeClassifierSection({
             align="right"
             portal
           />
-        </div>
-      </div>
+        }
+      />
 
-      <div className="setting-row">
-        <div className="setting-label">
-          <span className="title">{t("claude.classifier.stage1Effort")}</span>
-          <span className="desc">{t("claude.classifier.stage1EffortDesc")}</span>
-        </div>
-        <div className="setting-controls">
+      <SettingRow
+        variant="legacy"
+        label={t("claude.classifier.stage1Effort")}
+        hint={t("claude.classifier.stage1EffortDesc")}
+        control={
           <Select
             value={state.classifierStage1Effort ?? ""}
             options={effortOptions}
@@ -96,15 +85,14 @@ export function ClaudeCodeClassifierSection({
             align="right"
             portal
           />
-        </div>
-      </div>
+        }
+      />
 
-      <div className="setting-row">
-        <div className="setting-label">
-          <span className="title">{t("claude.classifier.stage2")}</span>
-          <span className="desc">{t("claude.classifier.stage2Desc")}</span>
-        </div>
-        <div className="setting-controls">
+      <SettingRow
+        variant="legacy"
+        label={t("claude.classifier.stage2")}
+        hint={t("claude.classifier.stage2Desc")}
+        control={
           <Select
             value={stage2Value}
             options={stage2Options}
@@ -114,15 +102,14 @@ export function ClaudeCodeClassifierSection({
             align="right"
             portal
           />
-        </div>
-      </div>
+        }
+      />
 
-      <div className="setting-row">
-        <div className="setting-label">
-          <span className="title">{t("claude.classifier.effort")}</span>
-          <span className="desc">{t("claude.classifier.effortDesc")}</span>
-        </div>
-        <div className="setting-controls">
+      <SettingRow
+        variant="legacy"
+        label={t("claude.classifier.effort")}
+        hint={t("claude.classifier.effortDesc")}
+        control={
           <Select
             value={state.classifierEffort ?? ""}
             options={effortOptions}
@@ -132,8 +119,8 @@ export function ClaudeCodeClassifierSection({
             align="right"
             portal
           />
-        </div>
-      </div>
+        }
+      />
     </div>
   );
 }

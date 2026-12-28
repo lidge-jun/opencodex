@@ -3,47 +3,52 @@ import type { IntegrationMutationPlan, IntegrationPlanOperation } from "../integ
 import type { IntegrationClientId } from "../integrations/registry";
 import { redactSecretString, redactUserPath } from "../lib/redact";
 import {
-  CliUsageError, RuntimeApiError, printData, runtimeRequest, terminalSafeText,
+  CliUsageError, RuntimeApiError, printData, terminalSafeText,
   type RuntimeApiDeps,
 } from "./runtime-api";
 import {
-  clientIntegrationPath, validateAsideProfile, integrationOption, integrationFlag,
-  integrationFingerprint, integrationDroidDefaults, integrationModelNames,
+  clientTarget, integrationDroidDefaults, integrationFingerprint, integrationFlag, integrationModelNames, integrationOption,
+  sendClientRequest, validateClientProfile, type ClientOutput,
 } from "./integration-input";
+import {
+  filePreviewRequest, fileRestorePreviewRequest, fileRestoreRequest, fileSwitchRequest, type ClientRequest,
+} from "../integrations/client-contract";
 import { decodeIntegrationPlan, FILE_INTEGRATION_CLIENTS, INTEGRATION_STATES, INTEGRATION_REFUSAL_REASONS } from "./integration-plan-dto";
 
 const USAGE = `Usage:
-  ocx integration client preview --client ID --operation <apply|overwrite|disable> [--profile N] [--json]
-  ocx integration client restore --op ID --preview [--client aside --profile N] [--confirm-drift] [--json]
-  ocx integration client <enable|disable> --client ID [--profile N] [--overwrite-conflict] [--plan-fingerprint TOKEN] [--json]
-  ocx integration client restore --op ID [--client aside --profile N] [--confirm-drift] [--plan-fingerprint TOKEN] [--json]
+  ocx integration client preview --client ID --operation <apply|overwrite|disable> [--profile P] [--json]
+  ocx integration client restore --op ID --preview [--client <aside|hermes> --profile P] [--confirm-drift] [--json]
+  ocx integration client <enable|disable> --client ID [--profile P] [--overwrite-conflict] [--plan-fingerprint TOKEN] [--json]
+  ocx integration client restore --op ID [--client <aside|hermes> --profile P] [--confirm-drift] [--plan-fingerprint TOKEN] [--json]
   Droid apply/overwrite: [--reasoning-default MODEL=EFFORT ... | --clear-reasoning-defaults]
-  Hermes/Command Code enable and apply/overwrite preview: [--model-names <alias|routed>]`;
+  Hermes/Command Code enable and apply/overwrite preview: [--model-names <alias|routed>]
+  P is an Aside account ID or a Hermes profile name.`;
 
 type Intent = {
   preview: boolean; json: boolean; client?: string; profile?: string;
-  operation: IntegrationPlanOperation; path: string; body: Record<string, unknown>;
+  operation: IntegrationPlanOperation; request: ClientRequest;
 };
 
-function parseIntent(argv: string[]): Intent {
+/** Checks the arguments of a preview, a switch or an undo, and sends nothing. */
+export function parseIntegrationIntent(argv: string[], expectedClientId?: IntegrationClientId): Intent {
   const args = [...argv];
   const action = args.shift();
   if (!["preview", "enable", "disable", "restore"].includes(action ?? "")) throw new CliUsageError("Expected preview, enable, disable or restore", USAGE);
   const json = integrationFlag(args, "--json");
   const client = integrationOption(args, "--client");
   const profile = integrationOption(args, "--profile");
-  validateAsideProfile(profile, client, USAGE);
+  if (expectedClientId !== undefined && action === "restore" && (client !== undefined || profile !== undefined)) {
+    throw new CliUsageError("client-specific restore does not accept --client or --profile", USAGE);
+  }
+  validateClientProfile(profile, client, USAGE);
   if (client !== undefined && !FILE_INTEGRATION_CLIENTS.some(id => id === client)) throw new CliUsageError("Unknown integration client", USAGE);
   const previewFlag = integrationFlag(args, "--preview");
   const token = integrationFingerprint(args);
   const defaults = integrationDroidDefaults(args);
   const overwrite = integrationFlag(args, "--overwrite-conflict");
   const confirmDrift = integrationFlag(args, "--confirm-drift");
-  const op = integrationOption(args, "--op");
-  const opAlias = integrationOption(args, "--op-id");
+  const opId = integrationOption(args, "--op");
   const selectedOperation = integrationOption(args, "--operation");
-  if (op !== undefined && opAlias !== undefined) throw new CliUsageError("Use only one of --op and --op-id", USAGE);
-  const opId = op ?? opAlias;
   if (previewFlag && action !== "restore") throw new CliUsageError("--preview applies only to restore; use the preview command", USAGE);
   const preview = action === "preview" || previewFlag;
   if (preview && token !== undefined) throw new CliUsageError("Preview cannot be combined with --plan-fingerprint", USAGE);
@@ -58,28 +63,24 @@ function parseIntent(argv: string[]): Intent {
   const modelNames = integrationModelNames(args, client, operation, USAGE);
   if (args.length) throw new CliUsageError("Unexpected integration argument(s)", USAGE);
   if (action !== "restore" && !client) throw new CliUsageError("--client is required", USAGE);
-  if (action === "restore" && (!opId?.trim() || (client !== undefined && (client !== "aside" || profile === undefined)))) {
-    throw new CliUsageError("restore requires --op; its optional target is --client aside --profile N", USAGE);
+  if (action === "restore" && (!opId?.trim() || (client !== undefined && ((client !== "aside" && client !== "hermes") || profile === undefined)))) {
+    throw new CliUsageError("restore requires --op; its optional target is --client <aside|hermes> --profile P", USAGE);
   }
   if (client === "aside" && profile === undefined) throw new CliUsageError("A preview or bound operation requires one Aside --profile", USAGE);
   if (defaults !== undefined && (client !== "droid" || !["apply", "overwrite"].includes(operation))) throw new CliUsageError("Reasoning defaults apply only to Droid apply or overwrite", USAGE);
-  let path: string;
-  let body: Record<string, unknown>;
-  if (action === "restore") {
-    path = profile === undefined ? `/api/client-integrations/restore${preview ? "/preview" : ""}`
-      : `${clientIntegrationPath("aside", profile)}/${preview ? "preview" : "restore"}`;
-    body = { opId, confirmDrift, ...(preview && profile !== undefined ? { operation } : {}) };
-  } else if (preview) {
-    path = client === "aside" ? `${clientIntegrationPath(client, profile)}/preview` : "/api/client-integrations/preview";
-    body = { ...(client === "aside" ? {} : { clientId: client }), operation };
+  const binding = token === undefined ? undefined : { operation, planFingerprint: token };
+  const settings = { ...(defaults === undefined ? {} : { droidReasoningDefaults: defaults }), ...(modelNames === undefined ? {} : { modelNames }) };
+  let request: ClientRequest;
+  if (operation === "restore") {
+    const target = clientTarget(client, profile);
+    const options = { opId: opId!, confirmDrift, ...(expectedClientId === undefined ? {} : { expectedClientId }) };
+    request = preview ? fileRestorePreviewRequest(target, options) : fileRestoreRequest(target, { ...options, binding });
   } else {
-    path = clientIntegrationPath(client!, profile);
-    body = { enabled: action === "enable", ...(overwrite ? { overwriteConflict: true } : {}) };
+    const target = clientTarget(client!, profile);
+    request = preview ? filePreviewRequest(target, { operation, ...settings })
+      : fileSwitchRequest(target, { enabled: action === "enable", overwriteConflict: overwrite, binding, ...settings });
   }
-  if (defaults !== undefined) body.droidReasoningDefaults = defaults;
-  if (modelNames !== undefined) body.modelNames = modelNames;
-  if (token !== undefined) { body.operation = operation; body.planFingerprint = token; }
-  return { preview, json, client, profile, operation, path, body };
+  return { preview, json, client: action === "restore" ? client ?? expectedClientId : client, profile, operation, request };
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -87,9 +88,11 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 
 function checkIdentity(value: { clientId: string; profileId?: number }, intent: Intent): void {
+  // Only Aside numbers its profiles. A named Hermes profile is part of the request and answers as the client.
+  const profileId = intent.client === "aside" && intent.profile !== undefined ? Number(intent.profile) : undefined;
   if ((intent.client !== undefined && value.clientId !== intent.client)
     || (intent.client === undefined && value.clientId === "aside")
-    || (intent.profile === undefined ? value.profileId !== undefined : value.profileId !== Number(intent.profile))) {
+    || value.profileId !== profileId) {
     throw new Error("Invalid integration target response");
   }
 }
@@ -175,7 +178,7 @@ function reportError(error: unknown): number {
     const stopped = error.status === 503 && error.body === null && error.message.startsWith("Proxy is not running");
     console.error(error.code === "link_child_management_unavailable" ? `Error: ${terminalSafeText(error.message)}`
       : stale ? "Error: Integration preview is stale. Run the explicit preview again and review its changes before retrying."
-      : unavailable ? "Error: Integration preview is unavailable. Load the model catalog, then run the preview again."
+      : unavailable ? "Error: Integration preview is unavailable. Load the model catalog with: ocx client list. Then run the preview again."
       : stopped ? "Error: Proxy is not running. Start the intended proxy with: ocx start. No request was sent."
       : error.status === 404 ? "Error: Integration operation or profile was not found. Inspect integration history and the selected profile."
       : error.status === 409 ? "Error: Integration change was refused. Inspect integration status and preview before retrying."
@@ -194,19 +197,10 @@ function reportError(error: unknown): number {
   return 1;
 }
 
-export async function handleIntegrationPreviewCommand(argv: string[], deps: RuntimeApiDeps = {}, expectedClientId?: IntegrationClientId): Promise<number> {
+export async function handleIntegrationPreviewCommand(argv: string[], deps: RuntimeApiDeps = {}, expectedClientId?: IntegrationClientId, output: ClientOutput = {}): Promise<number> {
   try {
-    const intent = parseIntent(argv);
-    if (expectedClientId !== undefined && intent.operation === "restore") {
-      if (intent.client !== undefined || intent.profile !== undefined) throw new CliUsageError("client-specific restore does not accept --client or --profile", USAGE);
-      intent.client = expectedClientId;
-      intent.path = `${clientIntegrationPath(expectedClientId)}/restore${intent.preview ? "/preview" : ""}`;
-      intent.body.expectedClientId = expectedClientId;
-    }
-    const result = await runtimeRequest(intent.path, {
-      method: intent.preview || intent.operation === "restore" ? "POST" : "PUT",
-      redirect: "error", body: JSON.stringify(intent.body),
-    }, deps);
+    const intent = parseIntegrationIntent(argv, expectedClientId);
+    const result = await sendClientRequest(intent.request, deps, { redirect: "error" });
     if (intent.preview) {
       const plan = decodeIntegrationPlan(result);
       checkIdentity(plan, intent);
@@ -219,7 +213,7 @@ export async function handleIntegrationPreviewCommand(argv: string[], deps: Runt
       return 0;
     }
     const receipt = mutationReceipt(result, intent);
-    printData(receipt, intent.json, [
+    printData(output.serverPayload ? result : receipt, intent.json, [
       `${receipt.clientId}${receipt.profileId === undefined ? "" : `:${receipt.profileId}`} ${receipt.operation}: ${!receipt.ok ? `refused (${receipt.reason})` : receipt.changed ? "updated" : "no changes needed"}.`,
       ...(receipt.opId ? [`Operation: ${receipt.opId}`] : []),
       ...(receipt.reason ? [REFUSAL_GUIDANCE[receipt.reason]!] : []), ...recoveryLines(receipt),

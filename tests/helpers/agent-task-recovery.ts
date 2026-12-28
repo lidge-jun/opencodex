@@ -161,7 +161,7 @@ export async function post(
   input: unknown[],
   headers: HeadersInit = {},
   abortSignal?: AbortSignal,
-  options: { tools?: unknown[]; translatorBudget?: TranslatorBudget; promptCacheKeyIsSharedCohort?: boolean; admission?: DataPlaneAdmission } = {},
+  options: { tools?: unknown[]; toolChoice?: unknown; translatorBudget?: TranslatorBudget; promptCacheKeyIsSharedCohort?: boolean; admission?: DataPlaneAdmission } = {},
 ): Promise<Response> {
   return handleResponses(new Request("http://localhost/v1/responses", {
     method: "POST",
@@ -169,7 +169,7 @@ export async function post(
       "content-type": "application/json",
       ...Object.fromEntries(new Headers(headers)),
     },
-    body: JSON.stringify({ model, input, stream: false, ...(options.tools ? { tools: options.tools } : {}) }),
+    body: JSON.stringify({ model, input, stream: false, ...(options.tools ? { tools: options.tools } : {}), ...(options.toolChoice ? { tool_choice: options.toolChoice } : {}) }),
   }), config, { model: "", provider: "" }, {
     abortSignal,
     admission: options.admission,

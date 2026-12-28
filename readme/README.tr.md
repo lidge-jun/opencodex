@@ -110,7 +110,7 @@ Zaten kullandığınız aracı bağlayın:
 | Grok Build | Yerel bir dinleyicide Grok entegrasyonu etkinse ve `~/.grok` mevcutsa, `ocx start` modelleri kaydeder; Grok Build içinde bir `ocx-*` modeli seçin. Uzak kurulumlar için [Grok Build kılavuzuna](https://opencodex.me/tr/guides/grok-build/) bakın. Sağlayıcı ekledikten sonra listeyi yenilemek için proxy’yi yeniden başlatın (veya Codex otomatik başlatma etkinse `ocx ensure` çalıştırın). |
 | Google Antigravity (masaüstü) | Panoda **Rota → Antigravity** bölümünü açın (**Rota → İstemciler** bölümünde de bağlantısı var) veya kurulu olduğu makinede `ocx connect antigravity` komutunu çalıştırın. |
 | agy (CLI) | **Rota → Antigravity** bölümünü açın veya kurulu olduğu makinede `ocx connect agy` komutunu çalıştırın. `agy` komutunu çalıştırmadan önce belirtilen kabuk profilini yeniden yükleyin. |
-| Yönetilen entegrasyonu olan araçlar | Panelin **Rota** sayfasını veya `ocx integration client enable --client <id>` komutunu kullanın. |
+| Yönetilen entegrasyonu olan araçlar | Panelin **Rota** sayfasını veya `ocx client on <id>` komutunu kullanın. |
 | Diğer tüm araçlar | Özel OpenAI uyumlu temel URL’yi `http://localhost:10100/v1` veya Anthropic temel URL’sini `http://localhost:10100` olarak ayarlayın. |
 
 [İstemci desteği sayfası](https://opencodex.me/tr/reference/client-support/), her aracın bağlantı yolunu ve kullandığı protokolü listeler.
@@ -164,6 +164,10 @@ Her yukarı akış protokol değişiminde opencodex'in bakımını sürdürebilm
 <tr>
 <td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
 <td>Bu projeye sponsor olduğu için <a href="https://runapi.host/register?aff=5RJC">RunAPI</a>'ye teşekkürler! RunAPI birleşik bir yapay zekâ API ağ geçididir: tek bir API anahtarı OpenAI, Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot ve diğerlerinden 200'den fazla modellik bir kataloğu açar. Modele bağlı olarak OpenAI Chat Completions ve Responses, Anthropic Messages ve Gemini'nin yerel API biçimlerini destekler. Akıllı yönlendirme, otomatik yük devretmeyle hızlı ve kararlı erişim sağlar. Ücretlendirme kullandıkça öde şeklindedir ve fiyatlar resmî API ücretlerinin %10'una kadar düşer. Add provider seçicisinden <code>RunAPI</code> seçin ya da <code>ocx provider add runapi</code> çalıştırın.</td>
+</tr>
+<tr>
+<td width="180"><a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/cometapi-dark.png"><img src="../assets/sponsors/cometapi-light.png" alt="CometAPI" width="150"></picture></a></td>
+<td>Bu projeye sponsor olduğu için <a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main">CometAPI</a>'ye teşekkürler! CometAPI, geliştiricilere GPT, Grok, Gemini ve DeepSeek dahil 480'den fazla yapay zekâ modeline tek bir uç nokta ve tek bir API anahtarıyla erişim sağlayan, OpenAI uyumlu çok modelli bir API ağ geçididir. Her sağlayıcı için ayrı anahtar ve faturalandırma düzenleriyle uğraşmadan kodlama iş akışlarınızda model değiştirin; fiyatlandırma şeffaf ve kullandıkça öde şeklindedir. Add provider seçicisinden <code>CometAPI</code> seçin ya da <code>ocx provider add cometapi</code> çalıştırın.</td>
 </tr>
 </tbody>
 </table>

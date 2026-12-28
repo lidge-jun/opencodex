@@ -1,3 +1,6 @@
+import { providerCapabilityError } from "../providers/registry";
+import { providerCapabilityRefusal } from "./provider-capability-refusal";
+import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { formatErrorResponse } from "../bridge/errors";
 import { openAIChatTransport } from "../adapters/openai-chat/wire";
 import { resolveComboId } from "../combos/identifiers";
@@ -139,6 +142,7 @@ async function serveEmbeddings(
     body = await readBoundedJsonRequestBody(req, resolveInboundBodyLimitBytes(config.maxInboundBodyBytes));
   } catch (error) {
     if (req.signal.aborted) return finish(formatErrorResponse(499, "client_cancelled", "Client cancelled request"));
+    rethrowRequestContainerCapacity(error);
     if (error instanceof DecompressedBodyTooLargeError) {
       return finish(formatErrorResponse(413, "inbound_body_too_large", "The request body exceeds the configured limit."));
     }
@@ -148,6 +152,9 @@ async function serveEmbeddings(
   if (!parsed) return finish(formatErrorResponse(400, "invalid_request_error", INVALID_BODY));
   logCtx.requestedModel = parsed.model;
 
+  const [selector] = parsed.model.split("/", 1);
+  const unsupported = providerCapabilityError(selector, config.providers[selector]);
+  if (unsupported) return finish(providerCapabilityRefusal(unsupported));
   const target = resolveEmbeddingTarget(config, parsed.model);
   if (!target.ok) {
     return finish(formatErrorResponse(

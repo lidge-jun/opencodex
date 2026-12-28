@@ -38,6 +38,24 @@ const MAX_JOURNAL_BYTES = 1024 * 1024;
 const MAX_CATALOG_BYTES = 64 * 1024 * 1024;
 
 let timer: ReturnType<typeof setInterval> | null = null;
+let kiroTimer: ReturnType<typeof setInterval> | null = null;
+
+// Warm only explicitly enabled Kiro discovery; never shorten other providers' cadence.
+async function warmKiroCatalog(owner: number): Promise<void> {
+  const { isCatalogAutoRefreshEnabled, loadConfig } = await import("../config");
+  const config = loadConfig();
+  const provider = config.providers.kiro;
+  if (!provider?.liveModels || provider.disabled || config.runtimeRole === "client"
+    || !isCatalogAutoRefreshEnabled(config)) return;
+  const { siblingOfLivePort } = await import("./sibling-start");
+  const { refreshKiroRoster, KIRO_LIVE_REFRESH_MS, kiroModelDiscoveryEnabled } = await import("../providers/kiro-model-catalog");
+  if (owner !== generation || siblingOfLivePort() !== null || !kiroModelDiscoveryEnabled()) return;
+  if (!kiroTimer) {
+    kiroTimer = setInterval(() => { void warmKiroCatalog(owner).catch(() => {}); }, KIRO_LIVE_REFRESH_MS);
+    kiroTimer.unref?.();
+  }
+  await refreshKiroRoster(provider, true);
+}
 let initialTimer: ReturnType<typeof setTimeout> | null = null;
 let detachShutdownHook: (() => void) | null = null;
 /** The bounded cadence the live timer was created with, so a tick can notice config drift. */
@@ -227,18 +245,25 @@ async function tick(): Promise<void> {
     // by then, and concurrent hand edits survive the tick.
     armDetachedConfigBaseline(config);
     if (!isCatalogAutoRefreshEnabled(config)) return;
+    if (!kiroTimer && config.providers.kiro?.liveModels) void warmKiroCatalog(entryGeneration).catch(() => {});
     const configured = resolveCatalogAutoRefreshIntervalMs(config);
     // 0 is dormant: the section stays configured but this tick must not converge,
     // and the unref'd timer is left running so flipping the minutes back on is
     // picked up without a process restart.
     if (configured === 0) return;
     // Hubs refresh their own Pool roster independently of local-client ownership. A sibling
-    // still leaves discovery to the live owner; other unmanaged installs remain opt-in.
+    // still leaves discovery to the live owner. Other unmanaged installs refresh only the
+    // OpenCodex provider roster, unless they opted into convergence, which gathers it itself.
+    // A connected client is left out: its models come from its Home.
     const { shouldSyncCodexOnStart } = await import("./desired-state");
     const { siblingOfLivePort } = await import("./sibling-start");
     const codexManaged = shouldSyncCodexOnStart(config);
-    const hubDiscovery = config.runtimeRole === "hub" && !codexManaged && siblingOfLivePort() === null;
-    if (!codexManaged && !hubDiscovery && config.catalogAutoRefresh?.enabled !== true) return;
+    const sibling = siblingOfLivePort();
+    const hubDiscovery = config.runtimeRole === "hub" && !codexManaged && sibling === null;
+    const optedIn = config.catalogAutoRefresh?.enabled === true;
+    const ownProviderRefresh = !codexManaged && !optedIn && sibling === null
+      && config.runtimeRole !== "hub" && config.runtimeRole !== "client";
+    if (!codexManaged && !hubDiscovery && !ownProviderRefresh && !optedIn) return;
     // A stop or restart landed while the config resolved: this tick no longer owns the timer,
     // so it must neither count as a refresh nor adopt a cadence for a generation that is gone.
     if (entryGeneration !== generation) return;
@@ -254,6 +279,17 @@ async function tick(): Promise<void> {
       // Default-on hub discovery publishes only the registry and OpenCodex store. Preserve
       // existing opt-in convergence: writing CODEX_HOME still requires explicit enablement.
       if (config.catalogAutoRefresh?.enabled !== true) return;
+    }
+    if (ownProviderRefresh) {
+      // The discovery path of GET /api/models: it refreshes provider caches and applies the
+      // new-model policy. Stop here, because everything below can write CODEX_HOME.
+      const { fetchAllModels } = await import("../server/management/shared");
+      if (entryGeneration !== generation) return;
+      await fetchAllModels(config, {
+        isCurrent: () => entryGeneration === generation,
+        skipCodexRuntimeProbe: true,
+      });
+      return;
     }
     // Config-surface healing precedes catalog work: a desktop app rewrite that stripped the
     // injected routing keys leaves the catalog file untouched, so the converge below would
@@ -336,6 +372,7 @@ export function startCatalogAutoRefresh(intervalMs = DEFAULT_INTERVAL_MS): void 
   // Never keep the process alive for a catalog refresh.
   timer.unref?.();
   const startedGeneration = generation;
+  void warmKiroCatalog(startedGeneration).catch(() => {});
   initialTimer = setTimeout(() => {
     if (startedGeneration !== generation) return;
     initialTimer = null;
@@ -356,6 +393,8 @@ export function startCatalogAutoRefresh(intervalMs = DEFAULT_INTERVAL_MS): void 
 }
 
 export function stopCatalogAutoRefresh(): void {
+  if (kiroTimer) clearInterval(kiroTimer);
+  kiroTimer = null;
   if (initialTimer) {
     clearTimeout(initialTimer);
     initialTimer = null;

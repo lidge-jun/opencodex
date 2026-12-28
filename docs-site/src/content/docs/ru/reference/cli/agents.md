@@ -8,12 +8,14 @@ description: Multi-agent, combo, observability, access, integration, system и c
 
 ## Политика агентов
 
-### `ocx agent <status|injection|effort|subagents|fallback|sidecar> ...`
+### `ocx agent <status|injection|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...`
 
-Управляйте headless-ростером multi-agent, effort cap'ами, prompt injection, fallback'ом и
+Управляйте headless-ростером multi-agent, prompt injection, fallback'ом и
 настройками sidecar'ов. Для просмотра текущей политики используйте `status`. Как соотносятся
 surface mode, delegation, effort и fallback, описано в
 [Поверхности подагентов](/guides/sub-agent-surface/).
+
+Для просмотра и настройки ограничений используйте `ocx effort`.
 
 ```bash
 ocx agent subagents set ark/model-a,openai/gpt-5.5
@@ -62,7 +64,7 @@ Codex. При переходах mode и feature flag текущий число�
 
 ## Combo routing
 
-### `ocx combo <list|show|set|remove> ...` · `ocx route combo ...`
+### `ocx combo <list|show|set|remove|test|discover|stats> ...` · `ocx route combo ...`
 
 Управляйте virtual-моделями combo с failover и round-robin. `ocx route combo` — это иерархический
 alias; на данный момент combo — единственный поддерживаемый routing-resource. Цели используют
@@ -123,6 +125,28 @@ ocx access key list --json
 ```
 
 Подтверждение работы нового ключа не является разрешением отозвать старый. Для завершения ротации или удаления старого ключа требуется отдельное явное разрешение на отзыв именно этого ключа. После разрешённой операции снова проверьте список. Не обходите этот порядок прямым вызовом API.
+
+## Наблюдение за логами и использованием
+
+`ocx logs list --classifier-stage all|stage1|stage2` и
+`ocx logs filter --classifier-stage all|stage1|stage2` фильтруют ограниченный live
+snapshot; без параметра выбираются все строки. `all` включает только строки с меткой
+`stage1` или `stage2`, а неизвестные и старые строки без метки не относятся к stage
+и не угадываются. Архивный индекс фильтруется командой
+`ocx logs history --classifier-stage all|stage1|stage2`.
+
+`ocx usage --range 7d --classifier-stage all` строит агрегат за семь дней. Без
+фильтра учитывается весь трафик; `all` означает обе помеченные стадии, а `stage1`
+и `stage2` выбирают одну. Отчёт показывает покрытие. Input включает cache reads. Non-read input показывается только для строк с наблюдаемым
+измерением кеша; его не вычисляют как общий input минус известные cache reads для всех
+строк. Он может включать cache writes. Средняя задержка учитывает только запросы с метрикой задержки. Это
+измерения использования, не сумма потраченных денег и не счёт. Фильтр стадии Usage
+доступен только при обращении к локальному proxy или непосредственно к hub; подключённый
+клиент не может применить его к hub usage.
+
+Записи отражают запросы, наблюдавшиеся прокси. Они не показывают проверки, которые
+Claude Code выполняет только внутри клиента, поэтому не следует считать их полной
+историей всех проверок.
 
 ## Интеграции клиентов
 
@@ -204,7 +228,7 @@ override, но файлы на диске никогда не меняются. 
 
 ## Экспорт client config
 
-### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid>`
+### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
 
 Печатает client config, направленный на работающий прокси. Команда сериализует блок
 провайдера `opencodex` в нативном формате выбранного клиента: base URL, список моделей и,
@@ -215,7 +239,7 @@ override, но файлы на диске никогда не меняются. 
 
 | Флаг | Действие |
 | --- | --- |
-| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid>` | Обязателен. Выбирает формат конфигурации клиента. |
+| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` | Обязателен. Выбирает формат конфигурации клиента. |
 | `--json` | Печатать только JSON-конфиг в stdout, чтобы redirect сохранял побайтно точный вывод. Вся диагностика, включая заметку о записи через `--out`, идёт в stderr. |
 | `--out <path>` | Записать конфиг в `<path>`. Перезаписывать существующий файл не позволит. |
 | `--force` | Разрешить `--out` заменить существующий файл. |
@@ -251,6 +275,9 @@ ocx export --client opencode --out ~/opencodex-opencode.json
 | `kilo` | первый существующий файл среди `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json` или `config.json` в `~/.config/kilo` (`XDG_CONFIG_HOME` переносит каталог); если ни одного нет, используется `kilo.jsonc` | `kilo.jsonc` | `OPENCODEX_KILO_API_KEY` |
 | `commandcode` | `~/.commandcode/providers.json` (в Windows при использовании домашнего каталога по умолчанию: использовать `HOME ?? USERPROFILE`, только если значение не пустое, не состоит из пробелов и является абсолютным путём Windows, иначе `homedir()`; отдельно переданный домашний каталог сохраняется; добавить `.commandcode\providers.json`) | `providers.json` | только loopback; `apiKey: false`; переменная окружения не нужна |
 | `droid` | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` on Windows) | `factory-settings.json` | только loopback; переменная окружения не нужна |
+| `gemini-cli` | две строки для `~/.gemini/.env` (`GEMINI_CLI_HOME` меняет расположение); в `settings.json` также нужен `security.auth.selectedType: gemini-api-key` | `gemini-cli.env` | нет — заполнитель для loopback |
+
+Экспорт для Gemini CLI не содержит списка моделей, поэтому число моделей равно 0. Модель выбирается при запуске: `gemini -m <provider>/<model>`. Если в `~/.gemini/.env` уже есть `GEMINI_API_KEY`, оставьте его и добавьте только вторую строку. Если этого файла нет, а в `~/.env` есть переменные, скопируйте нужные Gemini CLI в новый файл: он читает только первый найденный. См. [английский раздел о Gemini CLI](/guides/integrations/#gemini-cli).
 
 Эти пути указаны по умолчанию. Абсолютный `dataBaseDir` в `~/.zcode/v2/setting.json`, который всегда остаётся в домашнем каталоге по умолчанию, переносит хранилище в `<dataBaseDir>/.zcode/v2/provider_config.json`. `ZCODE_DATA_DIR` задаёт сам корень `.zcode` и имеет приоритет над настройкой; `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` имеет приоритет для файла провайдеров. Нечитаемая, некорректная или относительная настройка блокирует новое применение и обновление. Существующие записи владения и восстановления сохраняются. См. [правила путей и восстановления на английском](https://opencodex.me/guides/integrations/#zcode-314-and-later).
 

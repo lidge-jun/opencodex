@@ -10,7 +10,7 @@ import { parseComboList } from "../src/combo-workspace-data";
 import { chooseOption, selectOptionValues, selectTrigger, selectValue } from "./helpers/custom-select";
 
 const API_BASE = "http://localhost";
-const CACHE_KEY = `ocx.combos.workspace.v2:${API_BASE}`;
+const CACHE_KEY = `ocx.combos.workspace.v4:${API_BASE}`;
 const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
 let previousGlobals: Record<(typeof globals)[number], unknown>;
 let testWindow: Window;
@@ -38,7 +38,7 @@ const audioModel: CatalogRow = {
 };
 const target = (row: CatalogRow): Target => ({ provider: row.provider, model: row.id });
 const combo = (targets: Target[], extra: Record<string, unknown> = {}) => ({
-  id: "hidden-test", model: "combo/hidden-test", strategy: "failover", stickyLimit: 1,
+  id: "hidden-test", revision: "fixture-revision", model: "combo/hidden-test", strategy: "failover", stickyLimit: 1,
   imageInput: "auto", targets, ...extra,
 });
 
@@ -319,6 +319,43 @@ test("a combo removed on the server keeps the draft and Recreate creates it only
   expect((bodies[1]!.combo as { targets: Array<{ model: string }> }).targets.map(t => t.model)).toEqual(["hidden"]);
 });
 
+test("Recreate keeps the description and the cooldown and effort settings, and reports no conflict", async () => {
+  const visible = { ...hiddenImage, id: "visible", disabled: false };
+  const retained = { description: "Night shift", cooldownMs: 45_000, waitForCooldownMs: 12_000, defaultEffort: "high", defaultEffortMode: "force" };
+  mockCatalog([hiddenImage, visible], [target(visible)], { revision: "old", ...retained });
+  const fetchCatalog = globalThis.fetch;
+  let rows: unknown[] | undefined;
+  let created: Record<string, unknown> | undefined;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "PUT") {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      if (!body.ifAbsent) {
+        rows = [];
+        return Response.json({ code: "combo_revision_conflict" }, { status: 409 });
+      }
+      created = { ...(body.combo as object), revision: "recreated" };
+      rows = [{ ...created, id: body.id, model: "combo/" + String(body.id) }];
+      return Response.json({ success: true, id: body.id, model: "combo/" + String(body.id), combo: created });
+    }
+    if (rows && new URL(String(input)).pathname === "/api/combos") return Response.json({ combos: rows });
+    return fetchCatalog(input, init);
+  }) as typeof fetch;
+  await mount();
+  await openDetail();
+  await chooseOption(selectTrigger(container, MODEL), "hidden");
+  const save = async () => {
+    await act(async () => { container.querySelector<HTMLButtonElement>("#cwi-edit-save")!.click(); });
+    await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 0)); });
+  };
+  await save();
+  expect(container.querySelector("#cwi-edit-save")?.textContent).toBe("Recreate");
+  await save();
+  expect(created).toMatchObject(retained);
+  expect(container.textContent).not.toContain("The saved settings changed on this server while you were editing");
+  expect(container.querySelector("#cwi-edit-save")?.textContent).toBe("Save");
+  expect(container.querySelector<HTMLButtonElement>("#cwi-edit-save")!.disabled).toBe(true);
+});
+
 test("Add creates only if the id is free and keeps the dialog when another client took it", async () => {
   const visible = { ...hiddenImage, id: "visible", disabled: false };
   mockCatalog([hiddenImage, visible], [target(visible)]);
@@ -451,4 +488,38 @@ test("the add panel retains image and effort metadata after a selected model bec
   expect(selectValue(selectTrigger(dialog, MODEL))).toBe("hidden");
   await act(async () => { dialog.querySelector<HTMLButtonElement>('button[aria-label="Adaptive reasoning ladder"]')!.click(); });
   expect(await effortValues("#cwi-new-effort")).toEqual(["", "low", "medium", "high", "xhigh", "max", "ultra"]);
+});
+
+test("adaptive union offers the combined ladder and lets one image target enable images", async () => {
+  mockCatalog([hiddenImage, { ...audioModel, reasoningEfforts: ["medium", "xhigh"] }],
+    [target(hiddenImage), target(audioModel)], { capabilityPolicy: "union", reasoningEffortMode: "adaptive" });
+  await mount();
+  await openDetail();
+  expectImages(true);
+  expect(await effortValues()).toEqual(["", "low", "medium", "high", "xhigh"]);
+  await chooseOption(selectTrigger(container, "#cwi-edit-capability"), "intersection");
+  expectImages(false);
+  expect(await effortValues()).toEqual([""]);
+});
+
+test("a saved combo with a busy catalog shows a refresh warning and stays saved", async () => {
+  const targets = [target(hiddenImage)];
+  const settings = { capabilityPolicy: "union", contextWindowPolicy: "min", revision: "before" };
+  mockCatalog([hiddenImage], targets, settings);
+  const fetchCatalog = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== "PUT") return fetchCatalog(input, init);
+    const { combo: patch } = JSON.parse(String(init.body));
+    Object.assign(settings, patch, { revision: "after" });
+    return Response.json({ success: true, id: "hidden-test", combo: combo(targets, settings),
+      catalogRefresh: { status: "skipped", reason: "busy", retryable: true } });
+  }) as typeof fetch;
+  await mount();
+  await openDetail();
+  await chooseOption(selectTrigger(container, "#cwi-edit-window"), "max");
+  const save = container.querySelector<HTMLButtonElement>("#cwi-edit-save")!;
+  await act(async () => { save.click(); });
+  expect(container.querySelector(".combos-workspace-shell-banner .notice-warn")?.textContent).toContain("ocx sync");
+  expect(selectValue(selectTrigger(container, "#cwi-edit-window"))).toBe("max");
+  expect(save.disabled).toBe(true);
 });

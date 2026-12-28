@@ -1,3 +1,4 @@
+import { inspectBodyReplayVetoWithBrain, isOcxWasmBrainEnabled } from "./ocx-core-brain";
 import { currentTurnReplayState, sealTurnReplay, type TurnReplayState } from "./turn-replay-gate";
 import {
   hasNoRetryDirective,
@@ -68,6 +69,18 @@ export function createReplayVetoScanner(onVeto: () => void) {
 
   const veto = () => { if (!decided) { decided = true; onVeto(); } };
   const judge = (text: string): void => {
+    if (isOcxWasmBrainEnabled()) {
+      try {
+        const brainVerdict = inspectBodyReplayVetoWithBrain(text);
+        if (brainVerdict !== null) {
+          if (brainVerdict) veto();
+          return;
+        }
+      } catch {
+        // Never fail open on bridge errors (e.g. OCX_WASM_BRAIN_REQUIRE=1 without artifact):
+        // fall through to the native replay-veto envelope walker below.
+      }
+    }
     try {
       const verdict = replayRefusalProviderErrorVerdict(JSON.parse(text));
       if (verdict.explicitVeto || verdict.refusalCode !== undefined) veto();

@@ -1,3 +1,4 @@
+import { chargeRequestContainers, chargeRequestContainersOf, rethrowRequestContainerCapacity } from "./request-container-budget";
 import { createHash } from "node:crypto";
 import { formatErrorResponse } from "../bridge";
 import { MAIN_CODEX_ACCOUNT_ID } from "../codex/account-id";
@@ -5,6 +6,7 @@ import { isolateCodexPoolClientMetadata } from "../codex/forward-transport-heade
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { cancelBodyOnAbort, clearableDeadline } from "../lib/abort";
 import type { AdmissionLease } from "../lib/admission";
+import { JsonContainerCounter } from "../lib/json-container-count";
 import { captureExplicitOpenAiCallerAuth } from "../providers/openai-sidecar";
 import type { OcxConfig } from "../types";
 import type { AudioClient } from "./audio-client";
@@ -35,12 +37,18 @@ function protocolHeaders(client: AudioClient, relay: AudioUpstream, frameless: b
 async function parseExternalOffer(req: Request, signal: AbortSignal): Promise<{ sdp: string; session?: Record<string, unknown> } | Response> {
   const upload = clearableDeadline(30_000, signal);
   try {
-    const body = await readBodyCapped(req.body, LIVE_REQUEST_MAX_BYTES, () => "Live offer too large", upload.signal);
-    if (body instanceof Response) return formatErrorResponse(413, "invalid_request_error", "Live offer exceeds 16 MiB");
     const type = req.headers.get("content-type") ?? "";
+    // Only this type is parsed as a whole. A multipart session is counted in backendJsonBodyFromApiMultipart.
+    const containers = !type.toLowerCase().includes("multipart/form-data") && type.toLowerCase().includes("application/json")
+      ? new JsonContainerCounter() : undefined;
+    const body = await readBodyCapped(req.body, LIVE_REQUEST_MAX_BYTES, () => "Live offer too large", upload.signal, containers);
+    if (body instanceof Response) {
+      return body.status === 413 ? body : formatErrorResponse(413, "invalid_request_error", "Live offer exceeds 16 MiB");
+    }
+    if (containers) chargeRequestContainers(req, containers.count);
     let payload: unknown;
     if (type.toLowerCase().includes("multipart/form-data")) {
-      const converted = await backendJsonBodyFromApiMultipart(body, type);
+      const converted = await backendJsonBodyFromApiMultipart(body, type, text => chargeRequestContainersOf(req, text));
       if (converted instanceof Response) return converted;
       payload = JSON.parse(new TextDecoder().decode(converted.body));
     } else if (type.toLowerCase().includes("application/json")) {
@@ -56,8 +64,9 @@ async function parseExternalOffer(req: Request, signal: AbortSignal): Promise<{ 
       return formatErrorResponse(400, "invalid_request_error", "Live session must be an object");
     }
     return { sdp: payload.sdp, ...(session ? { session: session as Record<string, unknown> } : {}) };
-  } catch {
+  } catch (error) {
     if (signal.aborted) throw signal.reason;
+    rethrowRequestContainerCapacity(error);
     return formatErrorResponse(upload.didExpire() ? 408 : 400, "invalid_request_error", upload.didExpire() ? "Live offer upload timed out" : "Malformed live offer");
   } finally { upload.clear(); }
 }
@@ -141,6 +150,7 @@ export async function handleExternalLive(
       location: `/v1/${frameless ? "live" : "realtime/calls"}/${alias}`,
     } });
   } catch (error) {
+    rethrowRequestContainerCapacity(error);
     if (error instanceof CodexInstallationIdUnavailableError) return formatErrorResponse(503, "server_busy", error.message);
     if (req.signal.aborted || controller.signal.aborted) {
       outcome = undefined;

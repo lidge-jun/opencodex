@@ -1,0 +1,23 @@
+# Written by scripts/family from family.lock. Do not edit it: bun run family:check compares every byte.
+# The crates are unchanged copies from https://github.com/goat-si/goat. The values below are
+# the ones they inherit there. native/BUILDING.md describes how to update them.
+[workspace]
+resolver = "3"
+members = [
+  "crates/goat2-secret-redaction",
+  "crates/goat2-usage",
+]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+rust-version = "1.95"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.dev]
+# As in the other native crates: no debug bundles and no incremental state for each worktree.
+debug = false
+incremental = false

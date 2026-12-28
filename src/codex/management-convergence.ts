@@ -12,6 +12,7 @@ import type {
   ConvergeCodex,
   ProjectCatalogOnlyOutcomeInput,
 } from "./convergence-types";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 function notEvaluatedHistory(): CodexHistoryState {
   return {
@@ -159,7 +160,7 @@ export function createManagementConvergeCodex(
       await resolvePendingInitialModelSelection(retainedConfig as OcxConfig);
       // The catalog and models cache live in the shared `CODEX_HOME`; a sibling instance leaves
       // them to the live owner. This funnel serves every management caller and the auto-refresh tick.
-      if (siblingOfLivePort() !== null) {
+      if (siblingOfLivePort() !== null || clientWriteRefusal() !== null) {
         return projectCatalogOnlyOutcome({
           changed: false,
           catalogRefresh: { status: "skipped", reason: "refused", retryable: false },

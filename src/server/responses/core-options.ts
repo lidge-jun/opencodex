@@ -1,3 +1,4 @@
+import type { RequestTaskRecovery } from "./agent-task-recovery";
 import type { ClientFacingModelLabel } from "../../lib/error-destination";
 import type { HostedAdvisorSelection } from "../../claude/inbound-content-options";
 import type { CodexAccountModelRefusal } from "../../combos/failover";
@@ -250,6 +251,13 @@ export interface HandleResponsesOptions {
    */
   inboundWire?: InboundWire;
   /**
+   * The original client's User-Agent, which a translating ingress does not forward. Read only by
+   * the forced `tool_choice` compatibility rule (src/protocols/forced-tool-choice.ts).
+   */
+  clientUserAgent?: string | null;
+  /** The original Messages body forces a tool the client runs; read by the same rule. */
+  messagesForcesClientTool?: boolean;
+  /**
    * A Messages `output_config.format` json_schema the shared translator dropped as
    * unrepresentable. Process-local; the Claude CLI adapter refuses it before spawn while other
    * destinations retain the translator's existing drop behavior.
@@ -316,6 +324,8 @@ export interface HandleResponsesOptions {
   comboExpectedCodexAccount?: { namespace: string; accountId: string };
   /** Explicit speeds the selected Combo target permits for this concrete attempt. */
   comboSpeedTiers?: readonly OcxComboSpeedTier[];
+  /** This child belongs to a JEV Combo with `jevQuotaPacing`: choose its speed automatically. */
+  jevQuotaPacing?: boolean;
   /**
    * Filled by a Combo bridge child with the route it settled on and that route's identity, so the Combo loop
    * checks paid consent and a pinned continuation's route against the destination the child sends to.
@@ -410,6 +420,8 @@ export interface HandleResponsesOptions {
   responsesInstructionImage?: boolean;
   /** File-backed Responses image retained before parsing and replay. */
   responsesFileImage?: boolean;
+  /** Set only by the policy fallback: the request's own encrypted-task recovery, opened on first use. */
+  requestTaskRecovery?: () => RequestTaskRecovery | undefined;
   /** Set only by the Chat or Messages ingress on an eligible Antigravity route; see {@link DirectRequestOption}. */
   directRequest?: DirectRequestOption;
 }

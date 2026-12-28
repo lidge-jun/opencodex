@@ -139,6 +139,14 @@ describe("GET /api/anthropic/reset-grants", () => {
     expect(JSON.stringify(json)).not.toContain("claude_max_20x");
   });
 
+  test("says whether the reading session may spend, matching the consume gate", async () => {
+    const read = async (principal: ManagementContext["principal"] | "absent") =>
+      (await call("GET", "/api/anthropic/reset-grants", deps(upstream()), undefined, principal)).json.sessionCanSpend;
+    expect(await read("gui-session")).toBe(true);
+    expect(await read("admin-token")).toBe(false);
+    expect(await read("absent")).toBe(false);
+  });
+
   test("unknown account, token failure, and upstream failures use fixed codes", async () => {
     const up = upstream();
     expect((await call("GET", "/api/anthropic/reset-grants?accountId=nope", deps(up))).json.error.code).toBe("no_account");

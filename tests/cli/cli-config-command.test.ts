@@ -1,4 +1,6 @@
-import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { providerConfigSeed } from "../../src/providers/derive";
+import { getProviderRegistryEntry } from "../../src/providers/registry";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,6 +12,7 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 const repoRoot = dirname(fileURLToPath(new URL("../../package.json", import.meta.url)));
 const cliPath = join(repoRoot, "src", "cli", "index.ts");
 const isolatedCodexHome = mkdtempSync(join(tmpdir(), "ocx-config-codex-home-"));
+afterAll(() => removeTreeWithRetry(isolatedCodexHome));
 
 setDefaultTimeout(SPAWN_BUDGET_MS);
 
@@ -199,6 +202,66 @@ test.each([false, true])("raw config export to stdout JSON=%s remains the config
     const config = JSON.parse(result.stdout);
     expect(config.providers.openai.proxy).toBe("http://route_user:route_password@egress.test:3128");
     expect(config.ok).toBeUndefined();
+  } finally { removeTreeWithRetry(dir); }
+});
+
+test("config export and import preserve a reasoning choice and reject a malformed mark", () => {
+  const dir = freshConfig();
+  const configPath = join(dir, "config.json");
+  const exportedPath = join(dir, "export.json");
+  try {
+    const config = JSON.parse(readFileSync(configPath, "utf8"));
+    config.providers.blsc.modelReasoningEfforts = { model: ["low", "high"] };
+    config.providers.blsc.userReasoningEffortModels = ["model"];
+    writeFileSync(configPath, JSON.stringify(config));
+    expect(runCli(["config", "export", exportedPath], { OPENCODEX_HOME: dir }).status).toBe(0);
+    delete config.providers.blsc.userReasoningEffortModels;
+    writeFileSync(configPath, JSON.stringify(config));
+    expect(runCli(["config", "import", exportedPath, "--yes"], { OPENCODEX_HOME: dir }).status).toBe(0);
+    expect(JSON.parse(readFileSync(configPath, "utf8")).providers.blsc.userReasoningEffortModels).toEqual(["model"]);
+    const invalid = JSON.parse(readFileSync(exportedPath, "utf8"));
+    invalid.providers.blsc.userReasoningEffortModels = [42];
+    writeFileSync(exportedPath, JSON.stringify(invalid));
+    expect(runCli(["config", "import", exportedPath, "--yes"], { OPENCODEX_HOME: dir }).status).not.toBe(0);
+  } finally { removeTreeWithRetry(dir); }
+});
+
+test("config set marks an explicit reasoning ladder and unset clears its mark", () => {
+  const dir = freshConfig();
+  const configPath = join(dir, "config.json");
+  try {
+    const levels = JSON.stringify({ model: ["low", "high"], other: ["high"] });
+    expect(runCli(["config", "set", "providers.blsc.modelReasoningEfforts", levels], { OPENCODEX_HOME: dir }).status).toBe(0);
+    expect(JSON.parse(readFileSync(configPath, "utf8")).providers.blsc.userReasoningEffortModels).toEqual(["model", "other"]);
+    expect(runCli(["config", "unset", "providers.blsc.modelReasoningEfforts.model"], { OPENCODEX_HOME: dir }).status).toBe(0);
+    expect(JSON.parse(readFileSync(configPath, "utf8")).providers.blsc.userReasoningEffortModels).toEqual(["other"]);
+    expect(runCli(["config", "set", "providers.blsc.modelReasoningEfforts.model", '["low","high"]'], { OPENCODEX_HOME: dir }).status).toBe(0);
+    expect(JSON.parse(readFileSync(configPath, "utf8")).providers.blsc.userReasoningEffortModels).toEqual(["other", "model"]);
+    // A whole field or row written back marks only the lists that changed.
+    const unmarked = JSON.parse(readFileSync(configPath, "utf8"));
+    delete unmarked.providers.blsc.userReasoningEffortModels;
+    writeFileSync(configPath, JSON.stringify(unmarked));
+    const edited = { ...unmarked.providers.blsc.modelReasoningEfforts, other: ["low"] };
+    expect(runCli(["config", "set", "providers.blsc.modelReasoningEfforts", JSON.stringify(edited)], { OPENCODEX_HOME: dir }).status).toBe(0);
+    expect(JSON.parse(readFileSync(configPath, "utf8")).providers.blsc.userReasoningEffortModels).toEqual(["other"]);
+    expect(runCli(["config", "set", "providers.blsc", JSON.stringify({ ...unmarked.providers.blsc, modelReasoningEfforts: edited })], { OPENCODEX_HOME: dir }).status).toBe(0);
+    expect(JSON.parse(readFileSync(configPath, "utf8")).providers.blsc.userReasoningEffortModels).toEqual(["other"]);
+    // A new row with the preset's own lists holds no user choice, and only the edited list is one.
+    const preset = providerConfigSeed(getProviderRegistryEntry("deepseek")!);
+    const addPreset = (lists: unknown) => runCli(["config", "set", "providers.deepseek",
+      JSON.stringify({ ...preset, apiKey: "fixture", modelReasoningEfforts: lists })], { OPENCODEX_HOME: dir }).status;
+    expect(addPreset(preset.modelReasoningEfforts)).toBe(0);
+    expect(JSON.parse(readFileSync(configPath, "utf8")).providers.deepseek.userReasoningEffortModels).toBeUndefined();
+    expect(runCli(["config", "unset", "providers.deepseek"], { OPENCODEX_HOME: dir }).status).toBe(0);
+    expect(addPreset({ ...preset.modelReasoningEfforts, "deepseek-v4-pro": ["low"] })).toBe(0);
+    expect(JSON.parse(readFileSync(configPath, "utf8")).providers.deepseek.userReasoningEffortModels).toEqual(["deepseek-v4-pro"]);
+    // Setting the field on a row that saved no lists is a choice, even with the preset's values.
+    expect(runCli(["config", "unset", "providers.deepseek.modelReasoningEfforts"], { OPENCODEX_HOME: dir }).status).toBe(0);
+    expect(runCli(["config", "set", "providers.deepseek.modelReasoningEfforts", JSON.stringify(preset.modelReasoningEfforts)], { OPENCODEX_HOME: dir }).status).toBe(0);
+    expect(JSON.parse(readFileSync(configPath, "utf8")).providers.deepseek.userReasoningEffortModels)
+      .toEqual(Object.keys(preset.modelReasoningEfforts!));
+    expect(runCli(["config", "unset", "providers.blsc.modelReasoningEfforts"], { OPENCODEX_HOME: dir }).status).toBe(0);
+    expect(JSON.parse(readFileSync(configPath, "utf8")).providers.blsc.userReasoningEffortModels).toBeUndefined();
   } finally { removeTreeWithRetry(dir); }
 });
 

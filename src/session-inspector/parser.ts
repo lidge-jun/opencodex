@@ -254,11 +254,10 @@ function stripLargeBase64(value: unknown, redact: boolean, depth = 0): unknown {
       const mime = value.slice(5, value.indexOf(";")) || "binary";
       return `[data-uri: ${mime}, ~${Math.max(1, Math.round((value.length * 0.75) / 1024))} KB]`;
     }
-    if (value.length > MAX_RAW_DATA_CHARS) {
-      const safe = redact ? redactSecretString(value.slice(0, MAX_RAW_DATA_CHARS)) : value.slice(0, MAX_RAW_DATA_CHARS);
-      return `${safe}… [truncated ${value.length - MAX_RAW_DATA_CHARS} chars]`;
-    }
-    return redact ? redactSecretString(value) : value;
+    // Redact the whole value first: a credential cut by the limit no longer matches its pattern.
+    const safe = redact ? redactSecretString(value) : value;
+    if (safe.length <= MAX_RAW_DATA_CHARS) return safe;
+    return `${safe.slice(0, MAX_RAW_DATA_CHARS)}… [truncated ${safe.length - MAX_RAW_DATA_CHARS} chars]`;
   }
   if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) return value.slice(0, 200).map(item => stripLargeBase64(item, redact, depth + 1));

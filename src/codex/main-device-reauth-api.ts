@@ -1,3 +1,4 @@
+import { readBoundedRequestText } from "../server/index/bounded-request";
 import type { OcxConfig } from "../types";
 import { jsonResponse } from "../server/auth-cors";
 import {
@@ -48,8 +49,8 @@ export async function handleMainDeviceReauthAPI(
 
   if (req.method === "POST") {
     // Strict body: no request keys exist for start; anything supplied is an error.
-    const text = await req.text();
-    if (text.trim()) {
+    const text = await readBoundedRequestText(req, 1024);
+    if (text === null || text.trim()) {
       return errorResponse(req, config, "The reauth-device start takes no request body", "invalid_request", 400);
     }
     try {

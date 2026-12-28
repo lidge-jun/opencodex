@@ -1,7 +1,10 @@
+import { ProviderCapabilityError } from "../../providers/registry";
+import { providerCapabilityRefusal } from "../provider-capability-refusal";
+import { markInternalRequestBody } from "../request-decompress";
 import { advisorPlanRootConfig } from "./advisor-plan-slot";
 import { admitsHostedAdvisor, scopedAnthropicServerTools } from "../messages-native-scope";
-import { selectResponseReplayOwner } from "./replay-owner";
-import { isPlaintextV2AgentMessagesEnabled } from "../../config/multi-agent-surface";
+import { expandRequestHistory, selectResponseReplayOwner } from "./replay-owner";
+import { isPlaintextV2AgentMessagesEnabled, isPlaintextV2AgentMessagesEnabledForModel } from "../../config/multi-agent-surface";
 import { comboLogLabel, comboTargetLogLabel } from "../../combos/resolve";
 import { targetSpeedTiersForCombo } from "../../combos/speed";
 import { clientFacingModelLabel, clientFacingModelText } from "../../lib/error-destination";
@@ -9,12 +12,14 @@ import { carryLocalFailureState, projectLocalModelRefusalLog, recordSyntheticRep
 import { carryProxyErrorContext, hasProxyErrorMessage, isPausedTurn, isProxyQuotaExhaustion, markProxyError, rememberPausedTurn } from "../../lib/client-error-body";
 import { isXaiPrivacyModeRefusal } from "../../providers/xai-privacy-mode";
 import { classifyUpstreamCondition } from "../../lib/upstream-condition";
-import { effectiveAzureOutputBudget } from "../../adapters/azure";
+import { effectiveOutputBudget } from "../../adapters/output-budget";
 import { resolveOutputCeiling } from "./input-admission";
 import { buildResponsesTransport } from "../../adapters/openai-responses/transport";
 import { isMetaAiResponsesDestination } from "../../responses/muse-tool-name-alias";
 import { chatCanPreserveMandatoryToolChoice, hasMandatoryToolChoice } from "./combo-required-tool-contract";
-import { isComboVisionDescriptionRefusal, isPolicyCandidateRefusal, isMandatoryToolChoiceRefusal } from "./policy-request-scope";
+import { carriesCompactionTrigger, claudeRejectsForcedChoice, forcedToolChoiceHandling } from "../../protocols/forced-tool-choice";
+import { refuseMandatoryToolChoice, requestUserAgent } from "./mandatory-tool-choice";
+import { isComboVisionDescriptionRefusal, isPolicyCandidateRefusal, isPoolPlacementRefusal, isMandatoryToolChoiceRefusal, forcedToolChoiceRefusalModel } from "./policy-request-scope";
 import { isCodexAccountCooldownResponse } from "../../codex/account-cooldown-response";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import { parseSyntheticRowId } from "../fast-row";
@@ -26,7 +31,7 @@ import {
   isDeclaredReasoningEffort,
   resolveEffortAtOrBelow,
 } from "../../reasoning-effort";
-import { admissionMayUseMeteredComboTargets, admissionModelDeniedResponse, AdmissionModelDeniedError, intersectAdmissionModelScopes, projectAdmissionModelDeniedLog, resolveAdmissionModelScope, routeAllowedByScope } from "../admission-model-scope";
+import { admissionMayUseMeteredComboTargets, admissionModelDeniedResponse, AdmissionModelDeniedError, earliestReopeningRefusal, intersectAdmissionModelScopes, projectAdmissionModelDeniedLog, resolveAdmissionModelScope, routeAllowedByScope } from "../admission-model-scope";
 import { recordAttemptRequestedEffort } from "../request-log";
 import { bindLinkTurnChild, failLinkTurnExpansion, markLinkTurnMissing, observeLinkTurnExpansion } from "../link-turn";
 import { isRequestExecutionBudget } from "../../lib/request-execution-budget";
@@ -47,13 +52,12 @@ import {
   pickComboTargetWithWait,
   targetKey,
   concreteComboRequestBody,
-  isComboTargetInCooldown,
-  snapshotComboQuotaCooldowns,
+  isComboTargetInCooldown, snapshotComboQuotaCooldowns,
   comboExclusion,
   comboUnavailableDiagnostics,
   comboTargetUnavailableCause,
   noteComboSuccess,
-  settleComboReprobeSuccess,
+  settleComboReprobeSuccess, releaseUnusedComboReprobe,
   comboFailureDecision,
   advanceComboAfterFailure,
   comboFailureCooldownScope,
@@ -67,23 +71,22 @@ import {
 import { formatErrorResponse } from "../../bridge";
 import { SEND_BUDGET_EXHAUSTED_CODE } from "../../lib/errors";
 import {
-  expandPreviousResponseInput,
   previousResponseRestoredPrefixLength,
   previousResponseReplayFailure,
   previousResponseProviderState,
 } from "../../responses/state";
-import { hasUnreadableEncryptedAgentTask } from "./encrypted-payload";
+import { hasUnreadableEncryptedAgentTask, readableAgentTaskText } from "./encrypted-payload";
 import { eagerCodexToolCatalogSurface, warnEagerCodexToolCatalog } from "./codex-tool-catalog";
 import { clampComboCallerEffort, comboCapabilityGate, resolveJevEstimatedInputTokens } from "../../combos/request-capability";
 import { comboAdvertisesEffortUnion } from "../../combos/capability-policy";
 import {
-  comboTargetRequiresConsent, liveComboSendRequiresConsent, requestStartComboConfig, snapshotComboAdmission, snapshotComboAdmissionProvider,
+  requestStartComboConfig, snapshotComboAdmission, snapshotComboAdmissionProvider,
 } from "./combo-admission-snapshot";
 import { runWithSendAdmission } from "./send-admission";
 import { canDescribeComboImages } from "./request-sidecar-auth";
 import {
   captureRouteStaticPolicy, comboDestinationQuotaExhausted, comboRouteDecisionTrace, ComboCodexAccountBindingUnavailableError,
-  resolvedComboDestination, routeConcreteModel, type RouteResult,
+  comboCapabilityError, resolvedComboDestination, routeConcreteModel, type RouteResult,
 } from "../../router";
 import { resolveComboTargetProvider } from "../../combos/target-provider";
 import { admittedBindingSelectionConfig, boundComboTargetRoute, captureComboTargetBindings, routeAdmittedComboTarget, withComboTargetBinding } from "./combo-target-binding";
@@ -116,9 +119,7 @@ import { ModelDeniedError } from "../../lib/denied-models";
 import { comboBilledMembers, comboDenialPolicy } from "./combo-model-denial";
 import { comboDecisionHop, comboPrimaryHop } from "./combo-hop-check";
 import {
-  adoptComboFailureLog,
-  buildComboChildHeaders,
-  comboAccountExhaustionCanAdvance,
+  adoptComboFailureLog, buildComboChildHeaders, comboAccountExhaustionCanAdvance,
   confirmedComboExhaustion,
   cooledGenericOAuthAccountLabel,
   cooledPoolAccountLabel,
@@ -127,9 +128,9 @@ import {
   rememberPinnedComboExhaustion,
   isAnthropicPoolLocalRefusal,
   createChildPassthroughCallbackGate,
-  consumeComboFailure,
-  isLateAttributionRefusal,
+  consumeComboFailure, isDisabledProviderFailure, isLateAttributionRefusal,
 } from "./core-combo-failure";
+import { DisabledProviderError } from "../../features/provider-kill-switch";
 import {
   linkRequestSessionLane,
   reasoningReplayConversationIdFromResponsesRequest,
@@ -169,7 +170,9 @@ import {
 import { mandatoryResponsesReasoningReplayUnavailable } from "./core-replay";
 import { carryReplayRefusalToClient, isReplayRefusalCode, settleOperatorReplacement, UPSTREAM_RESET_REPLAY_REFUSED_CODE } from "../../lib/upstream-retry";
 import { createComboProtocolLanes, dispatchNativeComboChild } from "./core-combo-native";
+import { disabledProviderResponse } from "./vibe-acp-preflight";
 import { createJevModelInvoker } from "./jev-model-invoke";
+import { createJevSubscriptionGate } from "./jev-subscription-gate";
 import { comboRequestedEffortLabel } from "./combo-requested-effort";
 import { clientWireOf } from "../inference/client-wire";
 import { resolveContextPrincipal } from "../auth-cors";
@@ -191,16 +194,11 @@ export async function executeComboResponses(
       ? (rawBody as { model: string }).model
       : `combo/${comboId}`);
   if (requestedModel !== responseModel) options = { ...options, clientResponseModelLabel: clientModelLabel };
-  Object.assign(logCtx, {
-    requestedModel: responseModel,
-    model: responseModel,
-    provider: "combo",
-    comboId,
-  });
+  Object.assign(logCtx, { requestedModel: responseModel, model: responseModel, provider: "combo", comboId });
   const combo = getCombo(config, comboId);
-  if (!combo) {
-    return formatErrorResponse(404, "invalid_request_error", "Unknown combo");
-  }
+  if (!combo) return formatErrorResponse(404, "invalid_request_error", "Unknown combo");
+  const unsupported = comboCapabilityError(config, combo);
+  if (unsupported) return providerCapabilityRefusal(unsupported);
   // Admission reads one detached copy of the request-start config. Mid-request edits to
   // capabilities, sidecars, protocols or the roster apply to the next request. Only spend
   // authority is read live, from the root config that management writes replace.
@@ -266,7 +264,7 @@ export async function executeComboResponses(
   const inboundOwnThreadId = req.headers.get("thread-id")?.trim() || undefined;
   const strictReplay = options.plaintextV2Decision ?? isPlaintextV2AgentMessagesEnabled(config);
   const { replayOwnerKey, replayConnectionScope } = selectResponseReplayOwner(strictReplay, replayPrincipal.clientPrincipalId, inboundOwnThreadId, options);
-  const body = expandPreviousResponseInput(rawBody, strictReplay ? inboundOwnThreadId : inboundClientThreadId, replayOwnerKey);
+  const body = expandRequestHistory(req, rawBody, strictReplay ? inboundOwnThreadId : inboundClientThreadId, replayOwnerKey);
   const replayFailure = previousResponseReplayFailure(body);
   if (replayFailure?.reason === "scope_mismatch") {
     console.warn("[opencodex] refusing continuation because the client task scope does not match replay state");
@@ -293,10 +291,11 @@ export async function executeComboResponses(
   // children replay a snapshot and skip theirs.
   observeLinkTurnExpansion(options.linkTurn, req, logCtx, body,
     requestedPreviousId.trim().length > 0 ? (unresolvedPrevious ? "unexpanded" : "chained") : "none");
+  const jevFallback = createJevSubscriptionGate({ config, liveConfig, combo, comboId, startCombo: admissionSnapshot.rawCombo, admittedBindings, admission: options.admission });
+  const { admitted: admittedJevFallback, subscriptionAllowed } = jevFallback;
   // Live metered consent, checked before every paid send.
   const maySpendOnTarget = (target: (typeof combo.targets)[number], route?: ReturnType<typeof routeConcreteModel>): boolean =>
-    !comboTargetRequiresConsent(config, target, combo.quotaOnlyFallback === true, route ?? boundComboTargetRoute(config, admittedBindings, target))
-    || admissionMayUseMeteredComboTargets(liveConfig, options.admission, liveConfig.combos?.[comboId]);
+    jevFallback.maySpendOnTarget(target, route, boundComboTargetRoute(config, admittedBindings, target));
   const mayUseTarget = (target: (typeof combo.targets)[number]): boolean =>
     maySpendOnTarget(target) && (combo.strategy !== "jev" || target.provider !== JEV_PROVIDER_ID);
   // The combo ladder owns the whole logical request, so the catalog diagnostic is counted here for
@@ -367,6 +366,9 @@ export async function executeComboResponses(
   let comboPayloadReadable = false;
   const payloadEligible = (target: (typeof combo.targets)[number]): boolean =>
     comboPayloadReadable || !unreadableEncryptedAgentTask || canDecryptUnreadableAgentTask(target);
+  // A Claude member that rejects the forced choice; names the model when no member can honor it.
+  let forcedChoiceModel: string | undefined;
+  const forcedChoiceTargets = new Set<string>();
   const museToolEligible = (target: (typeof combo.targets)[number]): boolean => {
     if (!hasMandatoryToolChoice(body)) return true;
     try {
@@ -381,6 +383,13 @@ export async function executeComboResponses(
       const provider = resolveWireProtocolOverride(route.providerName, modelId, route.provider, inboundWire, policy);
       // Copilot's Auto account may settle on a different wire; the child checks that result.
       if (route.providerName === "github-copilot" && provider.authMode !== "forward") return true;
+      // A compaction turn passes here; the member itself decides once the turn is parsed.
+      if (claudeRejectsForcedChoice(body, provider.adapter, modelId, options.messagesForcesClientTool) && !carriesCompactionTrigger(body)
+        && forcedToolChoiceHandling(config, requestUserAgent(req, options)).action === "refuse") {
+        forcedChoiceModel ??= modelId;
+        forcedChoiceTargets.add(targetKey(target));
+        return false;
+      }
       return provider.adapter === "openai-chat" ? chatCanPreserveMandatoryToolChoice(body, provider, modelId)
         : provider.adapter !== "openai-responses" || !isMetaAiResponsesDestination(buildResponsesTransport(provider, { headers: req.headers }).url);
     } catch {
@@ -458,17 +467,20 @@ export async function executeComboResponses(
     }
     return capability;
   };
-  const capability = await admitCombo();
+  const capability = await admitCombo().catch(error => {
+    if (error instanceof ProviderCapabilityError) return providerCapabilityRefusal(error);
+    throw error;
+  });
   if (capability instanceof Response) return capability;
   if (capability.unservable === "image") warnComboImageOmission();
   if (capability.unservable === "context") console.warn("[opencodex] combo has no target whose context window fits; sending to the largest");
   const visionRejectedTargets = new Set<string>();
   let omittingImages = capability.unservable === "image";
   const useImageDegradation = (target: (typeof combo.targets)[number]): boolean =>
-    payloadEligible(target) && capabilityCandidate(target) && capability.imageDegradationEligible(target);
+    subscriptionAllowed(target) && payloadEligible(target) && capabilityCandidate(target) && capability.imageDegradationEligible(target);
   // Recovery can replace unreadable encrypted input, but cannot relax other admission checks.
   const recoveryEligible = (target: (typeof combo.targets)[number]): boolean =>
-    capabilityCandidate(target) && (omittingImages && capability.unservable !== "image"
+    subscriptionAllowed(target) && capabilityCandidate(target) && (omittingImages && capability.unservable !== "image"
       ? capability.imageDegradationEligible(target)
       : !visionRejectedTargets.has(targetKey(target)) && capability.eligible(target));
   // Operator denials exclude a member from selection like a disabled provider does; the refusal
@@ -477,6 +489,11 @@ export async function executeComboResponses(
   const comboMembers = comboBilledMembers(combo.targets);
   const targetEligible = (target: (typeof combo.targets)[number]): boolean =>
     payloadEligible(target) && recoveryEligible(target) && !denial.denies(target.provider, target.model);
+  jevFallback.configurePeerCheck({
+    scope: currentAdmissionScope,
+    candidateEligible: target => capabilityCandidate(target)
+      && (omittingImages && capability.unservable !== "image" ? capability.imageDegradationEligible(target) : capability.eligible(target)),
+  });
   const onlyReplayIncompatibleTargetsRemain = (excluded: Iterable<string> = []): boolean => {
     const excludedKeys = new Set(excluded);
     const remaining = combo.targets.filter(target => {
@@ -555,10 +572,12 @@ export async function executeComboResponses(
       ...pickOptions,
       quotaExhausted,
       eligible: target => {
-        const allowed = maySpendOnTarget(target);
-        if (!allowed && combo.quotaOnlyFallback) blockedByConsent = true;
+        const spendAllowed = maySpendOnTarget(target);
+        const allowed = spendAllowed && subscriptionAllowed(target);
+        if (!spendAllowed && (combo.quotaOnlyFallback || jevFallback.blockedByPaidConsent(target))) blockedByConsent = true;
         return allowed && (pickOptions.eligible?.(target) ?? true);
       },
+      exhaustionRecoveryEligible: target => jevFallback.recoveryAllowed(target),
       waitForCooldownMs: combo.waitForCooldownMs,
       abortSignal: options.abortSignal,
     }).then(pick => withComboTargetBinding(admittedBindings, pick));
@@ -570,6 +589,8 @@ export async function executeComboResponses(
   const recordedServingModel = overrideRoute || !isToolLoopContinuation(body) ? undefined : servingModelForLane(toolLoopLane, comboId);
   // A quota-only pin that only lacks paid-call consent is refused for consent, as a new turn is.
   let pinBlockedByConsent = false;
+  // A quota-only pin whose Claude model rejects the forced choice is refused for that, naming the model.
+  let pinBlockedByForcedChoice: string | undefined;
   const toolLoopPinRaw = options.compactionRoutingOverride || options.mainHardLockFallbackOverride
     ? undefined
     : toolLoopPinnedPick({
@@ -578,10 +599,12 @@ export async function executeComboResponses(
       lane: toolLoopLane,
       body,
       eligible: target => {
-        const allowed = maySpendOnTarget(target);
+        const allowed = maySpendOnTarget(target) && subscriptionAllowed(target);
         if (!allowed && combo.quotaOnlyFallback) pinBlockedByConsent = true;
+        if (allowed && !museToolEligible(target) && forcedChoiceTargets.has(targetKey(target))) pinBlockedByForcedChoice = target.model;
         return allowed && targetEligible(target);
       },
+      exhaustionRecoveryEligible: target => jevFallback.recoveryAllowed(target),
       quotaExhausted,
       now: initialNow,
     });
@@ -591,6 +614,7 @@ export async function executeComboResponses(
   }
   if (!toolLoopPin && combo.quotaOnlyFallback && isToolLoopContinuation(body)) {
     if (options.abortSignal?.aborted) return clientCancelledResponse();
+    if (pinBlockedByForcedChoice) return refuseMandatoryToolChoice(logCtx, options, pinBlockedByForcedChoice);
     return pinBlockedByConsent ? comboMeteredConsentRefused() : toolLoopTargetUnavailableResponse();
   }
   // The route identity the lane recorded for a quota-only pin, checked again when its child sends.
@@ -631,6 +655,7 @@ export async function executeComboResponses(
         { parentThreadId: inboundClientThreadId },
       );
       if (!options.abortSignal?.aborted && onlyMuseToolIncompatible()) {
+        if (forcedChoiceModel) return refuseMandatoryToolChoice(logCtx, options, forcedChoiceModel);
         return comboUnavailableResponse("No available targets for combo; targets cannot preserve mandatory tool_choice",
           { diagnostics: unsupportedToolChoice(0) });
       }
@@ -652,6 +677,7 @@ export async function executeComboResponses(
     if (protocolRefusal) return protocolRefusal;
     if (onlyReplayIncompatibleTargetsRemain()) return targetIncompatibleResponse();
     if (!options.abortSignal?.aborted && onlyMuseToolIncompatible()) {
+      if (forcedChoiceModel) return refuseMandatoryToolChoice(logCtx, options, forcedChoiceModel);
       return comboUnavailableResponse("No available targets for combo; targets cannot preserve mandatory tool_choice",
         { diagnostics: unsupportedToolChoice(0) });
     }
@@ -694,15 +720,19 @@ export async function executeComboResponses(
     if (proactive && !proactive.ok) return proactive.response;
     pendingHopCommit = proactive?.commit;
   }
+  const reprobeReservation = pick.cooldownReprobeTargets; // Later picks copy the targets, not the reservation.
   let jevDecision: JevDecision | undefined;
   let failedPinEffortDecision: JevDecision | undefined;
+  const scopeRefusals: AdmissionModelDeniedError[] = []; // Scope-closed targets, for the earliest-reopening refusal.
   if (combo.strategy === "jev" && !toolLoopPin) {
     // Live spend authority only: consent and the key's current scope.
     const spendAllowed = (scope: typeof admissionScope) => (target: (typeof combo.targets)[number]): boolean => {
-      if (!maySpendOnTarget(target)) return false;
+      if (!maySpendOnTarget(target) || !subscriptionAllowed(target)) return false;
       if (!scope) return true;
       try {
-        return routeAllowedByScope(scope, routeAdmittedComboTarget(config, admittedBindings, target));
+        const route = routeAdmittedComboTarget(config, admittedBindings, target);
+        if (!routeAllowedByScope(scope, route)) scopeRefusals.push(new AdmissionModelDeniedError(clientModelLabel, route, scope));
+        return routeAllowedByScope(scope, route);
       } catch (error) {
         if (error instanceof ModelDeniedError) { denial.observe(error); }
         return false;
@@ -712,9 +742,11 @@ export async function executeComboResponses(
     const decisionScope = currentAdmissionScope();
     const bindingForTarget = (target: Pick<{ provider: string; model: string }, "provider" | "model">) => admittedBindings.get(targetKey(target));
     const choices = eligibleJevComboChoices(selectionConfig, comboId,
-      target => targetEligible(target) && spendAllowed(decisionScope)(target), Date.now(), pick.cooldownReprobeTargets, bindingForTarget);
-    const first = choices[0];
+      target => targetEligible(target) && spendAllowed(decisionScope)(target), Date.now(), pick.cooldownReprobeTargets,
+      bindingForTarget, target => jevFallback.recoveryAllowed(target));
+    const first = jevFallback.firstChoice(choices);
     if (!first) {
+      if (scopeRefusals.length > 0) return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(earliestReopeningRefusal(scopeRefusals), logCtx));
       return comboUnavailable(comboId, undefined, comboExclusion(config, comboId, target =>
         targetEligible(target) && target.provider !== JEV_PROVIDER_ID && jevChoiceEfforts(config, target, false) !== undefined));
     }
@@ -731,9 +763,11 @@ export async function executeComboResponses(
       choices.map(choice => choice.candidate),
       combo.decisionQuotaSignals === true ? { config, tiers: combo.decisionQuotaTiers } : undefined,
     );
+    const plaintextTasks = strictReplay && isPlaintextV2AgentMessagesEnabledForModel(config, requestedModel);
     const decide = (candidates: JevCandidate[], fallbackDecision: Pick<JevDecision, "targetKey" | "effort">) =>
       resolveJevComboDecision({
         body,
+        readAgentText: (text, fromSlot) => fromSlot && !plaintextTasks ? "" : readableAgentTaskText(text),
         candidates,
         fallback: fallbackDecision,
         config,
@@ -794,6 +828,7 @@ export async function executeComboResponses(
       decision = await decide(choices.map(choice => choice.candidate), fallback);
     } catch (error) {
       if (options.abortSignal?.aborted) return clientCancelledResponse();
+      if (error instanceof DisabledProviderError) { releaseUnusedComboReprobe(comboId, reprobeReservation); return disabledProviderResponse(error.refusal, logCtx); }
       decision = {
         backend: jevDecisionBackendFor(combo),
         ...fallback,
@@ -835,7 +870,8 @@ export async function executeComboResponses(
       let currentChoices: typeof choices;
       try {
         const available = new Set(eligibleJevComboChoices(requestStartComboConfig(selectionConfig, comboId, admissionSnapshot.rawCombo),
-          comboId, spendAllowed(currentAdmissionScope()), Date.now(), pick.cooldownReprobeTargets, bindingForTarget)
+          comboId, spendAllowed(currentAdmissionScope()), Date.now(), pick.cooldownReprobeTargets, bindingForTarget,
+          target => jevFallback.recoveryAllowed(target))
           .map(choice => choice.candidate.key));
         currentChoices = choices.filter(choice => available.has(choice.candidate.key));
       } catch {
@@ -922,29 +958,34 @@ export async function executeComboResponses(
   // Dispatched targets, not attempted picks: it indexes the declared target list so the clamp
   // below can tell how many targets are still entitled to a send.
   let comboTargetsDispatched = 0;
-  // The child log behind `lastFailure`. The natural end of the ladder adopts it inside the
-  // no-more-targets branch; a budget refusal ends the ladder one iteration later, where that
-  // iteration's own `childLog` is already out of scope.
+  // A refused hop uses the current child even if exhaustion would report another target.
   let lastFailedChildLog: RequestLogContext | undefined;
   // The target behind `lastFailure`, so the next dispatch can tell a hop from a same-target retry.
   let lastFailedTarget: { provider: string; model: string } | undefined;
   let lastFailedRetryAfter: string | undefined;
-  // The exhausted-combo mapping below runs outside the loop, where `failure.upstreamCode`
-  // is gone, so carry the loop's own classification decision instead of re-deriving a
-  // weaker one from the status alone (#4149).
-  let lastFailureClassifiesOverflow = false;
+  // A skipped Pool target owns the hop decision, but the last dispatched target
+  // still owns the answer. Keep its log and overflow classification together (#4149).
+  type FailureOwner = {
+    response: Response;
+    childLog: RequestLogContext;
+    upstreamCode?: string;
+    classifiesOverflow: boolean;
+  };
+  let lastSentFailure: FailureOwner | undefined;
+  // This is useful only when no target sent. It is never evidence of upstream exhaustion.
+  let skippedPoolQuota: FailureOwner | undefined;
+  let exhaustionOwner: FailureOwner | undefined;
   const clientOverflowResponse = (source: Response, message?: string): Response => carryReplayRefusalToClient(source,
     (rawBody as { stream?: unknown } | null)?.stream === true
       ? streamingContextOverflowResponse(responseModel, options.translatorBudget, message)
       : jsonContextOverflowResponse(message));
   let zeroOutputLimitFailure: { childLog: RequestLogContext; usage?: OcxUsage } | undefined;
-  let lastFailureUpstreamCode: string | undefined;
   let lastFailureText: string | undefined;
   const wantsStream = (rawBody as { stream?: unknown } | null)?.stream === true || (body as { stream?: unknown } | null)?.stream === true;
   // Local input admission refusals (#1524), while every failed target so far was one: such a
   // target sent nothing, so an exhausted ladder must not be reported as a provider rejection.
   let localAdmissionRefusals: string[] | undefined = [];
-  let toolChoiceRefusalsOnly: boolean | undefined;
+  let toolChoiceRefusalsOnly: boolean | undefined, localRefusalsOnly = true;
   // The first quota/rate-limit refusal of the ladder. A fallback that then refuses its own
   // credential or plan (401/403, or a 400 the ladder hopped past) says nothing about why the
   // request failed: the primary target ran out. Returning that fallback refusal told clients
@@ -957,15 +998,27 @@ export async function executeComboResponses(
   // fresh cooldown is not a reason the request found no target.
   const quotaCooldownSnapshot = snapshotComboQuotaCooldowns(config, comboId);
   const exhaustedFailure = (targetsExhausted = false): Response => {
-    const finalize = (response: Response, childLog = lastFailedChildLog): Response => {
+    const terminal = exhaustionOwner?.response ?? lastFailure;
+    const finalize = (response: Response, childLog = exhaustionOwner?.childLog ?? lastFailedChildLog): Response => {
       if (childLog) adoptFailedChildLog(childLog);
+      // A denied reservation normally preserves the immediate failure verbatim.
+      // After a Pool skip, the earlier 413 needs the same conversion as at loop end.
+      if ((targetsExhausted || response !== lastFailure) && response === exhaustionOwner?.response
+        && response.status === 413 && exhaustionOwner.classifiesOverflow) {
+        if (localAdmissionRefusals?.length) logCtx.errorCode = "input_admission_refused";
+        const localMessage = localAdmissionRefusals?.length
+          ? `opencodex refused this turn locally; nothing was sent upstream. No target of this combo `
+            + `that was tried can fit its input: ${localAdmissionRefusals.join(" ")} Compact the conversation before retrying.`
+          : undefined;
+        return clientOverflowResponse(response, localMessage);
+      }
       return response;
     };
-    if (combo.quotaOnlyFallback && lastFailure) return finalize(lastFailure);
+    if (combo.quotaOnlyFallback && lastFailure) return finalize(lastFailure, lastFailedChildLog);
     if (contextFailure) {
       return finalize(contextFailure.response, contextFailure.childLog);
     }
-    if (lastFailure && lastFailureUpstreamCode === "zero_output_token_limit" && zeroOutputLimitFailure) {
+    if (exhaustionOwner?.upstreamCode === "zero_output_token_limit" && zeroOutputLimitFailure) {
       adoptFailedChildLog(zeroOutputLimitFailure.childLog);
       // The terminal builder normalizes wire usage even when the child supplied none.
       logCtx.clientResponseUsage = "synthetic";
@@ -973,12 +1026,17 @@ export async function executeComboResponses(
         ? streamingIncompleteResponse(responseModel, zeroOutputLimitFailure.usage, "max_output_tokens", options.translatorBudget)
         : jsonIncompleteResponse(responseModel, zeroOutputLimitFailure.usage, "max_output_tokens");
     }
+    if (targetsExhausted && toolChoiceRefusalsOnly === true && forcedChoiceModel) return finalize(refuseMandatoryToolChoice(logCtx, options, forcedChoiceModel));
     if (targetsExhausted && toolChoiceRefusalsOnly === true) return finalize(comboUnavailableResponse("No available targets for combo; attempted targets cannot preserve mandatory tool_choice", { diagnostics: unsupportedToolChoice(comboTargetsDispatched) }));
-    if (lastFailure?.status === 429 || lastFailure?.status === 402) return finalize(lastFailure);
+    if (terminal?.status === 429 || terminal?.status === 402) return finalize(terminal);
+    // Even without a send, an input refusal needs the client's overflow handling.
+    if (!lastSentFailure && skippedPoolQuota && !quotaFailure && !xaiPrivacyFailure && terminal?.status !== 413) {
+      return finalize(skippedPoolQuota.response, skippedPoolQuota.childLog);
+    }
     const privacyOrLastFailure = () => xaiPrivacyFailure
       ? finalize(xaiPrivacyFailure.response, xaiPrivacyFailure.childLog)
-      : finalize(lastFailure!);
-    if (!lastFailure || ![400, 401, 403].includes(lastFailure.status)) return privacyOrLastFailure();
+      : finalize(terminal!);
+    if (!terminal || ![400, 401, 403].includes(terminal.status)) return privacyOrLastFailure();
     if (quotaFailure) return finalize(quotaFailure, quotaFailedChildLog);
     // The quota-refused target was cooled before this request picked, so the ladder never saw
     // its refusal. The cooldown, with its Retry-After, is still the honest answer.
@@ -1033,8 +1091,11 @@ export async function executeComboResponses(
     // fails either is skipped and an eligible sibling may still run.
     const dispatchScope = currentAdmissionScope();
     const scopeAllowed = targetRoute !== null && routeAllowedByScope(dispatchScope, targetRoute);
-    if (targetRoute === null || !scopeAllowed || !maySpendOnTarget(pick.target, targetRoute)) {
+    let paidSource: RouteResult | undefined;
+    if (targetRoute === null || !scopeAllowed || !maySpendOnTarget(pick.target, targetRoute)
+      || !subscriptionAllowed(pick.target, targetRoute, source => { paidSource = source; })) {
       if (scopeAllowed && combo.quotaOnlyFallback) return comboMeteredConsentRefused();
+      if (!scopeAllowed && targetRoute !== null) scopeRefusals.push(new AdmissionModelDeniedError(clientModelLabel, targetRoute, dispatchScope));
       const skipped: ComboPick = pick;
       pick = combo.quotaOnlyFallback && !bindingUnavailable ? null : await pickWithWait({
         exclude: skipped.attempted,
@@ -1045,10 +1106,7 @@ export async function executeComboResponses(
       if (options.abortSignal?.aborted) return clientCancelledResponse();
       if (!pick) {
         // A scope refusal keeps the child's own 403; a consent refusal ends like any exhausted ladder.
-        if (!scopeAllowed && targetRoute !== null) {
-          return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(
-            new AdmissionModelDeniedError(clientModelLabel, targetRoute), logCtx));
-        }
+        if (!scopeAllowed && targetRoute !== null) return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(earliestReopeningRefusal(scopeRefusals), logCtx));
         // A member that was permitted and attempted owns the answer here: the policy refusal
         // belongs to a ladder with no permitted destination left, so lastFailure comes first.
         if (lastFailure) return exhaustedFailure();
@@ -1058,6 +1116,12 @@ export async function executeComboResponses(
       jevDecision = undefined;
       toolLoopTurnEffort = undefined;
       continue;
+    }
+    if (admittedJevFallback && firstComboTarget) jevFallback.setSelectedModel(targetRoute.modelId);
+    if (firstComboTarget) {
+      const hop = jevFallback.checkFirstPaidHop(requestedModel, paidSource, targetRoute, pendingHopCommit);
+      if (!hop.ok) return hop.response;
+      pendingHopCommit = hop.commit;
     }
     if (preservedModel !== undefined && targetRoute.modelId !== preservedModel) {
       if (lastFailedChildLog) adoptFailedChildLog(lastFailedChildLog);
@@ -1099,7 +1163,8 @@ export async function executeComboResponses(
         aliases: [requestedModel],
         from: lastFailedTarget,
         to: { provider: targetRoute.providerName, model: targetRoute.modelId },
-        trigger: combo.quotaOnlyFallback ? "quota_exhausted" : fallbackTriggerForStatus(lastFailure.status, lastFailureText),
+        trigger: combo.quotaOnlyFallback || (admittedJevFallback && !jevFallback.paidRetryBlocked)
+          ? "quota_exhausted" : fallbackTriggerForStatus(lastFailure.status, lastFailureText),
         admission: options.admission,
         failureStatus: lastFailure.status,
         retryAfter: lastFailedRetryAfter ?? null,
@@ -1116,7 +1181,8 @@ export async function executeComboResponses(
     // already see this target's effective cap rather than a previous target's cap.
     const spendProvider = resolveWireProtocolOverride(targetRoute.providerName, targetRoute.modelId,
       targetRoute.provider, options.inboundWire ?? "responses", targetRoute.staticPolicy);
-    const outputBudget = effectiveAzureOutputBudget(spendProvider, callerBudget);
+    const outputBudget = effectiveOutputBudget(spendProvider, callerBudget,
+      options.inboundWire === "anthropic" || options.inboundWire === "chat");
     if (outputBudget !== callerBudget && typeof outputBudget === "number" && outputBudget > 0) {
       logCtx.spendOutputCeilingTokens = Math.trunc(outputBudget);
     } else if (callerOutputCeilingTokens === undefined) {
@@ -1222,7 +1288,7 @@ export async function executeComboResponses(
       headers: childHeaders,
       body: JSON.stringify(childBody),
     });
-    linkRequestSessionLane(req, childRequest);
+    linkRequestSessionLane(req, markInternalRequestBody(childRequest));
     let resolvedAuth: CodexAuthContext | undefined;
     let terminalRecorder: ((status: ResponsesTerminalStatus, httpStatusOverride?: number) => void) | undefined;
     const started = Date.now();
@@ -1358,7 +1424,7 @@ export async function executeComboResponses(
         );
       const comboSpeedTiers = targetSpeedTiersForCombo(combo.targets, pick.target, targetRoute.credentialDomainRewrite);
       const nativeChild = protocolLanes?.nativeChild(
-        pick.target, targetRoute, targetSendBudget, turnEffort, jevEffortApplies, comboSpeedTiers,
+        pick.target, targetRoute, targetSendBudget, turnEffort, jevEffortApplies, comboSpeedTiers, combo.jevQuotaPacing === true,
       );
       nativeChildDispatched = nativeChild !== undefined;
       // The child still waits on preparation and provider pacing, so its physical send checks the
@@ -1375,20 +1441,19 @@ export async function executeComboResponses(
         || !pinnedRouteStillResolves(selectionConfig, targetKey(admittedTarget), pinnedRouteIdentity);
       const sendRefusal = (): Response | undefined => {
         if ((keyListedAtAdmission && !admittedKeyListed()) || !routeAllowedByScope(currentAdmissionScope(), targetRoute)) {
-          return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(clientModelLabel, targetRoute), logCtx));
+          return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(clientModelLabel, targetRoute, currentAdmissionScope()), logCtx));
         }
+        const jevSendRefusal = jevFallback.sendRefusal(
+          admittedTarget, nativeChild?.route ?? childRoute.route ?? targetRoute, requestedModel, () => comboUnavailable(comboId),
+        );
+        if (jevSendRefusal) return jevSendRefusal;
         if (pinnedSend && pinnedRouteChanged()) return toolLoopTargetUnavailableResponse();
         // The model lock also covers the model the bridge child settled on.
         if (preservedModel !== undefined && childRoute.route !== undefined && childRoute.route.modelId !== preservedModel) {
           return comboModelChangeRefused();
         }
         // The bridge child resolves its own route, so the destination it settled on needs consent as well.
-        const quotaOnly = combo.quotaOnlyFallback === true;
-        const requiresConsent = comboTargetRequiresConsent(config, admittedTarget, quotaOnly, targetRoute)
-          || liveComboSendRequiresConsent(liveConfig, comboId, admittedTarget, quotaOnly, targetRoute)
-          || (childRoute.route !== undefined && liveComboSendRequiresConsent(liveConfig, comboId, admittedTarget, quotaOnly, childRoute.route));
-        return requiresConsent && !admissionMayUseMeteredComboTargets(liveConfig, options.admission, liveConfig.combos?.[comboId])
-          ? comboMeteredConsentRefused() : undefined;
+        return jevFallback.sendConsentRefusal(admittedTarget, targetRoute, childRoute.route);
       };
       const admitted = await runWithSendAdmission(sendRefusal, async () => nativeChild ? await dispatchNativeComboChild({
         source: options.protocolSource!,
@@ -1429,6 +1494,7 @@ export async function executeComboResponses(
           } }
           : {}),
         comboSpeedTiers,
+        jevQuotaPacing: combo.jevQuotaPacing === true,
         comboChildRoute: childRoute,
         comboVisionSidecar,
         ...(omittingImages ? { comboOmitImages: true }
@@ -1634,13 +1700,16 @@ export async function executeComboResponses(
     }
     attemptRetained = true;
     lastFailure = failure.response;
-    lastFailureUpstreamCode = failure.upstreamCode;
     lastFailureText = failure.classificationText;
     toolChoiceRefusalsOnly = (toolChoiceRefusalsOnly ?? true) && isMandatoryToolChoiceRefusal(failure.response);
+    forcedChoiceModel ??= forcedToolChoiceRefusalModel(failure.response);
     const localDeadline = failure.response.status === 504 && upstreamErrorIsLocal(childLog);
-    // A real target failure ends the session pin (#7525).
-    if (!localDeadline) jevPin?.forget();
-    if (!quotaFailure && !replayRefusal && (lastFailure.status === 429 || lastFailure.status === 402)) {
+    // A real target failure ends the session pin (#7525). A kill switch is not one.
+    if (isDisabledProviderFailure(failure)) { if (localRefusalsOnly && (logCtx.attempts ?? [attempt]).every(entry => entry.sendCount === 0)) releaseUnusedComboReprobe(comboId, reprobeReservation); }
+    else { localRefusalsOnly &&= isPolicyCandidateRefusal(failure.response); if (!localDeadline) jevPin?.forget(); }
+    const locallyConfirmedExhaustion = isProxyQuotaExhaustion(failure.response);
+    const skippedPool = attempt.sendCount === 0 && !locallyConfirmedExhaustion && isPoolPlacementRefusal(lastFailure);
+    if (!quotaFailure && !replayRefusal && !skippedPool && (lastFailure.status === 429 || lastFailure.status === 402)) {
       quotaFailure = lastFailure;
       quotaFailedChildLog = childLog;
     }
@@ -1666,13 +1735,17 @@ export async function executeComboResponses(
     }
     // A non-replayable failure can come from a committed provider terminal or a send whose
     // outcome is ambiguous. Neither permits another target, regardless of the HTTP status.
-    const locallyConfirmedExhaustion = isProxyQuotaExhaustion(failure.response);
     // The request-local budget verdict belongs to the canonical OpenRouter destination that
     // priced this request. Another configured upstream echoing the wording earns no exception.
     const budgetRefusal = failure.openRouterWeightExceedsBudget === true
       && isCanonicalOpenRouterTarget(failedRoute.provider.baseUrl);
-    const confirmedExhaustion = combo.quotaOnlyFallback
+    const confirmedExhaustion = (combo.quotaOnlyFallback || admittedJevFallback)
       && confirmedComboExhaustion(failure, { openRouterBudgetAllowed: isCanonicalOpenRouterTarget(failedRoute.provider.baseUrl) });
+    const exhaustionOnly = jevFallback.recordFailureOutcome({
+      target: pick.target, failedRoute, response: failure.response, accountLogLabel: childLog.accountLogLabel,
+      resolvedAuth, retryAfter: failure.retryAfter, resetAt: failure.resetAt,
+      confirmedExhaustion, childDestinationMoved: childDestinationMoved(), budgetRefusal,
+    });
     const failureDecision = failure.nonReplayable || spentReplacement || (combo.quotaOnlyFallback && (!confirmedExhaustion || toolLoopPin))
       ? "stop"
       : localDeadline || isPolicyCandidateRefusal(failure.response) ? "hop"
@@ -1697,7 +1770,12 @@ export async function executeComboResponses(
     const classifyOverflow = failure.response.status === 413 && !lateAttributionRefusal
       && (wantsStream || (failure.upstreamCode !== "outbound_body_too_large"
         && failure.upstreamCode !== "translation_buffer_limit"));
-    lastFailureClassifiesOverflow = classifyOverflow;
+    const currentFailure = {
+      response: failure.response, childLog, upstreamCode: failure.upstreamCode, classifiesOverflow: classifyOverflow,
+    };
+    if (attempt.sendCount > 0) lastSentFailure = currentFailure;
+    else if (skippedPool && !replayRefusal && failure.response.status === 429) skippedPoolQuota ??= currentFailure;
+    exhaustionOwner = skippedPool && lastSentFailure ? lastSentFailure : currentFailure;
     if (storedPool401ReplayDispatched) {
       if (failureDecision === "hop" && unreadableEncryptedAgentTask && !comboPayloadReadable) {
         const recoveredTarget = await pickWithWait({
@@ -1813,13 +1891,14 @@ export async function executeComboResponses(
       recordFailure: !localDeadline && !(combo.quotaOnlyFallback && locallyConfirmedExhaustion),
       cooldownScope: failureCooldownScope,
       eligible: targetEligible,
+      exhaustionRecoveryEligible: target => jevFallback.recoveryAllowed(target),
       status: failure.response.status,
       code: failure.upstreamCode,
       message: failure.classificationText,
       // A child that settled on another destination got the refusal there, so the planned target keeps no cooldown.
       quotaBinding: confirmedExhaustion && !poolLocalRefusal && !codexLocalRefusal && !childDestinationMoved()
         ? dispatchedComboQuotaBinding(pick, targetRoute) : undefined,
-      failedAccount,
+      failedAccount, exhaustionOnly,
       onCooldownRecorded: target => {
         failedTargetCooldownRecorded ||= targetKey(target) === failedTargetKey;
       },
@@ -1916,17 +1995,5 @@ export async function executeComboResponses(
       if (!initialSend?.producerOwned) initialSend?.permit.release();
     }
   }
-    const failure = exhaustedFailure(true);
-  if (
-    failure === lastFailure && lastFailure?.status === 413
-    && lastFailureClassifiesOverflow
-  ) {
-    if (localAdmissionRefusals?.length) logCtx.errorCode = "input_admission_refused";
-    const localMessage = localAdmissionRefusals?.length
-      ? `opencodex refused this turn locally; nothing was sent upstream. No target of this combo `
-        + `that was tried can fit its input: ${localAdmissionRefusals.join(" ")} Compact the conversation before retrying.`
-      : undefined;
-    return clientOverflowResponse(lastFailure, localMessage);
-  }
-  return failure;
+  return exhaustedFailure(true);
 }

@@ -24,7 +24,7 @@ import { responsesTimeoutProvider, type ResponsesRequestContext, type ResponsesA
 import type { PreparedResponsesRequest } from "./request-prepare";
 import type { OAuthAccessSnapshot } from "../../oauth";
 import {
-  captureOAuthAccountSelection,
+  captureOAuthAccountSelection, sameAutomaticSelectionLine,
   commitOAuthAccountSelection,
   getAccountCredentialWithStatus,
   credentialGeneration,
@@ -37,7 +37,7 @@ import { copyVertexRequestAuthority, hasVertexRequestAuthority, vertexRequestAut
 import { registerProviderResponseProvenance, releaseProviderRequestSlot, waitForProviderRequestSlot, type ProviderRequestSlot } from "../../providers/request-pacing";
 import type { AnthropicImageRecoveryPin } from "./anthropic-image-context";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig, OcxUsage } from "../../types";
-import type { AnthropicAccountSelectionReason } from "../../oauth/anthropic-routing";
+import type { AnthropicAccountSelection, AnthropicAccountSelectionReason } from "../../oauth/anthropic-routing";
 import { resolveAnthropicModelRouteForInstance, routeCandidates, type AnthropicRouteDecision } from "../../oauth/anthropic-model-routes";
 import {
   anthropicRoutingFor,
@@ -45,9 +45,10 @@ import {
   AnthropicAccountCooldownError,
   formatAnthropicProviderForLog,
 } from "../../oauth/anthropic-routing";
+import { anthropicProvenWindowFailoverLimit as computeAnthropicProvenWindowFailoverLimit } from "../../oauth/anthropic-rate-limit-policy";
 import {
   OAuthAccountPausedError,
-  OAuthTokenRefreshBusyError,
+  isRetryableOAuthRefreshRefusal,
   getValidAccessSnapshotForAccount,
   forceRefreshOAuthAccessSnapshot,
   getValidAccessTokenSnapshot,
@@ -82,8 +83,8 @@ import { captureRouteStaticPolicy } from "../../router";
 import { CopilotAutoHttpError, resolveCopilotAuto } from "../../providers/github-copilot-auto";
 import { assertModelNotDenied, ModelDeniedError, modelDeniedResponse, projectModelDeniedLog } from "../../lib/denied-models";
 import { clientFacingModelText } from "../../lib/error-destination";
-import { HostedAdvisorSpendRefusal, PolicyCandidateUnavailableError, MandatoryToolChoiceUnavailableError, mandatoryToolChoiceUnavailableResponse, policyCandidateRefusalResponse } from "./policy-request-scope";
-import { chatCanPreserveMandatoryToolChoice } from "./combo-required-tool-contract";
+import { HostedAdvisorSpendRefusal, PolicyCandidateUnavailableError, MandatoryToolChoiceUnavailableError, policyCandidateRefusalResponse } from "./policy-request-scope";
+import { assertMandatoryToolChoice, refuseMandatoryToolChoice } from "./mandatory-tool-choice";
 import {
   AdmissionModelDeniedError,
   admissionModelDeniedResponse, projectAdmissionModelDeniedLog,
@@ -222,7 +223,7 @@ export async function prepareResponsesTransport(
   const kiroCap = typeof rawKiroCap === "number" && Number.isInteger(rawKiroCap)
     && rawKiroCap >= 1 && rawKiroCap <= 100 ? rawKiroCap : undefined;
   const kiroLoadEnabled = route.providerName === "kiro" && route.provider.authMode === "oauth"
-    && (kiroCap !== undefined || (config.pool?.kernel === true
+    && (kiroCap !== undefined || (config.pool?.kernel !== false
       && config.providers.kiro?.oauthAccountFailover?.strategy === "least-loaded"
       && isProactivePreferenceEnabled(config, "kiro", Date.now())));
   const capacityResponse = () => markProxyError(new Response(JSON.stringify({ error: {
@@ -234,6 +235,7 @@ export async function prepareResponsesTransport(
   // existing openai-chat / anthropic adapters authenticate with no change.
   const isOAuth401ReplayProvider = route.providerName !== "opendesign" && route.provider.authMode === "oauth" && (
     route.providerName === "xai"
+    || route.providerName === "grok-legacy-oauth"
     || route.providerName === "github-copilot"
     || route.providerName === "kiro"
     || route.providerName === "google-antigravity"
@@ -300,10 +302,15 @@ export async function prepareResponsesTransport(
   }>();
   const adapterBindings = new WeakMap<ProviderAdapter, DispatchBinding>();
   const rawRunTurns = new WeakMap<ProviderAdapter, NonNullable<ProviderAdapter["runTurn"]>>();
+  /** Choose a pooled account and take its rotation turn in one synchronous step. */
+  const placeOnAnthropicAccount = (): AnthropicAccountSelection => anthropicRouting!.takeAnthropicRotationTurn(
+    anthropicRouting!.resolveAnthropicAccountForSession(anthropicSessionKey, config, Date.now(), anthropicRouteDecision, route.modelId),
+    { config, sessionKey: anthropicSessionKey, routeDecision: anthropicRouteDecision, model: route.modelId });
   const commitResolvedOAuthSelection = async (
     candidate: OAuthAccessSnapshot,
     proactive = false,
     anthropicReason?: AnthropicAccountSelectionReason,
+    preserveSessionAffinity = false,
   ): Promise<OAuthAccessSnapshot | null> => {
     const maxSelectionAttempts = 3;
     for (let attempt = 0; attempt < maxSelectionAttempts; attempt++) {
@@ -336,6 +343,10 @@ export async function prepareResponsesTransport(
         ? admitGenericSessionAccount(config, route.providerName, oauthSelection, candidate, route.modelId, genericAffinityMode)
         : await commitOAuthAccountSelection(route.providerName, candidate.accountId, {
         expectedSelection: oauthSelection,
+        // Another conversation's placement does not outdate this one. A replacement after a refusal has
+        // no reason: when it is outrun, choose again, so that one conversation's requests stay together.
+        allowAutomaticMoves: anthropicReason !== undefined && anthropicInstance !== undefined && anthropicRouting!.isAnthropicAccountPoolEnabled(config)
+          && anthropicRouting!.getEligibleAnthropicAccounts(Date.now(), route.modelId).includes(candidate.accountId),
         expectedCredentialGeneration: candidate.generation,
         requireUsableAccount: true,
       });
@@ -346,7 +357,7 @@ export async function prepareResponsesTransport(
         if (anthropicInstance) anthropicRouteDecision = currentAnthropicRouteDecision();
         if (anthropicInstance !== undefined && !anthropicRouting!.commitAnthropicSelectionRouting(
           candidate.accountId, oauthSelection, committed,
-          { config, sessionKey: anthropicSessionKey, reason: anthropicReason, expectedCredentialGeneration: candidate.generation, routeDecision: anthropicRouteDecision, model: route.modelId },
+          { config, sessionKey: anthropicSessionKey, reason: anthropicReason, expectedCredentialGeneration: candidate.generation, routeDecision: anthropicRouteDecision, model: route.modelId, rotationTurnTaken: anthropicReason !== undefined, preserveSessionAffinity },
         )) return null;
         oauthSelection = committed;
         servingOAuthSnapshot = candidate;
@@ -365,7 +376,7 @@ export async function prepareResponsesTransport(
       // A revision also changes on per-account policy edits. Re-evaluate the selector
       // after credential waits even without a model route, rather than reusing stale active.
       const revisedAnthropic = anthropicInstance !== undefined
-        ? anthropicRouting!.resolveAnthropicAccountForSession(anthropicSessionKey, config, Date.now(), anthropicRouteDecision, route.modelId) : null;
+        ? placeOnAnthropicAccount() : null;
       const revisedAnthropicId = revisedAnthropic?.accountId;
       if (anthropicInstance !== undefined && !revisedAnthropicId) return null;
       if (revisedAnthropic) anthropicReason = revisedAnthropic.reason;
@@ -425,7 +436,7 @@ export async function prepareResponsesTransport(
     if (error instanceof AdmissionModelDeniedError) return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(error, logCtx));
     if (error instanceof PolicyCandidateUnavailableError) {
       if (options.comboAttempt || options.policyRequestScope?.eligibility) return policyCandidateRefusalResponse(error);
-      return mandatoryToolChoiceUnavailableResponse();
+      return refuseMandatoryToolChoice(logCtx, options, error instanceof MandatoryToolChoiceUnavailableError ? error.claudeModel : undefined);
     }
     if (!(error instanceof CopilotAutoHttpError) || ![401, 403, 429].includes(error.status)) return;
     const response = markProxyError(formatErrorResponse(error.status, error.status === 429 ? "rate_limit_error" : "authentication_error",
@@ -501,10 +512,7 @@ export async function prepareResponsesTransport(
     const negotiatedWire = autoAdapter === undefined
       ? resolveWireProtocolOverride(route.providerName, selected.modelId, selected.provider, inboundWire, staticPolicy)
       : { ...selected.provider, adapter: autoAdapter };
-    if (negotiatedWire.adapter === "openai-chat"
-      && !chatCanPreserveMandatoryToolChoice(requestParsed._rawBody, negotiatedWire, selected.modelId, requestParsed.context.tools ?? [])) {
-      throw new MandatoryToolChoiceUnavailableError();
-    }
+    assertMandatoryToolChoice({ parsed: requestParsed, provider: negotiatedWire, modelId: selected.modelId, config, req, options, logCtx });
     // Credential admission may persist a refresh or newer manual selection. Publish request-local
     // routing and accepted attribution only after this candidate's wire and scope both pass.
     copilotSessionExpiresAt = selected.expiresAt ?? Infinity;
@@ -561,6 +569,7 @@ export async function prepareResponsesTransport(
     requireAnthropicAdmission();
     if (snapshot.provider !== route.providerName) return null;
     if (route.provider.googleMode === "cloud-code-assist" && !snapshot.projectId) return null;
+    if (route.providerName === "github-copilot" && !snapshot.apiBaseUrl) return null;
     const signal = options.abortSignal ?? req.signal;
     let speculative = kiroLoadEnabled && options.accountLoad?.lease?.accountId !== snapshot.accountId
       ? await acquireAccountLease("kiro", snapshot.accountId, { maxConcurrentPerAccount: kiroCap, signal }) : null;
@@ -758,7 +767,10 @@ export async function prepareResponsesTransport(
     }
     const selected = captureOAuthAccountSelection(route.providerName);
     const row = getAccountCredentialWithStatus(route.providerName, binding.snapshot.accountId);
-    return selected?.accountId === binding.selection.accountId && selected?.revision === binding.selection.revision
+    // Another conversation may move the automatic active pointer without revoking this account.
+    return (selected?.accountId === binding.selection.accountId && selected?.revision === binding.selection.revision
+      || anthropicInstance !== undefined && !!selected && anthropicRouting!.isAnthropicAccountPoolEnabled(config)
+        && sameAutomaticSelectionLine(route.providerName, binding.selection, selected))
       && !!row && !row.paused && !row.needsReauth && row.credential.expires > Date.now()
       && (anthropicInstance === undefined || !anthropicRouting!.getAnthropicAccountHealthSnapshot(binding.snapshot.accountId) && !anthropicRatePolicy!.anthropicRatePauseUntil(binding.snapshot.accountId) && !anthropicQuota!.anthropicFamilyRejected(binding.snapshot.accountId, route.modelId))
       && (!genericAffinityMode
@@ -1447,7 +1459,7 @@ export async function prepareResponsesTransport(
         const routeResult = resolveAnthropicModelRouteForInstance(anthropicInstance, config, route.modelId);
         if (routeResult.error) return markProxyError(formatErrorResponse(400, "invalid_request_error", "Invalid Anthropic model routes"));
         anthropicRouteDecision = routeResult.decision;
-        const selection = anthropicRouting!.resolveAnthropicAccountForSession(anthropicSessionKey, config, Date.now(), anthropicRouteDecision, route.modelId);
+        const selection = placeOnAnthropicAccount();
         if (!selection.accountId) {
           if (selection.reason === "paused") return markProxyError(formatErrorResponse(403, "permission_error", "Anthropic OAuth accounts are paused. Resume an account in account settings and retry."));
           // Route names may resemble account IDs; log only the matched rule position.
@@ -1633,9 +1645,9 @@ export async function prepareResponsesTransport(
           `${redactSecretString(err.message)}. Remove or reconfigure provider '${safeProviderName}' in the OpenCodex configuration.`,
         ), "config");
       }
-      if (err instanceof OAuthTokenRefreshBusyError) {
+      if (isRetryableOAuthRefreshRefusal(err, route.providerName)) {
         return options.abortSignal?.aborted || req.signal.aborted ? clientCancelledResponse()
-          : markProxyError(formatErrorResponse(503, "server_error", err.message, { retryAfter: "1" }));
+          : markProxyError(formatErrorResponse(503, "server_error", publicOAuthAuthenticationErrorMessage(err), { retryAfter: "1" }));
       }
       if (err instanceof OAuthAccountPausedError) {
         return markProxyError(formatErrorResponse(403, "permission_error", publicOAuthAuthenticationErrorMessage(err)), publicOAuthErrorPresentation(err));
@@ -1692,6 +1704,8 @@ export async function prepareResponsesTransport(
     if ((options.abortSignal ?? req.signal).aborted) return clientCancelledResponse();
     const refusal = copilotRefusalResponse(error);
     if (refusal) return refusal;
+    if (isRetryableOAuthRefreshRefusal(error, route.providerName))
+      return markProxyError(formatErrorResponse(503, "server_error", publicOAuthAuthenticationErrorMessage(error), { retryAfter: "1" }));
     return markProxyError(formatErrorResponse(502, "provider_error", "GitHub Copilot Auto negotiation failed; retry or check your Copilot account permissions."));
   }
   let adapterProvider = resolveWireProtocolOverride(route.providerName, route.modelId, route.provider, inboundWire, route.staticPolicy);
@@ -1790,6 +1804,7 @@ export async function prepareResponsesTransport(
   ]).size : 0;
   const anthropicFundedAccounts = Math.min(anthropicRosterSize, GENERIC_OAUTH_MAX_ACCOUNTS_PER_REQUEST);
   const anthropicFailoverLimit = Math.max(ANTHROPIC_POOL_MAX_FAILOVERS_PER_REQUEST, anthropicFundedAccounts - 1);
+  const anthropicProvenWindowFailoverLimit = computeAnthropicProvenWindowFailoverLimit(anthropicRosterSize, anthropicFailoverLimit);
   if (fundingAccountId || anthropicPoolAccountId) {
     expandInferenceOAuthSendBudget(options.sendBudget, Math.max(fundedAccounts, anthropicFundedAccounts));
   } else if (isPassthrough && !options.comboAttempt && isCanonicalOpenAiForwardProvider(route.provider)) {
@@ -1797,9 +1812,11 @@ export async function prepareResponsesTransport(
     if (policy) fundChatGptRetryAttempts(options.sendBudget, policy.attempts);
   }
 
+  const triedAnthropicAccountIds = new Set<string>();
   return {
-    genericFailoverLimit, anthropicFailoverLimit,
+    genericFailoverLimit, anthropicFailoverLimit, anthropicProvenWindowFailoverLimit,
     get triedKeyPoolKeys() { return triedKeyPoolKeys; },
+    get triedAnthropicAccountIds() { return triedAnthropicAccountIds; },
     isOAuth401ReplayProvider,
     get sentOAuthSnapshot(): OAuthAccessSnapshot | undefined {
       return sentOAuthSnapshot;

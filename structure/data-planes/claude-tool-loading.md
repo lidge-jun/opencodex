@@ -114,6 +114,22 @@ provider with `adapter: "anthropic"`, per-model `modelAdapters` keeping non-Clau
 Responses, and `protocols.rollout.managedMessagesNative`; native Messages keep Claude Code's
 deferred definitions and `tool_reference` results unchanged. No code path changes for it.
 
+## Tool changes in system messages
+
+`activeMessagesTools` (`src/claude/active-tools.ts`) computes the tools that `tool_addition` and `tool_removal` blocks in
+system messages leave active. The native scope check and the forced-choice rule read it directly. Every decoder that
+translates a Messages body reads `withActiveMessagesTools` instead: the bridge, the settings-only body, the direct
+decoder, the route evidence and the server-tool and Advisor carriers. The native lane forwards the caller's body.
+
+- A body without such changes is returned as the same object, so its catalog and cached prefix do not change.
+- A client definition for one turn keeps the declaration it shadows; only the first of the two is sent. Hosted
+  declarations and the caller's own duplicates are never merged, because one restricted declaration restricts all.
+- With every tool withdrawn the catalog stays and the choice becomes `none`, because some providers reject a history
+  of tool calls without tools. A forced choice is never softened.
+- `auto` is omitted when no remaining tool has a Responses form.
+
+`tests/claude-integration/messages-active-tools-translation.test.ts` pins this.
+
 ## Opt-in Claude Code compact guidance
 
 `src/claude/compact-guidance.ts` reads only literal `claudeCode.compactGuidance: true`. The bridge

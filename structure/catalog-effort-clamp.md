@@ -3,6 +3,13 @@
 `src/codex/catalog/effort.ts` projects each catalog onto the selected Codex runtime's supported
 efforts. This projection runs on each sync; its diagnostic is an observation, not a heartbeat.
 
+For display only, `GET /api/settings` reuses a known version for five minutes while selection
+inputs match. The next active read starts an asynchronous refresh. A changed selection or cleared
+memo uses cold discovery immediately. Unknown versions and catalog reads keep their 15-second
+window from publication. History checks count 15 seconds from the selected candidate’s own
+probe. Later probes and warm reads never extend that deadline. Passive reads start no probe.
+The display window never authorizes execution. See `tests/config/settings-stream-mode.test.ts`.
+
 The CLI probe, retained sync and convergence pair each bundled catalog with its runtime version.
 For downloaded catalogs, Codex 0.138.0 and newer accept nonempty custom effort names; earlier
 versions and unknown versions use the observed closed ladder. Empty names are never accepted.
@@ -18,8 +25,18 @@ none. A list the user wrote, an empty one and a level the provider refused stay 
 level is not added, because a shipped list can leave it out on purpose. Adding a
 provider from a preset saves a copy of its lists, so `src/providers/data/shipped-reasoning-lists.json`
 records every list a release had built in. A saved list on that record counts as OpenCodex's own, unless
-`modelReasoningEffortsAuthoritative` is set (`captureUserReasoningLists` in
+`modelReasoningEffortsAuthoritative` is set or the model appears in `userReasoningEffortModels` (`captureUserReasoningLists` in
 `src/codex/catalog/model-hints.ts`). After changing a built-in list, run `bun run reasoning:lists`.
+`src/providers/data/shipped-reasoning-sets.json` keeps each release's list, map and default together.
+At startup, `src/providers/stale-reasoning-list-migration.ts` replaces an old saved combination only
+for an API-key row on its unique original registry destination. Marked, authoritative, probed,
+empty and combinations that match no release stay unchanged. An absent map matches only a release
+whose seed or API-key login omitted it; an absent default can come from API-key login. The startup
+repair rechecks under the config lock.
+The one-time Z.AI move (`src/server/zai-responses-startup.ts`) applies the same repair to the row it
+moves, in the same save, because the general repair runs earlier and skips the old address.
+`src/providers/user-reasoning-ladders.ts` decides which writes count as a user choice: one model's
+explicit write always does, a whole row or field only for lists that differ from what they replace.
 The settings API and the command line save a new level and return a notice when no list confirms it.
 Before a request is built, `src/server/new-reasoning-level.ts` checks it against the target model:
 - A level the user configured for the model, or that the provider's live list has in the provider's
@@ -43,8 +60,16 @@ levels it cannot use (`src/client/catalog-adjustment.ts`). Installed-runtime rec
 - A removed default becomes the highest remaining level at or below it, or at or below `medium` when
   its order is unknown, and otherwise the lowest remaining level. It is never left out, because Codex
   shows a missing default as `none` and its model picker sends that value.
-- The copy records the change in the top-level `opencodex_adjusted` field, which Codex ignores. The
-  user is told when that record differs from the one in the installed catalog.
+- The copy records the change in the top-level `opencodex_adjusted` field, which Codex ignores,
+  including `omittedContextWindows` for omitted models with a positive `context_window` so
+  `readConnectedClaudeContextWindows` in `src/cli/claude.ts` keeps their context sizes (and route,
+  native and desktop3p aliases) available to Claude Code (#10035). The
+  user is told when that record differs from the one in the installed catalog (ignoring
+  `omittedContextWindows`-only changes).
+  The installed copy, including the record, must fit the same UTF-8 byte limit as the download.
+  Check this before changing the selected runtime or replacing the file. If a copy for a newer
+  runtime is too large, still try the current runtime's copy. Only the displayed names are
+  shortened. The catalog and its change record keep the full names.
 - The Hub's catalog is not changed. Each sync downloads it in full, so an upgraded Codex gets it back.
 - A row with a missing or malformed level list, or with an empty level name, makes every Codex reject
   the whole file. Only that row is left out, the user is told which one, and no other Codex is searched
@@ -160,7 +185,7 @@ The catalog caller emits the clamp notice only for a changed persisted observati
 Injected command-candidate fixtures do not persist diagnostics and keep per-call notifications.
 The sync clamp notice does not suggest doctor: supported-effort projection is not a broken
 installation. Runtime-selection failure and status diagnostics keep their existing behavior.
-On Windows, `src/codex/windows-store-codex.ts` resolves the current user's registered Microsoft Store `OpenAI.Codex` package (`OpenAI.Codex_2p2nqsd0c76g0`, Store publisher, `Status: Ok`, non-development, reparse-free ancestry) and exposes its bundled `app\resources\codex.exe` as an `installed` candidate in `src/codex/runtime.ts` during version-probed sync and async discovery. When an unpinned discovered runtime expires (such as after a Store package update) or when multiple Windows `installed` candidates are probed, a strictly newer verified version is preferred while `CODEX_CLI_PATH` overrides and valid operator pins keep their precedence; deferred exec-free resolution (`probeVersion: false`) performs no Store package subprocess lookup (`tests/codex-integration/codex-runtime-windows-store.test.ts`).
+On Windows, `src/codex/windows-store-codex.ts` resolves the current user's registered Microsoft Store `OpenAI.Codex` package (`OpenAI.Codex_2p2nqsd0c76g0`, Store publisher, `Status: Ok`, non-development, reparse-free ancestry) and exposes its bundled `app\resources\codex.exe` as an `installed` candidate in `src/codex/runtime.ts` during version-probed sync and async discovery. The lookup imports its system modules by path with auto-loading off (`src/lib/powershell-system-modules.ts`). When an unpinned discovered runtime expires (such as after a Store package update) or when multiple Windows `installed` candidates are probed, a strictly newer verified version is preferred while `CODEX_CLI_PATH` overrides and valid operator pins keep their precedence; deferred exec-free resolution (`probeVersion: false`) performs no Store package subprocess lookup (`tests/codex-integration/codex-runtime-windows-store.test.ts`).
 
 `tests/codex-integration/codex-clamp-notice.test.ts` checks unchanged persistence, changed identity
 fields, order-independent sets, callbacks, repeat notices, and clearing/recurrence with fake CLI

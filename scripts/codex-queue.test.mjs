@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { quotePowerShell } from '../src/lib/powershell-quote.mjs';
 
 const scripts = dirname(fileURLToPath(import.meta.url));
 const windows = process.platform === 'win32';
@@ -134,10 +135,9 @@ for (const shell of shells) {
       // Enter through PowerShell literals, not -File's external string binder.
       // This isolates native argv handling. -Command otherwise maps a script's
       // nonzero status to 1; explicitly exit with its LASTEXITCODE.
-      const psLiteral = value => "'" + value.replaceAll("'", "''") + "'";
-      const command = (options.location ? 'Set-Location -LiteralPath ' + psLiteral(options.location) + '; ' : '') + '& ' + args.map((arg, index) =>
+      const command = (options.location ? 'Set-Location -LiteralPath ' + quotePowerShell(options.location) + '; ' : '') + '& ' + args.map((arg, index) =>
         flagPositions.has(index)
-          ? arg : psLiteral(arg)).join(' ') + '; exit $LASTEXITCODE';
+          ? arg : quotePowerShell(arg)).join(' ') + '; exit $LASTEXITCODE';
       const launchArgs = ps
         ? ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(command, 'utf16le').toString('base64')]
         : args;

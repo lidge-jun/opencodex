@@ -4,13 +4,14 @@
  */
 import { existsSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
+import { quotePowerShell } from "../../lib/powershell-quote.mjs";
 import { redactUserPath } from "../../lib/redact";
 import {
   adminGatewayOverride, assertClientSize, checkedClientDestination, clientRefusal, dropStash, envGatewayOverride,
   inspectClientFile, inspectStashPresence, isRestoreFile, mkdirTracked, mutateClient, readClientFile, readStash,
   removeCreatedClientFile, rmdirsIfEmpty, sha256, writeClientFile, writeStash, type ClientFile,
 } from "./io";
-import { gatewayNote, type GatewayClientConnector, type GatewayClientContext, type GatewayClientResult, type GatewayClientStatus, type GatewayTarget } from "./types";
+import { gatewayNote, type GatewayClientConnector, type GatewayClientContext, type GatewayClientResult, type GatewayClientSafetyStatus, type GatewayTarget } from "./types";
 
 const ID = "agy";
 const START = "# >>> opencodex agy >>>";
@@ -31,7 +32,6 @@ interface Entry {
 interface Stash { version: 1; files: Entry[] }
 
 const posixQuote = (v: string) => `'${v.replace(/'/g, "'\\''")}'`;
-const psQuote = (v: string) => `'${v.replace(/'/g, "''")}'`;
 
 export function agyBlock(kind: Kind, target: GatewayTarget): string {
   if (kind === "posix") {
@@ -45,8 +45,8 @@ export function agyBlock(kind: Kind, target: GatewayTarget): string {
     "    $names = 'AGY_LLM_GATEWAY_URL', 'AGY_LLM_GATEWAY_API_KEY', 'AGY_LLM_GATEWAY_WIRE_PROTOCOL'",
     "    $saved = @{}",
     "    foreach ($n in $names) { $saved[$n] = [Environment]::GetEnvironmentVariable($n, 'Process') }",
-    `    $env:AGY_LLM_GATEWAY_URL = ${psQuote(target.url)}`,
-    `    $env:AGY_LLM_GATEWAY_API_KEY = ${psQuote(target.apiKey)}`,
+    `    $env:AGY_LLM_GATEWAY_URL = ${quotePowerShell(target.url)}`,
+    `    $env:AGY_LLM_GATEWAY_API_KEY = ${quotePowerShell(target.apiKey)}`,
     "    $env:AGY_LLM_GATEWAY_WIRE_PROTOCOL = 'genai'",
     "    try { & $real @args } finally { foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n, $saved[$n], 'Process') } }",
     "}",
@@ -88,6 +88,13 @@ function allowedProfilePaths(available: Profile[], kind: Kind): string[] {
 function checkedStash(ctx: GatewayClientContext): Stash | null {
   const stash = readStash<Stash>(ctx, ID);
   if (!stash) return null;
+  const digest = (value: unknown, empty = false): boolean => typeof value === "string" && (empty && value === "" || /^[0-9a-f]{64}$/.test(value));
+  if (!Array.isArray(stash.files) || stash.files.some(entry =>
+    !entry || typeof entry.path !== "string" || typeof entry.kind !== "string"
+    || !digest(entry.writtenSha256, true)
+    || (entry.pendingSha256 !== undefined && !digest(entry.pendingSha256))
+    || (entry.restoredSha256 !== undefined && !digest(entry.restoredSha256))
+  )) throw new Error("agy restore record has invalid write evidence");
   const allowed = new Map(candidates(ctx).map(({ path, kind }) => [path, kind]));
   if (!Array.isArray(stash.files) || stash.files.some(entry =>
     !entry || allowed.get(entry.path) !== entry.kind || !allowed.delete(entry.path)
@@ -166,24 +173,43 @@ function blockIn(text: string): string | null {
   return span && span !== "malformed" ? text.slice(span.start, span.end).replace(/\r\n/g, "\n").replace(/\n$/, "") : null;
 }
 
-function status(ctx: GatewayClientContext, target?: GatewayTarget): GatewayClientStatus {
+function status(ctx: GatewayClientContext, target?: GatewayTarget): GatewayClientSafetyStatus {
   const hasRecord = inspectStashPresence(ctx, ID);
+  let pending = false;
+  let unavailableEvidence = false;
+  try {
+    const stash = checkedStash(ctx);
+    pending = stash?.files.some(entry => entry.pendingSha256 !== undefined) ?? false;
+  } catch {
+    unavailableEvidence = true;
+    try {
+      const stash = readStash<Stash>(ctx, ID);
+      const digest = (value: unknown): boolean => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+      pending = Array.isArray(stash?.files) && stash.files.some(entry =>
+        !!entry && typeof entry === "object" && digest((entry as Entry).pendingSha256));
+    } catch {
+      // The strict reader already marked the record unavailable.
+    }
+  }
   const available = candidates(ctx);
   const files = targets(ctx, available);
   let withBlocks = 0;
   let current = 0;
   let unreadable = false;
-  const rows: GatewayClientStatus["files"] = [];
+  let malformed = false;
+  const rows: GatewayClientSafetyStatus["files"] = [];
   for (const { path, kind } of files) {
     const file = inspectClientFile(ctx, path, allowedProfilePaths(available, kind));
     const decoded = file ? decode(file.bytes) : null;
     unreadable ||= file === undefined || (file !== null && decoded === null);
     const block = decoded ? blockIn(decoded.text) : null;
+    malformed ||= decoded !== null && decoded !== undefined && blockSpan(decoded.text) === "malformed";
+    malformed ||= block === "malformed";
     if (block !== null) { withBlocks++; if (!target || block === agyBlock(kind, target)) current++; }
     rows.push({ path, role: kind === "posix" ? "shell profile" : "PowerShell profile", exists: file !== null });
   }
   const state = withBlocks > 0 && current === files.length ? "connected" : withBlocks > 0 || hasRecord || unreadable ? "drifted" : "disconnected";
-  const overrides: GatewayClientStatus["overrides"] = [];
+  const overrides: GatewayClientSafetyStatus["overrides"] = [];
   const admin = adminGatewayOverride(ctx);
   if (admin) overrides.push(admin);
   const env = envGatewayOverride(ctx, target?.url);
@@ -191,7 +217,9 @@ function status(ctx: GatewayClientContext, target?: GatewayTarget): GatewayClien
   const notes = [gatewayNote("new-terminal"), gatewayNote("agy-version")];
   if (ctx.platform === "win32") notes.push(gatewayNote("windows-unverified"));
   if (ctx.env.AGY_LLM_GATEWAY_URL?.trim()) notes.push(gatewayNote("agy-env-exported"));
-  return { id: ID, label: "agy CLI", state, files: rows, overrides, notes };
+  return { id: ID, label: "agy CLI", state, files: rows, overrides, notes,
+    ...(pending ? { pending: true } : {}),
+    ...((unavailableEvidence || unreadable || malformed) ? { unavailableEvidence: true } : {}) };
 }
 
 function connect(ctx: GatewayClientContext, target: GatewayTarget): GatewayClientResult {

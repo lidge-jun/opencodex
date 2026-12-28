@@ -26,8 +26,19 @@ const SECRET_OPTIONS = [
   "--pairing-code-env",
 ];
 
+/**
+ * Flags that take no operand because the credential comes from stdin. A key attached with `=` is still
+ * a credential, and a bare word beside the flag may be one, but the next token is not its operand.
+ */
+const STDIN_SECRET_FLAGS = ["--api-key-stdin"];
+
+/** The option whose credential is attached to this token with `=`, if any. */
+function inlineSecretOption(token: string): string | undefined {
+  return [...SECRET_OPTIONS, ...STDIN_SECRET_FLAGS].find(option => token.startsWith(`${option}=`));
+}
+
 function isSecretOptionToken(token: string): boolean {
-  return SECRET_OPTIONS.includes(token) || SECRET_OPTIONS.some(option => token.startsWith(`${option}=`));
+  return SECRET_OPTIONS.includes(token) || inlineSecretOption(token) !== undefined;
 }
 
 let credentialArgvSeen = false;
@@ -39,7 +50,7 @@ function credentialOperands(argv: readonly string[]): string[] {
   const values = new Set<string>();
   for (let index = 0; index < argv.length; index++) {
     const token = argv[index] as string;
-    const inline = SECRET_OPTIONS.find(option => token.startsWith(`${option}=`));
+    const inline = inlineSecretOption(token);
     let value: string | undefined;
     if (inline) value = token.slice(inline.length + 1);
     else if (SECRET_OPTIONS.includes(token)) {
@@ -87,7 +98,7 @@ function installConsoleScrub(): void {
  * option was present anywhere, every bare leftover is reported as `<redacted>`.
  */
 export function noteCredentialArgv(argv: readonly string[]): void {
-  credentialArgvSeen = argv.some(isSecretOptionToken);
+  credentialArgvSeen = argv.some(token => isSecretOptionToken(token) || STDIN_SECRET_FLAGS.includes(token));
   credentialValues = credentialOperands(argv);
   if (credentialValues.length > 0) installConsoleScrub();
 }
@@ -114,11 +125,11 @@ export function noteCredentialArgv(argv: readonly string[]): void {
  * argument is itself a credential.
  */
 export function redactSecretArgs(args: string[], redactValues = false): string[] {
-  redactValues ||= credentialArgvSeen;
+  redactValues ||= credentialArgvSeen || args.some(arg => STDIN_SECRET_FLAGS.includes(arg));
   const out: string[] = [];
   for (let index = 0; index < args.length; index++) {
     const arg = args[index] as string;
-    const inline = SECRET_OPTIONS.find(option => arg.startsWith(`${option}=`));
+    const inline = inlineSecretOption(arg);
     if (inline) {
       out.push(`${inline}=<redacted>`);
       continue;

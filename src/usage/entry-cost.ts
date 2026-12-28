@@ -44,7 +44,11 @@ export function computeEntryCost(entry: PersistedUsageEntry): EntryCostInfo {
   const tier = serviceTierContext(entry);
   if (entry.attempts?.length) {
     const attemptEstimates = entry.attempts.map(attempt =>
-      estimateAttemptCost({ ...attempt, ...usageModelPriceOptions(entry, attempt) }, undefined, tier)
+      estimateAttemptCost({
+        ...attempt,
+        ...usageModelPriceOptions(entry, attempt),
+        allowUserPriceReferences: false,
+      }, undefined, tier)
     );
     let costTotal = 0;
     let isPriced = false;
@@ -55,12 +59,14 @@ export function computeEntryCost(entry: PersistedUsageEntry): EntryCostInfo {
       }
     }
     // An unmeasured leg that may have generated billed tokens leaves the total unknown, not short.
-    const unknownCost = entry.attempts.some((attempt, index) =>
+    const unknownCost = entry.droppedAttempts?.some(group => group.costUnknown) === true || entry.attempts.some((attempt, index) =>
       !attemptEstimates[index] && (!attempt.usage || !isMeasuredStatus(attempt.usageStatus)) && !spentNothing(attempt));
     return { tier, estimate: null, attemptEstimates, costTotal, isPriced: isPriced && !unknownCost };
   }
   const estimate = estimateRequestCost({
     ...usageModelPriceOptions(entry, entry),
+    allowUserPriceReferences: false,
+    ...(entry.priceReferenceSnapshot ? { priceReferenceSnapshot: entry.priceReferenceSnapshot } : {}),
     provider: entry.provider,
     model: entry.model,
     usage: entry.usage,

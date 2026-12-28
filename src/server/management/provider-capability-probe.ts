@@ -8,6 +8,8 @@
  * "Accepted" means the upstream did not refuse the request, not that it honored the field: a
  * gateway that silently ignores `reasoning_effort` reads as accepting every effort.
  */
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { PROVIDER_REGISTRY } from "../../providers/registry";
 import { assessUrlDestination } from "../../lib/destination-policy";
@@ -139,6 +141,10 @@ function writeBack(
   }
   if (applied.reasoningEfforts) {
     next.modelReasoningEfforts = { ...(next.modelReasoningEfforts ?? {}), [model]: [...applied.reasoningEfforts] };
+    if (next.userReasoningEffortModels?.includes(model)) {
+      next.userReasoningEffortModels = next.userReasoningEffortModels.filter(id => id !== model);
+      if (!next.userReasoningEffortModels.length) delete next.userReasoningEffortModels;
+    }
     // Same rule as PUT /api/model-settings: a stored default the new ladder cannot select is cleared.
     const storedDefault = next.modelDefaultReasoningEfforts?.[model];
     if (typeof storedDefault === "string" && !applied.reasoningEfforts.includes(storedDefault)) {
@@ -202,6 +208,7 @@ export async function handleProviderCapabilityProbeRoute(
   if (metered && !parsed.confirmMetered) {
     return jsonResponse({ applicable: true, sent: false, requiresConfirmation: true, metered: true, plannedRequests });
   }
+  if (apply) assertPersistedConfigNotNewer();
   if (inFlight.has(name)) return jsonResponse({ error: "capability probe already running for this provider" }, 409);
   inFlight.add(name);
   try {
@@ -261,6 +268,7 @@ export async function handleProviderCapabilityProbeRoute(
         delete result.applied;
         return notApplied();
       }
+      if (isConfigWriteRefusal(error)) throw error;
       if (!(error instanceof ConfigWritePublishedError)) {
         delete result.applied;
         return jsonResponse({ ...result, error: "capability probe results could not be saved" }, 500);

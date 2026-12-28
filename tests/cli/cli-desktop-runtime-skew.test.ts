@@ -11,7 +11,7 @@ const WIN = {
   desktop: "E:\\APP\\opencodex\\opencodex-desktop.exe",
   platform: "win32" as const,
 };
-const OCX = '& "E:\\APP\\opencodex\\ocx.exe"';
+const OCX = "& 'E:\\APP\\opencodex\\ocx.exe'";
 const NPM_BUN = "C:\\Users\\u\\AppData\\Roaming\\npm\\node_modules\\@bitkyc08\\opencodex\\node_modules\\bun\\bin\\bun.exe";
 const NPM_CLI = "C:\\Users\\u\\AppData\\Roaming\\npm\\node_modules\\@bitkyc08\\opencodex\\src\\cli\\index.ts";
 

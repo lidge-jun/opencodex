@@ -261,7 +261,7 @@ describe("codex-account-store CRUD", () => {
       refreshToken: "new-refresh",
       expiresAt: Date.now() + 3600_000,
       chatgptAccountId: "new-account",
-    });
+    }, { explicitLogin: true });
 
     const backups = readdirSync(TEST_DIR).filter(name => name.startsWith("codex-accounts.json.invalid-"));
     expect(backups).toHaveLength(1);
@@ -557,7 +557,7 @@ describe("codex-account-store CRUD", () => {
 
     try {
       const result = await getValidCodexToken("refresh-success");
-      expect(result).toEqual({ accessToken: "new", chatgptAccountId: "acc", generation: startGeneration + 1 });
+      expect(result).toEqual({ accessToken: "new", chatgptAccountId: "acc", generation: startGeneration + 1, bearerRound: null });
       expect(getCodexAccountCredential("refresh-success")).toMatchObject({ accessToken: "new", refreshToken: "new-r" });
       expect(readCodexAccountRecord("refresh-success")!.refreshGrantFingerprint).not.toBe(startFingerprint);
       expect(readCodexAccountRecord("refresh-success")!.refreshGrantFingerprint).toBe(refreshGrantFingerprintForToken("new-r"));

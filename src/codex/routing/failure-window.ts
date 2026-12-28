@@ -4,6 +4,7 @@ import { beginCodexAccountGenerationLiveCheck, isCodexAccountGenerationLive } fr
 import { isMainQuotaDispatchLive } from "../main-account-cache";
 import type { CodexAuthContext } from "../auth-context";
 import type { CodexUpstreamOutcomeMeta } from "./cooldown-math";
+import { requestRejection } from "../refresh-grant-state";
 import {
   deleteAccountHealth,
   setAccountHealth,
@@ -27,8 +28,8 @@ const pinnedDegradeWarned = new Set<string>();
 /** Read only dispatch-time provenance retained by auth materialization, never recapture at arrival. */
 export function codexFailureWindowOutcomeMeta(
   context: CodexAuthContext,
-): Pick<CodexUpstreamOutcomeMeta, "failureWindowCredentialGeneration" | "mainFailureWindowDispatch"> {
-  if (context.kind === "pool") return { failureWindowCredentialGeneration: context.generation };
+): Pick<CodexUpstreamOutcomeMeta, "failureWindowCredentialGeneration" | "mainFailureWindowDispatch" | "rejection"> {
+  if (context.kind === "pool") return { failureWindowCredentialGeneration: context.generation, rejection: requestRejection(context) };
   return context.kind === "main-pool" ? { mainFailureWindowDispatch: context.mainQuotaDispatch ?? null } : {};
 }
 
@@ -90,6 +91,14 @@ function recompute(
     return;
   }
   if (!state.degraded) {
+    state.healthySince = undefined;
+    return;
+  }
+  // A quiet account cannot build a 20-sample recovery window while it is excluded
+  // from new placements. Once all failure evidence ages out, let normal admission
+  // decide again. Quota and consecutive-failure state have separate owners.
+  if (samples < CODEX_SLIDING_FAILURE_MIN_SAMPLES && failed === 0) {
+    state.degraded = false;
     state.healthySince = undefined;
     return;
   }

@@ -1,4 +1,5 @@
 import { serviceApiTokenFingerprint } from "../../lib/service-secrets";
+import { apiKeyStatus } from "../api-key-budgets/policy";
 import type { Server, WebSocketHandler } from "bun";
 import type { OcxConfig } from "../../types";
 import type { RequestPolicyView } from "../auth-cors";
@@ -41,6 +42,7 @@ import { readLinkStore, writeLinkStore } from "../../link/store";
 import { linkStorePath } from "../../link/paths";
 import { readLinkRetirement } from "../../link/retirement";
 import { withConfigMutationLockSync } from "../../config/mutation-lock";
+import { featureDisabled } from "../../features/kill-switches";
 export { LINK_INGRESS_HOSTNAME } from "./link-listener";
 import type { ServerIngress } from "./serve-options";
 import { linkHomeFeatures } from "../../remote/features";
@@ -68,6 +70,10 @@ export interface OptionalListenerSet<T> {
   onAuthenticatedCatalog(listener: (apiKeyId: string, routeProofId?: string) => void): () => void;
   notifyAuthenticatedCatalog(apiKeyId: string, routeProofId?: string): void;
   peerObservation(linkId: string): import("../../link/peer-report").LinkPeerEntry;
+  /** The ACP quota an ocx-child last advertised over the link; display only. */
+  childAcpQuota(linkId: string, now: number): import("../../link/child-quota-advert").ChildAcpQuotaStatus | null;
+  /** Drop the advertised quota of every link links.json no longer holds. */
+  pruneChildAcpQuotas(): void;
   linkActivity(linkId: string, now: number): LinkActivitySnapshot;
   /** Close one link's Responses WebSockets with 4401; the revoke route calls it after its commit. */
   closeLinkSockets(linkId: string): number;
@@ -129,12 +135,19 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
    * removal holds (or whose receipt cannot be read) is left to that removal. Nothing here opens SSH.
    */
   const sweepLeases = (): string[] => {
-    const removed = withConfigMutationLockSync(() => sweepExpiredEphemeralLinks({
-      readStore: readLeaseStore,
-      writeStore: next => (linkDeps.writeStore ?? writeLinkStore)(leaseStorePath, next),
-      hasRetirement: id => { try { return readLinkRetirement(id) !== null; } catch { return true; } },
-      now: Date.now(),
-    }));
+    let removed: string[];
+    try {
+      removed = withConfigMutationLockSync(() => sweepExpiredEphemeralLinks({
+        readStore: readLeaseStore,
+        writeStore: next => (linkDeps.writeStore ?? writeLinkStore)(leaseStorePath, next),
+        hasRetirement: id => { try { return readLinkRetirement(id) !== null; } catch { return true; } },
+        now: Date.now(),
+      }));
+    } catch (error) {
+      // The write can throw after its rename; a link that is gone keeps no quota either way.
+      linkListener.pruneChildAcpQuotas();
+      throw error;
+    }
     for (const id of removed) linkListener.closeLinkSockets(id);
     if (removed.length > 0) console.warn(`[link] lease expired; removed ${removed.length} ephemeral link(s)`);
     return removed;
@@ -252,6 +265,8 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
     onAuthenticatedCatalog: listener => linkListener.onAuthenticatedCatalog(listener),
     notifyAuthenticatedCatalog: (apiKeyId, routeProofId) => linkListener.notifyAuthenticatedCatalog(apiKeyId, routeProofId),
     peerObservation: linkId => linkListener.peerObservation(linkId),
+    childAcpQuota: (linkId, now) => linkListener.childAcpQuota(linkId, now),
+    pruneChildAcpQuotas: () => linkListener.pruneChildAcpQuotas(),
     linkActivity: (linkId, now) => linkListener.linkActivity(linkId, now),
     closeLinkSockets: linkId => linkListener.closeLinkSockets(linkId),
     linkHolds: linkId => linkListener.linkHolds(linkId),
@@ -271,12 +286,14 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
         homeFeatures: () => linkHomeFeatures(activeConfig),
         ...(ctx.websocket && ctx.linkPolicy ? { responsesWebsocket: {
           handler: ctx.websocket,
-          enabled: () => activeConfig !== undefined && linkResponsesWebsocketEnabled(activeConfig),
+          // Turning this off drains open sockets: a running turn finishes on its socket.
+          enabled: () => activeConfig !== undefined && linkResponsesWebsocketEnabled(activeConfig) && !featureDisabled("link-ws"),
           policy: ctx.linkPolicy,
         } } : {}),
         keyFingerprints: apiKeyId => {
           const entry = activeConfig?.apiKeys?.find(candidate => candidate.id === apiKeyId);
-          if (!entry?.key) return [];
+          // A disabled or expired key proves nothing, so its link is fenced like a deleted key's.
+          if (!entry?.key || apiKeyStatus(entry) !== "active") return [];
           const fingerprints = [serviceApiTokenFingerprint(entry.key)];
           const pending = entry.pendingRotation;
           if (pending && Date.parse(pending.expiresAt) > Date.now()) fingerprints.push(serviceApiTokenFingerprint(pending.key));
@@ -303,9 +320,8 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
         maxRequestBodySize: ctx.maxRequestBodySize,
         dispatch: ctx.dispatch,
       });
-      // Reverse SSH tunnels for host-less remote Claude 1P hosts: reap orphans and sync once
-      // the local intercept pair binds so remote forwards target the actual bound proxy port.
-      const supervisorRemote = createClaudeRemoteTunnelSupervisor({ reapOrphansOnCreate: true });
+      // Sync reverse SSH tunnels only once the restricted CONNECT listener has a bound port.
+      const supervisorRemote = createClaudeRemoteTunnelSupervisor();
       remoteTunnelSupervisor = supervisorRemote;
       setClaudeRemoteTunnelSupervisor(supervisorRemote);
       void claudeIntercept.ensure().then(async outcome => {

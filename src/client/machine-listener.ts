@@ -1,3 +1,4 @@
+import { runtimeHealth } from "../server/runtime-capabilities";
 import { isAllowedRequestOrigin } from "../server/auth-cors";
 import { recordLinkDiagnostic } from "../link/diagnostics";
 import type { Server } from "bun";
@@ -50,6 +51,7 @@ import { linkChildAdminReadAllowed, relayLinkManagementRead } from "./link-manag
 import type { ClientRestartAdmission } from "./runtime-restart";
 import { clientRestartRollbackAction } from "./runtime-restart";
 import { isLinkConnectionGeneration } from "../link/relay-auth";
+import { featureDisabled } from "../features/kill-switches";
 
 const VERSION = packageVersion("0.0.0");
 /** Machine, Link, and stop paths are reserved for the local runtime. */
@@ -189,8 +191,9 @@ export function startMachineListener(
   const linkWebsocket = linkMode
     ? createLinkWebsocketRelay({
       tunnel: deps.linkTunnel, diagnostic: recordLinkDiagnostic,
-      // D4: read once at start, like the rest of this listener's config.
-      optOut: () => config.linkResponsesWebsocketOptOut === true,
+      // D4: the setting is read once at start, like the rest of this listener's config. The kill switch is read
+      // for every upgrade, so an open socket finishes and the next connection uses HTTP.
+      optOut: () => config.linkResponsesWebsocketOptOut === true || featureDisabled("link-ws"),
       ...deps.linkWebsocket,
     })
     : null;
@@ -205,6 +208,7 @@ export function startMachineListener(
       ...(linkWebsocket ? { websocket: linkWebsocket } : {}),
     }
     : null;
+  const bootId = crypto.randomUUID();
   const server = (deps.serve ?? (options => Bun.serve(options)))({
     port: port ?? config.port ?? 10100,
     hostname: "127.0.0.1",
@@ -224,6 +228,7 @@ export function startMachineListener(
       if (url.pathname === "/healthz" && req.method === "GET") {
         const restart = deps.restart;
         const response = Response.json({
+          ...runtimeHealth, bootId,
           service: "opencodex", version: VERSION, role: "client", uptime: process.uptime(), pid: process.pid, port: server.port,
           ...(restart ? { startedAt: restart.startedAt, restartCapability: SYSTEM_RESTART_CAPABILITY_VERSION, restartBudgetMs: CLIENT_RESTART_BUDGET_MS } : {}),
           ...(restart?.linkStopFence ? { linkStopFence: true } : {}),

@@ -234,6 +234,27 @@ describe("ocx provider", () => {
     }
   });
 
+  test("provider add persists a validated GitHub Copilot enterprise host and rejects invalid hosts", () => {
+    const { dir, configPath } = freshConfig();
+    try {
+      const before = readFileSync(configPath, "utf8");
+      for (const args of [
+        ["provider", "add", "github-copilot", "--github-copilot-host", "https://octocorp.ghe.com"],
+        ["provider", "add", "github-copilot", "--github-copilot-host", "a.b.ghe.com"],
+        ["provider", "add", "deepseek", "--api-key", "sk-test", "--github-copilot-host", "octocorp.ghe.com"],
+      ]) {
+        const rejected = runCli(args, { OPENCODEX_HOME: dir });
+        expect(rejected.status).toBe(1);
+        expect(readFileSync(configPath, "utf8")).toBe(before);
+      }
+      const ok = runCli(["provider", "add", "github-copilot", "--github-copilot-host", "OctoCorp.GHE.com"], { OPENCODEX_HOME: dir });
+      expect(ok.status).toBe(0);
+      expect(readConfig(dir).providers["github-copilot"].githubCopilotHost).toBe("octocorp.ghe.com");
+    } finally {
+      removeTreeWithRetry(dir);
+    }
+  });
+
   test("provider add rejects a configured Codex account namespace without mutating config", () => {
     const { dir, configPath } = freshConfig({
       codexAccountNamespaces: { deepseek: "side-account-id" },

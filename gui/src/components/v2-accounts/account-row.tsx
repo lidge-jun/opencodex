@@ -23,16 +23,16 @@ export function AccountRow({ active = false, paused = false, dot, name, sub, chi
 }) {
   return (
     <div className={cn("card acc-row", active && "card-active is-active", paused && "is-paused", more ? "has-more" : undefined)}>
-      <div className="acc-row__head flex min-w-0 items-start gap-3">
+      <div className="acc-row__head flex min-w-0 items-start gap-3 max-sm:flex-wrap max-sm:gap-y-2">
         <span className="flex h-5 items-center"><StatusDot tone={dot} /></span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <strong className="acc-row__name min-w-0 truncate text-[14px] leading-5 font-semibold tracking-[-0.005em] text-fg">{name}</strong>
+            <strong className="acc-row__name min-w-0 truncate text-[14px] leading-5 font-semibold tracking-[-0.005em] text-fg" title={typeof name === "string" ? name : undefined}>{name}</strong>
             {chips && <span className="card-badges acc-chips flex flex-wrap items-center gap-1">{chips}</span>}
           </div>
           {sub && <div className="acc-row__sub min-w-0 truncate text-[12.5px] leading-[18px] text-fg-muted">{sub}</div>}
         </div>
-        {actions && <div className="acc-row__actions flex shrink-0 flex-wrap items-center justify-end gap-1">{actions}</div>}
+        {actions && <div className="acc-row__actions flex shrink-0 flex-wrap items-center justify-end gap-1 max-sm:basis-full max-sm:justify-start max-sm:pl-5">{actions}</div>}
       </div>
       {children}
       {more}

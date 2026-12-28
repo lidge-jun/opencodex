@@ -8,7 +8,12 @@ import { markOAuthRefreshIntentStaleOwner, readOAuthRefreshIntent } from "./stor
 export const MAX_OAUTH_TOKEN_REFRESH_WAITERS = 256;
 export const tokenRefreshWaiters = createAdmissionGate("oauth_token_refresh_waiters", MAX_OAUTH_TOKEN_REFRESH_WAITERS);
 
-export interface OAuthRefreshFlightEvidence { flightId: string; dispatched: boolean }
+export interface OAuthRefreshFlightEvidence {
+  flightId: string;
+  dispatched: boolean;
+  /** End caller waits while the same flight retains a successor for publication. */
+  refuseWait?(error: unknown): void;
+}
 
 export interface RetirableOAuthRefreshFlight extends OAuthRefreshFlightEvidence {
   settled?: boolean;

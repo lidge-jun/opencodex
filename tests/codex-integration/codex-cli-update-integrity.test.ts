@@ -36,7 +36,7 @@ describe("Codex CLI registry SHA-512 evidence", () => {
     `sha1-old ${integrity}`,
   ])("refuses malformed integrity %s before querying the tarball", async token => {
     const result = await resolveWith(token);
-    expect(result.target.kind).toBe("unresolved");
+    expect(result.target).toMatchObject({ kind: "unresolved", unverified: true });
     expect(result.queries).toBe(2);
   });
 });

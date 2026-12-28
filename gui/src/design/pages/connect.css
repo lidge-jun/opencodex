@@ -170,10 +170,10 @@
   background: currentColor;
   opacity: 0.85;
 }
-:is(.integrations-overview .integration-card, .integration-client-page .integration-client-head) .badge[data-integration-state="current"] { background: var(--ocx-success-soft); color: var(--ocx-success); }
-:is(.integrations-overview .integration-card, .integration-client-page .integration-client-head) .badge[data-integration-state="stale"] { background: var(--ocx-warning-soft); color: var(--ocx-warning); }
-:is(.integrations-overview .integration-card, .integration-client-page .integration-client-head) .badge:is([data-integration-state="conflict"], [data-integration-state="unsafe"]) { background: var(--ocx-danger-soft); color: var(--ocx-danger); }
-:is(.integrations-overview .integration-card, .integration-client-page .integration-client-head) .badge:is([data-integration-state="not-installed"], [data-integration-state="unknown"]) { background: transparent; color: var(--ocx-fg-subtle); padding-left: 0; }
+:is(.integrations-overview .integration-card, .integration-client-page .integration-client-head) .badge[data-integration-state="on"] { background: var(--ocx-success-soft); color: var(--ocx-success); }
+:is(.integrations-overview .integration-card, .integration-client-page .integration-client-head) .badge:is([data-integration-state="modified"], [data-integration-state="recovering"]) { background: var(--ocx-warning-soft); color: var(--ocx-warning); }
+:is(.integrations-overview .integration-card, .integration-client-page .integration-client-head) .badge:is([data-integration-state="conflict"], [data-integration-state="unavailable"]) { background: var(--ocx-danger-soft); color: var(--ocx-danger); }
+:is(.integrations-overview .integration-card, .integration-client-page .integration-client-head) .badge:is([data-integration-state="off"], [data-integration-state="not-installed"], [data-integration-state="unknown"]) { background: transparent; color: var(--ocx-fg-subtle); padding-left: 0; }
 
 /* ---- overview: apps not on this computer, folded ----------------------------- */
 .connect-elsewhere { margin: 16px 0 0; border-radius: 12px; }

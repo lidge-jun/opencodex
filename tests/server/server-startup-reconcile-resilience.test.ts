@@ -14,7 +14,7 @@
  * tests/providers/model-rename-migration.test.ts, not here.
  */
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getConfigPath, loadConfig, saveConfig } from "../../src/config";
@@ -22,8 +22,12 @@ import * as configStore from "../../src/config";
 import * as stateStores from "../../src/lib/state-store-registrations";
 import { OAUTH_PROVIDERS, reconcileOAuthProviders } from "../../src/oauth";
 import { runModelRenameStartupMigration } from "../../src/providers/model-rename-startup";
+import { providerConfigSeed } from "../../src/providers/derive";
+import { getProviderRegistryEntry } from "../../src/providers/registry";
 import { startServer } from "../../src/server";
 import { resolveWireProtocolOverride } from "../../src/server/adapter-resolve";
+import { migrateStartupXaiResponses } from "../../src/server/xai-responses-startup";
+import { migrateStartupZaiResponses } from "../../src/server/zai-responses-startup";
 import { CURSOR_STATIC_MODELS, cursorModelIds } from "../../src/adapters/cursor/discovery";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -139,6 +143,107 @@ test.skipIf(SKIP_LISTENER)("preset reconciliation cannot undo an in-memory Grok 
   } finally {
     mutation.mockRestore(); live.mockRestore(); warn.mockRestore();
     await server?.stop(true);
+  }
+});
+
+test.skipIf(SKIP_LISTENER)("a failed reasoning repair write keeps the proxy running with repaired values", async () => {
+  const model = "deepseek-v4-pro";
+  saveConfig({ port: 0, hostname: "127.0.0.1", defaultProvider: "deepseek", providers: { deepseek: {
+    adapter: "openai-chat", baseUrl: "https://api.deepseek.com", apiKey: "fixture",
+    modelReasoningEfforts: { [model]: ["high", "xhigh", "max"] },
+    modelReasoningEffortMap: { [model]: { low: "high", medium: "high", high: "high", xhigh: "max", max: "max" } },
+  } } });
+  const original = configStore.mutatePersistedConfig;
+  let rejected = false;
+  const mutation = spyOn(configStore, "mutatePersistedConfig").mockImplementation((mutate, ...rest) => original(fresh => {
+    const result = mutate(fresh);
+    if (!rejected && fresh.providers.deepseek?.modelReasoningEfforts?.[model]?.includes("low")) {
+      rejected = true;
+      throw new Error("injected write failure");
+    }
+    return result;
+  }, ...rest));
+  const live = spyOn(stateStores, "setLiveStateStoreConfig");
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  let server: ReturnType<typeof startServer> | undefined;
+  try {
+    server = startServer(0);
+    expect(rejected).toBe(true);
+    expect(live.mock.calls[0]![0].providers.deepseek!.modelReasoningEfforts![model]).toEqual(["low", "high", "max"]);
+    expect((await fetch(new URL("/healthz", server.url))).status).toBe(200);
+  } finally {
+    mutation.mockRestore(); live.mockRestore(); warn.mockRestore();
+    await server?.stop(true);
+  }
+});
+
+test.skipIf(SKIP_LISTENER)("the first start moves an old zai row and corrects its reasoning levels, the second changes nothing", async () => {
+  const model = "glm-5.2";
+  // v2.0.0 values. A marked model on the same row is the user's own choice and must survive the move.
+  const list = ["low", "medium", "high", "xhigh"];
+  const map = { none: "none", minimal: "none", low: "high", medium: "high", high: "high", xhigh: "max", max: "max" };
+  saveConfig({ port: 0, hostname: "127.0.0.1", defaultProvider: "zai", providers: { zai: {
+    adapter: "openai-chat", baseUrl: "https://api.z.ai/api/coding/paas/v4", apiKey: "fixture",
+    modelReasoningEfforts: { [model]: list, "glm-5.3": ["low"] },
+    modelReasoningEffortMap: { [model]: map },
+    userReasoningEffortModels: ["glm-5.3"],
+  }, "my-zai": {
+    adapter: "openai-chat", baseUrl: "https://api.z.ai/api/coding/paas/v4", apiKey: "fixture",
+    modelReasoningEfforts: { [model]: list }, modelReasoningEffortMap: { [model]: map },
+  } } });
+  const current = providerConfigSeed(getProviderRegistryEntry("zai")!);
+  const live = spyOn(stateStores, "setLiveStateStoreConfig");
+  const warnings: string[] = [];
+  const warn = spyOn(console, "warn").mockImplementation((...args) => { warnings.push(args.join(" ")); });
+  let server: ReturnType<typeof startServer> | undefined;
+  try {
+    server = startServer(0);
+    for (const zai of [live.mock.calls[0]![0].providers.zai!, loadConfig().providers.zai!]) {
+      expect(zai.baseUrl).toBe(current.baseUrl);
+      expect(zai.modelReasoningEfforts![model]).toEqual(current.modelReasoningEfforts![model]!);
+      expect(zai.modelReasoningEffortMap?.[model]).toEqual(current.modelReasoningEffortMap?.[model]);
+      expect(zai.modelReasoningEfforts!["glm-5.3"]).toEqual(["low"]);
+    }
+    expect(loadConfig().providers["my-zai"]!.modelReasoningEffortMap![model]).toEqual(map);
+    expect(warnings.filter(line => line.includes("corrected saved reasoning metadata"))).toHaveLength(1);
+    await server.stop(true);
+    server = undefined;
+    const settled = readFileSync(getConfigPath(), "utf8");
+    server = startServer(0);
+    expect(readFileSync(getConfigPath(), "utf8")).toBe(settled);
+    expect(warnings.filter(line => line.includes("corrected saved reasoning metadata"))).toHaveLength(1);
+  } finally {
+    live.mockRestore(); warn.mockRestore();
+    await server?.stop(true);
+  }
+});
+
+test.each([
+  ["zai", { adapter: "openai-chat", baseUrl: "https://api.z.ai/api/coding/paas/v4", apiKey: "fixture" }, migrateStartupZaiResponses],
+  ["xai", { adapter: "openai-chat", baseUrl: "https://api.x.ai/v1", authMode: "oauth" }, migrateStartupXaiResponses],
+] as const)("the %s startup save keeps the reasoning repair whose own save failed", (name, row, migrate) => {
+  const model = "deepseek-v4-pro";
+  saveConfig({ port: 0, hostname: "127.0.0.1", defaultProvider: "deepseek", providers: {
+    deepseek: {
+      adapter: "openai-chat", baseUrl: "https://api.deepseek.com", apiKey: "fixture",
+      modelReasoningEfforts: { [model]: ["high", "xhigh", "max"] },
+      modelReasoningEffortMap: { [model]: { low: "high", medium: "high", high: "high", xhigh: "max", max: "max" } },
+    },
+    [name]: { ...row },
+  } });
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const mutation = spyOn(configStore, "mutatePersistedConfig").mockImplementationOnce(() => { throw new Error("injected write failure"); });
+  try {
+    const repaired = runModelRenameStartupMigration(loadConfig());
+    expect(repaired.providers.deepseek!.modelReasoningEfforts![model]).toEqual(["low", "high", "max"]);
+    expect(loadConfig().providers.deepseek!.modelReasoningEfforts![model]).toEqual(["high", "xhigh", "max"]);
+    const live = migrate(repaired);
+    expect(live).not.toBe(repaired);
+    for (const config of [live, loadConfig()]) {
+      expect(config.providers.deepseek!.modelReasoningEfforts![model]).toEqual(["low", "high", "max"]);
+    }
+  } finally {
+    mutation.mockRestore(); warn.mockRestore();
   }
 });
 

@@ -18,6 +18,7 @@ import {
   type ResolveJevDecisionOptions,
 } from "./jev";
 import { isJevCostTier } from "./jev-decision-contract";
+import { DisabledProviderError } from "../features/provider-kill-switch";
 
 export class JevModelInvokeError extends Error {
   constructor(
@@ -128,7 +129,7 @@ export async function resolveJevModelDecision(
   try {
     routeOptions = jevRouteOptions(options.candidates);
     if (routeOptions.length > JEV_MODEL_MAX_OPTIONS) return failed("invalid");
-    const state = buildJevState(options.body, options.candidates);
+    const state = buildJevState(options.body, options.candidates, options);
     if (!hasJevDecisionState(state)) return failed("no_state");
     const encoder = new TextEncoder();
     const serializedBytes = (request: Pick<JevModelRequestBody, "model" | "instructions" | "input">) =>
@@ -218,6 +219,8 @@ export async function resolveJevModelDecision(
   } catch (error) {
     if (options.signal?.aborted) throw options.signal.reason;
     if (timeoutSignal.aborted || (error instanceof Error && error.name === "TimeoutError")) return failed("timeout");
+    // Falling back would send the turn to a target that nobody chose, because a switch is on.
+    if (error instanceof DisabledProviderError) throw error;
     if (!(error instanceof JevModelInvokeError)) return failed("network");
     const decision = failed(error.gate);
     const usage = jevUsage({ usage: error.usage });

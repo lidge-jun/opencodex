@@ -21,6 +21,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { resolveTrustedWindowsPowerShellExe, resolveTrustedWindowsSystemDirectory } from "../lib/windows-elevation";
+import { loadSystemPowerShellModules } from "../lib/powershell-system-modules";
 import { windowsLauncherPaths, windowsServiceScriptPath } from "./state";
 import { commandLineHasPathToken } from "./windows-command-line-token";
 import type { WindowsProcessEntry } from "./windows-guarded-manager";
@@ -118,6 +119,7 @@ export function windowsProcessSnapshotScript(timeoutMs: number): string {
     .map(path => Buffer.from(path, "utf8").toString("base64"));
   return [
     "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false);",
+    loadSystemPowerShellModules("Microsoft.PowerShell.Utility", "CimCmdlets"),
     `$ownerBudget = @{ Remaining = ${OWNER_READ_LIMIT}; Clock = [Diagnostics.Stopwatch]::StartNew();`,
     "  Until = [Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().AddMilliseconds(" + ownerCutoffMs + ") };",
     "$currentSid = $null; try { $currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch { $currentSid = $null };",

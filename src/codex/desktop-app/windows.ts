@@ -12,6 +12,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { sep, win32 } from "node:path";
+import { quotePowerShell } from "../../lib/powershell-quote.mjs";
 import { resolveTrustedWindowsPowerShellExe, resolveTrustedWindowsTaskkillExe } from "../../lib/windows-elevation";
 import { activateWindowsCodexCompatibility, assertWindowsCompatibilityContext, captureWindowsCompatibilityContext } from "../desktop-compatibility/windows-package-command";
 import { READ_WINDOWS_DESKTOP_PAYLOAD, windowsDesktopPayloadEnv } from "./windows-command-payload";
@@ -256,7 +257,7 @@ export const windowsDesktopAppAdapter: DesktopAppAdapter = {
     // and it was the relaunch that failed.
     exec(resolveTrustedWindowsPowerShellExe(), [
       "-NoProfile", "-NonInteractive", "-Command",
-      `Start-Process 'shell:AppsFolder\\${install.relaunch}'`,
+      "Start-Process " + quotePowerShell("shell:AppsFolder\\" + install.relaunch),
     ], POWERSHELL_PROBE_OPTIONS);
   },
 };

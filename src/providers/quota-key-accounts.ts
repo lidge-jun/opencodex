@@ -9,9 +9,9 @@ import { ACCOUNT_QUOTA_TTL_MS } from "./quota-wire";
 const MAX_ENTRIES = 256;
 const LAST_GOOD_MS = 30 * 60_000;
 /** `unread` marks a synthesized row: no read happened, so `ts` is not a read time. */
-type Entry = { ts: number; quota: ProviderQuota | null; unavailable?: true; unread?: true };
+type Entry = { ts: number; quota: ProviderQuota | null; inferenceQuota?: ProviderQuota; unavailable?: true; unread?: true };
 export type KeyQuotaProbeOutcome =
-  | { kind: "quota"; quota: ProviderQuota }
+  | { kind: "quota"; quota: ProviderQuota; inferenceQuota?: ProviderQuota }
   | { kind: "empty" | "terminal" | "unavailable" };
 export interface ProviderApiKeyQuota {
   keyId: string;
@@ -65,7 +65,7 @@ export function cachedApiKeyQuota(
   const now = Date.now();
   if (now - entry.ts >= ACCOUNT_QUOTA_TTL_MS) return null;
   if (now - entry.quota.updatedAt >= LAST_GOOD_MS) return null;
-  return entry.quota;
+  return entry.inferenceQuota ?? entry.quota;
 }
 
 /** Test seam: keyed on identity(), so it takes the raw key rather than an account id. */
@@ -130,18 +130,34 @@ async function readEntry(
   const running = flights.get(key);
   if (running) return running;
   const lastGood = previous?.quota && Date.now() - previous.quota.updatedAt < LAST_GOOD_MS
-    ? previous.quota : null;
-  if (flights.size >= MAX_ENTRIES) return { ts: Date.now(), quota: lastGood, unavailable: true, unread: true };
+    ? previous : null;
+  if (flights.size >= MAX_ENTRIES) {
+    return {
+      ts: Date.now(),
+      quota: lastGood?.quota ?? null,
+      ...(lastGood?.inferenceQuota ? { inferenceQuota: lastGood.inferenceQuota } : {}),
+      unavailable: true,
+      unread: true,
+    };
+  }
   const flight = (async (): Promise<Entry> => {
     let result: KeyQuotaProbeOutcome;
     try { result = await probe(); } catch { result = { kind: "unavailable" }; }
+    const retained = lastGood && Date.now() - lastGood.quota!.updatedAt < LAST_GOOD_MS ? lastGood : null;
     const entry: Entry = result.kind === "quota"
-      ? { ts: Date.now(), quota: result.quota }
+      ? {
+          ts: Date.now(),
+          quota: result.quota,
+          ...(result.inferenceQuota ? { inferenceQuota: result.inferenceQuota } : {}),
+        }
       : result.kind === "empty"
         ? { ts: Date.now(), quota: null }
         : {
             ts: Date.now(),
-            quota: result.kind !== "terminal" && lastGood && Date.now() - lastGood.updatedAt < LAST_GOOD_MS ? lastGood : null,
+            quota: result.kind !== "terminal" && retained ? retained.quota : null,
+            ...(result.kind !== "terminal" && retained?.inferenceQuota
+              ? { inferenceQuota: retained.inferenceQuota }
+              : {}),
             unavailable: true,
           };
     if (isCurrent()) remember(key, entry);

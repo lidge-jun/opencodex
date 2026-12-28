@@ -17,7 +17,7 @@ let host: HTMLElement;
 let calls: { url: string; init?: RequestInit }[];
 const originalFetch = globalThis.fetch;
 let serial = 0;
-const counts: Record<SourceClient, number> = { all: 90, codex: 30, claude_code: 20, claude_desktop: 10, grok: 3, opencode: 4, hermes: 4, aside: 5, antigravity: 2, agy: 1, t3code: 7, goat: 8, "openviking-vlm": 0, "openviking-planner": 0, vikingbot: 0, other: 6, unknown: 12 };
+const counts: Record<SourceClient, number> = { all: 90, codex: 30, orca: 9, claude_code: 20, claude_desktop: 10, grok: 3, opencode: 4, hermes: 4, aside: 5, antigravity: 2, agy: 1, t3code: 7, goat: 8, "openviking-vlm": 0, "openviking-planner": 0, vikingbot: 0, other: 6, unknown: 12 };
 function echo(url: string) {
   const query = new URL(url).searchParams;
   return { client: query.get("client"), device: query.get("device") === "key" ? { kind: "key", id: query.get("apiKeyId") } : { kind: query.get("device") } };
@@ -118,7 +118,7 @@ test("filters usage by Hermes Agent", async () => {
   expect(calls.some(call => call.url.includes("/api/usage?") && call.url.includes("client=hermes&device=all"))).toBe(true);
 });
 
-test.each([["GOAT", "goat", "goat.svg", true, "8"], ["T3 Code", "t3code", "t3code.svg", false, "7"]] as const)("filters usage by %s", async (name, client, icon, mono, count) => {
+test.each([["Orca", "orca", "orca.svg", true, "9"], ["GOAT", "goat", "goat.svg", true, "8"], ["T3 Code", "t3code", "t3code.svg", false, "7"]] as const)("filters usage by %s", async (name, client, icon, mono, count) => {
   await mount();
   await click(trigger());
   const row = radio(name);
@@ -130,12 +130,12 @@ test.each([["GOAT", "goat", "goat.svg", true, "8"], ["T3 Code", "t3code", "t3cod
   expect(calls.some(call => call.url.includes("/api/usage?") && call.url.includes(`client=${client}&device=all`))).toBe(true);
 });
 
-test("keeps existing app counts when an older proxy omits the GOAT and T3 Code facets", async () => {
+test("keeps existing app counts when an older proxy omits the Orca, GOAT and T3 Code facets", async () => {
   const defaultFetch = globalThis.fetch;
   globalThis.fetch = (async (input, init) => {
     const url = String(input);
     if (!url.includes("source-facets")) return defaultFetch(input, init);
-    const { goat: _goat, t3code: _t3code, ...apps } = counts;
+    const { orca: _orca, goat: _goat, t3code: _t3code, ...apps } = counts;
     return response({ ...facets(url), apps });
   }) as typeof fetch;
   await mount();
@@ -145,6 +145,8 @@ test("keeps existing app counts when an older proxy omits the GOAT and T3 Code f
   expect(radio("T3 Code").textContent).toContain("—");
   expect(document.body.textContent).not.toContain("Counts unavailable or incomplete");
   // That proxy refuses the label as a filter, so the option cannot be chosen there.
+  expect(radio("Orca").disabled).toBe(true);
+  expect(radio("Orca").textContent).toContain("—");
   expect(radio("GOAT").disabled).toBe(true);
   expect(radio("T3 Code").disabled).toBe(true);
   expect(radio("Grok").disabled).toBe(false);
@@ -161,6 +163,31 @@ test("keeps existing app counts when an older proxy omits the GOAT and T3 Code f
   await act(async () => vlm.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })));
   expect(document.activeElement?.textContent).toContain("Antigravity CLI (agy)");
   expect(calls.some(call => call.url.includes("client=goat") || call.url.includes("client=t3code"))).toBe(false);
+});
+
+test("holds the last valid app roster during a refresh until the proxy advertises support", async () => {
+  const defaultFetch = globalThis.fetch;
+  let finishRefresh!: () => void;
+  let scans = 0;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    if (!url.includes("source-facets")) return defaultFetch(input, init);
+    const { orca: _orca, goat: _goat, t3code: _t3code, ...apps } = counts;
+    if (++scans === 1) return response({ ...facets(url), apps });
+    return new Promise<Response>(resolve => { finishRefresh = () => resolve(response(facets(url))); });
+  }) as typeof fetch;
+  await mount();
+  await click(trigger());
+  expect(radio("Orca").disabled).toBe(true);
+  await act(async () => win.dispatchEvent(new win.Event("focus")));
+  expect(scans).toBe(2);
+  expect(radio("Grok").textContent).toContain("—");
+  for (const name of ["Orca", "GOAT", "T3 Code"]) expect(radio(name).disabled).toBe(true);
+  await click(radio("Orca"));
+  expect(calls.some(call => call.url.includes("client=orca"))).toBe(false);
+  await act(async () => finishRefresh());
+  for (const name of ["Orca", "GOAT", "T3 Code"]) expect(radio(name).disabled).toBe(false);
+  expect(radio("Orca").textContent).toContain("9");
 });
 
 test("keeps existing app counts when an older proxy omits the Hermes facet", async () => {
@@ -349,6 +376,9 @@ test("radio groups respond to arrow keys and keep independent selections", async
   const codex = radio("Codex");
   codex.focus();
   await act(async () => codex.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+  expect(document.activeElement?.textContent).toContain("Orca");
+  expect(radio("Orca").getAttribute("aria-checked")).toBe("true");
+  await act(async () => radio("Orca").dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
   expect(document.activeElement?.textContent).toContain("Claude Code");
   expect(radio("Claude Code").getAttribute("aria-checked")).toBe("true");
   expect(radio("All devices").getAttribute("aria-checked")).toBe("true");

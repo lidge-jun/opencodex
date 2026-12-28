@@ -24,7 +24,12 @@
  * Design of record: devlog/_fin/260802_client_toggle_api/011_wp1_builders.md.
  */
 
-export type ConfigFormat = "json" | "yaml" | "toml" | "json5";
+import { renderDotenv } from "./dotenv-source";
+
+export type ConfigFormat = "json" | "yaml" | "toml" | "json5" | "dotenv";
+
+/** What a client file can hold. The last one is Gemini CLI's two files as one text (gemini-cli-document.ts). */
+export type TargetFormat = ConfigFormat | "dotenv+json";
 
 /** Thrown when a document holds a value its format cannot represent. */
 export class UnserializableValueError extends Error {}
@@ -34,6 +39,7 @@ export const FORMAT_MEDIA_TYPE: Record<ConfigFormat, string> = {
   yaml: "application/yaml",
   toml: "application/toml",
   json5: "application/json5",
+  dotenv: "text/plain",
 };
 
 /**
@@ -309,7 +315,7 @@ function assertJsonNumbersRoundTrip(document: unknown, rootPath: string): void {
 }
 
 /** Every serializer returns text ending in exactly one newline. */
-export function serializeDocument(document: unknown, format: ConfigFormat): string {
+export function serializeDocument(document: unknown, format: TargetFormat): string {
   switch (format) {
     case "json": {
       assertJsonNumbersRoundTrip(document, "$");
@@ -321,5 +327,11 @@ export function serializeDocument(document: unknown, format: ConfigFormat): stri
       if (!isPlainRecord(document)) throw new Error("TOML root must be a table");
       return renderToml(document);
     }
+    case "dotenv": {
+      const text = isPlainRecord(document) ? renderDotenv(document) : null;
+      if (text === null) throw new UnserializableValueError("a variable needs quoting");
+      return text;
+    }
+    case "dotenv+json": throw new UnserializableValueError("these files are only changed in place");
   }
 }

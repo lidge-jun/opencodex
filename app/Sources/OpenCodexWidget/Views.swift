@@ -168,11 +168,14 @@ struct OpenCodexWidgetView: View {
 
     private func quotaView(_ snapshot: WidgetSnapshot) -> some View {
         Group {
-            if let quota = snapshot.quotas.compactMap({ $0.percent == nil ? nil : $0 }).min(by: { ($0.percent ?? 100) < ($1.percent ?? 100) }) {
+            if let quota = snapshot.quotas.compactMap({ $0.percent == nil ? nil : $0 }).max(by: { ($0.percent ?? 0) < ($1.percent ?? 0) }) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(quota.providerLabel).font(.caption).lineLimit(1)
-                    ProgressView(value: (quota.percent ?? 0) / 100)
-                        .tint((quota.percent ?? 0) > 80 ? .orange : .green)
+                    ProgressView(value: quota.display.fill(used: quota.percent))
+                        .tint(tint(quota.display.severity(used: quota.percent)))
+                    if quota.display == .remaining {
+                        Text(quota.display.text(used: quota.percent)).font(.caption).monospacedDigit()
+                    }
                     Text("\(quota.windowLabel) · \(resets(in: quota.resetAt))")
                         .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -183,11 +186,19 @@ struct OpenCodexWidgetView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private func tint(_ severity: QuotaDisplay.Severity) -> Color {
+        switch severity {
+        case .normal: return .green
+        case .warn: return .orange
+        case .critical: return .red
+        }
+    }
+
     private func quotaRow(_ quota: WidgetSnapshot.Quota) -> some View {
         HStack {
             Text(quota.providerLabel).lineLimit(1)
             Spacer()
-            Text("\(Format.percent(quota.percent)) · \(quota.windowLabel)")
+            Text("\(quota.display.text(used: quota.percent)) · \(quota.windowLabel)")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

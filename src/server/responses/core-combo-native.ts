@@ -85,11 +85,12 @@ function hasUnnamedInlineToolDefinition(body: Record<string, unknown>): boolean 
 import { isRequestExecutionBudget } from "../../lib/request-execution-budget";
 import { markResponseNonReplayable } from "../../lib/upstream-retry";
 import { redactSecretString } from "../../lib/redact";
-import { upstreamWireForAdapter } from "../../protocols/contract";
+import { upstreamWireForAdapter, type ProtocolReasonCode } from "../../protocols/contract";
+import { forcedMessagesToolChoiceHandling, withAutoMessagesToolChoice } from "../../protocols/forced-tool-choice";
 import { checkRepresentable, unrepresentableMessage } from "../../protocols/guard";
 import { deliveryModeForLane, requestPathForLane } from "../../protocols/path";
 import { resolveProtocolSettings } from "../../protocols/settings";
-import { addProtocolEntryReason, markAttemptProtocolPath, markProtocolBlocked } from "../../protocols/trace";
+import { addProtocolEntryReason, addProtocolReason, markAttemptProtocolPath, markProtocolBlocked } from "../../protocols/trace";
 import { markClientWire } from "../inference/client-wire";
 
 type Rec = Record<string, unknown>;
@@ -140,6 +141,8 @@ export interface NativeComboChildPlan {
   body: Rec;
   sendBudget: RequestExecutionBudget;
   comboSpeedTiers?: readonly OcxComboSpeedTier[];
+  /** Why this child's forced `tool_choice` was replaced with "auto". */
+  forcedChoiceReason?: ProtocolReasonCode;
 }
 
 export interface ComboProtocolLanes {
@@ -159,6 +162,7 @@ export interface ComboProtocolLanes {
     initialDecision: Pick<JevDecision, "effort"> | undefined,
     decisionOwnsEffort: boolean,
     comboSpeedTiers?: readonly OcxComboSpeedTier[],
+    jevQuotaPacing?: boolean,
   ): NativeComboChildPlan | undefined;
 }
 
@@ -304,7 +308,9 @@ export function createComboProtocolLanes(input: {
         400, unrepresentableMessage(features), "invalid_request_error", "unsupported_feature",
       ), inbound);
     },
-    nativeChild: (target, targetRoute, targetSendBudget, initialDecision, decisionOwnsEffort, comboSpeedTiers) => {
+    nativeChild: (target, targetRoute, targetSendBudget, initialDecision, decisionOwnsEffort, comboSpeedTiers, jevQuotaPacing) => {
+      // Pacing accelerates Codex subscription sends only, and those leave through the bridge.
+      if (jevQuotaPacing) comboSpeedTiers = [];
       // Without the request's execution budget a native child could not share its sends, so it
       // keeps the bridge rather than opening a tracker of its own.
       if (!isRequestExecutionBudget(targetSendBudget)) return undefined;
@@ -313,13 +319,18 @@ export function createComboProtocolLanes(input: {
       if (inbound === "messages" && initialDecision) return undefined;
       // releaseBody matches this copy by identity when the child fails.
       const body = envelope.freshBody();
-      const quotaPacing = prepareNativeAutoSpeed(config, body, "in-place")?.report;
+      const quotaPacing = prepareNativeAutoSpeed(config, body, "in-place", jevQuotaPacing)?.report;
       body.model = selector(target);
       if (quotaPacing) comboSpeedTiers = [];
       if (inbound === "messages") {
         const callerTier = typeof body.service_tier === "string" ? body.service_tier : undefined;
         if (comboBlocksSpeedTier(comboSpeedTiers, undefined, callerTier)) delete body.service_tier;
-        return { route, body, sendBudget: targetSendBudget, quotaPacing };
+        const forcedChoice = forcedMessagesToolChoiceHandling(body, route.modelId, config,
+          source.inbound === "messages" ? source.selector?.clientUserAgent : undefined);
+        if (forcedChoice?.action !== "auto") return { route, body, sendBudget: targetSendBudget, quotaPacing };
+        // In place, because releaseBody knows this copy by identity.
+        Object.assign(body, withAutoMessagesToolChoice(body));
+        return { route, body, sendBudget: targetSendBudget, quotaPacing, forcedChoiceReason: forcedChoice.reason };
       }
       applyDroidReasoningDefault(body, droidDefaultEffort, {
         provider: targetRoute.provider,
@@ -343,6 +354,7 @@ export function createComboProtocolLanes(input: {
         if (initialDecision.effort === null) delete body.reasoning_effort;
         else body.reasoning_effort = initialDecision.effort;
       } else applyComboEffort(body, config, comboId, target, targetRoute);
+      if (jevQuotaPacing) delete body.service_tier;
       return { route, body, sendBudget: targetSendBudget, comboSpeedTiers, quotaPacing };
     },
   };
@@ -441,6 +453,7 @@ export async function dispatchNativeComboChild(input: {
     mode: deliveryModeForLane(inbound, "native", inbound),
     requestPath: requestPathForLane(inbound, "native", inbound),
   });
+  if (plan.forcedChoiceReason) addProtocolReason({ activeAttempt: attempt }, plan.forcedChoiceReason);
   let outputSeen = false;
   const finishLog: NativeChatFinishLog = (status, message, closeReason = "non_stream") => {
     if (message) childLog.upstreamError = redactSecretString(message).slice(0, 500);

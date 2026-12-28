@@ -6,6 +6,7 @@ import type { LockHandle } from "../config-write-lock";
 import {
   REALTIME_WS_BASE_URL_KEY,
   hasInjectedOpenaiBaseUrl,
+  preserveAdvisorTableEol,
   rootTomlString,
   stripJournaledOpenaiBaseUrl,
 } from "../injected-marker";
@@ -19,6 +20,7 @@ import {
 } from "../journal";
 import { CODEX_CONFIG_PATH, CODEX_PROFILE_PATH } from "../paths";
 import { getCodexHome } from "../paths";
+import { readBoundedCodexConfig } from "./bounded-config-reader";
 import { codexHomeIsAbsent } from "../codex-home-owner";
 import { transformManagedSubagentDefaults, type WrittenSubagentDefaults } from "../subagent-defaults";
 import {
@@ -61,7 +63,9 @@ export function retainOcxProviderTableOnDisk(block: string, heldConfigWriteLock?
     const eol = dominantEol(rawContent);
     const content = applyEol(rawContent, "\n");
     const next = appendOcxProviderTableBlock(content, block);
-    if (next !== content) publishCodexConfigIfUnchanged(held, "retain", rawContent, applyEol(next, eol));
+    if (next !== content) {
+      publishCodexConfigIfUnchanged(held, "retain", rawContent, preserveAdvisorTableEol(applyEol(next, eol), rawContent));
+    }
     return block.replace(/\n+$/, "").split("\n");
   });
   if (!locked.ok) throw new ConfigWriteLockRefusal(locked);
@@ -191,6 +195,12 @@ export interface RemoveCodexConfigResult {
   retainedProviderTable?: string[];
 }
 
+const KEPT_PROFILE = {
+  removed: "",
+  not_generated: " Kept opencodex.config.toml because it holds content OpenCodex did not generate. Delete it yourself if you no longer need it.",
+  changed: " Kept opencodex.config.toml because it changed during the restore. Delete it yourself if you no longer need it.",
+};
+
 export function removeCodexConfig(
   options: RemoveCodexConfigOptions = {},
 ): RemoveCodexConfigResult {
@@ -210,6 +220,12 @@ export function removeCodexConfig(
   }
   const locked = withConfigWriteLockHeld(CODEX_CONFIG_PATH, options.heldConfigWriteLock, held => {
   beginCodexWriteSection(held);
+  // No journal says whose the profile is, so its content decides (profile-ownership.ts).
+  let profile: string | null = null;
+  let keptProfile = "";
+  const removeProfile = () => {
+    if (!options.preserveProfile && existsSync(CODEX_PROFILE_PATH)) keptProfile = KEPT_PROFILE[removeCodexProfileEntry(held, profile)];
+  };
   if (!options.preserveProfile) {
     try {
       if (lstatSync(CODEX_PROFILE_PATH).isSymbolicLink()) {
@@ -218,13 +234,17 @@ export function removeCodexConfig(
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
+    // Asked before config.toml changes, so a refusal leaves both as they are.
+    try { profile = readBoundedCodexConfig(CODEX_PROFILE_PATH); }
+    catch {
+      return { success: false, message: "Codex profile opencodex.config.toml could not be read safely, so OpenCodex cannot tell whether it generated it. Configuration and recovery evidence were preserved. Move that file away and retry." };
+    }
   }
   if (!existsSync(CODEX_CONFIG_PATH)) {
-    if (!options.preserveProfile && existsSync(CODEX_PROFILE_PATH))
-      removeCodexProfileEntry(held);
+    removeProfile();
     return {
       success: true,
-      message: `Codex config not found; no native restore was needed${options.preserveProfile ? "." : ", and the opencodex profile was removed if present."}`,
+      message: `Codex config not found; no native restore was needed${options.preserveProfile || keptProfile ? "." : ", and the opencodex profile was removed if present."}${keptProfile}`,
     };
   }
   const preimage = readFileSync(CODEX_CONFIG_PATH);
@@ -236,21 +256,20 @@ export function removeCodexConfig(
   const content = applyEol(rawContent, "\n");
   const { had, stripped, retainedBlock, finalContent } = planCodexConfigRemoval(content, historyDisposition);
   if (had || finalContent !== content) {
-    publishCodexConfigIfUnchanged(held, "remove", rawContent, applyEol(finalContent, eol));
+    publishCodexConfigIfUnchanged(held, "remove", rawContent, preserveAdvisorTableEol(applyEol(finalContent, eol), rawContent));
   }
-  if (!options.preserveProfile && existsSync(CODEX_PROFILE_PATH))
-    removeCodexProfileEntry(held);
+  removeProfile();
   const retainedNote = retainedBlock === null
     ? ""
     : " Kept [model_providers.opencodex] so conversations already tagged opencodex still open;"
       + " remove it with 'ocx restore --remove-codex-provider-table' (those conversations stop opening).";
   const removedMessage = had
-    ? `Removed opencodex routing from Codex config${options.preserveProfile ? "." : " + profile."}${retainedNote}`
-    : "opencodex not present in Codex config.";
+    ? `Removed opencodex routing from Codex config${options.preserveProfile || keptProfile ? "." : " + profile."}${retainedNote}${keptProfile}`
+    : `opencodex not present in Codex config.${keptProfile}`;
   if (stripped.managedDefaultsError) {
     const routingMessage = had
       ? removedMessage
-      : "No opencodex routing was present in Codex config.";
+      : `No opencodex routing was present in Codex config.${keptProfile}`;
     return {
       success: false,
       message:
@@ -330,7 +349,7 @@ export function previewRemovedCodexConfig(
   const plan = planCodexConfigRemoval(content, historyDisposition);
   const published = plan.had || plan.finalContent !== content;
   return {
-    content: published ? applyEol(plan.finalContent, eol) : rawContent,
+    content: published ? preserveAdvisorTableEol(applyEol(plan.finalContent, eol), rawContent) : rawContent,
     managedDefaultsError: plan.stripped.managedDefaultsError,
   };
 }

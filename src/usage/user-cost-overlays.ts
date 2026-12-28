@@ -20,6 +20,7 @@
  */
 import type { OcxConfig, OcxProviderConfig, ProviderCostOverlay, PromptLengthPricing } from "../types";
 import type { ExpectedPriceOverlay } from "./expected-prices";
+import type { ProviderPriceReference } from "./provider-pricing";
 import { validCost4 } from "./user-cost-validation";
 import { isValidCreditPriceBound as isValidCreditPriceUsd } from "./credit-billing";
 export { COST4_RATE_KEYS, isValidCost4Rate, validCost4, isValidPromptLengthPricing } from "./user-cost-validation";
@@ -33,6 +34,7 @@ import { providerPricingVersion } from "./provider-pricing";
 const EMPTY: readonly ExpectedPriceOverlay[] = [];
 
 let active: readonly ExpectedPriceOverlay[] = EMPTY;
+let activePriceReferences: ReadonlyMap<string, ReadonlyMap<string, ProviderPriceReference>> = new Map();
 let activeSignature = "";
 let activeConfigured = new Set<string>();
 let activeAccountProviders = codexAccountProviders([]);
@@ -140,10 +142,14 @@ export function registerPreservedProviderOwner(config: OcxConfig): void {
  * disappeared from disk are no longer considered owned, and newly present
  * providers are adopted only when this live config actually has the row.
  */
-export function refreshPreservedProviderOwner(config: OcxConfig, disk: OcxConfig): void {
+export function refreshPreservedProviderOwner(config: OcxConfig, disk: OcxConfig, options?: { adoptedSnapshot?: boolean }): void {
   const state = (config as PreservationTaggedConfig)[PRESERVATION_OWNER_STATE];
   if (!state || !preservationOwnerStates.has(state)) return;
   const diskNames = providerNames(disk);
+  if (options?.adoptedSnapshot) {
+    state.ownedProviders = new Set([...providerNames(config)].filter(name => diskNames.has(name)));
+    return;
+  }
   for (const name of [...state.ownedProviders]) {
     if (!diskNames.has(name)) state.ownedProviders.delete(name);
   }
@@ -165,6 +171,11 @@ export function unregisterPreservedProviderOwner(config: OcxConfig): void {
   }
 }
 
+/** Return the live configs participating in provider preservation. */
+export function preservedProviderOwnerConfigs(): OcxConfig[] {
+  return [...preservationOwnerStates].map(state => state.config);
+}
+
 /**
  * Remember provider rows that exist on disk but are intentionally absent from
  * the live routing config (added by an external editor after the proxy booted).
@@ -175,6 +186,16 @@ export function setPreservedDiskOnlyProviders(
   providers: Record<string, OcxProviderConfig> | null,
 ): void {
   preservedDiskOnlyProviders = providers;
+}
+
+/** Rebuild disk-only preservation from an authoritative snapshot after live recovery. */
+export function refreshPreservedDiskOnlyProviders(config: OcxConfig, disk: OcxConfig): void {
+  const liveConfigs = [config, ...[...preservationOwnerStates]
+    .map(state => state.config)
+    .filter(owner => owner !== config)];
+  const preserved = Object.fromEntries(Object.entries(disk.providers ?? {})
+    .filter(([name]) => liveConfigs.some(live => !Object.hasOwn(live.providers ?? {}, name))));
+  preservedDiskOnlyProviders = Object.keys(preserved).length > 0 ? preserved : null;
 }
 
 /**
@@ -286,12 +307,26 @@ export function refreshUserCostOverlays(config: OcxConfig): void {
   commitPersistedProviderDeletions(config);
 
   const rows: ExpectedPriceOverlay[] = [];
+  const priceRefs = new Map<string, Map<string, ProviderPriceReference>>();
   const creditPrices = new Map<string, number>();
   const providers = config.providers;
   if (providers) {
     for (const [providerName, provider] of Object.entries(providers)) {
       const creditPrice = provider?.creditPriceUsd;
       if (isValidCreditPriceUsd(creditPrice)) creditPrices.set(providerName, creditPrice);
+      const refs = provider?.modelPriceReferences;
+      if (refs && typeof refs === "object" && !Array.isArray(refs)) {
+        const providerMap = new Map<string, ProviderPriceReference>();
+        for (const [modelId, rawRef] of Object.entries(refs)) {
+          if (!modelId.trim() || !rawRef || typeof rawRef !== "object" || Array.isArray(rawRef)) continue;
+          const refRecord = rawRef as unknown as Record<string, unknown>;
+          if (typeof refRecord.provider !== "string" || !refRecord.provider.trim()
+            || typeof refRecord.modelId !== "string" || !refRecord.modelId.trim()) continue;
+          if (Object.keys(refRecord).some(key => key !== "provider" && key !== "modelId")) continue;
+          providerMap.set(modelId, { provider: refRecord.provider.trim(), modelId: refRecord.modelId.trim() });
+        }
+        if (providerMap.size > 0) priceRefs.set(providerName, providerMap);
+      }
       const costs = provider?.modelCosts;
       if (!costs || typeof costs !== "object" || Array.isArray(costs)) continue;
       for (const [modelId, cost4] of Object.entries(costs)) {
@@ -351,10 +386,17 @@ export function refreshUserCostOverlays(config: OcxConfig): void {
   const multiplierEntries = [...multipliers].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   const subscriptionNames = [...subscriptions].sort();
   const creditEntries = [...creditPrices].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-  const signature = `${JSON.stringify(configuredNames)}\u0000${JSON.stringify(rows)}\u0000${JSON.stringify(accountEntries)}\u0000${JSON.stringify(multiplierEntries)}\u0000${JSON.stringify(subscriptionNames)}\u0000${JSON.stringify(creditEntries)}`;
+  const priceRefEntries = [...priceRefs]
+    .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    .map(([providerName, models]) => [
+      providerName,
+      [...models].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
+    ] as const);
+  const signature = `${JSON.stringify(configuredNames)}\u0000${JSON.stringify(rows)}\u0000${JSON.stringify(priceRefEntries)}\u0000${JSON.stringify(accountEntries)}\u0000${JSON.stringify(multiplierEntries)}\u0000${JSON.stringify(subscriptionNames)}\u0000${JSON.stringify(creditEntries)}`;
   if (signature === activeSignature) return;
   activeSignature = signature;
   active = rows;
+  activePriceReferences = priceRefs;
   creditPriceByProvider = new Map(creditEntries);
   activeConfigured = new Set(configuredNames);
   activeAccountProviders = accountProviders;
@@ -373,6 +415,19 @@ export function activeUserCostOverlays(): readonly ExpectedPriceOverlay[] {
   return active;
 }
 
+/** Active user-configured per-model price references (`providers.<name>.modelPriceReferences`). */
+export function activeUserPriceReferences(): ReadonlyMap<string, ReadonlyMap<string, ProviderPriceReference>> {
+  return activePriceReferences;
+}
+
+export function findUserPriceReference(
+  provider: string,
+  modelId: string,
+  references: ReadonlyMap<string, ReadonlyMap<string, ProviderPriceReference>> = activePriceReferences,
+): ProviderPriceReference | undefined {
+  return references.get(provider)?.get(modelId);
+}
+
 /**
  * Monotonic version bumped on pricing-identity changes (overlay rows, provider set, multipliers,
  * subscription set, provider pricing registrations, and the online price catalog). The estimator
@@ -380,6 +435,14 @@ export function activeUserCostOverlays(): readonly ExpectedPriceOverlay[] {
  */
 export function userCostOverlayVersion(): number {
   return version + priceCatalogVersion() + providerPricingVersion();
+}
+
+/**
+ * Everything the last refresh was built from, to compare across processes. It holds raw provider and
+ * model names, so only a digest of it may leave the process.
+ */
+export function userCostOverlaySignature(): string {
+  return activeSignature;
 }
 
 /** Per-provider `priceMultiplier` from the last refresh, keyed by configured provider name. */

@@ -31,13 +31,14 @@ import { isCodexAccountPaused } from "./account-pause";
 import { getEffectiveCodexAutoSwitchThreshold } from "./account-auto-switch";
 import { slugEquals } from "../providers/slug-codec";
 import { isThreadSpawnRequest } from "../server/effort-policy";
-import { PROVIDER_REGISTRY } from "../providers/registry";
+import { providerCapabilityRefusal } from "../server/provider-capability-refusal";
+import { PROVIDER_REGISTRY, ProviderCapabilityError, unavailableProviders } from "../providers/registry";
 import {
   CODEX_FORWARD_BASE_URL,
   OPENAI_CODEX_PROVIDER_ID,
   isCanonicalOpenAiForwardProvider,
 } from "../providers/openai-tiers";
-import { routeModel, type RouteResult } from "../router";
+import { previewRouteModel, routeModel, type RouteResult } from "../router";
 import { guardFallbackHop, type FallbackAdmission } from "../routing/fallback-policy";
 import { sweepExpiredOnWrite } from "../lib/state-store-sweeper";
 import { codexAccountNamespaceForModel } from "./account-namespace-match";
@@ -373,10 +374,19 @@ export function selectAvailableSubagentModel(
   modelEligibleAccountIdsForModel?: SubagentModelEligibleAccountIds,
   resolvedChain?: readonly string[],
   restrictedRouteEligible?: SubagentFallbackRouteEligibility,
-): { model: string; rewritten: boolean; skipped: string[] } {
+): { model: string; rewritten: boolean; skipped: string[]; unsupported?: ProviderCapabilityError } {
   const chain = resolvedChain ?? normalizedChain(primary, config, extraFallback, trailingFallback);
   const skipped: string[] = [];
   for (const candidate of chain) {
+    // Only inspect candidates we actually reach. A capability refusal is
+    // terminal even when an earlier candidate was skipped for quota.
+    if (unavailableProviders.size) {
+      try { previewRouteModel(config, candidate); }
+      catch (error) {
+        if (error instanceof ProviderCapabilityError) return { model: primary, rewritten: false, skipped, unsupported: error };
+        // Ordinary unavailable candidates retain quota and health fallback.
+      }
+    }
     if (nativeFallbackOnly) {
       const route = tryRouteFallbackModel(config, candidate);
       if (
@@ -653,6 +663,7 @@ export function applySubagentModelFallback(
     fallbackChain,
     restrictedRouteEligible,
   );
+  if (selection.unsupported) return { refusal: providerCapabilityRefusal(selection.unsupported) };
   if (!selection.rewritten) return selection.skipped.length > 0
     ? { from: parsed.modelId, to: parsed.modelId, skipped: selection.skipped }
     : null;

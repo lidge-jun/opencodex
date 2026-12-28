@@ -1,25 +1,65 @@
 /* omo (Codex / LazyCodex) role models, below the Pi-based omo controls on the omo tab. Existing tokens only. */
 /* The rule keeps the LazyCodex section from reading as part of the Pi-based omo block above it. */
-.lazycodex-role-models { margin: 28px 0 14px; padding-top: 20px; border-top: 1px solid var(--border-soft, var(--border)); }
+/* The section is a size container: its own width picks the layout, since the sidebar and the page column both change it. */
+.lazycodex-role-models { margin: 28px 0 14px; padding-top: var(--space-5); border-top: 1px solid var(--border-soft, var(--border)); container: lazycodex-roles / inline-size; }
+.lazycodex-role-models .integration-meta { color: var(--muted); }
+
+/* Fixed columns, so a long role name or model id wraps or truncates inside its own cell. */
+/* min-width overrides the shared 460px phone floor of .tbl, which pushed the picker off-screen. */
+.lazycodex-role-models .tbl { min-width: 0; table-layout: fixed; }
 .lazycodex-role-models .tbl td { vertical-align: middle; }
-/* Model, effort and Save share one cell so a phone wraps them instead of scrolling the table. */
-.lazycodex-role-models-edit { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-/* Overrides the shared 460px .tbl floor, which pushed the picker off-screen; the picker shows the pin. */
-@media (max-width: 760px) {
-  .lazycodex-role-models .tbl { min-width: 0; }
-  .lazycodex-role-models .tbl :is(th, td):nth-child(2) { display: none; }
-}
-.lazycodex-auto-assign { margin: 8px 0 12px; }
-.lazycodex-auto-assign-bar { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
+.lazycodex-role-models .tbl :is(th, td):first-child { width: 20%; }
+.lazycodex-role-models .tbl :is(th, td):nth-child(2) { width: 28%; }
+.lazycodex-role-models .tbl td:not(:last-child) { overflow-wrap: anywhere; }
+
+/* Model, effort and Save sit on one grid, so the three line up from row to row. */
+.lazycodex-role-models-edit { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) auto; align-items: center; gap: var(--space-2); }
+.lazycodex-role-models-edit > .custom-select { min-width: 0; }
+.lazycodex-role-models-edit .select-trigger { width: 100%; justify-content: space-between; }
+.lazycodex-role-models-edit .select-trigger > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Wide enough for Save and Saving, so the pickers do not move while a save runs. */
+.lazycodex-role-models-edit > .btn { min-width: 6rem; justify-content: center; }
+
+.lazycodex-auto-assign { margin: var(--space-2) 0 var(--space-4); }
+.lazycodex-auto-assign-bar { display: flex; align-items: center; gap: var(--space-2) var(--space-3); flex-wrap: wrap; }
 .lazycodex-auto-assign-bar > .page-sub { flex: 1 1 260px; margin: 0; }
-.lazycodex-auto-assign-bar h5 { margin: 0; }
-.lazycodex-auto-assign-actions { display: flex; gap: 8px; margin-left: auto; }
-.lazycodex-auto-assign-panel { margin-top: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
-.lazycodex-auto-assign-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; }
-.lazycodex-auto-assign-list > li { padding-top: 10px; border-top: 1px solid var(--border); min-width: 0; }
-.lazycodex-auto-assign-list p { margin: 4px 0 0; overflow-wrap: anywhere; }
-.lazycodex-auto-assign-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.lazycodex-auto-assign-change { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; margin-top: 4px; }
-.lazycodex-auto-assign-change code { overflow-wrap: anywhere; }
-.lazycodex-auto-assign-change > :is(button, .lazycodex-auto-assign-done) { margin-left: auto; }
-.lazycodex-auto-assign-done { color: var(--green); font-weight: 600; }
+.lazycodex-auto-assign-panel { margin-top: var(--space-3); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.lazycodex-auto-assign-panel > .notice { margin: var(--space-3) 0 0; }
+.lazycodex-auto-assign-title { flex: 1 1 200px; min-width: 0; display: grid; gap: var(--space-0-5); }
+.lazycodex-auto-assign-title h5 { margin: 0; font-size: var(--text-body); font-weight: var(--weight-semibold); }
+.lazycodex-auto-assign-title .integration-meta { font-size: var(--text-label); overflow-wrap: anywhere; }
+.lazycodex-auto-assign-actions { display: flex; gap: var(--space-2); margin-left: auto; }
+
+.lazycodex-auto-assign-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; }
+/* The proposal reads on the left; Apply or its outcome keeps one column on the right. */
+.lazycodex-auto-assign-list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--space-2) var(--space-4); padding: var(--space-3) 0; border-top: 1px solid var(--border-soft, var(--border)); }
+.lazycodex-auto-assign-list > li:last-child { padding-bottom: 0; }
+.lazycodex-auto-assign-body { min-width: 0; display: grid; gap: var(--space-1-5); }
+.lazycodex-auto-assign-body p { margin: 0; max-width: var(--prose-measure); font-size: var(--text-control); line-height: var(--leading-body); overflow-wrap: anywhere; }
+.lazycodex-auto-assign-body p.integration-meta { font-size: var(--text-label); }
+.lazycodex-auto-assign-head { display: flex; align-items: center; gap: var(--space-1-5) var(--space-2); flex-wrap: wrap; }
+.lazycodex-auto-assign-head > code { font-weight: var(--weight-semibold); color: var(--text); overflow-wrap: anywhere; }
+/* Inline flow, so a long model id wraps mid-line and the arrow stays beside it. */
+.lazycodex-auto-assign-change { font-size: var(--text-control); line-height: var(--leading-body); overflow-wrap: anywhere; }
+.lazycodex-auto-assign-change > [aria-hidden] { margin-inline: var(--space-2); color: var(--faint); }
+.lazycodex-auto-assign-action > .btn { min-width: 5rem; justify-content: center; }
+
+/* Too narrow for three columns: the pickers show the pin, so Current gives its width to them. */
+@container lazycodex-roles (max-width: 720px) {
+  .lazycodex-role-models .tbl :is(th, td):first-child { width: 32%; }
+  .lazycodex-role-models .tbl :is(th, td):nth-child(2) { display: none; }
+  .lazycodex-role-models-edit { grid-template-columns: minmax(0, 1fr) auto; }
+  .lazycodex-role-models-edit > .custom-select:first-child { grid-column: 1 / -1; }
+}
+/* Phone width: every control takes its own full-width line. */
+@container lazycodex-roles (max-width: 440px) {
+  .lazycodex-role-models .tbl-wrap { padding: var(--space-2); }
+  .lazycodex-role-models .tbl :is(th, td) { padding-inline: var(--space-2); }
+  .lazycodex-role-models-edit { grid-template-columns: minmax(0, 1fr); }
+  .lazycodex-role-models-edit > .btn { width: 100%; }
+  .lazycodex-auto-assign-bar > .btn { width: 100%; justify-content: center; }
+  .lazycodex-auto-assign-actions { width: 100%; margin-left: 0; }
+  .lazycodex-auto-assign-actions > .btn { flex: 1 1 0; justify-content: center; }
+  .lazycodex-auto-assign-list > li { grid-template-columns: minmax(0, 1fr); }
+  .lazycodex-auto-assign-action > .btn { width: 100%; }
+}

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { OcxConfig } from "../../src/types";
 import { getDefaultConfig } from "../../src/config/proxy-env";
 import { loadConfig } from "../../src/config";
+import { ConfigWritePublishedError } from "../../src/config/persist-unlocked";
 import { configSchema } from "../../src/config/schema/config-schema";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import { clearAccountQuota, updateAccountQuota } from "../../src/codex/auth-api";
@@ -41,7 +42,7 @@ function config(strategy: OcxConfig["accountPoolStrategy"] = "quota"): OcxConfig
   };
   for (const id of ["copy", "other"]) saveCodexAccountCredential(id, {
     accessToken: `synthetic-${id}`, refreshToken: `synthetic-refresh-${id}`,
-    expiresAt: Date.now() + 300_000, chatgptAccountId: id === "copy" ? "workspace-a" : "workspace-b",
+    expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: id === "copy" ? "workspace-a" : "workspace-b",
   });
   mainLogin();
   initializeMainAccountPolicyBinding(authPath);
@@ -117,7 +118,7 @@ test("unrelated pin and binding remain intact during explicit application", asyn
 test("same workspace different member and same member different workspace are independent", () => {
   const c = config();
   c.codexAccounts![1]!.email = "another@example.test";
-  saveCodexAccountCredential("other", { accessToken: "synthetic", refreshToken: "synthetic-r", expiresAt: Date.now() + 300_000, chatgptAccountId: "workspace-a" });
+  saveCodexAccountCredential("other", { accessToken: "synthetic", refreshToken: "synthetic-r", expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "workspace-a" });
   expect([...signedInCodexAccountIds(c)]).toEqual(["__main__", "copy"]);
   mainLogin("member@example.test", "workspace-b"); reconcileMainCodexAccountRuntimeState();
   expect([...signedInCodexAccountIds(c)]).toEqual(["__main__"]);
@@ -127,7 +128,7 @@ test("owned login replacement and pool credential replacement update protected e
   expect((await (await api(c)).json()).affectedAccountIds).toEqual(["__main__", "copy"]);
   mainLogin("other@example.test", "workspace-b"); reconcileMainCodexAccountRuntimeState();
   expect([...signedInCodexAccountIds(c)]).toEqual(["__main__", "other"]);
-  saveCodexAccountCredential("other", { accessToken: "replacement", refreshToken: "replacement-r", expiresAt: Date.now() + 300_000, chatgptAccountId: "workspace-c" });
+  saveCodexAccountCredential("other", { accessToken: "replacement", refreshToken: "replacement-r", expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "workspace-c" });
   expect([...signedInCodexAccountIds(c)]).toEqual(["__main__"]);
 });
 test("drain selection protects duplicates using memory without reading native credentials", async () => {
@@ -216,6 +217,15 @@ test("failed persistence keeps the previous policy, manual pin and live binding"
     expect(c.codexPreserveSignedInAccount).toBe(false); expect(c.activeCodexAccountPinned).toBe("copy");
     expect(resolveCodexAccountForThread("save-failure", c)).toBe("copy");
   } finally { save.mockRestore(); }
+});
+
+test("a published save whose bookkeeping failed releases the live binding like any other", async () => {
+  const c = config(); c.codexPreserveSignedInAccount = false; setCodexAccountPin(c, "copy");
+  expect(resolveCodexAccountForThread("published", c)).toBe("copy");
+  const save = spyOn(runtimeConfig, "saveRuntimeConfig").mockImplementation(() => { throw new ConfigWritePublishedError(new Error("bookkeeping")); });
+  try { await expect(api(c, { enabled: true, applyToBound: true })).rejects.toBeInstanceOf(ConfigWritePublishedError); } finally { save.mockRestore(); }
+  expect([c.codexPreserveSignedInAccount, c.activeCodexAccountPinned]).toEqual([true, undefined]);
+  expect(resolveCodexAccountForThread("published", c)).toBe("other");
 });
 
 test("conflicting token claims cannot retract an existing owned identity observation", () => {

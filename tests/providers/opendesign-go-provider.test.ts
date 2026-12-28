@@ -38,6 +38,15 @@ describe("OpenDesign Router provider", () => {
     expect(KEY_LOGIN_PROVIDERS["opendesign-go"]?.baseUrl).toBe(baseUrl);
   });
 
+  test("shows dated plan credits with a link to the current prices", () => {
+    const note = deriveProviderPresets().find(row => row.id === "opendesign-go")?.note ?? "";
+    for (const plan of ["Go up to $220", "Go Plus $310", "Go Pro $780", "Go Max $1,410"]) {
+      expect(note).toContain(plan);
+    }
+    expect(note).toMatch(/checked \d{4}-\d{2}-\d{2}/);
+    expect(note).toContain("https://open-design.ai/pricing/");
+  });
+
   test("keeps upstream model ids intact and preserves older custom destinations", () => {
     const route = routeModel(config(), "opendesign-go/deepseek-v4.1-flash");
     expect(route.modelId).toBe("deepseek-v4.1-flash");

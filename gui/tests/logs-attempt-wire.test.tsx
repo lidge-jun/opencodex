@@ -127,6 +127,8 @@ test("an attempt's caption names WSS reuse, frame and first event, or HTTPS/SSE 
   expect(attemptWireSummary({ transport: "https", requestBytes: 10, bodyEncoding: "identity" }, t, "en"))
     .toBe('HTTPS/SSE · <logs.detail.wire.bodyBytes>{"size":"10 B"}');
   // Values the page cannot vouch for read as unmeasured, and an unknown reason or coding is not printed.
+  expect(attemptWireSummary({ transport: "https", wsFallback: "recent-disconnects" }, t, "en"))
+    .toBe('HTTPS/SSE · <logs.detail.wire.fallback>{"reason":"<logs.detail.wire.fallback.recent-disconnects>"}');
   expect(attemptWireSummary({ transport: "https", wsFallback: "upstream said things", requestBytes: -1, bodyEncoding: "<b>", responseHeadersMs: 1.5 }, t, "en"))
     .toBe("HTTPS/SSE");
   expect(attemptWireSummary(undefined, t, "en")).toBeNull();

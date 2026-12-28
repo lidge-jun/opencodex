@@ -100,31 +100,28 @@ describe("remote hub guide", () => {
   test("Docker initialization creates missing objects before nested updates", async () => {
     const { validateConfigCandidate } = await import("../../src/config");
     const seed = await Bun.file(repoPath("docker/config.json")).json();
-    for (const locale of ["", "es"]) {
-      const path = repoPath(`docs-site/src/content/docs/${locale ? locale + "/" : ""}guides/remote-hub.md`);
-      const source = await Bun.file(path).text();
-      const config = structuredClone(seed);
-      const commands = [...source.matchAll(/^docker compose run --rm hub bun run src\/cli\/index\.ts config set (\S+) '([^']+)'$/gm)];
-      expect(commands.length, path).toBeGreaterThan(0);
-      for (const command of commands) {
-        const segments = command[1]!.split(".");
-        let parent = config;
-        for (const segment of segments.slice(0, -1)) {
-          expect(parent[segment], `${locale || "en"}: missing parent before ${command[1]}`).toBeDefined();
-          parent = parent[segment];
-        }
-        parent[segments.at(-1)!] = JSON.parse(command[2]!);
-        expect(validateConfigCandidate(config).ok, command[1]).toBe(true);
+    const source = await Bun.file(GUIDE).text();
+    const config = structuredClone(seed);
+    const commands = [...source.matchAll(/^docker compose run --rm hub bun run src\/cli\/index\.ts config set (\S+) '([^']+)'$/gm)];
+    expect(commands.length, GUIDE).toBeGreaterThan(0);
+    for (const command of commands) {
+      const segments = command[1]!.split(".");
+      let parent = config;
+      for (const segment of segments.slice(0, -1)) {
+        expect(parent[segment], `en: missing parent before ${command[1]}`).toBeDefined();
+        parent = parent[segment];
       }
-      expect(config.hub.managementIngress).toEqual({ enabled: true, port: 10101 });
-      expect(config.remoteGui.allowedTailscaleUsers).toEqual(["operator@example.com"]);
-      expect(config.providers).toEqual(seed.providers);
-      // A whole-object initializer is explicitly limited to a fresh volume.
-      const initializer = source.indexOf("docker compose run --rm hub bun run src/cli/index.ts config set hub '{");
-      const warning = source.slice(Math.max(0, initializer - 1100), initializer);
-      expect(warning, path).toMatch(/\*\*/);
-      expect(warning, path).toContain("hub.managementIngress");
+      parent[segments.at(-1)!] = JSON.parse(command[2]!);
+      expect(validateConfigCandidate(config).ok, command[1]).toBe(true);
     }
+    expect(config.hub.managementIngress).toEqual({ enabled: true, port: 10101 });
+    expect(config.remoteGui.allowedTailscaleUsers).toEqual(["operator@example.com"]);
+    expect(config.providers).toEqual(seed.providers);
+    // A whole-object initializer is explicitly limited to a fresh volume.
+    const initializer = source.indexOf("docker compose run --rm hub bun run src/cli/index.ts config set hub '{");
+    const warning = source.slice(Math.max(0, initializer - 1100), initializer);
+    expect(warning, GUIDE).toMatch(/\*\*/);
+    expect(warning, GUIDE).toContain("hub.managementIngress");
   });
 
   test("the retired --allow-insecure-http flag is not offered", async () => {

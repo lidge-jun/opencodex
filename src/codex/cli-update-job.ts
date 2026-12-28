@@ -9,7 +9,9 @@ import { CODEX_CLI_JOB_REASONS as SAFE_REASONS, CODEX_CLI_JOB_CLEANUP_ERRORS,
   CODEX_CLI_JOB_STORE_DIR, CODEX_CLI_JOB_STORE_FILE, CODEX_CLI_JOB_STORE_LOCK, CODEX_CLI_JOB_STORE_MAX_BYTES,
   CodexCliJobStoreBusyError, normalizeCodexCliJobResult, runCodexCliUpdateJobWork } from "./cli-update-job-execution";
 
-const MAX_JOBS = 64;
+const MAX_JOBS = 64, KEPT_JOBS = 32;
+/** A repeated request gets its old job back for at least this long. */
+const JOB_KEPT_MS = 24 * 60 * 60 * 1000;
 type JobStatus = "queued" | "running" | "applied" | "not_applied" | "refused" | "ambiguous";
 
 interface StoredJob {
@@ -322,22 +324,61 @@ export async function admitCodexCliUpdateJob(input: { requestId: string; planId:
     || !/^[0-9a-f]{32}$/.test(input.planId)) throw new Error("invalid_request");
   const requestKey = digest(input.requestId);
   const payloadHash = digest(JSON.stringify({ planId: input.planId }));
-  return withLedgerLock(input.configDir, true, async io => {
+  const admit = (mayRemove: boolean) => withLedgerLock(input.configDir, true, async io => {
     const store = await io.readStore();
     const existing = store.jobs.find(job => job.requestKey === requestKey);
     if (existing) {
       if (existing.payloadHash !== payloadHash) throw new Error("idempotency_conflict");
-      return { kind: "duplicate", job: dto(existing), generation: existing.generation };
+      return { kind: "duplicate" as const, job: dto(existing), generation: existing.generation };
     }
-    if (store.jobs.length >= MAX_JOBS) throw new Error("store_full");
+    if (store.jobs.length >= MAX_JOBS) {
+      const removable = new Set(removableJobs(store.jobs).slice(0, store.jobs.length - KEPT_JOBS));
+      if (removable.size === 0) throw new Error("store_full");
+      if (!mayRemove) return null;
+      // Written together with the new job, so a crash leaves the old list or the new one.
+      store.jobs = store.jobs.filter(job => !removable.has(job));
+    }
     const stamp = now();
     const record: StoredJob = { id: randomUUID(), requestKey, payloadHash, generation: randomUUID(), revision: 0,
       status: "queued", createdAt: stamp, updatedAt: stamp, planId: input.planId, outcome: null,
       reason: null, cleanupErrors: [], leaseRetained: false };
     store.jobs.push(record); await io.writeStore(store);
     live.set(record.id, record.generation);
-    return { kind: "accepted", job: dto(record), generation: record.generation };
+    return { kind: "accepted" as const, job: dto(record), generation: record.generation };
   });
+  const admitted = await admit(false);
+  if (admitted) return admitted;
+  // A job does not name its recovery record, so one open record keeps all jobs. This is asked without the lock: a job
+  // that may go ended a day ago and cannot open a record any more. Another update can still open one before the second
+  // attempt. It keeps its own job, and only such old jobs go.
+  const { codexCliUpdateRecoveryBlocksAdmissionAsync } = await import("./cli-update-recovery");
+  if (await codexCliUpdateRecoveryBlocksAdmissionAsync(input.configDir)) throw new Error("store_full");
+  return (await admit(true))!;
+}
+
+/** Milliseconds since the proven end of a job. Null for every job that is unclear or has no usable time. */
+function endedFor(job: StoredJob): number | null {
+  const proven = !live.has(job.id) && (job.status === "applied" || job.status === "not_applied" || job.status === "refused")
+    && job.outcome === job.status && !job.leaseRetained && job.cleanupErrors.length === 0;
+  const age = Date.now() - Date.parse(job.updatedAt);
+  return proven && age >= 0 ? age : null;
+}
+/** Jobs that ended more than a day ago, the oldest first. */
+function removableJobs(jobs: readonly StoredJob[]): StoredJob[] {
+  return jobs.filter(job => (endedFor(job) ?? 0) > JOB_KEPT_MS).sort((a, b) => endedFor(b)! - endedFor(a)!);
+}
+
+/**
+ * For ocx doctor: what a full list consists of. Null while there is room, or when the next update makes room.
+ * With blocked the next update cannot make room yet. Then waiting says that it can once nothing blocks it any more.
+ */
+export async function readFullCodexCliUpdateJobList(configDir?: string, blocked = false):
+  Promise<{ finished: number; unclear: number; freeAt: string | null; waiting: boolean } | null> {
+  const { jobs } = await readLedgerStore(configDir), waiting = removableJobs(jobs).length > 0;
+  if (jobs.length < MAX_JOBS || (waiting && !blocked)) return null;
+  const ages = jobs.map(endedFor).filter((age): age is number => age !== null);
+  return { finished: ages.length, unclear: jobs.length - ages.length, waiting,
+    freeAt: ages.length ? new Date(Date.now() - Math.max(...ages) + JOB_KEPT_MS).toISOString() : null };
 }
 
 /** Updates are generation/revision fenced so an old worker cannot replace a newer state. */

@@ -115,6 +115,27 @@ describe("the Child-local opt-out (D4)", () => {
   });
 });
 
+describe("the link-ws kill switch", () => {
+  test("an open socket keeps working, the next connection gets 426 without network I/O, and turning it on again restores the WebSocket", async () => {
+    const { port, home, status, homeConnections } = await setup();
+    const codex = await CodexSocket.open(port);
+    writeFileSync(join(root, "feature-safety.json"), JSON.stringify({ version: 1, disabled: ["link-ws"] }));
+    codex.ws.send("still open");
+    await home.sockets.at(-1)!.until(frame => frame.type === "text");
+    home.sockets.at(-1)!.sendText("answer");
+    await codex.next(1);
+    const before = homeConnections();
+    const { socket, answer } = rawUpgrade(port);
+    expect((await answer).status).toBe(426);
+    socket.destroy();
+    expect(homeConnections()).toBe(before);
+    expect((await status("?transport=1")).websocket).toMatchObject({ open: 1, fallbacks: { local_optout: 1 } });
+    writeFileSync(join(root, "feature-safety.json"), JSON.stringify({ version: 1, disabled: [] }));
+    await CodexSocket.open(port);
+    expect(homeConnections()).toBe(before + 1);
+  });
+});
+
 describe("the counters and the 503 sequence", () => {
   test("each 503 while the tunnel reconnects counts as tunnel_connecting_timeout", async () => {
     const { port, status } = await setup({}, { connected: () => ({ kind: "unavailable" }), pending: () => true, waitForConnected: async () => false });

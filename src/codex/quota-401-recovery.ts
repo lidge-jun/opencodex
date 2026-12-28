@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { isCodexAccountGenerationLive, type CodexRefreshProvenance } from "./account-store";
+import { isCodexAccountGenerationLive, isForcedCodexRefreshRunning, type CodexRefreshProvenance } from "./account-store";
 import { QUOTA_RECOVERY_LEASE_MS } from "./quota-recovery-timing";
 
 /**
@@ -25,17 +25,33 @@ import { QUOTA_RECOVERY_LEASE_MS } from "./quota-recovery-timing";
  * the property this module exists to hold. But a caller can be cancelled or die between
  * claim and settle, so `claimed` carries a bounded lease: an expired lease is reclaimable,
  * and is never promoted to `spent` because the refresh may not have happened.
+ *
+ * A claim whose forced refresh is still running is not abandoned, whatever its age. A commit can
+ * wait on a busy config lock past the lease, and a claim released then would let the new
+ * generation be refreshed again before this one settles.
+ *
+ * ## When a spent lineage may refresh again
+ *
+ * - The refresh returned the rejected token. The account store counts such rounds for every caller and
+ *   ends the login after the second, so `sameToken` admits a later 401 as long as a round counts. Once a
+ *   model request has cleared the count, the token works there and another refresh would not change what
+ *   the usage endpoint says: the lineage stays spent.
+ * - The usage endpoint itself has accepted the token since ({@link reopenQuotaRecovery}).
  */
 
-export type RecoveryRecord =
-  | { state: "claimed"; lineage: number; claimId: string; expiresAt: number }
+/** Kept through a claim and a backoff: the last refresh of this lineage returned the token it was sent for. */
+interface SameToken { sameToken?: true }
+export type RecoveryRecord = SameToken & (
+  /** `accepted`: an ordinary usage read succeeded with the token while its refresh was running. */
+  | { state: "claimed"; lineage: number; claimId: string; expiresAt: number; accepted?: true }
   /**
    * `terminal` marks a lineage whose refresh proved the grant is dead. It is spent AND the
    * account must keep reporting needs-reauth: without it, the next bare 401 finds the
    * budget used, reports transient, and a dead credential looks healthy.
    */
   | { state: "spent"; lineage: number; terminal?: true }
-  | { state: "backoff"; lineage: number; nextAttemptAt: number };
+  | { state: "backoff"; lineage: number; nextAttemptAt: number }
+);
 
 export type ClaimResult =
   | { granted: true; claimId: string }
@@ -43,8 +59,8 @@ export type ClaimResult =
 
 const records = new Map<string, RecoveryRecord>();
 
-function leaseExpired(record: RecoveryRecord, now: number): boolean {
-  return record.state === "claimed" && record.expiresAt <= now;
+function leaseExpired(accountId: string, record: RecoveryRecord, now: number): boolean {
+  return record.state === "claimed" && record.expiresAt <= now && !isForcedCodexRefreshRunning(accountId);
 }
 
 /**
@@ -58,19 +74,23 @@ export function claimQuotaRecovery(
   accountId: string,
   lineage: number,
   now: number = Date.now(),
+  /** Whether a round of the account's token counts now. */
+  roundCounts = false,
 ): ClaimResult {
   const existing = records.get(accountId);
-  if (existing && !leaseExpired(existing, now)) {
+  const sameToken = existing?.lineage === lineage && existing.sameToken === true;
+  if (existing && !leaseExpired(accountId, existing, now)) {
     if (existing.state === "claimed") return { granted: false, reason: "in-flight" };
     if (existing.state === "spent") {
       // Only this lineage is fenced. A different one is a new grant with its own budget.
-      if (existing.lineage === lineage) return { granted: false, reason: "spent" };
+      if (existing.lineage === lineage && !(sameToken && roundCounts && !existing.terminal)) return { granted: false, reason: "spent" };
     } else if (existing.lineage === lineage && existing.nextAttemptAt > now) {
       return { granted: false, reason: "backoff" };
     }
   }
+  if (sameToken && !roundCounts) return { granted: false, reason: "spent" };
   const claimId = randomUUID();
-  records.set(accountId, { state: "claimed", lineage, claimId, expiresAt: now + QUOTA_RECOVERY_LEASE_MS });
+  records.set(accountId, { state: "claimed", lineage, claimId, expiresAt: now + QUOTA_RECOVERY_LEASE_MS, ...(sameToken ? { sameToken } : {}) });
   return { granted: true, claimId };
 }
 
@@ -97,12 +117,14 @@ function heldClaim(accountId: string, claimId: string): Extract<RecoveryRecord, 
 export function settleQuotaRecovery(
   accountId: string,
   claimId: string,
-  outcome: { provenance: CodexRefreshProvenance; generation: number },
+  outcome: { provenance: CodexRefreshProvenance; generation: number; rotated?: boolean },
 ): void {
   const held = heldClaim(accountId, claimId);
   if (!held) return; // superseded or already settled: never disturb a newer claimant
-  const fenced = outcome.provenance === "external-replacement" ? held.lineage : outcome.generation;
-  records.set(accountId, { state: "spent", lineage: fenced });
+  if (outcome.provenance === "external-replacement") records.set(accountId, { state: "spent", lineage: held.lineage });
+  // The token is the accepted one still, so its next 401 is news.
+  else if (held.accepted && outcome.rotated === false) records.delete(accountId);
+  else records.set(accountId, spentBy(outcome.generation, outcome.rotated));
 }
 
 /**
@@ -113,8 +135,26 @@ export function settleQuotaRecovery(
  * This deliberately supersedes an old live claim for the alias: that claim targets the
  * pre-propagation generation, and its eventual settlement must not erase this newer fence.
  */
-export function fencePropagatedQuotaRecovery(accountId: string, lineage: number): void {
-  records.set(accountId, { state: "spent", lineage });
+export function fencePropagatedQuotaRecovery(accountId: string, lineage: number, rotated?: boolean): void {
+  records.set(accountId, spentBy(lineage, rotated));
+}
+
+const spentBy = (lineage: number, rotated: boolean | undefined): RecoveryRecord =>
+  ({ state: "spent", lineage, ...(rotated === false ? { sameToken: true } : {}) });
+
+/**
+ * The usage endpoint accepted this lineage's token on an ordinary read, so its next 401 is news. The replay
+ * right after a refresh does not count: an endpoint that refuses every first read would refresh on each poll.
+ */
+export function reopenQuotaRecovery(accountId: string, lineage: number): void {
+  const existing = records.get(accountId);
+  if (existing?.lineage !== lineage) return;
+  if (existing.state === "spent") {
+    if (!existing.terminal) records.delete(accountId);
+    return;
+  }
+  const { sameToken: _refuted, ...rest } = existing;
+  records.set(accountId, rest.state === "claimed" ? { ...rest, accepted: true } : rest);
 }
 
 /**
@@ -151,7 +191,7 @@ export function releaseQuotaRecovery(
 ): void {
   const held = heldClaim(accountId, claimId);
   if (!held) return;
-  records.set(accountId, { state: "backoff", lineage: held.lineage, nextAttemptAt: now + backoffMs });
+  records.set(accountId, { state: "backoff", lineage: held.lineage, nextAttemptAt: now + backoffMs, ...(held.sameToken ? { sameToken: true } : {}) });
 }
 
 /**
@@ -169,7 +209,7 @@ export function reconcileQuotaRecovery(liveAccountIds: ReadonlySet<string>, now:
       removed += 1;
       continue;
     }
-    if (record.state === "claimed" && !leaseExpired(record, now)) continue;
+    if (record.state === "claimed" && !leaseExpired(accountId, record, now)) continue;
     if (!isCodexAccountGenerationLive(accountId, record.lineage)) {
       records.delete(accountId);
       removed += 1;
@@ -184,9 +224,10 @@ export function sweepExpiredQuotaRecovery(now: number = Date.now()): number {
   for (const [accountId, record] of [...records]) {
     // A spent record is durable: expiring it would grant the same lineage another refresh.
     if (record.state === "spent") continue;
-    const stale = record.state === "backoff" ? record.nextAttemptAt <= now : leaseExpired(record, now);
+    const stale = record.state === "backoff" ? record.nextAttemptAt <= now : leaseExpired(accountId, record, now);
     if (stale) {
-      records.delete(accountId);
+      if (record.sameToken) records.set(accountId, spentBy(record.lineage, false));
+      else records.delete(accountId);
       removed += 1;
     }
   }

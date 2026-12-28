@@ -1,0 +1,10 @@
+/* Why a sign-in cannot use resets and how to pair (gui/src/components/reset-session-notice.tsx). */
+.reset-session-notice { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; text-align: left; font-size: var(--text-control); line-height: var(--leading-body); }
+.reset-session-notice p { margin: 0; }
+.reset-session-notice p + p { margin-top: 6px; }
+.reset-session-notice ol { display: flex; flex-direction: column; gap: 10px; margin: 0; padding-left: 20px; }
+.reset-session-command { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 4px 4px 4px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.reset-session-command code { flex: 1; min-width: 0; font-family: var(--font-code); overflow-wrap: anywhere; }
+/* The pairing form is a bare .card, whose padding its own page supplies. */
+.reset-session-notice > .card.connect-pairing { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+.reset-session-notice > .card.connect-pairing h2 { font-size: var(--text-control); }

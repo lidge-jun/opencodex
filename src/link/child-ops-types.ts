@@ -84,15 +84,18 @@ export interface ChildOpsEnv {
   /**
    * updateChildObservations(file => patchChildObservation(file, linkId, patch, new Date(now()))). Never throws: the
    * file is a cache and the job document already carries the result, so a failed write is logged by error name and
-   * dropped. Every runner relies on this contract.
+   * dropped. Every runner relies on this contract. False says the write was dropped, for the one that must not call that
+   * a success (observeAndStore). at is when the facts were true, if that was not now.
    */
-  writeObservation(linkId: string, patch: Partial<ChildObservation>): void;
+  writeObservation(linkId: string, patch: Partial<ChildObservation>, at?: Date): boolean | void;
   /** Revision 4: the Home catalog etag now (020 monitor); a synced item records it as catalogSyncedEtag. */
   catalogEtag(): string | null;
   /** Revision 4: 050's host sets it for automatic jobs; a sync item re-asks it when the item starts. Absent ⇒ allowed. */
   autoSyncAllowed?(linkId: string): boolean;
   /** The verified ocx-child build for a target (replant); absent ⇒ the reader, then one on-demand fetch. */
   resolveChildBuild?(triple: import("./child-binary-source").ChildTargetTriple): Promise<import("./child-binary-source").ChildBinaryResolution>;
+  /** Clears a Child's recorded version and throws when that is not on disk; absent ⇒ the observations file. */
+  forgetChildBuild?(linkId: string): void;
 }
 
 export type ItemRunner = (record: LinkRecord, job: Readonly<Pick<ChildJob, "op" | "trigger" | "restart" | "ignoreActivity">>,

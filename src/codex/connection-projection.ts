@@ -97,6 +97,6 @@ export function projectCodexConnection(
     owner,
     ...(ownerPath ? { ownerPath: displayPath(ownerPath) } : {}),
     driftReasons,
-    restorePreview: { outcome: preview.outcome, changes: preview.changes },
+    restorePreview: { outcome: preview.outcome, changes: preview.changes, ...(preview.profilePreserved ? { profilePreserved: true as const } : {}) },
   };
 }

@@ -29,6 +29,7 @@ import { ACCOUNT_GATED_NATIVE_OPENAI_MODELS } from "../../src/codex/catalog/nati
 import { isDirectCallerEntitledToCodexModel, resetCodexModelEntitlementCacheForTests } from "../../src/codex/model-entitlements";
 import { acquireServerBackgroundLifecycle } from "../../src/server/background-lifecycle";
 import type { OcxConfig } from "../../src/types";
+import { withWorkspaceClaim } from "../helpers/fake-chatgpt-jwt";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const PROVIDER_PROXY = "http://127.0.0.1:7/";
@@ -127,7 +128,7 @@ async function runPoolLogin(body: Record<string, unknown>, cfg: OcxConfig, accou
   }) as typeof setTimeout);
   OAUTH_PROVIDERS.chatgpt.login = async controller => {
     controller.onAuth({ url: "https://example.test/oauth" });
-    return { access: "fresh-access", refresh: "fresh-grant", expires: Date.now() + 3_600_000, accountId, email: "routed@example.test" };
+    return { access: withWorkspaceClaim("fresh-access", accountId), refresh: "fresh-grant", expires: Date.now() + 3_600_000, accountId, email: "routed@example.test" };
   };
   let flowId: string | undefined;
   try {
@@ -153,7 +154,7 @@ test("reauthentication reads usage and warms up by the account route", async () 
   saveConfig(cfg);
   bindCodexAccountEgressConfig(cfg);
   await runPoolLogin({ id: "routed", reauth: true }, cfg, "acc-routed");
-  expect(getCodexAccountCredential("routed")?.accessToken).toBe("fresh-access");
+  expect(getCodexAccountCredential("routed")?.accessToken).toBe(withWorkspaceClaim("fresh-access", "acc-routed"));
   expect(proxiesFor("/wham/usage")).toEqual([ACCOUNT_PROXY]);
   expect(proxiesFor("/codex/responses")).toEqual([ACCOUNT_PROXY]);
 });

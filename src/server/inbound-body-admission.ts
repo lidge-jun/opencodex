@@ -1,5 +1,5 @@
 import {
-  compressedBodyDecodeLimit,
+  compressedBodyReservation,
   MAX_DECOMPRESSED_BODY_BYTES,
   resolveInboundBodyLimitBytes,
 } from "./request-decompress";
@@ -48,6 +48,8 @@ export const UNGATED_LOOPBACK_ROUTES: ReadonlySet<string> = new Set([
   "/v1/live/sessions",
 ]);
 
+export const REQUEST_CONTAINER_RETRY_SECONDS = 5;
+
 export class InboundBodyCapacityError extends Error {
   constructor() {
     super("OpenCodex inbound request body capacity is temporarily exhausted. Retry after the current request completes.");
@@ -64,7 +66,7 @@ function cancelUnreadBody(req: Request, reason: unknown): void {
   } catch { /* Non-standard streams may throw synchronously. */ }
 }
 
-function capacityResponse(pathname: string, error: InboundBodyCapacityError): Response {
+function capacityResponse(pathname: string, error: Error, retryAfterSeconds = 1): Response {
   const anthropic = pathname === "/v1/messages" || pathname === "/v1/messages/count_tokens";
   return Response.json({
     ...(anthropic ? { type: "error" } : {}),
@@ -73,7 +75,7 @@ function capacityResponse(pathname: string, error: InboundBodyCapacityError): Re
       code: "server_busy",
       message: error.message,
     },
-  }, { status: 503, headers: { "Retry-After": "1" } });
+  }, { status: 503, headers: { "Retry-After": String(retryAfterSeconds) } });
 }
 
 function retainUntilResponseSettles(response: Response, signal: AbortSignal, release: () => void): Response {
@@ -148,10 +150,10 @@ function encodedBody(req: Request): boolean {
 /**
  * Own one raised-limit or encoded HTTP request from before body reading through response
  * EOF/error or settled cancellation. An encoded body joins the shared budget at every limit
- * (#3023): it reserves what it may decode to (`compressedBodyDecodeLimit` of its declared wire
- * bytes, or the whole limit without a declaration) before a byte is read, and the reader shrinks
- * that to the measured size, so the decoded bodies held at once stay within the budget however
- * small their wire bytes are. An identity body at the default limit is not gated, as before. Call only at the admitted HTTP boundary,
+ * (#3023): it reserves what a body of its declared wire bytes decodes to (`compressedBodyReservation`,
+ * or the whole limit without a declaration) before a byte is read. The reader decodes no further than
+ * that before it has charged more, and shrinks the charge to the measured size, so the decoded bodies
+ * held at once stay within the budget and one more body however small their wire bytes are. An identity body at the default limit is not gated, as before. Call only at the admitted HTTP boundary,
  * after auth/origin checks, not from readers or internal combo/translation hops.
  * pathname is the same canonical pathname used by the server's dispatcher.
  * The optional budget/wait override isolates lifecycle tests from the process-wide owner.
@@ -179,7 +181,7 @@ export async function withRaisedInboundBodyAdmission(
     // protocol-specific 413 win over temporary capacity refusal, unchanged.
     return work();
   }
-  const reservation = raised || !Number.isFinite(declaredBytes) ? maxBytes : compressedBodyDecodeLimit(declaredBytes, maxBytes);
+  const reservation = raised || !Number.isFinite(declaredBytes) ? maxBytes : compressedBodyReservation(declaredBytes, maxBytes);
   let lease;
   try {
     lease = await (options?.budget ?? inboundBodyBudget).acquire(reservation, req.signal, options?.maxWaitMs);
@@ -210,6 +212,33 @@ export async function withRaisedInboundBodyAdmission(
   }
 }
 
+/** Record a temporary refusal as this proxy's own and answer it for the receiving listener. */
+function ownedCapacityRefusal(
+  refused: Response, req: Request, policy: RequestPolicyView,
+  refusalLog?: WorkflowRefusalLog, mapRefusal?: (response: Response) => Response,
+): Response {
+  if (refusalLog) {
+    markLocalRequestLogRefusal(refusalLog.logCtx, "server_busy");
+    refusalLog.logCtx.errorCode = "server_busy";
+    addFinalRequestLog(refusalLog.requestId, refusalLog.start, refusalLog.logCtx, refused.status, {
+      closeReason: "terminal",
+    });
+    refusalLog.onLogged?.();
+  }
+  return withCors(mapRefusal ? mapRefusal(refused) : refused, req, policy);
+}
+
+/**
+ * The answer when a request was read but does not fit beside the other large ones. Those can run for
+ * minutes and a client repeats only a limited number of times, so it is asked to wait longer.
+ */
+export function requestContainerCapacityResponse(
+  error: Error, req: Request, policy: RequestPolicyView,
+  refusalLog?: WorkflowRefusalLog, mapRefusal?: (response: Response) => Response,
+): Response {
+  return ownedCapacityRefusal(capacityResponse(codexCompatibleUrl(req.url).pathname, error, REQUEST_CONTAINER_RETRY_SECONDS), req, policy, refusalLog, mapRefusal);
+}
+
 /**
  * The admitted HTTP call site. Refusal is recorded as a local terminal and
  * carries the receiving listener's CORS headers, so a browser dashboard can
@@ -224,15 +253,6 @@ export function runAdmittedBodyWork(
   mapRefusal?: (response: Response) => Response,
   onAdmissionError?: (error: unknown) => Response,
 ): Promise<Response> {
-  return withRaisedInboundBodyAdmission(req, codexCompatibleUrl(req.url).pathname, configuredLimit, work, refused => {
-    if (refusalLog) {
-      markLocalRequestLogRefusal(refusalLog.logCtx, "server_busy");
-      refusalLog.logCtx.errorCode = "server_busy";
-      addFinalRequestLog(refusalLog.requestId, refusalLog.start, refusalLog.logCtx, refused.status, {
-        closeReason: "terminal",
-      });
-      refusalLog.onLogged?.();
-    }
-    return withCors(mapRefusal ? mapRefusal(refused) : refused, req, policy);
-  }, onAdmissionError ? { onAdmissionError } : undefined);
+  return withRaisedInboundBodyAdmission(req, codexCompatibleUrl(req.url).pathname, configuredLimit, work,
+    refused => ownedCapacityRefusal(refused, req, policy, refusalLog, mapRefusal), onAdmissionError ? { onAdmissionError } : undefined);
 }

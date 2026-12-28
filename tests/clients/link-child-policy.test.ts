@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHILD_POLICY_SCHEMA, DEFAULT_CHILD_POLICY, FAIL_CLOSED_CHILD_POLICY, childPolicyPath, readChildPolicy, updateChildPolicy,
-  validPolicyPatch } from "../../src/link/child-policy";
+  childUpdateMode, validPolicyPatch } from "../../src/link/child-policy";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -14,6 +14,12 @@ function writePolicy(dir: string, text: string): string {
   writeFileSync(path, text);
   return path;
 }
+
+test("a stored auto-when-idle counts as manual on a Windows Child only (#9981)", () => {
+  expect(childUpdateMode("auto-when-idle", "windows")).toBe("manual");
+  for (const platform of ["posix", null, undefined] as const) expect(childUpdateMode("auto-when-idle", platform)).toBe("auto-when-idle");
+  for (const updates of ["off", "notify"] as const) expect(childUpdateMode(updates, "windows")).toBe(updates);
+});
 
 describe("readChildPolicy", () => {
   test("an absent file reads the defaults with no warning", () => {

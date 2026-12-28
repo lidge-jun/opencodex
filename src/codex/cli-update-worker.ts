@@ -19,7 +19,7 @@
  * a late duplicate or a stale generation cannot attach new work to a dying
  * realm.
  */
-import { createCodexCliUpdatePlan, type CodexCliUpdateChannel, type CodexCliUpdatePlan } from "./cli-update-plan";
+import { createCodexCliUpdatePlan, withoutCommandWhileUpdateIsOpen, type CodexCliUpdateChannel, type CodexCliUpdatePlan } from "./cli-update-plan";
 import { applyCodexCliUpdate, type CodexCliApplyResult } from "./cli-update-apply";
 import {
   codexCliUpdateInspectionDepsFromSnapshot,
@@ -28,7 +28,7 @@ import {
 import { codexCliUpdateIsCancelled, createWorkerCommitWindow } from "./cli-update-selection-gate";
 import { recoverWindowsCodexCliInstallations } from "./cli-update-windows-apply";
 import { WindowsCliToolchainCleanupError } from "./cli-update-job-store-windows";
-import { createCodexCliUpdateRecovery } from "./cli-update-recovery";
+import { codexCliUpdateRecoveryBlocksAdmission, createCodexCliUpdateRecovery } from "./cli-update-recovery";
 
 export interface CodexCliUpdateWorkerRunMessage {
   readonly type: "run";
@@ -147,10 +147,10 @@ if (typeof Bun !== "undefined" && Bun.isMainThread === false
       if (message.env?.OPENCODEX_HOME) process.env.OPENCODEX_HOME = message.env.OPENCODEX_HOME;
       const inspectionDeps = codexCliUpdateInspectionDepsFromSnapshot(message.snapshot);
       if (message.operation === "plan") {
-        const plan = await createCodexCliUpdatePlan({
+        const plan = withoutCommandWhileUpdateIsOpen(await createCodexCliUpdatePlan({
           channel: message.channel ?? "latest",
           inspectionDeps,
-        });
+        }), codexCliUpdateRecoveryBlocksAdmission(undefined, true));
         self.postMessage({
           type: "done", requestId: message.requestId, jobId: message.jobId,
           operation: "plan", plan,

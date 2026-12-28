@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { repoPath } from "../helpers/repo-root";
+import { copyUpdateRuntime } from "../helpers/update-runtime-tree";
 import { encodeOrchestratedExpect, issueOrchestratedResultCapability } from "../../src/update/orchestrated-session.mjs";
 import { createUpdatePlanToken } from "../../src/update/orchestrated-token.mjs";
 import { inspectUpdateMarker, inspectUpdateSyncMutex } from "../../src/update/sync-update-mutex.mjs";
@@ -33,7 +34,7 @@ test.skipIf(process.platform === "win32")("pnpm child reports unchanged active t
   const pkg = join(group, "node_modules/@bitkyc08/opencodex"), result = join(root, "result.json"), log = join(root, "pnpm.log");
   mkdirSync(home); mkdirSync(bin); mkdirSync(pkg, { recursive: true }); mkdirSync(store, { recursive: true });
   try {
-    cpSync(repoPath("src"), join(pkg, "src"), { recursive: true }); cpSync(repoPath("bin"), join(pkg, "bin"), { recursive: true });
+    copyUpdateRuntime(pkg);
     const launcher = join(pkg, "bin/ocx.mjs"), launcherSource = readFileSync(launcher, "utf8");
     const instrumented = launcherSource.replace('import { existsSync, readFileSync, readdirSync } from "node:fs";',
       'import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";').replace('    // Never replace package files under a live proxy',
@@ -98,7 +99,11 @@ test.skipIf(process.platform === "win32")("pnpm child reports unchanged active t
     const updated = spawnSync(node, args, { cwd: root, env: { ...env, OCX_UPDATE_RESULT_CAPABILITY: nextCapability }, encoding: "utf8", timeout: 30000 });
     expect({ status: updated.status, stdout: updated.stdout, stderr: updated.stderr }).toMatchObject({ status: 0 });
     expect(JSON.parse(readFileSync(result, "utf8"))).toEqual({ phase: "installed", activeRoot: pkg });
-    expect(JSON.parse(readFileSync(join(home, "update-orchestrated.json"), "utf8")).fenceUntil).toBeUndefined();
+    const finalMarker = JSON.parse(readFileSync(join(home, "update-orchestrated.json"), "utf8"));
+    expect(finalMarker.fenceUntil).toBeUndefined();
+    expect(finalMarker.installerPid).toBeUndefined();
+    expect(finalMarker.installerStartTime).toBeUndefined();
+    expect(finalMarker.installerPgid).toBeUndefined();
     expect(isUpdateInFlight(home)).toBe(false);
     expectSyncAdmission(pkg, root, env, true);
     expect(readFileSync(log, "utf8")).toContain("@bitkyc08/opencodex@2.1.0");

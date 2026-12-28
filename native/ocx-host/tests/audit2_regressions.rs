@@ -9,10 +9,10 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use hyper::{Method, StatusCode};
+use ocx_host::HostState;
 use ocx_host::config::{ComboConfig, ComboTarget, HostConfig, ProviderConfig};
 use ocx_host::state::{MAX_IN_MEMORY_LOGS, RequestLogEntry, SpendSummary, UsageTotals};
 use ocx_host::turn_guard::combo_execution_budget_policy;
-use ocx_host::HostState;
 use ocx_protocol::{DispatchIntent, OutputCommitGateOptions, SendClass, TurnCoordinatorState};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -27,8 +27,17 @@ use common::{
 fn p1_h1_build_rs_watches_sources_manifests_index_and_packed_refs() {
     let src = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/build.rs"))
         .expect("read build.rs");
-    for needle in ["\"src\"", "\"Cargo.toml\"", "\"Cargo.lock\"", "\"index\"", "\"packed-refs\""] {
-        assert!(src.contains(needle), "build.rs missing rerun hint for {needle}");
+    for needle in [
+        "\"src\"",
+        "\"Cargo.toml\"",
+        "\"Cargo.lock\"",
+        "\"index\"",
+        "\"packed-refs\"",
+    ] {
+        assert!(
+            src.contains(needle),
+            "build.rs missing rerun hint for {needle}"
+        );
     }
 }
 
@@ -238,7 +247,9 @@ async fn p1_h4_combo_budget_allows_five_plus_targets() {
         Method::POST,
         "/v1/responses",
         None,
-        Some(Bytes::from(json!({"model":"combo/five","stream":false,"input":"go"}).to_string())),
+        Some(Bytes::from(
+            json!({"model":"combo/five","stream":false,"input":"go"}).to_string(),
+        )),
     )
     .await;
     assert_eq!(st, StatusCode::OK);
@@ -325,7 +336,9 @@ async fn p1_h5_post_200_preflight_reset_and_eof_seal_without_p2_failover() {
                 Method::POST,
                 "/v1/responses",
                 None,
-                Some(Bytes::from(json!({"model":"combo/fast","stream":true,"input":idx}).to_string())),
+                Some(Bytes::from(
+                    json!({"model":"combo/fast","stream":true,"input":idx}).to_string(),
+                )),
             ),
         )
         .await
@@ -364,7 +377,9 @@ async fn p1_h6_mid_stream_reset_with_buffered_terminal_preserves_usage() {
         Method::POST,
         "/v1/responses",
         None,
-        Some(Bytes::from(json!({"model":"p1/m1","stream":true,"input":"h6"}).to_string())),
+        Some(Bytes::from(
+            json!({"model":"p1/m1","stream":true,"input":"h6"}).to_string(),
+        )),
     )
     .await;
     assert_eq!(st, StatusCode::OK);
@@ -436,7 +451,9 @@ async fn p1_h7_config_validation_and_top_level_allow_private_inheritance() {
         Method::POST,
         "/v1/responses",
         None,
-        Some(Bytes::from(json!({"model":"p1/m1","stream":false,"input":"ok"}).to_string())),
+        Some(Bytes::from(
+            json!({"model":"p1/m1","stream":false,"input":"ok"}).to_string(),
+        )),
     )
     .await;
     assert_eq!(st, StatusCode::OK);

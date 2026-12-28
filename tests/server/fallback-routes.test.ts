@@ -5,7 +5,8 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { handleManagementAPI } from "../../src/server/management-api";
-import { readConfigDiagnostics, saveConfig } from "../../src/config";
+import { readFileSync, writeFileSync } from "node:fs";
+import { armClaudeCodeBaseline, getConfigPath, loadConfig, readConfigDiagnostics, saveConfig, saveConfigPreservingClaudeCode } from "../../src/config";
 import { runPassiveRead } from "../../src/lib/passive-read";
 import { linkManagementReadAllowed } from "../../src/link/management-routes";
 import { writeLinkStore } from "../../src/link/store";
@@ -149,4 +150,17 @@ describe("PUT /api/fallback", () => {
     ] })).status).toBe(404);
     expect(readConfigDiagnostics().config.fallback).toEqual({ devices: { [LINK]: { model: false, provider: false } } });
   });
+});
+
+test("a setting this route saved is not taken for a pending edit when the file changes later", async () => {
+  saveConfig({ ...config(), fallback: { model: true } } as OcxConfig);
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  expect((await call(live, { scope: "global", setting: "provider", value: false })).status).toBe(200);
+  const outside = JSON.parse(readFileSync(getConfigPath(), "utf8")) as { fallback: Record<string, unknown> };
+  outside.fallback.futureField = 1;
+  writeFileSync(getConfigPath(), JSON.stringify(outside));
+  live.connectTimeoutMs = 1234;
+  saveConfigPreservingClaudeCode(live);
+  expect(JSON.parse(readFileSync(getConfigPath(), "utf8"))).toMatchObject({ connectTimeoutMs: 1234, fallback: outside.fallback });
 });

@@ -1,3 +1,4 @@
+import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "../../server/management/body";
 import { jsonResponse } from "../../server/auth-cors";
 import { hasHumanDashboardSession } from "../../server/management/consent-session";
 import type { ManagementContext } from "../../server/management/context";
@@ -53,8 +54,9 @@ export async function handlePostProfileRoute(ctx: ManagementContext): Promise<Re
   }
   let body: unknown;
   try {
-    body = await ctx.req.json();
-  } catch {
+    body = await readManagementJsonBody(ctx.req);
+  } catch (error) {
+    rethrowManagementBodyTooLarge(error);
     return jsonResponse({ ok: false, code: "invalid_json", error: "invalid JSON body" }, 400, ctx.req, ctx.config);
   }
   const record = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : null;

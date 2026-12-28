@@ -34,7 +34,7 @@ import {
   isProviderQuotaReportCurrent,
   LAST_GOOD_MAX_AGE_MS,
   providerQuotaBeforePublishForTests,
-  routingEvidence, publishCollectedDecisionQuota, keyReportCredentialIds, keyReportCredentialCurrent, validateJoinedReports,
+  keyQuotaProbeOutcome, routingEvidence, publishCollectedDecisionQuota, keyReportCredentialIds, keyReportCredentialCurrent, validateJoinedReports,
   setProviderQuotaReportCache,
   TERMINAL_QUOTA_FAILURE,
   type CodexAuthAccountsSnapshotPromise,
@@ -105,12 +105,9 @@ export { parseXaiCreditsResponse } from "./quota/vendor-probes-oauth";
 export async function fetchProviderApiKeyQuotas(config: OcxConfig, name: string, forceRefresh = false): Promise<ProviderApiKeyQuota[]> {
   const provider = config.providers[name];
   if (!provider || !keyQuotaReaderForProvider(name, provider)) return [];
-  return readProviderApiKeyQuotas(config, name, forceRefresh, async (isolatedProvider, isolatedConfig) => {
-    const result = await maybeFetchProviderQuota(name, isolatedProvider, isolatedConfig, false);
-    if (result === TERMINAL_QUOTA_FAILURE) return { kind: "terminal" };
-    if (result === AUTHORITATIVE_EMPTY_QUOTA) return { kind: "empty" };
-    return result ? { kind: "quota", quota: result.quota } : { kind: "unavailable" };
-  });
+  return readProviderApiKeyQuotas(config, name, forceRefresh, async (isolatedProvider, isolatedConfig) =>
+    keyQuotaProbeOutcome(await maybeFetchProviderQuota(name, isolatedProvider, isolatedConfig, false)),
+  );
 }
 async function maybeFetchProviderQuota(
   name: string,
@@ -121,7 +118,7 @@ async function maybeFetchProviderQuota(
 ): Promise<ProviderQuotaProbeResult> {
   if (provider.disabled === true) return null;
   try {
-    if (provider.adapter === "claude-cli" || provider.adapter === "agy-acp") return provider.adapter === "claude-cli" ? await fetchClaudeCliObservedQuota(name, forceRefresh) : await (await import("./quota/agy-acp")).fetchAgyAcpQuota(name, provider);
+    if (provider.adapter === "claude-cli" || provider.adapter === "agy-acp") return provider.adapter === "claude-cli" ? await fetchClaudeCliObservedQuota(name, forceRefresh) : await (await import("./quota/agy-acp")).fetchAgyAcpQuota(name, provider, forceRefresh);
     if (isBuiltInChatGptForwardProvider(name, provider)) {
       return await fetchChatGptForwardQuota(config, name, provider, forceRefresh, prefetchedCodexSnapshot);
     }

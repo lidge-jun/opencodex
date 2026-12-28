@@ -31,6 +31,7 @@ const rows = {
   "logs.detail.wire.fallback.send-failed": ["send failed", "전송 실패", "Senden fehlgeschlagen", "échec de l’envoi", "发送失败", "傳送失敗", "отправка не удалась", "送信に失敗", "gönderim başarısız", "gửi thất bại", "falha no envio", "falló el envío"],
   "logs.detail.wire.fallback.frame-too-large": ["frame too large", "프레임이 너무 큼", "Frame zu groß", "trame trop grande", "帧过大", "訊框過大", "кадр слишком большой", "フレームが大きすぎる", "çerçeve çok büyük", "khung quá lớn", "quadro grande demais", "trama demasiado grande"],
   "logs.detail.wire.fallback.session-unavailable": ["no socket available", "사용 가능한 소켓 없음", "kein Socket verfügbar", "aucun socket disponible", "没有可用的套接字", "沒有可用的通訊端", "нет доступного сокета", "利用できるソケットなし", "kullanılabilir soket yok", "không có socket khả dụng", "nenhum socket disponível", "no hay socket disponible"],
+  "logs.detail.wire.fallback.recent-disconnects": ["recent disconnects", "최근 연결 끊김", "kürzliche Verbindungsabbrüche", "déconnexions récentes", "近期断开连接", "近期斷線", "недавние разрывы соединения", "最近の切断", "son bağlantı kopmaları", "mất kết nối gần đây", "desconexões recentes", "desconexiones recientes"],
 } as const satisfies Record<string, Row>;
 
 export type LogWireCopyKey = keyof typeof rows;

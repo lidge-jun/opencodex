@@ -32,6 +32,7 @@ import {
 import type { UsageTimeWindow } from "../../src/usage/time-range";
 import { refreshUserCostOverlays } from "../../src/usage/user-cost-overlays";
 import type { OcxConfig } from "../../src/types/config";
+import { rewriteInPlace } from "../helpers/rewrite-in-place";
 
 const NOW = Date.parse("2026-09-01T10:00:00.000Z");
 const PROVIDERS = ["openai", "anthropic", "google", "kimi"] as const;
@@ -224,7 +225,7 @@ describe("passive usage tail retention", () => {
     const rewritten = original.replace('"inputTokens":1', '"inputTokens":2');
     expect(rewritten).not.toBe(original);
     expect(Buffer.byteLength(rewritten)).toBe(Buffer.byteLength(original));
-    writeFileSync(ledgerPath(), rewritten);
+    rewriteInPlace(ledgerPath(), rewritten);
     const changed = await passiveWithProbe(() => getFilteredUsageAggregate({ apiKeyId: "key-a" }));
     expect(changed.scans).toHaveLength(1);
     expect(changed.scans[0]!.start).toBe(0);

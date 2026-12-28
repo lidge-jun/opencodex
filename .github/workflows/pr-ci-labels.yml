@@ -1,0 +1,41 @@
+name: PR CI labels
+
+# Called by pr-gates.yml, which owns the pull_request_target trigger and starts this job only when
+# ci:full, ci:windows or ci:macos was added or removed.
+#
+# Trust boundary. `actions: write` is needed to cancel and re-run the CI run of this pull request. The
+# script comes from the default branch, no pull request code is checked out, and the event is read as data.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: write
+
+jobs:
+  apply-ci-labels:
+    runs-on: ubuntu-latest
+    # Up to 6 minutes for the labels step and 4 for each stop. A second stop follows when a push comes in between.
+    timeout-minutes: 20
+    # Never cancel this job: it could stop between the cancel and the restart of a run. Each job answers
+    # for the newest change of all three labels, so only the last waiting one is needed.
+    concurrency:
+      group: pr-ci-labels-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout the script (default-branch trusted code)
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Restart the CI run if it read the labels before this change
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const { applyCiLabels } = require('./.github/scripts/pr-ci-labels.cjs');
+            await applyCiLabels({
+              github, core, owner: context.repo.owner, repo: context.repo.repo,
+              pull: context.payload.pull_request,
+            });

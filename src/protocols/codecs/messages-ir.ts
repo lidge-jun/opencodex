@@ -1,4 +1,5 @@
 import { markNativeReplay } from "../../claude/native-replay-budget";
+import { withActiveMessagesTools } from "../../claude/active-tools";
 import { messagesRolePresentation } from "../../lib/messages-error-body";
 import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, markProxyError } from "../../lib/client-error-body";
 /**
@@ -44,7 +45,7 @@ import { hasRoutedIdentity, nameRoutedIdentity } from "../../adapters/identity";
 import type { TranslatorBudget } from "../../lib/translator-budget";
 import { inlineDocumentFromDataUrl, inlineDocumentMarker } from "../../responses/inline-document";
 import { functionCallArgumentsFromText } from "../../responses/parser";
-import { decodeReasoningEnvelope, encodeReasoningEnvelope, OCX_REASONING_PREFIX } from "../../responses/reasoning-envelope";
+import { decodeReasoningEnvelope, encodeReasoningEnvelope, isFutureReasoningEnvelope, OCX_REASONING_PREFIX } from "../../responses/reasoning-envelope";
 import { normalizeVisualizationContext } from "../../responses/visualization-directives";
 import type { PolicyRequestEvidence } from "../../routing/evaluator";
 import { createToolChoiceResolver, namespacedToolName } from "../../types";
@@ -412,7 +413,8 @@ export function messagesConversationToIr(
           }
           const encrypted = signature.length === 0
             ? undefined
-            : signature.startsWith(OCX_REASONING_PREFIX) ? signature : encodeReasoningEnvelope({ sig: signature }, budget);
+            : signature.startsWith(OCX_REASONING_PREFIX) || isFutureReasoningEnvelope(signature)
+              ? signature : encodeReasoningEnvelope({ sig: signature }, budget);
           if (encrypted) budget.chargeRetained(2 * encrypted.length, { kind: "reasoning" });
           if (thinking.length === 0 && !encrypted) break;
           pushReasoning(reasoningItemId(), thinking, encrypted);
@@ -455,7 +457,7 @@ export function messagesConversationToIr(
   if (system.dynamicNotice !== undefined) pushUser(system.dynamicNotice);
   preservePendingReplay();
 
-  const tools = toolCatalog(raw.tools);
+  const tools = toolCatalog(withActiveMessagesTools(raw).tools);
   const context: OcxContext = {
     ...(system.instructions ? { systemPrompt: [nameDestination(system.instructions, modelId)] } : {}),
     messages,
@@ -493,7 +495,7 @@ export function withDirectMessagesConversation(
  */
 export function messagesRouteEvidence(raw: unknown): PolicyRequestEvidence {
   if (!isRec(raw)) return {};
-  const tools = toolsToResponses(raw.tools) !== undefined;
+  const tools = toolsToResponses(withActiveMessagesTools(raw).tools) !== undefined;
   const image = Array.isArray(raw.messages) && raw.messages.some(message => isRec(message)
     && message.role === "user" && Array.isArray(message.content)
     && message.content.some(block => isRec(block) && block.type === "image" && imageReference(block)));

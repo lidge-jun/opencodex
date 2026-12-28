@@ -7,6 +7,7 @@
  * The final request-log row is owned here (see ./native-final-log): only this handler knows
  * whether its own conversion succeeded or the client went away.
  */
+import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { OllamaCodecError, consumeOllamaChatChunk, createOllamaStreamState, ollamaBufferedResponse, ollamaStreamTerminal, ollamaToChat, type OllamaKind } from "../protocols/codecs/ollama";
 import { createTranslatorBudget, isTranslatorBudgetExceededError } from "../lib/translator-budget";
 import type { OcxConfig } from "../types";
@@ -60,8 +61,12 @@ export function handleOllamaVersion(): Response {
   return Response.json({ version: VERSION });
 }
 
+/**
+ * Routes `/api/tags` and `/api/show` describe. Budgets stay out of the scope, as on `/v1/models`:
+ * a model whose budget ran out is still the key's to call after the reset. Generation refuses it.
+ */
 function eligibleRoutes(config: OcxConfig, req: Request, admission: DataPlaneAdmission) {
-  const scope = resolveAdmissionModelScope(config, admission);
+  const scope = resolveAdmissionModelScope(config, admission, { budgets: false });
   return listOllamaRoutes(config, req)
     .filter(row => routeAllowedByScope(scope, { providerName: row.route.providerName, modelId: row.route.modelId }));
 }
@@ -73,7 +78,7 @@ export function handleOllamaTags(config: OcxConfig, req: Request, admission: Dat
 export async function handleOllamaShow(config: OcxConfig, req: Request, admission: DataPlaneAdmission): Promise<Response> {
   let body: unknown;
   try { body = await readJsonRequestBody(req, undefined, SHOW_BODY_LIMIT_BYTES); }
-  catch (error) { return ollamaError(error instanceof DecompressedBodyTooLargeError ? 413 : 400, "invalid request body"); }
+  catch (error) { rethrowRequestContainerCapacity(error); return ollamaError(error instanceof DecompressedBodyTooLargeError ? 413 : 400, "invalid request body"); }
   const record = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : undefined;
   const model = record?.model;
   if (!record || Object.keys(record).some(key => key !== "model" && key !== "verbose") || typeof model !== "string" || !model.trim()) {
@@ -82,7 +87,7 @@ export async function handleOllamaShow(config: OcxConfig, req: Request, admissio
   // Same eligibility as /api/tags: a configured concrete route the caller's key may use.
   // Same eligibility as /api/tags, resolved for this selector only.
   const row = findOllamaRoute(config, model, req);
-  const scope = resolveAdmissionModelScope(config, admission);
+  const scope = resolveAdmissionModelScope(config, admission, { budgets: false });
   if (!row || !routeAllowedByScope(scope, { providerName: row.route.providerName, modelId: row.route.modelId })) return ollamaError(404, "model not found");
   // Only facts this proxy knows. No file size, digest, template, license or local model details.
   return Response.json({ details: {}, model_info: {}, capabilities: ["completion"] });
@@ -114,6 +119,7 @@ export async function handleOllamaGeneration(
     chat = ollamaToChat(kind, originalBody);
   } catch (error) {
     if (req.signal.aborted) return failBeforeInner(ids, logCtx, 499, "request cancelled");
+    rethrowRequestContainerCapacity(error);
     if (error instanceof DecompressedBodyTooLargeError) return failBeforeInner(ids, logCtx, 413, "request body too large");
     if (isTranslatorBudgetExceededError(error)) return failBeforeInner(ids, logCtx, 502, "request translation buffer exceeded the safe limit");
     return failBeforeInner(ids, logCtx, 400, error instanceof OllamaCodecError ? error.message : "invalid JSON body");

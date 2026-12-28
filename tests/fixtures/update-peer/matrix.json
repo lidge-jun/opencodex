@@ -1,0 +1,16 @@
+[
+  {"id": "M01", "local": "N-1 GUI", "peer": "N server", "state": "N-1", "outcome": "Reads work and incompatible writes give reload guidance or an explicit error on the first release.", "status": "pending", "owningUnits": ["U-23"], "pending": ["U-23"]},
+  {"id": "M02", "local": "N GUI", "peer": "N-1 server", "state": "N-1", "outcome": "Use baseline features only and make no N-only writes.", "status": "pending", "owningUnits": ["U-14", "U-23"], "pending": ["U-14", "U-23"]},
+  {"id": "M03", "local": "N-1 CLI", "peer": "N server", "state": "N-1", "outcome": "Status and shutdown work and missing commands give a clear error.", "status": "pending", "owningUnits": ["U-14"], "pending": ["U-14"]},
+  {"id": "M04", "local": "N CLI", "peer": "N-1 server", "state": "N-1", "outcome": "Do not assume N-only endpoints exist.", "status": "pending", "owningUnits": ["U-14"], "pending": ["U-14"]},
+  {"id": "M05", "local": "N-1 Child", "peer": "N Home", "state": "N-1", "outcome": "Relay works with reduced capabilities.", "status": "pending", "owningUnits": ["U-22"], "pending": ["U-22"]},
+  {"id": "M06", "local": "N Child", "peer": "N-1 Home", "state": "N-1", "outcome": "Disable optional N capabilities cleanly.", "status": "pending", "owningUnits": ["U-22"], "pending": ["U-22"]},
+  {"id": "M07", "local": "N Child", "peer": "N Home", "state": "N", "outcome": "Enable the full capability set.", "status": "pending", "owningUnits": ["U-22"], "pending": ["U-22"]},
+  {"id": "M08", "local": "N Home/Child", "peer": "N+1 optional capability", "state": "N+1", "outcome": "Ignore the unknown optional capability and connect.", "status": "pending", "owningUnits": ["U-14", "U-22"], "pending": ["U-14", "U-22"]},
+  {"id": "M09", "local": "N Home/Child", "peer": "N+1 required capability", "state": "N+1", "outcome": "Refuse before starting a turn.", "status": "pending", "owningUnits": ["U-14", "U-22"], "pending": ["U-14", "U-22"]},
+  {"id": "M10", "local": "N-1 proxy", "peer": "N compatible state", "state": "N", "outcome": "Start cleanly and preserve unknown values. The first release exercises N as compatible config reader.", "status": "active", "owningUnits": ["U-04a", "U-04b"], "pending": ["U-04b"]},
+  {"id": "M11", "local": "N-1 proxy", "peer": "N incompatible state", "state": "N", "outcome": "Restore the pre-update snapshot before starting and preserve N files.", "status": "pending", "owningUnits": ["U-06"], "pending": ["U-06"]},
+  {"id": "M12", "local": "N proxy", "peer": "N+1-only state", "state": "N+1", "outcome": "Refuse newer store formats without changing bytes and show safe mode.", "status": "active", "owningUnits": ["U-03b", "U-04a", "U-10b"], "pending": ["U-10b"]},
+  {"id": "M13", "local": "N JS", "peer": "N-1 native/WASM", "state": "N", "outcome": "Use the supported range only, otherwise disable or roll back.", "status": "pending", "owningUnits": ["U-15"], "pending": ["U-15"]},
+  {"id": "M14", "local": "N TS", "peer": "Synthetic Rust-written state", "state": "N", "outcome": "Keep accounts and routing identical and enforce a single writer lock.", "status": "pending", "owningUnits": ["U-19", "U-20"], "pending": ["U-19", "U-20"]}
+]

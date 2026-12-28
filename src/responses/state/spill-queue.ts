@@ -26,6 +26,7 @@ import {
   type ResponseSpillWriteFailureOrigin,
 } from "./spill-failure";
 import type { ResidentResponseState, StoredResponseState } from "../state";
+import { isResponseStateMemoryOnly } from "./persistence-mode";
 
 const RESPONSE_SPILL_SHUTDOWN_BUDGET_MS = 5_000;
 const RESPONSE_SPILL_SHUTDOWN_FALLBACK_RESERVE_MS = 4_000;
@@ -43,6 +44,7 @@ export interface SpillQueueStore {
   pruneResponses(): void;
   accountedResponseSpillBytes(): number;
   spillByteCap(): number;
+  residentByteCap(): number;
   /** No argument: plain cap pruning. A number (0 included): admission reclaim of that headroom. */
   enforceSpilledResponseBudget(requiredHeadroomBytes?: number): number;
   terminalizationMaxPasses(): number;
@@ -65,6 +67,12 @@ function requireStore(): SpillQueueStore {
  * icacls outage cannot turn the serialized queue into an unbounded resident backlog.
  */
 const MAX_PENDING_RESPONSE_SPILL_BYTES = MAX_RESPONSE_SPILL_PAYLOAD_BYTES;
+let pendingByteCap = MAX_PENDING_RESPONSE_SPILL_BYTES;
+
+/** Exercise pinned-memory refusal without allocating a production-sized string. */
+export function setPendingSpillByteCapForTests(bytes: number): void {
+  pendingByteCap = Math.min(bytes, MAX_PENDING_RESPONSE_SPILL_BYTES);
+}
 
 interface PendingResponseSpill {
   id: string;
@@ -183,6 +191,31 @@ export function cancelPendingResponseSpill(id: string): ResponseSpillRef | undef
   return superseded;
 }
 
+/**
+ * End every queued or running job, because the files on disk may not be changed any more. The
+ * continuations stay in memory. A superseded generation stays on disk: a newer snapshot may name it.
+ */
+export function cancelAllPendingResponseSpills(): void {
+  const ended = [...pendingResponseSpillById].map(([id, job]) => ({ id, candidate: job.candidate }));
+  if (ended.length === 0) return;
+  for (const { id } of ended) cancelPendingResponseSpill(id);
+  // The entries count against the memory limits again. The caller may be in the middle of an eviction,
+  // so the limits are applied after it.
+  queueMicrotask(() => {
+    for (const { id, candidate } of ended) if (candidate) dropOversizedResident(id, candidate);
+    requireStore().recomputeOldestResident();
+    requireStore().pruneResponses();
+    enforceAppOwnedMemoryBudget();
+  });
+}
+
+/** What is larger than the whole memory limit goes alone. Pruning by age would remove everything else first. */
+function dropOversizedResident(id: string, candidate: ResidentResponseState): void {
+  if (candidate.sizeBytes <= requireStore().residentByteCap() || requireStore().currentEntry(id) !== candidate) return;
+  admissionCounters.oversizedDrops += 1;
+  requireStore().deleteEntry(id, { deleteSpill: false });
+}
+
 function isAclTimeout(error: unknown): boolean {
   return !!error && typeof error === "object" && "code" in error
     && String((error as { code?: unknown }).code) === "ETIMEDOUT";
@@ -272,13 +305,13 @@ export function queuePendingResponseSpill(
   candidate: ResidentResponseState,
   options: { supersededSpill?: ResponseSpillRef; directAdmission?: boolean } = {},
 ): void {
-  if (candidate.connectionOwned === true) {
+  if (candidate.connectionOwned === true || isResponseStateMemoryOnly()) {
     // Refuse without changing the map or a foreign pending publication for this id.
     // The state owner's memory-pressure and close paths perform scoped eviction.
     return;
   }
   const inheritedSpill = cancelPendingResponseSpill(id) ?? options.supersededSpill;
-  if (pendingResponseSpillBytes + candidate.sizeBytes > MAX_PENDING_RESPONSE_SPILL_BYTES) {
+  if (pendingResponseSpillBytes + candidate.sizeBytes > pendingByteCap) {
     noteSpillWriteFailure(null, "ECAPACITY");
     requireStore().replaceWithSpillFailure(id, candidate);
     requireStore().deferSupersededSpill(inheritedSpill);
@@ -297,6 +330,8 @@ export function queuePendingResponseSpill(
   if (requireStore().accountedResponseSpillBytes() + footprint + inheritedBytes > requireStore().spillByteCap()) {
     // An envelope over the replay ceiling ends in EFBIG anyway; never evict a continuation for it.
     if (footprint / 2 <= responseSpillPayloadCap()) requireStore().enforceSpilledResponseBudget(footprint + inheritedBytes);
+    // Deleting a spill file checks the snapshot first, which may just have ended writing to disk.
+    if (isResponseStateMemoryOnly()) return dropOversizedResident(id, candidate);
     if (requireStore().accountedResponseSpillBytes() + footprint + inheritedBytes > requireStore().spillByteCap()) {
       noteSpillCapacityRefusal();
       requireStore().replaceWithSpillFailure(id, candidate);
@@ -331,7 +366,7 @@ export function replaceWithPendingResponseSpill(
   expected: StoredResponseState | undefined,
   options: { directAdmission?: boolean } = {},
 ): boolean {
-  if (candidate.connectionOwned === true) {
+  if (candidate.connectionOwned === true || isResponseStateMemoryOnly()) {
     // Only the state owner's transactional admission validates liveness, applies limits,
     // and indexes these residents for socket-close cleanup. No spill seam may install one.
     return false;
@@ -438,6 +473,7 @@ function installShutdownFallbackSpill(
     if (requireStore().accountedResponseSpillBytes() + supersededBytes > requireStore().spillByteCap()) {
       // The footprint is already reserved above, so only the superseded generation is extra room.
       if (footprint / 2 <= responseSpillPayloadCap()) requireStore().enforceSpilledResponseBudget(supersededBytes);
+      if (isResponseStateMemoryOnly()) return;
       if (requireStore().accountedResponseSpillBytes() + supersededBytes > requireStore().spillByteCap()) {
         if (requireStore().currentEntry(job.id) === candidate) {
           noteSpillCapacityRefusal();
@@ -467,7 +503,7 @@ function installShutdownFallbackSpill(
     }
   } catch (error) {
     if (ref) deleteResponseSpill(ref);
-    if (requireStore().currentEntry(job.id) === candidate) {
+    if (requireStore().currentEntry(job.id) === candidate && !isResponseStateMemoryOnly()) {
       noteSpillWriteFailure(error);
       requireStore().replaceWithSpillFailure(job.id, candidate);
       requireStore().deferSupersededSpill(job.supersededSpill);
@@ -580,7 +616,7 @@ function fallbackPendingResponseSpills(reserveMs: number): Error[] {
   for (;;) {
     const pending = pendingShutdownFallbackCandidates();
     if (pending.length === 0) return failures;
-    if (responseSpillNow() >= deadline) {
+    if (responseSpillNow() >= deadline && !isResponseStateMemoryOnly()) {
       terminalizeExhaustedShutdownFallback(pending, failures);
       return failures;
     }
@@ -588,6 +624,8 @@ function fallbackPendingResponseSpills(reserveMs: number): Error[] {
     supersedeShutdownFallbackBatch(pending, failures);
     let reserveExhausted = false;
     for (let index = 0; index < pending.length; index += 1) {
+      // A refusal, before the drain or by a check inside it, leaves the continuations in memory.
+      if (isResponseStateMemoryOnly()) return failures;
       const { job, candidate } = pending[index]!;
       if (requireStore().currentEntry(job.id) !== candidate) continue;
       const remaining = deadline - responseSpillNow();
@@ -662,6 +700,18 @@ export function spillQueueResidentCandidates(): Array<{ id: string; candidate: R
   return candidates;
 }
 
+/**
+ * Bytes of stored residents that a queued publication is already moving to disk. The payload leaves
+ * the store when its file is published, so demoting other entries for these bytes gains nothing.
+ */
+export function spillQueueOutgoingResidentBytes(): number {
+  let total = 0;
+  for (const [id, job] of pendingResponseSpillById) {
+    if (job.candidate && requireStore().currentEntry(id) === job.candidate) total += job.sizeBytes;
+  }
+  return total;
+}
+
 /** Bytes pinned by queued jobs themselves (not their superseded generations). */
 export function spillQueuePendingBytes(): number {
   return pendingResponseSpillBytes;
@@ -694,6 +744,7 @@ export function spillQueueReferencedSpillFileNames(): Set<string> {
 
 /** Test-only: release queued jobs and zero the queue-owned byte accounting. */
 export function resetSpillQueueForTests(): void {
+  pendingByteCap = MAX_PENDING_RESPONSE_SPILL_BYTES;
   for (const id of [...pendingResponseSpillById.keys()]) cancelPendingResponseSpill(id);
   pendingResponseSpillById.clear();
   reservedResponseSpillBytes = 0;

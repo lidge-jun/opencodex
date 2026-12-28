@@ -8,13 +8,13 @@ The [provider configuration reference](/reference/configuration/providers/) desc
 256 MiB, and configured values remain bounded to 1 MiB through 512 MiB. Restart the proxy after
 changing the limit so the listener and readers use the intended limit together.
 
-Preserving the previous 512 MiB shared-budget default does not remove the queueing and
+The shared budget defaults to 1 GiB. A larger budget does not remove the queueing and
 response-lifetime tradeoffs described below.
 
 ## Choose the shared budget explicitly
 
 `maxConcurrentInboundBodyBytes` is an optional **top-level** `config.json` setting in bytes.
-It defaults to **512 MiB (`536870912`)**, preserving the previous shared budget.
+It defaults to **1 GiB (`1073741824`)**.
 Omission, `0`, or an invalid value uses that default. A valid positive integer is clamped
 to **512 MiB–2 GiB (`536870912`–`2147483648`)** when consumed. Restart the proxy after
 changing this setting. All listeners in one process share one budget; this setting is
@@ -37,7 +37,7 @@ automatically detect available RAM or choose a budget based on it.
 
 When the resolved limit is greater than 256 MiB, each covered HTTP request must reserve its full
 resolved per-request allowance **before any body is read**. These reservations share the
-process-wide `maxConcurrentInboundBodyBytes` budget, whose default remains **512 MiB**.
+process-wide `maxConcurrentInboundBodyBytes` budget, whose default is **1 GiB**.
 
 Before bounded JSON parsing completes, a small `Content-Length` or a small compressed wire body
 does not reduce the reservation. Admission does not trust either as evidence of the decoded or
@@ -50,11 +50,10 @@ measured bytes up to the original allowance; a larger normalized measurement nev
 Input byte length does not replace the potentially larger normalized JSON size; the existing
 UTF-8 and reserialized-JSON checks remain.
 
-With the default **512 MiB shared budget** and a **512 MiB per-request limit**, only **one
-unparsed upload** can reserve its full allowance. Even if parsing reduces its reservation to
-**one byte**, the remaining capacity is less than 512 MiB, so the next full allowance must
-wait until enough capacity is released. The default therefore does **not** solve the original
-concurrency problem at a 512 MiB per-request limit.
+With the default **1 GiB shared budget** and a **512 MiB per-request limit**, **two unparsed
+uploads** can reserve their full allowance. While earlier requests still hold a reservation, even
+one of **one byte**, less than 1 GiB remains, so only one further full allowance fits at a time.
+The default therefore still limits concurrency at a 512 MiB per-request limit.
 
 Explicitly setting `maxConcurrentInboundBodyBytes` to `2147483648` chooses **2 GiB** and permits
 up to **four full 512 MiB uploads** before parsing and measured reductions. That 2 GiB budget
@@ -74,11 +73,27 @@ Images, search, and token counting keep their existing configurable per-body lim
 Internal direct translation and combo calls do not reserve a second HTTP allowance.
 Management, audio, context-history, and WebSocket limits are unchanged.
 
-This additional concurrency gate applies only when the resolved `maxInboundBodyBytes` is
-greater than 256 MiB. Omitting that per-request setting or setting it to `0` keeps its 256 MiB
-default and leaves this gate inactive. Omitting or zeroing `maxConcurrentInboundBodyBytes`
-instead selects the 512 MiB shared default; it does not disable an otherwise active gate.
-Existing request-count and other resource limits still apply.
+For uncompressed bodies this additional concurrency gate applies only when the resolved
+`maxInboundBodyBytes` is greater than 256 MiB. Omitting that per-request setting or setting it to
+`0` keeps its 256 MiB default and leaves the gate inactive for them. Omitting or zeroing
+`maxConcurrentInboundBodyBytes` instead selects the 1 GiB shared default; it does not disable an
+otherwise active gate. Existing request-count and other resource limits still apply.
+
+## Compressed bodies
+
+A body with a `Content-Encoding` such as zstd shares the budget at **every** per-request limit,
+because a small upload can decode to a large body. Codex and Remote Link send such bodies. At a
+limit of up to 256 MiB, the request reserves **four times its `Content-Length`**, at least 8 MiB
+and never more than the per-request limit, before the body is read. Without a `Content-Length` it reserves the whole per-request limit. After
+parsing, the reservation is set to the measured size. Numbers such as `1e20` are longer once they are
+written out, so that size can be above the reservation, which then grows as described below.
+
+A body that decodes to more than it reserved first has to reserve everything it may decode to. One
+such body at a time may go past the shared budget. The next one waits for room, ahead of the
+uploads in the queue. If there is none within 120 seconds, it is refused with HTTP **503** and
+`Retry-After: 5`. A body may decode to
+at most 200 times its compressed size, or 8 MiB if that is more, and never past the per-request limit.
+A larger one is refused with HTTP **413**, or **400** on `/v1/chat/completions`.
 
 ## Temporary refusal versus an oversized body
 
@@ -101,6 +116,38 @@ per-request limit further does not fix sustained capacity exhaustion.
 A body larger than its per-request limit still follows the existing HTTP **413** handling.
 A declared oversize keeps that path instead of becoming a busy refusal.
 
+## A limit on objects and arrays
+
+One JSON request body may contain at most **1,000,000 objects and arrays**. This limit is fixed and
+separate from `maxInboundBodyBytes`. The proxy counts them before it parses the body. A body above the
+limit is refused with HTTP **413**, and no provider is contacted. `/v1/chat/completions` answers **400**,
+as it does for every body it cannot read. A WebSocket client gets an error frame with status 413.
+Frames on a live voice connection that is already open are handled separately.
+
+Brackets inside strings do not count, so long text and images are not affected. The largest real
+session measured for this limit had about 11,000. If a request reaches it, send fewer or simpler tool
+definitions, or start a shorter conversation.
+
+## Several very large requests at once
+
+Requests with more than **20,000 objects and arrays** also share a fixed limit of **4,000,000** across the
+process. A request counts from the moment its body is read until its response ends. Smaller requests are
+never counted, and a large request that is alone is always accepted.
+
+A large request that does not fit beside the others is refused with HTTP **503** and `Retry-After: 5`. No
+provider is contacted, and the refusal does not count as a provider failure. Repeat the request after the
+given time. The error body follows the API of the client. Most clients get the error code `server_busy`. A
+Gemini client gets `error.code` 503 with `error.status` `UNAVAILABLE`, and an Ollama client gets only a text
+in `error`. A WebSocket client gets an error frame with status 503 and `server_busy`. If the refused frame
+steers or continues a running turn, that turn keeps running.
+
+Large frames that steer or continue the same running turn add up until that turn ends. A later one can
+therefore be refused even when no other request is running. Waiting does not help then, because the space is
+free only after the turn has ended.
+
+`GET /api/system/memory` shows the current total, the highest total and the number of refusals under
+`requestContainers`.
+
 ## What the budget measures
 
 The configured budget counts admission units: full allowances before parsing, then measured
@@ -108,11 +155,11 @@ reservations. It does **not preallocate 2 GiB** or the configured amount, and it
 bound on process RSS or parsed-object heap**. Decoding, strings, object graphs, request copies,
 and other application state use additional memory, so actual memory use can exceed the budget.
 
-Choosing 2 GiB instead of the 512 MiB shared default permits four times the total reservation.
+Choosing 2 GiB instead of the 1 GiB shared default permits twice the total reservation.
 With a 512 MiB per-request limit, this explicit opt-in admits up to four full uploads before
-parsing instead of one, increasing potential peak memory use. Choose the budget based on
+parsing instead of two, increasing potential peak memory use. Choose the budget based on
 your deployment's memory headroom. A per-request limit at or below 256 MiB leaves this
-additional gate inactive, regardless of the shared-budget setting.
+additional gate inactive for uncompressed bodies, regardless of the shared-budget setting.
 
 Keep the default per-request limit where possible. Raise it deliberately when a large-history
 workflow needs it, accounting for the larger potential memory peak and bounded waiting.

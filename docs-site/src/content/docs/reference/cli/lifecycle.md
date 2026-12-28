@@ -66,6 +66,8 @@ If the sibling serves a saved Remote Link, `ocx stop` verifies the running insta
 Link ownership and stops only that process. Unverified Link ownership or conflicting service
 manager approval leaves the process running and reports an ownership refusal.
 
+A running server locks its `OPENCODEX_HOME` (`home-lease.sqlite`); `home-lease.json` names the process. Without a server, a command that changes settings or credentials takes the lock for that change only. A start waits up to five seconds for such a command, then exits with code 1. If the filesystem has no file locks, the server warns, cannot save settings and reports `home-lock-unsupported` in `ocx system health --json`. Use a local disk instead.
+
 When startup is refused because proxy ownership is unverified, the error names the reason. For the
 two PID reasons (`pid-probe-failed`, `pid-identity-unverified`) it also names the recovery: if no
 OpenCodex proxy is running for this home, delete `runtime-port.json` and `ocx.pid` in
@@ -447,9 +449,9 @@ A recorded entry whose parent directory inside the config directory is a link (a
 is left in place and listed as a remaining path, and the run ends as a partial uninstall. Replace that
 link with the real directory or remove it, then run `ocx uninstall` again to finish.
 
-Both commands accept no arguments. Unsupported flags (including `--dry-run` and `--yes`)
-exit with usage status 2 before preflight or teardown; no changes are made.
-For help, run `ocx help uninstall` or `ocx help remove`.
+If a change to a client's config was interrupted and cannot be settled, for example because the client's directory is missing or a newer opencodex version made the change, uninstall keeps the config directory and names the client and the reason. See [Interrupted changes](/guides/integrations/#interrupted-changes) for the safe way to finish each case.
+
+Both commands accept no arguments. Unsupported flags (including `--dry-run` and `--yes`) exit with usage status 2 before preflight or teardown; no changes are made. For help, run `ocx help uninstall` or `ocx help remove`.
 
 ## Status and health
 
@@ -614,12 +616,11 @@ ocx system health --json
 ```
 
 Root health is the liveness probe. System health is a separate management
-observation: `{status:"ok",service:"opencodex",version,uptime,pid,spendLedger}`,
+observation: `{status:"ok",service:"opencodex",version,uptime,pid,spendLedger,homeLease}`,
 with uptime in seconds. `system status` remains its settings/startup/memory aggregate.
 A valid system-health observation exits 0 even if the spend ledger is degraded.
 Read ownership held/unheld, initialized, configured, degraded, persistFailures and
-corruptRecords; status ok does not certify every subsystem healthy. Failed/malformed
-reads remain nonzero with safe stderr, not fabricated healthy data.
+corruptRecords; status ok does not certify every subsystem healthy. `homeLease` holds state (held, unheld, unsupported or lost), writerEpoch and engineSwitchBlocked. Restart a server whose state is lost: another process took over its home, so it cannot save. Failed/malformed reads remain nonzero with safe stderr, not fabricated healthy data.
 
 For bounded diagnostics, [request/injection follow](/reference/cli/agents/#follow-request-windows-or-injection-sequences)
 stops on error or detected target change instead of reconnecting automatically.
@@ -1513,7 +1514,7 @@ Desktop app; uncertain serving identity refuses rather than guessing. When no ea
 refusal applies (for example `desktop-app-owned`), a `--version` older than the installed
 one plans as `downgrade-refused` unless `--allow-downgrade` is also given; the flag requires `--version`, never goes below `2.97.0` (the first release with
 this contract), and changes no other refusal. Releases before the one that added the flag reject it
-as invalid usage (64), so pass it only when the target is older than the installed version. A version that is not
+as invalid usage (64), so pass it only when the target is older than the installed version. On a Home, the plan is also `downgrade-refused` while a linked Child runs a build newer than the target, or gave no version to an `ocx link check` or `ocx link update` in the last 15 minutes: downgrade or check the Children first. The message on stderr names them and the steps for each kind, for example `ocx link update --link-id <id> --yes` with the older `ocx-child` build in the Home's build cache. A version that is not
 published plans as `target-unresolved`. A CLI that a Debian
 package owns (the Linux desktop package installs `/usr/bin/ocx`) plans as `installer-unknown`;
 `ocx update` names the package update instead, which needs root
@@ -1585,7 +1586,7 @@ reports `reason: "latest_unavailable"` and the dashboard offers a retry.
 #### Headless Desktop update
 
 ```bash
-ocx update --desktop [--check] [--json] [--version <version>]
+ocx update --desktop [--check] [--json] [--tag <latest|preview>] [--version <version>]
 ```
 
 Updates an OpenCodex Desktop installation without its window, for example over SSH or from an
@@ -1668,7 +1669,7 @@ keeps reporting such installations as `reason: "desktop-app-owned"`; an orchestr
 `ocx update --desktop --check --json` to learn whether this host can update headlessly. `--version <version>`
 acts only on that published version: when the release feed announces another one, the command ends
 `refused` with reason `version_mismatch` (exit 1) before downloading anything, on `--check` and on an
-update. A Home updating a linked Desktop Child passes its own version this way.
+update. A Home updating a linked Desktop Child passes its own version this way. Only stable releases are considered unless you pass `--tag preview`, which also considers signed previews. The choice applies to that run only and does not change the app's **Get preview updates** setting. To pin a preview, pass both `--tag preview` and `--version <preview>`. Without `--tag preview`, an installed preview stays until a newer stable release is published. Version 2.100.38 and earlier reject `--tag` with `--desktop`.
 
 When `ocx status` on a Windows Desktop installation sees an installed version newer than the
 running proxy, its version warning names both versions and prints this command.
@@ -1699,7 +1700,7 @@ When a stopped listener's literal IP address drops the liveness dial instead of 
 A successful bind confirms absence at that instant; a failed bind or an inconclusive hostname
 probe still prevents the update.
 
-Preview versions are named `X.Y.Z-preview.<date>` or `X.Y.Z-preview.<date>.<attempt>`, for example `2.100.6-preview.20261119.1`; the attempt numbers the publications of that date. On the preview channel, previews are ordered by base version, then date, then attempt, and a version without an attempt counts as attempt 0. On either channel a stable release is offered to a preview install only when its base version is higher than the preview's, and the stable channel never offers a preview. These rules govern update checks, notifications and the dashboard's update offer. `ocx update` itself installs the version its selected tag points to whenever that differs from the installed version, so `ocx update --tag latest` on a preview install moves to the current stable release even when its base version is not higher.
+Preview versions are named `X.Y.Z-preview.<date>` or `X.Y.Z-preview.<date>.<attempt>`, for example `2.100.6-preview.20261119.1`; the attempt numbers the publications of that date. On the preview channel, previews are ordered by base version, then date, then attempt, and a version without an attempt counts as attempt 0. On either channel a stable release is offered to a preview install only when its base version is higher than the preview's, and the stable channel never offers a preview. These rules govern update checks, notifications and the dashboard's update offer. `ocx update` itself installs the version its selected tag points to whenever that differs from the installed version, so `ocx update --tag latest` on a preview install moves to the current stable release even when its base version is not higher. When that version is older and this Home has linked Children, the update is refused before anything stops if a Child runs a newer build, the version of a Child that this Home reaches itself is not known, or the record of the Children is damaged; the message names the steps. A Child that connects on its own and never told its version gives only a notice. An update to a newer version is never refused for this reason. If the registry does not answer which version the tag points to, a Home with linked Children refuses the update until it does.
 
 On Windows, Scoop's default `nodejs` and `nodejs-lts` `npm` installations can be used
 from the user home directory when their `current` junction stays inside the Node app
@@ -1710,7 +1711,7 @@ under the home remain excluded.
 
 If the install step fails, the previous version stays installed and its service is restarted; the
 terminal output names the next step, and [Update Failed on Windows](/troubleshooting/update-failed/)
-covers finishing the update and the folders a failed attempt can leave behind.
+covers finishing the update and the folders a failed attempt can leave behind. For npm installations, `ocx update` also refuses a version that cannot read the data formats your OpenCodex home already uses, for example a downgrade after a newer version converted a file. It names the files' formats and changes nothing.
 
 ```bash
 ocx update
@@ -1779,7 +1780,7 @@ installed versions, its version skew against the Home, its update route, whether
 Home's current catalog, whether a relayed model request is running, and the last operation. Installed
 version and update route come from `ocx link check (--link-id <id> | --all) [--no-wait] [--json]`, which
 runs the Child's `ocx update --plan` over SSH for each Home-initiated link (60 seconds per Child, three at
-a time) and changes no install. A POSIX Child older than 2.97.0 gets one more read-only SSH call for its
+a time) and changes no install. An `ocx-child` on Linux or macOS is asked for its status instead, and the version of its running relay is shown; a source build and a Windows `ocx-child` show none. A POSIX Child older than 2.97.0 gets one more read-only SSH call for its
 version; a Windows Child that old reports the version it sent over the link. The fields are described in
 [Home and Child versions](/guides/remote-link/#child-install-catalog-and-activity).
 
@@ -1944,7 +1945,7 @@ See [Hub observation and recovery](/guides/remote-workspace/#inspect-the-hub-wit
 
 ## Remote Hub client lifecycle
 
-Use `ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync`, and `ocx connect rotate --pairing-code-stdin`. The initial catalog download fails after five seconds without incoming bytes, but active transfers may run longer; use `--catalog-timeout <seconds>` (1–120) to override that inactivity window. `ocx disconnect` restores local state offline and does not revoke the hub key. While connected only, `ocx connect revoke --admin-token-stdin` revokes the persisted `apiKeyId`; after disconnect use the hub's **Connect → API Keys** page. Secrets are stdin-only and never belong in argv.
+Use `ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync`, and `ocx connect rotate --pairing-code-stdin`. The initial catalog download fails after five seconds without incoming bytes, but active transfers may run longer; use `--catalog-timeout <seconds>` (1–120) to override that inactivity window. `ocx disconnect` restores local state offline and does not revoke the hub key. While connected only, `ocx connect revoke --admin-token-stdin` revokes the persisted `apiKeyId`; after disconnect use the hub's **Route → API Keys** page. Secrets are stdin-only and never belong in argv.
 
 On a Remote Link Child, `ocx connect status` also prints a `Link tunnel:` line (`up`, `down (<reason>)` or `unknown (<reason>)`) read from the running Child's `/readyz`, and `--json` adds `linkTunnel`. `Connection: connected` still means only that the machine is linked; see the [Remote Link guide](/guides/remote-link/).
 
@@ -1969,3 +1970,30 @@ These commands are local and do not require a running proxy. See
 for eligibility, restore behavior and transport preservation.
 
 For Windows update permissions, unattended service repair and PATH warnings, see [update troubleshooting](/troubleshooting/update-failed/).
+
+## Claude Code command shim (Linux and macOS)
+
+Use `ocx claude-shim install` to let callers that look up `claude` on PATH use
+OpenCodex. Source the printed activation script after PATH setup, or configure
+an application to run the printed absolute shim path. Install changes neither
+your shell startup files nor the vendor executable. `ocx claude-shim status`
+reports whether the current process's PATH resolves to the shim. With the shim
+inactive, `ocx claude` and Remote Workspace continue to look up Claude on PATH.
+
+After preparing the launch, the shim hands its process ID and terminal
+straight to Claude. If you installed an earlier shim, uninstall it and
+reinstall it to use the new handoff.
+
+When active, `claude -p` uses the same routing and authentication as `ocx claude`.
+Leading help and version flags and maintenance commands use native Claude
+directly. The shim also recognises help after `--print` or `--model` options.
+
+If `ocx claude-shim status` reports an empty lock or an unreadable owner
+record, confirm that no shim operation is running. Move the reported lock
+directory aside, then retry the command.
+
+Run `ocx claude-shim uninstall` before removing OpenCodex or downgrading to a
+version without shim support. Remove any activation line and refresh your
+shell's command cache. For applications configured with the absolute shim
+path, select the vendor executable or reinstall the shim with the current
+`ocx` launcher on PATH.

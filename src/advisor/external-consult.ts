@@ -509,6 +509,7 @@ function buildExternalParsedRequest(
 function settleConsultationBody(
   consultationId: string,
   result: AdvisorConsultationResult,
+  finishedAt: number,
 ): { status: number; body: Record<string, unknown> } {
   if (result.ok) {
     return {
@@ -532,6 +533,21 @@ function settleConsultationBody(
     };
   }
   const reason = result.error ?? "advisor consultation failed";
+  // Anchor the hint once. Polling a retained failure must not restart its window.
+  const { backoffMs } = result;
+  const timing = typeof backoffMs === "number" && Number.isSafeInteger(backoffMs) && backoffMs > 0
+    ? { backoffMs, backoffStartedAt: finishedAt }
+    : undefined;
+  const detail = [reason];
+  if (timing) {
+    const until = new Date(finishedAt + timing.backoffMs);
+    detail.push(Number.isFinite(until.getTime())
+      ? `Avoid automatic retries before ${until.toISOString()}.`
+      : `Avoid automatic retries for ${Math.ceil(timing.backoffMs / 1000)} seconds from the failure.`);
+    if (reason === "advisor HTTP 401") {
+      detail.push("Check the Advisor provider account and local proxy authentication before retrying.");
+    }
+  }
   return {
     status: 502,
     body: {
@@ -541,7 +557,8 @@ function settleConsultationBody(
       advisorModel: result.advisorModel,
       durationMs: result.durationMs,
       error: { code: "advisor_failed", message: reason },
-      content: formatAdvisorUnavailable("manual", reason, result.backoffMs !== undefined),
+      ...timing,
+      content: formatAdvisorUnavailable("manual", detail.join("\n"), result.backoffMs !== undefined),
     },
   };
 }
@@ -834,12 +851,14 @@ export async function runExternalAdvisorConsult(
         const safeErr = sanitizeLogMetadataString(result.error, 120) ?? "unknown";
         console.warn(`[advisor] consultation trigger=external worker=${workerModel} advisor=${safeAdvisorModel} status=failed durationMs=${result.durationMs} error=${safeErr}`);
       }
-      const settled = settleConsultationBody(consultationId, result);
+      const finishedAt = now();
+      const settled = settleConsultationBody(consultationId, result, finishedAt);
       entry.settled = settled;
-      entry.finishedAt = now();
+      entry.finishedAt = finishedAt;
       return settled;
     } catch {
-      const durationMs = Math.max(0, now() - startedAt);
+      const finishedAt = now();
+      const durationMs = Math.max(0, finishedAt - startedAt);
       activities.finish(activityId, { status: "failed", durationMs });
       console.warn(`[advisor] consultation trigger=external worker=${workerModel} advisor=${safeAdvisorModel} status=failed durationMs=${durationMs} error=exception`);
       const settled = settleConsultationBody(consultationId, {
@@ -848,9 +867,9 @@ export async function runExternalAdvisorConsult(
         advisorModel: settings.model,
         error: "advisor consultation exception",
         durationMs,
-      });
+      }, finishedAt);
       entry.settled = settled;
-      entry.finishedAt = now();
+      entry.finishedAt = finishedAt;
       return settled;
     }
   })();

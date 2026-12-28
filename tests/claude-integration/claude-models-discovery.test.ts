@@ -161,6 +161,29 @@ test("?flavor=anthropic works without the header; disabled -> empty data", async
   }
 });
 
+test.each([
+  ["Claude Code off, Messages on", { enabled: false }, true],
+  ["Claude Code on, Messages off", { enabled: true }, false],
+] as const)("Claude model lists follow the Messages switch like /v1/messages does: %s", async (_label, claudeCode, open) => {
+  saveConfig({ ...configWithStaticModels(claudeCode), apiSurfaces: { messages: { enabled: open } } });
+  const server = await startDiscoveryServer();
+  try {
+    const headers = { "anthropic-version": "2023-06-01" };
+    const count = await fetch(new URL("/v1/messages/count_tokens", server.url), {
+      method: "POST", headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ model: "mock/other-model", messages: [{ role: "user", content: "x" }] }),
+    });
+    expect(count.status).toBe(open ? 200 : 403);
+    const list = await (await fetch(new URL("/v1/models", server.url), { headers })).json() as { data: unknown[] };
+    expect(list.data.length > 0).toBe(open);
+    const desktop = await (await fetch(new URL("/v1/models?ids=desktop&format=desktop-config", server.url), { headers }))
+      .json() as { models: unknown[] };
+    expect(desktop.models.length > 0).toBe(open);
+  } finally {
+    await server.stop(true);
+  }
+});
+
 test("per-surface id style: ?ids= wins, claude-code UA gets readable, unknown UA stays hashed (devlog 050)", async () => {
   saveConfig(configWithStaticModels());
   const server = await startDiscoveryServer();
@@ -336,7 +359,7 @@ test("exact account disables affect only the matching OpenAI and Codex discovery
   const server = await startDiscoveryServer();
   try {
     const plain = await fetch(new URL("/v1/models", server.url)).then(response => response.json()) as {
-      data: Array<{ id: string; reasoning_efforts?: unknown[] }>;
+      data: Array<{ id: string; reasoning_efforts?: unknown[]; native_id?: string; policy_id?: string }>;
     };
     const plainIds = plain.data.map(model => model.id);
     expect(plainIds).toContain("gpt-5.5");
@@ -345,6 +368,12 @@ test("exact account disables affect only the matching OpenAI and Codex discovery
     expect(plainIds.some(id => id.startsWith("removed/"))).toBe(false);
     expect(plain.data.find(model => model.id === "desktop/gpt-5.5")?.reasoning_efforts)
       .toEqual(plain.data.find(model => model.id === "gpt-5.5")?.reasoning_efforts);
+    // A selector is no provider: the account row names the native OpenAI model key policies match,
+    // and leaves native_id, which route projections read, to the selector's own route.
+    const accountRow = plain.data.find(model => model.id === "desktop/gpt-5.5");
+    expect(accountRow?.policy_id).toBe("openai/gpt-5.5");
+    expect(accountRow?.native_id).toBeUndefined();
+    expect(plain.data.find(model => model.id === "gpt-5.5")?.policy_id).toBeUndefined();
 
     const catalog = await fetch(new URL("/v1/models?client_version=1.0.0", server.url))
       .then(response => response.json()) as {

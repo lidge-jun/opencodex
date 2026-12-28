@@ -13,7 +13,7 @@ ocx init
 
 `ocx init` 會引導你完成:
 
-1. **選擇 provider** —— 從 126 個可選內建預設中選擇一個，或選擇 `custom` 手動輸入
+1. **選擇 provider** —— 從 131 個可選內建預設中選擇一個，或選擇 `custom` 手動輸入
    base URL 和 adapter。
 2. **API key** —— 貼上一個 key,或引用一個環境變數,例如 `${ANTHROPIC_API_KEY}`。
 3. **預設模型** —— 對於 API key、本機和 custom provider，可接受預設值或輸入模型 id。
@@ -69,7 +69,7 @@ ocx gui       # 在實際監聽埠開啟儀表板
 
 ### Codex
 
-如果你在步驟 1 接受了 Codex 提示，Codex 現在會透明地透過 opencodex 通訊。如果你拒絕了該提示，或設定因已有設定檔而結束，請在執行 Codex 之前開啟儀表板 **Connect** 頁面的 Codex 開關；[Codex 整合](/zh-tw/guides/codex-integration/)說明修改內容與還原方式。
+如果你在步驟 1 接受了 Codex 提示，Codex 現在會透明地透過 opencodex 通訊。如果你拒絕了該提示，或設定因已有設定檔而結束，請在執行 Codex 之前開啟儀表板 **路由** 頁面的 Codex 開關；[Codex 整合](/zh-tw/guides/codex-integration/)說明修改內容與還原方式。
 
 ```bash
 codex "Refactor this function for readability"
@@ -110,7 +110,7 @@ ocx claude desktop
 
 ### 其他工具
 
-具備受管理整合的工具（OpenCode、Pi、Qoder、WorkBuddy、Kilo、Cline、T3 Code 等）可從儀表板的 **Connect** 頁面連接，或使用：
+具備受管理整合的工具（OpenCode、Pi、Qoder、WorkBuddy、Kilo、Cline、T3 Code 等）可從儀表板的 **路由** 頁面連接，或使用：
 
 ```bash
 ocx integration client enable --client <id>
@@ -121,7 +121,7 @@ ocx integration client enable --client <id>
 ## 選擇 sub-agent 模型（可選）
 
 新設定會讓 Codex 的 sub-agent 選擇器包含五個原生模型：`gpt-5.5`、`gpt-5.6-sol`、
-`gpt-5.6-terra`、`gpt-5.6-luna` 和 `gpt-6-astra`。開啟 `ocx gui` 即可替換或重新排序最多五個
+`gpt-5.6-terra`、`gpt-5.6-luna` 和 `gpt-6-astra`。開啟 `ocx gui` 即可替換或重新排序最多 16 個
 原生或已路由模型。儀表板也可以設定一個首選 sub-agent 模型及 reasoning effort。參見
 [子代理介面](/zh-tw/guides/sub-agent-surface/) 選擇 v1/base/v2，並了解指引、原生預設與回退
 何時生效。

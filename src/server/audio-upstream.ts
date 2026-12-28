@@ -1,3 +1,4 @@
+import { providerCapabilityRefusal } from "./provider-capability-refusal";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { formatErrorResponse } from "../bridge";
 import {
@@ -95,11 +96,8 @@ export async function resolveAudioUpstream(
   log: RequestLogContext,
   options: AudioUpstreamOptions,
 ): Promise<AudioUpstream | Response> {
-  const candidates = selectOpenAiImagesProvider(config);
-  if (options.providerName) {
-    candidates.forwardCandidates = candidates.forwardCandidates.filter(candidate => candidate.providerName === options.providerName);
-    if (candidates.keyed?.providerName !== options.providerName) delete candidates.keyed;
-  }
+  const candidates = selectOpenAiImagesProvider(config, false, options.providerName);
+  if (candidates.unsupported && !candidates.forwardCandidates.length) return providerCapabilityRefusal(candidates.unsupported);
   const headers = new Headers(incoming);
   const bearer = authorizationCredential(headers);
   if (bearer && isProxyAdmissionSecret(bearer, config)) {

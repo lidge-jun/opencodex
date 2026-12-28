@@ -3,7 +3,7 @@ title: 연동
 description: 대시보드에서 OpenCode, Pi, OMP, Hermes, OpenClaw, Kimi Code, gjc, DeepSeek Harness, MiniMax Code, ZCode, Prime Agent, Aside, Raycast, omo, Cline CLI, Kilo, Command Code와 Factory Droid를 opencodex에 연결합니다. 클라이언트마다 스위치가 하나씩 있으며 기록 전마다 백업합니다.
 ---
 
-**연결** 페이지는 클라이언트의 설정 파일에 opencodex 프로바이더 블록을 쓰고 다시 제거합니다. 다음 클라이언트는 각각 스위치로 관리합니다.
+**라우트** 페이지는 클라이언트의 설정 파일에 opencodex 프로바이더 블록을 쓰고 다시 제거합니다. 다음 클라이언트는 각각 스위치로 관리합니다.
 
 Windows에서 절대 경로가 필요한 오버라이드는 드라이브 문자(`C:\Users\me\client`) 또는 UNC 공유(`\\server\share\client`)를 포함해야 합니다. 현재 드라이브에 의존하는 `\Users\me\client`와 `/client/config`는 거부됩니다. `~`를 지원한다고 명시된 선택자는 유효 홈을 기준으로 확장합니다. Gentle Shell은 `~`를 확장하지 않습니다.
 
@@ -27,6 +27,7 @@ Windows에서 절대 경로가 필요한 오버라이드는 드라이브 문자(
 | Kilo | `~/.config/kilo`에서 먼저 존재하는 `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json`, `config.json` (`XDG_CONFIG_HOME`로 디렉터리 변경 가능, 모두 없으면 `kilo.jsonc` 생성) | JSONC | 새 세션에서 | `OPENCODEX_KILO_API_KEY` |
 | Command Code | `~/.commandcode/providers.json` (Windows 기본 홈 사용 시: `HOME ?? USERPROFILE` 값이 비어 있거나 공백만으로 구성되지 않은 Windows 절대 경로일 때만 사용하고, 그 외에는 `homedir()` 사용. 별도로 전달된 홈은 유지. 해당 홈 아래의 `.commandcode\providers.json`) | JSON | 다음 Command Code 실행 시 | 없음 — 키 없는 루프백 (`apiKey: false`). 데스크톱 앱은 자체 로그인이 필요하며 opencodex는 `auth.json`을 기록하지 않습니다 |
 | Factory Droid | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` Windows에서) | JSON | 파일 변경 시 즉시 | 키 없는 루프백 |
+| [Gemini CLI](/guides/integrations/#gemini-cli) | `~/.gemini/.env` + `settings.json` (`GEMINI_CLI_HOME`) | dotenv + JSON | 다음 실행 | 루프백 자리표시자 또는 이미 있는 키 |
 
 생성된 카탈로그에는 각 프로바이더 선택에서 활성화된 모델만 들어갑니다. Pi와 Aside를 포함한 다운로드와 관리형 연동 모두에 적용됩니다. 관리 모델 목록에는 전체 모델이 계속 표시되어 추가 모델을 활성화할 수 있습니다.
 
@@ -54,7 +55,7 @@ Aside는 로컬 프로필을 포함해 등록된 프로필마다 별도 모델 �
 
 Aside만의 주의 사항이 있습니다. 실행 중인 앱이 `models.json`을 직접 다시 쓰므로 적용 후에는 Claude Desktop을 재시작할 때처럼 Aside를 완전히 종료하고 다시 여세요. Aside 블록은 루프백 전용이며 실제 자격 증명을 담지 않습니다.
 
-관리형 Raycast 연동은 **macOS와 Windows**를 지원합니다. Custom Providers는 **Raycast Pro** 기능입니다. 무료 플랜에서도 파일은 쓰지만 Raycast가 읽지 않으므로 `ocx integration client status --client raycast`와 **연결** 페이지에 경고가 표시됩니다. macOS나 Windows에서 Raycast → Settings → AI → **Reveal Providers Config**를 한 번 열어 `ai` 폴더를 만드세요. 지원 플랫폼에서 opencodex는 이 폴더로 설치 여부를 판단하며 폴더가 생기기 전에는 미설치로 보고합니다. 폴더가 있어도 Linux는 지원하지 않습니다.
+관리형 Raycast 연동은 **macOS와 Windows**를 지원합니다. Custom Providers는 **Raycast Pro** 기능입니다. 무료 플랜에서도 파일은 쓰지만 Raycast가 읽지 않으므로 `ocx integration client status --client raycast`와 **라우트** 페이지에 경고가 표시됩니다. macOS나 Windows에서 Raycast → Settings → AI → **Reveal Providers Config**를 한 번 열어 `ai` 폴더를 만드세요. 지원 플랫폼에서 opencodex는 이 폴더로 설치 여부를 판단하며 폴더가 생기기 전에는 미설치로 보고합니다. 폴더가 있어도 Linux는 지원하지 않습니다.
 
 상태 필드 `aiDirPresent`는 Raycast 앱 설치 여부나 플랫폼 지원 여부와 관계없이 `~/.config/raycast/ai`의 존재만 알려줍니다. Raycast를 설치했거나 사용할 수 있다는 증거는 아닙니다. CLI는 `plan`을 별도 줄에 출력하고 `aiDirPresent`가 false이면 macOS/Windows 설정 안내를 추가합니다. `--json`은 중첩된 `raycast` 블록을 포함한 원시 상태를 유지합니다. Raycast는 macOS와 Windows 모두에서 `~/.config/raycast/ai/providers.yaml`을 읽고 `XDG_CONFIG_HOME`은 따르지 않으므로 이 경로를 옮길 수 없습니다.
 
@@ -78,6 +79,21 @@ opencodex는 자체 환경에서 이 값을 읽습니다. 게이트웨이가 프
 
 CLI의 `ocx integration client enable|disable --client <id>`는 대시보드 토글처럼 이 컴퓨터만 바꿉니다. route 의도를 쓰는 Remote Link Home에서는 이 변경을 Home 자신의 결정으로 기록하므로 `ocx sync`가 유지하고, 연결된 Child는 기본값을 그대로 따릅니다. Child가 상속하는 값을 바꾸려면 `ocx route to <client> on|off`를 사용하세요. Remote Link Child에서는 일반 토글을 거부하고 그 기기용 Home 명령을 출력합니다. 해당 Child만 제외하려면 그곳에서 `ocx route to <client> off --local`을 사용하세요. [Remote Link](/ko/guides/remote-link/)를 참고하세요.
 
+## Orca
+
+Orca의 **사용량 → 컴퓨터**에서 **로컬** 표시가 붙은 컴퓨터를 선택하세요. 활성 워크스페이스가 원격 컴퓨터라면 로컬 프록시가 켜져 있어도 그 원격 컴퓨터의 사용률이 표시될 수 있습니다.
+
+Windows x64에서 npm이나 소스 코드로 OpenCodex를 실행 중이면 **라우트 → Orca** 또는 개요의 Codex 옆 **Orca** 카드에서 프록시를 켜거나 끌 수 있습니다. 진행 중인 작업을 마치고 Orca를 완전히 종료한 뒤 **Orca 실행**을 누르세요. 설정은 이 버튼으로 다음에 열 때 적용되며 실행 중인 세션은 그대로 유지됩니다.
+
+**Orca 실행**을 누르면 OpenCodex가 내장 Bun으로 `<OPENCODEX_HOME>/orca-launcher/`에 전용 실행기를 만듭니다. 기존 실행기를 교체할 때는 여유 공간이 약 350MB 필요합니다. 단독 실행 파일로 배포된 OpenCodex는 Codex 설정을 공유합니다.
+
+- **켜짐**이면 Orca의 내장 Codex 채팅이 OpenCodex를 거칩니다. 기본 계정 사용량 창에는 라우팅할 수 있는 GPT 계정의 용량을 반영한 통합 사용률이 표시됩니다. 5시간과 주간 사용률은 각 구간에 최신 통합값이 있을 때만 바뀝니다. 통합값이 없거나 오래되면 원래 계정 값을 표시합니다. 통합 사용률에는 공통 초기화 시각이 없습니다. 계정 이름과 초기화 크레딧, 이용 제한은 기존 계정 기준입니다.
+- **꺼짐**이면 일반 Codex의 프록시 설정과 관계없이 기본 ChatGPT 계정으로 직접 연결하고 해당 계정의 사용률을 표시합니다.
+
+로컬 단독 실행 대시보드, 사용자별 기본 경로에 설치한 Orca와 npm Codex, 기본 ChatGPT 프로바이더를 지원합니다. 시작 메뉴 등으로 열면 Orca가 선택한 [Codex 홈](/ko/guides/codex-integration/) 설정을 따릅니다. **Codex 설정 공유**만 표시되면 전용 실행기를 사용할 수 없는 환경입니다. 이 기능은 Orca 파일, 바로 가기, 전역 Codex 설정을 변경하지 않습니다. 원격 호스트, WSL, 사용자 지정 프로바이더는 적용 대상에서 제외됩니다.
+
+Orca의 Codex 채팅에서 메시지를 보낸 뒤 [앱별 사용량](/ko/guides/web-dashboard/#앱별-사용량)에서 **Orca**를 선택하세요. Orca 터미널에서 직접 실행한 일반 Codex CLI는 Codex로 집계될 수 있습니다.
+
 ## 스위치가 아닌 다른 다섯 서피스
 
 **API Keys**는 클라이언트가 아니라 opencodex 자체 자격 증명을 관리합니다. **Codex CLI**는 프록시 서비스가 직접 연결합니다. opencodex를 시작하면 적용되고 멈추면 네이티브 라우팅이 복원되므로 파일별 스위치가 없습니다. **Claude**는 자체 활성화 플래그와 Desktop의 Save/Apply 흐름을 유지하고, **Grok Build**는 모델을 선택한 뒤 적용하는 경계를 유지합니다. 모두 이 기능보다 먼저 있던 동작이며 바뀌지 않았습니다. **Cursor**는 아무 파일도 쓰지 않습니다. 탭에서 탐지 결과, 게이트웨이 값, 마지막 요청을 보여주고 나머지는 Cursor Private Inference 안에서 처리합니다.
@@ -90,15 +106,34 @@ CLI의 `ocx integration client enable|disable --client <id>`는 대시보드 토
 - **Restore this point…**는 오래된 작업이나 작업 이후 파일이 바뀌었을 때 표시됩니다. 이후 변경을 넘어서 복원하려면 최신 편집을 교체하기 전에 다시 확인합니다. 그 편집도 백업하므로 복원 작업 자체를 되돌릴 수 있습니다.
 - 클라이언트마다 백업 열 개를 보관합니다. 이를 넘으면 가장 오래된 스냅샷 파일을 제거하고 해당 기록 행에 **Backup expired**를 표시합니다.
 
-Disable은 opencodex가 소유한다고 기록한 항목만 제거합니다. 이후 파일이 바뀌었다면 opencodex 항목이 온전한지와 파일 형식에 따라 동작이 달라집니다. 엄격한 JSON 설정(OpenCode, Pi)에서는 블록 **옆에** MCP 서버나 자체 프로바이더를 추가하면 **Update needed**가 표시됩니다. 새로 고칠 때 사용자 항목을 유지하며 병합하지만 형식이 정규화될 수 있습니다. 예외는 JSON이 정확히 다시 쓸 수 없는 값입니다. `1e999` 같은 유한하지 않은 수, 다시 쓰면 반올림되는 수(아주 큰 정수나 0으로 사라질 만큼 작은 수), `-0`, 같은 객체에 중복된 키, 1000단계보다 깊은 중첩이 있으면 내용을 조용히 바꾸거나 버리지 않도록 스위치를 잠급니다. **OMP, DSH, Hermes, Kimi Code**도 주변 편집의 영향을 받지 않습니다. 이들의 기록기는 소유한 프로바이더 범위만 바이트 단위로 수정해 나머지 파일을 다시 쓰지 않기 때문입니다. 주석을 담을 수 있는 나머지 형식(OpenClaw, gjc, MiniMax Code, Raycast: 문서 전체를 기록하는 JSON5 또는 원본 보존 기능이 없는 일반 YAML)이나 opencodex 항목 자체가 수정된 경우에는 어떤 편집이 사용자 것인지 추측하지 않고 스위치를 잠그고 Disable을 거부합니다.
+Disable은 opencodex가 소유한다고 기록한 항목만 제거합니다. 이후 파일이 바뀌었다면 opencodex 항목이 온전한지와 파일 형식에 따라 동작이 달라집니다. 엄격한 JSON 설정(Pi 등)에서는 블록 **옆에** MCP 서버나 자체 프로바이더를 추가하면 **Update needed**가 표시됩니다. 새로 고칠 때 사용자 항목을 유지하며 병합하지만 형식이 정규화될 수 있습니다. 예외는 JSON이 정확히 다시 쓸 수 없는 값입니다. `1e999` 같은 유한하지 않은 수, 다시 쓰면 반올림되는 수(아주 큰 정수나 0으로 사라질 만큼 작은 수), `-0`, 같은 객체에 중복된 키, 1000단계보다 깊은 중첩이 있으면 내용을 조용히 바꾸거나 버리지 않도록 스위치를 잠급니다. **OpenCode, OpenClaw, OMP, DSH, Hermes, Kimi Code, Gemini CLI**도 주변 편집의 영향을 받지 않습니다. 이들의 기록기는 소유한 프로바이더 범위만 바이트 단위로 수정해 나머지 파일을 다시 쓰지 않기 때문입니다. 주석을 담을 수 있는 나머지 형식(gjc, MiniMax Code, Raycast: 원본 보존 기능이 없는 일반 YAML)이나 opencodex 항목 자체가 수정된 경우에는 어떤 편집이 사용자 것인지 추측하지 않고 스위치를 잠그고 Disable을 거부합니다.
+
+Gemini CLI는 예외입니다. 연결된 동안 세 설정 중 하나를 바꿔도 스위치를 끌 수 있습니다. 바꾼 설정은 남고 나머지 opencodex 항목만 제거됩니다. `gemini -m <provider>/<model>`로 시작하세요. 자체 `.env`가 있는 프로젝트나 Gemini CLI가 신뢰하지 않는 폴더에서는 이 연결을 쓰지 않습니다. 설정 방법과 제한은 [영문 Gemini CLI 안내](/guides/integrations/#gemini-cli)를 참고하세요.
 
 잠겨도 해결 방법이 있습니다. 충돌한 클라이언트는 개요 카드와 클라이언트 페이지의 스위치 옆에 **Replace**를 표시합니다. opencodex 설정을 담은 부분을 새 블록으로 교체하기 전에 확인을 요청합니다. 대화 상자에 파일 이름, 잃게 될 내용, 되돌릴 수 있게 해 주는 스냅샷이 나옵니다. 스위치는 어떤 편집을 유지할지 판단할 수 없으므로 잠긴 채로 둡니다. 그 결정은 사용자가 해야 합니다. 그 밖의 거부 조건은 완화하지 않습니다. 파싱할 수 없거나 구조를 판단할 수 없는 파일은 여전히 거부합니다.
 
 Hermes 세션 식별 설정에는 예외가 있습니다. 기존 관리 설정에 `session_affinity_header: session-id`만 추가했다면 **Apply**로 수용할 수 있습니다. 다른 관리 필드의 수정은 계속 충돌로 처리됩니다. 적용 전에는 백그라운드 모델 목록 갱신도 보류됩니다. 이 설정은 provider의 모든 모델에 적용되며 해당 기능을 지원하는 Hermes 버전이 필요합니다. 캐시 적중률은 보장하지 않습니다. [영문 업그레이드 안내](/guides/integrations/#hermes-session-affinity)를 참조하세요.
 
+<a id="interrupted-changes"></a>
+
+## 중단된 변경
+
+클라이언트 설정을 바꾸는 도중에 opencodex가 강제 종료되거나 전원이 끊기면, 그 변경의 기록이 opencodex 설정 디렉터리의 `integrations` 폴더에 남습니다. 다음 `ocx start`, 같은 클라이언트의 다음 변경 또는 `ocx uninstall`이 이 기록으로 변경을 마무리하거나 되돌립니다. 그사이 파일에 직접 한 편집은 유지됩니다.
+
+이 변경을 처리할 수 없으면 `ocx uninstall`은 opencodex 설정 디렉터리를 삭제하기 전에 멈춥니다. 클라이언트 파일의 블록이 opencodex가 쓴 것임을 보여 주는 유일한 증거가 그 기록일 수 있기 때문입니다. 이때 서비스와 프록시는 이미 중지되고 제거되었을 수 있습니다. 메시지에는 클라이언트와 이유가 나오고, 필요하면 기록 파일도 나옵니다.
+
+| 메시지의 이유 | 해결 방법 |
+| --- | --- |
+| 클라이언트 디렉터리가 없음(**is missing**) | 드라이브를 다시 연결하거나 디렉터리를 되돌려 놓고 `ocx uninstall`을 다시 실행하십시오. 클라이언트를 완전히 없앤 경우에는 메시지에 나온 기록을 삭제한 뒤 다시 실행하십시오. 그 뒤에 디렉터리가 다시 생기면 opencodex 블록을 직접 지워야 합니다. |
+| 더 새로운 버전이 기록함(**a newer opencodex version wrote it**) | 그 버전이나 이후 버전을 설치하고 그 버전으로 `ocx uninstall`을 실행하십시오. 이전 버전은 무엇이 바뀌었는지 알 수 없으므로 기록을 삭제하지 마십시오. |
+| 현재 설정이 가리키는 파일이 아님(**is not a file this configuration names**) | 변경할 때 쓴 변수(예: `CLINE_DIR`, `OPENCODE_CONFIG`)를 다시 설정하거나 디렉터리에 쓰기 권한을 준 뒤 `ocx uninstall`을 다시 실행하십시오. |
+| `integration_mutation_busy` | 다른 프로세스가 클라이언트를 바꾸는 중입니다. 끝나기를 기다린 뒤 `ocx uninstall`을 다시 실행하십시오. |
+
+기록에는 클라이언트 설정의 사본이 들어 있고 자격 증명이 포함될 수 있으므로 공유하지 마십시오. 손상된 기록은 이름 끝에 `.corrupt`가 붙은 채 같은 폴더에 남으며 아무 작업도 막지 않습니다. Cline은 예외입니다. 변경이 두 파일에 걸쳐 있어서, 기록이 손상되었거나 중단 이후 두 파일 중 하나를 편집했다면 제거가 멈춥니다. Cline을 종료하고 메시지의 안내를 따르십시오.
+
 ## Hermes 프로필의 모델 목록 갱신
 
-모델 목록 변경과 `ocx sync`는 실행 중인 프록시의 환경(`HERMES_HOME` 포함)에서 정한 기본 프로필만 자동 갱신합니다. 이름이 있는 프로필은 이전 목록을 유지하므로 **Connect → Hermes**에서 **Update needed**인 프로필을 선택하고 **Apply** 미리 보기를 검토한 뒤 적용하세요. CLI에는 이름이 있는 프로필 선택자가 없습니다.
+모델 목록 변경과 `ocx sync`는 실행 중인 프록시의 환경(`HERMES_HOME` 포함)에서 정한 기본 프로필만 자동 갱신합니다. 이름이 있는 프로필은 이전 목록을 유지하므로 **라우트 → Hermes**에서 **Update needed**인 프로필을 선택하고 **Apply** 미리 보기를 검토한 뒤 적용하세요. CLI에는 이름이 있는 프로필 선택자가 없습니다.
 
 모델 목록이 바뀌지 않았다면 주석이나 `providers.opencodex` 밖 설정을 수정해도 갱신은 **Current** 상태를 유지하며 파일과 기록된 기준선을 바꾸지 않습니다. 모델 목록 변경이 대기 중이면 자동 갱신은 마지막 적용 이후 달라진 Hermes 파일을 이런 수정까지 포함해 거부합니다. 모델 목록 변경으로 **Update needed**가 표시되면 해당 변경을 **Apply**하여 자동 갱신을 다시 허용할 수 있습니다. 목록이 같은 상태의 Apply는 아무것도 바꾸지 않으며 새 파일 기준선도 저장하지 않습니다. 비활성화했거나 연결한 적 없는 설정은 자동으로 연결하지 않습니다. [영문 프로필 안내](/guides/integrations/#hermes-profiles)를 참조하세요.
 
@@ -114,7 +149,7 @@ Aside는 선택한 프로필 하나에 같은 미리 보기와 확인 흐름을 
 
 ## 실제로 예상해야 할 동작
 
-**형식은 대체로 보존되지 않습니다.** 적용 과정에서 설정을 파싱하고 다시 기록하므로 JSON과 JSON5의 형식이 달라질 수 있고 JSON5의 주석은 사라집니다. OMP, DSH, Hermes, Kimi Code는 예외입니다. YAML 기록기는 관리하는 부분만 수정합니다. OMP와 Hermes는 `providers.opencodex`를, DSH는 Desktop 패치의 `[id=llm-pi-ai].config.providers.opencodex`를 수정합니다. Desktop 프로필이 없을 때만 DSH는 `settings.yaml`의 `llm-pi-ai.providers.opencodex`를 사용합니다. 다른 프로바이더의 주석과 형식은 바이트 단위로 보존합니다. 정확한 원본 범위를 안전하게 찾을 수 없으면 작업을 거부합니다. Kimi Code 기록기는 `config.toml`에서 자신의 `[providers.opencodex]`와 `[models."opencodex/…"]` 테이블만 교체해 주석과 `[[hooks]]` 테이블을 보존하며, 이 테이블이 다른 방식으로 작성되어 있으면 거부합니다. 다른 클라이언트에서 이전 파일 바이트가 필요하면 Restore를 사용하세요. 스냅샷은 원본 그대로의 사본입니다. 단, GitHub Copilot Desktop App은 예외입니다. Undo는 관리 대상 프로바이더와 모델 행만 복원하므로, 데이터베이스 전체를 복구하려면 SQLite 백업을 따로 만들어 두세요.
+**형식은 대체로 보존되지 않습니다.** 적용 과정에서 설정을 파싱하고 다시 기록하므로 JSON의 형식이 달라질 수 있습니다. OpenCode, OpenClaw, OMP, DSH, Hermes, Kimi Code, Gemini CLI는 예외입니다. OpenCode, OpenClaw, Gemini CLI에서는 opencodex가 관리하는 항목만 바뀌고 주석과 키 순서는 유지됩니다. YAML 기록기는 관리하는 부분만 수정합니다. OMP와 Hermes는 `providers.opencodex`를, DSH는 Desktop 패치의 `[id=llm-pi-ai].config.providers.opencodex`를 수정합니다. Desktop 프로필이 없을 때만 DSH는 `settings.yaml`의 `llm-pi-ai.providers.opencodex`를 사용합니다. 다른 프로바이더의 주석과 형식은 바이트 단위로 보존합니다. 정확한 원본 범위를 안전하게 찾을 수 없으면 작업을 거부합니다. Kimi Code 기록기는 `config.toml`에서 자신의 `[providers.opencodex]`와 `[models."opencodex/…"]` 테이블만 교체해 주석과 `[[hooks]]` 테이블을 보존하며, 이 테이블이 다른 방식으로 작성되어 있으면 거부합니다. 다른 클라이언트에서 이전 파일 바이트가 필요하면 Restore를 사용하세요. 스냅샷은 원본 그대로의 사본입니다. 단, GitHub Copilot Desktop App은 예외입니다. Undo는 관리 대상 프로바이더와 모델 행만 복원하므로, 데이터베이스 전체를 복구하려면 SQLite 백업을 따로 만들어 두세요.
 
 **값을 충실히 다시 쓸 수 없다면 스위치가 거부합니다.** 왕복 변환은 이 형식에서 실제로 쓰는 값 종류를 지원합니다. 예를 들어 사용 가능한 파서가 정확히 다시 읽을 수 없는 `inf` 또는 `nan`을 사용한 TOML 파일은 변경된 값을 성공으로 간주해 기록하지 않고 적용을 멈추며 이유를 알립니다. 파일 이름이 표시되고 디스크는 바뀌지 않습니다. 파일을 직접 편집하는 것은 계속 가능하며 자동 재작성만 거부합니다.
 
@@ -163,7 +198,7 @@ ocx mcode
 
 연결 후 `ocx sync`와 `POST /api/sync`는 소유한 MCode, Pi, Aside, Raycast, omo, OpenCode, Kilo 카탈로그를 현재 모델 선택, 컨텍스트 창, 추론 강도 단계로 갱신합니다. 프록시 시작 시 소유한 Raycast 카탈로그도 갱신합니다. 모델 표시 여부, 프로바이더 선택, 프리셋이 바뀌어도 연결된 Pi, Aside, Raycast, omo, OpenCode, Kilo 카탈로그를 갱신합니다. 누락되거나 외부에서 수정되었거나 안전하지 않은 블록, 그리고 이전에 소유했지만 사용자가 직접 삭제한 블록은 그대로 둡니다. 활성화된 Aside 프로필은 일반적인 소유 블록만 갱신하는 규칙의 예외입니다. 계정 디렉터리가 있고 소유 블록이 생긴 적이 없다면 해당 슬롯이 비어 있을 때 동기화로 첫 블록을 만들 수 있습니다. 이전 Aside 연결이 있으면 이 동작이 기본적으로 등록된 모든 프로필에 적용됩니다. 동기화는 없는 계정 디렉터리를 만들거나 수동 블록을 교체하지 않습니다. 거부되거나 겹친 갱신은 클라이언트마다 따로 보고합니다. 갱신 파일을 읽으려면 새 Pi, OpenCode, Kilo 세션을 시작하거나 Aside를 완전히 종료하고 다시 여세요. Aside 갱신에는 [호환되는 실행 중 프록시](#aside-프로필-제어)가 필요합니다.
 
-Models에 **“Model selection saved”**와 클라이언트 갱신 경고가 함께 표시되면 선택 자체는 저장되었지만 클라이언트 파일 하나 이상을 갱신하지 못한 상태입니다. 경고는 해당 클라이언트와, 필요하면 Aside 프로필을 알려주고 거부 이유를 설명합니다. 새 세션을 시작하기 전에 **연결**에서 해당 클라이언트나 프로필을 확인하세요. 문제를 해결한 뒤 `ocx sync`를 다시 실행합니다. 겹친 작업은 먼저 끝나야 합니다. 경고에 백업 경로가 있거나 복구가 완료되지 않았다고 나오면 재시도 전 복구 상태를 확인하세요. 선택 저장 성공만으로 클라이언트 파일 복구까지 확인된 것은 아닙니다.
+Models에 **“Model selection saved”**와 클라이언트 갱신 경고가 함께 표시되면 선택 자체는 저장되었지만 클라이언트 파일 하나 이상을 갱신하지 못한 상태입니다. 경고는 해당 클라이언트와, 필요하면 Aside 프로필을 알려주고 거부 이유를 설명합니다. 새 세션을 시작하기 전에 **라우트**에서 해당 클라이언트나 프로필을 확인하세요. 문제를 해결한 뒤 `ocx sync`를 다시 실행합니다. 겹친 작업은 먼저 끝나야 합니다. 경고에 백업 경로가 있거나 복구가 완료되지 않았다고 나오면 재시도 전 복구 상태를 확인하세요. 선택 저장 성공만으로 클라이언트 파일 복구까지 확인된 것은 아닙니다.
 
 별도의 MiniMax 플랫폼 CLI(`mmx`)는 파일 스위치 연동이 아닙니다. 텍스트 명령은 MiniMax의 Anthropic 호환 엔드포인트를 사용하므로 opencodex가 자격 증명을 분리한 루프백 전용 런처를 제공합니다.
 
@@ -229,7 +264,7 @@ ocx integration client restore --op <operation-id>
 
 `CLINE_PROVIDER_SETTINGS_PATH`는 기본 파일 경로를 덮어씁니다. 그렇지 않으면 `CLINE_DATA_DIR`이 데이터 디렉터리를, 다음으로 `CLINE_DIR`이 루트를 선택하며, 마지막 기본값은 `~/.cline`입니다. 모델 파일은 언제나 선택된 프로바이더 파일 옆의 `models.json`입니다. 오버라이드는 절대 경로이거나 `~`로 시작해야 합니다. Cline 명령의 `--config` 경로를 사용할 때는 opencodex 시작 시 `CLINE_PROVIDER_SETTINGS_PATH`로 같은 경로를 지정하세요. 파일 두 개가 달라야 하므로 기본 파일 이름이 `models.json`이면 거부합니다.
 
-각 파일은 원자적으로 교체하지만 두 파일을 동시에 교체하는 파일 시스템 작업은 없습니다. 저널 작업 하나가 원본 파일 둘을 스냅샷으로 남기며 쓰기나 장부 기록이 실패하면 둘 다 보정합니다. 중단된 작업은 비공개 복구 기록을 남깁니다. 상태는 완료되지 않은 복구를 안전하지 않다고 보고하고, 다음 명시적 변경 시 두 파일과 소유권 모두에 관련 없는 편집이 없을 때만 복구합니다. 복구가 거부되면 파일과 작업에서 알려준 복구 경로를 보존하고 충돌을 해결한 뒤 재시도하세요.
+각 파일은 원자적으로 교체하지만 두 파일을 동시에 교체하는 파일 시스템 작업은 없습니다. 저널 작업 하나가 원본 파일 둘을 스냅샷으로 남기며 쓰기나 장부 기록이 실패하면 둘 다 보정합니다. 중단된 작업은 비공개 복구 기록을 남깁니다. 상태는 완료되지 않은 복구를 '복구 중' 상태로 보고하고, **재시도** 또는 다음 명시적 변경 시 두 파일과 소유권 모두에 관련 없는 편집이 없을 때만 복구합니다. 복구가 거부되면 파일과 작업에서 알려준 복구 경로를 보존하고 충돌을 해결한 뒤 재시도하세요.
 
 Undo는 원래 없던 파일까지 포함해 **두 원본 바이트 문자열 모두** 복원합니다. 작업 후 편집된 내용이 있으면 기존의 명시적 `--confirm-drift`가 필요하며 편집된 파일 쌍도 먼저 백업합니다. 이미 차지된 OpenCodex 항목에는 기존 `--overwrite-conflict` 동의가 필요합니다. Disable은 관리형 항목 두 개를 제거하며 이전 외부 항목을 복원하지는 않습니다. 그럴 때는 Undo를 사용하세요. 스냅샷 보관과 만료에는 다른 연동과 같은 규칙이 적용됩니다.
 
@@ -243,7 +278,7 @@ Undo는 원래 없던 파일까지 포함해 **두 원본 바이트 문자열 �
 { "omoClientExport": { "api": "openai-responses" } }
 ```
 
-수정한 설정을 읽도록 프록시를 다시 시작한 뒤(서비스로 설치했다면 `ocx service restart`, 아니면 `ocx stop` 다음 `ocx start`), 대시보드의 **Connect → omo**에서 omo 통합을 갱신하세요. 갱신만 하면 실행 중인 프록시의 설정을 쓰므로 설정 파일을 다시 읽지 않습니다. 이 설정은 omo에만 적용되며 Pi, Gentle Shell 등 다른 Pi 형식 클라이언트는 `openai-completions`를 유지합니다. Chat으로 되돌리려면 키를 지우고 같은 방법으로 다시 시작한 뒤 **Connect → omo**를 갱신하세요. 알 수 없는 값은 무시됩니다. opencodex는 여전히 `~/.omo/agent/models.json`의 `providers.opencodex`만 관리하며 다른 프로바이더는 그대로 둡니다.
+수정한 설정을 읽도록 프록시를 다시 시작한 뒤(서비스로 설치했다면 `ocx service restart`, 아니면 `ocx stop` 다음 `ocx start`), 대시보드의 **라우트 → omo**에서 omo 통합을 갱신하세요. 갱신만 하면 실행 중인 프록시의 설정을 쓰므로 설정 파일을 다시 읽지 않습니다. 이 설정은 omo에만 적용되며 Pi, Gentle Shell 등 다른 Pi 형식 클라이언트는 `openai-completions`를 유지합니다. Chat으로 되돌리려면 키를 지우고 같은 방법으로 다시 시작한 뒤 **라우트 → omo**를 갱신하세요. 알 수 없는 값은 무시됩니다. opencodex는 여전히 `~/.omo/agent/models.json`의 `providers.opencodex`만 관리하며 다른 프로바이더는 그대로 둡니다.
 
 ## omo (Codex / LazyCodex) 역할별 추론 강도
 
@@ -284,7 +319,7 @@ ocx export --client kilo --out ./kilo.jsonc
 
 ## Factory Droid
 
-**연결 → Factory Droid** (`/#integrations/droid`)에서 연결된 모델별 추론 기본값을
+**라우트 → Factory Droid** (`/#integrations/droid`)에서 연결된 모델별 추론 기본값을
 설정할 수 있습니다. 모델이 지원하는 effort를 선택하고 변경 내용을 검토한 뒤
 확인하세요. **기본값 없음**은 해당 모델의 편집 중인 값을 지웁니다. 실제로 적용하려면
 **변경 사항 저장 / 검토**에서 확인해야 합니다. 지원 effort

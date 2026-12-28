@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { posix, win32 } from "node:path";
 import { sameFileIdentity, statTimeMs, type FileIdentity } from "../lib/file-identity";
-import { SHIM_MARKER, UNIX_SHIM_REVISION_MARKER, WINDOWS_SHIM_REVISION_MARKER } from "./shim-templates";
+import { isCurrentWindowsShimText, SHIM_MARKER, UNIX_SHIM_REVISION_MARKER } from "./shim-templates";
 import type { ShimFileState } from "./shim-state-file";
 
 const CODEX_SHIM_PROBE_BYTES = 16 * 1024;
@@ -192,7 +192,7 @@ function isCurrentUnixShimProbe(probe: StableShimPathProbe): boolean {
 
 /** A Windows wrapper is current when it carries its flavor's revision (CMD/PowerShell, or Git-Bash's Unix one). */
 function isCurrentWindowsShimProbe(probe: StableShimPathProbe): boolean {
-  return probe.prefix.includes(WINDOWS_SHIM_REVISION_MARKER) || probe.prefix.includes(UNIX_SHIM_REVISION_MARKER);
+  return isCurrentWindowsShimText(probe.prefix);
 }
 
 function isCurrentShimProbe(probe: StableShimPathProbe, platform: NodeJS.Platform): boolean {

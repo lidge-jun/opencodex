@@ -87,7 +87,8 @@ and provider commands redact values of credential options, including `--code`, `
 `--api-key`, `--key`, `--secret`, `--password`, and `--admin-token`, in both
 `--option value` and `--option=value` forms. Local provider registration uses
 `ocx provider add <name> --api-key <key>`; an inline `--api-key=<key>` is rejected
-with its value redacted. `ocx provider edit` does not accept `--api-key`.
+with its value redacted. `ocx provider edit` does not accept `--api-key`. It reads a replacement key from
+piped stdin with [`--api-key-stdin`](#replace-the-active-api-key).
 
 ## Providers
 
@@ -99,8 +100,8 @@ both `--adapter` and `--base-url`.
 | Subcommand | Supported flags | Action |
 | --- | --- | --- |
 | `list` | `--json`, `--jsonl` | List configured providers and the remaining registry entries; `--jsonl` emits one configured provider object per line. |
-| `add <name>` | `--adapter <adapter>`, `--base-url <url>`, `--api-key <key>`, `--responses-path <path>`, `--auth-mode <key\|forward\|oauth\|local>`, `--default-model <model>`, `--set-default`, `--force`, `--json`, `--sync`, `--live` | Save locally by default; `--sync` attempts client sync in either output mode. `--live` writes through the running proxy and cannot combine with `--sync`. `--force` permits overwrite. |
-| `edit <name>` | provider field flags, `--headers <json>`, `--model-context-tier <model=default\|long_context>`, `--upstream-http-version <http1.1\|->`, `--fast <on\|off>`, `--context-window <N\|->`, `--json` | Edit validated live provider fields without replacing key pools. Repeat `--model-context-tier` for multiple Copilot models. `--headers` merges custom request headers; pass `{}` or `-` to clear them. |
+| `add <name>` | `--adapter <adapter>`, `--base-url <url>`, `--api-key <key>`, `--responses-path <path>`, `--auth-mode <key\|forward\|oauth\|local>`, `--default-model <model>`, `--github-copilot-host <hostname>`, `--set-default`, `--force`, `--json`, `--sync`, `--live` | Save locally by default; `--sync` attempts client sync in either output mode. `--live` writes through the running proxy and cannot combine with `--sync`. `--force` permits overwrite. |
+| `edit <name>` | provider field flags, `--headers <json>`, `--model-context-tier <model=default\|long_context>`, `--github-copilot-host <hostname\|->`, `--upstream-http-version <http1.1\|->`, `--fast <on\|off>`, `--context-window <N\|->`, [connection, behavior and routing flags](#connection-behavior-and-routing-settings), `--api-key-stdin`, `--json` | Edit validated live provider fields without replacing key pools. Repeat `--model-context-tier` for multiple Copilot models. `--headers` merges custom request headers; pass `{}` or `-` to clear them. `--github-copilot-host` selects `github.com` or one `<tenant>.ghe.com` host for `github-copilot`; `-` clears it. |
 | `test <name>` | `--model <id>`, `--yes`, `--json` | Check discovery; with `--model`, request one confirmed completion test. |
 | `show <name>` | `--json` | Show config with API keys masked. |
 | `remove <name>` | `--json`, `--live`, `--yes` | Local removal refuses the default and last provider. Live removal requires `--yes` and uses server dependency checks, default reassignment and account/custom-model cleanup. |
@@ -123,6 +124,7 @@ ocx provider add anthropic --set-default --sync
 ocx provider add local-dev --adapter openai-chat --base-url http://localhost:11434/v1
 ocx provider show anthropic --json
 ocx provider edit github-copilot --model-context-tier gpt-5.6-luna=long_context
+ocx provider add github-copilot --github-copilot-host octocorp.ghe.com
 ocx models --provider anthropic --json
 ocx models live --provider ark --json
 ```
@@ -130,6 +132,10 @@ ocx models live --provider ark --json
 In Codex Pool mode, `ocx provider quota --json` excludes a fresh contributing seat from five-hour coverage when
 its current quota observation confirms it has no short limit. Paused seats still count as missing coverage. Unknown or unreadable five-hour
 quota still counts as missing coverage when the pool reports a five-hour window.
+
+When the `openai-apikey` provider has a key, `ocx provider quota` also prints the OpenAI API prepaid balance state, and
+`--json` returns it as `openaiPrepaidBalance`. The [providers guide](/guides/providers/#rate-limits-in-the-providers-overview)
+describes the fields and explains why the state is normally `unavailable`.
 
 `--jsonl` writes only configured providers, one JSON object per line, and omits the
 `registryCount` summary from `--json`. Each object has the same fields as an item in the `configured` array.
@@ -246,6 +252,73 @@ suffix handling. Provider-reported metadata cannot verify model identity:
 `identityVerified` is always `false`. Generated text is not returned. A failed
 completion exits 1; success and a not-applicable result exit 0.
 
+### Connection, behavior and routing settings
+
+`ocx provider edit <name>` also sets these fields on the running proxy. Several flags can go in one
+command, and `-` clears a setting.
+
+| Flag | Value | Applies to |
+| --- | --- | --- |
+| `--project`, `--location` | Google Cloud project ID and location | Google providers |
+| `--preserve-responses-reasoning` | `on` or `off` | Custom Responses endpoints |
+| `--transient-retry` | JSON [`transientRetryOn5xx`](/reference/configuration/providers/) policy | Any provider that supports the policy |
+| `--daybreak-model` | Concrete GPT model ID. `ocx provider daybreak-models` lists confirmed ones | `openai` |
+| `--model-context-window` | `model=tokens` | Any provider |
+| `--openrouter-routing` | JSON object with `order`, `only` or `allowFallbacks` | OpenRouter |
+| `--model-openrouter-routing` | `model=<json>` | OpenRouter |
+| `--auto-review-model` | Reviewer model selector | Any provider except `openai` |
+| `--auto-review-override` | `model=selector` | Any provider except `openai` |
+| `--restrict-to-local-interactive`, `--quota-polling` | `on` or `off` | Antigravity CLI (ACP) |
+| `--account-pool-strategy` | `sticky-cache`, `round-robin`, `least-used` or `pinned` | Antigravity CLI (ACP) |
+
+```bash
+ocx provider edit google-vertex --project my-project --location us-central1 --json
+ocx provider edit openrouter --openrouter-routing '{"order":["anthropic"],"allowFallbacks":false}'
+ocx provider edit ark --model-context-window model-a=200000 --model-context-window model-b=-
+ocx provider edit ark --transient-retry '{"attempts":3}'
+```
+
+Repeat a per-model flag to change several models. Models you do not name keep their settings,
+`model=-` removes one model, and a lone `-` clears them all. The two JSON flags without a model replace
+the whole saved object, so include every value you want to keep.
+
+An invalid value exits 2 without saving. So does an edit the proxy refuses, for example an OpenRouter
+rule on another provider.
+
+### Replace the active API key
+
+```bash
+printf '%s' "$NEW_KEY" | ocx provider edit ark --api-key-stdin --json
+```
+
+The key is read only from piped stdin, so it does not appear in shell history or the process list.
+The flag cannot be combined with other edits. The command activates the new key, checks that it is
+active, and then deletes the key it replaced. Other keys in the pool stay. To keep the old key as well,
+use `ocx account add-key` instead. Use that command for an environment reference such as `${MY_KEY}` too.
+
+A plain API key is saved in `config.json`, even when the provider kept its keys in the OS keychain. Run
+`ocx provider keychain <name> store` afterwards to move it there. The old key's keychain item is not deleted.
+
+Google credential JSON is stored in the OS keychain instead. Replacing it also deletes the old
+credential's keychain item, unless something else still uses it.
+
+The JSON result contains key IDs and never a key.
+
+```json
+{"success":true,"name":"ark","keyId":"1a2b3c4d","active":true,"previousKeyId":"5e6f7a8b","previousKeyRemoved":true}
+```
+
+`success: false` with exit code 1 means the new key was stored but a later step did not finish. The
+`problem` field says which one, and `ocx account list <name>` shows the stored keys.
+
+| `problem` | Meaning |
+| --- | --- |
+| `key_paused` | The same key is already stored and paused. It was not activated and the old key was kept. |
+| `not_active` | The proxy lists another key as active. It may be the same key under another ID, or someone changed it at the same time. |
+| `active_unknown` | The proxy did not confirm which key is active. `active` is `null`. |
+| `previous_unknown` | The new key is active, but the proxy could not say which key was active before. An old key may still be stored. |
+| `previous_not_removed` | The new key is active, but the old one is still stored. Remove it with `ocx account remove`. |
+
 ### Transport settings and request pacing
 
 `provider edit` is already live. Use `--upstream-http-version http1.1` to pin that
@@ -328,6 +401,56 @@ ocx provider import-cc-switch --restore
 - **Preview (default):** requires `--source <FILE>`, writes nothing, and reports discovered, eligible, conflicting, and invalid entries.
 - **Apply (`--apply`):** requires `--source <FILE>` and a stopped proxy (`ocx stop`), and is refused on a Remote Link Child. Repeat `--provider <id>` to import only selected entries, or pass `--allow-private-network` to permit loopback or private-network base URLs. Even without a prior preview, `--apply` prints every imported provider ID, default model, and destination URL before writing keyless provider entries and recording a rollback journal at `$OPENCODEX_HOME/cc-switch-provider-import-journal.json` (`stdout` in text mode, `stderr` in `--json` mode); a second apply is refused while an active journal exists. Verify the printed entries, start the proxy (`ocx start` in another terminal or `ocx ensure`), and add credentials with `printf '%s\n' "$API_KEY" | ocx account add-key <provider>` (piped stdin) or `ocx login <provider>`.
 - **Restore (`--restore`):** separate rollback path (not a continuation of adding credentials) that requires a stopped proxy (`ocx stop`), is refused on a Remote Link Child, and takes no `--source`, `--provider`, or `--allow-private-network`. It inspects `auth.json` read-only at the byte level (failing closed if unreadable or malformed) and removes only providers from the active journal that still match their imported keyless state and are not selected as `defaultProvider` or referenced by routing, combos, fallback policy, OAuth accounts, or API keys.
+
+## Remaining quota
+
+### `ocx quota [--provider <id>] [--refresh] [--json]`
+
+Shows what each provider and account that reports quota has left, one row per account. A provider with no reading
+and no listed account has no row. Where each account has its own quota, an account whose reading is missing or
+failed keeps its row. A `claude-cli` login appears after its first reading, and each named
+profile has its own row. `--refresh` does not read named profiles. Use `ocx account claude-cli refresh-quota` for those.
+
+```bash
+ocx quota
+ocx quota --provider anthropic
+ocx quota --refresh
+ocx quota --json
+```
+
+Without `--refresh` the command shows the readings the proxy already holds and sends nothing upstream. The
+`READ` column gives the age of each reading. `--refresh` refreshes provider reports globally before filtering the displayed results, even with `--provider`.
+
+| Column | Meaning |
+| --- | --- |
+| `5H`, `WEEKLY` | Share of the window left, then used |
+| `CREDITS` | Balance left, then used, in the provider's own unit |
+| `RESETS IN` | Time until the 5h and weekly windows refill, or until credits expire. Other windows show theirs under `OTHER` |
+| `STATUS` | `ok`, `warn` from 70% used, `critical` from 90%, `exhausted` from 99.5%, or `sign in again`, `paused`, `read failed` and `unknown`. An account in cooldown adds `circuit open` or `circuit half-open`. API keys in cooldown show as one combined state on the provider row |
+| `MACHINE` | Only on a Remote Link Child: the Home that answered |
+| `OTHER` | Monthly, model and response-header limits, when there are any |
+
+A spent credit allowance shows `critical` when a recent routing check says the provider's single API key can still
+serve, for example because purchased credit remains. With several keys or an older check it shows `exhausted`.
+
+`*` marks the active account. A `(provider)` or `(pool)` row appears when the provider reports something its account
+rows do not show, such as a newer reading. The combined figure of a Codex pool is normally
+no newer than its accounts, so only `--json` shows it. API keys known only from response headers get one row per key and model.
+
+`--json` prints the `ocx.unified-quotas/1` document of `GET /api/unified-quotas` unchanged. `ocx provider quota` keeps
+its own report. On a Remote Link Child, run `--refresh` on the Home. An unknown option exits 2.
+
+### `ocx inspect accounts --provider <id> [--json]`
+
+Explains why automatic selection can or cannot pick each account of one OAuth login: how many known models it is
+eligible for, pause or sign-in state, cooldown, requests in flight and the last token refresh of the running proxy. The command only reads,
+and rows carry the account id without an email or label. An account that automatic selection may not pick can still
+serve requests as the active account when there is no alternative, unless it is paused or needs a new sign-in. `--json` adds the eligible model ids. On a Remote Link Child the command is
+refused. Run it on the Home.
+
+```bash
+ocx inspect accounts --provider kiro
+```
 
 ## Authentication
 
@@ -532,16 +655,23 @@ ocx account pool anthropic --json
 
 These are live management reads. The response includes `provider`, `kind`,
 `supported`, nullable stored policy, `enabledEffective` and optional `inert`.
-Only fields named by `supported` may be written; null is not false, and an inert
+A numeric `upstreamFailoverThreshold` advertises Codex failover support. For other writes, check `supported`. A null value differs from false, and an inert
 policy is not active pooling. Threshold zero and `enabled:false` are independent.
 Use `--enabled on|off`, `--threshold 0..100`, `--strategy`, `--sticky 1..100`, and
 `--quota-window` only where supported. OpenAI does not support pool enabled/window
 writes; `reset-first` is for OpenAI and generic OAuth pools (never Anthropic), `reset-near-weighted` is for Codex and Anthropic only, `preserve-long-quota` is Codex-only, `least-loaded` Kiro-only, and Anthropic windows
 are `five-hour`, `weekly`, `max-utilization`. Omitted fields stay unchanged.
-Read DTO fields such as routes, per-account concurrency or Anthropic `nativeMessages`
-do not imply a setter in this command; use only the listed CLI options. A save that
-returns `warning: "config_bookkeeping_failed"` was persisted but needs a fresh read to
-confirm the live state.
+| Pool | Option | Effect |
+| --- | --- | --- |
+| Anthropic or Anthropic 2 | `--native-messages on\|off` | Prefer native Messages or turn that preference off. |
+| Kiro OAuth | `--max-concurrent-per-account 1–100\|clear` | Limit simultaneous requests on one account or remove the cap. |
+| API key | `--cache-affinity auto\|session\|turn\|off` | Choose how requests reuse a key. |
+| OpenAI Codex | `--failover-threshold 0–20` | Move new sessions after this many consecutive transient failures. The default is 3 and 0 disables it. |
+
+Use `ocx account pool openai --strategy round-robin --sticky 5` for strategy and sticky-limit changes.
+The CLI checks the selected proxy's capabilities, sends one partial update and reads the policy back.
+If confirmation fails, inspect the current policy before retrying. A `config_bookkeeping_failed`
+warning means the policy was saved but post-save bookkeeping failed.
 
 Enable [weighted reset placement](/reference/configuration/providers/#reset-near-weighted) with `ocx account pool openai --strategy reset-near-weighted` or `ocx account pool anthropic --strategy reset-near-weighted`.
 
@@ -667,6 +797,7 @@ ends with it. Configure `codexMainAccountHardLockFallback` in `config.json` as
 reroute while keeping the model. An absent section, an omitted model, or a malformed section means
 requests are refused as usual; `reasoningEffort` must be a declared effort. The settings API
 accepts the same object, rejects invalid writes before mutation, and `null` clears the section.
+On a running proxy, use `ocx system settings --main-account-hard-lock-fallback-model deepseek/deepseek-chat --main-account-hard-lock-fallback-effort low`.
 
 **Routed sessions keep working while the lock blocks.** When you switch a conversation to a routed model
 (Claude, Gemini, any non-native provider model) while the lock is in force, Codex may still send a
@@ -784,23 +915,27 @@ List and switch provider accounts and API-key pools through the running proxy. T
 surface is:
 
 ```text
-Usage: ocx account <list|history|current|use|clear|refresh|auto-switch|alias|priority|pause|resume|reset-affinity|pause-exhausted|strategy|sticky|remove|clear-cooldown|add-key|import|import-orca|login|reauth|code|cancel|reset-credits|grok-reset-coupons|main> ...
+Usage: ocx account <list|history|low-quota-events|quota|diagnostics|failover|current|use|clear|refresh|auto-switch|alias|preserve-signed-in|priority|pause|resume|pause-exhausted|reset-affinity|routes|pool|credits|use-remaining|quota-activation|login|reauth|code|cancel|remove|clear-cooldown|probe|add-key|import|import-orca|agy|reset-credits|grok-reset-coupons|anthropic-reset-grants|main> ...
 
 list [provider]     Codex account pool, OAuth accounts and API keys (identifiers shown masked as the API returns them).
-history openai <pool-account-id> [--limit <1-200>]  Recent routing decisions for one Codex pool account.
+history openai <pool-account-id> [--limit <1-200>]  Recent quota observations for one Codex pool account.
+low-quota-events [--limit N]  Recent notices and pause saves.
+quota [provider] [--refresh]  Refresh provider reports globally before filtering when requested.
+diagnostics <provider>  OAuth eligibility and cooldowns.
+failover openai [status|<0-20>]  Read or set the transient-failure threshold.
+pool <provider> [--strategy NAME] [--sticky N]  Read or edit pool settings.
+agy [status|list] | add [name] | login <name|default> | use <name|default> | remove <name>  Antigravity CLI accounts.
 current <provider>  Show the active account or key.
 use <provider> <id|alias|main|auto> Switch the active credential; 'main' selects the Codex App login, 'auto' clears the selection unless an account carries that id.
 clear <provider>  Clear the manual Codex account selection unconditionally.
 refresh <provider>  Force-refresh Codex or provider quota reports.
-auto-switch <provider> <on|off|status|threshold N>  Control the Codex pool threshold.
+auto-switch <provider> <on|off|status|threshold N>  Control the Codex or generic OAuth pool threshold.
 alias <provider> <id|alias> <display-name|->  Set or clear an account's display name; '-' clears it.
 pause <provider> <id|alias|main>  Hold an account out of automatic selection.
 resume <provider> <id|alias|main>  Return a paused account to automatic selection.
 pause-exhausted <provider>  Pause every account whose quota is spent.
 clear-cooldown <openai|anthropic> <id|alias|main>  Drop a cooldown the proxy set after an upstream failure.
 reset-affinity <anthropic|anthropic2> [--json]  Confirm all session bindings are cleared, even with no accounts; selection and pause state stay unchanged. Run on the Home; a Remote Link Child names the Home and sends no request.
-strategy <provider> [<quota|round-robin|fill-first|reset-near-weighted|least-loaded|reset-first|preserve-long-quota>]  Pool placement strategy; least-loaded is Kiro-only.
-sticky <provider> [<1-100>]  Requests a bound thread keeps on one account; omit the value to read it.
 priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|reset]  Selection order; omit the value to read it.
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
 add-key <provider> [--label <label>]  Add a key read only from piped stdin.
@@ -815,9 +950,39 @@ A selection-order change applies from the next unbound request and never moves a
 ```
 
 Account subcommands require the proxy to be running and auto-resolve its recorded runtime port,
-except `import-orca`: preview is local-only, and `import-orca --apply` requires the proxy to be stopped.
-Successful operations exit 0. Invalid usage, an unknown provider or account/key id, an unreachable
-proxy, or an API failure normally exits 1. For `reset-affinity`, HTTP 404 exits 4 and HTTP 409 exits 5; other API failures and unconfirmed results exit 1. Credential fields are displayed exactly as the management API
+except `import-orca`, whose preview is local-only and whose `--apply` requires the proxy to be stopped,
+and `agy list|add|login|use|remove`, which also work without one.
+
+Every account subcommand uses the same exit codes.
+
+| Code | Cause |
+|---|---|
+| 0 | The operation succeeded |
+| 2 | The command was refused before it did anything: a missing, unknown or invalid argument, an unknown provider, a missing `--yes`, an alias that names several accounts, or unusable local input such as an empty stdin |
+| 4 | The named account or key does not exist (HTTP 404) |
+| 5 | Conflict (HTTP 409), an Antigravity label that is already taken, or an Antigravity sign-in that is already open |
+| 1 | Anything else, such as an unreachable proxy, an API failure or an unconfirmed result |
+
+A few commands add their own outcome, such as exit 3 from `resume --if-healthy`. With `--json`, exit 2 prints one object
+on stdout and no usage text on stderr. When the CLI itself finds that a name matches no account, the object has
+`code: "account_not_found"` and the exit code is 4. For `list`, `quota`, `diagnostics`, `low-quota-events`, `pool`, `auto-switch` and `failover`, JSON failures include
+`ok: false`, `error`, `reason`, `hint` and `status`. A missing HTTP status is null. Other operations may report errors on stderr.
+
+```json
+{
+  "ok": false,
+  "code": "invalid_arguments",
+  "error": "Threshold must be an integer 0-20",
+  "reason": "invalid_arguments",
+  "hint": null,
+  "status": null,
+  "usage": "ocx account failover openai [status|<0-20>] [--json]"
+}
+```
+
+`usage` is omitted when the refusal is about a value and the syntax was right.
+
+Credential fields are displayed exactly as the management API
 returns them (including its masking); raw API keys and OAuth tokens are never returned. Display
 conveniences are synthesized client-side, same as the dashboard: `main` is the CLI alias for the
 Codex App login in the `openai` account pool, OAuth accounts without an email appear as `Account N`,
@@ -901,7 +1066,13 @@ Default-home resolution also reports errors for files, dangling links, and paren
 
 Without a provider, lists the Codex pool, OAuth accounts, and configured API-key pools. Empty
 providers are skipped unless `--all` is present. With a provider, lists only that credential family.
-Human output uses `PROVIDER TYPE ID PLAN/LABEL PRIORITY STATUS`; a manually chosen Codex row is marked
+When reported, the `CIRCUIT` column and JSON `circuitState` show `open` for a cooldown, `half-open` for a recovery hold
+or family restriction, and `closed` for neither. A closed circuit alone does not imply eligibility. A dash or missing field means unknown.
+For each nonempty pool the proxy reports, a separate line shows the pool circuit. In JSON, the optional
+`pools` array lists `provider`, `kind`, the aggregate `circuitState` and `accountCircuitStates` keyed by visible ID.
+Pool membership can exclude paused accounts, accounts that need reauthentication and disabled keys.
+Their own rows can still show a cooldown. Older proxies and relayed reads may omit the pool summary.
+Human output uses `PROVIDER TYPE ID PLAN/LABEL PRIORITY STATUS` and optional circuit and quota columns; a manually chosen Codex row is marked
 `selected`. `PRIORITY` is the signed Codex selection order (`0` when unset) and shows `-` for rows
 where ordering does not apply, such as OAuth accounts and API keys. With two stored Kiro accounts,
 rate, confirmed monthly-quota, and suspension refusals can rotate to an eligible account
@@ -1063,7 +1234,7 @@ Direct mode keeps using the caller-owned/native main credential. Usage-based pro
 401/403 reauthentication, 429/retry-after cooldowns, exclusion, and pre-output 429/402 failure
 recovery may later select another eligible Pool account. Those recovery paths remain active when
 usage-based switching is off. OpenCodex replays the conversation after an account change, but the
-provider-side prompt cache may be cold. Unknown providers or ids exit 1.
+provider-side prompt cache may be cold. An unknown provider exits 2 and an unknown id exits 4.
 On a **401/403**, App login clears that account's process-local affinity and requires reauthentication.
 On a **429**, opencodex honors `Retry-After`, starts the account cooldown, clears affinity, and may
 rotate the request to another eligible Pool account. These failure transitions remain active with
@@ -1171,9 +1342,102 @@ unknown, not 0%. Its JSON envelope is `{ accounts: AccountRow[] }`, with `quota`
 For OAuth and API-key providers, this force-refreshes the provider quota-report endpoint; it is not a
 token re-login or a plain account-list re-read. `--json` returns
 `{ provider, report: ProviderQuotaReport | null }`. A provider with no supported quota report prints
-`no quota report available for <provider>` and exits 0. Unknown providers and management-API
-failures exit 1; an upstream quota probe that fails or times out degrades to a null or stale report
+`no quota report available for <provider>` and exits 0. An unknown provider exits 2 and
+management-API failures exit 1; an upstream quota probe that fails or times out degrades to a null or stale report
 instead (exit 0), matching the dashboard's quota bars.
+
+### `ocx account quota [provider] [--refresh] [--json]`
+
+Shows the same `ocx.unified-quotas/1` snapshot and table as `ocx quota`. Use `ocx account quota openai`
+for Codex or omit the provider to see all readings. This replaces the old Codex-only `quotas` map.
+The default read is passive. The CLI checks a named provider against the running proxy before refreshing. Unknown or disabled names exit 2. **Refresh updates provider reports globally**, even when the provider argument
+filters the output. A Remote Link Child can read its Home's snapshot but cannot request a refresh.
+
+### `ocx account diagnostics <provider> [--json]`
+
+Shows the same passive OAuth diagnostics as `ocx inspect accounts --provider <provider>`.
+Use `ocx account diagnostics xai` to check automatic selection, model eligibility, cooldowns, in-flight requests
+and the last refresh outcome. Run it on the proxy host.
+
+### `ocx account low-quota-events [--limit N] [--json]`
+
+Reads recent Codex notifications and pause saves from the running proxy's memory, newest first.
+The default is 20 events. The limit accepts non-negative integers, including 0, and is capped at 100.
+JSON returns `events` with account ID, window, percent used, reset time, delivery type, status and timestamp.
+Timestamps are epoch milliseconds. An unknown reset time is null. Reading events triggers no notification.
+
+### `ocx account failover openai [status|<0-20>] [--json]`
+
+Reads or sets how many consecutive transient failures make new sessions move to another Codex account. A write
+applies to the running proxy at once, is saved as
+[`upstreamFailoverThreshold`](/reference/configuration/providers/), and is confirmed by reading it back. `0` turns this
+failover off and the default is `3`. `--json` returns `{ ok, provider, upstreamFailoverThreshold, enabled }`.
+
+On a Remote Link Child, `ocx account failover openai status` (also with `status` omitted) and
+`ocx account auto-switch openai status` read the Home’s thresholds through `GET /api/codex-auth/active`.
+Run policy changes on the Home. The Child cannot access `/api/pool/settings` over the relay.
+
+### `ocx account agy [status|list] [--provider <id>] [--refresh] [--json]`
+
+Shows the Antigravity CLI accounts of the running proxy: each login address and plan when the CLI reports them (masked
+unless `privacy.maskEmails` is `false`), the account strategy, the accounts in use, running cooldowns
+and the quota left in each model group. A slow first reading prints as `checking`. `--refresh` reads again and waits.
+`--provider` picks the provider whose settings apply when several use this adapter. The proxy must run on this machine,
+on macOS or Linux.
+
+`status` and `list` print the same report. When no local proxy can answer, for example while none runs or on a connected
+client, a Remote Link Child or a proxy reached through another address, `list` prints the names saved on this machine, says so on stderr and exits 0; its JSON is then `{ source: "local", names, selected, signedOut }`. A signed-out account stays listed.
+
+`agy add [name]`, `agy login <name|default>`, `agy use` and `agy remove` manage the accounts, as described for
+[Antigravity CLI](/guides/api-key-catalog/). `agy login` signs in again to an account that exists and exits 5 while another
+sign-in for it is open.
+
+### Accounts of CLI-backed providers
+
+These providers keep each account as a separate sign-in on the machine that runs the proxy. Their commands
+need a running proxy on this machine, so a connected client and a Remote Link Child refuse them. All except
+`grok-legacy-oauth` also need a standalone proxy that listens on `127.0.0.1` or `::1`. A proxy in the hub role or on
+another address refuses those with `local_only`.
+
+| Command | Provider | Actions |
+| --- | --- | --- |
+| `ocx account codex-app-server` | Codex (App Server) | `list`, `add`, `use`, `label`, `remove`, `quota` |
+| `ocx account grok-acp` | Grok Build (ACP) | `list`, `add`, `use`, `label`, `remove`, `quota` |
+| `ocx account grok-legacy-oauth` | xAI Grok (Legacy OAuth) | `status`, `login`, `cancel`, `quota` |
+| `ocx account claude-cli` | Claude Code (SDK) | `list`, `add`, `use`, `label`, `remove`, `refresh-quota`, `settings` |
+| `ocx account vibe-acp` | Mistral Vibe (ACP) | `list`, `add`, `use`, `label`, `clear-cooldown`, `remove`, `settings` |
+
+Without an action, the first one runs. `ocx help account <command> <action>` prints the arguments.
+
+```bash
+ocx account codex-app-server add work --label "Team A"   # prints the sign-in command to run next
+ocx account codex-app-server use work
+ocx account codex-app-server quota work --json
+ocx account claude-cli settings --strategy least-used
+ocx account vibe-acp settings --strategy pinned --pinned-profile account-2
+```
+
+- **Names and labels.** A name is lowercase, starts with a letter and has up to 32 letters, digits or hyphens.
+  `codex-app-server` and `grok-acp` need one; `claude-cli` and `vibe-acp` choose `account-2`, `account-3` and
+  so on when you give none. `vibe-acp` makes the name from `--label`. A label is optional, and `label <name> -` clears it.
+  `default` is the CLI's own sign-in. It cannot be removed, and `codex-app-server` does not offer it.
+- **Signing in.** `add` creates the account and prints a command such as `CODEX_HOME='...' codex login`. Run it
+  yourself on the proxy host. The sign-in stays with that CLI, in the account's directory or, for Claude on macOS, the
+  Keychain. OpenCodex opens the Codex sign-in file to tell a ChatGPT sign-in from an API key. It reads the Claude
+  sign-in to tell accounts apart and to ask Anthropic for their usage. For Grok and Vibe it only checks that a sign-in
+  file exists.
+- **Email addresses** are masked unless `privacy.maskEmails` is `false`, also in `--json`.
+- **ChatGPT sign-ins do not rotate.** `codex-app-server use` takes one name. OpenCodex never moves this provider to
+  another account on its own, also when a limit is reached.
+- **xAI Grok (Legacy OAuth).** `login` prints a URL and a code and waits until you confirm them in a browser. With
+  `--no-wait` it returns at once, which `--json` requires; follow it with `status --flow <flow-id>`. `quota` falls back to
+  the monthly allowance unless you add `--no-monthly-fallback`. An account in Legacy Privacy Mode is reported as not
+  eligible.
+- **Removing.** `remove` deletes the account's directory with its sign-in and needs `--yes`.
+
+`--json` prints the proxy's answer. Exit codes are 0 for success, 2 for arguments the command refuses before it sends
+anything, 4 for an unknown account, 5 for a conflict such as a taken name or a pinned pool, and 1 for any other failure.
+A quota read that finds a missing sign-in or an ineligible account exits 0 and says so in `status`.
 
 ### `ocx account probe google-antigravity [id|alias] [--json]`
 
@@ -1205,7 +1469,7 @@ Controls the `openai` Codex pool threshold, or stores a threshold for a generic 
 
 ### `ocx account auto-switch anthropic … --account <id>`
 
-For Anthropic OAuth, use `ocx account auto-switch anthropic threshold 90 --account <id>` (integer 0–100), `off --account <id>` (0), `on --account <id>` (80), `inherit --account <id>` (reset), or `status --account <id>` (read-only); append `--json` for structured output. The account card offers the same custom-threshold toggle. Missing/null inherits `anthropicAccountPool.autoSwitchThreshold` (default 80); 0 disables usage-driven switching for that account, not pause or reactive 429 recovery. Overrides survive restart and re-login and are removed with the account. With pooling enabled, quota and fill-first compare each source/candidate against its own threshold in the selected quota window. Manual/affinity precedence, identity-less round-robin/fill-first behavior, unknown-quota fallback and all-drained fallback remain unchanged. Round-robin is not usage-driven; disabled pools ignore these thresholds. Model-route allowlists still constrain every candidate.
+For Anthropic OAuth, use `ocx account auto-switch anthropic threshold 90 --account <id>` (integer 0–100), `off --account <id>` (0), `on --account <id>` (80), `inherit --account <id>` (reset), or `status --account <id>` (read-only); append `--json` for structured output. The account card offers the same custom-threshold toggle. Missing/null inherits `anthropicAccountPool.autoSwitchThreshold` (default 80); 0 disables usage-driven switching for that account, not pause or reactive 429 recovery. Overrides survive restart and re-login and are removed with the account. With pooling enabled, quota, fill-first, and unbound round-robin placements compare each candidate against its own threshold in the selected quota window (round-robin first prefers candidates passing both the weekly 5-hour and model-exhaustion filters, falls back to window-available candidates if the model filter leaves none, and widens to all eligible accounts only if the window filter also leaves none, then skips accounts at or over their effective threshold within that set while any has headroom — treating effective 0 and unknown usage as headroom — and falls back to that set when none does; in weekly mode an effective 0 also skips the 5-hour exhaustion exclusion, while model-exhaustion filtering still applies). Manual/affinity precedence, identity-less round-robin/fill-first behavior, 429 failover ring order, `reset-near-weighted` fixed cutoffs, unknown-quota fallback and all-drained fallback remain unchanged; disabled pools ignore these thresholds. Model-route allowlists still constrain every candidate.
 
 ```text
 openai: { provider, autoSwitchThreshold: number, enabled: boolean }
@@ -1253,7 +1517,7 @@ desktop composer or promise to fix client-side quota gating.
 
 Reads or sets one pool account's selection order: **higher is used earlier**, the default is
 `0`, and the range is `-100` through `100`. The `openai` Codex pool and the Anthropic OAuth pools
-(`anthropic`, `anthropic2`) are ordered; other providers exit 1. The paragraphs below describe the
+(`anthropic`, `anthropic2`) are ordered; other providers exit 2. The paragraphs below describe the
 Codex pool. For an Anthropic pool the command takes an account id or alias, and, while the pool is enabled, the order applies
 to new sessions and recovery picks: a session already bound to an account, a manual selection, and
 a strict model route are unaffected, and no pin is released. `main` targets the Codex Desktop login, which is ordered like any other pool
@@ -1278,8 +1542,8 @@ released normally. This hold is independent of `pool.cacheAffinity`. Any accepte
 "use this account now" pin, on whichever account held it, including a write that stores the
 order an account already had — this is the only way to clear a pin while keeping the account
 that is currently selected. (Clearing the active account through the management API releases a
-pin too, but it drops that selection along with it.) An unreachable proxy, an
-unknown account id, or a value outside the accepted set exits 1. `--json` returns:
+pin too, but it drops that selection along with it.) An unreachable proxy exits 1, an
+unknown account id 4, and a value outside the accepted set 2. `--json` returns:
 
 ```text
 { ok: true, provider, id, priority: number, preset: string | null }
@@ -1358,7 +1622,7 @@ starts xAI device authorization, so use `ocx account login xai --device` for it.
 ### `ocx account remove <provider> <id|alias|main> --yes [--json]`
 
 This guarded, non-interactive deletion requires `--yes`. Before deleting, it verifies that the id
-exists; a missing id exits 1 without sending DELETE. The main Codex App login cannot be removed, so
+exists; a missing id exits 4 without sending DELETE. The main Codex App login cannot be removed, so
 `remove openai main --yes` is refused. After deletion, the family is read again: removing the pinned
 Codex account clears the pin and returns to automatic selection; OAuth promotes the first remaining
 account or reports none; API-key pools promote the first remaining key or report none. `--json`
@@ -1366,7 +1630,8 @@ success and failure shapes are:
 
 ```text
 { ok: true, provider, id, removedActive: boolean, promotedActiveId: string | null, catalogRefreshPending?: boolean }
-{ error: string } // stderr, exit 1
+{ error: string } // stderr: the proxy or the deletion failed, exit 1, or 4 and 5 for HTTP 404 and 409
+{ ok: false, code: "invalid_arguments" | "account_not_found", error: string } // stdout, exit 2 or 4
 ```
 
 `catalogRefreshPending` is present on Codex removals only. When it is `true`, the account deletion is
@@ -1376,7 +1641,7 @@ OAuth-account and API-key removal envelopes do not gain this field.
 ### `ocx account add-key <provider> [--label <label>] [--json]`
 
 Adds and activates a key for an API-key provider. The key is read only from non-TTY piped/redirected
-stdin; interactive TTY input, empty input, OAuth/Codex providers, and API failures exit 1. The key is
+stdin; interactive TTY input, empty input and OAuth/Codex providers exit 2, and API failures exit 1. The key is
 never echoed, including when it appears inside a label. Prefer a secret manager or a here-string:
 
 ```bash
@@ -1388,7 +1653,7 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 ### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-Inspect Codex reset credits. Inspection works with an admin token. The legacy `--consume --yes` flags cannot authorize redemption.
+Inspect Codex reset credits. Inspection works with an admin token.
 
 ```bash
 ocx account reset-credits main --confirm-account --json
@@ -1400,7 +1665,7 @@ After a confirmed reset, refresh usage to check availability rather than spendin
 
 ### `ocx account grok-reset-coupons [<account-id>] [--json]`
 
-Inspect remaining Grok reset coupons and their validity windows. Omit the account ID to inspect the selected xAI account. Inspection works with an admin token. The legacy `--consume --yes` flags cannot authorize redemption.
+Inspect remaining Grok reset coupons and their validity windows. Omit the account ID to inspect the selected xAI account. Inspection works with an admin token.
 
 ```bash
 ocx account grok-reset-coupons
@@ -1416,8 +1681,8 @@ Manage named native Codex main-login profiles without changing OpenCodex account
 ```text
 ocx account main doctor [--json]
 ocx account main list [--json]
-ocx account main register <label> [--json]
-ocx account main add <label>
+ocx account main register [label] [--json]
+ocx account main add [label]
 ocx account main reauth --device [--no-wait] [--json]
 ocx account main reauth status --flow <id> [--json]
 ocx account main reauth cancel --flow <id> [--json]
@@ -1425,8 +1690,14 @@ ocx account main switch <profile-id-or-label> --yes [--json]
 ocx account main recover [--rollback --yes] [--json]
 ```
 
-An empty native-profile list suggests `ocx account main add <label>` in human
-output and JSON `notes`; it does not assume an existing native login is available.
+Labels are optional. A profile added without one is named `account-N`, using its position in the list or the next free
+number, and `register` without a label keeps the name of a login that is already registered. `list` and the receipts of
+`register`, `add` and `switch` show the login address of each profile. It is masked unless `privacy.maskEmails` is
+`false`, and left out when the operating-system credential store or the stored login cannot be read. The address is
+read from the encrypted login each time and is never stored in plain text.
+
+An empty native-profile list suggests `ocx account main register` in human output and JSON `notes`, because `add`
+needs the current login to be registered first.
 
 `ocx account main reauth --device --no-wait --json` writes one JSON object to stdout on success, without the human-readable `follow up:` line. Use its `flowId` with `ocx account main reauth status --flow <id> --json` to check progress.
 
@@ -1533,6 +1804,7 @@ from custom-model `edit`.
 | `preset apply <provider>` | `--all`, `--json` | Apply the curated preset; `--all` clears the allowlist. A zero-match preset leaves selection unchanged and reports `fallback: "preset-empty"`. |
 | `new-policy [on\|off\|admit]` | `--provider <name>`, `--json` | Read or change exposure policy for newly discovered models; omission of provider selects global policy. `admit` appends arrivals to a custom `selectedModels`. A provider read can report `inherit`. |
 | `new-arrivals` | `--json` | Read recorded recent discoveries by provider; does not force a new upstream discovery. |
+| `acknowledge <provider/model>...` | `--provider <name>` instead of models, `--json` | Remove models from the recent discoveries without enabling or hiding them. Name models from one provider as `new-arrivals` prints them, or use `--provider` for all of that provider's. An unlisted model or unknown provider exits 4 and changes nothing. If the Codex catalog refresh fails, is pending or is degraded, the discoveries are still cleared, but the command exits 1 and tells you to run `ocx sync`. A skipped refresh that cannot be retried, such as on a machine without a Codex catalog, still exits 0. |
 | `context <status\|value <tokens> [--set-all]\|provider <name> on [--value <tokens>]\|provider <name> off\|all <on\|off>>` | `--json` | Read or set the context-window cap, globally or per provider. `value <tokens> --set-all` also re-points every routed provider (like the dashboard toggle); without it the value only becomes the default. `provider ... on --value <tokens>` sets an explicit cap for that provider only (`--value` is valid with `on` only). |
 | `shadow <status\|set> [model\|-]` | `--enabled <on\|off>`, `--json` | Read or set the replacement model for Codex's background helper calls. `-` clears the model. `status` also reports `sourceModels`, the helper slugs the proxy intercepts (default: `gpt-6-luna`, `gpt-5.6-luna`; clients through 0.144.x used `gpt-5.4-mini`, which an explicit `sourceModels` override can restore). |
 
@@ -1558,7 +1830,8 @@ all refuse the bad value rather than storing something the catalog writer would 
 (#759).
 
 For `models add`, `--reasoning-efforts=` explicitly declares an empty reasoning-effort list,
-both locally and with `--live`.
+both locally and with `--live`. The `ocx models list-custom` table shows `[]` for an explicit
+empty list and `-` when the model inherits its reasoning efforts.
 
 ### Live custom models and local save outcomes
 
@@ -1681,7 +1954,7 @@ ocx account routes anthropic --file routes.json
 ocx account routes anthropic --clear
 ```
 
-The file is limited to 64 KiB. The server validates each route and stores it under `anthropicAccountPool.routes`; writes require the running proxy. Use stored account IDs from `ocx account list anthropic --json`. Rules only affect the enabled pool and never claim that an account is entitled to a model. Request logs identify a matched rule as `route:#<n>` (1-based list position), without its operator name.
+The file is limited to 64 KiB and may start with a UTF-8 BOM. The server validates each route and stores it under `anthropicAccountPool.routes`; writes require the running proxy. Use stored account IDs from `ocx account list anthropic --json`. Rules only affect the enabled pool and never claim that an account is entitled to a model. Request logs identify a matched rule as `route:#<n>` (1-based list position), without its operator name.
 
 Vision and web-search helpers match their own model independently and can fail locally when their
 strict route has no eligible account. See [Anthropic helper account routing](/reference/configuration/providers/#anthropicaccountpool-experimental).

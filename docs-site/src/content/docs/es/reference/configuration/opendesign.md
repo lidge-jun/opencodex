@@ -16,8 +16,16 @@ informe de cuota de cuenta con ventanas etiquetadas por espacio de trabajo, desd
 como máximo 25 espacios de trabajo; si la comprobación previa de un espacio de trabajo falla o no es
 válida, ese espacio de trabajo se omite de las ventanas devueltas mientras los demás siguen
 informando. Cada ventana del plan de programación (5 horas y 7 días) pasa a ser una ventana de cuota
-en ese informe. Estos puntos finales provienen de la CLI de Vela y del propio demonio de Open Design
-(`nexu-io/open-design`), no de una API pública oficial, por lo que los informes llevan la marca de
-ingeniería inversa. Los reinicios de ventana siguen calendarios recurrentes fijos
+en ese informe. El contrato es código público: el propio demonio de Open Design
+([`nexu-io/open-design`](https://github.com/nexu-io/open-design), Apache-2.0) implementa estas rutas
+en [`apps/daemon/src/integrations/vela.ts`](https://github.com/nexu-io/open-design/blob/84b2d940fc30b01360c2adf65c799c6c674f4d32/apps/daemon/src/integrations/vela.ts),
+[`vela-console-origin.ts`](https://github.com/nexu-io/open-design/blob/84b2d940fc30b01360c2adf65c799c6c674f4d32/apps/daemon/src/integrations/vela-console-origin.ts)
+(URL `amr-link` del plano de modelos), [`vela-billing.ts`](https://github.com/nexu-io/open-design/blob/84b2d940fc30b01360c2adf65c799c6c674f4d32/apps/daemon/src/integrations/vela-billing.ts)
+(`billing/preflight`) y [`vela-wallet.ts`](https://github.com/nexu-io/open-design/blob/84b2d940fc30b01360c2adf65c799c6c674f4d32/apps/daemon/src/integrations/vela-wallet.ts),
+y el contrato de ejecución está descrito en
+[`docs/testing/amr-runtime-contract.md`](https://github.com/nexu-io/open-design/blob/84b2d940fc30b01360c2adf65c799c6c674f4d32/docs/testing/amr-runtime-contract.md).
+La CLI de Vela que ejecuta el flujo de dispositivo se publica en npm como
+[`@powerformer/vela-cli`](https://www.npmjs.com/package/@powerformer/vela-cli). Como estas rutas
+carecen de una referencia de API publicada aparte, los informes conservan la marca `reverseEngineered`. Los reinicios de ventana siguen calendarios recurrentes fijos
 (`resetMode: "anchored_recurring"`): el próximo reinicio es una hora fija del reloj, no un
 desplazamiento desde la última observación.

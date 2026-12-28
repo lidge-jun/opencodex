@@ -6,6 +6,7 @@ import { readCompensation, type CompensationStore } from "./compensation";
 import { EMPTY_LINK_CHILD_PARITY, type LinkChildParity } from "./child-parity";
 import { linkPeerStatus, type LinkLocalPeer, type LinkPeerStatus } from "./compatibility";
 import type { LinkPeerEntry } from "./peer-report";
+import type { ChildAcpQuotaStatus } from "./child-quota-advert";
 import type { OcxClientConnectionConfig } from "../types";
 import { isLinkIdle, LINK_DELIVERY_DEGRADED_THRESHOLD, type LinkActivitySnapshot } from "./child-activity";
 import { catalogVerdict, type CatalogPull, type CatalogRevision, type CatalogState } from "./child-catalog-freshness";
@@ -219,7 +220,8 @@ export function attachLinkPeers(dto: LinkStatusDto, local: LinkLocalPeer, observ
 export interface LinkChildOpsStatus {
   homeVersion: string; runningVersion: string | null; installedVersion: string | null; installKind: InstallKind | null;
   versionSkew: "same" | "behind" | "ahead" | "unknown";
-  update: { route: UpdateRoute | null; reason: string | null; observedAt: string | null };
+  /** mode is present only as "manual": the policy says auto-when-idle, but this Windows Child is updated by hand (#9981). */
+  update: { route: UpdateRoute | null; reason: string | null; observedAt: string | null; mode?: "manual" };
   catalog: { state: CatalogState; pulledAt: number | null; homeChangedAt: number | null };
   codex: null;
   activity: { idle: boolean; inFlight: number; lastDataEndAt: number | null };
@@ -227,6 +229,8 @@ export interface LinkChildOpsStatus {
   lastOperation: ChildOperationSummary | null;
   /** Link WebSocket activity holds and their reasons (D8); present only while something holds the link. */
   holds?: LinkHoldsSummary;
+  /** The Child's own Antigravity ACP quota as it last advertised it (display only); absent until it does. */
+  acpQuota?: ChildAcpQuotaStatus;
 }
 
 export interface LinkChildOpsSources {
@@ -236,6 +240,10 @@ export interface LinkChildOpsSources {
   revision: CatalogRevision | null; activeJob(linkId: string): LinkChildOpsStatus["activeJob"];
   /** Optional: a Home without link WebSocket holds omits the key on every row. */
   holds?(linkId: string): LinkHoldsSummary | null;
+  /** Optional: a Home whose Child never advertised a quota omits the key. */
+  acpQuota?(linkId: string): ChildAcpQuotaStatus | null;
+  /** childUpdateMode for this Child is "manual"; absent reads as no. */
+  manualUpdatesOnly?(linkId: string): boolean;
 }
 
 function versionSkew(version: string | null, homeVersion: string): LinkChildOpsStatus["versionSkew"] {
@@ -273,6 +281,7 @@ export function attachLinkChildOps(dto: LinkStatusDto, sources: LinkChildOpsSour
     const pull = latestPull(sources.catalogPull(link.id), cached);
     const snapshot = sources.activity(link.id);
     const held = sources.holds?.(link.id) ?? null;
+    const acpQuota = sources.acpQuota?.(link.id) ?? null;
     link.child = {
       homeVersion: sources.homeVersion, runningVersion, installedVersion, installKind,
       versionSkew: ocxChild ? "unknown" : versionSkew(installedVersion ?? runningVersion, sources.homeVersion),
@@ -286,7 +295,9 @@ export function attachLinkChildOps(dto: LinkStatusDto, sources: LinkChildOpsSour
       activeJob: sources.activeJob(link.id),
       lastOperation: cached?.lastOperation ?? null,
       ...(held ? { holds: held } : {}),
+      ...(acpQuota ? { acpQuota } : {}),
     };
+    if (sources.manualUpdatesOnly?.(link.id)) link.child.update.mode = "manual";
   }
   return dto;
 }

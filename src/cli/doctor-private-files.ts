@@ -4,7 +4,7 @@ import { nativeMainClaimPath } from "../codex/native-main-claim";
 import { NATIVE_MAIN_OWNER_DB } from "../codex/native-main-owner";
 import type { NativeProfileContext } from "../codex/native-profile-store";
 import { listOwnedConfigPaths } from "../lib/config-ownership";
-import { isCurrentWindowsProcessElevated } from "../lib/windows-elevation";
+import { isAlwaysElevatedWindowsUser, isCurrentWindowsProcessElevated } from "../lib/windows-elevation";
 import { windowsFileLostItsUserEntry, windowsListRefusesUser } from "../lib/windows-file-permissions";
 import { readWindowsSecretPermissions, windowsSecretAclApplies } from "../lib/windows-secret-acl";
 import { repairOwnedSecretPathSync, type SecretRepairOutcome } from "../lib/windows-secret-repair";
@@ -26,12 +26,12 @@ export interface PrivateFileReport {
 type OpenPrivateFile = (path: string, mode: "r" | "r+") => void;
 const openAndClose: OpenPrivateFile = (path, mode) => { closeSync(openSync(path, mode)); };
 
-/** Only an actual refusal counts; a missing or busy file is not this check's business. */
-function openIsRefused(open: OpenPrivateFile, path: string, mode: "r" | "r+"): boolean {
-  try { open(path, mode); return false; }
+/** A missing or busy file is neither: that is not this check's business, and it proves nothing. */
+function tryOpen(open: OpenPrivateFile, path: string, mode: "r" | "r+"): "opened" | "refused" | "neither" {
+  try { open(path, mode); return "opened"; }
   catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    return code === "EPERM" || code === "EACCES";
+    return code === "EPERM" || code === "EACCES" ? "refused" : "neither";
   }
 }
 
@@ -113,6 +113,8 @@ interface PrivateFileAccess {
   readonly write: boolean;
   /** This process was refused itself, so only the owner could still set the permissions of an empty list. */
   readonly process: boolean;
+  /** This process could open the file for reading and for writing. A read-only attribute refuses the latter. */
+  readonly opened: boolean;
   /** The list is damaged, even if this account gets in another way. */
   readonly lost: boolean;
   /** Whether the list could be read. */
@@ -124,19 +126,19 @@ interface PrivateFileAccess {
  * so opening only adds what the list does not show.
  */
 function refusedAccess(path: string, open: OpenPrivateFile): PrivateFileAccess {
-  const read = openIsRefused(open, path, "r");
-  const write = openIsRefused(open, path, "r+") && !isReadOnly(path);
+  const reading = tryOpen(open, path, "r"), writing = tryOpen(open, path, "r+");
+  const read = reading === "refused", write = writing === "refused" && !isReadOnly(path);
   let list = { read: false, write: false }, lost = false, listed = false;
   try {
     const user = resolveCurrentWindowsPrincipal(READ_TIMEOUT_MS);
     const permissions = readWindowsSecretPermissions(path, user, READ_TIMEOUT_MS);
     if (typeof permissions !== "string") {
-      list = windowsListRefusesUser(permissions, user);
+      list = windowsListRefusesUser(permissions, user, isAlwaysElevatedWindowsUser());
       lost = windowsFileLostItsUserEntry(permissions, user);
       listed = true;
     }
   } catch { /* the open attempts still count */ }
-  return { read: read || list.read, write: write || list.write, process: read || write, lost, listed };
+  return { read: read || list.read, write: write || list.write, process: read || write, opened: reading === "opened" && writing === "opened", lost, listed };
 }
 
 /** Without a readable list, opening a file only proves something for a process known to have no administrator rights. */
@@ -168,8 +170,10 @@ export function checkPrivateFiles(configDir: string, codexHome: string, open: Op
       const outcome = repairOwnedSecretPathSync(path, { accessRefused: before.process, allowAdministratorsOwner: true });
       const seen = refusedAccess(path, open);
       if (isGone(path)) continue;
-      // A repair has checked its result. Otherwise a list that cannot be read any more changes nothing about the first look.
-      const after = seen.listed || !before.listed || outcome === "repaired" ? seen
+      // A repair has checked its result. Without administrator rights, opening the file for writing is proof
+      // too: a leftover session entry only lets it be read. Otherwise the first look still counts.
+      const proven = outcome === "repaired" || (seen.opened && isCurrentWindowsProcessElevated() === false);
+      const after = seen.listed || !before.listed || proven ? seen
         : { ...seen, read: seen.read || before.read, write: seen.write || before.write, lost: before.lost };
       if (outcome !== "repaired" && !after.lost && isUndecided(after)) { undecided(name, folder); continue; }
       if (!after.read && !after.write && !after.lost) {

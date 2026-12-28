@@ -5,6 +5,7 @@
  * status, and the SSE-to-native stream pump with its settlement and cancellation rules. The
  * protocol-specific parts (frame shapes, error bodies) stay in each ingress.
  */
+import { markInternalRequestBody } from "./request-decompress";
 import { isUnattendedAgyAcpHttpTurn } from "../adapters/agy-acp/policy";
 import { parseRetryAfterMs } from "../combos";
 import type { AdmissionLease } from "../lib/admission";
@@ -37,7 +38,7 @@ export function handleNativeChat(
     if (value !== null) headers.set(name, value);
   }
   const internal = new Request(new URL("/v1/chat/completions", req.url), { method: "POST", headers, body: chatJson, signal: req.signal });
-  linkRequestSessionLane(req, internal);
+  linkRequestSessionLane(req, markInternalRequestBody(internal));
   return handleChatCompletions(internal, config, logCtx, {
     ...ids, suppressProtocolTrace: true, agyAcpUnattendedHttpTurn,
   });

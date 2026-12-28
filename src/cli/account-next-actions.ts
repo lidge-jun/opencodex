@@ -1,5 +1,38 @@
-import type { AccountType } from "./account-api";
+import { isAnthropicInstanceId } from "../providers/anthropic-instance-id";
+import type { AccountRow, AccountType } from "./account-api";
 import type { OAuthHealthLabel } from "../oauth/health";
+import type { PoolCircuitState } from "../providers/account-pool/unified-pool-contract";
+
+/** Older proxies omit this display-only field. Never infer a closed circuit from missing evidence. */
+export function projectCircuitState(value: unknown): { circuitState?: PoolCircuitState } {
+  return value === "closed" || value === "open" || value === "half-open" ? { circuitState: value } : {};
+}
+
+/** Use pool evidence only within its provider and family. Paused rows can have inline evidence only. */
+export function projectListPool(provider: string, type: AccountType, rows: AccountRow[], value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  const pool = value as Record<string, unknown>;
+  const kind = type === "oauth" ? (isAnthropicInstanceId(provider) ? "anthropic" : "generic") : type;
+  const { circuitState } = projectCircuitState(pool.circuitState);
+  const states = pool.accountCircuitStates;
+  if (pool.provider !== provider || pool.kind !== kind || !circuitState
+    || !states || typeof states !== "object" || Array.isArray(states)) return;
+  const entries: [string, PoolCircuitState][] = [];
+  const seen = new Set<string>();
+  for (const { id } of rows) {
+    if (seen.has(id)) return;
+    seen.add(id);
+    if (!Object.hasOwn(states, id)) continue;
+    const state = projectCircuitState((states as Record<string, unknown>)[id]).circuitState;
+    if (!state) return;
+    entries.push([id, state]);
+  }
+  const accountCircuitStates = Object.fromEntries(entries);
+  for (const row of rows) {
+    if (Object.hasOwn(accountCircuitStates, row.id)) row.circuitState = accountCircuitStates[row.id];
+  }
+  return { provider, kind, circuitState, accountCircuitStates };
+}
 
 const HEALTH_LABELS: readonly OAuthHealthLabel[] = [
   "Healthy", "Rate limited", "Quota limited", "Reauthentication required",

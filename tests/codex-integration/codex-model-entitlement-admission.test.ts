@@ -403,7 +403,7 @@ describe("Ultra Fast Pool eligibility", () => {
     for (const id of ids) {
       saveCodexAccountCredential(id, {
         accessToken: `${id}-token`, refreshToken: `${id}-refresh`,
-        expiresAt: Date.now() + 300_000, chatgptAccountId: `${id}-account`,
+        expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: `${id}-account`,
       });
     }
     return {

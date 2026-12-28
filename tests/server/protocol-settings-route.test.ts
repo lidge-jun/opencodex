@@ -170,6 +170,8 @@ describe("PATCH /api/protocols/settings", () => {
     ["a string geminiEnabled", { geminiEnabled: "false" }, "invalid_gemini_enabled"],
     ["a string messagesEnabled", { messagesEnabled: "false" }, "invalid_messages_enabled"],
     ["an unknown policy", { unrepresentable: "drop" }, "invalid_unrepresentable"],
+    ["an unknown forced tool choice policy", { forcedToolChoice: "drop" }, "invalid_forced_tool_choice"],
+    ["a null forced tool choice policy", { forcedToolChoice: null }, "invalid_forced_tool_choice"],
     ["a non-object rollout", { rollout: true }, "invalid_rollout"],
     ["an unknown rollout switch", { rollout: { turbo: true } }, "unknown_rollout_field"],
     ["a non-boolean rollout switch", { rollout: { shadowPlan: 1 } }, "invalid_rollout"],
@@ -180,6 +182,19 @@ describe("PATCH /api/protocols/settings", () => {
     expect((await res.json() as { error: { code: string } }).error.code).toBe(code);
     expect(h.saves).toHaveLength(0);
     expect(h.config.claudeCode).toEqual({ enabled: true });
+  });
+
+  test("sets the forced tool choice policy, and default removes it", async () => {
+    const h = harness({ protocols: { unrepresentable: "reject" } });
+    for (const forcedToolChoice of ["auto", "refuse"] as const) {
+      const res = await patch(h, { forcedToolChoice });
+      expect(res.status).toBe(200);
+      expect((await res.json() as { settings: { forcedToolChoice: string } }).settings.forcedToolChoice).toBe(forcedToolChoice);
+      expect(h.saves.at(-1)!.protocols).toEqual({ unrepresentable: "reject", forcedToolChoice });
+    }
+    const cleared = await patch(h, { forcedToolChoice: "default" });
+    expect((await cleared.json() as { settings: { forcedToolChoice: string } }).settings.forcedToolChoice).toBe("default");
+    expect(h.saves.at(-1)!.protocols).toEqual({ unrepresentable: "reject" });
   });
 
   test("errors name the field, never the submitted value", () => {

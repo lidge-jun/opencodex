@@ -14,6 +14,11 @@
 !.git/index
 !.git/HEAD
 
+!data/
+data/**
+!data/providers/
+!data/providers/*.json
+
 !src/
 !src/**
 # Optional compatibility path for hosts that already generated the canonical artifact.

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { captureApiTarget, configureApiTargets, targetFetch } from "../src/api";
+import { captureApiTarget, configureApiTargets, resetApiAuthFetchForTests, targetFetch } from "../src/api";
 import { apiTargetIdentity, standaloneApiTargets, targetsFromMachineStatus } from "../src/api-targets";
 import CodexAccountPool from "../src/components/CodexAccountPool";
 import { CodexAccountResetModal } from "../src/components/codex-account-reset-modal";
@@ -146,6 +146,7 @@ afterEach(async () => {
     root = null;
   }
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  resetApiAuthFetchForTests();
   for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
   Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
   await win.happyDOM?.close?.();
@@ -472,7 +473,18 @@ test("nothing can be spent while credit details load, and a late answer for anot
   expect(posts).toEqual([expect.objectContaining({ route: "consume-confirmed", accountReceipt: ACCOUNT_RECEIPT, accountId: "pool-b", creditId: "cr-soon" })]);
 });
 
-/** Shared-modal checks. The current and the classic pool render this same component with the same props. */
+test("a sign-in that cannot spend sees why before confirming, and nothing is posted", async () => {
+  creditsFor["pool-a"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED, sessionCanSpend: false });
+  await mountPool([poolAccount("pool-a", "a@example.test")]);
+  await openPopup("a@example.test");
+  expect(host.querySelector("[data-reset-session-required]")?.textContent).toContain("ocx gui pair --origin");
+  expect(buttonByText("Review reset")?.disabled).toBe(true);
+  await click(buttonByText("Review reset"));
+  expect(buttonByText("Redeem 1 reset")).toBeNull();
+  expect(posts).toEqual([]);
+});
+
+/** Shared-modal checks for the modern account pool. */
 const enT = (async () => (await import("../src/i18n/shared")))();
 async function renderModal(props: Partial<Parameters<typeof CodexAccountResetModal>[0]>) {
   const { createRoot } = await import("react-dom/client");
@@ -514,14 +526,12 @@ test("a chosen credit that disappears blocks the spend instead of falling back t
   expect(requests).toEqual([]);
 });
 
-test("current and classic account pools use the shared target-bound reset dialog", async () => {
-  for (const path of ["../src/components/CodexAccountPool.tsx", "../classic/src/components/CodexAccountPool.tsx"]) {
-    const src = await Bun.file(new URL(path, import.meta.url)).text();
-    expect(src).toContain("useRenderTargetCapture(apiBase, targetKey)");
-    expect(src).toContain("useCodexResetCreditPopup(apiBase, renderCapture, targetKey, load, showActionFeedback)");
-    expect(src).toContain("onOpenReset={openResetPopup}");
-    expect(src).toContain("{resetDialog}");
-  }
+test("the account pool uses the shared target-bound reset dialog", async () => {
+  const src = await Bun.file(new URL("../src/components/CodexAccountPool.tsx", import.meta.url)).text();
+  expect(src).toContain("useRenderTargetCapture(apiBase, targetKey)");
+  expect(src).toContain("useCodexResetCreditPopup(apiBase, renderCapture, targetKey, load, showActionFeedback)");
+  expect(src).toContain("onOpenReset={openResetPopup}");
+  expect(src).toContain("{resetDialog}");
 });
 
 function setTarget(origin: string, transport: "direct" | "relay", expectedTarget = true) {
@@ -1098,6 +1108,8 @@ test("redeemResetCredit classifies chosen-credit answers as settled, unknown or 
     [async () => Response.json({ error: "Invalid creditId format" }, { status: 400 }), "rejected", "codexAuth.resetError"],
     [async () => Response.json({ error: "Upstream error 400" }, { status: 400 }), "unknown", undefined],
     [async () => new Response("bad request", { status: 400 }), "unknown", undefined],
+    [async () => Response.json({ error: { code: "session_required" } }, { status: 403 }), "rejected", "resetSession.required"],
+    [async () => Response.json({ error: "Upstream error 403" }, { status: 403 }), "unknown", undefined],
   ];
   for (const [answer, attempt, toast] of cases) {
     consume = answer;

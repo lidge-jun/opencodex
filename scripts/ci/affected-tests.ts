@@ -31,10 +31,10 @@ export const DECLARATION = /\.d\.[cm]?ts$/;
 /** The tests of gui/ run in `gates` on every pull request, so they are not candidates here. */
 const TEST = /^tests\/.+\.test\.tsx?$/;
 /** Guards over files that are read as data. They are cheap and break most often after a clean merge. */
-const ALWAYS = /^tests\/(?:test-layout[^/]*|ci-workflows\/(?:[^/]*ratchet[^/]*|fixture-dir-uniqueness))\.test\.ts$/;
-/** What those guards read. Almost every new test file changes one, and nothing else depends on them. */
-const GUARD_DATA = /^(?:scripts\/test-layout\/|tests\/fixtures\/(?:test-layout-expected[^/]*|file-size-baseline)\.json$)/;
-/** These need a process of their own and run in the storage-policy and api-usage jobs. */
+const ALWAYS = /^tests\/(?:test-layout|ci-workflows\/(?:[^/]*ratchet[^/]*|fixture-dir-uniqueness))\.test\.ts$/;
+/** Data that only a guard or a static check reads. Many changes touch one, and no other test depends on them. */
+const GUARD_DATA = /^(?:scripts\/arch\/test-[^/]+$|tests\/fixtures\/file-size-baseline\.json$)/;
+/** These need a process of their own and run as steps of `gates`. */
 const DEDICATED = /\/(?:api-storage-policy[^/]*|api-storage|api-usage)\.test\.ts$/;
 /** File names too common to identify one file. Their last two path segments still do. */
 const COMMON_NAMES = new Set([
@@ -171,10 +171,13 @@ export function planAffectedTests(
 ): Plan {
   const median = medianOf(durations.values());
   const reached = distances(sources, changed);
+  // Headless parity scans the whole GUI source tree, including modules whose importers hide folder matches.
+  const guiSourceChanged = changed.some(path => path.startsWith("gui/src/"));
   const candidates: Candidate[] = [];
   for (const path of sources.paths) {
     if (!TEST.test(path) || DEDICATED.test(path)) continue;
-    const hit = ALWAYS.test(path) ? { distance: 0, reason: "always" as const } : reached.get(path);
+    const always = ALWAYS.test(path) || (guiSourceChanged && path === "tests/cli/cli-headless-parity.test.ts");
+    const hit = always ? { distance: 0, reason: "always" as const } : reached.get(path);
     if (hit) candidates.push({ path, ...hit, ms: durations.get(path) ?? median });
   }
   candidates.sort((left, right) => left.distance - right.distance || left.ms - right.ms || (left.path < right.path ? -1 : 1));

@@ -1,3 +1,4 @@
+import { withActiveMessagesTools } from "./active-tools";
 import { markNativeReplay, nativeReplayBytes } from "./native-replay-budget";
 import { messagesRolePresentation } from "../lib/messages-error-body";
 import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, markProxyError } from "../lib/client-error-body";
@@ -38,7 +39,7 @@ import { resolveInboundModel, effortForThinkingBudget, effortFromOutputConfig, f
 import { systemToInstructions, toolsToResponses, toolChoiceToResponses } from "./inbound-content-options";
 import { stabilizeClaudeInstructionsForPromptCache } from "./inbound-cache-stabilize";
 import { claudeCompactGuidanceText } from "./compact-guidance";
-import { decodeReasoningEnvelope, encodeReasoningEnvelope, OCX_REASONING_PREFIX } from "../responses/reasoning-envelope";
+import { decodeReasoningEnvelope, encodeReasoningEnvelope, isFutureReasoningEnvelope, OCX_REASONING_PREFIX } from "../responses/reasoning-envelope";
 import { inlineDocumentMarker } from "../responses/inline-document";
 import { createTranslatorBudget, type TranslatorBudget } from "../lib/translator-budget";
 import { collectAnthropicCacheTtls } from "../adapters/anthropic/cache-retention";
@@ -380,7 +381,10 @@ function assistantMessageToItems(content: unknown, input: Rec[], budget: Transla
             break;
           }
         }
-        const encrypted = signature.length === 0 ? undefined : signature.startsWith(OCX_REASONING_PREFIX) ? signature : encodeReasoningEnvelope({ sig: signature }, budget);
+        const encrypted = signature.length === 0
+          ? undefined
+          : signature.startsWith(OCX_REASONING_PREFIX) || isFutureReasoningEnvelope(signature)
+            ? signature : encodeReasoningEnvelope({ sig: signature }, budget);
         if (encrypted) budget.chargeRetained(2 * encrypted.length, { kind: "reasoning" });
         if (thinking.length === 0 && !encrypted) break;
         input.push({ type: "reasoning", id: `rs_${crypto.randomUUID().replace(/-/g, "")}`, summary: thinking.length > 0 ? [{ type: "summary_text", text: thinking }] : [], ...(encrypted ? { encrypted_content: encrypted } : {}) });
@@ -472,11 +476,12 @@ export function anthropicToResponsesTranslation(
 }
 
 function translateAnthropicRequest(
-  raw: unknown,
+  source: unknown,
   cc: OcxClaudeCodeConfig | undefined,
   budget: TranslatorBudget,
 ): ClaudeInboundTranslation {
-  assertAnthropicRequestShape(raw);
+  assertAnthropicRequestShape(source);
+  const raw = withActiveMessagesTools(source);
 
   const input: Rec[] = [];
   const nativeReasoningReplay = new Map<string, string>();
@@ -527,7 +532,7 @@ function translateAnthropicRequest(
 
   const tools = toolsToResponses(raw.tools);
   if (tools) body.tools = tools;
-  const cacheKeySource = applyAnthropicSettings(raw, body, system.cacheSystem, tools);
+  const cacheKeySource = applyAnthropicSettings(raw, body, system.cacheSystem, tools, raw !== source);
   return { body, cacheKeySource, nativeReasoningReplay, nativeReplayChargedBytes: replayCharge.bytes };
 }
 
@@ -586,10 +591,11 @@ export function anthropicSystemLayout(system: unknown, cc: OcxClaudeCodeConfig |
  * the full body to learn the bridge's answer.
  */
 export function anthropicSettingsTranslation(
-  raw: unknown,
+  source: unknown,
   cc?: OcxClaudeCodeConfig,
 ): { body: Rec; cacheKeySource: ClaudeCacheKeySource } {
-  assertAnthropicRequestShape(raw);
+  assertAnthropicRequestShape(source);
+  const raw = withActiveMessagesTools(source);
   const body: Rec = {
     model: resolveInboundModel(raw.model, cc),
     input: [],
@@ -597,7 +603,7 @@ export function anthropicSettingsTranslation(
     stream: raw.stream === true,
   };
   const system = anthropicSystemLayout(raw.system, cc);
-  const cacheKeySource = applyAnthropicSettings(raw, body, system.cacheSystem, toolsToResponses(raw.tools));
+  const cacheKeySource = applyAnthropicSettings(raw, body, system.cacheSystem, toolsToResponses(raw.tools), raw !== source);
   return { body, cacheKeySource };
 }
 
@@ -607,8 +613,12 @@ function applyAnthropicSettings(
   body: Rec,
   cacheSystem: string | string[],
   tools: Rec[] | undefined,
+  toolsChanged: boolean,
 ): ClaudeCacheKeySource {
   toolChoiceToResponses(raw.tool_choice, body);
+  // Tool changes can leave only tools without a Responses form. "auto" is the default anyway, and
+  // some providers reject a choice without tools.
+  if (toolsChanged && tools === undefined && body.tool_choice === "auto") delete body.tool_choice;
 
   if (typeof raw.max_tokens === "number") body.max_output_tokens = raw.max_tokens;
   if (typeof raw.temperature === "number") body.temperature = raw.temperature;

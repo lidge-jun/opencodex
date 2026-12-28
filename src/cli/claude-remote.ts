@@ -42,16 +42,22 @@ function parsePortOption(args: readonly string[]): { port?: number; rest: string
   return { port, rest };
 }
 
-function formatHostLines(hosts: readonly ClaudeRemoteHostView[], interceptPort: number, interceptLive: boolean): string[] {
+interface RemoteList {
+  ok: boolean;
+  interceptPort: number | null;
+  interceptLive: boolean;
+  hosts: ClaudeRemoteHostView[];
+}
+
+function formatHostLines({ hosts, interceptPort, interceptLive }: RemoteList): string[] {
+  const header = `Claude SSH remote hosts (local intercept port ${interceptPort ?? "unavailable"}, ${interceptLive ? "live" : "stopped"}):`;
   if (hosts.length === 0) {
     return [
-      `Claude SSH remote hosts (local intercept port ${interceptPort}, ${interceptLive ? "live" : "stopped"}): none configured.`,
-      "Add one with: ocx claude remote add <ssh-host>",
+      `${header} none configured.`,
+      interceptPort === null ? "Set claudeCode.intercept.port and restart OpenCodex before adding a host." : "Add one with: ocx claude remote add <ssh-host>",
     ];
   }
-  const lines = [
-    `Claude SSH remote hosts (local intercept port ${interceptPort}, ${interceptLive ? "live" : "stopped"}):`,
-  ];
+  const lines = [header];
   for (const item of hosts) {
     const tunnelInfo = item.tunnel.pid
       ? `${item.tunnel.state} (pid ${item.tunnel.pid})`
@@ -84,13 +90,13 @@ export async function handleClaudeRemoteCommand(argv: string[], deps: RuntimeApi
 
     if (sub === "list") {
       if (withoutJson.length > 0) throw new CliUsageError(`Unexpected argument: ${withoutJson[0]}`, USAGE);
-      const data = await runtimeRequest<{ ok: boolean; interceptPort: number; interceptLive: boolean; hosts: ClaudeRemoteHostView[] }>(
+      const data = await runtimeRequest<RemoteList>(
         "/api/claude-remote",
         { method: "GET" },
         deps,
       );
       if (json) printJson(data);
-      else for (const line of formatHostLines(data.hosts, data.interceptPort, data.interceptLive)) console.log(line);
+      else for (const line of formatHostLines(data)) console.log(line);
       return;
     }
 
@@ -106,13 +112,13 @@ export async function handleClaudeRemoteCommand(argv: string[], deps: RuntimeApi
       if (host) params.set("host", host);
       if (probe) params.set("probe", "1");
       const query = params.toString();
-      const data = await runtimeRequest<{ ok: boolean; interceptPort: number; interceptLive: boolean; hosts: ClaudeRemoteHostView[] }>(
+      const data = await runtimeRequest<RemoteList>(
         `/api/claude-remote/status${query ? `?${query}` : ""}`,
         { method: "GET" },
         deps,
       );
       if (json) printJson(data);
-      else for (const line of formatHostLines(data.hosts, data.interceptPort, data.interceptLive)) console.log(line);
+      else for (const line of formatHostLines(data)) console.log(line);
       return;
     }
 

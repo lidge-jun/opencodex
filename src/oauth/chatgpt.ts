@@ -30,7 +30,7 @@ const CHATGPT_SUCCESS_BODY_MAX_BYTES = 64 * 1024;
 async function chatGptTokenRequest(
   body: URLSearchParams | Record<string, string>,
   label: "ChatGPT refresh" | "ChatGPT token exchange",
-  options: { signal?: AbortSignal; timeoutMs?: number },
+  options: { signal?: AbortSignal; timeoutMs?: number; refreshFallback?: string },
 ): Promise<OAuthCredentials> {
   const controller = new AbortController();
   const onAbort = () => controller.abort(new ChatGptTokenRequestError("abort"));
@@ -62,7 +62,7 @@ async function chatGptTokenRequest(
       throw endpointError;
     }
     if (result.oversized) throw new ChatGptTokenRequestError("transport");
-    return credsFromToken(JSON.parse(text) as Record<string, unknown>);
+    return credsFromToken(JSON.parse(text) as Record<string, unknown>, options.refreshFallback);
   } catch (error) {
     if (controller.signal.aborted) throw controller.signal.reason;
     if (endpointError && error === endpointError) throw endpointError;
@@ -178,11 +178,19 @@ export function inspectChatGptDomainClaim(token: string): ChatGptDomainClaim {
 }
 
 /**
- * Identity-agreement view of one token for security-sensitive bindings. `accountId` follows the
- * existing extractAccountId precedence (top-level, then namespaced, then organizations[0]).
- * `conflict` is true only when the two chatgpt_account_id encodings are both present and
- * disagree — organizations entries are workspace memberships, not identity, so they never
- * participate. Never logs token material.
+ * The workspace a token names, or undefined when it names none or names two. This is the only claim
+ * that may be paired with the token in a `ChatGPT-Account-Id` header or bound to a stored account.
+ */
+export function explicitChatGptAccountId(token: string | undefined): string | undefined {
+  const claim = token ? inspectChatGptDomainClaim(token) : undefined;
+  return claim?.kind === "valid" ? claim.accountId : undefined;
+}
+
+/**
+ * Identity-agreement view of one token for security-sensitive bindings. `accountId` is an explicit
+ * chatgpt_account_id, top-level before namespaced. `conflict` is true only when the two encodings
+ * are both present and disagree. organizations entries are workspace memberships, not identity, so
+ * they never participate. Never logs token material.
  */
 export function extractAccountIdClaims(token?: string): { accountId: string | undefined; conflict: boolean } {
   if (!token) return { accountId: undefined, conflict: false };
@@ -191,10 +199,8 @@ export function extractAccountIdClaims(token?: string): { accountId: string | un
   const top = payload.chatgpt_account_id;
   const ns = payload[CHATGPT_AUTH_NAMESPACE];
   const nested = ns && typeof ns === "object" ? (ns as Record<string, unknown>).chatgpt_account_id : undefined;
-  const orgs = payload.organizations;
-  const org = Array.isArray(orgs) ? usableAccountId(orgs[0]?.id) : undefined;
   return {
-    accountId: usableAccountId(top) ?? usableAccountId(nested) ?? org,
+    accountId: usableAccountId(top) ?? usableAccountId(nested),
     conflict: typeof top === "string" && typeof nested === "string" && top.trim() !== nested.trim(),
   };
 }
@@ -276,5 +282,5 @@ export async function refreshChatGPTToken(
     client_id: CLIENT_ID,
     grant_type: "refresh_token",
     refresh_token: refreshToken,
-  }, "ChatGPT refresh", options);
+  }, "ChatGPT refresh", { ...options, refreshFallback: refreshToken });
 }

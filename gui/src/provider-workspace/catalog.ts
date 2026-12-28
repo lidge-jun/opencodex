@@ -75,6 +75,10 @@ export interface WorkspaceProvider {
   };
   /** Codex account routing mode for the canonical `openai` forward provider. */
   codexAccountMode?: "direct" | "pool";
+  /** Antigravity CLI (ACP) rows: serve only local, interactive requests. Absent means off. */
+  restrictToLocalInteractive?: boolean;
+  /** Antigravity CLI (ACP) rows: read account quota automatically. Absent means on. */
+  quotaPolling?: boolean;
   /** Derived state of the two xAI Grok Responses model-adapter entries. */
   xaiResponsesOptInState?: boolean | "mixed";
   initialModelSelection?: { status: "pending" | "ready" | "all-off"; modelCount?: number };

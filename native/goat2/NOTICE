@@ -1,0 +1,60 @@
+GOAT 2
+Copyright (c) 2026 goat-si contributors
+Licensed under the MIT License (see LICENSE).
+
+Third-party notices:
+
+T3 Code — https://github.com/pingdotgg/t3code
+  Selected UI and shared runtime modules in apps/web/src/ (listed in apps/web/v1-lift-manifest.json), packages/contracts/, packages/shared/,
+  packages/pen-protocol/, packages/goat2-client/, and other files
+  tracked in docs/PROVENANCE.md include MIT-licensed code derived from T3 Code.
+  MIT License, Copyright (c) 2026 T3 Tools Inc.
+  Full license text: LICENSES/T3-Code-MIT.txt, apps/web/src/LICENSE, and the LICENSE files beside that code.
+
+Orca — https://github.com/stablyai/orca
+  Forge, source-control and pull request modules tracked in docs/PROVENANCE.md include MIT-licensed
+  code derived from Orca (pinned at 1ff2ea4ccf43f98b46b00b5da7a50f66c0c9da1e).
+  MIT License, Copyright (c) 2026 Lovecast Inc.
+  Full license text: LICENSES/Orca-MIT.txt.
+
+Lucide — https://github.com/lucide-icons/lucide
+  Icon path data, including GalleryIcon (Lucide `images`) in apps/web/src/media-gen/icons.tsx.
+  ISC License, Copyright (c) 2026 Lucide Icons and Contributors.
+  Full license text: LICENSES/Lucide-ISC.txt.
+
+Simple Icons — https://github.com/simple-icons/simple-icons
+  Service marks in apps/web/src/settings/connectors/connectorBrandMarks.ts (from simple-icons 16.41.0).
+  CC0-1.0. The marks belong to their owners and only identify the service a connector signs in to.
+
+LobeHub Icons — https://github.com/lobehub/lobe-icons
+  The Antigravity mark's outline in packages/provider-icons/src/antigravityMark.ts
+  (from @lobehub/icons-static-svg 1.107.0). MIT License, Copyright (c) 2023 LobeHub.
+  Full license text: LICENSES/LobeHub-Icons-MIT.txt.
+
+Pen (packages/pen-protocol, pen/) contains material derived from the projects below.
+
+Ovis — https://github.com/devswha/ovis
+  Relay operating notes (one Durable Object per host, observability off). MIT License, Copyright the Ovis authors.
+
+herdr-core — https://github.com/herdrdev/herdr-core
+  The machine-name rule and the byte-pipe contract of `hc machine add --via`. Apache License 2.0,
+  Copyright the herdr authors.
+
+The pen binary (pen/) links these Go modules:
+  github.com/flynn/noise — BSD-3-Clause
+  github.com/coder/websocket — ISC
+  golang.org/x/crypto, golang.org/x/net, golang.org/x/sys, golang.org/x/text — BSD-3-Clause
+
+openraft — https://github.com/databendlabs/openraft
+  crates/goat2-control store, network and timing code is adapted from openraft v0.10.1 examples
+  (log-mem, sm-mem, utils/append_reply, network-v2-http, raft-kv-memstore). MIT OR Apache-2.0,
+  Copyright the openraft authors.
+
+Cua — https://github.com/trycua/cua
+  The vendored protocol contract crate (vendor/cua-driver-contract/), cursor motion modules in
+  packages/agent-cursor/src/motion/, and the bundled cua-driver computer-use driver
+  (https://github.com/goat-si/goat-cu, a fork of trycua/cua) include MIT-licensed code derived
+  from Cua.
+  MIT License, Copyright (c) 2025 Cua AI, Inc.
+  Full license text: LICENSES/Cua-MIT.txt, vendor/cua-driver-contract/LICENSE.md, and
+  packages/agent-cursor/src/motion/LICENSE.

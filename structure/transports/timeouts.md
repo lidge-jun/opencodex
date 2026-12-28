@@ -32,6 +32,11 @@ Responses passthrough uses global budgets, including header timing in the shared
 dispatch. Native Chat/Messages and compact also use global settings. The `compaction-v1` marker
 keeps the global budgets when compact hands off to the Responses pipeline, including HTTP
 retries and streaming `runTurn` delivery. Each `runTurn` adapter owns its transport deadlines.
+`providers.<name>.turnTimeoutMs` sets the wall-clock ceiling of one coding-agent CLI turn in
+`src/adapters/coding-agent/turn.ts` (`claude-cli`, `codebuddy`, `qoder`) and the persistent
+`src/adapters/claude-cli/sdk-session.ts` path: 300,000 ms when omitted, no timer for `0`. It shares the
+validation, POST carry and PATCH rules below, and is independent of the stall budget.
+`tests/providers/coding-agent-turn-timeout.test.ts` covers default, configured, disabled and cancelled turns.
 The proxy applies the provider stall budget to ordinary streaming `runTurn` delivery.
 Buffered `runTurn` has no provider stall watchdog.
 
@@ -45,12 +50,12 @@ uses the provider header setting and includes it in the outer watchdog budget. T
 budget sized to cover the bridge's component deadlines, including when the provider stall
 setting is zero. Load degrades malformed provider values to "inherit" (`leaf-validators.ts`).
 
-Both fields are editor-owned in `src/server/auth-cors.ts`. The shared provider management
-validator requires integers from 0 through 2147483647 ms or 2147483 seconds respectively.
-Canonical OpenAI validates both overrides from the original input before comparing the seed
+All three fields are editor-owned in `src/server/auth-cors.ts`. The shared provider management
+validator requires integers from 0 through 2147483647 ms, or 2147483 seconds for the stall budget.
+Canonical OpenAI validates the header and stall overrides from the original input before comparing the seed
 with those two overrides omitted from the comparison copy.
 `src/server/management/provider-overwrite-carry.ts` retains an omitted POST override from
-the latest live same-name row. Its PATCH mask deletes either override on explicit `null` and
+the latest live same-name row. Its PATCH mask deletes an override on explicit `null` and
 refuses invalid values before persistence. See [Durable provider PATCH](../gui-and-management-api.md#durable-provider-patch).
 `tests/responses/provider-upstream-deadlines.test.ts` covers override, inherit and per-provider
 disable for ordinary requests, and the global clocks for compact HTTP retries, buffered bodies

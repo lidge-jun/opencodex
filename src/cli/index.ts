@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { currentServingCommand, deferServiceChildToNewerRuntime, markDelegatedServiceReady, recordServingRuntime } from "../config/serving-runtimes";
 import { packageVersion } from "../lib/package-version";
+import { startBackupConfirmation } from "../update/backup-confirmation";
 import { codexHomeIsAbsent } from "../codex/codex-home-owner";
 import { getCodexHome } from "../codex/paths";
 import { admitUpdateRestartChild } from "./update-restart-child";
@@ -103,6 +104,9 @@ import { deferSupervisedRestart, reportRestartFailure, type RestartSupervisor } 
 import { requestBoundSystemRestart } from "./system-restart-client";
 import { installCrashGuards } from "../lib/crash-guard";
 import { SpendLedgerOwnerError } from "../lib/spend-ledger-owner";
+import { recordStateManifestAtStartup } from "../state/manifest";
+import { enableCliHomeLease, HomeLeaseError } from "../runtime/home-lease";
+import { clearSocks5Proxy, saveSelectedPort, saveSocks5Proxy } from "./start-config-write";
 import { redactUrlForLog } from "../lib/redact";
 import { dispatchCommand, decideBusyPreferredPort, decideStartExitTeardown, decideStartWithLiveOwner, startupLeftCodexNativeLine } from "./dispatch";
 import { probeOwnerPastRestartParent, takeRestartHandoffMarkers } from "./restart-handoff";
@@ -116,6 +120,7 @@ import {
   START_OWNERSHIP_LIVENESS,
   type LiveProxy,
 } from "../server/proxy-liveness";
+import { discoverRuntimeCapabilities } from "../server/runtime-discovery";
 import { createReadinessGate } from "../server/readiness";
 import { isApiAuthRequired } from "../server/auth-cors";
 import { runReady, type ReadyArgs } from "./ready";
@@ -139,7 +144,7 @@ import { assertNotAdminToken, diagnoseService, isServiceOwnershipError, serviceC
 import { completeWindowsServiceStopReceipt } from "../service/cli-windows-stop";
 import { acquireHomeMutationLease, acquireOwnershipMutationLease } from "../service/home-mutation-lease";
 import { formatStartupRoutingDetail, startupHealthSummary } from "../codex/autostart-health";
-import { injectSystemEnv, reconcileShellHook, revertSystemEnv, uninstallShellHook } from "../server/system-env";
+import { injectSystemEnv, reconcileShellHook, revertSystemEnv, systemEnvConfigured, uninstallShellHook } from "../server/system-env";
 import { startTokenGuardian } from "../oauth/token-guardian";
 import { startHistoryMigrationGuardian } from "../codex/history-migration-guardian";
 import { maybeShowStarPrompt } from "./star-prompt";
@@ -171,9 +176,10 @@ import { uninstallPrivilegeRefusal } from "../lib/config-ownership";
 import { withProcessRuntimeProvenance } from "../lib/bun-runtime";
 import { startArgv } from "../lib/self-launch-argv";
 import { initializeNodeLauncherContext } from "./launcher-context";
-import { abandonedTeardownProbeOncePerEndpoint, assertConnectedClientStopSupported, classifyStopRole, clearRestoredStopReceipts, configuredStopEndpoint, connectedClientStopSkipLine, inheritedTeardownProbeCount, isRegisteredServiceStopTarget, notOwnedTeardownIsAcceptable, preflightConnectedClientStop, preserveConnectedClientRoutingOnExit, proveStandaloneStopRecord, restoreBoundaryOwnership, restoreSharedClientStateAfterStop, settleUnrestoredStopBoundary, stopOwnershipRefused, unclassifiedStopTarget, unsupportedConnectedStop, verifyConnectedStopTarget, type LinkStopPreflight, type StopTargetProof } from "./stop-restore";
+import { abandonedTeardownProbeOncePerEndpoint, assertConnectedClientStopSupported, classifyStopRole, clearRestoredStopReceipts, configuredStopEndpoint, connectedClientStopSkipLine, inheritedTeardownProbeCount, isRegisteredServiceStopTarget, notOwnedTeardownIsAcceptable, preflightConnectedClientStop, preserveConnectedClientRoutingOnExit, proveStandaloneStopRecord, pruneRedundantStopReceipts, restoreBoundaryOwnership, restoreSharedClientStateAfterStop, settleUnrestoredStopBoundary, stopOwnershipRefused, unclassifiedStopTarget, unsupportedConnectedStop, verifyConnectedStopTarget, type LinkStopPreflight, type StopTargetProof } from "./stop-restore";
 import { stopRestoreWriteGuard } from "./stop-restore-guard";
 import { startConnectedClientWithOwnershipFence } from "./client-start-fence";
+import { settleInterruptedIntegrations } from "./start-interrupted-integrations";
 import { recoverStartJournalAfterOwnerRecheck, recoverStartStateUnderOwnershipLease } from "./start-owner-fence";
 import { handledSignalExitCode } from "../lib/handled-signal-exit";
 import { createLocalAttestationSecret } from "../lib/local-management-attestation";
@@ -246,6 +252,7 @@ if (process.argv[2] === "__codebuddy-mcp" || process.argv[2] === "__qoder-mcp") 
 // src/cli/root.ts (Phase 1 of the CLI deepening). runCli exits for
 // version/help and returns the dispatchable head otherwise; the switch below
 // owns command dispatch.
+enableCliHomeLease();
 const head = await runCli(process.argv.slice(2));
 const args = head.args;
 const command = head.command;
@@ -361,8 +368,7 @@ async function chooseListenPort(
       }
     }
     if (shouldPersistSelectedPort(config.port, selected, preferred, options)) {
-      config.port = selected;
-      saveConfig(config);
+      saveSelectedPort(selected, config.port);
     }
     return selected;
   } catch (err) {
@@ -426,23 +432,16 @@ async function handleStart(options: { block?: boolean } = {}) {
   const present = process.env.OPENCODEX_API_AUTH_TOKEN?.trim();
   if (present) assertNotAdminToken(present);
   const startOpts = parseStartCliOptions();
-  if (startOpts.socks5 !== undefined || startOpts.socks5Off) {
-    const proxyConfig = loadConfig();
-    if (startOpts.socks5Off) {
-      if (proxyConfig.proxy && !/^socks5h?:\/\//i.test(proxyConfig.proxy.trim())) {
-        console.error("Cannot use --socks5-off: config.proxy is not a SOCKS5 URL; it was left unchanged.");
-        process.exit(1);
-      }
-      if (proxyConfig.proxy) {
-        delete proxyConfig.proxy;
-        saveConfig(proxyConfig);
-        console.log("Cleared config.proxy (outbound SOCKS5 proxy off).");
-      }
-    } else {
-      proxyConfig.proxy = startOpts.socks5!;
-      saveConfig(proxyConfig);
-      console.log(`Outbound SOCKS5: ${redactUrlForLog(startOpts.socks5!)} (saved to config.proxy)`);
+  if (startOpts.socks5Off) {
+    const outcome = clearSocks5Proxy();
+    if (outcome === "not-socks5") {
+      console.error("Cannot use --socks5-off: config.proxy is not a SOCKS5 URL; it was left unchanged.");
+      process.exit(1);
     }
+    if (outcome === "cleared") console.log("Cleared config.proxy (outbound SOCKS5 proxy off).");
+  } else if (startOpts.socks5 !== undefined) {
+    saveSocks5Proxy(startOpts.socks5);
+    console.log(`Outbound SOCKS5: ${redactUrlForLog(startOpts.socks5)} (saved to config.proxy)`);
   }
   const requestedPort = startOpts.port;
   // Probe the configured port even without state files: a fallback sibling can remove them.
@@ -489,6 +488,7 @@ async function handleStart(options: { block?: boolean } = {}) {
   }
 
   updateRestartChild?.check();
+  startBackupConfirmation(); // removes a previous npm version's backup once this proxy serves
   const clientState = readClientConnectionState();
   if (clientState.kind === "invalid" || clientState.kind === "mismatched") {
     throw new Error(`client startup refused: ${clientState.reason}`);
@@ -584,7 +584,7 @@ async function handleStart(options: { block?: boolean } = {}) {
             catch (rollbackError) {
               throw new StartOwnershipRollbackUncertainError([err, rollbackError]);
             }
-            if (err instanceof SpendLedgerOwnerError) {
+            if (err instanceof SpendLedgerOwnerError || err instanceof HomeLeaseError) {
               console.error(`❌ ${err.message}`);
               throw new StartCommandExit(1);
             }
@@ -627,8 +627,9 @@ async function handleStart(options: { block?: boolean } = {}) {
   const { server, serverModule, port, readinessGate, config } = boundStart;
   const { drainAndShutdown, isRecyclingForExit, noteExplicitShutdownRequested } = serverModule;
   markDelegatedServiceReady();
+  recordStateManifestAtStartup(packageVersion()); // the server holds the spend-ledger owner lock from here on
   // Register the relaunch command the service-child deferral consults on a later takeover.
-  recordServingRuntime({ command: currentServingCommand(), version: packageVersion(), servedAt: new Date().toISOString() });
+  recordServingRuntime({ command: currentServingCommand(), version: packageVersion(), servedAt: new Date().toISOString(), readsCompressedUsage: true });
   // Records are visible now; background work may observe this runtime without a gap.
   scheduleCatalogPrewarm();
   installCrashGuards();
@@ -738,7 +739,7 @@ async function handleStart(options: { block?: boolean } = {}) {
   // The hook is useful only for an installed Claude Code CLI. Reconcile instead of
   // appending unconditionally so stale OpenCodex-owned hooks are removed as well. A sibling
   // skips it: reconciling to "not injected" would uninstall the live owner's ~/.zshrc hook.
-  if (!siblingStart) reportShellHookFailure(reconcileShellHook(systemEnv.injected));
+  if (!siblingStart) reportShellHookFailure(reconcileShellHook(systemEnv.injected, !systemEnvConfigured(config)));
   await maybeShowStarPrompt(); // once-only Yes/No GitHub-star prompt on first interactive start
   // Codex sync owns the ready/failed verdict, but its successful transition is
   // deferred until the best-effort Claude roster and Desktop registry settle. This
@@ -764,6 +765,7 @@ async function handleStart(options: { block?: boolean } = {}) {
   if (!startupSync.ran) console.log(startupLeftCodexNativeLine(localClientSkipReason(config), server.port ?? port));
   // #7423: routing an update kept in place for this proxy is ours once the startup sync published.
   if (!siblingStart && startupSync.published) completeUpdateTeardownHandover(pid => isProcessAlive(pid) && isLikelyOcxProcess(pid));
+  await settleInterruptedIntegrations(); // before the refresh below, which only touches what the records name
   await refreshOwnedRaycastCatalog(config, port);
   if (!cleaned && !shuttingDown) healthSentinel = startServiceHealthSentinel(config); // after startup reconciliation; never mid-boot or mid-drain
   // #1046: one warning per startup, after BOTH writes. The server's cache
@@ -849,6 +851,7 @@ async function handleEnsure(options: { existingIsSuccess?: boolean; forceStart?:
       console.error("Proxy appeared while restart was confirming absence; no start was attempted.");
       return false;
     }
+      await discoverRuntimeCapabilities(live);
       const synced = await syncModelsToCodex(live.port).catch(e => {
         console.error(`⚠️  Model sync skipped: ${e instanceof Error ? e.message : String(e)}`);
         return null;
@@ -861,7 +864,7 @@ async function handleEnsure(options: { existingIsSuccess?: boolean; forceStart?:
       // owns catalog refresh; ensure must not overwrite a working destination.
       // Ensure env file exists for already-running proxy (may have been deleted or pre-dates this feature).
       const systemEnv = await injectSystemEnv(live.port, config).catch(() => ({ injected: false }));
-      if (siblingOfLivePort() === null) reportShellHookFailure(reconcileShellHook(systemEnv.injected));
+      if (siblingOfLivePort() === null) reportShellHookFailure(reconcileShellHook(systemEnv.injected, !systemEnvConfigured(config)));
       if (!systemEnv.injected) await syncClaudeAgentDefsAtProxyStartup(config, live.port);
       // Refresh the Grok Build fence too (same contract as start). Keep the observed
       // bind scope for admission and its responding address for the destination.
@@ -889,7 +892,9 @@ async function handleEnsure(options: { existingIsSuccess?: boolean; forceStart?:
   child.unref();
 
   // A cold start can outlast 8 s on a busy Windows host; see ensure-readiness.ts.
-  const port = (await waitForProxy(ENSURE_READY_TIMEOUT_MS, ensureKeepWaiting(spawnedAt, () => childExited)))?.port;
+  const started = await waitForProxy(ENSURE_READY_TIMEOUT_MS, ensureKeepWaiting(spawnedAt, () => childExited));
+  if (started) await discoverRuntimeCapabilities(started);
+  const port = started?.port;
   if (!port) {
     console.error("❌ Proxy did not become healthy after starting.");
     process.exitCode = 1;
@@ -1093,8 +1098,14 @@ async function handleStopUnlocked(snapshot: GuardedStopSnapshot | undefined, onF
   // process is one of ours. Recognizing the receipt as abandoned only admits it to the
   // recovery loop below, which still has to prove the recorded endpoint is down before
   // anything is restored.
-  const teardownOwnerStillRunning = (ownerPid: number): boolean =>
-    isProcessAlive(ownerPid) && isLikelyOcxProcess(ownerPid);
+  const teardownOwnerCache = new Map<number, boolean>();
+  const teardownOwnerStillRunning = (ownerPid: number): boolean => {
+    const cached = teardownOwnerCache.get(ownerPid);
+    if (cached !== undefined) return cached;
+    const running = isProcessAlive(ownerPid) && isLikelyOcxProcess(ownerPid);
+    teardownOwnerCache.set(ownerPid, running);
+    return running;
+  };
   const savedLink = connectedClientState.kind === "connected" && connectedClientState.value.transport === "link";
   const pendingTeardowns = savedLink ? [] : listPendingTeardowns();
   const inheritedTeardownSnapshot = savedLink
@@ -1470,10 +1481,17 @@ async function handleStopUnlocked(snapshot: GuardedStopSnapshot | undefined, onF
       if (restore.other) stopFailed = true;
       else if (restore.historyDeferred) historyDeferredNonces = teardownNonce ? [teardownNonce, ...recoveredNonces] : recoveredNonces;
       else if (restore.historyOnly) historyOnlyFailure = true;
+      if (restore.other && restore.failures?.length) record.sharedTeardownFailures = restore.failures;
       // A history preflight refusal restored nothing, so the obligation survives (#4718).
       if (restore.historyDeferred) {
         console.error("   The shared teardown was refused before it changed anything, so it is still owed.");
         console.error("   Its receipt is preserved; run 'ocx stop' again once Codex is closed to retry the restore.");
+      }
+      if ((restore.other || restore.historyDeferred) && !connectedStop && recoveredNonces.length > 0) {
+        const pruned = pruneRedundantStopReceipts(inheritedTeardowns, recoveredNonces, teardownNonce);
+        if (historyDeferredNonces && pruned.size > 0) {
+          historyDeferredNonces = historyDeferredNonces.filter(nonce => !pruned.has(nonce));
+        }
       }
       if (!restore.other && !restore.historyDeferred) {
         stopFailed = clearRestoredStopReceipts(record, teardownNonce ? [teardownNonce, ...recoveredNonces] : recoveredNonces) || stopFailed;
@@ -1692,6 +1710,13 @@ async function handleUninstall() {
   } catch (err) {
     failures.push("Codex autostart shim removed");
     console.error(`⚠️  Codex autostart shim removed failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  if (process.platform === "linux" || process.platform === "darwin") {
+    await runStep("Claude command shim removed", async () => {
+      const { manageClaudeShim } = await import("../claude/command-shim");
+      if (manageClaudeShim(["uninstall"]) !== 0) throw new Error("Claude shim was not removed safely");
+    });
   }
 
   if (failures.length === 0) {

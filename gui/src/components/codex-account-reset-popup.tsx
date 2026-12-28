@@ -6,18 +6,24 @@ import type { CodexAccountEntry } from "./codex-account-pool-types";
 import type { CodexResetCredit } from "./codex-account-pool-utils";
 import { CodexAccountResetModal } from "./codex-account-reset-modal";
 import { runCountOnlySpend } from "./codex-count-only-spend";
+import type { ResetSessionPairing } from "../reset-session-pairing";
 
 /** Missing details are pending, null is a failed read, and an array is a verified inventory. */
 export type ResetCreditOpening = {
   id: number; account: CodexAccountEntry; capture: ApiTargetCapture;
   details?: CodexResetCredit[] | null; detailsError?: string; accountReceipt?: string; availableCount?: number;
+  /** False only when the proxy says this sign-in cannot spend; older proxies omit it. */
+  sessionCanSpend?: boolean;
+  sessionPairing?: ResetSessionPairing;
 };
 export type ResetCreditRefresh = (refresh?: boolean) => Promise<boolean>;
 export type ResetCreditFeedback = (message: string, tone: "ok" | "err") => void;
 
-export function CodexAccountResetPopup({ popup, apiBase, holdScope, poolCurrent, load, feedback, onClose }: {
+export function CodexAccountResetPopup({ popup, apiBase, holdScope, poolCurrent, load, feedback, onClose, onSessionPaired }: {
   popup: ResetCreditOpening; apiBase: string; holdScope: string; load: ResetCreditRefresh; feedback: ResetCreditFeedback; onClose: () => void;
   poolCurrent: () => boolean;
+  /** Reopen the account under the browser's new session. */
+  onSessionPaired: () => void;
 }) {
   const { account, capture } = popup;
   const t = useT();
@@ -69,6 +75,6 @@ export function CodexAccountResetPopup({ popup, apiBase, holdScope, poolCurrent,
 
   return <CodexAccountResetModal resetPopup={account} resetConfirm={confirm} creditDetails={popup.details ?? null}
     creditDetailsLoading={popup.details === undefined} creditDetailsError={popup.detailsError}
-    accountReceipt={popup.accountReceipt} availableCount={popup.availableCount} redeeming={redeeming} holdScope={holdScope} onClose={onClose}
-    onShowConfirm={() => setConfirm(true)} onCancelConfirm={() => setConfirm(false)} onRedeemCredit={redeem} />;
+    accountReceipt={popup.accountReceipt} availableCount={popup.availableCount} sessionCanSpend={popup.sessionCanSpend} redeeming={redeeming} holdScope={holdScope} onClose={onClose}
+    sessionPairing={popup.sessionPairing} onSessionPaired={onSessionPaired} onShowConfirm={() => setConfirm(true)} onCancelConfirm={() => setConfirm(false)} onRedeemCredit={redeem} />;
 }

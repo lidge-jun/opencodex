@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { repoPath } from "../helpers/repo-root";
 import { createUpdateServiceHomePolicy, isUpdateHomeProbe, parseUpdateHomeProbe, parseUpdateWorkerHome, UPDATE_PACKAGE_ONLY_PROTOCOL_VERSION, UPDATE_WORKER_HOME_FLAG, updateWorkerHomeArgv, type UpdateServiceHomeAuthority } from "../../src/update/service-home-policy.mjs";
 import { probeUpdatePackageOnlyLauncher, probeUpdateServiceHome, probeUpdateLauncherHome, updateHomeProbeEnvironment } from "../../src/update/service-home-probe.mjs";
 
@@ -224,4 +225,29 @@ test("package-only protocol v2 refuses v1 counterparts in both directions", () =
   let calls = 0;
   expect(probeUpdatePackageOnlyLauncher("/launcher", () => { calls++; return { status: 0 }; }, "/node", {}, declaration(1))).toBe(false);
   expect(calls).toBe(0); // A v1 launcher's declaration is refused before the old code is executed.
+});
+
+test("legacy compatibility shares the home probe budget and cannot replace its foreign subject", () => {
+  const entry = repoPath("src/update/service-home-probe-entry.ts");
+  for (const confirmation of [subject, other, "malformed", "timeout"]) {
+    const calls: string[][] = [];
+    const result = probeUpdateServiceHome((_bin, args, options) => {
+      calls.push(args);
+      expect(options.cwd).toBe(repoPath("src/update"));
+      expect(args[0]).toBe("--no-env-file");
+      expect(args[1]).toBe(`--config=${repoPath("src/update/bun-probe.toml")}`);
+      if (calls.length === 1) {
+        expect(args.slice(2)).toEqual([entry, "__update-home-probe"]);
+        return { status: 0, stdout: JSON.stringify({ schemaVersion: 1, kind: "foreign", subject }) };
+      }
+      expect(args.slice(2, 4)).toEqual(["--no-install", "-e"]);
+      expect(options.timeout).toBeGreaterThan(0);
+      expect(options.timeout).toBeLessThanOrEqual(8000);
+      expect(options.maxBuffer).toBe(4096);
+      return { status: confirmation === "timeout" ? null : 0, stdout: confirmation === "malformed" ? "{"
+        : JSON.stringify({ schemaVersion: 1, kind: "foreign", subject: confirmation === "timeout" ? subject : confirmation }) };
+    }, "/fixture/bun", [entry]);
+    expect(calls).toHaveLength(2);
+    expect(result).toEqual(confirmation === subject ? { kind: "foreign", subject } : { kind: "unknown" });
+  }
 });

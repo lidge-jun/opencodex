@@ -30,6 +30,14 @@ export const DEFAULT_CHILD_POLICY: Readonly<ChildPolicy> = Object.freeze({
 export const FAIL_CLOSED_CHILD_POLICY: Readonly<ChildPolicy> = Object.freeze({
   catalogFanout: "manual", childCodexRestart: "never", updates: "off", idleAfterMs: 600_000,
 });
+/**
+ * The update mode that applies to one Child (#9981). The policy is one setting for all Children, and a Windows Child is
+ * never updated without a person asking for it, so a stored auto-when-idle counts as manual there. off and notify
+ * start nothing on their own and stay as they are.
+ */
+export function childUpdateMode(updates: ChildPolicy["updates"], platform: "posix" | "windows" | null | undefined): ChildPolicy["updates"] | "manual" {
+  return updates === "auto-when-idle" && platform === "windows" ? "manual" : updates;
+}
 export type ChildPolicyWarning = "policy-file-invalid";
 export interface ChildPolicyRead { policy: ChildPolicy; warning: ChildPolicyWarning | null }
 const KEYS = ["schema", "catalogFanout", "childCodexRestart", "updates", "idleAfterMs"] as const;

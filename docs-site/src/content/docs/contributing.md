@@ -79,9 +79,11 @@ Incomplete capture is reported explicitly and does not count as a successful run
 even if the direct child exited with code 0.
 
 Tests are Bun tests in domain directories that mirror `src/`: `tests/server/`, `tests/providers/`,
-`tests/adapters/openai/`, `tests/cli/` and so on. `scripts/test-layout/layout.json` is the map
-and `tests/test-layout.test.ts` enforces it, so a new test goes into its domain directory and gets
-an entry in the map (the tooling test tells you which one is missing). `tests/helpers/` holds
+`tests/adapters/openai/`, `tests/cli/` and so on. `tests/test-layout.test.ts` holds the
+list of domain directories, so a new test only needs to go into the right one under a file name no
+other domain uses. Deleting or renaming a test case needs a reason in
+`scripts/arch/test-roster-removals.json`, which `bun run check:test-roster` checks, and
+`bun run check:arch` fails when nothing in production loads a module. `tests/helpers/` holds
 shared fixtures and `tests/helpers/repo-root.ts` is how a test reaches repository files;
 `tests/e2e-style/` holds broader native-parity scenarios. Keep a focused regression near the
 existing tests for the subsystem you change (`bun test tests/<domain>` runs one subsystem).
@@ -191,20 +193,39 @@ does not allow direct pushes, force-pushes or deletion.
 
 ## Adding a provider to the catalog
 
-All provider pickers and seeds derive from the canonical registry (`src/providers/registry/entries-extended.ts`):
+Append the preset to `providers` in `data/providers/registry.v1.json`. Order determines which shared destination matches first. Use `data/providers/capability-map.json` to list each field’s capability in `requires`. Record primary sources in `evidence`. Run `bun test tests/providers/provider-registry-data.test.ts` and review the ordered digest changes.
 
-```ts
+```json
 {
-  id: "my-provider",
-  label: "My Provider",
-  baseUrl: "https://api.example.com/v1",
-  adapter: "openai-chat",
-  authKind: "key",
-  dashboardUrl: "https://example.com/keys",
-  models: ["model-a", "model-b"],
-  defaultModel: "model-a",
-  noVisionModels: ["model-a"],   // text-only models → vision sidecar describes images
-},
+  "id": "my-provider",
+  "label": "My Provider",
+  "baseUrl": "https://api.example.com/v1",
+  "adapter": "openai-chat",
+  "authKind": "key",
+  "dashboardUrl": "https://example.com/keys",
+  "models": [
+    "model-a",
+    "model-b"
+  ],
+  "defaultModel": "model-a",
+  "noVisionModels": [
+    "model-a"
+  ],
+  "requires": [
+    "provider.id",
+    "provider.label",
+    "provider.baseUrl",
+    "provider.adapter",
+    "provider.authKind",
+    "provider.dashboardUrl",
+    "provider.models",
+    "provider.defaultModel",
+    "provider.noVisionModels"
+  ],
+  "evidence": [
+    "https://example.com/docs/chat"
+  ]
+}
 ```
 
 `src/providers/derive.ts` feeds that entry into `ocx init`, `ocx provider`, dashboard presets,

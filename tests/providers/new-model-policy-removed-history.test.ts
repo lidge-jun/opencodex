@@ -63,6 +63,26 @@ describe("removed model history", () => {
     expect(config.disabledModels).toContain("vendor/family");
     expect(config.modelDiscovery!.recentArrivals).toBeUndefined();
   });
+  test("#10027: a partly disabled family is kept whole, so it stays visible when it returns", () => {
+    const tiers = ["family-low", "family-medium", "family-high"];
+    const row = { provider: "vendor", id: "family", antigravityEffortWireModelIds: { low: tiers[0]!, medium: tiers[1]!, high: tiers[2]! } };
+    for (const others of [1997, 1998, 1999, 2000, 2100]) {
+      const config = makeConfig(["a"], [...tiers, ...list("old", others)]);
+      config.disabledModels = ["vendor/family-low"];
+      reconcile(config, ["a"]);
+      const removed = config.modelDiscovery!.knownModels!.vendor!.removed;
+      expect(removed).toHaveLength(2000);
+      expect(removed.slice(0, 3)).toEqual(tiers);
+      expect(antigravityFamilyDisabled(config, row)).toBe(false);
+    }
+  });
+  test("#10027: a family without disables leaves the history as a whole", () => {
+    const tiers = ["family-low", "family-medium", "family-high", "family-xhigh"];
+    const old = list("old", 1999);
+    const config = makeConfig(["a"], [...tiers, ...old]);
+    reconcile(config, ["a"]);
+    expect(config.modelDiscovery!.knownModels!.vendor!.removed).toEqual(old);
+  });
   test.each(["off", "admit"] as const)("only automatic %s choices age out with provider history", policy => {
     const config = makeConfig(["initial"], [], policy);
     config.disabledModels = ["vendor/manual", "other/fixed"];

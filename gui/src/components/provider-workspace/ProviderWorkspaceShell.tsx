@@ -29,6 +29,8 @@ import { buildProviderModelUsage, buildProviderUsageTotals } from "../../provide
 import {
   freshQuotaReportRecord,
   freshQuotaReportsFromResponse,
+  withOpenAiPrepaidBalance,
+  withoutOpenAiPrepaidBalance,
   type ProviderQuotaReportView,
 } from "../../provider-workspace/report";
 import { formatProviderDisplayName } from "../../provider-icons";
@@ -38,12 +40,13 @@ import ProviderOverviewDashboard from "./ProviderOverviewDashboard";
 import ProviderJsonEditor, { type JsonEditorState } from "./ProviderJsonEditor";
 import { providerDraftTargetLabel } from "../../provider-workspace/target-drafts";
 
+import type { CatalogTier } from "../provider-catalog/provider-presets";
 import type { ModelRow } from "../../pages/models-shared";
 import { parseModelInventory, countModelInventory, parseModelSelection, parseProviderDiscoveryMap } from "../../provider-workspace/model-inventory";
 import type { ProviderDiscoverySummary } from "../../models-groups";
 import { useProviderModelVisibility, type ProviderModelVisibility } from "../../provider-workspace/use-provider-model-visibility";
 
-export type AddProviderIntent = { tier?: "accounts" | "free" | "paid"; custom?: boolean };
+export type AddProviderIntent = { tier?: CatalogTier; custom?: boolean };
 
 /** Detail-slot data plumbed per selected provider (props-down; no shared hook). */
 export interface DetailSlotData {
@@ -290,19 +293,20 @@ export default function ProviderWorkspaceShell({
       const bounded = createBoundedFetch(20_000);
       abortRead = () => { bounded.controller.abort(); bounded.clear(); };
       void fetch(`${apiBase}/api/provider-quotas${quotaForceRefresh ? "?refresh=1" : ""}`, { signal: bounded.signal })
-        .then(r => readJsonIfOk<{ reports?: Array<{ provider: string; label?: string; source?: string; updatedAt?: number; quota?: unknown; observed?: boolean; aggregation?: unknown }> }>(r))
+        .then(r => readJsonIfOk<{ openaiPrepaidBalance?: unknown; reports?: Array<{ provider: string; label?: string; source?: string; updatedAt?: number; quota?: unknown; observed?: boolean; aggregation?: unknown }> }>(r))
         .then((data) => {
           if (cancelled) return;
           // `readJsonIfOk` resolves undefined on a non-OK response rather than rejecting.
           // That is a FAILED refresh, and it must be reported: returning silently here
           // would leave an operator's button spinning until the component unmounted.
           if (!data) {
+            setQuotaReports(withoutOpenAiPrepaidBalance);
             if (quotaForceRefresh) onQuotaRefreshSettled?.(false, quotaRefreshEpoch);
             return;
           }
           // A successful endpoint response is authoritative, including an empty report list.
           const next = freshQuotaReportsFromResponse(data.reports);
-          setQuotaReports(next);
+          setQuotaReports(withOpenAiPrepaidBalance(next, data.openaiPrepaidBalance));
           writeSessionListCache(quotasCacheKey, next);
           // Report only for a forced read: an ordinary revalidation has no operator waiting on it.
           if (quotaForceRefresh) onQuotaRefreshSettled?.(true, quotaRefreshEpoch);

@@ -1,4 +1,6 @@
 import type { Server, ServerWebSocket } from "bun";
+import { JsonContainerCounter, jsonContainerLimitMessage } from "../../lib/json-container-count";
+import { anthropicErrorResponse } from "../outbound";
 import { cliCatalogKind, rewriteCliCatalogResponse, type CliCatalogKind } from "./cli-catalog";
 import type { PemKeyPair } from "./local-ca";
 import type { PickerModelEntry } from "./picker-bootstrap";
@@ -36,6 +38,31 @@ const RESPONSE_STRIP_HEADERS = new Set([
 // Bun's server.requestIP() returns null for a newly constructed Request, so keep the
 // kernel-observed peer address keyed by the rewritten Request for downstream local-only checks.
 const rewrittenRequestPeers = new WeakMap<Request, string>();
+
+/** The whole body, or null once it holds too many objects and arrays; the rest is then not read. */
+async function readForModel(req: Request): Promise<Uint8Array<ArrayBuffer> | null> {
+  const reader = req.body?.getReader();
+  if (!reader) return new Uint8Array(0);
+  // Compressed bytes are not JSON text. Their model is not readable here either.
+  const encoding = (req.headers.get("content-encoding") ?? "").trim().toLowerCase();
+  const containers = encoding === "" || encoding === "identity" ? new JsonContainerCounter() : undefined;
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (containers?.add(value)) {
+      void reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+    length += value.byteLength;
+  }
+  const body = new Uint8Array(length);
+  let at = 0;
+  for (const chunk of chunks) { body.set(chunk, at); at += chunk.byteLength; }
+  return body;
+}
 
 export function interceptedRequestPeerAddress(req: Request): string | undefined {
   return rewrittenRequestPeers.get(req);
@@ -151,11 +178,14 @@ export function startClaudeInterceptListener<T = undefined>(options: ClaudeInter
       let activeReq = req;
       let native: boolean;
       if (options.routeRequest) {
-        let bufferedBody: Uint8Array | null = null;
+        let bufferedBody: Uint8Array<ArrayBuffer> | null = null;
+        let tooManyContainers = false;
         const peekModel = async (): Promise<string | null> => {
-          if (!intercepted) return null;
+          if (!intercepted || tooManyContainers) return null;
           if (bufferedBody === null) {
-            bufferedBody = new Uint8Array(await req.arrayBuffer());
+            const read = await readForModel(req);
+            if (read === null) { tooManyContainers = true; return null; }
+            bufferedBody = read;
           }
           try {
             const parsed = JSON.parse(new TextDecoder().decode(bufferedBody)) as { model?: unknown };
@@ -165,6 +195,8 @@ export function startClaudeInterceptListener<T = undefined>(options: ClaudeInter
           }
         };
         native = (await options.routeRequest(req, peekModel)) === "relay-native";
+        // Its model was not read, so neither destination is known to be the right one.
+        if (tooManyContainers) return anthropicErrorResponse(413, jsonContainerLimitMessage(), "request_too_large", "inbound_body_too_large");
         if (bufferedBody !== null) {
           activeReq = new Request(req.url, {
             method: req.method,

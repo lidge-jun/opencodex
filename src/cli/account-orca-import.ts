@@ -1,4 +1,5 @@
 import type { importOrcaAccounts } from "../codex/orca-import";
+import { accountUsage } from "./account-usage";
 
 const USAGE = "Usage: ocx account import-orca --source <orca-data-directory> --registry <orca-data.json> [--apply] [--json]";
 
@@ -8,6 +9,7 @@ export interface OrcaImportCommandDeps {
 
 /** Local-only: never sends source paths or credentials to a management listener. */
 export async function cmdOrcaImport(args: string[], deps: OrcaImportCommandDeps = {}): Promise<number> {
+  const usage = accountUsage("import-orca", args, USAGE);
   let sourceDir: string | undefined;
   let registryPath: string | undefined;
   let apply = false;
@@ -15,25 +17,16 @@ export async function cmdOrcaImport(args: string[], deps: OrcaImportCommandDeps 
   const seen = new Set<string>();
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!;
-    if (seen.has(arg) || !["--source", "--registry", "--apply", "--json"].includes(arg)) {
-      console.error(USAGE);
-      return 1;
-    }
+    if (seen.has(arg) || !["--source", "--registry", "--apply", "--json"].includes(arg)) return usage();
     seen.add(arg);
     if (arg === "--source" || arg === "--registry") {
       const value = args[++index];
-      if (!value || value.startsWith("--")) {
-        console.error(USAGE);
-        return 1;
-      }
+      if (!value || value.startsWith("--")) return usage();
       if (arg === "--source") sourceDir = value;
       else registryPath = value;
     } else if (arg === "--apply") apply = true;
   }
-  if (!sourceDir || !registryPath) {
-    console.error(USAGE);
-    return 1;
-  }
+  if (!sourceDir || !registryPath) return usage();
   try {
     const run = deps.importAccounts ?? (await import("../codex/orca-import")).importOrcaAccounts;
     const result = await run({ sourceDir, registryPath, apply });

@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 105.
+Declared capabilities: 103.
 
 ### `ocx update`
 
@@ -23,7 +23,7 @@ Drives no management route.
 | `--plan` | boolean | Preview an orchestrated update with --json. |
 | `--yes` | boolean | Apply an orchestrated update with --json. |
 | `--json` | boolean | Emit a versioned plan or result. |
-| `--tag` | string | Select latest or preview for the legacy update or plan. |
+| `--tag` | string | Select latest or preview for the legacy update or plan. With --desktop, preview lets this run install a signed preview; without it only stable releases are considered. |
 | `--version` | string | Select an exact package version for a plan or apply. With --desktop, pin the published release or the installed version. An installed pin can report up-to-date even when a newer release exists. |
 | `--allow-downgrade` | boolean | With a package --plan or --yes and --version, permit an older version (minimum 2.97.0). |
 | `--expect-plan` | string | Require the apply plan to match this planToken. |
@@ -57,7 +57,7 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx usage`
 
-Usage: `ocx usage [--range <today|1d|7d|30d|all>] [--surface <all|codex|claude|grok>] [--since <epoch-ms|ISO-datetime>] [--until <epoch-ms|ISO-datetime>] [--provider <name>] [--model <id>] [--api-key-id <id>] [--search <text>] [--json]`
+Usage: `ocx usage [--range <today|1d|7d|30d|all>] [--surface <all|codex|claude|grok>] [--since <epoch-ms|ISO-datetime>] [--until <epoch-ms|ISO-datetime>] [--provider <name>] [--model <id>] [--api-key-id <id>] [--classifier-stage <all|stage1|stage2>] [--search <text>] [--json]`
 
 Token and estimated-cost report over a time range.
 
@@ -77,6 +77,7 @@ State-changing: no. JSON mode: `payload`.
 | `--model` | string | Filter model. |
 | `--json` | boolean | Emit the result as JSON. |
 | `--api-key-id` | string | Exact nonblank management key scope; connected clients refuse this before reading their enrolled key. |
+| `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. Connected clients must run on the hub or omit this filter. |
 | `--search` | string | Model-row substring view over model/provider/resolvedModel; top100 by tokens. Whole-report totals stay unchanged. |
 
 - Alias of observe usage. Connected clients read only their enrolled-key Hub report through /v1/usage; caller --api-key-id is refused before key read/transport and never grants management authority.
@@ -86,7 +87,7 @@ State-changing: no. JSON mode: `payload`.
 
 ### `ocx logs`
 
-Usage: `ocx logs [--provider <name>] [--model <id>] [--status <code>] [--conversation <id>] [--account <label>] [--limit <n>] [--follow] [--json|--jsonl]; ocx logs --follow --events [--limit <1-2000>]`
+Usage: `ocx logs [--provider <name>] [--model <id>] [--status <code>] [--conversation <id>] [--account <label>] [--classifier-stage <all|stage1|stage2>] [--limit <n>] [--follow] [--json|--jsonl]; ocx logs --follow --events [--limit <1-2000>]`
 
 Recent request log rows, filterable by provider, model, conversation, account, and status.
 
@@ -102,8 +103,8 @@ State-changing: no. JSON mode: `payload`.
 | `--model` | string | Filter model, including failover attempts. |
 | `--status` | string | Filter status code. |
 | `--conversation` | string | Filter conversation ID. |
-| `--conversationId` | string | Alias of --conversation. |
 | `--account` | string | Filter stable account log label. |
+| `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. |
 | `--limit` | number | Positive row limit; default 200. |
 | `--follow` | boolean | Poll for new rows; add --jsonl to emit JSONL. |
 | `-f` | boolean | Alias of --follow. |
@@ -203,6 +204,26 @@ State-changing: yes. JSON mode: `payload`.
 - `policy set` never enables implicitly: omitting `--enabled` keeps the stored value.
 - `policy run` forces a run regardless of schedule, so it needs `--yes`.
 - Mixed family: show/default reads; set persists submitted fields; run requires --yes and starts immediate cleanup. At least one setting is required by set.
+
+### `ocx storage ledger`
+
+Usage: `ocx storage ledger [status] [--json] | ocx storage ledger print | ocx storage ledger restore [--yes] [--ignore-running] [--json]`
+
+Show, print or restore the compressed request history.
+
+State-changing: yes. JSON mode: `payload`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--yes` | boolean | Required for restore, which rewrites usage.jsonl. |
+| `--ignore-running` | boolean | Restore although another OpenCodex command may be writing to the history. |
+| `--json` | boolean | Emit the status or restore result as JSON. |
+
+- Works on the files in the OpenCodex home; no management HTTP. Status and print also work while the proxy runs.
+- Restore puts all rows back into one plain usage.jsonl. It refuses while the proxy or an `ocx batch` runs, and without --yes it only says what it would do. Run it before going back to a version that cannot read compressed history.
+- Print writes the whole history to standard output, one JSON row per line, whether or not it is compressed.
 
 ### `ocx inspect config`
 
@@ -442,7 +463,7 @@ Drives no management route.
 | `--json` | boolean | Emit the public job status. |
 
 - Local counterpart of POST /api/codex/cli-update/apply: invokes the same durable job owner with --yes confirmation; HTTP admission separately requires a current paired dashboard session on trusted loopback ingress, matching origin, CSRF and confirmed: true.
-- Standalone HTTP pairing requires the configured literal 127.0.0.1 or ::1 origin; localhost aliases, wildcard binds and connected-client roles use the local CLI --yes path instead.
+- The HTTP route accepts a standalone pairing only on the configured literal 127.0.0.1 or ::1 origin; localhost aliases, wildcard binds and connected-client roles use the local CLI --yes path instead.
 - Admission is stored under the protected current-user config root before the installer can run.
 - Exit 0 requires an applied job; refused, not_applied, ambiguous and pending duplicate jobs exit 1, including with --json.
 - Only POSIX npm-global managed installs are currently supported; Windows, shims and other managers remain refused.
@@ -487,7 +508,7 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx logs filter`
 
-Usage: `ocx logs filter [--surface <all|codex|claude|grok>] [--model <id>] [--provider <name>] [--status <all|success|errors>] [--time-window <all|15m|1h|24h>] [--min-tok-per-sec <n>] [--max-tok-per-sec <n>] [--intercepted-only] [--protocol-mode <all|native|translated|legacy-bridge|blocked|none>] [--conversation <id>] [--scan-limit <1-2000>] [--limit <1-2000>] [--json|--jsonl]`
+Usage: `ocx logs filter [--surface <all|codex|claude|grok>] [--model <id>] [--provider <name>] [--status <all|success|errors>] [--time-window <all|15m|1h|24h>] [--min-tok-per-sec <n>] [--max-tok-per-sec <n>] [--intercepted-only] [--protocol-mode <all|native|translated|legacy-bridge|blocked|none>] [--conversation <id>] [--classifier-stage <all|stage1|stage2>] [--scan-limit <1-2000>] [--limit <1-2000>] [--json|--jsonl]`
 
 Select a bounded log snapshot with dashboard filters.
 
@@ -509,7 +530,7 @@ State-changing: no. JSON mode: `envelope`.
 | `--intercepted-only` | boolean | Rows carrying an observed rewrite marker. |
 | `--protocol-mode` | string | all \| native \| translated \| legacy-bridge \| blocked \| none. |
 | `--conversation` | string | Conversation ID or stored hash. |
-| `--conversationId` | string | Alias of --conversation. |
+| `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. |
 | `--scan-limit` | number | 1-2000 raw rows inspected; default 2000. |
 | `--limit` | number | 1-2000 matching rows returned; default 200. |
 | `--json` | boolean | Versioned view with filters, cursor and observed-window counts. |
@@ -521,7 +542,7 @@ State-changing: no. JSON mode: `envelope`.
 
 ### `ocx observe logs filter`
 
-Usage: `ocx observe logs filter [--surface <all|codex|claude|grok>] [--model <id>] [--provider <name>] [--status <all|success|errors>] [--time-window <all|15m|1h|24h>] [--min-tok-per-sec <n>] [--max-tok-per-sec <n>] [--intercepted-only] [--protocol-mode <all|native|translated|legacy-bridge|blocked|none>] [--conversation <id>] [--scan-limit <1-2000>] [--limit <1-2000>] [--json|--jsonl]`
+Usage: `ocx observe logs filter [--surface <all|codex|claude|grok>] [--model <id>] [--provider <name>] [--status <all|success|errors>] [--time-window <all|15m|1h|24h>] [--min-tok-per-sec <n>] [--max-tok-per-sec <n>] [--intercepted-only] [--protocol-mode <all|native|translated|legacy-bridge|blocked|none>] [--conversation <id>] [--classifier-stage <all|stage1|stage2>] [--scan-limit <1-2000>] [--limit <1-2000>] [--json|--jsonl]`
 
 Select a bounded log snapshot with dashboard filters.
 
@@ -543,7 +564,7 @@ State-changing: no. JSON mode: `envelope`.
 | `--intercepted-only` | boolean | Rows carrying an observed rewrite marker. |
 | `--protocol-mode` | string | all \| native \| translated \| legacy-bridge \| blocked \| none. |
 | `--conversation` | string | Conversation ID or stored hash. |
-| `--conversationId` | string | Alias of --conversation. |
+| `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. |
 | `--scan-limit` | number | 1-2000 raw rows inspected; default 2000. |
 | `--limit` | number | 1-2000 matching rows returned; default 200. |
 | `--json` | boolean | Versioned view with filters, cursor and observed-window counts. |
@@ -576,7 +597,7 @@ State-changing: no. JSON mode: `envelope`.
 
 ### `ocx observe logs`
 
-Usage: `ocx observe logs [--provider <name>] [--model <id>] [--status <code>] [--conversation <id>] [--account <label>] [--limit <n>] [--follow] [--json|--jsonl]; ocx observe logs --follow --events [--limit <1-2000>]`
+Usage: `ocx observe logs [--provider <name>] [--model <id>] [--status <code>] [--conversation <id>] [--account <label>] [--classifier-stage <all|stage1|stage2>] [--limit <n>] [--follow] [--json|--jsonl]; ocx observe logs --follow --events [--limit <1-2000>]`
 
 Read or follow request logs.
 
@@ -592,8 +613,8 @@ State-changing: no. JSON mode: `payload`.
 | `--model` | string | Filter model, including failover attempts. |
 | `--status` | string | Filter status code. |
 | `--conversation` | string | Filter conversation ID. |
-| `--conversationId` | string | Alias of --conversation. |
 | `--account` | string | Filter stable account log label. |
+| `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. |
 | `--limit` | number | Positive row limit; default 200. |
 | `--follow` | boolean | Poll once per second; use --jsonl for streaming. |
 | `-f` | boolean | Alias of --follow. |
@@ -607,7 +628,7 @@ State-changing: no. JSON mode: `payload`.
 
 ### `ocx logs history`
 
-Usage: `ocx logs history [--provider <name>] [--model <id>] [--requested-model <id>] [--status <code>] [--conversation <id>] [--surface <name>] [--protocol <responses|chat|messages>] [--api-key-id <id>] [--profile <id>] [--fallback <true|false>] [--from <epoch-ms|ISO-datetime>] [--to <epoch-ms|ISO-datetime>] [--cursor <token>] [--limit <1-100>] [--json|--jsonl]`
+Usage: `ocx logs history [--provider <name>] [--model <id>] [--requested-model <id>] [--status <code>] [--conversation <id>] [--surface <name>] [--protocol <responses|chat|messages>] [--api-key-id <id>] [--profile <id>] [--fallback <true|false>] [--classifier-stage <all|stage1|stage2>] [--from <epoch-ms|ISO-datetime>] [--to <epoch-ms|ISO-datetime>] [--cursor <token>] [--limit <1-100>] [--json|--jsonl]`
 
 Page the indexed request-history ledger with filters and a resumable cursor.
 
@@ -624,12 +645,12 @@ State-changing: no. JSON mode: `payload`.
 | `--requested-model` | string | Filter the model the client asked for. |
 | `--status` | number | HTTP status 100-599. |
 | `--conversation` | string | Conversation ID or stored hash. |
-| `--conversationId` | string | Alias of --conversation. |
 | `--surface` | string | Calling client surface recorded on the row. |
 | `--protocol` | string | Inbound wire: responses, chat or messages. |
 | `--api-key-id` | string | Exact management key id recorded on the row. |
 | `--profile` | string | Routing profile id. |
 | `--fallback` | string | true selects rows that failed over; false selects rows that did not. |
+| `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. |
 | `--from` | string | Inclusive start as epoch milliseconds or ISO datetime with timezone. |
 | `--to` | string | Inclusive end as epoch milliseconds or ISO datetime with timezone. |
 | `--cursor` | string | Opaque nextCursor from a previous page. |
@@ -713,7 +734,7 @@ Drives no management route.
 
 ### `ocx observe usage`
 
-Usage: `ocx observe usage [--range <today|1d|7d|30d|all>] [--surface <all|codex|claude|grok>] [--since <epoch-ms|ISO-datetime>] [--until <epoch-ms|ISO-datetime>] [--provider <name>] [--model <id>] [--api-key-id <id>] [--search <text>] [--top <1-1000>] [--json]`
+Usage: `ocx observe usage [--range <today|1d|7d|30d|all>] [--surface <all|codex|claude|grok>] [--since <epoch-ms|ISO-datetime>] [--until <epoch-ms|ISO-datetime>] [--provider <name>] [--model <id>] [--api-key-id <id>] [--classifier-stage <all|stage1|stage2>] [--search <text>] [--top <1-1000>] [--json]`
 
 Read token and estimated-cost usage.
 
@@ -734,6 +755,7 @@ State-changing: no. JSON mode: `payload`.
 | `--json` | boolean | Emit the result as JSON. |
 | `--api-key-id` | string | Exact nonblank management key scope; connected clients refuse this before reading their enrolled key. |
 | `--top` | number | 1-1000 human model rows; default 10, or 100 with --search. Applied after search; ignored with --json. Totals unchanged. |
+| `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. Connected clients must run on the hub or omit this filter. |
 | `--search` | string | Model-row substring view over model/provider/resolvedModel; default top100 by tokens. Whole-report totals stay unchanged. |
 
 - Also available as ocx usage. Connected clients read only their enrolled-key Hub report through /v1/usage; caller --api-key-id is refused before key read/transport and never grants management authority.
@@ -1398,7 +1420,7 @@ State-changing: no. JSON mode: `envelope`.
 
 ### `ocx system settings`
 
-Usage: `ocx system settings [--auto-start <on|off>] [--stream-mode <auto|legacy-tee|eager-relay>] [--desktop-authless <on|off>] [--client-compaction <on|off>] [--show-codex-credits <on|off>] [--account-picker <on|off>] [--main-account-hard-lock <on|off>] [--main-account-hard-lock-short <80-100>] [--main-account-hard-lock-long <80-100>] [--main-account-hard-lock-unlock <short|long|both>] [--main-account-hard-lock-resume <short|long|both>] [--ultra-fast-tier <on|off>] [--ultra-fast-accounts <all|none|id[,id...]>] [--fast-rows <on|off>] [--reserve <on|off>] [--json]`
+Usage: `ocx system settings [--auto-start <on|off>] [--stream-mode <auto|legacy-tee|eager-relay>] [--desktop-authless <on|off>] [--client-compaction <on|off>] [--show-codex-credits <on|off>] [--account-picker <on|off>] [--main-account-hard-lock <on|off>] [--main-account-hard-lock-short <80-100>] [--main-account-hard-lock-long <80-100>] [--main-account-hard-lock-unlock <short|long|both>] [--main-account-hard-lock-resume <short|long|both>] [--ultra-fast-tier <on|off>] [--ultra-fast-accounts <all|none|id[,id...]>] [--fast-rows <on|off>] [--reserve <on|off>] [--replay-refusal-retryable <on|off>] [--auto-speed <on|off>] [--auto-speed-default <inherit|auto>] [--auto-speed-reserve <0-99>] [--main-account-hard-lock-fallback <on|off|clear>] [--main-account-hard-lock-fallback-model <model>] [--main-account-hard-lock-fallback-effort <effort|->] [--compaction-instructions <text|->] [--compaction-recovery <on|off|clear>] [--compaction-recovery-model <model>] [--compaction-recovery-devin-invalid-argument <on|off>] [--expected-revision <revision>] [--reasoning-retention <on|off|clear>] [--reasoning-retention-max-percent <percent|->] [--reasoning-retention-max-tokens <tokens|->] [--json]`
 
 Read or update supported runtime settings.
 
@@ -1427,10 +1449,26 @@ State-changing: yes. JSON mode: `envelope`.
 | `--ultra-fast-accounts` | string | all, none, or comma-separated account IDs; confirmed by read-back. |
 | `--fast-rows` | string | on/off Fast model rows, separate from provider Fast. |
 | `--reserve` | string | on/off Luna Reserve compatibility; independent of desktop authless, grants no entitlement. |
+| `--replay-refusal-retryable` | string | on/off: answer a refused replay with a retryable 502; a retry can repeat inference and billing. |
+| `--auto-speed` | string | on/off for Auto speed on native OpenAI models. |
+| `--auto-speed-default` | string | inherit or auto: the speed used when a request names none. |
+| `--auto-speed-reserve` | string | Quota percentage that Auto speed keeps, integer 0–99. |
+| `--main-account-hard-lock-fallback` | string | on/off pauses or resumes the reroute and keeps its model; clear removes the block. |
+| `--main-account-hard-lock-fallback-model` | string | Model that takes qualifying requests while the main-account lock blocks. |
+| `--main-account-hard-lock-fallback-effort` | string | Reasoning effort for the fallback model; - clears. |
+| `--compaction-instructions` | string | Text added to proxy-generated compaction summaries, at most 8192 characters; - clears. |
+| `--compaction-recovery` | string | on/off keeps the model; clear removes the block. |
+| `--compaction-recovery-model` | string | Model tried after a compaction fails. |
+| `--compaction-recovery-devin-invalid-argument` | string | on/off: also recover from Devin invalid-argument failures. |
+| `--expected-revision` | string | compactionRecoveryRevision from an earlier read; the write is refused with exit 5 if recovery changed since. Omitted: the revision read by this command is sent. |
+| `--reasoning-retention` | string | on/off keeps the limits; clear removes the block. |
+| `--reasoning-retention-max-percent` | string | Share of the context window kept, above 0 and at most 100; - clears. |
+| `--reasoning-retention-max-tokens` | string | Token limit, positive integer; - clears. |
 
 - Mixed read/write: no setting flags reads; setting flags write only submitted fields. Stored, effective and config-apply states can differ.
 - New-option writes use narrow fields and actual observed values. Ultra Fast tier and account selection are read back; missing/mismatching evidence stays saved-but-unverified and nonzero.
 - catalogRefreshPending is not a full catalog disposition. Native apply can remain deferred/refused separately. Old no-new-option settings output remains compatible.
+- Fallback, recovery and retention edits read the stored block and change only the named parts. Recovery writes always carry a revision, so a concurrent recovery save is refused with exit 5 and nothing is written; read again before retrying. The other blocks have no revision, so the last save wins.
 
 ### `ocx system startup health`
 
@@ -1503,6 +1541,24 @@ State-changing: no. JSON mode: `payload`.
 | `--json` | boolean | Emit the result as JSON. |
 
 - Runs against the serving proxy; inspect the returned saved/applied or failure result.
+
+### `ocx system diagnostics windows-replace-retries`
+
+Usage: `ocx system diagnostics windows-replace-retries [--json]`
+
+Read how often the running proxy repeated a Windows file replace.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/system/windows-replace-retries` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the counters, keyed by writer and error code, as JSON. |
+
+- Counters start at zero with each proxy start and only a proxy on Windows adds to them. retried counts repeated attempts; exhausted counts replaces that failed after every retry.
 
 ### `ocx system sync`
 
@@ -1697,6 +1753,7 @@ Drives no management route.
 
 - Local config/file operation; no management API request or automatic live convergence.
 - Replaces local configuration after schema validation; requires --yes. Restart or explicitly sync if needed.
+- A saved engine name is restored even if this version cannot run it. With --json, engineSelection reports that preference and its blockers.
 
 ### `ocx companion show`
 
@@ -1751,92 +1808,6 @@ State-changing: yes. JSON mode: `payload`.
 | `--json` | boolean | Emit the result as JSON. |
 
 - Settings only; no usage timeline request.
-
-### `ocx tray install`
-
-Usage: `ocx tray install [--no-start] [--json]`
-
-Windows tray install.
-
-State-changing: yes. JSON mode: `envelope`.
-
-Drives no management route.
-
-| Flag | Value | Meaning |
-|---|---|---|
-| `--no-start` | boolean | Install without starting the tray. |
-| `--json` | boolean | Emit the result as JSON. |
-
-- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
-- Lifecycle writes require Windows.
-
-### `ocx tray start`
-
-Usage: `ocx tray start [--json]`
-
-Windows tray start.
-
-State-changing: yes. JSON mode: `envelope`.
-
-Drives no management route.
-
-| Flag | Value | Meaning |
-|---|---|---|
-| `--json` | boolean | Emit the result as JSON. |
-
-- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
-- Lifecycle writes require Windows.
-
-### `ocx tray stop`
-
-Usage: `ocx tray stop [--json]`
-
-Windows tray stop.
-
-State-changing: yes. JSON mode: `envelope`.
-
-Drives no management route.
-
-| Flag | Value | Meaning |
-|---|---|---|
-| `--json` | boolean | Emit the result as JSON. |
-
-- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
-- Lifecycle writes require Windows.
-
-### `ocx tray status`
-
-Usage: `ocx tray status [--json]`
-
-Windows tray status.
-
-State-changing: no. JSON mode: `envelope`.
-
-Drives no management route.
-
-| Flag | Value | Meaning |
-|---|---|---|
-| `--json` | boolean | Emit the result as JSON. |
-
-- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
-- Lifecycle writes require Windows.
-
-### `ocx tray uninstall`
-
-Usage: `ocx tray uninstall [--json]`
-
-Windows tray uninstall.
-
-State-changing: yes. JSON mode: `envelope`.
-
-Drives no management route.
-
-| Flag | Value | Meaning |
-|---|---|---|
-| `--json` | boolean | Emit the result as JSON. |
-
-- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
-- remove aliases uninstall.
 
 ### `ocx system health`
 
@@ -1993,3 +1964,22 @@ State-changing: yes. JSON mode: `envelope`.
 
 - Always permitted, including in agent-driven sessions and while anonymous telemetry is off.
 - Uses the running proxy when available and otherwise deletes directly; an unreachable telemetry service leaves the deletion pending for the proxy to retry.
+
+### `ocx inspect accounts`
+
+Usage: `ocx inspect accounts --provider <id> [--json]`
+
+Explain why automatic selection can or cannot pick each account of one OAuth login.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/oauth/accounts/diagnostics` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--provider` | string | OAuth provider id, such as anthropic or kiro. |
+| `--json` | boolean | Emit the diagnostics payload, including the eligible model ids. |
+
+- Shows whether automatic selection may pick the account, its cooldown, requests in flight and the last token refresh of this proxy process. An account it may not pick can still serve as the active one when there is no alternative, unless it is paused or needs a new sign-in. Rows carry the account id only. Read-only, sends nothing upstream. Refused on a Remote Link Child; run it on the Home.

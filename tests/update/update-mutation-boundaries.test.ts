@@ -42,7 +42,7 @@ for (const lane of ["Node", "Bun"]) for (const phase of ["shim", "tray"]) {
       const result = await execute(code, {
         homePolicy, planUpdateRuntimeHandling, readOwnership: () => ({ ownership: null }), serviceWasInstalled: false,
         observeSupervision: () => false, postInstallPlan: planUpdateRuntimeHandling({ ownership: null, serviceInstalled: false }),
-        r: { status: 0 }, res: { status: 0 }, latest: "2.0.0", authorityLauncher: "old", postUpdateLauncher: "fixture",
+        r: { status: 0 }, res: { status: 0 }, latestStateSnapshot: null, retireNpmStateSnapshot() {}, retireNpmStateSnapshotIfHealthy() {}, latest: "2.0.0", authorityLauncher: "old", postUpdateLauncher: "fixture",
         postUpdateLauncherUsable: true, trayBeforeUpdate: { refreshAfterReplacement: true, installArgs: ["tray", "install", "--no-start"] },
         trayWasInstalled: true, trayWasRunning: false, stopAttempted: false, existsSync: () => true,
         bakePort: 19001, capturedListen: { port: 19001 }, console: quiet,

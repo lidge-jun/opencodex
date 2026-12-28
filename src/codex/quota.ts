@@ -8,7 +8,7 @@ import { atomicWriteFile, getConfigDir } from "../config";
 import { withConfigDirHardeningSettled } from "../config/paths";
 import { captureConfigGeneration, type GenerationContext } from "../lib/state-store-sweeper";
 import { codexPlanKey, isThirtyDayOnlyCodexPlan } from "./plan";
-import { stampCodexQuotaUsageObservation } from "./quota-observation-freshness";
+import { carryCodexQuotaUsageObservation, stampCodexQuotaUsageObservation } from "./quota-observation-freshness";
 import { observeCodexLowQuota } from "./low-quota-observer";
 import { MAIN_CODEX_ACCOUNT_ID } from "./account-id";
 import { getObservedMainQuotaIdentityKey, getMainQuotaCredentialGeneration, mainDecisionQuotaWriterGeneration, isMainQuotaWriterLive, type MainQuotaWriter } from "./main-account-cache";
@@ -498,6 +498,7 @@ export function setAccountQuotaFromParsed(
     publishCodexDecisionQuota(accountId, historyEvidence.writer.credentialGeneration, historyEvidence.raw, historyEvidence.observedAt, "codex", historyEvidence.source === "response-header");
     quotaHistory.append(historyEvidence.writer, { observedAt: historyEvidence.observedAt, source: historyEvidence.source,
       credentialGeneration: historyEvidence.writer.credentialGeneration, windows: historyWindows(historyEvidence.raw),
+      ...(historyEvidence.source === "wham" && policyQuota?.shortWindowAbsent === true ? { shortWindowAbsent: true as const } : {}),
     }, updatedAt);
   }
   // Rotation shares validated main-window retirement, but never inherits policy-only
@@ -1180,9 +1181,12 @@ export function getAccountQuota(accountId: string): StoredAccountQuota | null {
   const quota = accountQuota.get(accountId);
   if (!quota) return null;
   const proof = shortOnlyProofs.get(accountId);
-  if (proof && shortOnlyProofIsLive(accountId, proof)) return { ...quota, shortOnlyObservedAt: proof.observedAt };
+  if (proof && shortOnlyProofIsLive(accountId, proof)) {
+    return carryCodexQuotaUsageObservation({ ...quota, shortOnlyObservedAt: proof.observedAt }, quota);
+  }
   // A persisted snapshot alone cannot establish the current credential identity.
-  return quota.shortOnlyObservedAt === undefined ? quota : { ...quota, shortOnlyObservedAt: undefined };
+  return quota.shortOnlyObservedAt === undefined ? quota
+    : carryCodexQuotaUsageObservation({ ...quota, shortOnlyObservedAt: undefined }, quota);
 }
 
 /** Main absence requires a WHAM observation in this process under the current credential. */
@@ -1699,7 +1703,7 @@ function readQuotaCacheBounded(path: string): string {
 export function getAccountQuotaHistory(accountId: string, limit: number = QUOTA_HISTORY_LIMITS.perAccount) {
   hydrateAccountQuotasFromDisk();
   const result = quotaHistory.read(accountId, poolQuotaHistoryIdentity(accountId), Date.now(), limit);
-  return { observations: result.samples.map(({ credentialGeneration: _generation, ...sample }) => sample),
+  return { observations: result.samples.map(({ credentialGeneration: _generation, shortWindowAbsent: _absent, ...sample }) => sample),
     truncated: result.truncated, retention: { maxObservations: QUOTA_HISTORY_LIMITS.perAccount, maxAgeDays: 30 } };
 }
 

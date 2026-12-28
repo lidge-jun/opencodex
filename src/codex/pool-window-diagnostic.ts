@@ -53,6 +53,8 @@ export interface PoolWindowDiagnosticSample {
   source: "wham" | "response-header";
   credentialGeneration: number;
   windows: readonly PoolWindowDiagnosticWindow[];
+  /** Set only when a complete WHAM read proved there is no short window. */
+  shortWindowAbsent?: true;
 }
 
 export interface PoolWindowDiagnosticAccount {
@@ -247,6 +249,8 @@ function diagnoseAccount(account: PoolWindowDiagnosticAccount, now: number): Poo
       }
     }
     if (bestShort) shortPoints.push(bestShort);
+    // Proven absence ends the earlier window. Older readings can neither describe nor corroborate a later one.
+    else if (sample.shortWindowAbsent === true) shortPoints.length = 0;
   }
   const short = latestShort(shortPoints);
   const weekly = latestWeekly(weeklyPoints);

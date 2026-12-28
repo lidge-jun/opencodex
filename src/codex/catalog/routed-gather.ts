@@ -36,7 +36,7 @@ import {
 } from "../../oauth";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { modelInList } from "../../types";
-import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, modelRecordValue, sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
+import { CODEX_REASONING_LEVELS, codexEffortRank, configuredPersistentReasoning, configuredReasoningEfforts, modelRecordValue, sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
 import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider, type ModelMetadata } from "../../generated/model-metadata";
 import { enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
 import {
@@ -114,6 +114,8 @@ import { captureGatherFlight, captureTrustedOpenAiApiPolicy, gatherFlightKey, ke
 import { fetchProviderModelsWithAuth, observedModelsAuthResolver, refreshingModelsAuthResolver } from "./provider-models";
 
 export interface GatherRoutedModelsOptions {
+  /** Do not start a Codex bundled-catalog probe while a non-Codex owner refreshes provider rows. */
+  skipCodexRuntimeProbe?: boolean;
   comboOmissions?: ComboCatalogOmission[];
   providerAuthOutcomes?: CatalogGatherProviderAuthOutcome[];
   /** Flight-local authority of each provider's returned model rows. */
@@ -205,7 +207,7 @@ export async function gatherRoutedModels(
     if (!lease) throw new CatalogGatherBusyError();
     try {
       const capture = captureGatherFlight(config, () => refreshingModelsAuthResolver, options.onlyProvider);
-      return projectGatherResult(await gatherRoutedModelsUncached(config, capture, options.onlyProvider), options);
+      return projectGatherResult(await gatherRoutedModelsUncached(config, capture, options.onlyProvider, options), options);
     } finally {
       lease.release();
     }
@@ -238,10 +240,12 @@ export async function gatherRoutedModelsForCatalogGather(
 
 async function gatherRoutedModelsWithAuth(
   config: OcxConfig,
-  key: string,
+  authKey: string,
   createAuthResolver: ModelsAuthResolverFactory,
   options?: GatherRoutedModelsOptions,
 ): Promise<CatalogModel[]> {
+  // A gather that must not start Codex can have fewer native rows, so it shares no flight with others.
+  const key = options?.skipCodexRuntimeProbe === true ? `${authKey}:skip-codex-runtime` : authKey;
   const capture = captureGatherFlight(config, createAuthResolver);
   const bucket = gatherInflight.get(key) ?? [];
   let entry = bucket.find(candidate => (
@@ -255,7 +259,7 @@ async function gatherRoutedModelsWithAuth(
     // Claim the slot synchronously before any await so same-key callers join this flight.
     // Distinct authorities retain separate entries even when their legacy bucket matches.
     let ownedEntry!: GatherInflightEntry;
-    const flight = gatherRoutedModelsUncached(config, capture).finally(() => {
+    const flight = gatherRoutedModelsUncached(config, capture, undefined, options).finally(() => {
       const current = gatherInflight.get(key);
       const index = current?.indexOf(ownedEntry) ?? -1;
       if (current && index >= 0) current.splice(index, 1);
@@ -339,6 +343,7 @@ async function gatherRoutedModelsUncached(
   config: OcxConfig,
   capture: GatherFlightCapture,
   onlyProvider?: string,
+  options?: GatherRoutedModelsOptions,
 ): Promise<GatherFlightResult> {
   // Combo speed resolves members through the router. A serving process has already loaded it,
   // so this only yields in a process that has not, and before any flight-local state is read.
@@ -455,7 +460,7 @@ async function gatherRoutedModelsUncached(
         resolveComboTargetProvider(config, target).providerName === OPENAI_CODEX_PROVIDER_ID ? [target.model] : []
       ))
     ));
-    for (const slug of nativeOpenAiSlugs()) {
+    for (const slug of nativeOpenAiSlugs({ allowCodexRuntimeProbe: options?.skipCodexRuntimeProbe !== true })) {
       // A bare native disable key hides the native row, not a combo that targets it.
       // Keep synthetic native metadata available to those combos.
       if (disabled.has(slug) && !requiredNativeComboTargets.has(slug)) continue;
@@ -956,6 +961,16 @@ function augmentRoutedModelsWithCapturedOpenAiApiRows(
       metadataConfigDir,
     );
     const displayName = configuredModelDisplayName(configured, id);
+    // Trusted reconstruction replaces the whole row, so the operator's own reasoning
+    // ladder must be re-applied here or it is silently lost (#10235): a configured
+    // ladder (including the Persistent opt-in) wins over the registry seed, exactly
+    // as applyProviderConfigHints does for live-discovered rows.
+    const userLadderConfigured = modelRecordValue(configured.modelReasoningEfforts, id) !== undefined
+      || configured.reasoningEfforts !== undefined
+      || modelInList(configured.noReasoningModels, id);
+    const reasoningEfforts = userLadderConfigured
+      ? configuredReasoningEfforts(configured, id)
+      : policy.modelReasoningEfforts?.[id];
     return {
       provider: OPENAI_API_PROVIDER_ID,
       id,
@@ -967,7 +982,8 @@ function augmentRoutedModelsWithCapturedOpenAiApiRows(
       ...(autoCompactTokenLimit !== undefined ? { autoCompactTokenLimit } : {}),
       ...(search ? { webSearchToolType: search } : {}),
       ...(policy.modelInputModalities?.[id] ? { inputModalities: [...policy.modelInputModalities[id]!] } : {}),
-      ...(policy.modelReasoningEfforts?.[id] ? { reasoningEfforts: [...policy.modelReasoningEfforts[id]!] } : {}),
+      ...(reasoningEfforts ? { reasoningEfforts: [...reasoningEfforts] } : {}),
+      ...(configuredPersistentReasoning(configured, id) ? { configuredPersistentReasoning: true } : {}),
     };
   });
 

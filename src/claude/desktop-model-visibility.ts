@@ -14,17 +14,25 @@
  * Discovery-only mode emits no static list, so visibility does not apply there.
  */
 import type { OcxClaudeDesktopModelVisibility } from "../types";
+import {
+  CLIENT_VISIBILITY_MODES,
+  ClientModelVisibilityError,
+  MAX_CLIENT_VISIBILITY_ROUTES,
+  clientRouteVisible,
+  parseClientModelVisibility,
+  sameClientModelVisibility,
+} from "../config/client-model-visibility";
 import { readDesktopLibraryText } from "./desktop-3p-library";
 
 export type DesktopModelVisibility = OcxClaudeDesktopModelVisibility;
 
-export const DESKTOP_VISIBILITY_MODES = ["include", "exclude"] as const;
+export const DESKTOP_VISIBILITY_MODES = CLIENT_VISIBILITY_MODES;
 /** Bounded so a hand-edited config cannot grow the per-write set without limit. */
-export const MAX_DESKTOP_VISIBILITY_ROUTES = 5000;
+export const MAX_DESKTOP_VISIBILITY_ROUTES = MAX_CLIENT_VISIBILITY_ROUTES;
 
-export class DesktopModelVisibilityError extends Error {
+export class DesktopModelVisibilityError extends ClientModelVisibilityError {
   constructor(message: string, readonly path = "desktopModelVisibility") {
-    super(`${path}: ${message}`);
+    super(message, path);
     this.name = "DesktopModelVisibilityError";
   }
 }
@@ -34,32 +42,16 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 export function parseDesktopModelVisibility(value: unknown): DesktopModelVisibility {
-  if (!isPlainObject(value)) throw new DesktopModelVisibilityError("must be an object");
-  for (const key of Object.keys(value)) {
-    if (key !== "mode" && key !== "routes") throw new DesktopModelVisibilityError(`unknown field "${key}"`);
-  }
-  if (value.mode !== "include" && value.mode !== "exclude") {
-    throw new DesktopModelVisibilityError("must be \"include\" or \"exclude\"", "desktopModelVisibility.mode");
-  }
-  if (!Array.isArray(value.routes)) throw new DesktopModelVisibilityError("must be an array", "desktopModelVisibility.routes");
-  if (value.routes.length > MAX_DESKTOP_VISIBILITY_ROUTES) {
-    throw new DesktopModelVisibilityError(`must list at most ${MAX_DESKTOP_VISIBILITY_ROUTES} routes`, "desktopModelVisibility.routes");
-  }
-  const routes = new Set<string>();
-  for (const route of value.routes) {
-    if (typeof route !== "string" || !route.includes("/") || /\s/.test(route) || route.startsWith("/") || route.endsWith("/")) {
-      throw new DesktopModelVisibilityError("routes must be provider/model strings", "desktopModelVisibility.routes");
-    }
-    routes.add(route);
-  }
-  return { mode: value.mode, routes: [...routes].sort() };
+  return parseClientModelVisibility(
+    value,
+    "desktopModelVisibility",
+    (message, errorPath) => new DesktopModelVisibilityError(message, errorPath),
+  );
 }
 
 /** Whether Desktop lists this route under the given visibility (unset lists everything). */
 export function desktopRouteVisible(visibility: DesktopModelVisibility | undefined, route: string): boolean {
-  if (!visibility) return true;
-  const listed = visibility.routes.includes(route);
-  return visibility.mode === "include" ? listed : !listed;
+  return clientRouteVisible(visibility, route);
 }
 
 /** Same desired list, compared order-insensitively (routes are stored sorted). */
@@ -67,8 +59,7 @@ export function sameDesktopModelVisibility(
   left: DesktopModelVisibility | undefined,
   right: DesktopModelVisibility | undefined,
 ): boolean {
-  if (!left || !right) return !left && !right;
-  return left.mode === right.mode && left.routes.join("\n") === right.routes.join("\n");
+  return sameClientModelVisibility(left, right);
 }
 
 interface FamilyRow {

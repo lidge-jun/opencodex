@@ -48,7 +48,7 @@ import {
   serviceTierSupportFromPolicy,
 } from "../../providers/service-tier";
 import type { FastPolicyAuthority } from "../../providers/fastwire";
-import { effectiveGoogleMode, getProviderRegistryEntry, providerMatchesRegistryTransport, registryEntryForProviderDestination } from "../../providers/registry";
+import { effectiveGoogleMode, getProviderRegistryEntry, providerCapabilityError, providerMatchesRegistryTransport, registryEntryForProviderDestination } from "../../providers/registry";
 import { parseAntigravityAvailableModels, registerAntigravityDiscoveredWireModels } from "../../providers/antigravity-models";
 import { applyProviderContextCap, providerContextCap, resolveUnknownRoutedContextWindow } from "../../providers/context-cap";
 import { clampAutoCompactTokenLimit } from "../../providers/auto-compact-budget";
@@ -476,7 +476,7 @@ export function captureGatherFlight(
   const providers = Object.entries(config.providers)
     // A decision service (canonical TypeSafe or a self-hosted `jev-decision` row) owns no model
     // transport: never probe its endpoint for /models and never publish its model id as routable.
-    .filter(([name, provider]) => provider.disabled !== true && provider.adapter !== "jev-decision"
+    .filter(([name, provider]) => provider.disabled !== true && provider.adapter !== "jev-decision" && !providerCapabilityError(name, provider)
       && (onlyProvider === undefined || name === onlyProvider))
     .map(([name, provider]) => captureProviderGather(
       name,
@@ -513,6 +513,7 @@ export function captureGatherFlight(
     providerGraphIdentity: keyedGatherIdentity("catalog-gather-provider-graph-v1",
       providers.map(provider => ({
         name: provider.name,
+        effectiveAlias: provider.effectiveAlias,
         metadataConfigDir: provider.metadataConfigDir,
         // `fetch` is a caller-owned transport executor, not admitted state: the
         // outbound transport honors it so a caller can supply its own HTTP path.
@@ -556,9 +557,10 @@ export function materializeCapturedHeaders(
   ]));
 }
 
-function providerCatalogFingerprint(name: string, prov: OcxProviderConfig): Record<string, unknown> {
+function providerCatalogFingerprint(name: string, prov: OcxProviderConfig, config: OcxConfig): Record<string, unknown> {
   return {
     n: name,
+    effectiveAlias: effectiveProviderAliasDecision(name, prov, config),
     // Preserve the persisted tri-state. Registry enrichment may turn an omitted value into
     // `false` while an explicit `true` stays live, so those callers must not share a flight.
     live: prov.liveModels ?? null,
@@ -595,8 +597,8 @@ function providerCatalogFingerprint(name: string, prov: OcxProviderConfig): Reco
 /** Coalesce only gathers with the same model inventory and catalog policies. */
 export function gatherFlightKey(config: OcxConfig): string {
   const providers = Object.entries(config.providers)
-    .filter(([, prov]) => prov.disabled !== true)
-    .map(([name, prov]) => providerCatalogFingerprint(name, prov))
+    .filter(([name, prov]) => prov.disabled !== true && !providerCapabilityError(name, prov))
+    .map(([name, prov]) => providerCatalogFingerprint(name, prov, config))
     .sort((a, b) => String(a.n).localeCompare(String(b.n)));
   const assembly = stableJson({
     providers,

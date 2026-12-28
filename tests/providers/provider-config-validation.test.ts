@@ -152,6 +152,28 @@ describe("provider config validation leaf", () => {
       .toEqual({ m: { toolCalling: false }, broken: { contextTier: "default" } });
   });
 
+  test("githubCopilotHost accepts only github.com or one ghe.com tenant label", () => {
+    const base = {
+      adapter: "openai-chat",
+      baseUrl: "https://api.githubcopilot.com",
+      authMode: "oauth",
+      githubCopilotHost: " OctoCorp.GHE.com ",
+    };
+    expect(providerConfigSchema.parse(base).githubCopilotHost).toBe("octocorp.ghe.com");
+    expect(providerManagementConfigError("github-copilot", { ...base, githubCopilotHost: "octocorp.ghe.com" })).toBeNull();
+    expect(providerManagementConfigError("github-copilot", { ...base, githubCopilotHost: "github.com" })).toBeNull();
+    for (const bad of ["https://octocorp.ghe.com", "a.b.ghe.com", "ghes.example.com", "octocorp.ghe.com:443", "octocorp.ghe.com/path", ""]) {
+      expect(providerConfigSchema.safeParse({ ...base, githubCopilotHost: bad }).success).toBe(false);
+      expect(providerManagementConfigError("github-copilot", { ...base, githubCopilotHost: bad })).toContain("githubCopilotHost");
+    }
+    expect(providerManagementConfigError("other", {
+      adapter: "openai-chat",
+      baseUrl: "https://example.test",
+      authMode: "oauth",
+      githubCopilotHost: "octocorp.ghe.com",
+    })).toContain("githubCopilotHost is valid only for provider github-copilot");
+  });
+
   test("accepts only credential-free HTTP(S) base URLs", () => {
     expect(providerBaseUrlConfigError("https://example.test/v1")).toBeNull();
     expect(providerBaseUrlConfigError("file:///tmp/provider")).toBe("baseUrl must be an http(s) URL");

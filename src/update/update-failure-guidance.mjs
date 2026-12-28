@@ -10,7 +10,19 @@
  * Plain ESM with no Bun APIs: the Node launcher (`bin/ocx.mjs`) imports it.
  */
 
+import { quotePowerShell } from "../lib/powershell-quote.mjs";
 import { pnpmGlobalCommandArgs } from "./pnpm-global-install.mjs";
+
+const PACKAGE_SPEC = /^((?:@[\w.-]+\/)?[\w.-]+)@(.*)$/s;
+const VERSION_OR_TAG = /^(?:\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?|[A-Za-z][0-9A-Za-z-]*)$/;
+/**
+ * Only a version or a tag gets into a command to copy. Anything else a registry answers becomes the latest tag.
+ * @param {string} arg
+ */
+function knownPackageSpec(arg) {
+  const [, name, version] = PACKAGE_SPEC.exec(arg) ?? [];
+  return name === undefined || VERSION_OR_TAG.test(version ?? "") ? arg : name + "@latest";
+}
 
 /**
  * Manual replacement must wait for recovery and stop the runtime through its owner first.
@@ -20,9 +32,10 @@ import { pnpmGlobalCommandArgs } from "./pnpm-global-install.mjs";
 export function manualUpdateFailureGuidance({ bin, args, owner, platform = process.platform }) {
   const windows = platform === "win32";
   const quote = value => /^[a-zA-Z0-9_@./:=-]+$/.test(value) ? value
-    : "'" + value.replaceAll("'", windows ? "''" : "'\\''") + "'";
+    : windows ? quotePowerShell(value) : "'" + value.replaceAll("'", "'\\''") + "'";
   const commandBin = owner ? owner.commandPath : bin;
-  const commandArgs = owner ? pnpmGlobalCommandArgs(args, owner) : args;
+  const specs = args.map(knownPackageSpec);
+  const commandArgs = owner ? pnpmGlobalCommandArgs(specs, owner) : specs;
   const install = (windows ? "& " : "") + [commandBin, ...commandArgs].map(quote).join(" ");
   return [
     "Next: run 'ocx status' and let any in-progress recovery finish.",
@@ -32,14 +45,64 @@ export function manualUpdateFailureGuidance({ bin, args, owner, platform = proce
   ];
 }
 
-/** Phases in which the live package was never touched. */
-const UNTOUCHED_PHASES = new Set(["stage", "verify", "authorize", "swap-backup"]);
+const RECOVERY_PAGE = "https://opencodex.me/troubleshooting/update-failed/#if-an-update-could-not-put-your-settings-back";
 
 /**
- * @param {{ phase?: string; rolledBack?: boolean; code?: string; pkgName: string; version?: string; tag?: string; platform?: NodeJS.Platform }} failure
+ * How to settle the files after a state restore that failed or stopped. It works without a runnable package,
+ * because the new version may be broken. Whatever starts before the end would read files of which only some were
+ * put back, so leaving them as they are is no option. The folder goes last: as long as it is there, the new version
+ * refuses to start and its startup repair does not put the previous one back. A previous version from before this
+ * check does neither, so everything that starts a proxy stays stopped to the end. The Windows task script repairs
+ * the package without asking, so its task is disabled before anything else.
+ * @param {string} [snapshotDir]
+ * @param {string} [situation]
+ * @param {NodeJS.Platform} [platform]
+ * @returns {string[]}
+ */
+export function stateRestoreRecoverySteps(snapshotDir, situation = "Your settings from before the update were not put back, or only in part, so nothing was started.", platform = process.platform) {
+  const windows = platform === "win32";
+  return [
+    situation,
+    snapshotDir ? "They are saved in this folder: " + snapshotDir : "They are saved in the newest 'update-' folder in 'backups' in your OpenCodex home.",
+    "Next, before you start or update OpenCodex:",
+    "  1. " + (windows ? "If the scheduled task 'opencodex-proxy' exists, disable and end it first, because it can put the previous version back by itself. Then stop" : "Stop")
+      + " every background service, the desktop app and clients that start through ocx, and make sure that no proxy of this OpenCodex home is running."
+      + " Do not use 'ocx stop' for that, because it can change some of these files. Keep all of them stopped and do not sign out or restart the computer until the last step, because the previous version may start without a check.",
+    "  2. Copy your OpenCodex home, which contains that folder, to a safe place, and also the current files that update-snapshot-manifest.json lists outside of it. They hold credentials.",
+    "  3. Put one complete set of files in place:",
+    "     For the previous version, copy back the files in 'files'. Move aside every file that update-snapshot-manifest.json marks with \"present\": false.",
+    "     For the new version, copy back the files in 'live', if it exists. Move aside every file that update-snapshot-receipt.json lists under \"createdByRestore\".",
+    "  4. Install the version that fits those files, also if it is already installed, because that package may be incomplete.",
+    "  5. Last, move the folder out of 'backups'. Until then the new version refuses to start." + (windows ? " Then enable the scheduled task again." : ""),
+    "The commands for your system are in " + RECOVERY_PAGE,
+  ];
+}
+
+/** Phases in which the live package was never touched. */
+const UNTOUCHED_PHASES = new Set(["stage", "verify", "compatibility", "authorize", "swap-backup", "snapshot"]);
+
+/**
+ * @param {{ phase?: string; rolledBack?: boolean; code?: string; snapshotDir?: string; pkgName: string; version?: string; tag?: string; platform?: NodeJS.Platform }} failure
  * @returns {{ previousVersionKept: boolean; lines: string[] }}
  */
-export function npmUpdateFailureGuidance({ phase, rolledBack, code, pkgName, version, tag, platform = process.platform }) {
+export function npmUpdateFailureGuidance({ phase, rolledBack, code, snapshotDir, pkgName, version, tag, platform = process.platform }) {
+  // No install command here: a manual install of the refused version would skip the check.
+  if (phase === "compatibility") {
+    return {
+      previousVersionKept: true,
+      lines: [
+        "The previous version is still installed, and no data was changed.",
+        "Next: follow the reason above, or update to a version that can read this home's data.",
+        "Do not install the refused version by hand for this home. That skips the check and can lose data.",
+      ],
+    };
+  }
+  if (phase === "state-restore") {
+    return {
+      previousVersionKept: false,
+      lines: [...stateRestoreRecoverySteps(snapshotDir, undefined, platform), "Keep the previous version, whose folder is named above, until your settings are in order."],
+    };
+  }
   const manual = manualUpdateFailureGuidance({
     bin: "npm", args: ["install", "-g", "--allow-scripts=bun", pkgName + "@" + (version || tag || "latest")], platform,
   });

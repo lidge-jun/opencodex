@@ -110,7 +110,7 @@ ocx start                         # プロキシとダッシュボードが loca
 | Grok Build | ローカルリスナーで Grok 連携が有効かつ `~/.grok` が存在する場合、`ocx start` がモデルを登録します。Grok Build で `ocx-*` モデルを選択してください。リモート設定は [Grok Build ガイド](https://opencodex.me/ja/guides/grok-build/)を参照してください。プロバイダーを追加した後は、プロキシを再起動する（または Codex 自動起動が有効なら `ocx ensure` を実行する）と一覧を更新できます。 |
 | Google Antigravity（デスクトップ） | ダッシュボードの **ルート → Antigravity** を開くか（**ルート → クライアント** からも移動できます）、インストール済みのマシンで `ocx connect antigravity` を実行します。 |
 | agy (CLI) | **ルート → Antigravity** を開くか、インストール済みのマシンで `ocx connect agy` を実行します。`agy` を起動する前に、案内されたシェルプロファイルを再読み込みしてください。 |
-| 管理対象の統合があるツール | ダッシュボードの **ルート** ページか `ocx integration client enable --client <id>` を使います。 |
+| 管理対象の統合があるツール | ダッシュボードの **ルート** ページか `ocx client on <id>` を使います。 |
 | その他のツール | カスタムの OpenAI 互換ベース URL に `http://localhost:10100/v1` を、または Anthropic ベース URL に `http://localhost:10100` を設定します。 |
 
 各ツールの接続方法と対応プロトコルは[クライアント対応ページ](https://opencodex.me/ja/reference/client-support/)に記載しています。
@@ -161,6 +161,10 @@ ocx start                         # プロキシとダッシュボードが loca
 <tr>
 <td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
 <td>このプロジェクトを支援してくださる <a href="https://runapi.host/register?aff=5RJC">RunAPI</a> に感謝します。RunAPI は統合 AI API ゲートウェイで、1 つの API キーで OpenAI、Anthropic、Google、xAI、DeepSeek、Alibaba、Moonshot などの 200 以上のモデルのカタログを利用できます。モデルに応じて、OpenAI Chat Completions と Responses、Anthropic Messages、Gemini ネイティブ API の各形式に対応しています。スマートルーティングにより、自動フェイルオーバー付きで高速かつ安定したアクセスを実現します。料金は従量課金制で、価格は公式 API 料金のわずか 10% からです。Add provider ピッカーで <code>RunAPI</code> を選ぶか <code>ocx provider add runapi</code> を実行してください。</td>
+</tr>
+<tr>
+<td width="180"><a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/cometapi-dark.png"><img src="../assets/sponsors/cometapi-light.png" alt="CometAPI" width="150"></picture></a></td>
+<td>このプロジェクトを支援してくださる <a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main">CometAPI</a> に感謝します。CometAPI は OpenAI 互換のマルチモデル API ゲートウェイで、GPT、Grok、Gemini、DeepSeek を含む 480 以上の AI モデルを、1 つのエンドポイントと 1 つの API キーで利用できます。プロバイダーごとに API キーや請求設定を使い分けることなく、コーディングのワークフロー全体でモデルを切り替えられます。料金は明瞭な従量課金制です。Add provider ピッカーで <code>CometAPI</code> を選ぶか <code>ocx provider add cometapi</code> を実行してください。</td>
 </tr>
 </tbody>
 </table>

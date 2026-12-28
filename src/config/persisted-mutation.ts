@@ -2,8 +2,9 @@ import type { OcxConfig } from "../types";
 import { projectPersistedConfigMigrations } from "./persisted-projections";
 import { readConfigFileSnapshot, type ConfigFileSnapshot } from "./diagnostics";
 import { bumpGenerationForCooperatingConfigWrite, withConfigMutationLockSync } from "./mutation-lock";
-import { persistConfigUnlocked } from "./persist-unlocked";
-import { projectConfigRebaseProvenance } from "./rebase-provenance";
+import { assertConfigNotNewer } from "./newer-version";
+import { ConfigWritePublishedError, persistConfigUnlocked, readRawConfigJson } from "./persist-unlocked";
+import { pendingConfigDeletionKeys, projectConfigRebaseProvenance } from "./rebase-provenance";
 
 export type PersistedConfigMutation<T> = {
   changed: boolean;
@@ -13,6 +14,19 @@ export type PersistedConfigMutation<T> = {
 export type PersistedConfigMutationOutcome<T> =
   | { status: "committed" | "unchanged"; value: T }
   | { status: "unavailable"; reason: "missing" | "invalid" | "conflict" };
+
+/**
+ * Throw the refusal the user has to read when a later build wrote the file. Also for a request that
+ * changes something outside the file first, such as a remote host, and could not save the result.
+ */
+export function assertPersistedConfigNotNewer(): void {
+  assertConfigNotNewer(readRawConfigJson());
+}
+
+/** The same for a scoped write that found no usable file. Every other reason stays with the caller. */
+export function throwNewerVersionRefusal(outcome: PersistedConfigMutationOutcome<unknown>): void {
+  if (outcome.status === "unavailable" && outcome.reason === "invalid") assertPersistedConfigNotNewer();
+}
 
 const CONFIG_MUTATION_MAX_REBASE_ATTEMPTS = 3;
 let persistedConfigMutationBeforeCommitForTests: (() => void) | null = null;
@@ -50,7 +64,9 @@ export function mutatePersistedConfig<T>(
   if (observed.diagnostics.source !== "file" || observed.raw === undefined) {
     return { status: "unavailable", reason: unavailableConfigMutationReason(observed) };
   }
-  return withConfigMutationLockSync(() => {
+  let published = false;
+  try {
+    return withConfigMutationLockSync(() => {
     let base = readConfigFileSnapshot();
     for (let attempt = 0; attempt < CONFIG_MUTATION_MAX_REBASE_ATTEMPTS; attempt += 1) {
       if (base.diagnostics.source !== "file" || base.raw === undefined) {
@@ -93,9 +109,18 @@ export function mutatePersistedConfig<T>(
         commitBase.diagnostics.config,
         projectConfigRebaseProvenance(confirmedConfig),
       );
-      if (persistConfigUnlocked(projected)) bumpGenerationForCooperatingConfigWrite();
+      const changed = persistConfigUnlocked(projected, {
+        deleted: pendingConfigDeletionKeys(confirmedConfig),
+        replaceEngine: confirmedConfig.engine !== commitBase.diagnostics.config.engine,
+      });
+      published = true;
+      if (changed) bumpGenerationForCooperatingConfigWrite();
       return { status: "committed", value: confirmed.value };
     }
     return { status: "unavailable", reason: "conflict" };
-  });
+    });
+  } catch (error) {
+    if (published) throw new ConfigWritePublishedError(error);
+    throw error;
+  }
 }

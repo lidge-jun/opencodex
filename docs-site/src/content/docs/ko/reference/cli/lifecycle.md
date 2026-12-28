@@ -141,6 +141,10 @@ dedicated-provider history도 포함됩니다. 상태를 백업하고 이 전체
 설정 디렉터리 안에서 상위 디렉터리가 링크(심볼릭 링크 또는 정션)인 기록된 항목은 그대로 두고 남은 경로로 표시하며,
 실행은 부분 제거로 끝납니다. 그 링크를 실제 디렉터리로 바꾸거나 제거한 뒤 `ocx uninstall`을 다시 실행하면 마무리됩니다.
 
+클라이언트 설정 변경이 중단되었고 처리할 수 없으면(예: 클라이언트 디렉터리가 없거나 더 새로운 opencodex 버전이 변경한 경우)
+제거 명령은 설정 디렉터리를 남겨 두고 클라이언트와 이유를 알려 줍니다. 상황별로 안전하게 마무리하는 방법은
+[중단된 변경](/ko/guides/integrations/#interrupted-changes)을 참조하십시오.
+
 ## 상태 및 헬스
 
 ### `ocx status [--json]`
@@ -574,10 +578,14 @@ ocx update
 
 ## Remote Hub 클라이언트 라이프사이클
 
-`ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync`, `ocx connect rotate --pairing-code-stdin`을 사용합니다. `ocx disconnect`는 오프라인에서도 로컬 상태를 복원하지만 허브 키는 폐기하지 않습니다. 연결 중에는 `ocx connect revoke --admin-token-stdin`으로 저장된 `apiKeyId`를 폐기할 수 있고, 연결을 끊은 뒤에는 허브의 **연결 → API 키**를 사용해야 합니다. 비밀값은 stdin으로만 전달하고 argv에 넣지 마세요.
+`ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync`, `ocx connect rotate --pairing-code-stdin`을 사용합니다. `ocx disconnect`는 오프라인에서도 로컬 상태를 복원하지만 허브 키는 폐기하지 않습니다. 연결 중에는 `ocx connect revoke --admin-token-stdin`으로 저장된 `apiKeyId`를 폐기할 수 있고, 연결을 끊은 뒤에는 허브의 **라우트 → API 키**를 사용해야 합니다. 비밀값은 stdin으로만 전달하고 argv에 넣지 마세요.
 
 ## Setup port validation
 
 `ocx init`의 포트는 1–65535 범위의 십진 정수입니다. Enter만 누르면 10100을 사용합니다. `0`, `10100oops`, `1.5` 같은 잘못된 값은 임의로 바꾸거나 자르지 않고, 오류를 알린 뒤 포트를 다시 묻습니다.
 
 Linux의 `ocx service install`은 linger가 이미 켜졌는지 확인하고, 비활성 상태일 때만 활성화 안내를 제공합니다. 확인할 수 없으면 불확실성을 표시합니다. macOS의 유효하고 활성화된 Desktop 로그인 등록은 현재 세션에 로드되지 않아도 다음 로그인용으로 인정합니다. `ocx service status`와 `ocx status`가 이를 구분하며, 잘못된 plist·비활성 등록·불명확한 검사 결과는 보호 근거로 사용하지 않습니다.
+
+## Claude Code 명령 심 (Linux 및 macOS)
+
+이전 버전의 심을 설치했다면 프로세스 ID와 터미널을 Claude에 직접 넘기는 새 방식을 사용하려면 `ocx claude-shim uninstall`을 실행한 다음 `ocx claude-shim install`을 실행하세요. [심 사용 안내(영어)](/reference/cli/lifecycle/#claude-code-command-shim-linux-and-macos)를 참고하세요.

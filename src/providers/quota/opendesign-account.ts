@@ -19,9 +19,10 @@
  * - Any other failure (5xx, transport, malformed payload) is "no evidence" → null, which
  *   preserves the last-good row for the cache's retention window.
  *
- * The endpoints are reverse-engineered from the Vela CLI's traffic and the daemon's
- * implementation — not an officially documented public API — so every report carries
- * `reverseEngineered: true`.
+ * The endpoints are defined in Open Design's public daemon source (nexu-io/open-design,
+ * Apache-2.0, commit 84b2d94: apps/daemon/src/integrations/vela-billing.ts and vela-wallet.ts)
+ * and the npm-published @powerformer/vela-cli. They have no separately published API
+ * reference, so every report carries `reverseEngineered: true`.
  *
  * `resetMode` is `anchored_recurring`: `resetsAt` is a fixed schedule anchor, never
  * now-plus-duration. The probe passes it through untouched and never synthesizes a reset

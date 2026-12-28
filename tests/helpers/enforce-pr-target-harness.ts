@@ -59,7 +59,12 @@ export type PullRequestState = {
   body?: string;
   draft?: boolean;
   base?: { ref: string };
-  head?: { sha: string };
+  head?: {
+    sha?: string;
+    ref?: string;
+    label?: string;
+    repo?: { id?: number; name?: string; owner?: { login: string } };
+  };
   updated_at?: string;
   user?: { login: string };
   /** `pulls.get` changed_files; omit to default to listed file count in harness. */
@@ -159,6 +164,7 @@ export type RunOptions = {
   comments?: Comment[];
   /** Issue events used to resolve durable label-application provenance. */
   issueEvents?: IssueEvent[];
+  workflowRuns?: Array<Record<string, unknown>>;
   /** Page-specific issue-event fixtures for pagination tests. */
   issueEventPages?: IssueEvent[][];
   /** Resolved PR number passed from the read-only resolver job. */
@@ -328,7 +334,7 @@ const DEFAULT_PR = {
     ref: "feature",
     sha: "3f1c0de0a6a4d0a3f9a1b2c3d4e5f60718293a4b",
     label: "contributor:feature",
-    repo: { name: "opencodex", owner: { login: "contributor" } },
+    repo: { id: 1001, name: "opencodex", owner: { login: "contributor" } },
   },
   user: { login: "contributor", id: 67890, type: "User" },
   labels: [] as unknown[],
@@ -863,6 +869,11 @@ export async function runEnforcePrTarget(
       deleteComment: (args: unknown) => respond("issues.deleteComment", args, {}),
       addLabels: (args: unknown) => respond("issues.addLabels", args, {}),
       removeLabel: (args: unknown) => respond("issues.removeLabel", args, {}),
+    },
+    actions: {
+      listWorkflowRuns: (args: unknown) => respond("actions.listWorkflowRuns", args, {
+        workflow_runs: options.workflowRuns ?? [],
+      }),
     },
     checks: {
       listForRef: (args: unknown) => {

@@ -27,7 +27,7 @@ import {
   HISTORY_PAGINATED_OPENAI_PROVIDER_LOCKED,
   HISTORY_RELABEL_STANDS_DOWN,
 } from "../history-provider";
-import { compareCodexVersions, loadPersistedCodexRuntime, peekCodexRuntimeProcessCache } from "../runtime";
+import { compareCodexVersions } from "../runtime";
 import { applyEol, setRootOpenaiBaseUrlForTarget, stripInjectedOpenaiBaseUrl } from "./config-toml";
 import type { CodexRoutingTarget } from "./routing-target";
 
@@ -64,20 +64,7 @@ function admissionTokenRefusal(): string {
     + "or set syncResumeHistory to false to accept that those conversations resume against Codex's own OpenAI endpoint.";
 }
 
-/**
- * The resolved Codex version without running anything: the process memo when it is fresh, else
- * the persisted selection (`selectedVersion`; the record's `version` field is its schema number).
- * Null when neither knows, which keeps the pre-0.166 behavior.
- */
-export function passiveCodexVersion(): string | null {
-  try {
-    const peek = peekCodexRuntimeProcessCache();
-    if (peek.kind === "available" && peek.value.runtime.version) return peek.value.runtime.version;
-    return loadPersistedCodexRuntime()?.selectedVersion ?? null;
-  } catch {
-    return null;
-  }
-}
+export const HISTORY_VERSION_UNVERIFIED = "history_paginated_openai_version_unverified";
 
 /** The first Codex that refuses to resume a thread under another provider (codex-cli 0.166.0-alpha). */
 export const CODEX_PROVIDER_LOCKED_SINCE = "0.166.0-alpha.0";
@@ -112,7 +99,7 @@ export function applyPaginatedOpenaiCompat(
   target: CodexRoutingTarget,
   content: string,
   eol: "\r\n" | "\n",
-  /** The resolved Codex version when known; null or absent keeps the pre-0.166 retention. */
+  /** Only a confirmed pre-0.166 CLI can use the retained override. */
   codexVersion?: string | null,
 ): PaginatedOpenaiCompatDecision {
   if (refusal !== HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE) {
@@ -130,6 +117,15 @@ export function applyPaginatedOpenaiCompat(
   }
   if (target.requiresAdmissionToken === true) {
     return { refusal, content, retainedRootOverride: false, message: admissionTokenRefusal() };
+  }
+  if (!codexVersion) {
+    return {
+      refusal: HISTORY_VERSION_UNVERIFIED,
+      content,
+      retainedRootOverride: false,
+      message: "Cannot verify the Codex CLI version needed to resume existing conversations. "
+        + "Check the selected CLI and retry. Configuration and history were preserved.",
+    };
   }
   const written = setRootOpenaiBaseUrlForTarget(stripInjectedOpenaiBaseUrl(applyEol(content, "\n")), target);
   // The relabel still stands down either way: the row stays tagged openai and paginated, and

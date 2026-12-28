@@ -9,8 +9,17 @@ import { wide, WindowsChildNative } from "./windows-cli-child-native";
 // pre-opened private receipt. Failure/early death leaves armed evidence fenced.
 // It starts after assignment, while the primary is still suspended: zero Job
 // members can then mean only that every assigned process has terminated.
-const SCRIPT = String.raw`
+// The module of Add-Type is loaded by its path: finding it by name analyzes every module on the
+// computer when the analysis cache is empty, as it is here, and that took over 20 seconds. $PSHOME
+// is the folder of the running PowerShell. Without the file, or if it does not load, the name is used.
+// Exit code 5 in place of 4 says that the module did not load by its path before the observer failed.
+export const WINDOWS_CLI_RECOVERY_OBSERVER_SCRIPT = String.raw`
 $ErrorActionPreference='Stop'
+$failure=4
+try {
+  $utility=$PSHOME+'\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1'
+  if ([System.IO.File]::Exists($utility)) { Import-Module -Name $utility }
+} catch { $failure=5 }
 try {
   Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.Threading;
@@ -36,7 +45,7 @@ public static class OcxCliRecovery {
 '@
   if (![OcxCliRecovery]::Record([IntPtr]::new([long]@JOB@),[IntPtr]::new([long]@FILE@),[Convert]::FromBase64String('@BODY@'))) { exit 3 }
   exit 0
-} catch { exit 4 }
+} catch { exit $failure }
 `;
 
 /** No installer start/resume until the scoped receipt observer was created. */
@@ -59,7 +68,7 @@ export function startWindowsCliRecoveryGuardian(native: WindowsChildNative, job:
       if (!k.InitializeProcThreadAttributeList!(ptr(attributes), 1, 0, ptr(size))) throw new Error("recovery_attributes");
       initialized = true;
       if (!k.UpdateProcThreadAttribute!(ptr(attributes), 0, 0x20002n, ptr(handles), 16n, null, null)) throw new Error("recovery_handle_list");
-      const script = SCRIPT.replace('@JOB@', queryJob.toString()).replace('@FILE@', file.toString())
+      const script = WINDOWS_CLI_RECOVERY_OBSERVER_SCRIPT.replace('@JOB@', queryJob.toString()).replace('@FILE@', file.toString())
         .replace('@BODY@', Buffer.from(proof.terminal).toString('base64'));
       const executable = resolveTrustedWindowsPowerShellExe();
       const args = [executable, '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',

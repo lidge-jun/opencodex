@@ -9,7 +9,7 @@ const SHA = 'a'.repeat(40);
 test('full dispatch fixes path scopes and identifies its lane and SHA', () => {
   const ci = fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8');
   assert.match(ci, /run-name:.*ocx-ci-v1.*github\.sha/);
-  for (const scope of ['gui', 'packaging', 'docs', 'structure', 'ci', 'desktop', 'native', 'setup_action', 'remote_helper']) {
+  for (const scope of ['gui', 'packaging', 'docs', 'ci', 'desktop', 'native', 'setup_action', 'remote_helper']) {
     assert.match(ci, new RegExp(`workflow_dispatch[^\\n]*lane[^\\n]*all[^\\n]*steps\\.filter\\.outputs\\.${scope}`));
   }
 });
@@ -83,7 +83,7 @@ test('pagination reads all pages and refuses truncated or changing totals', asyn
 });
 
 test('selector authenticates policy and chooses the descendant, independent of run order', async () => {
-  const { createEvidence, CI_JOBS } = require('./release-evidence.cjs');
+  const { createEvidence, CI_JOBS, ciShapeOf } = require('./release-evidence.cjs');
   const older = 'b'.repeat(40), newer = 'c'.repeat(40), tree = 'd'.repeat(40), blob = 'e'.repeat(40);
   const mkRun = (id, head) => ({id, workflow_id:42, repository:{id:1273824907}, head_repository:{id:1273824907}, event:'workflow_dispatch', head_branch:'dev', status:'completed', conclusion:'success', run_attempt:2, head_sha:head, display_title:`ocx-ci-v1 lane=all sha=${head}`});
   const jobs = CI_JOBS.map(name => ({name, status:'completed', conclusion:'success'}));
@@ -100,8 +100,8 @@ test('selector authenticates policy and chooses the descendant, independent of r
     if (/^\/actions\/runs\/[12]\/attempts\/2\/jobs\?/.test(url)) return {total_count:jobs.length,jobs};
     throw new Error(`unexpected API request ${url}`);
   };
-  // The run reports the current job set, so the approved entry records its Windows leg count.
-  const approved = [{kind:'ci',version:1,windowsShards:CI_JOBS.filter(name => name.startsWith('windows ')).length,files:{'.github/workflows/ci.yml':blob}}];
+  // The run reports the current job set, so the approved entry records the current shape.
+  const approved = [{kind:'ci',version:1,...ciShapeOf(require('./release-evidence-policy.json').filter(p => p.kind === 'ci').at(-1)),files:{'.github/workflows/ci.yml':blob}}];
   assert.deepEqual(await createEvidence(api, approved).select('ci'), {sourceSha:newer,ciRunId:1});
   assert.deepEqual(await createEvidence(api, approved).select('ci', older), {sourceSha:older,ciRunId:2});
   const historical = {kind:'ci',version:1,files:{'.github/workflows/absent.yml':blob,'.github/workflows/ci.yml':blob}};
@@ -145,10 +145,11 @@ test('service evidence uses workflow revision policy and a complete current atte
 test('production policy pins the current workflows and job-selection helpers', () => {
   const { execFileSync } = require('node:child_process');
   const policies = require('./release-evidence-policy.json');
+  assert.equal(require('./release-evidence.cjs').checkPolicyFiles(policies, root), true);
   for (const kind of ['ci', 'service']) {
     const policy = policies.filter(p => p.kind === kind && p.version === 1).at(-1);
     assert.ok(policy);
-    const required = kind === 'ci' ? ['.github/workflows/ci.yml', '.github/actions/setup-project-bun/action.yml', 'scripts/ci/run-bun-test-batches.sh', 'scripts/ci/select-test-lane.sh', 'scripts/ci/windows-sensitive-diff.sh', 'scripts/test.ts', 'scripts/keyring-smoke.ts', 'desktop/scripts/verify-macos-runtime.sh', 'desktop/scripts/verify-linux-sidecar.sh', 'desktop/scripts/linux-packaged-e2e.ts'] : ['.github/workflows/service-lifecycle.yml', '.github/actions/setup-project-bun/action.yml'];
+    const required = kind === 'ci' ? ['.github/workflows/ci.yml', '.github/actions/setup-project-bun/action.yml', 'scripts/ci/run-bun-test-batches.sh', 'scripts/ci/select-test-lane.sh', 'scripts/ci/windows-sensitive-diff.sh', 'scripts/test.ts', 'scripts/keyring-smoke.ts', 'desktop/scripts/verify-macos-runtime.sh', 'desktop/scripts/verify-linux-sidecar.sh', 'desktop/scripts/linux-packaged-e2e.ts', 'scripts/ci/netns-parity-e2e.ts', 'tests/helpers/netns.ts'] : ['.github/workflows/service-lifecycle.yml', '.github/actions/setup-project-bun/action.yml'];
     for (const name of required) assert.ok(policy.files[name], name);
     for (const [name, digest] of Object.entries(policy.files)) {
       assert.equal(execFileSync('git', ['hash-object', '--no-filters', name], {cwd:root,encoding:'utf8'}).trim(), digest, name);
@@ -246,9 +247,9 @@ test('default production policy accepts its exact blobs and rejects a changed he
   await assert.rejects(createEvidence(api).select('ci', SHA), /no qualifying/);
 });
 
-function boundedFixture({ runs, order, race = false, raceState = false, devMoves = false, divergent = [], history = ['1','2','3'].map(x => x.repeat(40)), windowsShards = 14, policyShards = windowsShards }) {
+function boundedFixture({ runs, order, race = false, raceState = false, devMoves = false, divergent = [], history = ['1','2','3'].map(x => x.repeat(40)), runShape = {windowsShards:14}, policyShape = runShape, changeJobs = jobs => jobs }) {
   const { ciJobs } = require('./release-evidence.cjs');
-  const runJobs = ciJobs(windowsShards);
+  const runJobs = changeJobs(ciJobs(runShape).map(name => ({name,status:'completed',conclusion:'success'})));
   const tree = 'd'.repeat(40), blob = 'e'.repeat(40), calls = [];
   let exactReads = 0;
   const readsByHead = new Map();
@@ -281,42 +282,204 @@ function boundedFixture({ runs, order, race = false, raceState = false, devMoves
     }
     if (url.startsWith('/git/commits/')) return {tree:{sha:tree}};
     if (url === `/git/trees/${tree}`) return {truncated:false,tree:[{path:'.github',type:'tree',sha:tree},{path:'workflows',type:'tree',sha:tree},{path:'ci.yml',type:'blob',mode:'100644',sha:blob}]};
-    if (/^\/actions\/runs\/\d+\/attempts\/1\/jobs\?/.test(url)) return {total_count:runJobs.length,jobs:runJobs.map(name => ({name,status:'completed',conclusion:'success'}))};
+    if (/^\/actions\/runs\/\d+\/attempts\/1\/jobs\?/.test(url)) return {total_count:runJobs.length,jobs:runJobs};
     throw new Error(`unexpected API request ${url}`);
   };
   const makeRun = (id, source, conclusion='success') => ({id,workflow_id:42,repository:{id:1273824907},head_repository:{id:1273824907},event:'workflow_dispatch',head_branch:'dev',status:'completed',conclusion,run_attempt:1,head_sha:source,display_title:`ocx-ci-v1 lane=all sha=${source}`});
-  // policyShards 'legacy' models an entry written before windowsShards was recorded.
-  const policy = policyShards === 'legacy' ? {kind:'ci',version:1,files:{'.github/workflows/ci.yml':blob}} : {kind:'ci',version:1,windowsShards:policyShards,files:{'.github/workflows/ci.yml':blob}};
-  return {api,calls,history,makeRun,policies:[policy]};
+  // An empty policyShape models an entry written before the shape was recorded.
+  return {api,calls,history,makeRun,policies:[{kind:'ci',version:1,...policyShape,files:{'.github/workflows/ci.yml':blob}}]};
 }
 
-test('a run is held to the Windows leg count of the policy entry its revision matched', async () => {
-  const {createEvidence, CI_JOBS, windowsShardsOf} = require('./release-evidence.cjs');
+// Written out, so that a change to the lists in release-evidence.cjs cannot change what is expected.
+const LEGACY_SCALAR_JOBS = [
+  'changes', 'select windows runner', 'storage policy', 'api usage', 'gates', 'keyring ubuntu', 'keyring windows', 'keyring macos',
+  'docker smoke', 'docs site build', 'structure gate', 'macos widget + bundle', 'desktop shell',
+  'setup action ubuntu-latest', 'remote helper ubuntu-latest', 'npm-global ubuntu-latest',
+  'setup action windows-latest', 'remote helper windows-latest', 'npm-global windows-latest',
+  'setup action macos-latest', 'remote helper macos-latest', 'npm-global macos-latest', 'ci',
+];
+const LEGACY_SUITE_JOBS = ['test 1/5', 'test 2/5', 'test 3/5', 'test 4/5', 'test 5/5', 'macos 1/4', 'macos 2/4', 'macos 3/4', 'macos 4/4'];
+const legacyJobs = windows => [...LEGACY_SCALAR_JOBS, ...LEGACY_SUITE_JOBS, ...Array.from({length:windows}, (_,i) => `windows ${i+1}/${windows}`)].sort();
+const selectOne = async (options) => {
+  const { createEvidence } = require('./release-evidence.cjs');
   const seed = boundedFixture({runs:[]}), source = seed.history[0];
-  // A historical eleven-shard revision matches an entry with no windowsShards and stays usable.
-  const legacy = boundedFixture({runs:[seed.makeRun(5,source)], windowsShards:11, policyShards:'legacy'});
-  assert.deepEqual(await createEvidence(legacy.api,legacy.policies).select('ci',source), {sourceSha:source,ciRunId:5});
-  // A revision on the fourteen-shard policy cannot pass with the eleven legs of the old workflow.
-  const short = boundedFixture({runs:[seed.makeRun(6,source)], windowsShards:11, policyShards:14});
-  await assert.rejects(createEvidence(short.api,short.policies).select('ci',source), /no qualifying/);
-  // Nor does a legacy entry accept a fourteen-leg run missing nothing but the old names.
-  const mismatched = boundedFixture({runs:[seed.makeRun(7,source)], windowsShards:14, policyShards:'legacy'});
-  await assert.rejects(createEvidence(mismatched.api,mismatched.policies).select('ci',source), /no qualifying/);
-  // Eight legs belong to the entry of the smaller Windows set, and to no other.
-  const eight = boundedFixture({runs:[seed.makeRun(9,source)], windowsShards:8});
-  assert.deepEqual(await createEvidence(eight.api,eight.policies).select('ci',source), {sourceSha:source,ciRunId:9});
-  for (const [windowsShards, policyShards] of [[8, 14], [14, 8]]) {
-    const crossed = boundedFixture({runs:[seed.makeRun(10,source)], windowsShards, policyShards});
-    await assert.rejects(createEvidence(crossed.api,crossed.policies).select('ci',source), /no qualifying/);
-  }
-  // An unreadable count fails closed instead of skipping the run.
-  const invalid = boundedFixture({runs:[seed.makeRun(8,source)], policyShards:0});
-  await assert.rejects(createEvidence(invalid.api,invalid.policies).select('ci',source), /invalid ci policy windowsShards/);
-  // The current job set follows the newest approved entry.
+  const fixture = boundedFixture({runs:[seed.makeRun(5,source)], ...options});
+  assert.deepEqual(await createEvidence(fixture.api,fixture.policies).select('ci',source), {sourceSha:source,ciRunId:5});
+};
+const FULL_SHAPE = {linuxShards:4, macosShards:3, windowsShards:6, jobSet:2};
+
+test('the approved history is unchanged and keeps its legacy job shape', () => {
+  const { createHash } = require('node:crypto');
+  const { ciJobs } = require('./release-evidence.cjs');
   const policies = require('./release-evidence-policy.json');
-  const current = windowsShardsOf(policies.filter(p => p.kind === 'ci').at(-1));
-  assert.equal(current, 8);
-  assert.equal(CI_JOBS.filter(name => /^windows \d+\/\d+$/.test(name)).length, current);
+  // The 52 entries approved before the file had one line per entry. Published revisions depend on them.
+  const history = policies.slice(0, 52);
+  assert.equal(createHash('sha256').update(JSON.stringify(history)).digest('hex'), 'f9934771e43729a3455f70bd3b062eaae181c3f2fa167742db6f5a1b37b2d360');
+  const counts = {};
+  for (const policy of history.filter(p => p.kind === 'ci')) {
+    for (const field of ['linuxShards', 'macosShards', 'jobSet']) assert.equal(Object.hasOwn(policy, field), false);
+    const windows = policy.windowsShards ?? 11;
+    counts[windows] = (counts[windows] ?? 0) + 1;
+    assert.deepEqual([...ciJobs(policy)].sort(), legacyJobs(windows));
+  }
+  assert.deepEqual(counts, {8:9, 11:10, 14:30});
+});
+
+test('a missing shape field means its legacy value and never the newest one', async () => {
+  const { ciShapeOf, ciJobs } = require('./release-evidence.cjs');
+  assert.deepEqual(ciShapeOf({}), {linuxShards:5, macosShards:4, windowsShards:11, jobSet:1});
+  for (const [field, value] of Object.entries(FULL_SHAPE)) {
+    assert.deepEqual(ciShapeOf({[field]:value}), {linuxShards:5, macosShards:4, windowsShards:11, jobSet:1, [field]:value});
+  }
+  assert.deepEqual([...ciJobs(FULL_SHAPE)].sort(), [...LEGACY_SCALAR_JOBS, 'static',
+    'test 1/4', 'test 2/4', 'test 3/4', 'test 4/4', 'macos 1/3', 'macos 2/3', 'macos 3/3',
+    'windows 1/6', 'windows 2/6', 'windows 3/6', 'windows 4/6', 'windows 5/6', 'windows 6/6'].sort());
+  // A bare count was the argument once. Read as a shape it would silently mean the legacy one.
+  for (const value of [14, null, undefined, [], 'ci']) assert.throws(() => ciJobs(value), /invalid ci policy/);
+  await selectOne({runShape:{}, policyShape:{}});
+  await selectOne({runShape:{linuxShards:5, macosShards:4, windowsShards:11, jobSet:1}, policyShape:{}});
+});
+
+test('a run is held to every shape field of the policy entry its revision matched', async () => {
+  for (const shape of [FULL_SHAPE, {windowsShards:8}, {windowsShards:14}, {linuxShards:8, macosShards:1, windowsShards:1, jobSet:1}]) await selectOne({runShape:shape});
+  // One differing field is enough, whether the run has more jobs than the entry or fewer.
+  for (const [field, others] of Object.entries({linuxShards:[3,5], macosShards:[2,4], windowsShards:[5,8,11,14], jobSet:[1]})) {
+    for (const value of others) {
+      const other = {...FULL_SHAPE, [field]:value};
+      for (const [runShape, policyShape] of [[FULL_SHAPE, other], [other, FULL_SHAPE]]) {
+        // An additional job that is not a shard is not evidence for or against a set without it.
+        if (field === 'jobSet' && policyShape.jobSet === 1) await selectOne({runShape, policyShape});
+        else await assert.rejects(selectOne({runShape, policyShape}), /no qualifying/, `${field} ${runShape[field]} against ${policyShape[field]}`);
+      }
+    }
+  }
+  await assert.rejects(selectOne({runShape:FULL_SHAPE, policyShape:{}}), /no qualifying/);
+  await assert.rejects(selectOne({runShape:{}, policyShape:FULL_SHAPE}), /no qualifying/);
+});
+
+test('job set 3 folds four jobs into others and is no substitute for the sets that name them', async () => {
+  const { ciJobs } = require('./release-evidence.cjs');
+  const folded = ['api usage', 'select windows runner', 'storage policy', 'structure gate'];
+  const [second, third] = [2, 3].map(jobSet => ({linuxShards:2, macosShards:4, windowsShards:8, jobSet}));
+  assert.deepEqual(ciJobs(second).filter(name => !ciJobs(third).includes(name)).sort(), folded);
+  assert.deepEqual(ciJobs(third).filter(name => !ciJobs(second).includes(name)), []);
+  await selectOne({runShape:third});
+  await assert.rejects(selectOne({runShape:third, policyShape:second}), /no qualifying/);
+  for (const name of ['static', 'gates', 'changes', 'test 2/2']) {
+    await assert.rejects(selectOne({runShape:third, changeJobs:jobs => jobs.filter(job => job.name !== name)}), /no qualifying/, name);
+  }
+  // Set 4 only adds the namespace suites. A run without that job cannot answer for it.
+  const fourth = {...third, jobSet:4};
+  assert.deepEqual(ciJobs(fourth).filter(name => !ciJobs(third).includes(name)), ['netns parity']);
+  assert.deepEqual(ciJobs(third).filter(name => !ciJobs(fourth).includes(name)), []);
+  await selectOne({runShape:fourth});
+  await assert.rejects(selectOne({runShape:third, policyShape:fourth}), /no qualifying/);
+});
+
+test('an incomplete or forged job list does not qualify under an explicit shape', async () => {
+  const { ciJobs } = require('./release-evidence.cjs');
+  for (const name of ciJobs(FULL_SHAPE)) {
+    await assert.rejects(selectOne({runShape:FULL_SHAPE, changeJobs:jobs => jobs.filter(job => job.name !== name)}), /no qualifying/, name);
+  }
+  const change = (name, fields) => jobs => jobs.map(job => job.name === name ? {...job, ...fields} : job);
+  for (const name of ['static', 'test 4/4', 'macos 3/3', 'windows 6/6', 'ci']) {
+    for (const conclusion of ['failure', 'skipped', 'cancelled', 'neutral', null]) {
+      await assert.rejects(selectOne({runShape:FULL_SHAPE, changeJobs:change(name, {conclusion})}), /no qualifying/, `${name} ${conclusion}`);
+    }
+    await assert.rejects(selectOne({runShape:FULL_SHAPE, changeJobs:change(name, {status:'in_progress'})}), /no qualifying/, name);
+    await assert.rejects(selectOne({runShape:FULL_SHAPE, changeJobs:jobs => [...jobs, jobs.find(job => job.name === name)]}), /no qualifying/, name);
+  }
+  const add = (name, conclusion = 'success') => jobs => [...jobs, {name,status:'completed',conclusion}];
+  for (const name of ['test 5/4', 'test 1/5', 'macos 1/4', 'windows 1/8', 'windows 7/6']) {
+    await assert.rejects(selectOne({runShape:FULL_SHAPE, changeJobs:add(name)}), /no qualifying/, name);
+  }
+  // Jobs of other lanes appear in a full run without being evidence.
+  await selectOne({runShape:FULL_SHAPE, changeJobs:add('macos control')});
+  await selectOne({runShape:FULL_SHAPE, changeJobs:add('test changed', 'skipped')});
+});
+
+test('an invalid shape stops the lookup with the name of its field', async () => {
+  for (const field of Object.keys(FULL_SHAPE)) {
+    for (const value of [null, '4', 4.5, 0, -1, 65, true, [4], {}, NaN]) {
+      await assert.rejects(selectOne({runShape:FULL_SHAPE, policyShape:{...FULL_SHAPE, [field]:value}}), new RegExp(`invalid ci policy ${field}`), `${field} ${value}`);
+    }
+  }
+  for (const jobSet of [99, 'constructor', '1']) await assert.rejects(selectOne({runShape:FULL_SHAPE, policyShape:{...FULL_SHAPE, jobSet}}), /invalid ci policy jobSet/);
+});
+
+test('the policy file has one line per entry and valid entries only', () => {
+  const { checkPolicyText, checkPolicyEntries, serializePolicies, ciJobs, CI_JOBS } = require('./release-evidence.cjs');
+  const text = fs.readFileSync(path.join(__dirname, 'release-evidence-policy.json'), 'utf8');
+  const policies = JSON.parse(text);
+  assert.equal(checkPolicyText(text), true);
+  assert.equal(text.split('\n').length, policies.length + 3);
+  assert.deepEqual(CI_JOBS, ciJobs(policies.filter(p => p.kind === 'ci').at(-1)));
+  assert.throws(() => checkPolicyText(JSON.stringify(policies, null, 2) + '\n'), /one-line-per-entry/);
+  assert.throws(() => checkPolicyText(text.trimEnd()), /one-line-per-entry/);
+  const last = text.lastIndexOf('{"kind"');
+  assert.throws(() => checkPolicyText(text.slice(0, last) + '{"kind":"service",' + text.slice(last + 1)), /one-line-per-entry/);
+
+  const workflow = '.github/workflows/ci.yml', digest = 'a'.repeat(40);
+  const entry = (fields, files = {}) => ({kind:'ci', version:1, ...fields, files:{[workflow]:digest, ...files}});
+  const full = entry(FULL_SHAPE), other = {...FULL_SHAPE, linuxShards:3};
+  const check = (...entries) => checkPolicyText(serializePolicies(entries));
+  assert.equal(check(entry({}), entry({}), entry({...FULL_SHAPE}, {[workflow]:'b'.repeat(40)})), true);
+  for (const [reason, entries] of [
+    [/expected a list/, null], [/expected an object/, [null]], [/unknown kind/, [{...full, kind:'other'}]], [/unknown kind/, [{...full, kind:'constructor'}]], [/unknown kind or version/, [{...full, version:2}]],
+    [/unknown field linuxShard/, [{...full, linuxShard:4}]], [/unknown field jobSet/, [{kind:'service', version:1, jobSet:1, files:{'.github/workflows/service-lifecycle.yml':digest}}]],
+    [/workflow is not pinned/, [{...full, files:{'scripts/test.ts':digest}}]], [/workflow is not pinned/, [{...full, files:undefined}]],
+    [/invalid path/, [entry(FULL_SHAPE, {'../outside':digest})]], [/invalid path/, [entry(FULL_SHAPE, {'/etc/hosts':digest})]], [/invalid path/, [entry(FULL_SHAPE, {'scripts\\test.ts':digest})]],
+    [/invalid blob ID/, [entry(FULL_SHAPE, {'scripts/test.ts':'main'})]], [/invalid blob ID/, [entry(FULL_SHAPE, {'scripts/test.ts':[digest]})]],
+    [/invalid ci policy jobSet/, [entry({...FULL_SHAPE, jobSet:9})]],
+    [/whole job shape/, [entry({linuxShards:4})]], [/whole job shape/, [full, entry({}, {[workflow]:'b'.repeat(40)})]], [/whole job shape/, [full, entry({windowsShards:8}, {[workflow]:'b'.repeat(40)})]],
+    // The first entry whose pins all match answers for a revision, so these would never be used.
+    [/hides it/, [full, entry(other)]], [/hides it/, [full, entry(other, {'scripts/new.sh':digest})]],
+  ]) assert.throws(() => checkPolicyEntries(entries), reason);
+  // The same shape again is allowed, and so is another shape for another revision.
+  assert.equal(check(full, full, entry(other, {[workflow]:'b'.repeat(40)})), true);
+});
+
+test('the newest entry may drop a pin only with its file', () => {
+  const { checkPolicyFiles, blobId } = require('./release-evidence.cjs');
+  const os = require('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ocx-policy-pins-'));
+  try {
+    for (const name of ['kept', 'dropped']) fs.writeFileSync(path.join(dir, name), name);
+    const kept = {kept:blobId(dir, 'kept')}, both = {...kept, dropped:blobId(dir, 'dropped')};
+    const policies = [{kind:'ci',files:both}, {kind:'service',files:kept}, {kind:'ci',files:kept}];
+    assert.throws(() => checkPolicyFiles(policies, dir), /no longer pins an existing file: dropped/);
+    fs.unlinkSync(path.join(dir, 'dropped'));
+    assert.equal(checkPolicyFiles(policies, dir), true);
+    // The file came back after an entry without it, and nothing pins it again.
+    fs.writeFileSync(path.join(dir, 'dropped'), 'dropped');
+    assert.throws(() => checkPolicyFiles([...policies, {kind:'ci',files:kept}], dir), /no longer pins an existing file: dropped/);
+  } finally { fs.rmSync(dir,{recursive:true,force:true}); }
+});
+
+test('the commands refuse an invalid policy file before any request', () => {
+  const { spawnSync } = require('node:child_process');
+  const { serializePolicies } = require('./release-evidence.cjs');
+  const os = require('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ocx-policy-command-'));
+  try {
+    const script = path.join(dir, 'release-evidence.cjs'), offline = path.join(dir, 'offline.cjs');
+    fs.copyFileSync(path.join(__dirname, 'release-evidence.cjs'), script);
+    fs.writeFileSync(offline, "global.fetch = () => { throw new Error('request sent'); };");
+    const run = (text, ...args) => {
+      fs.writeFileSync(path.join(dir, 'release-evidence-policy.json'), text);
+      const result = spawnSync(process.execPath, ['--require', offline, script, ...args], {encoding:'utf8', env:{...process.env, GH_TOKEN:'fixture', GITHUB_REPOSITORY:'lidge-jun/opencodex'}});
+      assert.equal(result.status, 1);
+      return result.stderr;
+    };
+    const policies = require('./release-evidence-policy.json');
+    const valid = serializePolicies(policies), invalid = serializePolicies([{...policies[0], linuxShard:4}, ...policies.slice(1)]);
+    for (const args of [['resolve'], ['resolve', SHA], ['check', SHA], ['service', SHA]]) {
+      assert.match(run(invalid, ...args), /entry 1: unknown field linuxShard/, args.join(' '));
+      assert.match(run(valid, ...args), /request sent/, args.join(' '));
+    }
+    assert.match(run(invalid, 'policy-check'), /entry 1: unknown field linuxShard/);
+    assert.match(run(JSON.stringify(policies, null, 2), 'policy-check'), /one-line-per-entry/);
+  } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 });
 
 test('exact SHA filters 25000 unrelated runs on the server', async () => {

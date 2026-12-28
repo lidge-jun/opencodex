@@ -74,46 +74,42 @@ async function freePort(): Promise<number> {
   return await findAvailablePort(0, "127.0.0.1");
 }
 
-/** Port 0 on the public listener can otherwise claim the just-released loopback port. */
-async function startLoopbackTestServer(loopbackPort: number) {
-  const publicPort = await findAvailablePort(0, "0.0.0.0", { reservedPort: loopbackPort });
-  expect(publicPort).not.toBe(loopbackPort);
-  return startServer(publicPort);
-}
-
-/** Fresh auxiliary draws one hub start may take; see startHubIngressServer. */
 const AUXILIARY_PORT_DRAWS = 3;
 
 /**
- * Start a hub whose public listener the kernel assigns atomically, and read its port back.
- *
- * These cases used to probe a public port on 127.0.0.1, release it, and later bind it on the
- * config's 0.0.0.0. Anything that took the port in between made startServer throw EADDRINUSE
- * for a listener the case never asserted on (macOS lane=all run 39786507816, shard 3/3). Port 0
- * has no such window, so the public listener no longer has a probe at all.
- *
- * The management and data-loopback listeners cannot do the same: config requires them to name
- * a concrete 1-65535 port before startServer runs, so a draw can still be taken before the
- * server binds it. That outcome is not timing-dependent: startServer reports it as an
- * AuxiliaryListenerBindError naming the listener, with the bind's EADDRINUSE as its cause, and
- * only that verdict earns a fresh draw. Every other failure, including a wrong listener or a
- * non-EADDRINUSE bind error, still fails the case on its first occurrence.
+ * Let the kernel assign the public port at bind time. A separate probe and release used to
+ * race other test workers on the wildcard address (CI runs 39786507816 and 51159305602).
+ * Auxiliary listeners still need concrete ports in the saved config. Redraw those ports
+ * only after a reported bind collision and the previous startup's rollback.
  */
-async function startHubIngressServer(
-  configFor: (managementPort: number, loopbackPort: number) => OcxConfig,
-): Promise<{ server: ReturnType<typeof startServer>; managementPort: number; loopbackPort: number }> {
+async function startWithPublicPortZero<Ports extends { loopbackPort: number }>(configure: () => Promise<Ports>) {
   for (let draw = 1; ; draw += 1) {
-    const managementPort = await freePort();
-    const loopbackPort = await findAvailablePort(0, "127.0.0.1", { reservedPort: managementPort });
-    saveConfig(configFor(managementPort, loopbackPort));
+    const ports = await configure();
     try {
-      return { server: startServer(0), managementPort, loopbackPort };
+      return { ...ports, server: startServer(0) };
     } catch (error) {
       await waitForFailedStartRollback(error);
       const auxiliaryPortTaken = error instanceof AuxiliaryListenerBindError && isAddrInUse(error.cause);
       if (!auxiliaryPortTaken || draw >= AUXILIARY_PORT_DRAWS) throw error;
     }
   }
+}
+
+function startLoopbackTestServer(configFor: (loopbackPort: number) => OcxConfig = baseConfig) {
+  return startWithPublicPortZero(async () => {
+    const loopbackPort = await freePort();
+    saveConfig(configFor(loopbackPort));
+    return { loopbackPort };
+  });
+}
+
+function startHubIngressServer(configFor: (managementPort: number, loopbackPort: number) => OcxConfig) {
+  return startWithPublicPortZero(async () => {
+    const managementPort = await freePort();
+    const loopbackPort = await findAvailablePort(0, "127.0.0.1", { reservedPort: managementPort });
+    saveConfig(configFor(managementPort, loopbackPort));
+    return { managementPort, loopbackPort };
+  });
 }
 
 function firstNonLoopbackIPv4(): string | null {
@@ -309,10 +305,33 @@ describe("unauthenticated loopback listener", () => {
     }
   });
 
+  test("a taken loopback port gets a fresh draw without probing the public address", async () => {
+    const occupied = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("busy") });
+    let draws = 0;
+    setEphemeralPortAllocatorForTests(async hostname => {
+      expect(hostname).toBe("127.0.0.1");
+      if (++draws === 1) return occupied.port!;
+      setEphemeralPortAllocatorForTests(null);
+      return freePort();
+    });
+    try {
+      const { server, loopbackPort } = await startLoopbackTestServer();
+      try {
+        expect(draws).toBe(2);
+        expect(loopbackPort).not.toBe(occupied.port);
+        expect(server.port).not.toBe(loopbackPort);
+        expect((await fetch(`http://127.0.0.1:${loopbackPort}/v1/models`)).status).toBe(200);
+      } finally {
+        await server.stop(true);
+      }
+    } finally {
+      setEphemeralPortAllocatorForTests(null);
+      await occupied.stop(true);
+    }
+  }, SERVER_BUDGET_MS);
+
   test("admits without a credential while the public listener does not", async () => {
-    const loopbackPort = await freePort();
-    saveConfig(baseConfig(loopbackPort));
-    const server = await startLoopbackTestServer(loopbackPort);
+    const { server, loopbackPort } = await startLoopbackTestServer();
     try {
       // Same request, two sockets, two answers. This is the whole feature.
       const viaPublic = await fetch(`http://127.0.0.1:${server.port}/v1/models`);
@@ -333,9 +352,7 @@ describe("unauthenticated loopback listener", () => {
       console.warn("[loopback-listener] no non-loopback IPv4 interface; bind-scope check not run");
       return;
     }
-    const loopbackPort = await freePort();
-    saveConfig(baseConfig(loopbackPort));
-    const server = await startLoopbackTestServer(loopbackPort);
+    const { server, loopbackPort } = await startLoopbackTestServer();
     try {
       const refused = await new Promise<boolean>(resolve => {
         const socket = connect({ host: address, port: loopbackPort });
@@ -358,9 +375,7 @@ describe("unauthenticated loopback listener", () => {
   }, SERVER_BUDGET_MS);
 
   test("serves only the allowlisted routes, using each route's real method", async () => {
-    const loopbackPort = await freePort();
-    saveConfig(baseConfig(loopbackPort));
-    const server = await startLoopbackTestServer(loopbackPort);
+    const { server, loopbackPort } = await startLoopbackTestServer();
     const base = `http://127.0.0.1:${loopbackPort}`;
     try {
       // Each entry uses the METHOD its handler actually accepts. Probing a POST route with GET
@@ -409,9 +424,7 @@ describe("unauthenticated loopback listener", () => {
   });
 
   test("account probe requires management credentials and stays off the inference-only listener", async () => {
-    const loopbackPort = await freePort();
-    saveConfig(baseConfig(loopbackPort));
-    const server = await startLoopbackTestServer(loopbackPort);
+    const { server, loopbackPort } = await startLoopbackTestServer();
     const probe = (port: number, token?: string) => fetch(`http://127.0.0.1:${port}/api/oauth/accounts/probe`, {
       method: "POST",
       headers: { "content-type": "application/json", ...(token ? { "x-opencodex-api-key": token } : {}) },
@@ -434,9 +447,7 @@ describe("unauthenticated loopback listener", () => {
     // reachable with no credential at all: it names the hub's providers and which of them are
     // logged in, and the unauthenticated listener exists for the inference wires a directly
     // spawned `codex app-server` speaks — not for discovery. A hub reads its own config.
-    const loopbackPort = await freePort();
-    saveConfig({ ...baseConfig(loopbackPort), runtimeRole: "hub" } as OcxConfig);
-    const server = await startLoopbackTestServer(loopbackPort);
+    const { server, loopbackPort } = await startLoopbackTestServer(port => ({ ...baseConfig(port), runtimeRole: "hub" } as OcxConfig));
     try {
       const viaLoopback = await fetch(`http://127.0.0.1:${loopbackPort}/v1/hub-state`);
       expect(viaLoopback.status).toBe(404);
@@ -457,9 +468,7 @@ describe("unauthenticated loopback listener", () => {
   });
 
   test("admits POST /v1/alpha/search so native web search reaches the relay (#3192)", async () => {
-    const loopbackPort = await freePort();
-    saveConfig(baseConfig(loopbackPort));
-    const server = await startLoopbackTestServer(loopbackPort);
+    const { server, loopbackPort } = await startLoopbackTestServer();
     const body = '{"query":"x"}';
     const headers = { "content-type": "application/json" };
     try {
@@ -492,9 +501,7 @@ describe("unauthenticated loopback listener", () => {
   });
 
   test("admits the exact standalone Images POST routes so they reach the relay (#3428)", async () => {
-    const loopbackPort = await freePort();
-    saveConfig(baseConfig(loopbackPort));
-    const server = await startLoopbackTestServer(loopbackPort);
+    const { server, loopbackPort } = await startLoopbackTestServer();
     const headers = { "content-type": "application/json" };
     try {
       for (const path of ["/v1/images/generations", "/v1/images/edits"]) {
@@ -532,9 +539,7 @@ describe("unauthenticated loopback listener", () => {
   });
 
   test("admits standalone realtime voice WebSocket upgrades, HTTP stays rejected", async () => {
-    const loopbackPort = await freePort();
-    saveConfig(baseConfig(loopbackPort));
-    const server = await startLoopbackTestServer(loopbackPort);
+    const { server, loopbackPort } = await startLoopbackTestServer();
     const base = `http://127.0.0.1:${loopbackPort}`;
     const upgradeHeaders = {
       connection: "upgrade",
@@ -561,9 +566,7 @@ describe("unauthenticated loopback listener", () => {
   });
 
   test("admits WebRTC voice call-create POSTs and keyed sideband upgrades (openai/codex #35830)", async () => {
-    const loopbackPort = await freePort();
-    saveConfig(baseConfig(loopbackPort));
-    const server = await startLoopbackTestServer(loopbackPort);
+    const { server, loopbackPort } = await startLoopbackTestServer();
     const base = `http://127.0.0.1:${loopbackPort}`;
     const upgradeHeaders = {
       connection: "upgrade",
@@ -609,9 +612,7 @@ describe("unauthenticated loopback listener", () => {
     // stored credential, so withholding it bought no confinement — the same caller may POST the
     // entire conversation to `/v1/messages` on this socket — while costing Claude Code its
     // server-side count.
-    const loopbackPort = await freePort();
-    saveConfig(baseConfig(loopbackPort));
-    const server = await startLoopbackTestServer(loopbackPort);
+    const { server, loopbackPort } = await startLoopbackTestServer();
     const base = `http://127.0.0.1:${loopbackPort}`;
     const publicBase = `http://127.0.0.1:${server.port}`;
     try {
@@ -649,9 +650,7 @@ describe("unauthenticated loopback listener", () => {
   });
 
   test("admits POST /v1/responses and its compact sibling without a credential", async () => {
-    const loopbackPort = await freePort();
-    saveConfig(baseConfig(loopbackPort));
-    const server = await startLoopbackTestServer(loopbackPort);
+    const { server, loopbackPort } = await startLoopbackTestServer();
     const base = `http://127.0.0.1:${loopbackPort}`;
     const publicBase = `http://127.0.0.1:${server.port}`;
     try {
@@ -686,9 +685,7 @@ describe("unauthenticated loopback listener", () => {
   });
 
   test("upgrades a Responses WebSocket on the listener that received it", async () => {
-    const loopbackPort = await freePort();
-    saveConfig({ ...baseConfig(loopbackPort), websockets: true } as unknown as OcxConfig);
-    const server = await startLoopbackTestServer(loopbackPort);
+    const { server, loopbackPort } = await startLoopbackTestServer(port => ({ ...baseConfig(port), websockets: true } as unknown as OcxConfig));
     try {
       // What this proves: the loopback listener completes a Responses WebSocket handshake
       // without a credential, and the public one does not.
@@ -707,9 +704,7 @@ describe("unauthenticated loopback listener", () => {
   });
 
   test("applies the loopback Host and Origin gate, not the public same-origin rule", async () => {
-    const loopbackPort = await freePort();
-    saveConfig(baseConfig(loopbackPort));
-    const server = await startLoopbackTestServer(loopbackPort);
+    const { server, loopbackPort } = await startLoopbackTestServer();
     const url = `http://127.0.0.1:${loopbackPort}/v1/models`;
     try {
       // The kernel refuses remote TCP, but a victim's browser connects locally on an
@@ -730,9 +725,7 @@ describe("unauthenticated loopback listener", () => {
   });
 
   test("stopping the server closes both listeners", async () => {
-    const loopbackPort = await freePort();
-    saveConfig(baseConfig(loopbackPort));
-    const server = await startLoopbackTestServer(loopbackPort);
+    const { server, loopbackPort } = await startLoopbackTestServer();
     const publicPort = server.port;
     await server.stop(true);
 

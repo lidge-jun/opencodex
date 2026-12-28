@@ -1,3 +1,5 @@
+import { providerCapabilityRefusal } from "../provider-capability-refusal";
+import { ProviderCapabilityError } from "../../providers/registry";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
 import type { ResponsesRequestContext } from "./core-options";
 import type { PreparedResponsesRequest } from "./request-prepare";
@@ -21,7 +23,7 @@ import {
 import { shouldResolveOpenAiWebSearchSidecar } from "../../web-search";
 import { shouldResolveOpenAiPassthroughWebSearchBridge } from "../../web-search/passthrough-bridge";
 import {
-  listOpenAiForwardSidecarCandidates,
+  selectOpenAiForwardSidecar,
   captureExplicitOpenAiCallerAuth,
   resolveFirstUsableOpenAiSidecar,
 } from "../../providers/openai-sidecar";
@@ -50,7 +52,8 @@ async function resolveResponsesOpenAiSidecar(
   route: Pick<ComboTargetRoute, "codexAccountId">,
 ): Promise<ResolvedOpenAiForwardSidecar | undefined> {
   try {
-    const candidates = listOpenAiForwardSidecarCandidates(config);
+    const { forwardCandidates: candidates, unsupported } = selectOpenAiForwardSidecar(config);
+    if (unsupported) throw unsupported;
     let sidecarAuth = options.openAiSidecarAuth;
     if (!sidecarAuth && options.allowStoredOpenAiSidecarAuth === true
       && route.codexAccountId === undefined
@@ -172,7 +175,18 @@ export async function prepareResponsesSidecarAuth(
   const routedCompaction = parsed._compactionRequest === true
     && (!supportsNativeResponsesCompactionTrigger(route.provider) || parsed._portableCompaction === true);
   const preserveCompactionPrefix = routedCompaction && transportState.adapter.name === "anthropic";
-  if (routedCompaction) parsed.context.messages = omitEarlierCompactionImages(parsed.context.messages);
+  // Replacing an earlier image with a note rewrites the cached prefix from that message on. Under
+  // anthropicStableImageHistory the first attempt therefore keeps the images the ordinary turn already sent;
+  // a retry after a size refusal and a model that cannot read images still get the notes (#7307).
+  const keepCompactionImages = preserveCompactionPrefix
+    && route.provider.anthropicStableImageHistory === true
+    && options.compactionRecoveryAttempted !== true
+    && !requiresVisionPreprocessing(config, route.provider, route.modelId, route.providerName);
+  if (routedCompaction) {
+    const projected = omitEarlierCompactionImages(parsed.context.messages);
+    if (keepCompactionImages) parsed._compactionImagesKept = projected.some((message, index) => message !== parsed.context.messages[index]);
+    else parsed.context.messages = projected;
+  }
   const needsOpenAiVision = !skipVision
     && shouldResolveOpenAiVisionSidecar(responsesVisionConfig(requestContext), route.provider, route.modelId, parsed, route.providerName,
       visionAdmissionScope(config, options));
@@ -187,7 +201,12 @@ export async function prepareResponsesSidecarAuth(
       : (shouldResolveOpenAiWebSearchSidecar(config, parsed, isPassthrough)
         || shouldResolveOpenAiPassthroughWebSearchBridge(route.provider, parsed, isPassthrough)));
   if (needsOpenAiVision || needsOpenAiSearch) {
-    openAiSidecar = await resolveResponsesOpenAiSidecar(requestContext, route);
+    try {
+      openAiSidecar = await resolveResponsesOpenAiSidecar(requestContext, route);
+    } catch (error) {
+      if (error instanceof ProviderCapabilityError) return providerCapabilityRefusal(error);
+      throw error;
+    }
   }
 
   // Vision sidecar: the routed model can't see images (provider.noVisionModels). Describe each

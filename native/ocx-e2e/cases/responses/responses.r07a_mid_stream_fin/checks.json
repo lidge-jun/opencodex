@@ -1,0 +1,20 @@
+{
+  "turns": [
+    {
+      "tuple": {
+        "type": "response.failed",
+        "responseStatus": "failed",
+        "errorCode": "upstream_reset",
+        "incompleteReason": null
+      },
+      "responseId": "resp_r07a",
+      "done": true,
+      "maxMalformed": 0,
+      "consistentErrors": true,
+      "log": {
+        "terminalSource": "synthetic",
+        "spendSends": 1
+      }
+    }
+  ]
+}

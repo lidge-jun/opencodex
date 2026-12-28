@@ -1,4 +1,9 @@
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
+import { readManagementJsonBody, readManagementJsonBodyOr, rethrowManagementBodyTooLarge, readManagementJsonFields } from "../../server/management/body";
+import { rosterCircuits } from "../../server/management/roster-circuits";
+import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { hasHumanDashboardSession } from "../../server/management/consent-session";
+import { resetSessionCapability } from "../../server/management/reset-session";
 import type { ManagementContext } from "../../server/management/context";
 import { handleCodexAccountPreservation } from "./account-preservation";
 import { persistCodexAccountSelection } from "./account-selection";
@@ -9,20 +14,20 @@ import { poolQuotaHistoryIdentity, readCodexAccountRecord } from "../account-sto
 import { estimateCodexQuotaCapacity, insufficientCodexCapacity } from "../quota-capacity";
 import type { CodexCapacityResult } from "../quota-capacity";
 import { readUsageSnapshotForManagement } from "../../usage/log";
-import { getAccountQuotaHistory, listAccountQuotas } from "../quota";
+import { getAccountQuotaHistory } from "../quota";
 import { deleteCodexAccount } from "../account-lifecycle";
 import { isCodexAccountPaused, setCodexAccountPaused } from "../account-pause";
 import { setAllCodexAccountsCreditsAfterLimit, setCodexAccountCreditsAfterLimit } from "../account-credit-use";
 import { clearCodexAccountPin, isCodexAccountPriorityKey, pinnedCodexAccountId, setCodexAccountPriority } from "../account-priority";
-import { codexQuotaScopeForModel, clearCodexAccountCooldown, clearThreadAccountMapForAccount, getEffectiveActiveCodexAccountId, isEffectiveCodexAccountPinned } from "../routing";
-import { DEFAULT_ACCOUNT_PRIORITY, MAX_ACCOUNT_PRIORITY, MIN_ACCOUNT_PRIORITY, normalizeAccountPoolStickyLimit, normalizeCodexAccountPoolStrategy, parseAccountPoolStickyLimit, parseCodexAccountPoolStrategy, parseAccountPriority } from "../pool-rotation";
+import { codexQuotaScopeForModel, clearCodexAccountCooldown, getEffectiveActiveCodexAccountId, isEffectiveCodexAccountPinned } from "../routing";
+import { DEFAULT_ACCOUNT_PRIORITY, MAX_ACCOUNT_PRIORITY, MIN_ACCOUNT_PRIORITY, normalizeAccountPoolStickyLimit, normalizeCodexAccountPoolStrategy, parseAccountPriority } from "../pool-rotation";
 import { MAIN_CODEX_ACCOUNT_ID } from "../main-account";
 import { reconcileLiveStateStores } from "../../lib/state-store-registrations";
 import type { OcxConfig } from "../../types";
 import { CODEX_ACCOUNT_ID_RE, isSelectableCodexPoolAccount, isValidCodexAccountId } from "../account-id";
 import { isCodexResetCreditId, isCodexResetCreditOperationId, isResetCreditAccountReceipt } from "../reset-credit-recovery";
-import { listCodexAuthAccounts, selectFallbackAfterPause, pauseExhaustedCodexAccounts } from "./account-list";
-import { jsonResponse, manualImportDisabledResponse } from "./http";
+import { commitAccountPause, listCodexAuthAccounts, pauseExhaustedCodexAccounts } from "./account-list";
+import { jsonResponse } from "./http";
 import { convergeAccountNamespaceCatalog, handleCodexAuthLoginStart, handleCodexAuthLoginCode, handleCodexAuthLoginCancel, handleCodexAuthLoginStatus } from "./login-flow";
 import type { CodexAuthCatalogConvergence } from "./login-flow";
 import { PoolQuotaProbeBusyError } from "./pool-quota-probe";
@@ -41,6 +46,7 @@ export async function handleCodexAuthAPI(
   convergeCodexCatalog?: CodexAuthCatalogConvergence,
   principal?: ManagementContext["principal"],
   guiSessionIssuance: ManagementContext["guiSessionIssuance"] = null,
+  deps?: ManagementContext["deps"],
 ): Promise<Response | null> {
   if (url.pathname === "/api/codex-auth/preserve-signed-in" && (req.method === "GET" || req.method === "PUT")) {
     return handleCodexAccountPreservation(req, config);
@@ -50,7 +56,8 @@ export async function handleCodexAuthAPI(
   }
   if (url.pathname === "/api/codex-auth/accounts" && req.method === "GET") {
     const forceRefresh = url.searchParams.get("refresh") === "1" || url.searchParams.get("refresh") === "true";
-    return jsonResponse({ accounts: await listCodexAuthAccounts(config, forceRefresh) });
+    const accounts = await listCodexAuthAccounts(config, forceRefresh);
+    return jsonResponse({ accounts, ...rosterCircuits(req, getRuntimeConfig(config), "openai", accounts) });
   }
 
   if (url.pathname === "/api/codex-auth/accounts/refresh" && req.method === "POST") {
@@ -60,10 +67,6 @@ export async function handleCodexAuthAPI(
       validatePending: hasHumanDashboardSession({ principal, guiSessionIssuance }),
       explicitRefresh: true,
     }) });
-  }
-
-  if (url.pathname === "/api/codex-auth/accounts" && req.method === "POST") {
-    return manualImportDisabledResponse();
   }
 
   if (url.pathname === "/api/codex-auth/accounts" && req.method === "DELETE") {
@@ -87,7 +90,7 @@ export async function handleCodexAuthAPI(
   }
 
   if (url.pathname === "/api/codex-auth/accounts/alias" && req.method === "PUT") {
-    const body = await req.json().catch(() => ({})) as { id?: unknown; alias?: unknown };
+    const body = await readManagementJsonFields(req) as { id?: unknown; alias?: unknown };
     const id = typeof body.id === "string" ? body.id.trim() : "";
     const alias = typeof body.alias === "string" ? body.alias.trim() : "";
     if (id === MAIN_CODEX_ACCOUNT_ID) return jsonResponse({ error: "Main Codex account alias is not configurable" }, 400);
@@ -105,7 +108,7 @@ export async function handleCodexAuthAPI(
   }
 
   if (url.pathname === "/api/codex-auth/accounts/pause" && req.method === "PUT") {
-    const body = await req.json().catch(() => ({})) as { id?: unknown; paused?: unknown; ifHealthy?: unknown };
+    const body = await readManagementJsonFields(req) as { id?: unknown; paused?: unknown; ifHealthy?: unknown };
     const id = typeof body.id === "string" ? body.id.trim() : "";
     if (id !== MAIN_CODEX_ACCOUNT_ID && !isValidCodexAccountId(id)) {
       return jsonResponse({ error: "Invalid account id format" }, 400);
@@ -151,13 +154,11 @@ export async function handleCodexAuthAPI(
       })) {
         return jsonResponse({ error: "account was not resumed: pause_not_remote_clearable", code: "resume_refused", reason: "pause_not_remote_clearable", id }, 409);
       }
+      // Before the pause below, which ends a retained main login at once.
+      assertPersistedConfigNotNewer();
       // Publish every exclusion before reconciling: a duplicate must never become the fallback.
       for (const accountId of accountIds) setCodexAccountPaused(runtimeConfig, accountId, paused);
-      if (paused) {
-        for (const accountId of accountIds) clearThreadAccountMapForAccount(accountId);
-        for (const accountId of accountIds) selectFallbackAfterPause(runtimeConfig, accountId);
-      }
-      saveRuntimeConfig(config, runtimeConfig);
+      commitAccountPause(runtimeConfig, paused ? accountIds : [], () => saveRuntimeConfig(config, runtimeConfig));
       return jsonResponse({
         ok: true,
         id,
@@ -174,7 +175,7 @@ export async function handleCodexAuthAPI(
   // through the usual block reason, so nothing is cleared here. `{ all }` is the dashboard's
   // global switch: on lists every current account, off clears the list.
   if (url.pathname === "/api/codex-auth/accounts/credits" && req.method === "PUT") {
-    const parsed: unknown = await req.json().catch(() => null);
+    const parsed: unknown = await readManagementJsonBodyOr(req, null);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
       return jsonResponse({ error: "body must be an object" }, 400);
     }
@@ -210,7 +211,7 @@ export async function handleCodexAuthAPI(
   // thread, so there is no affinity clearing and no appliesImmediately here.
   if (url.pathname === "/api/codex-auth/accounts/priority" && req.method === "PUT") {
     let parsedBody: unknown;
-    try { parsedBody = await req.json(); } catch { return jsonResponse({ error: "Invalid JSON" }, 400); }
+    try { parsedBody = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "Invalid JSON" }, 400); }
     if (typeof parsedBody !== "object" || parsedBody === null || Array.isArray(parsedBody)) {
       return jsonResponse({ error: "body must be an object" }, 400);
     }
@@ -287,7 +288,7 @@ export async function handleCodexAuthAPI(
   // to enumerate configured accounts. Cooldown state is runtime-only and independent of the
   // account list, so 404 would carry no useful meaning anyway.
   if (url.pathname === "/api/codex-auth/accounts/clear-cooldown" && req.method === "POST") {
-    const body = await req.json().catch(() => ({})) as { id?: unknown };
+    const body = await readManagementJsonFields(req) as { id?: unknown };
     const id = typeof body.id === "string" ? body.id.trim() : "";
     if (id !== MAIN_CODEX_ACCOUNT_ID && !isValidCodexAccountId(id)) {
       return jsonResponse({ error: "Invalid account id format" }, 400);
@@ -297,7 +298,7 @@ export async function handleCodexAuthAPI(
 
   if (url.pathname === "/api/codex-auth/active" && req.method === "PUT") {
     let body: unknown;
-    try { body = await req.json(); } catch { return jsonResponse({ error: "Invalid JSON" }, 400); }
+    try { body = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "Invalid JSON" }, 400); }
     if (!body || typeof body !== "object" || Array.isArray(body)
       || !("accountId" in body) || (body.accountId !== null && typeof body.accountId !== "string")) {
       return jsonResponse({ error: "accountId must be an account id or null" }, 400);
@@ -329,7 +330,7 @@ export async function handleCodexAuthAPI(
 
   if (url.pathname === "/api/codex-auth/auto-switch" && req.method === "PUT") {
     let parsedBody: unknown;
-    try { parsedBody = await req.json(); } catch { return jsonResponse({ error: "Invalid JSON" }, 400); }
+    try { parsedBody = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "Invalid JSON" }, 400); }
     if (typeof parsedBody !== "object" || parsedBody === null || Array.isArray(parsedBody)) {
       return jsonResponse({ error: "body must be an object" }, 400);
     }
@@ -355,7 +356,7 @@ export async function handleCodexAuthAPI(
         setCodexAccountAutoSwitchThresholdOverride(runtimeConfig, body.id, threshold);
         saveRuntimeConfig(config, runtimeConfig);
       } catch (error) {
-        rollback();
+        if (!(error instanceof ConfigWritePublishedError)) rollback();
         throw error;
       }
       return jsonResponse({
@@ -369,58 +370,6 @@ export async function handleCodexAuthAPI(
       return jsonResponse({ error: "Threshold must be an integer 0-100" }, 400);
     }
     runtimeConfig.autoSwitchThreshold = body.threshold;
-    saveRuntimeConfig(config, runtimeConfig);
-    return jsonResponse({ ok: true });
-  }
-
-  if (
-    url.pathname === "/api/codex-auth/pool-strategy"
-    && (req.method === "PUT" || req.method === "PATCH")
-  ) {
-    let parsedBody: unknown;
-    try { parsedBody = await req.json(); } catch { return jsonResponse({ error: "Invalid JSON" }, 400); }
-    if (typeof parsedBody !== "object" || parsedBody === null || Array.isArray(parsedBody)) {
-      return jsonResponse({ error: "body must be an object" }, 400);
-    }
-    const body = parsedBody as { strategy?: unknown; stickyLimit?: unknown };
-    if (body.strategy === undefined && body.stickyLimit === undefined) {
-      return jsonResponse({ error: "strategy or stickyLimit required" }, 400);
-    }
-    const runtimeConfig = getRuntimeConfig(config);
-    let nextStrategy: NonNullable<ReturnType<typeof parseCodexAccountPoolStrategy>> | undefined;
-    let nextSticky: NonNullable<ReturnType<typeof parseAccountPoolStickyLimit>> | undefined;
-    if (body.strategy !== undefined) {
-      const parsed = parseCodexAccountPoolStrategy(body.strategy);
-      if (parsed === null) {
-        return jsonResponse({ error: 'strategy must be one of: quota, round-robin, fill-first, reset-first, reset-near-weighted, preserve-long-quota' }, 400);
-      }
-      nextStrategy = parsed;
-    }
-    if (body.stickyLimit !== undefined) {
-      const parsed = parseAccountPoolStickyLimit(body.stickyLimit);
-      if (parsed === null) {
-        return jsonResponse({ error: "stickyLimit must be an integer 1-100" }, 400);
-      }
-      nextSticky = parsed;
-    }
-    if (nextStrategy !== undefined) runtimeConfig.accountPoolStrategy = nextStrategy;
-    if (nextSticky !== undefined) runtimeConfig.accountPoolStickyLimit = nextSticky;
-    saveRuntimeConfig(config, runtimeConfig);
-    return jsonResponse({
-      ok: true,
-      accountPoolStrategy: normalizeCodexAccountPoolStrategy(runtimeConfig.accountPoolStrategy),
-      accountPoolStickyLimit: normalizeAccountPoolStickyLimit(runtimeConfig.accountPoolStickyLimit),
-    });
-  }
-
-  if (url.pathname === "/api/codex-auth/failover" && req.method === "PUT") {
-    let body: { threshold: number };
-    try { body = (await req.json()) as typeof body; } catch { return jsonResponse({ error: "Invalid JSON" }, 400); }
-    if (typeof body.threshold !== "number" || !Number.isInteger(body.threshold) || body.threshold < 0 || body.threshold > 20) {
-      return jsonResponse({ error: "Threshold must be an integer 0-20" }, 400);
-    }
-    const runtimeConfig = getRuntimeConfig(config);
-    runtimeConfig.upstreamFailoverThreshold = body.threshold;
     saveRuntimeConfig(config, runtimeConfig);
     return jsonResponse({ ok: true });
   }
@@ -469,18 +418,13 @@ export async function handleCodexAuthAPI(
     return jsonResponse({ accountId, ...history, capacity });
   }
 
-  if (url.pathname === "/api/codex-auth/quota" && req.method === "GET") {
-    const quotas: Record<string, unknown> = {};
-    for (const [id, q] of listAccountQuotas()) quotas[id] = q;
-    return jsonResponse({ quotas });
-  }
-
   if (url.pathname === "/api/codex-auth/reset-credits" && req.method === "GET") {
     const accountId = url.searchParams.get("accountId");
     if (!accountId) return jsonResponse({ error: "accountId required" }, 400);
 
     try {
-      return await inspectResetCredits(config, accountId, req.signal, url.searchParams.get("confirmAccount") === "1");
+      return await inspectResetCredits(config, accountId, req.signal, url.searchParams.get("confirmAccount") === "1",
+        resetSessionCapability({ req, config, principal, guiSessionIssuance, deps }));
     } catch (e) {
       return jsonResponse({ error: e instanceof Error ? e.message : "Reset credit lookup failed" }, 500);
     }
@@ -526,7 +470,7 @@ async function consumeResetCreditRoute(
   if (!hasHumanDashboardSession(session)) {
     return jsonResponse({ error: { code: "session_required", message: "Spending a reset requires a dashboard session." } }, 403);
   }
-  const body = (await req.json().catch(() => ({}))) as {
+  const body = (await readManagementJsonBodyOr(req, {})) as {
     accountId?: string;
     operationId?: unknown;
     creditId?: unknown;

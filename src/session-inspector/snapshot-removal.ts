@@ -8,6 +8,7 @@ import { withWindowsSnapshotRemoval } from "./snapshot-removal-windows";
 type Remove = (name: string) => void;
 
 export class SnapshotRemovalUnsupported extends Error {}
+export class InvalidSnapshotDirectory extends Error {}
 
 export function supportsSnapshotRemoval(platform = process.platform, arch = process.arch): boolean {
   return platform === "linux" || platform === "darwin" || (platform === "win32" && arch === "x64");
@@ -56,7 +57,7 @@ export function snapshotDirectory(dir: string) {
     const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
     if (stat && (!stat.isDirectory() || stat.isSymbolicLink()
       || (nativeReparseProbeApplies(process.platform, process.arch) && isWindowsReparsePoint(path)))) {
-      throw new Error("Invalid session storage directory");
+      throw new InvalidSnapshotDirectory("Invalid session storage directory");
     }
     return stat;
   };

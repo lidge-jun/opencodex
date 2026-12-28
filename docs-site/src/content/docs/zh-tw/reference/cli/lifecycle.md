@@ -85,6 +85,8 @@ ocx eject back
 
 若某個已記錄項目在設定目錄內的上層目錄是連結（符號連結或連接點），該項目會保留原樣並列為剩餘路徑，本次執行以部分解除安裝結束。將該連結換成實際目錄或將其移除後，再次執行 `ocx uninstall` 即可完成。
 
+如果對用戶端設定的變更被中斷且無法處理，例如用戶端目錄不存在，或變更由較新版本的 opencodex 寫入，解除安裝會保留設定目錄，並列出用戶端與原因。各種情況的安全處理方式請參閱[中斷的變更](/zh-tw/guides/integrations/#interrupted-changes)。
+
 ## 狀態與健康
 
 ### `ocx status [--json]`
@@ -347,4 +349,4 @@ ocx update --tag preview
 
 ## Remote Hub 用戶端生命週期
 
-使用 `ocx connect <url> --pairing-code-stdin`、`ocx connect status`、`ocx sync` 與 `ocx connect rotate --pairing-code-stdin`。`ocx disconnect` 可離線還原本機狀態，但不會撤銷 hub 金鑰。仍連線時，`ocx connect revoke --admin-token-stdin` 會撤銷已保存的 `apiKeyId`；中斷後請使用 hub 的 **連線 → API 金鑰**。秘密值只能透過 stdin 傳遞，不能放入 argv。
+使用 `ocx connect <url> --pairing-code-stdin`、`ocx connect status`、`ocx sync` 與 `ocx connect rotate --pairing-code-stdin`。`ocx disconnect` 可離線還原本機狀態，但不會撤銷 hub 金鑰。仍連線時，`ocx connect revoke --admin-token-stdin` 會撤銷已保存的 `apiKeyId`；中斷後請使用 hub 的 **路由 → API 金鑰**。秘密值只能透過 stdin 傳遞，不能放入 argv。

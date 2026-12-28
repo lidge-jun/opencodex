@@ -1,0 +1,343 @@
+# The native Rust crates that ci.yml does not check: ocx-protocol, ocx-acp, ocx-host, ocx-core-wasm and
+# every crate under native/goat2. ci.yml checks ocx-child and the remote-workspace helper. A change under
+# native/goat2 checks ocx-child here as well, and every run compares native/goat2 with its lock file.
+#
+# The workflow starts on every pull request and picks the crates in its first job. A paths: filter on the
+# trigger would leave a required check pending on the pull requests it skips.
+#
+# Pull requests run Linux. A manual run from dev checks every crate on Linux, macOS and Windows:
+#   gh workflow run rust-crates.yml --ref dev
+# The CI policy in AGENTS.md allows no push trigger. This workflow is not release evidence.
+name: Rust crates
+run-name: Rust crates sha=${{ github.sha }}
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-crates-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The version the crates shared with goat2 are built with. Raise it together with them.
+  RUST_VERSION: "1.95"
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  changes:
+    name: select rust crates
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      crates: ${{ steps.select.outputs.crates }}
+      bun: ${{ steps.select.outputs.bun }}
+      wasm: ${{ steps.select.outputs.wasm }}
+      package: ${{ steps.select.outputs.package }}
+      parity: ${{ steps.select.outputs.parity }}
+      netns: ${{ steps.select.outputs.netns }}
+    steps:
+      - name: Validate dispatch source
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$EVENT_NAME" = workflow_dispatch ] && [ "$REF" != refs/heads/dev ]; then
+            echo '::error::manual Rust crate checks must run from dev'
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+          # The pull request merge commit and its first parent, the base tip.
+          fetch-depth: 2
+
+      # Run before any local action. Node can execute the base file without the PR's
+      # Bun configuration, dependency tree or setup scripts.
+      - name: Setup Node for oracle protection
+        if: github.event_name == 'pull_request'
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: ">=24.2.0 <25"
+          package-manager-cache: false
+
+      - name: Protect parity oracles
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          checker=scripts/ci/check-oracle-protection.ts
+          existing="$(git ls-tree --name-only 'HEAD^1' -- "$checker")"
+          if [ -z "$existing" ]; then
+            # Only the PR introducing the checker can lack a base copy. It must leave engines alone.
+            git cat-file blob "HEAD:$checker" > /dev/null
+            if ! git diff --quiet --no-renames --ignore-submodules=none 'HEAD^1' HEAD -- \
+                src/ ':(glob)native/*/src/**' ':(exclude)native/ocx-e2e/**'; then
+              echo '::error::The PR introducing oracle protection must leave both engines unchanged'
+              exit 1
+            fi
+            echo 'Introducing parity oracle protection without engine changes'
+            exit 0
+          fi
+          git cat-file blob "HEAD^1:$checker" > "$RUNNER_TEMP/check-oracle-protection.mts"
+          node "$RUNNER_TEMP/check-oracle-protection.mts" --base 'HEAD^1' --head HEAD
+
+      - name: Setup project Bun
+        uses: ./.github/actions/setup-project-bun
+
+      # A pull request needs no network for this. A manual run also refuses a pending patch that is older
+      # than the last stable release, and this shallow checkout has no tags, so it asks for them.
+      - name: Compare native/goat2 with family.lock
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            tags="$(git ls-remote --tags --refs origin 'v*')"
+            OCX_FAMILY_LAST_STABLE="$(sed -nE 's#^.*refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$#\1#p' <<< "$tags" | sort -V | tail -n 1)"
+            export OCX_FAMILY_LAST_STABLE
+            bun run family:check --release
+          else
+            bun run family:check
+          fi
+
+      # The check above cannot see a file and its recorded ID that changed together. Upstream can. The clone
+      # holds commits only and reads the few trees it needs. The address is fixed, so a lock cannot move it.
+      - name: Compare a changed family.lock with upstream
+        shell: bash
+        env:
+          UPSTREAM: https://github.com/goat-si/goat
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet 'HEAD^1' HEAD -- native/goat2/family.lock; then
+            echo 'family.lock did not change'
+            exit 0
+          fi
+          clone="$RUNNER_TEMP/goat2.git"
+          git clone --quiet --bare --filter=tree:0 --single-branch --branch goat2 "$UPSTREAM" "$clone"
+          bun run family:check --upstream "$clone"
+
+      - name: Select crates
+        id: select
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            bun scripts/ci/rust-crates.ts --base 'HEAD^1'
+          else
+            bun scripts/ci/rust-crates.ts --all
+          fi
+
+  check:
+    name: rust crates ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.crates != ''
+    # The Linux leg may use the self-hosted pool, under the condition that the static job of ci.yml explains.
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) && fromJSON('["self-hosted","linux","x64","lidge"]') || matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pull requests run the ubuntu leg only; macos and windows run on manual dispatch.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+
+      # The ocx-acp tests start a fake agy CLI, a TypeScript file, with Bun.
+      - name: Setup project Bun
+        if: needs.changes.outputs.bun == 'true'
+        uses: ./.github/actions/setup-project-bun
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown, wasm32-wasip1
+
+      - name: Format, lint and test
+        shell: bash
+        env:
+          RUST_CRATES: ${{ needs.changes.outputs.crates }}
+          # A rust-toolchain.toml beside a crate would otherwise replace the version above.
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
+        run: bash scripts/ci/check-rust-crates.sh
+
+      # The library must build without an operating system, and the WASI program is what
+      # src/lib/ocx-wasm-bridge.ts loads. Neither output depends on the build platform.
+      - name: Build ocx-core-wasm for WebAssembly
+        if: runner.os == 'Linux' && needs.changes.outputs.wasm == 'true'
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
+        run: |
+          cargo check --locked --manifest-path native/ocx-core-wasm/Cargo.toml --target wasm32-unknown-unknown --lib
+          cargo build --locked --manifest-path native/ocx-core-wasm/Cargo.toml --target wasm32-wasip1 --release --bin ocx-core-wasm-wasi
+
+  # ocx-child ships as source in the npm package. ci.yml runs no test for a change under native/ alone, and
+  # such a change can add a path dependency that the package does not contain.
+  package:
+    name: packaged rust sources
+    needs: changes
+    if: needs.changes.outputs.package == 'true'
+    runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup project Bun
+        uses: ./.github/actions/setup-project-bun
+        with:
+          role: test-runner
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Resolve and compile the packaged crates
+        env:
+          OCX_PACKAGED_RUST_CHECK: "1"
+          # The default toolchain of a self-hosted machine may be the one another job installed.
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
+        run: bun test ./tests/ci-workflows/package-native-sources.test.ts
+
+  # The TypeScript proxy and ocx-host answer the same requests against a scripted loopback upstream. It
+  # starts both engines, so it runs on a clean hosted machine and never on the pool, which keeps its state.
+  parity:
+    name: native parity
+    needs: changes
+    if: needs.changes.outputs.parity == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup project Bun
+        uses: ./.github/actions/setup-project-bun
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # The harness runs both engines in a network namespace without a way out and refuses to start without
+      # one. Ubuntu's AppArmor keeps ordinary users from using one. The machine is discarded after the job.
+      - name: Allow network namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # The host records the commit it was built from, and the harness refuses any other build.
+      - name: Build ocx-host
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
+        run: cargo build --locked --manifest-path native/ocx-host/Cargo.toml --bin ocx-host
+
+      # After a failed build this still reports each scenario. The job stays failed.
+      - name: Compare the TypeScript and Rust engines
+        if: ${{ !cancelled() }}
+        run: bun scripts/ci/native-parity.ts --rust-bin native/ocx-host/target/debug/ocx-host
+
+  # The self-hosted pool refuses network namespaces, so there the parity suites skip the cases that need one.
+  # This job runs them on a clean hosted machine and fails when one is skipped. The pool keeps its isolation.
+  netns-parity:
+    name: netns parity
+    needs: changes
+    if: needs.changes.outputs.netns == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup project Bun
+        uses: ./.github/actions/setup-project-bun
+        with:
+          role: test-runner
+
+      # One suite builds ocx-child and links it to the TypeScript proxy.
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # Without this a missing program shows up only as a failure inside a case.
+      - name: Require the programs of the suites
+        run: which unshare setpriv ip openssl
+
+      # Ubuntu's AppArmor keeps ordinary users from using a namespace. The machine is discarded after the job.
+      - name: Allow network namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Run the network namespace suites
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
+        run: bun scripts/ci/netns-parity-e2e.ts
+
+  # One result for every pull request, including those that change no crate.
+  rust-crates:
+    name: rust crates
+    needs: [changes, check, package, parity, netns-parity]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require the selected checks
+        shell: bash
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CRATES: ${{ needs.changes.outputs.crates }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          PACKAGE: ${{ needs.changes.outputs.package }}
+          PACKAGE_RESULT: ${{ needs.package.result }}
+          PARITY: ${{ needs.changes.outputs.parity }}
+          PARITY_RESULT: ${{ needs.parity.result }}
+          NETNS: ${{ needs.changes.outputs.netns }}
+          NETNS_RESULT: ${{ needs.netns-parity.result }}
+        run: |
+          check=success
+          if [ -z "$CRATES" ]; then check=skipped; fi
+          package=skipped
+          if [ "$PACKAGE" = true ]; then package=success; fi
+          # A selection that is neither true nor false matches no result and fails.
+          case "$PARITY" in
+            true) parity=success ;;
+            false) parity=skipped ;;
+            *) parity='a selection' ;;
+          esac
+          case "$NETNS" in
+            true) netns=success ;;
+            false) netns=skipped ;;
+            *) netns='a selection' ;;
+          esac
+          echo "selection: $CHANGES_RESULT, crates: ${CRATES:-none}"
+          echo "checks: $CHECK_RESULT (expected $check), package: $PACKAGE_RESULT (expected $package)"
+          echo "parity: $PARITY_RESULT (expected $parity), netns parity: $NETNS_RESULT (expected $netns)"
+          if [ "$CHANGES_RESULT" != success ] || [ "$CHECK_RESULT" != "$check" ] || [ "$PACKAGE_RESULT" != "$package" ] || [ "$PARITY_RESULT" != "$parity" ] || [ "$NETNS_RESULT" != "$netns" ]; then
+            echo '::error::the Rust crate checks did not finish as selected'
+            exit 1
+          fi

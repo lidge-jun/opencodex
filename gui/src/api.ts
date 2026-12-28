@@ -1,3 +1,4 @@
+import { BUILD_CHANGED_CODE, EXPECTED_BUILD_HEADER } from "../../src/protocols/runtime-capabilities";
 import { purgeHomeSessionCaches } from "./home-session-purge";
 import { promptForAdminToken, type AdminTokenVerifier } from "./admin-token-dialog";
 import { createBoundedFetch, withFetchDeadline } from "./bounded-fetch";
@@ -172,6 +173,39 @@ type AdminTokenPrompt = (verifyToken: AdminTokenVerifier, rememberAllowed?: bool
 const defaultAdminTokenPrompt: AdminTokenPrompt = (verify, allowed) => promptForAdminToken(verify, undefined, allowed);
 type RebootstrapResult = { kind: "minted"; token: string } | { kind: "unavailable" } | { kind: "failed" };
 
+/** A management request about to be sent, described for the version guard. */
+export interface ManagementWrite {
+  plane: ApiPlane;
+  method: string;
+  /** Path below the plane's base URL. */
+  path: string;
+  /** The JSON text of the request, when it has one. */
+  body?: string;
+  signal?: AbortSignal;
+  /** False for Desktop operations: checking the server must not renew their session. */
+  renewSession?: boolean;
+}
+/** The build a write was cleared for (null when it does not depend on one), or the response the caller gets instead. */
+export type WriteDecision = { refused: Response } | {
+  build: string | null;
+  /** The server advertises that it refuses a write naming another build, and lets other origins name one. */
+  comparesBuilds?: boolean;
+  /** Nothing else ties this write to the checked server, so it names the build even with a session. */
+  nameBuild?: boolean;
+};
+export interface ManagementWriteGuard {
+  check(write: ManagementWrite): Promise<WriteDecision>;
+  /** The answer for a write whose server could not be established. */
+  unverified(): Response;
+  /** The answer for a write that would have to name its build where the server does not allow that. */
+  cannotNameBuild(plane: ApiPlane): Response;
+}
+/** A session can be renewed while a check runs; the check is then repeated this often in all. */
+const WRITE_CHECK_ATTEMPTS = 3;
+let managementWriteGuard: ManagementWriteGuard | null = null;
+/** runtime-compatibility.ts registers itself here, so this module does not import it. */
+export function setManagementWriteGuard(guard: ManagementWriteGuard | null): void { managementWriteGuard = guard; }
+
 let installed = false;
 let rawFetch: typeof fetch | null = null;
 let configuredTargets: ApiTargets | null = null;
@@ -270,6 +304,63 @@ export function configureApiTargets(targets: ApiTargets): void {
 function runtime(plane: ApiPlane): TargetRuntime {
   ensureTargets();
   return runtimes.get(plane)!;
+}
+
+export function currentApiTargets(): ApiTargets { return ensureTargets(); }
+
+/**
+ * Changes whenever the plane's session does. Null without a dashboard session, including for an
+ * admin token, which more than one server process accepts. Never exposes the credential.
+ */
+export function apiSessionRevision(plane: ApiPlane): object | null {
+  return hasApiSession(plane) ? runtime(plane).generation : null;
+}
+
+/**
+ * Run the version guard for one write and name the session it holds for.
+ *
+ * A server accepts only session tokens it issued itself. A token that was current before the check
+ * began, and still is when the write is sent, therefore came from the process that answered or from
+ * an earlier one, and a process started since then rejects it. If the session changed meanwhile, the
+ * answer may describe a server that is gone, so the check is repeated. The caller compares the
+ * session once more in the same turn as it sends.
+ */
+async function clearWrite(guard: ManagementWriteGuard, write: ManagementWrite): Promise<{ refused: Response } | { session: object; build: string | null; nameBuild?: boolean }> {
+  for (let attempt = 0; attempt < WRITE_CHECK_ATTEMPTS; attempt++) {
+    const targetGeneration = apiTargetGeneration;
+    const session = runtime(write.plane).generation;
+    const decision = await guard.check(write);
+    if ("refused" in decision) return decision;
+    // A browser asks a server on another origin before it sends an extra header. One that does not
+    // know the header would block the write, and without the header nothing ties an admin token to it.
+    if (decision.build !== null && !decision.comparesBuilds && !hasApiSession(write.plane)
+      && targetAbsoluteBase(runtime(write.plane).target).origin !== window.location.origin) return { refused: guard.cannotNameBuild(write.plane) };
+    if (apiTargetGeneration !== targetGeneration) return { refused: targetChangedResponse() };
+    if (runtime(write.plane).generation === session) return { session, build: decision.build, nameBuild: decision.nameBuild };
+  }
+  return { refused: guard.unverified() };
+}
+
+/**
+ * An admin token is accepted by every process of this installation, so it does not tie a write to the
+ * server that was checked. The write names that build, and a server that replaced it refuses the write.
+ * v2.100.38 and older ignore the header, but whatever replaces them may be newer than this page.
+ */
+function nameExpectedBuild(
+  plane: ApiPlane, input: RequestInfo | URL, init: RequestInit | undefined, { build, nameBuild }: { build: string | null; nameBuild?: boolean },
+): RequestInit | undefined {
+  if (build === null || (hasApiSession(plane) && !nameBuild)) return init;
+  const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+  headers.set(EXPECTED_BUILD_HEADER, build);
+  return { ...init, headers };
+}
+
+/** The server was replaced after the check. Check the new one, so the user learns which one it is. */
+async function explainBuildChange(guard: ManagementWriteGuard, write: ManagementWrite, response: Response): Promise<Response> {
+  const body = await response.clone().json().catch(() => null) as { code?: unknown } | null;
+  if (body?.code !== BUILD_CHANGED_CODE) return response;
+  const decision = await guard.check(write);
+  return "refused" in decision ? decision.refused : response;
 }
 
 /**
@@ -614,11 +705,34 @@ export function hasRememberedDashboardDevice(plane: ApiPlane): boolean {
   catch { return false; }
 }
 
+const unsentWrites = new WeakSet<Response>();
+
+function markUnsent(response: Response): Response {
+  unsentWrites.add(response);
+  return response;
+}
+
+/** The dashboard refused this Desktop write itself: no server received it. A response body cannot claim that. */
+export function isUnsentWrite(response: Response): boolean {
+  return unsentWrites.has(response);
+}
+
 /** Sensitive Desktop operations never enter renewal, admin fallback or POST replay. */
-export function fetchDesktopSession(input: RequestInfo | URL, init: RequestInit): Promise<Response> {
+export async function fetchDesktopSession(input: RequestInfo | URL, init: RequestInit): Promise<Response> {
   if (!installed) return globalThis.fetch(input, init);
   const state = runtime("machine"), url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
-  if (!targetMatchesUrl(state.target, url)) return Promise.reject(new Error("desktop_target_changed"));
+  if (!targetMatchesUrl(state.target, url)) throw new Error("desktop_target_changed");
+  const method = (init.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+  if (managementWriteGuard && method !== "GET" && method !== "HEAD") {
+    const guard = managementWriteGuard;
+    const cleared = await clearWrite(guard, {
+      plane: "machine", method, path: relativeTargetPath(state.target, url) ?? url.pathname,
+      signal: init.signal ?? undefined, renewSession: false,
+    });
+    if ("refused" in cleared) return markUnsent(cleared.refused);
+    if (runtime("machine").generation !== cleared.session) return markUnsent(guard.unverified());
+    return fetchApiSessionValidation("machine", input, nameExpectedBuild("machine", input, init, cleared) ?? init);
+  }
   return fetchApiSessionValidation("machine", input, init);
 }
 
@@ -829,11 +943,35 @@ export function installApiAuthFetch(): void {
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const classified = classify(input);
     if (!classified) return originalFetch(input, init);
+    const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    // A write is checked against the running server before it is sent, and again before each replay:
+    // a 401 can mean the server was replaced since the last check.
+    const guard = classified.bootstrap || method === "GET" || method === "HEAD" ? null : managementWriteGuard;
+    const describeWrite = (): ManagementWrite => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+      return {
+        plane: classified.plane, method, path: relativeTargetPath(runtime(classified.plane).target, url) ?? url.pathname,
+        ...(typeof init?.body === "string" ? { body: init.body } : {}),
+        signal: init?.signal ?? (input instanceof Request ? input.signal : undefined),
+      };
+    };
+    let checked: { build: string | null; nameBuild?: boolean } = { build: null };
+    // Nothing may be awaited between the last session comparison and the request inside this function.
+    const send = async (overrideToken?: string | null): Promise<Response> => {
+      const [sentInput, sentInit] = withAuth(classified.plane, input, nameExpectedBuild(classified.plane, input, init, checked), overrideToken);
+      const answer = await originalFetch(sentInput, sentInit);
+      return guard && answer.status === 412 ? explainBuildChange(guard, describeWrite(), answer) : answer;
+    };
+    if (guard) {
+      const cleared = await clearWrite(guard, describeWrite());
+      if ("refused" in cleared) return cleared.refused;
+      if (runtime(classified.plane).generation !== cleared.session) return guard.unverified();
+      checked = cleared;
+    }
     const state = runtime(classified.plane);
     const generation = state.generation;
     const usageGeneration = usageSession.generation;
     const token = state.session.token;
-    const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
     let path: string | null = null;
     let mutation = false;
     let usageRequest = false;
@@ -854,9 +992,8 @@ export function installApiAuthFetch(): void {
     // Pairing exchanges must not carry the old shared-plane credential. The relay's
     // separate machine-session headers are still attached by sessionHeaders().
     const pairingExchange = classified.bootstrap && method === "POST";
-    const [firstInput, firstInit] = withAuth(classified.plane, input, init, pairingExchange ? null : undefined);
     const callerSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-    const response = await originalFetch(firstInput, firstInit);
+    const response = await send(pairingExchange ? null : undefined);
     if (callerSignal?.aborted && (response.status === 401 || response.status === 403)) return response;
     if (classified.bootstrap || response.status !== 401) return finish(response);
     if (isProviderAccountAuth401Path(path)) {
@@ -871,9 +1008,14 @@ export function installApiAuthFetch(): void {
     if (runtimes.get(classified.plane) !== state || state.logoutBarrier || !canReplayTargetRequest(init)) return response;
     const refreshed = state.session.token;
     if (refreshed && (refreshed !== token || state.generation !== generation)) {
+      if (guard) {
+        const cleared = await clearWrite(guard, describeWrite());
+        if ("refused" in cleared) return cleared.refused;
+        if (state.generation !== cleared.session || !state.session.token) return guard.unverified();
+        checked = cleared;
+      }
       const revision = sessionSnapshot(state);
-      const [retryInput, retryInit] = withAuth(classified.plane, input, init);
-      const retry = await originalFetch(retryInput, retryInit);
+      const retry = await send();
       if (!isCurrentRevision(classified.plane, revision)) return finish(retry);
       if (retry.status !== 401) return finish(retry);
       if (isProviderAccountAuth401Path(path)) {
@@ -910,8 +1052,16 @@ export function installApiAuthFetch(): void {
       return response;
     }
     if (callerSignal?.aborted || !canReplayTargetRequest(init)) return response;
-    const [retryInput, retryInit] = withAuth(classified.plane, input, init, next.token);
-    const retry = await originalFetch(retryInput, retryInit);
+    if (guard) {
+      const cleared = await clearWrite(guard, describeWrite());
+      if ("refused" in cleared) return cleared.refused;
+      // The check can renew the session itself; the replay uses the one it was made under.
+      next = sessionSnapshot(state);
+      if (next.generation !== cleared.session || !next.token) return guard.unverified();
+      checked = cleared;
+      if (callerSignal?.aborted || !canReplayTargetRequest(init)) return response;
+    }
+    const retry = await send(next.token);
     if (retry.status === 401 && isCurrentRevision(classified.plane, next)) {
       if (isProviderAccountAuth401Path(path)) {
         if (callerSignal?.aborted) return finish(retry);
@@ -937,6 +1087,7 @@ export function fetchAudioUpload(endpoint: string, init: RequestInit): Promise<R
 
 export function resetApiAuthFetchForTests(adminTokenPrompt: AdminTokenPrompt = defaultAdminTokenPrompt): void {
   changeUsageSession(false);
+  managementWriteGuard = null;
   installed = false;
   rawFetch = null;
   configuredTargets = null;

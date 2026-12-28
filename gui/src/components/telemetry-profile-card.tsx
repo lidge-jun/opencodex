@@ -13,6 +13,7 @@ import {
 } from "../home-session-cache";
 import { getActiveLocale, useT } from "../i18n/shared";
 import { Button } from "@/components/ui-v2/button";
+import { inlineAction } from "@/components/shared/classes";
 import { IconSpinner } from "../icons";
 import { cn } from "@/lib/utils";
 import { TELEMETRY_STATUS_CHANGED_EVENT } from "../telemetry-api";
@@ -224,7 +225,7 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
     <section className="flex flex-col gap-4 rounded-card bg-surface p-5" aria-labelledby="telemetry-profile-title" data-testid="telemetry-profile-card">
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <h2 id="telemetry-profile-title" className="m-0 text-[15px] font-semibold">{t("telemetryProfile.title")}</h2>
-        <a href={PROFILE_GUIDE_URL} target="_blank" rel="noreferrer" className="text-[13px] font-medium text-highlight hover:underline">
+        <a href={PROFILE_GUIDE_URL} target="_blank" rel="noreferrer" className={cn(inlineAction, "text-highlight hover:underline")}>
           {t("telemetryProfile.learnMore")}
         </a>
       </div>
@@ -263,7 +264,10 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
                 <div className="flex flex-wrap gap-1.5">
                   {PROFILE_AVATARS.map(colour => (
                     <button key={colour} type="button" aria-label={colour} aria-pressed={avatar === colour} onClick={() => setAvatar(colour)}
-                      className={cn("size-6 cursor-pointer rounded-full border-2", avatar === colour ? "border-fg" : "border-transparent")}
+                      className={cn(
+                        "size-6 cursor-pointer rounded-full border-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-highlight",
+                        avatar === colour ? "border-fg" : "border-transparent",
+                      )}
                       style={{ backgroundColor: AVATAR_HEX[colour] }} />
                   ))}
                 </div>
@@ -336,7 +340,7 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
           )}
           <div className="flex flex-wrap items-center gap-2">
             {leaderboardUrl && !profile.pendingDelete && (
-              <a href={leaderboardUrl} target="_blank" rel="noreferrer" className="text-[13px] font-medium text-highlight hover:underline">
+              <a href={leaderboardUrl} target="_blank" rel="noreferrer" className={cn(inlineAction, "text-highlight hover:underline")}>
                 {t("telemetryProfile.viewLeaderboard")}
               </a>
             )}

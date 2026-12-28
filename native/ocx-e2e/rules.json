@@ -1,0 +1,239 @@
+{
+  "rules": [
+    {
+      "id": "N1-engine-port",
+      "check": "engine_port",
+      "reason": "The harness gives every engine a free port. It must be the assigned one.",
+      "at": [
+        "/client/*/headers/access-control-allow-origin",
+        "/dashboard/reads/*/headers/access-control-allow-origin",
+        "/client/*/headers/access-control-allow-origin/*",
+        "/dashboard/reads/GET ~1healthz*/body/port",
+        "/dashboard/reads/GET ~1readyz/body/port",
+        "/dashboard/reads/GET ~1api~1config (admin)/body/port",
+        "/dashboard/reads/GET ~1api~1settings (admin)/body/port",
+        "/dashboard/reads/GET ~1readyz/body/managementUrl"
+      ]
+    },
+    {
+      "id": "N1-upstream-port",
+      "check": "upstream_port",
+      "reason": "The harness gives every scripted upstream a free port. It must be the assigned one.",
+      "at": [
+        "/upstream/*/*/headers/host/*",
+        "/dashboard/reads/GET ~1api~1config (admin)/body/providers/*/baseUrl",
+        "/dashboard/reads/GET ~1api~1providers (admin)/body/*/baseUrl"
+      ]
+    },
+    {
+      "id": "N3-request-id",
+      "check": "generated_id",
+      "reason": "The engine makes a new id for every request. Equal ids stay equal and different ids stay different.",
+      "at": [
+        "/client/*/headers/x-opencodex-request-id",
+        "/client/*/headers/x-opencodex-request-id/*",
+        "/management/logs/*/requestId",
+        "/state/*/values/*usage.jsonl/*/requestId"
+      ]
+    },
+    {
+      "id": "N3-instance-id",
+      "check": "generated_id",
+      "reason": "The engine makes a new id for every home folder.",
+      "at": [
+        "/dashboard/reads/GET ~1healthz*/body/instanceId"
+      ]
+    },
+    {
+      "id": "N3-health-boot-id",
+      "check": "generated_id",
+      "reason": "Each listener gets a random boot id at startup. Repeated health reads must agree.",
+      "at": [
+        "/dashboard/reads/GET ~1healthz*/body/bootId"
+      ]
+    },
+    {
+      "id": "N3-revision",
+      "check": "generated_id",
+      "reason": "The engine makes a new id at every start.",
+      "at": [
+        "/dashboard/reads/GET ~1api~1settings (admin)/body/compactionRecoveryRevision"
+      ]
+    },
+    {
+      "id": "N4-row-time",
+      "check": "clock_ms",
+      "reason": "Clock value. It must lie within the run.",
+      "at": [
+        "/state/*/values/*usage.jsonl/*/timestamp"
+      ]
+    },
+    {
+      "id": "N4-row-duration",
+      "check": "duration",
+      "reason": "Measured duration. It must not exceed the run.",
+      "at": [
+        "/state/*/values/*usage.jsonl/*/durationMs"
+      ]
+    },
+    {
+      "id": "N4-usage-time",
+      "check": "clock_ms",
+      "reason": "Clock value. It must lie between the start of the turn and the end of the read.",
+      "at": [
+        "/dashboard/reads/GET ~1api~1usage?range=*/body/generatedAt"
+      ]
+    },
+    {
+      "id": "N4-usage-snapshot",
+      "check": "snapshot_window",
+      "reason": "Clock values like generatedAt. The window must not end before it starts.",
+      "at": [
+        "/dashboard/reads/GET ~1api~1usage?range=*/body/snapshotWindowStart",
+        "/dashboard/reads/GET ~1api~1usage?range=*/body/snapshotWindowEnd"
+      ]
+    },
+    {
+      "id": "N4-usage-window",
+      "check": "usage_window",
+      "reason": "The UTC day of the read, minus the range.",
+      "at": [
+        "/dashboard/reads/GET ~1api~1usage?range=*/body/since"
+      ]
+    },
+    {
+      "id": "N4-usage-day",
+      "check": "usage_day",
+      "reason": "The UTC day of the read, minus the position in the list.",
+      "at": [
+        "/dashboard/reads/GET ~1api~1usage?range=*/body/days/*/date"
+      ]
+    },
+    {
+      "id": "N4-turn-duration",
+      "check": "turn_duration",
+      "reason": "Measured duration. It must not exceed the turn.",
+      "at": [
+        "/dashboard/reads/GET ~1api~1usage?range=*/body/summary/durationMs",
+        "/dashboard/reads/GET ~1api~1usage?range=*/body/summary/throughputDurationMs"
+      ]
+    },
+    {
+      "id": "N4-tokens-per-second",
+      "check": "tokens_per_second",
+      "reason": "It must follow from the token count and the measured duration in the same body.",
+      "at": [
+        "/dashboard/reads/GET ~1api~1usage?range=*/body/summary/throughputTokensPerSec",
+        "/dashboard/reads/GET ~1api~1usage?range=*/body/models/0/throughputTokensPerSec",
+        "/dashboard/reads/GET ~1api~1usage?range=*/body/providers/0/throughputTokensPerSec"
+      ]
+    },
+    {
+      "id": "N5-date",
+      "check": "http_date",
+      "reason": "Clock value. It must lie within the run.",
+      "at": [
+        "/client/*/headers/date",
+        "/dashboard/reads/*/headers/date",
+        "/client/*/headers/date/*"
+      ]
+    },
+    {
+      "id": "N5-connection",
+      "check": "connection",
+      "reason": "Transport choice of the HTTP library. Only keep-alive and close are accepted.",
+      "at": [
+        "/client/*/headers/connection",
+        "/dashboard/reads/*/headers/connection",
+        "/upstream/*/*/headers/connection/*",
+        "/client/*/headers/connection/*"
+      ]
+    },
+    {
+      "id": "N5-transfer-encoding",
+      "check": "transfer_encoding",
+      "reason": "Transport choice of the HTTP library. Only chunked is accepted.",
+      "at": [
+        "/client/*/headers/transfer-encoding",
+        "/dashboard/reads/*/headers/transfer-encoding",
+        "/upstream/*/*/headers/transfer-encoding/*",
+        "/client/*/headers/transfer-encoding/*"
+      ]
+    },
+    {
+      "id": "N5-content-length",
+      "check": "content_length",
+      "reason": "It must be the length of the body, which is compared.",
+      "at": [
+        "/client/*/headers/content-length",
+        "/dashboard/reads/*/headers/content-length",
+        "/upstream/*/*/headers/content-length/*",
+        "/client/*/headers/content-length/*"
+      ]
+    },
+    {
+      "id": "N6-pid",
+      "check": "pid",
+      "reason": "It must be the process that answered /healthz.",
+      "at": [
+        "/dashboard/reads/GET ~1healthz*/body/pid",
+        "/dashboard/reads/GET ~1readyz/body/pid",
+        "/dashboard/reads/GET ~1api~1system~1health (admin)/body/pid"
+      ]
+    },
+    {
+      "id": "N6-attestation-proof",
+      "check": "attestation_proof",
+      "reason": "It depends on the process id, the port and a secret made at the start. It must answer the challenge.",
+      "at": [
+        "/dashboard/reads/GET ~1healthz #2/headers/x-opencodex-attestation-proof"
+      ]
+    },
+    {
+      "id": "N6-package-version",
+      "check": "package_version",
+      "reason": "It changes with every release. It must be the version in package.json.",
+      "at": [
+        "/dashboard/reads/GET ~1healthz*/body/version",
+        "/dashboard/reads/GET ~1readyz/body/version",
+        "/dashboard/reads/GET ~1api~1system~1health (admin)/body/version"
+      ]
+    },
+    {
+      "id": "N6-uptime",
+      "check": "uptime",
+      "reason": "Clock value of the engine process.",
+      "at": [
+        "/dashboard/reads/GET ~1healthz*/body/uptime",
+        "/dashboard/reads/GET ~1readyz/body/uptime",
+        "/dashboard/reads/GET ~1api~1system~1health (admin)/body/uptime"
+      ]
+    },
+    {
+      "id": "N6-build-sha",
+      "check": "build_sha",
+      "reason": "It changes with every commit. The runner checks it against the tested commit.",
+      "at": [
+        "/dashboard/reads/GET ~1healthz*/body/buildSha"
+      ]
+    },
+    {
+      "id": "N7-retry-after",
+      "check": "retry_after",
+      "case": "R09",
+      "reason": "The rest of the cooldown depends on how long the earlier turns took. It must fit that time.",
+      "at": [
+        "/client/t4/headers/retry-after"
+      ]
+    },
+    {
+      "id": "N7-retry-message",
+      "check": "retry_message",
+      "case": "R09",
+      "reason": "The message repeats Retry-After and must agree with it.",
+      "at": [
+        "/client/t4/body/error/message"
+      ]
+    }
+  ]
+}

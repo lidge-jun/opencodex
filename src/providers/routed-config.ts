@@ -13,7 +13,7 @@ import { captureProviderApiKeySelection } from "./api-key-selection-capture";
 import { captureVertexEnvironmentKey } from "./vertex-environment-authority";
 import { assertProviderDestinationAllowed } from "../lib/destination-policy";
 import { redactSecretString, redactUrlForLog } from "../lib/redact";
-import { PROVIDER_REGISTRY, registryEntryForProviderDestination, withoutRegistryStaticHeaderCopies } from "./registry";
+import { assertProviderAvailable, PROVIDER_REGISTRY, registryEntryForProviderDestination, withoutRegistryStaticHeaderCopies } from "./registry";
 import { applyDirectReasoningEffortContracts, hasLegacyClinePassReasoningEfforts, registryInputModalitiesForDestination } from "./derive";
 import { cloneFastWire } from "./fastwire";
 import { fastSwitchOff } from "./fast-opt-in";
@@ -133,6 +133,7 @@ function snapshotVertexEnvironment(provider: OcxProviderConfig): OcxProviderConf
 
 /** Resolve registry defaults, destination capability maps, and credential snapshots for a provider row. */
 export function routedProviderConfig(providerName: string, provider: OcxProviderConfig): OcxProviderConfig {
+  assertProviderAvailable(providerName, provider);
   provider = { ...provider, _apiKeyAttempt: provider._apiKeyAttempt ?? captureProviderApiKeySelection(provider) };
   const registryEntry = PROVIDER_REGISTRY.find(entry => entry.id === providerName);
   if (provider.authMode === "forward" && (

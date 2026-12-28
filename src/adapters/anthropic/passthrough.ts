@@ -263,7 +263,7 @@ export function anthropicOAuthWireBody(body: Rec, clientIdentity?: AnthropicClie
 /**
  * What the native lane sends for this provider, without a credential: the allowlisted body,
  * opaque state kept only for first-party Anthropic, and the OAuth request shape for an OAuth
- * provider. `count_tokens` counts this; the builder below sends it.
+ * provider. The builder below sends it after beta pairing; `count_tokens` counts the paired body.
  */
 export function anthropicMessagesNativeWireBody(
   provider: Pick<OcxProviderConfig, "baseUrl" | "authMode">,
@@ -276,6 +276,29 @@ export function anthropicMessagesNativeWireBody(
   if (provider.authMode !== "oauth") return { wireBody: opaque.body, strippedOpaqueState: opaque.stripped };
   const oauth = anthropicOAuthWireBody(opaque.body, credentialDomainFor(provider)?.firstPartyAnthropic ? options.clientIdentity : undefined);
   return { wireBody: oauth.body, strippedOpaqueState: opaque.stripped, oauthToolNames: oauth.toolNames };
+}
+
+function callerBetasForWire(
+  wireBody: Rec,
+  firstParty: boolean,
+  options: Pick<AnthropicMessagesPassthroughOptions, "callerAnthropicBeta" | "clientIdentity">,
+) {
+  return allowlistAnthropicBetas(options.callerAnthropicBeta, firstParty ? "first-party" : "compatible",
+    { inlineTools: hasInlineToolChanges(wireBody), observedNativeClient: hasObservedAnthropicClientIdentity(options.clientIdentity) });
+}
+
+/** The native wire body after beta pairing, for `count_tokens`. Needs no credential. */
+export function anthropicMessagesNativeCountBody(
+  provider: Pick<OcxProviderConfig, "baseUrl" | "authMode" | "headers">,
+  modelId: string,
+  body: Readonly<Record<string, unknown>>,
+  options: Pick<AnthropicMessagesPassthroughOptions, "callerAnthropicBeta" | "clientIdentity"> = {},
+): Rec {
+  const { wireBody, oauthToolNames } = anthropicMessagesNativeWireBody(provider, modelId, body, options);
+  const firstParty = credentialDomainFor(provider)?.firstPartyAnthropic === true;
+  const headers = resolveProviderHeaders(provider.headers);
+  mergeAnthropicBetaHeader(headers, callerBetasForWire(wireBody, firstParty, options).betas);
+  return pairAnthropicBetaBody(wireBody, body, headers["anthropic-beta"], firstParty, oauthToolNames);
 }
 
 /**
@@ -334,8 +357,7 @@ export function buildAnthropicMessagesPassthroughRequest(
     }
   }
   if (domain?.firstPartyAnthropic) applyAnthropicClientIdentity(headers, options.clientIdentity, providerHeaders);
-  const betas = allowlistAnthropicBetas(options.callerAnthropicBeta, domain?.firstPartyAnthropic ? "first-party" : "compatible",
-    { inlineTools: hasInlineToolChanges(wireBody), observedNativeClient: hasObservedAnthropicClientIdentity(options.clientIdentity) });
+  const betas = callerBetasForWire(wireBody, domain?.firstPartyAnthropic === true, options);
   mergeAnthropicBetaHeader(headers, betas.betas);
   // Header and body travel as a pair: the field goes out only when its beta does.
   const sentBody = pairAnthropicBetaBody(wireBody, body, headers["anthropic-beta"],

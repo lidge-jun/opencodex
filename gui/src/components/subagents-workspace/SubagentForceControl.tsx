@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useT } from "../../i18n/shared";
 import { Notice, Select, Switch } from "../../ui";
 import { readJsonOrThrow } from "../../fetch-json";
 import { Frame, FrameBody } from "../v2-subagents/frame";
-import { useHelpDisclosure } from "../v2-subagents/use-help-disclosure";
+import { RetryNotice } from "../shared/FeedbackBanner";
+import { useHelpDisclosure } from "../shared/use-help-disclosure";
+import { buildModelSelectOptions } from "../shared/model-picker-options";
+import { SettingRow } from "../shared/SettingRow";
 
 interface ForceState {
   force: string | null;
@@ -32,6 +35,7 @@ export default function SubagentForceControl({ apiBase, roster, id, onForceChang
 }) {
   const t = useT();
   const help = useHelpDisclosure(t("sub.forceTitle"));
+  const forceSelectId = useId();
   const [state, setState] = useState<ForceState | null>(null);
   const [selection, setSelection] = useState("");
   const [busy, setBusy] = useState(false);
@@ -103,9 +107,17 @@ export default function SubagentForceControl({ apiBase, roster, id, onForceChang
     state?.force && status?.settingsOverride && <Notice key="override" tone="warn">{t("sub.forceOverride")}</Notice>,
     state?.force && status?.settingsReadable === false && <Notice key="settings" tone="warn">{t("sub.forceSettingsUnknown")}</Notice>,
     saved && <Notice key="saved" tone="ok">{t("sub.forceSaved")}</Notice>,
-    error && <Notice key="error" tone="err">{error}<button type="button" className="btn btn-ghost btn-sm" disabled={pending}
-      onClick={() => setRetry(value => value + 1)}>{t("common.retry")}</button></Notice>,
+    error && <RetryNotice key="error" message={error} retryDisabled={pending} onRetry={() => setRetry(value => value + 1)} />,
   ].filter(Boolean);
+  const selectOptions = buildModelSelectOptions(options, {
+    unsetLabel: t("sub.forceChoose"),
+    unsetDisabled: true,
+    current: selected && !valid ? selected : undefined,
+    formatLabel: model => model,
+    formatStale: model => model,
+    stalePlacement: "prepend",
+    staleDisabled: true,
+  });
   return (
     <Frame
       id={id}
@@ -117,21 +129,20 @@ export default function SubagentForceControl({ apiBase, roster, id, onForceChang
       below={help.panel(<><p>{t("sub.forceHelp")}</p><p>{t("sub.forceScope")}</p></>)}
     >
       <FrameBody>
-        <label className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
-          <span className="min-w-[min(100%,12rem)] flex-1 text-[14px] leading-5 font-medium text-fg">{t("sub.forceModel")}</span>
-          <Select fullWidth className="max-w-[22rem] sm:w-auto sm:min-w-[16rem]" triggerClassName="text-[13px]"
-            label={t("sub.forceModel")} value={selected} disabled={!state || pending}
-            onChange={value => {
-              // Re-picking the pinned model is not a change; only a different model saves.
-              if (state?.force) { if (value !== state.force) void save(value); }
-              else setSelection(value);
-            }}
-            options={[
-              { value: "", label: t("sub.forceChoose"), disabled: true },
-              ...(selected && !valid ? [{ value: selected, label: selected, disabled: true }] : []),
-              ...options.map(model => ({ value: model, label: model })),
-            ]} />
-        </label>
+        <SettingRow
+          className="py-3"
+          label={<label htmlFor={forceSelectId}>{t("sub.forceModel")}</label>}
+          control={
+            <Select id={forceSelectId} fullWidth className="max-w-[22rem] sm:w-auto sm:min-w-[16rem]" triggerClassName="text-[13px]"
+              label={t("sub.forceModel")} value={selected} disabled={!state || pending}
+              onChange={value => {
+                // Re-picking the pinned model is not a change; only a different model saves.
+                if (state?.force) { if (value !== state.force) void save(value); }
+                else setSelection(value);
+              }}
+              options={selectOptions} />
+          }
+        />
       </FrameBody>
       {notices.length > 0 && <div className="flex flex-col gap-2 px-4 py-3">{notices}</div>}
     </Frame>

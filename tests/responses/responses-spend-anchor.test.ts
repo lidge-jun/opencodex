@@ -1,3 +1,5 @@
+import { handleClaudeMessages } from "../../src/server/claude-messages";
+import { handleChatCompletions } from "../../src/server/chat-completions";
 import { expect, spyOn, test } from "bun:test";
 import { createSpendReservationLedger, DEFAULT_SPEND_RESERVATION_POLICY } from "../../src/lib/spend-reservation-ledger";
 import { createRequestExecutionBudget, deriveRequestExecutionBudget, CODEX_TEXT_GUARDED_BUDGET_POLICY, createPhysicalSendReporter } from "../../src/lib/request-execution-budget";
@@ -677,6 +679,89 @@ for (const adapter of ["azure", "azure-openai"] as const) {
   }
 }
 
+
+describe("a Claude Messages max_tokens below the OpenAI minimum (#10161)", () => {
+  const OPENAI = "https://api.openai.com/v1";
+  const send = async (inbound: "messages" | "chat" | "translated" | "translated-chat" | "responses", cap: number | undefined, options: { baseUrl?: string; combo?: boolean; ceiling?: number; chatField?: "max_tokens" | "max_completion_tokens" } = {}) => {
+    let result: { status: number; caps: unknown[]; outputReserved: number | undefined } | undefined;
+    await withExecutorHome(async ledger => {
+      ledger.reconfigure({ ...DEFAULT_SPEND_RESERVATION_POLICY, pool: { maxTokens: options.ceiling ?? 1_000 } });
+      const caps: unknown[] = [];
+      const wire = (async (_url: unknown, init?: RequestInit) => {
+        caps.push(JSON.parse(String(init?.body)).max_output_tokens);
+        return executorSuccess("passthrough");
+      }) as typeof fetch;
+      const config = executorConfig("passthrough", wire);
+      config.providers.P!.baseUrl = options.baseUrl ?? OPENAI;
+      if (options.combo) config.combos = { auto: { strategy: "failover", targets: [{ provider: "P", model: "model" }] } };
+      const model = options.combo ? "combo/auto" : "P/model";
+      const ctx: RequestLogContext = { model: "", provider: "", spendInputEstimateTokens: 0 };
+      const tracker = createRequestSpendTracker(ctx, undefined, ledger);
+      const sendBudget = createRequestExecutionBudget(undefined, undefined, tracker);
+      const translatorBudget = createTranslatorBudget();
+      const request = (path: string, body: object) => new Request("http://localhost" + path, {
+        method: "POST", headers: { "content-type": "application/json", "anthropic-version": "2023-06-01" }, body: JSON.stringify(body),
+      });
+      try {
+        const response = inbound === "chat"
+          ? await handleChatCompletions(request("/v1/chat/completions", { model, messages: [{ role: "user", content: "." }], ...(cap === undefined ? {} : { [options.chatField ?? "max_tokens"]: cap }) }), config, ctx)
+          : inbound === "messages"
+          ? await handleClaudeMessages(request("/v1/messages", { model, messages: [{ role: "user", content: "." }], ...(cap === undefined ? {} : { max_tokens: cap }) }), config, ctx)
+          : await handleResponses(request("/v1/responses", { model, input: ".", stream: false, ...(cap === undefined ? {} : { max_output_tokens: cap }) }), config, ctx, {
+            sendBudget, translatorBudget,
+            ...(inbound === "translated" ? { inboundWire: "anthropic" as const } : inbound === "translated-chat" ? { inboundWire: "chat" as const } : {}),
+          });
+        await response.text();
+        tracker.settle(undefined);
+        await ledger.waitForReporterDrain();
+        result = { status: response.status, caps, outputReserved: ctx.spendOutputCeilingTokens };
+      } finally { translatorBudget.dispose(); }
+    });
+    return result!;
+  };
+
+  for (const combo of [false, true]) {
+    test.each([[1, 16], [15, 16], [16, 16], [64, 64]])("max_tokens %d is sent and reserved as %d (combo=" + combo + ")", async (cap, expected) => {
+      expect(await send("messages", cap, { combo })).toMatchObject({ status: 200, caps: [expected], outputReserved: expected });
+    });
+  }
+
+  for (const combo of [false, true]) {
+    test.each([[1, 16], [15, 16], [16, 16], [64, 64]])("Chat Completions max_tokens %d is sent and reserved as %d (combo=" + combo + ") (#10174)", async (cap, expected) => {
+      expect(await send("chat", cap, { combo })).toMatchObject({ status: 200, caps: [expected], outputReserved: expected });
+    });
+  }
+
+  test("Chat Completions max_completion_tokens gets the same minimum (#10174)", async () => {
+    expect(await send("chat", 1, { chatField: "max_completion_tokens" })).toMatchObject({ status: 200, caps: [16], outputReserved: 16 });
+  });
+
+  test.each([false, true])("a spend ceiling below the raised Chat Completions value refuses before the request is sent (combo=%p) (#10174)", async combo => {
+    expect(await send("translated-chat", 1, { ceiling: 32, combo })).toMatchObject({ status: 200, caps: [16] });
+    expect(await send("translated-chat", 1, { ceiling: 8, combo })).toMatchObject({ status: 429, caps: [] });
+  });
+
+  test("another Responses provider keeps a small Chat Completions value (#10174)", async () => {
+    expect(await send("chat", 1, { baseUrl: "https://executor.example.test/v1" })).toMatchObject({ caps: [1], outputReserved: 1 });
+  });
+
+  test("a Responses client keeps the value that it names itself", async () => {
+    expect((await send("responses", 1)).caps).toEqual([1]);
+  });
+
+  test("an omitted limit stays omitted", async () => {
+    expect((await send("translated", undefined)).caps).toEqual([undefined]);
+  });
+
+  test("another Responses provider keeps the small value", async () => {
+    expect(await send("messages", 1, { baseUrl: "https://executor.example.test/v1" })).toMatchObject({ caps: [1], outputReserved: 1 });
+  });
+
+  test.each([false, true])("a spend ceiling below the raised value refuses before the request is sent (combo=%p)", async combo => {
+    expect(await send("translated", 1, { ceiling: 32, combo })).toMatchObject({ status: 200, caps: [16] });
+    expect(await send("translated", 1, { ceiling: 8, combo })).toMatchObject({ status: 429, caps: [] });
+  });
+});
 
 test("Combo fallback recomputes spend from the next target's original cap", async () => withExecutorHome(async ledger => {
   ledger.reconfigure({ ...DEFAULT_SPEND_RESERVATION_POLICY, canonicalProviderIds: ["P", "Q"], pool: { maxTokens: 128 } });

@@ -36,6 +36,8 @@ export function reportRestartFailure(result: Extract<ProxyRestartResult, { ok: f
     if (code === "restart_capability_unsupported") {
       console.error("The running proxy predates process-bound restart support; no unsafe fallback was attempted.");
       console.error("   After confirming this home owns the proxy, run `ocx stop` and then `ocx start` once.");
+    } else if (code === "restart_feature_unavailable" || code === "restart_negotiation_failed") {
+      console.error("The runtime could not confirm compatible restart capabilities. Check `ocx status` and update the CLI and proxy before retrying.");
     } else if (code === "restart_version_skew") {
       console.error("This CLI is older than the running proxy (or versions cannot be compared). Use the newer installation's ocx to restart; check `which -a ocx` and run `ocx status`. No changes were made.");
     } else if (code === "update_restart_home_unverified") {

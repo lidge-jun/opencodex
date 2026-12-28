@@ -70,6 +70,25 @@ test("an inactive session row with a percent does not resurrect legacy five_hour
   expect(quota?.fiveHourResetAt).toBeUndefined();
   expect(quota?.weeklyPercent).toBe(53);
   expect(rawAnthropicUsageWindows(body, now).map(row => row.window)).toEqual(["weekly"]);
+  // Shown from the current limits row, never from the legacy duplicate.
+  expect(quota?.displayWindows).toEqual([{ label: "5h", percent: 42, resetAt: Date.parse(weeklyReset) }]);
+});
+
+test("an inactive session is displayed without reaching routing or reset ordering", async () => {
+  const quota = (await parse({ five_hour: { utilization: 100 },
+    limits: [{ kind: "session", percent: 100, resets_at: weeklyReset, is_active: false },
+      { kind: "weekly_all", percent: 53, resets_at: weeklyReset, is_active: true }] }))!;
+  const without: ProviderQuota = { ...quota };
+  delete without.displayWindows;
+  expect(quota.displayWindows).toEqual([{ label: "5h", percent: 100, resetAt: Date.parse(weeklyReset) }]);
+  expect(providerQuotaWindows(quota, "measured", now)).toEqual(providerQuotaWindows(without, "measured", now));
+  expect(earliestQuotaResetAt(quota, now)).toEqual(earliestQuotaResetAt(without, now));
+});
+
+test("an Ultra null five_hour with an inactive session row shows no 5h bar", async () => {
+  const quota = await parse({ five_hour: null, limits: [{ kind: "session", percent: 20, is_active: false },
+    { kind: "weekly_all", percent: 53, is_active: true }] });
+  expect(quota?.displayWindows).toBeUndefined();
 });
 
 test("limits weekly_all works with missing five_hour and no legacy seven_day", async () => {
@@ -278,7 +297,7 @@ test("an inactive Fable row with no legacy key is displayed with its percent, re
   expect(quota?.fiveHourPercent).toBeUndefined();
   expect(quota?.customWindows ?? []).toEqual([]);
   // The bar is Fable's own 4%, never the weekly-scale used_percent_of_weekly (2).
-  expect(quota?.displayWindows).toEqual([{ label: "Fable", scope: "model", percent: 4,
+  expect(quota?.displayWindows).toEqual([expect.objectContaining({ label: "5h", percent: 35 }), { label: "Fable", scope: "model", percent: 4,
     resetAt: Date.parse(inactiveFableWeeklyReset), weeklyAllowancePercent: 50 }]);
   expect(hasAnthropicFamilyEnumeration(quota!)).toBe(true);
 });
@@ -307,7 +326,7 @@ test("display-only rows never reach routing, exhaustion or reset ordering", asyn
 test("plans that report no Fable row get no Fable bar", async () => {
   for (const body of [maxTeamInactiveWeeklyUsage, maxTeamInactiveSessionUsage]) {
     const quota = await parse(body);
-    expect(quota?.displayWindows).toBeUndefined();
+    expect(quota?.displayWindows?.some(row => row.label === "Fable") ?? false).toBe(false);
     expect(quota?.customWindows ?? []).toEqual([]);
   }
 });

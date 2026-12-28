@@ -246,3 +246,11 @@ describe("explicit live provider lifecycle", () => {
     expect(output).not.toHaveBeenCalled(); assertPrivateOutput();
   });
 });
+
+test("unsupported target preset reports the engine upgrade without sending a write", async () => {
+  const f = fixture({ presets: { providers: [], unavailable: [{ id: "fixture", code: "provider_capability_unsupported" }] } });
+  expect(await lifecycle("add", ["fixture", "--api-key", SENTINEL], f.deps)).toBe(2);
+  expect(f.calls.map(call => call.method)).toEqual(["GET", "GET"]);
+  expect(errors.mock.calls[0]![0]).toContain("requires a newer engine");
+  assertPrivateOutput();
+});

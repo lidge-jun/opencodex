@@ -8,6 +8,7 @@ import {
   CodexCredentialRefreshBusyError,
   CodexCredentialRefreshLockTimeoutError,
   CodexCredentialRefreshStaleError,
+  TokenRefreshError,
 } from "./account-store";
 import { poolCreditRecoveryRetryAt } from "./pool-credit-policy";
 import { nextQuotaQueryDelay } from "./quota-query-backoff";
@@ -35,12 +36,20 @@ export class CodexAuthContextError extends Error {
   }
 }
 
+/** A local first-placement refusal, before any upstream send. */
+type CodexPoolPlacementFailure = "health" | "quota" | "policy" | "credential";
+
 export class CodexPoolAuthenticationError extends Error {
   readonly quarantinedMain: boolean;
-  constructor(message = "OpenAI account pool has no usable account credential", options?: { quarantinedMain?: boolean }) {
+  readonly placement?: CodexPoolPlacementFailure;
+  constructor(message = "OpenAI account pool has no usable account credential", options?: {
+    quarantinedMain?: boolean;
+    placement?: CodexPoolPlacementFailure;
+  }) {
     super(message);
     this.name = "CodexPoolAuthenticationError";
     this.quarantinedMain = options?.quarantinedMain === true;
+    this.placement = options?.placement;
   }
 }
 
@@ -356,6 +365,8 @@ export function shouldMarkAccountNeedsReauthForCodexAuthFailure(cause: unknown):
     && !(cause instanceof CodexCredentialRefreshLockTimeoutError)
     && !(cause instanceof CodexCredentialRefreshBusyError)
     && !(cause instanceof CodexCredentialRefreshStaleError)
+    // The token endpoint was unavailable or unclear. That says nothing about the account.
+    && !(cause instanceof TokenRefreshError && cause.reason === "unknown")
     && !(cause instanceof MainAuthJsonChangedDuringRefreshError)
     && !(cause instanceof MainAccountTokenRefreshError)
     && !(cause instanceof NativeProfileError && cause.retryable)

@@ -1,13 +1,13 @@
 //! The Responses WebSocket over a Remote Link in ocx-child (design T4 3.2-3.3; what the gate-opening change
 //! still owes: devlog/_plan/261113_link_websocket_gate_opening).
 //!
-//! Codex's upgrade on /v1/responses is tried only when ocx-child's release gate is open and the Home
-//! advertised the feature on the last answer applied for the current link; otherwise today's 426 stays,
-//! byte for byte, with no network I/O (relay.rs decides that before calling here). A tried upgrade:
+//! An open release gate lets the Child try an advertised upgrade or recheck a signed refusal.
+//! A closed gate answers locally with 503 for a known refusal and 426 otherwise.
+//! relay.rs makes this decision before calling here. A tried upgrade requires:
 //! no Origin; a valid Codex handshake; the caps (8 open or setting up, 4 setting up) and a 32 MiB
 //! reservation from 256 MiB; one relay-auth preflight and the upgrade on one connection, inside one
 //! 8 s deadline, proceeding only on that answer's own verified "on"; a complete 101 on that connection.
-//! Every failure is today's 426. ocx-child has no tunnel supervisor, so there is no 503 of its own.
+//! An unsupported required capability refuses the turn with 503. Other setup failures return 426.
 //!
 //! After the upgrade each socket has two threads: the worker reads Codex and writes Codex's messages to
 //! the Home; one spawned thread reads the Home and writes its messages to Codex. Every frame write is one
@@ -864,6 +864,7 @@ pub enum Fallback {
     Cap,
     Unavailable,
     Preflight,
+    UnsupportedRequired,
     NotAdvertised,
     HomeRefused,
     Stopping,
@@ -878,8 +879,10 @@ pub(crate) fn serve(
     tunnel_port: u16,
     creds: RelayCredentials,
 ) -> std::io::Result<()> {
-    match open(codex_reader, codex_writer, req, tunnel_port, creds, LIMITS) {
+    match open(codex_reader, codex_writer, req, tunnel_port, &creds, LIMITS) {
         Ok(()) => Ok(()),
+        Err(Fallback::UnsupportedRequired) => crate::relay::write_required_refusal(codex_writer),
+        Err(_) if creds.requirement_refused() => crate::relay::write_required_refusal(codex_writer),
         Err(_) => write_upgrade_required(codex_writer),
     }
 }
@@ -889,7 +892,7 @@ fn open(
     codex_writer: &mut TcpStream,
     req: &HttpRequestHead,
     tunnel_port: u16,
-    creds: RelayCredentials,
+    creds: &RelayCredentials,
     l: Limits,
 ) -> Result<(), Fallback> {
     if !header_values(&req.headers, "origin").is_empty() {
@@ -897,8 +900,7 @@ fn open(
     }
     let codex_key = codex_handshake_key(req).ok_or(Fallback::Handshake)?;
     let forwarded = forward_upgrade_headers(&req.headers).ok_or(Fallback::Handshake)?;
-    let token_ok = std::str::from_utf8(creds.raw_token.as_slice()).is_ok();
-    if !token_ok {
+    if std::str::from_utf8(creds.raw_token.as_slice()).is_err() {
         return Err(Fallback::Unavailable);
     }
     let (mut slot, cancel) = admit(&l).ok_or(Fallback::Cap)?;
@@ -910,8 +912,12 @@ fn open(
         deadline: Some(deadline),
         cancel: Some(&cancel),
     };
-    let mut upstream = open_link_ws_upstream(tunnel_port, &creds, limits_for_setup)
-        .map_err(|_| Fallback::Preflight)?;
+    let mut upstream = open_link_ws_upstream(tunnel_port, creds, limits_for_setup).map_err(
+        |error| match error {
+            crate::relay::UpstreamError::UnsupportedRequired => Fallback::UnsupportedRequired,
+            _ => Fallback::Preflight,
+        },
+    )?;
     if !upstream.link_ws_on {
         return Err(Fallback::NotAdvertised);
     }
@@ -927,12 +933,11 @@ fn open(
         after.push_str(&format!("{k}: {v}\r\n"));
     }
     after.push_str("\r\n");
-    let head = token_request_head(
-        &before,
-        RelayAuthKind::Bearer,
-        creds.raw_token.as_slice(),
-        &after,
-    );
+    let token = creds.raw_token.as_slice();
+    let head = token_request_head(&before, RelayAuthKind::Bearer, token, &after);
+    if creds.requirement_refused() {
+        return Err(Fallback::UnsupportedRequired);
+    }
     // Each write call gets only the time left before the setup deadline.
     write_all_before(
         &mut upstream.writer,
@@ -1865,7 +1870,7 @@ mod tests {
             let mut reader =
                 BufReader::new(DeadlineStream::new(stream, None, Duration::from_secs(1)));
             let req = read_request_head(&mut reader).unwrap();
-            let result = open(&mut reader, &mut writer, &req, home_port, creds(), limits);
+            let result = open(&mut reader, &mut writer, &req, home_port, &creds(), limits);
             if result.is_err() {
                 let _ = write_upgrade_required(&mut writer);
             }

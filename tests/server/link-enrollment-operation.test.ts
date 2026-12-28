@@ -7,6 +7,8 @@ import type { ManagementContext } from "../../src/server/management/context";
 import { enrollOperationDigest, openEnrollJournal } from "../../src/server/management/link-operation";
 import { acquireAliasLock, type AliasLockDeps } from "../../src/link/alias-lock";
 import { OPERATION_JOURNAL_MAX_SETTLED, OPERATION_JOURNAL_MAX_UNSETTLED, OPERATION_PRUNE_FLOOR_MS, readOperationsJournal, updateOperationsJournal, writeOperationsJournal, type LinkOperation } from "../../src/link/operations-journal";
+import { getConfigPath, getDefaultConfig } from "../../src/config";
+import { assertPersistedConfigNotNewer } from "../../src/config/persisted-mutation";
 import type { OcxConfig } from "../../src/types";
 import type { LinkRecord, LinkStore } from "../../src/link/store";
 import type { SshRunner, SshRunResult } from "../../src/link/ssh-runner";
@@ -59,7 +61,7 @@ function harness(lock: Partial<AliasLockDeps> = {}) {
   let keyId = "";
   let clock = NOW;
   let revokeWorks = true;
-  let issueWorks = true;
+  let issueError: Error | undefined;
   const callbacks = new Set<(id: string) => void>();
   const ssh: Array<{ step: Step; argv: readonly string[] }> = [];
   const overrides: Partial<Record<Step, () => SshRunResult>> = {};
@@ -124,7 +126,7 @@ function harness(lock: Partial<AliasLockDeps> = {}) {
       ? { ok: true, artifact: { targetTriple: "linux-x64", bytes: fakeBinary, sizeBytes: fakeBinary.byteLength, sha256: fakeSha, source: "cache" } }
       : { ok: false, reason: "artifact_not_found" },
     linkAliasLock: { lockDir: join(root, "locks"), waitMs: 0, ...lock },
-    issueApiKey: (cfg, name, id) => { if (!issueWorks) throw new Error("reconcile failed after the save"); const key = { id: id ?? "unreserved-key", name, key: "fixture-child-key", createdAt: "2026-11-13T00:00:00Z" }; cfg.apiKeys = [...(cfg.apiKeys ?? []), key]; return key; },
+    issueApiKey: (cfg, name, id) => { if (issueError) throw issueError; const key = { id: id ?? "unreserved-key", name, key: "fixture-child-key", createdAt: "2026-11-13T00:00:00Z" }; cfg.apiKeys = [...(cfg.apiKeys ?? []), key]; return key; },
     revokeApiKey: (cfg, id) => { if (!revokeWorks) return false; const before = cfg.apiKeys ?? []; cfg.apiKeys = before.filter(key => key.id !== id); return before.length !== cfg.apiKeys.length; },
   };
   async function call(route: string, body: unknown, method = "POST") {
@@ -150,7 +152,7 @@ function harness(lock: Partial<AliasLockDeps> = {}) {
     gateStep: (step: Step, gate: Promise<void>, reached?: () => void) => { gates[step] = gate; reachedStep = reached; },
     get store() { return store; }, set store(value: LinkStore) { store = value; },
     journal: () => readOperationsJournal(journalPath),
-    advance: (ms: number) => { clock += ms; }, breakRevoke: () => { revokeWorks = false; }, failIssue: () => { issueWorks = false; },
+    advance: (ms: number) => { clock += ms; }, breakRevoke: () => { revokeWorks = false; }, failIssue: (error = new Error("reconcile failed after the save")) => { issueError = error; },
     /** What a revoke does to the Child: it serves standalone again. */
     disconnectChild: () => { restarted = false; },
   };
@@ -182,6 +184,23 @@ describe("a live enrollment with an operation id", () => {
     const replay = await h.call("apply", { alias: ALIAS, fingerprint, operationId: OP });
     expect(replay).toEqual({ status: 202, body: applied.body });
     expect(h.ssh.length).toBe(calls);
+  });
+
+  test("beside a config file from a later build a recorded outcome replays, and nothing new starts", async () => {
+    const h = harness();
+    const applied = await h.enroll();
+    const calls = h.ssh.length;
+    writeFileSync(getConfigPath(), JSON.stringify({ ...getDefaultConfig(), openaiProviderTierVersion: 3 }));
+    expect(await h.call("apply", { alias: ALIAS, fingerprint, operationId: OP })).toEqual({ status: 202, body: applied.body });
+    await expect(h.call("apply", { alias: "another", fingerprint, operationId: "attach-0002" })).rejects.toThrow("written by newer version");
+    // An interrupted enrollment would be undone, which revokes its key in the config.
+    const path = h.journalPath, journal = readOperationsJournal(path);
+    const open = { ...journal.operations[0]!, state: "open" as const, effects: journal.operations[0]!.effects.filter(mark => mark.effect !== "relay_verified") };
+    delete (open as { finishedAt?: string }).finishedAt;
+    writeOperationsJournal(path, { ...journal, operations: [open] });
+    await expect(h.call("apply", { alias: ALIAS, fingerprint, operationId: OP })).rejects.toThrow("written by newer version");
+    expect(readOperationsJournal(path).operations[0]!.state).toBe("open");
+    expect([h.ssh.length, h.store.links.length, h.config.apiKeys!.length]).toEqual([calls, 1, 1]);
   });
 
   test("the same id with other parameters is refused before anything runs", async () => {
@@ -461,6 +480,42 @@ describe("review round 1", () => {
     const applied = await h.enroll();
     expect({ code: code(applied), outcome: applied.body.outcome }).toEqual({ code: "key_issue_uncertain", outcome: "unknown" });
     expect(h.journal().operations[0]!.state).toBe("unknown");
+  });
+
+  /** The file turns newer while the Child is prepared, so only saving the key is refused. */
+  const newerRefusal = (): Error => {
+    writeFileSync(getConfigPath(), JSON.stringify({ ...getDefaultConfig(), openaiProviderTierVersion: 3 }));
+    try { assertPersistedConfigNotNewer(); } catch (error) { removeTreeWithRetry(getConfigPath()); return error as Error; }
+    throw new Error("not refused");
+  };
+
+  test.each([["with", OP], ["without", undefined]])("a key refused beside a config file from a later build gives the reason, %s an operation id", async (_name, operationId) => {
+    const h = harness();
+    h.failIssue(newerRefusal());
+    const applied = await h.enroll({ operationId });
+    expect(applied.status).toBe(409);
+    expect(applied.body.error).toMatchObject({ code: "config_newer_version", message: expect.stringContaining("written by newer version"), hint: expect.stringContaining("written by newer version") });
+    expect([applied.body.residual, h.store.links, h.config.apiKeys]).toEqual([undefined, [], []]);
+    if (!operationId) return;
+    // Nothing was saved, so the outcome is certain, and a repeat names the same cause.
+    expect(applied.body.outcome).toBe("failed_clean");
+    expect(h.journal().operations[0]!.error).toEqual({ code: "config_newer_version", status: 409 });
+    expect(code(await h.call("apply", { alias: ALIAS, fingerprint, operationId: OP }))).toBe("config_newer_version");
+  });
+
+  test.each([["removed", 0, undefined], ["left behind", 1, true]])("a refused key after a fresh plant that is %s still gives the reason", async (_name, exit, residual) => {
+    const h = harness();
+    h.overrides.inspect = () => ok("ocx-inspect:uname:Linux:x86_64\nocx-inspect:kind:missing\n");
+    h.overrides.config = () => ok('{"port":10100,"runtimeRole":"standalone","ephemeralChild":true}\n');
+    h.overrides.before = () => ({ code: 7, stdout: "", stderr: "" });
+    h.overrides.purgePlant = () => ({ code: exit, stdout: "", stderr: "" });
+    h.failIssue(newerRefusal());
+    expect((await h.call("probe", { alias: ALIAS, includeVersion: true, allowMissing: true })).status).toBe(200);
+    expect((await h.call("confirm-host", { alias: ALIAS, fingerprint, allowMissing: true })).status).toBe(200);
+    const applied = await h.call("apply", { alias: ALIAS, fingerprint, plant: true, operationId: OP });
+    expect([applied.status, code(applied), applied.body.residual]).toEqual([409, "config_newer_version", residual]);
+    expect(applied.body.outcome).toBe(residual ? "residual" : "failed_clean");
+    expect(h.ssh.filter(call => call.step === "purgePlant")).toHaveLength(1);
   });
 
   test("an uncertain key issue after a fresh plant still purges the plant, and the outcome stays unknown", async () => {

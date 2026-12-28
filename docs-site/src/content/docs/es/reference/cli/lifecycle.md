@@ -205,6 +205,8 @@ Cuando `ocx uninstall` se ejecuta como root o desde una terminal Windows elevada
 
 Una entrada registrada cuyo directorio padre dentro de la configuración sea un enlace simbólico o junction se conserva y se informa como ruta pendiente; el resultado es una desinstalación parcial. Sustituye ese enlace por el directorio real o elimínalo, y vuelve a ejecutar `ocx uninstall` para terminar.
 
+Si un cambio en la configuración de un cliente quedó interrumpido y no se puede resolver, por ejemplo porque falta el directorio del cliente o porque lo hizo una versión más reciente de opencodex, la desinstalación conserva el directorio de configuración e indica el cliente y el motivo. Consulta [Cambios interrumpidos](/es/guides/integrations/#interrupted-changes) para terminar cada caso de forma segura.
+
 Ambos comandos no aceptan argumentos. Las banderas no soportadas (incluyendo `--dry-run` y `--yes`) salen con el estado de uso 2 antes del prevuelo o desmontaje; no se realizan cambios. Para obtener ayuda, ejecute `ocx help uninstall` o `ocx help remove`.
 
 <a id="status-and-health"></a>
@@ -767,7 +769,7 @@ ocx update --plan --json [--tag latest|preview | --version <version> [--allow-do
 ocx update --yes --json [--version <version> [--allow-downgrade]] [--expect-plan <token>] [--not-after <unix-ms>]
 ```
 
-Plan emite un único objeto JSON `ocx.update.plan/1`: `currentVersion`, `targetVersion`, `installer`, `runtimeOwner`, `servingPath`, `cliPath`, `canApply`, el `reason` opcional, `restartRequired`, `planToken`, `updateInFlight` y `mutationBoundMs`. El plan es de solo lectura. Los motivos son `desktop-app-owned`, `source-checkout`, `mise-managed`, `installer-unknown`, `plan-unavailable`, `serving-install-unknown`, `cli-not-serving-install`, `runtime-ownership-refused`, `target-unresolved`, `downgrade-refused` y `up-to-date`. `desktop-app-owned` dirige la actualización a Desktop; una identidad de ejecución incierta provoca rechazo en vez de adivinar. Cuando no aplica antes otro rechazo (por ejemplo `desktop-app-owned`), una `--version` anterior a la instalada planifica como `downgrade-refused` salvo que también se indique `--allow-downgrade`; esa opción requiere `--version`, nunca baja de `2.97.0` (la primera versión con este contrato) y no cambia ningún otro rechazo. Las versiones anteriores a la que añadió la opción la rechazan como uso no válido (64), así que pásala solo cuando el destino sea anterior a la versión instalada. Una versión no publicada planifica como `target-unresolved`. Una CLI que pertenece a un paquete Debian (el paquete de escritorio para Linux instala `/usr/bin/ocx`) planifica como `installer-unknown`; `ocx update` indica en su lugar cómo actualizar el paquete, lo que requiere root (`sudo apt install ./OpenCodex-VERSION-linux-amd64.deb`), y `ocx link update` en un Home informa de una CLI de Child en `/usr/bin/ocx` como la acción del propietario `deb-managed` con ese comando, salvo que el propio `ocx update --desktop --check` de ese Child indique que puede instalar la versión de este Home como root sin pedir contraseña, lo que lo enruta a `desktop-request`. Una instalación MSI de Windows cuya CLI está emparejada con el ejecutable de Desktop planifica como `desktop-app`. Los Child anteriores que informan un instalador desconocido con una CLI llamada `ocx` u `ocx.exe` aparecen como `standalone-binary`: actualízalos con el actualizador de Desktop o reinstálalos desde el archivo de GitHub Releases. Ejecuta `ocx start` u `ocx stop` para resolver un registro de ejecución obsoleto antes de volver a planificar.
+Plan emite un único objeto JSON `ocx.update.plan/1`: `currentVersion`, `targetVersion`, `installer`, `runtimeOwner`, `servingPath`, `cliPath`, `canApply`, el `reason` opcional, `restartRequired`, `planToken`, `updateInFlight` y `mutationBoundMs`. El plan es de solo lectura. Los motivos son `desktop-app-owned`, `source-checkout`, `mise-managed`, `installer-unknown`, `plan-unavailable`, `serving-install-unknown`, `cli-not-serving-install`, `runtime-ownership-refused`, `target-unresolved`, `downgrade-refused` y `up-to-date`. `desktop-app-owned` dirige la actualización a Desktop; una identidad de ejecución incierta provoca rechazo en vez de adivinar. Cuando no aplica antes otro rechazo (por ejemplo `desktop-app-owned`), una `--version` anterior a la instalada planifica como `downgrade-refused` salvo que también se indique `--allow-downgrade`; esa opción requiere `--version`, nunca baja de `2.97.0` (la primera versión con este contrato) y no cambia ningún otro rechazo. Las versiones anteriores a la que añadió la opción la rechazan como uso no válido (64), así que pásala solo cuando el destino sea anterior a la versión instalada. En un Home, el plan también es `downgrade-refused` mientras un Child vinculado ejecute una compilación más nueva que el destino, o no haya dado su versión a un `ocx link check` u `ocx link update` en los últimos 15 minutos: baja primero la versión de los Child o compruébalos. El mensaje en stderr los nombra e indica los pasos para cada tipo, por ejemplo `ocx link update --link-id <id> --yes` con la compilación anterior de `ocx-child` en la caché de compilaciones del Home. Una versión no publicada planifica como `target-unresolved`. Una CLI que pertenece a un paquete Debian (el paquete de escritorio para Linux instala `/usr/bin/ocx`) planifica como `installer-unknown`; `ocx update` indica en su lugar cómo actualizar el paquete, lo que requiere root (`sudo apt install ./OpenCodex-VERSION-linux-amd64.deb`), y `ocx link update` en un Home informa de una CLI de Child en `/usr/bin/ocx` como la acción del propietario `deb-managed` con ese comando, salvo que el propio `ocx update --desktop --check` de ese Child indique que puede instalar la versión de este Home como root sin pedir contraseña, lo que lo enruta a `desktop-request`. Una instalación MSI de Windows cuya CLI está emparejada con el ejecutable de Desktop planifica como `desktop-app`. Los Child anteriores que informan un instalador desconocido con una CLI llamada `ocx` u `ocx.exe` aparecen como `standalone-binary`: actualízalos con el actualizador de Desktop o reinstálalos desde el archivo de GitHub Releases. Ejecuta `ocx start` u `ocx stop` para resolver un registro de ejecución obsoleto antes de volver a planificar.
 
 Apply emite un objeto `ocx.update.result/1` con `applied`, `fromVersion`, `toVersion`, `installer`, `restarted`, `healthy`, `rolledBack` y un `error` opcional. Pasa el `planToken` del plan como `--expect-plan` para rechazar con `plan-changed` si cambia la instalación seleccionada o la identidad de ejecución. `--not-after` es un entero positivo y seguro con la hora Unix en milisegundos; después de ese momento se rechaza la modificación con `deadline-passed`. `mutationBoundMs` es 900000 (15 minutos): excederlo informa de un resultado incierto sin terminar una transacción activa. `updateInFlight` sigue siendo true mientras una actualización pueda modificar archivos, incluso si su estado es indeterminado; una sincronización por sí sola no lo activa. Una sincronización simultánea puede rechazar apply con `sync-in-progress`, y otra actualización, con `update-in-flight`.
 
@@ -1097,3 +1099,31 @@ Antes de detener un PID desconocido, inspecciona su proceso con `ps -p <pid> -o 
 En el Home, `--child` selecciona el agente ligero `ocx-child`; el estado `child` distingue instalación, catálogo y actividad observados. `ocx link check (--link-id <id> | --all) [--no-wait] [--json]` comprueba sin actualizar. `ocx link update` actualiza con confirmación y `ocx link restart-codex` reinicia según el alcance elegido; no equivalen a sincronizar un catálogo. En una actualización local, `ocx update --plan` permite inspeccionar el plan antes de ejecutarlo. Consulta [operaciones de Remote Link](/es/guides/remote-link/#child-install-catalog-and-activity).
 
 Para los permisos de actualización en Windows, la reparación sin supervisión y las advertencias de PATH, consulta [solución de problemas de actualización](/es/troubleshooting/update-failed/).
+
+<a id="claude-code-command-shim-linux-and-macos"></a>
+
+## Shim de comandos de Claude Code (Linux y macOS)
+
+Usa `ocx claude-shim install` para permitir que los programas que buscan `claude` en PATH utilicen
+OpenCodex. Carga el script de activación impreso después de configurar PATH, o configura
+una aplicación para ejecutar la ruta absoluta impresa del shim. La instalación no modifica ni los
+archivos de inicio de tu shell ni el ejecutable del proveedor. `ocx claude-shim status` informa si el
+PATH del proceso actual resuelve al shim. Con el shim inactivo, `ocx claude` y Remote Workspace
+continúan buscando Claude en PATH.
+
+Después de preparar el lanzamiento, el shim transfiere su identificador de proceso y terminal
+directamente a Claude. Si instalaste un shim anterior, desinstálalo y vuelve a instalarlo para usar
+el nuevo traspaso.
+
+Cuando está activo, `claude -p` usa el mismo enrutamiento y la misma autenticación que `ocx claude`.
+Las banderas iniciales de ayuda y versión y los comandos de mantenimiento usan Claude nativo
+directamente. El shim también reconoce la ayuda después de las opciones `--print` o `--model`.
+
+Si `ocx claude-shim status` informa un bloqueo vacío o un registro de propietario ilegible, confirma
+que no haya ninguna operación del shim en ejecución. Aparta el directorio de bloqueo indicado y
+vuelve a intentar el comando.
+
+Ejecuta `ocx claude-shim uninstall` antes de eliminar OpenCodex o bajar a una versión sin soporte
+para el shim. Elimina cualquier línea de activación y actualiza la caché de comandos de tu shell.
+Para las aplicaciones configuradas con la ruta absoluta del shim, selecciona el ejecutable del
+proveedor o reinstala el shim con el lanzador `ocx` actual en PATH.

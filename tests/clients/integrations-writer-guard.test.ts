@@ -15,7 +15,7 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 const models: ExportModel[] = [{ namespaced: "mock/alpha", provider: "mock", id: "alpha", contextWindow: 128_000 }];
 const config = { port: 12345, hostname: "127.0.0.1", defaultProvider: "mock",
   providers: { mock: { adapter: "openai-chat", baseUrl: "https://fixture.invalid/v1" } } } as OcxConfig;
-const paths = ["no-lock", "absent-home", "locked"] as const;
+const paths = ["pi", "absent-home", "commandcode"] as const;
 let root: string;
 let home: string;
 let store: IntegrationStateStore;
@@ -29,7 +29,7 @@ beforeEach(() => {
 afterEach(() => removeTreeWithRetry(root));
 
 function input(path: typeof paths[number]): IntegrationWriteInput {
-  const clientId = path === "no-lock" ? "pi" : "commandcode";
+  const clientId = path === "pi" ? "pi" : "commandcode";
   const spec = INTEGRATION_CLIENTS[clientId];
   if (path !== "absent-home") {
     mkdirSync(spec.detectDir({}, home), { recursive: true });
@@ -58,7 +58,7 @@ for (const path of paths) {
       const result = await operation(bound, { guard: frozen => {
         guards += 1;
         expect(frozen.clientId).toBe(bound.clientId);
-        expect(existsSync(`${target}.lock`)).toBe(path === "locked");
+        expect(existsSync(`${target}.lock`)).toBe(path !== "absent-home");
         return refusal(frozen);
       } });
       expect(result).toEqual(refusal(bound));
@@ -93,7 +93,7 @@ for (const path of paths) {
   });
 }
 
-test.each(["no-lock", "locked"] as const)("a null guard admits a real apply on %s", async path => {
+test.each(["pi", "commandcode"] as const)("a null guard admits a real apply on %s", async path => {
   const bound = input(path);
   expect(await applyIntegrationCoordinated(bound, { guard: () => null }))
     .toMatchObject({ ok: true, changed: true });
@@ -101,7 +101,7 @@ test.each(["no-lock", "locked"] as const)("a null guard admits a real apply on %
   expect(store.readRecords()[bound.clientId]).toBeDefined();
 });
 
-test.each(["no-lock", "locked"] as const)("the transaction cannot yield after its final guard on %s", async path => {
+test.each(["pi", "commandcode"] as const)("the transaction cannot yield after its final guard on %s", async path => {
   const bound = input(path);
   const io = store.io();
   let retired = false;
@@ -123,7 +123,7 @@ test.each(["no-lock", "locked"] as const)("the transaction cannot yield after it
   expect(retired).toBe(true);
 });
 
-test.each(["no-lock", "locked"] as const)("restore keeps its existing contract on %s", async path => {
+test.each(["pi", "commandcode"] as const)("restore keeps its existing contract on %s", async path => {
   const bound = input(path);
   const applied = await applyIntegrationCoordinated(bound);
   expect(applied.ok).toBe(true);

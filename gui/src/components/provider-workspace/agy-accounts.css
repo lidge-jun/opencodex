@@ -1,0 +1,47 @@
+/* Imported by its component, so it sits in the `legacy` cascade layer itself:
+   unlayered CSS would outrank design/bridge.css and every Tailwind utility. */
+@layer legacy {
+.agy-strategy { display: flex; flex-direction: column; gap: var(--space-1); }
+.agy-strategy-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.agy-strategy-title { font-size: var(--text-control); font-weight: 600; color: var(--text); }
+.agy-strategy-hint { margin: 0; font-size: var(--text-label); line-height: 1.45; color: var(--muted); }
+
+.agy-cards { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; container-type: inline-size; }
+.agy-card {
+  display: flex; flex-direction: column; gap: var(--space-3);
+  padding: var(--space-3); border: 1px solid var(--border-soft); border-radius: var(--radius-sm);
+}
+.agy-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); flex-wrap: wrap; }
+.agy-card-identity { display: flex; align-items: center; gap: var(--space-1) var(--space-2); flex-wrap: wrap; min-width: 0; }
+.agy-card-name { font-size: var(--text-control); font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.agy-card-current { font-size: var(--text-caption); font-weight: 500; color: var(--muted); }
+.agy-card-label { flex-basis: 100%; font-size: var(--text-label); color: var(--muted); overflow-wrap: anywhere; }
+.agy-card-note { margin: 0; font-size: var(--text-label); line-height: 1.45; color: var(--muted); }
+.agy-card-note p { margin: 0 0 var(--space-1); }
+.agy-card-error { margin: 0; font-size: var(--text-label); line-height: 1.45; color: var(--red); }
+.agy-card-head .btn[aria-disabled="true"] { opacity: 0.55; cursor: default; }
+
+.agy-card-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4) var(--space-6); }
+.agy-card-groups section { display: grid; align-content: start; gap: var(--space-2); min-width: 0; }
+.agy-card-groups h4 { margin: 0; font-size: var(--text-label); font-weight: 600; color: var(--text); }
+.agy-quota { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-2); }
+/* The track stays visible on the highlighted card too. */
+.agy-quota .bar { grid-column: 1 / -1; background: color-mix(in srgb, var(--text) 12%, transparent); }
+.agy-quota-window, .agy-quota-left { font-size: var(--text-caption); color: var(--muted); }
+.agy-quota-left { color: var(--text); font-variant-numeric: tabular-nums; }
+.agy-quota-reset { grid-column: 1 / -1; font-size: var(--text-caption); color: var(--muted); }
+.agy-quota-reset:empty { display: none; }
+@container (max-width: 480px) {
+  .agy-card-groups { grid-template-columns: minmax(0, 1fr); }
+}
+
+.agy-add { display: flex; flex-direction: column; gap: var(--space-1); }
+.agy-add-label { font-size: var(--text-label); font-weight: 500; color: var(--muted); }
+.agy-add-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.agy-add-row .input { flex: 0 1 260px; min-width: 0; }
+
+.agy-setting { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
+.agy-setting-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.agy-setting-title { font-size: var(--text-control); font-weight: 500; color: var(--text); }
+.agy-setting .switch { flex-shrink: 0; }
+}

@@ -844,9 +844,10 @@ export function loadCatalogForSync(path: string): RawCatalog | null {
     ?? catalog;
 }
 
-export function readCurrentCatalogOrCache(): RawCatalog | null {
+export function readCurrentCatalogOrCache(options: { allowBundledRefresh?: boolean } = {}): RawCatalog | null {
   const path = readCodexCatalogPath();
-  const bundled = isDefaultCatalogPath(path) ? bundledCodexCatalogSnapshot() : null;
+  const bundled = options.allowBundledRefresh === false || !isDefaultCatalogPath(path)
+    ? null : bundledCodexCatalogSnapshot();
   if (bundled) return JSON.parse(JSON.stringify(bundled)) as RawCatalog;
   return readCatalog(path) ?? readCatalog(activeCodexModelsCachePath());
 }

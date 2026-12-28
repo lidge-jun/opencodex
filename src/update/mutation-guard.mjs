@@ -1,5 +1,6 @@
 import { spawn, spawnSync, execFile, execFileSync } from "node:child_process";
 import { renameSync, rmSync, unlinkSync } from "node:fs";
+import { rm } from "node:fs/promises";
 
 /**
  * One synchronous authority gate shared by Node, Bun and worker lanes. A home refusal
@@ -92,6 +93,10 @@ export function guardedRenameSync(authorize, from, to, native = renameSync) {
 export function ownedArtifactRm(target, options, native = rmSync) {
   const data = materializeMutationData([target, options]);
   return native(...data);
+}
+/** Same contract for a serving process, which must not stall on a dependency tree. */
+export function ownedArtifactRmAsync(target, options, native = rm) {
+  return ownedArtifactRm(target, options, native);
 }
 export function ownedArtifactUnlink(target) { return unlinkSync(materializeMutationData(target)); }
 export function probeProcessAlive(pid) { return process.kill(materializeMutationData(pid), 0); }

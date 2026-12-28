@@ -202,6 +202,15 @@ describe("ocx link status child block", () => {
     expect(JSON.parse(result.stdout[0]!).links[0].child).toEqual(childBlock);
   });
 
+  test("status keeps update.mode, and reads a value it does not know as unknown (#9981)", async () => {
+    for (const [sent, read] of [["manual", "manual"], ["sometimes", "unknown"]] as const) {
+      const child = { ...childBlock, update: { ...childBlock.update, mode: sent } };
+      const result = await status({ role: "home", listener: { state: "listening", port: 19100 }, links: [{ ...statusRow, child }], child: null });
+      expect(result.code).toBe(0);
+      expect(JSON.parse(result.stdout[0]!).links[0].child).toEqual({ ...child, update: { ...child.update, mode: read } });
+    }
+  });
+
   test("a later Home's extra keys, codex object and new enum values are tolerated", async () => {
     const later = { ...childBlock, childBuild: "abc", installKind: "flatpak", versionSkew: "sideways", update: { ...childBlock.update, route: "teleport", extra: 1 },
       catalog: { ...childBlock.catalog, state: "partial" }, codex: { appServers: "hibernating", staleCount: 0, catalogMatchesHome: true, reportedAt: 9, futureField: "x" } };

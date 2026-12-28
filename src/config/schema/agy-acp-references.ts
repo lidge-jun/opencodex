@@ -21,7 +21,7 @@ type ProviderLike = {
   defaultAliases?: unknown;
   adapter?: unknown; apiKey?: unknown; apiKeyPool?: unknown; authMode?: unknown; models?: unknown; defaultModel?: unknown;
   modelAliases?: unknown; alias?: unknown; aliasTemplate?: unknown; oauthAccountFailover?: unknown;
-  anthropicAccountPool?: unknown; codexAccountMode?: unknown;
+  anthropicAccountPool?: unknown; codexAccountMode?: unknown; restrictToLocalInteractive?: unknown;
 };
 type ComboLike = { alias?: unknown; targets?: unknown; decisionModel?: unknown };
 export interface ConfigLike {
@@ -46,6 +46,15 @@ const EFFORT_SUFFIX = /(?:[-@:](?:minimal|low|medium|high|xhigh|max|none))$/i;
 
 export function isAgyAcpProvider(name: string, provider: unknown): boolean {
   return name === AGY_ACP_PROVIDER_ID || (isRecord(provider) && provider.adapter === AGY_ACP_ADAPTER);
+}
+
+/**
+ * An ACP row whose operator saved the opt-out to local, interactive use. Only such a row is kept
+ * out of combos and unattended selectors. The process override (`OCX_AGY_ACP_DELEGATION`) is not read
+ * here: it decides requests, and a temporary variable must not drop saved selectors on load.
+ */
+function isRestrictedAgyAcpProvider(name: string, provider: unknown): boolean {
+  return isAgyAcpProvider(name, provider) && isRecord(provider) && provider.restrictToLocalInteractive === true;
 }
 
 function providerEntries(config: ConfigLike): Array<[string, ProviderLike]> {
@@ -220,12 +229,13 @@ export function agyAcpConfigIssues(config: ConfigLike): AgyAcpConfigIssue[] {
       issues.push({ path: ["customModels", row.index, "modelId"], message: "The Antigravity CLI (ACP) provider serves Gemini and Claude models only." });
     }
   }
-  return issues.concat(localAcpComboIssues(config, acp, AGY_LABEL), agyAcpUnattendedTargetIssues(config));
+  const restricted = new Set([...acp].filter(name => isRestrictedAgyAcpProvider(name, config.providers?.[name])));
+  return issues.concat(localAcpComboIssues(config, restricted, AGY_LABEL), agyAcpUnattendedTargetIssues(config));
 }
 
-/** Selectors the adapter refuses for unattended helpers and subagents. */
+/** Selectors a restricted row refuses for unattended helpers and subagents. */
 export function agyAcpUnattendedTargetIssues(config: ConfigLike): AgyAcpConfigIssue[] {
-  return localAcpUnattendedTargetIssues(config, isAgyAcpProvider, AGY_LABEL);
+  return localAcpUnattendedTargetIssues(config, isRestrictedAgyAcpProvider, AGY_LABEL);
 }
 
 /**

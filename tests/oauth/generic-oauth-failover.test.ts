@@ -1062,16 +1062,17 @@ describe("#695 the generic pool consumes its persisted strategy behind pool.kern
     expect(getAccountSet(provider)?.accounts.find(account => account.id === ids[1]!)?.paused).toBe(true);
   });
 
-  test("round-robin is a no-op while pool.kernel is off", async () => {
+  test("round-robin is a no-op while pool.kernel is explicitly off", async () => {
     const ids = await seed(3);
     await setActiveAccount("xai", ids[0]!);
     const off = {
+      pool: { kernel: false },
       providers: { xai: { ...OAUTH_PROVIDER, oauthAccountFailover: { enabled: true, strategy: "round-robin" } } },
     } as unknown as OcxConfig;
 
     for (let i = 0; i < 4; i += 1) {
-      // Same roster, same strategy, flag off: the pre-kernel answer is null every time,
-      // because no quota was ever measured. Reversibility is the whole point of the flag.
+      // Same roster, same strategy, explicit pool.kernel: false: the pre-kernel answer is null
+      // every time, because no quota was ever measured. Reversibility is the whole point of the flag.
       expect(preferredInitialAccount(off, "xai")).toBeNull();
       noteGenericPoolSelection(off, "xai", ids[0]!);
     }

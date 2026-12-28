@@ -64,6 +64,9 @@ export default function UltraFastTierSetting({ apiBase, controller }: { apiBase:
     if (savingRef.current || !hydrated || loadError) return;
     const requested = !enabled;
     savingRef.current = true;
+    // A read that started before this change must not land after it and show the
+    // server's pre-save value; the next poll after the save is the fresh one.
+    ++loadGenerationRef.current;
     setSaving(true);
     setFeedback(null);
     // Optimistic, then reconciled with what the server actually stored.

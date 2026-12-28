@@ -9,21 +9,14 @@
  * a few attempts an hour while each attempt still re-checks ownership and starts once it can.
  *
  * The pacing lives in the process rather than in the service definitions, so units, plists and tasks
- * already installed by older versions get it too.
+ * already installed by older versions get it too. The wait itself is in start-refusal-pacing.mjs, which the Node
+ * launcher shares.
  */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { atomicWriteFile } from "../config/atomic-write";
 import { getConfigDir } from "../config/paths";
+import { serviceRefusalStateFile, waitBeforeRefusedServiceExit } from "./start-refusal-pacing.mjs";
 
-export const SERVICE_REFUSAL_BACKOFF = {
-  /** The first refused attempt waits this long; each consecutive one waits twice the previous. */
-  firstMs: 5_000,
-  /** At most one refused attempt per this long, about 96 a day. */
-  maxMs: 15 * 60_000,
-  /** A refusal this long after the previous one starts the series again. */
-  resetAfterMs: 60 * 60_000,
-} as const;
+export { SERVICE_REFUSAL_BACKOFF, serviceRefusalDelayMs } from "./start-refusal-pacing.mjs";
 
 /**
  * Start refusals that only a person or a changed condition clears: every ownership refusal (the start
@@ -37,8 +30,6 @@ export function isPacedStartRefusal(error: unknown): error is Error {
   return error instanceof Error && PACED_REFUSAL.test(error.message);
 }
 
-interface RefusalState { count: number; lastAt: number }
-
 export interface ServiceRefusalBackoffIo {
   path?: string;
   now?: () => number;
@@ -47,42 +38,10 @@ export interface ServiceRefusalBackoffIo {
 }
 
 export function serviceRefusalStatePath(): string {
-  return join(getConfigDir(), "service-start-refusals.json");
+  return serviceRefusalStateFile(getConfigDir());
 }
 
-function readState(path: string): RefusalState | null {
-  try {
-    const value = JSON.parse(readFileSync(path, "utf8")) as Partial<RefusalState>;
-    return Number.isSafeInteger(value.count) && (value.count ?? -1) >= 0 && Number.isFinite(value.lastAt)
-      ? { count: value.count!, lastAt: value.lastAt! } : null;
-  } catch {
-    return null;
-  }
-}
-
-/** How long the next refused attempt waits, given the previous consecutive refusals. */
-export function serviceRefusalDelayMs(previous: RefusalState | null, now: number): { delayMs: number; next: RefusalState } {
-  const consecutive = previous && now - previous.lastAt >= 0 && now - previous.lastAt < SERVICE_REFUSAL_BACKOFF.resetAfterMs
-    ? previous.count : 0;
-  const delayMs = Math.min(SERVICE_REFUSAL_BACKOFF.maxMs, SERVICE_REFUSAL_BACKOFF.firstMs * 2 ** Math.min(consecutive, 20));
-  return { delayMs, next: { count: consecutive + 1, lastAt: now } };
-}
-
-/**
- * Wait before a refused service start exits. The count is kept beside the service log. A count that cannot
- * be written waits the longest step: without a record the next start could not slow down, and the loop
- * this exists to stop would return.
- */
+/** Wait before a refused service start exits. */
 export async function waitBeforeServiceRefusalExit(io: ServiceRefusalBackoffIo = {}): Promise<number> {
-  const path = io.path ?? serviceRefusalStatePath();
-  const now = (io.now ?? Date.now)();
-  const paced = serviceRefusalDelayMs(readState(path), now);
-  const { next } = paced;
-  let delayMs = paced.delayMs;
-  try { atomicWriteFile(path, `${JSON.stringify(next)}\n`); } catch { delayMs = SERVICE_REFUSAL_BACKOFF.maxMs; }
-  (io.log ?? (line => console.error(line)))(
-    `Service start refused; waiting ${Math.round(delayMs / 1000)}s before exiting so the service manager retries at that pace (attempt ${next.count}).`,
-  );
-  await (io.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms))))(delayMs);
-  return delayMs;
+  return waitBeforeRefusedServiceExit({ write: atomicWriteFile, ...io, path: io.path ?? serviceRefusalStatePath() });
 }

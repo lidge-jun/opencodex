@@ -110,7 +110,7 @@ ocx start                         # 代理 + 仪表板：localhost:10100
 | Grok Build | 在本地监听且启用 Grok 集成时，若 `~/.grok` 存在，`ocx start` 会注册模型；在 Grok Build 中选择 `ocx-*` 模型。远程配置请参见 [Grok Build 指南](https://opencodex.me/zh-cn/guides/grok-build/)。添加提供商后，重启代理（或在启用 Codex 自启动时运行 `ocx ensure`）以刷新列表。 |
 | Google Antigravity（桌面版） | 在控制台打开 **路由 → Antigravity**（也可从 **路由 → 客户端** 进入），或在安装客户端的机器上运行 `ocx connect antigravity`。 |
 | agy (CLI) | 打开 **路由 → Antigravity**，或在安装客户端的机器上运行 `ocx connect agy`。运行 `agy` 前，重新加载提示的 shell 配置文件。 |
-| 有托管集成的工具 | 使用仪表盘 **路由** 页面，或运行 `ocx integration client enable --client <id>`。 |
+| 有托管集成的工具 | 使用仪表盘 **路由** 页面，或运行 `ocx client on <id>`。 |
 | 其他工具 | 将自定义 OpenAI 兼容 base URL 设为 `http://localhost:10100/v1`，或将 Anthropic base URL 设为 `http://localhost:10100`。 |
 
 [客户端支持页面](https://opencodex.me/zh-cn/reference/client-support/)列出了各工具的接入方式及所用协议。
@@ -161,6 +161,10 @@ WidgetKit 扩展，可显示代理状态、今日用量和提供商配额；它�
 <tr>
 <td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
 <td>感谢 <a href="https://runapi.host/register?aff=5RJC">RunAPI</a> 赞助本项目！RunAPI 是统一的 AI API 网关，一个 API Key 即可使用涵盖 OpenAI、Anthropic、Google、xAI、DeepSeek、阿里巴巴、Moonshot 等厂商 200 多个模型的目录。根据模型不同，支持 OpenAI Chat Completions 与 Responses、Anthropic Messages 以及 Gemini 原生 API 格式。智能路由确保快速稳定的访问，并支持自动故障切换。按量付费，价格低至官方 API 价格的 10%。在添加提供商选择器中选择 <code>RunAPI</code>，或运行 <code>ocx provider add runapi</code>。</td>
+</tr>
+<tr>
+<td width="180"><a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/cometapi-dark.png"><img src="../assets/sponsors/cometapi-light.png" alt="CometAPI" width="150"></picture></a></td>
+<td>感谢 <a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main">CometAPI</a> 赞助本项目！CometAPI 是兼容 OpenAI 的多模型 API 网关，开发者只需一个端点和一个 API Key，即可使用包括 GPT、Grok、Gemini 和 DeepSeek 在内的 480 多个 AI 模型。在编程工作流中切换模型时，无需分别管理各提供商的密钥和计费设置，并采用透明的按量付费定价。在添加提供商选择器中选择 <code>CometAPI</code>，或运行 <code>ocx provider add cometapi</code>。</td>
 </tr>
 </tbody>
 </table>

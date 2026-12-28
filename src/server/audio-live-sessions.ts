@@ -1,3 +1,4 @@
+import { providerCapabilityRefusal } from "./provider-capability-refusal";
 /**
  * Public GPT-Live session creation (`POST /v1/live/sessions`) for external audio keys.
  *
@@ -11,12 +12,14 @@
 import { createHash } from "node:crypto";
 import { formatErrorResponse } from "../bridge";
 import { cancelBodyOnAbort, clearableDeadline } from "../lib/abort";
+import { JsonContainerCounter } from "../lib/json-container-count";
 import type { AdmissionLease } from "../lib/admission";
 import { selectOpenAiImagesProvider } from "../providers/openai-sidecar";
 import type { OcxConfig } from "../types";
 import type { AudioClient } from "./audio-client";
 import { resolveAudioUpstream, type AudioUpstream } from "./audio-upstream";
 import { registerTurn, unregisterTurn } from "./lifecycle";
+import { chargeRequestContainers, rethrowRequestContainerCapacity } from "./request-container-budget";
 import { LIVE_CLIENT_PROTOCOL_HEADERS, LIVE_RESPONSE_MAX_BYTES, readBodyCapped } from "./live";
 import type { LiveCallBindings } from "./live-call-bindings";
 import type { RequestLogContext } from "./request-log";
@@ -39,7 +42,9 @@ function invalid(message: string, status = 400): Response {
 
 /** The API-key provider a GPT-Live session must use, or the refusal when none is configured. */
 export function liveSessionProviderName(config: OcxConfig): string | Response {
-  return selectOpenAiImagesProvider(config).keyed?.providerName
+  const selection = selectOpenAiImagesProvider(config, false, "openai-apikey");
+  if (selection.unsupported) return providerCapabilityRefusal(selection.unsupported);
+  return selection.keyed?.providerName
     ?? invalid("GPT-Live sessions require an OpenAI API-key provider");
 }
 
@@ -58,8 +63,10 @@ async function parseSessionRequest(req: Request, signal: AbortSignal): Promise<J
   if (!(req.headers.get("content-type") ?? "").toLowerCase().includes("application/json")) {
     return invalid("GPT-Live session creation expects application/json");
   }
-  const body = await readBodyCapped(req.body, LIVE_SESSION_REQUEST_MAX_BYTES, () => "too large", signal);
-  if (body instanceof Response) return invalid("GPT-Live session request exceeds 1 MiB", 413);
+  const containers = new JsonContainerCounter();
+  const body = await readBodyCapped(req.body, LIVE_SESSION_REQUEST_MAX_BYTES, () => "too large", signal, containers);
+  if (body instanceof Response) return body.status === 413 ? body : invalid("GPT-Live session request exceeds 1 MiB", 413);
+  chargeRequestContainers(req, containers.count);
   let payload: unknown;
   try { payload = JSON.parse(new TextDecoder().decode(body)); } catch { return invalid("Malformed GPT-Live session request"); }
   if (!isObject(payload) || !isObject(payload.session) || !isObject(payload.transport)) {
@@ -126,7 +133,8 @@ export async function handleLiveSessionCreate(
     });
     if (!alias) return formatErrorResponse(503, "server_busy", "Live call could not be registered");
     return Response.json({ ...(answer as JsonObject), session: { ...((answer as JsonObject).session as JsonObject), id: alias } }, { status: upstream.status });
-  } catch {
+  } catch (error) {
+    rethrowRequestContainerCapacity(error);
     if (req.signal.aborted || controller.signal.aborted) {
       outcome = undefined;
       return formatErrorResponse(req.signal.aborted ? 499 : 503, "client_closed_request", "GPT-Live session creation canceled");

@@ -7,10 +7,12 @@ description: 멀티 에이전트, 콤보, 관측성, 접근, 통합, 시스템, 
 
 ## 에이전트 정책
 
-### `ocx agent <status|injection|effort|subagents|fallback|sidecar> ...`
+### `ocx agent <status|injection|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...`
 
-헤드리스 멀티 에이전트 목록, effort 상한, 프롬프트 주입, fallback, sidecar 설정을 관리합니다.
+헤드리스 멀티 에이전트 목록, 프롬프트 주입, fallback, sidecar 설정을 관리합니다.
 현재 정책은 `status`로 확인합니다. surface mode, delegation, effort, fallback 동작이 어떻게 맞물리는지는 [Sub-agent surfaces](/guides/sub-agent-surface/)를 보십시오.
+
+effort 상한을 확인하거나 설정하려면 `ocx effort`를 사용하세요.
 
 ```bash
 ocx agent subagents set ark/model-a,openai/gpt-5.5
@@ -25,7 +27,7 @@ Codex 쪽 쓰기(`--json`에서는 `codexWebSearch`, 그 밖에는 마지막
 `Codex config:` 줄)를 보고하고, 쓰기가 불가능했다면 `ocx sync`를 안내합니다.
 이 플래그는 `vision`에도 동작합니다.
 
-### `ocx effort [status|set|clear]`
+### `ocx effort [status|<level>|set|clear|model <provider/model|model>]`
 
 실행 중인 프록시를 통해 메인·서브에이전트의 reasoning-effort 상한을 조회하거나 변경하며,
 프록시가 없으면 로컬 설정을 사용합니다. 상한은 `low`, `medium`, `high`, `xhigh`, `max`,
@@ -80,7 +82,7 @@ Subagents 대시보드의 Ultra 모드 스위치는 네이티브 기능이 켜�
 
 ## 콤보 라우팅
 
-### `ocx combo <list|show|set|remove> ...` · `ocx route combo ...`
+### `ocx combo <list|show|set|remove|test|discover|stats> ...` · `ocx route combo ...`
 
 콤보 failover와 round-robin 가상 모델을 관리합니다. `ocx route combo`는 계층형 별칭이며,
 현재 지원되는 라우팅 리소스는 combo입니다. 대상은 `provider/model[:weight],provider/model[:weight]` 형식을 사용합니다.
@@ -214,7 +216,7 @@ Grok Build model fence를 관리하고 적용합니다.
 
 ## 클라이언트 설정 내보내기
 
-### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid>`
+### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
 
 실행 중인 프록시에 연결할 client config를 출력합니다. 이 명령은 base URL, model list, 그리고 client에 따라 credential reference 또는 `opencodex-loopback` placeholder를 포함한 `opencodex` provider block을 선택한 client의 네이티브 형식으로 직렬화합니다.
 
@@ -222,7 +224,7 @@ Grok Build model fence를 관리하고 적용합니다.
 
 | 플래그 | 동작 |
 | --- | --- |
-| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid>` | 필수입니다. 클라이언트 설정 형식을 선택합니다. |
+| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` | 필수입니다. 클라이언트 설정 형식을 선택합니다. |
 | `--json` | config JSON만 stdout에 출력하므로, redirect가 byte-exact 출력을 캡처합니다. `--out` write note를 포함한 모든 진단 메시지는 stderr로 갑니다. |
 | `--out <path>` | config를 `<path>`에 씁니다. 기존 파일이 있으면 덮어쓰지 않습니다. |
 | `--force` | `--out`이 기존 파일을 덮어쓰도록 허용합니다. |
@@ -255,6 +257,9 @@ ocx export --client opencode --out ~/opencodex-opencode.json
 | `kilo` | `~/.config/kilo`에서 먼저 존재하는 `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json` 또는 `config.json` (`XDG_CONFIG_HOME`이 설정되면 해당 디렉터리 사용); 후보가 없으면 `kilo.jsonc` | `kilo.jsonc` | `OPENCODEX_KILO_API_KEY` |
 | `commandcode` | `~/.commandcode/providers.json` (Windows 기본 홈 사용 시: `HOME ?? USERPROFILE` 값이 비어 있거나 공백만으로 구성되지 않은 Windows 절대 경로일 때만 사용하고, 그 외에는 `homedir()` 사용. 별도로 전달된 홈은 유지. 해당 홈 아래의 `.commandcode\providers.json`) | `providers.json` | 루프백 전용; `apiKey: false`; 환경 변수 불필요 |
 | `droid` | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` on Windows) | `factory-settings.json` | 루프백 전용, 환경 변수 불필요 |
+| `gemini-cli` | `~/.gemini/.env`에 추가할 두 줄(`GEMINI_CLI_HOME`으로 위치 변경). `settings.json`에 `security.auth.selectedType: gemini-api-key`도 필요 | `gemini-cli.env` | 없음 — 루프백 자리표시자 |
+
+Gemini CLI 내보내기에는 모델 목록이 없어 모델 수가 0으로 표시됩니다. 시작할 때 `gemini -m <provider>/<model>`로 모델을 고르세요. `~/.gemini/.env`에 이미 `GEMINI_API_KEY`가 있으면 그대로 두고 다른 한 줄만 추가하세요. 이 파일이 없고 `~/.env`에 변수가 있으면 Gemini CLI에 필요한 변수를 새 파일로 복사하세요. Gemini CLI는 먼저 찾은 파일 하나만 읽습니다. [영문 Gemini CLI 안내](/guides/integrations/#gemini-cli)를 참고하세요.
 
 위 경로는 기본값입니다. 기본 홈의 `~/.zcode/v2/setting.json`에 절대 경로 `dataBaseDir`를 지정하면 저장소는 `<dataBaseDir>/.zcode/v2/provider_config.json`으로 이동합니다. `ZCODE_DATA_DIR`는 `.zcode` 루트 자체를 지정하며 설정값보다 우선하고, `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE`는 제공자 파일 경로에 우선합니다. 잘못되거나 읽을 수 없는 설정, 상대 경로는 새 적용과 갱신을 거부합니다. 기존 소유권과 복구 기록은 보존됩니다. [경로와 복구 규칙의 원문](https://opencodex.me/guides/integrations/#zcode-314-and-later)을 참고하세요.
 
@@ -330,6 +335,8 @@ ocx system codex-cli-update attest --candidate <absolute-path> --npm-prefix <abs
 `ocx logs`의 일반 출력에 `id=<request-id>`가 표시됩니다. 이 값을 `ocx logs explain <request-id>`에 넣어 라우팅 결정을 확인할 수 있습니다. ID가 없거나 ID에 제어 문자가 있으면 조회 키를 바꾸어 표시하지 않고 이 항목을 생략합니다. JSON과 JSONL은 원래 ID와 형식을 유지합니다.
 
 `ocx logs history --conversation 'codex://threads/<thread-id>' --json`으로 채팅에 속한 요청 이력을 조회합니다. 채팅 ID와 저장된 해시도 사용할 수 있습니다. 부모 채팅에 귀속된 하위 작업이 포함될 수 있으므로 모델과 기간으로 범위를 좁힐 수 있습니다.
+
+`ocx logs`, `ocx logs history`, `ocx logs get`에서 단독 검색 요청(`POST /v1/alpha/search`)에는 `kind=alpha_search`가 표시됩니다. 채팅과 모델명이 같아도 검색 요청을 구분할 수 있습니다. JSON과 JSONL에서는 `requestKind` 값이 `alpha_search`입니다. 과거 기록에는 이 필드가 없을 수 있습니다. 사용량이 보고되지 않은 경우에는 사용량을 알 수 없습니다.
 
 ## Routing profile lookup status
 

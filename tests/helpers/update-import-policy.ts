@@ -2,13 +2,15 @@
 // security boundary or completeness proof. Runtime mutation guards enforce authority.
 import { orchestratedChildReview } from "./update-review-orchestrated-child";
 import { orchestratedEntryReview } from "./update-review-orchestrated-entry";
+import { rollbackReview } from "./update-review-rollback";
 import { signedSupplyReview } from "./update-review-signed-supply";
 import { mergeStaticImports } from "./update-review-table";
 
 const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   "bin/ocx.mjs": [
+    'import { bunProbeFlags, probeOptions, statusProbeOptions } from "../src/update/bun-probe-policy.mjs";',
     // Pre-mutation mutex admission and session/argument verification.
-    'import { acquireSyncGuard, staleUpdateMarkerHint } from "../src/update/sync-update-mutex.mjs";',
+    'import { acquireSyncGuard, inspectUpdateSyncMutex, staleUpdateMarkerHint } from "../src/update/sync-update-mutex.mjs";',
     'import { isOrchestratedUpdateArgv, parseOrchestratedUpdateArgs, parseOrchestratedChildArgs } from "../src/update/orchestrated-arguments.mjs";',
     'import { createLegacyUpdateSession, createOrchestratedChildSession, decodeOrchestratedExpect } from "../src/update/orchestrated-session.mjs";',
     'import { matchesOrchestratedPnpmOwner } from "../src/update/orchestrated-pnpm.mjs";',
@@ -42,6 +44,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { scopeTranspilerCacheToRuntime } from \"../src/lib/bun-transpiler-cache-scope.mjs\";",
     "import { findDesktopCli, findPathBun } from \"../src/lib/bun-path-runtime.mjs\";",
     "import { npmInvocation } from \"../src/update/npm-invocation.mjs\";",
+    // Read-only: a plain update that can lower the version asks the Home downgrade guard through a bounded Bun probe.
+    'import { mayLowerVersion, probeHomeDowngrade } from "../src/update/plain-downgrade-guard.mjs";',
     "import { probeInstallDirectoryWritable } from \"../src/update/install-dir-access.mjs\";",
     "import { detectWindowsPathShadowing } from \"../src/update/windows-path-shadow.mjs\";",
     "import { appendOwnPackageManagerPath, ownPackageManagerDirs } from \"../src/update/own-tool-path.mjs\";",
@@ -54,8 +58,13 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { checkRegistryPackageIntegrity } from \"../src/update/registry-integrity.mjs\";",
     "import { hasPendingTeardownIn } from \"../src/config/pending-teardown-names.mjs\";",
     "import { npmCachePreflightFailureMessage, resolveNpmCachePath, runNpmCachePreflight, } from \"../src/update/npm-cache-preflight.mjs\";",
-    "import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate } from \"../src/update/tray-update-plan.mjs\";",
+    "import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate, windowsTrayStopConfirmed } from \"../src/update/tray-update-plan.mjs\";",
     "import { bootRestoreProbe, launcherUsableAfterNpmUpdate, transactionalNpmUpdate as transactionalNpmUpdateSync, transactionalNpmUpdateAsync } from \"../src/update/transactional-install.mjs\";",
+    // Rollback of an npm swap whose new version did not start; the caller authorizes the live rename.
+    'import { rollbackUnhealthyUpdate, settleFailedStart } from "../src/update/update-rollback.mjs";',
+    'import { createNpmStateSnapshotIfAllowed, interruptedRestoreRefusal, markStateSnapshotSwapped, npmRollbackFailure, restoreNpmState, retireNpmStateSnapshot, retireNpmStateSnapshotIfHealthy, startAuthorizer } from "../src/update/npm-state-snapshot.mjs";',
+    // Only waits before the launcher exits, and keeps the count of refused starts.
+    "import { serviceRefusalStateFile, waitBeforeRefusedServiceExit } from \"../src/service/start-refusal-pacing.mjs\";",
     "import { dashboardStopMarker, manualUpdateFailureGuidance, npmUpdateFailureGuidance, takeDashboardStopToken } from \"../src/update/update-failure-guidance.mjs\";",
     "import { captureCodexCliTransportEnv, CODEX_CLI_TRANSPORT_ENV_KEYS, CODEX_CLI_VERSION_MANAGER_ROOT_ENV_SLOTS, codexCliInspectionLookupSeeds, carriesCodexCliUpdateInspectionContext, isCodexCliUpdateInspectionArgv, launchContextCarriesEnvNames, } from \"../src/update/codex-cli-update-launch-policy.mjs\";",
     "import { freshServingPid, hasRestartableServiceManager, readParentPid, readServiceManagerPid, restartServiceManagerJob, supervisionVerdict, unsettledManagerWarning, unsupervisedRuntimeWarning, } from \"../src/update/supervised-recovery.mjs\";"
@@ -74,14 +83,16 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { probeSpawnSync } from \"./mutation-guard.mjs\";"
   ],
   "src/update/check-types.ts": [],
+  "src/update/bun-probe-policy.mjs": [
+    'import { lstatSync } from "node:fs";',
+    'import { dirname, isAbsolute, join, resolve } from "node:path";',
+    'import { fileURLToPath } from "node:url";',
+  ],
   "src/update/codex-cli-update-launch-policy.mjs": [],
   "src/update/config-preflight.ts": [
     // Read-only config descriptor inspection and passive raw diagnostics; warnings are discarded, no backup is written.
     'import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";',
     'import { configDiagnosticsFromRaw } from "../config/diagnostics";'
-  ],
-  "src/update/desktop-badge.ts": [
-    "import { defaultUpdateTag } from \"./index\";"
   ],
   "src/update/guarded-port-reclaim.ts": [
     "import { reclaimListenPort, type ReclaimListenPortOptions } from \"../server/port-reclaim\";"
@@ -101,6 +112,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { guardedRun, UpdateMutationRefusedError, type UpdateMutationAuthorizer } from \"./mutation-guard.mjs\";"
   ],
   "src/update/index.ts": [
+    // Read-only: refuses while an earlier update has not finished putting the state back.
+    "import { startAuthorizer } from \"./npm-state-snapshot.mjs\";",
     // Child identity/session setup precedes mutation; installer supervisors authorize their spawns.
     'import { createLegacyUpdateSession, createOrchestratedChildSession, decodeOrchestratedExpect } from "./orchestrated-session.mjs";',
     'import { protectOrchestratedWorkerSignals } from "./orchestrated-child.mjs";',
@@ -129,6 +142,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { withUpdateOwnershipLease, readUpdateRuntimeTarget } from \"./ownership-transaction\";",
     "import { createUpdateServiceHomePolicy, parseUpdateWorkerHome, UPDATE_PACKAGE_ONLY_EXIT_CODE } from \"./service-home-policy.mjs\";",
     "import { npmInvocation } from \"./npm-invocation.mjs\";",
+    // Read-only: compares two version strings.
+    'import { mayLowerVersion } from "./plain-downgrade-guard.mjs";',
     "import { probeInstallDirectoryWritable } from \"./install-dir-access.mjs\";",
     "import { detectWindowsPathShadowing } from \"./windows-path-shadow.mjs\";",
     "import { pnpmInvocation, pnpmInvocationForPath, resolvePnpmCommands } from \"./pnpm-invocation.mjs\";",
@@ -169,6 +184,9 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { withoutSiblingMarker } from \"../codex/sibling-start\";"
   ],
   "src/update/job-supervised-restart.ts": [
+    "import { getConfigDir } from \"../config\";",
+    // Read-only: refuses while an earlier update has not finished putting the state back.
+    "import { interruptedRestoreRefusal } from \"./npm-state-snapshot.mjs\";",
     "import { readRuntimePort } from \"../config/process-state\";",
     "import { proxyIdentityAt } from \"../server/proxy-liveness\";",
     "import { createUpdateServiceHomePolicy, inspectUpdateServiceHome, updateServiceHomeRefusal, type UpdateServiceHomeInspector } from \"./service-home-authority\";",
@@ -176,6 +194,9 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { freshServingPid, hasRestartableServiceManager, readParentPid, readServiceManagerPid, restartServiceManagerJob, supervisionVerdict, unsettledManagerWarning, unsupervisedRuntimeWarning, } from \"./supervised-recovery.mjs\";"
   ],
   "src/update/job-update-home.ts": [
+    "import { getConfigDir } from \"../config\";",
+    // Read-only: refuses while an earlier update has not finished putting the state back.
+    "import { interruptedRestoreRefusal } from \"./npm-state-snapshot.mjs\";",
     "import { probeSpawnSync } from \"./mutation-guard.mjs\";",
     "import { createUpdateServiceHomePolicy, inspectUpdateServiceHome, type UpdateServiceHomeInspector } from \"./service-home-authority\";",
     "import { UPDATE_PACKAGE_ONLY_EXIT_CODE, UPDATE_WORKER_HOME_FLAG, updateWorkerHomeArgv } from \"./service-home-policy.mjs\";",
@@ -189,6 +210,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { guardedStopWindowsChecked } from \"./guarded-runtime-ops\";"
   ],
   "src/update/job.ts": [
+    // Read-only: refuses a start while an update has not finished putting the state back.
+    "import { startAuthorizer } from \"./npm-state-snapshot.mjs\";",
     "import { debPackageOwning, debUpdateHint } from \"./deb-ownership\";",
     "import { guardedRun, guardedSpawnSync, materializeMutationData } from \"./mutation-guard.mjs\";",
     "import { probeSpawn, probeSpawnSync } from \"./mutation-guard.mjs\";",
@@ -199,11 +222,16 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { readPid, readRuntimePort, verifyPidIdentity } from \"../config/process-state\";",
     "import { isProcessAlive } from \"../lib/process-control\";",
     "import { selfLaunchArgv } from \"../lib/self-launch-argv\";",
+    // Pure text function without imports: returns one value as a quoted PowerShell string.
+    "import { quotePowerShell } from \"../lib/powershell-quote.mjs\";",
     "import { buildWindowsElevatedArgumentList, resolveTrustedWindowsPowerShellExe, } from \"../lib/windows-elevation\";",
     "import { listListenPids, scanListenPids, type ListenPidScan } from \"../server/port-reclaim\";",
     "import { guardedReclaimListenPort as reclaimListenPort } from \"./guarded-port-reclaim\";",
     "import { guardedKillProxy, guardedRemovePid, guardedRemoveRuntimePort, guardedDropWindowsTcp, guardedPublishJob, type KillProxy } from \"./guarded-runtime-ops\";",
-    "import { isHealthzVersion, isOpencodexHealthz, probeHostname, proxyIdentityAt, type HealthzIdentity, } from \"../server/proxy-liveness\";",
+    // Bounded local identity and proof reads. None of these helpers controls a process.
+    "import { observeStartupEndpoint, proxyIdentityAt } from \"../server/proxy-liveness\";",
+    "import { RuntimeCapabilityCache } from \"../protocols/runtime-capabilities\";",
+    "import { discoverRuntimeCapabilities, RuntimeDiscoveryUnavailable } from \"../server/runtime-discovery\";",
     "import { isServiceInstalled, isServiceViable } from \"../service\";",
     "import { stopWindowsServiceForRestart, WINDOWS_SERVICE_STOP_ABORT } from \"./job-windows-restart\";",
     "import { createUpdateServiceHomePolicy, inspectUpdateServiceHome, type UpdateServiceHomeInspector } from \"./service-home-authority\";",
@@ -243,7 +271,9 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   ],
   "src/update/mutation-guard.mjs": [
     "import { spawn, spawnSync, execFile, execFileSync } from \"node:child_process\";",
-    "import { renameSync, rmSync, unlinkSync } from \"node:fs\";"
+    "import { renameSync, rmSync, unlinkSync } from \"node:fs\";",
+    // Asynchronous form of the private-artifact removal, for a process that is serving.
+    "import { rm } from \"node:fs/promises\";"
   ],
   "src/update/notify.ts": [
     "import { probeSpawn } from \"./mutation-guard.mjs\";",
@@ -257,6 +287,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { type Channel, currentVersion, detectInstall, latestVersion, runUpdate, updateCommandStr, updateTag, } from \"./index\";"
   ],
   "src/update/npm-cache-preflight.mjs": [
+    'import { BUN_PROBE_CWD, bunProbeFlags, selfProbeUsesBun } from "./bun-probe-policy.mjs";',
     "import { lstatSync, readdirSync, realpathSync, statSync } from \"node:fs\";",
     "import { probeSpawnSync } from \"./mutation-guard.mjs\";",
     "import { homedir } from \"node:os\";",
@@ -361,6 +392,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { fileURLToPath } from \"node:url\";"
   ],
   "src/update/proxy-liveness-probe.mjs": [
+    'import { BUN_PROBE_CWD, bunProbeFlags, selfProbeUsesBun } from "./bun-probe-policy.mjs";',
     "import { probeSpawnSync } from \"./mutation-guard.mjs\";"
   ],
   "src/update/refresh-scheduler.ts": [
@@ -383,7 +415,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   "src/update/service-home-authority.ts": [
     "import { isDeepStrictEqual } from \"node:util\";",
     "import { createHash } from \"node:crypto\";",
-    "import { resolveCodexSqliteHome } from \"../codex/paths\";",
+    "import { resolveCodexSqliteHome, type CodexSqliteHomeDeps } from \"../codex/paths\";",
     "import { inspectNativeCodexOwnership, type OwnershipDeps } from \"../integrations/native/ownership-preflight\";",
     "import { compareServicePathToInstall, currentServiceHomes, inspectServiceStateEvidence, resolveServiceState, serviceStatePaths } from \"../service/state\";",
     "export { createUpdateServiceHomePolicy, updateServiceHomeRefusal } from \"./service-home-policy.mjs\";"
@@ -391,14 +423,28 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   "src/update/service-home-policy.mjs": [
     "import { createMutationAuthorizer } from \"./mutation-guard.mjs\";"
   ],
+  // Pure version comparison and the parser of the probe's answer; the caller passes the spawn.
+  "src/update/plain-downgrade-guard.mjs": [
+    'import { bunProbeFlags, probeOptions } from "./bun-probe-policy.mjs";',
+    'import { compareReleaseVersions } from "../link/child-binary-cache-fill.mjs";'
+  ],
+  // Read-only: this Home's link store and Child observations, compared with the target version.
+  "src/update/home-downgrade-probe-entry.ts": [
+    'import { parseStrictSemver } from "../lib/strict-semver";',
+    'import { readHomeDowngradeGuard } from "../link/child-replant";',
+    'import { linkStorePath } from "../link/paths";',
+    'import { readLinkStore } from "../link/store";',
+    'import { HOME_DOWNGRADE_PROBE_ARG, mayLowerVersion } from "./plain-downgrade-guard.mjs";'
+  ],
   "src/update/service-home-probe-entry.ts": [
     "import { inspectUpdateServiceHome } from \"./service-home-authority\";",
     "import { isUpdateHomeProbe } from \"./service-home-policy.mjs\";"
   ],
   "src/update/service-home-probe.mjs": [
+    'import { bunProbeFlags, probeOptions } from "./bun-probe-policy.mjs";',
     "import { parseUpdateHomeProbe, UPDATE_PACKAGE_ONLY_PROTOCOL_VERSION } from \"./service-home-policy.mjs\";",
     "import { readFileSync, statSync } from \"node:fs\";",
-    "import { dirname, join } from \"node:path\";"
+    "import { dirname, isAbsolute, join } from \"node:path\";"
   ],
   "src/update/stop-contract.mjs": [],
   "src/update/stop-decision.mjs": [
@@ -420,13 +466,67 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { guardedRenameSync, ownedArtifactRm } from \"./mutation-guard.mjs\";",
     "import { probeSpawnSync } from \"./mutation-guard.mjs\";",
     "import { randomBytes } from \"node:crypto\";",
-    "import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, writeFileSync } from \"node:fs\";",
+    "import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, writeFileSync } from \"node:fs\";",
     "import { basename, delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from \"node:path\";",
-    "import { isInMarkedPnpmCustomStore } from \"./pnpm-store-layout.mjs\";"
+    "import { isInMarkedPnpmCustomStore } from \"./pnpm-store-layout.mjs\";",
+    // Reads the staged package's update contract and the home's state manifest; writes nothing.
+    "import { stateCompatibilityRefusal } from \"./state-compatibility.mjs\";",
+    // Read-only: whether the previous package can read the user state as it is.
+    "import { previousPackageMayReturn } from \"./npm-state-snapshot.mjs\";"
   ],
+  "src/update/state-snapshot.mjs": [
+    "import { createHash, randomUUID } from \"node:crypto\";",
+    "import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from \"node:fs\";",
+    "import { spawnSync } from \"node:child_process\";",
+    "import { spawnSync } from \"node:child_process\";",
+    "import { basename, dirname, isAbsolute, join, relative, resolve, sep } from \"node:path\";",
+    "import { trustedWindowsSystemDirectory } from \"../service/desktop-supervision.mjs\";",
+    "import { parseUpdateContract } from \"./state-compatibility.mjs\";",
+    "import { PRE_CONTRACT_READS } from \"./pre-contract-stores.mjs\";",
+    "import { RESTORABLE_STATE_STORES, SNAPSHOT_COMPLETE_FILENAME, SNAPSHOT_FENCE_FILENAME, SNAPSHOT_MANIFEST_FILENAME, SNAPSHOT_RECEIPT_FILENAME } from \"./state-snapshot-registry.mjs\";",
+  ],
+  "src/update/state-restore.mjs": [
+    "import { createHash, randomUUID } from \"node:crypto\";",
+    "import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from \"node:fs\";",
+    "import { spawnSync } from \"node:child_process\";",
+    "import { basename, dirname, isAbsolute, join, resolve, sep } from \"node:path\";",
+    "import { trustedWindowsSystemDirectory } from \"../service/desktop-supervision.mjs\";",
+    "import { PRE_CONTRACT_HOME } from \"./pre-contract-stores.mjs\";",
+    "import { RESTORABLE_STATE_STORES, SNAPSHOT_FENCE_FILENAME, SNAPSHOT_RECEIPT_FILENAME } from \"./state-snapshot-registry.mjs\";",
+    "import { ownerRecordIdentities, readDirectoryIdentities, sameDirectoryIdentity, withoutVerbatimPrefix } from \"./directory-identity.mjs\";",
+    "import { readSnapshotManifest, snapshotPath } from \"./state-snapshot.mjs\";",
+  ],
+  // Read-only: directory identities of a Codex home ownership record, through stat or one bounded PowerShell query.
+  "src/update/directory-identity.mjs": [
+    "import { statSync } from \"node:fs\";",
+    "import { tmpdir } from \"node:os\";",
+    "import { win32 } from \"node:path\";",
+    "import { trustedWindowsSystemDirectory } from \"../service/desktop-supervision.mjs\";",
+    "import { probeSpawnSync } from \"./mutation-guard.mjs\";",
+  ],
+  "src/update/npm-state-snapshot.mjs": [
+    "import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from \"node:fs\";",
+    "import { homedir } from \"node:os\";",
+    "import { basename, dirname, join, resolve } from \"node:path\";",
+    "import { codexFastPathReason, isClaudeShimMaintenance } from \"../lib/forwarded-argv.mjs\";",
+    "import { createStateSnapshot, markStateSnapshotSwapped, retireStateSnapshot } from \"./state-snapshot.mjs\";",
+    "import { inspectStateRestore, previousVersionReadsState, restoreState } from \"./state-restore.mjs\";",
+    "import { SNAPSHOT_FENCE_FILENAME, SNAPSHOT_MANIFEST_FILENAME } from \"./state-snapshot-registry.mjs\";",
+    // Text only: the offline steps after a failed state restore.
+    "import { stateRestoreRecoverySteps } from \"./update-failure-guidance.mjs\";",
+  ],
+  "src/update/state-compatibility.mjs": [
+    "import { readFileSync } from \"node:fs\";",
+    "import { join } from \"node:path\";",
+    // Frozen data without imports: the stores and formats of builds from before the update contract.
+    "import { PRE_CONTRACT_HOME, PRE_CONTRACT_READS } from \"./pre-contract-stores.mjs\";"
+  ],
+  "src/update/pre-contract-stores.mjs": [],
   "src/update/orchestrated-stderr.mjs": [],
   "src/update/tray-update-plan.mjs": [],
   "src/update/update-failure-guidance.mjs": [
+    // Pure text function without imports: returns one value as a quoted PowerShell string.
+    "import { quotePowerShell } from \"../lib/powershell-quote.mjs\";",
     "import { pnpmGlobalCommandArgs } from \"./pnpm-global-install.mjs\";"
   ],
   "src/update/worker-launch.ts": [
@@ -435,7 +535,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { dirname, isAbsolute } from \"node:path\";"
   ]
 };
-export const updateStaticImports = mergeStaticImports(baseStaticImports, orchestratedEntryReview.staticImports, orchestratedChildReview.staticImports, signedSupplyReview.staticImports);
+export const updateStaticImports = mergeStaticImports(baseStaticImports, orchestratedEntryReview.staticImports, orchestratedChildReview.staticImports, signedSupplyReview.staticImports, rollbackReview.staticImports);
 const baseDeferredImports: readonly string[] = [
   // Read-only identity verification before the child enters mutation.
   'src/update/index.ts:runUpdate:session = createOrchestratedChildSession({ home: getConfigDir(), resultPath: child.resultPath, resultCapability: child.resultCapability, expect, notAfter: child.notAfter, verifyIdentity: async () => (await import("./orchestrated-entry")).verifyOrchestratedChildIdentity(expect, child.version) })',
@@ -453,6 +553,8 @@ const baseDeferredImports: readonly string[] = [
   "src/update/index.ts:runUpdateWithSession:{ serviceReinstallArgs } = await import(\"../service\")",
   "src/update/index.ts:runUpdateWithSession:{ guardedReclaimListenPort: reclaimListenPort } = await import(\"./guarded-port-reclaim\")",
   "src/update/index.ts:runUpdateWithSession:{ isServiceViable } = await import(\"../service\")",
+  // Read-only: compare the linked Children's recorded versions with an older target of a plain update.
+  'src/update/index.ts:runUpdateWithSession:guard = (await import("./home-downgrade-probe-entry")).readPlainDowngradeGuard(current, latest)',
   // Read-only: names the Debian package update command for a standalone install that dpkg owns.
   "src/update/index.ts:runUpdateWithSession:deb = await import(\"./deb-ownership\")",
   "src/update/index.ts:runUpdateWithSession:{ guardedStartWindowsTray } = await import(\"./guarded-tray-ops\")",

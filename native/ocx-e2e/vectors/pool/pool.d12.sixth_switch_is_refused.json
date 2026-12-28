@@ -1,0 +1,134 @@
+{
+  "v": 1,
+  "id": "pool.d12.sixth_switch_is_refused",
+  "kernel": "pool.fail_over_after_429",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/providers/account-pool/selector.ts#selectPoolAccount",
+      "src/adapters/agy-acp/failover.ts#runAcrossAccounts"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "request": {
+      "target": {
+        "family": "gemini"
+      },
+      "strategy": "sticky_cache",
+      "stickyAccountId": "g",
+      "attemptedAccountIds": [
+        "g",
+        "f",
+        "e",
+        "d",
+        "c"
+      ],
+      "accounts": [
+        {
+          "id": "g"
+        },
+        {
+          "id": "f"
+        },
+        {
+          "id": "e"
+        },
+        {
+          "id": "d"
+        },
+        {
+          "id": "c"
+        },
+        {
+          "id": "b"
+        },
+        {
+          "id": "a"
+        }
+      ]
+    },
+    "failedAccountId": "b",
+    "cooldownUntilMs": 1798329660000
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "decision": {
+        "accountId": null,
+        "reason": "failover_limit",
+        "skipped": [
+          {
+            "accountId": "g",
+            "reason": "attempted"
+          },
+          {
+            "accountId": "f",
+            "reason": "attempted"
+          },
+          {
+            "accountId": "e",
+            "reason": "attempted"
+          },
+          {
+            "accountId": "d",
+            "reason": "attempted"
+          },
+          {
+            "accountId": "c",
+            "reason": "attempted"
+          },
+          {
+            "accountId": "b",
+            "reason": "attempted",
+            "retryAtMs": 1798329660000
+          }
+        ],
+        "retryAtMs": 1798329660000
+      },
+      "request": {
+        "strategy": "sticky_cache",
+        "nowMs": 1798329600000,
+        "target": {
+          "family": "gemini"
+        },
+        "accounts": [
+          {
+            "id": "g"
+          },
+          {
+            "id": "f"
+          },
+          {
+            "id": "e"
+          },
+          {
+            "id": "d"
+          },
+          {
+            "id": "c"
+          },
+          {
+            "id": "b",
+            "cooldownUntilMs": 1798329660000
+          },
+          {
+            "id": "a"
+          }
+        ],
+        "stickyAccountId": "g",
+        "attemptedAccountIds": [
+          "g",
+          "f",
+          "e",
+          "d",
+          "c",
+          "b"
+        ],
+        "maxFailovers": 5
+      }
+    }
+  }
+}

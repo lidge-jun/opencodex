@@ -1,18 +1,6 @@
 {
   "exempt": [
     "docs-site/src/data/frontier-benchmarks.json",
-    "gui/src/i18n/de.ts",
-    "gui/src/i18n/en.ts",
-    "gui/src/i18n/es.ts",
-    "gui/src/i18n/fr.ts",
-    "gui/src/i18n/ja.ts",
-    "gui/src/i18n/ko.ts",
-    "gui/src/i18n/pt.ts",
-    "gui/src/i18n/ru.ts",
-    "gui/src/i18n/tr.ts",
-    "gui/src/i18n/vi.ts",
-    "gui/src/i18n/zh-TW.ts",
-    "gui/src/i18n/zh.ts",
     "scripts/model-metadata.source.json",
     "src/adapters/cursor/gen/agent_pb.ts"
   ],
@@ -25,7 +13,7 @@
     "desktop/src-tauri/src/login_registration.rs": 1091,
     "desktop/src-tauri/src/startup.rs": 2921,
     "desktop/src-tauri/src/updater.rs": 1162,
-    "gui/src/pages/Models.tsx": 2792,
+    "gui/src/pages/Models.tsx": 2124,
     "gui/src/styles.css": 2958,
     "native/ocx-child/src/cli.rs": 2527,
     "native/ocx-child/src/journal.rs": 1207,

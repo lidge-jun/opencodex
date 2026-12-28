@@ -1,0 +1,13 @@
+{
+  "observedAtMs": 1796032800000,
+  "tier": "pro",
+  "window": {
+    "usedPercent": 118.5,
+    "windowDurationMins": 299.6,
+    "resetsAtMs": 1796050800000
+  },
+  "weekly": {
+    "usedPercent": 25,
+    "resetsAtMs": 1796601600000
+  }
+}

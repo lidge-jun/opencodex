@@ -43,7 +43,7 @@ bun run prepare:package           # 刷新 package launcher/asset
 `bun run test:changed` 可以补充覆盖，但无法发现所有间接依赖。不存在仅依赖 CI 或完全跳过本地测试
 的一概豁免。合并前，所有必需的 CI 检查必须在当前 PR 头部的确切提交上通过。
 
-测试是按 `src/` 划分的领域目录（`tests/<domain>/`）下的 Bun test，映射表在 `scripts/test-layout/layout.json`。`tests/helpers/` 存放共享 fixture，
+测试是按 `src/` 划分的领域目录（`tests/<domain>/`）下的 Bun test，目录列表在 `tests/test-layout.test.ts`。`tests/helpers/` 存放共享 fixture，
 `tests/e2e-style/` 存放范围更广的原生一致性场景。请在对应 subsystem 的现有测试附近加入聚焦的
 回归测试。
 
@@ -78,20 +78,39 @@ cd docs-site && bun install && bun dev
 
 ## 向目录中添加 provider
 
-所有 provider picker 与 seed 都来自 canonical registry（`src/providers/registry/entries-extended.ts`）：
+将预设追加到 `data/providers/registry.v1.json` 的 `providers` 数组末尾。多个条目共用同一目标地址时，优先使用第一个匹配项。在 `data/providers/capability-map.json` 中查找每个字段对应的能力，将其列入 `requires`，并在 `evidence` 中记录一手来源。运行 `bun test tests/providers/provider-registry-data.test.ts`，检查顺序和内容的变化后再更新预期哈希值。
 
-```ts
+```json
 {
-  id: "my-provider",
-  label: "My Provider",
-  baseUrl: "https://api.example.com/v1",
-  adapter: "openai-chat",
-  authKind: "key",
-  dashboardUrl: "https://example.com/keys",
-  models: ["model-a", "model-b"],
-  defaultModel: "model-a",
-  noVisionModels: ["model-a"],   // text-only models → vision sidecar describes images
-},
+  "id": "my-provider",
+  "label": "My Provider",
+  "baseUrl": "https://api.example.com/v1",
+  "adapter": "openai-chat",
+  "authKind": "key",
+  "dashboardUrl": "https://example.com/keys",
+  "models": [
+    "model-a",
+    "model-b"
+  ],
+  "defaultModel": "model-a",
+  "noVisionModels": [
+    "model-a"
+  ],
+  "requires": [
+    "provider.id",
+    "provider.label",
+    "provider.baseUrl",
+    "provider.adapter",
+    "provider.authKind",
+    "provider.dashboardUrl",
+    "provider.models",
+    "provider.defaultModel",
+    "provider.noVisionModels"
+  ],
+  "evidence": [
+    "https://example.com/docs/chat"
+  ]
+}
 ```
 
 `src/providers/derive.ts` 会把该条目提供给 `ocx init`、`ocx provider`、仪表盘 preset、API-key

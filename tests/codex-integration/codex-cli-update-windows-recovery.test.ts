@@ -166,7 +166,7 @@ native("normal guardian settlement isolates profile/cache writes and joins befor
     if (before === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = before;
   }
 }, 90000);
-native("a terminal version child with an unconfirmed guardian keeps the bounded reap result", async () => {
+native("a terminal version child is unknown while its guardian is unconfirmed", async () => {
   const root = createCodexCliTestRoot("ocx-guardian-reap-");
   const child = startWindowsCliChild({ executable: process.execPath, args: ["-e", "process.exit(0)"],
     cwd: root, env: { SystemRoot: process.env.SystemRoot, TEMP: root, TMP: root }, policy: "version" });
@@ -174,8 +174,8 @@ native("a terminal version child with an unconfirmed guardian keeps the bounded 
   // A real unsignaled native waitable models an observer whose exit is unproven.
   const event = child.native.keep(child.native.k.CreateEventW(null, 1, 0, null));
   child.recoveryGuardian = event;
-  const policy = child.policy as { deadlineMs: number; reapMs: number }; policy.deadlineMs = 0; policy.reapMs = 0;
-  try { expect(await child.wait()).toMatchObject({ terminal: false, cleanupComplete: false, reason: "recovery_observer_state_unknown" }); }
+  child.observerWaitMs = 0;
+  try { expect(await child.wait()).toMatchObject({ terminal: false, cleanupComplete: false, observerFailure: "recovery_observer_timeout" }); }
   finally { child.recoveryGuardian = 0n; child.native.close(event); }
   expect(await child.wait()).toMatchObject({ terminal: true, cleanupComplete: true });
 }, 15000);

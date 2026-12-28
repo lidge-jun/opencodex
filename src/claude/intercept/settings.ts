@@ -16,6 +16,7 @@ import {
   serializeNoProxyReceipt,
   writeNoProxyReceiptBytes,
 } from "./settings-no-proxy";
+import { clientWriteRefusal } from "../../features/kill-switches";
 
 export { CLAUDE_INTERCEPT_LOOPBACK_NO_PROXY, mergeClaudeInterceptNoProxy } from "./settings-no-proxy";
 
@@ -149,7 +150,7 @@ function setOrDelete(env: Record<string, unknown>, key: string, value: unknown):
 
 /** Classify the current settings env against the values this router would write. */
 export function inspectClaudeInterceptSettings(
-  expected: ClaudeInterceptEnv,
+  expected: ClaudeInterceptEnv | { HTTPS_PROXY: null; NODE_EXTRA_CA_CERTS: string },
   configDir = claudeConfigDir(),
   options: SettingsReadOptions = {},
 ): ClaudeInterceptSettingsState {
@@ -162,7 +163,7 @@ export function inspectClaudeInterceptSettings(
   if (proxy === undefined && ca === undefined) return { kind: "absent" };
   // An owned block that still routes loopback into the proxy is stale, so the startup migrate
   // and every reconcile repair installs written before the bypass existed.
-  if (proxy === expected.HTTPS_PROXY && ca === expected.NODE_EXTRA_CA_CERTS && noProxyCoversLoopback(env.NO_PROXY)) {
+  if (expected.HTTPS_PROXY !== null && proxy === expected.HTTPS_PROXY && ca === expected.NODE_EXTRA_CA_CERTS && noProxyCoversLoopback(env.NO_PROXY)) {
     return { kind: "applied", env: expected };
   }
   const caOurs = isOwnedCaPath(ca, expected.NODE_EXTRA_CA_CERTS);
@@ -304,7 +305,7 @@ export function migrateClaudeInterceptSettings(
   const state = inspectClaudeInterceptSettings(env, configDir);
   if (state.kind === "unreadable") return { ok: false, reason: "unreadable", path };
   if (state.kind === "foreign") return { ok: false, reason: "foreign_env", path };
-  if (state.kind !== "stale") return { ok: true, changed: false, path };
+  if (state.kind !== "stale" || clientWriteRefusal() !== null) return { ok: true, changed: false, path };
   return applyClaudeInterceptSettings(env, configDir);
 }
 

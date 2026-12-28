@@ -2,7 +2,7 @@ use crate::{
     exit::{self, ExitReason},
     formatting, popup,
     proxy::ProxyClient,
-    updater, widget, window,
+    updater, updater_channel, widget, window,
 };
 use serde_json::Value;
 use std::sync::{
@@ -28,6 +28,7 @@ pub struct TrayState {
 pub struct TrayMenu {
     check_updates: MenuItem<Wry>,
     install_update: MenuItem<Wry>,
+    preview_updates: CheckMenuItem<Wry>,
     stop: MenuItem<Wry>,
     #[cfg(target_os = "macos")]
     pub(crate) login: CheckMenuItem<Wry>,
@@ -118,6 +119,14 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     )?;
     let install_update =
         MenuItem::with_id(app, "install-update", "Install update", false, None::<&str>)?;
+    let preview_updates = CheckMenuItem::with_id(
+        app,
+        "preview-updates",
+        "Get preview updates",
+        true,
+        updater_channel::channel(app) == updater_channel::Channel::Preview,
+        None::<&str>,
+    )?;
     // Every platform needs a menu path to the popup, not only Linux.
     //
     // On macOS the icon click cannot be the only way in: `tray-icon` assigns the menu to the
@@ -142,6 +151,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             &PredefinedMenuItem::separator(app)?,
             &check_updates,
             &install_update,
+            &preview_updates,
             &PredefinedMenuItem::separator(app)?,
             &quit,
         ],
@@ -150,6 +160,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         *state = Some(TrayMenu {
             check_updates: check_updates.clone(),
             install_update: install_update.clone(),
+            preview_updates: preview_updates.clone(),
             stop: stop.clone(),
             #[cfg(target_os = "macos")]
             login: login.clone(),
@@ -235,7 +246,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
                 else {
                     return;
                 };
-                let _ = crate::process_spawn::with_spawn(|| {
+                let _ = crate::process_spawn::with_launcher(|| {
                     app.opener()
                         .open_url(format!("{}#/usage", endpoint.url("/")), None::<String>)
                 });
@@ -268,12 +279,22 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             }
             "install-update" => {
                 let app = app.clone();
+                // The label is drawn on this thread too, so it still names the version that was clicked.
+                let label = menu_handles(&app).and_then(|menu| menu.install_update.text().ok());
+                let Some(version) = label
+                    .as_deref()
+                    .and_then(offered_version)
+                    .map(str::to_owned)
+                else {
+                    return;
+                };
                 tauri::async_runtime::spawn(async move {
-                    if let Err(error) = updater::install_pending(&app).await {
+                    if let Err(error) = updater::install_pending(&app, &version).await {
                         error.log();
                     }
                 });
             }
+            "preview-updates" => updater_channel::toggle(app, &preview_updates),
             // The only gesture that ends the app. It does not call `exit` itself: the coordinator
             // holds the exit, drains an app-owned runtime and only then lets the process end.
             "quit" => exit::request(app, ExitReason::UserQuit),
@@ -337,22 +358,35 @@ pub fn set_owned(app: &AppHandle, owned: bool) {
     }
 }
 
+/// The version named by the install item's label, see `updater::update_label` and `updater::retry_label`.
+pub(crate) fn offered_version(label: &str) -> Option<&str> {
+    label.split_once(" update v")?.1.split(' ').next()
+}
+
 pub fn show_update_available(app: &AppHandle, label: String) {
     if let Some(menu) = menu_handles(app) {
         let _ = menu.install_update.set_text(label);
         let _ = menu.install_update.set_enabled(true);
         let _ = menu.check_updates.set_enabled(true);
         let _ = menu.check_updates.set_text("Check for Updates…");
+        let _ = menu.preview_updates.set_enabled(true);
     }
     apply_update_indicator(app, true);
 }
 
 pub fn show_up_to_date(app: &AppHandle) {
+    show_no_update(app, &format!("Up to date (v{})", env!("CARGO_PKG_VERSION")));
+}
+
+pub fn show_unchecked(app: &AppHandle) {
+    show_no_update(app, "Check for Updates…");
+}
+
+fn show_no_update(app: &AppHandle, label: &str) {
     if let Some(menu) = menu_handles(app) {
-        let _ = menu
-            .check_updates
-            .set_text(format!("Up to date (v{})", env!("CARGO_PKG_VERSION")));
+        let _ = menu.check_updates.set_text(label);
         let _ = menu.check_updates.set_enabled(true);
+        let _ = menu.preview_updates.set_enabled(true);
         let _ = menu.install_update.set_enabled(false);
         let _ = menu.install_update.set_text("Install update");
     }
@@ -371,6 +405,8 @@ pub fn show_installing(app: &AppHandle, version: &str) {
             .set_text(format!("Installing update v{version}…"));
         let _ = menu.install_update.set_enabled(false);
         let _ = menu.check_updates.set_enabled(false);
+        // The channel cannot change under an installation that is running.
+        let _ = menu.preview_updates.set_enabled(false);
     }
 }
 
@@ -404,7 +440,9 @@ pub(crate) fn render_title(settings: &Value, usage: &Value, quotas: &Value) -> O
         .unwrap_or("tokens");
     let visible_summary = crate::companion_usage::filtered_summary(usage, settings);
     let summary = visible_summary.as_ref().unwrap_or(&Value::Null);
-    let quota = quota_percent(quotas, settings);
+    let limiting = limiting_quota(quotas, settings);
+    // A template writes its own words around {quotaPercent}, so that stays the consumed share.
+    let quota = limiting.map(|(_, percent)| percent);
     let template = settings
         .get("menuBarTemplate")
         .and_then(Value::as_str)
@@ -416,7 +454,12 @@ pub(crate) fn render_title(settings: &Value, usage: &Value, quotas: &Value) -> O
                 .and_then(crate::companion_usage::integer),
         ),
         "cost" => formatting::cost(summary.get("estimatedCostUsd").and_then(Value::as_f64)),
-        "quota" => format_percent(quota),
+        "quota" => match limiting {
+            Some((provider, used)) if formatting::shows_quota_left(provider) => {
+                formatting::quota_left(used)
+            }
+            _ => format_percent(quota),
+        },
         "none" if template.is_none() => return None,
         "none" => String::new(),
         _ => formatting::tokens(
@@ -480,14 +523,13 @@ pub(crate) fn render_title(settings: &Value, usage: &Value, quotas: &Value) -> O
     }
 }
 
-fn quota_percent(value: &Value, settings: &Value) -> Option<f64> {
+/// The provider with the highest consumed share and that share, in report order on a tie.
+fn limiting_quota<'a>(value: &'a Value, settings: &Value) -> Option<(&'a str, f64)> {
     let reports = value.get("reports")?.as_array()?;
-    let mut values = Vec::new();
+    let mut limiting: Option<(&str, f64)> = None;
     for report in reports {
-        if crate::companion_usage::hidden(
-            settings,
-            crate::companion_usage::text(report, "provider"),
-        ) {
+        let provider = crate::companion_usage::text(report, "provider");
+        if crate::companion_usage::hidden(settings, provider) {
             continue;
         }
         let Some(quota) = report.get("quota") else {
@@ -508,12 +550,18 @@ fn quota_percent(value: &Value, settings: &Value) -> Option<f64> {
             );
         }
         // Like MenuBarCore's `normalized()`: a provider's most-used window is the one that
-        // stops work, so the title takes that per provider before choosing the lowest.
-        if let Some(pressure) = windows.into_iter().reduce(f64::max) {
-            values.push(pressure);
+        // stops work, so the title takes that per provider and then the highest across providers.
+        // An invalid reading is unknown, as in `widget.rs`; it must not read as "100% left".
+        let measured = windows
+            .into_iter()
+            .filter(|value| value.is_finite() && *value >= 0.0);
+        if let Some(pressure) = measured.reduce(f64::max) {
+            if limiting.is_none_or(|(_, highest)| pressure > highest) {
+                limiting = Some((provider, pressure));
+            }
         }
     }
-    values.into_iter().reduce(f64::min)
+    limiting
 }
 
 fn format_percent(value: Option<f64>) -> String {
@@ -611,7 +659,7 @@ mod tests {
             Some("2".into())
         );
         let settings = json!({"settings":{"menuBarMetric":"quota","hiddenProviders":["hidden"]}});
-        let quotas = json!({"reports":[{"provider":"hidden","quota":{"weeklyPercent":1}}, {"provider":"visible","quota":{"weeklyPercent":75}}]});
+        let quotas = json!({"reports":[{"provider":"hidden","quota":{"weeklyPercent":99}}, {"provider":"visible","quota":{"weeklyPercent":75}}]});
         assert_eq!(render_title(&settings, &usage, &quotas), Some("75%".into()));
     }
 
@@ -625,7 +673,39 @@ mod tests {
         ]});
         assert_eq!(
             render_title(&settings, &json!({}), &quotas),
-            Some("83%".into())
+            Some("95%".into())
+        );
+    }
+
+    #[test]
+    fn quota_title_shows_what_is_left_when_codex_is_the_limiting_provider() {
+        let quota = json!({"settings":{"menuBarMetric":"quota"}});
+        let codex = |used: f64| {
+            json!({"reports":[
+                {"provider":"openai","quota":{"fiveHourPercent":0,"weeklyPercent":used}},
+                {"provider":"kimi","quota":{"weeklyPercent":0}}
+            ]})
+        };
+        let title = |used: f64| render_title(&quota, &json!({}), &codex(used)).unwrap();
+        assert_eq!(title(0.0), "100% left");
+        assert_eq!(title(90.0), "10% left");
+        assert_eq!(title(100.0), "0% left");
+        // The most-used window still decides: another provider ahead of Codex reads as used.
+        let other = json!({"reports":[
+            {"provider":"openai","quota":{"weeklyPercent":90}},
+            {"provider":"kimi","quota":{"weeklyPercent":95}}
+        ]});
+        assert_eq!(render_title(&quota, &json!({}), &other), Some("95%".into()));
+        // No reading is unknown, never "100% left".
+        let missing = json!({"reports":[{"provider":"openai","quota":{"weeklyPercent":null}}]});
+        assert_eq!(render_title(&quota, &json!({}), &missing), Some("—".into()));
+        let invalid = json!({"reports":[{"provider":"openai","quota":{"weeklyPercent":-1}}]});
+        assert_eq!(render_title(&quota, &json!({}), &invalid), Some("—".into()));
+        // A template's placeholder keeps the consumed share its surrounding text describes.
+        let template = json!({"settings":{"menuBarTemplate":"{quotaPercent} used"}});
+        assert_eq!(
+            render_title(&template, &json!({}), &codex(90.0)),
+            Some("90% used".into())
         );
     }
 

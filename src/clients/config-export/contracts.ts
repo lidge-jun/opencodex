@@ -265,6 +265,8 @@ export interface ExportContext {
    * default root, exactly as before.
    */
   document?: unknown;
+  /** The paths in "document" that a valid ownership record names. Any other value in it is the user's. */
+  ownedPaths?: readonly (readonly string[])[];
   /** Read-only model IDs still referenced by non-archived client sessions (e.g. Copilot Desktop App). */
   activeSessionModels?: readonly string[];
 }

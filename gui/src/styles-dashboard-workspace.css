@@ -24,7 +24,7 @@
 
 /* List sections (Active providers, Available models): keep them compact in
    workspace view. Rows scroll inside the pane with a pinned header instead of
-   pushing the whole page down. Classic view keeps natural page scroll. */
+   pushing the whole page down. Other dashboard pages keep natural page scroll. */
 .dashboard-workspace-main .tbl-wrap {
   max-height: 520px;
   overflow-y: auto;
@@ -47,7 +47,7 @@
 }
 
 /* Overview stack: uniform vertical rhythm between every box (shared by
-   classic + workspace views). Gap matches the sidecar grid gap. */
+   workspace views). Gap matches the sidecar grid gap. */
 .dash-overview-stack {
   display: flex;
   flex-direction: column;
@@ -620,7 +620,8 @@
 }
 
 .memory-models-controls > .custom-select:last-child {
-  flex: 0 1 140px;
+  /* The model beside it can shorten; this holds fixed words that need the width. */
+  flex: 0 0 140px;
   min-width: 0;
 }
 

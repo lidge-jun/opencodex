@@ -11,7 +11,7 @@ import { injectDeveloperMessage, multiAgentGuidanceText, sanitizeEncryptedConten
 import { MULTI_AGENT_MODE_HINT_RECOMMENDATION } from "../../src/codex/multi-agent-mode-policy";
 import { parseRequest } from "../../src/responses/parser";
 import type { OcxParsedRequest } from "../../src/types";
-import { CODEX_ACCOUNT_BOUND_CATALOG_KIND, effectiveSubagentRoster } from "../../src/codex/catalog";
+import { CODEX_ACCOUNT_BOUND_CATALOG_KIND, effectiveSubagentRoster, MAX_SPAWN_AGENT_MODEL_OVERRIDES } from "../../src/codex/catalog";
 import { collectCodexAppServerCatalogState, resetCodexAppServerCatalogStateCache } from "../../src/codex/app-server-processes";
 import { setTrustedWindowsElevationExecutablesForTests } from "../../src/lib/windows-elevation";
 import { createWindowsPowerShellFixture, type WindowsPowerShellFixture } from "../helpers/windows-power-shell-fixture";
@@ -468,14 +468,14 @@ describe("multiAgentGuidanceText", () => {
   test("account projection never widens the five-model spawn candidate window", () => {
     const dir = codexHomeFixture(V2_ON);
     catalogFixture(dir, [
-      ...Array.from({ length: 5 }, (_, index) => ({
+      ...Array.from({ length: MAX_SPAWN_AGENT_MODEL_OVERRIDES }, (_, index) => ({
         slug: `filler-${index}`,
         priority: index,
       })),
-      { slug: "gpt-5.6-sol", visibility: "hide", priority: 5 },
+      { slug: "gpt-5.6-sol", visibility: "hide", priority: MAX_SPAWN_AGENT_MODEL_OVERRIDES },
       {
         slug: "desktop/gpt-5.6-sol",
-        priority: 6,
+        priority: MAX_SPAWN_AGENT_MODEL_OVERRIDES + 1,
         accountBound: true,
       },
     ]);
@@ -492,18 +492,18 @@ describe("multiAgentGuidanceText", () => {
   test("bare preference never chooses an exact account from a truncated projection", async () => {
     const dir = codexHomeFixture(V2_ON);
     catalogFixture(dir, [
-      ...Array.from({ length: 4 }, (_, index) => ({
+      ...Array.from({ length: MAX_SPAWN_AGENT_MODEL_OVERRIDES - 1 }, (_, index) => ({
         slug: `filler-${index}`,
         priority: index,
       })),
       {
         slug: "desktop/gpt-5.6-sol",
-        priority: 4,
+        priority: MAX_SPAWN_AGENT_MODEL_OVERRIDES - 1,
         accountBound: true,
       },
       {
         slug: "team/gpt-5.6-sol",
-        priority: 5,
+        priority: MAX_SPAWN_AGENT_MODEL_OVERRIDES,
         accountBound: true,
       },
     ]);
@@ -525,6 +525,8 @@ describe("multiAgentGuidanceText", () => {
 
   test("effective roster applies alias, visibility, v2 compatibility, stable priority, cap, and diagnostics", async () => {
     const dir = codexHomeFixture(V2_ON);
+    // Four eligible rows precede them, so these fill the window exactly.
+    const fillers = Array.from({ length: MAX_SPAWN_AGENT_MODEL_OVERRIDES - 4 }, (_, index) => `filler-${index}`);
     catalogFixture(dir, [
       { slug: "provider/vendor-model", efforts: ["high"], priority: 0 },
       { slug: "eligible-a", efforts: ["high"], priority: 1 },
@@ -534,7 +536,7 @@ describe("multiAgentGuidanceText", () => {
       // is a capability-based exclusion, so the disabled row carries that role now.
       { slug: "disabled-model", efforts: ["high"], priority: 3, multiAgentVersion: "disabled" },
       { slug: "v1-model", efforts: ["high"], priority: 4, multiAgentVersion: "v1" },
-      { slug: "filler-a", efforts: ["high"], priority: 5 },
+      ...fillers.map(slug => ({ slug, efforts: ["high"], priority: 5 })),
       { slug: "displaced-model", efforts: ["high"], priority: 6 },
     ]);
     const configured = [
@@ -551,7 +553,7 @@ describe("multiAgentGuidanceText", () => {
       "eligible-a",
       "eligible-b",
       "v1-model",
-      "filler-a",
+      ...fillers,
     ]);
     expect(effective.advertised.map(model => model.model)).toEqual(["provider/vendor-model"]);
     expect(effective.excluded).toEqual([

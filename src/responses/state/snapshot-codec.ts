@@ -1,4 +1,5 @@
-import { readFileSync, statSync, type Stats } from "node:fs";
+import { restoreLoweredAgentMessages } from "../item-provenance";
+import { lstatSync, statSync, type Stats } from "node:fs";
 import { validReplayOwnerKey } from "./replay-owner";
 import type {
   ResidentInput,
@@ -9,19 +10,39 @@ import type {
 } from "../state";
 import type { ResponseSpillRef } from "../spill-store";
 import type { OcxProviderContinuationState } from "../../types";
+import { assertJsonStoreFileSupported, parseJsonStore, readStoreFile, StateStoreForwardFormatError } from "../../state/format-guard";
+import {
+  assertDeltaJournalSupported,
+  captureSnapshotDiskIdentity,
+  deltaJournalPathForSnapshot,
+  deltaJournalPathForTarget,
+  hashDeltaJournal,
+  replayMatchingDeltaJournal,
+  snapshotBytesDigest,
+  type SnapshotDiskIdentity,
+} from "./delta-journal";
+import { writeDestination } from "../../lib/write-destination";
+import type { OwnedStore } from "./store-ownership";
 
 export interface SnapshotLoadStore {
   replaceMapEntry(id: string, next: StoredResponseState): void;
+  deleteEntry?(id: string): void;
   stubSize(id: string, entry: Omit<SpilledResponseState, "sizeBytes">): number;
   tombstone(id: string, createdAt: number): SpillFailedResponseState;
   measureResidentEntry(id: string, entry: ResidentInput): ResidentResponseState | null;
   admitResident(id: string, candidate: ResidentResponseState): void;
 }
 
-interface SnapshotLoadResult {
+export interface SnapshotLoadResult {
   oversized: boolean;
   failed: boolean;
+  /** A newer build wrote the snapshot or its journal. Nothing was loaded and neither may be replaced. */
+  refusal?: StateStoreForwardFormatError;
   fingerprint?: string;
+  baseIdentity?: SnapshotDiskIdentity;
+  journalBytes: number;
+  journalRecords: number;
+  owned: OwnedStore;
 }
 
 function fileFingerprint(stat: Stats | undefined): string | undefined {
@@ -34,39 +55,116 @@ function missingFile(error: unknown): boolean {
   return code === "ENOENT" || code === "ENOTDIR";
 }
 
-/** A content-free stamp; an unreadable or non-regular file cannot validate cached admission. */
+/** A content-free stamp covering both base snapshot and any sibling delta journal. */
 export function snapshotFileFingerprint(path: string): string | undefined {
-  try { return fileFingerprint(statSync(path, { throwIfNoEntry: false })); }
-  catch (error) { return missingFile(error) ? "absent" : undefined; }
+  let base: string | undefined;
+  try { base = fileFingerprint(statSync(path, { throwIfNoEntry: false })); }
+  catch (error) { base = missingFile(error) ? "absent" : undefined; }
+  if (base === undefined) return undefined;
+  let delta: string | undefined;
+  try { delta = fileFingerprint(lstatSync(deltaJournalPathForSnapshot(path), { throwIfNoEntry: false })); }
+  catch (error) { delta = missingFile(error) ? "absent" : undefined; }
+  return delta === undefined ? undefined : `${base}|${delta}`;
+}
+
+/** A stamp of every file a save to another destination would replace or remove. */
+export function unknownStoreFingerprint(path: string, destination: string): string | undefined {
+  const [snapshot, literal] = [snapshotFileFingerprint(destination), snapshotFileFingerprint(deltaJournalPathForTarget(path))];
+  return snapshot === undefined || literal === undefined ? undefined : snapshot + "|" + literal;
+}
+
+/** Verify the snapshot on disk is still byte-identical and owner-only (0600 on POSIX). */
+export async function snapshotOnDiskMatches(path: string, payload: Buffer): Promise<boolean> {
+  try {
+    const file = Bun.file(path);
+    if (file.size !== payload.byteLength) return false;
+    if (!payload.equals(await file.bytes())) return false;
+    if (process.platform !== "win32" && (statSync(path).mode & 0o777) !== 0o600) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Throws `StateStoreForwardFormatError` when a newer build wrote the snapshot or its delta journal.
+ * Both count, because writing a snapshot also removes the journal. A snapshot above `maxBytes` is
+ * judged by its first bytes: it is never loaded, but the next save would replace it.
+ */
+export function assertSnapshotFormatSupported(path: string, maxBytes: number): void {
+  assertJsonStoreFileSupported("responses-state", path, maxBytes);
+  assertDeltaJournalSupported(path);
+}
+
+/** Why the files on disk belong to a newer build. Undefined when they do not, or cannot be read. */
+export function snapshotFormatRefusal(path: string, maxBytes: number): StateStoreForwardFormatError | undefined {
+  try { assertSnapshotFormatSupported(path, maxBytes); }
+  catch (error) { if (error instanceof StateStoreForwardFormatError) return error; }
+  return undefined;
+}
+
+function refusedSnapshot(refusal: StateStoreForwardFormatError): Omit<SnapshotLoadResult, "owned"> {
+  return { oversized: false, failed: false, refusal, journalBytes: 0, journalRecords: 0 };
 }
 
 /** Read failures are distinct from confirmed absence: neither callers nor cleanup may finalize them. */
 export function loadSnapshotEntries(path: string, maxBytes: number, store: SnapshotLoadStore, cutoff = -Infinity): SnapshotLoadResult {
+  const owned: OwnedStore = { destination: writeDestination(path), journal: hashDeltaJournal(path) };
+  return { ...readSnapshotEntries(path, maxBytes, store, cutoff, owned), owned };
+}
+
+function readSnapshotEntries(path: string, maxBytes: number, store: SnapshotLoadStore, cutoff: number, owned: OwnedStore): Omit<SnapshotLoadResult, "owned"> {
   let fingerprint: string | undefined;
-  let text: string;
+  let rawBytes: Buffer;
+  let acceptFile: () => void;
   try {
     // stat and read both follow symlinks. A FIFO or device could block or supply unbounded input.
     const stat = statSync(path, { throwIfNoEntry: false });
-    fingerprint = fileFingerprint(stat);
+    fingerprint = snapshotFileFingerprint(path);
+    assertDeltaJournalSupported(path);
     // Confirmed absent/non-regular targets retain the existing empty-snapshot behavior.
     // A failed stat/read is different: the catch below leaves a later load possible.
-    if (!stat?.isFile()) return { oversized: false, failed: false, fingerprint };
-    if (stat.size > maxBytes) return { oversized: true, failed: false, fingerprint };
-    text = readFileSync(path, "utf-8");
+    if (!stat?.isFile()) return { oversized: false, failed: false, fingerprint, journalBytes: 0, journalRecords: 0 };
+    if (stat.size > maxBytes) {
+      assertJsonStoreFileSupported("responses-state", path, maxBytes);
+      return { oversized: true, failed: false, fingerprint, journalBytes: 0, journalRecords: 0 };
+    }
+    ({ bytes: rawBytes, accept: acceptFile } = readStoreFile(path));
   } catch (error) {
-    return missingFile(error) ? { oversized: false, failed: false, fingerprint: "absent" }
-      : { oversized: false, failed: true };
+    if (error instanceof StateStoreForwardFormatError) return refusedSnapshot(error);
+    return missingFile(error) ? { oversized: false, failed: false, fingerprint: "absent|absent", journalBytes: 0, journalRecords: 0 }
+      : { oversized: false, failed: true, journalBytes: 0, journalRecords: 0 };
   }
-  let raw: { version?: unknown; states?: unknown };
-  try { raw = JSON.parse(text); }
-  catch { return { oversized: false, failed: false, fingerprint }; }
+  owned.digest = snapshotBytesDigest(rawBytes);
+  let raw: { version?: unknown; states?: unknown } | undefined;
+  try { raw = parseJsonStore("responses-state", rawBytes.toString("utf-8")) as typeof raw; }
+  catch (error) { return refusedSnapshot(error as StateStoreForwardFormatError); }
+  if (raw === undefined) return { oversized: false, failed: false, fingerprint, journalBytes: 0, journalRecords: 0 };
+  acceptFile();
+  let journalBytes = 0;
+  let journalRecords = 0;
+  let baseIdentity: SnapshotDiskIdentity | undefined;
   if (raw && (raw.version === 1 || raw.version === 2) && Array.isArray(raw.states)) {
     for (const entry of raw.states) {
       if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string") continue;
       loadSnapshotEntry(entry[0], entry[1], store, cutoff);
     }
+    if (raw.version === 2) {
+      baseIdentity = captureSnapshotDiskIdentity(path, rawBytes, owned.digest) ?? undefined;
+    }
+    if (store.deleteEntry) {
+      const deleteEntry = store.deleteEntry;
+      const replayed = replayMatchingDeltaJournal(path, owned.digest, rawBytes.byteLength, {
+        onPut: (id, state) => loadSnapshotEntry(id, state, store, cutoff),
+        onDelete: deleteEntry,
+      });
+      if (replayed.applied) {
+        journalBytes = replayed.bytes;
+        journalRecords = replayed.records;
+      }
+    }
   }
-  return { oversized: false, failed: false, fingerprint };
+  return { oversized: false, failed: false, fingerprint, baseIdentity, journalBytes, journalRecords };
 }
 
 /** Decode and account live cold rows without running admission or disk maintenance. */
@@ -78,7 +176,13 @@ export function stageSnapshotEntries(path: string, maxBytes: number, store: Snap
     entries.delete(id);
     entries.set(id, entry);
   };
-  const result = loadSnapshotEntries(path, maxBytes, { ...store, replaceMapEntry: stage, admitResident: stage }, cutoff);
+  const stageDelete = (id: string): void => {
+    const existing = entries.get(id);
+    if (!existing) return;
+    bytes = Math.max(0, bytes - existing.sizeBytes);
+    entries.delete(id);
+  };
+  const result = loadSnapshotEntries(path, maxBytes, { ...store, replaceMapEntry: stage, admitResident: stage, deleteEntry: stageDelete }, cutoff);
   let oldestCreatedAt = Infinity;
   for (const entry of entries.values()) oldestCreatedAt = Math.min(oldestCreatedAt, entry.createdAt);
   return { path, entries, bytes, oldestCreatedAt, ...result };
@@ -89,6 +193,7 @@ interface LegacySnapshotState {
   clientThreadId?: unknown;
   replayOwnerKey?: unknown;
   items?: unknown;
+  loweredAgentIndices?: unknown;
   providers?: OcxProviderContinuationState;
   conversationId?: unknown;
   cursorCheckpointUsable?: unknown;
@@ -107,7 +212,7 @@ function isSpillRef(value: unknown): value is ResponseSpillRef {
     && ref.payloadBytes >= 0;
 }
 
-function loadSnapshotEntry(id: string, value: unknown, store: SnapshotLoadStore, cutoff: number): void {
+export function loadSnapshotEntry(id: string, value: unknown, store: SnapshotLoadStore, cutoff: number): void {
   if (!value || typeof value !== "object" || Array.isArray(value)) return;
   const rec = value as LegacySnapshotState & { kind?: unknown; spill?: unknown };
   if (typeof rec.createdAt !== "number" || !Number.isFinite(rec.createdAt) || rec.createdAt < cutoff) return;
@@ -142,6 +247,7 @@ function loadSnapshotEntry(id: string, value: unknown, store: SnapshotLoadStore,
       ...(anchorFor(Number.MAX_SAFE_INTEGER) !== undefined ? { providerOutputStart: anchorFor(Number.MAX_SAFE_INTEGER) } : {}),
       ...(rec.providers ? { providers: rec.providers } : {}),
       ...(rec.unforcedStoreFalse === true ? { unforcedStoreFalse: true } : {}),
+      loweredAgentIndices: rec.loweredAgentIndices,
       spill: rec.spill,
     };
     store.replaceMapEntry(id, { ...base, sizeBytes: store.stubSize(id, base) });
@@ -153,6 +259,10 @@ function loadSnapshotEntry(id: string, value: unknown, store: SnapshotLoadStore,
   }
   if (rec.kind !== undefined && rec.kind !== "resident") return;
   if (!Array.isArray(rec.items)) return;
+  if (!restoreLoweredAgentMessages(rec.items, rec.loweredAgentIndices)) {
+    store.replaceMapEntry(id, store.tombstone(id, rec.createdAt));
+    return;
+  }
   const providers = rec.providers ?? (typeof rec.conversationId === "string"
     ? {
         cursor: {

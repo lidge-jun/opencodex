@@ -5,6 +5,7 @@ import { openUrl } from "../lib/open-url";
 import { createBrowserLaunchReport } from "../lib/browser-launch-notice";
 import { isAgyAcpProvider } from "../config/schema/agy-acp-references";
 import { VIBE_ACP_SIGN_IN, isVibeAcpProvider } from "../config/schema/vibe-acp-references";
+import { CODEX_APP_SERVER_SIGN_IN, isCodexAppServerProvider } from "../config/schema/codex-app-server-references";
 import { loadConfig, saveConfig } from "../config";
 import { findLiveProxy } from "../server/proxy-liveness";
 import {
@@ -14,6 +15,7 @@ import {
 import { DEPRECATED_OAUTH_PROVIDER_ALIASES, isPublicOAuthProvider, listOAuthProviders, publicOAuthAuthenticationErrorMessage, runLogin, supportsCodeLoginMode, supportsDeviceLoginMode } from "./index";
 import { classifyLoginCodeError } from "./login-flow-state";
 import { KEY_LOGIN_PROVIDERS, isKeyLoginProvider, validateApiKey, type KeyLoginProvider } from "./key-providers";
+import { carryUserReasoningLadders } from "../providers/user-reasoning-ladders";
 import type { OcxConfig, OcxProviderConfig } from "../types";
 import { configuredAdminToken } from "../lib/admin-secrets";
 import { codexAccountNamespaceProviderCollisionError } from "../codex/account-namespace-match";
@@ -182,6 +184,10 @@ export async function handleLogin(provider?: string, deps: LoginCliDeps = {}, op
   }
   if (isVibeAcpProvider(name, undefined)) {
     console.log(VIBE_ACP_SIGN_IN);
+    return;
+  }
+  if (isCodexAppServerProvider(name, undefined)) {
+    console.log(CODEX_APP_SERVER_SIGN_IN);
     return;
   }
   if (isPublicOAuthProvider(name)) return handleOAuthLogin(name, deps, opts);
@@ -416,6 +422,9 @@ export function keyLoginRowForCommit(
     && normalizedProviderEndpoint(existing.baseUrl) === normalizedProviderEndpoint(merged.baseUrl)) {
     if (existing.responsesPath !== undefined) merged.responsesPath = existing.responsesPath;
     if (existing.chatCompletionsPath !== undefined) merged.chatCompletionsPath = existing.chatCompletionsPath;
+    if (existing.adapter === merged.adapter && (existing.authMode === undefined || existing.authMode === "key")) {
+      carryUserReasoningLadders(merged, {}, existing);
+    }
   }
   return merged;
 }
@@ -456,6 +465,10 @@ export async function handleKeyLogin(name: string, deps: LoginCliDeps = {}): Pro
   }
   if (isVibeAcpProvider(name, preflightConfig.providers[name]) || isVibeAcpProvider(name, def)) {
     console.log(VIBE_ACP_SIGN_IN);
+    return;
+  }
+  if (isCodexAppServerProvider(name, preflightConfig.providers[name]) || isCodexAppServerProvider(name, def)) {
+    console.log(CODEX_APP_SERVER_SIGN_IN);
     return;
   }
   const namespaceCollision = codexAccountNamespaceProviderCollisionError(preflightConfig.codexAccountNamespaces, name);

@@ -1,0 +1,14 @@
+{
+  "pid": 72776,
+  "port": 11948,
+  "hostname": "127.0.0.1",
+  "attestationSecret": "ocx_test_fixture_attestation_00000000000000",
+  "startTime": "win32:639339829910218090",
+  "command": [
+    "C:\\Users\\example\\AppData\\Roaming\\npm\\node_modules\\@bitkyc08\\opencodex\\node_modules\\@oven\\bun-windows-x64\\bin\\bun.exe",
+    "C:\\Users\\example\\AppData\\Roaming\\npm\\node_modules\\@bitkyc08\\opencodex\\src\\cli\\index.ts"
+  ],
+  "ownerScope": {
+    "host": "6f63785f746573745f66697874757265"
+  }
+}

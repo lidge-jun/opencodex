@@ -1,8 +1,9 @@
 import { execFile, type ExecFileException } from "node:child_process";
+import { windowsOwnerAclTimedOut, withWindowsOwnerAclTimeouts } from "../lib/windows-owner-acl";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve, win32 } from "node:path";
 
 import { compareStrictSemver, parseStrictSemver } from "../lib/strict-semver";
 import { npmInvocation } from "../update/npm-invocation.mjs";
@@ -11,8 +12,9 @@ import { CODEX_CLI_REGISTRY, isSha512Integrity, codexCliArtifactSetAsync, codexC
 export { CODEX_CLI_REGISTRY } from "./cli-update-artifacts";
 import { windowsCodexCliPlanEvidence, windowsCodexCliToolchainDigest, withWindowsCodexCliPlanToolchain } from "./cli-windows-plan-provenance";
 import { windowsCliApplyPrefixSupported } from "./cli-update-job-store-windows";
-import { windowsInstallNamespaceSupported } from "./cli-update-windows-observation";
-import { windowsNpmExecutionArgs } from "./windows-npm-execution";
+import { checkWindowsInstallNamespace, type WindowsInstallNamespaceCheck } from "./cli-update-windows-observation";
+import { mayLackImportOption, nodeWithoutImportOption, npmNodeUnsupported, windowsNpmExecutionArgs } from "./windows-npm-execution";
+import { redactUserPath } from "../lib/redact";
 import {
   inspectCodexCliInstall,
   type CodexCliInstallKind,
@@ -54,11 +56,16 @@ export type CodexCliUpdateChannel = "latest";
 
 export type CodexCliUpdateRefusal =
   | "windows_inspection_deferred"
+  | "permission_check_timeout"
   | "windows_apply_disabled"
+  | "installation_readback_limit"
   | "not_managed"
   | "installed_version_unverified"
   | "install_content_unverified"
   | "target_unresolved"
+  | "target_unverified"
+  | "node_unsupported"
+  | "node_not_trusted"
   | "already_current"
   | "target_not_newer"
   | "blocked_active_session"
@@ -79,7 +86,17 @@ export interface CodexCliUpdateSession {
 
 export type CodexCliUpdateTarget =
   | Readonly<{ kind: "resolved"; version: string; integrity: string; artifacts?: CodexCliArtifactSet }>
-  | Readonly<{ kind: "unresolved"; reason: string }>;
+  | Readonly<{ kind: "unresolved"; reason: string; node?: CodexCliUpdateNode; unverified?: true }>;
+
+/** The Node.js beside the managed npm, when it is too old for an update or not started because of its folder. */
+export interface CodexCliUpdateNode {
+  /** As that Node reported it, for example v22.14.0. Null when it was not started. */
+  readonly version: string | null;
+  /** Where it is, without the name of the user. A computer can have several. */
+  readonly path: string;
+  /** Only with node_not_trusted: the file or folder whose permissions or layout are not accepted. */
+  readonly refusedPath?: string;
+}
 
 export interface CodexCliUpdatePlan {
   readonly schemaVersion: typeof CODEX_CLI_UPDATE_SCHEMA_VERSION;
@@ -105,8 +122,17 @@ export interface CodexCliUpdatePlan {
    * re-observe before it can rely on the same bytes.
    */
   readonly installContentDigest: string | null;
-  /** Indicative install argv for the operator to read; the apply phase this plan precedes verifies a packed tarball against the bound sha512 rather than trusting a moving spec. */
+  /** With a refusal, the way to update by hand: only for node_unsupported and target_unresolved, and only with Codex closed. Otherwise the indicative install argv for the operator to read; the apply phase this plan precedes verifies a packed tarball against the bound sha512 rather than trusting a moving spec. */
   readonly command: readonly string[] | null;
+  /** Only with the refusals node_unsupported and node_not_trusted. */
+  readonly node?: CodexCliUpdateNode;
+  /** An earlier update may still be open, or its record cannot be read. Then there is no command, and ocx doctor says what to do. */
+  readonly openUpdate?: true;
+}
+
+/** For the plan that a person sees: no command may lead around an update that is still open, whatever the plan says. */
+export function withoutCommandWhileUpdateIsOpen(plan: CodexCliUpdatePlan, open: boolean): CodexCliUpdatePlan {
+  return open ? Object.freeze({ ...plan, command: null, openUpdate: true as const }) : plan;
 }
 
 export interface CodexCliUpdatePlanDeps {
@@ -129,14 +155,14 @@ const REGISTRY_TIMEOUT_MS = 12_000;
 
 /** The install argv this plan quotes for the operator to read, in argv form. */
 export function codexCliUpdateCommand(version: string): readonly string[] {
-  // The displayed command must reproduce the artifact the plan bound: without the
-  // pinned registry the operator's npmrc could silently substitute another origin
-  // for the same package@version string.
+  // npm resolves scoped packages using the scope's registry before the default.
+  // Keep both explicit in the displayed command, including the latest fallback.
   return Object.freeze([
     "npm",
     "install",
     "-g",
     "--registry=" + CODEX_CLI_REGISTRY,
+    "--@openai:registry=" + CODEX_CLI_REGISTRY,
     `${CODEX_CLI_PACKAGE}@${version}`,
   ]);
 }
@@ -565,12 +591,30 @@ export async function resolveCodexCliUpdateTarget(
   }
 }
 
+/** One spelling for a path: no extended prefix, and long names instead of short ones such as JANE~1. */
+function longSpelling(path: string): string {
+  const plain = win32.normalize(path.replace(/^\\\\\?\\(?=[A-Za-z]:)/, ""));
+  if (!/~\d/.test(plain)) return plain;
+  try { return realpathSync.native(plain); } catch { return plain.replace(/[^\\]*~\d[^\\]*/g, "[SHORT]"); }
+}
+/** The folder of the user becomes ~, also where Windows does not keep it below C:\Users. */
+function shownNodePath(path: string, env: NodeJS.ProcessEnv | undefined): string {
+  const node = longSpelling(path);
+  for (const folder of [env?.HOME, homedir()]) {
+    const home = folder ? longSpelling(folder).replace(/\\+$/, "") : "";
+    if (home.length > 3 && node.toLowerCase() === home.toLowerCase()) return "~";
+    if (home.length > 3 && node.toLowerCase().startsWith(home.toLowerCase() + "\\")) return redactUserPath("~" + node.slice(home.length));
+  }
+  return redactUserPath(node);
+}
+
 /** Resolve both exact archives, including the publisher's platform-package alias. */
 export async function resolveCodexCliUpdateArtifactTarget(channel: CodexCliUpdateChannel,
   spawn: CodexCliUpdateSpawn = spawnCodexCliUpdateMetadata, boundEnv?: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform, arch: string = process.arch,
   windowsToolchain?: { readonly node: string; readonly npmCli: string }): Promise<CodexCliUpdateTarget> {
   let isolation: NpmConfigIsolation | undefined;
+  let node: CodexCliUpdateNode | undefined;
   try {
     isolation = createNpmConfigIsolation(undefined, boundEnv);
     const query = async (spec: string) => {
@@ -581,6 +625,12 @@ export async function resolveCodexCliUpdateArtifactTarget(channel: CodexCliUpdat
       if (!invocation) throw new Error("npm unavailable");
       const result = await spawn(invocation.bin, invocation.args, { encoding: "utf8", timeout: REGISTRY_TIMEOUT_MS,
         maxBuffer: 1024 * 1024, windowsHide: true, ...invocation.options });
+      if (windowsToolchain) {
+        let unsupported = npmNodeUnsupported(result.status, result.stdout);
+        if (mayLackImportOption(result.status, result.stdout)) unsupported = nodeWithoutImportOption((await spawn(windowsToolchain.node, ["--version"],
+          { encoding: "utf8", timeout: REGISTRY_TIMEOUT_MS, windowsHide: true, ...invocation.options })).stdout);
+        if (unsupported) node = Object.freeze({ version: unsupported.version, path: shownNodePath(windowsToolchain.node, boundEnv) });
+      }
       if (result.status !== 0) throw new Error("registry query failed");
       return JSON.parse(result.stdout);
     };
@@ -591,8 +641,10 @@ export async function resolveCodexCliUpdateArtifactTarget(channel: CodexCliUpdat
     const artifacts = await codexCliArtifactSetAsync(pinned, query, platform, arch);
     return Object.freeze({ kind: "resolved", version: artifacts.main.version,
       integrity: artifacts.main.integrity, artifacts });
-  } catch {
-    return Object.freeze({ kind: "unresolved", reason: "main/platform artifact metadata unverified" });
+  } catch (error) {
+    // The registry answered, but the checksum, the address or the packages are not what an update accepts.
+    const unverified = /^(?:artifact_metadata|backing_reference|backing_metadata)_unverified$/.test((error as Error).message);
+    return Object.freeze({ kind: "unresolved", reason: "main/platform artifact metadata unverified", ...(node ? { node } : {}), ...(unverified ? { unverified } : {}) });
   } finally {
     // Best-effort like the version resolver: a lasting lock leaves owned metadata residue.
     if (isolation) await removeNpmConfigIsolation(isolation.dir);
@@ -605,6 +657,7 @@ function refusedPlan(
   channel: CodexCliUpdateChannel,
   target: CodexCliUpdateTarget | null,
   session: CodexCliUpdateSession,
+  help: { readonly node?: CodexCliUpdateNode; readonly command: boolean } = { command: false },
 ): CodexCliUpdatePlan {
   return Object.freeze({
     schemaVersion: CODEX_CLI_UPDATE_SCHEMA_VERSION,
@@ -622,7 +675,8 @@ function refusedPlan(
     targetIntegrity: target?.kind === "resolved" ? target.integrity : null,
     session,
     installContentDigest: report.installContentDigest,
-    command: null,
+    command: help.command ? codexCliUpdateCommand(channel) : null,
+    ...(help.node ? { node: help.node } : {}),
   });
 }
 
@@ -639,9 +693,15 @@ const NOT_EVALUATED: CodexCliUpdateSession = Object.freeze({ state: "not-evaluat
  * whichever check happened to run first.
  */
 export async function createCodexCliUpdatePlan(deps: CodexCliUpdatePlanDeps = {}): Promise<CodexCliUpdatePlan> {
+  return withWindowsOwnerAclTimeouts(() => createPlan(deps));
+}
+async function createPlan(deps: CodexCliUpdatePlanDeps): Promise<CodexCliUpdatePlan> {
   const channel: CodexCliUpdateChannel = deps.channel ?? "latest";
   const platform = deps.platform ?? process.platform;
   const inspect = deps.inspect ?? inspectCodexCliInstall;
+  // A check that ran out of time is refused like any other, but the user can try again. Say which it was.
+  const orTimeout = (refusal: CodexCliUpdateRefusal): CodexCliUpdateRefusal =>
+    platform === "win32" && windowsOwnerAclTimedOut() ? "permission_check_timeout" : refusal;
   // The planId binds the observed file set, so the plan is the one caller that
   // pays the bounded content read; a bare ownership check leaves it unobserved.
   const report = await inspect({ ...(deps.inspectionDeps ?? {}), observeInstallContent: true });
@@ -653,7 +713,7 @@ export async function createCodexCliUpdatePlan(deps: CodexCliUpdatePlanDeps = {}
   const windowsStandalone = platform === "win32" && report.reason === "unverified_standalone";
   if ((platform === "win32" && !windowsEvidence && !windowsStandalone)
     || report.reason === "windows_inspection_deferred") {
-    return refusedPlan("windows_inspection_deferred", report, channel, null, NOT_EVALUATED);
+    return refusedPlan(orTimeout("windows_inspection_deferred"), report, channel, null, NOT_EVALUATED);
   }
   if (!report.managed || report.provenance !== "npm-global") {
     return refusedPlan("not_managed", report, channel, null, NOT_EVALUATED);
@@ -681,19 +741,30 @@ export async function createCodexCliUpdatePlan(deps: CodexCliUpdatePlanDeps = {}
   const resolveTarget = deps.resolveTarget
     ?? (ch => resolveCodexCliUpdateArtifactTarget(ch, deps.spawnProcess ?? spawnCodexCliUpdateMetadata, deps.inspectionDeps?.env,
       platform, windowsEvidence?.arch ?? deps.inspectionDeps?.arch ?? process.arch, windowsEvidence ?? undefined));
-  const target = windowsEvidence
-    ? await withWindowsCodexCliPlanToolchain(report, () => resolveTarget(channel))
+  let refusedPath: string | undefined;
+  const target: CodexCliUpdateTarget = windowsEvidence
+    ? await withWindowsCodexCliPlanToolchain(report, () => resolveTarget(channel), path => { refusedPath = path; })
       ?? Object.freeze({ kind: "unresolved" as const, reason: "Windows toolchain identity changed" })
     : await resolveTarget(channel);
   if (target.kind !== "resolved") {
-    return refusedPlan("target_unresolved", report, channel, target, NOT_EVALUATED);
+    if (target.node) return refusedPlan("node_unsupported", report, channel, target, NOT_EVALUATED, { node: target.node, command: true });
+    if (windowsEvidence && refusedPath) {
+      const shown = (path: string) => shownNodePath(path, deps.inspectionDeps?.env);
+      // No command: in the shell of the user it could start the same Node.js that is refused here.
+      return refusedPlan("node_not_trusted", report, channel, target, NOT_EVALUATED,
+        { command: false, node: Object.freeze({ version: null, path: shown(windowsEvidence.node), refusedPath: shown(refusedPath) }) });
+    }
+    // No command here: what was not accepted must not be installed by hand instead.
+    if (target.unverified) return refusedPlan("target_unverified", report, channel, target, NOT_EVALUATED);
+    const refusal = orTimeout("target_unresolved");
+    return refusedPlan(refusal, report, channel, target, NOT_EVALUATED, { command: refusal === "target_unresolved" });
   }
   // Raw equality is not the gate: a resolved target must advance the installed
   // version by semver precedence. Equal versions are already current and lower
   // ones are refused rather than applied as a silent downgrade.
   const targetSemver = parseStrictSemver(target.version);
   if (!targetSemver) {
-    return refusedPlan("target_unresolved", report, channel, target, NOT_EVALUATED);
+    return refusedPlan("target_unverified", report, channel, target, NOT_EVALUATED);
   }
   const versionOrder = compareStrictSemver(targetSemver, installedSemver);
   if (versionOrder === 0) {
@@ -721,17 +792,20 @@ export async function createCodexCliUpdatePlan(deps: CodexCliUpdatePlanDeps = {}
     return refusedPlan("blocked_active_session", report, channel, target, Object.freeze({ state: "active" as const, matches }));
   }
 
-  const applicable = platform !== "win32" || (!!windowsEvidence && windowsEvidence.arch === "x64"
-    && target.artifacts?.platform === "win32" && target.artifacts.arch === "x64"
-    && process.platform === "win32" && process.arch === "x64"
-    && windowsInstallNamespaceSupported(windowsEvidence.prefix)
-    && await windowsCliApplyPrefixSupported(windowsEvidence.prefix));
+  const windowsRefusal: CodexCliUpdateRefusal | null = platform !== "win32"
+    ? null
+    : !windowsEvidence || windowsEvidence.arch !== "x64"
+      || target.artifacts?.platform !== "win32" || target.artifacts.arch !== "x64"
+      || process.platform !== "win32" || process.arch !== "x64"
+      ? orTimeout("windows_apply_disabled")
+      : await evaluateWindowsApplyRefusal(windowsEvidence.prefix);
+  const applicable = windowsRefusal === null;
   return Object.freeze({
     schemaVersion: CODEX_CLI_UPDATE_SCHEMA_VERSION,
     package: CODEX_CLI_PACKAGE,
     channel,
     applicable,
-    refusal: applicable ? null : "windows_apply_disabled",
+    refusal: windowsRefusal,
     planId: codexCliUpdatePlanId({
       platform,
       provenance: report.provenance,
@@ -756,4 +830,20 @@ export async function createCodexCliUpdatePlan(deps: CodexCliUpdatePlanDeps = {}
     installContentDigest: report.installContentDigest,
     command: codexCliUpdateCommand(target.version),
   });
+}
+
+/** Decide whether a verified Windows x64 prefix can apply, surfacing readback-limit and timeout refusals distinctly. */
+export async function evaluateWindowsApplyRefusal(
+  prefix: string,
+  deps: {
+    readonly checkNamespace?: (prefix: string) => WindowsInstallNamespaceCheck;
+    readonly prefixSupported?: (prefix: string) => Promise<boolean>;
+    readonly timedOut?: () => boolean;
+  } = {},
+): Promise<CodexCliUpdateRefusal | null> {
+  const namespace = (deps.checkNamespace ?? checkWindowsInstallNamespace)(prefix);
+  if (namespace === "installation_readback_limit") return "installation_readback_limit";
+  if (namespace !== "supported") return "windows_apply_disabled";
+  if (await (deps.prefixSupported ?? windowsCliApplyPrefixSupported)(prefix)) return null;
+  return (deps.timedOut ?? windowsOwnerAclTimedOut)() ? "permission_check_timeout" : "windows_apply_disabled";
 }

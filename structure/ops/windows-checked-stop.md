@@ -30,9 +30,13 @@ lazily, caches a failed load as unavailable, and closes every handle in a `final
 
 The Link Child reads its live same-user creation proof in-process on one native handle, using `GetProcessTimes` and the token user SID; stop-owner argv is read through that same handle by `src/config/windows-process-command-line.ts`. It preserves the existing .NET tick identity at microsecond precision without spawning PowerShell or caching a PID proof. The process fallback compares that identity on the same handle used for termination. Unavailable native identity or handle binding refuses promptly; it does not fall back to repeated CIM subprocesses. `tests/windows/windows-stop-owner-identity.test.ts` covers handle ownership, stale identities and an actual-Windows-only repeated-read budget.
 
-Windows ARM64, other platforms and any test that simulates a platform get no native API.
+The service API stays unavailable on Windows ARM64, other platforms and simulated platforms
+without an injected API.
 `src/service/windows-process-evidence.ts` is the facade the operations use. Its process snapshot is
 one capped PowerShell snapshot that emits UTF-8 JSON and uses ISO UTC for `CreationDate`.
+It turns module auto-loading off and imports its two system modules by path
+(`src/lib/powershell-system-modules.ts`), because the search through all installed modules that a new
+user profile starts can use up the cap (`tests/windows/windows-helper-module-loading.test.ts`).
 It reads owner SIDs for command lines carrying this home's launcher or service script as complete
 tokens first, then other wrapper images, unreadable images, and command lines containing the fixed
 `opencodex-service` basename prefix. Owner enrichment admits at most 32 candidates within
@@ -124,7 +128,7 @@ and task-instance proof. It reserves all later steps and can use deadline slack 
 up to 10 s each. Binding reserves the 2 s task proof; the proof can use the 3 s termination window
 only if no bound target remains. During a Windows npm or pnpm package update, the first fresh
 process snapshot for a registered Scheduler task can use up to 10 s after reserving time for
-all later stop steps. A read that finishes without a usable process list (neither a timeout nor a denial) is read once more, only while a whole 5 s enumeration cap still fits before that reserved time, and the stop binds to the second read alone; a second failure refuses with nothing changed (#9270). The task-end proof keeps its 2 s cap. Reused snapshots,
+all later stop steps. A read that finishes without a usable process list (neither a timeout nor a denial) is read once more, only while a whole 5 s enumeration cap still fits before that reserved time, and the stop binds to the second read alone; a second failure refuses with nothing changed (#9270). The task-end proof of the same update can use what is left before that reserved time, from 2 s up to 10 s, because starting PowerShell alone can take longer than 2 s (#10165). The total deadline stays the same. Reused snapshots,
 ordinary CLI stops and HTTP stops retain their normal budgets.
 Windows access refusal, a helper timeout, and an unreadable process table have separate messages.
 Opening bind-time watches and the other authorization calls have no individual cap. Authorization
@@ -236,7 +240,15 @@ outcomes; a survivor reads endpoint `live` only when Part B identified this inst
 and `unknown` when only a late wrapper was found (`partBSettlementEvidence`). `src/cli/stop-report.ts`
 certifies teardown only when shared restoration completed with no inherited or unremoved receipt and
 no teardown obligation, quarantined receipts included, is left in the home after the stop; it omits
-the field when Windows evidence was not recorded.
+the field when Windows evidence was not recorded. When `sharedTeardown` is `"failed"`, `ocx-stop/1`
+carries the additive privacy-safe `sharedTeardownFailures` array (`step`, `reason`, optional
+`retryable`) and names those closed tags in `message` (#9674); the field is omitted on every other
+outcome. `restoreSharedClientStateAfterStop` (`src/cli/stop-restore.ts`) performs bounded retries on
+transient lock/busy and Windows sharing errors before failing, and `readPendingTeardown`,
+`clearPendingTeardown`, `readLinkNativeTeardownEvidence` and `clearRestoredStopReceipts` retry
+transient Windows sharing or pre-entry `C`-lock busy errors without loosening fail-closed rules.
+Before that restore, `restoreBoundaryOwnership` retries a busy client lifecycle lock. No retry starts
+after 1.5 s, half of the 3 s final reserve, or after the stop deadline.
 The deadline lives in
 `src/service/windows-stop-deadline.ts`, and its origin depends on who is stopping. `ocx stop`
 takes `--deadline-ms <n>`, else `OCX_STOP_DEADLINE_MS` (empty or invalid counts as absent), else
@@ -374,7 +386,15 @@ commands including the Task Scheduler restart's own Part A, install and switch) 
 
 ## ARM64
 
-The terminate primitive requires a native process handle. On ARM64, or if the native API
+On Windows ARM64 with Bun 1.4 or later, `windowsOwnedProcessNative` supports process identity
+and [managed child recovery](../home-lease.md#managed-children). The source and packaged readers
+check each process’s creation time and token user on one live handle. An unreadable handle,
+an exited process or a foreign SID yields no start identity. Recovery on ARM64 and x64 requires
+the recorded .NET ticks at microsecond precision. It rejects millisecond input and checks those
+ticks, liveness and the caller’s token user SID on the handle passed to `TerminateProcess`.
+The service stop API remains x64-only.
+
+The service terminate primitive requires a native process handle. On ARM64, or if the native API
 cannot load on x64, `terminateWindowsProcessBound` returns `unavailable` without spawning a
 helper. If the manager stop leaves a wrapper running or its exit cannot be confirmed, Part A
 returns `unknown` / `evidence-unreadable`. The operator can check the wrapper from its owning
@@ -386,7 +406,8 @@ session in Task Manager, stop it if it is still running, then retry.
 `tests/windows/windows-stop-confirm.test.ts` and `tests/windows/windows-process-evidence.test.ts`
 use injected deps, a virtual clock and simulated platforms. The owner-budget and Scheduler stop
 script tests run PowerShell against stubbed CIM and COM objects. Live CIM and FFI tests require
-Windows and the FFI cases require x64.
+Windows and the service FFI cases require x64. `tests/windows/windows-process-holder.test.ts`
+covers ARM64 identity and checked termination with simulated DLLs and a live child on Windows x64 and ARM64.
 
 The callers are covered by `tests/windows/windows-checked-stop-live.test.ts` (adapters, ARM64
 strict, whole-millisecond timeouts, the ancestry check, the bounded port sampler and the tri-state
@@ -397,5 +418,7 @@ service commands, the guarded order, `bound-stray`, the orphan-discovery cap and
 evidence snapshot), `tests/windows/windows-guarded-manager.test.ts` (the not-running promotion
 behind its registration proof) and `tests/windows/windows-stop-ocx-stop.test.ts` (plain `ocx stop`
 through the real CLI with the platform simulated).
+`tests/cli/cli-stop-shared-teardown.test.ts` covers transient shared-teardown retries, closed
+`sharedTeardownFailures` reporting, redundant receipt pruning and Windows receipt sharing retries.
 `tests/windows/windows-stop-boundary.test.ts` covers trigger ownership, cap authorization,
 mutation evidence and complete process-table retention across interrupted enrichment.

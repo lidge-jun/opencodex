@@ -9,6 +9,7 @@ import { CodexAccountResetPopup, type ResetCreditOpening, type ResetCreditRefres
 import { pendingCountOnlySpend } from "./codex-count-only-spend";
 import { readResetCreditHold, type ResetCreditHold } from "./codex-reset-credit-hold";
 import { CodexResetCreditRecovery } from "./codex-reset-credit-recovery";
+import { parseResetSessionPairing } from "../reset-session-pairing";
 
 type Popup = ResetCreditOpening & { recovery?: ResetCreditHold };
 
@@ -32,58 +33,63 @@ export function useCodexResetCreditPopup(apiBase: string, capture: ApiTargetCapt
     setPopup(null);
   };
   if (popup && popup.capture !== capture) setPopup(null);
-  return {
-    openResetPopup: async (account: CodexAccountEntry) => {
-      if (!isApiTargetCaptureCurrent(capture)) return;
-      pendingRead.current?.abort();
-      const opening: ResetCreditOpening = { id: ++nextOpening.current, account, capture };
-      // Older classic builds kept unresolved attempts under the relay URL without the hub identity.
-      const legacyRelayBase = capture.transport === "same-origin" ? null
-        : `${captureApiTarget("machine").apiBase}/api/machine/hub-relay`;
-      const legacyHold = legacyRelayBase && holdScope !== legacyRelayBase ? readResetCreditHold(legacyRelayBase, account.id) : null;
-      const hold = readResetCreditHold(holdScope, account.id);
-      const unboundHold = legacyHold ?? (hold && (!isResetCreditAccountReceipt(hold.accountReceipt) || hold.accountReceipt !== account.upstreamAccountKey) ? hold : null);
-      if (unboundHold) {
-        setPopup({ ...opening, recovery: unboundHold });
-        return;
-      }
-      if (!supportsVerifiedApiTarget(capture)) {
-        feedback(t("codexAuth.resetCreditRelayUpgrade"), "err");
-        return;
-      }
-      const abort = new AbortController();
-      pendingRead.current = abort;
-      setPopup(opening);
-      const pending = pendingCountOnlySpend(holdScope, account.id);
-      if (pending) await pending;
-      if (abort.signal.aborted || !poolCurrent()) return;
-      const loaded: Popup = { ...opening, details: null };
-      try {
-        const query = new URLSearchParams({ accountId: account.id, confirmAccount: "1" });
-        const response = await targetFetch(capture,
-          `${apiBase}/api/codex-auth/reset-credits?${query}`, { signal: abort.signal }, { requireVerifiedTarget: true });
-        const data = await readJsonIfOk<{ credits?: CodexResetCredit[]; accountReceipt?: unknown; available_count?: unknown }>(response);
-        if (Array.isArray(data?.credits) && supportsVerifiedApiTarget(capture)) {
-          if (!isResetCreditAccountReceipt(data.accountReceipt) || data.accountReceipt !== account.upstreamAccountKey) {
-            loaded.detailsError = t("codexAuth.resetCreditAccountUnverified");
-            if (hold) loaded.recovery = hold;
-          } else {
-            loaded.details = data.credits.map(({ id, ...credit }) => typeof id === "string" ? { ...credit, id } : credit);
-            loaded.accountReceipt = data.accountReceipt;
-            if (typeof data.available_count === "number" && Number.isSafeInteger(data.available_count) && data.available_count >= 0) {
-              loaded.availableCount = data.available_count;
-            }
+  const openResetPopup = async (account: CodexAccountEntry) => {
+    if (!isApiTargetCaptureCurrent(capture)) return;
+    pendingRead.current?.abort();
+    const opening: ResetCreditOpening = { id: ++nextOpening.current, account, capture };
+    // Older clients kept unresolved attempts under the relay URL without the hub identity.
+    const legacyRelayBase = capture.transport === "same-origin" ? null
+      : `${captureApiTarget("machine").apiBase}/api/machine/hub-relay`;
+    const legacyHold = legacyRelayBase && holdScope !== legacyRelayBase ? readResetCreditHold(legacyRelayBase, account.id) : null;
+    const hold = readResetCreditHold(holdScope, account.id);
+    const unboundHold = legacyHold ?? (hold && (!isResetCreditAccountReceipt(hold.accountReceipt) || hold.accountReceipt !== account.upstreamAccountKey) ? hold : null);
+    if (unboundHold) {
+      setPopup({ ...opening, recovery: unboundHold });
+      return;
+    }
+    if (!supportsVerifiedApiTarget(capture)) {
+      feedback(t("codexAuth.resetCreditRelayUpgrade"), "err");
+      return;
+    }
+    const abort = new AbortController();
+    pendingRead.current = abort;
+    setPopup(opening);
+    const pending = pendingCountOnlySpend(holdScope, account.id);
+    if (pending) await pending;
+    if (abort.signal.aborted || !poolCurrent()) return;
+    const loaded: Popup = { ...opening, details: null };
+    try {
+      const query = new URLSearchParams({ accountId: account.id, confirmAccount: "1" });
+      const response = await targetFetch(capture,
+        `${apiBase}/api/codex-auth/reset-credits?${query}`, { signal: abort.signal }, { requireVerifiedTarget: true });
+      const data = await readJsonIfOk<{ credits?: CodexResetCredit[]; accountReceipt?: unknown; available_count?: unknown; sessionCanSpend?: unknown }>(response);
+      if (Array.isArray(data?.credits) && supportsVerifiedApiTarget(capture)) {
+        // The sign-in's right to spend does not depend on whether this account could be confirmed.
+        loaded.sessionCanSpend = data.sessionCanSpend !== false;
+        loaded.sessionPairing = parseResetSessionPairing(data);
+        if (!isResetCreditAccountReceipt(data.accountReceipt) || data.accountReceipt !== account.upstreamAccountKey) {
+          loaded.detailsError = t("codexAuth.resetCreditAccountUnverified");
+          if (hold) loaded.recovery = hold;
+        } else {
+          loaded.details = data.credits.map(({ id, ...credit }) => typeof id === "string" ? { ...credit, id } : credit);
+          loaded.accountReceipt = data.accountReceipt;
+          if (typeof data.available_count === "number" && Number.isSafeInteger(data.available_count) && data.available_count >= 0) {
+            loaded.availableCount = data.available_count;
           }
         }
-      } catch { /* A failed detail read leaves the spend disabled. */ }
-      if (abort.signal.aborted || !isApiTargetCaptureCurrent(capture)) return;
-      pendingRead.current = null;
-      setPopup(current => current === opening ? loaded : current);
-    },
+      }
+    } catch { /* A failed detail read leaves the spend disabled. */ }
+    if (abort.signal.aborted || !isApiTargetCaptureCurrent(capture)) return;
+    pendingRead.current = null;
+    setPopup(current => current === opening ? loaded : current);
+  };
+  return {
+    openResetPopup,
     resetDialog: popup && popup.capture === capture && (popup.recovery
       ? <CodexResetCreditRecovery key={popup.id} hold={popup.recovery} onClose={close} />
       : <CodexAccountResetPopup key={popup.id} popup={popup} apiBase={apiBase} holdScope={holdScope}
-          poolCurrent={poolCurrent} load={load} feedback={feedback} onClose={close} />
+          poolCurrent={poolCurrent} load={load} feedback={feedback} onClose={close}
+          onSessionPaired={() => { void openResetPopup(popup.account); }} />
     ),
   };
 }

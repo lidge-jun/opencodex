@@ -4,6 +4,30 @@ import { KEY_LOGIN_PROVIDERS } from "../../src/oauth/key-providers";
 import type { OcxProviderConfig } from "../../src/types";
 
 describe("key login preserves a custom destination and disabled state", () => {
+  test("key rotation keeps a marked reasoning choice at the same destination", () => {
+    const fresh = providerConfigFromKeyLoginProvider(KEY_LOGIN_PROVIDERS.deepseek!, "new-key");
+    const old: OcxProviderConfig = { adapter: fresh.adapter, baseUrl: fresh.baseUrl, apiKey: "old-key",
+      modelReasoningEfforts: { "deepseek-v4-pro": ["high", "xhigh", "max"] },
+      userReasoningEffortModels: ["deepseek-v4-pro"] };
+    const next = keyLoginRowForCommit("deepseek", fresh, old);
+    expect(next.apiKey).toBe("new-key");
+    expect(next.modelReasoningEfforts?.["deepseek-v4-pro"]).toEqual(["high", "xhigh", "max"]);
+    expect(next.userReasoningEffortModels).toEqual(["deepseek-v4-pro"]);
+  });
+  test("key rotation takes only reasoning choices from the old row, and only at the same destination", () => {
+    const fresh = providerConfigFromKeyLoginProvider(KEY_LOGIN_PROVIDERS.deepseek!, "new-key");
+    const old: OcxProviderConfig = { adapter: fresh.adapter, baseUrl: fresh.baseUrl, apiKey: "old-key",
+      modelReasoningEfforts: { "deepseek-v4-pro": ["high"] }, userReasoningEffortModels: ["deepseek-v4-pro", "deepseek-v4-flash"] };
+    const next = keyLoginRowForCommit("deepseek", structuredClone(fresh), old);
+    // The second mark names a list the old row did not hold, so the built-in list stays unmarked.
+    expect(next.userReasoningEffortModels).toEqual(["deepseek-v4-pro"]);
+    expect(next.modelReasoningEfforts?.["deepseek-v4-flash"]).toEqual(fresh.modelReasoningEfforts!["deepseek-v4-flash"]!);
+    expect(JSON.stringify(next)).not.toContain("old-key");
+    expect(next.baseUrl).toBe(fresh.baseUrl);
+    const elsewhere = keyLoginRowForCommit("deepseek", structuredClone(fresh), { ...old, baseUrl: "https://other.example/v1" });
+    expect(elsewhere.userReasoningEffortModels).toBeUndefined();
+    expect(elsewhere.modelReasoningEfforts).toEqual(fresh.modelReasoningEfforts!);
+  });
   test("allows a key rotation on the built-in destination", () => {
     expect(keyLoginDestinationConflict("subq", {
       adapter: "openai-responses",

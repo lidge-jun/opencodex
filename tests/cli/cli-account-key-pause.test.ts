@@ -29,7 +29,7 @@ async function run(requested: string, options: { failWrite?: boolean; keys?: unk
 
 test("API-key target errors retain the Error prefix and identify the pool kind", async () => {
   const result = await run("missing");
-  expect(result.code).toBe(1);
+  expect(result.code).toBe(4);
   expect(result.errors[0]).toBe('Error: Account not found: no API key account has the id or alias "missing"');
   expect(result.writes).toEqual([]);
 });

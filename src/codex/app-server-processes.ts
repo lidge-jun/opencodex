@@ -9,6 +9,8 @@
  */
 import { execFile, execFileSync, type ExecFileException } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { isBunExecutableBasename } from "../lib/bun-executable-name";
+import { quotePowerShell } from "../lib/powershell-quote.mjs";
 import { isProcessAlive, waitForExit } from "../lib/process-control";
 import {
   resolveTrustedWindowsPowerShellExe,
@@ -100,9 +102,9 @@ export function isWindowsCodexCandidateCommandLine(commandLine: string): boolean
     || WINDOWS_CODEX_CODE_MODE_HOST_CANDIDATE_RE.test(commandLine);
 }
 
-/** Embed a regex source in a PowerShell single-quoted -match operand (`''` escapes `'`). */
+/** Embed a regex source in a PowerShell single-quoted -match operand. */
 function powerShellSingleQuotedIgnoreCaseMatch(patternSource: string): string {
-  return `'(?i)${patternSource.replace(/'/g, "''")}'`;
+  return quotePowerShell("(?i)" + patternSource);
 }
 
 export interface CodexAppServerProcess {
@@ -208,7 +210,7 @@ function isCodeModeHostToken(token: string): boolean {
 function isInterpreterToken(token: string): boolean {
   const base = tokenBasename(token);
   return base === "node" || base === "node.exe"
-    || base === "bun" || base === "bun.exe"
+    || isBunExecutableBasename(base)
     || base === "deno" || base === "deno.exe";
 }
 

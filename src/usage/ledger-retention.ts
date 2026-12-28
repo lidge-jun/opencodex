@@ -18,9 +18,10 @@
  * exists to prevent that, and the honest claim is that the race is closed for every cooperating
  * writer and detected up to the last possible moment for anything else.
  */
-import { writeSync } from "node:fs";
 import { atomicWriteFileStreamed } from "../config/atomic-write";
 import { currentUsageLogRevision, openUsageLedger, type UsageLedgerFile, type UsageLogRevision } from "./ledger-file";
+import { readLedgerLayout, readRestoreMark } from "./ledger-layout";
+import { writeFully } from "./ledger-part";
 import {
   usageLogIdentityKey,
   usageLogPath,
@@ -47,7 +48,7 @@ export type UsageLedgerRetentionResult =
   | { kind: "disabled" }
   | { kind: "unchanged"; currentBytes: number }
   | { kind: "replaced"; currentBytes: number; removedBytes: number }
-  | { kind: "deferred"; currentBytes: number; reason: "revision-changed" | "no-boundary" };
+  | { kind: "deferred"; currentBytes: number; reason: "revision-changed" | "no-boundary" | "split" };
 
 /**
  * The first LF at or after `from`, so the retained span starts on a row boundary.
@@ -73,8 +74,7 @@ function copyRange(source: UsageLedgerFile, targetFd: number, from: number, to: 
   for (let position = from; position < to;) {
     const read = source.read(buffer, 0, Math.min(buffer.byteLength, to - position), position);
     if (read <= 0) throw new Error("usage ledger shrank while its retained span was copied");
-    let written = 0;
-    while (written < read) written += writeSync(targetFd, buffer, written, read - written);
+    writeFully(targetFd, buffer.subarray(0, read));
     position += read;
   }
 }
@@ -114,6 +114,9 @@ export function enforceUsageLedgerSizeLimit(
     return captured ? { kind: "unchanged", currentBytes: captured.size } : { kind: "disabled" };
   }
   const path = usageLogPath();
+  // The rows are in several files. The compactor drops whole old ones instead (ledger-compaction.ts).
+  // The same while a restore still has to clean up: it recognizes its file by the oldest rows.
+  if (readLedgerLayout(path) !== null || readRestoreMark(path).state !== "none") return { kind: "deferred", currentBytes: captured.size, reason: "split" };
   // Trim below the ceiling rather than to it, so an append does not immediately re-cross the
   // line and make every subsequent append pay for a full rewrite.
   const target = Math.floor(maxBytes * USAGE_LEDGER_RETENTION_TARGET_RATIO);

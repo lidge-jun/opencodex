@@ -92,7 +92,7 @@ test("the masked set is the monochrome client marks plus the native exceptions",
    * cannot hold them. Named here so a mask added for any OTHER reason -- which is
    * how the two lists would start drifting -- fails.
    */
-  const nativeExceptions = ["/provider-icons/grok.svg"];
+  const nativeExceptions = ["/provider-icons/grok.svg", "/provider-icons/orca.svg"];
   expect([...MASKED_MARKS].sort()).toEqual([...fromClients, ...nativeExceptions].sort());
 
   // Every export client's masking decision still comes from the derived set only.

@@ -77,6 +77,23 @@ function withValue(body: Rec, path: readonly string[], value: unknown): Rec {
   return out;
 }
 
+/** Each of these betas admits `output_config` on a message; without one, api.anthropic.com
+ * refuses the request. */
+const MESSAGE_OUTPUT_CONFIG_BETAS = ["per-turn-control-2026-07-01", "mid-conversation-output-config-2026-07-01"];
+
+/** Omit every message's `output_config`, and a system message that carried nothing else. Copy-on-write. */
+function withoutMessageOutputConfig(body: Rec): Rec {
+  if (!Array.isArray(body.messages)) return body;
+  const gated = (message: unknown): message is Rec => isRec(message) && message.output_config !== undefined;
+  if (!body.messages.some(gated)) return body;
+  const messages = body.messages.flatMap((message: unknown) => {
+    if (!gated(message)) return [message];
+    const { output_config: _outputConfig, ...rest } = message;
+    return rest.role === "system" && Array.isArray(rest.content) && rest.content.length === 0 ? [] : [rest];
+  });
+  return { ...body, messages };
+}
+
 /** Apply after all header merges: no beta-gated field can outlive its effective beta.
  * A beta without its optional field is valid (e.g. thinking transformation diagnostics).
  * Operator headers remain trusted, but cannot turn a compatible host into first-party support.
@@ -89,7 +106,8 @@ export function pairAnthropicBetaBody(
   oauthToolNames?: ReadonlyMap<string, string>,
 ): Rec {
   const sentBetas = new Set((betaHeader ?? "").split(",").map(beta => beta.trim().toLowerCase()));
-  let out = wireBody;
+  let out = firstParty && MESSAGE_OUTPUT_CONFIG_BETAS.some(beta => sentBetas.has(beta))
+    ? wireBody : withoutMessageOutputConfig(wireBody);
   for (const pair of ANTHROPIC_BETA_BODY_PAIRS) {
     const allowed = firstParty && sentBetas.has(pair.beta) && (!pair.accepts || pair.accepts(wireBody));
     const value = allowed ? valueAt(source, pair.path) : undefined;

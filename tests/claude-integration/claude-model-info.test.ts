@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { buildAnthropicModelInfos, configuredRoutedDisplayName, nativeEffectiveLadder } from "../../src/claude/model-info";
 import { gatherRoutedModels, nativeEffortClamp } from "../../src/codex/catalog";
-import { MIMO_THINKING_CAPABILITIES } from "../../src/providers/mimo-thinking";
+import { getProviderRegistryEntry } from "../../src/providers/registry";
 import { cursorFastCapableBases, cursorFastIdFor } from "../../src/adapters/cursor/catalog";
 import type { OcxConfig } from "../../src/types";
 
@@ -124,7 +124,7 @@ describe("anthropic-flavor ModelInfo discovery entries (devlog 130 B4b)", () => 
     const [info] = buildAnthropicModelInfos([], [{
       provider: "xiaomi",
       id: "mimo-v2.6-pro",
-      ...MIMO_THINKING_CAPABILITIES["mimo-v2.6-pro"],
+      ...getProviderRegistryEntry("xiaomi")!.modelCapabilities!["mimo-v2.6-pro"],
     }]);
     expect(info!.capabilities.effort.supported).toBe(false);
     expect(info!.capabilities.thinking).toEqual({

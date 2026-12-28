@@ -1,0 +1,138 @@
+{
+  "v": 1,
+  "id": "formats.no_proxy",
+  "kernel": "formats.no_proxy",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/lib/proxy-env.ts#noProxyMatches",
+      "src/lib/proxy-env.ts#resolveProxyRoute",
+      "src/lib/proxy-env.ts#processNoProxyExempts"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-28T00:00:00Z",
+  "random": [],
+  "input": {
+    "cases": [
+      {
+        "url": "https://api.example.test",
+        "env": {
+          "NO_PROXY": "other.test, .EXAMPLE.test:443"
+        }
+      },
+      {
+        "url": "https://badexample.test",
+        "env": {
+          "NO_PROXY": "example.test"
+        }
+      },
+      {
+        "url": "https://example.test:8443",
+        "env": {
+          "NO_PROXY": "*.example.test:443"
+        }
+      },
+      {
+        "url": "https://sub.example.test",
+        "env": {
+          "NO_PROXY": "*.example.test"
+        }
+      },
+      {
+        "url": "http://127.0.0.1",
+        "env": {
+          "NO_PROXY": "*"
+        }
+      },
+      {
+        "url": "http://[::1]:8080",
+        "env": {
+          "NO_PROXY": "[::1]:8080"
+        }
+      },
+      {
+        "url": "http://192.0.2.7",
+        "env": {
+          "NO_PROXY": "192.0.2.0/24"
+        }
+      },
+      {
+        "url": "http://child.localhost",
+        "env": {
+          "NO_PROXY": "localhost"
+        }
+      },
+      {
+        "url": "https://host.test",
+        "env": {
+          "no_proxy": "host.test"
+        }
+      },
+      {
+        "url": "https://host.test",
+        "env": {
+          "NO_PROXY": "",
+          "no_proxy": "host.test"
+        }
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "results": [
+        {
+          "matches": true,
+          "exempt": true,
+          "route": "direct"
+        },
+        {
+          "matches": false,
+          "exempt": false,
+          "route": "proxy"
+        },
+        {
+          "matches": false,
+          "exempt": false,
+          "route": "proxy"
+        },
+        {
+          "matches": true,
+          "exempt": true,
+          "route": "direct"
+        },
+        {
+          "matches": true,
+          "exempt": true,
+          "route": "direct"
+        },
+        {
+          "matches": true,
+          "exempt": true,
+          "route": "direct"
+        },
+        {
+          "matches": false,
+          "exempt": true,
+          "route": "proxy"
+        },
+        {
+          "matches": false,
+          "exempt": true,
+          "route": "proxy"
+        },
+        {
+          "matches": true,
+          "exempt": true,
+          "route": "direct"
+        },
+        {
+          "matches": false,
+          "exempt": true,
+          "route": "proxy"
+        }
+      ]
+    }
+  }
+}

@@ -3,7 +3,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { Copy01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { useT } from "../../i18n/shared";
 import { cn } from "@/lib/utils";
-import { iconButton } from "./classes";
+import { iconButton } from "../shared/classes";
 
 /**
  * A command or snippet people copy into a terminal: machine text in a quiet inset block,

@@ -439,6 +439,12 @@ committing it.
   `qoder.svg` — masking would read the alpha, fill the tile and discard the glyph — and a
   dark plate would be wrong anyway; the art already reads on both surfaces as an image.
 
+## Orca (2026-12-24)
+
+- `orca.svg` uses [Orca's logo](https://github.com/stablyai/orca/blob/3321bbd02283b7a0c4f4bc6a950cce7b7edb9329/resources/logo.svg)
+  (MIT, © 2026 Lovecast Inc., license included in the SVG). The path is unchanged. The white fill
+  is black so Usage and Logs can invert it on dark surfaces. Connect uses the same file as a mask.
+
 ## GOAT (2026-12-16)
 
 - `goat.svg` — `apps/mobile/assets/widget/GoatMark.svg` from `goat-si/goat` (MIT, © goat-si
@@ -454,3 +460,8 @@ committing it.
   GitHub Copilot provider asset in this repository (`8dc2dea9`). The artwork
   uses a single dark ink, so the client mark is masked to follow the theme.
 
+## Gemini CLI
+
+- `gemini-color.svg` — reused without modification from the existing Gemini provider
+  asset in this repository (`db31c44669`). Google ships the CLI under the Gemini name
+  and mark. It is multi-color, so the client mark is not masked.

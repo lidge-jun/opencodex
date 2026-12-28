@@ -16,7 +16,7 @@ function clamp(s: string, max: number): string {
 }
 
 /** A prefix of at most `max` UTF-16 units that never ends on half of a surrogate pair. */
-function safePrefix(s: string, max: number): string {
+export function safePrefix(s: string, max: number): string {
   if (s.length <= max) return s;
   let end = Math.max(0, max);
   const last = s.charCodeAt(end - 1);

@@ -1,5 +1,9 @@
-import { resolveTrustedWindowsPowerShellExe } from "./windows-elevation";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { resolveWindowsCurrentSid } from "../codex/windows-current-sid";
 import { waitForSubprocessExit } from "./bounded-subprocess";
+import { resolveTrustedWindowsPowerShellExe } from "./windows-elevation";
+import type { WindowsPermissionRead } from "./windows-file-permissions";
+import { plainWindowsDrivePath, windowsHeldPermissionReader } from "./windows-held-permissions";
 
 export interface WindowsPrivateEntry {
   path: string;
@@ -340,11 +344,125 @@ function entryMatchesPolicy(parsed: ParsedEntry | null, entry: WindowsAclEntry, 
   }
 }
 
+interface TimeoutScope { count: number; readonly outer?: TimeoutScope }
+const timeoutScope = new AsyncLocalStorage<TimeoutScope>();
+/** Runs one operation that asks later whether one of its own checks ran out of time. Checks of others do not count. */
+export function withWindowsOwnerAclTimeouts<T>(run: () => T): T {
+  return timeoutScope.run({ count: 0, outer: timeoutScope.getStore() }, run);
+}
+/** Whether a check of the surrounding operation did not finish in time. A refusal alone does not say that. */
+export const windowsOwnerAclTimedOut = (): boolean => (timeoutScope.getStore()?.count ?? 0) > 0;
+function noted(result: WindowsOwnerAclResult): WindowsOwnerAclResult {
+  if (result.timedOut) for (let scope = timeoutScope.getStore(); scope; scope = scope.outer) scope.count++;
+  return result;
+}
+
+/** Reads one descriptor and the account of this process without starting another one. */
+export interface WindowsNativeAclSource {
+  userSid(): string;
+  /** "unknown" unless a file or a folder is at the path, as the caller says, on a local drive and without a link. */
+  read(path: string, directory: boolean): WindowsPermissionRead;
+  /** Called after a pause, in which folders can change: nothing remembered about them counts any more. */
+  forget?(): void;
+}
+/** For one check. PowerShell drops the inheritance flags of a file, so a file must never pass as a folder here. */
+function processAclSource(): WindowsNativeAclSource | null {
+  const reader = windowsHeldPermissionReader();
+  return reader && { ...reader, userSid: () => resolveWindowsCurrentSid(() => { throw new Error("native account lookup unavailable"); }) };
+}
+/** Test-only access to the real in-process reader, for a comparison with PowerShell on real files. */
+export const windowsProcessAclSourceForTests = processAclSource;
+let nativeAclSetupForTests: (() => WindowsNativeAclSource | null) | null = null;
+/** A function stands for the setup of the reader too, which then finds no reader when it returns null. */
+export function setWindowsNativeAclSourceForTests(source: WindowsNativeAclSource | (() => WindowsNativeAclSource | null) | null): void {
+  nativeAclSetupForTests = source === null || typeof source === "function" ? source : () => source;
+}
+
+/** The descriptor in the form the PowerShell protocol is parsed to, so both go through the same policies. */
+function nativeEntry(read: WindowsPermissionRead): ParsedEntry | null {
+  if (typeof read === "string" || read.ownerSid === null || read.list === "missing") return null;
+  return {
+    owner: read.ownerSid.toUpperCase(),
+    controlFlags: 0x8004 | (read.protected ? 0x1000 : 0),
+    aces: read.entries.map(entry => {
+      const sid = entry.sid.toUpperCase();
+      return { opaque: false, type: entry.type, flags: entry.flags, mask: entry.mask | 0, sid, callback: false, malformed: false,
+        raw: ["A", "0", String(entry.type), String(entry.flags), String(entry.mask | 0), sid, "False"] };
+    }),
+  };
+}
+
+const NATIVE_BATCH = 64;
+/**
+ * Whether every entry clearly passes its policy when read in this process. Anything else, also an
+ * owner whose rights depend on group membership, is no verdict: PowerShell then reads the whole
+ * batch again and decides as before. Yields between batches, so a caller may let other work run.
+ * No read starts after the time is over. The caller looks at the same clock next and answers "late".
+ */
+function* nativeEntriesPass(source: WindowsNativeAclSource, entries: readonly WindowsAclEntry[], left: () => number): Generator<void, boolean, void> {
+  try {
+    if (!entries.every(entry => plainWindowsDrivePath(entry.path))) return false;
+    const run: ParsedAclRun = { user: source.userSid().toUpperCase(), acceptsAdministrators: false, administratorsEnabled: false, entries: [] };
+    for (let i = 0; i < entries.length; i++) {
+      if (i > 0 && i % NATIVE_BATCH === 0) { yield; source.forget?.(); }
+      if (left() <= 0) return false;
+      if (!entryMatchesPolicy(nativeEntry(source.read(entries[i]!.path, entries[i]!.directory)), entries[i]!, run)) return false;
+    }
+    return true;
+  } catch { return false; }
+}
+/**
+ * "late" when reading alone took longer than a check may take. That is a failed check, as in PowerShell, and counts
+ * as one that ran out of time. Otherwise PowerShell gets what is left, so both together stay within the limit.
+ */
+type NativeAclVerdict = { answer: "pass" | "late" } | { answer: "undecided"; leftMs: number };
+const checkLimit = (timeoutMs: number): number => Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, timeoutMs);
+const timeLeft = (limitMs: number): (() => number) => { const started = performance.now(); return () => limitMs - (performance.now() - started); };
+const late = (): NativeAclVerdict => { noted({ success: false, timedOut: true, stdout: "" }); return { answer: "late" }; };
+const undecided = (leftMs: number): NativeAclVerdict => ({ answer: "undecided", leftMs: Math.max(1, Math.floor(leftMs)) });
+/** The reader and its clock, or the verdict when there is no reader. */
+function nativeStart(runnerIsInjected: boolean, timeoutMs: number): { source: WindowsNativeAclSource; left: () => number } | NativeAclVerdict {
+  const limitMs = checkLimit(timeoutMs);
+  // An injected runner stands for the whole read, so the real files are not looked at behind it.
+  if (runnerIsInjected && !nativeAclSetupForTests) return undecided(limitMs);
+  // The clock runs during the setup too: the first reader in a process loads Windows libraries.
+  const left = timeLeft(limitMs), source = (nativeAclSetupForTests ?? processAclSource)(), leftMs = left();
+  return source ? { source, left } : leftMs > 0 ? undecided(leftMs) : late();
+}
+/** The next batch, unless the time is over already: other work can take long while an asynchronous check waits. */
+function nativeStep(steps: Generator<void, boolean, void>, left: () => number): NativeAclVerdict | null {
+  if (left() <= 0) return late();
+  const step = steps.next(), leftMs = left();
+  if (leftMs <= 0) return late();
+  return !step.done ? null : step.value ? { answer: "pass" } : undecided(leftMs);
+}
+function nativeVerdict(runnerIsInjected: boolean, entries: readonly WindowsAclEntry[], timeoutMs: number): NativeAclVerdict {
+  const start = nativeStart(runnerIsInjected, timeoutMs);
+  if ("answer" in start) return start;
+  const { source, left } = start, steps = nativeEntriesPass(source, entries, left);
+  for (;;) { const verdict = nativeStep(steps, left); if (verdict) return verdict; }
+}
+async function nativeVerdictAsync(runnerIsInjected: boolean, entries: readonly WindowsAclEntry[], timeoutMs: number): Promise<NativeAclVerdict> {
+  const start = nativeStart(runnerIsInjected, timeoutMs);
+  if ("answer" in start) return start;
+  const { source, left } = start, steps = nativeEntriesPass(source, entries, left);
+  for (;;) {
+    // Before each batch, also the first: callers rely on other work running while they wait here,
+    // and nothing is put between the last read and their use of the answer.
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const verdict = nativeStep(steps, left);
+    if (verdict) return verdict;
+  }
+}
+
 /** Fresh, read-only verification; runner failures never disclose paths, SIDs or ACL output. */
 export function verifyWindowsPrivateEntries(entries: readonly WindowsPrivateEntry[], timeoutMs: number): boolean {
   if (entries.length === 0 || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return false;
+  const native = nativeVerdict(ownerAclRunner !== defaultWindowsOwnerAclRunner,
+    entries.map(({ path, directory }) => ({ path, directory })), timeoutMs);
+  if (native.answer !== "undecided") return native.answer === "pass";
   try {
-    const result = ownerAclRunner(entries, Math.max(1, Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, Math.floor(timeoutMs))));
+    const result = noted(ownerAclRunner(entries, native.leftMs));
     return result.success && !result.timedOut && windowsPrivateEntriesAclMatches(result.stdout, entries);
   } catch { return false; }
 }
@@ -404,8 +522,10 @@ export function setWindowsOwnerAclAsyncRunnerForTests(runner: WindowsOwnerAclAsy
 /** Async mixed-policy verification; runner failures never disclose paths, SIDs or ACL output. */
 export async function verifyWindowsEntriesAclAsync(entries: readonly WindowsAclEntry[], timeoutMs: number): Promise<boolean> {
   if (entries.length === 0 || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return false;
+  const native = await nativeVerdictAsync(ownerAclAsyncRunner !== defaultWindowsOwnerAclAsyncRunner, entries, timeoutMs);
+  if (native.answer !== "undecided") return native.answer === "pass";
   try {
-    const result = await ownerAclAsyncRunner(entries, Math.max(1, Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, Math.floor(timeoutMs))));
+    const result = noted(await ownerAclAsyncRunner(entries, native.leftMs));
     return result.success && !result.timedOut && windowsEntriesAclMatches(result.stdout, entries);
   } catch { return false; }
 }
@@ -422,8 +542,10 @@ export function verifyWindowsEntriesAcl(entries: readonly WindowsAclEntry[], tim
 /** The same check, naming the refused entry by index: null when all pass, undefined when the ACLs could not be read. */
 export function refusedWindowsEntry(entries: readonly WindowsAclEntry[], timeoutMs: number): number | null | undefined {
   if (entries.length === 0 || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return undefined;
+  const native = nativeVerdict(ownerAclRunner !== defaultWindowsOwnerAclRunner, entries, timeoutMs);
+  if (native.answer !== "undecided") return native.answer === "pass" ? null : undefined;
   try {
-    const result = ownerAclRunner(entries, Math.max(1, Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, Math.floor(timeoutMs))));
+    const result = noted(ownerAclRunner(entries, native.leftMs));
     return result.success && !result.timedOut ? firstRefusedWindowsEntry(result.stdout, entries) : undefined;
   } catch { return undefined; }
 }

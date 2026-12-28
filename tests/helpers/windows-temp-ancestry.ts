@@ -7,7 +7,7 @@ import * as acl from "../../src/lib/windows-owner-acl";
 
 const roots = new Map<string, string>();
 const verify = acl.verifyWindowsEntriesAclAsync;
-const verifySync = acl.verifyWindowsEntriesAcl;
+const verifySync = acl.verifyWindowsEntriesAcl, refused = acl.refusedWindowsEntry;
 // Update-store ACL tools accept extended DOS names; fixture matching stays on
 // canonical DOS ancestry. This does not resolve a junction or an 8.3 alias.
 const fixturePath = (path: string) => resolve(path.startsWith("\\\\?\\") ? path.slice(4) : path);
@@ -40,6 +40,8 @@ export function trustWindowsTempFixtureAncestry(root: string, temporaryRoot = tm
   };
   spyOn(acl, "verifyWindowsEntriesAclAsync").mockImplementation((entries, timeout) => verify(mapped(entries), timeout));
   spyOn(acl, "verifyWindowsEntriesAcl").mockImplementation((entries, timeout) => verifySync(mapped(entries), timeout));
+  // Names the refused entry by index, so it needs the same mapping as the check that refused.
+  spyOn(acl, "refusedWindowsEntry").mockImplementation((entries, timeout) => refused(mapped(entries), timeout));
 }
 export function windowsTempAncestryPreload(root: string): string {
   trustWindowsTempFixtureAncestry(root); // Validate against the parent's actual OS-temp root.

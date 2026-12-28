@@ -39,3 +39,19 @@ export async function readManagementJsonBodyOr<T>(req: Request, fallback: T): Pr
     return fallback;
   }
 }
+
+/** For a route that only looks at the fields: a body that cannot be read, or is null, has none. */
+export async function readManagementJsonFields(req: Request): Promise<unknown> {
+  return await readManagementJsonBodyOr(req, {}) ?? {};
+}
+
+/** For a route that needs an object. Any other JSON value fails like a body that is not JSON. */
+export async function readManagementJsonObject<T extends object>(req: Request): Promise<T> {
+  const body = await readManagementJsonBody(req);
+  if (!isJsonObject(body)) throw new SyntaxError("body must be a JSON object");
+  return body as T;
+}
+
+export function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}

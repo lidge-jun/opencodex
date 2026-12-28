@@ -411,6 +411,12 @@ describe("Microsoft 365 Copilot native transport", () => {
 });
 
 describe("Microsoft 365 Copilot adapter", () => {
+  test("keeps dollar signs of a wrapped final answer literal", () => {
+    for (const final of ["Costs $$5 and $& stays", "Use $1, $` and $'"]) {
+      expect(parseToolCalls("Answer: " + JSON.stringify({ final })).textContent).toBe("Answer: " + final);
+    }
+  });
+
   test("restores namespaced freeform patch calls for the client", async () => {
     const patch = ["*** Begin Patch", "*** Add File: fixture.txt", "+fixture", "*** End Patch"].join("\n");
     const fence = String.fromCharCode(96).repeat(3);

@@ -2,7 +2,7 @@ mod common;
 
 use std::fs;
 use std::io;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use hyper::{Method, StatusCode};
 use ocx_host::config::HostConfig;
@@ -159,7 +159,7 @@ fn e5_binary_refuses_startup_on_unsupported_config_json() {
     )
     .unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_ocx-host"))
+    let out = common::process::command(env!("CARGO_BIN_EXE_ocx-host"))
         .args(["--port", "0"])
         .env("OPENCODEX_HOME", &home.dir)
         .stdout(Stdio::piped())

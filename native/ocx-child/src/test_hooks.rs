@@ -22,7 +22,7 @@ pub fn barrier(name: &str) {
     let Some(dir) = std::env::var_os(BARRIER_DIR_ENV).filter(|v| !v.is_empty()) else {
         return;
     };
-    let Ok(list) = std::env::var(BARRIERS_ENV) else {
+    let Ok(list) = crate::config::var(BARRIERS_ENV) else {
         return;
     };
     if !list.split(',').any(|entry| entry.trim() == name) {
@@ -57,11 +57,16 @@ pub fn strip_barrier_env(cmd: &mut std::process::Command) {
 #[inline(always)]
 pub fn strip_barrier_env(_cmd: &mut std::process::Command) {}
 
+/// The relay's answer to a shutdown it accepted never reaches the caller.
+pub(crate) fn lose_shutdown_reply() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("OCX_CHILD_TEST_LOSE_SHUTDOWN_REPLY").is_some()
+}
+
 pub(crate) fn sync_fault() -> Option<crate::journal::JournalWriteFault> {
     #[cfg(debug_assertions)]
     {
         use crate::journal::JournalWriteFault::*;
-        let name = std::env::var("OCX_CHILD_TEST_SYNC_FAULT").ok()?;
+        let name = crate::config::var("OCX_CHILD_TEST_SYNC_FAULT").ok()?;
         [
             AfterJournalWrite,
             AfterCatalogWrite,

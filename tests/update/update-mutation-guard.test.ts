@@ -1,25 +1,25 @@
 // Scanner/inventory cases are best-effort known-pattern lint, not a security
 // boundary or completeness proof. The runtime cases exercise the authority guard.
 import { afterAll, expect, test } from "bun:test";
-import { lintTest, openUpdateLintParser } from "../helpers/update-lint-parser";
-import { repoPath } from "../helpers/repo-root";
+import { openUpdateLintParser } from "../helpers/update-lint-parser";
+import { updateLintFindings, type UpdateLintFindings } from "../helpers/update-lint-findings";
+import { nodeForUpdateLint, updateLintFindingsFromNode } from "../helpers/update-lint-node";
 import { createUpdateServiceHomePolicy } from "../../src/update/service-home-policy.mjs";
-import { files, rawMutationViolations, updateModuleFiles } from "../helpers/update-mutation-scanner";
-import { helperControlInventory } from "../helpers/update-helper-inventory";
+import { files } from "../helpers/update-mutation-scanner";
 import { helperControlContracts } from "../helpers/update-helper-control-contracts";
 
 const api = openUpdateLintParser();
-const lint = lintTest(api);
 afterAll(() => api?.close());
-lint("known-pattern lint finds no unclassified update primitive references", () => {
-  const scanFiles = ["bin/ocx.mjs", ...updateModuleFiles()];
-  const snapshot = api!.updateSnapshot({openFiles:scanFiles.map(f=>repoPath(f))});
-  const failures: string[]=[];
-  try { for (const file of scanFiles) {
-    const source=snapshot.getDefaultProjectForFile(repoPath(file))!.program.getSourceFile(repoPath(file))!;
-    failures.push(...rawMutationViolations(source,file).map(f=>file+": "+f));
-  }} finally {snapshot.dispose();}
-  expect(scanFiles.length).toBeGreaterThan(35); expect(failures).toEqual([]);
+// These two cases read the repository itself, so they must run wherever a change is tested. Where the parser
+// cannot start under Bun, Node reads the same findings. The cases of made-up code run on Windows only.
+const node = api ? null : nodeForUpdateLint();
+let read: Promise<UpdateLintFindings> | undefined;
+const findings = () => read ??= api ? Promise.resolve(updateLintFindings(api)) : updateLintFindingsFromNode(node!);
+const lint = (name: string, run: () => Promise<void>) => test.skipIf(!api && !node)(name, run, 60_000);
+
+lint("known-pattern lint finds no unclassified update primitive references", async () => {
+  const { scanned, failures } = await findings();
+  expect(scanned.length).toBeGreaterThan(35); expect(failures).toEqual([]);
 });
 
 test("one refused mutation closes every later kind despite home re-matching", () => {
@@ -46,8 +46,8 @@ test("confirmed service disappearance skips service control while retaining fore
   expect(restricted.authorizeMutation("runtime")).toBe(false); expect(restricted.authorizeMutation("package-publish")).toBe(false);
 });
 
-lint("known-pattern helper inventory has explicit control-site contracts", () => {
-  const { helpers, sites, policyViolations } = helperControlInventory(api!);
+lint("known-pattern helper inventory has explicit control-site contracts", async () => {
+  const { helpers, sites, policyViolations } = (await findings()).inventory;
   expect(policyViolations).toEqual([]);
   const matched = new Set<number>();
   for (const [file, context, prefix, count, contract] of helperControlContracts) {

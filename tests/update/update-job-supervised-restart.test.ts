@@ -1,3 +1,4 @@
+import { RuntimeDiscoveryUnavailable } from "../../src/server/runtime-discovery";
 import { sameHomeRestartIo, absentHomeRestartIo } from "../helpers/update-home-fixtures";
 /**
  * Dashboard update worker: manager-first recovery after a failed service refresh (#7043), the
@@ -64,6 +65,15 @@ describe("restartServiceManagerAfterUpdate", () => {
     }));
     expect(outcome).toBe("supervised");
     expect(lines.at(-1)).toContain("under the service manager (pid 50)");
+  });
+
+  test("an unfinished state restore keeps the service manager from being asked", async () => {
+    const attempt = join(dir, "backups", "update-attempt-0001");
+    mkdirSync(attempt, { recursive: true });
+    writeFileSync(join(attempt, "update-snapshot-fence.json"), JSON.stringify({ schema: 1, attemptId: "attempt-0001", state: "failed" }));
+    let asked = 0;
+    expect(await restartServiceManagerAfterUpdate(target, () => {}, deps({ restartJob: () => { asked++; return { ok: true }; } }))).toBe("refused");
+    expect(asked).toBe(0);
   });
 
   test("a record still naming the pre-restart process never counts as the restarted proxy", async () => {
@@ -157,6 +167,41 @@ describe("dashboard restart after a failed service refresh", () => {
     };
   }
 
+  // Another updater can take the lease that a service repair needs back, so the check before the update is too old.
+  test.each(["failed", "in-progress", "complete"])("a restore that is %s once the lease is given back decides about the service repair", async state => {
+    const job = freshJob("svc-repair-fence");
+    const spawned = { count: 0 }, reached: string[] = [];
+    const result = await restartAfterUpdateForTests(job, { port: 19108, hostname: "127.0.0.1" }, {
+      ...managedIo("supervised", spawned),
+      releaseForServiceManagerFn: () => {
+        const attempt = join(dir, "backups", "update-attempt-0001");
+        mkdirSync(attempt, { recursive: true });
+        writeFileSync(join(attempt, "update-snapshot-fence.json"), JSON.stringify({ schema: 1, attemptId: "attempt-0001", state }));
+      },
+      runService: () => { reached.push("repair"); return { status: 1 }; },
+      restartServiceManagerFn: async () => { reached.push("manager"); return "supervised"; },
+    });
+    expect(reached).toEqual(state === "complete" ? ["repair", "manager"] : []);
+    expect(result).toBe(state === "complete" ? undefined : false);
+    expect(spawned.count).toBe(0);
+    if (state !== "complete") {
+      expect(readUpdateJob(job.id)).toMatchObject({ status: "failed", restarted: false, error: expect.stringContaining("previous settings back") });
+    }
+  });
+
+  test("a direct start is refused as well while a state restore is unfinished", async () => {
+    const job = freshJob("direct-start-fence");
+    const spawned = { count: 0 };
+    const attempt = join(dir, "backups", "update-attempt-0001");
+    mkdirSync(attempt, { recursive: true });
+    writeFileSync(join(attempt, "update-snapshot-fence.json"), JSON.stringify({ schema: 1, attemptId: "attempt-0001", state: "failed" }));
+    expect(await restartAfterUpdateForTests(job, { port: 19109, hostname: "127.0.0.1" }, {
+      ...managedIo("failed", spawned), ...absentHomeRestartIo, serviceInstalledFn: () => false,
+    })).toBe(false);
+    expect(spawned.count).toBe(0);
+    expect(readUpdateJob(job.id)).toMatchObject({ status: "failed", restarted: false });
+  });
+
   test("a supervised manager restart replaces the direct start", async () => {
     const job = freshJob("svc-managed-ok");
     const spawned = { count: 0 };
@@ -243,3 +288,61 @@ describe("dashboard restart after a failed service refresh", () => {
     expect(readUpdateJob(job.id)?.status).not.toBe("failed");
   });
 });
+
+async function checkFinalIdentity(sequence: "down throughout" | "uncertain then down" | "down then uncertain") {
+  const job = freshJob("pnpm-disappeared");
+  job.installer = "pnpm";
+  let now = 0, reads = 0, restarts = 0;
+  const ok = await finishGuiUpdateRestart(job, { port: 19106, hostname: "127.0.0.1", oldPid: 111 }, "pnpm", {
+    serviceInstalledFn: () => true,
+    scanListenPidsFn: () => ({ ok: false, error: "unavailable" }),
+    probeProxy: async () => true,
+    probeProxyIdentity: async () => {
+      reads++;
+      if (restarts) return { pid: 222, version: job.latestVersion! };
+      if ((sequence === "uncertain then down" && reads === 1) || (sequence === "down then uncertain" && reads > 1)) {
+        throw new RuntimeDiscoveryUnavailable();
+      }
+      return null;
+    },
+    now: () => now,
+    sleepMs: async ms => { now += ms; },
+    restartAfterUpdateFn: async () => { restarts++; },
+  });
+  const down = sequence !== "down then uncertain";
+  expect(ok).toBe(down);
+  expect(reads).toBe(down ? 4 : 3);
+  expect(restarts).toBe(down ? 1 : 0);
+  if (!down) expect(readUpdateJob(job.id)).toMatchObject({ status: "failed", restarted: false });
+}
+
+test("pnpm still recovers a listener confirmed down after the stability window", () => checkFinalIdentity("down throughout"));
+test("pnpm recovers when confirmed absence follows transient uncertainty", () => checkFinalIdentity("uncertain then down"));
+test("pnpm refuses a second restart when uncertainty follows absence", () => checkFinalIdentity("down then uncertain"));
+
+for (const installer of ["bun", "npm"] as const) {
+  for (const failure of ["timeout", "flap"] as const) {
+    for (const unsupervised of [true, false]) {
+      test(`${installer} restart ${failure} preserves health evidence with unsupervised=${unsupervised}`, async () => {
+        const job = freshJob("failed-confirmation");
+        job.installer = installer;
+        let elapsed = 0, probes = 0, starts = 0;
+        const ok = await finishGuiUpdateRestart(job, { port: 19107, hostname: "127.0.0.1" }, installer, {
+          serviceInstalledFn: () => true, listListenPidsFn: () => [],
+          restartAfterUpdateFn: async () => { starts++; return unsupervised ? "unsupervised" : undefined; },
+          probeProxy: async () => failure === "flap" && probes++ === 0,
+          now: () => elapsed, sleepMs: async ms => { elapsed += ms; }, healthTimeoutMs: 500,
+        });
+        expect(ok).toBe(false);
+        expect(starts).toBe(1);
+        const saved = readUpdateJob(job.id);
+        expect(saved).toMatchObject({ status: "failed", restarted: false });
+        expect(saved?.error).toContain(failure === "flap" ? "became unhealthy" : "never became healthy");
+        expect(saved?.error?.includes("UNSUPERVISED")).toBe(unsupervised);
+        expect(saved?.error?.includes("ocx service repair")).toBe(unsupervised);
+        expect(saved?.log.at(-1)?.includes("ocx service repair")).toBe(unsupervised);
+        expect(JSON.stringify(saved)).not.toContain("is running UNSUPERVISED");
+      });
+    }
+  }
+}
