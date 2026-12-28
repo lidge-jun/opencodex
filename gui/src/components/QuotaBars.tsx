@@ -295,7 +295,7 @@ export default function QuotaBars({
   threshold: number;
   t: TFn;
   className?: string;
-  /** compact = classic one-line rows; stacked = overview cards with clear reset copy */
+  /** compact = one-line rows; stacked = overview cards with clear reset copy */
   layout?: "compact" | "stacked";
   /**
    * When quota is still null (soft /accounts before WHAM), reserve the compact

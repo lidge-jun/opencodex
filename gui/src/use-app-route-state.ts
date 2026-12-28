@@ -6,7 +6,7 @@ import {
 } from "./app-routing";
 import { navigateHash, normalizeHashPath, replaceHash } from "./hash-routing";
 
-/** localStorage keys written by the removed Classic/Workspace preference. */
+/** localStorage keys written by the removed dashboard edition preference. */
 const STALE_VIEW_KEYS = [
   "ocx-global-view",
   "ocx-view",

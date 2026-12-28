@@ -3,7 +3,7 @@ title: クライアント統合
 description: ダッシュボードから opencodex を OpenCode、Pi、OMP、Hermes、OpenClaw、Kimi Code、gjc、DeepSeek Harness、MiniMax Code、ZCode、Prime Agent、Aside、Raycast、omo、Cline CLI、Kilo、Command Code、Factory Droid に接続します。クライアントごとにスイッチがあり、書き込み前には必ずバックアップを取ります。
 ---
 
-**接続** タブは、各クライアントの設定ファイルに opencodex のプロバイダーブロックを書き込み、必要に応じて削除します。以下のクライアントは、それぞれのスイッチで管理できます。
+**ルート** タブは、各クライアントの設定ファイルに opencodex のプロバイダーブロックを書き込み、必要に応じて削除します。以下のクライアントは、それぞれのスイッチで管理できます。
 
 Windows で絶対パスが必要なオーバーライドには、ドライブ文字（`C:\Users\me\client`）または UNC 共有（`\\server\share\client`）が必要です。現在のドライブに依存する `\Users\me\client` と `/client/config` は拒否されます。`~` 対応と明記されたセレクターは有効なホームを基準に展開します。Gentle Shell は `~` を展開しません。
 
@@ -54,7 +54,7 @@ Aside は、ローカルプロファイルも含め、登録済みの各プロ�
 
 Aside 固有の注意点として、稼働中のアプリ自身が `models.json` を書き換えます。適用後は Claude Desktop と同様に、Aside を完全に終了して開き直してください。Aside のブロックはループバック専用で、実際の認証情報は含みません。
 
-管理対象の Raycast 統合は **macOS と Windows** に対応します。Custom Providers は **Raycast Pro** の機能です。無料プランでもファイルは書き込まれますが、Raycast は読み込まないため、`ocx integration client status --client raycast` と **接続** ページに警告が表示されます。macOS または Windows では Raycast → Settings → AI → **Reveal Providers Config** を一度開き、`ai` フォルダーを作成してください。対応する OS では opencodex がそのフォルダーをインストール検出に使い、存在するまでクライアントを未インストールと報告します。フォルダーがあっても Linux は未対応です。
+管理対象の Raycast 統合は **macOS と Windows** に対応します。Custom Providers は **Raycast Pro** の機能です。無料プランでもファイルは書き込まれますが、Raycast は読み込まないため、`ocx integration client status --client raycast` と **ルート** ページに警告が表示されます。macOS または Windows では Raycast → Settings → AI → **Reveal Providers Config** を一度開き、`ai` フォルダーを作成してください。対応する OS では opencodex がそのフォルダーをインストール検出に使い、存在するまでクライアントを未インストールと報告します。フォルダーがあっても Linux は未対応です。
 
 状態フィールド `aiDirPresent` が示すのは、Raycast のインストール状況や OS の対応状況とは無関係に、`~/.config/raycast/ai` の存在だけです。Raycast がインストール済み、または利用可能である証明にはなりません。CLI は `plan` を別行に表示し、`aiDirPresent` が false の場合は macOS/Windows での設定方法を追加します。`--json` は、入れ子の `raycast` ブロックを含む生の状態を維持します。Raycast は macOS と Windows の両方で `~/.config/raycast/ai/providers.yaml` を読み、`XDG_CONFIG_HOME` は尊重しないため、このパスは移動できません。
 
@@ -181,7 +181,7 @@ ocx mcode
 
 有効な Aside プロファイルは、通常の「所有済みのみ更新」の例外です。アカウントディレクトリが存在し、まだ所有ブロックがなく、その場所が空であれば、同期時に最初のブロックを作れます。以前の Aside 接続があれば、登録済みの全プロファイルでこの動作がデフォルトで有効になります。同期は存在しないアカウントディレクトリを作らず、手動のブロックも置き換えません。拒否または重複する更新は、クライアントごとに別々に報告されます。更新されたファイルを読み込むには、新しい Pi、OpenCode、Kilo セッションを開始するか、Aside を完全に終了して開き直してください。Aside の更新には[対応する稼働中のプロキシ](#aside-プロファイルの管理)が必要です。
 
-Models に **“Model selection saved”** とクライアント更新の警告が一緒に表示された場合、モデルの選択自体はすでに保存されていますが、1 件以上のクライアントファイルを更新できていません。警告には該当するクライアントと、必要に応じて Aside プロファイル、拒否理由が示されます。新しいセッションを始める前に **接続** で対象を確認してください。報告された問題を解消して `ocx sync` を再試行します。重複する操作は先に完了させてください。警告にバックアップパスがある、または復旧が未完了と表示される場合は、再試行前にその状態を調べてください。モデル選択の保存成功だけでは、クライアントファイルの復旧は確認できません。
+Models に **“Model selection saved”** とクライアント更新の警告が一緒に表示された場合、モデルの選択自体はすでに保存されていますが、1 件以上のクライアントファイルを更新できていません。警告には該当するクライアントと、必要に応じて Aside プロファイル、拒否理由が示されます。新しいセッションを始める前に **ルート** で対象を確認してください。報告された問題を解消して `ocx sync` を再試行します。重複する操作は先に完了させてください。警告にバックアップパスがある、または復旧が未完了と表示される場合は、再試行前にその状態を調べてください。モデル選択の保存成功だけでは、クライアントファイルの復旧は確認できません。
 
 別製品の MiniMax プラットフォーム CLI（`mmx`）は、ファイル切り替え式の統合ではありません。そのテキストコマンドは MiniMax の Anthropic 互換エンドポイントを使うため、OpenCodex は認証情報を分離したループバック専用ランチャーを提供します。
 
@@ -261,7 +261,7 @@ Undo は、もともと存在しなかったファイルも含め、**元の両�
 { "omoClientExport": { "api": "openai-responses" } }
 ```
 
-編集した設定を読み込むためにプロキシを再起動し (サービスとしてインストールした場合は `ocx service restart`、それ以外は `ocx stop` の後に `ocx start`)、ダッシュボードの **Connect → omo** から omo 統合を更新してください。更新だけでは実行中のプロキシの設定を使い、設定ファイルは読み直しません。この設定は omo にだけ適用され、Pi、Gentle Shell などほかの Pi 形式のクライアントは `openai-completions` のままです。Chat に戻すには、キーを削除して同じ手順で再起動し、**Connect → omo** を更新します。不明な値は無視されます。opencodex が所有するのは引き続き `~/.omo/agent/models.json` の `providers.opencodex` だけで、ほかのプロバイダーはそのまま残ります。
+編集した設定を読み込むためにプロキシを再起動し (サービスとしてインストールした場合は `ocx service restart`、それ以外は `ocx stop` の後に `ocx start`)、ダッシュボードの **ルート → omo** から omo 統合を更新してください。更新だけでは実行中のプロキシの設定を使い、設定ファイルは読み直しません。この設定は omo にだけ適用され、Pi、Gentle Shell などほかの Pi 形式のクライアントは `openai-completions` のままです。Chat に戻すには、キーを削除して同じ手順で再起動し、**ルート → omo** を更新します。不明な値は無視されます。opencodex が所有するのは引き続き `~/.omo/agent/models.json` の `providers.opencodex` だけで、ほかのプロバイダーはそのまま残ります。
 
 ## omo (Codex / LazyCodex) のロール別推論負荷
 

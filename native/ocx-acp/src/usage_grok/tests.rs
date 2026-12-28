@@ -394,6 +394,62 @@ fn production_asks_only_the_grok_service() {
     assert_eq!(probe.system_config_files.len(), 2);
 }
 
+#[test]
+fn grok_parser_edges_convert_percent_and_reject_unknown_answers() {
+    let id = ProviderInstanceId::new("grok");
+    for (used, remaining) in [(0.0, 1.0), (50.0, 0.5), (100.0, 0.0)] {
+        let snapshot = grok_usage_response_to_snapshot(
+            id.clone(),
+            &value!({
+                "config": {
+                    "creditUsagePercent": used,
+                    "currentPeriod": {
+                        "type": "USAGE_PERIOD_TYPE_WEEKLY",
+                        "start": "2026-12-01T00:00:00Z",
+                        "end": "2099-01-01T00:00:00Z"
+                    }
+                }
+            }),
+            "2026-12-01T00:00:00.000Z".to_string(),
+        );
+        let groups = crate::usage_wire::quota_groups(
+            crate::usage_types::ModelFamily::Grok,
+            &snapshot.windows,
+            |_| ("Grok credits", false),
+        );
+        assert_eq!(groups[0].buckets[0].remaining_fraction, remaining);
+    }
+    let past = grok_usage_response_to_snapshot(
+        id.clone(),
+        &value!({
+            "config": {
+                "creditUsagePercent": 50,
+                "currentPeriod": {
+                    "type": "USAGE_PERIOD_TYPE_WEEKLY",
+                    "start": "1999-01-01T00:00:00Z",
+                    "end": "2000-01-01T00:00:00Z"
+                }
+            }
+        }),
+        "2026-12-01T00:00:00.000Z".to_string(),
+    );
+    let groups = crate::usage_wire::quota_groups(
+        crate::usage_types::ModelFamily::Grok,
+        &past.windows,
+        |_| ("Grok credits", false),
+    );
+    assert_eq!(groups[0].buckets[0].remaining_at(2_000_000_000_000), 1.0);
+    assert!(
+        grok_usage_response_to_snapshot(
+            id,
+            &value!({ "config": null }),
+            "2026-12-01T00:00:00.000Z".to_string(),
+        )
+        .windows
+        .is_empty()
+    );
+}
+
 #[cfg(unix)]
 mod process {
     #[expect(

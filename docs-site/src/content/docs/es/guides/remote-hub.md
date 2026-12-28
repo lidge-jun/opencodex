@@ -76,7 +76,7 @@ unset admin_token
 
 La rotación mantiene las claves de datos antiguas y nuevas válidas durante un máximo de diez minutos bajo el mismo `apiKeyId`. El cliente realiza una copia de seguridad del token antiguo como `service-api-token.prev`, instala atómicamente y sondea la nueva clave, luego confirma. Si una respuesta de confirmación es incierta, vuelva a ejecutar el comando rotar con autoridad transitoria; la recuperación prueba ambos archivos antes de confirmar o restaurar. Nunca elimine ninguno de los archivos cuando se informe de recuperación de que ambos candidatos fueron rechazados.
 
-`ocx disconnect` es una operación local y funciona aunque el Hub no esté disponible. Restaura el estado local, pero no revoca la clave en el Hub. Después de desconectar, revócala desde **Conectar → Claves API** en el Hub. `ocx connect revoke --admin-token-stdin` solo está disponible mientras sigas conectado y usa el `apiKeyId` guardado; no admite sustituir ese identificador. Cerrar o caducar la sesión del navegador es independiente de rotar, revocar o desconectar la clave de datos.
+`ocx disconnect` es una operación local y funciona aunque el Hub no esté disponible. Restaura el estado local, pero no revoca la clave en el Hub. Después de desconectar, revócala desde **Enrutamiento → Claves API** en el Hub. `ocx connect revoke --admin-token-stdin` solo está disponible mientras sigas conectado y usa el `apiKeyId` guardado; no admite sustituir ese identificador. Cerrar o caducar la sesión del navegador es independiente de rotar, revocar o desconectar la clave de datos.
 
 <a id="what-a-connected-client-shows"></a>
 
@@ -600,7 +600,7 @@ Para una reversión de contenedor, conserve tanto los volúmenes de estado con n
 - El emparejamiento de **Plain HTTP se negó:** sobre HTTP no loopback se rechaza completamente, y no hay ninguna bandera que opte por salirse de él. Ponga el origen de la administración detrás de HTTPS o pare sobre loopback. Los tokens de administrador nunca se envían por encima de HTTP.
 - **`403 origin_rejected` de `/v1/catalog` mientras que `/readyz` devuelve `200`:** el listener de datos está vinculado a loopback detrás de un frontend TLS. Véase [Dar al oyente de datos TLS](#giving-the-data-listener-tls).
 - **Finalizó la sesión remota:** Iniciar sesión o emparejar de nuevo. El cierre de sesión y la expiración invalidan solo la sesión del navegador, no una clave de datos del cliente.
-- **Revocación excepcional después de la desconexión:** usa la página **Conectar → Claves API** del panel de control central. Es el único camino de revocación posterior a la desconexión.
+- **Revocación excepcional después de la desconexión:** usa la página **Enrutamiento → Claves API** del panel de control central. Es el único camino de revocación posterior a la desconexión.
 
 <a id="usage-from-a-connected-client"></a>
 

@@ -171,10 +171,13 @@ export function planAffectedTests(
 ): Plan {
   const median = medianOf(durations.values());
   const reached = distances(sources, changed);
+  // Headless parity scans the whole GUI source tree, including modules whose importers hide folder matches.
+  const guiSourceChanged = changed.some(path => path.startsWith("gui/src/"));
   const candidates: Candidate[] = [];
   for (const path of sources.paths) {
     if (!TEST.test(path) || DEDICATED.test(path)) continue;
-    const hit = ALWAYS.test(path) ? { distance: 0, reason: "always" as const } : reached.get(path);
+    const always = ALWAYS.test(path) || (guiSourceChanged && path === "tests/cli/cli-headless-parity.test.ts");
+    const hit = always ? { distance: 0, reason: "always" as const } : reached.get(path);
     if (hit) candidates.push({ path, ...hit, ms: durations.get(path) ?? median });
   }
   candidates.sort((left, right) => left.distance - right.distance || left.ms - right.ms || (left.path < right.path ? -1 : 1));
