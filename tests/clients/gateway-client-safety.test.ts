@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import {
   chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync,
@@ -7,7 +7,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setWindowsHardeningForTests } from "../../src/config/atomic-write";
-import { GATEWAY_CLIENTS, type GatewayClientContext } from "../../src/integrations/gateway-clients";
+import { GATEWAY_CLIENTS, gatewayClientsStatus, type GatewayClientContext } from "../../src/integrations/gateway-clients";
 import * as atomicReplace from "../../src/lib/windows-atomic-replace";
 import { setIcaclsRunnerForTests, setPlatformForTests } from "../../src/lib/windows-secret-acl";
 
@@ -366,4 +366,21 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("Antigravi
     chmodSync(modernDirectory, 0o755);
   }
   expect(read(modernSettings())).toBe(originals.antigravity);
+});
+
+describe("agy connector", () => {
+  test.skipIf(process.platform === "win32")("an agy on PATH counts as installed beside an override that is missing, relative or valid", () => {
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "agy"), "#!/bin/sh\n", { mode: 0o755 });
+    const state = () => gatewayClientsStatus(ctx, target).find(row => row.id === "agy")?.unifiedState;
+    ctx.env.PATH = bin;
+    for (const override of [undefined, join(root, "missing", "agy"), "agy"]) {
+      if (override === undefined) delete ctx.env.OPENCODEX_AGY_BIN; else ctx.env.OPENCODEX_AGY_BIN = override;
+      expect({ override, state: state() }).toEqual({ override, state: "off" });
+    }
+    ctx.env.PATH = join(root, "empty");
+    ctx.env.OPENCODEX_AGY_BIN = join(bin, "agy");
+    expect(state()).toBe("off");
+  });
 });

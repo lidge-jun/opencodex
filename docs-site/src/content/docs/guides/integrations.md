@@ -476,6 +476,11 @@ If opencodex is killed or the machine loses power while it changes a client's co
 stays in the `integrations` folder of the opencodex config directory. The next `ocx start`, change to the same client
 or `ocx uninstall` uses it to finish or undo the change. Edits you made to the file in the meantime are kept.
 
+Until then the dashboard shows the client as recovering. **Retry** finishes or undoes the change right away. If the operation
+never took effect, its usual confirmation opens so you can run it again. No confirmation opens when the client uses another
+config file by now, or when the backup an interrupted undo needs has expired. An Aside profile is only settled: Retry keeps your
+sync choice as it is and opens nothing.
+
 `ocx uninstall` stops before it deletes the opencodex config directory when such a change cannot be settled, because the
 record may be the only proof that a block in the client's file came from opencodex. The service and proxy can already be
 stopped and removed at that point. The message names the client, the reason and, where it matters, the record.
@@ -484,12 +489,14 @@ stopped and removed at that point. The message names the client, the reason and,
 | --- | --- |
 | The client's directory **is missing** | Reconnect the drive or put the directory back, then run `ocx uninstall` again. If the client is gone for good, delete the record named in the message and run it again. If the directory comes back after that, you have to remove the opencodex block from it yourself. |
 | **A newer opencodex version wrote it** | Install that version or a later one and run `ocx uninstall` with it. Do not delete the record: an older version cannot tell what the change did. |
-| The file **is not a file this configuration names** | Set the variable that was used for the change again, for example `CLINE_DIR` or `OPENCODE_CONFIG`, or make the directory writable. Then run `ocx uninstall` again. |
+| The file **is not a file this configuration names** | Set the variable that was used for the change again, for example `OPENCODE_CONFIG`, or make the directory writable. Then run `ocx uninstall` again. |
 | `integration_mutation_busy` | Another process is changing the client. Wait for it, then run `ocx uninstall` again. |
 
 A record holds copies of the client's config and can contain credentials, so do not share it. A damaged record is kept
 beside the others with `.corrupt` at the end of its name and stops nothing. Cline is the exception, because its change covers two files:
 a damaged record, or an edit to one of the files after the interruption, stops the uninstall. Close Cline and follow the message.
+A damaged record, or one whose directory is missing, also stops every other change to Cline. The message names the record. Delete it
+only when the two files are in order or the directory is gone for good.
 
 ## Hermes session affinity
 
@@ -979,7 +986,7 @@ OpenCodex. A primary path named `models.json` is refused because the files must 
 Each file replacement is atomic, but no filesystem operation replaces both simultaneously.
 One journal operation snapshots both original files; a write or bookkeeping failure compensates
 both. An interrupted operation retains a private recovery record. Status reports incomplete
-recovery as unsafe, and the next explicit mutation recovers only if neither file nor its
+recovery as recovering, and Retry or the next explicit mutation recovers only if neither file nor its
 ownership has an unrelated edit. If recovery refuses, preserve the files and the recovery path
 reported by the operation; resolve the conflict before retrying.
 

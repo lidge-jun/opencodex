@@ -1,3 +1,4 @@
+import { bunProbeFlags, probeOptions, statusProbeOptions } from "../../src/update/bun-probe-policy.mjs";
 import { guardedRun, UpdateMutationRefusedError } from "../../src/update/mutation-guard.mjs";
 
 /** Run the real materialization/authorization boundary with external primitive I/O
@@ -9,6 +10,7 @@ export function guardedUpdateIo(deps) {
     writeJob: (job, auth, kind = "publish") => job.status === "succeeded"
       ? guardedRun(auth ?? (() => false), kind, deps.writeJob ?? (job => native("updateJob")(job, job)), [job])
       : (deps.writeJob ?? (job => native("updateJob")(job, job)))(job),
+    bunProbeFlags, probeOptions, statusProbeOptions,
     probeSpawn: native("spawn"), probeSpawnSync: native("spawnSync"),
     probeProcessAlive: pid => deps.process.kill(pid, 0),
     relayOwnSignal: signal => deps.process.kill(deps.process.pid, signal),

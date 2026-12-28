@@ -1,3 +1,4 @@
+import { bunProbeFlags, probeOptions } from "./bun-probe-policy.mjs";
 import { compareReleaseVersions } from "../link/child-binary-cache-fill.mjs";
 
 /**
@@ -26,8 +27,8 @@ export function probeHomeDowngrade(run, bun, entry, current, target, env) {
   const unknown = why => ({ blocked: true, notice: `opencodex: this update could install an older version, and ${why}, so linked Children that run a newer build could be left behind. Reinstall the version you run now, then run this command again.` });
   if (!bun) return unknown("the Bun runtime that reads this Home's linked Children is missing");
   try {
-    const result = run(bun, ["--no-env-file", entry, HOME_DOWNGRADE_PROBE_ARG, current, target ?? ""], {
-      encoding: "utf8", timeout: 30_000, maxBuffer: 65_536, windowsHide: true, stdio: ["ignore", "pipe", "ignore"], env,
+    const result = run(bun, [...bunProbeFlags(), entry, HOME_DOWNGRADE_PROBE_ARG, current, target ?? ""], {
+      encoding: "utf8", timeout: 30_000, maxBuffer: 65_536, windowsHide: true, stdio: ["ignore", "pipe", "ignore"], ...probeOptions(env),
     });
     if (result.status === 0 && !result.error && !result.signal && typeof result.stdout === "string") {
       const answer = JSON.parse(result.stdout);

@@ -106,6 +106,7 @@
 2	%s dispatch retains normal handler exit codes
 5	%s does not admit
 2	%s does not renew the retained blocking window's age
+2	%s downgrade to v2.100.38 verifies the registered home and refreshes the service
 2	%s driver retains verified install when its post-install identity probe throws
 2	%s drops the cached report on a plain dashboard read once the sign-in cache expires
 5	%s during pacing rebuilds the serving binding correctly
@@ -951,6 +952,7 @@
 1	P4: count_tokens body is normalized identically to the real send
 1	P5: Files API image source passes through untouched
 1	PATCH sets, clears and type-checks messagePhaseInference
+1	PATH Bun validation runs the real identity expression outside the project
 1	PATH manager shim cannot authorize stopping or spawning when trusted systemd is active
 1	PH-12 published home swap namespace bootstrap round-trips a published home and preserves accounts and unknown fields | fails the round-trip contract when a transition drops an unknown field | checks preservation after current before a later engine can restore it | ignores object key order while checking preserved JSON | rejects a server that exits before the driver sends SIGTERM | bounds a readiness probe that never replies | refuses a future state format with identical bytes and SHA-256 | requires an engine refusal before returning a future-format refusal | rejects a refusal that changes only the isolated root mode | rejects a real user home before materializing or starting anything | strictly rejects a duplicate key and a non-future format in a home case | rejects port 10100 at the driver boundary
 1	PID markers are invisible until complete atomic publication
@@ -1159,6 +1161,7 @@
 1	W2 local fail calls each retain a producer disposition
 2	WHAM included-plan refusal respects the main spending control (%j)
 1	WS upstream does not reload config after reserving its session
+1	WSL probe preserves the explicit Windows profile among two Codex homes
 3	WSL with networking mode %s keeps the refusal-only rule and never binds (#9416)
 1	WebSocket before the header is read from frames: off
 1	WebSocket frames retain local or keyed consent and reject spoofed consent
@@ -1227,6 +1230,7 @@
 1	Windows reload retains fingerprint and issues no trust mutations
 1	Windows removal refuses foreign recovery certificates but supports legacy picker roots
 1	Windows repeated stop proofs stay in-process and within the fixture budget
+1	Windows requires independent confirmation from an older cwd-aware entry
 1	Windows revisits old migration markers and every shell enable uses the quoted writer
 1	Windows runtime inspection reports the served pair's version over the Desktop copy (#8359)
 1	Windows selected profile retains blind recovery with picker and Desktop intent off
@@ -1683,6 +1687,7 @@
 2	`B: an in-flight completion retains state only for a live scope (closed=${closed})`
 2	`Bun direct recovery checks home after runtime provenance I/O (${changed})`
 4	`Bun home refusal restores only a running own tray through a verified launcher (${running}/${verified})`
+2	`Bun-hosted ${name} probe ignores project preloads`
 5	`CLI malformed ${kind} journal emits only the authored local error`
 18	`CLI refuses lexical bundle escape before an accepting verifier: ${scenario.name}, backing=${backing}`
 4	`CLI renamed bundle rechecks revocation: shim backing=${backing}, symlink=${symlink}`
@@ -2596,6 +2601,7 @@
 3	`the real Node updater restores only an own stopped tray on ${scenario}`
 2	`the retry helper stops before a second upstream call (spend=${enforced})`
 5	`the row validator refuses unknown history direction ${JSON.stringify(direction)}`
+3	`the update ${role} callback runs its diagnostic outside the project`
 5	`the wait probes the name the send resolves: ${label}`
 3	`throwing diagnostic sinks preserve ${kind} admission`
 2	`toggle initial spawn validator retains recovery protection (missing=${missing})`
@@ -2792,6 +2798,8 @@
 1	a Windows gated command over the budget throws the named error
 1	a Windows install consults neither the Linux nor the macOS bundle directory
 1	a Windows ocx that cannot be contained in a kill-on-close job is refused before it runs
+2	a Windows probe recognizes the caller drive's registration for %s
+2	a Windows probe refuses the package drive's false match for %s
 1	a Windows update kill still fails while the PID refuses the probe or stays the same live process
 1	a Windows update kill whose target exited before taskkill reached it is a completed stop
 1	a ZCode change interrupted in a data root the settings name only later is settled under that file's lock
@@ -3697,6 +3705,7 @@
 1	a multi-route record parses and keeps its order, direct routes first
 1	a multipart call-create states its model in the session field
 1	a mutation after the stable revision check retains its own pending pass
+1	a named Hermes profile is settled in its own store, and the default profile's is left alone
 1	a named frame without data commits combo preflight before a retryable error
 1	a named provider row answers with its own strategy and polling setting
 1	a named tier wins over the disk, also when the running server already had the value
@@ -3955,6 +3964,7 @@
 1	a profile for a different proven account leaves token identity and labels untouched
 1	a program that appends all the time loses nothing to compressing and restoring
 1	a project dotenv compact window does not come back through auto-context
+1	a project preload runs with dotenv disabled and ordinary launcher commands retain the project
 1	a promoted local-CLI account cannot adopt another account after entering the refresh skew
 1	a proof admitted in time whose answer settles after its deadline, before the next tick, does not promote
 1	a proof header that cannot be taken off the request is not reported
@@ -4282,6 +4292,7 @@
 1	a root exhausted during initial admission has the workflow refusal header and code
 1	a root installed between the predecessor lookup and its deletion stays trusted
 1	a root-only fast downgrade counts each physical send once and preserves the next allowance
+1	a rooted SQLite home needs a caller volume but qualified Windows homes do not
 1	a roster edited during the preference write is not the roster written
 1	a roster fetched with a different main bearer cannot supply a prompt for the active login
 1	a roster replaced during the paid decision applies to the next request
@@ -6697,6 +6708,9 @@
 1	drain selection protects duplicates using memory without reading native credentials
 1	drift during the async runtime-readiness wait refuses synchronously before spawn
 1	drifted file-backed model reads project arrival disables without changing live config or disk
+1	drive-relative SQLite cannot claim the isolated package directory on another drive
+1	drive-relative SQLite honors a saved directory on a different drive
+1	drive-relative SQLite uses the requested drive root without a saved directory
 1	dropped attempts are counted, and every total stays that of the full request
 1	dropping a real OpenSSH channel kills the contained remote process
 1	dropping duplicate raw input on load protects the saved original through a later capture
@@ -7444,6 +7458,7 @@
 1	identity failure after auth preparation and before adapter build returns 503
 1	identity probe is passive through both Node and Bun entrypoints
 1	identity requires a stable, attested runtime record
+1	identity survives a removed or unreadable caller directory
 1	idle comments preserve bytes, reset on data, and reuse one pending read
 1	idle deadline is bounded and reports uncertainty without inventing a continuation
 1	idle harness failure reaps a retained child and forces a cold resume
@@ -7624,6 +7639,7 @@
 1	invalid chat completions body returns OpenAI-style 400
 1	invalid configured header assembly is refused before an Images send
 1	invalid connection and mismatched token fail before any request
+1	invalid drive context cannot silently fall back to the isolated probe
 1	invalid epochs load as unknown and the recovery write mints only configured providers
 4	invalid explicit mode cannot fall into legacy dispatch
 5	invalid explicit pool %j is refused without mutation
@@ -7800,6 +7816,7 @@
 1	legacy JSONL compares full row occurrences including identical duplicates and same-ID amendments
 1	legacy Node and Bun update refuse a sync holder before their work
 1	legacy Pro/Max usage keeps its shared 5h, weekly and model windows
+5	legacy Windows confirmation checks a final SQLite read of %s
 1	legacy and fast aliases keep their exact IDs and derive matching names
 1	legacy bare fallback stays intact and main turns have no route override
 1	legacy byte reader still reads and wipes normally without signal
@@ -7809,6 +7826,8 @@
 1	legacy cleanup is not attempted before start or after stop
 1	legacy cleanup keeps config-directory resolution failure best-effort
 1	legacy cleanup resolves the default config home when no override is given
+1	legacy compatibility shares the home probe budget and cannot replace its foreign subject
+2	legacy confirmation refuses SQLite becoming relative on the final read (ignores cwd=%s)
 1	legacy connection refreshes all profiles, and an individual off survives selection refresh and reload
 1	legacy dashboard toggles durably decide Home intent without changing Child defaults
 1	legacy explicit recovery recognizes exactly marked blocks, preserving neighboring tables
@@ -7830,6 +7849,7 @@
 1	legacy snapshot events reconstruct removals and use null cursor without empty-poll flooding
 1	legacy source owns the JSON inspection size bound
 1	legacy trust is recognised but its shared nickname is never used for deletion
+1	legacy v1 service authority follows effective SQLite inputs and rejects cwd-dependent records
 1	legitimate multi-call batches preserve questions and every excess call's paired result
 1	lifecycle acquisition opts in for its parent and still hardens its database
 1	lifecycle hook uses current runtime port and skips missing runtime, stale generation and hub
@@ -9065,6 +9085,7 @@
 1	plain user message with an effort change inserts one change point
 1	plaintext restoration refuses malformed identity arrays
 1	plaintext startup warning requires explicit opt-in and names retention
+1	plan and nested status probes reject invalid OpenCodex home values before resolving relative paths
 1	plan decision matrix refuses unsafe installs, unknown identity and unsafe versions
 1	plan exclusions still apply
 1	plan merging preserves unobserved metadata but never inherits across identities
@@ -10313,6 +10334,7 @@
 1	service repair waits for a late child before any foreground fallback
 1	service start refuses a changed install environment before it starts the launcher
 1	service, start, stop and update consumers apply Desktop evidence on Windows
+1	service-home keeps relative SQLite config ahead of the environment after cwd isolation
 1	session revocation while each POST body is read prevents every service call
 1	session-less depth one restores while depth two places independently
 1	setCatalogAutoRefreshLinkFanout(null) removes the slot
@@ -10739,6 +10761,7 @@
 1	text that exceeds the same 64 MiB budget still cannot seed a delta
 1	text, small media, remote references and ambiguous audio stay literal
 3	the %s head awaits async shim preflight before becoming dispatchable
+2	the %s service probe isolates the entry directory and its ancestors
 2	the %s startup save keeps the reasoning repair whose own save failed
 1	the /v1/responses route hands handleResponses the Grok-promoted request
 1	the 128-record limit refuses an additional device without overwriting the store
@@ -10795,6 +10818,7 @@
 1	the WSL networking mode lookup is shared, budgeted, and caches only conclusive answers (#9416)
 1	the Windows census is found where its writer's getConfigDir puts it (#8359)
 1	the Windows command carries the containment helper source intact
+1	the Windows home probe carries hidden drive directories across the isolated spawn
 1	the Windows install id is read from the roaming app config directory
 1	the Windows overwrite sync carries the same gate and ocx-child refusal within the SSH budget
 1	the Windows overwrite sync fits the command line for every route client
@@ -10816,6 +10840,7 @@
 1	the aggregate gate expects the job instead of ignoring it
 1	the agy-acp forced tool choice refusal keeps its 400 and its text on the direct fold
 1	the applied routing digest reaches status only on ?routing=1; an older five-key report still lands
+1	the apply parent reads a real plan outside the project and refuses a mismatched token
 1	the asset snapshot restores changed bytes and removes an asset that did not exist
 3	the asset snapshot restores the original $kind byte for byte, even bytes its encoding cannot round-trip
 1	the async Windows helper bounds taskkill and rejects a failed tree receipt
@@ -10831,6 +10856,7 @@
 1	the bounded JSON (stream:false) passthrough path scrubs the same shape (#3217)
 1	the builder excludes native feature betas for absent, forged and compatible identities
 1	the byte bound covers all pages together
+1	the caller directory wins over a stale per-drive entry regardless of letter case
 1	the candidate loop respects both the observed version and a still-valid pin
 1	the cap never splits a surrogate pair and lone surrogates are dropped
 1	the catalog contracts do not start for unrelated source, and no entry is stale
@@ -11065,6 +11091,7 @@
 1	the placeholder probe accepts braces that never form a placeholder
 1	the placeholder probe reports the first closed brace span
 1	the placeholder probe stays linear on brace-only input
+1	the plain Home downgrade probe ignores project preloads
 1	the policy loads from config.json and appears in diagnostics and the management config view
 1	the preflight probe proves the Home without sending the link key
 1	the prepublish audit ignores only the reviewed GUI build-tool advisory
@@ -11072,6 +11099,7 @@
 4	the preview channel refuses the malformed registry answer %j
 1	the printed command changes nothing when the new name is already taken
 1	the printed command moves exactly the config directory, whatever its path
+1	the private orchestrated identity probe ignores project preloads
 1	the process-marked hub management listener can remember; unmarked and relayed planes cannot
 1	the production attribute helpers read and clear the owner-write bit
 1	the production runner kills an overflowing child on either pipe before it can finish
@@ -11165,6 +11193,7 @@
 1	the selected tests use the batched CI per-test timeout
 1	the server's installed config sets the refusal status
 1	the service report quotes a refusal logged after the mark, and never an older one
+1	the service-home probe ignores project preloads and returns a verified foreign home
 1	the session writes the worker's identity into every marker phase
 1	the settled check and secret mutation cannot be split by a queued hardener
 1	the shard runner asks Bun for the report it parses
@@ -11603,6 +11632,8 @@
 1	uses precise remaining capacity and frozen credits, and keeps zero distinct from unknown
 1	uses the last top-level model, ignoring nested values and string decoys
 1	v1 WebSocket continuation works without a caller principal
+1	v1 downgrade through pnpm refuses relative SQLite paths before stopping or activating
+1	v1 downgrade through pnpm restores the original service if SQLite becomes relative during stop
 1	v1 mode is unchanged: a scope is ignored and unscoped loopback replay still works
 1	valid API-key-only native login has no ChatGPT collision identity
 3	valid but mismatched target/action fails %#
@@ -13671,7 +13702,9 @@
 1	a captured stored copy survives lookup-only divergence without bypassing source guards
 1	a disconnected implicit refresh loads no catalog and creates no ownership store
 1	a disconnected single-profile enable leaves other profiles off
+1	a pending root-store operation remains recovering after its legacy profile is removed
 1	an account switch during persistence does not retarget a selected write
+1	an interrupted first apply in the root store belongs to its profile before anything pinned it
 1	bulk intent clears overrides without conflating desired and actual outcomes
 1	conflicting available snapshot copies refuse lookup and restore before saving or writing
 1	default status is safe when discovery fails and non-Aside history stays available
@@ -28541,9 +28574,13 @@
 # agy connector
 1	Windows writes PowerShell 7 profile and only an existing .bashrc
 1	a UTF-16LE PowerShell profile stays UTF-16LE; UTF-16BE is refused untouched
+1	a nonexistent agy override does not count as installed
 1	a profile edited after connect loses only the marked block
 1	a profile edited while connected keeps the edit through a reconnect and disconnect
+1	an agy on PATH counts as installed beside an override that is missing, relative or valid
 1	existing CRLF profile gets a CRLF block, is replaced in place, and restores byte for byte
+1	malformed agy original bytes are unavailable evidence
+1	valid agy pending evidence wins over a malformed sibling stash
 1	zsh gets its own .zshrc even when a .bashrc already exists
 1	zsh profile created when none exists, then removed with its file on disconnect
 # agy provider quota row
@@ -28798,6 +28835,33 @@
 1	a configured ceiling reaches the shared ledger, including one built before it
 1	an empty spend section is the same as no spend section
 1	no ceiling means no ledger is resolved and no journal is opened
+# an interrupted Aside profile
+2	an interrupted %s is settled while the saved preference says the opposite
+# an interrupted Cline pair
+1	does not lend its operation to another client
+1	is locked in one order, whichever of two directories a process uses now and however it names them
+1	is offered again when Cline names the same directory through a link, and only then
+1	is settled although its preview is refused, and can be planned right after
+1	is settled in every directory that holds one, not only the first
+1	is undone without touching the ownership of another directory
+1	of a directory that is missing stops the next change until it is back or its record is deleted
+1	of an earlier directory does not redirect the next change away from the current one
+1	of an earlier directory is settled there, and the current directory is left alone
+1	of an undo that gives ownership back to another directory is settled like any other
+1	that somebody edited since is refused, named, and left as it is
+2	whose record is stranded (%s) is named by an undo as well, also while the current directory is missing
+1	whose record of an earlier directory is damaged stops the next change and names the record
+# an interrupted change of one file
+1	is still offered again when the leftover backup marker cannot be removed
+1	names a client, and Aside only by its profile
+1	that was undone is offered again as the same operation
+1	whose directory is missing is refused with the record to look at
+1	with nothing left to settle says so and offers nothing
+# an interrupted undo
+1	keeps the operation it was undoing, apart from its own ID
+1	that did reach the file is finished and offers nothing
+1	that never reached the file is offered again under the original operation, which can still be undone
+1	written before the original was recorded is settled and offers nothing
 # an overwrite that moves the provider carries none of it
 1	PATCH naming only baseUrl keeps the three retry policies
 1	POST changing only authMode drops the three retry policies
@@ -29216,17 +29280,25 @@
 1	throws when no project id is available
 1	wraps the gemini body in the CCA envelope with project/userAgent/requestType/requestId/sessionId
 # antigravity connector
+1	a connection to an earlier target is modified, also where the app cannot be found
 1	a file with comments is refused and left untouched; disconnect without a record changes nothing
 2	a pending reconnect is restorable with settings writes landed = %s
+1	a pending settings stash projects recovering
 1	a user edit after connect is kept and only the three stashed paths are restored
 1	admin_settings and env overrides surface in status without leaking secrets
 1	an admin_settings.json that exists but cannot be read is an admin-unreadable override, not a throw
 1	an edit made while connected survives a reconnect and the later disconnect
+1	an incomplete Antigravity prior value is unavailable evidence
+1	an invalid restore record projects unavailable
 1	an upgraded legacy-only connection is drifted until connect creates modern settings
 1	connect then disconnect restores a user file byte for byte, and re-connect is idempotent
 2	creates both settings files and cleans up with an existing Gemini directory = %s
+1	malformed Antigravity original bytes are unavailable evidence
+1	malformed agy markers are unavailable evidence
 2	status prefers the modern default model when it is %s
 4	status reports the gateway match for %s
+1	unreadable or non-regular settings evidence projects unavailable
+1	valid pending evidence wins over a malformed sibling stash
 # antigravity credential persistence (projectId survives the store)
 1	saveCredential + getCredential round-trips projectId (regression: was stripped by normalizeCredential)
 # antigravity history preserves tool-call thoughtSignature
@@ -30374,6 +30446,7 @@
 1	the probe itself refuses a lookalike host even after the canonical check selected it
 1	zero balance and full concurrency do not veto the default target or change local pacing
 # binary and version
+1	a regular but non-executable override is unavailable
 1	replacing a file at the same path with the same mtime invalidates a passing version
 1	the probe is cached per executable identity and an unreadable probe is retried
 1	version parsing and comparison
@@ -33208,6 +33281,7 @@
 1	unknown and foreign routing never read or inject the service token
 # codex launcher credential destination
 8	`does not load a token for ${name}`
+1	classifies a multiline root URL from parsed TOML
 1	custom project roots cannot hide an outer override behind a nested .git
 1	directory and remote overrides never read a service token
 1	loads the service token for the managed provider on this installation's local listener
@@ -36918,6 +36992,8 @@
 2	native passthrough rejects unconfirmed updates (%j)
 1	ordinary client metadata includes its real template, not only Aside
 1	restore keeps a server drift refusal and never auto-confirms or retries
+1	the text status of a disabled profile with a leftover block says how to reconnect it
+2	the text status without profiles keeps the state and explains it (error=%p)
 # declared short-window producer evidence
 10	`${transport} ${shape} monthly requires governing evidence, preserving legacy bars`
 45	`header ${slot} invalid %s stays unknown or retains short99 until valid zero`
@@ -55556,6 +55632,7 @@
 1	Cline is not rolled back without its lock when the directory is back after the locks were taken
 1	Cline's own two-file marker is settled as well
 1	a Cline marker of an earlier CLINE_DIR is reported until that directory is configured again
+1	a Cline marker of an earlier CLINE_DIR is settled in that directory, and stops an uninstall while it is away
 1	a Cline path that cannot be used stops only a change to Cline
 1	a bounded recovery that ran out of time leaves the rest for later and says so
 1	a bounded recovery waits once for all busy clients, and still settles the free ones
@@ -64105,6 +64182,11 @@
 1	a history with no legacy name is returned by reference
 1	a mixed replay repairs only the damaged item and preserves the rest by reference
 1	the caller's tool catalog is never rewritten
+# the unified six-state status contract
+1	a P3-5b pending journal is reported as recovering by the reader
+1	a pending journal takes precedence over a missing client directory
+1	projects every detailed condition into the same six values
+1	the projection is client-independent for every registered integration
 # the update contract in the npm tarball
 1	a contract for another version, commit or schema is not released
 1	a contract that disagrees with the packed table is not released

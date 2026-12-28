@@ -36,6 +36,7 @@ import {
   previewIntegrationMutation,
   toggleIntegration,
   canDisableKiloWithCandidateIssue,
+  unifiedStateOf,
   bindingFor,
   deleteJournalEntry,
   IntegrationApiError,
@@ -126,7 +127,16 @@ function labeledPlansFor(actions: readonly BulkDisableAction[]): LabeledIntegrat
 }
 
 function isApplied(status: IntegrationStatus): boolean {
-  return status.state === "current" || status.state === "stale" || canDisableKiloWithCandidateIssue(status);
+  const state = unifiedStateOf(status);
+  if (state === "recovering") return false;
+  const safetyState = status.safetyState ?? status.state;
+  return state === "on" || state === "modified"
+    || safetyState === "current" || safetyState === "stale"
+    || canDisableKiloWithCandidateIssue(status);
+}
+
+function isRecovering(status: IntegrationStatus): boolean {
+  return unifiedStateOf(status) === "recovering";
 }
 
 /**
@@ -201,9 +211,9 @@ function OverviewCard({
   const removableKiloIssue = row.status !== null && canDisableKiloWithCandidateIssue(row.status);
   // One of three readings a glance needs: connected, not yet, needs attention.
   const tone = !row.installed && row.state !== "unknown" ? "idle"
-    : row.state === "current" ? "on"
-    : row.state === "stale" || row.state === "conflict" || row.state === "unsafe" ? "attention"
-      : row.state === "absent" ? "off" : "idle";
+    : row.state === "on" ? "on"
+    : row.state === "modified" || row.state === "conflict" || row.state === "unavailable" ? "attention"
+      : row.state === "off" ? "off" : "idle";
   return (
     <li className="integration-card" data-client={row.id} data-tone={tone}>
       <div className="integration-card-head">
@@ -249,7 +259,8 @@ function OverviewCard({
               // advisory refusal must all be resolved before mutation.
               disabled={row.state === "unknown"
                 || !row.installed
-                || ((row.state === "conflict" || row.state === "unsafe") && !removableKiloIssue)
+                || row.state === "recovering"
+                || ((row.state === "conflict" || row.state === "unavailable") && !removableKiloIssue)
                 || toggleBlocked
                 || pending}
               label={`${t(row.labelKey)} — ${toggleOn
@@ -294,7 +305,7 @@ function OverviewCard({
  * source (`unknown`) stays in the main grid: it may well be installed.
  */
 function elsewhere(row: OverviewRow): boolean {
-  return row.state !== "unknown"
+  return row.state !== "unknown" && row.state !== "recovering"
     && (row.state === "not-installed" || !row.installed)
     && !(row.toggleOn ?? row.applied);
 }
@@ -305,12 +316,12 @@ function elsewhere(row: OverviewRow): boolean {
  * when the switch is off (stale there means cleanup is pending, and applying would
  * undo the user's choice), and never for Aside, whose apply is per profile.
  */
-function canReapply(row: OverviewRow, desktopNativeOff: boolean): boolean {
-  return row.state === "stale"
+function canReapply(row: OverviewRow, nativeOff: boolean): boolean {
+  return row.state === "modified"
     && row.installed
     && row.toggle !== null
     && Boolean(row.toggleOn ?? row.applied)
-    && !(row.toggle === "claude-desktop" && desktopNativeOff)
+    && !nativeOff
     && row.status?.clientId !== "aside";
 }
 
@@ -475,7 +486,7 @@ export default function IntegrationsOverview({
    */
   const clientsSettled = statesResource.state.data !== undefined;
   const native = nativeResource.state.data ?? null;
-  const desktopNativeOff = native?.some(status => status.clientId === "claude-desktop" && status.desiredEnabled === false) ?? false;
+  const nativeOff = (row: OverviewRow) => native?.some(status => status.clientId === row.toggle && status.desiredEnabled === false) ?? false;
   // `readOptional` returns null for a failed probe. Only an actual array is a
   // settled contract; an empty array is meaningful and removes both switches.
   const nativeSettled = native !== null;
@@ -649,7 +660,7 @@ export default function IntegrationsOverview({
     let unsettled = false;
     try {
       const confirmed = await loadIntegrationStates(apiBase);
-      unsettled = confirmed.clients.some(isApplied);
+      unsettled = confirmed.clients.some(status => isApplied(status) || isRecovering(status));
     } catch {
       failed.push(t("integrations.error.stale"));
     }
@@ -858,13 +869,13 @@ export default function IntegrationsOverview({
       result={cardResults[row.id] ?? null}
       onOpen={onOpen}
       onToggle={row.toggle ? () => requestToggle(row, !(row.toggleOn ?? row.applied)) : null}
-      onOverwrite={row.status !== null && row.status.clientId !== "aside" && row.status.state === "conflict" && row.status.reason !== "candidate-conflict" && row.installed
+      onOverwrite={row.status !== null && row.status.clientId !== "aside" && unifiedStateOf(row.status) === "conflict" && row.status.reason !== "candidate-conflict" && row.installed
         ? () => void requestFilePlan(row, "overwrite")
         : null}
       onChooseProfile={row.status?.clientId === "aside" && row.status.state === "conflict" && row.status.reason !== "candidate-conflict" && row.installed
         ? () => onOpen(row.hash)
         : null}
-      onReapply={canReapply(row, desktopNativeOff) ? fallbackFocus => reapplyCard(row, fallbackFocus) : null}
+      onReapply={canReapply(row, nativeOff(row)) ? fallbackFocus => reapplyCard(row, fallbackFocus) : null}
     />
   );
 
