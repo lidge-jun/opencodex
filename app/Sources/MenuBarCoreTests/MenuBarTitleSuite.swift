@@ -12,10 +12,15 @@ enum MenuBarTitleSuite {
                 t.expect(MenuBarTitle.render(settings: settings, today: report, quotas: []) != nil, "title")
             }
         }
-        t.test("menu title: quota picks the lowest percent") {
+        t.test("menu title: quota picks the highest percent matching ProxyModels.normalized()") {
             let settings = CompanionSettings(menuBarMetric: .quota)
             let quotas = try! JSONDecoder().decode([QuotaReport].self, from: Data(#"[{"provider":"a","quota":{"weeklyPercent":80}},{"provider":"b","quota":{"weeklyPercent":20}}]"#.utf8)).map { $0.normalized() }
-            t.equal(MenuBarTitle.render(settings: settings, today: report, quotas: quotas), "20%")
+            t.equal(MenuBarTitle.render(settings: settings, today: report, quotas: quotas), "80%")
+        }
+        t.test("menu title: template quotaPercent uses highest provider pressure and skips model-scoped rows") {
+            let settings = CompanionSettings(menuBarTemplate: "{quotaPercent}")
+            let quotas = try! JSONDecoder().decode([QuotaReport].self, from: Data(#"[{"provider":"openai","quota":{"fiveHourPercent":0,"weeklyPercent":83,"customWindows":[{"label":"Spark","modelId":"spark","percent":100}]}},{"provider":"kimi","quota":{"fiveHourPercent":95,"weeklyPercent":40}}]"#.utf8)).map { $0.normalized() }
+            t.equal(MenuBarTitle.render(settings: settings, today: report, quotas: quotas), "95%")
         }
         t.test("menu title: template replaces placeholders") {
             let settings = CompanionSettings(menuBarTemplate: "{requests}/{totalTokens}/{costUsd}")

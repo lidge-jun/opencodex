@@ -12,7 +12,9 @@ use hyper::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
-use common::{TestHome, get_admin_json, make_host_config, send_http, spawn_host, start_raw_upstream};
+use common::{
+    TestHome, get_admin_json, make_host_config, send_http, spawn_host, start_raw_upstream,
+};
 
 /// An upstream that answers 503 (with an optional Retry-After) for the first `fail_first`
 /// requests and 200 JSON afterwards.
@@ -157,7 +159,10 @@ async fn x1_all_targets_cooling_refuses_without_sending_and_direct_routes_are_un
     );
     // The refusal carries the same request id header as every other turn, and its
     // zero-attempt row is logged with no spend.
-    let request_id = headers["x-opencodex-request-id"].to_str().unwrap().to_owned();
+    let request_id = headers["x-opencodex-request-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
     assert!(!headers.contains_key("x-request-id"));
     let logs = get_admin_json(server.port(), "/api/logs").await;
     let row = logs["logs"]

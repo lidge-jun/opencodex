@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { StatusPill, type StatusPillTone } from "../shared/StatusPill";
 import { cn } from "@/lib/utils";
 
 export type HubBadge = { tone: "done" | "todo" | "optional"; label: string };
@@ -14,10 +15,10 @@ interface HubCardProps {
   openLabel: string;
 }
 
-const BADGE_TONE: Record<HubBadge["tone"], string> = {
-  done: "bg-success-soft text-success",
-  todo: "bg-highlight-soft text-highlight",
-  optional: "bg-surface-2 text-fg-muted",
+const HUB_BADGE_TONE: Record<HubBadge["tone"], StatusPillTone> = {
+  done: "ok",
+  todo: "info",
+  optional: "muted",
 };
 
 /*
@@ -42,7 +43,7 @@ export function HubCard({ title, term, body, badge, icon, onOpen, openLabel }: H
             {icon}
           </span>
         )}
-        {badge && <span className={cn("ml-auto rounded-full px-2 py-0.5 text-[11px] font-semibold", BADGE_TONE[badge.tone])}>{badge.label}</span>}
+        {badge && <StatusPill tone={HUB_BADGE_TONE[badge.tone]} className="ml-auto">{badge.label}</StatusPill>}
       </span>
       <span className="flex flex-col gap-1">
         <span className="text-[15px] leading-6 font-semibold tracking-[-0.01em] text-fg">{title}</span>

@@ -9,10 +9,10 @@ import { parseStrictSemver } from "../lib/strict-semver";
 import type { LinkRecord } from "./store";
 import { RESTART_SKIPPED, RESTART_SKIPPED_CHILD_BUSY, type ChildJob, type ChildJobItem, type ChildOpsEnv, type ChildRestart, type ItemOutcome,
   type ItemRunner } from "./child-ops-types";
-import { withoutCarriedFields, type ChildObservation } from "./child-observations";
+import { markChildUnsettled, settleChild, withoutCarriedFields, type ChildObservation } from "./child-observations";
 import { pinnedSyncRanNothing, RESTART_RESULT_UNKNOWN, syncThenRestart } from "./sync-then-restart";
 import { debChildUpdateHint } from "../update/deb-ownership";
-import { runReplantItem } from "./child-replant";
+import { forgetBuild, REPLANT_RECORD_HINT, resolveBuildWithFetch, runReplantItem, tryForgetBuild } from "./child-replant";
 
 export const SYNC_TIMEOUT_MS = 180_000;
 /** The --not-after window, counted on the Child's clock from the plan probe (M9). */
@@ -165,17 +165,63 @@ export function syncOutcome(sync: SyncResult): ItemOutcome {
     : { state: "failed", reason: sync.reason ?? "child-sync-failed", sync };
 }
 
+const RECORD_NOT_CLEARED: ItemOutcome = { state: "busy", reason: "record-not-cleared", hint: REPLANT_RECORD_HINT };
+
+type Observed = Awaited<ReturnType<ChildOpsEnv["observe"]>>;
+
+/**
+ * One observe whose facts are stored; null when the version on record could not be cleared first (forgetBuild) or, for a
+ * Child that connects on its own, the answer could not be stored. Any version is cleared, the Home's own too: after a
+ * later Home update it could let that Home go back.
+ */
+async function observeAndStore(record: LinkRecord, env: ChildOpsEnv): Promise<Observed | null> {
+  if (record.direction === "client-initiated") return observeSelfConnecting(record, env);
+  const check = { replaceDamaged: true };
+  // Tried once without waiting, so an uncontended check starts its probe in the turn it was submitted in.
+  if (!tryForgetBuild(record, env, check) && !await forgetBuild(record, env, check)) return null;
+  const outcome = await env.observe(record);
+  // Revision 4: every carried field (010 CARRIED_OBSERVATION_FIELDS) survives, including the three revision 4 added.
+  if (outcome.observation) env.writeObservation(record.id, withoutCarriedFields(outcome.observation), toldAt(outcome.observation));
+  return outcome;
+}
+
+/** A version the Child reported on its own keeps the time of that report; checking it again does not make it newer. */
+function toldAt(observation: ChildObservation): Date | undefined {
+  return observation.source === "peer" && observation.installedVersion !== null ? new Date(observation.observedAt) : undefined;
+}
+
+/**
+ * The same for a Child that connects on its own. Its version stays on record until it tells another one, and a mark says
+ * that its answer is not stored yet. A stored version removes the mark. An answer without one removes only a mark of
+ * this check: an older mark can stand for a newer version that was told and lost. An ocx-child tells no version (D10),
+ * so a check of it makes no mark: none of its answers could be lost, and none could remove it.
+ */
+async function observeSelfConnecting(record: LinkRecord, env: ChildOpsEnv): Promise<Observed | null> {
+  try {
+    const made = record.childKind !== "ephemeral" && markChildUnsettled(record.id);
+    const outcome = await env.observe(record);
+    if (!outcome.observation) return outcome;
+    const facts = withoutCarriedFields(outcome.observation), told = facts.installedVersion !== null;
+    // Not named in the patch, so whatever is on record stays, age included.
+    if (!told) delete facts.installedVersion;
+    const stored = env.writeObservation(record.id, facts, toldAt(outcome.observation)) !== false;
+    if (told ? stored : made) settleChild(record.id);
+    return stored ? outcome : null;
+  } catch (error) {
+    console.warn(`[link] check of a self-connecting Child not stored linkId=${record.id} error=${error instanceof Error ? error.name : "unknown"}`);
+    return null;
+  }
+}
+
 /** wp2's observe dispatch as a runner: fresh fields only, so every carried field survives. */
 export const runObserveItem: ItemRunner = async (record, _job, env) => {
-  let outcome: Awaited<ReturnType<ChildOpsEnv["observe"]>>;
+  let outcome: Awaited<ReturnType<typeof observeAndStore>>;
   // wp2 reports a throwing observe as failed/observe-error, not the engine's internal-error; keep that reason.
-  try { outcome = await env.observe(record); } catch (error) {
+  try { outcome = await observeAndStore(record, env); } catch (error) {
     console.warn(`[link] child observe failed linkId=${record.id} error=${error instanceof Error ? error.name : "unknown"}`);
     return { state: "failed", reason: "observe-error" };
   }
-  // Revision 4: every carried field (010 CARRIED_OBSERVATION_FIELDS) survives, including the three revision 4 added.
-  if (outcome.observation) env.writeObservation(record.id, withoutCarriedFields(outcome.observation));
-  return { state: outcome.state, reason: outcome.reason };
+  return outcome ? { state: outcome.state, reason: outcome.reason } : RECORD_NOT_CLEARED;
 };
 
 /**
@@ -216,9 +262,7 @@ function refreshAdmitted(linkId: string, key: string, now: number): boolean {
  */
 async function refreshObservation(record: LinkRecord, env: ChildOpsEnv): Promise<ChildObservation | null> {
   try {
-    const outcome = await env.observe(record);
-    if (outcome.observation) env.writeObservation(record.id, withoutCarriedFields(outcome.observation));
-    return outcome.observation;
+    return (await observeAndStore(record, env))?.observation ?? null;
   } catch (error) {
     console.warn(`[link] child observe after sync failed linkId=${record.id} error=${error instanceof Error ? error.name : "unknown"}`);
     return null;
@@ -284,7 +328,8 @@ export const runRestartCodexItem: ItemRunner = async (record, job, env) => {
 
 export const runUpdateItem: ItemRunner = async (record, job, env) => {
   // D10: an ocx-child is updated by replanting a verified build (manual only), never by an ocx update.
-  if (record.childKind === "ephemeral") return runReplantItem(record, job, env, env.resolveChildBuild ? { resolveBuild: env.resolveChildBuild } : undefined);
+  if (record.childKind === "ephemeral") return runReplantItem(record, job, env,
+    { resolveBuild: env.resolveChildBuild ?? resolveBuildWithFetch, ...(env.forgetChildBuild ? { forgetBuild: env.forgetChildBuild } : {}) });
   const offline = unreachable(record, env);
   if (offline) return offline;
   // Revision 4 (4529521925): bind the Child's identity before anything can mutate it. The pinned sync is the Child's own
@@ -298,8 +343,8 @@ export const runUpdateItem: ItemRunner = async (record, job, env) => {
   const identity = await pinnedSync(record, identityPlatform, "none", env);
   if (identity.state !== "synced") return syncOutcome(identity);
   // D3: a fresh plan every time. Windows Children are observed too: desktop-request is the one route they can take (H4, A5).
-  const observed = await env.observe(record);
-  if (observed.observation) env.writeObservation(record.id, withoutCarriedFields(observed.observation));
+  const observed = await observeAndStore(record, env);
+  if (!observed) return RECORD_NOT_CLEARED;
   const probe = observed.probe;
   // 4529522000: observe ends "succeeded" with probe null for a record without childKind whose Child runs ocx-child.
   // Nothing was updated, so this is unsupported, never a success.
@@ -348,6 +393,8 @@ export const runUpdateItem: ItemRunner = async (record, job, env) => {
     if (error instanceof LinkSshArgumentError) return { state: "failed", reason: "ssh-argument-invalid", ...versions };
     throw error;
   }
+  // From here the Child may run the target without this Home learning it; only an answer that names its version records one.
+  if (!await forgetBuild(record, env)) return { ...RECORD_NOT_CLEARED, ...versions };
   let result: SshRunResult;
   try {
     result = await env.runner.run(argv, { timeoutMs: desktop ? DESKTOP_APPLY_TIMEOUT_MS + APPLY_GRACE_MS : Math.min(plan.mutationBoundMs, APPLY_MUTATION_BOUND_MAX_MS) + APPLY_GRACE_MS });
@@ -369,7 +416,11 @@ export const runUpdateItem: ItemRunner = async (record, job, env) => {
   if (verdict.state === "refused" && verdict.reason === "deadline-passed") return { state: "refused", reason: "deadline-passed",
     ...(homeClock ? { hint: CLOCK_SKEW_HINT } : {}),
     ...verdictVersions };
-  if (verdict.state === "up-to-date") return { state: "up-to-date", reason: null, ...verdictVersions };
+  if (verdict.state === "up-to-date") {
+    const running = verdict.toVersion ?? verdict.fromVersion ?? null;
+    if (parseStrictSemver(running)) env.writeObservation(record.id, { installedVersion: running });
+    return { state: "up-to-date", reason: null, ...verdictVersions };
+  }
   if (verdict.state === "owner-action" && verdict.reason === "launcher-node-missing") {
     return { state: "owner-action", reason: verdict.reason, hint: LAUNCHER_HINT, ...verdictVersions };
   }
@@ -387,8 +438,9 @@ export const runUpdateItem: ItemRunner = async (record, job, env) => {
     await env.sleep(POST_UPDATE_SYNC_RETRY_MS);
     ({ sync, restart, restartUnknown, skipReason } = await syncWithRestart(record, "posix", job.restart, env));
   }
-  // The Child's own result names the version it now runs; the Home target stands in when that is not a strict version.
-  const installed = verdict.toVersion && verdict.toVersion.length <= 128 && parseStrictSemver(verdict.toVersion) ? verdict.toVersion : target;
+  // The Child's own result names the version it now runs. Without one it stays unknown until a check reads it: the
+  // Home's target is what was asked for, and the downgrade guard trusts what is recorded.
+  const installed = verdict.toVersion && verdict.toVersion.length <= 128 && parseStrictSemver(verdict.toVersion) ? verdict.toVersion : null;
   env.writeObservation(record.id, { installedVersion: installed, targetVersion: target, updateRoute: "none",
     updateReason: "up-to-date", observedAt: iso(env.now()), source: "plan", homeVersion: target });
   const extra = { ...verdictVersions, sync, ...(restart ? { restart } : {}) };

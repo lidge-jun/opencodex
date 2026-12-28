@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useDataSurface } from "../../data-surface";
 import { DataSurfaceSkeleton } from "../../components/data-surface";
+import { InlineEmptyState, RetryNotice } from "../../components/shared/FeedbackBanner";
 import { useT, type TKey } from "../../i18n/shared";
 import { Notice, Switch } from "../../ui";
 import type { AdvisorDto } from "../Advisor";
@@ -13,6 +14,7 @@ import RestoreDialog from "./RestoreDialog";
 import RaycastPlanNotice from "./RaycastPlanNotice";
 import DroidReasoningDefaultsPanel from "./DroidReasoningDefaultsPanel";
 import { RollbackHistory } from "./RollbackHistory";
+import OmoHistory from "./OmoHistory";
 import { describeRefusal } from "./refusal-copy";
 import { previewRecoveryFor, type PreviewRecovery } from "./preview-recovery";
 import {
@@ -397,9 +399,11 @@ function FileIntegrationControls({
       <section className="integration-client-page">
         {stateResource.state.showError
           ? (
-            <Notice tone="err">{t("integrations.error.load")}
-              <button type="button" className="btn btn-ghost btn-sm" onClick={refresh} disabled={stateResource.state.refreshing}>{t("common.retry")}</button>
-            </Notice>
+            <RetryNotice
+              message={t("integrations.error.load")}
+              onRetry={refresh}
+              retryDisabled={stateResource.state.refreshing}
+            />
           )
           : <p className="page-sub">{t("common.loading")}</p>}
       </section>
@@ -434,9 +438,11 @@ function FileIntegrationControls({
       </div>
 
       {profileId !== undefined && stateResource.state.showError && (
-        <Notice tone="err">{t("integrations.aside.loadError")}
-          <button type="button" className="btn btn-ghost btn-sm" onClick={refresh} disabled={pending || stateResource.state.refreshing}>{t("common.retry")}</button>
-        </Notice>
+        <RetryNotice
+          message={t("integrations.aside.loadError")}
+          onRetry={refresh}
+          retryDisabled={pending || stateResource.state.refreshing}
+        />
       )}
       {/*
         Updating a stale block is its own action. Folding it into the switch
@@ -545,17 +551,18 @@ function FileIntegrationControls({
         collapses all three into an empty array and the empty state followed. A
         user whose journal request failed was told they had no history.
       */}
-      {historyResource.state.showSkeleton ? (
+      {client === "omo" ? (
+        <OmoHistory apiBase={apiBase} active={active} rows={history} onDelete={setDeleting} refresh={refresh}
+          loading={historyResource.state.showSkeleton} failed={Boolean(historyResource.state.error)} />
+      ) : historyResource.state.showSkeleton ? (
         <DataSurfaceSkeleton label={t("integrations.rollback.title")} rows={2} />
       ) : historyResource.state.kind === "failed-cold" ? (
-        <Notice tone="err">
-          {t("integrations.rollback.failed")}{" "}
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void historyResource.refresh()}>
-            {t("common.retry")}
-          </button>
-        </Notice>
+        <RetryNotice
+          message={t("integrations.rollback.failed")}
+          onRetry={() => void historyResource.refresh()}
+        />
       ) : history.length === 0 ? (
-        <p className="page-sub">{t("integrations.rollback.empty")}</p>
+        <InlineEmptyState variant="legacy-sub">{t("integrations.rollback.empty")}</InlineEmptyState>
       ) : (
         <RollbackHistory rows={history} onRestore={setRestoring} onDelete={setDeleting} />
       )}

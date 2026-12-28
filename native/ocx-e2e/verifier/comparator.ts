@@ -804,6 +804,9 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
     if (trace.upstream.dispatchesByTarget.p1 !== 1 || trace.upstream.dispatchesByTarget.p2 !== 0) {
       errors.push(`R07A: expected dispatches {p1:1,p2:0}, got ${JSON.stringify(trace.upstream.dispatchesByTarget)}`);
     }
+    if (t.firstDeltaBeforeRelease !== true) {
+      errors.push("R07A: firstDeltaBeforeRelease must be true (the close is gated on the client receiving before-reset)");
+    }
     if (!t.sse) {
       errors.push("R07A: missing parsed SSE");
     } else {

@@ -23,6 +23,7 @@
  */
 import { asRecord, normalizePercent, normalizeResetAt, toFiniteNumber } from "./quota-wire";
 import type { ProviderQuota, ProviderQuotaWindow } from "./quota-types";
+import { parseMuseMspSubscriptionUsage } from "./muse-msp-wire";
 
 /** The SSE frame type Meta emits on streaming turns. */
 export const MUSE_SUBSCRIPTION_USAGE_TYPE = "response.subscription_usage";
@@ -88,10 +89,10 @@ export function museUsageWindowsToQuota(usage: unknown): ProviderQuota | null {
     }
   }
 
-  // Either window may be absent independently, but a payload carrying neither says
-  // nothing — returning a bare `updatedAt` would publish an empty row that the GUI
-  // would render as a quota with no bars.
-  return sawWindow ? quota : null;
+  if (sawWindow) return quota;
+  // Also accept MSP 1.4 camelCase subscription usage payloads (`usedPercent`, `resetsAtMs`,
+  // `windowDurationMins`, `observedAtMs`) through the shared MSP projection helper.
+  return parseMuseMspSubscriptionUsage(subscription)?.quota ?? null;
 }
 
 /**

@@ -24,6 +24,7 @@ import { deleteConfigTopLevelKey, loadConfig, mutatePersistedConfig } from "../c
 import type { OcxClientIntegrationsConfig, OcxConfig } from "../types";
 import { runStartupReadinessSync, type ReadinessGate, type SyncOutcomeLike } from "../server/readiness";
 import { siblingOfLivePort, siblingSkipMessage } from "./sibling-start";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 /** Clients whose durable intent this module owns. */
 export type DurableIntentClientId = keyof OcxClientIntegrationsConfig;
@@ -78,6 +79,11 @@ type LocalClientSyncConfig = Pick<
 >;
 
 export function localClientSyncAllowed(config: LocalClientSyncConfig): boolean {
+  return clientWriteRefusal() === null && localClientSyncConfigured(config);
+}
+
+/** The same question without the client-writers kill switch. */
+function localClientSyncConfigured(config: LocalClientSyncConfig): boolean {
   // A sibling instance never writes the live owner's client routing (`sibling-start.ts`).
   if (siblingOfLivePort() !== null) return false;
   return config.runtimeRole !== "hub"
@@ -98,9 +104,10 @@ export const HUB_GATED_SKIP_MESSAGE =
 
 /**
  * Why a local-client write was skipped. The gate outranks the toggle: it is the surprising one.
- * `sibling` outranks both: this process is a second instance beside a live owner.
+ * `sibling` outranks both: this process is a second instance beside a live owner. `client-writers` is the
+ * kill switch (src/features/kill-switches.ts).
  */
-export type LocalClientSkipReason = "desired_disabled" | "hub-gated" | "sibling";
+export type LocalClientSkipReason = "desired_disabled" | "hub-gated" | "sibling" | "client-writers";
 
 /**
  * "hub-gated" is claimed only when the toggle is ON and the gate is what stopped the write.
@@ -113,9 +120,17 @@ export function localClientSkipReason(
   client: DurableIntentClientId = "codex",
 ): LocalClientSkipReason {
   if (siblingOfLivePort() !== null) return "sibling";
+  if (integrationEnabled(config, client) && clientWriteRefusal() !== null) return "client-writers";
   return integrationEnabled(config, client) && !localClientSyncAllowed(config)
     ? "hub-gated"
     : "desired_disabled";
+}
+
+/** The two gates that outrank every setting, for a writer that has not read the config yet. */
+export function clientWriteSkip(): { success: true; status: "skipped"; skippedReason: LocalClientSkipReason; message: string } | null {
+  if (siblingOfLivePort() !== null) return { success: true, status: "skipped", skippedReason: "sibling", message: siblingSkipMessage() };
+  const refusal = clientWriteRefusal();
+  return refusal === null ? null : { success: true, status: "skipped", skippedReason: "client-writers", message: refusal };
 }
 
 /**
@@ -132,6 +147,7 @@ export function localClientSkipMessage(
 ): string {
   const reason = localClientSkipReason(config, client);
   if (reason === "sibling") return siblingSkipMessage();
+  if (reason === "client-writers") return clientWriteRefusal() ?? integrationOffMessage;
   if (reason !== "hub-gated") return integrationOffMessage;
   return hubSuffix ? `${HUB_GATED_SKIP_MESSAGE} ${hubSuffix}` : HUB_GATED_SKIP_MESSAGE;
 }
@@ -146,6 +162,14 @@ export function shouldSyncCodexOnStart(config: LocalClientSyncConfig): boolean {
   // admission; an explicit client OFF continues to win. A sibling instance is closed by the
   // same gate: the live owner keeps the routing it maintains.
   return localClientSyncAllowed(config) && codexIntegrationEnabled(config);
+}
+
+/**
+ * Whether this proxy manages Codex by its settings alone. The native-main ownership fence reads this one:
+ * a kill switch stops writes and must not take a check away.
+ */
+export function codexSyncConfigured(config: LocalClientSyncConfig): boolean {
+  return localClientSyncConfigured(config) && codexIntegrationEnabled(config);
 }
 
 /**
@@ -280,12 +304,13 @@ export async function syncCodexOnStartIfEnabled(
   // #7423: "published" means this proxy now owns what Codex reads: the sync succeeded and
   // wrote config and catalog (or the catalog, when an external provider owns config.toml).
   // A skipped sync (sibling, hub gate, desired OFF) published nothing of its own.
-  const status = (outcome as { status?: unknown } | null | undefined)?.status;
+  // Neither did one that client-writers stopped after the catalog: the config is not this proxy's.
+  const { status, skippedReason } = (outcome ?? {}) as { status?: unknown; skippedReason?: unknown };
   return {
     ran: true,
     catalogWritten: outcome?.catalogWritten === true,
     cacheSynced: outcome?.cacheSynced === true,
-    published: outcome?.ok === true && (status === "applied" || status === "catalog-only"),
+    published: outcome?.ok === true && (status === "applied" || (status === "catalog-only" && skippedReason !== "client-writers")),
   };
 }
 

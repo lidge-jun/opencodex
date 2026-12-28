@@ -22,10 +22,12 @@ describe("classic dashboard overlay typecheck", () => {
     expect(brokenUi).not.toBe(classicUi);
     const sharedToClassic = typecheckClassicDashboard({
       virtualFiles: { "classic/src/ui.tsx": brokenUi },
+      diagnosticTarget: "src/pages/shadow-call-follow-conversation.tsx",
       oldProgram: baseline.program,
     });
     expect(sharedToClassic.diagnostics.length).toBeGreaterThan(0);
     expect(sharedToClassic.formatted).toContain("shadow-call-follow-conversation.tsx");
+    expect(sharedToClassic.formatted).toContain("size");
 
     // 2) Classic module -> shared contract mismatch: omit a required key from classic Models.tsx.
     const classicModels = readFileSync(join(guiDir, "classic/src/pages/Models.tsx"), "utf8");
@@ -33,9 +35,11 @@ describe("classic dashboard overlay typecheck", () => {
     expect(brokenModels).not.toBe(classicModels);
     const classicToShared = typecheckClassicDashboard({
       virtualFiles: { "classic/src/pages/Models.tsx": brokenModels },
+      diagnosticTarget: "classic/src/pages/Models.tsx",
       oldProgram: baseline.program,
     });
     expect(classicToShared.diagnostics.length).toBeGreaterThan(0);
     expect(classicToShared.formatted).toContain("classic/src/pages/Models.tsx");
+    expect(classicToShared.formatted).toContain("compatibility");
   }, 30_000);
 });

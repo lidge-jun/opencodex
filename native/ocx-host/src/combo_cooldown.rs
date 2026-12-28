@@ -313,7 +313,11 @@ pub fn combo_unavailable_body(refusal: &CoolingRefusal) -> (String, Value) {
     let mut causes = Map::new();
     let mut classes = Vec::new();
     for (index, (provider, status)) in refusal.targets.iter().enumerate() {
-        reasons.push_str(&format!("; target {} ({}): cooldown", index + 1, provider_label(provider)));
+        reasons.push_str(&format!(
+            "; target {} ({}): cooldown",
+            index + 1,
+            provider_label(provider)
+        ));
         let cause = cooldown_cause(*status);
         if !classes.contains(&cause) {
             classes.push(cause);

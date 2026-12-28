@@ -5,8 +5,8 @@
 
 use std::fmt;
 
-pub use crate::terminal_boundary::{BoundaryClose, TerminalBoundary, TerminalKind};
 use crate::terminal_boundary::is_responses_terminal_block;
+pub use crate::terminal_boundary::{BoundaryClose, TerminalBoundary, TerminalKind};
 
 /// Matches `MAX_CLIENT_SSE_FRAME_BYTES` in `src/server/sse-frame-buffer.ts`.
 pub const DEFAULT_MAX_SSE_FRAME_BYTES: usize = 4 * 1024 * 1024;
@@ -244,8 +244,7 @@ impl SseFrameBuffer {
                         &has_terminal,
                     );
                 }
-                if let Err(err) =
-                    self.retain_range(retained_through, index, &previous_tail, chunk)
+                if let Err(err) = self.retain_range(retained_through, index, &previous_tail, chunk)
                 {
                     return self.finish_or_fail_after_terminal(frames, err, &has_terminal);
                 }
@@ -382,7 +381,10 @@ mod tests {
 
     #[test]
     fn enforces_byte_and_frame_count_caps_with_terminal_exception() {
-        assert_eq!(SseFrameBuffer::try_new(0).err(), Some(SseFrameError::InvalidLimit));
+        assert_eq!(
+            SseFrameBuffer::try_new(0).err(),
+            Some(SseFrameError::InvalidLimit)
+        );
 
         let mut over = SseFrameBuffer::try_new(8).unwrap();
         assert_eq!(

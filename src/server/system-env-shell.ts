@@ -9,6 +9,7 @@ import { olderClaudeCodeTierLines, type OlderClaudeCodeTier } from "../claude/sh
 import type { OcxConfig } from "../types";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { localAdmissionToken, localInferenceDestination } from "../lib/local-destinations";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 /**
  * Does the opencodex dummy marker belong in the system environment?
@@ -247,12 +248,15 @@ export function claudeCodeCliInstalled(pathValue = process.env.PATH): boolean {
  * uninstalled CLI is the stale state this reconciliation exists to clear. Only the block
  * carrying our own marker is ever touched; user lines are preserved.
  */
-export function reconcileShellHook(systemEnvInjected: boolean): {
+export function reconcileShellHook(systemEnvInjected: boolean, integrationOff = false): {
   changed: boolean;
   state: "installed" | "absent" | "failed";
   reason?: string;
 } {
   if (process.platform !== "darwin") return { changed: false, state: "absent", reason: "not macOS" };
+  // The kill switch also reports "not injected". That is no reason to take an installed hook away, unless the
+  // user's own setting is off: removing is always allowed.
+  if (clientWriteRefusal() !== null && !integrationOff) return { changed: false, state: "absent", reason: "client writers disabled" };
   if (systemEnvInjected && claudeCodeCliInstalled()) {
     const result = installShellHook();
     if (result.installed) return { changed: true, state: "installed" };

@@ -190,7 +190,7 @@ test("the server's applied list replaces the local roster", async () => {
   await releaseNextPut();
 
   expect(featured()).toEqual(["a-1"]);
-  expect(container.textContent).toContain("1/5");
+  expect(container.textContent).toContain("1/16");
 });
 
 test("a failed save restores the last saved roster and reports the error", async () => {

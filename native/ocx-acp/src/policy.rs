@@ -1,12 +1,26 @@
-//! Zero-trust admission policy for the Antigravity ACP provider.
+//! Admission policy for the Antigravity ACP provider.
 //!
-//! Mirrors `src/adapters/agy-acp/policy.ts`, `src/lib/request-peer-scope.ts`,
-//! `src/server/effort-policy.ts`, and `src/server/responses/memory-models.ts`.
-//! Must run before any binary lookup, version probe, workspace setup, or child spawn.
+//! By default every turn that server authentication and admission accept may run: local
+//! and linked clients, subagents, automatic compaction, memory, and combo attempts. A host
+//! opts out with `AcpClientConfig::restrict_to_local_interactive` or
+//! `OCX_AGY_ACP_DELEGATION=0`, which admits only local, interactive, user-directed turns.
+//!
+//! The turn classifiers mirror `src/adapters/agy-acp/policy.ts`,
+//! `src/lib/request-peer-scope.ts`, `src/server/effort-policy.ts`, and
+//! `src/server/responses/memory-models.ts`. The policy must run before any binary lookup,
+//! version probe, workspace setup, or child spawn.
 
 use std::collections::BTreeMap;
 
 use serde_json::Value;
+
+/// Process environment variable that opts out of delegated turns when set to `0`.
+pub const AGY_ACP_DELEGATION_ENV: &str = "OCX_AGY_ACP_DELEGATION";
+
+/// Every API session disables the CLI's local built-in tools. The provider only captures
+/// model output for a remote API caller, so no admission mode, config value, or request
+/// may let a turn act on the proxy host.
+pub const RESTRICT_LOCAL_BUILTINS: bool = true;
 
 pub const AGY_ACP_INTERACTIVE_ONLY: &str = "agy_acp_interactive_only";
 pub const AGY_ACP_LOCAL_ONLY: &str = "agy_acp_local_only";
@@ -93,7 +107,8 @@ impl PolicySignals {
         V: Into<String>,
     {
         for (k, v) in headers {
-            self.headers.insert(k.as_ref().to_ascii_lowercase(), v.into());
+            self.headers
+                .insert(k.as_ref().to_ascii_lowercase(), v.into());
         }
         self
     }
@@ -313,7 +328,10 @@ fn is_unattended_codex_turn(signals: &PolicySignals) -> bool {
 }
 
 /// Classify an original HTTP request before any bridge replaces headers or body.
-pub fn is_unattended_agy_acp_http_turn(headers: &BTreeMap<String, String>, body: Option<&Value>) -> bool {
+pub fn is_unattended_agy_acp_http_turn(
+    headers: &BTreeMap<String, String>,
+    body: Option<&Value>,
+) -> bool {
     let mut signals = PolicySignals::default();
     for (k, v) in headers {
         signals.headers.insert(k.to_ascii_lowercase(), v.clone());
@@ -322,24 +340,36 @@ pub fn is_unattended_agy_acp_http_turn(headers: &BTreeMap<String, String>, body:
     is_unattended_codex_turn(&signals)
 }
 
-/// Evaluate zero-trust policy before any probe or child spawn.
+/// Whether an `OCX_AGY_ACP_DELEGATION` value opts out of delegated turns. Only an exact
+/// `0` does; unset and any other value keep the default.
+pub fn restricted_from_env_value(value: Option<&str>) -> bool {
+    value == Some("0")
+}
+
+/// Read the opt-out from this process's environment.
+pub fn restricted_from_process_env() -> bool {
+    std::env::var_os(AGY_ACP_DELEGATION_ENV).is_some_and(|value| value == "0")
+}
+
+/// Evaluate the admission policy before any probe or child spawn.
 /// Returns `Some(PolicyRefusal)` (HTTP 403) if the request must be rejected.
 ///
-/// `delegation_opt_in` is the process-level `OCX_AGY_ACP_DELEGATION=1` decision
-/// (`AcpClientConfig::delegation_opt_in`); no request can supply it (#9838, #9860).
+/// `restrict_to_local_interactive` is host state
+/// (`AcpClientConfig::restrict_to_local_interactive`); no request can supply it.
 pub fn agy_acp_policy_refusal(
     signals: &PolicySignals,
-    delegation_opt_in: bool,
+    restrict_to_local_interactive: bool,
 ) -> Option<PolicyRefusal> {
-    if delegation_opt_in {
-        return None;
+    if restrict_to_local_interactive {
+        local_interactive_acp_refusal(signals)
+    } else {
+        None
     }
-    local_interactive_acp_refusal(signals)
 }
 
 /// Shared local-and-interactive turn classification, independent of the Antigravity
-/// delegation opt-in (#9837, `localInteractiveAcpRefusal`). Each provider owns any
-/// exception to these restrictions.
+/// admission mode (#9837, `localInteractiveAcpRefusal`). Each provider decides when to
+/// apply it.
 pub fn local_interactive_acp_refusal(signals: &PolicySignals) -> Option<PolicyRefusal> {
     let delegated = signals.has_header("x-codex-parent-thread-id")
         || signals.combo_attempt

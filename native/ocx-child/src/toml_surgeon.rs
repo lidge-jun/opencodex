@@ -2,11 +2,12 @@ use std::fs;
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
 use toml_edit::Document;
 
 use crate::codex_routing::{self, Claims, Routing};
 use crate::codex_settings::{CodexRoutingMode, HomeCodexSettings};
+pub use crate::injected_ledger::{ChildInjectedLedger, WrittenSubagentDefaults};
+use crate::persisted::UnknownFields;
 use crate::state::CATALOG_FILENAME;
 
 pub const OCX_SECTION_MARKER: &str = "# Auto-injected by opencodex";
@@ -14,30 +15,6 @@ pub const OCX_ROUTING_MARKER_LINE: &str = "# Auto-injected by opencodex (undo: o
 pub const MANAGED_SUBAGENT_DEFAULT_MARKER: &str = "# Managed by opencodex: native subagent default";
 pub const MANAGED_AGENTS_TABLE_MARKER: &str =
     "# Managed by opencodex: native subagent defaults table";
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WrittenSubagentDefaults {
-    pub default_subagent_model: String,
-    pub default_subagent_reasoning_effort: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ChildInjectedLedger {
-    pub openai_base_url: Option<String>,
-    pub experimental_realtime_ws_base_url: Option<String>,
-    pub model_catalog_json: Option<String>,
-    pub injected_web_search: Option<String>,
-    pub replaced_user_web_search_line: Option<String>,
-    pub wrote_fast_mode: Option<bool>,
-    #[serde(default)]
-    pub prior_user_fast_mode_line: Option<String>,
-    pub wrote_multi_agent_v2: Option<bool>,
-    #[serde(default)]
-    pub prior_user_multi_agent_v2_line: Option<String>,
-    pub wrote_subagent_defaults: Option<WrittenSubagentDefaults>,
-}
 
 pub fn dominant_eol(content: &str) -> &'static str {
     let crlf = content.matches("\r\n").count();
@@ -828,6 +805,7 @@ fn apply_subagent_defaults(
     let written = WrittenSubagentDefaults {
         default_subagent_model: sub.model.clone(),
         default_subagent_reasoning_effort: sub.reasoning_effort.clone(),
+        unknown: prior_written.map_or_else(UnknownFields::default, |p| p.unknown.clone()),
     };
     if let Some(start) = ag_idx {
         let end = lines[start + 1..]
@@ -1322,6 +1300,8 @@ pub fn apply_design_b_config(
         wrote_multi_agent_v2: wrote_v2,
         prior_user_multi_agent_v2_line: prior_v2_line,
         wrote_subagent_defaults: wrote_sub,
+        // A key a newer build injected stays in config.toml, so its claim stays here.
+        unknown: prior_ledger.map_or_else(UnknownFields::default, |l| l.unknown.clone()),
     };
     parse_config(&lf)?;
     Ok((format!("{bom}{}", apply_eol(&lf, eol)), ledger))

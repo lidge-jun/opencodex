@@ -5,6 +5,8 @@ import { tokenize, type Token } from "./warmup-tokens";
 
 export const CAPABILITY_DATA_FILES = [
   "capabilities.ts", "capabilities-base.ts", "capability-types.ts",
+  "capabilities-account-profiles.ts",
+  "capabilities-settings.ts",
   "capabilities-provider-models.ts",
   "capabilities-accounts.ts",
   "capabilities-agents-routing.ts",
@@ -13,6 +15,8 @@ export const CAPABILITY_DATA_FILES = [
   "capabilities-observe-system.ts",
   "capabilities-access-remote.ts",
   "capabilities-lab.ts",
+  "capabilities-quota-budget.ts",
+  "capabilities-connections.ts",
 
 ] as const;
 
@@ -21,6 +25,8 @@ const ROLES: Readonly<Record<string, readonly string[]>> = {
   "capabilities.ts": [
     "import:value:capabilities-base.ts", "export:value:capabilities-base.ts",
     "import:type:capability-types.ts", "export:type:capability-types.ts",
+    "import:value:capabilities-account-profiles.ts",
+    "import:value:capabilities-settings.ts",
     "import:value:capabilities-provider-models.ts",
     "import:value:capabilities-accounts.ts",
     "import:value:capabilities-agents-routing.ts",
@@ -29,10 +35,14 @@ const ROLES: Readonly<Record<string, readonly string[]>> = {
     "import:value:capabilities-observe-system.ts",
     "import:value:capabilities-access-remote.ts",
     "import:value:capabilities-lab.ts",
+    "import:value:capabilities-quota-budget.ts",
+    "import:value:capabilities-connections.ts",
 
   ],
   "capabilities-base.ts": ["import:type:capability-types.ts"],
   "capability-types.ts": [],
+  "capabilities-account-profiles.ts": ["import:type:capability-types.ts"],
+  "capabilities-settings.ts": ["import:type:capability-types.ts"],
   "capabilities-provider-models.ts": ["import:type:capability-types.ts"],
   "capabilities-accounts.ts": ["import:type:capability-types.ts"],
   "capabilities-agents-routing.ts": ["import:type:capability-types.ts"],
@@ -41,6 +51,8 @@ const ROLES: Readonly<Record<string, readonly string[]>> = {
   "capabilities-observe-system.ts": ["import:type:capability-types.ts"],
   "capabilities-access-remote.ts": ["import:type:capability-types.ts"],
   "capabilities-lab.ts": ["import:type:capability-types.ts"],
+  "capabilities-quota-budget.ts": ["import:type:capability-types.ts"],
+  "capabilities-connections.ts": ["import:type:capability-types.ts"],
 
 };
 

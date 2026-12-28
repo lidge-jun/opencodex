@@ -711,6 +711,7 @@ describe("020 coverage completions", () => {
       unsafe: 422,
       unsupported_form: 409,
       import_body_changed: 409,
+      client_writers_disabled: 409,
     });
   });
 

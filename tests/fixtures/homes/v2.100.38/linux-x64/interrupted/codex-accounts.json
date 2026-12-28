@@ -1,0 +1,24 @@
+{
+  "fixture-pool-a": {
+    "credential": {
+      "accessToken": "synthetic-access-a",
+      "refreshToken": "synthetic-refresh-a",
+      "expiresAt": 4070908800000,
+      "chatgptAccountId": "synthetic-account-a"
+    },
+    "generation": 1,
+    "refreshGrantFingerprint": "610971c9aff659b0f584406bddd8a99663cf82d95854237adf939d3aed7502e4",
+    "quotaHistoryIdentity": "28ff8e9d-ad1b-4bbe-8643-1ce6462e7d63"
+  },
+  "fixture-pool-b": {
+    "credential": {
+      "accessToken": "synthetic-access-b",
+      "refreshToken": "synthetic-refresh-b",
+      "expiresAt": 4070908800000,
+      "chatgptAccountId": "synthetic-account-b"
+    },
+    "generation": 1,
+    "refreshGrantFingerprint": "7cd8213c22a52ddbd321d8c76521ae2b51544f07c3ffb457bb0ba18e35afd9f0",
+    "quotaHistoryIdentity": "5f99993b-3273-4a0c-9848-09e7b720ba77"
+  }
+}

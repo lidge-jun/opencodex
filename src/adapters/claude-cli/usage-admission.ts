@@ -1,25 +1,47 @@
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { isTestHomeGuardArmed } from "../../lib/test-home-guard";
 import { detectClaudeCodeTokenAsync } from "../../oauth/local-token-detect";
 import { readClaudeCliUsageQuota } from "../../providers/claude-cli-usage";
 import {
+  activeModelRefusals,
+  claudeProfileUsageStatePath,
   claudeUsageStatePath,
   loadClaudeUsageSnapshot,
+  readClaudeProfileUsageSnapshots,
   readClaudeUsageSnapshots,
   recordClaudeSignedInIdentity,
+  saveClaudeProfileUsageSnapshot,
   saveClaudeUsageSnapshot,
   type ClaudeUsageSnapshot,
 } from "../../providers/claude-cli-usage-state";
-import type { ProviderQuota } from "../../providers/quota-types";
+import type { ProviderQuota, ProviderQuotaWindow } from "../../providers/quota-types";
+import type { OcxParsedRequest } from "../../types";
+import {
+  DEFAULT_CLAUDE_CLI_PROFILE_NAME,
+  listClaudeCliProfiles,
+  readClaudeCliSettings,
+  readClaudeProfileLocalIdentity,
+  readDefaultClaudeAccountUuid,
+  readNamedProfileCredentialsAsync,
+  type ClaudeCliAccountProfile,
+} from "./account-profiles";
+import {
+  claudeModelFamily,
+  extractTrailingToolResultCallIds,
+  isClaudeProfileCooledDown,
+  selectClaudeCliCandidateProfiles,
+} from "./account-pool";
+import { computeCanonicalClaudeIdentityKey, isClaudeProfileCurrent } from "./profile-identity";
+import { acquireClaudeProfileLease } from "./profile-leases";
+import { lookupClaudeToolCallOwner } from "./tool-call-owners";
 
 export type ClaudeAdmission = {
   state: "available" | "exhausted" | "unknown";
   checkedAt: number;
   resetAt?: number;
   message?: string;
+  /** `"model"` when only a model-scoped window (e.g. Opus) is exhausted while plan windows remain open. */
+  scope?: "account" | "model";
+  modelFamily?: string;
 };
 type Identity = { key: string; access: string };
 export type AdmissionDeps = {
@@ -28,45 +50,80 @@ export type AdmissionDeps = {
   identity?: (fresh?: boolean) => Identity | null | Promise<Identity | null>;
   probe?: (token: string) => Promise<ProviderQuota | null>;
   statePath?: string;
+  profileStatePath?: string;
+  /** Optional multi-account profile scope; defaults to `"default"` OS sign-in. */
+  profile?: ClaudeCliAccountProfile;
+  /** Override auto quota probing (defaults to `readClaudeCliSettings().autoQuotaProbe`, default true). */
+  autoQuotaProbe?: boolean;
+  configDir?: string;
+  /** When set, records a model-scoped refusal window instead of an account-wide `refusalUntil`. */
+  modelFamily?: string;
+  /** Account the refused turn was dispatched for. A refusal is dropped when another one is signed in now. */
+  dispatchedAccountKey?: string;
 };
 const CACHE_MS = 60_000;
 const inflight = new Map<string, Promise<ClaudeUsageSnapshot | null>>();
-let identityCache: { scope: string; at: number; value: Promise<Identity | null> } | undefined;
+const identityCacheByScope = new Map<string, { at: number; value: Promise<Identity | null> }>();
 let identityOverride: ((fresh?: boolean) => Identity | null | Promise<Identity | null>) | undefined;
 let identityReads = 0;
 let recordedIdentityRead = 0;
 
 const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 
-async function readLocalIdentity(): Promise<Identity | null> {
+async function readLocalDefaultIdentity(): Promise<Identity | null> {
   // A test process never reads the operator's real sign-in or spends it on a usage probe;
   // tests that exercise admission inject `deps.identity`.
   if (isTestHomeGuardArmed()) return null;
   const credential = await detectClaudeCodeTokenAsync();
   if (!credential || !nonEmpty(credential.access)) return null;
-  let account: unknown;
-  try {
-    const configDir = process.env.CLAUDE_CONFIG_DIR?.trim();
-    const configFile = configDir ? join(configDir, ".claude.json") : join(homedir(), ".claude.json");
-    account = JSON.parse(readFileSync(configFile, "utf8"))?.oauthAccount?.accountUuid;
-  } catch { /* Token fingerprint is the fallback when CLI has no account metadata. */ }
-  const seed = nonEmpty(account) ? account : nonEmpty(credential.refresh) ? credential.refresh : undefined;
-  if (!seed) return null;
-  return { key: createHash("sha256").update(seed).digest("hex"), access: credential.access };
+  const account = readDefaultClaudeAccountUuid();
+  const key = computeCanonicalClaudeIdentityKey(account, credential.refresh);
+  if (!key) return null;
+  return { key, access: credential.access };
+}
+
+/**
+ * Strictly isolated identity reader for a named `CLAUDE_CONFIG_DIR` profile.
+ * Checks `<profileDir>/.credentials.json` and, on macOS, ONLY the exact suffixed Keychain item.
+ * NEVER falls back to the host's default macOS Keychain entry.
+ */
+async function readNamedProfileIdentity(profile: ClaudeCliAccountProfile): Promise<Identity | null> {
+  if (!profile.configDir) return null;
+  const credRead = await readNamedProfileCredentialsAsync(profile.configDir);
+  if (!credRead || !nonEmpty(credRead.credentials.access)) return null;
+  const local = readClaudeProfileLocalIdentity(profile.configDir);
+  const key = computeCanonicalClaudeIdentityKey(local.accountUuid, credRead.credentials.refresh);
+  if (!key) return null;
+  return {
+    key,
+    access: credRead.credentials.access,
+  };
 }
 
 /**
  * The signed-in Claude Code account, read through the CLI's own secure storage. Cached briefly so
  * a burst of turns costs one Keychain lookup; an account switch is noticed within the cache window.
- * Every read is recorded, newest read wins, so a published quota row can tell it was superseded.
+ * Every read is recorded for the default profile, newest read wins, so a published quota row can
+ * tell it was superseded.
  */
-function localIdentity(fresh = false): Promise<Identity | null> {
-  const scope = process.env.CLAUDE_CONFIG_DIR?.trim() ?? "";
+function localIdentity(fresh = false, profile?: ClaudeCliAccountProfile): Promise<Identity | null> {
+  const isNamed = Boolean(profile && !profile.isDefault);
+  const scope = isNamed
+    ? `profile:${profile!.authority}`
+    : `default:${process.env.CLAUDE_CONFIG_DIR?.trim() ?? ""}`;
   const now = Date.now();
-  if (!fresh && identityCache && identityCache.scope === scope && now - identityCache.at < CACHE_MS) return identityCache.value;
+  const cached = identityCacheByScope.get(scope);
+  if (!fresh && cached && now - cached.at < CACHE_MS) return cached.value;
+
+  if (isNamed) {
+    const value = Promise.resolve().then(() => readNamedProfileIdentity(profile!)).catch(() => null);
+    identityCacheByScope.set(scope, { at: now, value });
+    return value;
+  }
+
   const read = ++identityReads;
   const override = identityOverride;
-  const value = (override ? Promise.resolve().then(() => override(fresh)) : readLocalIdentity())
+  const value = (override ? Promise.resolve().then(() => override(fresh)) : readLocalDefaultIdentity())
     .catch(() => null)
     .then(identity => {
       if (read > recordedIdentityRead) {
@@ -75,14 +132,14 @@ function localIdentity(fresh = false): Promise<Identity | null> {
       }
       return identity;
     });
-  identityCache = { scope, at: now, value };
+  identityCacheByScope.set(scope, { at: now, value });
   return value;
 }
 
 /** Test seam for the signed-in account; call with no argument to restore the real sign-in read. */
 export function setClaudeIdentityForTests(fn?: (fresh?: boolean) => Identity | null | Promise<Identity | null>): void {
   identityOverride = fn;
-  identityCache = undefined;
+  identityCacheByScope.clear();
   recordClaudeSignedInIdentity(null);
 }
 
@@ -90,11 +147,39 @@ export function setClaudeIdentityForTests(fn?: (fresh?: boolean) => Identity | n
  * The signed-in account's hashed key, or null when signed out or the sign-in cannot be read. Only
  * the key leaves this module, never the access token. `fresh` bypasses the identity cache.
  */
-export async function currentClaudeIdentityKey(fresh = false): Promise<string | null> {
-  return (await resolveIdentity({}, fresh))?.key ?? null;
+export async function currentClaudeIdentityKey(
+  fresh = false,
+  profile?: ClaudeCliAccountProfile,
+): Promise<string | null> {
+  return (await resolveIdentity({ profile }, fresh))?.key ?? null;
 }
+
+/**
+ * Fill in the account key of cooled-down profiles whose files do not name the account, as with a
+ * macOS Keychain sign-in. Without it, a cooldown would outlive a switch to another account, because an
+ * excluded profile never reaches the admission check that reads the sign-in.
+ */
+export async function withCooledAccountKeys(
+  profiles: readonly ClaudeCliAccountProfile[],
+  options: { modelId?: string; profileStatePath?: string } = {},
+): Promise<ClaudeCliAccountProfile[]> {
+  const resolved: ClaudeCliAccountProfile[] = [];
+  for (const profile of profiles) {
+    const needsKey = profiles.length > 1 && !profile.accountKey
+      && isClaudeProfileCooledDown(profile.name, Date.now(), options.profileStatePath, options.modelId);
+    const accountKey = needsKey ? await currentClaudeIdentityKey(false, profile) : null;
+    resolved.push(accountKey ? { ...profile, accountKey } : profile);
+  }
+  return resolved;
+}
+
 async function resolveIdentity(deps: AdmissionDeps, fresh = false): Promise<Identity | null> {
-  try { return await (deps.identity ?? localIdentity)(fresh); } catch { return null; }
+  try {
+    if (deps.identity) return await deps.identity(fresh);
+    return await localIdentity(fresh, deps.profile);
+  } catch {
+    return null;
+  }
 }
 function finite(value: unknown): value is number { return typeof value === "number" && Number.isFinite(value); }
 /** Windows that gate this model: the plan windows plus custom windows in scope for its family. */
@@ -112,18 +197,46 @@ export function formatClaudeReset(resetAt: number, timeZone?: string): string {
     ...(timeZone ? { timeZone } : {}), month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
   }).format(resetAt);
 }
+function activeModelRefusal(snapshot: ClaudeUsageSnapshot, family: string | undefined, now: number): number | undefined {
+  const until = family === undefined ? undefined : snapshot.modelRefusals?.[family];
+  return until !== undefined && until > now ? until : undefined;
+}
 function full(w: { percent?: number }): boolean { return finite(w.percent) && w.percent >= 100; }
 function admission(snapshot: ClaudeUsageSnapshot, model: string, now: number): ClaudeAdmission {
   const quota = snapshot.quota;
-  const planExhausted = applicableWindows(quota, model).filter(w => full(w) && (!finite(w.resetAt) || w.resetAt > now));
+  const family = claudeModelFamily(model);
+  const accountPlanWindows = [
+    { percent: quota?.fiveHourPercent, resetAt: quota?.fiveHourResetAt },
+    { percent: quota?.weeklyPercent, resetAt: quota?.weeklyResetAt },
+    ...(quota?.customWindows ?? []).filter(w => w.scope !== "model"),
+  ];
+  const modelWindows = (quota?.customWindows ?? []).filter(
+    w => w.scope === "model" && (!family || w.label.toLowerCase() === family),
+  );
+  const accountExhausted = accountPlanWindows.filter(w => full(w) && (!finite(w.resetAt) || w.resetAt > now));
+  const modelExhausted = modelWindows.filter(w => full(w) && (!finite(w.resetAt) || w.resetAt > now));
   const extraEnabled = quota?.claudeExtraUsage === "enabled";
-  const exhausted = extraEnabled ? [] : planExhausted;
-  if (finite(snapshot.refusalUntil) && snapshot.refusalUntil > now) exhausted.push({ percent: 100, resetAt: snapshot.refusalUntil });
+  const planExhausted = [...accountExhausted, ...modelExhausted];
+  const exhausted = extraEnabled ? [] : [...planExhausted];
+  const hasRefusal = finite(snapshot.refusalUntil) && snapshot.refusalUntil > now;
+  if (hasRefusal) exhausted.push({ percent: 100, resetAt: snapshot.refusalUntil });
+  // The CLI already turned this model away, so paid extra usage does not open it again.
+  const modelRefusalUntil = activeModelRefusal(snapshot, family, now);
+  if (modelRefusalUntil !== undefined) exhausted.push({ percent: 100, resetAt: modelRefusalUntil });
   if (exhausted.length) {
     const resets = exhausted.map(w => w.resetAt).filter(finite);
     // Unknown reset windows require another read after the short cache, not an invented reset date.
     const resetAt = resets.length === exhausted.length ? Math.max(...resets) : Math.max(snapshot.checkedAt + CACHE_MS, ...resets);
-    return { state: "exhausted", checkedAt: snapshot.checkedAt, resetAt, message: `Claude subscription limits are exhausted. Claude launches are paused until ${formatClaudeReset(resetAt)}, then usage will be checked again.` };
+    const accountBlocked = hasRefusal || (!extraEnabled && accountExhausted.length > 0);
+    const modelScopedOnly = !accountBlocked && family !== undefined;
+    return {
+      state: "exhausted",
+      checkedAt: snapshot.checkedAt,
+      resetAt,
+      message: `Claude subscription limits are exhausted. Claude launches are paused until ${formatClaudeReset(resetAt)}, then usage will be checked again.`,
+      scope: modelScopedOnly ? "model" : "account",
+      ...(modelScopedOnly ? { modelFamily: family } : {}),
+    };
   }
   // Extra usage can outlive plan windows; the CLI still enforces the wallet and spend limit.
   return { state: quota && !(extraEnabled && planExhausted.length) ? "available" : "unknown", checkedAt: snapshot.checkedAt };
@@ -143,21 +256,44 @@ export async function checkClaudeUsageAdmission(model = "", deps: AdmissionDeps 
 }
 
 async function checkAdmission(model: string, deps: AdmissionDeps, now: number): Promise<ClaudeAdmission> {
+  const profileName = deps.profile?.name ?? DEFAULT_CLAUDE_CLI_PROFILE_NAME;
+  const isNamed = Boolean(deps.profile && !deps.profile.isDefault);
+  // Held across the probe, so its answer is never saved for a later profile with the same name.
+  using lease = deps.profile ? acquireClaudeProfileLease(deps.profile) : undefined;
+  if (deps.profile && !lease) return { state: "unknown", checkedAt: now };
   const identity = await resolveIdentity(deps);
   if (!identity) return { state: "unknown", checkedAt: now };
-  const path = claudeUsageStatePath(deps.statePath);
-  const cached = readClaudeUsageSnapshots(path)
+
+  const defaultPath = claudeUsageStatePath(deps.statePath);
+  const profilePath = claudeProfileUsageStatePath(deps.profileStatePath);
+  const readSnapshots = (): ClaudeUsageSnapshot[] => (
+    isNamed
+      ? readClaudeProfileUsageSnapshots(profilePath, profileName)
+      : readClaudeUsageSnapshots(defaultPath)
+  );
+  const cached = readSnapshots()
     .filter(s => s.identity === identity.key)
     .sort((a, b) => b.checkedAt - a.checkedAt || (b.refusalUntil ?? 0) - (a.refusalUntil ?? 0))[0];
   if (cached) {
     const status = admission(cached, model, now);
+    const family = claudeModelFamily(model);
     if (finite(cached.refusalUntil) && cached.refusalUntil > now) return status;
+    if (activeModelRefusal(cached, family, now) !== undefined) return status;
     // Refresh early when a recorded refusal or full in-scope window resets after this reading.
-    const crossedReset = [cached.refusalUntil, ...applicableWindows(cached.quota, model).filter(full).map(w => w.resetAt)]
+    const crossedReset = [cached.refusalUntil, family && cached.modelRefusals?.[family], ...applicableWindows(cached.quota, model).filter(full).map(w => w.resetAt)]
       .some(reset => finite(reset) && cached.checkedAt < reset && reset <= now);
     if (!crossedReset && now >= cached.checkedAt && now - cached.checkedAt < CACHE_MS) return status;
   }
-  const requestKey = `${path}:${identity.key}`;
+
+  // Respect explicit autoQuotaProbe opt-out (default ON).
+  const autoProbeEnabled = deps.autoQuotaProbe ?? readClaudeCliSettings(deps.configDir).autoQuotaProbe;
+  if (!autoProbeEnabled) {
+    // Active refusals were answered above. A full reading this old cannot be renewed here, so it no longer blocks.
+    const status = cached && admission(cached, model, now);
+    return status && status.state !== "exhausted" ? status : { state: "unknown", checkedAt: cached?.checkedAt ?? now };
+  }
+
+  const requestKey = `${isNamed ? profilePath : defaultPath}:${profileName}:${identity.key}`;
   let probe = inflight.get(requestKey);
   if (!probe) {
     probe = (async () => {
@@ -169,13 +305,40 @@ async function checkAdmission(model: string, deps: AdmissionDeps, now: number): 
       // Merge the newest refusal at commit time. Nothing awaits between this read and the write,
       // so a refusal the CLI reported while the probe was in flight is never overwritten.
       const at = (deps.now ?? Date.now)();
-      const refusals = readClaudeUsageSnapshots(path)
-        .filter(s => s.identity === identity.key)
+      const recorded = [
+        ...readSnapshots(),
+        ...(isNamed ? [] : readClaudeProfileUsageSnapshots(profilePath, profileName)),
+      ].filter(s => s.identity === identity.key);
+      const refusals = recorded
         .map(s => s.refusalUntil)
         .filter((until): until is number => finite(until) && until > at);
       const refusalUntil = refusals.length ? Math.max(...refusals) : undefined;
-      const snapshot: ClaudeUsageSnapshot = { identity: identity.key, checkedAt: at, ...(quota ? { quota } : {}), ...(refusalUntil ? { refusalUntil } : {}) };
-      saveClaudeUsageSnapshot(path, snapshot);
+      const snapshot: ClaudeUsageSnapshot = {
+        identity: identity.key,
+        checkedAt: at,
+        ...(quota ? { quota } : {}),
+        ...(refusalUntil ? { refusalUntil } : {}),
+        ...activeModelRefusals(recorded, at),
+      };
+      const accountLevelExhausted = Boolean(
+        refusalUntil
+        || (quota && quota.claudeExtraUsage !== "enabled" && (
+          (finite(quota.fiveHourPercent) && quota.fiveHourPercent >= 100 && (!finite(quota.fiveHourResetAt) || quota.fiveHourResetAt > at))
+          || (finite(quota.weeklyPercent) && quota.weeklyPercent >= 100 && (!finite(quota.weeklyResetAt) || quota.weeklyResetAt > at))
+        )),
+      );
+      if (isNamed) {
+        saveClaudeProfileUsageSnapshot(profilePath, profileName, {
+          ...snapshot,
+          status: accountLevelExhausted ? "quota_exhausted" : "ok",
+        });
+      } else {
+        saveClaudeUsageSnapshot(defaultPath, snapshot);
+        saveClaudeProfileUsageSnapshot(profilePath, DEFAULT_CLAUDE_CLI_PROFILE_NAME, {
+          ...snapshot,
+          status: accountLevelExhausted ? "quota_exhausted" : "ok",
+        });
+      }
       return snapshot;
     })().finally(() => inflight.delete(requestKey));
     inflight.set(requestKey, probe);
@@ -189,9 +352,38 @@ let preflightOverride: ((model: string) => Promise<ClaudeAdmission>) | undefined
 
 /** Test seam for the pre-dispatch check in the Responses executor; call with no argument to restore. */
 export function setClaudeUsagePreflightForTests(fn?: (model: string) => Promise<ClaudeAdmission>): void { preflightOverride = fn; }
-/** The pre-dispatch check the Responses executor runs before a claude-cli turn. */
-export function claudeUsagePreflight(model: string): Promise<ClaudeAdmission> {
-  return (preflightOverride ?? checkClaudeUsageAdmission)(model);
+
+/**
+ * The pre-dispatch check the Responses executor runs before a `claude-cli` turn.
+ * Under multi-account strategies (`sticky-cache` / `round-robin` / `least-used`), admits as long
+ * as at least one eligible profile is not exhausted; only refuses 429 when ALL candidates are exhausted.
+ */
+export async function claudeUsagePreflight(model: string, parsed?: OcxParsedRequest): Promise<ClaudeAdmission> {
+  if (preflightOverride) return preflightOverride(model);
+  const profiles = await withCooledAccountKeys(listClaudeCliProfiles(), { modelId: model });
+  // A tool result runs on the account that issued the call, whatever the pool would pick now.
+  const toolCallOwner = parsed && lookupClaudeToolCallOwner(extractTrailingToolResultCallIds(parsed));
+  const selection = selectClaudeCliCandidateProfiles({
+    profiles, modelId: model, advanceCursor: false, ...(toolCallOwner ? { toolCallOwner } : {}),
+  });
+  // The adapter owns the answer for a missing pinned account; no other account may stand in for it.
+  if (selection.unavailableProfile !== undefined) return { state: "unknown", checkedAt: Date.now() };
+  if (selection.candidates.length <= 1) {
+    const only = selection.candidates[0];
+    return checkClaudeUsageAdmission(model, only && !only.isDefault ? { profile: only } : {});
+  }
+  let earliestExhausted: ClaudeAdmission | undefined;
+  for (const candidate of selection.candidates) {
+    const result = await checkClaudeUsageAdmission(model, candidate.isDefault ? {} : { profile: candidate });
+    if (result.state !== "exhausted") return result;
+    if (
+      !earliestExhausted
+      || (result.resetAt !== undefined && (earliestExhausted.resetAt === undefined || result.resetAt < earliestExhausted.resetAt))
+    ) {
+      earliestExhausted = result;
+    }
+  }
+  return earliestExhausted ?? { state: "unknown", checkedAt: Date.now() };
 }
 
 // Claude CLI reset clock formats:
@@ -292,10 +484,30 @@ export function parseClaudeReset(message: string, now = Date.now()): number | un
   } catch { /* An invalid or unsupported timezone never establishes a cooldown. */ }
 }
 
+function mergeModelScopedRefusalWindow(
+  baseQuota: ProviderQuota | undefined,
+  modelFamily: string,
+  until: number,
+  now: number,
+): ProviderQuota {
+  const label = modelFamily.charAt(0).toUpperCase() + modelFamily.slice(1).toLowerCase();
+  const existing = baseQuota?.customWindows ?? [];
+  const nextWindows: ProviderQuotaWindow[] = existing.filter(
+    w => !(w.scope === "model" && w.label.toLowerCase() === modelFamily.toLowerCase()),
+  );
+  nextWindows.push({ label, scope: "model", percent: 100, resetAt: until });
+  return {
+    ...(baseQuota ?? {}),
+    customWindows: nextWindows,
+    updatedAt: now,
+  };
+}
+
 /**
  * Remember a limit the CLI itself reported ("You've hit your limit · resets 3pm (Europe/Paris)" or
  * a structured `rate_limit_event` reset epoch) so later launches are refused locally until that
- * reset. Only a valid future reset records anything.
+ * reset. Only a valid future reset records anything. When `deps.modelFamily` is set, records ONLY
+ * that model-scoped window so sibling model families remain available.
  */
 export async function recordClaudeUsageRefusal(
   message: string,
@@ -313,10 +525,78 @@ export async function recordClaudeUsageRefusal(
     ? Math.max(parsedReset, validStructured)
     : (parsedReset ?? validStructured);
   if (!until) return;
-  const identity = await resolveIdentity(deps);
-  if (!identity) return;
+
+  const profileName = deps.profile?.name ?? DEFAULT_CLAUDE_CLI_PROFILE_NAME;
+  const isNamed = Boolean(deps.profile && !deps.profile.isDefault);
+  // Read the sign-in again when the dispatching account is known: the cached one may predate a switch.
+  const identity = await resolveIdentity(deps, deps.dispatchedAccountKey !== undefined);
+  if (!identity || (deps.dispatchedAccountKey ?? identity.key) !== identity.key) return;
+  // The turn may have ended while the sign-in was read, and its profile may have been removed since.
+  if (deps.profile && !isClaudeProfileCurrent(deps.profile)) return;
+
+  if (deps.modelFamily) {
+    const refusal = { modelRefusals: { [deps.modelFamily.toLowerCase()]: until } };
+    const profilePath = claudeProfileUsageStatePath(deps.profileStatePath);
+    const oldProfile = readClaudeProfileUsageSnapshots(profilePath, profileName)[0];
+    const sameProfile = oldProfile?.identity === identity.key ? oldProfile : undefined;
+    const quota = mergeModelScopedRefusalWindow(sameProfile?.quota, deps.modelFamily, until, now);
+    saveClaudeProfileUsageSnapshot(profilePath, profileName, {
+      identity: identity.key,
+      checkedAt: now,
+      status: sameProfile?.status ?? "ok",
+      quota,
+      ...(sameProfile?.refusalUntil && sameProfile.refusalUntil > now ? { refusalUntil: sameProfile.refusalUntil } : {}),
+      ...activeModelRefusals([sameProfile, refusal], now),
+    });
+    if (!isNamed && (deps.profileStatePath === undefined || deps.statePath !== undefined)) {
+      const path = claudeUsageStatePath(deps.statePath);
+      const old = loadClaudeUsageSnapshot(path);
+      const same = old?.identity === identity.key ? old : undefined;
+      saveClaudeUsageSnapshot(path, {
+        identity: identity.key,
+        checkedAt: now,
+        quota: mergeModelScopedRefusalWindow(same?.quota, deps.modelFamily, until, now),
+        ...(same?.refusalUntil && same.refusalUntil > now ? { refusalUntil: same.refusalUntil } : {}),
+        ...activeModelRefusals([same, refusal], now),
+      });
+    }
+    return;
+  }
+
+  if (isNamed) {
+    const profilePath = claudeProfileUsageStatePath(deps.profileStatePath);
+    const old = readClaudeProfileUsageSnapshots(profilePath, profileName)[0];
+    const same = old?.identity === identity.key ? old : undefined;
+    saveClaudeProfileUsageSnapshot(profilePath, profileName, {
+      identity: identity.key,
+      checkedAt: now,
+      status: "quota_exhausted",
+      ...(same?.quota ? { quota: same.quota } : {}),
+      refusalUntil: Math.max(until, same?.refusalUntil ?? 0),
+      ...activeModelRefusals([same], now),
+    });
+    return;
+  }
+
   const path = claudeUsageStatePath(deps.statePath);
   const old = loadClaudeUsageSnapshot(path);
   const same = old?.identity === identity.key ? old : undefined;
-  saveClaudeUsageSnapshot(path, { identity: identity.key, checkedAt: now, ...(same?.quota ? { quota: same.quota } : {}), refusalUntil: Math.max(until, same?.refusalUntil ?? 0) });
+  const refusalUntil = Math.max(until, same?.refusalUntil ?? 0);
+  if (deps.profileStatePath === undefined || deps.statePath !== undefined) {
+    saveClaudeUsageSnapshot(path, {
+      identity: identity.key,
+      checkedAt: now,
+      ...(same?.quota ? { quota: same.quota } : {}),
+      refusalUntil,
+      ...activeModelRefusals([same], now),
+    });
+  }
+  saveClaudeProfileUsageSnapshot(claudeProfileUsageStatePath(deps.profileStatePath), DEFAULT_CLAUDE_CLI_PROFILE_NAME, {
+    identity: identity.key,
+    checkedAt: now,
+    status: "quota_exhausted",
+    ...(same?.quota ? { quota: same.quota } : {}),
+    refusalUntil,
+    ...activeModelRefusals([same], now),
+  });
 }

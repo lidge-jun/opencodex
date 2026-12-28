@@ -97,9 +97,9 @@ describe("/api/settings memoryModels", () => {
     }
   });
 
-  test("an ACP memory target rejects the complete settings write before publication", async () => {
+  test("a restricted ACP memory target rejects the complete settings write before publication", async () => {
     const config = baseConfig();
-    config.providers["antigravity-acp"] = { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp" };
+    config.providers["antigravity-acp"] = { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", restrictToLocalInteractive: true };
     config.memoryModels = { extract: { model: "gateway/cheap" } };
     saveConfig(config);
     const before = readFileSync(getConfigPath(), "utf8");
@@ -130,9 +130,9 @@ describe("/api/settings memoryModels", () => {
 });
 
 
-test("settings refuses an ACP auto-compaction override before publishing any setting", async () => {
+test("settings refuses a restricted ACP auto-compaction override before publishing any setting", async () => {
   const config = baseConfig();
-  config.providers["antigravity-acp"] = { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp" };
+  config.providers["antigravity-acp"] = { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", restrictToLocalInteractive: true };
   saveConfig(config);
   const model = "antigravity-acp/gemini-3.8-flash";
   const response = await settings(config, { compactionRouting: { model, triggers: ["manual", "auto"] }, fastRows: false });
@@ -141,4 +141,14 @@ test("settings refuses an ACP auto-compaction override before publishing any set
   expect(config.compactionRouting).toBeUndefined();
   expect(config.fastRows).toBeUndefined();
   expect(loadConfig().compactionRouting).toBeUndefined();
+});
+
+test("settings accept an ACP memory target and auto-compaction override by default", async () => {
+  const config = baseConfig();
+  config.providers["antigravity-acp"] = { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp" };
+  saveConfig(config);
+  const model = "antigravity-acp/gemini-3.8-flash";
+  const response = await settings(config, { memoryModels: { extract: { model } }, compactionRouting: { model, triggers: ["manual", "auto"] } });
+  expect(response!.status).toBe(200);
+  expect(loadConfig()).toMatchObject({ memoryModels: { extract: { model } }, compactionRouting: { model } });
 });

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { isCodexAccountGenerationLive, type CodexRefreshProvenance } from "./account-store";
+import { isCodexAccountGenerationLive, isForcedCodexRefreshRunning, type CodexRefreshProvenance } from "./account-store";
 import { QUOTA_RECOVERY_LEASE_MS } from "./quota-recovery-timing";
 
 /**
@@ -25,6 +25,10 @@ import { QUOTA_RECOVERY_LEASE_MS } from "./quota-recovery-timing";
  * the property this module exists to hold. But a caller can be cancelled or die between
  * claim and settle, so `claimed` carries a bounded lease: an expired lease is reclaimable,
  * and is never promoted to `spent` because the refresh may not have happened.
+ *
+ * A claim whose forced refresh is still running is not abandoned, whatever its age. A commit can
+ * wait on a busy config lock past the lease, and a claim released then would let the new
+ * generation be refreshed again before this one settles.
  */
 
 export type RecoveryRecord =
@@ -43,8 +47,8 @@ export type ClaimResult =
 
 const records = new Map<string, RecoveryRecord>();
 
-function leaseExpired(record: RecoveryRecord, now: number): boolean {
-  return record.state === "claimed" && record.expiresAt <= now;
+function leaseExpired(accountId: string, record: RecoveryRecord, now: number): boolean {
+  return record.state === "claimed" && record.expiresAt <= now && !isForcedCodexRefreshRunning(accountId);
 }
 
 /**
@@ -60,7 +64,7 @@ export function claimQuotaRecovery(
   now: number = Date.now(),
 ): ClaimResult {
   const existing = records.get(accountId);
-  if (existing && !leaseExpired(existing, now)) {
+  if (existing && !leaseExpired(accountId, existing, now)) {
     if (existing.state === "claimed") return { granted: false, reason: "in-flight" };
     if (existing.state === "spent") {
       // Only this lineage is fenced. A different one is a new grant with its own budget.
@@ -169,7 +173,7 @@ export function reconcileQuotaRecovery(liveAccountIds: ReadonlySet<string>, now:
       removed += 1;
       continue;
     }
-    if (record.state === "claimed" && !leaseExpired(record, now)) continue;
+    if (record.state === "claimed" && !leaseExpired(accountId, record, now)) continue;
     if (!isCodexAccountGenerationLive(accountId, record.lineage)) {
       records.delete(accountId);
       removed += 1;
@@ -184,7 +188,7 @@ export function sweepExpiredQuotaRecovery(now: number = Date.now()): number {
   for (const [accountId, record] of [...records]) {
     // A spent record is durable: expiring it would grant the same lineage another refresh.
     if (record.state === "spent") continue;
-    const stale = record.state === "backoff" ? record.nextAttemptAt <= now : leaseExpired(record, now);
+    const stale = record.state === "backoff" ? record.nextAttemptAt <= now : leaseExpired(accountId, record, now);
     if (stale) {
       records.delete(accountId);
       removed += 1;

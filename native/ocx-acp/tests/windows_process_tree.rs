@@ -1,10 +1,11 @@
 #![cfg(windows)]
 
+mod common;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::os::windows::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use ocx_acp::{LaunchSpec, ManagedChild, ReapOptions, TurnWorkspace};
@@ -16,7 +17,7 @@ const CHILD_ARGS: &[&str] = &["--exact", "tree_fixture", "--nocapture"];
 // The test executable plays both roles. No shell, external CLI or PID lookup is involved.
 #[test]
 fn tree_fixture() {
-    let Ok(role) = std::env::var(ROLE) else {
+    let Ok(role) = common::config::var(ROLE) else {
         return;
     };
     if role == "leaf" {
@@ -31,7 +32,7 @@ fn tree_fixture() {
         }
         return;
     }
-    let mut leaf = Command::new(std::env::current_exe().unwrap())
+    let mut leaf = common::process::command(std::env::current_exe().unwrap())
         .args(CHILD_ARGS)
         .env(ROLE, "leaf")
         .creation_flags(0x0800_0000)
@@ -86,7 +87,7 @@ async fn check_tree(role: &str, drop_only: bool) {
     };
     let workspace = &cleanup.workspace;
     let mut env = BTreeMap::from([(ROLE.to_owned(), role.to_owned())]);
-    if let Ok(root) = std::env::var("SystemRoot") {
+    if let Ok(root) = common::config::var("SystemRoot") {
         env.insert("SystemRoot".to_owned(), root);
     }
     let mut child = ManagedChild::spawn(&LaunchSpec {

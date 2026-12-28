@@ -1,0 +1,40 @@
+name: PR close cancel
+
+# Called by pr-gates.yml, which owns the pull_request_target trigger and starts this job only when a pull
+# request is merged or closed. Its unfinished CI runs would otherwise keep runners busy for an answer that
+# nobody reads (#10336).
+#
+# Trust boundary. `actions: write` is needed to cancel runs. The script comes from the default branch, no
+# pull request code is checked out, and the event is read as data.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: write
+
+jobs:
+  stop-ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: pr-close-cancel-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout the script (default-branch trusted code)
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Cancel the unfinished CI runs of this pull request
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const { cancelClosedRuns } = require('./.github/scripts/pr-close-cancel.cjs');
+            await cancelClosedRuns({
+              github, core, owner: context.repo.owner, repo: context.repo.repo,
+              pull: context.payload.pull_request,
+            });

@@ -38,6 +38,7 @@ import {
   type ClaudeInterceptSettingsState,
   type ClaudeInterceptSettingsWrite,
 } from "./intercept/settings";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 export const CLAUDE_DESKTOP_MODES = ["first-party", "gateway"] as const;
 export type ClaudeDesktopMode = typeof CLAUDE_DESKTOP_MODES[number];
@@ -235,7 +236,7 @@ function secretFailureCause(error: unknown): InterceptSecretDiagnostic["cause"] 
 }
 export type DesktopFirstPartyApplyResult =
   | { ok: true; changed: boolean; path: string; env: ClaudeInterceptEnv; proxyPort: number }
-  | { ok: false; reason: "intercept_disabled" | "ca_unavailable" | "unreadable" | "foreign_env"; path: string; diagnostic?: InterceptSecretDiagnostic };
+  | { ok: false; reason: "intercept_disabled" | "ca_unavailable" | "unreadable" | "foreign_env" | "client_writers_disabled"; path: string; diagnostic?: InterceptSecretDiagnostic };
 
 /** Async apply/reconcile boundaries translate admission timeout into the existing refusal. */
 export async function withFirstPartySecretsSettled<T>(configDir: string, prepare: () => T):
@@ -269,6 +270,7 @@ export function applyDesktopFirstParty(
   config: Pick<OcxConfig, "claudeCode" | "port" | "runtimeRole" | "client">,
   options: DesktopFirstPartyOptions = {},
 ): DesktopFirstPartyApplyResult {
+  if (clientWriteRefusal() !== null) return { ok: false, reason: "client_writers_disabled", path: "" };
   const opencodexConfigDir = options.opencodexConfigDir ?? getConfigDir();
   if (!claudeInterceptEnabled(config)) return { ok: false, reason: "intercept_disabled", path: "" };
   let target: DesktopFirstPartyTarget;
@@ -282,6 +284,8 @@ export function applyDesktopFirstParty(
     console.warn(`[claude-intercept] secret preparation failed: stage=${diagnostic.stage} cause=${diagnostic.cause}`);
     return { ok: false, reason: "ca_unavailable", path: claudeInterceptCaCertPath(opencodexConfigDir), diagnostic };
   }
+  // Again, because creating the certificate can take a while.
+  if (clientWriteRefusal() !== null) return { ok: false, reason: "client_writers_disabled", path: "" };
   const written = applyClaudeInterceptSettings(target.env, options.claudeConfigDir);
   if (!written.ok) return { ok: false, reason: written.reason, path: written.path };
   return { ok: true, changed: written.changed, path: written.path, env: target.env, proxyPort: target.proxyPort };

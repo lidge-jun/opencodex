@@ -9,6 +9,7 @@ import { serviceStayOutExitCode } from "../service/windows-wrapper-exit";
 import { observeProxyLiveness, START_OWNERSHIP_LIVENESS } from "../server/proxy-liveness";
 import type { OcxClientConnectionConfig } from "../types";
 import { findCrossHomeOwner, markCrossHomeSibling } from "./cross-home-owner";
+import { settleInterruptedIntegrations } from "./start-interrupted-integrations";
 
 function ownershipRecordIsAbsent(path: string): boolean {
   try { lstatSync(path); return false; }
@@ -92,6 +93,7 @@ export async function startConnectedClientWithOwnershipFence({
     start: async afterPublish => {
       const refusal = await recheckClientStartOwnership(siblingStart, isLinkConnection(connection) ? undefined : requestedPort);
       if (refusal !== null) { process.exitCode = refusal; return; }
+      await settleInterruptedIntegrations(); // the runtime below blocks for the life of this process
       await startClientRuntime({ port: requestedPort, block, afterPublish });
     },
   });

@@ -15,6 +15,7 @@ import { startVisibilityPoll } from "../visibility-poll";
 import { createBoundedFetch } from "../bounded-fetch";
 import { HelpButton, HelpRegion, InlineBanner } from "../components/v2-accounts/surface";
 import { useHelp } from "../components/v2-accounts/use-help";
+import { UnifiedProviderQuotasSection } from "../components/quota/UnifiedProviderQuotasSection";
 import { useLegacyTargetPreflightNotice } from "./use-legacy-target-preflight-notice";
 
 export type OpenAiAccountBannerState = CodexAccountModeState | "invalid" | null;
@@ -253,6 +254,7 @@ function CodexSetMultiauthForProxy({ apiBase, targetKey }: { apiBase: string; ta
           <UltraFastTierSetting apiBase={apiBase} controller={poolController} />
         </>}
       />
+      <UnifiedProviderQuotasSection apiBase={apiBase} excludeProviders={["openai"]} />
     </>
   );
 }

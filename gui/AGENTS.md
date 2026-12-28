@@ -37,6 +37,15 @@ This file applies to `gui/` and inherits the repository-wide rules in `/AGENTS.m
 - Dependency changes require explicit security review.
 - Update `docs-site/` when dashboard behavior, setup, or configuration changes for users.
 
+## Replacement cutover
+
+The rules in [`/AGENTS.md`](../AGENTS.md#replacement-cutover) apply. In `gui/` they mean:
+
+- Every file under `src/` is reachable from `src/main.tsx`. `bun run check:arch` at the repository root checks this.
+- A new shared component or hook is rendered by a live page of the current dashboard in the same pull request, and that page is in the screenshots. `classic/` does not count.
+- A shared component replaces the local copies in the same pull request, and their styles and locale keys go with them.
+- A call to a new management route ships with the route. A route that loses its last dashboard caller is removed, or its remaining consumer is named in `src/server/management/route-registry.ts`.
+
 ## Failure mode
 
 Hardcoding English (or German) in JSX to “fix” a bad translation is **not** allowed. Add or fix the key in all locale files instead.

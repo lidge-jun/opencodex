@@ -1,0 +1,118 @@
+{
+  "cases": [
+    {
+      "callerProof": "209d01e06721d5ef8619475e21f90371394abd21ba8c65912e536c68b49fe574",
+      "fingerprint": "36cceb133b0a8c0980feef9a089a74bee29c24933c2bf112218cee04c22a0cb3",
+      "header": "eyJzY2hlbWEiOiJvY3guY2hpbGQuYWNwX3F1b3RhLzEiLCJwcm92aWRlciI6ImFudGlncmF2aXR5Iiwic3RhdHVzIjoib2siLCJzb3VyY2UiOiJhZ3lfdXNhZ2VfanNvbiIsImNoZWNrZWRBdE1zIjoxNzk2MDAwMDAwMDAwLCJncm91cHMiOlt7ImZhbWlseSI6ImdlbWluaSIsIm5hbWUiOiJHZW1pbmkgTW9kZWxzIiwiYnVja2V0cyI6W3siaWQiOiJnZW1pbmktNWgiLCJ3aW5kb3ciOiJmaXZlX2hvdXIiLCJyZW1haW5pbmdGcmFjdGlvbiI6MC44LCJyZXNldEF0TXMiOjE3OTYwMDM2MDAwMDB9XX0seyJmYW1pbHkiOiJjbGF1ZGVfZ3B0IiwibmFtZSI6IkNsYXVkZSBhbmQgR1BUIiwiYnVja2V0cyI6W3siaWQiOiJjbGF1ZGUtNWgiLCJ3aW5kb3ciOiJmaXZlX2hvdXIiLCJyZW1haW5pbmdGcmFjdGlvbiI6MC40NSwicmVzZXRBdE1zIjoxNzk2MDAzNjAwMDAwfV19XX0",
+      "keyId": "key_test_acp",
+      "linkId": "lnk_0123456789abcdef",
+      "name": "acp_integration.rs sample quota",
+      "nonce": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "payload": {
+        "checkedAtMs": 1796000000000,
+        "groups": [
+          {
+            "buckets": [
+              {
+                "id": "gemini-5h",
+                "remainingFraction": 0.8,
+                "resetAtMs": 1796003600000,
+                "window": "five_hour"
+              }
+            ],
+            "family": "gemini",
+            "name": "Gemini Models"
+          },
+          {
+            "buckets": [
+              {
+                "id": "claude-5h",
+                "remainingFraction": 0.45,
+                "resetAtMs": 1796003600000,
+                "window": "five_hour"
+              }
+            ],
+            "family": "claude_gpt",
+            "name": "Claude and GPT"
+          }
+        ],
+        "provider": "antigravity",
+        "schema": "ocx.child.acp_quota/1",
+        "source": "agy_usage_json",
+        "status": "ok"
+      },
+      "proof": "90f5d03dfe3c0e8fe431900f00db46f2d272838a6f27cd8cb74f753aad4c4bb4"
+    },
+    {
+      "callerProof": "20ccc7c8bd550165641aceea390fe72fe846110b785520d2ca6c78b85cf7e47d",
+      "fingerprint": "36cceb133b0a8c0980feef9a089a74bee29c24933c2bf112218cee04c22a0cb3",
+      "header": "eyJzY2hlbWEiOiJvY3guY2hpbGQuYWNwX3F1b3RhLzEiLCJwcm92aWRlciI6ImFudGlncmF2aXR5Iiwic3RhdHVzIjoib2siLCJzb3VyY2UiOiJhZ3lfcHJpbnRfdXNhZ2UiLCJjaGVja2VkQXRNcyI6MTc5NjAwMDAwMDAwMCwiZ3JvdXBzIjpbeyJmYW1pbHkiOiJnZW1pbmkiLCJuYW1lIjoiR2VtaW5pIOuvuOuUlOyWtCDwn5qAIiwiYnVja2V0cyI6W3siaWQiOiJnZW1pbmktNWgiLCJ3aW5kb3ciOiJmaXZlX2hvdXIiLCJyZW1haW5pbmdGcmFjdGlvbiI6MS4wfSx7ImlkIjoiZ2VtaW5pLXdlZWtseSIsIndpbmRvdyI6IndlZWtseSIsInJlbWFpbmluZ0ZyYWN0aW9uIjowLjAsInJlc2V0QXRNcyI6MTc5NjA4NjQwMDAwMH1dfSx7ImZhbWlseSI6Im90aGVyIiwibmFtZSI6IlNwZW5kaW5nIGNhcCIsImluZm9ybWF0aW9uYWwiOnRydWUsImJ1Y2tldHMiOlt7ImlkIjoiY2FwIiwid2luZG93Ijoib3RoZXIiLCJyZW1haW5pbmdGcmFjdGlvbiI6MC4zMzMzMzMzMzMzMzMzMzMzfV19XSwiZGV0YWlsIjoiRml4ZWQgbm90ZSJ9",
+      "keyId": "key-1.2:3",
+      "linkId": "lnk_fedcba9876543210",
+      "name": "informational group, untouched and exhausted windows, non-ASCII name",
+      "nonce": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "payload": {
+        "checkedAtMs": 1796000000000,
+        "detail": "Fixed note",
+        "groups": [
+          {
+            "buckets": [
+              {
+                "id": "gemini-5h",
+                "remainingFraction": 1.0,
+                "window": "five_hour"
+              },
+              {
+                "id": "gemini-weekly",
+                "remainingFraction": 0.0,
+                "resetAtMs": 1796086400000,
+                "window": "weekly"
+              }
+            ],
+            "family": "gemini",
+            "name": "Gemini 미디어 🚀"
+          },
+          {
+            "buckets": [
+              {
+                "id": "cap",
+                "remainingFraction": 0.3333333333333333,
+                "window": "other"
+              }
+            ],
+            "family": "other",
+            "informational": true,
+            "name": "Spending cap"
+          }
+        ],
+        "provider": "antigravity",
+        "schema": "ocx.child.acp_quota/1",
+        "source": "agy_print_usage",
+        "status": "ok"
+      },
+      "proof": "20c03b4ed62f36f7beb6e21569fe08bce1a1124d01b913cfbf0dc6958127d7d8"
+    },
+    {
+      "callerProof": "9fdce6ea78a4b5e2a3c891835f49df9a7f2d9319c1e5fa045c7f96f5f64aff54",
+      "fingerprint": "36cceb133b0a8c0980feef9a089a74bee29c24933c2bf112218cee04c22a0cb3",
+      "header": "eyJzY2hlbWEiOiJvY3guY2hpbGQuYWNwX3F1b3RhLzEiLCJwcm92aWRlciI6ImFudGlncmF2aXR5Iiwic3RhdHVzIjoibmVlZHNfbG9naW4iLCJjaGVja2VkQXRNcyI6MTc5NjAwMDAwMDAwMCwiZ3JvdXBzIjpbXSwiZGV0YWlsIjoiU2lnbiBpbiB0byBBbnRpZ3Jhdml0eSBvbiB0aGlzIGNvbXB1dGVyIn0",
+      "keyId": "key_test_acp",
+      "linkId": "lnk_0123456789abcdef",
+      "name": "needs login",
+      "nonce": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "payload": {
+        "checkedAtMs": 1796000000000,
+        "detail": "Sign in to Antigravity on this computer",
+        "groups": [],
+        "provider": "antigravity",
+        "schema": "ocx.child.acp_quota/1",
+        "status": "needs_login"
+      },
+      "proof": "457254dbd233d6aaa3518c238cbde4e6783a3e84afec5ee988fdf8a9b4862971"
+    }
+  ],
+  "headerName": "x-opencodex-link-acp-quota",
+  "maxBytes": 4096,
+  "proofHeaderName": "x-opencodex-link-acp-quota-proof",
+  "schema": "ocx.child.acp_quota/1"
+}

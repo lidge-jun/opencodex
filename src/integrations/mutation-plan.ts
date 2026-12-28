@@ -47,6 +47,7 @@ import { InvalidSelectorError, UnrepresentableSelectorError } from "./merge";
 import { createIntegrationStateStore, type IntegrationStateStore } from "./store";
 import type { OcxConfig } from "../types";
 import { matchesOperationResult, type JournalEntry } from "./journal";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 /**
  * Why a mutation refused. Declared here rather than in the writer so the planner can report a
@@ -380,6 +381,7 @@ function foreignEditOf(input: PlanInput): IntegrationPlanForeignEdit {
  * named a different reason than the mutation would name is worse than no plan.
  */
 function applyOutcome(input: PlanInput): PlanOutcome {
+  if (clientWriteRefusal() !== null) return deny("write_failed");
   if (input.installKind !== "dir") return deny("not_installed");
   if (input.admissionBlocked) return deny("non_loopback");
   if (input.clientId === "droid" && input.contribution?.fragments.length === 0) return deny("unsafe");
@@ -632,8 +634,8 @@ export function observeRestore(
     return { failed: observationFailure("unsafe", "unsafe", error.message) } as const;
   }
   // Coordinated restore refuses this before it looks at the row at all: an undo will not create
-  // the client's home, so a writer-lock client without one has nothing to restore into.
-  if (INTEGRATION_CLIENTS[clientId].writerLock && io.statKind(resolved.detectDir) !== "dir") {
+  // the home of a client that requires one, so without it there is nothing to restore into.
+  if (INTEGRATION_CLIENTS[clientId].restoreRequiresHome && io.statKind(resolved.detectDir) !== "dir") {
     return {
       failed: observationFailure("unsafe", "unsafe", "the client home is missing; restore will not create it"),
     } as const;

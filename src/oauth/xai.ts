@@ -167,7 +167,11 @@ export interface XaiTokenRetryDeps { sleep?:(ms:number)=>Promise<void>; random?:
  * Fetch redirect policy. Inherited callers keep the runtime default (follow); the device poll sets
  * `error` because its body carries the RFC 8628 `device_code`, a bearer-equivalent secret that must
  * not be re-POSTed to a redirect target. A 307/308 preserves the method and body.
- */ redirect?:RequestRedirect }
+ */ redirect?:RequestRedirect; /**
+ * Default true. A refresh sets `false`: after a dropped connection, an unreadable response or an
+ * HTTP 5xx the server may already have rotated the refresh token, and sending the old one again can
+ * revoke the whole grant. HTTP 429 is an explicit refusal and is still retried.
+ */ retryAmbiguous?:boolean }
 const IMF_FIXDATE_RE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/i;
 const RFC850_DATE_RE = /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/i;
 const ASCTIME_DATE_RE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ( \d|\d{2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/i;
@@ -296,7 +300,7 @@ export async function postXaiToken(
   body: Record<string, string>,
   signal?: AbortSignal, deps:XaiTokenRetryDeps={},
 ): Promise<XaiTokenPayload> {
- const sleep=deps.sleep??((ms:number)=>sleepWithAbort(ms,signal)),random=deps.random??Math.random,max=deps.maxAttempts??3,redirect=deps.redirect;let last:unknown;
+ const sleep=deps.sleep??((ms:number)=>sleepWithAbort(ms,signal)),random=deps.random??Math.random,max=deps.maxAttempts??3,redirect=deps.redirect,retryAmbiguous=deps.retryAmbiguous??true;let last:unknown;
  for(let attempt=1;attempt<=max;attempt++){let response:Response;try{response=await fetch(tokenEndpoint, {
     method: "POST",
     headers: {
@@ -314,10 +318,18 @@ export async function postXaiToken(
   // the caller asked for `error` precisely so the request never leaves the approved endpoint.
   if(redirect==="error"&&isRedirectRefusal(error))throw new XaiRedirectRefusedError();
   last=error;
-  if(attempt===max)throw new XaiTokenRequestError(undefined,undefined,"xAI token request failed: network error",{cause:error});
+  if(attempt===max||!retryAmbiguous)throw new XaiTokenRequestError(undefined,undefined,"xAI token request failed: network error",{cause:error});
   await sleepAbortable(jitterDelay(attempt,random),sleep,signal);
   continue;
-  }if(response.ok)return await response.json() as XaiTokenPayload;const error=await readTokenError(response);last=error;if(!(response.status===429||response.status>=500)||attempt===max)throw error;if(signal?.aborted)throw error;const delay=retryDelay(attempt,response.headers.get("retry-after"),random);if(delay===undefined)throw error;await sleepAbortable(delay,sleep,signal);}throw last;
+  }if(response.ok){
+  if(retryAmbiguous)return await response.json() as XaiTokenPayload;
+  try{return await response.json() as XaiTokenPayload;}catch(error){
+   const name=(error as {name?:string}|undefined)?.name;
+   if(signal?.aborted||name==="AbortError"||name==="TimeoutError")throw error;
+   // No `cause`: a JSON parse error can quote the token response.
+   throw new XaiTokenRequestError(undefined,undefined,"xAI token request failed: unreadable response");
+  }
+  }const error=await readTokenError(response);last=error;if(!(response.status===429||(retryAmbiguous&&response.status>=500))||attempt===max)throw error;if(signal?.aborted)throw error;const delay=retryDelay(attempt,response.headers.get("retry-after"),random);if(delay===undefined)throw error;await sleepAbortable(delay,sleep,signal);}throw last;
 }
 
 function credentialsFromTokenPayload(payload: XaiTokenPayload, refreshFallback = ""): OAuthCredentials {
@@ -613,6 +625,7 @@ export async function refreshXaiToken(refreshToken: string, signal?: AbortSignal
       refresh_token: refreshToken,
     },
     signal,
+    { retryAmbiguous: false },
   );
   return credentialsFromTokenPayload(tokenPayload, refreshToken);
 }

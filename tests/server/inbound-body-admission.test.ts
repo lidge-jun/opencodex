@@ -812,7 +812,7 @@ describe("raised inbound body admission at the real HTTP boundary", () => {
         maxConcurrentInboundBodyBytes: capacity });
       const server = startServer(0);
       try {
-        const expected = capacity || RAISED_BODY_LIMIT;
+        const expected = capacity || 2 * RAISED_BODY_LIMIT;
         assert.equal(inboundBodyBudget.capacity(), expected);
         saveConfig({ ...getDefaultConfig(), providers: {}, maxInboundBodyBytes: RAISED_BODY_LIMIT,
           maxConcurrentInboundBodyBytes: capacity === 4 * RAISED_BODY_LIMIT ? RAISED_BODY_LIMIT : 4 * RAISED_BODY_LIMIT });

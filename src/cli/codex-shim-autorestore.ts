@@ -48,6 +48,7 @@ export function runCodexShimAutoRestore(deps: CodexShimAutoRestoreCliDeps = DEFA
   try {
     const result = deps.restore({
       enabled: () => codexShimAutoRestoreEnabled(deps.readConfig().config, deps.env),
+      env: deps.env,
     });
     if (result.status === "restored") {
       deps.warn(`⚠️  ${result.message} (automatic repair after Codex update)`);
@@ -71,6 +72,7 @@ export async function runCodexShimAutoRestoreAsync(): Promise<void> {
   try {
     const result = await autoRestoreCodexShimAsync({
       enabled: () => codexShimAutoRestoreEnabled(DEFAULT_DEPS.readConfig().config, DEFAULT_DEPS.env),
+      env: DEFAULT_DEPS.env,
     });
     if (result.status === "restored") DEFAULT_DEPS.warn(`⚠️  ${result.message} (automatic repair after Codex update)`);
     else if (warnsBeforeCommand(result, DEFAULT_DEPS.diagnose)) DEFAULT_DEPS.warn(`⚠️  ${result.message}`);

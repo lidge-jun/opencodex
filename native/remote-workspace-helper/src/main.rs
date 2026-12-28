@@ -7,9 +7,9 @@ use std::io::{self, Read, Write};
 
 use protocol::{HelperRequest, HelperResponse, MAX_REQUEST_BYTES, PROTOCOL_VERSION};
 
-fn main() {
+fn main() -> std::process::ExitCode {
     if std::env::args().nth(1).as_deref() == Some("__probe-child") {
-        std::process::exit(sandbox::run_probe_child());
+        return sandbox::run_probe_child().into();
     }
 
     let response = match read_request().and_then(handle_request) {
@@ -18,8 +18,9 @@ fn main() {
     };
     let mut stdout = io::stdout().lock();
     if serde_json::to_writer(&mut stdout, &response).is_err() || stdout.write_all(b"\n").is_err() {
-        std::process::exit(2);
+        return 2.into();
     }
+    std::process::ExitCode::SUCCESS
 }
 
 fn read_request() -> Result<HelperRequest, String> {

@@ -484,7 +484,7 @@ export interface ChatResponsesProjectionOptions {
 
 export function chatCompletionsToResponsesBody(raw: unknown, options: ChatResponsesProjectionOptions = {}): Rec {
   assertChatCompletionsRoutingBody(raw);
-  const unsupportedMedia = untranslatedChatInputMedia(raw, options.allowInlineAudio);
+  const unsupportedMedia = untranslatedChatInputMedia(raw, { allowUserAudio: options.allowInlineAudio });
   const videoRefusal = chatVideoRefusal(unsupportedMedia, raw);
   if (videoRefusal) throw videoRefusal;
   if (unsupportedMedia) {

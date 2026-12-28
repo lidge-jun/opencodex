@@ -1,9 +1,9 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CARRIED_OBSERVATION_FIELDS, CHILD_OBSERVATIONS_SCHEMA, emptyChildObservations, parseChildObservations, patchChildObservation,
-  readChildObservations, updateChildObservations, withoutCarriedFields, type ChildObservation } from "../../src/link/child-observations";
+import { CARRIED_OBSERVATION_FIELDS, CHILD_OBSERVATIONS_SCHEMA, damagedChildObservations, emptyChildObservations, parseChildObservations, patchChildObservation,
+  readChildObservations, readChildObservationsStrict, updateChildObservations, withoutCarriedFields, type ChildObservation } from "../../src/link/child-observations";
 import { childObservationsPath, linkStorePath } from "../../src/link/paths";
 import { protectedHomeForTests } from "../../src/lib/test-home-guard";
 
@@ -130,11 +130,33 @@ describe("writer", () => {
     expect(readChildObservations(path).children).toEqual({});
   });
 
-  test("maxEntries bounds the file", () => {
-    const dir = configDir(); writeLinks(dir, [A, B]);
-    const path = childObservationsPath(dir);
-    const written = updateChildObservations(state => { state.children[A] = observation(); state.children[B] = observation(); }, { path, storePath: linkStorePath(dir), maxEntries: 1 });
-    expect(Object.keys(written.children)).toHaveLength(1);
+  test("every linked Child keeps its entry, and a write past the size limit is refused", () => {
+    const dir = configDir(), path = childObservationsPath(dir), deps = { path, storePath: linkStorePath(dir) };
+    const ids = Array.from({ length: 2000 }, (_, n) => "lnk_" + n.toString(16).padStart(16, "0"));
+    writeLinks(dir, ids);
+    // The first one is the oldest entry of more than 256.
+    updateChildObservations(state => { ids.slice(0, 300).forEach((id, n) => { state.children[id] = { ...observation(), observedAt: new Date(n).toISOString() }; }); }, deps);
+    updateChildObservations(state => { state.children[ids[300]!] = observation(); }, deps);
+    const kept = readChildObservationsStrict(path);
+    expect(Object.keys(kept.children)).toHaveLength(301);
+    expect(kept.children[ids[0]!]!.installedVersion).toBe(observation().installedVersion);
+    const before = readFileSync(path, "utf8");
+    expect(() => updateChildObservations(state => { for (const id of ids) state.children[id] = observation(); }, deps)).toThrow(RangeError);
+    expect(readFileSync(path, "utf8")).toBe(before);
+    // Damaged and too large to write again: it stays where it is.
+    writeFileSync(path, "{");
+    expect(() => updateChildObservations(state => { for (const id of ids) state.children[id] = observation(); }, deps)).toThrow(RangeError);
+    expect([readFileSync(path, "utf8"), damagedChildObservations(path)]).toEqual(["{", []]);
+  });
+
+  test("files set aside in the same millisecond are all kept", () => {
+    const dir = configDir(), path = childObservationsPath(dir), deps = { path, storePath: linkStorePath(dir) };
+    const clock = spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    try {
+      mkdirSync(join(dir, "link"), { recursive: true });
+      for (const damaged of ["first", "second", "third"]) { writeFileSync(path, damaged); updateChildObservations(() => {}, deps); }
+    } finally { clock.mockRestore(); }
+    expect(damagedChildObservations(path).map(file => readFileSync(file, "utf8")).sort()).toEqual(["first", "second", "third"]);
   });
 
   test.skipIf(process.platform === "win32")("permissions: dir 0700, file 0600", () => {

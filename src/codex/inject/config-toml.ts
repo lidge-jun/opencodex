@@ -5,6 +5,7 @@ import { resolveEffectiveProjectModelProvider } from "../project-config-warnings
 import {
   OCX_ROUTING_MARKER_LINE,
   REALTIME_WS_BASE_URL_KEY,
+  isAdvisorTableLeader,
   isOcxRoutingMarkerLine,
   isRootOpenaiBaseUrlLine,
   isRootRealtimeWsBaseUrlLine,
@@ -20,6 +21,7 @@ import {
   tomlString,
 } from "../paths";
 import { normalizeStructuralWhitespace, rootAssignmentKey, rootSourceLines, sourceAssignment, sourceAssignmentSpan, sourceText, type SourceLine } from "../toml-source-lines";
+import { matchesDesktopAuth } from "./provider-table";
 import { readBoundedCodexConfig } from "./bounded-config-reader";
 import {
   type CodexRoutingTarget,
@@ -30,7 +32,10 @@ import {
 } from "./routing-target";
 
 export function externalCodexModelProvider(content: string): string | null {
-  const provider = resolveEffectiveProjectModelProvider(content).provider;
+  return externalProvider(content, resolveEffectiveProjectModelProvider(content).provider);
+}
+
+function externalProvider(content: string, provider: string | null): string | null {
   if (!provider || provider === "openai" || provider === "opencodex") return null;
   // A provider table counts as an external owner only when it carries a `base_url` — a
   // gateway names somebody else's endpoint. A base-url-less table is the Codex desktop
@@ -62,8 +67,19 @@ export function currentExternalCodexModelProvider(): string | null {
  * instead of "none".
  */
 export function observedExternalCodexModelProvider(): string | null {
+  return observeDesktopRouting().external;
+}
+
+/** Check the saved provider-table intent against the same bounded ownership snapshot.
+ * An old retained table alone does not mean Codex is using that provider. */
+export function observeDesktopRouting(expected?: "root" | "authless" | "compaction"): { external: string | null; pending: boolean } {
   const content = readBoundedCodexConfig(CODEX_CONFIG_PATH);
-  return content === null ? null : externalCodexModelProvider(content);
+  const provider = content === null ? null : resolveEffectiveProjectModelProvider(content).provider;
+  const external = content === null ? null : externalProvider(content, provider);
+  if (external || !expected) return { external, pending: false };
+  if (expected === "root") return { external, pending: provider === "opencodex" };
+  if (!content || provider !== "opencodex") return { external, pending: true };
+  return { external, pending: !matchesDesktopAuth(content, expected === "authless") };
 }
 
 /**
@@ -254,7 +270,7 @@ function insertRootSourceLines(content: string, added: string[]): string {
   if (rootEnd === lines.length) {
     return content.replace(/(?:\r?\n)+$/, "") + eol + added.join(eol) + eol;
   }
-  let at = rootEnd;
+  let at = isAdvisorTableLeader(lines, rootEnd - 1) ? rootEnd - 1 : rootEnd;
   while (at > 0 && lines[at - 1]!.structural && lines[at - 1]!.text.trim() === "") at -= 1;
   lines.splice(at, 0, ...added.map(text => ({ text, eol, structural: true })));
   return bom + sourceText(lines);
@@ -564,7 +580,7 @@ export function updateRootModelCatalogPath(content: string, binding: string | nu
 export function removeProfileSection(content: string): string {
   const { bom, lines } = rootSourceLines(content);
   let inProfile = false;
-  const kept = lines.filter(line => {
+  const kept = lines.filter((line, index) => {
     if (line.structural && /^\s*\[/.test(line.text)) {
       try {
         const parsed = Bun.TOML.parse(line.text) as Record<string, unknown>;
@@ -572,7 +588,7 @@ export function removeProfileSection(content: string): string {
           && Object.hasOwn(parsed.profiles, "opencodex");
       } catch { inProfile = false; }
     }
-    return !inProfile;
+    return !inProfile || isAdvisorTableLeader(lines, index);
   });
   return normalizeStructuralWhitespace(bom + sourceText(kept));
 }
@@ -621,7 +637,7 @@ export function ensureFastModeFeature(content: string, fastMode?: boolean): stri
     }
   }
 
-  let insertAt = featuresEnd;
+  let insertAt = isAdvisorTableLeader(lines, featuresEnd - 1) ? featuresEnd - 1 : featuresEnd;
   while (insertAt > featuresStart + 1 && lines[insertAt - 1].structural && lines[insertAt - 1].text.trim() === "") insertAt--;
   if (insertAt > 0 && !lines[insertAt - 1].eol) lines[insertAt - 1].eol = eol;
   lines.splice(insertAt, 0, { text: `fast_mode = ${fastMode ? "true" : "false"}`, eol, structural: true });

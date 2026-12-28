@@ -1,4 +1,11 @@
+import { comboPolicyCopy, type ComboPolicyKey } from "./combo-policy-copy";
+import { addProvider5TabCopy, type AddProvider5TabKey } from "./add-provider-5tab-copy";
 import { gettingStartedCopy, type GettingStartedKey } from "./getting-started-copy";
+import { openAiBalanceCopy, type OpenAiBalanceKey } from "./openai-balance-copy";
+import { quotaDisplayCopy, type QuotaDisplayKey } from "./quota-display-copy";
+import { resetSessionCopy, type ResetSessionKey } from "./reset-session-copy";
+import { uiShellFixesCopy, type UiShellFixesKey } from "./ui-shell-fixes-copy";
+import { modelsTopbarCopy, type ModelsTopbarKey } from "./models-topbar-copy";
 
 /*
  * Copy for the v2 shell: the three-tier sidebar, Home, the Set up hub and the Advanced hub.
@@ -109,11 +116,11 @@ const rows = {
 
 export type ShellV2Key = `shellV2.${keyof typeof rows}`;
 
-export function shellV2Copy(locale: Locale): Record<ShellV2Key | GettingStartedKey, string> {
+export function shellV2Copy(locale: Locale): Record<ShellV2Key | ComboPolicyKey | GettingStartedKey | UiShellFixesKey | AddProvider5TabKey | ModelsTopbarKey | QuotaDisplayKey | ResetSessionKey | OpenAiBalanceKey, string> {
   const index = locales.indexOf(locale);
   const own = Object.fromEntries(
     Object.entries(rows).map(([key, row]) => [`shellV2.${key}`, row[index]!]),
   ) as Record<ShellV2Key, string>;
-  // Home's hide and restore copy rides along, so the eleven catalogs stay untouched.
-  return { ...own, ...gettingStartedCopy(locale) };
+  // Home's hide/restore, UI shell fixes, AddProviderModal 5-tab, Models/topbar, quota display, reset sign-in and OpenAI balance copy ride along, so the 12 catalogs stay untouched.
+  return { ...own, ...comboPolicyCopy(locale), ...gettingStartedCopy(locale), ...uiShellFixesCopy(locale), ...addProvider5TabCopy(locale), ...modelsTopbarCopy(locale), ...quotaDisplayCopy(locale), ...resetSessionCopy(locale), ...openAiBalanceCopy(locale) };
 }

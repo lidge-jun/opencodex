@@ -55,6 +55,10 @@ settings, not a remote browser's computer. Start a new Claude process to use the
 the operation does not stop or restart existing sessions. It does not configure routing or
 authentication, so the direct caller must already be connected to OpenCodex.
 
+In a terminal, `ocx claude config set --tier-model <tier>=<model> --yes` saves a default and
+`ocx claude config tier-defaults` shows the same preview. Add `--yes` to apply it
+([reference](/reference/cli/agents/#set-the-claude-code-tier-defaults)).
+
 Selected routing aliases are paired with `ANTHROPIC_DEFAULT_*_MODEL_NAME` labels, using the
 same readable names as the model picker. Preview includes both IDs and label changes; the
 alias remains the submitted model ID. An existing label is managed only if it exactly matches
@@ -596,7 +600,7 @@ When you turn the dashboard switch on, OpenCodex first lists the keys it would a
 
 The switch only ever writes the default Claude home (`CLAUDE_CONFIG_DIR`, else `~/.claude`). If you keep other Claude homes, list them under `claudeCode.extraConfigDirs` (for example `ocx config set claudeCode.extraConfigDirs '["~/.claude-work"]' --json`) and the Claude Code page and **Connect → Client connections** show where each one routes. OpenCodex only reads those homes and never searches the disk for others.
 
-**Client connections** on the Connect overview shows, for Codex, Claude Code (per home) and Claude Desktop, where the client is wanted to go, where its files point now, who owns them, why the two differ, and which keys switching it back would change.
+**Client connections** on the Connect overview shows, for Codex, Claude Code (per home) and Claude Desktop, where the client is wanted to go, where its files point now, who owns them, why the two differ, and which keys switching it back would change. `ocx connections` prints the same view in a terminal, except on a [Remote Link Child](/guides/remote-link/), where it is refused.
 
 #### Model picker in the CLI
 
@@ -1347,6 +1351,16 @@ on the schema to reject a malformed argument.
 413 `request_too_large`, 429 `rate_limit_error`, 504 `timeout_error`, 529 `overloaded_error`,
 other 5xx `api_error`. `Retry-After` is sent as whole seconds (an HTTP date becomes the remaining seconds, carrying a month-end `23:59:60` leap second into the following UTC day), capped at eight days.
 
+### Turns that only produce hidden reasoning
+
+Some Responses models return hidden reasoning as an empty signed `thinking` block. OpenCodex delivers
+these blocks and sends them back on the next request so the model keeps its reasoning. If a provider
+streams more than 256 of them in a row, counting `redacted_thinking` blocks too, with no visible text
+or tool call, OpenCodex stops the turn with the
+error code `empty_reasoning_loop_detected`. Claude Code would otherwise show no progress while its
+history kept growing. The error is marked as not retryable. Send a new message to continue, or choose
+another model with `/model` if it happens again.
+
 ## Prompt caching and token usage
 
 **Anthropic-routed requests:** the adapter manages cache breakpoints for tools, system content,
@@ -1451,8 +1465,10 @@ in your shell. `ocx claude` deliberately does NOT set `ANTHROPIC_API_KEY`; if yo
 unset it. `ocx claude` injects `ANTHROPIC_BASE_URL`, discovery, auto-context, and configured model slots — but never `ANTHROPIC_API_KEY`.
 
 **Models not showing in /model picker** — Verify `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` is
-set (automatic with `ocx claude`). Run `ocx claude` to refresh the gateway model cache at
-`~/.claude/cache/gateway-models.json`. Check `claudeCode.enabled` is not `false`.
+set (automatic with `ocx claude`). If you intend to use the gateway, first turn on Messages on the API page
+(`apiSurfaces.messages.enabled`) and make sure Claude routing is enabled (`claudeCode.enabled` is not `false`).
+For model listing, an explicit Messages setting takes precedence. If unset, the legacy fallback enables listing unless `claudeCode.enabled` is `false`. `claudeCode.enabled` independently controls routing.
+Then run `ocx claude` to refresh the gateway model cache at `~/.claude/cache/gateway-models.json`.
 
 **Stale environment after port change** — If the proxy port changed, old shells may have a stale
 `ANTHROPIC_BASE_URL`. Open a new terminal, or re-run `ocx claude`.

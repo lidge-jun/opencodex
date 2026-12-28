@@ -19,11 +19,13 @@ use crate::daemon::{
     ensure_port_available_for_attach, pick_ephemeral_link_port, probe_local_healthz,
     start_or_rollover_daemon, stop_owned_daemon,
 };
+use crate::detach_receipt::{detach_receipt_path, write_detach_receipt};
 use crate::journal::{
     DetachError, offline_detach_deferred, prepare_attach_or_sync, remove_optional_file,
     validate_existing_journal_paths,
 };
 use crate::parity::LinkChildParityReport;
+use crate::persisted::UnknownFields;
 use crate::platform::{
     DirectoryIdentity, FileLock, LockAcquireError, PurgeExecutableOutcome, SecretBytes,
     constant_time_eq, directory_identity, ensure_private_dir, format_iso8601_utc,
@@ -57,7 +59,7 @@ struct StdinLinkCredential {
 }
 
 fn default_listen_port() -> u16 {
-    std::env::var("OCX_CHILD_LISTEN_PORT")
+    crate::config::var("OCX_CHILD_LISTEN_PORT")
         .ok()
         .and_then(|v| v.parse::<u16>().ok())
         .filter(|&p| p >= 1024)
@@ -651,8 +653,8 @@ impl AttachRollbackSnapshot {
         match read_child_state(&paths.state_file) {
             StateReadOutcome::Valid(state) => stop_owned_daemon(&state)?,
             StateReadOutcome::Absent => {}
-            StateReadOutcome::Invalid(_) => {
-                return Err("cannot recover rollback with invalid child state".to_owned());
+            StateReadOutcome::Invalid(e) => {
+                return Err(e.refusal("attach recovery", &paths.state_file));
             }
         }
         self.restore(guard)
@@ -881,7 +883,12 @@ fn attach_locked(guard: &mut CodexHomeGuard, request: AttachRequest) -> Result<(
     };
     let prior_state = match read_child_state(&paths.state_file) {
         StateReadOutcome::Valid(st) => Some(*st),
-        _ => None,
+        StateReadOutcome::Absent => None,
+        // Attaching would replace the only record of the current link.
+        StateReadOutcome::Invalid(e) => {
+            eprintln!("{}", e.refusal("attach", &paths.state_file));
+            return Err(refuse(1));
+        }
     };
     let existing_pid = prior_state
         .as_ref()
@@ -1089,9 +1096,14 @@ fn attach_locked(guard: &mut CodexHomeGuard, request: AttachRequest) -> Result<(
             applied_at: now_iso,
             applied_at_ms: now_ms,
             digest: digest.clone(),
-            document: settings_doc,
+            document: settings_doc.into(),
+            unknown: UnknownFields::default(),
         }),
+        unknown: UnknownFields::default(),
     };
+    if let Some(prev) = &prior_state {
+        state.keep_unknown_of(prev);
+    }
     crate::test_hooks::barrier("attach-before-state-write");
     if let Err(e) = crate::state::write_lifecycle_state(&paths, &state) {
         let restored = rollback.restore_and_report(guard);
@@ -1248,8 +1260,12 @@ fn cmd_serve(args: &[String]) -> u8 {
                 eprintln!("serve refused: ocx-child is detached (no active link)");
                 return 1;
             }
-            _ => {
-                eprintln!("serve refused: child state is invalid or pending teardown");
+            StateReadOutcome::Invalid(e) => {
+                eprintln!("{}", e.refusal("serve", &paths.state_file));
+                return 1;
+            }
+            StateReadOutcome::Valid(_) => {
+                eprintln!("serve refused: child state is pending teardown");
                 return 1;
             }
         };
@@ -1376,12 +1392,13 @@ pub(crate) fn restart_locked(
                 .to_owned()
                 .into());
         }
-        _ => {
-            return Err(
-                "restart refused: child state is invalid or pending teardown"
-                    .to_owned()
-                    .into(),
-            );
+        StateReadOutcome::Invalid(e) => {
+            return Err(e.refusal("restart", &paths.state_file).into());
+        }
+        StateReadOutcome::Valid(_) => {
+            return Err("restart refused: child state is pending teardown"
+                .to_owned()
+                .into());
         }
     };
     if !matches!(validate_existing_journal_paths(&paths), Ok(true)) {
@@ -1540,14 +1557,14 @@ fn cmd_sync(args: &[String]) -> u8 {
             eprintln!("ocx-child is not attached to a Remote Link Home.");
             return 1;
         }
-        StateReadOutcome::Invalid(_) => {
+        StateReadOutcome::Invalid(e) => {
+            eprintln!("{}", e.refusal("sync", &paths.state_file));
             if expect_link.is_some() {
                 return emit_expectation_mismatch("child_link_mismatch", "invalid_state");
             }
             if expect_hub_key.is_some() {
                 return emit_expectation_mismatch("hub_client_mismatch", "invalid_state");
             }
-            eprintln!("ocx-child state is invalid.");
             return 1;
         }
         StateReadOutcome::Valid(st) => *st,
@@ -1674,7 +1691,8 @@ fn cmd_sync(args: &[String]) -> u8 {
     let settings_doc = match fetch_home_settings_doc(state.tunnel_port, &creds) {
         Ok(doc) => doc,
         Err(e) if stale && e.retryable && state.applied_settings.is_some() => {
-            state.applied_settings.as_ref().unwrap().document.clone()
+            let applied = state.applied_settings.as_ref().unwrap();
+            applied.document.document.clone()
         }
         Err(e) => {
             eprintln!("Connected sync failed without local fallback: {e}");
@@ -1725,14 +1743,17 @@ fn cmd_sync(args: &[String]) -> u8 {
     };
     state.catalog_fingerprint = journal.latest_catalog_sha256;
     state.catalog_synced_at = now_iso.clone();
+    let previous = state.clone();
     state.applied_settings = Some(AppliedSettingsRecord {
         link_id: state.link_id.clone(),
         fetched_at: now_iso,
         applied_at: applied_at_iso,
         applied_at_ms,
         digest: new_digest.clone(),
-        document: settings_doc,
+        document: settings_doc.into(),
+        unknown: UnknownFields::default(),
     });
+    state.keep_unknown_of(&previous);
     if let Err(e) = write_child_state(&paths.state_file, &state) {
         eprintln!("Failed writing child state: {e}");
         return 1;
@@ -1908,6 +1929,11 @@ pub fn detach_with_exe(args: &[String], current_exe_override: Option<&Path>) -> 
         crate::test_hooks::barrier("expect-link-checked");
     }
     let paths = codex_guard.paths().clone();
+    // Before the phase changes: a refused detach must not keep a repaired Child from restarting.
+    if let StateReadOutcome::Invalid(e) = read_child_state(&paths.state_file) {
+        eprintln!("{}", e.refusal("detach", &paths.state_file));
+        return 1;
+    }
     let rollback = match AttachRollbackSnapshot::load(&paths) {
         Ok(snapshot) => snapshot,
         Err(e) => {
@@ -2118,35 +2144,6 @@ fn rollback_prior_link(paths: &ChildPaths) -> Result<Option<Option<String>>, Str
             .as_ref()
             .map(|prior| prior.link_id.clone()),
     ))
-}
-
-fn detach_receipt_path(opencodex_home: &Path, link_id: &str) -> PathBuf {
-    opencodex_home
-        .join("link-receipts")
-        .join(format!("{link_id}.json"))
-}
-
-/// Durable, link-bound proof that `detach --expect-link` restored this Child, kept in
-/// `$OPENCODEX_HOME/link-receipts/<link id>.json` after the child directory is gone, so a Home
-/// whose answer was lost after the purge can still read it. It records the restore only: whether
-/// the planted binary is gone is read from the binary itself. An attach of the same link removes
-/// it under the lifecycle lock before it changes anything. Holds no credential.
-fn write_detach_receipt(
-    opencodex_home: &Path,
-    link_id: &str,
-    outcome: crate::journal::DetachOutcome,
-) -> Result<(), String> {
-    let path = detach_receipt_path(opencodex_home, link_id);
-    if let Some(dir) = path.parent() {
-        ensure_private_dir(dir)?;
-    }
-    let body = serde_json::json!({
-        "schema": "ocx.child.detach-receipt/1",
-        "linkId": link_id,
-        "restored": true,
-        "outcome": format!("{outcome:?}"),
-    });
-    write_private_atomic(&path, format!("{body}\n").as_bytes())
 }
 
 /// Purge under the lifecycle lock; with `--expect-link`, the restore receipt is durable before
@@ -2479,7 +2476,7 @@ fn cmd_connect_status(args: &[String]) -> u8 {
         }),
         StateReadOutcome::Absent => serde_json::json!({ "state": "disconnected" }),
         StateReadOutcome::Invalid(reason) => {
-            serde_json::json!({ "state": "invalid", "reason": reason })
+            serde_json::json!({ "state": "invalid", "reason": reason.to_string() })
         }
     };
     if wants_json {

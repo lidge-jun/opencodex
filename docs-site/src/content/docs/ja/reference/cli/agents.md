@@ -7,9 +7,11 @@ description: マルチエージェント、コンボ、可観測性、アクセ�
 
 ## エージェントポリシー
 
-### `ocx agent <status|injection|effort|subagents|fallback|sidecar> ...`
+### `ocx agent <status|injection|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...`
 
-ヘッドレス マルチエージェントロスター、エフォート キャップ、プロンプト インジェクション、フォールバック、サイドカー設定を管理します。現在のポリシーには `status` を使用します。サーフェス モード、委任、エフォート、およびフォールバック動作がどのように組み合わされるかについては、[サブエージェントサーフェス](/guides/sub-agent-surface/) を参照してください。
+ヘッドレス マルチエージェントロスター、プロンプト インジェクション、フォールバック、サイドカー設定を管理します。現在のポリシーには `status` を使用します。サーフェス モード、委任、エフォート、およびフォールバック動作がどのように組み合わされるかについては、[サブエージェントサーフェス](/guides/sub-agent-surface/) を参照してください。
+
+エフォートの上限の確認や設定には `ocx effort` を使用します。
 
 ```bash
 ocx agent subagents set ark/model-a,openai/gpt-5.5
@@ -54,7 +56,7 @@ ocx v2 threads 16
 
 ## コンボルーティング
 
-### `ocx combo <list|show|set|remove> ...`・`ocx route combo ...`
+### `ocx combo <list|show|set|remove|test|discover|stats> ...`・`ocx route combo ...`
 
 コンボフェイルオーバーとラウンドロビン仮想モデルを管理します。 `ocx route combo` は階層別名です。 combo は現在サポートされているルーティング リソースです。ターゲットは`provider/model[:weight],provider/model[:weight]`を使用します。
 

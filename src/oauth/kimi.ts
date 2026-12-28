@@ -15,6 +15,8 @@ const DEFAULT_POLL_INTERVAL_MS = 5000;
 const DEFAULT_DEVICE_FLOW_TTL_MS = 15 * 60 * 1000;
 const OAUTH_EXPIRY_SKEW_MS = 5 * 60 * 1000;
 const KIMI_CLI_VERSION = "0.14.0";
+/** One token refresh, headers and body together. A stalled server must not hold the refresh lock. */
+const KIMI_REFRESH_TIMEOUT_MS = 30_000;
 
 interface DeviceAuthorizationResponse {
   user_code?: string;
@@ -223,11 +225,20 @@ export async function loginKimi(ctrl: OAuthController): Promise<OAuthCredentials
   return pollForToken(device.deviceCode, device.intervalMs, device.expiresInMs, ctrl.signal);
 }
 
-export async function refreshKimiToken(refreshToken: string): Promise<OAuthCredentials> {
+/**
+ * `signal` belongs to the shared refresh operation. Never pass a client request's signal here: the
+ * server may already have rotated the token when that client leaves, and aborting would lose it.
+ */
+export async function refreshKimiToken(
+  refreshToken: string,
+  options: { signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<OAuthCredentials> {
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? KIMI_REFRESH_TIMEOUT_MS);
   const response = await fetch(`${resolveOAuthHost()}/api/oauth/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", ...getKimiCommonHeaders() },
     body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken, client_id: CLIENT_ID }),
+    signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
   });
   if (!response.ok) {
     const payload = (await response.json().catch(() => undefined)) as TokenResponse | undefined;

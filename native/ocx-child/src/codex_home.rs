@@ -303,7 +303,7 @@ impl CodexHomeGuard {
                 record_path.display()
             ))
         };
-        reject_symlink(&record_path).map_err(&corrupt)?;
+        reject_symlink(&record_path).map_err(corrupt)?;
         let file = match fs::File::open(&record_path) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(OwnerStatus::Absent),

@@ -392,8 +392,18 @@ mod tests {
             resolve_loopback_bind_ip("[::1]").unwrap(),
             IpAddr::V6(Ipv6Addr::LOCALHOST)
         );
-        for bad in ["0.0.0.0", "::", "192.168.1.5", "10.0.0.1", "example.com", ""] {
-            assert!(resolve_loopback_bind_ip(bad).is_err(), "should reject {bad}");
+        for bad in [
+            "0.0.0.0",
+            "::",
+            "192.168.1.5",
+            "10.0.0.1",
+            "example.com",
+            "",
+        ] {
+            assert!(
+                resolve_loopback_bind_ip(bad).is_err(),
+                "should reject {bad}"
+            );
         }
     }
 
@@ -456,7 +466,9 @@ mod tests {
         assert!(!is_loopback_origin_header("null"));
 
         assert!(is_json_content_type(Some("application/json")));
-        assert!(is_json_content_type(Some("application/json; charset=utf-8")));
+        assert!(is_json_content_type(Some(
+            "application/json; charset=utf-8"
+        )));
         assert!(!is_json_content_type(Some("text/plain")));
         assert!(!is_json_content_type(None));
     }

@@ -83,7 +83,7 @@ for (const scenario of ["start", "ensure", "service", "supervised", "sibling", "
         recoverStartStateUnderOwnershipLease, decideStartWithLiveOwner, startupOwnershipRefusal,
         serviceStatePaths: () => ({}), serviceChildOwnershipDecisionForClassifiedChild: () => ({ kind: "proceed" }),
         isSupervisedServiceChild: () => scenario === "supervised", serviceStayOutExitCode: () => 0,
-        forgetUpdateTeardownHandover() {}, updateRestartChild: null,
+        forgetUpdateTeardownHandover() {}, startBackupConfirmation() {}, updateRestartChild: null,
         startupDataPlaneToken: () => null, isApiAuthRequired: () => false, loadConfig: () => ({}),
         parseStartCliOptions: () => ({ port: scenario === "sibling" ? 10101 : undefined }),
         honorSiblingMarker: () => null, consumeSiblingHandoff() {},

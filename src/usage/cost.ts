@@ -26,7 +26,9 @@ import { baseProviderLabel } from "../providers/label";
 import type { PersistedUsageAttempt, UsageStatus } from "./log";
 import { cacheObservationFromUsage } from "./cache-provenance";
 import { canonicalAntigravityUsageModel } from "../providers/antigravity-models";
-import { activeAccountPricingProviders, activeConfiguredProviders, activeCreditPrices, activePriceMultipliers, activeSubscriptionProviders, activeUserCostOverlays, userCostOverlayVersion } from "./user-cost-overlays";
+import { activeAccountPricingProviders, activeConfiguredProviders, activeCreditPrices, activePriceMultipliers, activeSubscriptionProviders, activeUserCostOverlays, activeUserPriceReferences, findUserPriceReference, userCostOverlayVersion } from "./user-cost-overlays";
+import { matchedPriceFromSnapshot, type PersistedPriceReferenceSnapshot } from "./price-reference-snapshot";
+import { redactSecretString } from "../lib/redact";
 import { priceCatalogMissRetryAt, resolveCatalogPrice } from "./price-catalog";
 import { providerCostTotal, validProviderCost } from "./provider-cost";
 import { providerPricing, resolveProviderPriceReference, type ProviderPriceReference } from "./provider-pricing";
@@ -54,9 +56,13 @@ export type ContextTierName = "long";
 export interface PriceResolutionOptions {
   /** False for unresolved slash selectors; exact provider/user rates still apply. */
   allowModelLevelFallback?: boolean;
+  /** False when pricing historical ledger rows so newly added `modelPriceReferences` never reprice old rows. */
+  allowUserPriceReferences?: boolean;
+  /** Ingestion-time snapshot for rows priced (or explicitly left unpriced) via `modelPriceReferences`. */
+  priceReferenceSnapshot?: PersistedPriceReferenceSnapshot;
 }
 
-type AttemptCostInput = Pick<PersistedUsageAttempt, "ordinal" | "provider" | "model" | "usage" | "usageStatus" | "tierOutcome" | "cacheProvenance" | "merged"> & PriceResolutionOptions;
+type AttemptCostInput = Pick<PersistedUsageAttempt, "ordinal" | "provider" | "model" | "usage" | "usageStatus" | "tierOutcome" | "cacheProvenance" | "merged" | "priceReferenceSnapshot"> & PriceResolutionOptions;
 
 /**
  * Service-tier provenance. `effectiveServiceTier()` collapses these with `??`,
@@ -243,6 +249,79 @@ function pricingNamespace(provider: string): string {
     : activeAccountPricingProviders().get(provider) ?? baseProviderLabel(provider);
 }
 
+const EMPTY_USER_PRICE_REFERENCES: ReadonlyMap<string, ReadonlyMap<string, ProviderPriceReference>> = new Map();
+
+function resolveExplicitUserPriceReference(
+  provider: string,
+  modelId: string,
+  reference: ProviderPriceReference,
+  overlays: readonly ExpectedPriceOverlay[],
+): MatchedPrice | null {
+  // Read only the referenced vendor's compiled rates: never chain references, never read the
+  // target's user overrides, and never fall back to model-level or online catalog matching.
+  const compiled = resolveMatchedPriceExact(
+    reference.provider,
+    reference.modelId,
+    overlays,
+    [],
+    { allowModelLevelFallback: false, allowUserPriceReferences: false },
+    EMPTY_USER_PRICE_REFERENCES,
+  );
+  if (!compiled) return null;
+  return {
+    ...compiled,
+    provider,
+    modelId,
+    reference,
+    sourceRef: `config:providers.${redactSecretString(provider)}.modelPriceReferences[${redactSecretString(modelId)}]->${redactSecretString(reference.provider)}/${redactSecretString(reference.modelId)}`,
+    status: "verified-derived",
+  };
+}
+
+/**
+ * Capture an ingestion-time snapshot whenever an explicit `modelPriceReferences` rule governs
+ * `(provider, modelId)` (and no higher-priority manual `modelCosts` override applies).
+ * Returns `undefined` for ordinary models without a configured reference.
+ */
+export function capturePriceReferenceSnapshot(
+  provider: string,
+  modelId: string,
+  overlays: readonly ExpectedPriceOverlay[] = EXPECTED_PRICE_OVERLAYS,
+  userOverlays: readonly ExpectedPriceOverlay[] = activeUserCostOverlays(),
+  userReferences: ReadonlyMap<string, ReadonlyMap<string, ProviderPriceReference>> = activeUserPriceReferences(),
+): PersistedPriceReferenceSnapshot | undefined {
+  const configuredName = provider;
+  const namespace = pricingNamespace(provider);
+  if (userOverlayMatch(configuredName, modelId, userOverlays)) return undefined;
+  let ref = findUserPriceReference(configuredName, modelId, userReferences);
+  let refOwner = configuredName;
+  if (!ref && namespace !== configuredName) {
+    if (userOverlayMatch(namespace, modelId, userOverlays)) return undefined;
+    ref = findUserPriceReference(namespace, modelId, userReferences);
+    refOwner = namespace;
+  }
+  if (!ref) return undefined;
+  const resolved = decoratePrice(
+    resolveExplicitUserPriceReference(refOwner, modelId, ref, overlays),
+    configuredName,
+    namespace,
+  );
+  if (!resolved || (resolved.source !== "jawcode" && resolved.source !== "expected")) {
+    return { kind: "unresolved", provider: ref.provider, modelId: ref.modelId };
+  }
+  return {
+    kind: "resolved",
+    provider: ref.provider,
+    modelId: ref.modelId,
+    cost4: resolved.cost4,
+    source: resolved.source,
+    ...(resolved.sourceRef ? { sourceRef: resolved.sourceRef } : {}),
+    ...(resolved.verifiedAt ? { verifiedAt: resolved.verifiedAt } : {}),
+    ...(resolved.multiplier !== undefined ? { multiplier: resolved.multiplier } : {}),
+    ...(resolved.apiEquivalent ? { apiEquivalent: true as const } : {}),
+  };
+}
+
 /** Match an operator override, a compiled rate, or an online catalog rate, in that order. */
 export function resolveMatchedPrice(
   provider: string,
@@ -250,7 +329,11 @@ export function resolveMatchedPrice(
   overlays: readonly ExpectedPriceOverlay[] = EXPECTED_PRICE_OVERLAYS,
   userOverlays: readonly ExpectedPriceOverlay[] = activeUserCostOverlays(),
   options: PriceResolutionOptions = {},
+  userReferences: ReadonlyMap<string, ReadonlyMap<string, ProviderPriceReference>> = activeUserPriceReferences(),
 ): MatchedPrice | null {
+  if (options.priceReferenceSnapshot) {
+    return matchedPriceFromSnapshot(provider, modelId, options.priceReferenceSnapshot);
+  }
   const configuredName = provider;
   const namespace = pricingNamespace(provider);
   if (namespace !== provider) {
@@ -258,6 +341,16 @@ export function resolveMatchedPrice(
     // Unchanged names use the memoized inner lookup's existing user-first order.
     const exactUserOverlay = userOverlayMatch(provider, modelId, userOverlays);
     if (exactUserOverlay) return exactUserOverlay;
+    if (options.allowUserPriceReferences !== false) {
+      const exactUserRef = findUserPriceReference(provider, modelId, userReferences);
+      if (exactUserRef) {
+        return decoratePrice(
+          resolveExplicitUserPriceReference(provider, modelId, exactUserRef, overlays),
+          configuredName,
+          provider,
+        );
+      }
+    }
     provider = namespace;
   }
   // Memoize by (provider, model): usage summaries iterate hundreds of thousands of
@@ -265,22 +358,26 @@ export function resolveMatchedPrice(
   // dominate /api/usage latency (WP6 audit). The compiled overlays are static;
   // user overlays get a NEW array identity + version bump on every config refresh,
   // so memoized rows never go stale.
-  if (overlays === EXPECTED_PRICE_OVERLAYS && userOverlays === activeUserCostOverlays()) {
+  if (
+    overlays === EXPECTED_PRICE_OVERLAYS
+    && userOverlays === activeUserCostOverlays()
+    && userReferences === activeUserPriceReferences()
+  ) {
     // userCostOverlayVersion() also covers the online catalog and provider pricing registrations.
     // The decorated price is memoized (stable identity for callers that compare it); the
     // configured name is part of the key because the multiplier and subscription label follow it,
     // not the collapsed namespace. The version covers both sets.
-    const cacheKey = `${userCostOverlayVersion()} ${options.allowModelLevelFallback !== false} ${configuredName} ${provider} ${modelId}`;
+    const cacheKey = `${userCostOverlayVersion()} ${options.allowModelLevelFallback !== false} ${options.allowUserPriceReferences !== false} ${configuredName} ${provider} ${modelId}`;
     const cached = priceMemo.get(cacheKey);
     // A memoized miss expires when the catalog can retry, including after source failures.
     if (cached && (cached.price || Date.now() < cached.retryAt)) return cached.price;
     if (!cached && priceMemo.size >= 512) priceMemo.clear();
-    const price = decoratePrice(resolveMatchedPriceInner(provider, modelId, overlays, userOverlays, options), configuredName, provider);
+    const price = decoratePrice(resolveMatchedPriceInner(provider, modelId, overlays, userOverlays, options, userReferences), configuredName, provider);
     const retryAt = price ? 0 : providerPricing(provider)?.skipOnlineCatalog ? Infinity : priceCatalogMissRetryAt(modelId);
     priceMemo.set(cacheKey, { price, retryAt });
     return price;
   }
-  return decoratePrice(resolveMatchedPriceInner(provider, modelId, overlays, userOverlays, options), configuredName, provider);
+  return decoratePrice(resolveMatchedPriceInner(provider, modelId, overlays, userOverlays, options, userReferences), configuredName, provider);
 }
 
 function scaleCost4(cost4: Cost4, k: number): Cost4 {
@@ -319,22 +416,24 @@ function resolveMatchedPriceInner(
   overlays: readonly ExpectedPriceOverlay[],
   userOverlays: readonly ExpectedPriceOverlay[],
   options: PriceResolutionOptions,
+  userReferences: ReadonlyMap<string, ReadonlyMap<string, ProviderPriceReference>>,
 ): MatchedPrice | null {
-  const direct = resolveMatchedPriceExact(provider, modelId, overlays, userOverlays, options);
+  const direct = resolveMatchedPriceExact(provider, modelId, overlays, userOverlays, options, userReferences);
   if (direct) return direct;
   // Antigravity historical/wire ids often lack an exact overlay; fall back to the
   // picker/call base model so collapsed usage rows still get a price.
   if (provider === "google-antigravity" || provider.startsWith("google-antigravity")) {
     const base = canonicalAntigravityUsageModel(modelId);
-    if (base !== modelId) return resolveMatchedPriceExact(provider, base, overlays, userOverlays, options);
+    if (base !== modelId) return resolveMatchedPriceExact(provider, base, overlays, userOverlays, options, userReferences);
   }
   return null;
 }
 
 /**
- * Exact provider/model price lookup: user-configured `modelCosts` first, then
- * an exact official correction, the jawcode provider bundle, the expected-price overlay, then the
- * model-level vendor fallback. All-zero catalog rows fall through; user zeros win.
+ * Exact provider/model price lookup: user-configured `modelCosts` first, then explicit
+ * `modelPriceReferences`, then an exact official correction, the jawcode provider bundle,
+ * the expected-price overlay, then the model-level vendor fallback. All-zero catalog rows
+ * fall through; user zeros win; invalid explicit references stay unpriced.
  */
 function resolveMatchedPriceExact(
   provider: string,
@@ -342,11 +441,20 @@ function resolveMatchedPriceExact(
   overlays: readonly ExpectedPriceOverlay[],
   userOverlays: readonly ExpectedPriceOverlay[],
   options: PriceResolutionOptions,
+  userReferences: ReadonlyMap<string, ReadonlyMap<string, ProviderPriceReference>>,
 ): MatchedPrice | null {
   // User-configured provider overlay wins over every compiled catalog: the
   // operator's explicit price is authoritative for the ~$ estimate.
   const userOverlay = userOverlayMatch(provider, modelId, userOverlays);
   if (userOverlay) return userOverlay;
+  // Explicit user-configured per-model price reference runs after manual modelCosts and
+  // before any catalog or model-level fallback. An invalid reference stays unpriced.
+  if (options.allowUserPriceReferences !== false) {
+    const userRef = findUserPriceReference(provider, modelId, userReferences);
+    if (userRef) {
+      return resolveExplicitUserPriceReference(provider, modelId, userRef, overlays);
+    }
+  }
   if (!cursorFastPriceSupported(provider, modelId)) return null;
   const verifiedOverride = overlays === EXPECTED_PRICE_OVERLAYS
     ? findVerifiedPriceOverride(pricingFamilyProvider(provider), modelId)
@@ -386,7 +494,7 @@ function resolveMatchedPriceExact(
     const reference = resolveProviderPriceReference(provider, modelId);
     if (reference) {
       // Read only the named vendor's compiled rates. Do not follow its hook or operator overrides.
-      const compiled = resolveMatchedPriceExact(reference.provider, reference.modelId, overlays, [], { allowModelLevelFallback: false });
+      const compiled = resolveMatchedPriceExact(reference.provider, reference.modelId, overlays, [], { allowModelLevelFallback: false, allowUserPriceReferences: false }, EMPTY_USER_PRICE_REFERENCES);
       if (compiled) return { ...compiled, provider, modelId, reference, status: "verified-derived" };
     }
     return providerPricing(provider)?.skipOnlineCatalog ? null : resolveOnlineCatalogPrice(provider, modelId);
@@ -844,7 +952,7 @@ function creditCost(provider: string, usage: OcxUsage, creditPrices: ReadonlyMap
   };
 }
 
-type CostInput = Pick<AttemptCostInput, "provider" | "model" | "usage" | "usageStatus" | "allowModelLevelFallback">;
+type CostInput = Pick<AttemptCostInput, "provider" | "model" | "usage" | "usageStatus" | "allowModelLevelFallback" | "allowUserPriceReferences" | "priceReferenceSnapshot">;
 
 function hasMeasuredUsage<T extends CostInput>(input: T): input is T & { usage: OcxUsage } {
   return isMeasuredStatus(input.usageStatus) && !!input.usage;
@@ -1112,6 +1220,8 @@ export function estimateRequestCost(
     usageStatus: UsageStatus;
     serviceTier?: ServiceTierInput;
     allowModelLevelFallback?: boolean;
+    allowUserPriceReferences?: boolean;
+    priceReferenceSnapshot?: PersistedPriceReferenceSnapshot;
   },
   overlays: readonly ExpectedPriceOverlay[] = EXPECTED_PRICE_OVERLAYS,
   userOverlays: readonly ExpectedPriceOverlay[] = activeUserCostOverlays(),

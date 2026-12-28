@@ -76,6 +76,19 @@ OpenClaw 有多个相关变量，作用各异。`OPENCLAW_CONFIG_PATH` 选择文
 
 opencodex 从自己的环境读取这些变量。如果网关使用配置文件或迁移后的主目录，请用相同变量启动 opencodex，否则它会正确地指向另一处安装。
 
+## Orca
+
+在 Windows x64 上通过 npm 或源码运行 OpenCodex 时，打开路由页的 **Orca** 标签或 Codex 旁的 **Orca** 卡片。完成当前工作并完全退出 Orca，选择代理设置，然后点击**启动 Orca**。设置在下次通过该按钮启动时生效，正在运行的会话保持不变。
+
+通过此按钮启动 Orca 时，OpenCodex 会用自带的 Bun 在 `<OPENCODEX_HOME>/orca-launcher/` 中构建专用程序。替换旧版本时请预留约 350 MB 可用空间。以独立可执行文件发布的 OpenCodex 仍与 Codex 共享路由。
+
+请在用量菜单中选择本地计算机。选择远程计算机时会显示该计算机的用量。
+
+- **开启**后，Orca 内置的 Codex 聊天经由 OpenCodex 连接。默认账户面板按容量加权显示 GPT 的五小时和每周汇总使用率。某一时段没有最新汇总数据时，保留该账户的读数。汇总值没有统一的重置时间。套餐、重置额度和限制仍属于原账户。
+- **关闭**后，即使 Codex 的路由已开启，Orca 也会直接连接 ChatGPT 并显示默认账户的使用率。
+
+此模式需要本地独立运行的控制面板、按用户默认安装的 Orca 和 npm 版 Codex，以及默认的 ChatGPT 提供商。以其他方式启动时仍使用 Orca 选择的 [Codex 主目录](/zh-cn/guides/codex-integration/)。**共享 Codex 设置**表示启动器不可用。此功能不会修改 Orca 文件、快捷方式或全局设置。远程主机、WSL 和自定义提供商不在支持范围内。可在用量和日志中查看已识别的 Orca 请求。
+
 ## 另外五个界面不是开关
 
 **API Keys** 管理 opencodex 自己的凭据，根本不是客户端。**Codex CLI** 由代理服务自身连接：启动 opencodex 时应用路由，停止时恢复原生路由，因此没有逐文件开关。**Claude** 保留自己的启用标志和 Desktop 的 Save/Apply 流程；**Grok Build** 保留先选择再应用的模型边界。这些语义早于此功能，且未发生变化。**Cursor** 完全不写入文件：标签页显示检测结果、网关值和最近收到的请求，其余操作在 Cursor Private Inference 中完成。
@@ -93,6 +106,23 @@ Disable 只移除 opencodex 记录为自己管理的条目。如果文件在写�
 锁定状态并非无解。有冲突的客户端会在概览卡片和自身页面的开关旁显示 **Replace**。它会将占据我们设置位置的内容替换为 opencodex 将写入的配置块，并事先询问：对话框会显示文件名、说明会丢失什么，并指向可用于撤销的快照。开关本身仍锁定，因为它无法知道你希望保留哪些编辑；只有你能决定。其他限制没有放宽：无法解析或无法可靠理解结构的文件仍会拒绝处理。
 
 Hermes 的会话标识升级是上述冲突规则的特例：已有受管配置仅新增 `session_affinity_header: session-id` 时，可通过 **Apply** 接纳；其他受管字段的修改仍会冲突。升级前，后台刷新会同时暂停该集成的模型列表更新。此设置适用于该 provider 的所有模型，需要支持该能力的 Hermes 版本，且不保证缓存命中率。详见[英文升级说明](/guides/integrations/#hermes-session-affinity)。
+
+<a id="interrupted-changes"></a>
+
+## 中断的变更
+
+如果 opencodex 在修改客户端配置时被强制终止，或机器断电，该变更的记录会保留在 opencodex 配置目录的 `integrations` 文件夹中。下一次 `ocx start`、对同一客户端的下一次变更，或 `ocx uninstall` 会据此完成或撤销该变更。你在此期间对文件所做的编辑会保留。
+
+如果无法处理该变更，`ocx uninstall` 会在删除 opencodex 配置目录之前停止，因为这份记录可能是客户端文件中某个配置块来自 opencodex 的唯一证据。此时服务和代理可能已经停止并移除。消息会给出客户端和原因，必要时还会给出记录文件。
+
+| 消息中的原因 | 处理方法 |
+| --- | --- |
+| 客户端目录不存在（**is missing**） | 重新连接磁盘或恢复该目录，然后再次运行 `ocx uninstall`。如果客户端已永久移除，请删除消息中指出的记录，再重新运行。如果该目录之后又出现，你需要自行删除其中的 opencodex 配置块。 |
+| 由更新的版本写入（**a newer opencodex version wrote it**） | 安装该版本或更高版本，并用它运行 `ocx uninstall`。不要删除记录：旧版本无法判断该变更做了什么。 |
+| 当前配置未指向该文件（**is not a file this configuration names**） | 重新设置变更时使用的变量，例如 `CLINE_DIR` 或 `OPENCODE_CONFIG`，或将目录设为可写，然后再次运行 `ocx uninstall`。 |
+| `integration_mutation_busy` | 另一个进程正在修改该客户端。等待其完成后再次运行 `ocx uninstall`。 |
+
+记录包含客户端配置的副本，可能含有凭据，请勿分享。损坏的记录会以 `.corrupt` 结尾的名称保留在原处，不会阻止任何操作。Cline 是例外，因为它的变更涉及两个文件：记录损坏，或中断后编辑过其中一个文件，都会使卸载停止。请先关闭 Cline，再按消息提示操作。
 
 ## 预览并确认变更
 

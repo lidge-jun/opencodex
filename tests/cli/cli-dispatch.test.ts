@@ -623,7 +623,7 @@ describe("a sibling start leaves shared client routing to the live owner", () =>
     expect(start).not.toContain("re-points this home's Codex config");
     expect(start).toContain("...siblingRuntimeField(),");
     expect(start).toContain("if (!siblingStart) await maybeShowUpdatePrompt();");
-    expect(start).toContain("if (!siblingStart) reportShellHookFailure(reconcileShellHook(systemEnv.injected));");
+    expect(start).toContain("if (!siblingStart) reportShellHookFailure(reconcileShellHook(systemEnv.injected, !systemEnvConfigured(config)));");
     expect(start).toContain("if (!siblingStart && !currentExternalCodexModelProvider() && !shouldInjectApiAuthHeader(config)");
     expect(start).toContain("startupLeftCodexNativeLine(localClientSkipReason(config), server.port ?? port)");
   });
@@ -1401,7 +1401,7 @@ describe("CLI usage recovery contracts", () => {
       const err = spyOn(console, "error").mockImplementation(() => {});
       try {
         expect(await dispatchCommand({ kind: "command", command: "integration", args }, { ...fakeDeps, args })).toBe(2);
-        expect(err.mock.calls.flat().join(" ")).toBe("Usage: ocx integration <claude|grok|client|native> <subcommand>\nSee: ocx help integration");
+        expect(err.mock.calls.flat().join(" ")).toBe("Usage: ocx integration <claude|grok|client|native|connections> <subcommand>\nSee: ocx help integration");
       } finally { err.mockRestore(); }
     },
   );

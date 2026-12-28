@@ -223,7 +223,9 @@ to work around this boundary. This also applies when operating a headless host.
 Use `ocx account reset-credits <id|main>` or `ocx account grok-reset-coupons [<id>]`
 for read-only inspection. To spend a credit or coupon, direct the user to the
 account's **Reset Credits** dialog or Grok ticket badge in the dashboard.
-A CLI `--consume --yes` confirmation is not a dashboard session.
+When the dialog asks to pair the browser first, the user runs the displayed
+`ocx gui pair` command in their own terminal and enters the code. Do not run it
+for them: the code gives its holder a session that can spend resets.
 
 If a future action spends the user's identity, credits, or reputation, gate it
 the same way rather than relying on a prompt an agent can answer, and document

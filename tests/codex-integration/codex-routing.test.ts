@@ -1794,17 +1794,17 @@ describe("codex routing", () => {
   });
 
   test("failover threshold API validates and mutates runtime config", async () => {
+    const { handleManagementAPI } = await import("../../src/server/management-api");
     const config = makeConfig();
-    const badReq = new Request("http://localhost/api/codex-auth/failover", {
-      method: "PUT",
-      body: JSON.stringify({ threshold: 21 }),
-    });
-    expect((await handleCodexAuthAPI(badReq, new URL(badReq.url), config))!.status).toBe(400);
-    const req = new Request("http://localhost/api/codex-auth/failover", {
-      method: "PUT",
-      body: JSON.stringify({ threshold: 4 }),
-    });
-    expect((await handleCodexAuthAPI(req, new URL(req.url), config))!.status).toBe(200);
+    const put = (upstreamFailoverThreshold: number) => {
+      const url = new URL("http://localhost/api/pool/settings");
+      return handleManagementAPI(new Request(url, {
+        method: "PUT", headers: { host: "localhost", "content-type": "application/json" },
+        body: JSON.stringify({ provider: "openai", upstreamFailoverThreshold }),
+      }), url, config, {}, "gui-session");
+    };
+    expect((await put(21))!.status).toBe(400);
+    expect((await put(4))!.status).toBe(200);
     expect(config.upstreamFailoverThreshold).toBe(4);
   });
 

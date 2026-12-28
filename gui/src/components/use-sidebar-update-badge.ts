@@ -17,10 +17,12 @@ async function readUpdateBadge(url: string, signal: AbortSignal): Promise<Update
   return await res.json() as UpdateBadge;
 }
 
-export function useSidebarUpdateBadge(apiBase: string): {
+export interface SidebarUpdateBadge {
   updateAvailable: boolean;
   latestVersion: string | null;
-} {
+}
+
+export function useSidebarUpdateBadge(apiBase: string): SidebarUpdateBadge {
   const badgeUrl = updateBadgeUrl(apiBase);
   const badgePoll = useKeyedClientResource(
     "sidebar-update-badge:" + badgeUrl,

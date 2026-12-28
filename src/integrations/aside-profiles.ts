@@ -160,8 +160,8 @@ export function mutateAsideProfiles(
     /**
      * Checked again immediately before the client document is written.
      *
-     * Aside takes no writer lock, and the preference write sits between the first check and the
-     * write it authorizes. Nothing stops the target file from being edited in that window, and the
+     * The preference write sits between the first check and the write it authorizes, outside the
+     * writer lock. Nothing stops the target file from being edited in that window, and the
      * writer's own comparison reads the file as it is now, so a confirmation about the earlier
      * file would otherwise still overwrite the later one.
      */

@@ -1,0 +1,13 @@
+{
+  "runtimes": [
+    {
+      "command": [
+        "/tmp/ocx-fixture-home-3aBmcX/bun",
+        "/tmp/ocx-fixture-home-3aBmcX/release/node_modules/@bitkyc08/opencodex/src/cli/index.ts"
+      ],
+      "version": "2.100.38",
+      "servedAt": "2026-12-27T15:39:13.318Z",
+      "readsCompressedUsage": true
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "v": 1,
+  "id": "pool.select.cooldown_ending_now_is_over",
+  "kernel": "pool.select_account",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/providers/account-pool/selector.ts#selectPoolAccount"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "target": {
+      "family": "gemini"
+    },
+    "strategy": "sticky_cache",
+    "stickyAccountId": "a",
+    "accounts": [
+      {
+        "id": "a",
+        "cooldownUntilMs": 1798329600000
+      },
+      {
+        "id": "b"
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "accountId": "a",
+      "reason": "sticky",
+      "skipped": []
+    }
+  }
+}

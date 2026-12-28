@@ -57,7 +57,7 @@ test.skipIf(process.platform !== "win32").each(["created", "tree"])("abrupt supe
                 "{\\"supervisor\\":" + Process.GetCurrentProcess().Id + ",\\"root\\":" + process.pid + "}");
             Thread.Sleep(Timeout.Infinite);`);
     });
-    pending = transactionalNpmUpdateAsync({ packageDir, pkgName: "@fixture/opencodex", tag: "latest",
+    pending = transactionalNpmUpdateAsync({ packageDir, stateHome: packageDir + "-home", pkgName: "@fixture/opencodex", tag: "latest",
       runNpm: (args: string[]) => {
         stage = args[args.indexOf("--prefix") + 1]!;
         return install({ file: Bun.which("node")!, args: [fixturePath("npm-timeout-tree.mjs"), "tree", stage, leafReceipt], options: {} }, { authorizeMutation: () => true });

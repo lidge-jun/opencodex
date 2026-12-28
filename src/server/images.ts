@@ -58,7 +58,13 @@ import {
   sniffImageExtension,
   type PinnedDownloadFn,
 } from "../images/artifacts";
-import { findXaiProvider, resolveXaiImageAuthToken } from "../images/plan";
+import {
+  findXaiProvider,
+  resolveStandaloneXaiImageBridgeTarget,
+  resolveXaiImageAuthToken,
+  STRICT_IMAGE_MODEL_HEADER,
+  STRICT_IMAGE_MODEL_RESPONSE_HEADER,
+} from "../images/plan";
 import { callXaiImages, XAI_DEFAULT_IMAGE_MODEL, XAI_MAX_EDIT_IMAGES } from "../images/xai-client";
 import type { AdmissionLease } from "../lib/admission";
 import { codexAccountSelectionForTurn } from "./lifecycle";
@@ -180,7 +186,15 @@ export function imageResponseUsageFromBytes(
   return observation && "usage" in observation ? observation.usage : undefined;
 }
 
-const CCA_IMAGE_MODEL = "gemini-3.1-flash-image";
+export const CCA_IMAGE_MODEL = "gemini-3.1-flash-image";
+
+function strictImageModelMismatchError(requested: string | undefined, effective: string): Response {
+  return formatErrorResponse(
+    400,
+    "invalid_request_error",
+    `Strict image model enforcement refused substitution: requested "${requested ?? ""}" but route uses "${effective}".`,
+  );
+}
 const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /** An edit source xAI can fetch: an https URL without credentials, or a canonical image data URL. */
@@ -361,10 +375,18 @@ async function tryCcaImageGeneration(
   signal: AbortSignal,
   endpoint: ImagesEndpoint,
   admission: DataPlaneAdmission | undefined,
+  strictModel: boolean,
 ): Promise<Response | undefined> {
   if (endpoint !== "generations") return undefined;
   const provider = config.providers?.["google-antigravity"];
   if (!provider || provider.disabled) return undefined;
+
+  if (strictModel) {
+    const requested = requestedImageSelector(body);
+    if (!requested || requested !== CCA_IMAGE_MODEL) {
+      return strictImageModelMismatchError(requested, CCA_IMAGE_MODEL);
+    }
+  }
 
   // The destination is decided here, not by the caller: this branch always
   // bills Antigravity for CCA_IMAGE_MODEL whatever the body named. That is the
@@ -595,7 +617,10 @@ async function tryCcaImageGeneration(
     // fetch above and never copied onto this Response.
     return new Response(JSON.stringify({ created: Math.floor(Date.now() / 1000), data: images }), {
       status: 200,
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...(strictModel ? { [STRICT_IMAGE_MODEL_RESPONSE_HEADER]: CCA_IMAGE_MODEL } : {}),
+      },
     });
   } finally {
     linkedSignal.cleanup();
@@ -614,8 +639,15 @@ async function handleXaiImageRelay(
   signal: AbortSignal | undefined,
   endpoint: ImagesEndpoint,
   admission: DataPlaneAdmission | undefined,
+  strictModel: boolean,
 ): Promise<Response> {
   const bridgeModel = config.images?.bridgeModel ?? XAI_DEFAULT_IMAGE_MODEL;
+  if (strictModel) {
+    const requested = requestedImageSelector(body);
+    if (!requested || requested !== bridgeModel) {
+      return strictImageModelMismatchError(requested, bridgeModel);
+    }
+  }
   // The bridge sends this request to the configured xAI provider and the bridge
   // model regardless of the selector in the body, so that is what the key is
   // checked against.
@@ -742,7 +774,10 @@ async function handleXaiImageRelay(
     }
     return new Response(JSON.stringify({ created: Math.floor(Date.now() / 1000), data }), {
       status: 200,
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...(strictModel ? { [STRICT_IMAGE_MODEL_RESPONSE_HEADER]: bridgeModel } : {}),
+      },
     });
   } catch (err) {
     if (signal?.aborted) {
@@ -777,10 +812,14 @@ export async function handleImages(
   turnAdmissionLease?: AdmissionLease,
   admission?: DataPlaneAdmission,
 ): Promise<Response> {
+  const rawStrictHeader = req.headers.get(STRICT_IMAGE_MODEL_HEADER);
+  if (rawStrictHeader !== null && rawStrictHeader.trim() !== "1") {
+    return formatErrorResponse(400, "invalid_request_error", `Invalid ${STRICT_IMAGE_MODEL_HEADER} header.`);
+  }
+  const strictModel = rawStrictHeader !== null;
   // The standalone bridge destination is selected by configuration before reading the body.
   // An explicit provider owns its route, including its own validation errors.
-  const xai = config.images?.provider === undefined && config.images?.bridgeEnabled === true
-    ? findXaiProvider(config) : undefined;
+  const xai = resolveStandaloneXaiImageBridgeTarget(config)?.provider;
   const configuredLimit = resolveInboundBodyLimitBytes(config.maxInboundBodyBytes);
   const fixedEditLimit = !!xai && endpoint === "edits" && configuredLimit >= XAI_EDIT_MAX_REQUEST_BYTES;
   const bodyLimit = fixedEditLimit ? XAI_EDIT_MAX_REQUEST_BYTES : configuredLimit;
@@ -792,8 +831,16 @@ export async function handleImages(
   }
   const model = (body as { model?: unknown } | null)?.model;
   if (typeof model === "string" && model) logCtx.model = model;
+  const relaySelector = requestedImageSelector(body);
+  if (strictModel && !relaySelector) {
+    return formatErrorResponse(
+      400,
+      "invalid_request_error",
+      "Strict image model enforcement requires an explicit model ID.",
+    );
+  }
 
-  if (xai) return handleXaiImageRelay(body, config, xai, logCtx, req.signal, endpoint, admission);
+  if (xai) return handleXaiImageRelay(body, config, xai, logCtx, req.signal, endpoint, admission, strictModel);
   const candidates = selectImagesProvider(config);
   if (candidates.error && (config.images?.provider !== undefined || !candidates.paused)) {
     return formatErrorResponse(candidates.paused ? 403 : 400, candidates.paused ? "permission_error" : "invalid_request_error", candidates.error);
@@ -818,7 +865,6 @@ export async function handleImages(
   // provider chosen in that branch and the model the caller named. A scoped key
   // is checked against each forward destination BEFORE any stored credential is
   // resolved, refreshed or leased, so a forbidden destination spends nothing.
-  const relaySelector = requestedImageSelector(body);
   let forwardScopeDenial: Response | undefined;
   const eligibleForwardCandidates = candidates.forwardCandidates.filter(candidate => {
     if (!callerBearerMayBeForwarded && candidate.accountMode === "direct") return false;
@@ -832,7 +878,7 @@ export async function handleImages(
   const canUseOpenAiForward = eligibleForwardCandidates.length > 0;
 
   if (!canUseOpenAiForward && !candidates.keyed) {
-    const ccaResponse = await tryCcaImageGeneration(body, config, logCtx, req.signal, endpoint, admission);
+    const ccaResponse = await tryCcaImageGeneration(body, config, logCtx, req.signal, endpoint, admission, strictModel);
     if (ccaResponse) return ccaResponse;
     if (forwardScopeDenial) return forwardScopeDenial;
     if (candidates.paused) {
@@ -922,7 +968,7 @@ export async function handleImages(
   } else if (forwardAuthError) {
     // Before surfacing the OpenAI auth failure, try CCA — the user may have a
     // valid Google Antigravity login even though their OpenAI pool is broken.
-    const ccaResponse = await tryCcaImageGeneration(body, config, logCtx, req.signal, endpoint, admission);
+    const ccaResponse = await tryCcaImageGeneration(body, config, logCtx, req.signal, endpoint, admission, strictModel);
     if (ccaResponse) return ccaResponse;
     // No CCA either: a configured OpenAI pool mode owns its authentication failure.
     // Do not hide a broken/expired pool behind separately billed API-key image generation.
@@ -960,7 +1006,7 @@ export async function handleImages(
     } catch (error) {
       if (error instanceof ProviderApiKeyPausedError) {
         if (config.images?.provider === undefined) {
-          const ccaResponse = await tryCcaImageGeneration(body, config, logCtx, req.signal, endpoint, admission);
+          const ccaResponse = await tryCcaImageGeneration(body, config, logCtx, req.signal, endpoint, admission, strictModel);
           if (ccaResponse) return ccaResponse;
         }
         return formatErrorResponse(403, "permission_error", error.message);
@@ -999,7 +1045,7 @@ export async function handleImages(
     url = `${provider.baseUrl.replace(/\/v1\/?$/, "")}/v1/images/${endpoint}`;
   } else {
     // No usable OpenAI credential — try CCA before giving up.
-    const ccaResponse = await tryCcaImageGeneration(body, config, logCtx, req.signal, endpoint, admission);
+    const ccaResponse = await tryCcaImageGeneration(body, config, logCtx, req.signal, endpoint, admission, strictModel);
     if (ccaResponse) return ccaResponse;
     if (candidates.paused) {
       return formatErrorResponse(403, "permission_error", candidates.error ?? new ProviderApiKeyPausedError().message);
@@ -1057,6 +1103,9 @@ export async function handleImages(
     if (contentType) relayHeaders["content-type"] = contentType;
     const imageRequestId = upstreamResponse.headers.get("x-codex-imagegen-request-id");
     if (imageRequestId && /^[A-Za-z0-9._~:+/=-]{1,256}$/.test(imageRequestId)) relayHeaders["x-codex-imagegen-request-id"] = imageRequestId;
+    if (strictModel && relaySelector && upstreamResponse.ok) {
+      relayHeaders[STRICT_IMAGE_MODEL_RESPONSE_HEADER] = relaySelector;
+    }
     // Usage is captured from the already bounded bytes only for complete successful JSON.
     // The response below still relays those bytes untouched; extraction is best-effort and
     // must never turn a successful generation into an error.

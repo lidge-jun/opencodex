@@ -50,6 +50,7 @@ import { linkChildAdminReadAllowed, relayLinkManagementRead } from "./link-manag
 import type { ClientRestartAdmission } from "./runtime-restart";
 import { clientRestartRollbackAction } from "./runtime-restart";
 import { isLinkConnectionGeneration } from "../link/relay-auth";
+import { featureDisabled } from "../features/kill-switches";
 
 const VERSION = packageVersion("0.0.0");
 /** Machine, Link, and stop paths are reserved for the local runtime. */
@@ -189,8 +190,9 @@ export function startMachineListener(
   const linkWebsocket = linkMode
     ? createLinkWebsocketRelay({
       tunnel: deps.linkTunnel, diagnostic: recordLinkDiagnostic,
-      // D4: read once at start, like the rest of this listener's config.
-      optOut: () => config.linkResponsesWebsocketOptOut === true,
+      // D4: the setting is read once at start, like the rest of this listener's config. The kill switch is read
+      // for every upgrade, so an open socket finishes and the next connection uses HTTP.
+      optOut: () => config.linkResponsesWebsocketOptOut === true || featureDisabled("link-ws"),
       ...deps.linkWebsocket,
     })
     : null;

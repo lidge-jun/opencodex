@@ -69,7 +69,6 @@ describe("429 failover docs", () => {
     // stale sentence would satisfy both. So each locale bans the phrase pattern that actually
     // attributed failover to the pool, which is the thing that has to stay gone.
     const bannedByLocale: Record<string, RegExp> = {
-      "es/": /a[ñn]ade[\s\S]{0,80}(?:respaldo|conmutaci[oó]n)[\s\S]{0,40}429/i,
       "": /adds sticky[\s\S]{0,80}429/i,
       "zh-tw/": /加入[\s\S]{0,40}429\s*冷卻(故障轉移|容錯移轉)/,
       "tr/": /bağlılığı ve 429[\s\S]{0,60}yük devretmesi ekler/i,

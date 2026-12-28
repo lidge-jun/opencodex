@@ -109,7 +109,7 @@ async fn healthz(port: u16, challenge: &str) -> (StatusCode, hyper::HeaderMap) {
         hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
             .await
             .unwrap();
-    tokio::spawn(conn);
+    common::spawn_fixture(conn);
     let req = hyper::Request::builder()
         .method(Method::GET)
         .uri("/healthz")

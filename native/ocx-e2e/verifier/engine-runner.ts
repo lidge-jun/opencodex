@@ -1,10 +1,14 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
-import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { assertSafePort, createIsolatedHomes, removeTemporaryFolder } from "../drive/guards";
+import { assertCleanTeardown, errorText, launchIsolated, stopAfter, TeardownError, type IsolatedProcess } from "../drive/launch";
+import { allocateLoopbackPort } from "../drive/loopback";
+import { assertEgressBlocked } from "../drive/network";
+import type { ProcessExit, TeardownReport } from "../drive/protocol";
 import { normalizeMediaType } from "./comparator";
 import { createSseSpecParser } from "./sse-spec-parser";
 import { collectDashboardProbe, R10_SECRET_SENTINELS } from "./wave2-dashboard";
@@ -21,22 +25,12 @@ import type {
   UsageTotalsSnapshot,
 } from "./types";
 
-const PROXY_ENV_KEYS = [
-  "HTTP_PROXY",
-  "HTTPS_PROXY",
-  "ALL_PROXY",
-  "NO_PROXY",
-  "http_proxy",
-  "https_proxy",
-  "all_proxy",
-  "no_proxy",
-] as const;
-
 export const REPO_ROOT = resolve(dirname(import.meta.path), "..", "..", "..");
 
 export interface UpstreamHandle {
   baseUrl: string;
-  stop: () => Promise<void>;
+  /** Rejects when a process ignored SIGTERM or ended early. undefined when the harness did not start the upstream. */
+  stop: () => Promise<TeardownReport | undefined>;
 }
 
 export interface EngineHandle {
@@ -47,13 +41,16 @@ export interface EngineHandle {
   homeDir: string;
   buildSha: string | null;
   buildDirty: boolean | null;
-  stop: () => Promise<void>;
+  /** Rejects when a process of the engine ignored SIGTERM, or when the engine ended before this call. */
+  stop: () => Promise<TeardownReport | undefined>;
 }
 
 export interface UpstreamLaunchOptions {
   upstreamUrl?: string;
   upstreamScript?: string;
   upstreamCmd?: string;
+  /** Start the fixture even though it could reach the public network. */
+  allowOpenEgress?: boolean;
 }
 
 export interface EngineLaunchOptions {
@@ -61,42 +58,19 @@ export interface EngineLaunchOptions {
   upstreamBaseUrl: string;
   rustBin?: string;
   startupTimeoutMs?: number;
+  /** How long the engine may take to end after SIGTERM. */
+  graceMs?: number;
+  /** The port to listen on. Without it the engine gets a free one. The user's own port is refused. */
+  port?: number;
+  /** Where the engine's temporary homes are created: the system's temporary folder or a folder inside it. */
+  homesParent?: string;
+  /** Start the engine even though it could reach the public network. */
+  allowOpenEgress?: boolean;
   /** "r10-dashboard" adds the secret-bearing provider p3 that R10 reads back through the dashboard. */
   configVariant?: EngineConfigVariant;
 }
 
 export type EngineConfigVariant = "r10-dashboard";
-
-export function allocateLoopbackPort(): Promise<number> {
-  return new Promise((resolvePort, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.on("error", reject);
-    srv.listen(0, "127.0.0.1", () => {
-      const addr = srv.address();
-      if (!addr || typeof addr === "string") {
-        srv.close(() => reject(new Error("failed to allocate loopback port")));
-        return;
-      }
-      const port = addr.port;
-      srv.close((err) => {
-        if (err) reject(err);
-        else resolvePort(port);
-      });
-    });
-  });
-}
-
-function cleanChildEnv(extra: Record<string, string>): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (v === undefined) continue;
-    if ((PROXY_ENV_KEYS as readonly string[]).includes(k)) continue;
-    if (k === "OPENCODEX_HOME" || k === "OPENCODEX_ADMIN_AUTH_TOKEN" || k === "CODEX_HOME") continue;
-    env[k] = v;
-  }
-  return { ...env, ...extra };
-}
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 
@@ -122,6 +96,7 @@ export function validateLoopbackUpstreamUrl(rawUrl: string): string {
       `Upstream fixture URL must target loopback (127.0.0.1, localhost, or [::1]), got ${JSON.stringify(rawUrl)}`,
     );
   }
+  assertSafePort(Number(parsed.port || 80));
   return rawUrl.replace(/\/+$/, "");
 }
 
@@ -228,24 +203,32 @@ export function httpRequestJson(
   });
 }
 
-async function waitForProcessExit(proc: ReturnType<typeof Bun.spawn>, graceMs = 3_000): Promise<void> {
+/**
+ * Ends the process tree and removes its files. When either fails, the error names every problem and still
+ * carries the report. `anyExit` is for a process whose early exit is already reported as a start failure.
+ */
+async function endIsolated(label: string, proc: IsolatedProcess, root: string, anyExit = false): Promise<TeardownReport> {
+  const problems: string[] = [];
+  let report: TeardownReport | null = null;
   try {
-    proc.kill("SIGTERM");
-  } catch {
-    return;
+    report = await proc.stop();
+    assertCleanTeardown(label, report, anyExit);
+  } catch (err) {
+    problems.push(errorText(err));
   }
-  const exited = await Promise.race([
-    proc.exited.then(() => true),
-    new Promise<boolean>((r) => setTimeout(() => r(false), graceMs)),
-  ]);
-  if (!exited) {
-    try {
-      proc.kill("SIGKILL");
-    } catch {
-      /* ignore */
-    }
-    await proc.exited.catch(() => undefined);
+  try {
+    removeTemporaryFolder(root);
+  } catch (err) {
+    problems.push(`${label} left a temporary folder that could not be removed: ${errorText(err)}`);
   }
+  if (report === null) throw new Error(problems.join("\n"));
+  if (problems.length > 0) throw new TeardownError(problems.join("\n"), report);
+  return report;
+}
+
+/** Stops a process that never became ready, without hiding why. */
+async function abandonIsolated(label: string, proc: IsolatedProcess, root: string, failure: unknown): Promise<void> {
+  await stopAfter(() => endIsolated(label, proc, root, true), failure);
 }
 
 async function assertNotListening(baseUrl: string, timeoutMs = 2_000): Promise<void> {
@@ -284,8 +267,12 @@ export async function startUpstream(options: UpstreamLaunchOptions): Promise<Ups
   }
 
   let argv: string[];
+  let cwd: string | undefined;
   if (options.upstreamCmd) {
-    argv = ["sh", "-lc", options.upstreamCmd];
+    // The command is written for the repository root, as on the run's own command line.
+    cwd = REPO_ROOT;
+    // Not a login shell: that would read profile files, which can export the user's secrets.
+    argv = ["sh", "-c", options.upstreamCmd];
   } else if (options.upstreamScript) {
     const scriptPath = resolve(REPO_ROOT, options.upstreamScript);
     if (!existsSync(scriptPath)) {
@@ -296,14 +283,20 @@ export async function startUpstream(options: UpstreamLaunchOptions): Promise<Ups
     throw new Error("One of --upstream-url, --upstream-script, or --upstream-cmd is required");
   }
 
-  const proc = Bun.spawn(argv, {
-    cwd: REPO_ROOT,
-    env: cleanChildEnv({}),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const { allowOpenEgress = false } = options;
+  if (!allowOpenEgress) await assertEgressBlocked();
+  const homes = createIsolatedHomes("ocx-e2e-upstream");
+  let proc: IsolatedProcess;
+  try {
+    proc = await launchIsolated({ argv, cwd, homes, listenPort: null, allowOpenEgress });
+  } catch (err) {
+    removeTemporaryFolder(homes.root);
+    throw err;
+  }
 
   const stderrChunks: string[] = [];
+  // The supervisor keeps the pipes open after the fixture ends. Stopping it then lets the reads below finish.
+  proc.exited.then(() => proc.stop()).catch(() => undefined);
   const stderrReader = proc.stderr.getReader();
   const stderrDecoder = new TextDecoder();
   (async () => {
@@ -375,15 +368,20 @@ export async function startUpstream(options: UpstreamLaunchOptions): Promise<Ups
       throw new Error(`Upstream health check failed: HTTP ${health.status}`);
     }
   } catch (err) {
-    await waitForProcessExit(proc);
+    await abandonIsolated("The upstream fixture", proc, homes.root, err);
     throw err;
   }
 
   return {
     baseUrl,
     stop: async () => {
-      await waitForProcessExit(proc);
-      await assertNotListening(baseUrl);
+      const report = await endIsolated("The upstream fixture", proc, homes.root);
+      try {
+        await assertNotListening(baseUrl);
+      } catch (err) {
+        throw new TeardownError(errorText(err), report);
+      }
+      return report;
     },
   };
 }
@@ -393,6 +391,7 @@ export function buildIsolatedConfig(
   upstreamBaseUrl: string,
   variant?: EngineConfigVariant,
 ): Record<string, unknown> {
+  assertSafePort(port);
   const config: Record<string, unknown> & { providers: Record<string, unknown> } = {
     hostname: "127.0.0.1",
     port,
@@ -460,6 +459,12 @@ export function buildIsolatedConfig(
   return config;
 }
 
+/**
+ * The TypeScript engine otherwise sets up the local Codex before it is ready. For that it takes locks in
+ * /tmp/opencodex-runtime-v1-<uid>, a fixed path that the user's own OpenCodex shares. The Rust engine has no such step.
+ */
+export const TS_CONFIG_ADDITIONS = { clientIntegrations: { codex: false } } as const;
+
 export function createEngineAdminToken(): string {
   return randomBytes(32).toString("hex");
 }
@@ -475,47 +480,41 @@ export function formatEngineStartupLogs(logs: StartupLogs, adminToken: string): 
 }
 
 export async function startEngine(options: EngineLaunchOptions): Promise<EngineHandle> {
-  const adminToken = createEngineAdminToken();
-  const port = await allocateLoopbackPort();
-  const baseUrl = `http://127.0.0.1:${port}`;
-  const rootDir = mkdtempSync(join(tmpdir(), `ocx-e2e-${options.kind}-`));
-  const ocxHome = join(rootDir, "ocx-home");
-  const fakeHome = join(rootDir, "home");
-  const codexHome = join(rootDir, "codex-home");
-  mkdirSync(ocxHome, { recursive: true, mode: 0o700 });
-  mkdirSync(fakeHome, { recursive: true, mode: 0o700 });
-  mkdirSync(codexHome, { recursive: true, mode: 0o700 });
-
-  const config = buildIsolatedConfig(port, options.upstreamBaseUrl, options.configVariant);
-  writeFileSync(join(ocxHome, "config.json"), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-
-  let argv: string[];
+  if (options.port !== undefined) assertSafePort(options.port);
+  let command: string[];
   if (options.kind === "ts") {
-    argv = [process.execPath, "run", "src/cli/index.ts", "start", "--port", String(port)];
+    command = [process.execPath, "run", join(REPO_ROOT, "src", "cli", "index.ts"), "start"];
   } else {
     if (!options.rustBin || !existsSync(options.rustBin)) {
-      rmSync(rootDir, { recursive: true, force: true });
       throw new Error(`BLOCKED: rust binary not found at ${options.rustBin ?? "<unset>"}`);
     }
-    argv = [options.rustBin, "--port", String(port)];
+    command = [resolve(options.rustBin)];
   }
-
-  const proc = Bun.spawn(argv, {
-    cwd: REPO_ROOT,
-    env: cleanChildEnv({
-      HOME: fakeHome,
-      OPENCODEX_HOME: ocxHome,
-      CODEX_HOME: codexHome,
-      OPENCODEX_ADMIN_AUTH_TOKEN: adminToken,
-      OCX_TELEMETRY: "0",
-      NO_COLOR: "1",
-      // Usage day windows follow the local zone in TS and UTC in Rust; pin both so a
-      // run's /api/usage windows do not depend on the host machine's zone.
-      TZ: "UTC",
-    }),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const label = `The ${options.kind} engine`;
+  const adminToken = createEngineAdminToken();
+  const { allowOpenEgress = false } = options;
+  if (!allowOpenEgress) await assertEgressBlocked();
+  const port = options.port ?? (await allocateLoopbackPort());
+  // Nothing is awaited between here and the start of the guard, which removes the folder if the harness is killed.
+  const homes = createIsolatedHomes(`ocx-e2e-${options.kind}`, options.homesParent);
+  let proc: IsolatedProcess;
+  try {
+    const config = buildIsolatedConfig(port, options.upstreamBaseUrl, options.configVariant);
+    if (options.kind === "ts") Object.assign(config, TS_CONFIG_ADDITIONS);
+    writeFileSync(join(homes.ocxHome, "config.json"), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+    proc = await launchIsolated({
+      argv: [...command, "--port", String(port)],
+      homes,
+      env: { OPENCODEX_ADMIN_AUTH_TOKEN: adminToken },
+      listenPort: port,
+      allowOpenEgress,
+      graceMs: options.graceMs,
+    });
+  } catch (err) {
+    removeTemporaryFolder(homes.root);
+    throw err;
+  }
+  const baseUrl = `http://127.0.0.1:${port}`;
 
   const logs: StartupLogs = { stdout: [], stderr: [] };
   const startupLogs = () => formatEngineStartupLogs(logs, adminToken);
@@ -539,23 +538,21 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
 
   const startupTimeoutMs = options.startupTimeoutMs ?? 45_000;
   const deadline = Date.now() + startupTimeoutMs;
-  let exitedEarly = false;
-  let exitCode: number | null = null;
-  void proc.exited.then((code) => {
-    exitedEarly = true;
-    exitCode = code;
-  });
+  const early: { exit: ProcessExit | null } = { exit: null };
+  // The promise rejects when the supervisor is lost. stop() reports that.
+  void proc.exited.then((exit) => { early.exit = exit; }, () => undefined);
 
   let healthOk = false;
   let readyOk = false;
   let buildSha: string | null = null;
   let buildDirty: boolean | null = null;
   while (Date.now() < deadline) {
-    if (exitedEarly) {
-      rmSync(rootDir, { recursive: true, force: true });
-      throw new Error(
-        `${options.kind} engine exited early (code=${exitCode}) before /readyz.\n${startupLogs()}`,
+    if (early.exit) {
+      const failure = new Error(
+        `${options.kind} engine exited early (code=${early.exit.code}, signal=${early.exit.signal}) before /readyz.\n${startupLogs()}`,
       );
+      await abandonIsolated(label, proc, homes.root, failure);
+      throw failure;
     }
     try {
       if (!healthOk) {
@@ -592,11 +589,11 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
   }
 
   if (!healthOk || !readyOk) {
-    await waitForProcessExit(proc);
-    rmSync(rootDir, { recursive: true, force: true });
-    throw new Error(
+    const failure = new Error(
       `${options.kind} engine did not become ready (healthOk=${healthOk}, readyOk=${readyOk}) within ${startupTimeoutMs}ms.\n${startupLogs()}`,
     );
+    await abandonIsolated(label, proc, homes.root, failure);
+    throw failure;
   }
 
   return {
@@ -604,13 +601,10 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
     port,
     baseUrl,
     adminToken,
-    homeDir: rootDir,
+    homeDir: homes.root,
     buildSha,
     buildDirty,
-    stop: async () => {
-      await waitForProcessExit(proc);
-      rmSync(rootDir, { recursive: true, force: true });
-    },
+    stop: () => endIsolated(label, proc, homes.root),
   };
 }
 
@@ -625,7 +619,7 @@ export async function resetUpstream(upstreamBaseUrl: string, scenario: ScenarioI
   }
 }
 
-export type UpstreamGate = "r01_completion" | "r07c_rst";
+export type UpstreamGate = "r01_completion" | "r07a_close" | "r07c_rst";
 
 export async function releaseUpstreamGate(upstreamBaseUrl: string, gate: UpstreamGate = "r01_completion"): Promise<void> {
   const res = await httpRequestJson(`${upstreamBaseUrl}/control/release`, {
@@ -700,7 +694,8 @@ export function sendResponsesRequest(opts: StreamingRequestOptions): Promise<Tur
         clearTimeout(deadlineTimer);
         deadlineTimer = null;
       }
-      const rawBodyText = Buffer.concat(rawChunks).toString("utf8");
+      const rawBody = Buffer.concat(rawChunks);
+      const rawBodyText = rawBody.toString("utf8");
       let jsonBody: Record<string, unknown> | null = null;
       if (!isSse && rawBodyText.trim().length > 0) {
         try {
@@ -721,6 +716,7 @@ export function sendResponsesRequest(opts: StreamingRequestOptions): Promise<Tur
         sse: isSse ? sseParser.finish() : null,
         jsonBody,
         rawBodyText,
+        rawBodyBase64: rawBody.toString("base64"),
         firstDeltaBeforeRelease: null,
         abortedByClient,
         clientAbortedAtMs,
@@ -1030,6 +1026,9 @@ async function pollUpstreamAborted(upstreamBaseUrl: string, timeoutMs = 3_000): 
   return latest;
 }
 
+/** The R07A text the client must hold before the upstream may close the socket. */
+export const R07A_CLOSE_SENTINEL = "before-reset";
+
 /** The R07C pre-RST text the client must hold before the upstream may inject the RST. */
 export const R07C_RST_SENTINEL = "before-rst";
 
@@ -1067,7 +1066,7 @@ export interface GateRelease {
 }
 
 /**
- * R07C client-side wiring: release `gate` on the event whose deltas complete `sentinel`
+ * R07A and R07C client-side wiring: release `gate` on the event whose deltas complete `sentinel`
  * (recording firstDeltaBeforeRelease), or from the fallback timer without that record.
  */
 export function createSentinelGateRelease(gate: GateRelease, sentinel: string, fallbackMs = 3_000) {
@@ -1129,6 +1128,34 @@ function createGateReleaser(upstreamBaseUrl: string, gate: UpstreamGate) {
   };
   const isIdle = (): boolean => !state.acked && inFlight === null;
   return { state, trigger, settle, isIdle };
+}
+
+/**
+ * One turn whose connection the upstream ends early. The upstream waits until this client has received
+ * `sentinel` through the engine, so the engine has read those bytes before the end can discard them. A
+ * fallback release keeps a buffering engine from hanging. The trace then has firstDeltaBeforeRelease false.
+ */
+async function sendUntilConnectionLoss(
+  engine: EngineHandle,
+  upstreamBaseUrl: string,
+  { scenario, gateName, sentinel, content }: { scenario: ScenarioId; gateName: UpstreamGate; sentinel: string; content: string },
+): Promise<TurnTrace> {
+  const gate = createGateReleaser(upstreamBaseUrl, gateName);
+  const release = createSentinelGateRelease(gate, sentinel);
+  const trace = await sendResponsesRequest({
+    engineBaseUrl: engine.baseUrl,
+    turnIndex: 0,
+    model: "p1/m1",
+    body: { model: "p1/m1", stream: true, input: [{ role: "user", content }] },
+    onEvent: release.onEvent,
+    fallbackReleaseAfterMs: release.fallbackReleaseAfterMs,
+  });
+  await gate.settle();
+  trace.firstDeltaBeforeRelease = release.firstDeltaBeforeRelease();
+  if (gate.state.error !== null) {
+    throw new Error(`${scenario} /control/release failed (firstDeltaBeforeRelease=${trace.firstDeltaBeforeRelease}): ${gate.state.error}`);
+  }
+  return trace;
 }
 
 export async function executeScenario(
@@ -1283,17 +1310,12 @@ export async function executeScenario(
     });
     turns.push(trace);
   } else if (scenario === "R07A") {
-    const trace = await sendResponsesRequest({
-      engineBaseUrl: engine.baseUrl,
-      turnIndex: 0,
-      model: "p1/m1",
-      body: {
-        model: "p1/m1",
-        stream: true,
-        input: [{ role: "user", content: "r07a-tcp-reset" }],
-      },
-    });
-    turns.push(trace);
+    turns.push(await sendUntilConnectionLoss(engine, upstreamBaseUrl, {
+      scenario,
+      gateName: "r07a_close",
+      sentinel: R07A_CLOSE_SENTINEL,
+      content: "r07a-tcp-reset",
+    }));
   } else if (scenario === "R07B") {
     const trace = await sendResponsesRequest({
       engineBaseUrl: engine.baseUrl,
@@ -1307,31 +1329,12 @@ export async function executeScenario(
     });
     turns.push(trace);
   } else if (scenario === "R07C") {
-    // The upstream holds the RST until this client has received the pre-RST delta through
-    // the engine, so the engine has read those bytes before the RST can discard them. A
-    // fallback release keeps a buffering engine from hanging; its trace then fails the
-    // firstDeltaBeforeRelease invariant.
-    const gate = createGateReleaser(upstreamBaseUrl, "r07c_rst");
-    const release = createSentinelGateRelease(gate, R07C_RST_SENTINEL);
-    const trace = await sendResponsesRequest({
-      engineBaseUrl: engine.baseUrl,
-      turnIndex: 0,
-      model: "p1/m1",
-      body: {
-        model: "p1/m1",
-        stream: true,
-        input: [{ role: "user", content: "r07c-tcp-rst" }],
-      },
-      onEvent: release.onEvent,
-      fallbackReleaseAfterMs: release.fallbackReleaseAfterMs,
-    });
-    await gate.settle();
-    const firstDeltaBeforeRelease = release.firstDeltaBeforeRelease();
-    trace.firstDeltaBeforeRelease = firstDeltaBeforeRelease;
-    if (gate.state.error !== null) {
-      throw new Error(`R07C /control/release failed (firstDeltaBeforeRelease=${firstDeltaBeforeRelease}): ${gate.state.error}`);
-    }
-    turns.push(trace);
+    turns.push(await sendUntilConnectionLoss(engine, upstreamBaseUrl, {
+      scenario,
+      gateName: "r07c_rst",
+      sentinel: R07C_RST_SENTINEL,
+      content: "r07c-tcp-rst",
+    }));
   } else if (scenario === "R09") {
     // Turn 1: p1 fails, p2 serves. Turn 2: p1 is cooling, p2 only. Turn 3: p2 fails too.
     // Turn 4: every target is cooling, so nothing is sent and the combo is unavailable.

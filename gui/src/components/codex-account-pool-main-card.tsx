@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { IconLock, IconPause, IconPlay, IconPlus, IconRefresh } from "../icons";
 import AccountPriorityControl, { AccountPriorityBadge } from "./AccountPriorityControl";
 import AccountAutoSwitchControl from "./AccountAutoSwitchControl";
@@ -6,6 +6,7 @@ import { AccountCreditsToggle, CreditsOnBadge } from "./CodexCreditSpend";
 import CodexCreditsRow from "./CodexCreditsRow";
 import { useI18n } from "../i18n/shared";
 import { CodexPauseToggleLabel, CodexPinnedBadge, CodexTicketBadge } from "./codex-account-pool-helpers";
+import CircuitBreakerPill from "./pool/CircuitBreakerPill";
 import type { CodexAccountEntry, CodexAccountLoadState } from "./codex-account-pool-types";
 import type { CodexAccountModeState } from "../codex-multi-state";
 import type { TFn } from "../i18n/shared";
@@ -39,6 +40,7 @@ export function CodexAccountPoolMainCard({
   switchActionLabel,
   onSwitch,
   onTogglePause,
+  quotaSettings,
   pauseUpdatingId,
   pauseBusy,
   onPriorityChange,
@@ -70,6 +72,7 @@ export function CodexAccountPoolMainCard({
   threshold: number;
   switchActionLabel: string;
   onSwitch: (entry: CodexAccountEntry) => void;
+  quotaSettings?: (entry: CodexAccountEntry) => ReactNode;
   onTogglePause: (entry: CodexAccountEntry) => void;
   pauseUpdatingId: string | null;
   pauseBusy: boolean;
@@ -101,6 +104,7 @@ export function CodexAccountPoolMainCard({
     cancel: () => Promise<void>;
   } | undefined;
 }) {
+  const [moreOpen, setMoreOpen] = useState(false);
   const { locale } = useI18n();
   const showCredits = creditsVisible === true && main?.hasCredential === true;
   const mainFallbackLabel = t("codexAuth.codexApp");
@@ -166,6 +170,9 @@ export function CodexAccountPoolMainCard({
         {healthLabel && (
           <span className={oauthHealthBadgeClass(main?.health?.status)}>{healthLabel}</span>
         )}
+        {inCooldown && (
+          <CircuitBreakerPill state="open" until={main?.health?.until} showClosed={false} />
+        )}
         {showReauth && !healthLabel && <span className="badge badge-amber">{t("codexAuth.needsReauth")}</span>}
         {!main?.paused && !hardLocked && !isMainActive && (
           <span className="badge badge-muted">{t("codexAuth.current")}</span>
@@ -202,7 +209,7 @@ export function CodexAccountPoolMainCard({
         // Same disclosure as the pool rows. The order select and the threshold override stay
         // mounted here (the main row has no on-demand mount), the credits switch joins them
         // once the main login carries a credential.
-        <AccountMore
+        <AccountMore open={moreOpen} onToggle={setMoreOpen}
           label={`${t("codexAuth.moreActions")} — ${t("codexAuth.mainAccount")}`}
           title={t("codexAuth.moreActions")}
         >
@@ -244,6 +251,7 @@ export function CodexAccountPoolMainCard({
               />
             </AccountSetting>
           )}
+          {moreOpen && quotaSettings?.(main)}
         </AccountMore>
       ) : undefined}
     >
@@ -310,6 +318,7 @@ export function CodexAccountPoolMainCard({
             quota={main?.quota ?? null}
             plan={main?.plan}
             threshold={mainSwitchEntry.autoSwitchThresholdOverride ?? threshold}
+            displayMode="remaining"
             t={t}
             pending={main != null && main.quota == null && (loading || !showCredits)}
             afterWeekly={showCredits && !loading ? <CodexCreditsRow credits={main?.credits} t={t} locale={locale} /> : undefined}

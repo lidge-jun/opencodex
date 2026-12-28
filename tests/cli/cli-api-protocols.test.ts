@@ -8,6 +8,7 @@ import { handleApiCommand } from "../../src/cli/api-protocols";
 import { capabilitiesForRoute, CAPABILITIES } from "../../src/cli/capabilities";
 import { DISPATCH_COMMANDS } from "../../src/cli/dispatch";
 import { findCommand } from "../../src/cli/registry";
+import { parseProtocolSettingsPatch } from "../../src/server/management/protocol-settings-patch";
 import { MANAGEMENT_ROUTES } from "../../src/server/management/route-registry";
 
 type Recorded = { url: string; method: string; body: unknown; contentType: string | null };
@@ -21,6 +22,7 @@ const INFO = {
     chat: { enabled: true, source: "fixed" },
     messages: { enabled: false, source: "api-surfaces" },
   },
+  geminiSurface: { enabled: true, source: "default" },
   settings: {
     unrepresentable: "legacy",
     forcedToolChoice: "default",
@@ -172,6 +174,22 @@ describe("ocx api policy", () => {
     expect(printed()).toContain("Forced tool choice on Claude models that reject it: default");
   });
 
+  test.each([["on", true], ["off", false]] as const)("--gemini %s sends only the field the dashboard switch sends", async (value, geminiEnabled) => {
+    const { requests, deps } = fakeRuntime();
+    expect(await handleApiCommand(["policy", "--gemini", value], deps)).toBe(0);
+    expect(requests.map(r => [r.method, r.body])).toEqual([["PATCH", { geminiEnabled }]]);
+    expect(parseProtocolSettingsPatch(requests[0]!.body)).toEqual({ ok: true, patch: { geminiEnabled } });
+  });
+
+  test("the Gemini surface is shown, and an older proxy without it prints no line", async () => {
+    expect(await handleApiCommand(["policy"], fakeRuntime().deps)).toBe(0);
+    expect(printed()).toContain("API gemini: open (default)");
+    log.mockClear();
+    const { geminiSurface: _omitted, ...older } = INFO;
+    expect(await handleApiCommand(["policy"], fakeRuntime(() => older).deps)).toBe(0);
+    expect(printed()).not.toContain("API gemini");
+  });
+
   test("--json prints the server's answer", async () => {
     const { deps } = fakeRuntime();
     expect(await handleApiCommand(["policy", "--rollout", "shadowPlan=off", "--json"], deps)).toBe(0);
@@ -180,6 +198,8 @@ describe("ocx api policy", () => {
 
   test.each([
     ["a non on/off Messages value", ["policy", "--messages", "maybe"]],
+    ["a non on/off Gemini value", ["policy", "--gemini", "true"]],
+    ["a Gemini flag without a value", ["policy", "--gemini"]],
     ["an unknown unrepresentable policy", ["policy", "--unrepresentable", "drop"]],
     ["an unknown forced tool choice policy", ["policy", "--forced-tool-choice", "on"]],
     ["a rollout switch without a value", ["policy", "--rollout", "shadowPlan"]],

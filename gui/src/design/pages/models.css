@@ -10,6 +10,12 @@
 
 /* ---- page head + tab track ------------------------------------------------- */
 .page-head:has(~ .models-page-tabs) { align-items: flex-start; margin-bottom: 18px; }
+/* On a phone the actions would leave the subtitle a column a few words wide. */
+@media (max-width: 640px) {
+  .page-head:has(~ .models-page-tabs) { flex-wrap: wrap; row-gap: 10px; }
+  .page-head:has(~ .models-page-tabs) > :first-child { flex: 1 1 100%; }
+  .models-settings-state .models-settings-k { white-space: normal; }
+}
 .codex-stale-banner { flex-wrap: wrap; margin-bottom: 16px; }
 .codex-stale-banner-text { flex: 1 1 18rem; }
 .main-inner.main-inner--combos > .codex-stale-banner { margin-inline: 36px; padding-inline: 10px; }
@@ -414,14 +420,16 @@
   .models-workspace-shell .models-workspace-root { grid-template-columns: minmax(0, 1fr); }
   .models-workspace-shell .models-workspace-rail { padding-bottom: 12px; border-bottom: 1px solid var(--ocx-line); }
   .models-provider-tools .models-cap-cluster { margin-left: 0; padding-left: 0; }
-  .models-provider-body .models-model-row { flex-wrap: wrap; }
-  .models-model-main { flex-basis: 0; }
+  .models-provider-body .models-model-row { flex-wrap: wrap; row-gap: 6px; }
+  .models-model-main { flex: 1 1 200px; }
+  .models-model-actions { flex-wrap: wrap; }
 }
 @media (max-width: 768px) {
   .models-workspace-shell .models-workspace-root { grid-template-columns: minmax(0, 1fr); }
   .models-provider-tools .models-cap-cluster { margin-left: 0; padding-left: 0; }
-  .models-provider-body .models-model-row { flex-wrap: wrap; }
-  .models-model-main { flex-basis: 0; }
+  .models-provider-body .models-model-row { flex-wrap: wrap; row-gap: 6px; }
+  .models-model-main { flex: 1 1 200px; }
+  .models-model-actions { flex-wrap: wrap; }
 }
 
 /* ---- Combos tab (full-bleed workspace) ------------------------------------- */

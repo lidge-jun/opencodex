@@ -5,7 +5,6 @@ import { copyTable, type Row } from "./copy-table";
  * Keys render as `connectV2.<key>`.
  */
 const rows = {
-  moreAbout: ["More about {label}", "{label} 자세히", "Mehr zu {label}", "En savoir plus sur {label}", "关于{label}的更多信息", "關於{label}的更多資訊", "Подробнее: {label}", "{label}の詳細", "{label} hakkında daha fazla", "Tìm hiểu thêm về {label}", "Mais sobre {label}", "Más sobre {label}"],
   subtitle: [
     "Turn an app on and its requests go through opencodex. Before changing an app's settings, opencodex keeps a backup of them.",
     "앱을 켜면 그 앱의 요청이 opencodex를 거쳐 가요. 앱 설정을 바꾸기 전에는 백업을 남겨 둬요.",

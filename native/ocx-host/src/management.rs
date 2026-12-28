@@ -27,7 +27,11 @@ pub fn json_response(status: StatusCode, value: &Value) -> Response<RespBody> {
         .expect("valid json response")
 }
 
-pub fn error_json_response(status: StatusCode, err_type: &str, message: &str) -> Response<RespBody> {
+pub fn error_json_response(
+    status: StatusCode,
+    err_type: &str,
+    message: &str,
+) -> Response<RespBody> {
     json_response(
         status,
         &json!({

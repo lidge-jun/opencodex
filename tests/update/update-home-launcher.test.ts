@@ -58,13 +58,13 @@ test("post-update probe resolves Bun and its compatibility floor from the actual
   })).toBe("1.4.3");
 });
 
-test("Node successful cold update stays stopped; a stopped foreground runtime recovers", () => {
+test("Node successful cold update stays stopped; a stopped foreground runtime recovers", async () => {
   const start = source.indexOf("    } else if (postInstallPlan.mayStopRuntime)");
   const end = source.indexOf("    guardedExit(homePolicy.authorizeMutation, \"publish\", 0);", start);
-  const run = updateSourceFunction("deps", `with (deps) { if (false) { ${source.slice(start, end)} }`);
+  const run = updateSourceFunction("deps", `with (deps) { return (async () => { if (false) { ${source.slice(start, end)} })(); }`);
   for (const stopAttempted of [false, true]) {
     let starts = 0;
-    run({ stopAttempted, postInstallPlan: { mayStopRuntime: true }, homePolicy: { check: () => true },
+    await run({ stopAttempted, postInstallPlan: { mayStopRuntime: true }, homePolicy: { check: () => true },
       authorityLauncher: "old", postUpdateLauncher: "new", process: { exit() { throw new Error("unexpected exit"); } },
       console: { log() {} }, launcherStartHint: () => "manual start", bakePort: 12345,
       startProxyDirectly: () => { starts++; return true; }, releaseUpdateLease() {} });
@@ -72,16 +72,16 @@ test("Node successful cold update stays stopped; a stopped foreground runtime re
   }
 });
 
-test("Node foreground recovery releases exactly once before caller exit on veto or failure", () => {
+test("Node foreground recovery releases exactly once before caller exit on veto or failure", async () => {
   const start = source.indexOf("    } else if (postInstallPlan.mayStopRuntime)");
   const end = source.indexOf("    guardedExit(homePolicy.authorizeMutation, \"publish\", 0);", start);
-  const run = updateSourceFunction("deps", `with (deps) { if (false) { ${source.slice(start, end)} process.exit(0); }`);
+  const run = updateSourceFunction("deps", `with (deps) { return (async () => { if (false) { ${source.slice(start, end)} process.exit(0); })(); }`);
   for (const result of ["vetoed", "refused", false, true]) {
     const events: string[] = [];
     let releaseCountAtExit = -1;
     const terminal = new Error("fixture terminal");
     try {
-      run({ stopAttempted: true, postInstallPlan: { mayStopRuntime: true }, homePolicy: { check: () => true },
+      await run({ stopAttempted: true, postInstallPlan: { mayStopRuntime: true }, homePolicy: { check: () => true },
         authorityLauncher: "old", postUpdateLauncher: "new",
         startProxyDirectly: () => { events.push("direct"); return result; },
         releaseUpdateLease: () => events.push("release"),

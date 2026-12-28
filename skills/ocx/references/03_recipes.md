@@ -54,27 +54,15 @@ not the same as "not exhausted".
 ## 2. Change pool strategy and sticky limit
 
 ```bash
-ocx account strategy openai --json          # read
-ocx account strategy openai round-robin --json
-ocx account sticky openai 5 --json
-ocx account strategy openai --json
-ocx account sticky openai --json
+ocx account pool openai --json
+ocx account pool openai --strategy round-robin --sticky 5 --json
+ocx account pool anthropic --json
 ```
 
-A bare invocation reads and never writes. The response echoes the **applied** value, not the one
-you sent, because the server normalizes — compare them if you care whether your value survived.
-
-Both pools have these settings, and the same verbs steer both:
-
-```bash
-ocx account strategy anthropic --json
-```
-
-`--json` uses pool-neutral keys (`strategy`, `stickyLimit`) for both, so you do not branch on which
-pool answered.
-
-Values are not validated locally: the server owns the strategy names and the 1–100 sticky bound and
-returns a `reason` you can read.
+Read first. A partial write confirms each requested field in the receipt and a fresh read.
+Use `--native-messages on|off` for Anthropic, `--max-concurrent-per-account 1–100|clear` for Kiro,
+`--cache-affinity auto|session|turn|off` for API keys and `--failover-threshold 0–20` for Codex.
+A zero failover threshold disables switching after transient failures.
 
 ## 3. Trace one conversation end to end
 
@@ -254,6 +242,25 @@ ocx provider edit <name> --upstream-http-version http1.1 --fast on --context-win
 
 `--upstream-http-version -` and `--context-window -` clear their overrides;
 `--fast off` disables Fast. Omitted fields stay unchanged; zero is not a clear.
+
+The same command sets the Google project and location, retry policy, per-model context windows,
+OpenRouter routing, reviewers and Antigravity CLI (ACP) options. Run `ocx help provider edit` for the list.
+Per-model flags repeat and merge. `model=-` removes one entry and a lone `-` clears the map.
+`--transient-retry` and `--openrouter-routing` replace the whole saved object:
+
+```bash
+ocx provider edit <name> --model-context-window model-a=200000 --model-context-window model-b=- --json
+ocx provider edit openrouter --openrouter-routing '{"order":["anthropic"]}' --json
+```
+
+To replace the active API key, have the user pipe it from a source they control. Never put a key in an
+argument. The old key is deleted once the new one is confirmed active, so use `ocx account add-key` when
+both should stay:
+
+```bash
+ocx provider edit <name> --api-key-stdin --json < <human-controlled-key-file>
+```
+
 Read configured pacing rules and separate runtime observations before editing:
 
 ```bash
@@ -855,6 +862,16 @@ from provider Fast. New-option writes report only observed task fields;
 Ultra Fast requires the command's same-target GET read-back. Pending catalog,
 unverified read-back or deferred/refused native apply must be reported as such.
 
+For a compaction recovery change, read `compactionRecoveryRevision` first and pass it back:
+
+```bash
+ocx system settings --compaction-recovery off --expected-revision <revision> --json
+```
+
+Exit 5 means recovery changed since that read and nothing was written. Read again
+and check with the operator before retrying. Fallback, Auto speed and retention
+edits keep the parts that were not named, but have no revision check.
+
 For requested injection/sidecar edits, with read-back:
 
 ```bash
@@ -1301,8 +1318,8 @@ No matches means none in this observed window, not none in stored history.
 Choose `--jsonl` instead of `--json` only when row-only output is sufficient.
 This command rejects follow/events; use recipe 25 for streaming observations.
 
-Optional selectors are `--model`, `--provider`, `--conversation` (also
-`--conversationId`), `--intercepted-only`, `--min-tok-per-sec`,
+Optional selectors are `--model`, `--provider`, `--conversation`,
+`--intercepted-only`, `--min-tok-per-sec`,
 `--max-tok-per-sec`, and `--protocol-mode`. Model/provider equality ignores case
 and surrounding whitespace and includes resolved/served models and attempts.
 Claude includes Desktop; absent surface is Codex. Status success selects

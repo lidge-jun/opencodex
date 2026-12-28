@@ -16,6 +16,7 @@ import {
   serializeNoProxyReceipt,
   writeNoProxyReceiptBytes,
 } from "./settings-no-proxy";
+import { clientWriteRefusal } from "../../features/kill-switches";
 
 export { CLAUDE_INTERCEPT_LOOPBACK_NO_PROXY, mergeClaudeInterceptNoProxy } from "./settings-no-proxy";
 
@@ -304,7 +305,7 @@ export function migrateClaudeInterceptSettings(
   const state = inspectClaudeInterceptSettings(env, configDir);
   if (state.kind === "unreadable") return { ok: false, reason: "unreadable", path };
   if (state.kind === "foreign") return { ok: false, reason: "foreign_env", path };
-  if (state.kind !== "stale") return { ok: true, changed: false, path };
+  if (state.kind !== "stale" || clientWriteRefusal() !== null) return { ok: true, changed: false, path };
   return applyClaudeInterceptSettings(env, configDir);
 }
 

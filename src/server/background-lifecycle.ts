@@ -4,6 +4,7 @@ import { registerCodexLowQuotaProtection, type LowQuotaRegistration } from "../c
 import { resolveLowQuotaDesktopSink } from "../codex/low-quota-desktop-notifier";
 import type { LowQuotaEvent } from "../codex/low-quota-events";
 import { startStateStoreSweeper } from "../lib/state-store-sweeper";
+import { reportNativeSetAtStartup } from "../lib/native-set";
 import {
   abortStorageCleanupPolicyJobAsync,
   setStorageCleanupPolicyJobLiveApply,
@@ -39,6 +40,7 @@ import { homeServesKeyedPassiveUsage, startUsageIndexMaintenance, type UsageInde
 import { startConfiguredLedgerCompaction } from "./usage-ledger-retention";
 import type { UsageLedgerCompaction } from "./usage-ledger-compaction";
 import { ensureQuotaPoolIdentity } from "../quota-pool/identity";
+import { warmOcxCoreBrain } from "../lib/ocx-core-brain";
 import { installApiKeyCooldownPersistence, uninstallApiKeyCooldownPersistence } from "../providers/api-key-cooldown-store";
 import { getConfigDir } from "../config/paths";
 import { isTelemetryEnvOptOut } from "../telemetry/consent";
@@ -345,9 +347,15 @@ export function acquireServerBackgroundLifecycle(
   if (cleanupInProgress) {
     throw new Error("server background lifecycle cleanup is still in progress");
   }
+  // Refused native files are reported here, at startup, and not on the first request that needs one.
+  reportNativeSetAtStartup();
   // The quota-pool identity (homeId and the accountRef key) is minted here, per server and off
   // the request path, so GET /api/quota-pool only ever reads it.
   try { ensureQuotaPoolIdentity(); } catch { /* the read reports quota_pool_identity_unavailable */ }
+  // Opt-in pure-brain WASM bridge warmup (D14): zero-I/O no-op unless OCX_WASM_BRAIN=1 is set;
+  // falls back deterministically to ts-fallback when `.wasm` is absent, and fails startup loud
+  // when OCX_WASM_BRAIN_REQUIRE=1 is explicitly requested without a usable `.wasm` artifact.
+  warmOcxCoreBrain();
   // Pool accounts' background calls (refresh, usage, warmup, reset credits) read this server's
   // account routes while it is the newest owner; a release restores the surviving owner's and the
   // final release (stopProcessLoops) detaches them.

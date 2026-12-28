@@ -136,8 +136,8 @@ is_general_test_file() {
 
   if [[ "$TEST_FILE_SCOPE" == "general" ]]; then
     case "$path" in
-      # Dedicated Linux CI jobs run these in their own Bun process (ci.yml storage-policy /
-      # api-usage). The Windows and macOS legs have no such jobs, so their scopes keep these files.
+      # On Linux the `gates` job of ci.yml runs these, each family in its own Bun process. The Windows
+      # and macOS legs have no such steps, so their scopes keep these files.
       # Match by basename at any depth so the exclusion survives the tests/ domain layout.
       */api-storage-policy*.test.ts|*/api-storage.test.ts|*/api-usage.test.ts)
         return 1
@@ -224,7 +224,8 @@ run_test_once() {
     report_path="$(cygpath -m "$report_file")"
   fi
 
-  echo "::group::${label} (${#files[@]} files)"
+  # test-durations.ts reads this line. A file's time cannot be read from the log of a parallel batch.
+  echo "::group::${label} (${#files[@]} files${TEST_PARALLEL:+, ${TEST_PARALLEL} workers})"
   printf '  %s\n' "${files[@]}"
 
   set +e

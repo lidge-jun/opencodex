@@ -10,6 +10,7 @@ import {
   grokReasoningEffortOption,
   sanitizeGrokReasoningEfforts,
 } from "./effort";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 export interface GrokInjectModel {
   id: string;
@@ -24,7 +25,7 @@ export interface GrokInjectResult {
   ok: boolean;
   changed: boolean;
   message: string;
-  skippedReason?: "no-grok-home" | "orphaned-marker" | "non-loopback" | "refresh-only" | "locked" | "unsafe";
+  skippedReason?: "no-grok-home" | "orphaned-marker" | "non-loopback" | "refresh-only" | "locked" | "unsafe" | "client-writers";
   retryable?: boolean;
 }
 
@@ -1130,6 +1131,12 @@ export function injectGrokConfig(
     comboPublicModelIds?: ReadonlySet<string>;
   } = {},
 ): GrokInjectResult {
+  const writersOff = (): GrokInjectResult | null => {
+    const message = clientWriteRefusal();
+    return message === null ? null : { ok: false, changed: false, message, skippedReason: "client-writers" };
+  };
+  const off = writersOff();
+  if (off) return off;
   const grokHome = resolveGrokHome(opts.grokHome);
   if (!isDirectory(grokHome)) {
     return {
@@ -1283,6 +1290,9 @@ export function injectGrokConfig(
       if (output === rawContent) {
         return { ok: true, changed: false, message: "Grok config already contains the current opencodex managed block." };
       }
+      // Again under the lock, right before the first write.
+      const offNow = writersOff();
+      if (offNow) return offNow;
       // Back up before a first-time fence write AND before any sweep, since adopting an orphan
       // deletes a table the user has in their file. Previously the adjacent-orphan layout got a
       // backup only as a side effect of the fence being destroyed (which made `region` falsy);

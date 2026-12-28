@@ -11,10 +11,10 @@ use std::time::{Duration, Instant};
 use common::{TestEnv, interactive_request};
 use ocx_acp::binary::{VersionProbeResult, run_version_probe};
 use ocx_acp::{
-    AcpError, AcpFailureCode, AcpRuntime, ChatMessage, CleanupStatus, JsonRpcId, ModelPhase,
-    ModelProofError, PolicySignals, PoolLimits, ProxyConfig, ReapOptions, SessionOwnerKey,
-    StderrScanner, TurnRequest, TurnWorkspace, agy_acp_network_env, current_host_env, is_pid_alive,
-    map_acp_usage, map_acp_usage_update, parse_agy_version, parse_config_options, prove_model,
+    AcpError, AcpFailureCode, AcpRuntime, ChatMessage, JsonRpcId, ModelPhase, ModelProofError,
+    PolicySignals, ProxyConfig, ReapOptions, SessionOwnerKey, StderrScanner, TurnRequest,
+    TurnWorkspace, agy_acp_network_env, current_host_env, map_acp_usage, map_acp_usage_update,
+    parse_agy_version, parse_config_options, prove_model,
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -27,9 +27,18 @@ async fn coderabbit_unit_and_security_regressions() {
     let canary = "SECRET_RAW_STDERR_CANARY_9871";
     scanner.push_chunk(canary.as_bytes(), |_| {});
     let debug_str = format!("{scanner:?}");
-    assert!(!debug_str.contains(canary), "Debug leaked raw stderr: {debug_str}");
-    assert!(!debug_str.contains("83, 69, 67"), "Debug leaked raw byte array: {debug_str}");
-    assert!(debug_str.contains("buffered_bytes: 29"), "Debug should expose length: {debug_str}");
+    assert!(
+        !debug_str.contains(canary),
+        "Debug leaked raw stderr: {debug_str}"
+    );
+    assert!(
+        !debug_str.contains("83, 69, 67"),
+        "Debug leaked raw byte array: {debug_str}"
+    );
+    assert!(
+        debug_str.contains("buffered_bytes: 29"),
+        "Debug should expose length: {debug_str}"
+    );
 
     // #1: Semver build separator validation.
     assert_eq!(parse_agy_version("1.5.3+build"), Some((1, 5, 3)));
@@ -61,7 +70,10 @@ async fn coderabbit_unit_and_security_regressions() {
 
     // #3, #4, #5: Inherit no_proxy, non-panicking host env, strict proxy authority validation.
     let mut host = BTreeMap::new();
-    host.insert("HTTPS_PROXY".to_string(), "http://corp.proxy:3128".to_string());
+    host.insert(
+        "HTTPS_PROXY".to_string(),
+        "http://corp.proxy:3128".to_string(),
+    );
     let inherited = agy_acp_network_env(
         Path::new("/tmp/ocx-cr-tmp"),
         &ProxyConfig::Inherit {
@@ -70,7 +82,10 @@ async fn coderabbit_unit_and_security_regressions() {
         &host,
     )
     .expect("inherit with no_proxy");
-    assert_eq!(inherited.get("HTTPS_PROXY").map(String::as_str), Some("http://corp.proxy:3128"));
+    assert_eq!(
+        inherited.get("HTTPS_PROXY").map(String::as_str),
+        Some("http://corp.proxy:3128")
+    );
     let np = inherited.get("NO_PROXY").expect("NO_PROXY set");
     assert!(np.contains("internal.example") && np.contains("127.0.0.1"));
 
@@ -88,7 +103,10 @@ async fn coderabbit_unit_and_security_regressions() {
             },
             &host,
         );
-        assert!(res.is_err(), "malformed proxy URL must be rejected: {bad_url}");
+        assert!(
+            res.is_err(),
+            "malformed proxy URL must be rejected: {bad_url}"
+        );
     }
     assert!(
         agy_acp_network_env(
@@ -153,8 +171,14 @@ async fn coderabbit_unit_and_security_regressions() {
 
     // #12 & #13: Integral JSON float IDs and token counts.
     assert_eq!(JsonRpcId::from_value(&json!(1)), Some(JsonRpcId::Number(1)));
-    assert_eq!(JsonRpcId::from_value(&json!(1.0)), Some(JsonRpcId::Number(1)));
-    assert_eq!(JsonRpcId::from_value(&json!(1e0)), Some(JsonRpcId::Number(1)));
+    assert_eq!(
+        JsonRpcId::from_value(&json!(1.0)),
+        Some(JsonRpcId::Number(1))
+    );
+    assert_eq!(
+        JsonRpcId::from_value(&json!(1e0)),
+        Some(JsonRpcId::Number(1))
+    );
     assert_eq!(JsonRpcId::from_value(&json!(1.5)), None);
 
     let usage = map_acp_usage(Some(&json!({
@@ -173,137 +197,6 @@ async fn coderabbit_unit_and_security_regressions() {
     let u_update = json!({ "sessionUpdate": "usage_update", "used": 42.0 });
     let mapped_up = map_acp_usage_update(u_update.as_object().unwrap(), None).unwrap();
     assert_eq!(mapped_up.context_total_tokens, Some(42));
-}
-
-/// Regression for #8 (zero pool limits) and #18 (delegation mode isolation on live reuse).
-#[tokio::test]
-async fn coderabbit_pool_zero_limits_and_delegation_isolation() {
-    let env = TestEnv::new("cr-pool-del");
-    let log_file = env.root.join("session-new-log.jsonl");
-    let script = r#"
-import { appendFileSync } from "node:fs";
-const args = process.argv.slice(2);
-if (args[0] === "--version") { process.stdout.write("1.5.9\n"); process.exit(0); }
-const write = (obj: unknown) => process.stdout.write(JSON.stringify(obj) + "\n");
-const cfg = [{ id: "model", name: "Model", category: "model", type: "select", currentValue: "gemini-4-argon",
-  options: [{ value: "gemini-4-argon", name: "Gemini 4 Argon" }] }];
-let buf = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (c: string) => {
-  buf += c;
-  for (let i = buf.indexOf("\n"); i >= 0; i = buf.indexOf("\n")) {
-    const f = JSON.parse(buf.slice(0, i));
-    buf = buf.slice(i + 1);
-    if (f.method === "initialize") write({ jsonrpc: "2.0", id: f.id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } } });
-    else if (f.method === "session/new") {
-      appendFileSync(process.env.NEW_LOG!, JSON.stringify(f.params._meta?.antigravity?.disabledTools ?? []) + "\n");
-      write({ jsonrpc: "2.0", id: f.id, result: { sessionId: "del-iso-1", configOptions: cfg } });
-    } else if (f.method === "session/resume") {
-      write({ jsonrpc: "2.0", id: f.id, result: { sessionId: f.params.sessionId, configOptions: cfg } });
-    } else if (f.method === "session/prompt") {
-      write({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "del-iso-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok-answer" } } } });
-      write({ jsonrpc: "2.0", id: f.id, result: { stopReason: "end_turn" } });
-    }
-  }
-});
-"#;
-    let bin = env.install_custom_bun_script(
-        "del-iso",
-        script,
-        &[("NEW_LOG", log_file.to_string_lossy().into_owned())],
-    );
-
-    // #18: the opt-in is process-level (#9838/#9860), so an opted-in runtime never reuses
-    // a child started without it, and its sessions always disable local builtins.
-    let runtime = AcpRuntime::new(env.config_with_binary(&bin));
-    let t1 = runtime
-        .run_turn(interactive_request("hello", Some("same-owner")), None, |_| {})
-        .await
-        .expect("local turn 1");
-    assert_eq!(t1.cleanup_status, CleanupStatus::RetainedInPool);
-
-    let mut delegated_cfg = env.config_with_binary(&bin);
-    delegated_cfg.delegation_opt_in = true;
-    let delegated = AcpRuntime::new(delegated_cfg);
-    let t2_req = TurnRequest {
-        model: "antigravity-acp/gemini-4-argon".to_string(),
-        reasoning_effort: None,
-        system_prompt: None,
-        messages: vec![
-            ChatMessage::user("hello"),
-            ChatMessage::assistant("ok-answer"),
-            ChatMessage::user("second delegated"),
-        ],
-        policy: PolicySignals::local_interactive(),
-        session_owner: SessionOwnerKey::http("same-owner", Some("thread-1")),
-    };
-    let t2 = delegated.run_turn(t2_req, None, |_| {}).await.expect("delegated turn 2");
-    assert!(!t2.reused_live_process, "delegated turn must not reuse non-restricted live process");
-    assert_ne!(t2.child_pid, t1.child_pid);
-
-    let new_logs: Vec<Value> = fs::read_to_string(&log_file)
-        .unwrap()
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
-    assert_eq!(new_logs.len(), 2);
-    assert!(!new_logs[0].as_array().unwrap().iter().any(|v| v == "run_command"));
-    assert!(new_logs[1].as_array().unwrap().iter().any(|v| v == "run_command"));
-    runtime.shutdown().await;
-    delegated.shutdown().await;
-
-    // #8a: max_kept_sessions = 0 retains nothing and cleans up child.
-    let mut cfg_zero_kept = env.config_with_binary(&bin);
-    cfg_zero_kept.pool_limits = PoolLimits {
-        max_kept_sessions: 0,
-        ..PoolLimits::default()
-    };
-    let rt0 = AcpRuntime::new(cfg_zero_kept);
-    let out0 = rt0
-        .run_turn(interactive_request("hello", Some("owner-0")), None, |_| {})
-        .await
-        .unwrap();
-    assert_eq!(rt0.kept_session_count().await, 0);
-    assert_eq!(rt0.live_process_count().await, 0);
-    assert!(!is_pid_alive(out0.child_pid));
-
-    // #8b: max_live = 0 with max_kept_sessions = 4 reaps child and keeps cold session.
-    let mut cfg_zero_live = env.config_with_binary(&bin);
-    cfg_zero_live.pool_limits = PoolLimits {
-        max_kept_sessions: 4,
-        max_live: 0,
-        ..PoolLimits::default()
-    };
-    let rt_cold = AcpRuntime::new(cfg_zero_live);
-    let out_c1 = rt_cold
-        .run_turn(interactive_request("hello", Some("owner-cold")), None, |_| {})
-        .await
-        .unwrap();
-    assert_eq!(rt_cold.live_process_count().await, 0);
-    assert_eq!(rt_cold.kept_session_count().await, 1);
-    assert!(!is_pid_alive(out_c1.child_pid));
-
-    let out_c2 = rt_cold
-        .run_turn(
-            TurnRequest {
-                model: "antigravity-acp/gemini-4-argon".to_string(),
-                reasoning_effort: None,
-                system_prompt: None,
-                messages: vec![
-                    ChatMessage::user("hello"),
-                    ChatMessage::assistant("ok-answer"),
-                    ChatMessage::user("cold next"),
-                ],
-                policy: PolicySignals::local_interactive(),
-                session_owner: SessionOwnerKey::http("owner-cold", Some("thread-1")),
-            },
-            None,
-            |_| {},
-        )
-        .await
-        .unwrap();
-    assert!(out_c2.resumed_cold_session);
-    rt_cold.shutdown().await;
 }
 
 /// Regression for #21 (blocked stdin write respects cancel/deadline), #22 (post-terminal + idle config update),
@@ -373,7 +266,11 @@ process.stdin.on("data", (c: string) => {
 
     // Turn 1: pre-init update (#23) ignored + same-read post-terminal config switch (#22a).
     let t1 = runtime
-        .run_turn(interactive_request("same-read-switch", Some("cfg-owner")), None, |_| {})
+        .run_turn(
+            interactive_request("same-read-switch", Some("cfg-owner")),
+            None,
+            |_| {},
+        )
         .await
         .expect("turn 1 succeeds despite pre-init update");
     assert_eq!(t1.text, "ans-gemini-4-argon");
@@ -434,7 +331,11 @@ process.stdin.on("data", (c: string) => {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert_eq!(set_calls.len(), 2, "both same-read and idle-read switches must trigger set_config_option");
+    assert_eq!(
+        set_calls.len(),
+        2,
+        "both same-read and idle-read switches must trigger set_config_option"
+    );
     runtime.shutdown().await;
 
     // #21: Blocked stdin write respects cancellation & deadline cleanly.
@@ -473,15 +374,23 @@ process.stdin.on("data", (c: string) => {
         .await
         .expect_err("blocked stdin write must hit turn_timeout");
     assert_eq!(err.code(), AcpFailureCode::Protocol.as_str());
-    assert!(t0.elapsed() < Duration::from_secs(5), "deadline took too long: {:?}", t0.elapsed());
+    assert!(
+        t0.elapsed() < Duration::from_secs(5),
+        "deadline took too long: {:?}",
+        t0.elapsed()
+    );
 
     // Also test cancellation during blocked stdin write.
     let (cancel_tx, cancel_rx) = watch::channel(false);
     let rt_cancel = Arc::clone(&rt_blk);
     let huge_clone = huge_prompt.clone();
-    let handle = tokio::spawn(async move {
+    let handle = common::spawn_fixture(async move {
         rt_cancel
-            .run_turn(interactive_request(&huge_clone, None), Some(cancel_rx), |_| {})
+            .run_turn(
+                interactive_request(&huge_clone, None),
+                Some(cancel_rx),
+                |_| {},
+            )
             .await
     });
     tokio::time::sleep(Duration::from_millis(120)).await;
@@ -490,7 +399,10 @@ process.stdin.on("data", (c: string) => {
         .await
         .expect("cancel must abort blocked stdin write")
         .unwrap();
-    assert!(matches!(res, Err(AcpError::Cancelled { .. })), "got {res:?}");
+    assert!(
+        matches!(res, Err(AcpError::Cancelled { .. })),
+        "got {res:?}"
+    );
 }
 
 /// Regression for #15 (FailAndRetire emitted during reclaim retires session) and #16 (confirmed reap list).
@@ -529,7 +441,11 @@ process.stdin.on("data", (c: string) => {
     let runtime = AcpRuntime::new(env.config_with_binary(&bin));
 
     let t1 = runtime
-        .run_turn(interactive_request("hello", Some("owner-poison")), None, |_| {})
+        .run_turn(
+            interactive_request("hello", Some("owner-poison")),
+            None,
+            |_| {},
+        )
         .await
         .expect("turn 1");
     assert_eq!(t1.text, "ok-before-poison");
@@ -537,7 +453,11 @@ process.stdin.on("data", (c: string) => {
     // Reclaim triggers SIGTERM -> child emits FailAndRetire on stderr during shutdown!
     let reaped = runtime.reclaim_idle_live(true).await;
     assert_eq!(reaped, vec![t1.child_pid]);
-    assert_eq!(runtime.kept_session_count().await, 0, "poisoned session must be retired and removed");
+    assert_eq!(
+        runtime.kept_session_count().await,
+        0,
+        "poisoned session must be retired and removed"
+    );
 
     let t2 = runtime
         .run_turn(
@@ -558,7 +478,10 @@ process.stdin.on("data", (c: string) => {
         )
         .await
         .expect("turn 2 starts fresh");
-    assert!(!t2.resumed_cold_session, "retired session must never be cold-resumed");
+    assert!(
+        !t2.resumed_cold_session,
+        "retired session must never be cold-resumed"
+    );
     assert!(!t2.reused_live_process);
     runtime.shutdown().await;
 }

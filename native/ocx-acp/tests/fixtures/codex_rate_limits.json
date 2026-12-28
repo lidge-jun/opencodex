@@ -1,0 +1,48 @@
+{
+  "accountId": "synthetic-account",
+  "ordinaryUsageAllowed": true,
+  "rateLimits": {
+    "limitId": "codex_other",
+    "primary": {
+      "usedPercent": 99
+    }
+  },
+  "rateLimitsByLimitId": {
+    "codex": {
+      "limitId": "codex",
+      "planType": "pro",
+      "primary": {
+        "usedPercent": 20,
+        "windowDurationMins": 300,
+        "resetsAt": 1796137200
+      },
+      "secondary": {
+        "usedPercent": 100,
+        "windowDurationMins": 10080,
+        "resetsAt": 1796428800
+      },
+      "credits": {
+        "hasCredits": true,
+        "unlimited": false,
+        "balance": "10"
+      },
+      "individualLimit": {
+        "limit": "100",
+        "used": "100",
+        "remainingPercent": 0,
+        "resetsAt": 1796083200
+      },
+      "rateLimitReachedType": null
+    },
+    "codex_other": {
+      "limitId": "codex_other",
+      "primary": {
+        "usedPercent": 99
+      }
+    }
+  },
+  "rateLimitResetCredits": {
+    "availableCount": 0,
+    "credits": []
+  }
+}

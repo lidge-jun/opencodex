@@ -163,7 +163,8 @@ State-changing: no. JSON mode: `payload`.
 |---|---|---|
 | `--json` | boolean | Emit the K16 status payload as JSON. |
 
-- Reads live listener/tunnel metadata; when no proxy is found, falls back to the local link store. Always emits JSON.
+- Reads live listener/tunnel metadata; when no proxy is found, falls back to the local link store. Always emits JSON on stdout.
+- An ocx-child row carries child.acpQuota, the Antigravity quota that Child last advertised, with receivedAt, ageMs and fresh from this Home's clock. It is shown only and never used for account selection or routing. In a terminal without --json the same quota also prints as readable lines on stderr.
 - Home-initiated links report recent authenticated HTTP delivery in relayHealth, with inference readiness reported as unknown.
 
 ### `ocx link diagnostics`
@@ -414,9 +415,9 @@ State-changing: no. JSON mode: `payload`.
 
 ### `ocx api policy`
 
-Usage: `ocx api policy [--messages <on|off>] [--unrepresentable <legacy|reject>] [--forced-tool-choice <default|refuse|auto>] [--rollout <switch>=<on|off>]... [--json]`
+Usage: `ocx api policy [--messages <on|off>] [--gemini <on|off>] [--unrepresentable <legacy|reject>] [--forced-tool-choice <default|refuse|auto>] [--rollout <switch>=<on|off>]... [--json]`
 
-Read the protocol policy, or change the Messages surface, unrepresentable policy, forced tool choice policy and rollout switches.
+Read the protocol policy, or change the Messages and Gemini surfaces, unrepresentable policy, forced tool choice policy and rollout switches.
 
 State-changing: yes. JSON mode: `payload`.
 
@@ -428,6 +429,7 @@ State-changing: yes. JSON mode: `payload`.
 | Flag | Value | Meaning |
 |---|---|---|
 | `--messages` | string | Open or close the Messages API: on or off. Off also turns the Claude integration off. |
+| `--gemini` | string | Open or close the Gemini API: on or off. |
 | `--unrepresentable` | string | legacy keeps today's behavior; reject refuses a request its path cannot carry. |
 | `--forced-tool-choice` | string | For Claude models that reject a forced tool_choice: refuse answers 400, auto sends auto instead, default refuses except for OpenCode 1.x. |
 | `--rollout` | string | One switch as name=on or name=off; repeatable. Every switch defaults off except antigravityDirect. |
@@ -617,9 +619,9 @@ State-changing: no. JSON mode: `payload`.
 
 ### `ocx access key set`
 
-Usage: `ocx access key set <id-or-name> [--allow-provider <name>]... [--allow-model <id>]... [--clear] [--json]`
+Usage: `ocx access key set <id-or-name> [--allow-provider <name>]... [--allow-model <id>]... [--clear] [--disable|--enable] [--expires <instant|never>] [--budget <metric>:<limit>/<period>[@<target>]]... [--clear-budgets] [--accept-missing-usage] [--json]`
 
-Replace selected provider/model scope dimensions.
+Replace selected scope dimensions, lifecycle and budgets of a key.
 
 State-changing: yes. JSON mode: `payload`.
 
@@ -633,9 +635,15 @@ State-changing: yes. JSON mode: `payload`.
 | `--allow-provider` | string | Provider scope; repeatable, replaces that dimension. |
 | `--allow-model` | string | Model scope; repeatable, replaces that dimension. |
 | `--clear` | boolean | Clear both dimensions; submitted allow options then override their dimension. |
+| `--disable` | boolean | Suspend the key; it is refused like an unknown key. |
+| `--enable` | boolean | Re-admit a disabled key. |
+| `--expires` | string | ISO 8601 expiry instant with Z or an offset, such as 2027-01-31T00:00:00Z, or never to clear it; a bare date is refused. |
+| `--budget` | string | <usd\|tokens\|requests>:<limit>/<day\|week\|month\|total>[@<model>\|@provider=<name>]; repeatable, replaces the budget list. |
+| `--clear-budgets` | boolean | Remove every budget of the key. |
+| `--accept-missing-usage` | boolean | Accept that usage lost in a restart is not counted, and reopen the budgets it closed. |
 | `--json` | boolean | Emit the result as JSON. |
 
-- At least one scope option is required. Unspecified dimensions are preserved; this command does not rename keys.
+- At least one scope, lifecycle or budget option is required. Unspecified fields are preserved; this command does not rename keys.
 
 ### `ocx access key rotate commit`
 

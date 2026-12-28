@@ -49,3 +49,21 @@ resend verdict is `refused-futile`. The refusal is never retried, never rotates 
 account, never reaches the account auto-pause roster, and never impersonates the Muse Code
 client. `tests/providers/meta-muse-plan-refusal.test.ts` covers the bounded match, the
 classification, the diagnostic code, the client sentence and the registry/docs wording.
+
+## Unified quota and CLI probes
+
+An explicit unified quota refresh can invoke `muse serve --disable-shell --disable-write --no-session-log`.
+The MSP 1.4 probe in `src/providers/muse-msp-runtime.ts` lists models without sending a turn. It disables
+auto-update, strips `META_API_KEY`, and shares probes only within the same egress configuration, including
+the distinction between inherited and direct connections. The latest refresh owns publication, including
+when it joins a probe already running. Failed process cleanup returns an error. A failed refresh marks
+the CLI row unavailable even when its last successful windows remain visible.
+`src/providers/muse-msp-wire.ts` validates usage timestamps and classifies protocol failures.
+`src/providers/quota-unified/unified-projection.ts` keeps the `muse-cli` row separate from OAuth accounts,
+including when there is no stored OAuth login.
+
+`src/providers/quota-unified/muse-observation.ts` attributes retained 429s per enabled OAuth account.
+`src/providers/account-pool/unified-pool-contract.ts` applies them to circuit and routing health. A manual
+clear in `src/oauth/generic-account-health-store.ts` retires observations through the clear time for that
+account. Clearing a retained hold reports success even without a generic cooldown entry. A later
+request can establish a new hold. See `tests/providers/meta-muse-unified-pool.test.ts`.

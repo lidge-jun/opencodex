@@ -59,6 +59,13 @@ describe("injection defaults and sidecar parity fields", () => {
     expect(json()).toEqual({ ok: true, model: "fixture/model", effort: "high", prompt: null,
       multiAgentGuidanceEnabled: true, syncCodexSubagentDefaults: enabled });
   });
+  test("--any-model travels beside the default-sync option", async () => {
+    const f = fixture(() => ({ ok: true, model: null, effort: null, prompt: null,
+      multiAgentGuidanceEnabled: true, syncCodexSubagentDefaults: false, subagentAnyModel: true }));
+    expect(await handleAgentCommand(["injection", "set", "--sync-codex-defaults", "off", "--any-model", "off", "--json"], f.deps)).toBe(0);
+    expect(f.calls.map(call => call.body)).toEqual([{ syncCodexSubagentDefaults: false, subagentAnyModel: false }]);
+    expect(json().subagentAnyModel).toBe(true);
+  });
   test("actual injection handler keeps model/effort while toggling default sync", async () => {
     const config: OcxConfig = { port: 15600, defaultProvider: "fixture", providers: {
       fixture: { adapter: "openai-chat", baseUrl: "https://fixture.invalid/v1", models: ["model"] } },
@@ -77,13 +84,13 @@ describe("injection defaults and sidecar parity fields", () => {
     expect(config).not.toHaveProperty("syncCodexSubagentDefaults");
     expect(JSON.parse(readFileSync(home.path("config.json"), "utf8"))).toMatchObject({ injectionModel: "fixture/model", injectionEffort: "high", injectionPrompt: "kept" });
   });
-  test.each([true, false])("injection settings refuse enabling or replacing an ACP-managed default (%s)", async currentlyEnabled => {
+  test.each([true, false])("injection settings refuse enabling or replacing a restricted ACP-managed default (%s)", async currentlyEnabled => {
     const model = "antigravity-acp/gemini-3.8-flash";
     const config: OcxConfig = {
       port: 15600, defaultProvider: "fixture",
       providers: {
         fixture: { adapter: "openai-chat", baseUrl: "https://fixture.invalid/v1" },
-        "antigravity-acp": { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp" },
+        "antigravity-acp": { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", restrictToLocalInteractive: true },
       },
       injectionModel: currentlyEnabled ? "fixture/model" : model,
       syncCodexSubagentDefaults: currentlyEnabled,

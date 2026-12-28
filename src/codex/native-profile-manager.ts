@@ -41,9 +41,11 @@ import {
   encryptNativeEnvelope,
   inspectNativeProfileJournal,
   MAX_NATIVE_PROFILES,
+  nativeEnvelopeEmail,
   nativeIdentityHash,
   nativeIdentityHint,
   nativeProfileSelectorKey,
+  nextNativeProfileLabel,
   OsNativeProfileKeyProvider,
   publicNativeProfile,
   readNativeEnvelope,
@@ -553,11 +555,12 @@ export class NativeProfileManager {
     return active;
   }
 
-  async register(labelInput: string): Promise<{ effectiveCodexHome: string; profile: NativeProfilePublic }> {
+  /** Without a label, a new profile gets the next free `account-N` and a registered one keeps its label. */
+  async register(labelInput?: string): Promise<{ effectiveCodexHome: string; profile: NativeProfilePublic }> {
     return this.withLock(async () => {
       this.assertNoPendingRecovery();
       requireFileCredentialStore(this.context);
-      const label = validateNativeProfileLabel(labelInput);
+      const requested = labelInput?.trim() ? validateNativeProfileLabel(labelInput) : undefined;
       let envelope: NativeEnvelopeSnapshot | null = null;
       let key: NativeProfileKey | null = null;
       try {
@@ -568,6 +571,7 @@ export class NativeProfileManager {
         const timestamp = new Date(this.now()).toISOString();
         if (!vault) {
           const id = this.uuid();
+          const label = requested ?? nextNativeProfileLabel(null);
           assertUniqueNativeProfileLabel({ profiles: [] }, label, undefined, [id]);
           vault = {
             version: 1,
@@ -587,13 +591,14 @@ export class NativeProfileManager {
           };
         } else {
           const active = this.assertCurrentIdentity(vault, envelope, key);
+          const label = requested ?? active.label;
           assertUniqueNativeProfileLabel(vault, label, active.id);
           active.label = label;
           active.updatedAt = timestamp;
           vault.revision += 1;
         }
         await this.writeVault(vault);
-        return { effectiveCodexHome: this.context.codexHome, profile: publicNativeProfile(this.currentProfile(vault)) };
+        return { effectiveCodexHome: this.context.codexHome, profile: publicNativeProfile(this.currentProfile(vault), nativeEnvelopeEmail(envelope)) };
       } finally {
         envelope?.raw.fill(0);
         key?.key.fill(0);
@@ -603,11 +608,39 @@ export class NativeProfileManager {
 
   async list(): Promise<NativeProfileListResult> {
     const vault = readNativeProfileVault(this.context);
+    const emails = vault ? await this.profileEmails(vault) : undefined;
     return {
       effectiveCodexHome: this.context.codexHome,
       activeProfileId: vault?.activeProfileId ?? null,
-      profiles: vault?.profiles.map(publicNativeProfile) ?? [],
+      profiles: vault?.profiles.map(profile => publicNativeProfile(profile, emails?.get(profile.id))) ?? [],
     };
+  }
+
+  /** Display only: an address that cannot be read or does not belong to the recorded identity is left out. */
+  private async profileEmails(vault: NativeMainProfileVaultV1): Promise<Map<string, string>> {
+    const emails = new Map<string, string>();
+    let key: NativeProfileKey | null = null;
+    try {
+      key = vault.profiles.length > 0 ? await this.keyProvider.get(this.context.homeId) : null;
+    } catch { /* the list still works while the OS credential store is unavailable */ }
+    if (!key) return emails;
+    try {
+      for (const profile of vault.profiles) {
+        let envelope: NativeEnvelopeSnapshot | null = null;
+        try {
+          envelope = profile.payload
+            ? decryptNativeEnvelope(this.context, profile.id, profile.identityHash, profile.payload, key)
+            : this.readEnvelope(this.context.authPath);
+          const email = nativeIdentityHash(key.key, envelope.accountId) === profile.identityHash ? nativeEnvelopeEmail(envelope) : undefined;
+          if (email) emails.set(profile.id, email);
+        } catch { /* one unreadable envelope does not hide the others */ } finally {
+          envelope?.raw.fill(0);
+        }
+      }
+    } finally {
+      key.key.fill(0);
+    }
+    return emails;
   }
 
   async doctor(): Promise<Record<string, unknown>> {
@@ -1061,7 +1094,7 @@ export class NativeProfileManager {
   async finishStage(
     stageId: string,
     writerToken: string,
-    labelInput: string,
+    labelInput?: string,
   ): Promise<{ effectiveCodexHome: string; profile: NativeProfilePublic; plaintextMayRemain: false }> {
     return this.withLock(async () => {
       const ownedStage = this.stageStore.verify(stageId, writerToken);
@@ -1086,7 +1119,7 @@ export class NativeProfileManager {
       try {
         this.assertNoPendingRecovery();
         requireFileCredentialStore(this.context);
-        const label = validateNativeProfileLabel(labelInput);
+        const requested = labelInput?.trim() ? validateNativeProfileLabel(labelInput) : undefined;
         target = readNativeEnvelope(join(ownedStage.path, "auth.json"));
         assertPathIdentity(ownedStage.path, ownedStage.identity, "The native-login staging directory");
         current = readNativeEnvelope(this.context.authPath);
@@ -1097,6 +1130,7 @@ export class NativeProfileManager {
         key = await this.keyForVault(vault);
         this.assertCurrentIdentity(vault, current, key);
         const id = this.uuid();
+        const label = requested ?? nextNativeProfileLabel(vault);
         assertUniqueNativeProfileLabel(vault, label, undefined, [id]);
         const identityHash = nativeIdentityHash(key.key, target.accountId);
         if (vault.profiles.some(profile => profile.identityHash === identityHash)) {
@@ -1143,7 +1177,7 @@ export class NativeProfileManager {
         importCommitted = true;
         result = {
           effectiveCodexHome: this.context.codexHome,
-          profile: publicNativeProfile(profile),
+          profile: publicNativeProfile(profile, nativeEnvelopeEmail(target)),
           plaintextMayRemain: false,
         };
       } catch (error) {
@@ -1327,7 +1361,7 @@ export class NativeProfileManager {
         return {
           ok: true,
           effectiveCodexHome: this.context.codexHome,
-          activeProfile: publicNativeProfile(nextTarget),
+          activeProfile: publicNativeProfile(nextTarget, nativeEnvelopeEmail(target)),
           restartRequired: true,
         };
       } catch (cause) {

@@ -31,6 +31,49 @@ are excluded. `tests/oauth/generic-session-affinity.test.ts` and
 
 `src/types/provider.ts` declares the optional `sessionAffinity` mode; omission keeps existing behavior. The OAuth provider table lives in `src/oauth/provider-table.ts` and remains exported from `src/oauth/index.ts`.
 
+## Refresh token safety
+
+Providers may retire a refresh token as soon as they answer a refresh. A lost answer must not
+cause the old token to be sent again, and a received token must reach `auth.json`.
+
+- **One send after an unknown outcome.** `xai`, `grok-legacy-oauth` and `cursor` refreshes
+  retry only HTTP 429. A dropped connection, timeout, unreadable response or HTTP 5xx ends the
+  refresh with a retryable error and never sets `needsReauth`, even when a 5xx body names
+  `invalid_grant`. The next refresh may try again.
+- **Deadline owned by the refresh.** A Kimi refresh stops after 30 seconds, headers and body
+  together. Its signal comes from the shared refresh operation. A client that disconnects never
+  cancels a refresh.
+- **Missing refresh token.** A ChatGPT refresh response without a refresh token, or with an empty
+  one, keeps the stored token.
+- **Rotation before a second request.** GitHub Copilot saves a new `ghr_` token before the Copilot
+  token exchange, with an empty access token and `expires: 0`. That save creates a new credential
+  generation, which the final save then expects. It keeps the account's host and does not clear a
+  reauthentication mark. If the save fails, it runs again when the exchange fails too. Account
+  health does not ask for a login while the saved token can still be refreshed. A caller holding a
+  rejected access token joins or runs a refresh when it finds the empty one.
+- **Two processes.** From the rotation until the refresh ends, the process renews its refresh lock
+  every 30 seconds, so a live owner is not taken for a dead one after 120 seconds. The GitHub grant
+  and the requests after it each have a 30-second deadline, so the lock is held for a limited time.
+  A process that loses the lock anyway, for example during system sleep, cannot discard a newer
+  token. A rotated token replaces a stored row that still holds the token it was issued for. An early
+  save over another process's finished refresh keeps that access token until it expires. When a
+  process sends the spent token again and is refused, the reauthentication mark it leaves on that row
+  is cleared by the next save of the rotated token. Marks from before the refresh stay until a refresh
+  finishes, and verification holds always stay.
+  A forced refresh does not take the access token that was just rejected from such a row.
+- **Client answer.** A stale refresh, which lost its turn to another owner, answers HTTP 503 with
+  `Retry-After: 1` when a Responses request resolves its first credential or refreshes after a 401,
+  also when that 401 came from its first Copilot Auto negotiation. Later in the request, a stale
+  refresh at dispatch answers 502. A failed account rotation usually keeps the original refusal, and
+  a stream that has started ends with `response.failed`.
+  Anthropic instances answer 401 as before. They keep unknown refresh outcomes on disk, where only a
+  new login may help.
+- **Lock wait.** Saving a refreshed token waits up to 35 seconds for the `auth.json` lock, longer
+  than the 30 seconds after which a dead process's lock is taken over. It also waits up to 35
+  seconds in the in-process queue. Other `auth.json` writes wait 5 seconds for the lock.
+
+`tests/oauth/oauth-refresh-token-loss.test.ts` covers these rules against a loopback token server.
+
 ## Combo sibling probes
 
 Antigravity sibling discovery passes its root/cache authority through `src/oauth/index.ts` to
@@ -57,8 +100,22 @@ Reactive rotation (`rotateGenericOAuthAccountOnRefusal`) and `hasEligibleGeneric
 
 ## Account diagnostics
 
-`GET /api/oauth/accounts/diagnostics?provider=<id>` (`src/server/management/account-diagnostics-routes.ts`, loaded on demand by `src/server/management-api.ts`) explains why each account of one OAuth login can or cannot serve now. It runs inside `runPassiveReadSync`, so the credential-store read neither hardens, publishes nor backs up anything. Each row carries the account id, `active`, `paused`, `needsReauth`, `eligible`, `eligibleModels`, `lastRefresh`, `cooldownUntil`, `inFlight` and, for Kiro with `maxConcurrentPerAccount`, `atCapacity`; never an email, label, organization or credential field.
+`GET /api/oauth/accounts/diagnostics?provider=<id>` (`src/server/management/account-diagnostics-routes.ts`, loaded on demand by `src/server/management-api.ts`) explains why each account of one OAuth login can or cannot serve now. It runs inside `runPassiveReadSync`, so the credential-store read neither hardens, publishes nor backs up anything. Each row carries the account id, `active`, `paused`, `needsReauth`, `eligible`, `eligibleModels`, `lastRefresh`, `cooldownUntil`, `inFlight` and, for Kiro with `maxConcurrentPerAccount`, `atCapacity`; never an email, label, organization or credential field. `ocx inspect accounts --provider <id>` (`src/cli/inspect-accounts.ts`) prints it.
 
 Eligibility reuses the selection readers, once per quota family a known model has: Anthropic instances ask their routing (`getEligibleAnthropicAccounts`, grouped by `anthropicModelFamily`), generic pools ask `eligibleFailoverAccounts` with the model's quota family, and Antigravity additionally drops a model its account roster is known to omit (`antigravityAccountModelSupport` reads the credential generation at most once per account, and not at all without roster or denial evidence). A Kiro account holding as many leases as `maxConcurrentPerAccount` is not eligible. Other OAuth providers count an account eligible when it is neither paused nor flagged for reauthentication. The model list is the discovered catalog, else the configured `models`; with neither, `eligibleModels` is `null`. With a known list, `eligible` means at least one model is eligible. `cooldownUntil` is the account-wide hold (`genericAccountCooldownUntil` or the Anthropic health snapshot); family-scoped holds show up as models missing from `eligibleModels`.
 
 `lastRefresh` comes from `src/oauth/refresh-outcomes.ts`. The generic, xAI and Anthropic refresh paths in `src/oauth/index.ts` wrap their upstream refresh call in `observeOAuthRefresh`, which records the time and outcome per config home, login slot, account and login incarnation (the `loginId`, else `addedAt` for legacy rows, taken from the same account row the dispatched credential was read from, with the config home fixed at that moment), keeping at most 1024 entries. A login that replaces the account before, during or after the refresh therefore never inherits the old credential's result. A failure is reduced to a fixed reason (`rejected`, `upstream_error`, `network`, `timeout`, `aborted`, `error`) plus an HTTP status read from `status`, `statusCode` or `httpStatus`; no error text is kept. The record is process-local, so a restart reports `null`. `tests/server/account-diagnostics-routes.test.ts` covers the row fields, cooldown and family exclusion, the Antigravity roster and Kiro capacity cases, refresh recording through `refreshGenericAccountWithLock`, the scoping and bound, the passive read, and the absence of credential fields.
+
+## Unified pool contract, circuit states and shared UI controls
+
+`isPoolKernelActive` in `src/oauth/pool-kernel.ts` (re-exported by `src/providers/account-pool/unified-pool-contract.ts`) defaults `pool.kernel` to active unless explicitly set to `false`. All generic OAuth providers therefore honor configured non-quota strategies (`round-robin`, `fill-first`, `reset-first`, `sticky-cache`, and Kiro's `least-loaded`) out of the box without requiring manual `pool.kernel: true`; explicit `pool.kernel: false` remains reversible and reports `inert: true`.
+
+`src/providers/account-pool/circuit-state.ts` derives each account’s circuit state (`closed`, `open`, `half-open`). The Codex roster reads its cooldown and soft-avoid deadlines through this module without loading the cross-provider collectors.
+
+`src/providers/account-pool/unified-pool-contract.ts` aggregates circuit states across Codex, Anthropic OAuth, Generic OAuth, API-key pools, and Mistral Vibe (ACP) profile pools (`kind: "vibe-acp"`), validates API-key pool strategy (`apiKeyPoolStrategy`) and `cacheAffinity` (`auto`, `session`, `turn`, `off`) on `/api/pool/settings` (`kind: "api-key"`), and supplies `nonCodexLivePoolHealthEvidence` to `src/routing/health.ts` so policy routing honors live cooldowns across providers, including live per-account Meta Muse 429 observations (`deriveServerMuseLimitObservationsByAccount`) and Vibe profile cooldowns. `POST /api/oauth/accounts/clear-cooldown` lifts account-wide and family-scoped cooldowns for both Anthropic OAuth instances and Generic OAuth providers through their respective pool clear operations. For Muse, `clearGenericAccountCooldown` also suppresses retained observations up to the clear time. Later requests can open the circuit again.
+
+`src/oauth/health.ts` projects the circuit and health label from one cooldown snapshot. For Meta Muse, the roster uses the same snapshot of retained 429 observations and stored cooldowns as its pool map. Paused accounts and accounts awaiting reauthentication retain inline 429 evidence but stay outside the pool map and routing aggregate. A manual clear retires the observation for both projections. A reauthentication label takes precedence over the cooldown label while an account-wide or family hold still appears as an open or half-open circuit.
+
+Shared GUI controls live in `gui/src/components/pool/` (`AccountPoolBar.tsx`, `AccountRowActions.tsx`, `CircuitBreakerPill.tsx`) backed by the 12-locale `gui/src/i18n/unified-pool-copy.ts`. `ProviderAuthPanel.tsx` wires `AccountPoolBar` for every Generic OAuth provider and multi-API-key provider, wires `AccountRowActions` / `CircuitBreakerPill` for live cooldown clearing, and omits the duplicate `AccountQuotaTable` above `CodexAccountPool` so `#codex-set` and `Providers → OpenAI` share one canonical Codex pool surface. `AnthropicAccountPoolSettings.tsx` displays configured model routes and `routesError` diagnostics with a `Clear routes` action. Each provider remains a completely separate provider with its own account type and hooks preserved.
+
+Regression coverage: `tests/providers/unified-pool-contract.test.ts`, `tests/routing/routing-health-multi-provider-cooldown.test.ts`, `tests/server/account-pool-management-api.test.ts`, and `gui/tests/unified-pool-ui.test.tsx`.

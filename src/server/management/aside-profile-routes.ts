@@ -105,8 +105,8 @@ export function asideGuardFor(
 /**
  * The same comparison, run again immediately before the document is written.
  *
- * Aside takes no writer lock, and its preference write and journal import sit between the first
- * check and the write that check authorizes. A target edited in that window is read fresh by the
+ * Aside's preference write and journal import sit between the first check and the write that check
+ * authorizes, outside the writer lock. A target edited in that window is read fresh by the
  * writer, which then compares it against itself and finds nothing to object to, so a confirmation
  * about the earlier file would still overwrite the later one.
  *

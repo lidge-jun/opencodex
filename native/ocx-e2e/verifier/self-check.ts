@@ -19,6 +19,7 @@ import {
   startUpstream,
 } from "./engine-runner";
 import { runNegativeControls } from "./negative-controls";
+import { requireNamespace } from "../drive/network";
 import {
   computeEngineColumns,
   computeFixtureHash,
@@ -30,6 +31,10 @@ import {
 import { createSseSpecParser, parseSseBytes, parseSseText } from "./sse-spec-parser";
 import { M1_SCENARIOS, type RunsJsonlRow, type ScenarioTrace } from "./types";
 import { assertWave2Checks } from "./wave2-self-check";
+
+/** For systems without network namespaces. Passed on to the runs below. */
+const allowOpenEgress = process.argv.includes("--allow-open-egress");
+const OPEN_EGRESS = allowOpenEgress ? ["--allow-open-egress"] : [];
 
 function assertSseSpecParser(): void {
   // 1. Mixed CR, LF, CRLF, split CRLF, UTF-8 multibyte + non-BMP split across 1-2 byte chunks,
@@ -520,7 +525,7 @@ function assertSseSpecParser(): void {
 
   // 14. P0-E2E-8 & P0-E2E-5: R07A/R07B require HTTP 200, text/event-stream, [DONE] immediately after synthetic terminal,
   //     hasTrailingTruncatedFrame===false, terminalSource==="synthetic", and R07B allows at most 1 malformed frame.
-  const makeR07ATrace = (rawSse: string, terminalSource = "synthetic"): ScenarioTrace => ({
+  const makeR07ATrace = (rawSse: string, terminalSource = "synthetic", firstDeltaBeforeRelease: boolean | null = true): ScenarioTrace => ({
     engine: "ts",
     scenario: "R07A",
     turns: [
@@ -533,7 +538,7 @@ function assertSseSpecParser(): void {
         sse: parseSseText(rawSse),
         jsonBody: null,
         rawBodyText: rawSse,
-        firstDeltaBeforeRelease: null,
+        firstDeltaBeforeRelease,
         abortedByClient: false,
         clientAbortedAtMs: null,
         abortPropagationMs: null,
@@ -565,6 +570,12 @@ function assertSseSpecParser(): void {
     validateScenarioInvariants(makeR07ATrace(r07aGoodSse, "upstream")).some((e) => e.includes("synthetic")),
     "R07A with terminalSource !== synthetic must fail",
   );
+  for (const notGated of [false, null]) {
+    assert.ok(
+      validateScenarioInvariants(makeR07ATrace(r07aGoodSse, "synthetic", notGated)).some((e) => e.includes("firstDeltaBeforeRelease")),
+      "R07A whose close was not gated on the client receiving before-reset must fail",
+    );
+  }
 
   const makeR07BTrace = (rawSse: string): ScenarioTrace => ({
     engine: "ts",
@@ -1290,13 +1301,14 @@ async function assertCliAndRunnerGuards(): Promise<void> {
   await assert.rejects(
     () =>
       startUpstream({
+        allowOpenEgress,
         upstreamCmd: `printf 'READY {"port":80,"baseUrl":"http://127.0.0.1:80@example.com"}\\n'`,
       }),
     /must not embed credentials|loopback/i,
   );
 
   // CodeRabbit R2 #15: test-stub-upstream control validation must return 400 on null reset / unknown release gate.
-  const stubHandle = await startUpstream({ upstreamScript: "native/ocx-e2e/verifier/test-stub-upstream.ts" });
+  const stubHandle = await startUpstream({ upstreamScript: "native/ocx-e2e/verifier/test-stub-upstream.ts", allowOpenEgress });
   try {
     const nullReset = await fetch(`${stubHandle.baseUrl}/control/reset`, {
       method: "POST",
@@ -1352,6 +1364,7 @@ async function assertRustMissingBinaryBlocked(tmpDir: string): Promise<void> {
       outJsonl,
       "--run-id",
       "self-check-rust-blocked",
+      ...OPEN_EGRESS,
     ],
     {
       cwd: REPO_ROOT,
@@ -1418,6 +1431,7 @@ async function assertRustStaleBinaryRejected(tmpDir: string): Promise<void> {
       outJsonl,
       "--run-id",
       "self-check-rust-stale",
+      ...OPEN_EGRESS,
     ],
     {
       cwd: REPO_ROOT,
@@ -1457,6 +1471,7 @@ async function assertTsVsTsDeterminism(tmpDir: string): Promise<void> {
       outJsonl,
       "--run-id",
       "self-check-ts-vs-ts",
+      ...OPEN_EGRESS,
     ],
     {
       cwd: REPO_ROOT,
@@ -1499,4 +1514,5 @@ async function main(): Promise<void> {
   }
 }
 
+if (!allowOpenEgress) await requireNamespace(import.meta.path, process.argv.slice(2));
 await main();

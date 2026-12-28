@@ -8,12 +8,13 @@
  */
 
 import { hasNonEmptyOverageAfterLimit, isTerminalShortWindow, resetAtToMs, type CodexSpendableCredits } from "../../../src/codex/quota-types";
-import { isThirtyDayOnlyPlan } from "../codex-quota-utils";
+import { isModelQuotaWindow, isQuotaPercentExhausted } from "../quota/unified-model";
+import { isThirtyDayOnlyPlan, type QuotaWindowReading } from "../codex-quota-utils";
+import { formatRemainingTime } from "../intl-formatters";
 
 export type PoolWindow = "fiveHour" | "weekly";
 export type PoolKey = "gemini" | "claudeGpt" | "argon" | "subscription";
 
-interface QuotaWindowLike { label: string; percent: number; resetAt?: number }
 export interface QuotaLike {
   fiveHourPercent?: number;
   fiveHourResetAt?: number;
@@ -26,7 +27,7 @@ export interface QuotaLike {
   monthlyResetAt?: number;
   credits?: CodexSpendableCredits | null;
   creditsUsd?: { unlimited?: boolean; remaining?: number; percent?: number };
-  customWindows?: readonly QuotaWindowLike[];
+  customWindows?: readonly QuotaWindowReading[];
 }
 
 type Reading = { percent: number; resetAt?: number };
@@ -44,7 +45,7 @@ const byLabel = (fiveHour: string, weekly: string) => {
   POOL_LABELS.add(fiveHour);
   POOL_LABELS.add(weekly);
   return (quota: QuotaLike) => {
-    const find = (label: string) => quota.customWindows?.find(window => window.label === label);
+    const find = (label: string) => quota.customWindows?.find(window => window.label === label && !isModelQuotaWindow(window));
     const out: Partial<Record<PoolWindow, Reading>> = {};
     const short = find(fiveHour);
     const long = find(weekly);
@@ -69,8 +70,8 @@ export const QUOTA_POOLS: readonly PoolSpec[] = [
 ];
 
 /** Custom windows no pool column shows (per-model rows, unknown labels), in their original order. */
-export function uncoveredWindows<W extends { label: string }>(windows: readonly W[] | undefined): W[] {
-  return (windows ?? []).filter(window => !POOL_LABELS.has(window.label));
+export function uncoveredWindows<W extends Pick<QuotaWindowReading, "label" | "scope" | "modelId">>(windows: readonly W[] | undefined): W[] {
+  return (windows ?? []).filter(window => isModelQuotaWindow(window) || !POOL_LABELS.has(window.label));
 }
 
 /** Upstream tier ids seen in the wild, mapped to their product names. Anything else shows raw. */
@@ -174,7 +175,7 @@ function clampUsed(usedPercent: number): number {
 type WindowExhaustion = { state: "none" | "window_full" | "unavailable"; resetAt?: number };
 
 function classifyQuotaWindow(percent: number | undefined, resetAt: number | undefined, now: number): WindowExhaustion {
-  if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 100) return { state: "none" };
+  if (!isQuotaPercentExhausted(percent)) return { state: "none" };
   const resetMs = toMs(resetAt);
   if (resetMs !== undefined) {
     return resetMs > now ? { state: "unavailable", resetAt: resetMs } : { state: "none" };
@@ -303,7 +304,7 @@ export function buildQuotaTable(accounts: readonly QuotaTableAccount[], now = Da
       const cell = row.cells[pool.key];
       if (!cell || !USABLE.has(row.flag)) continue;
       const windows = [cell.fiveHour, cell.weekly].filter((window): window is PoolCell => window !== undefined);
-      if (windows.some(window => window.used >= 100)) continue;
+      if (windows.some(window => isQuotaPercentExhausted(window.used))) continue;
       const resetAt = (cell.weekly ?? cell.fiveHour)?.resetAt;
       if (resetAt === undefined) continue;
       if (!best || resetAt < best.resetAt) best = { row, resetAt };
@@ -313,14 +314,7 @@ export function buildQuotaTable(accounts: readonly QuotaTableAccount[], now = Da
   return { pools, rows };
 }
 
-/** "45m", "3h 12m", "2d 5h"; under a minute reads "<1m". */
-export function formatCountdown(resetAt: number, now = Date.now()): string {
-  const minutes = Math.floor((resetAt - now) / 60_000);
-  if (minutes < 1) return "<1m";
-  const days = Math.floor(minutes / 1440);
-  const hours = Math.floor((minutes % 1440) / 60);
-  const mins = minutes % 60;
-  if (days > 0) return `${days}d ${hours}h`;
-  if (hours > 0) return `${hours}h ${mins}m`;
-  return `${mins}m`;
+/** Compact, locale-aware countdown: "45m", "3h 12m", "2d 5h" in English; null once past. */
+export function formatCountdown(resetAt: number, now = Date.now(), locale = "en"): string | null {
+  return formatRemainingTime(resetAt, locale, now, "narrow");
 }

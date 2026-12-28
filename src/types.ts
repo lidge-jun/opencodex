@@ -20,6 +20,7 @@ export {
   requiresToolCall,
   toolChoiceToolPredicate,
   declaresCodeModeExec,
+  codeModeGoalHelperBase,
   toolRestrictsCallers,
   NAMESPACED_BARE_ALIAS_EXCLUDED_NAMES,
 } from "./types/tools";
@@ -84,6 +85,7 @@ export type {
   OcxClaudeDesktopAssignment,
   OcxClaudeDesktopModelVisibility,
   OcxClaudeDesktopProfile,
+  OcxClientModelVisibility,
   StorageCleanupPolicy,
   OcxCustomModel,
   OcxApiKeyEntry,
@@ -141,6 +143,7 @@ export type {
   ProviderWebSearchBridgeBackend,
   ProviderWebSearchBridgeConfig,
   ProviderCostOverlay,
+  ProviderModelPriceReference,
   PromptLengthPricing,
   RequestPacingRule,
   ProviderRequestPacingConfig,
@@ -165,3 +168,4 @@ export type {
 } from "./types/accounts";
 
 export type { OcxTelemetryConfig, OcxTelemetryDecision } from "./types/telemetry";
+export type { OcxApiKeyBudget } from "./types/api-key-policy";

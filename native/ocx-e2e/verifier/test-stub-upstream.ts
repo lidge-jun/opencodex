@@ -40,8 +40,8 @@ interface GateState {
   waiters: Set<(released: boolean) => void>;
 }
 
-type StubGateName = "r01_completion" | "r07c_rst";
-const STUB_GATE_NAMES: readonly StubGateName[] = ["r01_completion", "r07c_rst"];
+type StubGateName = "r01_completion" | "r07a_close" | "r07c_rst";
+const STUB_GATE_NAMES: readonly StubGateName[] = ["r01_completion", "r07a_close", "r07c_rst"];
 
 interface EpochState {
   scenario: ScenarioId;
@@ -58,6 +58,7 @@ function createEpoch(scenario: ScenarioId): EpochState {
     dispatches: [],
     gates: {
       r01_completion: { waiting: false, released: false, waiters: new Set() },
+      r07a_close: { waiting: false, released: false, waiters: new Set() },
       r07c_rst: { waiting: false, released: false, waiters: new Set() },
     },
     activeAborts: new Set(),
@@ -884,8 +885,9 @@ async function handleUpstreamPost(
         delta: "before-reset",
       }),
     );
-    const stillAlive = await sleepAbortable(25, abortController.signal);
-    if (!stillAlive || ep.resetting || res.destroyed) return;
+    // Close only after the client has the delta (same contract as upstream/server.ts).
+    const released = await waitForGate(ep, "r07a_close", abortController.signal);
+    if (!released || ep.resetting || res.destroyed) return;
     req.socket.destroy();
     return;
   }
@@ -1124,6 +1126,10 @@ const server = http.createServer(async (req, res) => {
           r01_completion: {
             waiting: activeEpoch.gates.r01_completion.waiting,
             released: activeEpoch.gates.r01_completion.released,
+          },
+          r07a_close: {
+            waiting: activeEpoch.gates.r07a_close.waiting,
+            released: activeEpoch.gates.r07a_close.released,
           },
           r07c_rst: {
             waiting: activeEpoch.gates.r07c_rst.waiting,

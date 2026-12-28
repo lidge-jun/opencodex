@@ -1,12 +1,40 @@
 # Cross-platform CI
 
-`.github/workflows/catalog-async-contracts.yml` runs the Rust-owned Bun-module catalog contracts on Linux, macOS and Windows for affected pull requests or manual dispatch. The portable fixture uses synthetic homes and cleared child environments. This read-only workflow has no secrets, publication step or release-eligibility effect.
+`.github/workflows/catalog-async-contracts.yml` runs the Rust-owned Bun-module catalog contracts on Linux, macOS and Windows for affected pull requests or manual dispatch. A pull request is affected when it changes a module that the contracts load, a direct import of one, the fixture or the toolchain; `tests/ci-workflows/ci-catalog-contract-paths.test.ts` compares the filter with the imports. The portable fixture uses synthetic homes and cleared child environments. This read-only workflow has no secrets, publication step or release-eligibility effect.
 
 The [desktop membership contract](../runtime.md#codex-desktop-process-membership) has adapter regression coverage on every host and real PowerShell prefilter regression coverage with synthetic CIM rows on Windows in `tests/clients/desktop-app-restart.test.ts`. A skipped Windows lane does not exercise that native filter; uid-dependent POSIX cases in `tests/clients/desktop-app-restart-posix.test.ts` are skipped on Windows.
 
 `.github/workflows/ci.yml` runs scoped Ubuntu checks for pull requests and has no push or
-schedule trigger. By default PRs run `gates` and `test changed`. CI, harness, toolchain and
-dependency changes select the full Linux suite instead.
+schedule trigger. By default PRs run `static`, `gates` and `test changed`. CI, harness, toolchain and
+dependency changes select the full Linux suite instead of `test changed`.
+
+`static` has the checks that need seconds: the privacy scan, `structure:check`, type checking,
+`check:arch`, `check:test-roster`, `check:i18n`, the skill surface and, for GUI changes, the GUI lint. It has
+no condition, so the first two run on every pull request, whatever its paths. The others need the `ci` scope.
+On a pull request the roster is compared with the base commit, which shows a line deleted by hand. A failed
+check does not stop the next one. `gates` has what needs minutes: release tooling, the GUI build, the
+storage-policy and api-usage tests, each in a Bun process and with a limit of its own, and last the GUI tests.
+`tests/ci-workflows/ci-static-job.test.ts` pins both.
+
+Steps that several jobs share are YAML anchors in `ci.yml`. The `ci` job runs
+`scripts/ci/assert-requested-jobs.sh`, which knows for each event which jobs it asked for.
+
+While the repository variable `LIDGE_RUNNERS` is `on`, trusted runs of `static`, `gates`, `test`, `test
+changed`, `docs site build` and the Linux jobs of `rust-crates.yml` use a self-hosted pool. Trusted means a
+manual run, a branch of this repository, or a pull request by an owner, member or collaborator, from a fork too. Every other run
+uses `ubuntu-latest`. This routing is operational. The approval policy for fork pull requests is the security
+boundary, because a pull request can edit the workflow that it runs. The machines of the pool keep their home,
+tool and package caches between jobs. Docker, the credential store and the global npm install therefore
+stay on hosted runners.
+
+The Linux suite has two shards. On the pool each runs four workers with batches of 48 files and 240 seconds, so
+one worker process still sees about twelve files. A hosted runner keeps one worker, twelve files and 120 seconds,
+which is why the job limit is 60 minutes. The GUI tests in `gates` follow the same rule: four workers on the pool,
+one on a hosted runner.
+
+When a pull request is merged or closed, `.github/workflows/pr-close-cancel.yml` cancels its unfinished
+`pull_request` runs. It never touches a manual run. A run whose name has no pull request number stays while
+another open pull request has the same branch.
 
 `test changed` runs the tests closest to the change (`scripts/ci/affected-tests.ts`). A test is one step
 away when it imports a changed module, or names a changed file or its folder as data. Changed tests and the
@@ -34,7 +62,9 @@ full dispatch on `dev` rather than one per PR.
 The Windows shards of `lane=all` and `ci:windows` run the set in `scripts/ci/windows-test-set.ts`: tests that
 name a Windows tool, permission helper or real path, the directories with Windows code, and core paths. The
 release evidence policy pins that script and the count of eight shards. `gates` warns about each test that
-leaves the set, and `tests/ci-workflows/ci-windows-test-set.test.ts` holds a floor for its size.
+leaves the set. `tests/ci-workflows/ci-windows-test-set.test.ts` requires the listed folders, the tests that
+found real Windows failures and every test that selects Windows. It sets no minimum number of files, so
+merging test files does not fail it, but a merged file that no rule matches leaves the set with a warning only.
 `.github/workflows/windows-full.yml` runs the complete suite on Windows by hand. It is not release evidence
 and blocks nothing. `.github/workflows/windows-files.yml` runs up to 20 named test files on one hosted
 Windows runner, for any branch of this repository. It answers a narrow question before `ci:windows` and
@@ -44,19 +74,72 @@ The manual `windows-native-claim` lane runs the instrumented native-main quota
 provenance test on one hosted Windows runner, without starting the full matrix.
 It is diagnostic evidence only: it cannot mark a commit green for release.
 
-Two paths sit outside the `ci` filter on purpose and get narrow jobs instead of the full matrix.
+Two path groups sit outside the `ci` filter on purpose and get narrow jobs instead of the full matrix.
 A change under `.github/actions/` runs `setup-action` on Linux for PRs and on Linux, Windows and macOS for full dispatch: it runs the
 composite Bun setup and requires the installed runtime to equal the version `package.json`
 declares. A change under `native/remote-workspace-helper/` runs `remote-helper` on the same three
 runners on full dispatch and Linux for PRs: `cargo fmt` on Linux, then `cargo clippy -D warnings` and `cargo test` everywhere, where
-the live confinement tests compile only on macOS and Windows. Both filters also list `ci.yml`,
-both stay pull-request scope like `docs` and `structure`, their outputs are validated before any
-job reads them, and the aggregate gate expects each job exactly when its filter output is `true`.
+the live confinement tests compile only on macOS and Windows. The first filter also lists `ci.yml`.
+Both stay pull-request scope like `docs`, their outputs are validated before any job reads them, and the aggregate gate expects each job exactly when its filter output is `true`.
+The job's Linux leg also checks `native/ocx-child/`, so its filter names that crate, the crates it
+links (`native/ocx-acp/`) and `native/ocx-protocol/`.
 
-`privacy:scan` runs inside `gates`, and `gates` is scoped to the `ci` filter. The `privacy
-gate` job is its exact complement on pull requests — it runs wherever the `ci` filter declines —
-so every pull request scans exactly once and the coverage does not depend on an enumerated path
-list. The aggregate derives the same expectation from its `scoped` result.
+`.github/workflows/rust-crates.yml` checks every other crate under `native/` with Rust 1.95: formatting,
+`cargo clippy -D warnings` and `cargo test`, and the two WebAssembly builds of `ocx-core-wasm`. It starts on
+every pull request, and `scripts/ci/rust-crates.ts` selects the crates inside the run, so the `rust crates`
+check always reports a result. A crate is selected by its own files, by a crate it depends on by path and by
+the test inputs listed in that script. New crates are found from the tracked manifests. The `goat2` crates,
+a folder under `native/` with unchanged upstream sources, count as one family: a change in it checks each of
+them, `ocx-acp`, `ocx-child` and `ocx-core-wasm`. The first job runs `bun run family:check` on every pull
+request, which compares the folder with `family.lock` without the network, and compares a changed
+`family.lock` with the upstream repository. On a manual run it also refuses a
+pending patch that is older than the last stable release. `native/BUILDING.md` describes the folder. Pull requests run Linux. A manual run from `dev`
+(`gh workflow run rust-crates.yml --ref dev`) checks every crate on Linux, macOS and Windows. Run it after a
+batch that changed `native/`, because `lane=all` does not include it. It is not release evidence.
+
+The selector also checks the configured Rust version and the Clippy policy for every owned
+package on every run. Changes to the shared port rules and manual runs select both
+`ci.yml` packages as well. The check script requires an active Rust compiler of at least 1.95.
+See [the porting rules](../../native/BUILDING.md#porting-rust-code) for scope and exceptions.
+
+A release is refused while its source carries a patch of `native/goat2` that was already pending when the
+previous stable release came out. `scripts/family/release-gate.ts` decides that from the source commit and the
+release tags below the version. The `preflight` job runs it before packaging and `publish` runs it again, with
+the code of the workflow revision. `scripts/release.ts` makes the same check before it dispatches.
+`tests/ci-workflows/family-release-gate.test.ts` covers it.
+
+Before selecting crates on a pull request, the workflow runs the base commit's
+`scripts/ci/check-oracle-protection.ts` against the base and the proposed merge. Changes under
+`src/` or a native crate's immediate `src/` (except the harness) must land separately from edits,
+deletions or renames of existing parity oracles or the checker itself. The protected paths under
+`native/ocx-e2e` are the vectors, verifier, cases and coverage directories and the files
+rules.json, ledger.json and frozen-areas.json. A port can add files, including cases that
+supersede older ones. The check uses Git paths and statuses only. It runs even when the engine
+comparison is skipped. `tests/ci-workflows/check-oracle-protection.test.ts` exercises the workflow step.
+
+If a pull request edits or moves the Rust workflow itself, the trusted PR gate applies the
+same classifier from `dev` to GitHub's file statuses. An incomplete or stale file list fails
+the gate because the omitted paths could include the workflow.
+
+The `native parity` job of the same workflow compares the TypeScript proxy with `ocx-host` over loopback. It
+builds the host from the checked-out commit and runs `scripts/ci/native-parity.ts`: both self-checks of
+`native/ocx-e2e`, its four negative controls, TypeScript against TypeScript and TypeScript against Rust. The
+script reads the rows the harness writes and requires a pass for each of the twelve scenarios and the rejection
+of each control. A row that is missing, repeated, skipped, stale or from another build fails, and the job summary
+shows the state of every scenario and control. The job starts for a change of `ocx-host`, a crate it depends on, the harness or
+the files the job itself uses, such as `package.json` (`selectsParity` in `scripts/ci/rust-crates.ts`), and for a manual run. Otherwise it is
+skipped, and `rust crates` still reports. A change under `src/` alone does not start it, so a difference that such a change
+causes appears in the next native change or manual run. It uses a hosted runner only, because it starts both engines.
+The harness runs the engines in a network namespace that cannot reach the public network, and refuses to start
+without one. Ubuntu's AppArmor keeps ordinary users from using such a namespace, so the job lifts that restriction on
+its own machine first. It never passes `--allow-open-egress`, which is for developer machines without namespaces.
+`tests/ci-workflows/native-parity.test.ts` and `tests/ci-workflows/rust-crates-workflow.test.ts` pin this.
+
+The npm package contains the source of `ocx-child` and the remote-workspace helper. The `packaged rust
+sources` job of the same workflow runs `tests/ci-workflows/package-native-sources.test.ts` for any change under
+`native/`: Cargo has to resolve and compile both crates offline from the packed files alone. A new path
+dependency, declared target or included file of a packaged crate therefore needs an entry in the `files` list
+of `package.json`. Outside that job the test does not compile.
 
 The macOS suite has four duration-weighted shards (`macos N/4`, `TEST_SHARD=N/4`), each capped
 at 30 minutes. With the widget/bundle job, `lane=all` requests at least five macOS jobs for five
@@ -65,7 +148,22 @@ control` runs only on a `lane=macos-control` dispatch: on `lane=all` it repeated
 four shards had already passed on the same commit, on one worker, for 50 to 60 minutes, and
 every release waited for it. Release evidence (`.github/scripts/release-evidence.cjs`) therefore
 does not require it.
-Widget/bundle waits for `gates`, so the requests need not overlap and a queue is possible rather
+
+`.github/scripts/release-evidence-policy.json` has one approved entry per line. A `ci` entry pins the blob
+IDs of the workflow and its helpers and states the job shape they produce with `linuxShards`,
+`macosShards`, `windowsShards` and `jobSet`, the number of a job list in `release-evidence.cjs`. A published
+list never changes: set 3 is the current one, in which `changes`, `static` and `gates` took over four former jobs. A run
+qualifies only with exactly the shards and at least the jobs of the first entry its commit matches. An
+older entry without a field means 5 Linux, 4 macOS and 11 Windows shards and job set 1. An invalid value
+stops the lookup. After a reviewed change to a pinned file,
+`node .github/scripts/append-release-evidence-policy.cjs ci` appends an entry. Arguments such as
+`linuxShards=4`, `jobSet=2` or `+scripts/ci/new-helper.sh` change its shape or pins. Existing entries
+stay, because published commits are verified against them. `policy-check` and the evidence tests reject
+another format, a partly stated shape, an entry that an earlier one hides and a pin dropped while its file
+exists. `tests/ci-workflows/ci-scope-reduction.test.ts` requires every job in `ci.yml` to be evidence or a
+named exception.
+
+Widget/bundle waits for `static` and `gates`, so the requests need not overlap and a queue is possible rather
 than guaranteed. The fourth shard adds setup overhead while dividing the same suite.
 
 A shard runs every batch and then repeats a batch with an ordinary test failure once, with the same
@@ -75,10 +173,10 @@ that fails only after its neighbours would pass alone. At most three batches are
 Bun's JUnit report accounts for every file (`scripts/ci/batch-failures.ts`), and only while
 `BUN_TEST_SHARD_LIMIT_SECONDS` leaves time. A process timeout and a Bun crash are never repeated.
 Linux, Windows, macOS shards and macOS control use `scripts/ci/run-bun-test-batches.sh`, but
-each lane owns its measured process shape: Linux keeps the default twelve files and 120 seconds;
+each lane owns its measured process shape: Linux is described above;
 Windows uses six files and 480 seconds. macOS control uses twelve files, 300 seconds and one
 worker across an unsharded 1/1 selection. macOS selects all test families and Windows those in its set, while Linux
-leaves the storage-policy and api-usage families to its dedicated jobs. The Windows step disables the
+leaves the storage-policy and api-usage families to `gates`. The Windows step disables the
 user-scoped test-run queue with `OCX_TEST_NO_QUEUE=1`: the batches already run sequentially in one
 dedicated job, and queueing a new batch behind a surviving process from the preceding batch spends
 the process timeout without executing tests. The per-process home isolation and live-home/service
@@ -95,7 +193,8 @@ median, so an empty table reproduces sorted round-robin exactly. Every shard com
 assignment and refuses to run unless it covers every selected file once. A batch also closes
 before its predicted duration passes half the process timeout, which only adds process
 boundaries. `scripts/ci/test-durations.ts refresh` regenerates each table from its own platforms'
-hosted job logs (`--table` selects the Windows table).
+hosted job logs (`--table` selects the Windows table). It ignores a batch with several workers, whose log does
+not show when a file started, so the shared table comes from macOS and hosted Linux shards.
 A process timeout and a Bun runtime crash each fail their job on the first occurrence. The batch
 runner still sweeps such a batch one file per process while the job limit leaves time, but only to
 attribute a failure the shard has already taken (`tests/ci-workflows/ci-crash-disposition.test.ts`). The aggregate `ci` gate derives, from the event and the `changes` outputs, which

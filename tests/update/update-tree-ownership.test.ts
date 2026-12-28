@@ -7,7 +7,7 @@
  * backup at boot — so a non-self-contained candidate called healthy costs the known-good copy.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
@@ -158,7 +158,7 @@ describe("#4202 install-tree dependency ownership", () => {
     expect(existsSync(join(packageDir, "node_modules", "bun", "package.json"))).toBe(true);
   });
 
-  test("boot restore still reaps the backup for a genuinely self-contained live tree", () => {
+  test("boot restore leaves a genuinely self-contained live tree and its backup in place", () => {
     const scopeDir = join(root, "lib", "node_modules", "@bitkyc08");
     const packageDir = join(scopeDir, "opencodex");
     writePackage(packageDir, "2.0.0");
@@ -169,8 +169,9 @@ describe("#4202 install-tree dependency ownership", () => {
 
     const probe = bootRestoreProbe(packageDir);
 
-    expect(probe.action).toBe("reaped");
-    expect(existsSync(backupRoot)).toBe(false);
+    expect(probe.action).toBe("retained");
+    expect(JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8")).version).toBe("2.0.0");
+    expect(existsSync(join(backupRoot, "opencodex", "package.json"))).toBe(true);
   });
 
   test("the pnpm verifier refuses an ancestor root that carries no pnpm bookkeeping", () => {

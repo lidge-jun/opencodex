@@ -225,7 +225,7 @@
 .nav-tier-head .nav-tier-label { padding-bottom: 0; }
 .nav-search-open {
   display: inline-flex; align-items: center; gap: 4px;
-  height: 22px; padding: 0 4px 0 5px; margin-right: 2px;
+  min-height: 24px; padding: 0 4px 0 5px; margin-right: 2px;
   border: 0; border-radius: 6px; background: none;
   color: var(--ocx-fg-subtle); cursor: pointer;
 }
@@ -250,13 +250,18 @@
 .nav-search .nav-search-input:focus, .nav-search .nav-search-input:focus-visible { outline: 0; box-shadow: none; border: 0; }
 .nav-search-input::-webkit-search-cancel-button { display: none; }
 .nav-search-close {
-  display: inline-grid; place-items: center; width: 22px; height: 22px; flex: 0 0 auto;
+  display: inline-grid; place-items: center; width: 24px; height: 24px; flex: 0 0 auto;
   border: 0; border-radius: 6px; background: none; color: var(--ocx-fg-subtle); cursor: pointer;
 }
 .nav-search-close svg { width: 13px; height: 13px; }
 .nav-search-close:hover { color: var(--ocx-fg); background: light-dark(rgb(9 9 11 / 0.045), rgb(255 255 255 / 0.05)); }
+.nav-search-close:focus-visible { outline: 2px solid var(--ocx-highlight); outline-offset: 1px; }
 .nav-search-results { display: flex; flex-direction: column; gap: 1px; }
-.nav-search-result.is-highlighted { background: light-dark(rgb(9 9 11 / 0.045), rgb(255 255 255 / 0.05)); color: var(--ocx-fg); }
+.nav-search-result.is-highlighted {
+  background: light-dark(rgb(9 9 11 / 0.045), rgb(255 255 255 / 0.05));
+  box-shadow: inset 0 0 0 1px var(--ocx-highlight);
+  color: var(--ocx-fg);
+}
 .nav-search-result .nav-item-label { flex-shrink: 0; max-width: 65%; }
 .nav-search-context { min-width: 0; margin-left: auto; padding-left: 8px; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; color: var(--ocx-fg-subtle); white-space: nowrap; }
 .nav-search-empty { padding: 8px; font-size: 12.5px; color: var(--ocx-fg-subtle); }
@@ -275,7 +280,7 @@
 
 /* ---- Fine-tuning folds by default ---------------------------------------- */
 .nav-tier-toggle {
-  display: flex; align-items: center; gap: 4px; width: 100%;
+  display: flex; align-items: center; gap: 4px; width: 100%; min-height: 24px;
   padding: 0; border: 0; background: none; text-align: left; cursor: pointer;
   border-radius: 6px;
 }
