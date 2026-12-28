@@ -155,6 +155,8 @@ test("do not annotate mismatched items, tool turns, invalid, ambiguous, failed o
   for (const mutate of [
     (a: any[]) => a.pop(),
     (a: any[]) => (a[6].response.output_text = "conflicting text"),
+    (a: any[]) => { a[0].stream_id = a[6].stream_id = "lane-a"; a[2].stream_id = "lane-b"; },
+    (a: any[]) => { a[0].response.model = "other"; a[6].response.model = "target"; },
     (a: any[]) => (a[6].response.id = "wrong"),
     (a: any[]) => (a[6].response.output[0].id = "mismatch"),
     (a: any[]) => (a[6].response.output[0].content[0].text = "mismatch"),

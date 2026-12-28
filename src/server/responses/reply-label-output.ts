@@ -176,6 +176,7 @@ function amend({ tail, adverse, delta, identity, omit, lastSequence }: Closing, 
     && !!delta?.coordinates && item.content.length === 1 && item.status === "completed"
     && (r.output_text === undefined || r.output_text === source.text);
   const index = closed.output_index;
+  if (!identity.bound() || !identity.modelsAgree(r.model)) return;
   if (bindingNeeded && (!identity.bound() || !(copy || streamed))) return;
   if (echoedModel && r.model != null && r.model !== identity.served) return;
   if (notices.length) {
