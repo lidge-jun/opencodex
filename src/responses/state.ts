@@ -56,6 +56,7 @@ import {
   resetSpillQueueForTests,
   spillQueueAccounting,
   spillQueueHoldsResidentCandidate,
+  spillQueueOutgoingResidentBytes,
   spillQueuePendingBytes,
   spillQueueReferencedSpillFileNames,
   spillQueueResidentCandidates,
@@ -944,9 +945,9 @@ function pruneResponses(at = now()): void {
     if (oldest === undefined) break;
     deleteEntry(oldest);
   }
-  // Unconditional RAM cap. Resident payloads demote durably; stubs/tombstones are
-  // deleted only when even their bounded metadata cannot fit the override.
-  while (storedResponseBytes > byteCap() && states.size > 0) {
+  // RAM cap, without what Windows is already writing to disk. Resident payloads demote durably;
+  // stubs/tombstones are deleted only when even their bounded metadata cannot fit the override.
+  while (storedResponseBytes - spillQueueOutgoingResidentBytes() > byteCap() && states.size > 0) {
     // Memory-only connection residents drop before any durable entry pays a disk demotion.
     const connectionOldest = oldestConnectionScopeResident(states, spillQueueHoldsResidentCandidate);
     if (connectionOldest !== undefined) {
@@ -955,8 +956,7 @@ function pruneResponses(at = now()): void {
     }
     const oldestResident = [...states].find(([id, entry]) => entry.kind === "resident"
       && !spillQueueHoldsResidentCandidate(id, entry));
-    const hasPendingResident = !oldestResident && [...states].some(([id, entry]) => entry.kind === "resident"
-      && spillQueueHoldsResidentCandidate(id, entry));
+    const hasPendingResident = !oldestResident && [...states.values()].some(entry => entry.kind === "resident");
     if (hasPendingResident) break;
     const oldestId = oldestResident?.[0] ?? states.keys().next().value as string | undefined;
     if (oldestId === undefined) break;
