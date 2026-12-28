@@ -19,7 +19,9 @@ The dashboard's own language stays browser-local. Enabling sets the hub language
 `gui/src/App.tsx` forwards explicit choices after their catalog is displayed, including choices made
 outside Combos. Initial catalog loading and a second browser opening the page do not change the hub.
 When the two languages differ, the setting displays the hub language and offers explicit synchronization.
-`gui/src/reply-label-settings.ts` orders requests by API target and publishes only the last result.
+`gui/src/reply-label-settings.ts` captures the API target when the user acts, orders requests by hub and
+publishes only the last result. A relay can move to another hub behind the same address. Choices still
+queued or waiting for a catalog then send nothing, and the setting reads the new hub before it is enabled.
 
 ## Delivery and replay
 
@@ -31,6 +33,12 @@ terminal status, route kind, last successful physical attempt and any served/wir
 routing decision can identify a combo or policy but cannot identify the winner after fallback.
 Ambiguity suppresses the label. Effort comes from the last attempt. A matching effective effort and
 explicit wire field on one send show the sent value as unconfirmed. Requested effort is routing intent.
+An attempt marked `reasoningOmitted` sent no reasoning control, because normalization found no effort left
+for the target or the Chat adapter dropped it. Its effort is not reported.
+
+A direct route whose settled model the selector already names returns its original response, so a fixed
+selection never waits for closing frames. Unresolved, delegated, aliased and rewritten routes are judged
+from the final entry.
 
 `src/server/responses/reply-label-output.ts` runs after accounting and before delivery to the client.
 It passes live deltas through and retains at most 32 closing frames. The response terminal has 8 seconds

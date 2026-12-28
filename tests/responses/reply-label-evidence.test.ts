@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { normalizeLogConversationId } from "../../src/usage/log-conversation-id";
-import { finalReplyLabel, publicId } from "../../src/server/responses/reply-label-evidence";
+import { finalReplyLabel, fixedSelection, publicId } from "../../src/server/responses/reply-label-evidence";
 import { strip, cleanReplyLabels } from "../../src/server/responses/reply-label-history";
 import { replyLabel, replyLabelLocales } from "../../src/combos/reply-label";
 
@@ -227,7 +227,7 @@ test("language changes preserve identifiers and distinguish sent, routed and mis
       expect(sent).not.toContain("Low");
       expect(make({ ...wire, sendCount: 2 })).toBe(routed);
       expect(make({ ...wire, reasoningWireValue: "medium" })).toBe(routed);
-      expect(make({ ...wire, reasoningWireField: "unsupported" })).toBe(missing);
+      expect(make({ requestedEffort: "low->medium", sendCount: 1, reasoningOmitted: true })).toBe(missing);
       expect(make({ requestedEffort: "unknown->high" })).toBe(missing);
       expect(new Set([routed, sent, missing]).size).toBe(3);
       for (const suffix of [routed, sent, missing]) {
@@ -239,4 +239,23 @@ test("language changes preserve identifiers and distinguish sent, routed and mis
   const r = row("daily", "combo", alt);
   expect(finalReplyLabel(r, id, new Headers({ "thread-id": thread }), "daily", null, "en")).toEndWith("Combo · GPT-6.2 Sol · Routed effort Low\x60");
   expect(strip("reply" + mark().replace("路由档位", "Routed effort"))).toContain("Routed effort");
+});
+
+test("only a selection whose routed model is already named skips decoration", () => {
+  const context = (input: string, kind: string, wire?: string, extra: object = {}) => ({
+    requestedModel: input, provider: kind === "combo" ? "combo" : "p", model: input,
+    routeDecision: { version: 1, routeKind: kind, requestedModel: input }, activeAttempt: wire ? { model: wire } : undefined, ...extra,
+  }) as any;
+  for (const kind of ["explicit-account", "explicit-provider", "default-provider", "native"]) {
+    expect(fixedSelection(context(alt, kind, alt), alt)).toBe(true);
+    expect(fixedSelection(context("p/" + alt, kind, alt), "p/" + alt)).toBe(true);
+    expect(fixedSelection(context(alt, kind, alt), alt + "--fast")).toBe(true);
+    // An alias, a redirect or a rewritten call can still need a label, and so can missing evidence.
+    expect(fixedSelection(context("my-alias", kind, alt), "my-alias")).toBe(false);
+    expect(fixedSelection(context(alt, kind, alt, { wireModel: model }), alt)).toBe(false);
+    expect(fixedSelection(context(alt, kind), alt)).toBe(false);
+    expect(fixedSelection(context("p/auto", kind, "auto"), "p/auto")).toBe(false);
+  }
+  for (const kind of ["combo", "policy", "future-kind"]) expect(fixedSelection(context(alt, kind, alt), alt)).toBe(false);
+  expect(fixedSelection({ requestedModel: alt, provider: "p", model: alt, activeAttempt: { model: alt } } as any, alt)).toBe(false);
 });

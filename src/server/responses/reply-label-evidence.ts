@@ -3,7 +3,7 @@
 import { replyLabel, type ReplyLabelLocale, type ReplyLabelSource as Source } from "../../combos/reply-label";
 import { outboundCredentials } from "../../lib/outbound-credential-registry";
 import type { PersistedUsageAttempt } from "../../usage/log-normalize";
-import type { RequestLogEntry } from "../request-log";
+import type { RequestLogContext, RequestLogEntry } from "../request-log";
 import { nativeLogConversationIdFromHeaders } from "../request-log-conversation";
 
 const isJevAuto = (v: unknown) => v === "jev-auto" || v === "combo/jev-auto";
@@ -22,15 +22,30 @@ function alreadyNamed(input: string, model: string) {
   );
 }
 
+const direct = ["explicit-account", "explicit-provider", "default-provider", "native"];
+
+// OCX can normalize a synthetic picker row before resolving a policy or
+// direct route. Only use the normalized base when the row confirms it.
+// A real combo with a "--fast" suffix retains its exact configured name.
+function chosen(input: string, requestedModel?: string) {
+  const base = input.replace(/--(?:fast|minimal|low|medium|high|xhigh|max|ultra)$/, "");
+  return requestedModel === base ? base : input;
+}
+
+/**
+ * Routing settled on the model that this selection already names, so no reply can earn a label.
+ * Anything unresolved, delegated, aliased or rewritten returns false and is judged at the end.
+ */
+export function fixedSelection(r: RequestLogContext, input: string): boolean {
+  const d = r.routeDecision, wire = r.wireModel ?? r.activeAttempt?.model;
+  return d?.version === 1 && direct.includes(d.routeKind) && r.provider !== "combo"
+    && selector(wire) && !delegated(wire) && alreadyNamed(chosen(input, r.requestedModel), wire);
+}
+
 function sourceFor(r: RequestLogEntry, input: string, actual: string): Source | undefined {
   const d = r.routeDecision;
   if (!selector(input) || d?.version !== 1 || !selector(d.requestedModel)) return;
-  // OCX can normalize a synthetic picker row before resolving a policy or
-  // direct route. Only use the normalized base when the row confirms it.
-  // A real combo with a "--fast" suffix retains its exact configured name.
-  const base = input.replace(/--(?:fast|minimal|low|medium|high|xhigh|max|ultra)$/, "");
-  const normalized = base !== input && r.requestedModel === base;
-  const choice = normalized ? base : input;
+  const choice = chosen(input, r.requestedModel);
   const rewritten = r.shadowCallRewrittenFrom === choice;
   if (r.requestedModel !== choice && !rewritten) return;
   const same = d.requestedModel === choice;
@@ -50,7 +65,7 @@ function sourceFor(r: RequestLogEntry, input: string, actual: string): Source | 
     if (!same && !(selector(d.profile?.id) && d.requestedModel === "policy/" + d.profile.id)) return;
     return "route";
   }
-  if (!["explicit-account", "explicit-provider", "default-provider", "native"].includes(d.routeKind)) return;
+  if (!direct.includes(d.routeKind)) return;
   if (r.provider === "combo" || alreadyNamed(choice, actual)) return;
   // A redirect, model alias, or a rewritten model on the direct path. Require
   // independent route evidence, not merely a different model in a response.

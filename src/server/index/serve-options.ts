@@ -1211,7 +1211,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
           }
           const loggedResponse = responseWithDeferredRequestLog(response, requestId, start, logCtx, label?.record);
           return withRequestLogId(
-            withCors(label ? label.decorate(loggedResponse) : loggedResponse, req, policy), requestId, true,
+            withCors(label ? label.decorate(loggedResponse, logCtx) : loggedResponse, req, policy), requestId, true,
           );
         }, { requestId, start, logCtx });
       }
