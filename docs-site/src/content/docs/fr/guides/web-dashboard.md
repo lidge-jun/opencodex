@@ -107,6 +107,8 @@ Les vues Utilisation, Tableau de bord, Fournisseurs, Catalogue des fournisseurs 
 
 La page Utilisation s’ouvre avec **Toutes les applications**, **Tous les appareils** et **30 jours** dans le périmètre d’accès actuel. Vous pouvez restreindre l’application, l’appareil ou la période pendant que la page reste ouverte ; la rouvrir rétablit ces valeurs par défaut.
 
+Si le tableau de bord charge le nombre de requêtes par application, les filtres **Orca**, **GOAT** et **T3 Code** s’activent dès que le proxy confirme la prise en charge de chacun. Avec une ancienne version du proxy, certains filtres peuvent rester désactivés.
+
 Avec toutes les applications sélectionnées, la section **Applications** apparaît après Modèles et Fournisseurs. Pour les appareils et la période choisis, elle indique la part du total des jetons, le nombre de jetons, le coût estimé au tarif catalogue de l’API, le nombre de requêtes et celui des requêtes dont l’utilisation a été mesurée, par application. Codex CLI, bureau et IDE sont regroupés sous Codex. Les requêtes identifiées par `orca_desktop` apparaissent séparément sous le nom **Orca** dans le filtre des applications, le tableau **Applications** et les journaux. Les anciennes entrées de la catégorie **Inconnu** conservent leur classement. Les anciens enregistrements sans attribution client sont **Non classés**, distincts de **Inconnu** et **Autre**. Sélectionner une seule application masque cette répartition. Un proxy qui ne fournit pas cette répartition l’affiche comme indisponible ; une répartition vide indique l’absence d’utilisation par application dans le rapport.
 
 ### Filtrer les requêtes
