@@ -60,6 +60,11 @@ test("all combo strategies and new names qualify by the successful send, never t
     }
   }
 });
+test("normalized JEV picker suffixes keep the JEV Auto label", () => {
+  const r = row("jev-auto");
+  r.routeDecision.selected.tieBreak = "jev";
+  expect(read(r, undefined, "jev-auto--fast")).toBe(mark("JEV Auto"));
+});
 test("policy and custom aliases keep the exact original selector without leaking names", () => {
   const r = row("my-alias", "policy");
   r.routeDecision.profile = { id: "staff-only" };

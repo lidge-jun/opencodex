@@ -43,7 +43,7 @@ function sourceFor(r: RequestLogEntry, input: string, actual: string): Source | 
       return;
     // An alias with the same spelling on a non-JEV strategy is still an
     // ordinary combo. No user-defined combo name is echoed into a transcript.
-    return isJevAuto(input) && d.selected?.tieBreak === "jev" ? "JEV Auto" : "combo";
+    return isJevAuto(choice) && d.selected?.tieBreak === "jev" ? "JEV Auto" : "combo";
   }
   if (d.routeKind === "policy") {
     // OCX uses policy/<id> in the trace even for a public profile alias.
