@@ -78,10 +78,13 @@ user's machine reads this file, so `ocx` updates to published versions, rollback
 
 A release run keeps the workflow revision it was dispatched with. One that started before this check was merged never
 reads the hold file. Before relying on holds, run the commands below as a Bash script and work through its output. The script
-stops at the first request that fails. Use nothing from a run that did not print the line that starts with `compared`.
+stops at the first request that fails, and before any comparison while a release run is unfinished. Use nothing from a run
+of the script that did not print the line that starts with `compared`.
 
-1. The first part lists the unfinished runs of `release.yml`. Let every run of an older revision finish, or
-   cancel it while its `publish` job has not started. Cancelling later can leave a version on npm without its GitHub release.
+1. Wait for the release runs first. The first part lists the unfinished runs of `release.yml` and stops if there are any.
+   Let every run of an older revision finish, or cancel it while its `publish` job has not started. Cancelling later can
+   leave a version on npm without its GitHub release. Then run the whole script again and dispatch no release meanwhile. A
+   comparison made while an older run was unfinished does not count, because that run can still publish or leave a draft.
    Never use a re-run in GitHub Actions for a failed run of `release.yml` from before this check. A re-run stays on its old
    workflow revision, which reads no hold.
 2. The second part lists all drafts. It needs an account that can write to the repository, because others do not see
@@ -96,10 +99,16 @@ stops at the first request that fails. Use nothing from a run that did not print
 ```bash
 set -euo pipefail
 work="$(mktemp -d)"
-# 1. Unfinished runs
+# 1. Unfinished runs. The comparisons below count only when there are none.
 for status in requested queued pending waiting in_progress; do
-  gh run list --repo lidge-jun/opencodex --workflow release.yml --status "$status" --limit 1000 --json databaseId,status,headSha,url
+  gh run list --repo lidge-jun/opencodex --workflow release.yml --status "$status" --limit 1000 \
+    --json databaseId,status,headSha,url --jq '.[] | [.databaseId, .status, .headSha, .url] | @tsv' >> "$work/runs.txt"
 done
+if [ -s "$work/runs.txt" ]; then
+  cat "$work/runs.txt"
+  echo 'Release runs are unfinished. Nothing was compared. Run this again when they have ended.'
+  exit 1
+fi
 # 2. Drafts
 releases='repos/lidge-jun/opencodex/releases?per_page=100'
 gh api --paginate "$releases" --jq '.[] | select(.draft) | [.tag_name, .prerelease] | @tsv'
@@ -109,6 +118,7 @@ curl -fsS https://registry.npmjs.org/@bitkyc08%2Fopencodex > "$work/npm.json"
 test -s "$work/public.txt"
 jq -r --rawfile public "$work/public.txt" '
   .time as $time | (.versions | keys) as $all | ($public | split("\n")) as $done
+  | if all($all[]; $time[.] | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$")) then . else error("an npm version has no valid publication time") end
   | ([$all[] | select(contains("-preview."))] | max_by($time[.])) as $preview
   | ([$all[] | select(contains("-preview.") | not)] | max_by($time[.])) as $stable
   | ([$time[$preview], $time[$stable]] | min) as $since
@@ -120,8 +130,16 @@ jq -r --rawfile public "$work/public.txt" '
 
 These steps are for a version that npm has while its GitHub release is still a draft or missing. For each of them, first
 confirm that npm's `gitHead` for the version, its `v<version>` tag if there is one, and the intended source are the same commit.
-Never change a GitHub release that is already public. A stable version that is on hold is not finished at all: it stays a
-draft until the hold is removed. The same applies while the hold file on `dev` is damaged.
+Never change a GitHub release that is already public.
+
+A held version is not finished by any of these steps. That means a stable version that a hold names in any way, and a preview
+whose exact version or tag a hold names. Its GitHub release stays a draft until the hold is removed. A stable version also
+waits while the hold file on `dev` is damaged.
+
+A fresh version that is not held is the way to supersede it. But as long as npm has the held version without a public GitHub
+release, history reconciliation can refuse every new release. The project owner then decides between two ways: remove the
+hold once its reason is settled and resume, or remove the held version from npm, as far as npm's rules allow it, and make sure
+that no npm dist-tag names it any more. Never make the held version public only to get past reconciliation.
 
 **A preview from before the check.** [Resume](docs-and-release.md#resuming-after-npm-publication) it. The resumed run uses the
 current revision, writes the evidence file and attaches it.
@@ -155,17 +173,35 @@ git fetch --tags origin
 git cat-file -e "$commit^{commit}"
 git tag --points-at "$commit" --list 'v*-preview.*'
 curl -fsS https://registry.npmjs.org/@bitkyc08%2Fopencodex > "$npm_history"
-jq -r --arg commit "$commit" '.versions as $versions | .time | to_entries[] | select(.key | contains("-preview."))
-  | ($versions[.key].gitHead // "" | tostring) as $source
-  | if $source == $commit then "\(.key)\tthis commit"
-    elif $source | test("^[0-9a-f]{40}$") | not then "\(.key)\tsource unknown, published \(.value)" else empty end' "$npm_history"
+jq -r --arg commit "$commit" '.versions as $versions | .time as $time
+  | ($versions | keys) + ($time | keys) | unique[] | select(contains("-preview.")) | . as $version
+  | ($versions[$version].gitHead // "" | tostring) as $source
+  | if $source == $commit then "\($version)\tthis commit"
+    elif $source | test("^[0-9a-f]{40}$") | not then "\($version)\tsource unknown, published \($time[$version] // "at an unknown time")"
+    else empty end' "$npm_history"
 echo 'searched npm and the tags'
 ```
 
 **A preview draft made with the check, after the check was reverted.** Without the check no hold is enforced, so make no
-stable release until it is back. For the preview: the reverted revision does not know the evidence file and
-refuses a draft that already has it. Delete `opencodex-preview-evidence.json` from the draft, then resume. The preview then
-has no evidence, so it cannot be promoted after the check is back.
+stable release until it is back. When reverting, keep `.github/release-hold.json` on `dev`, so that holds can still be read
+and added. The reverted workflow does not read it, so it would make a held preview public.
+
+Leave the draft alone until the check is back on `dev`, and resume it then. The restored workflow reads the holds and needs
+none of the steps below. Only when a release cannot wait for that may the project owner decide to finish the preview on the
+reverted revision:
+
+1. Read the holds yourself: `.github/release-hold.json` on the current `dev`, and as it was directly before the revert, with
+   `git show <revert commit>^:.github/release-hold.json`. Both have to be readable and valid. If either is missing, unreadable
+   or damaged, stop until it is settled which holds were meant.
+2. If a hold names the exact version or tag of the preview, stop. Do not delete the evidence file, do not resume and do not
+   publish the draft. Only a hold that was removed on purpose no longer counts. Proceed as described above for a held version.
+3. Otherwise delete `opencodex-preview-evidence.json` from the draft, because the reverted revision does not know the file and
+   refuses a draft that has it. Read the holds on `dev` once more and resume directly after that.
+4. Nothing enforces a hold that is merged after that reading. Agree with the other maintainers that none is merged for this
+   preview until the run has ended. If one is needed after all, cancel the whole run at once and check that the release is
+   still a draft. Once it is public, the hold is too late, and the release must not be changed.
+
+The preview then has no evidence, so it cannot be promoted after the check is back.
 
 **A resume that refuses the assets of a draft.** The resumed run builds the bundle again, and a file with another digest than
 the attached one stops it. Delete the assets of that draft and resume again.
