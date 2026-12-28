@@ -1043,7 +1043,9 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     let result: Awaited<ReturnType<typeof removeOAuthAccount>>;
     try {
       const guarded = isLoginOnlyProviderId(provider) && !hasHumanDashboardSession(ctx) && principal !== "local-colab-operator";
-      result = await removeOAuthAccount(provider, id, preventSwitch || guarded);
+      // Named removal can end another saved account's jobs even without switching.
+      if (guarded) return switchRefusal();
+      result = await removeOAuthAccount(provider, id, preventSwitch);
     } catch (error) {
       if (error instanceof AccountSwitchRefusedError) return switchRefusal();
       if (error instanceof LoginChangedDuringRemovalError) return jsonResponse({ error: error.message, code: "login_changed" }, 409);

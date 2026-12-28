@@ -313,14 +313,15 @@ after the save, and a non-retryable skip (no managed catalog) is a clean save. C
 `src/server/management/oauth-account-routes.ts` filters `GET /api/oauth/providers` by the
 same server-resolved principal predicate enforced by login start and manual continuation.
 Meta Muse is advertised only to `gui-session`; discovery does not grant authority, and the
-POST checks remain independent. The direct CLI provider roster and consent policy are unchanged. The list also leaves out login-only accounts such as [Google Colab](colab.md).
+POST checks remain independent. The direct CLI provider roster and consent policy are unchanged. The list omits login-only accounts such as [Google Colab](colab.md). These accounts have no models. Login, status and logout accept them.
 
 For Colab, `local-colab-operator` supplements a valid admin token with a short-lived single-use proof
 bound to the serving PID, port, method and exact target. The user CLI requests one to resume,
-stop a named saved-account runtime or allow selection to change on logout or removal. A resume
+stop a named runtime, remove a saved sign-in by ID or change selection on logout. A resume
 accepts no limit change. Editing limits requires a human dashboard session. Account selection
 uses that session or the existing body-bound `local-account-switch-capability`.
-This separates the granted management actions. It cannot isolate programs with the same OS file access., which bring no models; the login, status and logout routes accept them.
+Only the dashboard can edit client connections over HTTP. The CLI edits the client files locally.
+These checks cannot isolate programs with the same OS file access.
 
 `src/oauth/login-flow-state.ts` retains one transient `hint` per active provider login. The
 controller in `src/oauth/index.ts` replaces it on every owned, non-aborted `onAuth` callback,

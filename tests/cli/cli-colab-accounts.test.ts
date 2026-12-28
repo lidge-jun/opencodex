@@ -118,7 +118,7 @@ describe("ocx colab accounts", () => {
     expect(requests).toEqual([]);
     for (const args of [["remove", ID, "example.com", "--yes"], ["alias", ID, "example.com", "new"]]) {
       const result = await capture(() => cmdAccount(args, agent));
-      expect(result.err).toContain("Several saved accounts match");
+      expect(result.err).toContain(args[0] === "remove" ? "agent_consent_required" : "Several saved accounts match");
       expect(result.err).not.toMatch(/example\.com|\blab\b/);
     }
     expect(listAccounts(ID).map(row => row.id)).toEqual(ids);
@@ -279,7 +279,37 @@ describe("ocx colab use", () => {
 describe("the account commands", () => {
   const account = (args: string[], deps = proxy().deps) => capture(() => cmdAccount(args, deps));
 
-  test("the guarded command prevents a competing switch until removal commits", async () => {
+  test("account removal pins one discovery for both reads and the operator request", async () => {
+    const local = { pid: 12345, port: 10100, attestationSecret: createLocalAttestationSecret() };
+    writeFileSync(getRuntimePortPath(), JSON.stringify(local));
+    const auth: ManagementAuthState = { available: true, source: "environment", token: "fixture-operator", sessions: new Map(), pairingGrants: new Map() };
+    const config = { port: local.port, defaultProvider: "openai", providers: {} };
+    let discoveries = 0;
+    const urls: string[] = [];
+    const roles: string[] = [];
+    const deps = {
+      agentDriven: () => false,
+      findLiveProxy: async () => ({ source: "runtime" as const, pid: local.pid, hostname: "::1", port: local.port + discoveries++ }),
+      fetchImpl: (async (url: string, init: RequestInit) => {
+        urls.push(new URL(url).origin);
+        const headers = new Headers(init.headers);
+        headers.set("x-opencodex-api-key", auth.token);
+        const req = new ManagementRequest(url, { ...init, headers });
+        expect(requireManagementAuth(req, auth, config, local)).toBeNull();
+        const principal = managementPrincipal(req, auth, config, local)!;
+        if (req.method === "DELETE") roles.push(principal);
+        return await handleManagementAPI(req, new URL(url), config, {}, principal);
+      }) as unknown as typeof fetch,
+    };
+    const result = await capture(() => cmdAccount(["remove", ID, "lab", "--yes", "--json"], deps));
+    expect(result.code).toBe(0);
+    expect(discoveries).toBe(1);
+    expect(roles).toEqual(["local-colab-operator"]);
+    expect(urls).toEqual(Array(3).fill(`http://[::1]:${local.port}`));
+    expect(listAccounts(ID).map(row => row.id)).toEqual([ids[0]!]);
+  });
+
+  test("the guarded reservation prevents a competing switch until removal commits", async () => {
     const def = OAUTH_PROVIDERS[ID]!;
     if (!def.loginOnly || !def.endSignIn) throw new Error("missing Colab cleanup");
     const original = def.endSignIn;
@@ -290,9 +320,9 @@ describe("the account commands", () => {
       return { value: await commit() };
     };
     try {
-      const result = await account(["remove", ID, "lab", "--yes"], { ...proxy().deps, agentDriven: () => true });
+      const result = await removeOAuthAccount(ID, ids[1]!, true);
       expect(refused).toBe(true);
-      expect(result.code).toBe(0);
+      expect(result.removed).toBe(true);
       expect(inUse()).toBe(1);
       expect(listAccounts(ID).map(row => row.id)).toEqual([ids[0]!]);
     } finally { def.endSignIn = original; }
@@ -310,22 +340,31 @@ describe("the account commands", () => {
     expect(await setActiveAccount(ID, ids[1]!)).toBe(true);
   });
 
-  test("an agent can still remove a saved account without switching", async () => {
-    const result = await account(["remove", ID, "lab", "--yes"], { ...proxy().deps, agentDriven: () => true });
-    expect(result.code).toBe(0);
-    expect(listAccounts(ID).map(row => row.id)).toEqual([ids[0]!]);
+  test("an agent cannot remove a saved account even with confirmation", async () => {
+    const { deps, requests } = proxy();
+    for (const name of ["lab", "1"]) {
+      const result = await account(["remove", ID, name, "--yes"], { ...deps, agentDriven: () => true });
+      expect(result).toMatchObject({ code: 1, out: "", err: expect.stringContaining("agent_consent_required") });
+      expect(result.err).not.toContain(ids[1]!);
+    }
+    expect(requests).toEqual([]);
+    expect(listAccounts(ID).map(row => row.id)).toEqual(ids);
   });
 
-  test.each([true, false])("inactive removal by number limits the receipt only for agents (agent %s)", async agent => {
+  test.each([true, false])("inactive removal by number requires a user (agent %s)", async agent => {
     const { deps, requests } = proxy();
     const result = await account(["remove", ID, "2", "--yes", "--json"], { ...deps, agentDriven: () => agent });
+    if (agent) {
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.err).error).toContain("agent_consent_required");
+      expect(result.out + result.err).not.toContain(ids[1]!);
+      expect(requests).toEqual([]);
+      expect(listAccounts(ID).map(row => row.id)).toEqual(ids);
+      return;
+    }
     expect(result.code).toBe(0);
     const receipt = JSON.parse(result.out);
-    expect(receipt).toMatchObject({ ok: true, provider: ID, removedActive: false, promotedActiveId: ids[0] });
-    if (agent) {
-      expect(receipt).not.toHaveProperty("id");
-      expect(result.out + result.err).not.toContain(ids[1]!);
-    } else expect(receipt.id).toBe(ids[1]);
+    expect(receipt).toMatchObject({ ok: true, provider: ID, id: ids[1], removedActive: false, promotedActiveId: ids[0] });
     expect(requests.filter(request => request.startsWith("DELETE "))).toHaveLength(1);
     expect(listAccounts(ID).map(row => row.id)).toEqual([ids[0]!]);
   });
@@ -435,7 +474,7 @@ describe("signing out", () => {
     expect(listAccounts(ID)).toHaveLength(0);
   });
 
-  test.each(["local", "proxy", "live", "remove", "remove without read-back", "remove as agent", "remove as agent without read-back", "plain"])("%s: unconfirmed cleanup reports a committed removal exactly once", async mode => {
+  test.each(["local", "proxy", "live", "remove", "remove without read-back", "remove by number", "remove by number without read-back", "plain"])("%s: unconfirmed cleanup reports a committed removal exactly once", async mode => {
     const def = OAUTH_PROVIDERS[ID]!;
     if (!def.loginOnly || !def.endSignIn) throw new Error("missing Colab cleanup");
     const original = def.endSignIn;
@@ -448,8 +487,7 @@ describe("signing out", () => {
     try {
       const { requests, deps } = proxy();
       const remove = mode.startsWith("remove");
-      const asAgent = mode.startsWith("remove as agent");
-      if (asAgent) deps.agentDriven = () => true;
+      const selector = mode.startsWith("remove by number") ? "2" : "lab";
       if (mode.endsWith("without read-back")) {
         const fetch = deps.fetchImpl;
         deps.fetchImpl = (async (url: string, init?: RequestInit) => calls.length
@@ -457,7 +495,7 @@ describe("signing out", () => {
           : fetch(url, init)) as unknown as typeof fetch;
       }
       const result = await capture(() => remove
-        ? cmdAccount(["remove", ID, "lab", "--yes", "--json"], deps)
+        ? cmdAccount(["remove", ID, selector, "--yes", "--json"], deps)
         : handleLogoutCommand([ID, ...(mode === "live" ? ["--live"] : []), ...(mode === "plain" ? [] : ["--json"])], mode === "local" ? person : deps));
       expect(result.code).toBe(6);
       if (mode === "plain") {
@@ -469,10 +507,7 @@ describe("signing out", () => {
           ...(mode.endsWith("without read-back") ? { verificationFailed: true } : {}),
         });
       }
-      if (asAgent) {
-        expect(JSON.parse(result.out)).not.toHaveProperty("id");
-        expect(result.out + result.err).not.toContain(ids[1]!);
-      } else if (remove) expect(JSON.parse(result.out).id).toBe(ids[1]);
+      if (remove) expect(JSON.parse(result.out).id).toBe(ids[1]);
       expect(calls).toEqual([ids[remove ? 1 : 0]!]);
       expect(requests.filter(request => /^(POST|DELETE) /.test(request))).toHaveLength(mode === "local" ? 0 : 1);
       expect(listAccounts(ID).map(row => row.id)).toEqual([ids[remove ? 0 : 1]!]);

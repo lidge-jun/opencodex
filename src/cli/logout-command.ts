@@ -83,7 +83,7 @@ export async function handleLogoutCommand(argv: string[], deps: LogoutCommandDep
     }
     const preventSwitch = isLoginOnlyProviderId(provider) && (deps.agentDriven ?? isAgentDriven)();
     if (preventSwitch && !live) {
-      const refusal = (await import("./colab-accounts")).agentRemovalRefusal(undefined, `ocx logout ${provider}`, () => true);
+      const refusal = (await import("./colab-accounts")).agentLogoutRefusal(`ocx logout ${provider}`);
       if (refusal) {
         console.error(`Error: ${refusal}`);
         return 1;

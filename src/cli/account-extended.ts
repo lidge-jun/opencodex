@@ -31,7 +31,7 @@ import {
   fetchProviderQuotaReport,
   fetchRows,
   proxyUnreachable,
-  resolveBaseUrl,
+  pinAccountProxy, resolveBaseUrl,
   type AccountDeps, type AccountStdin, type FamilyRows,
   type ProviderQuotaDto, type ProviderQuotaReportDto,
 } from "./account-api";
@@ -382,10 +382,9 @@ export async function cmdAutoSwitch(args: string[], deps: AccountDeps): Promise<
   return cmdAnthropicAccountThreshold(args, action, wantsJson, deps, name);
 }
 
-function deletePath(type: "codex" | "oauth" | "api-key", name: string, id: string, preventSwitch: boolean): string {
+function deletePath(type: "codex" | "oauth" | "api-key", name: string, id: string): string {
   if (type === "codex") return `/api/codex-auth/accounts?id=${encodeURIComponent(id)}`;
-  // Older proxies require "id" and will safely reject a guarded request.
-  if (type === "oauth") return `/api/oauth/accounts?provider=${encodeURIComponent(name)}&${preventSwitch ? "idWithoutSwitch" : "id"}=${encodeURIComponent(id)}`;
+  if (type === "oauth") return `/api/oauth/accounts?provider=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`;
   return `/api/providers/keys?name=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`;
 }
 
@@ -405,11 +404,15 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
   const classified = configAndType(deps, name);
   if ("error" in classified) return usage(`Error: ${classified.error}`);
   if (classified.type === "codex" && (requestedId === "main" || requestedId === MAIN_ID)) return usage("Error: the main Codex App login cannot be removed");
+  const loginOnly = isLoginOnlyProviderId(name);
+  if (loginOnly) {
+    // Refuse before account lookup so an agent cannot probe saved names or IDs with --yes.
+    if ((deps.agentDriven ?? isAgentDriven)()) return fail("Only the user can remove a saved Colab account (agent_consent_required). Run the command in your own terminal.");
+    deps = await pinAccountProxy(deps);
+  }
   const baseUrl = await resolveBaseUrl(deps);
   if (!baseUrl) return fail("Proxy not reachable. Start it with 'ocx start' or 'ocx ensure'.");
   let id = requestedId;
-  let preventSwitch = false;
-  let hideAccountId = false;
   if (classified.type === "codex") {
     const target = await resolveCodexAccountTarget(deps, baseUrl, requestedId);
     if ("networkDown" in target) {
@@ -421,22 +424,18 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
       return reportAccountSelectorError(target.kind, target.kind === "not_found" ? `account or key "${requestedId}" was not found` : target.error, wantsJson);
     }
     id = target.id;
-  } else if (isLoginOnlyProviderId(name)) {
-    const { agentRemovalRefusal, findSavedAccount } = await import("./colab-accounts");
+  } else if (loginOnly) {
+    const { findSavedAccount } = await import("./colab-accounts");
     const found = findSavedAccount(requestedId, undefined, deps.agentDriven);
     if ("error" in found) return reportAccountSelectorError(found.status === 404 ? "not_found" : "ambiguous", found.error, wantsJson);
     id = found.id;
-    preventSwitch = (deps.agentDriven ?? isAgentDriven)();
-    hideAccountId = preventSwitch && !found.inUse;
-    const refusal = agentRemovalRefusal(id, `ocx account remove ${name} ${found.number} --yes`, () => preventSwitch);
-    if (refusal) return fail(refusal);
   }
   const before = await fetchRows(deps, baseUrl, name, classified.type);
   if (before.networkDown) return fail("Proxy not reachable. Start it with 'ocx start' or 'ocx ensure'.");
   if (before.errorJson) return fail(errorText(before.errorJson, `failed to verify ${name} before removal`), before.status);
   if (!before.rows.some(row => row.id === id)) return reportAccountSelectorError("not_found", `account or key "${requestedId}" was not found`, wantsJson);
-  const path = deletePath(classified.type, name, id, preventSwitch);
-  const operator = isLoginOnlyProviderId(name) && !preventSwitch
+  const path = deletePath(classified.type, name, id);
+  const operator = loginOnly
     ? await (await import("./colab-shared")).operatorRequest(deps, "DELETE", path) : undefined;
   const colabOperator = new Headers(operator?.headers).get("x-opencodex-colab-operator") ?? undefined;
   const response = await apiJson(deps, baseUrl, "DELETE", path, undefined, operator ? { colabOperator, redirect: "error" } : {});
@@ -448,7 +447,7 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
   const receipt = {
     ok: true,
     provider: name,
-    ...(hideAccountId || (preventSwitch && before.activeId !== id) ? {} : { id }),
+    id,
     removedActive: before.activeId === id,
     ...(partial ? { removed: true, cleanupIncomplete: true } : {}),
     ...(typeof response.json.warning === "string" ? { warning: response.json.warning } : {}),

@@ -7,6 +7,7 @@ import { ColabClientError, connectColabClient, disconnectColabClient, isColabCli
 import type { McpClientOptions } from "../../integrations/mcp-client-config";
 import { jsonResponse } from "../auth-cors";
 import { isJsonObject, readOptionalManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
+import { hasHumanDashboardSession } from "./consent-session";
 import type { ManagementContext } from "./context";
 
 let clientOptions: McpClientOptions | undefined;
@@ -48,6 +49,10 @@ export async function handleColabClientRoutes(ctx: ManagementContext): Promise<R
 
   const id = /^\/api\/colab\/clients\/([a-z-]{1,40})$/.exec(url.pathname)?.[1];
   if (id === undefined || (req.method !== "PUT" && req.method !== "DELETE")) return null;
+  // A connection can replace the client's workspace roots. The CLI edits its own files locally.
+  if (!hasHumanDashboardSession(ctx)) {
+    return jsonResponse({ error: "Use the dashboard or your own local terminal to manage Colab connections.", code: "operator_required" }, 403);
+  }
   if (!isColabClientId(id)) return jsonResponse({ error: "OpenCodex cannot connect a client of this name.", code: "client_unknown" }, 404);
   if (req.method === "DELETE") return changeResponse(() => disconnectColabClient(id, clientOptions));
   const roots = await readRoots(req);

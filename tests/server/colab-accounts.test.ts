@@ -54,6 +54,23 @@ describe("switching", () => {
     expect(inUse()).toBe(second);
   });
 
+  test("guarded removal cannot end an inactive registration or its work", async () => {
+    const id = await ocx.ready();
+    expect((await use(second)).status).toBe(200);
+    expect((await ocx.call("PUT", "/api/colab/settings", { agentAccess: false })).status).toBe(200);
+    for (const key of ["id", "idWithoutSwitch"]) {
+      const blocked = await ocx.raw("DELETE", `/api/oauth/accounts?provider=${ID}&${key}=${first}`);
+      expect(blocked.status).toBe(409);
+      expect(await blocked.json()).toMatchObject({ code: "agent_consent_required" });
+      expect(listAccounts(ID).map(row => row.id)).toEqual([first, second]);
+      expect(inUse()).toBe(second);
+      expect(colab.runtimes.has(id)).toBe(true);
+      expect(ocx.google.calls.filter(call => call.method === "DELETE")).toEqual([]);
+    }
+    expect((await remove(first)).status).toBe(200);
+    expect(colab.runtimes.has(id)).toBe(false);
+  });
+
   test("a login saves an account, and only the user puts it in use", async () => {
     expect(inUse()).toBe(first);
     const one = await ocx.ready();
@@ -433,7 +450,11 @@ describe("a runtime of an account that is not in use", () => {
 });
 
 describe("removing an account", () => {
-  const guarded = (id: string) => ocx.call("DELETE", `/api/oauth/accounts?provider=${ID}&idWithoutSwitch=${id}`);
+  // An operator may still opt into a no-switch reservation. Bare tokens are refused in "switching".
+  const guarded = async (id: string) => {
+    const response = await ocx.raw("DELETE", `/api/oauth/accounts?provider=${ID}&idWithoutSwitch=${id}`, { principal: "gui-session" });
+    return { status: response.status, body: await response.json() };
+  };
 
   for (const kind of ["run", "runtimes"] as const) {
     test(`a ${kind} job follows the registration selected by runtime admission`, async () => {

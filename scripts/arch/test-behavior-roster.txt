@@ -8607,6 +8607,7 @@
 1	only a DNS resolution failure waits; refused, unreachable and IP-literal failures return at once
 1	only a Home write deciding Desktop creates the gateway profile
 1	only a body that sends Persistent receives the texts, after the leading developer messages
+1	only a dashboard session can change client connections and roots over HTTP
 1	only a distinct live identity in the default-home record counts
 1	only a link whose every route refuses the pinned key fails terminally
 1	only a live server binds the file, and its final release detaches it
@@ -40296,6 +40297,7 @@
 2	lost ledger and a late create after %s retain cleanup ownership
 1	on request ends its jobs, also when agents have no access
 1	release_after waits for the last job and tells whether Google confirmed it
+1	runtime duration is bounded if settings break before the first maintenance pass
 # global fast switch lists -fast identities outside Codex
 1	Claude Code discovery lists the fast identity with the switch on
 1	Claude Code discovery lists the umbrella id with the switch off
@@ -61979,6 +61981,7 @@
 1	a login saves an account, and only the user puts it in use
 1	a management token cannot select the next Colab account or induce a switch on removal
 1	a switch to an expired sign-in says so at once
+1	guarded removal cannot end an inactive registration or its work
 1	nothing switches by itself: not at a limit, not without the hardware, not when the sign-in has expired
 1	one shared limit of one runtime is enforced separately for each account
 # switching a conversation onto a Responses destination through /v1/responses
@@ -62591,12 +62594,16 @@
 1	scheduler assets are located under the effective OPENCODEX_HOME
 1	the full chain is walked and the homes are extracted
 # the account commands
+1	account removal pins one discovery for both reads and the operator request
 1	an agent can rename an inactive Colab account by number without learning its ID
 1	an agent can still remove a saved account without switching
+1	an agent cannot remove a saved account even with confirmation
 1	failed cleanup releases the reservation and preserves the saved account
 2	inactive removal by number limits the receipt only for agents (agent %s)
+2	inactive removal by number requires a user (agent %s)
 1	list, use, alias and remove work with the same names
 1	the guarded command prevents a competing switch until removal commits
+1	the guarded reservation prevents a competing switch until removal commits
 # the acp-pool kill switch
 3	%s: a turn stays on the selected account and ends with its refusal
 1	a turn that started with the pool may still switch, and the next one may not

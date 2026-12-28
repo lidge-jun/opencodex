@@ -188,6 +188,8 @@ que OpenCodex creó en esa cuenta.
 Guarda antes los resultados que necesites. Al cambiar entre cuentas guardadas, los resultados
 anteriores siguen disponibles. Si eliminas una cuenta, pierdes el acceso a sus resultados
 anteriores aunque vuelvas a añadirla.
+Para eliminar una cuenta guardada o cambiar las carpetas de un cliente, usa el panel o tu propia terminal.
+El token de administración por sí solo no permite estos cambios.
 Mientras OpenCodex elimina una cuenta de Colab, es posible que los demás clientes que comparten
 la misma carpeta de OpenCodex tengan que esperar a que termine para iniciar un entorno nuevo.
 

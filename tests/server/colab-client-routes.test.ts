@@ -11,11 +11,14 @@ import { ManagementRequest } from "../helpers/management-auth";
 let google: ColabFixture;
 const config: OcxConfig = { port: 10100, defaultProvider: "none", providers: {} };
 
-async function call(method: string, path: string, body?: unknown): Promise<{ status: number; body: Record<string, any> }> {
+async function call(method: string, path: string, body?: unknown, caller: "gui-session" | "admin-token" | "remembered-admin" | "absent" = "gui-session"): Promise<{ status: number; body: Record<string, any> }> {
   const request = new ManagementRequest(`http://localhost${path}`, {
     method, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) }),
   });
-  const response = await handleManagementAPI(request, new URL(request.url), config, {}, "admin-token");
+  const principal = caller === "absent" ? undefined : caller === "remembered-admin" ? "gui-session" : caller;
+  const response = await handleManagementAPI(request, new URL(request.url), config, {}, principal, undefined, {
+    trustedLoopback: false, ...(caller === "remembered-admin" ? { guiSessionIssuance: "remembered-admin" as const } : {}),
+  });
   return { status: response!.status, body: await response!.json() as Record<string, any> };
 }
 
@@ -44,6 +47,25 @@ test("lists, connects and disconnects a client", async () => {
   expect(await call("PUT", "/api/colab/clients/claude")).toMatchObject({ status: 200, body: { changed: false, client: { roots: [google.home] } } });
   expect(await call("DELETE", "/api/colab/clients/claude")).toMatchObject({ status: 200, body: { ok: true, changed: true, client: { state: "not_connected" } } });
   expect(readFileSync(path, "utf8")).toBe("{}\n");
+});
+
+test("only a dashboard session can change client connections and roots over HTTP", async () => {
+  const path = join(google.home, ".claude.json");
+  const route = "/api/colab/clients/claude";
+  writeFileSync(path, "{}\n");
+  expect((await call("PUT", route)).status).toBe(200);
+  const initial = readFileSync(path, "utf8");
+  for (const caller of ["admin-token", "remembered-admin", "absent"] as const) {
+    for (const method of ["PUT", "DELETE"]) {
+      expect(await call(method, route, method === "PUT" ? { roots: [google.home] } : undefined, caller))
+        .toMatchObject({ status: 403, body: { code: "operator_required" } });
+      expect(readFileSync(path, "utf8")).toBe(initial);
+    }
+  }
+  const list = await call("GET", "/api/colab/clients", undefined, "admin-token");
+  expect(list.status).toBe(200);
+  expect(list.body.clients.find((row: { id: string }) => row.id === "claude")).toMatchObject({ state: "connected", roots: [] });
+  expect((await call("DELETE", route)).status).toBe(200);
 });
 
 test("refuses with a code and a fitting status", async () => {

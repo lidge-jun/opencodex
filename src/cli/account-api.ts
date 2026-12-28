@@ -105,6 +105,8 @@ export interface AccountDeps {
   antigravityRisk?: AntigravityRiskSeams;
   /** Test seam for commands that only a person may run. Defaults to `isAgentDriven`. */
   agentDriven?: () => boolean;
+  /** Bind discovery to one listener when a local command needs an operator proof. */
+  findLiveProxy?: typeof findLiveProxy;
   /** Test injection: skip findLiveProxy and call the API at this base URL. */
   baseUrl?: string;
   fetchImpl?: typeof fetch;
@@ -191,9 +193,16 @@ export async function apiJson(
   }
 }
 
+/** Reuse the discovery result for the account reads, the proof and the mutation. */
+export async function pinAccountProxy(deps: AccountDeps): Promise<AccountDeps> {
+  if (deps.baseUrl) return deps;
+  const live = await (deps.findLiveProxy ?? findLiveProxy)();
+  return { ...deps, findLiveProxy: async () => live };
+}
+
 export async function resolveBaseUrl(deps: AccountDeps): Promise<string | null> {
   if (deps.baseUrl) return deps.baseUrl;
-  const live = await findLiveProxy();
+  const live = await (deps.findLiveProxy ?? findLiveProxy)();
   if (!live) return null;
   if (live.role === "client") {
     const { readLinkChildContext } = await import("./link-child");

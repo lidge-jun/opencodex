@@ -395,7 +395,9 @@ export class ColabRuntimes {
       await withLoginOnlyAdmission(GOOGLE_COLAB_PROVIDER_ID, () => changeLedger(rows => {
         const active = this.#startingAccount();
         if (active.account !== account || active.loginId !== loginId || active.registrationId !== registrationId) throw new ColabApiError("account_changed");
-        const { maxRuntimes } = readColabState().limits;
+        // A damaged settings file on the first maintenance pass must not erase an admitted duration limit.
+        this.#limits = readColabState().limits;
+        const { maxRuntimes } = this.#limits;
         if (maxRuntimes !== undefined && rows.filter(other => other.account === account).length >= maxRuntimes) {
           throw new ColabRequestError("limit_reached", `The user allows at most ${maxRuntimes} Colab runtime${maxRuntimes === 1 ? "" : "s"} at a time for this account. Use or stop a running one.`);
         }

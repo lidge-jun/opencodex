@@ -81,11 +81,9 @@ export function agentRefusal(command: string, agentDriven = isAgentDriven): stri
   return agentDriven() ? `Which Google account Colab uses is the user's decision (agent_consent_required). The user can run this in a terminal of their own: ${command}` : undefined;
 }
 
-/** The same for removing an account. When the one in use goes, the first one left takes over. */
-export function agentRemovalRefusal(accountId: string | undefined, command: string, agentDriven?: () => boolean): string | undefined {
-  const accounts = savedAccounts();
-  const switches = accounts.length > 1 && accounts.some(account => account.inUse && (accountId === undefined || account.id === accountId));
-  return switches ? agentRefusal(command, agentDriven) : undefined;
+/** Signing out the active login would select another saved account. */
+export function agentLogoutRefusal(command: string): string | undefined {
+  return savedAccounts().length > 1 ? agentRefusal(command, () => true) : undefined;
 }
 
 const say = (...lines: string[]): void => printData(null, false, lines);

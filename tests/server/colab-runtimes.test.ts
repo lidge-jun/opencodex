@@ -366,6 +366,16 @@ describe("giving a runtime back", () => {
     expect(await ocx.call("DELETE", `/api/colab/runtimes/${second}`)).toMatchObject({ status: 404, body: { code: "runtime_not_found" } });
   });
 
+  test("runtime duration is bounded if settings break before the first maintenance pass", async () => {
+    expect((await ocx.call("PUT", "/api/colab/settings", { limits: { maxRuntimeMinutes: 1 } })).status).toBe(200);
+    const id = await ocx.ready({ idleMinutes: 720 });
+    writeFileSync(getColabStatePath(), "{");
+    await colab.clock.advance(2 * MINUTE);
+    expect(deletions()).toEqual([`DELETE runtimes/${id}`]);
+    expect(colab.runtimes.size).toBe(0);
+    expect(ocx.ledger.runtimes).toEqual([]);
+  });
+
   test("goes on while colab.json is damaged, with the limits as they were", async () => {
     await ocx.call("PUT", "/api/colab/settings", { limits: { maxRuntimeMinutes: 60 } });
     const idle = await ocx.ready({ idleMinutes: 5 });
