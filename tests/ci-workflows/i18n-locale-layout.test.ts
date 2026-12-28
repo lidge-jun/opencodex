@@ -325,6 +325,32 @@ describe("i18n layout check", () => {
     expect(report.summary.sidecarFiles).toBe(1);
   });
 
+  test("the checker reports the child of a composed table for invalid and missing translations", async () => {
+    const root = splitFixture();
+    addEnglishTable(root, "table.placeholder");
+    const file = `${I18N}/child-copy.ts`;
+    writeFixtureFile(root, file, [
+      'export const childCopy = (locale: string) => ({',
+      '  "table.placeholder": locale === "ko" ? "이름" : locale + " {name}",',
+      '  ...(locale === "ko" ? {} : { "table.missing": "Hello " + locale }),',
+      '  "table.empty": locale === "en" ? "" : "Title " + locale,',
+      '});',
+      'export let calls = 0;',
+      'export function useChild() { calls++; }',
+    ].join("\n"));
+    writeFixtureFile(root, `${I18N}/extra-copy.ts`, [
+      'import { childCopy as inner } from "./child-copy";',
+      'export function extraCopy(locale: string) { return { ...inner(locale) }; }',
+    ].join("\n"));
+    const report = await runCheckI18n({ rootDir: root, domains, fixLayout: true });
+    expect(report.catalogErrors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "placeholder-mismatch", file, locale: "ko", key: "table.placeholder" }),
+      expect.objectContaining({ kind: "missing-key", file, locale: "ko", key: "table.missing" }),
+      expect.objectContaining({ kind: "empty-value", file, locale: "en", key: "table.empty" }),
+    ]));
+    expect((await import(pathToFileURL(join(root, file)).href)).calls).toBe(0);
+  });
+
   test("a key that a copy table and a domain module both define stops the fix", async () => {
     const root = splitFixture();
     addEnglishTable(root, "action.save");

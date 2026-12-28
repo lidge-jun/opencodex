@@ -1,6 +1,7 @@
 import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { copySourceLookup } from "./i18n-copy-sources";
 import {
   GUI_LOCALES,
   loadTypeScript,
@@ -426,15 +427,18 @@ export async function inspectCopyTables(repoRoot: string, plan: LocaleLayoutPlan
   keyFiles: LocaleLayoutPlan["keyFiles"];
 }> {
   const keyFiles: LocaleLayoutPlan["keyFiles"] = new Map();
+  const copySources = copySourceLookup(repoRoot);
   const errors = new Map<string, LayoutError>();
   for (const locale of GUI_LOCALES) {
     const owners = new Map(plan.keyFiles.get(locale) ?? []);
     keyFiles.set(locale, owners);
     for (const { callee, specifier } of plan.copyTables) {
       const path = join(repoRoot, I18N_REL, `${specifier}.ts`);
-      const file = normalizeRel(repoRoot, path);
+      const wrapper = normalizeRel(repoRoot, path);
+      const definitions = copySources(path, callee);
       const mod = (await import(pathToFileURL(path).href)) as Record<string, (locale: GuiLocale) => Record<string, string>>;
       for (const key of Object.keys(mod[callee]!(locale))) {
+        const file = definitions.get(key) ?? wrapper;
         const owner = owners.get(key);
         if (owner === undefined) owners.set(key, file);
         else if (!errors.has(key)) {

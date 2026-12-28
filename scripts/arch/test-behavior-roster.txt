@@ -41862,6 +41862,7 @@
 1	a prefix in two domains is an error, and the longest prefix wins
 1	reports a file over the size limit
 1	the checker attributes copy errors without calling unrelated exports
+1	the checker reports the child of a composed table for invalid and missing translations
 1	this repository follows its own layout in every locale
 # icacls executable authority
 1	default runners resolve icacls from the trusted System32 path, not PATH
