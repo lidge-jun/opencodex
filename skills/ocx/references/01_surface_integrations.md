@@ -188,12 +188,12 @@ State-changing: yes. JSON mode: `payload`.
 | `--profile` | number | Aside nonnegative integer account ID; requires --client aside. |
 | `--json` | boolean | Emit the result as JSON. |
 | `--overwrite-conflict` | boolean | Explicitly permit replacing a conflicting block. |
-| `--op` | string | Operation ID; --op-id is an alias. |
+| `--op` | string | Operation ID. |
 | `--confirm-drift` | boolean | Explicitly allow replacing edits made after the snapshot. |
 
 - status/show/list reads all clients, one client or Aside profiles. history/journal reads rollback records; expired snapshots stay visible.
 - enable/disable requires --client; an omitted Aside --profile toggles all profiles. Each toggle is this Home's own decision, like the dashboard: once the Home uses route intent it is recorded so ocx sync keeps it, and linked Children keep their defaults (ocx route to <client> on|off changes those). --overwrite-conflict applies only to enable.
-- restore requires --op (alias --op-id); --client requires --profile and only Aside supports that profile selector. --confirm-drift is an explicit user waiver, never auto-retried. Use client preview or restore --preview to inspect a change, history remove --op ID --yes to retire a journal row, and sync --client aside to refresh managed profiles.
+- restore requires --op; --client requires --profile and only Aside supports that profile selector. --confirm-drift is an explicit user waiver, never auto-retried. Use client preview or restore --preview to inspect a change, history remove --op ID --yes to retire a journal row, and sync --client aside to refresh managed profiles.
 
 ### `ocx claude config`
 
@@ -495,7 +495,7 @@ State-changing: yes. JSON mode: `payload`.
 
 | Flag | Value | Meaning |
 |---|---|---|
-| `--op` | string | Operation ID; --op-id is an alias. |
+| `--op` | string | Operation ID. |
 | `--client` | string | File integration ID; aside selects profiles. |
 | `--profile` | number | Aside nonnegative integer account ID; requires --client aside. |
 | `--confirm-drift` | boolean | Explicitly allow replacing edits made after the snapshot. |
@@ -522,7 +522,7 @@ State-changing: yes. JSON mode: `payload`.
 
 | Flag | Value | Meaning |
 |---|---|---|
-| `--op` | string | Command Code operation ID; --op-id is an alias. |
+| `--op` | string | Command Code operation ID. |
 | `--confirm-drift` | boolean | Explicitly allow replacing edits made after the snapshot. |
 | `--preview` | boolean | Inspect restoration without mutating; exclusive with a commit fingerprint. |
 | `--plan-fingerprint` | string | Optional versioned token from a matching preview; stale intent is refused without retry. |

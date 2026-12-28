@@ -2,6 +2,7 @@
  * Manage per-client `opencodex-advisor` MCP registration, anti-forgetting hooks/skills, and
  * bidirectional Advisor <-> Routing synchronization for compatible external coding clients.
  */
+import { clientWriteRefusal } from "../features/kill-switches";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
@@ -1258,6 +1259,8 @@ export function mountAdvisorMcpForClient(
 ): { ok: boolean; changed: boolean; error?: string; status?: AdvisorMcpClientStatus } {
   const home = resolveSafeHome(options);
   if (!home) return { ok: true, changed: false };
+  const off = clientWriteRefusal();
+  if (off) return { ok: false, changed: false, error: off };
   const spec = CLIENT_SPECS[clientId];
   const env = advisorClientEnv(options);
   const configDir = resolveOpencodeConfigDir(options);

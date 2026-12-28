@@ -19,6 +19,7 @@ import { migrateLegacyUnixShim } from "./shim-migration";
 import { findFirstCodexOnPath, isExecutableCodexCandidate } from "./shim-path-resolution";
 import { CODEX_SHIM_INSTALL_PROBE_TIMEOUT_MS, MAX_DIAGNOSTIC_VALUE_BYTES, probeUnixShimFiles } from "./shim-probe";
 import { tryAcquireShimRestoreLock } from "./shim-restore-lock";
+import { clientWriteRefusal } from "../features/kill-switches";
 import {
   decodeOverlayState, fileErrorCode, readBoundedRegularFile, readStateResult, statePath,
   type OverlayIdentity, type OverlayState, type ShimState,
@@ -498,6 +499,8 @@ export function autoRestoreUnixOverlay(options: RestoreOptions): CodexShimAutoRe
     if (!native || !observed || !sameFingerprint(native.fingerprint, observed.fingerprint) || native.prefix !== observed.prefix) {
       return { status: "deferred", message: "Native launcher changed during observation; retry after the package manager finishes" };
     }
+    const off = clientWriteRefusal();
+    if (off) return { status: "deferred", message: off };
     const installed = installLocked(() => null, true, check);
     return installed.installed ? { status: "restored", message: installed.message } : { status: "healthy" };
   } catch (error) { return { status: "deferred", message: failure(error).message }; }

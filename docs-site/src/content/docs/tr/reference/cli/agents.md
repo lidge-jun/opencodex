@@ -8,13 +8,15 @@ inceler ve desteklenen istemcileri opencodex'e bağlar.
 
 ## Ajan politikası
 
-### `ocx agent <status|injection|effort|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...`
+### `ocx agent <status|injection|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...`
 
-Başsız (headless) çoklu ajan kadrosunu, çaba sınırlarını, istem enjeksiyonunu,
+Başsız (headless) çoklu ajan kadrosunu, istem enjeksiyonunu,
 geri dönüşü ve sidecar ayarlarını yönetin. Geçerli politika için `status`
 kullanın. Yüzey modlarının, delegasyonun, çabanın ve geri dönüş davranışının
 birbirine nasıl uyduğunu görmek için [Alt ajan
 yüzeyleri](/tr/guides/sub-agent-surface/) sayfasına bakın.
+
+Çaba sınırlarını görmek veya ayarlamak için `ocx effort` komutunu kullanın.
 
 ```bash
 ocx agent subagents set ark/model-a,openai/gpt-5.5

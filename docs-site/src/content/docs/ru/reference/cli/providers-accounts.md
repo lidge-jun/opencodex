@@ -343,7 +343,7 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 ### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-Просмотр кредитов сброса Codex. Для просмотра достаточно токена администратора. Флаги `--consume --yes` сохранены для совместимости и не разрешают списание.
+Просмотр кредитов сброса Codex. Для просмотра достаточно токена администратора.
 
 ```bash
 ocx account reset-credits main --confirm-account --json
@@ -353,7 +353,7 @@ ocx account reset-credits main --confirm-account --json
 
 ### `ocx account grok-reset-coupons [<account-id>] [--json]`
 
-Просмотр купонов сброса Grok. Для просмотра достаточно токена администратора. Флаги `--consume --yes` сохранены для совместимости и не разрешают списание.
+Просмотр купонов сброса Grok. Для просмотра достаточно токена администратора.
 
 ```bash
 ocx account grok-reset-coupons

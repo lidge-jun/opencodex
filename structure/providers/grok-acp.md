@@ -99,16 +99,13 @@ tool calls, their endpoint and the account switch rules are described in [parked
 
 ## Production Wiring, Management Routes, and `cursor-acp` Deprecation
 
-- `grok-acp` is registered in `src/providers/registry/grok-acp-models.ts`,
-  `src/providers/registry/entries-gateways.ts`, and `src/adapters/registry.ts`, excluded from
+- `grok-acp` is registered in `data/providers/registry.v1.json`, and `src/adapters/registry.ts`, excluded from
   API-key pools (`src/providers/account-pool/unified-pool-contract.ts`), and supports D18 optional
   profile labels via `src/adapters/acp-core/profile-metadata.ts` (including `"default"`).
-- `grok-legacy-oauth` is registered in `src/providers/registry/grok-legacy-oauth-models.ts`,
-  `src/providers/registry/entries-gateways.ts`, `src/oauth/provider-table.ts`,
+- `grok-legacy-oauth` is registered in `data/providers/registry.v1.json`, `src/oauth/provider-table.ts`,
   `src/providers/xai-transport.ts`, and `src/providers/xai-privacy-mode.ts` with its own isolated
   credential slot (never sharing credentials with `xai`, `grok-acp`, or `cursor`).
-- `src/providers/registry/cursor-acp-models.ts` marks `cursor-acp` deprecated using
-  `CURSOR_ACP_MIGRATION_METADATA` while preserving `src/adapters/cursor-acp/` for existing saved
+- `data/providers/registry.v1.json` marks `cursor-acp` deprecated while preserving `src/adapters/cursor-acp/` for existing saved
   configs.
 - Lazy management routes (`src/server/management/grok-acp-routes.ts`,
   `src/server/management/grok-legacy-oauth-routes.ts`, mounted in `src/server/management-api.ts`

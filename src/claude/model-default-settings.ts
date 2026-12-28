@@ -6,6 +6,7 @@ import { hardenSecretDir, hardenSecretPath } from "../lib/windows-secret-acl";
 import { assertNotRealClaudeConfigUnderTest } from "../lib/test-home-guard";
 import { claudeConfigDir } from "./auth-detect";
 import { claudeTierDisplayName, type ClaudeTierModels } from "./context-windows";
+import { assertClientWritesAllowed } from "../features/kill-switches";
 
 const tiers = ["opus", "sonnet", "haiku", "fable"] as const;
 
@@ -90,6 +91,7 @@ export function applyClaudeModelDefaults(
   const preview = previewClaudeModelDefaults(models, configDir);
   if (preview.fingerprint !== fingerprint) throw new Error("settings_changed");
   if (!preview.changes.length) return { changed: false, path: preview.path };
+  assertClientWritesAllowed();
   assertNotRealClaudeConfigUnderTest(configDir, preview.path);
   const current = readSettings(preview.path);
   const check = snapshotFingerprint(current, models);
@@ -129,6 +131,8 @@ export function applyClaudeModelDefaults(
       if (snapshotFingerprint(readSettings(backupPath), models) !== fingerprint) throw new Error("settings_changed");
     }
     hooks.beforePublish?.();
+    // Again, because the switch can change while the file is staged. The catch below puts the captured file back.
+    assertClientWritesAllowed();
     // A hard-link publish is exclusive on POSIX and Windows: never replace a
     // document created by another writer during the brief move-aside interval.
     try { linkSync(staged, preview.path); } catch (error) {

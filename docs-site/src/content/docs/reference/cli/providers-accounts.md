@@ -1606,7 +1606,7 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 ### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-Inspect Codex reset credits. Inspection works with an admin token. The legacy `--consume --yes` flags cannot authorize redemption.
+Inspect Codex reset credits. Inspection works with an admin token.
 
 ```bash
 ocx account reset-credits main --confirm-account --json
@@ -1618,7 +1618,7 @@ After a confirmed reset, refresh usage to check availability rather than spendin
 
 ### `ocx account grok-reset-coupons [<account-id>] [--json]`
 
-Inspect remaining Grok reset coupons and their validity windows. Omit the account ID to inspect the selected xAI account. Inspection works with an admin token. The legacy `--consume --yes` flags cannot authorize redemption.
+Inspect remaining Grok reset coupons and their validity windows. Omit the account ID to inspect the selected xAI account. Inspection works with an admin token.
 
 ```bash
 ocx account grok-reset-coupons

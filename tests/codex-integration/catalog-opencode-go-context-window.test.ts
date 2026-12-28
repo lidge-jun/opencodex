@@ -99,7 +99,7 @@ describe("OpenCode Go routed context windows (#4944)", () => {
   test("the generated table never undercuts the registry's declared DeepSeek windows", () => {
     // models.dev publishes 1000000 for opencode-go/deepseek-v4.1-flash and
     // opencode-go/deepseek-v4-flash-vision-exp, but this repository deliberately declares
-    // 1_048_576 for both in src/providers/registry/entries-core.ts, citing DeepSeek's official
+    // 1_048_576 for both in data/providers/registry.v1.json, citing DeepSeek's official
     // Codex setup script and calling the 1,000,000 figure a rounded approximation. The registry
     // hint wins wherever it applies, so copying the lower number into the snapshot would fix
     // nothing and would silently lower the window on any row that does not receive provider

@@ -26,7 +26,7 @@ question, namely which older build can use the format written today.
 ## State manifest
 
 `src/state/manifest.ts` copies the table into `state-manifest.json`, beside `config.json`. The file
-holds `schema`, a random `homeId` that survives rewrites, `writtenBy` (version and engine) and the
+holds `schema`, a random `homeId` that survives rewrites and is shared with the [home lease](home-lease.md), `writtenBy` (version and engine) and the
 `format`, `minReader`, `kind` and `rollback` of each store. No marker goes into a store itself: the
 affinity database accepts only its exact table list.
 

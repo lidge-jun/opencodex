@@ -5,7 +5,7 @@ import type { Root } from "react-dom/client";
 import { useProvidersFetch } from "../src/pages/use-providers-fetch";
 import { useProvidersOAuth } from "../src/pages/use-providers-oauth";
 import type { OAuthStatus } from "../src/pages/providers-shared";
-import { configureApiTargets } from "../src/api";
+import { configureApiTargets, resetApiAuthFetchForTests } from "../src/api";
 import { standaloneApiTargets } from "../src/api-targets";
 
 const keys = ["window", "document", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
@@ -321,7 +321,7 @@ test("an old target's login failure cannot cancel the new target's login", async
     expect(cancels).toEqual([]);
     expect(notices).toEqual([]);
   } finally {
-    configureApiTargets(standaloneApiTargets(""));
+    resetApiAuthFetchForTests();
   }
 });
 

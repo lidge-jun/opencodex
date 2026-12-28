@@ -9,7 +9,7 @@ import { resolveModelPolicy } from "./resolved-model-policy";
 import { mapFill, nestedMapFill, stableUnion } from "./resolved-model-policy-merge";
 import { copyCapabilityOrigins, mergeReasoningModelCapabilities } from "./reasoning-capabilities";
 import {
-  PROVIDER_REGISTRY,
+  PROVIDER_REGISTRY, providerCapabilityError,
   getProviderRegistryEntry,
   normalizedProviderEndpoint,
   registryEntryForProviderDestination,
@@ -554,6 +554,7 @@ export function registryInputModalitiesForDestination(name: string, prov: OcxPro
 }
 
 export function enrichProviderFromRegistry(name: string, prov: OcxProviderConfig): void {
+  if (providerCapabilityError(name, prov)) return;
   const entry = PROVIDER_REGISTRY.find(row => row.id === name);
   if (!entry || !providerMatchesRegistryTransportWithStaticGuards(name, prov)) {
     // Name lookup failed, but the row may still point at a vendor route we know. #1100 was

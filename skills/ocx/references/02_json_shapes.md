@@ -515,8 +515,10 @@ Empty series retains metadata. Positive missingMeasurements/truncated makes
 plotted zeros incomplete evidence, not measured zero usage.
 
 `system health --json` is `{status:"ok",service:"opencodex",version,uptime,pid,
-spendLedger}` with uptime in seconds. Ledger fields are ownership held/unheld,
+spendLedger,homeLease}` with uptime in seconds. Ledger fields are ownership held/unheld,
 initialized/configured/degraded booleans, persistFailures and corruptRecords.
+`homeLease` is `{state,writerEpoch,engineSwitchBlocked}` with state held, unheld,
+unsupported or lost. A lost proxy must be restarted. Older proxies omit the field.
 A valid degraded observation can exit 0. Root health is only liveness; neither
 certifies every subsystem healthy.
 

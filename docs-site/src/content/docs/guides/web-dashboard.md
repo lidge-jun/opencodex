@@ -708,6 +708,14 @@ estimate, alongside the effective account's raw quota and the next capacity reco
 [Providers overview pool capacity](/guides/providers/#providers-overview-pool-capacity) for the
 visible fields, incomplete-coverage meaning, and routing boundary.
 
+## Accounts & limits · Multi-auth
+
+- Open **Show more actions** on an account to enable **Use remaining included quota**. The account stays eligible past its switch threshold. Paid credit settings stay unchanged. On the built-in Codex Desktop sign-in slot this also bypasses the main quota lock, even after you switch logins.
+- In **Advanced settings**, **Preserve signed-in quota** prefers other accounts for new sessions. Fallback and exact-account requests can still use signed-in quota. Existing sessions keep their bindings by default.
+- Confirm **Release existing bindings** separately to release session bindings and any matching pin for the next request. The preview can change. The server uses the live Desktop account, linked accounts and pin when you submit. Turning off the preference won’t restore them.
+- Paused Codex pool accounts and supported Anthropic OAuth accounts offer **Resume if healthy**. If the fresh usage check fails, the dashboard explains why the account stayed paused. Manual **Resume** remains available.
+- Open **Quota history** under **Show more actions** on a stored pool account or **Pool windows** below the pool to read cached observations on demand. The five-hour comparison schedules no activity and neither view spends quota.
+
 ## Starring is yours to decide, not an agent's
 
 On headless Linux without a session bus, the star check does not launch a new D-Bus session. If `gh` needs a desktop keyring to authenticate, the button can appear signed out; use an existing session bus or open the repository in a browser.

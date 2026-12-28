@@ -653,7 +653,7 @@ describe("route exemptions stay honest", () => {
     const mutating = MANAGEMENT_ROUTES
       .filter(r => r.mutates && r.exempt?.reason === "local-transport")
       .map(r => key(r.method, r.path));
-    expect(mutating.sort()).toEqual(["POST /api/antigravity-acp/accounts", "POST /api/windows-tray"]);
+    expect(mutating.sort()).toEqual(["POST /api/antigravity-acp/accounts", "POST /api/windows-tray", "PUT /api/feature-safety"]);
   });
 });
 

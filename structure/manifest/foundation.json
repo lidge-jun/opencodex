@@ -14,6 +14,19 @@
     ]
   },
   {
+    "path": "home-lease.md",
+    "tier": 1,
+    "title": "Home Lease",
+    "scope": "The single-writer lock on OPENCODEX_HOME, its descriptor, the writer epoch and the rules for servers, CLI commands and other engines.",
+    "documents": [
+      "src/runtime/",
+      "src/config/",
+      "src/lib/",
+      "src/server/index/",
+      "src/cli/"
+    ]
+  },
+  {
     "path": "runtime.md",
     "tier": 1,
     "title": "Runtime",
@@ -67,6 +80,23 @@
       "src/cli/",
       "src/providers/",
       "src/server/index/"
+    ]
+  },
+  {
+    "path": "feature-kill-switches.md",
+    "tier": 1,
+    "title": "Feature kill switches",
+    "scope": "Emergency switches that turn one feature off: ids, precedence, when a change counts, refusals without provider fallback, and what client-writers still allows.",
+    "documents": [
+      "src/adapters/acp-core/",
+      "src/adapters/agy-acp/",
+      "src/cli/",
+      "src/codex/",
+      "src/features/",
+      "src/lib/",
+      "src/server/index/",
+      "src/server/management/",
+      "src/server/responses/"
     ]
   }
 ]

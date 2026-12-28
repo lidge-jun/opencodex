@@ -6,9 +6,11 @@ import { join } from "node:path";
 import parity from "../fixtures/acp-parity/agy-usage-cases.json";
 import { clearKeptSessionsForTests } from "../../src/adapters/agy-acp/adapter";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
-import { agyPoolStatus, chooseAgyAccount, clearAgyPoolStateForTests, noteAgyQuotaRefusal, noteAgySignedOut, type AgyPoolContext } from "../../src/adapters/agy-acp/pool";
+import { agyPoolStatus, chooseAgyAccount, clearAgyPoolStateForTests, noteAgyQuotaRefusal, noteAgySignedOut, poolProvider, type AgyPoolContext } from "../../src/adapters/agy-acp/pool";
 import type { AgyAcpChild } from "../../src/adapters/agy-acp/process";
 import { selectProfile } from "../../src/adapters/agy-acp/profiles";
+import { runWithFeatureSnapshot } from "../../src/features/kill-switches";
+import { closeFeatureSafetyHome, disableInFile, openFeatureSafetyHome } from "../helpers/feature-safety-home";
 import { clearAgyUsageCacheForTests, readAgyAccountQuota, type AgyUsageDeps } from "../../src/adapters/agy-acp/usage";
 import { createRequestExecutionBudget } from "../../src/lib/request-execution-budget";
 import type { AccountPoolStrategy } from "../../src/providers/account-pool/selector";
@@ -300,5 +302,34 @@ describe.skipIf(process.platform === "win32")("same-turn failover", () => {
     followUp.context.messages = [{ role: "user", content: "hi there" }, { role: "assistant", content: [{ type: "text", text: "hello" }] }, { role: "user", content: "and then?" }] as never;
     expect((await turn({}, { provider, parsed: followUp, resume: true })).launched).toEqual([]); // the live process answers
     expect((await turn({}, { provider, resume: true })).launched).toEqual(["one"]);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("the acp-pool kill switch", () => {
+  beforeEach(() => { openFeatureSafetyHome(); });
+  afterEach(() => { closeFeatureSafetyHome(); });
+
+  test.each([undefined, "least-used", "round-robin"] as const)("%s: a turn stays on the selected account and ends with its refusal", async accountPoolStrategy => {
+    selectProfile("one", config, profiles);
+    disableInFile("acp-pool");
+    const result = await turn({ one: "banner" }, { provider: { accountPoolStrategy } });
+    expect(result.launched).toEqual(["one"]);
+    expect(terminalOf(result.events)).toEqual([expect.objectContaining({ status: 429, code: "agy_acp_quota_exhausted" })]);
+    // The next turn asks the same account again, whatever the last one learned.
+    expect((await turn({}, { provider: { accountPoolStrategy } })).launched).toEqual(["one"]);
+  });
+
+  test("a turn that started with the pool may still switch, and the next one may not", async () => {
+    await runWithFeatureSnapshot(async () => {
+      disableInFile("acp-pool");
+      expect((await turn({ default: "banner" })).launched).toEqual(["default", "one"]);
+    });
+    expect((await turn({ default: "banner" })).launched).toEqual(["default"]);
+  });
+
+  test("the account list shows the pinned account", () => {
+    expect(agyPoolStatus({ ...context(), provider: poolProvider(context().provider) }).strategy).toBe("sticky-cache");
+    disableInFile("acp-pool");
+    expect(agyPoolStatus({ ...context(), provider: poolProvider(context().provider) })).toMatchObject({ strategy: "pinned", current: ["default"] });
   });
 });
