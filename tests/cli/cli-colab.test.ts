@@ -8,7 +8,7 @@ import { handleLogoutCommand } from "../../src/cli/logout-command";
 import { listColabClients } from "../../src/colab/client-connect";
 import { getColabStatePath, readColabClient, readColabState, updateColabSettings } from "../../src/colab/state";
 import type { ColabStatus } from "../../src/colab/status";
-import { getCredential } from "../../src/oauth/store";
+import { getAccountSet, getCredential, setActiveAccount } from "../../src/oauth/store";
 import { managementPrincipal, requireManagementAuth, type ManagementAuthState } from "../../src/server/management-auth";
 import { COLAB_OPERATOR_HEADER, colabOperatorHeaders } from "../../src/lib/colab-operator";
 import { createLocalAttestationSecret } from "../../src/lib/local-management-attestation";
@@ -126,7 +126,7 @@ describe("a client file given by its content", () => {
 });
 
 describe("on a machine whose OpenCodex listener serves no management", () => {
-  const clientRole = { findLiveProxy: async () => ({ pid: 1, port: 10100, source: "runtime", role: "client" }) as LiveProxy };
+  const clientRole = { agentDriven: () => false, findLiveProxy: async () => ({ pid: 1, port: 10100, source: "runtime", role: "client" }) as LiveProxy };
   const connection = {
     managementTransport: "direct", selectedClients: ["codex"], tokenEnv: "OPENCODEX_API_AUTH_TOKEN", apiKeyId: "fake-key",
     tokenFingerprint: "0".repeat(64), protocolVersion: 1, connectedAt: "2026-10-01T00:00:00.000Z",
@@ -157,9 +157,9 @@ describe("with a running proxy", () => {
     const fetchImpl = (async (url: string, init: RequestInit = {}) => {
       const request = new ManagementRequest(url, init);
       requests.push(`${request.method} ${new URL(url).pathname}`);
-      return answer?.() ?? await handleManagementAPI(request, new URL(url), { port: 10100, defaultProvider: "openai", providers: {} }, {}, "admin-token");
+      return answer?.() ?? await handleManagementAPI(request, new URL(url), { port: 10100, defaultProvider: "openai", providers: {} }, {}, "gui-session");
     }) as unknown as typeof fetch;
-    return { requests, deps: { baseUrl: "http://127.0.0.1:1", fetchImpl } };
+    return { requests, deps: { agentDriven: () => false, baseUrl: "http://127.0.0.1:1", fetchImpl } };
   }
 
   test("only an authenticated user command adds a one-use Colab grant for the selected runtime", async () => {
@@ -186,19 +186,26 @@ describe("with a running proxy", () => {
         const principal = managementPrincipal(req, auth, config, target);
         expect(principal).toBe("local-colab-operator");
         expect(managementPrincipal(make(), auth, config, target)).toBe("admin-token");
-        if (init.method === "DELETE") return Response.json({ ok: true });
+        if (init.method === "DELETE" && path.includes("/runtimes/")) return Response.json({ ok: true });
         return await handleManagementAPI(req, new URL(url), config, {}, principal ?? undefined);
       }) as unknown as typeof fetch,
     };
     const command = (args: string[], agent = false) => run([], () => handleColabCommand(args, { ...deps, agentDriven: () => agent }));
     expect((await command(["agents", "on"], true)).code).toBe(1);
+    expect((await command(["setup", google.writeClientFile()], true)).code).toBe(1);
+    expect((await command(["setup", "--remove"], true)).code).toBe(1);
+    expect(readColabClient()).toBeNull();
     expect(calls).toHaveLength(0);
+    expect((await command(["setup", google.writeClientFile()])).code).toBe(0);
+    expect(readColabClient()?.clientId).toBe(FAKE_CLIENT_ID);
+    expect((await command(["setup", "--remove"])).code).toBe(0);
+    expect(readColabClient()).toBeNull();
     expect((await command(["agents", "on"])).code).toBe(0);
     expect(readColabState()).toMatchObject({ agentAccess: true, limits: { maxRuntimes: 1 } });
     expect((await command(["stop", "ocx-saved"])).code).toBe(0);
     expect((await command(["status"])).code).toBe(0);
     expect((await command(["stop"])).code).toBe(0);
-    expect(calls).toEqual(["/api/colab/settings", "/api/colab/runtimes/ocx-saved", "/api/colab", "/api/colab"]);
+    expect(calls).toEqual(["/api/colab/client", "/api/colab/client", "/api/colab/settings", "/api/colab/runtimes/ocx-saved", "/api/colab", "/api/colab"]);
   });
 
   test("a Colab grant is not a login or permission to change targets or limits", async () => {
@@ -295,13 +302,40 @@ describe("ocx colab status", () => {
     expect(human.out).toContain("may still use");
   });
 
+  test.each(["pause", "switch", "renew"])("local agent status rechecks %s before printing", async mode => {
+    await run(["setup", google.writeClientFile()]);
+    await google.signInAs("one");
+    await google.signInAs("two");
+    const other = getAccountSet("google-colab")!.accounts[1]!.id;
+    let changed = false;
+    google.api = async path => {
+      if (!changed) {
+        changed = true;
+        if (mode === "pause") updateColabSettings({ agentAccess: false });
+        else if (mode === "switch") await setActiveAccount("google-colab", other);
+        else await google.signInAs("one");
+      }
+      return proAccountApi(path);
+    };
+    const result = await run([], () => handleColabCommand(["status", "--json"], { ...noProxy, agentDriven: () => true }));
+    expect(changed).toBe(true);
+    if (mode === "pause") expect(JSON.parse(result.out)).toEqual({ agentAccess: false });
+    else {
+      expect(result.code).not.toBe(0);
+      expect(result.out).toBe("");
+    }
+    expect(result.out + result.err).not.toMatch(/pro_plus|@example|runtimes|T4/i);
+  });
+
   test("local status also withholds the address after agent access is turned off", async () => {
     await run(["setup", google.writeClientFile()]);
     await google.signIn();
-    google.api = proAccountApi;
+    let reads = 0;
+    google.api = path => { reads++; return proAccountApi(path); };
     await run(["agents", "off"]);
     const result = await run([], () => handleColabCommand(["status", "--json"], { ...noProxy, agentDriven: () => true }));
     expect(JSON.parse(result.out)).toEqual({ agentAccess: false });
+    expect(reads).toBe(0);
     expect((await run(["status"])).out).toContain("@example.com");
   });
 

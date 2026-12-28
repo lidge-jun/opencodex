@@ -1,14 +1,14 @@
 /** The one status projection shared by `GET /api/colab` and `ocx colab status`. No token, no secret. */
 import { getLoginStatus } from "../oauth/index";
-import { reserveAccountPlanProbe, setAccountPlan } from "../oauth/store";
+import { startColabPlanRead } from "../oauth/colab-plans";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 import { describeColabError, type ColabFailure } from "./errors";
-import { colabRegistrations, currentColabAccount, getColabPlan, listColabRuntimeIds, listColabRuntimeSpecs, type ColabPlan, type ColabRuntimeSpec } from "./google-api";
+import { ColabApiError, colabRegistrations, currentColabAccount, getColabPlan, listColabRuntimeIds, listColabRuntimeSpecs, type ColabPlan, type ColabRuntimeSpec } from "./google-api";
 import type { JobView } from "./jobs";
 import { readLedger } from "./ledger";
 import type { RuntimeView } from "./runtimes";
 import { colabService } from "./service";
-import { readColabState, summarizeColabClient, type ColabClientSummary, type ColabLimits } from "./state";
+import { ColabSettingsError, readColabState, summarizeColabClient, type ColabClientSummary, type ColabLimits } from "./state";
 
 export interface ColabStatus {
   client: ColabClientSummary;
@@ -68,8 +68,38 @@ function runtimeViews(account: string | null, maskEmails: boolean): Pick<ColabSt
   };
 }
 
+function agentAccess(): boolean | null {
+  try { return readColabState().agentAccess; }
+  catch (error) {
+    if (error instanceof ColabSettingsError) return null;
+    throw error;
+  }
+}
+
+type ReadOptions = { maskEmails: boolean; signal?: AbortSignal };
+
+/** Both the proxy and the offline CLI must discard observations of a previous sign-in. */
+export async function collectAgentColabStatus(
+  options: ReadOptions, onCollected?: () => void,
+): Promise<ColabStatus | { agentAccess: false | null }> {
+  const allowed = agentAccess();
+  if (allowed !== true) return { agentAccess: allowed };
+  const before = colabRegistrations();
+  const status = await collectColabStatus(options);
+  onCollected?.();
+  const current = agentAccess();
+  if (current !== true) return { agentAccess: current };
+  if (status.agentAccess !== true) return { agentAccess: status.agentAccess };
+  const now = colabRegistrations();
+  if (now.account !== before.account || now.loginId !== before.loginId
+    || (now.account && now.saved.get(now.account) !== before.saved.get(now.account))) {
+    throw new ColabApiError("account_changed");
+  }
+  return status;
+}
+
 /** The selected account plus the user-only views of saved accounts and unresolved cleanup. */
-export async function collectColabStatus({ maskEmails, signal }: { maskEmails: boolean; signal?: AbortSignal }): Promise<ColabStatus> {
+export async function collectColabStatus({ maskEmails, signal }: ReadOptions): Promise<ColabStatus> {
   // One account for the whole answer, also when the user switches while Google is being asked.
   const { account, loginId, saved } = colabRegistrations();
   const status: ColabStatus = {
@@ -97,14 +127,13 @@ export async function collectColabStatus({ maskEmails, signal }: { maskEmails: b
     return { ...status, ...runtimeViews(account, maskEmails), jobs: account === null ? [] : colabService().jobs.views(account), problem: problemOf(error) };
   }
   if (account === null) return { ...status, ...runtimeViews(account, maskEmails) };
-  const probe = await reserveAccountPlanProbe(GOOGLE_COLAB_PROVIDER_ID, account, loginId, saved.get(account)).catch(() => undefined);
+  const savePlan = startColabPlanRead(account, loginId, saved.get(account));
   const [plan, specs, others] = await Promise.allSettled([
     getColabPlan(account, signal), listColabRuntimeSpecs(account, signal), countOtherRuntimes(account, signal),
   ]);
   if (plan.status === "fulfilled") {
     status.plan = plan.value;
-    // For the list of saved accounts, which asks Google nothing. Without it the list only lacks the plan.
-    if (probe && plan.value !== "unknown") await setAccountPlan(GOOGLE_COLAB_PROVIDER_ID, account, plan.value, probe).catch(() => undefined);
+    if (plan.value !== "unknown") savePlan?.(plan.value);
   }
   if (specs.status === "fulfilled") status.runtimeSpecs = specs.value;
   if (others.status === "fulfilled") status.otherRuntimes = others.value;

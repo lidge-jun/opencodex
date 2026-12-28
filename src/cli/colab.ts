@@ -6,7 +6,7 @@ import type { ColabStatus } from "../colab/status";
 import type { ColabAccountDeps } from "./colab-accounts";
 import { isAgentDriven } from "./agent-driven";
 import { operatorRequest, PLAN_LABELS, viaProxy } from "./colab-shared";
-import { CliUsageError, printData, runCliAction, RuntimeApiError, runtimeRequest, takeFlag, type RuntimeApiDeps } from "./runtime-api";
+import { CliUsageError, printData, runCliAction, RuntimeApiError, runtimeRequest, takeFlag } from "./runtime-api";
 
 /** Runtimes of saved accounts that are not in use. The running proxy may predate the field. */
 type FullStatus = Omit<ColabStatus, "savedAccountRuntimes"> & Partial<Pick<ColabStatus, "savedAccountRuntimes">>;
@@ -81,11 +81,20 @@ function rejectRest(args: string[]): void {
   if (args.length > 0) throw new CliUsageError("Unexpected arguments.", USAGE);
 }
 
-async function localStatus(): Promise<ColabStatus> {
-  const { collectColabStatus } = await import("../colab/status");
+type StatusReply = FullStatus | { agentAccess: false | null };
+
+async function localStatus(agent: boolean): Promise<StatusReply> {
+  const { collectAgentColabStatus, collectColabStatus } = await import("../colab/status");
   const { readConfigDiagnostics } = await import("../config");
   const { emailMaskingEnabled } = await import("../lib/privacy");
-  return collectColabStatus({ maskEmails: emailMaskingEnabled(readConfigDiagnostics({ passive: true }).config) });
+  const options = { maskEmails: emailMaskingEnabled(readConfigDiagnostics({ passive: true }).config) };
+  if (!agent) return collectColabStatus(options);
+  try { return await collectAgentColabStatus(options); }
+  catch (error) {
+    const known = (await import("../colab/errors")).describeColabError(error);
+    if (known) throw new RuntimeApiError(known.failure.message, known.httpStatus, null);
+    throw error;
+  }
 }
 
 /** A client file is under 1 KB; the import itself has the exact rules. */
@@ -117,7 +126,7 @@ async function localClient(text?: string | null): Promise<ClientChange> {
   }
 }
 
-async function setup(args: string[], json: boolean, deps: RuntimeApiDeps): Promise<void> {
+async function setup(args: string[], json: boolean, deps: ColabAccountDeps): Promise<void> {
   const remove = takeFlag(args, "--remove");
   const file = args[0]?.startsWith("-") ? undefined : args.shift();
   rejectRest(args);
@@ -128,12 +137,18 @@ async function setup(args: string[], json: boolean, deps: RuntimeApiDeps): Promi
     if (client.source === "none") return printData({ client, steps: SETUP_STEPS }, json, SETUP_STEPS);
     return printData({ client, steps: [] }, json, [`Google client: ${clientLabel(client)}. There is nothing to set up.`, "Sign in with: ocx login google-colab"]);
   }
-  if (remove) {
-    const result = await viaProxy(deps, "/api/colab/client", { method: "DELETE" }, () => localClient(null));
-    return printData(result, json, [result.changed ? "Imported Google client removed." : "No Google client was imported."]);
+  if ((deps.agentDriven ?? isAgentDriven)()) {
+    throw new RuntimeApiError("Only the user can change the Google client (agent_consent_required). Run ocx colab setup in your own terminal.", 403, null);
   }
-  const clientFile = readClientFile(file!);
-  const result = await viaProxy(deps, "/api/colab/client", { method: "PUT", body: JSON.stringify({ clientFile }) }, () => localClient(clientFile));
+  const path = "/api/colab/client";
+  const clientFile = remove ? null : readClientFile(file!);
+  const method = remove ? "DELETE" : "PUT";
+  const target = await operatorRequest(deps, method, path);
+  const result = await viaProxy(target.deps, path, {
+    method, headers: target.headers, redirect: "error",
+    ...(clientFile === null ? {} : { body: JSON.stringify({ clientFile }) }),
+  }, () => localClient(clientFile));
+  if (remove) return printData(result, json, [result.changed ? "Imported Google client removed." : "No Google client was imported."]);
   printData(result, json, [`Google client ${result.changed ? "" : "already "}${clientLabel(result.client)}.`, "Next: ocx login google-colab"]);
 }
 
@@ -214,7 +229,7 @@ async function accounts(sub: "accounts" | "use", args: string[], json: boolean, 
 }
 
 /** The management response is for a person. Select the agent's fields before either renderer sees it. */
-function printAgentStatus(status: FullStatus, json: boolean): void {
+function printAgentStatus(status: StatusReply, json: boolean): void {
   if (status.agentAccess !== true) {
     const off = status.agentAccess === false;
     return printData({ agentAccess: off ? false : null }, json, [off
@@ -264,8 +279,9 @@ export async function handleColabCommand(argv: string[], deps: ColabAccountDeps 
     rejectRest(args);
     const agent = (deps.agentDriven ?? isAgentDriven)();
     const target = agent ? { deps, headers: undefined } : await operatorRequest(deps, "GET", "/api/colab");
-    const status = await viaProxy<FullStatus>(target.deps, "/api/colab", { method: "GET", headers: target.headers, redirect: "error" }, localStatus);
+    const status = await viaProxy<StatusReply>(target.deps, "/api/colab", { method: "GET", headers: target.headers, redirect: "error" }, () => localStatus(agent));
     if (agent) return printAgentStatus(status, json);
+    if (!("signIn" in status)) throw new RuntimeApiError("Use the dashboard to inspect this proxy's Google Colab settings.", 403, null);
     printData(status, json, statusLines(status));
   });
 }

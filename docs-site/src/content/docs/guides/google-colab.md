@@ -23,7 +23,8 @@ Colab's API needs a Google client of your own. You make it once:
    full secret only there.
 2. Turn on the [Colab API](https://console.cloud.google.com/apis/library/colaboratory.googleapis.com)
    in the same project.
-3. Choose the file in the dashboard, or import it in a terminal:
+3. Choose the file in the dashboard or import it in your own terminal on the proxy computer.
+   Only you can import or remove a Google client. If the CLI cannot verify the proxy, use the dashboard.
 
    ```bash
    ocx colab setup <client-json-path>
@@ -86,6 +87,10 @@ Without a name, `ocx colab connect` connects every client found on this computer
 Codex, Claude Code, OpenCode, Cline CLI, WorkBuddy, Qoder and Command Code are supported. Restart
 the client or open a new session afterwards, and allow `opencodex-colab` if the client asks.
 OpenCodex adds one entry to the client's settings and changes or removes only that entry.
+If two clients use the same settings file, disconnecting one leaves the shared entry in place.
+To remove it, disconnect the last client that uses the file. Turn off agent access to pause new work.
+If a settings folder moves, reconnect the client. If the move is interrupted, correct any file
+error and retry the connection so OpenCodex can finish cleaning up the old entry.
 
 To remove just the Codex connection, run this separately.
 

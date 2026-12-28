@@ -207,38 +207,49 @@ describe("Google refusals", () => {
 });
 
 describe("/api/colab/client", () => {
+  const setClient = (method: string, body?: unknown) => call(method, "/api/colab/client", body, config(), "gui-session");
+
+  test("a management token cannot import or remove the Colab client", async () => {
+    const path = "/api/colab/client";
+    expect(await call("PUT", path, { clientFile: clientFile() })).toMatchObject({ status: 403, body: { code: "operator_required" } });
+    expect(readColabClient()).toBeNull();
+    importColabClient(clientFile());
+    expect(await call("DELETE", path)).toMatchObject({ status: 403, body: { code: "operator_required" } });
+    expect(readColabClient()?.clientId).toBe(FAKE_CLIENT_ID);
+  });
+
   test("imports, repeats and forgets a client", async () => {
     const imported = { source: "imported", projectNumber: "123456789012" };
-    expect(await call("PUT", "/api/colab/client", { clientFile: clientFile() })).toEqual({ status: 200, body: { ok: true, changed: true, client: imported } });
-    expect(await call("PUT", "/api/colab/client", { clientFile: clientFile() })).toMatchObject({ status: 200, body: { changed: false } });
+    expect(await setClient("PUT", { clientFile: clientFile() })).toEqual({ status: 200, body: { ok: true, changed: true, client: imported } });
+    expect(await setClient("PUT", { clientFile: clientFile() })).toMatchObject({ status: 200, body: { changed: false } });
     expect(readColabClient()?.clientId).toBe(FAKE_CLIENT_ID);
-    expect(await call("DELETE", "/api/colab/client")).toMatchObject({ status: 200, body: { changed: true, client: { source: "none", projectNumber: null } } });
+    expect(await setClient("DELETE")).toMatchObject({ status: 200, body: { changed: true, client: { source: "none", projectNumber: null } } });
     expect(readColabClient()).toBeNull();
   });
 
   test("refuses a wrong body, a wrong file, and any change during or after a sign-in", async () => {
-    expect(await call("PUT", "/api/colab/client", { clientFile: { installed: { client_secret: MARKER } } })).toMatchObject({ status: 400, body: { code: "invalid_body" } });
-    expect(await call("PUT", "/api/colab/client", { clientFile: clientFile({}, "web") })).toMatchObject({ status: 400, body: { code: "client_file_web" } });
+    expect(await setClient("PUT", { clientFile: { installed: { client_secret: MARKER } } })).toMatchObject({ status: 400, body: { code: "invalid_body" } });
+    expect(await setClient("PUT", { clientFile: clientFile({}, "web") })).toMatchObject({ status: 400, body: { code: "client_file_web" } });
     importColabClient(clientFile());
     const other = { clientFile: clientFile({ client_secret: "ANOTHER-FAKE-SECRET-MARKER" }) };
 
     await startLoginFlow(ID);
-    expect(await call("PUT", "/api/colab/client", other)).toMatchObject({ status: 409, body: { code: "sign_in_running" } });
-    expect(await call("DELETE", "/api/colab/client")).toMatchObject({ status: 409, body: { code: "sign_in_running" } });
+    expect(await setClient("PUT", other)).toMatchObject({ status: 409, body: { code: "sign_in_running" } });
+    expect(await setClient("DELETE")).toMatchObject({ status: 409, body: { code: "sign_in_running" } });
     cancelLoginFlow(ID);
 
     await google.signIn();
-    expect(await call("PUT", "/api/colab/client", other)).toMatchObject({ status: 409, body: { code: "signed_in" } });
-    expect(await call("DELETE", "/api/colab/client")).toMatchObject({ status: 409, body: { code: "signed_in" } });
+    expect(await setClient("PUT", other)).toMatchObject({ status: 409, body: { code: "signed_in" } });
+    expect(await setClient("DELETE")).toMatchObject({ status: 409, body: { code: "signed_in" } });
   });
 
   test("a sign-in with the built-in client also blocks an import, and an import then replaces it", async () => {
     google.shipClient();
     await google.signIn();
-    expect(await call("PUT", "/api/colab/client", { clientFile: clientFile() })).toMatchObject({ status: 409, body: { code: "signed_in" } });
+    expect(await setClient("PUT", { clientFile: clientFile() })).toMatchObject({ status: 409, body: { code: "signed_in" } });
     expect((await call("POST", `/api/oauth/logout?provider=${ID}`, undefined, config(), "gui-session")).status).toBe(200);
-    expect((await call("PUT", "/api/colab/client", { clientFile: clientFile() })).body.client).toMatchObject({ source: "imported" });
-    expect((await call("DELETE", "/api/colab/client")).body.client).toMatchObject({ source: "built_in" });
+    expect((await setClient("PUT", { clientFile: clientFile() })).body.client).toMatchObject({ source: "imported" });
+    expect((await setClient("DELETE")).body.client).toMatchObject({ source: "built_in" });
   });
 });
 
@@ -269,7 +280,7 @@ describe("shared sign-in routes", () => {
 
     await google.signIn();
     expect((await call("GET", `/api/oauth/status?provider=${ID}`)).body).toMatchObject({ loggedIn: true });
-    const accounts = (await call("GET", `/api/oauth/accounts?provider=${ID}`)).body;
+    const accounts = (await call("GET", `/api/oauth/accounts?provider=${ID}`, undefined, config(), "gui-session")).body;
     expect(accounts.supportsPause).toBeUndefined();
     expect((await call("PUT", "/api/oauth/accounts/pause", { provider: ID, accountId: accounts.activeAccountId, paused: true })).status).toBe(400);
     expect(await call("POST", `/api/oauth/logout?provider=${ID}`)).toMatchObject({ status: 409, body: { code: "agent_consent_required" } });

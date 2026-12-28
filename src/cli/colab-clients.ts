@@ -54,6 +54,7 @@ function outcomeLines(outcomes: readonly ClientOutcome[], done: string, unchange
     if (error) return [error.message];
     if (!client) return [];
     const lines = [`${client.label}: ${changed ? done : unchanged} (${client.configPath})`];
+    if (client.shared && client.state !== "connected") return [`${client.label} (${client.configPath}): ${client.note}`];
     return changed && client.state === "connected" ? [...lines, `  ${client.note}`] : lines;
   });
 }
@@ -83,7 +84,8 @@ export function disconnectCommand(args: string[], json: boolean, usage: string):
 
 export function clientLines(clients: readonly ColabClientStatus[]): string[] {
   const shown = clients.filter(client => client.detected || client.state !== "not_connected");
-  return shown.length === 0 ? ["No coding client was found on this computer."] : shown.map(client => `${client.label}: ${STATE_LABELS[client.state]} (${client.configPath})`);
+  return shown.length === 0 ? ["No coding client was found on this computer."] : shown.map(client =>
+    `${client.label}: ${client.shared && client.state === "not_connected" ? client.note : STATE_LABELS[client.state]} (${client.configPath})`);
 }
 
 /**

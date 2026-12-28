@@ -26,7 +26,8 @@ La API de Colab necesita un cliente de Google propio. Se crea una sola vez:
    Google muestra el secreto completo solo ahí.
 2. Activa la [API de Colab](https://console.cloud.google.com/apis/library/colaboratory.googleapis.com)
    en el mismo proyecto.
-3. Elige el archivo en el panel o impórtalo en un terminal:
+3. Elige el archivo en el panel o impórtalo en tu propio terminal en el equipo que ejecuta el proxy.
+   Solo tú puedes importar o quitar un cliente de Google. Si la CLI no puede verificar el proxy, usa el panel.
 
    ```bash
    ocx colab setup <client-json-path>
@@ -92,6 +93,10 @@ Sin nombre, `ocx colab connect` conecta todos los clientes encontrados en este o
 Se admiten Codex, Claude Code, OpenCode, Cline CLI, WorkBuddy, Qoder y Command Code. Después,
 reinicia el cliente o abre una sesión nueva y permite `opencodex-colab` si el cliente lo pregunta.
 OpenCodex añade una entrada a la configuración del cliente y solo cambia o elimina esa entrada.
+Si dos clientes usan el mismo archivo de configuración, la entrada se conserva hasta que desconectes
+el último cliente que lo usa. Desactiva el acceso de los agentes para impedir que inicien tareas nuevas.
+Si cambia la carpeta de configuración, vuelve a conectar el cliente. Si se interrumpe el traslado,
+corrige el problema del archivo y vuelve a conectarlo para que OpenCodex retire la entrada anterior.
 
 Para quitar solo la conexión de Codex, ejecuta este comando por separado.
 
@@ -112,6 +117,11 @@ nombres que figuran en el error antes de mover o borrar cualquiera de ellas.
 
 Un agente solo puede detener los entornos que OpenCodex inició en la cuenta en uso. De tus
 cuadernos solo ve cuántos hay. Puedes detener los entornos de otras cuentas guardadas desde el panel.
+
+El acceso de los agentes está activado de forma predeterminada. Volver a iniciar sesión conserva tu ajuste.
+Cambia los límites en el panel. Para reactivar el acceso o detener un entorno de otra cuenta guardada,
+usa el panel o ejecuta el comando en tu propio terminal en el equipo donde se ejecuta el proxy.
+Si la CLI no puede verificar el proxy local, usa el panel.
 
 Para pausar el acceso sin cerrar sesión, desactiva **Permitir que los agentes usen Colab** o ejecuta
 `ocx colab agents off`. Los agentes aún pueden cancelar trabajos y detener entornos de la cuenta
@@ -214,9 +224,10 @@ No repitas el comando. Podrías cerrar la sesión de otra cuenta. Para quitar va
 selecciona cada una en el panel.
 
 Si OpenCodex se cierra antes de que veas el aviso, consulta la tarjeta de Google Colab o ejecuta
-`ocx colab status`. Mientras haya un registro de un entorno de una cuenta eliminada, el aviso
-volverá a aparecer incluso si reinicias OpenCodex o cambias de cuenta. Revisa **Gestionar sesiones**
-en Colab con la cuenta original. La caducidad del registro local no confirma que se haya detenido el entorno.
+`ocx colab status`. El aviso vuelve a aparecer cuando queda una parada pendiente o si falta
+el registro de la cuenta del entorno o se ha sustituido. Al volver a iniciar sesión, OpenCodex
+puede reintentar la limpieza. Comprueba **Gestionar sesiones** en Colab con la cuenta original.
+Ni el inicio de sesión ni la caducidad del registro local confirman que el entorno se haya detenido.
 
 `ocx uninstall` también quita las herramientas de los clientes.
 

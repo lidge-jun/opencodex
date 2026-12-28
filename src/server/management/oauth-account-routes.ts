@@ -9,7 +9,7 @@ export {
   revokeApiKeyInProcess,
   type IssuedApiKey,
 } from "./provider-key-routes";
-import { hasHumanDashboardSession } from "./consent-session";
+import { hasColabOperator, hasHumanDashboardSession } from "./consent-session";
 import { runPassiveReadSync } from "../../lib/passive-read";
 import { isAnthropicOAuthInstance, configuredAnthropicInstance, type AnthropicInstanceId } from "../../providers/anthropic-instance";
 import { isLoginOnlyProviderId } from "../../providers/login-only";
@@ -454,6 +454,12 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       return status.flowId === flowId ? jsonResponse(status) : jsonResponse({ error: "unknown login flow" }, 404);
     }
     const status = getLoginStatus(provider, emailMaskingEnabled(config), isLoginOnlyProviderId(provider) || provider === "xai" || provider === "grok-legacy-oauth" ? flowId : undefined);
+    if (isLoginOnlyProviderId(provider) && !hasColabOperator(ctx)) {
+      // A caller may poll its sign-in without learning which accounts are saved.
+      const { loggedIn, done, status: state, flowId: current, error, errorCode } = status;
+      const failure = flowId && current === flowId ? { error, errorCode } : {};
+      return jsonResponse({ loggedIn, done, status: state, flowId: current, ...failure });
+    }
     return jsonResponse(status);
   }
 
@@ -468,7 +474,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     if (!isPublicOAuthProvider(provider)) return jsonResponse({ error: "unknown oauth provider" }, 400);
     let logout: Awaited<ReturnType<typeof signOutOfOAuthAccount>>;
     try {
-      const guarded = isLoginOnlyProviderId(provider) && !hasHumanDashboardSession(ctx) && principal !== "local-colab-operator";
+      const guarded = isLoginOnlyProviderId(provider) && !hasColabOperator(ctx);
       if (guarded) return switchRefusal();
       logout = await signOutOfOAuthAccount(provider, undefined, preventSwitch);
     } catch (error) {
@@ -503,6 +509,9 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
   if (url.pathname === "/api/oauth/accounts" && req.method === "GET") {
     const provider = oauthCredentialSlot((url.searchParams.get("provider") ?? "").trim().toLowerCase());
     if (!isPublicOAuthProvider(provider)) return jsonResponse({ error: "unknown oauth provider" }, 400);
+    if (isLoginOnlyProviderId(provider) && !hasColabOperator(ctx)) {
+      return jsonResponse({ code: "operator_required", error: "List saved Colab accounts from the dashboard or your own terminal." }, 403);
+    }
     const showOrganizationName = principal === "gui-session" || principal === "admin-token";
     const quotaMode = providerOAuthAccountQuotaMode(provider);
     const quotaProvider = config.providers[provider];
@@ -1045,7 +1054,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     // removeOAuthAccount holds the selection reservation across runtime cleanup and commit.
     let result: Awaited<ReturnType<typeof removeOAuthAccount>>;
     try {
-      const guarded = isLoginOnlyProviderId(provider) && !hasHumanDashboardSession(ctx) && principal !== "local-colab-operator";
+      const guarded = isLoginOnlyProviderId(provider) && !hasColabOperator(ctx);
       // Named removal can end another saved account's jobs even without switching.
       if (guarded) return switchRefusal();
       result = await removeOAuthAccount(provider, id, preventSwitch);

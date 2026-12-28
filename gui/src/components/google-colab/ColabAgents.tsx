@@ -60,7 +60,9 @@ export function ColabClients({ capture, notify, targetKey, always }: PartProps &
     // A refusal often means that the file is not what the list says.
     if (!answer.ok) { invalidateClientResource(key); notify(problemText(t, answer), false); return; }
     setClientResourceData(key, { clients: clients.map(row => row.id === client.id ? answer.data.client : row) });
-    notify(t(connect ? "colab.clients.connected" : "colab.clients.disconnected", { client: client.label }));
+    if (client.shared || answer.data.client.shared) invalidateClientResource(key);
+    const message = connect ? "colab.clients.connected" : answer.data.client.shared ? "colab.clients.shared" : "colab.clients.disconnected";
+    notify(t(message, { client: client.label }));
   };
 
   return (
@@ -79,7 +81,9 @@ export function ColabClients({ capture, notify, targetKey, always }: PartProps &
                 <span className={`pwi-auth-dot ${connected ? "pwi-auth-dot--ok" : client.state === "not_connected" ? "pwi-auth-dot--off" : "pwi-auth-dot--warn"}`} aria-hidden="true" />
                 <span className="pwi-auth-row-copy colab-row-copy">
                   <span className="pwi-auth-row-label">{client.label}</span>
-                  <span className="pwi-auth-row-secondary">{t(CLIENT_STATE_KEYS[client.state])}</span>
+                  <span className="pwi-auth-row-secondary">{client.shared && client.state === "not_connected"
+                    ? t("colab.clients.shared", { client: client.label })
+                    : t(CLIENT_STATE_KEYS[client.state])}</span>
                 </span>
                 <span className="colab-row-actions">
                   {connectable && (

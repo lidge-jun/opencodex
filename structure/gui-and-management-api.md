@@ -324,7 +324,7 @@ after the save, and a non-retryable skip (no managed catalog) is a clean save. C
 same server-resolved principal predicate enforced by login start and manual continuation.
 Meta Muse is advertised only to `gui-session`; discovery does not grant authority, and the
 POST checks remain independent. The direct CLI provider roster and consent policy are unchanged. The list omits login-only providers such as [Google Colab](colab.md).
-Their sign-in, status and logout routes follow the dedicated operator controls there.
+Sign-in and cancel use the shared OAuth routes. Status omits account details without [Colab operator access](colab.md), which also governs the roster and account changes.
 
 `src/oauth/login-flow-state.ts` retains one transient `hint` per active provider login. The
 controller in `src/oauth/index.ts` replaces it on every owned, non-aborted `onAuth` callback,

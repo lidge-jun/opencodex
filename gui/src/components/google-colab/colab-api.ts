@@ -71,6 +71,7 @@ export interface ColabClient {
   id: string;
   label: string;
   detected: boolean;
+  shared?: boolean;
   state: "connected" | "outdated" | "not_connected" | "foreign_entry" | "unreadable";
 }
 

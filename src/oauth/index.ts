@@ -23,7 +23,8 @@ export { OAUTH_PROVIDERS, type OAuthProviderDef };
 import { DEPRECATED_OAUTH_PROVIDER_ALIASES } from "./deprecated-provider-aliases";
 export { DEPRECATED_OAUTH_PROVIDER_ALIASES };
 import type { KiroOAuthMetadata, OAuthController, OAuthCredentials } from "./types";
-import { isLoginOnlyProviderId } from "../providers/login-only";
+import { colabPlanLabels } from "./colab-plans";
+import { GOOGLE_COLAB_PROVIDER_ID, isLoginOnlyProviderId } from "../providers/login-only";
 import { mapFill } from "../providers/resolved-model-policy-merge";
 import { initializeProviderModelSelection } from "../providers/initial-model-selection";
 import type { OcxConfig, OcxProviderConfig, RefreshPolicy } from "../types";
@@ -1407,6 +1408,7 @@ export function getLoginStatus(provider: string, maskEmails = true, flowId?: str
   // An explicit flow id from another provider must not leak that flow's lifecycle or hint.
   const st = flowKey === undefined || loginFlowProvider(flowKey) !== provider ? undefined : loginState.get(flowKey);
   const set = getAccountSet(provider);
+  const tier = provider === GOOGLE_COLAB_PROVIDER_ID && set?.accounts.length ? colabPlanLabels() : undefined;
   const accounts: OAuthAccountSummary[] | undefined = set?.accounts.map(a => ({
     id: a.id,
     ...(a.alias ? { alias: a.alias } : {}),
@@ -1416,7 +1418,7 @@ export function getLoginStatus(provider: string, maskEmails = true, flowId?: str
     ...(a.needsReauth && a.needsReauthReason === "verify_account" ? { needsReauthReason: a.needsReauthReason, ...(a.needsReauthCause === "tos_violation" ? { needsReauthCause: a.needsReauthCause } : {}) } : {}),
     expiresAt: a.credential.expires,
     // Explicitly null rather than omitted when upstream tier metadata is unknown.
-    plan: normalizeOAuthPlan(a.credential.plan) ?? null,
+    plan: tier?.(a) ?? normalizeOAuthPlan(a.credential.plan) ?? null,
     ...((provider === "anthropic" || provider === "anthropic2") && anthropicSubscriptionLabel(a.credential.plan)
       ? { planLabel: anthropicSubscriptionLabel(a.credential.plan) } : {}),
     ...((provider === "anthropic" || provider === "anthropic2") ? oauthOrganizationNameSummary(a.credential) : {}),

@@ -13,6 +13,7 @@
 2	"image relay drops an invalid image request id (" + value.length + " bytes)"
 18	"inventory includes sensitive capability acquisition/call: " + text
 11	"launcher mutation-entry refusal: " + name
+6	"moving " + id + " recovers a failure at %s"
 1	"namespace bootstrap " + [ "round-trips a published home and preserves accounts and unknown fields", "fails the round-trip contract when a transition drops an unknown field", "checks preservation after current before a later engine can restore it", "ignores object key order while checking preserved JSON", "rejects a server that exits before the driver sends SIGTERM", "bounds a readiness probe that never replies", "refuses a future state format with identical bytes and SHA-256", "requires an engine refusal before returning a future-format refusal", "rejects a refusal that changes only the isolated root mode", "rejects a real user home before materializing or starting anything", "strictly rejects a duplicate key and a non-future format in a home case", "rejects port 10100 at the driver boundary", ].join(" | ")
 3	"raw named-options mutant is rejected: "+options
 1	"real NSS cleanup retains the journal when store preference changes and the recorded store is replaced" + nssSkipReason
@@ -6632,6 +6633,7 @@
 1	disarm during async predecessor cleanup prevents a later TLS listener from opening
 1	disconnect cleans file routes before removing the service token and preserves later user fields
 1	disconnect cleanup removes every owned Aside block and retains later sibling edits
+1	disconnect finishes an interrupted client move without losing user settings
 1	disconnect keeps the Child's local route opt-outs
 1	disconnect output reports an unresolved tunnel
 2	disconnect preserves post-injection edits and relink baseline (Windows text: %s)
@@ -12470,6 +12472,7 @@
 1	round-trips a role model through the TOML and omo.jsonc
 1	without LazyCodex it lists nothing, writes nothing, and never opens omo.jsonc
 # /api/colab/client
+1	a management token cannot import or remove the Colab client
 1	a sign-in with the built-in client also blocks an import, and an import then replaces it
 1	imports, repeats and forgets a client
 1	refuses a wrong body, a wrong file, and any change during or after a sign-in
@@ -27559,6 +27562,7 @@
 1	is released after its idle time, held to the user's limits and given back at the end
 1	is shown to the user apart from the others, and not to agents
 1	lets its job finish and be read, with its own token
+2	status after a download grant preserves a single publication (account switch %s)
 # a saved config survives the retirement
 1	a request under the retired effort map still reaches 3.7 at the requested tier
 1	a saved effort map keyed by a retired id is dropped, but the other records are renamed
@@ -48235,6 +48239,7 @@
 2	`recovering a ${damage} policy keeps agents off while restoring the client and limits`
 1	both agent formats omit saved accounts, and withhold work when access or sign-in is missing
 1	leads from setup to sign-in to the plan and back out, without a proxy
+3	local agent status rechecks %s before printing
 1	local status also withholds the address after agent access is turned off
 1	prints the link that enables the API
 # ocx colab use
@@ -62952,6 +62957,7 @@
 1	list, use, alias and remove work with the same names
 1	the guarded command prevents a competing switch until removal commits
 1	the guarded reservation prevents a competing switch until removal commits
+1	the list and current account use one-use operator reads
 # the acp-pool kill switch
 3	%s: a turn stays on the selected account and ends with its refusal
 1	a turn that started with the pool may still switch, and the next one may not
@@ -66536,6 +66542,8 @@
 # what an agent can see
 3	a late Colab plan respects the latest observation (%s)
 1	no answer mentions that other accounts are saved
+1	only operators get the saved Colab roster through shared OAuth reads
+1	status polling leaves file grants valid even when the displayed plan changes
 1	the plan is kept for the user's list
 1	token status lists only active work without operator identities or paused data
 2	token status rechecks a concurrent %s before returning work

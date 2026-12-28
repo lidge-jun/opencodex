@@ -1,5 +1,12 @@
 /** Several saved Google accounts: only the user switches, and a runtime stays with the account that started it. */
+import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { createLocalFile } from "../../src/colab/local-files";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { getLoginStatus } from "../../src/oauth";
+import { colabPolicyRevision } from "../../src/colab/file-policy";
 import { setColabServiceForTests } from "../../src/colab/service";
 import { statusFields } from "../../src/colab/mcp-results";
 import { prepareFilePublication } from "../../src/colab/mcp-proxy";
@@ -275,6 +282,36 @@ describe("a runtime of an account that is not in use", () => {
     await ocx.google.signInAs("one");
     expect(inUse()).toBe(second);
     expect((await check(live)).status).toBe(404);
+  });
+
+  test.each([false, true])("status after a download grant preserves a single publication (account switch %s)", async switchAccount => {
+    const id = await ocx.ready();
+    colab.runtimes.get(id)!.files.set("/content/a", Buffer.from("ok"));
+    const file = await ocx.raw("GET", `/api/colab/runtimes/${id}/files?path=a&offset=0&length=4&client=a&verification=defer`);
+    const receipt = file.headers.get("x-ocx-colab-publish")!;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    expect(receipt).toBeTruthy();
+    let checks = 0;
+    const abort = new AbortController();
+    const authorize = await prepareFilePublication(async (path, req) => {
+      expect(req.publication).toBe(receipt);
+      const answer = await ocx.raw("GET", path, { publication: req.publication });
+      if (++checks === 1 && switchAccount) expect((await use(second)).status).toBe(200);
+      // The first observation can change the tier. Later reads must not consume the retry either.
+      await status();
+      await status();
+      return answer;
+    }, abort.signal, { client: "a", receipt });
+    const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "ocx-publish-")));
+    try {
+      const target = await createLocalFile("out.txt", "a", false, { folders: [folder], openCodexHome: ocx.google.home });
+      try {
+        await target.write(bytes);
+        await target.commit(abort.signal, authorize);
+      } finally { await target.discard(); }
+      expect(readFileSync(target.path, "utf8")).toBe("ok");
+      expect(checks).toBe(switchAccount ? 2 : 1);
+    } finally { removeTreeWithRetry(folder); }
   });
 
   test.each(["switch", "remove and add"])("a pending grant after %s rechecks the original receipt", async action => {
@@ -855,6 +892,40 @@ describe("what an agent can see", () => {
     expect(text).not.toMatch(/another (?:Google )?account|other accounts?|saved account|colab use|switch/i);
   });
 
+  test("only operators get the saved Colab roster through shared OAuth reads", async () => {
+    await setAccountAlias(ID, second, "second-login");
+    for (const route of ["accounts", "status"]) {
+      const path = `/api/oauth/${route}?provider=${ID}`;
+      const user = await ocx.raw("GET", path, { principal: "gui-session" });
+      const normal = await user.json() as { accounts: unknown[]; activeAccountId: string };
+      expect(normal.accounts).toHaveLength(2);
+      expect(normal.activeAccountId).toBe(first);
+      for (const extra of ["", "&quota=1&refresh=1"]) {
+        const reply = await ocx.raw("GET", path + extra);
+        const body = await reply.json() as Record<string, unknown>;
+        if (route === "accounts") expect(reply.status).toBe(403);
+        else expect(body.loggedIn).toBe(true);
+        for (const key of ["accounts", "activeAccountId", "email", "plan", "alias"]) expect(body).not.toHaveProperty(key);
+        for (const item of [first, second, "second-login"]) expect(JSON.stringify(body)).not.toContain(item);
+      }
+    }
+  });
+
+  test("status polling leaves file grants valid even when the displayed plan changes", async () => {
+    const revision = colabPolicyRevision();
+    expect(revision).toBeString();
+    const answer = ocx.google.intercept!;
+    for (const tier of ["PRO", "PRO", "PRO_PLUS"]) {
+      ocx.google.intercept = async (url, init) => url.pathname.endsWith("/subscription")
+        ? Response.json({ tier: "SUBSCRIPTION_TIER_" + tier }) : answer(url, init);
+      await status();
+      expect(colabPolicyRevision()).toBe(revision);
+      expect(getLoginStatus(ID).accounts?.find(row => row.id === first)?.plan).toBe(tier.toLowerCase());
+    }
+    await use(second);
+    expect(colabPolicyRevision()).not.toBe(revision);
+  });
+
   test("token status lists only active work without operator identities or paused data", async () => {
     const owned = await ocx.ready();
     await use(second);
@@ -920,7 +991,7 @@ describe("what an agent can see", () => {
       }
     } finally { release.resolve(); }
     await early;
-    expect(listAccounts(ID).find(row => row.id === first)?.credential.plan).toBe(mode === "newer" ? "pro_plus" : "pro");
+    expect(getLoginStatus(ID).accounts?.find(row => row.id === first)?.plan).toBe(mode === "newer" ? "pro_plus" : "pro");
   });
 
   test("the plan is kept for the user's list", async () => {

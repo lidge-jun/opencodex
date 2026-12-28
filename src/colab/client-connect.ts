@@ -52,6 +52,8 @@ export interface ColabClientStatus {
   state: ColabClientState;
   /** OpenCodex wrote an entry for this client and has not taken it back, whatever its state is now. */
   recorded: boolean;
+  /** Another client still has a registration in this same file. */
+  shared?: true;
   configPath: string;
   /** Folders the server may read and write, when they were named on connecting. */
   roots: string[];
@@ -92,13 +94,17 @@ const NOTES: Readonly<Record<ColabClientId, string>> = {
   opencode: "Restart OpenCode to load it.",
 };
 
-interface EntryRecord {
+interface OwnedEntry {
   configPath: string;
   entry: string;
   /** Set only while the file is being changed from this entry to `entry`. */
   previous?: string;
   roots: string[];
   added: AddedAround;
+}
+interface EntryRecord extends OwnedEntry {
+  /** Keeps ownership of the previous location until a move has been settled. */
+  retiring?: OwnedEntry;
 }
 type EntryRecords = Partial<Record<ColabClientId, EntryRecord>>;
 
@@ -171,6 +177,24 @@ export function rememberColabClientsDecided(options?: McpClientOptions): void {
 }
 
 /** An unreadable record owns nothing: then every entry is treated as the user's, never the reverse. */
+function readEntry(value: unknown): OwnedEntry | undefined {
+  if (!isPlainObject(value) || typeof value.configPath !== "string" || typeof value.entry !== "string") return;
+  const added = isPlainObject(value.added) ? value.added : {};
+  return {
+    configPath: value.configPath,
+    entry: value.entry,
+    ...(typeof value.previous === "string" ? { previous: value.previous } : {}),
+    roots: Array.isArray(value.roots) ? value.roots.filter((root): root is string => typeof root === "string") : [],
+    added: {
+      ...(added.file === true ? { file: true as const } : {}),
+      ...(added.container === true ? { container: true as const } : {}),
+      ...(typeof added.emptyWhitespace === "string" && /^\s*$/.test(added.emptyWhitespace) ? { emptyWhitespace: added.emptyWhitespace } : {}),
+      ...(typeof added.blankFile === "string" && /^\s*$/.test(added.blankFile) ? { blankFile: added.blankFile } : {}),
+      ...(typeof added.separator === "string" ? { separator: added.separator } : {}),
+    },
+  };
+}
+
 function readRecords(configDir: string): EntryRecords {
   let stored: unknown;
   try {
@@ -181,21 +205,15 @@ function readRecords(configDir: string): EntryRecords {
   const records: EntryRecords = {};
   if (!isPlainObject(stored)) return records;
   for (const [id, value] of Object.entries(stored)) {
-    if (!isColabClientId(id) || !isPlainObject(value) || typeof value.configPath !== "string" || typeof value.entry !== "string") continue;
-    const added = isPlainObject(value.added) ? value.added : {};
-    records[id] = {
-      configPath: value.configPath,
-      entry: value.entry,
-      ...(typeof value.previous === "string" ? { previous: value.previous } : {}),
-      roots: Array.isArray(value.roots) ? value.roots.filter((root): root is string => typeof root === "string") : [],
-      added: {
-        ...(added.file === true ? { file: true as const } : {}),
-        ...(added.container === true ? { container: true as const } : {}),
-        ...(typeof added.emptyWhitespace === "string" && /^\s*$/.test(added.emptyWhitespace) ? { emptyWhitespace: added.emptyWhitespace } : {}),
-        ...(typeof added.blankFile === "string" && /^\s*$/.test(added.blankFile) ? { blankFile: added.blankFile } : {}),
-        ...(typeof added.separator === "string" ? { separator: added.separator } : {}),
-      },
-    };
+    if (!isColabClientId(id)) continue;
+    const entry = readEntry(value);
+    if (!entry || !isPlainObject(value)) continue;
+    if (value.retiring === undefined) records[id] = entry;
+    else {
+      const retiring = readEntry(value.retiring);
+      if (!retiring) throw new ColabClientError("config_unreadable", "The record of a pending Colab move is incomplete.");
+      records[id] = { ...entry, retiring };
+    }
   }
   return records;
 }
@@ -207,10 +225,21 @@ function writeRecords(configDir: string, records: EntryRecords): void {
 
 const samePath = (left: string, right: string): boolean => canonicalClientPath(left) === canonicalClientPath(right);
 
-/** Every text OpenCodex wrote into this file, also for another client that shares it. */
+/** A move owns both locations until publication and cleanup agree. */
+function locations(record: EntryRecord): OwnedEntry[] {
+  return record.retiring ? [record, record.retiring] : [record];
+}
+
+function entryTexts(record: OwnedEntry): string[] {
+  return record.previous === undefined ? [record.entry] : [record.entry, record.previous];
+}
+
 function writtenTexts(records: EntryRecords, configPath: string): string[] {
-  return Object.values(records).filter(record => samePath(record.configPath, configPath))
-    .flatMap(record => [record.entry, ...(record.previous === undefined ? [] : [record.previous])]);
+  return Object.values(records).flatMap(locations).filter(record => samePath(record.configPath, configPath)).flatMap(entryTexts);
+}
+
+function sharedWithOther(records: EntryRecords, id: ColabClientId, path: string): boolean {
+  return Object.entries(records).some(([other, owner]) => other !== id && locations(owner).some(row => samePath(row.configPath, path)));
 }
 
 function readConfig(path: string): string | null {
@@ -325,7 +354,15 @@ function inspect(session: Session, records: EntryRecords, id: ColabClientId): Co
     if (error instanceof UneditableConfigError) return status("unreadable");
     throw error;
   }
-  if (found.state === "ours") return status(record ? found.entry === desired ? "connected" : "outdated" : "not_connected");
+  if (found.state === "ours") {
+    const local = record && samePath(record.configPath, configPath);
+    const value = status(!local ? "not_connected" : !record.retiring && found.entry === desired ? "connected" : "outdated");
+    if (sharedWithOther(records, id, configPath)) {
+      value.shared = true;
+      value.note = "This file is shared. Colab stays available until the last registration is removed. Turn off agent access to pause new work.";
+    }
+    return value;
+  }
   return status(found.state === "foreign" ? "foreign_entry" : "not_connected");
 }
 
@@ -353,23 +390,32 @@ function connectionRoots(target: Target, records: EntryRecords, requested?: read
   return roots;
 }
 
+/** Finish a pending move before another operation can replace either ownership record. */
+function settleMove(session: Session, id: ColabClientId): boolean {
+  const record = readRecords(session.configDir)[id];
+  if (!record?.retiring) return false;
+  removeRecorded(session, id, record, true);
+  return true;
+}
+
 export function connectColabClient(id: ColabClientId, options?: ColabConnectOptions): ColabClientChange {
   const session = openSession(options);
   const target = session.target(id);
+  const settled = settleMove(session, id);
   const initial = readRecords(session.configDir);
   const before = inspect(session, initial, id);
   if (!before.detected) throw new ColabClientError("client_not_found", `${target.label} was not found on this computer (looked for ${target.rootDir}).`);
   const prior = initial[id];
-  if (prior && !samePath(prior.configPath, target.configPath)) {
-    connectionRoots(target, initial, options?.roots); // Refuse conflicts before touching the old file.
-    removeRecorded(session, id, prior, false);
-  }
 
   const changed = withClientFile(session, target, "Check the file and try again.", file => {
     const records = readRecords(session.configDir);
     const own = records[id];
     const local = own && samePath(own.configPath, target.configPath) ? own : undefined;
-    if (!local && !isDeepStrictEqual(own, prior)) throw new ConfigChangedError();
+    if (own?.retiring || (!local && !isDeepStrictEqual(own, prior))) throw new ConfigChangedError();
+    // Never overwrite a different client's unfinished move, including its old location.
+    if (Object.values(records).some(row => row.retiring && locations(row).some(site => samePath(site.configPath, target.configPath)))) {
+      throw new ColabClientError("config_busy", "Finish the pending Colab move for the shared file first.");
+    }
     const roots = connectionRoots(target, records, options?.roots);
     const desired = target.desired(roots);
     const found = target.format.find(file.text, writtenTexts(records, target.configPath), desired);
@@ -378,16 +424,24 @@ export function connectColabClient(id: ColabClientId, options?: ColabConnectOpti
       if (found.same) return false;
       throw foreignEntry(target);
     }
+    if (own && !local && !sharedWithOther(records, id, own.configPath)) {
+      const original = target.format.find(readConfig(own.configPath), entryTexts(own), own.entry);
+      if (original.state === "foreign") throw foreignEntry({ ...target, configPath: own.configPath });
+    }
     const current = found.state === "ours" ? found.entry : null;
     if (current === desired && local?.entry === desired) return false;
     // Whoever added the file or the servers object first, the entry removed last takes it away.
     const sharing = Object.entries(records).filter(([other, record]) => other !== id && samePath(record.configPath, target.configPath));
     const next = current === desired ? null : target.format.put(file.text, desired, current);
     const added = current === null ? next?.added ?? {} : local?.added ?? sharing[0]?.[1].added ?? {};
-    const record: EntryRecord = { configPath: resolve(target.configPath), entry: desired, roots, added };
+    const record: EntryRecord = {
+      configPath: resolve(target.configPath), entry: desired, roots, added,
+      ...(!local && own ? { retiring: own } : {}),
+    };
     // The record comes first: an entry without one would later count as the user's.
     writeRecords(session.configDir, { ...records, [id]: { ...record, ...(current !== null && current !== desired ? { previous: current } : {}) } });
-    const shared = Object.fromEntries(sharing.map(([other, value]) => [other, { ...record, configPath: value.configPath }]));
+    const shared = Object.fromEntries(sharing.map(([other, value]) =>
+      [other, { entry: desired, roots, added, configPath: value.configPath }]));
     const committed = { ...records, ...shared, [id]: record };
     try {
       if (next) {
@@ -402,23 +456,37 @@ export function connectColabClient(id: ColabClientId, options?: ColabConnectOpti
     if (next) followInRouting(session, target, file.text, next.text);
     return true;
   });
-  return { changed, client: inspect(session, readRecords(session.configDir), id) };
+  if (changed) settleMove(session, id);
+  return { changed: changed || settled, client: inspect(session, readRecords(session.configDir), id) };
 }
 
-/** Remove the recorded entry with everything the client keeps in it. `strict` refuses when it was changed; otherwise it is left to the user. */
-function removeRecorded(session: Session, id: ColabClientId, record: EntryRecord, strict: boolean): void {
+/** Check the destination again under the settings lock, never nest two client file locks.
+ * A reserved move with no published destination rolls back the record alone. */
+function removeRecorded(session: Session, id: ColabClientId, owner: EntryRecord, moving: boolean): void {
   const current = session.target(id);
+  const record = moving ? owner.retiring! : owner;
   const target: Target = { ...current, configPath: record.configPath, sharedWithRouting: current.sharedWithRouting && samePath(record.configPath, current.configPath) };
   withClientFile(session, target, `Take the "${COLAB_MCP_SERVER_NAME}" entry out by hand, then try again.`, file => {
     const records = readRecords(session.configDir);
-    if (!isDeepStrictEqual(records[id], record)) throw new ConfigChangedError();
+    if (!isDeepStrictEqual(records[id], owner)) throw new ConfigChangedError();
     const others = { ...records };
     delete others[id];
-    const shared = Object.values(others).some(other => samePath(other.configPath, record.configPath));
-    // Without the name there is no entry, also in a file that cannot be parsed: the user has taken it out.
+    const remaining = { ...others };
+    if (moving) {
+      if (samePath(record.configPath, owner.configPath)) throw new ConfigChangedError();
+      const next = current.format.find(readConfig(owner.configPath), entryTexts(owner), owner.entry);
+      if (next.state === "foreign") throw foreignEntry({ ...current, configPath: owner.configPath });
+      if (next.state !== "ours" || next.entry !== owner.entry) {
+        writeRecords(session.configDir, { ...others, [id]: record });
+        return;
+      }
+      const { retiring: _old, previous: _previous, ...published } = owner;
+      remaining[id] = published;
+    }
+    const shared = sharedWithOther(records, id, record.configPath);
     const found: FoundEntry = file.text?.includes(COLAB_MCP_SERVER_NAME)
-      ? target.format.find(file.text, writtenTexts(records, record.configPath), record.entry) : { state: "absent" };
-    if (found.state === "foreign" && strict) throw foreignEntry(target);
+      ? target.format.find(file.text, entryTexts(record), record.entry) : { state: "absent" };
+    if (found.state === "foreign" && (!moving || !shared)) throw foreignEntry(target);
     if (found.state === "ours" && !shared && file.text !== null) {
       const next = target.format.remove(file.text, record.added);
       backupOnce(session, target, file.text);
@@ -426,20 +494,21 @@ function removeRecorded(session: Session, id: ColabClientId, record: EntryRecord
         if (next === null) file.unlink();
         else file.write(next);
       } finally {
-        if (strict && file.published) writeRecords(session.configDir, others);
+        if (file.published) writeRecords(session.configDir, remaining);
       }
       if (next !== null) followInRouting(session, target, file.text, next);
       return;
     }
-    // Keep a moving client's roots until the destination has its own record, even across a failed retry.
-    if (strict) writeRecords(session.configDir, others);
+    writeRecords(session.configDir, remaining);
   });
 }
 
 export function disconnectColabClient(id: ColabClientId, options?: McpClientOptions): ColabClientChange {
   const session = openSession(options);
+  settleMove(session, id);
   const record = readRecords(session.configDir)[id];
-  if (record) removeRecorded(session, id, record, true);
+  if (record?.retiring) throw new ColabClientError("config_busy", "The Colab configuration moved again. Retry disconnecting.");
+  if (record) removeRecorded(session, id, record, false);
   const client = inspect(session, readRecords(session.configDir), id);
   if (!record && client.state === "foreign_entry") throw foreignEntry(session.target(id));
   return { changed: record !== undefined, client };

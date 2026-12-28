@@ -157,6 +157,7 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   authoritative("usage-ledger-pending", "usage-segments/*-*.*.pending.jsonl", "src/usage/ledger-layout.ts"),
   authoritative("usage-ledger-parts", "usage-segments/*-*.*.jsonl.zst", "src/usage/ledger-part.ts"),
   authoritative("usage-ledger-manifest", "usage-segments/manifest.json", "src/usage/ledger-layout.ts"),
+  derived("colab-plans", "colab-plans.json", "src/oauth/colab-plans.ts"),
   derived("usage-ledger-status", "usage-segments/status.json", "src/usage/ledger-compaction.ts"),
   derived("usage-filter-index", "usage-filter-index.sqlite", "src/usage/filter-index-contract.ts", { format: 7 }),
   derived("usage-totals-cache", "usage-totals-cache.json", "src/usage/saved-totals.ts"),

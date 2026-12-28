@@ -435,9 +435,11 @@ describe("a JSON file", () => {
     const before = readFileSync(file, "utf8");
     expect(connectColabClient("workbuddy-ai", shared).client.roots).toEqual(roots);
     expect(readFileSync(file, "utf8")).toBe(before);
-    disconnectColabClient("workbuddy", shared);
+    const first = disconnectColabClient("workbuddy", shared);
+    expect(first.client).toMatchObject({ recorded: false, shared: true, note: expect.stringContaining("shared") });
+    expect(readFileSync(file, "utf8")).toBe(before);
     expect(stateOf("workbuddy-ai", shared)).toBe("connected");
-    disconnectColabClient("workbuddy-ai", shared);
+    expect(disconnectColabClient("workbuddy-ai", shared).client.shared).toBeUndefined();
     expect(existsSync(join(home, "shared", "mcp.json"))).toBe(false);
   });
 });
@@ -534,6 +536,67 @@ test("a client whose folder moved leaves no entry behind", () => {
   const config = JSON.parse(readFileSync(join(home, "claude-two", ".claude.json"), "utf8"));
   expect(config.mcpServers[COLAB_MCP_SERVER_NAME].args.slice(-2)).toEqual(["--root", ...roots]);
   expect(Object.keys(records())).toEqual(["claude"]);
+});
+
+for (const id of ["codex", "claude"] as const) {
+  test.each(["busy", "destination", "old file"])("moving " + id + " recovers a failure at %s", step => {
+    const original = id === "codex" ? 'model = "example"\n' : '{"untouched":true}\n';
+    write(id, original);
+    const roots = [join(home, "restricted")];
+    connectColabClient(id, { ...options, roots });
+    const old = read(id), prev = records();
+    const dir = join(home, "next");
+    mkdirSync(dir);
+    const env = id === "codex" ? { CODEX_HOME: dir } : { CLAUDE_CONFIG_DIR: dir };
+    const moved = { ...options, env };
+    const next = join(dir, id === "codex" ? "config.toml" : ".claude.json");
+    writeFileSync(next, step === "busy" ? (id === "codex" ? "broken = " : "{") : original);
+    const before = readFileSync(next, "utf8");
+    const save = atomic.atomicWriteFile;
+    const failure = spyOn(atomic, "atomicWriteFile").mockImplementation((path, content, io, hooks) => {
+      if (path === (step === "old file" ? fileOf(id) : next)) throw new Error("simulated storage failure");
+      return save(path, content, io, hooks);
+    });
+    try { refusal(() => connectColabClient(id, moved)); }
+    finally { failure.mockRestore(); }
+    expect(read(id)).toBe(old);
+    if (step === "old file") {
+      expect(readFileSync(next, "utf8")).toContain(COLAB_MCP_SERVER_NAME);
+      expect(records()[id]).toHaveProperty("retiring");
+    } else {
+      expect(readFileSync(next, "utf8")).toBe(before);
+      expect(records()).toEqual(prev);
+    }
+    if (step === "busy") writeFileSync(next, original);
+    expect(connectColabClient(id, moved).client.roots).toEqual(roots);
+    expect(read(id)).toBe(original);
+    expect(records()[id]).not.toHaveProperty("retiring");
+    expect(connectColabClient(id, moved).changed).toBe(false);
+    disconnectColabClient(id, moved);
+    expect(readFileSync(next, "utf8")).toBe(original);
+  });
+}
+
+test("disconnect finishes an interrupted client move without losing user settings", () => {
+  write("claude", "{}");
+  connectColabClient("claude", options);
+  const dir = join(home, "new");
+  mkdirSync(dir);
+  const moved = { ...options, env: { CLAUDE_CONFIG_DIR: dir } };
+  const next = join(dir, ".claude.json");
+  const save = atomic.atomicWriteFile;
+  const failure = spyOn(atomic, "atomicWriteFile").mockImplementation((path, content, io, hooks) => {
+    if (path === fileOf("claude")) throw new Error("storage busy");
+    return save(path, content, io, hooks);
+  });
+  try { refusal(() => connectColabClient("claude", moved)); }
+  finally { failure.mockRestore(); }
+  const updated = JSON.stringify({ ...parse("claude"), user: "changed" });
+  write("claude", updated);
+  expect(disconnectColabClient("claude", moved).changed).toBe(true);
+  expect(JSON.parse(read("claude"))).toEqual({ user: "changed" });
+  expect(existsSync(next)).toBe(false);
+  expect(records()).toEqual({});
 });
 
 test("moving into a shared file with different restrictions leaves both entries alone", () => {

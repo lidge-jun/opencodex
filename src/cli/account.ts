@@ -29,7 +29,7 @@ import {
   cmdRemove,
   cmdRoutes,
 } from "./account-extended";
-import { accountClassificationConfig, apiError, apiJson, cachedStatusQuota, classifyAccount, fetchRows, proxyUnreachable, resolveBaseUrl, type AccountDeps, type AccountRow, type AccountType, type ApiResult }
+import { accountClassificationConfig, apiError, apiJson, cachedStatusQuota, classifyAccount, fetchRows, pinAccountProxy, proxyUnreachable, resolveBaseUrl, type AccountDeps, type AccountRow, type AccountType, type ApiResult }
   from "./account-api";
 
 export { classifyAccount } from "./account-api";
@@ -307,6 +307,7 @@ async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
     return 1;
   }
   const config = classification.config;
+  if (!name || isLoginOnlyProviderId(name)) deps = await pinAccountProxy(deps);
   const baseUrl = await resolveBaseUrl(deps);
   if (!baseUrl) return wantsJson ? accountJsonFailure(null) : proxyUnreachable();
 
@@ -407,6 +408,7 @@ async function cmdCurrent(rest: string[], deps: AccountDeps): Promise<number> {
   const config = classification.config;
   const c = classifyAccount(config, name);
   if ("error" in c) return reportAccountSelectorError("invalid", `${c.error}. Known candidates: ${candidateNames(config)}`, wantsJson);
+  if (isLoginOnlyProviderId(name)) deps = await pinAccountProxy(deps);
   const baseUrl = await resolveBaseUrl(deps);
   if (!baseUrl) return proxyUnreachable();
   const r = await fetchRows(deps, baseUrl, name, c.type);

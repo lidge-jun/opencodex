@@ -8,7 +8,7 @@
 import { ColabRequestError, describeColabError } from "../../colab/errors";
 import { colabPolicyRevision } from "../../colab/file-policy";
 import { FILE_PART_MAX_BYTES, remotePath } from "../../colab/files";
-import { ColabApiError, colabRegistrations, currentColabAccount } from "../../colab/google-api";
+import { ColabApiError, currentColabAccount } from "../../colab/google-api";
 import { agentEnableUrl } from "../../colab/mcp-results";
 import type { Job, JobView } from "../../colab/jobs";
 import { DEFAULT_IDLE_MINUTES, MAX_IDLE_MINUTES, type HardwareWish } from "../../colab/runtimes";
@@ -17,14 +17,14 @@ import {
   ColabSettingsError, importColabClient, parseColabSettingsChange, readColabClient, readColabState, removeColabClient,
   summarizeColabClient, updateColabSettings,
 } from "../../colab/state";
-import { collectColabStatus } from "../../colab/status";
+import { collectAgentColabStatus, collectColabStatus } from "../../colab/status";
 import { emailMaskingEnabled } from "../../lib/privacy";
 import { getLoginStatus } from "../../oauth/index";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../../providers/login-only";
 import { jsonResponse } from "../auth-cors";
 import { DecompressedBodyTooLargeError, readBoundedRequestBodyBytes } from "../request-decompress";
 import { isJsonObject, readManagementJsonBodyOr } from "./body";
-import { hasHumanDashboardSession } from "./consent-session";
+import { hasColabOperator, hasHumanDashboardSession } from "./consent-session";
 import type { ManagementContext } from "./context";
 
 /** The browser step started with the stored client, so replacing it now would waste that sign-in. */
@@ -312,33 +312,31 @@ export async function handleColabRoutes(ctx: ManagementContext): Promise<Respons
       response.headers.set("Cache-Control", "no-store");
       return response;
     });
-    const operator = hasHumanDashboardSession(ctx) || ctx.principal === "local-colab-operator";
-    if (!operator && !canReadJob()) return jsonResponse({ agentAccess: false });
-    const before = operator ? null : colabRegistrations();
-    const status = await collectColabStatus({ maskEmails: emailMaskingEnabled(config), signal: req.signal });
-    // After a new sign-in this is where runtimes left over from the time before are noticed.
-    colabService().runtimes.lookIfAny();
-    if (!before) return jsonResponse(status);
-    if (status.agentAccess !== true || !canReadJob()) return jsonResponse({ agentAccess: false });
-    const now = colabRegistrations();
-    if (now.account !== before.account || now.loginId !== before.loginId
-      || (now.account && now.saved.get(now.account) !== before.saved.get(now.account))) {
-      return answered(async () => { throw new ColabApiError("account_changed"); });
-    }
-    // Keep the requesting MCP client's job correlation without projecting account labels or failures.
-    const active = now.account !== null && status.signIn.state === "signed_in";
-    return jsonResponse({
-      agentAccess: true,
-      client: { source: status.client.source, projectNumber: null },
-      signIn: { state: status.signIn.state, email: null },
-      limits: status.limits,
-      plan: active ? status.plan : null,
-      runtimeSpecs: active ? status.runtimeSpecs : null,
-      runtimes: active ? status.runtimes : [],
-      jobs: active ? status.jobs.map(({ jobId, kind, status, elapsedMs, phase, runtime, client, session }) =>
-        ({ jobId, kind, status, elapsedMs, phase, runtime, client, session })) : [],
-      otherRuntimes: active ? status.otherRuntimes : null,
-      problem: status.problem ? { code: status.problem.code, message: status.problem.message, enableUrl: agentEnableUrl(status.problem.enableUrl) } : null,
+    return answered(async () => {
+      const options = { maskEmails: emailMaskingEnabled(config), signal: req.signal };
+      const notify = () => colabService().runtimes.lookIfAny();
+      if (hasColabOperator(ctx)) {
+        const status = await collectColabStatus(options);
+        notify();
+        return jsonResponse(status);
+      }
+      const status = await collectAgentColabStatus(options, notify);
+      if (status.agentAccess !== true) return jsonResponse({ agentAccess: false });
+      // Keep MCP's job correlation without projecting operator account labels.
+      const active = status.signIn.state === "signed_in";
+      return jsonResponse({
+        agentAccess: true,
+        client: { source: status.client.source, projectNumber: null },
+        signIn: { state: status.signIn.state, email: null },
+        limits: status.limits,
+        plan: active ? status.plan : null,
+        runtimeSpecs: active ? status.runtimeSpecs : null,
+        runtimes: active ? status.runtimes : [],
+        jobs: active ? status.jobs.map(({ jobId, kind, status, elapsedMs, phase, runtime, client, session }) =>
+          ({ jobId, kind, status, elapsedMs, phase, runtime, client, session })) : [],
+        otherRuntimes: active ? status.otherRuntimes : null,
+        problem: status.problem ? { code: status.problem.code, message: status.problem.message, enableUrl: agentEnableUrl(status.problem.enableUrl) } : null,
+      });
     });
   }
 
@@ -356,7 +354,7 @@ export async function handleColabRoutes(ctx: ManagementContext): Promise<Respons
 
   const [, agent, runtimeId, files] = /^\/api\/colab\/(agent\/)?runtimes\/([a-z0-9-]{1,63})(\/files)?$/.exec(url.pathname) ?? [];
   if (runtimeId && !files && req.method === "DELETE") {
-    if (!agent && !hasHumanDashboardSession(ctx) && ctx.principal !== "local-colab-operator") return operatorRequired();
+    if (!agent && !hasColabOperator(ctx)) return operatorRequired();
     return answered(async () => {
       await colabService().runtimes.stop(runtimeId, agent ? "active" : "saved");
       return jsonResponse({ ok: true, stopped: true });
@@ -369,6 +367,9 @@ export async function handleColabRoutes(ctx: ManagementContext): Promise<Respons
   const jobId = /^\/api\/colab\/jobs\/([0-9a-f-]{1,64})$/.exec(url.pathname)?.[1];
   if (jobId && req.method === "POST") return answered(() => followJob(req, jobId));
 
+  if (url.pathname === "/api/colab/client" && (req.method === "PUT" || req.method === "DELETE") && !hasColabOperator(ctx)) {
+    return operatorRequired();
+  }
   if (url.pathname === "/api/colab/client" && req.method === "PUT") {
     const body = await readManagementJsonBodyOr(req, null);
     if (!isJsonObject(body) || typeof body.clientFile !== "string") {

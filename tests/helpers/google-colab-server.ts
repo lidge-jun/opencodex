@@ -318,7 +318,7 @@ export class ColabHarness {
     // Tests drive operator controls through a dashboard session. Raw tool requests
     // and the agent stop route keep the management-token boundary.
     const operator = path === "/api/colab" || path === "/api/colab/settings" || (method === "DELETE" && path.startsWith("/api/colab/runtimes/"))
-      || path === "/api/oauth/accounts/active" || path.startsWith("/api/oauth/logout?provider=")
+      || (method === "GET" && path === "/api/oauth/accounts?provider=google-colab") || path === "/api/oauth/accounts/active" || path.startsWith("/api/oauth/logout?provider=")
       || (method === "DELETE" && path.startsWith("/api/oauth/accounts?provider=") && path.includes("&id="));
     const response = await this.raw(method, path, { json, principal: operator ? "gui-session" : "admin-token" });
     return { status: response.status, body: await response.json() as T };

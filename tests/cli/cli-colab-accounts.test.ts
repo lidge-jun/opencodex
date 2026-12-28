@@ -10,7 +10,7 @@ import { handleLogoutCommand } from "../../src/cli/logout-command";
 import { importColabClient, removeColabClient } from "../../src/colab/state";
 import { colabLedgerPath } from "../../src/lib/colab-ledger-path";
 import { OAUTH_PROVIDERS, removeOAuthAccount } from "../../src/oauth";
-import { getAccountSet, listAccounts, saveAccountCredential, setAccountAlias, setAccountPlan, setActiveAccount } from "../../src/oauth/store";
+import { getAccountSet, listAccounts, saveAccountCredential, setAccountAlias, setActiveAccount } from "../../src/oauth/store";
 import { managementPrincipal, requireManagementAuth, type ManagementAuthState } from "../../src/server/management-auth";
 import { handleManagementAPI } from "../../src/server/management-api";
 import { clientFile, ColabFixture, MARKER } from "../helpers/google-colab-fixture";
@@ -75,7 +75,7 @@ function proxy() {
     requests.push(`${request.method} ${new URL(url).pathname}`);
     // This stand-in supplies the user controls. The tests below also exercise
     // the real management gate with and without the body-bound CLI proof.
-    const operator = new URL(url).pathname === "/api/oauth/accounts/active" || url.includes("&id=") || url.includes("/logout?provider=");
+    const operator = new URL(url).pathname === "/api/oauth/accounts/active" || new URL(url).pathname === "/api/oauth/accounts" || url.includes("/logout?provider=");
     return await handleManagementAPI(request, new URL(url), { port: 10100, defaultProvider: "openai", providers: {} }, {}, operator ? "gui-session" : "admin-token");
   }) as unknown as typeof fetch;
   return { requests, deps: { baseUrl: "http://127.0.0.1:1", fetchImpl, agentDriven: () => false } };
@@ -168,7 +168,7 @@ describe("ocx colab accounts", () => {
   });
 
   test("numbers the saved accounts, masks them and marks the one in use", async () => {
-    await setAccountPlan(ID, ids[0]!, "pro_plus");
+    await saveAccountCredential(ID, ids[0]!, { ...listAccounts(ID)[0]!.credential, plan: "pro_plus" });
     const { code, out } = await colab(["accounts"]);
     expect(code).toBe(0);
     const [one, two, ...rest] = out.split("\n");
@@ -340,16 +340,26 @@ describe("the account commands", () => {
         const req = new ManagementRequest(url, { ...init, headers });
         expect(requireManagementAuth(req, auth, config, local)).toBeNull();
         const principal = managementPrincipal(req, auth, config, local)!;
-        if (req.method === "DELETE") roles.push(principal);
+        roles.push(principal);
         return await handleManagementAPI(req, new URL(url), config, {}, principal);
       }) as unknown as typeof fetch,
     };
     const result = await capture(() => cmdAccount(["remove", ID, "lab", "--yes", "--json"], deps));
     expect(result.code).toBe(0);
     expect(discoveries).toBe(1);
-    expect(roles).toEqual(["local-colab-operator"]);
+    expect(roles).toEqual(Array(3).fill("local-colab-operator"));
     expect(urls).toEqual(Array(3).fill(`http://[::1]:${local.port}`));
     expect(listAccounts(ID).map(row => row.id)).toEqual([ids[0]!]);
+  });
+
+  test("the list and current account use one-use operator reads", async () => {
+    const { deps, roles } = switchingProxy();
+    expect((await account(["list", ID, "--quota"], deps)).code).toBe(0);
+    expect((await account(["current", ID], deps)).code).toBe(0);
+    expect(roles.slice(-2)).toEqual(["local-colab-operator", "local-colab-operator"]);
+    const agent = await account(["current", ID, "--json"], { ...deps, agentDriven: () => true });
+    expect(agent.code).not.toBe(0);
+    for (const id of ids) expect(agent.out + agent.err).not.toContain(id);
   });
 
   test("the guarded reservation prevents a competing switch until removal commits", async () => {

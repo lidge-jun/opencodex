@@ -9,6 +9,8 @@ import { parseWeeklyWindowConflicts, type WeeklyWindowConflict } from "../codex/
 import { discoverRuntimeCapabilities } from "../server/runtime-discovery";
 import { findLiveProxy, probeHostname } from "../server/proxy-liveness";
 import { runningProxyUpdateHeaders } from "../oauth/login-cli";
+import { isLoginOnlyProviderId } from "../providers/login-only";
+import { isAgentDriven } from "./agent-driven";
 import { isPublicOAuthProvider } from "../oauth/index";
 import { getProviderRegistryEntry, providerCodexAccountMode } from "../providers/registry";
 import type { OcxConfig } from "../types";
@@ -170,7 +172,7 @@ export async function apiJson(
   const fetchImpl = deps.fetchImpl ?? fetch;
   try {
     const headers = runningProxyUpdateHeaders();
-    if (options.colabOperator && method === "DELETE") headers.set("x-opencodex-colab-operator", options.colabOperator);
+    if (options.colabOperator && (method === "DELETE" || method === "GET")) headers.set("x-opencodex-colab-operator", options.colabOperator);
     if (options.poolCircuits && method === "GET") {
       headers.set("X-OpenCodex-Pool-Circuits", "1");
     }
@@ -592,7 +594,16 @@ async function fetchOAuthRows(
   const query = quota
     ? `?provider=${encodeURIComponent(name)}&quota=1${quota.refresh ? "&refresh=1" : ""}`
     : `?provider=${encodeURIComponent(name)}`;
-  const res = await apiJson(deps, baseUrl, "GET", `/api/oauth/accounts${query}`, undefined, { poolCircuits: deps.includePoolCircuits });
+  const path = `/api/oauth/accounts${query}`;
+  const colab = isLoginOnlyProviderId(name);
+  if (colab && (deps.agentDriven ?? isAgentDriven)()) {
+    return { rows: [], activeId: null, status: 403, errorJson: { error: "Only the user can list saved Colab accounts (agent_consent_required)." } };
+  }
+  const operator = colab ? await (await import("./colab-shared")).operatorRequest(deps, "GET", path) : undefined;
+  const res = await apiJson(deps, baseUrl, "GET", path, undefined, {
+    poolCircuits: deps.includePoolCircuits,
+    ...(operator ? { redirect: "error", colabOperator: new Headers(operator.headers).get("x-opencodex-colab-operator") ?? undefined } : {}),
+  });
   if (res.status === 0) {
     return { rows: [], activeId: null, status: 0, networkDown: true, transportError: res.transportError };
   }

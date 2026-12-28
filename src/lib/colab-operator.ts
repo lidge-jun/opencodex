@@ -1,5 +1,5 @@
 /** Supplement an authenticated local CLI request. This never replaces management
- * authentication. A grant covers one status read, resume, runtime stop, logout or removal. */
+ * authentication. Each grant covers a single method and target. */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createLocalAttestationChallenge, isLocalAttestationSecret } from "./local-management-attestation";
 import { LOCAL_MANAGEMENT_CAPABILITY_TTL_MS } from "./local-management-capability";
@@ -9,6 +9,9 @@ type Target = { attestationSecret: string; pid: number; port: number };
 
 function permitted(method: string, path: string): boolean {
   return (method === "GET" && path === "/api/colab")
+    || (method === "GET" && /^\/api\/oauth\/accounts\?provider=google-colab(?:&quota=1(?:&refresh=1)?)?$/.test(path))
+    || (method === "GET" && path === "/api/oauth/status?provider=google-colab")
+    || ((method === "PUT" || method === "DELETE") && path === "/api/colab/client")
     || (method === "POST" && path === "/api/oauth/logout?provider=google-colab")
     || (method === "DELETE" && /^\/api\/oauth\/accounts\?provider=google-colab&id=[a-zA-Z0-9._%-]{1,256}$/.test(path))
     || (method === "PUT" && path === "/api/colab/settings")

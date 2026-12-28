@@ -41,7 +41,7 @@ let proxy: {
   providers: Record<string, unknown>;
   jobs: Record<string, unknown>[];
   problem: Record<string, unknown> | null;
-  clients: { id: string; label: string; detected: boolean; state: string }[];
+  clients: { id: string; label: string; detected: boolean; shared?: boolean; state: string }[];
   /** Holds back every answer that needs Google. */
   google: Promise<void> | undefined;
 };
@@ -446,6 +446,19 @@ test("a provider that a user named google-colab keeps its own page", async () =>
   await shows("https://notebook.example.test/v1");
   expect(host.querySelector(".colab-card")).toBeNull();
   expect(sent.some(request => request.path === "/api/colab")).toBe(false);
+});
+
+test("disconnecting one client shows that its shared Colab entry remains", async () => {
+  proxy.accounts = [{ ...FIRST }];
+  proxy.clients = [
+    { id: "workbuddy", label: "WorkBuddy", detected: true, state: "connected", shared: true },
+    { id: "workbuddy-ai", label: "WorkBuddy AI", detected: true, state: "connected", shared: true },
+  ];
+  await openSavedCard();
+  await click("Disconnect — WorkBuddy");
+  await shows("A shared file still connects WorkBuddy to Colab");
+  expect(page()).not.toContain("WorkBuddy is disconnected.");
+  expect(proxy.clients[1]!.state).toBe("connected");
 });
 
 test("the switch for agents, the clients and the limits save what the user chose", async () => {
