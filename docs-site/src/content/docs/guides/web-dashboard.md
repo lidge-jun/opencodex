@@ -106,7 +106,8 @@ you trust, list the exact origins:
   the origin again within the 30 days lets them back in. To revoke them for good, use **Forget this
   device** in each browser before you remove the origin. Or stop OpenCodex, delete
   `dashboard-sessions.json` in the OpenCodex home, and start it again; that signs out every
-  remembered device.
+  remembered device. Use the second way if you suspect that a session was copied: Forget removes
+  only the browser's current record, not one from before you signed in again.
 - The Origin checks, the 30-day expiry, Forget and the consent restrictions above are unchanged. A
   remembered device still cannot spend resets.
 
