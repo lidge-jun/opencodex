@@ -113,11 +113,11 @@ describe("U-06 transactional snapshot hook", () => {
     // The live package failed its check, so its version alone is no reason to skip the install. The folder that keeps
     // every start refused goes after it.
     const step = (text: string) => guidance.lines.findIndex(line => line.includes(text));
-    expect(step("also if it is already installed")).toBeGreaterThan(step("Put one complete set of files in place"));
-    expect(step("move the folder out of 'backups'")).toBeGreaterThan(step("also if it is already installed"));
+    expect(step("Install the newer version again")).toBeGreaterThan(step("Look into that folder"));
+    expect(step("move the folder out of 'backups'")).toBeGreaterThan(step("Install the newer version again"));
     // A running proxy may be the very reason for this failure.
-    expect(guidance.lines.join(" ")).toContain("no proxy of this OpenCodex home is running");
-    for (const record of ['"present": false', '"createdByRestore"']) expect(guidance.lines.join(" ")).toContain(record);
+    expect(guidance.lines.join(" ")).toContain("end every OpenCodex proxy of your account that is left by force");
+    expect(guidance.lines.join(" ")).toContain("neither update-snapshot-receipt.json nor a 'live' folder");
   });
 
   test("snapshot failure leaves the live package untouched", () => {
@@ -179,14 +179,21 @@ describe("U-06 transactional snapshot hook", () => {
     // The task script puts a package backup in place without reading the fence.
     expect(lines.filter(line => line.includes("scheduled task")).length).toBe(platform === "win32" ? 2 : 0);
     const first = lines.find(line => line.startsWith("  1. "))!;
-    expect(first).toMatch(platform === "win32" ? /disable and end it first.*Then stop every background service/ : /^  1\. Stop every background service/);
+    expect(first).toStartWith("  1. Let running work finish. ");
+    if (platform === "win32") expect(first.indexOf("disable and end it now")).toBeLessThan(first.indexOf("End the desktop app"));
+    // The app would start its proxy again, and quitting it is an ocx stop.
+    expect(first).toContain("End the desktop app by force, because quitting it runs 'ocx stop'. Stop every background service");
     expect(first).toContain("Keep all of them stopped and do not sign out or restart the computer until the last step");
     // It cleans up Link files that belong to one of the two sets.
     expect(first).toContain("Do not use 'ocx stop'");
-    // Another home may run its own proxy, which has nothing to do with this restore.
-    expect(first).toContain("no proxy of this OpenCodex home is running");
-    // A set can include files of the Codex home, which the copy of the OpenCodex home does not hold.
-    expect(lines.find(line => line.startsWith("  2. "))).toContain("lists outside of it");
+    // Without the receipt nothing was changed. With it only the restore itself can finish the files, so nobody is
+    // told to copy any.
+    const look = lines.findIndex(line => line.startsWith("  3. Look into that folder. Do not copy or move any of its files"));
+    expect(lines[look + 1]).toContain("If it holds neither update-snapshot-receipt.json nor a 'live' folder");
+    expect(lines[look + 1]).toContain("go on with step 4");
+    expect(lines[look + 2]).toMatch(/In every other case.*stop here.*ask for help/);
+    expect(lines[look + 3]).toStartWith("  4. Install the newer version again");
+    expect(lines.join(" ")).not.toMatch(/copy back|move aside|previous version again/);
     // A previous version from before this check starts whatever the fence says, so nobody is promised otherwise.
     expect(lines.join(" ")).toContain("Until then the new version refuses to start");
     expect(lines.at(-2)).toContain("update-failed/#if-an-update-could-not-put-your-settings-back");

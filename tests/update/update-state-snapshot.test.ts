@@ -217,7 +217,7 @@ describe("U-06 Node state snapshots", () => {
         expect(refusal, args.join(" ")).toContain("Nothing was started");
         expect(refusal).toContain(path);
         // The files may be mixed, so keeping them as they are is never offered.
-        expect(refusal).toContain("Put one complete set of files in place");
+        expect(refusal).toContain("Do not copy or move any of its files into place by hand");
         expect(refusal).not.toContain("as they are now");
       }
       for (const args of NO_START) expect(interruptedRestoreRefusal(args, home), args.join(" ")).toBeNull();

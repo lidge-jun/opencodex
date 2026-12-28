@@ -166,7 +166,7 @@ export function interruptedRestoreRefusal(args, home) {
   const { dir, state } = found.find(entry => entry.state === "interrupted") ?? found[0] ?? {};
   if (!dir) return null;
   return stateRestoreRecoverySteps(dir, state === "unknown"
-    ? "opencodex: the record of an earlier update cannot be read, so an unfinished state restore cannot be ruled out. Nothing was started or updated. First make the files in the folder below readable and start again. If that does not help, settle your files by hand. Those from before the update may be in that folder."
+    ? "opencodex: the record of an earlier update cannot be read, so an unfinished state restore cannot be ruled out. Nothing was started or updated. First make the files in the folder below readable and start again. If that does not help, follow these steps."
     : "opencodex: a failed update was putting your previous settings back and did not finish, so your files may be partly from before the update and partly from after it. Nothing was started or updated.").join("\n");
 }
 
