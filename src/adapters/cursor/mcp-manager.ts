@@ -1,6 +1,4 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { ResolvedMcpServer } from "./mcp-config";
 
@@ -150,9 +148,10 @@ export class CursorMcpManager {
   private async connectOne(server: ResolvedMcpServer): Promise<{ connection: ConnectedServer; tools: Array<[string, { serverName: string; toolName: string; handle: McpToolHandle }]>; bytes: number } | null> {
     let client: Client | undefined;
     try {
+      const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
       const transport = this.options.transportFactory
         ? this.options.transportFactory(server)
-        : this.createTransport(server);
+        : await this.createTransport(server);
       client = new Client({ name: "opencodex", version: "1.0.0" });
       await this.withTimeout(client.connect(transport), this.connectTimeoutMs, `connect ${server.serverName}`);
       const indexed = await this.indexTools(server, client);
@@ -165,8 +164,9 @@ export class CursorMcpManager {
     }
   }
 
-  private createTransport(server: ResolvedMcpServer): Transport {
+  private async createTransport(server: ResolvedMcpServer): Promise<Transport> {
     if (server.command) {
+      const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
       return new StdioClientTransport({
         command: server.command,
         args: server.args ?? [],
@@ -175,6 +175,7 @@ export class CursorMcpManager {
       });
     }
     if (server.url) {
+      const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
       return new StreamableHTTPClientTransport(new URL(server.url), {
         requestInit: server.headers ? { headers: server.headers } : undefined,
       });

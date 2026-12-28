@@ -30,7 +30,7 @@ const CHATGPT_SUCCESS_BODY_MAX_BYTES = 64 * 1024;
 async function chatGptTokenRequest(
   body: URLSearchParams | Record<string, string>,
   label: "ChatGPT refresh" | "ChatGPT token exchange",
-  options: { signal?: AbortSignal; timeoutMs?: number },
+  options: { signal?: AbortSignal; timeoutMs?: number; refreshFallback?: string },
 ): Promise<OAuthCredentials> {
   const controller = new AbortController();
   const onAbort = () => controller.abort(new ChatGptTokenRequestError("abort"));
@@ -62,7 +62,7 @@ async function chatGptTokenRequest(
       throw endpointError;
     }
     if (result.oversized) throw new ChatGptTokenRequestError("transport");
-    return credsFromToken(JSON.parse(text) as Record<string, unknown>);
+    return credsFromToken(JSON.parse(text) as Record<string, unknown>, options.refreshFallback);
   } catch (error) {
     if (controller.signal.aborted) throw controller.signal.reason;
     if (endpointError && error === endpointError) throw endpointError;
@@ -276,5 +276,5 @@ export async function refreshChatGPTToken(
     client_id: CLIENT_ID,
     grant_type: "refresh_token",
     refresh_token: refreshToken,
-  }, "ChatGPT refresh", options);
+  }, "ChatGPT refresh", { ...options, refreshFallback: refreshToken });
 }

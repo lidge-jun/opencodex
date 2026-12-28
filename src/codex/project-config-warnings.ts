@@ -178,7 +178,8 @@ export function parseTomlDocument(content: string): TomlDocument {
   let current = root;
   let multiline: TomlMultilineDelimiter | null = null;
 
-  for (const line of content.split("\n")) {
+  // "." never matches "\r", so a trailing comment on a CRLF line would hide its table or key.
+  for (const line of content.split(/\r?\n/)) {
     const wasMultiline = multiline !== null;
     const multilineState = multilineStateAfterLine(line, multiline);
     multiline = multilineState.active;

@@ -55,6 +55,10 @@ settings, not a remote browser's computer. Start a new Claude process to use the
 the operation does not stop or restart existing sessions. It does not configure routing or
 authentication, so the direct caller must already be connected to OpenCodex.
 
+In a terminal, `ocx claude config set --tier-model <tier>=<model> --yes` saves a default and
+`ocx claude config tier-defaults` shows the same preview. Add `--yes` to apply it
+([reference](/reference/cli/agents/#set-the-claude-code-tier-defaults)).
+
 Selected routing aliases are paired with `ANTHROPIC_DEFAULT_*_MODEL_NAME` labels, using the
 same readable names as the model picker. Preview includes both IDs and label changes; the
 alias remains the submitted model ID. An existing label is managed only if it exactly matches
@@ -102,9 +106,14 @@ Unrecognized names and invalid values are omitted; missing observations are not 
 Tests check the forwarded-header contract used by Claude Code statusLine consumers, including
 fractional utilization and reset times. Account selection and retry behavior are unchanged.
 
+When every usable Claude account has spent its quota and OpenCodex knows the reset times and which limit reopens first, the 429 answer
+also names the limit and the earliest reset. Claude Code then reports a usage limit instead of a
+temporary server limit, and its **Continue automatically at usage limit** setting works through the
+proxy. If a reset time or that limit is unknown, the answer omits both.
+
 Usage reads support Ultra (formerly Max 20x). Pro, Max 5x and Team keep their measured weekly
-meter whichever limit is currently binding. When Anthropic marks the session limit inactive, no
-five-hour meter is shown and that session does not affect routing or exhaustion; the legacy
+meter whichever limit is currently binding. When Anthropic marks the session limit inactive, the
+five-hour bar is tagged "Not in effect now" and does not affect routing or exhaustion; the legacy
 five-hour reading cannot restore it, although cooldown recovery still uses the session's real
 percent when that legacy reading is present. An Ultra null five-hour limit leaves that meter absent unless Anthropic marks a finite
 session meter active. Current `limits` counters take precedence over legacy duplicates; the
@@ -133,8 +142,7 @@ an account to keep it out of failover. For **new**
 sessions,
 `anthropicAccountPool.strategy` selects among eligible accounts: `quota` (default) keeps the active account until its usage in the window set by `quotaWindow`
 (`five-hour` by default, or `weekly` / `max-utilization`) reaches `autoSwitchThreshold`
-(default 80), then moves to the least-used account, preferring accounts still under their own threshold; `round-robin` spreads evenly
-(`stickyLimit`, default `1`); `fill-first` drains the active account until cooldown,
+(default 80), then moves to the least-used account, preferring accounts still under their own threshold; `round-robin` spreads unbound new sessions evenly across candidates still under their effective `autoSwitchThreshold` in `quotaWindow` (unknown usage and effective `0` count as headroom; candidate filtering prefers accounts passing both the `weekly` 5-hour and model-exhaustion checks, falls back to window-available accounts if the model filter leaves none, and widens to all eligible accounts only if the window filter also leaves none, then applies the threshold headroom preference to that set; `stickyLimit`, default `1`); `fill-first` drains the active account until cooldown,
 reauthentication, or threshold, then advances. It is **off by default** and experimental.
 
 Each account row also has a **Selection order** (First, Earlier, Normal, Later, Last). While the pool
@@ -188,10 +196,20 @@ Operational contract when enabled:
 - If every eligible account is cooling, the proxy returns **429** (not 401) with `Retry-After`
   when known.
 - Recovery, including 429 failover, uses `quotaWindow` to rank eligible replacements without
-  changing the existing cooldown or failover limits; `round-robin` ignores `quotaWindow`.
-- `autoSwitchThreshold: 0` turns off **proactive** usage-based switching only. New-session
-  selection and 429 recovery still consult `quotaWindow`, so the window is inert only under
-  `round-robin`. `fill-first` evaluates its drain threshold in the selected window.
+  changing the existing cooldown or failover limits; `round-robin` keeps plain ring order for
+  failover alternates, while unbound new-session placements evaluate each candidate's effective
+  `autoSwitchThreshold` in `quotaWindow` (preferring candidates that pass both the `weekly` 5-hour
+  and model-exhaustion filters, falling back to window-available candidates if the model filter
+  leaves none, and widening to all eligible accounts only if the window filter also leaves none,
+  then skipping accounts at or over their effective threshold within that set while any has
+  headroom — unknown usage and effective `0` count as headroom — and falling back to that set when
+  none does).
+- `autoSwitchThreshold: 0` turns off **proactive** usage-based switching and `round-robin`
+  placement headroom filtering for accounts whose effective threshold is `0`. A positive
+  per-account override still applies. Under `quota`, replacement selection and 429 recovery still
+  consult `quotaWindow`; in the `weekly` window, an effective `0` also skips the 5-hour exhaustion
+  exclusion, while model-exhaustion filtering still applies. `fill-first` evaluates its drain
+  threshold in the selected window.
 
 See [Configuration](/reference/configuration/providers/#anthropicaccountpool-experimental).
 
@@ -416,6 +434,12 @@ working. OpenCodex only writes these variables into the `env` block of `~/.claud
 }
 ```
 
+The example uses public port `10100` and the default CONNECT port `10200`.
+OpenCodex adds 100 to the public port. For public ports `65436` through `65535`,
+set `claudeCode.intercept.port` to an available TCP port on this machine to use
+first-party mode. Otherwise the intercept and picker stay off and `ocx doctor`
+skips the connection check. The main proxy keeps running.
+
 `NO_PROXY` keeps loopback traffic, such as a local HTTP MCP server on `127.0.0.1`, `localhost`,
 a `*.localhost` name, `::1` or `0.0.0.0`, off the proxy, which only tunnels HTTPS to remote
 hosts. A server on another `127.x` address needs that address added to `NO_PROXY` yourself.
@@ -576,7 +600,7 @@ When you turn the dashboard switch on, OpenCodex first lists the keys it would a
 
 The switch only ever writes the default Claude home (`CLAUDE_CONFIG_DIR`, else `~/.claude`). If you keep other Claude homes, list them under `claudeCode.extraConfigDirs` (for example `ocx config set claudeCode.extraConfigDirs '["~/.claude-work"]' --json`) and the Claude Code page and **Connect → Client connections** show where each one routes. OpenCodex only reads those homes and never searches the disk for others.
 
-**Client connections** on the Connect overview shows, for Codex, Claude Code (per home) and Claude Desktop, where the client is wanted to go, where its files point now, who owns them, why the two differ, and which keys switching it back would change.
+**Client connections** on the Connect overview shows, for Codex, Claude Code (per home) and Claude Desktop, where the client is wanted to go, where its files point now, who owns them, why the two differ, and which keys switching it back would change. `ocx connections` prints the same view in a terminal, except on a [Remote Link Child](/guides/remote-link/), where it is refused.
 
 #### Model picker in the CLI
 
@@ -1327,6 +1351,16 @@ on the schema to reject a malformed argument.
 413 `request_too_large`, 429 `rate_limit_error`, 504 `timeout_error`, 529 `overloaded_error`,
 other 5xx `api_error`. `Retry-After` is sent as whole seconds (an HTTP date becomes the remaining seconds, carrying a month-end `23:59:60` leap second into the following UTC day), capped at eight days.
 
+### Turns that only produce hidden reasoning
+
+Some Responses models return hidden reasoning as an empty signed `thinking` block. OpenCodex delivers
+these blocks and sends them back on the next request so the model keeps its reasoning. If a provider
+streams more than 256 of them in a row, counting `redacted_thinking` blocks too, with no visible text
+or tool call, OpenCodex stops the turn with the
+error code `empty_reasoning_loop_detected`. Claude Code would otherwise show no progress while its
+history kept growing. The error is marked as not retryable. Send a new message to continue, or choose
+another model with `/model` if it happens again.
+
 ## Prompt caching and token usage
 
 **Anthropic-routed requests:** the adapter manages cache breakpoints for tools, system content,
@@ -1431,8 +1465,10 @@ in your shell. `ocx claude` deliberately does NOT set `ANTHROPIC_API_KEY`; if yo
 unset it. `ocx claude` injects `ANTHROPIC_BASE_URL`, discovery, auto-context, and configured model slots — but never `ANTHROPIC_API_KEY`.
 
 **Models not showing in /model picker** — Verify `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` is
-set (automatic with `ocx claude`). Run `ocx claude` to refresh the gateway model cache at
-`~/.claude/cache/gateway-models.json`. Check `claudeCode.enabled` is not `false`.
+set (automatic with `ocx claude`). If you intend to use the gateway, first turn on Messages on the API page
+(`apiSurfaces.messages.enabled`) and make sure Claude routing is enabled (`claudeCode.enabled` is not `false`).
+For model listing, an explicit Messages setting takes precedence. If unset, the legacy fallback enables listing unless `claudeCode.enabled` is `false`. `claudeCode.enabled` independently controls routing.
+Then run `ocx claude` to refresh the gateway model cache at `~/.claude/cache/gateway-models.json`.
 
 **Stale environment after port change** — If the proxy port changed, old shells may have a stale
 `ANTHROPIC_BASE_URL`. Open a new terminal, or re-run `ocx claude`.

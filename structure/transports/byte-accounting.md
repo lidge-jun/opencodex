@@ -88,18 +88,14 @@ Wire and decoded sizes are captured before release, so request-body facts,
 translator-budget observations, inbound reservations, limits, and error envelopes are unchanged.
 `tests/usage/request-decompress.test.ts` covers wire-copy release, exact accounting across codecs and Unicode/numeric normalization, UTF-8 counting without encoded copies, release after malformed or optional empty input, and serialized-length parity with `JSON.stringify` including nesting it cannot walk.
 
-An encoded request body's decoded size is bounded by its ratio as well as by the inbound limit (#3023): `decodeRequestBody` passes zlib a `maxOutputLength` of max(8 MiB, 200 x its wire bytes), never above the inbound limit (`compressedBodyDecodeLimit`), so inflation stops there and memory and time are bounded by it. A 2,067-byte zstd frame inflates to 64 MiB, so before this bound one tiny request could allocate up to the whole inbound limit. A body past the ratio bound fails with `CompressionRatioExceededError`, a `DecompressedBodyTooLargeError` (413 on every route that maps one) whose message names the compression-bomb guard and does not advise raising `maxInboundBodyBytes`. A body that decodes to 8 MiB or less is never refused for its ratio. The bound applies to every encoded body, a local Codex's own zstd included. Decoding is synchronous, so one decode runs at a time, but decoded bodies stay alive while their requests run; so an encoded body on a JSON data route joins the shared inbound budget (`withRaisedInboundBodyAdmission` in `src/server/inbound-body-admission.ts`) at every inbound limit, not only a raised one. It reserves what it may decode to (`compressedBodyDecodeLimit` of its declared wire bytes, or the whole limit without a declaration) before a byte is read, the reader shrinks that to the measured size, and the reservation ends when the response settles; a body that does not fit waits in the budget's queue or is refused with 503 `server_busy`, unread. Identity bodies at the default limit stay ungated, as before. `tests/server/inbound-encoded-body-budget.test.ts` covers the reservation, the shrink, the release and a refusal while identity bodies pass. Three frame shapes are pinned to what the runtime's zstd does: a truncated frame decodes to its complete blocks only (no error; the data plane then answers 400 because the JSON does not parse), concatenated frames decode in full with the ratio bound counting their total, and a frame header asking for a window above 128 MiB (zstd's default `windowLogMax` of 27) is refused before any output (400), while one at 128 MiB is accepted; since decoding is synchronous, at most one such window buffer exists at a time. `tests/usage/request-decompress-ratio.test.ts` covers zstd and gzip bombs, the floor, an ordinary body above it, the unchanged absolute limit, the data-plane 413, and the three frame shapes. A client JSON body may hold at most 1,000,000 objects and arrays (`MAX_JSON_BODY_CONTAINERS` in `src/lib/json-container-count.ts`). `JsonContainerCounter` counts them on the decoded bytes before `JSON.parse`, skips strings, and works over any chunk split. The shared reader counts an uncompressed body while it arrives and cancels the upload at the limit. A refusal is `TooManyJsonContainersError`, a `DecompressedBodyTooLargeError`: 413 on every route that maps one, 400 on Chat Completions, a 413 error frame on a WebSocket. It is decided before a provider is chosen. Handlers with their own reader use the same counter: live calls, native Gemini, the Claude intercept listener, and WebSocket frames. A `Request` the proxy builds from an accepted body is marked with `markInternalRequestBody` and is not counted again, because translation can add objects.
+An encoded request body's decoded size is bounded by its ratio as well as by the inbound limit (#3023): `decodeRequestBody` passes zlib a `maxOutputLength` of max(8 MiB, 200 x its wire bytes), never above the inbound limit (`compressedBodyDecodeLimit`), so inflation stops there and memory and time are bounded by it. A 2,067-byte zstd frame inflates to 64 MiB, so before this bound one tiny request could allocate up to the whole inbound limit. A body past the ratio bound fails with `CompressionRatioExceededError`, a `DecompressedBodyTooLargeError` (413 on every route that maps one) whose message names the compression-bomb guard and does not advise raising `maxInboundBodyBytes`. A body that decodes to 8 MiB or less is never refused for its ratio. The bound applies to every encoded body, a local Codex's own zstd included. Decoding is synchronous, so one decode runs at a time, but decoded bodies stay alive while their requests run; so an encoded body on a JSON data route joins the shared inbound budget (`withRaisedInboundBodyAdmission` in `src/server/inbound-body-admission.ts`) at every inbound limit, not only a raised one. It reserves what a body of its declared wire bytes is expected to decode to (`compressedBodyReservation`: 4 x wire bytes, at least 8 MiB, never above the ratio bound; or the whole limit without a declaration) before a byte is read. `decodeRequestBody` stops at that reservation, and a larger body first grows it to the ratio bound, waiting ahead of queued uploads for at most 120 seconds, then decodes again. One grown body at a time may take the total past the capacity, so growing bodies never wait for each other and the total stays below the capacity plus one body; without room it is refused with 503 `server_busy` and `Retry-After: 5`. The reader then sets the reservation to the measured size, growing it the same way when normalized numbers make the parsed body longer, and it ends when the response settles; a body that does not fit waits in the budget's queue or is refused with 503 `server_busy`, unread. Identity bodies at the default limit stay ungated, as before. `tests/server/inbound-encoded-body-budget.test.ts` covers the reservation, the growth, the shrink, the release and a refusal while identity bodies pass. Three frame shapes are pinned to what the runtime's zstd does: a truncated frame decodes to its complete blocks only (no error; the data plane then answers 400 because the JSON does not parse), concatenated frames decode in full with the ratio bound counting their total, and a frame header asking for a window above 128 MiB (zstd's default `windowLogMax` of 27) is refused before any output (400), while one at 128 MiB is accepted; since decoding is synchronous, at most one such window buffer exists at a time. `tests/usage/request-decompress-ratio.test.ts` covers zstd and gzip bombs, the floor, an ordinary body above it, the unchanged absolute limit, the data-plane 413, and the three frame shapes. A client JSON body may hold at most 1,000,000 objects and arrays (`MAX_JSON_BODY_CONTAINERS` in `src/lib/json-container-count.ts`). `JsonContainerCounter` counts them on the decoded bytes before `JSON.parse`, skips strings, and works over any chunk split. The shared reader counts an uncompressed body while it arrives and cancels the upload at the limit. A refusal is `TooManyJsonContainersError`, a `DecompressedBodyTooLargeError`: 413 on every route that maps one, 400 on Chat Completions, a 413 error frame on a WebSocket. It is decided before a provider is chosen. Handlers with their own reader use the same counter: live calls, native Gemini, the Claude intercept listener, and WebSocket frames. A `Request` the proxy builds from an accepted body is marked with `markInternalRequestBody` and is not counted again, because translation can add objects.
 
 The final HTTP send in `src/server/responses/fetch-helpers.ts` encodes canonical ChatGPT
 Responses/compact JSON strings of at least 1 MiB as a UTF-8 buffer; configuredOutboundFetch in
 `src/lib/proxy-env.ts` encodes every other destination's string body before native Bun fetch, while
 injected executors keep theirs. These copies are not counting allocations or retained continuations; existing limits, the serialization observation and nested dispatch are unchanged.
 With the opt-in `upstreamRequestCompression`, an eligible body (1 KiB–16 MiB) is compressed there by
-`src/server/responses/request-compression.ts`. Gzip passes the original string to `Bun.gzipSync` and
-returns a Buffer view of the coded output, without an explicit full-input UTF-8 Buffer allocation.
-Zstd still encodes a UTF-8 input buffer that briefly overlaps its coded output for that send.
-Neither codec retains these bytes beyond the send. Admission limits and every byte observation
-still measure the uncompressed body; native codec workspace is not a counted JavaScript copy.
+`src/server/responses/request-compression.ts`, while >16 MiB–128 MiB canonical bodies compress off the event loop (`Bun.zstdCompress` by default when unset, or configured codec; `"off"` disables it) under the shared 2-job concurrency bound before `beforeDispatch` (#10183). Gzip passes the original string to `Bun.gzipSync` (sync) or worker `zlib.gzip` (async), while async zstd passes the string to `Bun.zstdCompress` without a full-input UTF-8 Buffer copy; sync zstd still encodes a UTF-8 input buffer that briefly overlaps its coded output for that send. Neither codec retains these bytes beyond the send. Admission limits and every byte observation still measure the uncompressed body; native codec workspace is not a counted JavaScript copy.
 Optional [history slimming](upload-reduction.md#historical-image-and-tool-context) can shorten a
 native Responses create before this encoding step. Native `/responses/compact` is encoded from
 the complete context.
@@ -108,14 +104,14 @@ the complete context.
 
 `src/server/inbound-body-admission.ts` reserves the full resolved `maxInboundBodyBytes` allowance
 from the process-wide budget in `src/server/inbound-body-budget.ts` when it exceeds the 256 MiB default.
-`maxConcurrentInboundBodyBytes` preserves a 512 MiB default; an operator may explicitly select
+`maxConcurrentInboundBodyBytes` defaults to 1 GiB; an operator may explicitly select
 512 MiB through 2 GiB. `src/lib/inbound-body-policy.ts` resolves omission, zero or invalid numbers to
-512 MiB and clamps positive safe integers to that range. Startup captures the setting for all
+1 GiB and clamps positive safe integers to that range. Startup captures the setting for all
 listeners; a config edit requires restart. Configuration changes the existing owner without
 discarding active leases or FIFO waiters; lowering capacity cannot erase outstanding charges.
 `src/server/index.ts` owns this lease in `runAdmittedHttpTurn`, after authentication and origin
-checks, before any request body is read. Default and smaller allowances do not consume this budget.
-Missing or small Content-Length and compressed wire bodies do not reduce the upload reservation.
+checks, before any request body is read. Identity bodies at default and smaller allowances do not consume this budget.
+At a raised limit, missing or small Content-Length and compressed wire bodies do not reduce the upload reservation.
 After successful bounded JSON parsing, the reader reduces it to the largest observed wire/decoded
 size, including normalized JSON bytes whether or not the route uses a translator budget.
 This reduction never exceeds the original allowance. The measured charge remains live;
@@ -143,8 +139,8 @@ The HTTP owner preserves receiving-listener CORS and records the refusal without
 
 This is an allowance budget, not a measured RSS or parsed-heap cap. Explicitly selecting 2 GiB
 permits four full 512 MiB uploads and increases potential peak memory on raised-limit deployments.
-With the default 512 MiB budget, even a one-byte charge prevents another full 512 MiB allowance;
-shrinking alone does not resolve that case. Parsed small requests with an explicitly larger
+With the default 1 GiB budget, a full 512 MiB allowance fits while all other charges together are at
+most 512 MiB. Parsed small requests with an explicitly larger
 budget can overlap beyond four while their measured charges fit. Host RAM is not auto-detected.
 It does not bound state beyond the HTTP lifetime or change default-cap concurrency.
 `tests/server/inbound-body-admission.test.ts` covers lifecycle, cancellation races, protocol
@@ -178,11 +174,11 @@ flushes the unchanged span. Full opening-tag candidates keep the bounded lookahe
 hold limit. Output, held-byte accounting and Chat/Messages passthrough remain unchanged.
 `tests/responses/citation-markers.test.ts` bounds slice counts and covers bridge delta/done parity.
 
-Kiro tool-input collection in `src/adapters/kiro/stream.ts` keeps a per-call UTF-8 byte
-total, measuring only the arriving fragment instead of remeasuring retained chunks.
-Each new call starts at zero; transient replacement admission, per-call limits and
-close/cancellation release remain unchanged. `tests/providers/kiro/kiro-tool-byte-accounting.test.ts`
-bounds measurement work and covers Unicode byte limits and consecutive-call reset.
+Kiro (`src/adapters/kiro/stream.ts`) and Anthropic (`src/adapters/anthropic.ts`) tool-input collection keeps a per-call
+UTF-8 byte total, measuring only the arriving fragment. Anthropic counts a surrogate pair split across fragments at its joined
+size. Each new call starts at zero; transient replacement admission, per-call limits and close/cancellation release remain
+unchanged. `tests/providers/kiro/kiro-tool-byte-accounting.test.ts` and `tests/adapters/anthropic/anthropic-stream-hardening.test.ts`
+bound measurement work and cover Unicode byte limits and consecutive-call reset.
 
 Command Code NDJSON in `src/adapters/command-code.ts` holds one `live_transient` charge for
 its decoded buffer. Growth reserves only the positive byte delta; draining releases only the
@@ -372,7 +368,7 @@ and processing failure. Buffered bridging keeps ciphertext charged through outpu
 releases all source leases on success or failure. Output retention remains independently charged.
 `tests/responses/compaction-event-ownership.test.ts` covers those transitions and unrelated owners.
 
-Translated media admission follows the [final-adapter input contract](../adapters/registry.md#untranslated-input-media). Supported inline WAV/MP3 audio is admitted on the Chat wire and charged by decoded payload size at the conservative 256-bytes-per-token proxy; remote or unsupported media and wires without a lossless carrier are refused. Native raw passthrough remains separate.
+Translated media admission follows the [final-adapter input contract](../adapters/registry.md#untranslated-input-media). Supported inline WAV/MP3 audio is admitted on the Chat wire, and in user content on the Codex (App Server) wire, and charged by decoded payload size at the conservative 256-bytes-per-token proxy; remote or unsupported media and wires without a lossless carrier are refused. Native raw passthrough remains separate.
 Canonical Responses identity sanitation and narrowly scoped pre-output combo recovery follow [request-local target compatibility](../runtime.md#request-local-target-compatibility); other adapter contracts remain unchanged.
 
 Hosted Responses image display uses the allocation-free JSON byte counter to admit retained
@@ -501,6 +497,8 @@ Native steering generation overrides, explicit public-API eligibility and the co
 
 ## Durable spill admission
 
+The response snapshot writer encodes selected entries as UTF-8 buffers and joins them with the version-2 JSON envelope; hashing, disk comparison, and atomic write use those bytes directly so a wide character in one entry never forces a snapshot-sized UTF-16 string during a flush, while entry and total budgets still count serialized entry bytes in the same order.
+
 `src/responses/state/spill-codec.ts` encodes compressible 128 KiB–16 MiB spill payloads
 in self-contained JSON envelopes `{ "ocxSpillCodec": "zstd/1", "decodedBytes", "data" }`
 (zstd/base64). The marker is a dedicated key, never `version`: the payload owns `version`
@@ -510,12 +508,13 @@ the original JSON; other payloads stay plain version-1 JSON.
 References, digests, prospective reservations and disk totals measure the physical
 envelope. The reader accepts both formats and enforces the decoded-record ceiling
 before bounded decompression, then validates the original response ID and payload.
-The resident-memory cap remains based on decoded content. Records have no parent-file
-dependencies, and existing files are not rewritten. Rolling back the writer must keep
-the envelope reader until these records expire. Downgrade: an older binary without the
-reader fails such a record as `spill_corrupt`, so a continuation that needed it answers
-`previous_response_not_found` and the client must resend its full history once; plain
-records stay readable both ways.
+For each string value containing a code unit above U+00FF, resident accounting adds the excess, if any, of two bytes per UTF-16 unit over its UTF-8 size. Property names and ASCII siblings keep their original charge.
+Snapshot and spill payload caps measure serialized bytes. Windows ACL publication also requires room for the decoded history in pinned memory. Even an empty queue refuses an oversized history before publication with `ECAPACITY` and a failure tombstone.
+Connection-owned WebSocket histories are memory-only. Higher charges can cause earlier refusal or eviction under the shared resident cap even while a socket stays open. No spill or snapshot can restore these entries.
+A history that exceeds the resident cap only through this charge takes the existing oversized path. On Windows, a candidate accepted into the ACL publication queue stays resident until publication ends, so pruning can drop connection-owned histories while it waits. Its disk reservation can reclaim older spills before acceptance, even when the candidate is then refused with a tombstone.
+Response completion does not guarantee replay. On `previous_response_not_found`, resend the full history.
+Records have no parent-file dependencies. Existing files are unchanged. Keep the envelope reader on rollback until these records expire.
+Older binaries without that reader report `spill_corrupt` for envelopes and return `previous_response_not_found` for affected continuations. Plain records stay readable both ways.
 `tests/responses/responses-spill-compression.test.ts` covers size savings, bounded
 decoding, legacy records, a payload carrying its own `version`, snapshot reload and
 thread-isolated replay.

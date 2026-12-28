@@ -6,10 +6,11 @@ import {
 } from "../../config/load-degrade";
 import { providerTimeoutOverrideConfigError } from "../../config/schema/leaf-validators";
 import type { OcxProviderConfig } from "../../types";
+import { AGY_ACP_CARRY_FIELDS } from "./provider-agy-acp-fields";
 import { providerModelDiscoveryConfigError } from "../../providers/model-discovery-config";
 import { isConcreteCodexDaybreakModelId } from "../../providers/model-discovery-limits";
 
-const TIMEOUT_OVERRIDE_FIELDS = ["connectTimeoutMs", "stallTimeoutSec"] as const;
+const TIMEOUT_OVERRIDE_FIELDS = ["connectTimeoutMs", "stallTimeoutSec", "turnTimeoutMs"] as const;
 
 /**
  * The retry policies. They are the one carried group the PATCH field mask did not know, and they
@@ -93,6 +94,8 @@ export const PROVIDER_DISPLAY_CARRY_FIELDS = [
   "perMessageEffort",
   // The dashboard form omits these operator-configured transport budgets.
   ...TIMEOUT_OVERRIDE_FIELDS,
+  // Dropping the Antigravity ACP restriction on an unrelated save would reopen the provider.
+  ...AGY_ACP_CARRY_FIELDS,
 ] as const satisfies readonly (keyof OcxProviderConfig)[];
 
 /** Display policies that are plain booleans and can share one validation/patch branch. */

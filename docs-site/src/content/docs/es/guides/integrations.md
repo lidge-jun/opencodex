@@ -57,6 +57,18 @@ El modo de enlace o un aliasing de inicio Pi se niega con un remedio de integrac
 
 "omo" nombra tres productos que comparten la carpeta `~/.omo`. La pestaña **omo** administra el omo basado en Pi (el motor senpi) a través de `~/.omo/agent/models.json`, como en la tabla anterior. El omo basado en Codex (LazyCodex) tiene su propia sección en la misma pestaña, mostrada solo cuando se detecta LazyCodex, descrita en [omo ( Codex / LazyCodex) modelos de rol](#omo-codex--lazycodex-role-models). OpenCode-based omo (oh-my-opencode) mantiene su propia configuración bajo OpenCode; opencodex no lo lee ni lo escribe.
 
+Si la pestaña **omo** indica que falta la CLI, revisa primero el directorio del agente. Su valor predeterminado es
+`~/.omo/agent`. Si defines `OMO_CODING_AGENT_DIR`, `SENPI_CODING_AGENT_DIR` o
+`PI_CODING_AGENT_DIR` (en ese orden de prioridad), usa la misma ruta absoluta en la shell
+y en el proxy. Evita `~` porque los clientes pueden resolverlo de forma distinta. Reinicia el proxy después de
+cambiar su entorno.
+
+Cuando las rutas coincidan, ejecuta `omo --help` como el usuario que ejecuta opencodex y luego actualiza la pestaña.
+El lanzador puede responder a `omo --version` antes de que el motor cree el directorio que comprueba OpenCodex.
+Comprueba la ruta resuelta con `ocx integration client status --client omo --json`.
+Un resultado con `installed: true` y `state: "absent"` significa que se encontró el directorio del motor
+y que el bloque de proveedor administrado está ausente. Habilita la ruta si deseas añadirlo.
+
 El bloque administrado de omo basado en Pi usa Chat (`api: "openai-completions"`) de forma predeterminada. Chat descarta el razonamiento del paso anterior entre llamadas a herramientas, algo que se nota en los bucles largos de omo. Para que la habilitación y cada actualización escriban el protocolo Responses, añade esta clave al archivo de configuración de opencodex; no está disponible en el dashboard:
 
 ```json
@@ -222,6 +234,19 @@ opencodex lee esto desde su propio entorno. Si su puerta de enlace se ejecuta co
 
 <a id="the-other-five-surfaces-are-not-switches"></a>
 
+## Orca
+
+En Windows x64, si ejecutas OpenCodex desde npm o el código fuente, abre **Ruta → Orca** o la tarjeta **Orca** junto a Codex. Termina el trabajo pendiente y cierra Orca por completo. Elige el ajuste del proxy y pulsa **Abrir Orca**. El cambio se aplica la próxima vez que uses este botón. Las sesiones activas se mantienen.
+
+Al pulsar **Abrir Orca**, OpenCodex usa su propio Bun para crear un ejecutable privado en `<OPENCODEX_HOME>/orca-launcher/`. Reserva unos 350 MB de espacio libre durante la sustitución. La versión de OpenCodex distribuida como ejecutable independiente comparte la ruta de Codex.
+
+Elige el equipo local en el menú de uso. Los equipos remotos muestran su propio uso.
+
+- **Activado** dirige los chats de Codex integrados en Orca a través de OpenCodex. El panel de la cuenta predeterminada muestra el uso de GPT ponderado por capacidad para los intervalos de cinco horas y semanales con datos recientes. No hay una hora de reinicio común. Si faltan datos recientes, se conserva el valor de la cuenta. El plan, los créditos de reinicio y las restricciones siguen siendo los de la cuenta.
+- **Desactivado** conecta directamente con ChatGPT y muestra el uso de la cuenta predeterminada aunque la ruta de Codex esté activada.
+
+Se requiere el panel local en modo independiente, las instalaciones estándar de Orca y Codex de npm por usuario y el proveedor predeterminado de ChatGPT. Al abrir Orca de otra forma, se usa el [directorio de Codex](/es/guides/codex-integration/) que elige Orca. **Comparte con Codex** indica que el lanzador no está disponible. No se modifican archivos de Orca, accesos directos ni ajustes globales. Este modo no cubre hosts remotos, WSL ni proveedores personalizados. Las solicitudes identificadas como procedentes de Orca figuran en **Uso** y **Registros**.
+
 ## Las otras cinco superficies no son interruptores
 
 **Claves API** administra las credenciales propias de opencodex y no es un cliente en absoluto. **Codex CLI** lo conecta el propio servicio proxy: iniciar opencodex lo aplica y detenerlo restaura el enrutamiento nativo, así que no hay nada que activar por archivo. **Claude** mantiene su propio indicador de habilitación y el flujo Guardar/Aplicar del Escritorio, y **Grok Build** mantiene su modelo de seleccionar y luego aplicar. Esas semánticas son anteriores a esta característica y no cambian. **Cursor** no escribe nada en absoluto: su pestaña muestra la detección, los valores de la puerta de enlace y la última solicitud vista, y el resto ocurre dentro de Cursor Private Inference.
@@ -240,6 +265,23 @@ Desactivar elimina únicamente las entradas que opencodex registró como propias
 **OMP, DSH, Hermes y Kimi Code** también conservan las ediciones ajenas al bloque: sus escritores modifican únicamente los rangos de proveedor que administran, byte a byte, sin reescribir el resto del archivo. En los demás formatos que admiten comentarios (OpenClaw, gjc, MiniMax Code y Raycast: JSON5 reescrito como documento completo, o YAML genérico sin preservación del original), o si se han editado las propias entradas administradas, el interruptor se bloquea y la desactivación se rechaza. El bloque administrado permanece en el archivo; opencodex no intenta adivinar qué cambios pertenecen al usuario.
 
 Esa cerradura ya no es un callejón sin salida. Un cliente en conflicto muestra **Sustituir** al lado de su interruptor, tanto en la tarjeta de visión general como en la propia página del cliente. Reemplaza lo que contiene nuestra configuración con el bloque opencodex que escribiría, y pregunta primero: el diálogo nombra el archivo, dice lo que se pierde y señala la instantánea que permite deshacer el reemplazo. El switch en sí permanece bloqueado, porque el switch no puede saber qué ediciones pretende mantener, solo usted puede decirlo. Nada más está relajado: un archivo que no podemos analizar, o uno cuya estructura no podemos razonar, todavía se niega.
+
+<a id="interrupted-changes"></a>
+
+## Cambios interrumpidos
+
+Si opencodex se cierra a la fuerza o el equipo se queda sin corriente mientras modifica la configuración de un cliente, queda un registro de ese cambio en la carpeta `integrations` del directorio de configuración de opencodex. El siguiente `ocx start`, el siguiente cambio en ese cliente o `ocx uninstall` lo usa para completar o deshacer el cambio. Se conservan las ediciones que hayas hecho en el archivo entretanto.
+
+`ocx uninstall` se detiene antes de borrar el directorio de configuración de opencodex cuando no puede resolver ese cambio, porque el registro puede ser la única prueba de que un bloque del archivo del cliente procede de opencodex. En ese momento el servicio y el proxy pueden estar ya detenidos y eliminados. El mensaje indica el cliente, el motivo y, cuando hace falta, el registro.
+
+| Motivo en el mensaje | Qué hacer |
+| --- | --- |
+| Falta el directorio del cliente (**is missing**) | Vuelve a conectar la unidad o restaura el directorio y ejecuta `ocx uninstall` otra vez. Solo si el cliente se ha eliminado definitivamente, borra el registro que indica el mensaje y repite el comando. Si el directorio reaparece después, tendrás que quitar tú mismo el bloque de opencodex. |
+| Lo escribió una versión más reciente (**a newer opencodex version wrote it**) | Instala esa versión o una posterior y ejecuta `ocx uninstall` con ella. No borres el registro: una versión anterior no puede saber qué hizo el cambio. |
+| La configuración actual no nombra ese archivo (**is not a file this configuration names**) | Vuelve a definir la variable que se usó para el cambio, por ejemplo `CLINE_DIR` u `OPENCODE_CONFIG`, o permite escribir en el directorio. Después ejecuta `ocx uninstall` otra vez. |
+| `integration_mutation_busy` | Otro proceso está modificando el cliente. Espera a que termine y ejecuta `ocx uninstall` otra vez. |
+
+Un registro contiene copias de la configuración del cliente y puede incluir credenciales, así que no lo compartas. Un registro dañado se conserva junto a los demás con `.corrupt` al final del nombre y no detiene nada. Cline es la excepción, porque su cambio abarca dos archivos: un registro dañado, o una edición de uno de los archivos después de la interrupción, detiene la desinstalación. Cierra Cline y sigue el mensaje.
 
 <a id="hermes-session-affinity"></a>
 
@@ -593,8 +635,10 @@ La asignación automática propone un modelo para cada rol a la vez. OpenCodex c
 
 - Los modelos incluidos en `codexRoleTiers` de la configuración (`{ "fast": [...], "standard": [...], "frontier": [...] }`) reciben ese nivel.
 - Si al menos dos de los demás modelos tienen una puntuación publicada para el dominio del rol, se clasifican por sus valores distintos, sin exigir precio. Puntuaciones iguales comparten nivel y se excluyen los modelos sin puntuación. Las puntuaciones proceden de [Artificial Analysis](https://artificialanalysis.ai) si proporcionas tu propia clave API (véase abajo). Artificial Analysis ya no publica un índice Coding ni Agentic, por lo que todos los dominios usan su Intelligence Index. El bloque `capability` de la respuesta identifica la fuente utilizada.
+- Sin esas puntuaciones, un modelo cuyo nombre indica una familia conocida recibe el nivel de esa familia, tenga o no precio: Haiku, Luna y Flash-Lite son fast; Sonnet, Terra, Sol y Flash son standard; Opus, Fable, Astra y Gemini Pro son frontier. La versión no importa, salvo que una versión mayor anterior baja un nivel mientras haya otra más nueva en tu lista, y una versión anterior se omite cuando otra más nueva no cuesta más. Si ningún modelo alcanza el nivel solicitado, el rol queda sin asignar.
 - Los otros modelos con precio conocido se ordenan por precio y se reparten entre los tres niveles. Si solo hay uno o dos, el más caro es frontier y el otro, si existe, standard.
-- Cuando se recurre a la clasificación por precio, no se proponen modelos sin precio ni nivel configurado. Inclúyelos en la configuración si quieres utilizarlos.
+- Dentro del mismo nivel, se prefiere un modelo configurado, con puntuación o de familia conocida a otro clasificado solo por precio.
+- Cuando se recurre a la clasificación por precio, no se proponen modelos sin precio, familia conocida ni nivel configurado. Inclúyelos en la configuración si quieres utilizarlos.
 
 Para usar Artificial Analysis, crea una clave API gratuita en [artificialanalysis.ai](https://artificialanalysis.ai/data-api/docs) y configúrala como valor literal, referencia `${ENV}` o referencia del llavero:
 
@@ -606,7 +650,7 @@ Para usar Artificial Analysis, crea una clave API gratuita en [artificialanalysi
 }
 ```
 
-opencodex consulta la lista gratuita de modelos de lenguaje (`/api/v2/language/models/free`) una vez al día, con una solicitud por página, dentro del límite diario del nivel gratuito. Sus términos permiten usar los datos para decisiones propias y prohíben redistribuirlos, por lo que la asignación automática mantiene las puntuaciones internas: la respuesta incluye el nivel asignado y la atribución, sin puntuaciones. Si falta la clave o falla la lectura, se usan los niveles y precios configurados; `capability.error` indica el motivo y los campos de atribución de la fuente son null. Se ignora la opción retirada `huggingFace`.
+opencodex consulta la lista gratuita de modelos de lenguaje (`/api/v2/language/models/free`) una vez al día, con una solicitud por página, dentro del límite diario del nivel gratuito. Sus términos permiten usar los datos para decisiones propias y prohíben redistribuirlos, por lo que la asignación automática mantiene las puntuaciones internas: la respuesta incluye el nivel asignado y la atribución, sin puntuaciones. Si falta la clave o falla la lectura, se usan los niveles configurados, las familias y los precios; `capability.error` indica el motivo y los campos de atribución de la fuente son null. Se ignora la opción retirada `huggingFace`.
 
 Artificial Analysis rechaza redirecciones HTTP, lee como máximo diez páginas y 16 MiB en total, y limita cada solicitud a 30 segundos. Una lista más larga se considera una lectura fallida. Las credenciales se envían únicamente a su endpoint API fijo.
 
@@ -619,24 +663,9 @@ ocx agent roles suggest --model xai/grok-4.5 --apply
 
 La CLI admite con `--apply` hasta 50 roles modificados en un único lote de historial. Si la operación es mayor, la rechaza antes de actualizar ningún rol: revisa la propuesta y aplica decisiones individuales con `ocx agent roles set`. Si se interrumpe, informa de las escrituras confirmadas y de la solicitud sin confirmar, y conserva las escrituras anteriores. Consulta el [contrato de aplicación y recuperación de la CLI](/es/reference/cli/agents/) antes de reintentar.
 
-Debajo de la tabla, **Historial de cambios** muestra los cambios más recientes escritos al guardar,
-aplicar una asignación automática o ejecutar `ocx agent roles set`, del más nuevo al más antiguo,
-en lotes completos y hasta un máximo de 50. Así, una operación Aplicar todo aparece con todos los
-roles que escribió o no aparece: se muestran el modelo y el esfuerzo de cada rol antes y después.
-Cada Aplicar todo cuenta como una entrada. **Restaurar** recupera los valores anteriores mediante
-el mismo guardado, de modo que la restauración también queda registrada. Guardar nunca elimina
-un modelo fijado: un rol que antes no tenía uno conserva su modelo actual y solo recupera el esfuerzo.
-El historial se guarda en `integrations/codex-agent-roles.jsonl`, dentro del directorio de configuración
-de opencodex, con un límite de 256 KiB y 1000 filas; se eliminan los lotes completos más antiguos.
-La compactación busca reducirlo a 128 KiB y conserva una restauración junto con su lote de origen
-completo si ambos caben en los dos límites, descartando otros lotes anteriores para hacer espacio.
-El historial puede caducar con escrituras posteriores. Antes de añadir entradas, el escritor captura
-el historial acotado para que una restauración no expulse su propio origen al alcanzar el límite.
-El centro de restauración de la tarjeta omo descrito antes solo sigue `~/.omo/agent/models.json`.
-Cada cambio registra el directorio de Codex donde se hizo; solo se muestran y restauran los cambios
-del directorio actual. Al cambiar `CODEX_HOME`, la lista empieza vacía y se rechaza restaurar desde
-el historial de otro directorio. Si no se puede leer el archivo, la sección lo indica en lugar de
-mostrar la lista, y la tabla de roles sigue funcionando.
+El **Centro de restauración** reúne las operaciones de `models.json` y los cambios de roles del `CODEX_HOME` actual. Despliega una entrada para ver sus archivos. La ruta muestra los campos modificados cuando se puede verificar el resultado. Cada lote indica los modelos y esfuerzos de todos los roles y los cambios registrados en `omo.jsonc`. La entrada más reciente de cada historial está protegida. Eliminar una entrada anterior no modifica la configuración.
+
+Revisa la vista previa. Cada historial usa la primera operación conservada a partir del momento seleccionado. Si no hay ninguna, los archivos correspondientes quedan intactos. Si un rol no tenía un modelo fijado, se elimina la fijación. Primero se restaura la ruta y después los roles. Si falla el segundo paso, comprueba los archivos de roles y usa **Deshacer models.json** si está disponible. Si no aparece, busca la restauración de la ruta correspondiente y comprueba la vista previa antes de deshacerla. La entrada más reciente puede ser de otra operación. Si la restauración conjunta necesita un punto de roles eliminado, se bloquea. El registro `integrations/codex-agent-roles.jsonl` conserva hasta 256 KiB y 1000 filas. No se pueden restaurar puntos incompletos.
 
 ## Kilo
 

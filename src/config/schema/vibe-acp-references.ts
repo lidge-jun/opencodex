@@ -1,16 +1,16 @@
 /**
- * Configuration rules for the Mistral Vibe (ACP, local) provider (#9569).
- *
- * Pure and structural, like the Antigravity ACP rules it shares its combo and unattended-selector
- * checks with. A Vibe provider is the canonical `mistral-vibe-acp` row (whatever adapter it was
- * saved with) or any row whose adapter is `vibe-acp`. Vibe owns its sign-in, so the row carries no
- * credential; and because a Vibe turn must never move to the Mistral API (or any other paid route),
- * the row cannot be a combo target, a combo decision model, or the target of any unattended selector.
+ * Vibe owns sign-in. Only a provider row with a saved interactive-only restriction
+ * excludes unattended selectors. Process and installation overrides apply at admission
+ * so they never delete a saved selector during configuration load.
  */
 import {
   agyAcpProviderFieldIssues, agyAcpUnattendedTargetIssues, localAcpComboIssues, localAcpUnattendedTargetIssues,
   type AgyAcpConfigIssue, type ConfigLike,
 } from "./agy-acp-references";
+import {
+  codexAppServerProviderFieldIssues,
+  codexAppServerUnattendedTargetIssues,
+} from "./codex-app-server-references";
 
 export const VIBE_ACP_PROVIDER_ID = "mistral-vibe-acp";
 export const VIBE_ACP_ADAPTER = "vibe-acp";
@@ -23,6 +23,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> => !!value &
 
 export function isVibeAcpProvider(name: string, provider: unknown): boolean {
   return name === VIBE_ACP_PROVIDER_ID || (isRecord(provider) && provider.adapter === VIBE_ACP_ADAPTER);
+}
+
+function restrictedVibe(name: string, provider: unknown): boolean {
+  return isVibeAcpProvider(name, provider) && isRecord(provider) && provider.restrictToLocalInteractive === true;
 }
 
 function vibeProviders(config: ConfigLike): Array<[string, Record<string, unknown>]> {
@@ -47,22 +51,23 @@ export function vibeAcpProviderFieldIssues(config: ConfigLike): AgyAcpConfigIssu
 
 /** Selectors that would send an unattended helper or subagent to Vibe. */
 export function vibeAcpUnattendedTargetIssues(config: ConfigLike): AgyAcpConfigIssue[] {
-  return localAcpUnattendedTargetIssues(config, isVibeAcpProvider, LABEL);
+  return localAcpUnattendedTargetIssues(config, restrictedVibe, LABEL);
 }
 
 /** Every Vibe rule; empty when no Vibe provider is configured. */
 export function vibeAcpConfigIssues(config: ConfigLike): AgyAcpConfigIssue[] {
-  const acp = new Set(vibeProviders(config).map(([name]) => name));
-  if (acp.size === 0) return [];
+  const acp = new Set(vibeProviders(config).filter(([name, row]) => restrictedVibe(name, row)).map(([name]) => name));
   return vibeAcpProviderFieldIssues(config).concat(localAcpComboIssues(config, acp, LABEL), vibeAcpUnattendedTargetIssues(config));
 }
 
-/** Unattended-selector issues for both local ACP providers (Antigravity and Mistral Vibe). */
+/** Unattended-selector issues for local CLI/ACP providers (Antigravity, Mistral Vibe, Codex App Server). */
 export function localAcpProvidersUnattendedTargetIssues(config: ConfigLike): AgyAcpConfigIssue[] {
-  return agyAcpUnattendedTargetIssues(config).concat(vibeAcpUnattendedTargetIssues(config));
+  return agyAcpUnattendedTargetIssues(config)
+    .concat(vibeAcpUnattendedTargetIssues(config), codexAppServerUnattendedTargetIssues(config));
 }
 
-/** Provider-field issues for both local ACP providers. */
+/** Provider-field issues for local CLI/ACP providers. */
 export function localAcpProvidersFieldIssues(config: ConfigLike): AgyAcpConfigIssue[] {
-  return agyAcpProviderFieldIssues(config).concat(vibeAcpProviderFieldIssues(config));
+  return agyAcpProviderFieldIssues(config)
+    .concat(vibeAcpProviderFieldIssues(config), codexAppServerProviderFieldIssues(config));
 }

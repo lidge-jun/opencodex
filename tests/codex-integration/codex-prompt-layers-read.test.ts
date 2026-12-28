@@ -61,6 +61,15 @@ describe("toggles", () => {
     expect(apps.defaultedUserValue).toBe(true);
   });
 
+  test("commented toggles in a CRLF file read like the LF file", () => {
+    const config = "include_apps_instructions = false # off\n\n[skills] # local\ninclude_instructions = false # off\n";
+    for (const content of [config, config.replaceAll("\n", "\r\n")]) {
+      const snap = readPromptLayers(fixture(content));
+      expect(snap.toggles.find(t => t.id === "apps")!.userFileValue).toBe(false);
+      expect(snap.toggles.find(t => t.id === "skills")!.userFileValue).toBe(false);
+    }
+  });
+
   test("an explicit false is read from the root scope", () => {
     const snap = readPromptLayers(fixture("include_apps_instructions = false\n"));
     const apps = snap.toggles.find(t => t.id === "apps")!;

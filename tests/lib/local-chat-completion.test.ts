@@ -50,6 +50,14 @@ test("returns the completion text when the body fits the byte bound", async () =
   expect(await send(base, 1024)).toEqual({ text: "small" });
 });
 
+test("a credential that crosses the error excerpt limit is removed whole", async () => {
+  const key = "sk-" + "canary0123456789".repeat(3);
+  const base = serve(() => new Response("x".repeat(193) + " " + key, { status: 500 }));
+  const result = await send(base, 4096);
+  expect(result.error).toStartWith("role sizing HTTP 500: " + "x".repeat(193) + " ");
+  expect(result.error).not.toContain("sk-");
+});
+
 const nonLoopbackIPv4 = Object.values(networkInterfaces()).flat()
   .find(entry => entry?.family === "IPv4" && !entry.internal)?.address;
 

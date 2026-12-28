@@ -66,7 +66,7 @@ import { ChatGptTokenRequestError, ChatGptTokenError, type ChatGPTLoginFlow } fr
 import { AntigravityProjectDiscoveryError } from "./antigravity-discovery-diagnostics";
 import { assertDevinCliAdoptionOwnership } from "./devin";
 import { validateDevinApiBaseUrl } from "./devin/api-base";
-import { validateCopilotApiBaseUrl } from "./github-copilot";
+import { resolveCopilotCredentialApiBaseUrl } from "./github-copilot";
 import { M365BrowserUnavailableError } from "./m365-copilot-browser";
 import { WORKBUDDY_CONFIG_URL, workBuddyHeaders } from "../providers/workbuddy";
 import { DshProfileUnavailableError, publicDshLoginErrorMessage } from "./dsh";
@@ -167,6 +167,15 @@ export class OAuthTokenRefreshBusyError extends Error {
   readonly retryable = true;
   constructor() { super("OAuth token refresh capacity reached"); this.name = "OAuthTokenRefreshBusyError"; }
 }
+/**
+ * The refresh was refused locally or lost its turn to another owner. The login is fine, so a client
+ * gets a 503 and may retry shortly. An Anthropic stale error is not one of these: that provider keeps
+ * unknown refresh outcomes on disk, where only a new login may help and a retry could go on forever.
+ */
+export function isRetryableOAuthRefreshRefusal(error: unknown, provider: string): boolean {
+  return error instanceof OAuthTokenRefreshBusyError
+    || (error instanceof OAuthTokenRefreshStaleError && !isAnthropicOAuthInstance(provider));
+}
 /** Focused owner-identity tests only. Synthetic owners retain no account data. */
 export function seedOAuthTokenRefreshFlightsForTests(rows: Array<{ key: string; startedAt?: number; flightId?: string; dispatched?: boolean }>): {
   promises: Promise<OAuthAccessSnapshot>[];
@@ -265,9 +274,10 @@ export function getOAuthCredentialProjectId(provider: string): string | undefine
   return getCredential(provider)?.projectId;
 }
 
-/** Allowlisted Copilot API origin from the active credential, if still valid. */
+/** Allowlisted Copilot API origin resolved from the active credential's host. */
 export function getOAuthCredentialApiBaseUrl(provider: string): string | undefined {
-  return validateCopilotApiBaseUrl(getCredential(provider)?.apiBaseUrl);
+  const credential = getCredential(provider);
+  return credential ? resolveCopilotCredentialApiBaseUrl(credential) : undefined;
 }
 
 /** Provider ids that support real OAuth login (drives the GUI's "Log in with …" buttons). */
@@ -336,7 +346,7 @@ function accessSnapshot(provider: string, accountId: string, cred: OAuthCredenti
   // The host rides on the OAuth definition the snapshot was resolved through, not the routed
   // slot name: a custom provider reusing the Devin definition keeps its stored tenant URL.
   const accountApiBaseUrl = oauthProvider === "github-copilot"
-    ? validateCopilotApiBaseUrl(cred.apiBaseUrl)
+    ? resolveCopilotCredentialApiBaseUrl(cred)
     : oauthProvider === "devin" || oauthProvider === "devin-cli"
       ? validateDevinApiBaseUrl(cred.apiBaseUrl)
       : undefined;
@@ -389,7 +399,7 @@ export function observeActiveOAuthAccessToken(
   if (account.credential.expires <= now + REFRESH_SKEW_MS) return { kind: "near-expiry" };
 
   const apiBaseUrl = provider === "github-copilot"
-    ? validateCopilotApiBaseUrl(account.credential.apiBaseUrl)
+    ? resolveCopilotCredentialApiBaseUrl(account.credential)
     : undefined;
   return {
     kind: "available",
@@ -424,7 +434,8 @@ async function resolveAccessSnapshotForAccount(
   if (requireUsableAccount && row.needsReauth) throw new OAuthLoginRequiredError(provider);
   const cred = row.credential;
   const current = accessSnapshot(provider, accountId, cred, oauthProvider);
-  if (rejectedGeneration !== undefined && current.generation !== rejectedGeneration) return current;
+  // An empty access token is a rotated refresh token saved mid-refresh: join or run a refresh instead.
+  if (rejectedGeneration !== undefined && current.generation !== rejectedGeneration && cred.access) return current;
   if (rejectedGeneration === undefined && cred.expires > Date.now() + REFRESH_SKEW_MS) return current;
 
   const key = `${provider}\u0000${accountId}`;
@@ -522,6 +533,7 @@ export async function getValidAccessTokenSnapshot(
 const FORCE_REFRESH_PROVIDERS = new Set([
   "workbuddy-ai",
   "xai",
+  "grok-legacy-oauth",
   "github-copilot",
   "kiro",
   "google-antigravity",
@@ -535,7 +547,10 @@ export async function forceRefreshOAuthAccessSnapshot(
   rejected: OAuthAccessSnapshot,
 ): Promise<OAuthAccessSnapshot> {
   if (!FORCE_REFRESH_PROVIDERS.has(rejected.provider)) throw new UnsupportedOAuthProviderError(rejected.provider);
-  return resolveAccessSnapshotForAccount(rejected.provider, rejected.accountId, rejected.generation);
+  // An early save by another process can keep the rejected access token under a new generation.
+  const stored = getAccountCredentialWithStatus(rejected.provider, rejected.accountId)?.credential;
+  const generation = stored?.access === rejected.accessToken ? credentialGeneration(stored) : rejected.generation;
+  return resolveAccessSnapshotForAccount(rejected.provider, rejected.accountId, generation);
 }
 
 /** Return a valid access token for the ACTIVE account, refreshing + persisting if expired. */

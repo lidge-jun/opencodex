@@ -125,11 +125,7 @@ describe("modelPickerOrder (#1649)", () => {
   test("picker-order-only rows do not displace default-tier spawn_agent candidates", () => {
     const manyRouted = [
       // Not in modelPickerOrder -> stay at default priority 5 -> fill the candidate window.
-      { id: "unlisted-a", provider: "jd-chat", owned_by: "jd" },
-      { id: "unlisted-b", provider: "jd-chat", owned_by: "jd" },
-      { id: "unlisted-c", provider: "jd-chat", owned_by: "jd" },
-      { id: "unlisted-d", provider: "jd-chat", owned_by: "jd" },
-      { id: "unlisted-e", provider: "jd-chat", owned_by: "jd" },
+      ...Array.from({ length: MAX_SPAWN_AGENT_MODEL_OVERRIDES }, (_, i) => ({ id: `unlisted-${i}`, provider: "jd-chat", owned_by: "jd" })),
       // Placed only by modelPickerOrder -> high tier -> must stay out of the candidate window.
       { id: "deepseek-v4-pro", provider: "tyler", owned_by: "tyler" },
       { id: "kimi-k3", provider: "jd-chat", owned_by: "jd" },
@@ -185,18 +181,13 @@ describe("modelPickerOrder (#1649)", () => {
   // unchanged. This is the case a single display-priority band cannot satisfy; the candidate
   // window is derived from the natural priority (opencodex_spawn_priority), not display order.
   test("candidate set is unchanged when all routed rows are listed in reverse order", () => {
-    const sixRouted = [
-      { id: "m1", provider: "jd-chat", owned_by: "jd" },
-      { id: "m2", provider: "jd-chat", owned_by: "jd" },
-      { id: "m3", provider: "jd-chat", owned_by: "jd" },
-      { id: "m4", provider: "jd-chat", owned_by: "jd" },
-      { id: "m5", provider: "jd-chat", owned_by: "jd" },
-      { id: "m6", provider: "jd-chat", owned_by: "jd" },
-    ] as unknown as CatalogModel[];
+    // One row more than the window holds, so membership is a real choice.
+    const routed = Array.from({ length: MAX_SPAWN_AGENT_MODEL_OVERRIDES + 1 }, (_, i) => (
+      { id: `m${i}`, provider: "jd-chat", owned_by: "jd" })) as unknown as CatalogModel[];
     const buildWith = (modelPickerOrder?: string[]) => buildCatalogEntriesFromObservedState({
       template: template() as never,
       gptSlugs: [],
-      goModels: sixRouted,
+      goModels: routed,
       featured: [],
       modelPickerOrder,
       wsEnabled: false,
@@ -208,7 +199,7 @@ describe("modelPickerOrder (#1649)", () => {
       multiAgentV2Enabled: false,
     });
     const baseline = effectiveSubagentRoster([], "default", buildWith(undefined)).candidates.map(c => c.model);
-    const reversed = ["jd-chat/m6", "jd-chat/m5", "jd-chat/m4", "jd-chat/m3", "jd-chat/m2", "jd-chat/m1"];
+    const reversed = routed.map(model => `jd-chat/${model.id}`).toReversed();
     const withOrder = effectiveSubagentRoster([], "default", buildWith(reversed)).candidates.map(c => c.model);
     // The candidate SET (membership) is identical regardless of display reordering.
     expect([...withOrder].sort()).toEqual([...baseline].sort());

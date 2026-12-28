@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { currentUsageLogRevision, openUsageLedger, readUsageLedgerExactly } from "../../src/usage/ledger-file";
 import { readUsageEntries, usageLogPath } from "../../src/usage/log";
+import { isWindowsSensitive } from "../../scripts/ci/windows-test-set";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
 
@@ -27,12 +28,15 @@ const NAMES_LEDGER = /\busageLogPath\b|["'`]usage\.jsonl["'`]/;
 const READS_BY_DESCRIPTOR = /\b(openSync|readSync|fstatSync|createReadStream)\b/;
 const READS_ANY_WAY = /\b(openSync|readSync|fstatSync|createReadStream|readFileSync|readFile|openAsBlob)\b|\bBun\.file\(/;
 
+/** The reader itself, the compressed parts it is made of, and what moves rows between the files. */
+const STORAGE = ["src/usage/ledger-compaction.ts", "src/usage/ledger-file.ts", "src/usage/ledger-layout.ts", "src/usage/ledger-outgoing.ts", "src/usage/ledger-part.ts"];
+
 /**
  * Why a source file counts as a second ledger reader, or null. A text scan: it cannot see a general
  * helper elsewhere that is handed the ledger path by a file that does not read anything itself.
  */
 function directLedgerRead(path: string, source: string): string | null {
-  if (path === "src/usage/ledger-file.ts") return null;
+  if (STORAGE.includes(path)) return null;
   if (NAMES_LEDGER.test(source) && READS_ANY_WAY.test(source)) return "names the ledger and reads files itself";
   // These modules also receive the path as an argument.
   if (/^src\/(usage|routing\/history)\//.test(path) && READS_BY_DESCRIPTOR.test(source)) return "reads by descriptor";
@@ -98,4 +102,18 @@ test("a read past the end is reported, and a missing ledger is not an empty one"
   expect(readUsageLedgerExactly(ledger, 4, 1)).toBeNull();
   ledger.close();
   ledger.close();
+});
+
+/**
+ * Left out on purpose: the size limit writes nothing and only removes whole parts, so what these files check does
+ * not depend on the system, and they take minutes there. The complete Windows run still has them, and
+ * usage-ledger-faults-delete and usage-ledger-switch check on Windows how files are removed.
+ * usage-ledger-model-windows-rules brings the rules of Windows to other systems. On Windows, usage-ledger-model has them.
+ */
+const NOT_ON_WINDOWS = [...[1, 2, 3, 4].map(part => "usage-ledger-line-ends-limit-" + part + ".test.ts"), "usage-ledger-model-windows-rules.test.ts"];
+
+test("the tests that rename, delete or restore ledger files belong to the Windows release set of CI", () => {
+  const names = readdirSync(repoPath("tests/usage")).filter(name => /^usage-ledger-(faults|line-ends|compaction|layout|model|switch)/.test(name));
+  expect(names.length).toBeGreaterThan(NOT_ON_WINDOWS.length + 13);
+  expect(names.filter(name => !isWindowsSensitive("tests/usage/" + name, readFileSync(repoPath("tests/usage/" + name), "utf8"))).sort()).toEqual(NOT_ON_WINDOWS);
 });

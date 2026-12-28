@@ -2,9 +2,10 @@ import { runCatalogAction } from "./catalog-command-result";
 import { serializeManagementJson } from "./json-input";
 import { printSettingsResult, projectSettingsApply } from "./settings-result";
 import { CliUsageError, printData, runtimeBaseUrl, runtimeRequest, takeFlag, takeOptionWithSyntax, type RuntimeApiDeps } from "./runtime-api";
+import { isLiveSettingsField, LIVE_SETTINGS_ERRORS, LIVE_SETTINGS_OPTIONS, observeLiveSettings, settingBoolean, takeLiveSettings } from "./settings-live-fields";
 import { MAIN_HARD_LOCK_OPTIONS, takeMainHardLockSettings } from "./system-settings-main-hard-lock";
 
-export const SYSTEM_PARITY_OPTIONS = ["--show-codex-credits", "--account-picker", "--main-account-hard-lock", "--ultra-fast-tier", "--ultra-fast-accounts", "--fast-rows", "--reserve", ...MAIN_HARD_LOCK_OPTIONS] as const;
+export const SYSTEM_PARITY_OPTIONS = ["--show-codex-credits", "--account-picker", "--main-account-hard-lock", "--ultra-fast-tier", "--ultra-fast-accounts", "--fast-rows", "--reserve", ...MAIN_HARD_LOCK_OPTIONS, ...LIVE_SETTINGS_OPTIONS] as const;
 const BOOLEAN_FIELDS: Readonly<Record<string, string>> = {
   "--show-codex-credits": "showCodexCredits", "--account-picker": "codexAccountPickerEnabled",
   "--main-account-hard-lock": "codexMainAccountHardLock", "--ultra-fast-tier": "ultraFastTier", "--fast-rows": "fastRows",
@@ -13,11 +14,6 @@ const BOOLEAN_FIELDS: Readonly<Record<string, string>> = {
 };
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-function boolean(raw: string, option: string): boolean {
-  if (["on", "true", "yes", "1", "enabled"].includes(raw.toLowerCase())) return true;
-  if (["off", "false", "no", "0", "disabled"].includes(raw.toLowerCase())) return false;
-  throw new CliUsageError(`${option} must be on or off`);
 }
 function desktopState(value: unknown): Record<string, unknown> | null {
   if (!record(value) || typeof value.stored !== "boolean" || (value.effective !== null && typeof value.effective !== "boolean")
@@ -32,7 +28,7 @@ export async function handleSystemSettingsParity(argsInput: string[], deps: Runt
     const body: Record<string, unknown> = {};
     for (const [option, field] of Object.entries(BOOLEAN_FIELDS)) {
       const value = takeOptionWithSyntax(args, option)?.value;
-      if (value !== undefined) body[field] = boolean(value, option);
+      if (value !== undefined) body[field] = settingBoolean(value, option);
     }
     const accounts = takeOptionWithSyntax(args, "--ultra-fast-accounts")?.value;
     if (accounts !== undefined) {
@@ -46,13 +42,20 @@ export async function handleSystemSettingsParity(argsInput: string[], deps: Runt
       body.streamMode = mode;
     }
     takeMainHardLockSettings(args, body);
-    if (args.length || !Object.keys(body).length) throw new CliUsageError("Provide supported system setting options and optional --json");
+    const lockAction = body.codexMainAccountHardLockUnlock ?? body.codexMainAccountHardLockResume;
+    const live = takeLiveSettings(args);
+    if (lockAction !== undefined && live) throw new CliUsageError("Unlock or resume must be sent alone");
+    if (args.length || (!Object.keys(body).length && !live)) throw new CliUsageError("Provide supported system setting options and optional --json");
     const pinned = { ...deps, baseUrl: await runtimeBaseUrl(deps) };
+    if (live) {
+      const current = live.needsCurrent ? await runtimeRequest("/api/settings", { redirect: "error" }, pinned) : {};
+      if (!record(current)) throw new Error("Invalid settings response");
+      Object.assign(body, live.body(current));
+    }
     const response = await runtimeRequest("/api/settings", { method: "PUT", redirect: "error", body: serializeManagementJson(body) }, pinned);
     if (!record(response) || response.ok !== true) throw new Error("Invalid settings receipt");
     const observed: Record<string, unknown> = {};
     const unverified: string[] = [];
-    const lockAction = body.codexMainAccountHardLockUnlock ?? body.codexMainAccountHardLockResume;
     if (lockAction !== undefined || body.codexMainAccountHardLockThresholds !== undefined) {
       try {
         const readBack = await runtimeRequest("/api/settings", { redirect: "error" }, pinned);
@@ -82,11 +85,12 @@ export async function handleSystemSettingsParity(argsInput: string[], deps: Runt
       } catch { unverified.push("mainAccountHardLock"); }
     }
     for (const [key, requested] of Object.entries(body)) {
-      if (key === "ultraFastTier" || key === "ultraFastAccountIds" || key === "codexMainAccountHardLockThresholds" || key === "codexMainAccountHardLockUnlock" || key === "codexMainAccountHardLockResume") continue;
+      if (key === "ultraFastTier" || key === "ultraFastAccountIds" || key === "codexMainAccountHardLockThresholds" || key === "codexMainAccountHardLockUnlock" || key === "codexMainAccountHardLockResume" || isLiveSettingsField(key)) continue;
       const actual = response[key];
       if (typeof actual === typeof requested && (key !== "streamMode" || ["auto", "legacy-tee", "eager-relay"].includes(actual as string))) observed[key] = actual;
       if (actual !== requested) unverified.push(key);
     }
+    observeLiveSettings(body, response, observed, unverified);
     if (Object.hasOwn(body, "ultraFastTier") || Object.hasOwn(body, "ultraFastAccountIds")) {
       try {
         const readBack = await runtimeRequest("/api/settings", { redirect: "error" }, pinned);
@@ -116,11 +120,11 @@ export async function handleSystemSettingsParity(argsInput: string[], deps: Runt
       data.desktop = report;
     }
     if (unverified.length) { data.verification = "unverified"; data.unverifiedFields = unverified; }
-    const lines = ["System settings accepted.", ...Object.entries(observed).map(([key, value]) => `${key}: ${typeof value === "object" ? JSON.stringify(value) : value}`)];
+    const lines = ["System settings accepted.", ...Object.entries(observed).map(([key, value]) => `${key}: ${typeof value === "object" || key === "compactionAdditionalInstructions" ? JSON.stringify(value) : value}`)];
     if (unverified.length) lines.push(`Read-back is unverified for: ${unverified.join(", ")}.`);
     if (nativePending) lines.push("Native client application is deferred or refused; the settings remain saved.");
     if (lockAction !== undefined) { printData(data, wantsJson, lines); return unverified.length ? 1 : 0; }
     const pendingCode = printSettingsResult(data, response.catalogRefreshPending, wantsJson, lines);
     return unverified.length || nativePending ? 1 : pendingCode;
-  });
+  }, LIVE_SETTINGS_ERRORS);
 }

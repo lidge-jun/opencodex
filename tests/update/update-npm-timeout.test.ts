@@ -45,7 +45,7 @@ test("timeout preserves ETIMEDOUT and permits recovery through the untouched lau
   let stage = "";
   try {
     const result = await transactionalNpmUpdateAsync({
-      packageDir, pkgName: "@fixture/opencodex", tag: "latest",
+      packageDir, stateHome: packageDir + "-home", pkgName: "@fixture/opencodex", tag: "latest",
       runNpm: (args: string[]) => {
         stage = args[args.indexOf("--prefix") + 1]!;
         return { status: null, error: Object.assign(new Error("npm install exceeded 180000 ms"), { code: "ETIMEDOUT" }), processTreeExited: true };
@@ -79,7 +79,7 @@ test.skipIf(process.platform !== "win32").each(["tree", "orphan"])("Windows cmd-
   try {
     const runReadyInstall = await readyTimeoutRunner(root, receipt);
     const result = await transactionalNpmUpdateAsync({
-      packageDir, pkgName: "@fixture/opencodex", tag: "latest",
+      packageDir, stateHome: packageDir + "-home", pkgName: "@fixture/opencodex", tag: "latest",
       runNpm: async (args: string[]) => {
         const stage = args[args.indexOf("--prefix") + 1]!;
         stageRoot = stage;
@@ -149,7 +149,7 @@ test.each([null, 0])("unproven process-tree exit with status %s retains stage an
   const logs: string[] = [];
   try {
     const result = await transactionalNpmUpdateAsync({
-      packageDir, pkgName: "@fixture/opencodex", tag: "latest", log: (line: string) => logs.push(line),
+      packageDir, stateHome: packageDir + "-home", pkgName: "@fixture/opencodex", tag: "latest", log: (line: string) => logs.push(line),
       runNpm: (args: string[]) => {
         stage = args[args.indexOf("--prefix") + 1]!;
         writeFileSync(join(stage, "still-owned"), "partial download");
@@ -171,7 +171,7 @@ test("async staging requires affirmative exit evidence, even on status zero", as
   const { root, packageDir } = fixture();
   let stage = "";
   try {
-    const result = await transactionalNpmUpdateAsync({ packageDir, pkgName: "@fixture/opencodex", tag: "latest",
+    const result = await transactionalNpmUpdateAsync({ packageDir, stateHome: packageDir + "-home", pkgName: "@fixture/opencodex", tag: "latest",
       runNpm: (args: string[]) => { stage = args[args.indexOf("--prefix") + 1]!; return { status: 0 }; },
     });
     expect(result.phase).toBe("stage");

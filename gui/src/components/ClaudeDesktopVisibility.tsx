@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { ProviderBadge } from "./shared/ProviderBadge";
 import { useI18n } from "../i18n/shared";
 import { Notice, Select } from "../ui";
 import { LANE_PAGE } from "../pages/claude-desktop-lane";
@@ -141,7 +142,9 @@ export default function ClaudeDesktopVisibility<T extends VisibilityModel>({
                   <strong title={model.label}>{model.label}</strong>
                   {model.label !== model.route && <code title={model.route}>{model.route}</code>}
                 </span>
-                <span className="badge badge-muted claude-visibility-provider">{providerOf(model.route)}</span>
+                <span className="badge badge-muted claude-visibility-provider">
+                  <ProviderBadge provider={providerOf(model.route)} label={providerOf(model.route)} size={14} />
+                </span>
                 {badges(model)}
               </li>
             );

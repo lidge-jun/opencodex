@@ -9,7 +9,7 @@ import { fetchProviderModelsWithAuth, refreshingModelsAuthResolver } from "../..
 import {
   awaitKiroModelRefreshForTests, clearKiroAccountModels, kiroAccountSupportsModel,
   kiroObservedContextWindow, KIRO_MODEL_CATALOG_TTL_MS, readKiroAccountModels,
-  refreshKiroAccountModelsDetached,
+  refreshKiroAccountModelsDetached, refreshKiroRoster,
 } from "../../../src/providers/kiro-model-catalog";
 import { removeTreeWithRetry } from "../../helpers/remove-tree";
 
@@ -312,5 +312,47 @@ test("a paused account's model evidence leaves the catalog and context limits", 
   const paused = getAccountSet("kiro")!.accounts.find(row => row.id === a.id)!;
   refreshKiroAccountModelsDetached(paused, provider, wire({ models: [] }, calls));
   await awaitKiroModelRefreshForTests(a.id);
+  expect(calls).toHaveLength(0);
+});
+
+test("live Kiro discovery joins accounts without generic GET and preserves shipped models", async () => {
+  setup();
+  await add("a");
+  await add("b");
+  const live = { ...provider, liveModels: true, models: ["shipped"] } as OcxProviderConfig;
+  const calls: Array<{ url: string; bearer: string; target: string; profile: string }> = [];
+  const deps = wire({ models: [{ modelId: "new-model" }] }, calls);
+  expect(await refreshKiroRoster(live, false, deps)).toBe(1);
+  expect(calls).toHaveLength(2);
+  const result = await fetchProviderModelsWithAuth({ name: "kiro", provider: live,
+    metadataModelIdCaseFold: false } as never, 60_000, undefined, refreshingModelsAuthResolver);
+  expect(result.models.map(m => m.id)).toEqual(["shipped", "new-model"]);
+  expect(result.outcome.state).toBe("authoritative");
+  expect(await refreshKiroRoster(live, true, deps)).toBe(1);
+  expect(calls).toHaveLength(4);
+});
+
+test("cold live discovery restores last-good evidence without treating a failed probe as success", async () => {
+  setup();
+  const account = await add("a");
+  const live = { ...provider, liveModels: true } as OcxProviderConfig;
+  expect(await refreshKiroRoster(live, false, wire({ models: [
+    { modelId: "kept", tokenLimits: { maxInputTokens: 16000 } },
+  ] }, []))).toBe(1);
+  clearKiroAccountModels();
+  expect(await refreshKiroRoster(live, false, wire({ models: [] }, []))).toBe(0);
+  expect(readKiroAccountModels(account)).toEqual([{ modelId: "kept", contextWindow: 16000 }]);
+  expect(await refreshKiroRoster(live, true, wire({ models: [{ modelId: "partial" }], nextToken: "more" }, []))).toBe(0);
+  expect(readKiroAccountModels(account)?.[0]?.modelId).toBe("kept");
+});
+
+test("static and disabled Kiro discovery never start a roster request", async () => {
+  setup();
+  await add("a");
+  const calls: Array<{ url: string; bearer: string; target: string; profile: string }> = [];
+  const deps = wire({ models: [{ modelId: "new-model" }] }, calls);
+  expect(await refreshKiroRoster({ ...provider, liveModels: false }, true, deps)).toBe(0);
+  process.env.OPENCODEX_KIRO_MODEL_DISCOVERY = "0";
+  expect(await refreshKiroRoster({ ...provider, liveModels: true }, true, deps)).toBe(0);
   expect(calls).toHaveLength(0);
 });

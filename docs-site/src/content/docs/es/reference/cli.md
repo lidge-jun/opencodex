@@ -153,7 +153,16 @@ ocx help models preset show
 
 Para pools de cuentas, configuración, conexiones remotas, modelos y proveedores, la línea **Inspect first** de la ayuda de cada familia ofrece un punto de partida de solo lectura e indica si examina la configuración local o el servicio en ejecución. Un comando de solo lectura aún puede comprobar una conexión. Las consultas del catálogo en vivo pueden acceder al proveedor y reconciliar el estado de descubrimiento; utiliza la vista local o las llegadas registradas para una inspección pasiva.
 
-Lee el capítulo correspondiente en `skills/ocx/references/01_management_surface.md` o en las páginas públicas de familias de comandos anteriores. `ocx help --all` permite acceder a la referencia completa. El inventario amplio para lectura por máquinas es opcional:
+Lee la habilidad operativa oficial directamente desde la CLI instalada, sin una copia del repositorio ni un proxy en ejecución:
+
+```bash
+ocx skills list
+ocx skills get ocx
+ocx skills get ocx --references
+ocx skills get ocx --reference 03_recipes
+```
+
+Añade `--json` para obtener una salida estructurada. Estos comandos leen la guía y las referencias incluidas con la versión de la CLI que atiende el comando (también Desktop cuando gestiona el comando de terminal). No registran ninguna habilidad en el arnés de un agente. `ocx help --all` permite acceder a la referencia completa. El inventario amplio para lectura por máquinas es opcional:
 
 ```bash
 ocx capabilities --json

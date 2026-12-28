@@ -1,0 +1,145 @@
+{
+  "port": 36219,
+  "managementUsageMaxReadBytes": 67108864,
+  "appOwnedMemoryBudgetMb": 256,
+  "hostname": "127.0.0.1",
+  "providers": {
+    "fixture-chat": {
+      "apiKeyPool": [
+        {
+          "id": "key-a",
+          "key": "synthetic-provider-key-a",
+          "label": "Synthetic A",
+          "addedAt": 1700000000000
+        },
+        {
+          "id": "key-b",
+          "key": "synthetic-provider-key-b",
+          "label": "Synthetic B",
+          "addedAt": 1700000000001
+        }
+      ],
+      "adapter": "openai-chat",
+      "baseUrl": "http://127.0.0.1:32855/v1",
+      "allowPrivateNetwork": true,
+      "authMode": "key",
+      "apiKey": "synthetic-provider-key-a",
+      "defaultModel": "fixture-model",
+      "models": [
+        "fixture-model",
+        "fixture-held",
+        "fixture-error"
+      ],
+      "xFutureProviderField": {
+        "mode": "unknown-to-this-release",
+        "levels": [
+          1,
+          2,
+          3
+        ]
+      }
+    },
+    "openai": {
+      "adapter": "openai-responses",
+      "baseUrl": "https://chatgpt.com/backend-api/codex",
+      "codexAccountMode": "pool",
+      "authMode": "forward"
+    }
+  },
+  "defaultProvider": "fixture-chat",
+  "fastRows": true,
+  "openaiProviderTierVersion": 2,
+  "providerDefaultModelsVersion": 1,
+  "subagentModelsVersion": 5,
+  "subagentModels": [
+    "gpt-6.3-astra",
+    "gpt-6.2-sol",
+    "gpt-6-luna"
+  ],
+  "clientIntegrations": {
+    "codex": false,
+    "grok": false,
+    "claude-desktop": false
+  },
+  "spend": {
+    "root": {
+      "maxTokens": 1000000000
+    },
+    "identity": {
+      "maxTokens": 1000000000
+    }
+  },
+  "apiKeys": [
+    {
+      "key": "synthetic-fixture-client-key",
+      "id": "fixture-client",
+      "name": "Synthetic client",
+      "createdAt": "2026-01-01T00:00:00.000Z"
+    }
+  ],
+  "codexAccounts": [
+    {
+      "id": "fixture-pool-a",
+      "email": "pool-a@example.com",
+      "alias": "Synthetic pool A",
+      "plan": "plus",
+      "chatgptAccountId": "synthetic-account-a",
+      "isMain": false
+    },
+    {
+      "id": "fixture-pool-b",
+      "email": "pool-b@example.com",
+      "alias": "Synthetic pool B",
+      "plan": "pro",
+      "chatgptAccountId": "synthetic-account-b",
+      "isMain": false
+    }
+  ],
+  "claudeCode": {
+    "systemEnv": false,
+    "injectAgents": false,
+    "intercept": {
+      "enabled": false
+    },
+    "authMode": "subscription",
+    "authModeMigratedAt": "2026-12-27T15:39:13.296Z"
+  },
+  "xFutureTopLevel": {
+    "schema": 99,
+    "note": "A later release wrote this block.",
+    "nested": {
+      "keep": [
+        true,
+        null,
+        "text"
+      ]
+    }
+  },
+  "xFutureScalar": "keep-me",
+  "helperModelDefaultsVersion": 1,
+  "codexReserveMigration": 1,
+  "codexReserveEnabled": false,
+  "combos": {
+    "fixture-combo": {
+      "strategy": "failover",
+      "stickyLimit": 1,
+      "defaultEffort": null,
+      "targets": [
+        {
+          "provider": "fixture-chat",
+          "model": "fixture-model",
+          "weight": 1
+        },
+        {
+          "provider": "fixture-chat",
+          "model": "fixture-error",
+          "weight": 1
+        }
+      ]
+    }
+  },
+  "fallback": {
+    "model": false
+  },
+  "activeCodexAccountId": "fixture-pool-a"
+}

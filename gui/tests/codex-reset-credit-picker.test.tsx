@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { captureApiTarget, configureApiTargets, targetFetch } from "../src/api";
+import { captureApiTarget, configureApiTargets, resetApiAuthFetchForTests, targetFetch } from "../src/api";
 import { apiTargetIdentity, standaloneApiTargets, targetsFromMachineStatus } from "../src/api-targets";
 import CodexAccountPool from "../src/components/CodexAccountPool";
 import { CodexAccountResetModal } from "../src/components/codex-account-reset-modal";
@@ -146,6 +146,7 @@ afterEach(async () => {
     root = null;
   }
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  resetApiAuthFetchForTests();
   for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
   Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
   await win.happyDOM?.close?.();
@@ -470,6 +471,17 @@ test("nothing can be spent while credit details load, and a late answer for anot
   await click(buttonByText("Review reset"));
   await click(buttonByText("Redeem 1 reset"));
   expect(posts).toEqual([expect.objectContaining({ route: "consume-confirmed", accountReceipt: ACCOUNT_RECEIPT, accountId: "pool-b", creditId: "cr-soon" })]);
+});
+
+test("a sign-in that cannot spend sees why before confirming, and nothing is posted", async () => {
+  creditsFor["pool-a"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED, sessionCanSpend: false });
+  await mountPool([poolAccount("pool-a", "a@example.test")]);
+  await openPopup("a@example.test");
+  expect(host.querySelector("[data-reset-session-required]")?.textContent).toContain("ocx gui pair --origin");
+  expect(buttonByText("Review reset")?.disabled).toBe(true);
+  await click(buttonByText("Review reset"));
+  expect(buttonByText("Redeem 1 reset")).toBeNull();
+  expect(posts).toEqual([]);
 });
 
 /** Shared-modal checks. The current and the classic pool render this same component with the same props. */
@@ -1098,6 +1110,8 @@ test("redeemResetCredit classifies chosen-credit answers as settled, unknown or 
     [async () => Response.json({ error: "Invalid creditId format" }, { status: 400 }), "rejected", "codexAuth.resetError"],
     [async () => Response.json({ error: "Upstream error 400" }, { status: 400 }), "unknown", undefined],
     [async () => new Response("bad request", { status: 400 }), "unknown", undefined],
+    [async () => Response.json({ error: { code: "session_required" } }, { status: 403 }), "rejected", "resetSession.required"],
+    [async () => Response.json({ error: "Upstream error 403" }, { status: 403 }), "unknown", undefined],
   ];
   for (const [answer, attempt, toast] of cases) {
     consume = answer;

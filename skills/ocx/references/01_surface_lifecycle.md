@@ -8,7 +8,39 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 14.
+Declared capabilities: 25.
+
+### `ocx skills list`
+
+Usage: `ocx skills list [--json]`
+
+List the operating guides bundled with this CLI version.
+
+State-changing: no. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the CLI version and skill names as JSON. |
+
+### `ocx skills get`
+
+Usage: `ocx skills get ocx [--references | --reference <name>] [--json]`
+
+Read a bundled guide or one reference without contacting the proxy.
+
+State-changing: no. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--references` | boolean | List available reference files instead of printing the guide. |
+| `--reference` | string | Print one reference by filename or short name. |
+| `--json` | boolean | Emit the selected Markdown or reference list as JSON. |
+
+- Reads version-matched content. Does not install a skill in the agent harness.
 
 ### `ocx codex-provider`
 
@@ -65,6 +97,22 @@ Drives no management route.
 
 - Exit 0 carries a trustworthy verdict (live or proven absent); exit 1 means the CLI could not resolve and a caller must refuse to guess — unknown liveness never reads as absent.
 - Built for embedding shells (desktop app): the liveness budgets stay owned by src/server/proxy-liveness.ts.
+
+### `ocx restart`
+
+Usage: `ocx restart`
+
+Request a graceful restart of the verified running proxy, preserving routing.
+
+State-changing: yes. JSON mode: `none`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/system/restart` |
+| POST | `/api/stop` |
+
+- Waits a bounded time for in-flight requests, then restarts even if some have not finished. A successful restart does not show whether an interrupted request took effect upstream. If no proxy is running, it uses the normal ocx ensure start policy instead and sends no request.
+- When the running proxy is older than this CLI and is a standalone macOS or Linux proxy, it stops that proxy through POST /api/stop and starts the current installation.
 
 ### `ocx capabilities`
 
@@ -239,3 +287,142 @@ Drives no management route.
 
 - Local OS service manager: macOS launchd, Linux systemd, Windows Task Scheduler or WinSW. No management API or JSON mode.
 - remove is an alias for uninstall.
+
+### `ocx tray install`
+
+Usage: `ocx tray install [--no-start] [--json]`
+
+Windows tray install.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--no-start` | boolean | Install without starting the tray. |
+| `--json` | boolean | Emit the result as JSON. |
+
+- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
+- Lifecycle writes require Windows.
+
+### `ocx tray start`
+
+Usage: `ocx tray start [--json]`
+
+Windows tray start.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the result as JSON. |
+
+- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
+- Lifecycle writes require Windows.
+
+### `ocx tray stop`
+
+Usage: `ocx tray stop [--json]`
+
+Windows tray stop.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the result as JSON. |
+
+- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
+- Lifecycle writes require Windows.
+
+### `ocx tray status`
+
+Usage: `ocx tray status [--json]`
+
+Windows tray status.
+
+State-changing: no. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the result as JSON. |
+
+- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
+- Lifecycle writes require Windows.
+
+### `ocx tray uninstall`
+
+Usage: `ocx tray uninstall [--json]`
+
+Windows tray uninstall.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the result as JSON. |
+
+- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
+- remove aliases uninstall.
+
+### `ocx safety status`
+
+Usage: `ocx safety status [--json]`
+
+Show the feature kill switches and what turned each feature off.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/feature-safety` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the switches as JSON. |
+
+- Reads the running proxy, whose OCX_DISABLE_FEATURES can differ from this shell's, and falls back to feature-safety.json and this shell when none answers. source says which.
+- restartRequired is true when the running proxy still uses the earlier setting.
+
+### `ocx safety disable`
+
+Usage: `ocx safety disable <feature>... [--json]`
+
+Turn features off in feature-safety.json.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the result and the switches as JSON. |
+
+- Features: parked-mcp, acp-pool, wasm-core, codex-app-server, claude-cli-sdk, grok-acp, link-ws, client-writers.
+- Edits the file directly, so it works while the proxy is stopped and with a damaged config.json. A running turn finishes on the path it started with. wasm-core needs a restart.
+- Turning a provider off never moves its turns to another provider. client-writers stops new writes only: disconnect, restore and uninstall still work.
+
+### `ocx safety enable`
+
+Usage: `ocx safety enable <feature>... [--json]`
+
+Turn features on again in feature-safety.json.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the result and the switches as JSON. |
+
+- A feature named in the proxy's OCX_DISABLE_FEATURES stays off until the variable changes and the proxy restarts.

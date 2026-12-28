@@ -13,6 +13,7 @@ import type { TFn } from "../i18n/shared";
 import { IconChevron, IconSearch, IconSliders, IconX } from "../icons";
 import { NAV_GROUPS, NAV_TIERS, type NavGroup, type NavGroupId, type NavTier } from "../nav-groups";
 import { isEditableTarget, numberModifierHeld, searchShortcutLabel, settingsShortcutLabel, shortcutLabel, shortcutStyle } from "../lib/nav-shortcuts";
+import { InlineEmptyState } from "./shared/FeedbackBanner";
 import { RailTooltip, type RailTooltipState } from "./sidebar-rail-foot";
 
 const ADVANCED_OPEN_KEY = "ocx-nav-advanced-open";
@@ -85,6 +86,7 @@ export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const openedFromButton = useRef(false);
   const listId = useId();
+  const advancedListId = useId();
 
   useEffect(() => {
     try {
@@ -383,7 +385,7 @@ export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate
                     <IconSearch aria-hidden="true" />
                     <input ref={inputRef} type="search" className="nav-search-input" value={query}
                       placeholder={t("shellV2.navSearchPlaceholder")}
-                      aria-label={searchLabel} role="combobox" aria-expanded="true" aria-autocomplete="list"
+                      aria-label={searchLabel} role="combobox" aria-expanded={results.length > 0} aria-autocomplete="list"
                       aria-controls={listId}
                       aria-activedescendant={results.length ? `${listId}-${Math.min(highlight, results.length - 1)}` : undefined}
                       onChange={event => { setQuery(event.target.value); setHighlight(0); }}
@@ -392,14 +394,19 @@ export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate
                       <IconX />
                     </button>
                   </div>
-                  {trimmed && results.length === 0 && <div className="nav-search-empty" role="status">{t("shellV2.navSearchEmpty")}</div>}
+                  {trimmed && results.length === 0 && (
+                    <InlineEmptyState as="div" role="status" className="nav-search-empty text-[12.5px] text-fg-subtle">
+                      {t("shellV2.navSearchEmpty")}
+                    </InlineEmptyState>
+                  )}
                   <div id={listId} className="nav-search-results" role="listbox" aria-label={searchLabel}>
                     {results.map((entry, index) => {
                       const { Icon } = entry.group;
+                      const isHighlighted = index === Math.min(highlight, results.length - 1);
                       return (
                         <button key={entry.page} id={`${listId}-${index}`} type="button" role="option" tabIndex={-1}
-                          aria-selected={index === Math.min(highlight, results.length - 1)}
-                          className={`nav-item nav-search-result${index === Math.min(highlight, results.length - 1) ? " is-highlighted" : ""}`}
+                          aria-selected={isHighlighted}
+                          className={`nav-item nav-search-result${isHighlighted ? " is-highlighted" : ""}`}
                           onMouseEnter={() => setHighlight(index)}
                           onMouseDown={event => event.preventDefault()}
                           onClick={() => go(entry.page)}>
@@ -518,12 +525,14 @@ export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate
         const visible = advancedOpen ? groups : groups.filter(group => group.id === activeGroupId);
         return (
           <div key={tier} className={`nav-tier nav-tier--folding${advancedOpen ? " is-open" : ""}`} data-tier={tier}>
-            <button type="button" className="nav-tier-toggle" aria-expanded={advancedOpen}
+            <button type="button" className="nav-tier-toggle" aria-expanded={advancedOpen} aria-controls={advancedListId}
               onClick={() => setAdvancedOpen(open => !open)}>
               <span className="nav-tier-label">{t(tierKey)}</span>
               <IconChevron aria-hidden="true" className="nav-tier-chevron" />
             </button>
-            {visible.map(group => row(group, desktopShell && group.id === "advanced" ? settingsShortcutLabel(style) : null))}
+            <div id={advancedListId} className="flex flex-col gap-px">
+              {visible.map(group => row(group, desktopShell && group.id === "advanced" ? settingsShortcutLabel(style) : null))}
+            </div>
           </div>
         );
       })}

@@ -46,6 +46,8 @@ describe("#9307 Kiro bonus credits", () => {
     const snapshot = await fetchKiroUsageSnapshot(context);
     expect(snapshot?.exhausted).toBe(false);
     expect(snapshot?.quota.monthlyPercent).toBeCloseTo((961 + 238.73) / (961 + 500) * 100, 3);
+    expect(snapshot?.quota.kiroCreditPools?.total).toEqual({ used: 1199.73, limit: 1461 });
+    expect(snapshot?.quota.kiroCreditPools?.bonus).toEqual({ used: 238.73, limit: 500 });
     expect(snapshot?.quota.kiroCreditsUsed).toBe(961);
     expect(snapshot?.quota.kiroCreditsLimit).toBe(961);
     const window = snapshot?.quota.customWindows?.find(row => row.label === "Bonus credits");
@@ -126,6 +128,7 @@ describe("#9307 Kiro bonus credits", () => {
     const snapshot = await fetchKiroUsageSnapshot(context);
     const saved = sanitizeKiroQuota(snapshot!.quota);
     expect(saved.customWindows).toEqual(snapshot!.quota.customWindows);
+    expect(saved.kiroCreditPools).toEqual(snapshot!.quota.kiroCreditPools);
     expect(saved.monthlyPercent).toBe(snapshot!.quota.monthlyPercent);
   });
 });

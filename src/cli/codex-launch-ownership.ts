@@ -1,6 +1,10 @@
+import { dlopen, ptr, read, type Pointer } from "bun:ffi";
 import { closeSync, fstatSync, lstatSync, openSync, readlinkSync, type Stats } from "node:fs";
-import { dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { resolveTrustedWindowsPowerShellExe } from "../lib/windows-elevation";
+import { dirname, isAbsolute, join, resolve, sep, win32 } from "node:path";
+import { resolveWindowsCurrentSid } from "../codex/windows-current-sid";
+import { resolveTrustedWindowsPowerShellExe, resolveTrustedWindowsSystemDirectory } from "../lib/windows-elevation";
+import type { WindowsPermissionRead } from "../lib/windows-file-permissions";
+import { windowsHeldPermissionReader } from "../lib/windows-held-permissions";
 import type { CodexTokenRefusal, CodexTokenRefusalReporter } from "./codex-launch-diagnostics";
 
 type OwnershipStat = Pick<Stats, "uid" | "mode" | "isFile" | "isDirectory" | "isSymbolicLink"> & {
@@ -92,8 +96,242 @@ try {
 } catch { exit 1 }
 `;
 const ENCODED_SCRIPT = Buffer.from(SCRIPT, "utf16le").toString("base64");
+const WINDOWS_SID_RE = /^S-1-\d+(?:-\d+)+$/i;
+const WINDOWS_SYSTEM_SID = "S-1-5-18";
+const WINDOWS_ADMIN_SID = "S-1-5-32-544";
+const WINDOWS_TRUSTED_INSTALLER_SID = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+// Match SCRIPT's exact mutation bitmasks (unsigned 32-bit):
+// 1343029590 = GENERIC_WRITE | GENERIC_ALL | WRITE_OWNER | WRITE_DAC | DELETE | FILE_WRITE_ATTRIBUTES | FILE_DELETE_CHILD | FILE_WRITE_EA | FILE_APPEND_DATA | FILE_WRITE_DATA
+// 1343029312 = GENERIC_WRITE | GENERIC_ALL | WRITE_OWNER | WRITE_DAC | DELETE | FILE_DELETE_CHILD
+const WINDOWS_MUTATION_STRICT = 1343029590;
+const WINDOWS_MUTATION_ANCESTOR = 1343029312;
+const WINDOWS_INHERIT_ONLY_ACE = 8;
+// FOLDERID_ProgramData ({62AB5D82-FDC1-4DC3-A9DD-070D1D495D97}), little-endian Data1/Data2/Data3.
+const PROGRAM_DATA_FOLDER_ID = Buffer.from("825dab62c1fdc34da9dd070d1d495d97", "hex");
 
-function windowsOwnershipCheck(home: string, namespace: boolean, fixtureDirectory?: string, report?: CodexTokenRefusalReporter, paths?: readonly string[]): boolean {
+export interface WindowsLaunchNativeAclSource {
+  userSid(): string;
+  read(path: string, directory: boolean): WindowsPermissionRead;
+  programData?(): string | null;
+  lstat?(path: string): { isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean };
+}
+
+export type WindowsNativeOwnershipVerdict =
+  | { readonly kind: "allow" }
+  | { readonly kind: "refuse"; readonly refusal: CodexTokenRefusal }
+  | { readonly kind: "inconclusive" };
+
+let programDataLookup: (() => string | null) | null | undefined;
+function resolveWindowsProgramDataNative(): string | null {
+  if (programDataLookup === undefined) {
+    if (process.platform !== "win32" || process.arch !== "x64") {
+      programDataLookup = null;
+    } else {
+      try {
+        const systemDir = resolveTrustedWindowsSystemDirectory();
+        const shell = dlopen(win32.join(systemDir, "shell32.dll"), {
+          SHGetKnownFolderPath: { args: ["ptr", "u32", "ptr", "ptr"], returns: "i32" },
+        });
+        let ole;
+        try {
+          ole = dlopen(win32.join(systemDir, "ole32.dll"), {
+            CoTaskMemFree: { args: ["ptr"], returns: "void" },
+          });
+        } catch (error) {
+          shell.close();
+          throw error;
+        }
+        programDataLookup = () => {
+          const output = new BigUint64Array(1);
+          let address = 0;
+          try {
+            const hr = shell.symbols.SHGetKnownFolderPath(ptr(PROGRAM_DATA_FOLDER_ID), 0, null, ptr(output));
+            address = Number(output[0]);
+            if (hr !== 0 || !Number.isSafeInteger(address) || address <= 0) return null;
+            const units: number[] = [];
+            for (let index = 0; index < 32_768; index += 1) {
+              const unit = read.u16(address as Pointer, index * 2);
+              if (unit === 0) {
+                const value = String.fromCharCode(...units);
+                return win32.isAbsolute(value) && /^[A-Za-z]:\\/.test(value) ? value : null;
+              }
+              units.push(unit);
+            }
+            return null;
+          } catch {
+            return null;
+          } finally {
+            if (address > 0 && Number.isSafeInteger(address)) ole.symbols.CoTaskMemFree(address as Pointer);
+          }
+        };
+      } catch {
+        programDataLookup = null;
+      }
+    }
+  }
+  return programDataLookup ? programDataLookup() : null;
+}
+
+function windowsNativeLaunchAclSource(): WindowsLaunchNativeAclSource | null {
+  const reader = windowsHeldPermissionReader();
+  if (!reader) return null;
+  return {
+    userSid: () => resolveWindowsCurrentSid(() => { throw new Error("native account lookup unavailable"); }),
+    read: (path, directory) => reader.read(path, directory),
+    programData: resolveWindowsProgramDataNative,
+  };
+}
+
+let windowsLaunchNativeAclSetupForTests: (() => WindowsLaunchNativeAclSource | null) | null = null;
+/** Test hook to supply a deterministic native ACL reader or force PowerShell fallback with `() => null`. */
+export function setWindowsLaunchNativeAclSourceForTests(
+  source: WindowsLaunchNativeAclSource | (() => WindowsLaunchNativeAclSource | null) | null,
+): void {
+  windowsLaunchNativeAclSetupForTests = source === null || typeof source === "function" ? source : () => source;
+}
+
+/**
+ * In-process Windows ACL fast path matching SCRIPT's exact owner and DACL policy.
+ * Returns "inconclusive" for reparse points, short/non-local paths, unreadable descriptors
+ * or unsupported ACE types so the caller falls back to the bounded PowerShell check.
+ */
+export function evaluateWindowsOwnershipNative(
+  source: WindowsLaunchNativeAclSource,
+  home: string,
+  namespace: boolean,
+  fixtureDirectory?: string,
+  paths?: readonly string[],
+): WindowsNativeOwnershipVerdict {
+  try {
+    const rawUser = source.userSid();
+    if (!WINDOWS_SID_RE.test(rawUser)) return { kind: "inconclusive" };
+    const user = rawUser.toUpperCase();
+    const trusted = new Set([user, WINDOWS_SYSTEM_SID, WINDOWS_ADMIN_SID]);
+    const statPath = source.lstat ?? ((target: string) => lstatSync(target));
+    const chain = paths !== undefined;
+    let exactOwners = 2;
+    const entries: { path: string; directory: boolean }[] = [];
+
+    if (chain) {
+      if (paths.length === 0) return { kind: "refuse", refusal: "ownership" };
+      exactOwners = 0;
+      for (const entry of paths) {
+        let st;
+        try { st = statPath(entry); }
+        catch { return { kind: "inconclusive" }; }
+        if (st.isSymbolicLink() || (!st.isDirectory() && !st.isFile())) return { kind: "inconclusive" };
+        entries.push({ path: win32.resolve(entry), directory: st.isDirectory() });
+      }
+    } else if (namespace) {
+      exactOwners = 0;
+      let systemDir = fixtureDirectory;
+      if (!systemDir) {
+        const programData = source.programData?.();
+        if (!programData) return { kind: "inconclusive" };
+        systemDir = win32.join(programData, "OpenAI", "Codex");
+      }
+      systemDir = win32.resolve(systemDir);
+      for (const file of ["config.toml", "requirements.toml", "managed_config.toml"]) {
+        try {
+          statPath(win32.join(systemDir, file));
+          return { kind: "refuse", refusal: "systemConfig" };
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException)?.code;
+          if (code !== "ENOENT" && code !== "ENOTDIR") return { kind: "inconclusive" };
+        }
+      }
+      let existing = systemDir;
+      let existingStat: { isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean } | undefined;
+      for (;;) {
+        try {
+          existingStat = statPath(existing);
+          break;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException)?.code;
+          if (code !== "ENOENT" && code !== "ENOTDIR") return { kind: "inconclusive" };
+        }
+        const parent = win32.dirname(existing);
+        if (!parent || parent === existing) return { kind: "inconclusive" };
+        existing = parent;
+      }
+      if (!existingStat.isDirectory() || existingStat.isSymbolicLink()) return { kind: "inconclusive" };
+      entries.push({ path: existing, directory: true });
+    } else {
+      if (!home) return { kind: "inconclusive" };
+      const resolvedHome = win32.resolve(home);
+      entries.push(
+        { path: resolvedHome, directory: true },
+        { path: win32.join(resolvedHome, "config.toml"), directory: false },
+      );
+    }
+
+    const seenAfterFirst = new Set(entries.slice(1).map(item => item.path.toLowerCase()));
+    for (let current = entries[0]!.path; ;) {
+      const parent = win32.dirname(current);
+      if (!parent || parent === current) break;
+      const lower = parent.toLowerCase();
+      if (!seenAfterFirst.has(lower)) {
+        seenAfterFirst.add(lower);
+        entries.push({ path: parent, directory: true });
+      }
+      current = parent;
+    }
+
+    for (let i = 0; i < entries.length; i++) {
+      const target = entries[i]!;
+      const readResult = source.read(target.path, target.directory);
+      if (typeof readResult === "string" || readResult.ownerSid === null) return { kind: "inconclusive" };
+      const owner = readResult.ownerSid.toUpperCase();
+      if (i < exactOwners && owner !== user) {
+        return { kind: "refuse", refusal: namespace ? "systemNamespace" : "ownership" };
+      }
+      if (i >= exactOwners && !trusted.has(owner) && owner !== WINDOWS_TRUSTED_INSTALLER_SID) {
+        return { kind: "refuse", refusal: namespace ? "systemNamespace" : "ownership" };
+      }
+      if (readResult.list !== "present") {
+        return { kind: "refuse", refusal: namespace ? "systemNamespace" : "ownership" };
+      }
+      const mutation = (chain && i > 0) || (!chain && (i >= 2 || (exactOwners === 0 && i >= 1)))
+        ? WINDOWS_MUTATION_ANCESTOR
+        : WINDOWS_MUTATION_STRICT;
+      for (const ace of readResult.entries) {
+        if ((ace.flags & WINDOWS_INHERIT_ONLY_ACE) !== 0) continue;
+        if (ace.type === 1) continue;
+        if (ace.type !== 0) return { kind: "inconclusive" };
+        const sid = ace.sid.toUpperCase();
+        if (trusted.has(sid)) continue;
+        if (i >= exactOwners && sid === WINDOWS_TRUSTED_INSTALLER_SID) continue;
+        if (((ace.mask >>> 0) & mutation) !== 0) {
+          return { kind: "refuse", refusal: namespace ? "systemNamespaceWritable" : "ownership" };
+        }
+      }
+    }
+    return { kind: "allow" };
+  } catch {
+    return { kind: "inconclusive" };
+  }
+}
+
+/** Why a permission check withholds the token, or null when it proved the paths are protected. */
+export function windowsOwnershipRefusal(
+  result: { success: boolean; exitedDueToTimeout?: boolean; exitCode: number | null }, namespace: boolean,
+): CodexTokenRefusal | null {
+  if (result.exitedDueToTimeout) return "checkTimeout";
+  if (result.success) return null;
+  if (!namespace) return "ownership";
+  return result.exitCode === 2 ? "systemNamespaceWritable" : result.exitCode === 3 ? "systemConfig" : "systemNamespace";
+}
+
+export function windowsOwnershipCheck(home: string, namespace: boolean, fixtureDirectory?: string, report?: CodexTokenRefusalReporter, paths?: readonly string[]): boolean {
+  const nativeSource = (windowsLaunchNativeAclSetupForTests ?? windowsNativeLaunchAclSource)();
+  if (nativeSource) {
+    const verdict = evaluateWindowsOwnershipNative(nativeSource, home, namespace, fixtureDirectory, paths);
+    if (verdict.kind === "allow") return true;
+    if (verdict.kind === "refuse") {
+      report?.(verdict.refusal);
+      return false;
+    }
+  }
   // Remove case aliases before constructing a Windows environment block. These
   // private protocol inputs must come from this call, never the caller's shell.
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
@@ -103,13 +341,16 @@ function windowsOwnershipCheck(home: string, namespace: boolean, fixtureDirector
   ], { env: { ...inherited, OCX_CODEX_OWNED_HOME: home, OCX_CODEX_NAMESPACE_CHECK: namespace ? "1" : "0",
     OCX_CODEX_NAMESPACE_FIXTURE: fixtureDirectory, OCX_CODEX_PATH_CHAIN: paths ? "1" : "0",
     OCX_CODEX_OWNED_PATHS: JSON.stringify(paths) }, stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 5_000, windowsHide: true });
-  const safe = result.success && !result.exitedDueToTimeout;
-  if (!safe && namespace) report?.(result.exitCode === 2 ? "systemNamespaceWritable" : result.exitCode === 3 ? "systemConfig" : "systemNamespace");
-  return safe;
+  const refusal = windowsOwnershipRefusal(result, namespace);
+  if (refusal) report?.(refusal);
+  return refusal === null;
 }
 
-/** Inspect lexical entries as well as every link target; realpath alone loses replacement authority. */
-export function codexLaunchProjectAliasIsOwned(path: string): boolean {
+/**
+ * Inspect lexical entries as well as every link target; realpath alone loses replacement authority.
+ * On Windows `report` receives the reason when the permission check itself refuses.
+ */
+export function codexLaunchProjectAliasIsOwned(path: string, report?: CodexTokenRefusalReporter): boolean {
   try {
     const paths = new Map<string, OwnershipStat>(), uid = process.getuid?.();
     const inspect = (entry: string): boolean => {
@@ -133,7 +374,7 @@ export function codexLaunchProjectAliasIsOwned(path: string): boolean {
       return parent === entry || inspect(parent);
     };
     if (!inspect(resolve(path))) return false;
-    if (process.platform === "win32") return windowsOwnershipCheck("", false, undefined, undefined, [...paths.keys()]);
+    if (process.platform === "win32") return windowsOwnershipCheck("", false, undefined, report, [...paths.keys()]);
     return process.platform !== "darwin" || macHasNoManagedCodexPreferences(paths);
   } catch { return false; }
 }
@@ -283,12 +524,12 @@ function macHasNoManagedCodexPreferences(paths: ReadonlyMap<string, OwnershipSta
 }
 
 /** Excludes other-user writers; it cannot isolate processes with the same user identity. */
-export function codexLaunchHomeIsOwned(home: string): boolean {
+export function codexLaunchHomeIsOwned(home: string, report?: CodexTokenRefusalReporter): boolean {
   try {
     const directory = ownershipStat(home), config = ownershipStat(join(home, "config.toml"));
     if (!directory.isDirectory() || directory.isSymbolicLink() || !config.isFile() || config.isSymbolicLink()) return false;
     if (process.platform === "win32") {
-      return windowsOwnershipCheck(home, false);
+      return windowsOwnershipCheck(home, false, undefined, report);
     }
     const uid = process.getuid?.();
     if (uid === undefined || [directory, config].some(stat => stat.uid !== uid || (stat.mode & 0o022) !== 0)) return false;

@@ -143,3 +143,51 @@ describe("auto mode server review: dangerous-tool-use beta and safeguards", () =
     expect(built.wireBody).not.toHaveProperty("safeguards");
   });
 });
+
+describe("message-level output_config and the betas that admit it (#10066)", () => {
+  const PER_TURN = "per-turn-control-2026-07-01";
+  const PER_MESSAGE = "mid-conversation-output-config-2026-07-01";
+  const user = Object.freeze({ role: "user", content: "fixture" });
+  const reminder = Object.freeze({ role: "system", content: [{ type: "text", text: "reminder" }], output_config: { effort: "low" } });
+  const effortOnly = Object.freeze({ role: "system", content: [], output_config: { effort: "high" } });
+  const perTurn = Object.freeze({
+    model: "selector", max_tokens: 16, output_config: Object.freeze({ effort: "medium" }),
+    messages: Object.freeze([user, reminder, effortOnly, user]),
+  });
+  const stripped = [user, { role: "system", content: reminder.content }, user];
+  // A complete bundle whose entrypoint label is not a recognized native client.
+  const unrecognized = captureAnthropicClientIdentity(new Headers({
+    "User-Agent": "claude-cli/2.1.355 (external, t3-code)", "X-App": "cli",
+    "X-Claude-Code-Session-Id": "11111111-1111-4111-8111-111111111111",
+    "X-Stainless-Lang": "js", "X-Stainless-Runtime": "node",
+  }));
+  const buildPerTurn = (overrides: Partial<OcxProviderConfig> = {}, callerAnthropicBeta?: string, clientIdentity = undefined as typeof observed) =>
+    buildAnthropicMessagesPassthroughRequest({ ...provider, ...overrides }, "claude-opus-5-6", perTurn, undefined, { callerAnthropicBeta, clientIdentity });
+
+  for (const authMode of ["key", "oauth"] as const) {
+    test(`${authMode}: an unrecognized client loses the field together with its beta`, () => {
+      const built = buildPerTurn({ authMode }, PER_TURN, unrecognized);
+      expect(built.droppedBetaNames).toEqual([PER_TURN]);
+      const body = JSON.parse(built.body);
+      expect(body.messages).toEqual(stripped);
+      expect(body.output_config).toEqual({ effort: "medium" });
+      expect(perTurn.messages).toEqual([user, reminder, effortOnly, user]);
+    });
+    test(`${authMode}: an observed Claude Code client keeps the field and its beta`, () => {
+      const built = buildPerTurn({ authMode }, PER_TURN, observed);
+      expect(new Headers(built.headers).get("anthropic-beta")?.split(",")).toContain(PER_TURN);
+      expect(built.wireBody.messages).toEqual(perTurn.messages);
+      expect(built.droppedBetas).toBe(false);
+    });
+  }
+  test("either beta in an operator header keeps the field", () => {
+    for (const beta of [PER_TURN, PER_MESSAGE]) {
+      expect(buildPerTurn({ headers: { "Anthropic-Beta": beta.toUpperCase() } }).wireBody.messages).toEqual(perTurn.messages);
+    }
+  });
+  test("a compatible destination receives neither, even for an observed client", () => {
+    const built = buildPerTurn({ baseUrl: "https://compatible.example" }, PER_TURN, observed);
+    expect(new Headers(built.headers).has("anthropic-beta")).toBe(false);
+    expect(built.wireBody.messages).toEqual(stripped);
+  });
+});

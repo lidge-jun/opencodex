@@ -115,7 +115,7 @@ ocx login anthropic
 通过正在运行的代理列出并切换提供方账号和 API 密钥池。随附的帮助输出如下：
 
 ```text
-Usage: ocx account <list|history|current|use|clear|refresh|auto-switch|alias|priority|pause|resume|reset-affinity|pause-exhausted|strategy|sticky|remove|clear-cooldown|add-key|import|import-orca|login|reauth|code|cancel|reset-credits|grok-reset-coupons|main> ...
+Usage: ocx account <list|history|low-quota-events|quota|diagnostics|failover|current|use|clear|refresh|auto-switch|alias|preserve-signed-in|priority|pause|resume|pause-exhausted|reset-affinity|routes|pool|credits|use-remaining|quota-activation|login|reauth|code|cancel|remove|clear-cooldown|probe|add-key|import|import-orca|agy|reset-credits|grok-reset-coupons|anthropic-reset-grants|main> ...
 
 list [provider]     Codex account pool, OAuth accounts and API keys (identifiers shown masked as the API returns them).
 history openai <pool-account-id> [--limit <1-200>]  Recent routing decisions for one Codex pool account.
@@ -130,8 +130,11 @@ resume <provider> <id|alias|main>  Return a paused account to automatic selectio
 pause-exhausted <provider>  Pause every account whose quota is spent.
 clear-cooldown <openai|anthropic> <id|alias|main>  Drop a cooldown the proxy set after an upstream failure.
 reset-affinity <anthropic|anthropic2> [--json]  Confirm all session bindings are cleared, even with no accounts; selection and pause state stay unchanged. Run on the Home; a Remote Link Child names the Home and sends no request.
-strategy <provider> [<quota|round-robin|fill-first|reset-first|preserve-long-quota>]  Pool placement strategy; omit the value to read it.
-sticky <provider> [<1-100>]  Requests a bound thread keeps on one account; omit the value to read it.
+pool <provider> [--strategy NAME] [--sticky N] [--json]
+quota [provider] [--refresh] [--json]
+diagnostics <provider> [--json]
+low-quota-events [--limit N] [--json]
+failover openai [status|<0-20>] [--json]
 priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|reset]  Selection order; omit the value to read it.
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
 add-key <provider> [--label <label>]  Add a key read only from piped stdin.
@@ -144,9 +147,9 @@ main <doctor|list|register|add|reauth|switch|recover>  Manage the Codex App logi
 Codex pool selection applies to the next request after clearing existing affinity; in-flight requests keep their captured account.
 ```
 
-除 `import-orca` 外，子命令都要求代理正在运行，CLI 会自动解析其记录的运行时端口；`import-orca` 的预览完全在本地进行，而 `import-orca --apply` 要求代理已停止。成功操作的
-退出码为 0。无效用法、未知的提供方或账号/密钥 id、无法访问的代理，或 API 失败
-通常以 1 退出。但 `reset-affinity` 遇到 HTTP 404 时退出码为 4，遇到 HTTP 409 时为 5；其他 API 失败或未确认的结果退出码为 1。凭据字段会严格按管理 API 返回的样子显示（包括其屏蔽格式）；
+除 `import-orca` 外，子命令都要求代理正在运行，CLI 会自动解析其记录的运行时端口；`import-orca` 的预览完全在本地进行，而 `import-orca --apply` 要求代理已停止。`agy` 命令管理本地配置，除 `agy status` 外无需代理运行。成功操作的
+退出码为 0。所有子命令遇到无效用法或未知提供方时都以 2 退出；使用 `--json` 时，拒绝信息是 stdout 上的一个 JSON 对象。
+未知的账号/密钥 id 以 4 退出，无法访问的代理或 API 失败通常以 1 退出。但 `reset-affinity` 遇到 HTTP 404 时退出码为 4，遇到 HTTP 409 时为 5；其他 API 失败或未确认的结果退出码为 1。凭据字段会严格按管理 API 返回的样子显示（包括其屏蔽格式）；
 原始 API 密钥和 OAuth token 永远不会返回。显示上的便利字段都像仪表盘一样在
 客户端侧合成：`main` 是 `openai` 账号池中 Codex App 登录的 CLI 别名，没有邮箱的
 OAuth 账号会显示为 `Account N`，而 plan/label 列会在 plan、屏蔽后的邮箱、label 和
@@ -201,7 +204,7 @@ OAuth 账号会显示为 `Account N`，而 plan/label 列会在 plan、屏蔽后
 `auto` 会清除手动选择，让 Pool 重新按自身策略分配工作 — 但如果某个 Codex 账号的 id 恰为 `auto`，则精确 id 匹配优先；`ocx account clear <provider>` 始终恢复自动选择。Codex 账号可以用 `ocx account alias` 设置的别名代替 id 来指定；`priority`、`pause`、`resume`、`clear-cooldown`、`remove` 和 `alias` 同样如此。对于 Codex 账号，`auto`、`main` 和 `__main__` 为保留字（不区分大小写），不能设为别名。OAuth 账号和 API 密钥的显示名称仍遵循原有规则。
 
 选择已有的 Codex 账号、OAuth 账号或 API key。对 `openai` 而言，`main` 选择 Codex App 登录。
-Codex Pool 选择会清除 affinity，并从下一次请求开始生效，包括已有可见任务的请求；带会话 ID 的请求（包括常规 Codex CLI 和 App 轮次及子代理），或锚定到直接父任务的无会话请求，其绑定在关闭时最后一次 affinity 保存成功的情况下，代理正常重启后可保留，空闲时间最长为 24 小时。更深层的无会话链和 Codex App 主登录的绑定仅保存在内存中，重启后会重新分配；驱逐、账号删除、重新登录、崩溃或 affinity 重置仍可能使任务变为未绑定，但进行中的请求保留已捕获账号。此选择只控制 Pool routing；Direct mode 继续使用 caller-owned/native main credential。基于用量的主动切换、401/403 重新认证、429/retry-after cooldown、排除，以及输出前 429/402 故障恢复之后仍可能选择其他合格 Pool 账号。这些恢复路径在关闭基于用量的切换时仍然有效。账号变化后 OpenCodex 会重放对话上下文，但 provider prompt cache 可能需要重新预热。未知 provider 或 id 返回退出码 1。`--json` 返回：
+Codex Pool 选择会清除 affinity，并从下一次请求开始生效，包括已有可见任务的请求；带会话 ID 的请求（包括常规 Codex CLI 和 App 轮次及子代理），或锚定到直接父任务的无会话请求，其绑定在关闭时最后一次 affinity 保存成功的情况下，代理正常重启后可保留，空闲时间最长为 24 小时。更深层的无会话链和 Codex App 主登录的绑定仅保存在内存中，重启后会重新分配；驱逐、账号删除、重新登录、崩溃或 affinity 重置仍可能使任务变为未绑定，但进行中的请求保留已捕获账号。此选择只控制 Pool routing；Direct mode 继续使用 caller-owned/native main credential。基于用量的主动切换、401/403 重新认证、429/retry-after cooldown、排除，以及输出前 429/402 故障恢复之后仍可能选择其他合格 Pool 账号。这些恢复路径在关闭基于用量的切换时仍然有效。账号变化后 OpenCodex 会重放对话上下文，但 provider prompt cache 可能需要重新预热。未知 provider 返回退出码 2，未知 id 返回 4。`--json` 返回：
 遇到 **401/403** 时，App 登录会清除该账户的进程内 affinity 并要求重新认证。
 遇到 **429** 时，它会遵循 `Retry-After`、启动账户 cooldown、清除 affinity，
 并可将请求切换到另一个符合条件的 Pool 账户。即使 `autoSwitchThreshold: 0`，
@@ -241,8 +244,8 @@ JSON 外壳是 `{ accounts: AccountRow[] }`，每个 Codex 行上都会带有 `q
 对于 OAuth 和 API 密钥提供方，这会强制刷新提供方的配额报告端点；它不是重新登录
 token，也不是简单重读账号列表。`--json` 返回
 `{ provider, report: ProviderQuotaReport | null }`。不支持配额报告的提供方会打印
-`no quota report available for <provider>` 并以 0 退出。未知提供方和管理 API 失败
-会以 1 退出；上游配额探测如果失败或超时，则会降级为 `null` 或陈旧报告（以 0 退出），
+`no quota report available for <provider>` 并以 0 退出。未知提供方以 2 退出，管理 API 失败
+以 1 退出；上游配额探测如果失败或超时，则会降级为 `null` 或陈旧报告（以 0 退出），
 与仪表盘的配额条保持一致。
 
 ### `ocx account auto-switch <provider> <on|off|status|threshold <0-100>> [--json]`
@@ -261,7 +264,7 @@ generic OAuth: { provider, autoSwitchThreshold: number | null, enabled: boolean,
 ### `ocx account priority <provider> <account-id|alias|main> [<-100..100|first|earlier|normal|later|last|reset>] [--json]`
 
 读取或设置某个 Codex pool 账号的选择顺序：**数值越大越先使用**，默认值为 `0`，范围是 `-100` 到
-`100`。只有 `openai` 的 Codex pool 有选择顺序，其他 provider 返回退出码 1。`main` 指向 Codex Desktop
+`100`。只有 `openai` 的 Codex pool 有选择顺序，其他 provider 返回退出码 2。`main` 指向 Codex Desktop
 登录账号，它与其他 pool 账号一样参与排序：`ocx account priority openai main last` 就能把它留作备用。
 
 预设词只是小整数的别名：`first` 为 `+2`，`earlier` 为 `+1`，`normal` 为 `0`，`later` 为 `-1`，
@@ -270,8 +273,8 @@ generic OAuth: { provider, autoSwitchThreshold: number | null, enabled: boolean,
 顺序决定的是先考虑哪些账号，而不是哪些账号可用：选择仍然只在合格账号中进行，取仍有 quota 余量的
 最高 tier，再由 `accountPoolStrategy` 在该 tier 内挑选。暂停、cooldown 和重新认证都不受影响。改动
 从**下一个未绑定请求**起生效，而不仅限于新开的 session：一旦更高顺序重新有了余量，preemption 会立即把
-未绑定请求提上去。已绑定账号的 thread 通常会保留该账号直到其用尽；重新认证失败或 quota cooldown 仍可能更早解除绑定。连续的临时失败不再删除仍有效的线程绑定：请求会改由其他账号处理，绑定保留，该账号恢复服务后任务会回到原账号；若 10 分钟后仍在失败，绑定才会按常规解除。任何被接受的写入也会解除手动的“立即使用此账号”固定，无论固定在哪个账号上；写入与当前相同的顺序同样会解除，这是在保留当前所选账号的前提下解除固定的唯一方式（通过管理 API 清空活动账号同样会解除固定，但所选账号也一并丢失）。代理不可达、账号 id 不存在或取值不在
-允许范围内都会返回退出码 1。`--json` 返回：
+未绑定请求提上去。已绑定账号的 thread 通常会保留该账号直到其用尽；重新认证失败或 quota cooldown 仍可能更早解除绑定。连续的临时失败不再删除仍有效的线程绑定：请求会改由其他账号处理，绑定保留，该账号恢复服务后任务会回到原账号；若 10 分钟后仍在失败，绑定才会按常规解除。任何被接受的写入也会解除手动的“立即使用此账号”固定，无论固定在哪个账号上；写入与当前相同的顺序同样会解除，这是在保留当前所选账号的前提下解除固定的唯一方式（通过管理 API 清空活动账号同样会解除固定，但所选账号也一并丢失）。代理不可达返回退出码 1，账号 id 不存在返回 4，取值不在
+允许范围内返回 2。`--json` 返回：
 
 ```text
 { ok: true, provider, id, priority: number, preset: string | null }
@@ -285,7 +288,7 @@ generic OAuth: { provider, autoSwitchThreshold: number | null, enabled: boolean,
 ### `ocx account remove <provider> <id|alias|main> --yes [--json]`
 
 这个受保护的非交互式删除需要 `--yes`。删除前，它会验证 id 是否存在；缺失的 id
-会以 1 退出，而不会发送 DELETE。主 Codex App 登录不能被移除，因此会拒绝
+会以 4 退出，而不会发送 DELETE。主 Codex App 登录不能被移除，因此会拒绝
 `remove openai main --yes`。删除后会重新读取该家族：移除已固定的 Codex 账号会清除
 固定并回到自动选择；OAuth 会提升第一个剩余账号，或者报告不存在；API 密钥池会
 提升第一个剩余密钥，或者报告不存在。`--json` 的成功和失败结构如下：
@@ -293,6 +296,7 @@ generic OAuth: { provider, autoSwitchThreshold: number | null, enabled: boolean,
 ```text
 { ok: true, provider, id, removedActive: boolean, promotedActiveId: string | null, catalogRefreshPending?: boolean }
 { error: string } // stderr, exit 1
+{ ok: false, code: "invalid_arguments" | "account_not_found", error: string } // stdout, exit 2 / 4
 ```
 
 `catalogRefreshPending` 只出现在 Codex 删除结果中。值为 `true` 时，账号删除已经保存；人类可读
@@ -302,7 +306,7 @@ generic OAuth: { provider, autoSwitchThreshold: number | null, enabled: boolean,
 ### `ocx account add-key <provider> [--label <label>] [--json]`
 
 为 API 密钥提供方添加并激活一个密钥。该密钥只会从非 TTY 的管道/重定向 stdin
-读取；交互式 TTY 输入、空输入、OAuth/Codex 提供方，以及 API 失败都会以 1 退出。
+读取；交互式 TTY 输入、空输入和 OAuth/Codex 提供方以 2 退出，API 失败以 1 退出。
 密钥永远不会回显，即使它出现在 label 里也是如此。建议使用秘密管理器或 here-string：
 
 ```bash
@@ -314,7 +318,7 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 ### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-查看 Codex 重置额度。 管理员令牌可用于查询。为兼容旧版本而保留的 `--consume --yes` 选项不能用于兑换。
+查看 Codex 重置额度。 管理员令牌可用于查询。
 
 ```bash
 ocx account reset-credits main --confirm-account --json
@@ -324,7 +328,7 @@ ocx account reset-credits main --confirm-account --json
 
 ### `ocx account grok-reset-coupons [<account-id>] [--json]`
 
-查看 Grok 重置券。 管理员令牌可用于查询。为兼容旧版本而保留的 `--consume --yes` 选项不能用于兑换。
+查看 Grok 重置券。 管理员令牌可用于查询。
 
 ```bash
 ocx account grok-reset-coupons
@@ -340,8 +344,8 @@ ocx account grok-reset-coupons acc_xai_01 --json
 ```text
 ocx account main doctor [--json]
 ocx account main list [--json]
-ocx account main register <label> [--json]
-ocx account main add <label>
+ocx account main register [label] [--json]
+ocx account main add [label]
 ocx account main reauth --device [--no-wait] [--json]
 ocx account main reauth status --flow <id> [--json]
 ocx account main reauth cancel --flow <id> [--json]

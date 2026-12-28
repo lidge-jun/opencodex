@@ -23,6 +23,7 @@ import { bundlesByTarget } from "./collect-release-assets";
 import { platformFiles, writeUpdaterManifest, type UpdaterManifest } from "./updater-manifest";
 import { CHILD_CACHE_ARTIFACT_FILES } from "../../src/link/child-binary-cache-fill.mjs";
 import { verifyOcxChildManifest } from "../../scripts/ocx-child-manifest";
+import { RELEASE_NPM_PACKAGE, verifyPackedUpdateContract } from "../../scripts/update-contract";
 
 export interface VerifyReleaseAssetsOptions {
   version: string;
@@ -318,6 +319,10 @@ if (import.meta.main) {
   const ocxChildManifest = argument("--ocx-child-manifest");
   // A release always packs the manifest; verifying without it would publish ocx-child builds no Home could trust.
   if (!ocxChildManifest) throw new Error("verify-release-assets.ts needs --ocx-child-manifest");
+  // The job unpacked that manifest from this file. An installed version refuses a package without a usable contract.
+  const storesCompared = verifyPackedUpdateContract(RELEASE_NPM_PACKAGE, { version, buildSha: sha });
+  console.log(storesCompared ? "Verified update-contract.json in the npm package"
+    : "Verified the version and commit of update-contract.json in the npm package. Its store list was not compared: src/state/formats.ts differs at this revision");
   const receipt = verifyReleaseAssets({
     version,
     dir,

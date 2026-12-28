@@ -17,6 +17,27 @@ const key = (path: string) => path.replaceAll("\\", "/");
 export const windowsCodexOwnedPath = (relative: string): boolean => roots.slice(0, -1).some(root =>
   relative === root || relative.startsWith(root + "/"));
 
+export type WindowsInstallNamespaceCheck = "supported" | "installation_readback_limit" | "unsupported";
+
+/**
+ * Unrelated sibling package directories directly under `node_modules/` (or under a scope
+ * `node_modules/@<scope>/`, excluding Codex's own packages) are observed at their package
+ * boundary (directory identity, no-symlink check, write-private ACL, and direct `package.json`
+ * when present) without recursing into their internal trees. This keeps large sibling packages
+ * such as `@bitkyc08/opencodex` from exhausting the 4,096-entry Codex readback budget while
+ * preserving symlink refusal and package-boundary mutation detection.
+ */
+function isUnrelatedNodeModulesPackage(relative: string): boolean {
+  const parts = relative.split("/");
+  if (parts[0]?.toLowerCase() !== "node_modules") return false;
+  if (parts.length === 2) return !parts[1]!.startsWith("@");
+  if (parts.length === 3 && parts[1]!.startsWith("@")) {
+    const lower = relative.toLowerCase();
+    return lower !== "node_modules/@openai/codex" && lower !== "node_modules/@openai/codex-win32-x64";
+  }
+  return false;
+}
+
 /** Bound the existing shared prefix, never follow links outside it. Only our separately
  * pinned mutex is excluded. Unrelated packages and shims are preservation obligations,
  * not installer targets. Oversized or unsupported namespaces refuse before npm starts.
@@ -25,7 +46,7 @@ function inventory(prefix: string) {
   const paths: string[] = [], directories: string[] = [], acl: WindowsAclEntry[] = [];
   const validate = windowsArchivePathValidator();
   let entries = 0, total = 0n;
-  const walk = (relative: string) => {
+  const walk = (relative: string, recurse = true) => {
     if (++entries > 4096) throw new Error("installation_readback_limit");
     const path = win32.join(prefix, relative), st = lstatSync(path, { bigint: true });
     if (st.isSymbolicLink() || (!st.isDirectory() && !st.isFile()) || (!st.isDirectory() && st.nlink !== 1n)) {
@@ -37,7 +58,20 @@ function inventory(prefix: string) {
     acl.push({ path: win32.toNamespacedPath(path), directory: st.isDirectory(), policy: "write-private" });
     if (st.isDirectory()) {
       directories.push(`${relative}:${st.dev}:${st.ino}`);
-      for (const name of readdirSync(path).sort()) walk(`${relative}/${name}`);
+      if (!recurse) return;
+      if (isUnrelatedNodeModulesPackage(relative)) {
+        const manifestRelative = `${relative}/package.json`;
+        let hasManifest = false;
+        try {
+          lstatSync(win32.join(prefix, manifestRelative));
+          hasManifest = true;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
+        }
+        if (hasManifest) walk(manifestRelative, false);
+        return;
+      }
+      for (const name of readdirSync(path).sort()) walk(`${relative}/${name}`, true);
     } else {
       total += st.size;
       if (st.size > BigInt(MAX_CODEX_MEMBER_BYTES) || total > BigInt(MAX_CODEX_UNPACKED_BYTES)) throw new Error("installation_readback_limit");
@@ -48,8 +82,18 @@ function inventory(prefix: string) {
   const absent = roots.filter(root => !paths.includes(root) && !directories.some(dir => dir.startsWith(root + ":")));
   return { paths, directories, acl, absent };
 }
+export function checkWindowsInstallNamespace(prefix: string): WindowsInstallNamespaceCheck {
+  try {
+    inventory(prefix);
+    return "supported";
+  } catch (error) {
+    return error instanceof Error && error.message === "installation_readback_limit"
+      ? "installation_readback_limit"
+      : "unsupported";
+  }
+}
 export function windowsInstallNamespaceSupported(prefix: string): boolean {
-  try { inventory(prefix); return true; } catch { return false; }
+  return checkWindowsInstallNamespace(prefix) === "supported";
 }
 
 /** Full bounded observation of both old/new package lanes, three shims and npm hidden lock.

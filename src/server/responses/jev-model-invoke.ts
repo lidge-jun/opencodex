@@ -1,6 +1,8 @@
 import { markInternalRequestBody } from "../request-decompress";
 import { runOutsideTurnReplay } from "../../lib/turn-replay-gate";
-import { readBoundedResponseBytes } from "../../lib/bounded-body";
+import { readBoundedResponseBody, readBoundedResponseBytes } from "../../lib/bounded-body";
+import { isProxyError } from "../../lib/client-error-body";
+import { DisabledProviderError, disabledProviderRefusalInBody } from "../../features/provider-kill-switch";
 import { hasResponseMediaType } from "../../lib/http-response-semantics";
 import { JevModelInvokeError, type JevModelInvoke, type JevModelInvokeResult } from "../../combos/jev-model-backend";
 import { JEV_MAX_REQUEST_BYTES, JEV_MAX_RESPONSE_BYTES } from "../../combos/jev";
@@ -179,6 +181,11 @@ export function createJevModelInvoker(context: JevModelInvokerContext): JevModel
         internalDecisionCall: true,
       }));
       if (!response.ok) {
+        if (isProxyError(response)) {
+          const { text } = await readBoundedResponseBody(response, { signal });
+          const refusal = disabledProviderRefusalInBody(text);
+          if (refusal) throw new DisabledProviderError(refusal);
+        }
         try { void response.body?.cancel().catch(() => undefined); } catch { /* best effort */ }
         throw new JevModelInvokeError("http", `decision model returned ${response.status}`);
       }

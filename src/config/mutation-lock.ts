@@ -265,7 +265,7 @@ export const bumpConfigGeneration: BumpConfigGeneration = expected => {
   }
 };
 
-function configGenerationFailureReason(error: unknown): "busy" | "database" {
+export function configGenerationFailureReason(error: unknown): "busy" | "database" {
   const cause = error instanceof ConfigMutationLockError ? error.cause : error;
   const code = cause && typeof cause === "object" && "code" in cause
     ? String((cause as { code?: unknown }).code)

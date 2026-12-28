@@ -29,7 +29,11 @@ fn entry(id: &str) -> RequestLogEntry {
         usage: Some(UsageTotals::from_counts(1, 1, Some(2))),
         total_tokens: Some(2),
         attempts: vec![],
-        spend: Some(SpendSummary { sends: 1, settled: 1, unresolved: 0 }),
+        spend: Some(SpendSummary {
+            sends: 1,
+            settled: 1,
+            unresolved: 0,
+        }),
     }
 }
 
@@ -38,12 +42,21 @@ fn home_with_history(name: &str) -> (TestHome, std::path::PathBuf) {
     let home = TestHome::new(name);
     fs::create_dir_all(&home.dir).unwrap();
     let path = home.dir.join("usage.jsonl");
-    fs::write(&path, format!("{}\n", serde_json::to_string(&entry("old")).unwrap())).unwrap();
+    fs::write(
+        &path,
+        format!("{}\n", serde_json::to_string(&entry("old")).unwrap()),
+    )
+    .unwrap();
     (home, path)
 }
 
 fn ids(state: &HostState) -> Vec<String> {
-    state.snapshot_logs().1.iter().map(|e| e.request_id.clone()).collect()
+    state
+        .snapshot_logs()
+        .1
+        .iter()
+        .map(|e| e.request_id.clone())
+        .collect()
 }
 
 /// Permission bits do not bind a privileged user; such a run cannot exercise these cases.
@@ -85,7 +98,11 @@ fn an_unreadable_history_is_kept_instead_of_replaced_by_an_empty_store() {
     }
     state.acquire_home_lock().unwrap();
     assert_eq!(state.usage_write_failures(), 0);
-    assert_eq!(ids(&state), ["old"], "a read failure must not clear history");
+    assert_eq!(
+        ids(&state),
+        ["old"],
+        "a read failure must not clear history"
+    );
     let (total, _) = state.snapshot_logs();
     assert_eq!(total, 1);
     state.release_home_lock();
@@ -100,7 +117,10 @@ fn a_missing_history_file_still_reloads_as_empty_and_picks_up_new_rows() {
     state.record_request(entry("first"));
     state.acquire_home_lock().unwrap();
     assert_eq!(state.usage_write_failures(), 0);
-    assert_eq!(ids(&state), ["first"], "the reload reads this host's flushed row back");
+    assert_eq!(
+        ids(&state),
+        ["first"],
+        "the reload reads this host's flushed row back"
+    );
     state.release_home_lock();
 }
-

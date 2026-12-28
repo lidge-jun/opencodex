@@ -392,18 +392,18 @@ test.each(["read", "parse"] as const)("a temporary %s snapshot failure preserves
   const generation = readCodexAccountRecord("a")!.generation;
   const record = (failed: boolean, now: number) => recordCodexUpstreamOutcome(cfg, "a", failed ? 500 : 200,
     { failureWindowCredentialGeneration: generation, now });
-  for (let index = 0; index < 20; index++) record(true, NOW);
-  for (let index = 0; index < 20; index++) record(false, NOW + 61_000);
-  expect(isCodexFailureWindowDegraded("a", NOW + 61_000)).toBe(true);
-  withFailedStoreSnapshot(kind, () => expect(isCodexFailureWindowDegraded("a", NOW + 75_000)).toBe(true));
-  expect(isCodexFailureWindowDegraded("a", NOW + 90_999)).toBe(true);
-  expect(isCodexFailureWindowDegraded("a", NOW + 91_000)).toBe(false);
+  for (let index = 0; index < 20; index++) record(index < 5, NOW);
+  for (let index = 0; index < 30; index++) record(false, NOW + 10_000);
+  expect(isCodexFailureWindowDegraded("a", NOW + 10_000)).toBe(true);
+  withFailedStoreSnapshot(kind, () => expect(isCodexFailureWindowDegraded("a", NOW + 25_000)).toBe(true));
+  expect(isCodexFailureWindowDegraded("a", NOW + 39_999)).toBe(true);
+  expect(isCodexFailureWindowDegraded("a", NOW + 40_000)).toBe(false);
   const credential = readCodexAccountRecord("a")!.credential!;
   saveCodexAccountCredential("a", { ...credential, accessToken: "replacement-after-failure" });
   const current = readCodexAccountRecord("a")!.generation;
   for (let index = 0; index < 19; index++) recordCodexUpstreamOutcome(cfg, "a", 500,
-    { failureWindowCredentialGeneration: current, now: NOW + 92_000 });
-  expect(isCodexFailureWindowDegraded("a", NOW + 92_000)).toBe(false);
+    { failureWindowCredentialGeneration: current, now: NOW + 41_000 });
+  expect(isCodexFailureWindowDegraded("a", NOW + 41_000)).toBe(false);
 });
 
 test.each(["absent", "empty"] as const)("a valid %s snapshot still retires the previous generation", kind => {
@@ -449,22 +449,22 @@ test("a replacement does not inherit the previous generation's recovery timer", 
   const firstGeneration = readCodexAccountRecord("a")!.generation;
   const record = (outcome: number, generation: number, now: number) => recordCodexUpstreamOutcome(cfg, "a", outcome,
     { failureWindowCredentialGeneration: generation, now });
-  const fillGeneration = (generation: number, failed: boolean, now: number) => {
-    for (let index = 0; index < 20; index++) record(failed ? 500 : 200, generation, now);
+  const fillGeneration = (generation: number, failures: number, now: number, total = 20) => {
+    for (let index = 0; index < total; index++) record(index < failures ? 500 : 200, generation, now);
   };
-  fillGeneration(firstGeneration, true, NOW);
-  fillGeneration(firstGeneration, false, NOW + 61_000);
-  expect(isCodexFailureWindowDegraded("a", NOW + 61_000)).toBe(true);
+  fillGeneration(firstGeneration, 5, NOW);
+  fillGeneration(firstGeneration, 0, NOW + 10_000, 30);
+  expect(isCodexFailureWindowDegraded("a", NOW + 10_000)).toBe(true);
   const credential = readCodexAccountRecord("a")!.credential!;
   const nextGeneration = saveCodexAccountCredential("a", { ...credential, accessToken: "next-access" });
-  fillGeneration(nextGeneration, false, NOW + 62_000);
-  expect(isCodexFailureWindowDegraded("a", NOW + 62_000)).toBe(false);
-  fillGeneration(nextGeneration, true, NOW + 63_000);
-  expect(isCodexFailureWindowDegraded("a", NOW + 63_000)).toBe(true);
-  // Only G2 successes remain in-window; its own 30-second recovery starts here.
-  fillGeneration(nextGeneration, false, NOW + 124_000);
-  expect(isCodexFailureWindowDegraded("a", NOW + 153_999)).toBe(true);
-  expect(isCodexFailureWindowDegraded("a", NOW + 154_000)).toBe(false);
+  fillGeneration(nextGeneration, 0, NOW + 11_000);
+  expect(isCodexFailureWindowDegraded("a", NOW + 11_000)).toBe(false);
+  fillGeneration(nextGeneration, 10, NOW + 12_000);
+  expect(isCodexFailureWindowDegraded("a", NOW + 12_000)).toBe(true);
+  // Only G2 outcomes contribute to its own 30-second recovery.
+  fillGeneration(nextGeneration, 0, NOW + 20_000, 60);
+  expect(isCodexFailureWindowDegraded("a", NOW + 49_999)).toBe(true);
+  expect(isCodexFailureWindowDegraded("a", NOW + 50_000)).toBe(false);
 });
 
 test("fewer than 20 samples do not degrade an account", () => {
@@ -495,10 +495,17 @@ test("concurrent completions use the same ratio", async () => {
 test("recovery waits for a 10 percent ratio sustained 30 seconds", () => {
   fill("a", 5, 15);
   expect(isCodexFailureWindowDegraded("a", NOW)).toBe(true);
-  const recoveredAt = NOW + 61_000;
-  fill("a", 0, 20, recoveredAt);
+  const recoveredAt = NOW + 10_000;
+  fill("a", 0, 40, recoveredAt);
   expect(isCodexFailureWindowDegraded("a", recoveredAt)).toBe(true);
   expect(isCodexFailureWindowDegraded("a", recoveredAt + 30_000)).toBe(false);
+});
+
+test("a quiet window releases only once its final failure ages out", () => {
+  fill("a", 0, 15, NOW);
+  fill("a", 5, 0, NOW + 1_000);
+  expect(isCodexFailureWindowDegraded("a", NOW + 60_999)).toBe(true);
+  expect(isCodexFailureWindowDegraded("a", NOW + 61_000)).toBe(false);
 });
 
 test("disabling the window records nothing", () => {

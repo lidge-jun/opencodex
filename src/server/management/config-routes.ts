@@ -365,7 +365,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       // Full alternative discovery so newerAvailable warnings work, served stale-while-
       // revalidate: the sync resolver ran `codex --version` per candidate on this request and
       // froze the whole proxy for ~0.6s every memo expiry while the dashboard polled here.
-      resolved = getCodexRuntimeSnapshot();
+      resolved = getCodexRuntimeSnapshot("settings");
     } catch {
       resolved = {
         runtime: { command: "codex", version: null, source: "fallback" },
@@ -436,7 +436,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
       codexReserveEnabled: isCodexReserveEnabled(config),
       // Absent keeps Design B remote compaction; true selects the dedicated provider identity.
       codexClientCompaction: config.codexClientCompaction === true,
-      codexDesktopSwitches: describeCodexDesktopSwitches(config, await observedCodexDesktopSwitchApply()),
+      codexDesktopSwitches: describeCodexDesktopSwitches(config, await observedCodexDesktopSwitchApply(config)),
       compactionRouting: config.compactionRouting ?? null,
       compactionAdditionalInstructions: typeof config.compactionAdditionalInstructions === "string" && config.compactionAdditionalInstructions.trim()
         ? config.compactionAdditionalInstructions.replace(/\r\n?/g, "\n")
@@ -976,9 +976,17 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     // point at a catalog that has already settled. And it runs here rather than inside the save
     // because coordinated Codex writes acquire the Codex write lock N before the config mutation
     // lock C — awaiting N while still holding C would invert that order.
-    const desktopSwitchApply: CodexDesktopSwitchApply = desktopSwitchesChanged
+    let desktopSwitchApply: CodexDesktopSwitchApply = desktopSwitchesChanged
       ? await applyCodexConfigInjection(config)
-      : await observedCodexDesktopSwitchApply();
+      : await observedCodexDesktopSwitchApply(config);
+    // A previous save may have committed the preference but deferred the native write.
+    // Only a deliberate switch PUT retries it. GET and unrelated saves stay passive.
+    if (!desktopSwitchApply.applied && desktopSwitchApply.reason === "native_config_pending"
+      && (body.codexDesktopAuthless !== undefined || body.codexClientCompaction !== undefined)
+      && (body.codexDesktopAuthless === undefined || body.codexDesktopAuthless === (config.codexDesktopAuthless === true))
+      && (body.codexClientCompaction === undefined || body.codexClientCompaction === (config.codexClientCompaction === true))) {
+      desktopSwitchApply = await applyCodexConfigInjection(config);
+    }
     const codexDesktopSwitches = describeCodexDesktopSwitches(config, desktopSwitchApply);
     const catalogRefreshPending = catalogRefresh
       ? catalogRefreshIsPending(catalogRefresh)

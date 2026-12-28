@@ -1,7 +1,8 @@
 //! Red-to-Green regression tests for PR #9870 CodeRabbit round-3 findings.
 
+mod common;
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -61,7 +62,7 @@ fn r3_01_usage_diagnostics_do_not_block_on_full_stderr_pipe() {
         run_stderr_backpressure_probe();
         return;
     }
-    let mut child = Command::new(std::env::current_exe().unwrap())
+    let mut child = common::process::command(std::env::current_exe().unwrap())
         .args(["--exact", PROBE_TEST, "--nocapture", "--test-threads=1"])
         .env(PROBE_ENV, "1")
         .stdin(Stdio::null())

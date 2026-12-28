@@ -1,9 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { createNpmConfigIsolation, isolatedNpmTarget } from "../../src/codex/cli-update-plan";
 import { fixtureArtifact, fixtureArtifactSet } from "./codex-cli-apply-artifact";
 import type { CodexCliApplyResult } from "../../src/codex/cli-update-apply";
+import { createCodexCliTestRoot } from "./codex-cli-fixture-root";
+import { removeTreeWithRetry } from "./remove-tree";
 import { helperPath } from "./repo-root";
 
 let fixtureNode: string | undefined;
@@ -61,7 +63,7 @@ export function privateNpm(root: string, args: string[]) {
     ? { PATH: [work, dirname(node), "/usr/bin", "/bin"].join(":"), NODE_COMPILE_CACHE: isolation.env.NODE_COMPILE_CACHE }
     : isolation.env;
   // npm config and package caches stay fresh per command; only compiled Node
-  // code is reused inside this owned fixture, as it is by the launcher below.
+  // code is reused below one root: the template's own commands, or one case's npm and launcher runs.
   const result = spawnSync(bin, target.args, { ...target.options, encoding: "utf8", timeout: 60_000,
     env: { ...env, HOME: root, TMPDIR: root, NODE_COMPILE_CACHE: join(root, "node-compile-cache") } });
   if (result.error || result.status !== 0) throw new Error(`private npm failed: ${result.status} ${result.error?.message ?? ""}\n${result.stderr}`);
@@ -85,15 +87,47 @@ export function writeFixtureNpmWrapper(fakeBin: string, npm: string,
   ].join("\n") + "\n";
   writeFileSync(join(fakeBin, "npm"), wrapper); chmodSync(join(fakeBin, "npm"), 0o755);
 }
-/** Tiny synthetic packages are packed by real npm; metadata and pack bytes are
- * substituted by an owned npm wrapper, while install delegates to real npm.
- * This exercises published Node -> Bun CLI -> resolver/provenance -> plan/apply.
- */
-export function createCodexCliApplyFixture(root: string, platform: NodeJS.Platform = process.platform, arch = process.arch, targetNativeSource?: string) {
-  root = realpathSync.native(root);
-  const prefix = join(root, "prefix"), home = join(root, "home"), temporaryRoot = join(root, "tmp"), fakeBin = join(root, "bin");
-  for (const dir of [prefix, home, temporaryRoot, fakeBin]) mkdirSync(dir, { recursive: true });
-  const versions = ["1.0.0", "1.1.0"].map(version => {
+type PackedArchive = { path: string; bytes: Buffer };
+type CodexCliFixtureVersion = Omit<PackedVersion, "main" | "backing"> & { main: PackedArchive; backing: PackedArchive };
+type PackedVersion = {
+  artifacts: ReturnType<typeof fixtureArtifactSet>["artifacts"];
+  mainManifest: ReturnType<typeof fixtureArtifactSet>["mainManifest"];
+  main: { name: string; bytes: Buffer };
+  backing: { name: string; bytes: Buffer };
+};
+/** Real npm output for one package set. Cases never touch it; each receives its own copy. */
+type InstalledTemplate = { root: string; versions: PackedVersion[] };
+const templates = new Map<string, InstalledTemplate>();
+/** Every file that builds an apply fixture registers this in its own afterAll. */
+export function removeCodexCliApplyTemplates(): void {
+  for (const template of templates.values()) removeTreeWithRetry(template.root);
+  templates.clear();
+}
+
+const installArgs = (prefix: string, artifacts: PackedVersion["artifacts"], main: string, backing: string) => [
+  "install", "-g", "--prefix", prefix, "--package-lock=false",
+  `${artifacts.main.installName}@file:${main}`, `${artifacts.backing.installName}@file:${backing}`];
+
+/** Pack both versions and install the old one with real npm, once per distinct package set and process. */
+function installedTemplate(platform: NodeJS.Platform, arch: string, targetNativeSource?: string): InstalledTemplate {
+  const key = JSON.stringify([platform, arch, targetNativeSource ?? null]);
+  const known = templates.get(key);
+  if (known) return known;
+  const root = realpathSync.native(createCodexCliTestRoot("ocx-apply-template-"));
+  try {
+    const template = buildInstalledTemplate(root, platform, arch, targetNativeSource);
+    templates.set(key, template);
+    return template;
+  } catch (error) {
+    removeTreeWithRetry(root);
+    throw error;
+  }
+}
+
+function buildInstalledTemplate(root: string, platform: NodeJS.Platform, arch: string, targetNativeSource?: string): InstalledTemplate {
+  const template: InstalledTemplate = { root, versions: [] };
+  mkdirSync(join(root, "prefix"));
+  template.versions = ["1.0.0", "1.1.0"].map(version => {
     const fixture = fixtureArtifactSet(platform, arch, version);
     if (version === "1.1.0" && targetNativeSource !== undefined) {
       fixture.backingFiles[Object.keys(fixture.backingFiles).find(path => path.endsWith("/bin/codex"))!] = targetNativeSource;
@@ -115,17 +149,39 @@ export function createCodexCliApplyFixture(root: string, platform: NodeJS.Platfo
     if (!Array.isArray(packed) || packed.length !== 2) throw new Error("fixture npm pack did not return both packages");
     const archive = (index: number) => {
       const path = join(root, packed[index].filename);
-      return { path, bytes: readFileSync(path) };
+      return { name: packed[index].filename as string, bytes: readFileSync(path) };
     };
     const main = archive(0), backing = archive(1);
     const artifacts = { ...fixture.artifacts, main: fixtureArtifact(main.bytes, version),
       backing: fixtureArtifact(backing.bytes, fixture.artifacts.backing.version, fixture.artifacts.backing.installName) };
     return { artifacts, main, backing, mainManifest: fixture.mainManifest };
   });
-  const old = versions[0]!, target = versions[1]!;
-  const installArgs = (v: typeof old) => ["install", "-g", "--prefix", prefix, "--package-lock=false",
-    `${v.artifacts.main.installName}@file:${v.main.path}`, `${v.artifacts.backing.installName}@file:${v.backing.path}`];
-  privateNpm(root, installArgs(old));
+  const old = template.versions[0]!;
+  privateNpm(root, installArgs(join(root, "prefix"), old.artifacts, join(root, old.main.name), join(root, old.backing.name)));
+  return template;
+}
+
+/** Tiny synthetic packages are packed by real npm; metadata and pack bytes are
+ * substituted by an owned npm wrapper, while install delegates to real npm.
+ * This exercises published Node -> Bun CLI -> resolver/provenance -> plan/apply.
+ * The unmodified starting tree is a byte copy of one real npm install, never hard links:
+ * cases rewrite, chmod and replace files inside their own prefix.
+ */
+export function createCodexCliApplyFixture(root: string, platform: NodeJS.Platform = process.platform, arch = process.arch, targetNativeSource?: string) {
+  root = realpathSync.native(root);
+  const prefix = join(root, "prefix"), home = join(root, "home"), temporaryRoot = join(root, "tmp"), fakeBin = join(root, "bin");
+  for (const dir of [home, temporaryRoot, fakeBin]) mkdirSync(dir, { recursive: true });
+  const template = installedTemplate(platform, arch, targetNativeSource);
+  // npm links prefix/bin relatively; without verbatim links the copy would point back at the template.
+  cpSync(join(template.root, "prefix"), prefix, { recursive: true, verbatimSymlinks: true });
+  const [old, target] = template.versions.map(version => {
+    const place = (archive: PackedVersion["main"]) => {
+      const path = join(root, archive.name);
+      writeFileSync(path, archive.bytes);
+      return { path, bytes: Buffer.from(archive.bytes) };
+    };
+    return { ...version, artifacts: structuredClone(version.artifacts), main: place(version.main), backing: place(version.backing) };
+  }) as [CodexCliFixtureVersion, CodexCliFixtureVersion];
   const trace = join(root, "install-trace.jsonl");
   writeFileSync(trace, "");
   const node = resolveCodexCliFixtureNode();
@@ -146,6 +202,7 @@ export function createCodexCliApplyFixture(root: string, platform: NodeJS.Platfo
     writeFileSync(join(root, "process-scan-state.json"), JSON.stringify({ scans: ["empty", "empty", "empty"] }));
   }
   const launcher = process.platform === "win32" ? join(prefix, "codex.cmd") : join(prefix, "bin", "codex");
+  if (!realpathSync.native(launcher).startsWith(prefix + sep)) throw new Error("fixture launcher resolves outside its own prefix");
   const path = process.platform === "win32"
     ? [fakeBin, join(prefix, "bin"), dirname(node), process.env.PATH ?? ""].join(";")
     : [fakeBin, join(prefix, "bin")].join(":");

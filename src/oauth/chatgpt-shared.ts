@@ -60,7 +60,11 @@ export function extractEmail(idToken?: string, accessToken?: string): string | u
   return undefined;
 }
 
-export function credsFromToken(data: Record<string, unknown>): OAuthCredentials {
+/**
+ * `refreshFallback` is the token a refresh was made with. A refresh response may omit the refresh
+ * token or send an empty one, which means the stored token stays valid. Logins have no fallback.
+ */
+export function credsFromToken(data: Record<string, unknown>, refreshFallback = ""): OAuthCredentials {
   const idToken = typeof data.id_token === "string" ? data.id_token : undefined;
   // This parses a response from an external boundary, so the access token is
   // validated rather than cast. A 200 carrying no access_token would otherwise
@@ -70,7 +74,9 @@ export function credsFromToken(data: Record<string, unknown>): OAuthCredentials 
     ? data.access_token
     : undefined;
   if (!accessToken) throw new Error("ChatGPT token response missing access token");
-  const refreshToken = typeof data.refresh_token === "string" ? data.refresh_token : "";
+  const refreshToken = typeof data.refresh_token === "string" && data.refresh_token.length > 0
+    ? data.refresh_token
+    : refreshFallback;
   // ?? only guards null/undefined; NaN or a string expires_in would otherwise
   // produce a NaN expiry that never compares as expired, and a negative duration
   // would stamp an already-past expiry — both block refresh semantics.

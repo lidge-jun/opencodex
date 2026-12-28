@@ -4,33 +4,8 @@
  * a quiet panel with a head, an inset body of ruled rows, and an optional foot for status
  * and actions. Explanations stay one line; the rest opens from a "?" next to the title.
  */
-import { useId, type ReactNode, type SVGProps } from "react";
-import { useT } from "../../i18n/shared";
-import { Tooltip } from "../../ui";
+import { useId, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
-
-export function QuestionIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" {...props}>
-      <circle cx="12" cy="12" r="9.5" />
-      <path d="M9.6 9.3a2.5 2.5 0 0 1 4.85.85c0 1.65-2.45 2.2-2.45 3.6" />
-      <path d="M12 17h.01" />
-    </svg>
-  );
-}
-
-/** A focusable "?" that shows a short explanation on hover or focus. */
-export function HelpTip({ label, children }: { label: string; children: ReactNode }) {
-  const t = useT();
-  return (
-    <span className="inline-flex shrink-0 items-center text-fg-subtle transition-colors hover:text-fg-muted">
-      <Tooltip content={children} side="bottom" maxWidth={380}>
-        <QuestionIcon width={15} height={15} aria-hidden="true" />
-        <span className="sr-only">{t("subagentsV2.moreAbout", { label })}</span>
-      </Tooltip>
-    </span>
-  );
-}
 
 interface FrameProps {
   id?: string;
@@ -94,31 +69,6 @@ export function FrameBody({ children, className, as: Tag = "div" }: { children: 
 export function FrameFoot({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <div className={cn("flex min-h-12 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 text-[13px] text-fg-muted", className)}>
-      {children}
-    </div>
-  );
-}
-
-/** One settings row: plain label and one-line hint on the left, control on the right. */
-export function SettingRow({
-  label, hint, help, control, children, className,
-}: {
-  label: ReactNode;
-  hint?: ReactNode;
-  help?: ReactNode;
-  control?: ReactNode;
-  children?: ReactNode;
-  className?: string;
-}) {
-  return (
-    <div className={cn("flex min-w-0 flex-col gap-2 px-4 py-3.5", className)}>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="flex min-w-[min(100%,12rem)] flex-1 flex-col gap-0.5">
-          <span className="flex items-center gap-1.5 text-[14px] leading-5 font-medium text-fg">{label}{help}</span>
-          {hint && <span className="text-[13px] leading-5 text-fg-muted">{hint}</span>}
-        </div>
-        {control && <div className="flex max-w-full min-w-0 flex-wrap items-center justify-end gap-2">{control}</div>}
-      </div>
       {children}
     </div>
   );

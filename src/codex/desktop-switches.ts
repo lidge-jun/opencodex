@@ -1,8 +1,9 @@
 import type { OcxConfig } from "../types";
-import { shouldSyncCodexOnStart } from "./desired-state";
+import { codexSyncConfigured, shouldSyncCodexOnStart } from "./desired-state";
 import { tomlString } from "./paths";
 import {
   isEffectiveCodexClientCompaction,
+  shouldInjectApiAuthHeader,
   isEffectiveCodexDesktopAuthless,
 } from "./loopback-target";
 
@@ -22,6 +23,8 @@ export type CodexDesktopSwitchApplyReason =
   | "integration_disabled"
   | "external_provider"
   | "ownership_undetermined"
+  | "history_version_unverified"
+  | "native_config_pending"
   | "write_lock_busy"
   | "injection_refused";
 
@@ -74,10 +77,12 @@ export function describeCodexDesktopSwitches(
   const authlessStored = config.codexDesktopAuthless === true;
   const externallyOwned = !apply.applied && apply.reason === "external_provider";
   const ownershipUndetermined = !apply.applied && apply.reason === "ownership_undetermined";
-  // An unreadable config.toml leaves ownership undetermined, so the local effective values are
-  // withheld exactly like the externally owned case: reporting them would present OpenCodex's
-  // stored-versus-computed state as live while the file may belong to another provider.
-  const effectiveWithheld = externallyOwned || ownershipUndetermined;
+  // Stored intent cannot establish how Codex signs in while a write is pending,
+  // refused, or outside our control.
+  const pending = !apply.applied && (apply.reason === "history_version_unverified"
+    || apply.reason === "native_config_pending" || apply.reason === "write_lock_busy");
+  const refused = !apply.applied && apply.reason === "injection_refused";
+  const effectiveWithheld = externallyOwned || ownershipUndetermined || pending || refused;
   const authlessEffective = effectiveWithheld ? null : isEffectiveCodexDesktopAuthless(config);
   const compactionStored = config.codexClientCompaction === true;
   const compactionEffective = effectiveWithheld ? null : isEffectiveCodexClientCompaction(config);
@@ -86,7 +91,17 @@ export function describeCodexDesktopSwitches(
     codexDesktopAuthless: describeSwitch(authlessStored, authlessEffective, config),
     codexClientCompaction: describeSwitch(compactionStored, compactionEffective, config),
     apply,
-    authSource: externallyOwned
+    authSource: refused
+      ? {
+          presentsCodexAccount: null,
+          summary: "Codex refused the configuration change. The saved settings do not confirm its sign-in behavior.",
+        }
+      : pending
+      ? {
+          presentsCodexAccount: null,
+          summary: "The saved Desktop settings have not been applied. Retry the switch when the blocking condition clears.",
+        }
+      : externallyOwned
       ? {
           presentsCodexAccount: null,
           summary: "An external model provider owns Codex sign-in behavior; its account requirement was not changed.",
@@ -114,15 +129,23 @@ export function describeCodexDesktopSwitches(
  * consults the same ownership predicate the injector does and reports external ownership
  * instead — a settings GET and a switch-free PUT then agree with an attempted apply.
  */
-export async function observedCodexDesktopSwitchApply(): Promise<CodexDesktopSwitchApply> {
+export async function observedCodexDesktopSwitchApply(config?: OcxConfig): Promise<CodexDesktopSwitchApply> {
   // Same lazy boundary as applyCodexConfigInjection: the ownership predicate lives in the
   // injection graph, which the settings read path must not pull in at module scope. This
   // path uses the bounded variant — a special or oversized config.toml must answer
   // "undetermined", never stall a settings read the way an unbounded readFileSync would.
-  const { observedExternalCodexModelProvider } = await import("./inject/config-toml");
+  const { observeDesktopRouting } = await import("./inject/config-toml");
   let provider: string | null;
   try {
-    provider = observedExternalCodexModelProvider();
+    // Admission-token routing needs its own provider table even with both switches off.
+    // Pausing client writes does not change the routing we expect to find on disk.
+    const managed = config && codexSyncConfigured(config)
+      && config.runtimeRole !== "client" && !shouldInjectApiAuthHeader(config);
+    const observed = observeDesktopRouting(!managed ? undefined
+      : isEffectiveCodexDesktopAuthless(config) ? "authless"
+      : isEffectiveCodexClientCompaction(config) ? "compaction" : "root");
+    if (observed.pending) return { applied: false, reason: "native_config_pending", retryable: true };
+    provider = observed.external;
   } catch (error) {
     // A present-but-unreadable config.toml (permissions, deletion racing the bounded
     // read) must not take down the whole settings report. The undetermined reason keeps the
@@ -206,6 +229,10 @@ export async function applyCodexConfigInjection(
       // history_paginated_requires_native_writer stands down only the legacy relabel;
       // apply still writes the routing and catalog half for paginated Codex homes.
       return { applied: true };
+    }
+    const { HISTORY_VERSION_UNVERIFIED } = await import("./inject/paginated-openai-compat");
+    if (result.historyPreflightFailureReason === HISTORY_VERSION_UNVERIFIED) {
+      return { applied: false, reason: "history_version_unverified", retryable: true, detail: result.message };
     }
     if (result.retryable === true) {
       return {

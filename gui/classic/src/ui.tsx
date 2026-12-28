@@ -25,7 +25,7 @@ import { computeSelectMenuStyle } from "./select-position";
  * `aria-describedby` is absent, so every untouched bare `Switch` would have been
  * announced twice with a description that repeats its own name.
  */
-export function Switch({ on, mixed = false, onClick, disabled, label, showLabel = false, title }: { on: boolean; mixed?: boolean; onClick: () => void; disabled?: boolean; label?: string; showLabel?: boolean; title?: string }) {
+export function Switch({ on, mixed = false, onClick, disabled, label, showLabel = false, title, describedBy }: { on: boolean; mixed?: boolean; onClick: () => void; disabled?: boolean; label?: string; showLabel?: boolean; title?: string; /** Id of visible text that explains the control. */ describedBy?: string }) {
   const labeled = showLabel && !!label;
   return (
     <button type="button"
@@ -33,6 +33,7 @@ export function Switch({ on, mixed = false, onClick, disabled, label, showLabel 
       onClick={onClick} disabled={disabled}
       aria-pressed={mixed ? "mixed" : on}
       aria-label={labeled ? undefined : (label ?? (on ? "enabled" : "disabled"))}
+      aria-describedby={describedBy}
       title={title}>
       <span className="knob" />
       {labeled ? <span className="switch-labeled-text text-label muted">{label}</span> : null}
@@ -93,7 +94,7 @@ export function ToastNotice({
 
 export interface SelectOption { value: string; label: React.ReactNode }
 
-export function Select({ value, options, onChange, disabled, id, label, describedBy, title, style, align, placement, dropdownStyle, portal = true }: {
+export function Select({ value, options, onChange, disabled, id, label, describedBy, title, style, align, placement, dropdownStyle, portal = true, fullWidth }: {
   value: string;
   options: SelectOption[];
   onChange: (value: string) => void;
@@ -109,6 +110,8 @@ export function Select({ value, options, onChange, disabled, id, label, describe
   dropdownStyle?: CSSProperties;
   /** When true (default), menu is portaled and flips above the trigger if it would leave the viewport. */
   portal?: boolean;
+  fullWidth?: boolean;
+  size?: "sm";
 }) {
   const listboxId = useId();
   const [open, setOpen] = useState(false);
@@ -280,7 +283,7 @@ export function Select({ value, options, onChange, disabled, id, label, describe
   ) : null;
 
   return (
-    <div ref={ref} className="custom-select" style={{ position: "relative", display: "inline-block", ...style }}>
+    <div ref={ref} className="custom-select" style={{ position: "relative", display: fullWidth ? "block" : "inline-block", ...(fullWidth ? { width: "100%" } : {}), ...style }}>
       <button
         ref={triggerRef}
         id={id}
@@ -289,6 +292,7 @@ export function Select({ value, options, onChange, disabled, id, label, describe
         title={title}
         aria-describedby={describedBy}
         className="select-trigger"
+        style={fullWidth ? { width: "100%", justifyContent: "space-between" } : undefined}
         onClick={() => {
           if (disabled) return;
           if (open) close();

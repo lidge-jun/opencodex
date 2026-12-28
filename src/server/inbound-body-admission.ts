@@ -1,5 +1,5 @@
 import {
-  compressedBodyDecodeLimit,
+  compressedBodyReservation,
   MAX_DECOMPRESSED_BODY_BYTES,
   resolveInboundBodyLimitBytes,
 } from "./request-decompress";
@@ -150,10 +150,10 @@ function encodedBody(req: Request): boolean {
 /**
  * Own one raised-limit or encoded HTTP request from before body reading through response
  * EOF/error or settled cancellation. An encoded body joins the shared budget at every limit
- * (#3023): it reserves what it may decode to (`compressedBodyDecodeLimit` of its declared wire
- * bytes, or the whole limit without a declaration) before a byte is read, and the reader shrinks
- * that to the measured size, so the decoded bodies held at once stay within the budget however
- * small their wire bytes are. An identity body at the default limit is not gated, as before. Call only at the admitted HTTP boundary,
+ * (#3023): it reserves what a body of its declared wire bytes decodes to (`compressedBodyReservation`,
+ * or the whole limit without a declaration) before a byte is read. The reader decodes no further than
+ * that before it has charged more, and shrinks the charge to the measured size, so the decoded bodies
+ * held at once stay within the budget and one more body however small their wire bytes are. An identity body at the default limit is not gated, as before. Call only at the admitted HTTP boundary,
  * after auth/origin checks, not from readers or internal combo/translation hops.
  * pathname is the same canonical pathname used by the server's dispatcher.
  * The optional budget/wait override isolates lifecycle tests from the process-wide owner.
@@ -181,7 +181,7 @@ export async function withRaisedInboundBodyAdmission(
     // protocol-specific 413 win over temporary capacity refusal, unchanged.
     return work();
   }
-  const reservation = raised || !Number.isFinite(declaredBytes) ? maxBytes : compressedBodyDecodeLimit(declaredBytes, maxBytes);
+  const reservation = raised || !Number.isFinite(declaredBytes) ? maxBytes : compressedBodyReservation(declaredBytes, maxBytes);
   let lease;
   try {
     lease = await (options?.budget ?? inboundBodyBudget).acquire(reservation, req.signal, options?.maxWaitMs);

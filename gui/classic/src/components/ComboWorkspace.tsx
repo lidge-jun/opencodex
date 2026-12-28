@@ -301,7 +301,7 @@ export default function ComboWorkspace({
           initialDraft={addDraft}
           onClose={onCloseAdd}
           onSubmit={async (item) => {
-            const res = await onSave(item, true);
+            const res = await onSave(item, true, undefined, null);
             if (res.ok) {
               onCloseAdd();
               onCreated(item.id);

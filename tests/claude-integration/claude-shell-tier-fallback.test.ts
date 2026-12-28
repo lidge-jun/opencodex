@@ -122,6 +122,11 @@ describe.skipIf(process.platform === "win32").each(SHELLS)("automatic tier model
     expect(run(shell)).toEqual(CURRENT); // a script or shim that is not a link
   });
 
+  test("identifies the native installer on a launcher-only PATH", () => {
+    LAYOUTS["native installer"]!(BELOW);
+    expect(run(shell, { env: { PATH: bin } })).toEqual(OLDER);
+  });
+
   test("keeps the shared values for an alias, a function and an unrelated or dangling link", () => {
     LAYOUTS["Homebrew cask"]!(BELOW);
     const expandAliases = shell.endsWith("bash") ? "shopt -s expand_aliases\n" : "";

@@ -26,13 +26,16 @@ pub(crate) struct PreparedProcess {
     pub initial_tail: Vec<u8>,
 }
 
-pub(crate) fn profile_key_of(env: &BTreeMap<String, String>, delegation_opt_in: bool) -> String {
+pub(crate) fn profile_key_of(
+    env: &BTreeMap<String, String>,
+    restrict_to_local_interactive: bool,
+) -> String {
     let stable: BTreeMap<&str, &str> = env
         .iter()
         .filter(|(k, _)| !matches!(k.as_str(), "TMPDIR" | "TEMP" | "TMP"))
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect();
-    serde_json::to_string(&(delegation_opt_in, stable)).unwrap_or_default()
+    serde_json::to_string(&(restrict_to_local_interactive, stable)).unwrap_or_default()
 }
 
 fn invalid_proxy_err() -> AcpError {
@@ -52,13 +55,13 @@ fn create_workspace(config: &AcpClientConfig) -> Result<TurnWorkspace, AcpError>
     })
 }
 
-/// Reap stale children, validate identity/delegation/profile, claim live stdout monitor, or spawn fresh.
+/// Reap stale children, validate identity/admission mode/profile, claim live stdout monitor, or spawn fresh.
 pub(crate) async fn prepare_turn_process(
     config: &AcpClientConfig,
     pool: &Mutex<SessionPool>,
     identity: &ExecutableIdentity,
     host_env: &BTreeMap<String, String>,
-    delegation_opt_in: bool,
+    restrict_to_local_interactive: bool,
     mut taken: Option<TakenSession>,
 ) -> Result<PreparedProcess, AcpError> {
     let reap_opts = config.reap_options();
@@ -82,11 +85,11 @@ pub(crate) async fn prepare_turn_process(
         }
     }
 
-    // 2. Validate live executable identity & delegation mode before reuse (#18, #9).
+    // 2. Validate live executable identity & admission mode before reuse (#18, #9).
     if let Some(ref mut t) = taken
         && let Some(ref lv) = t.live
         && (lv.executable_identity != identity.fingerprint
-            || lv.delegation_opt_in != delegation_opt_in)
+            || lv.restrict_to_local_interactive != restrict_to_local_interactive)
         && let Some(mut old) = t.live.take()
     {
         drop(old.stdout_monitor.take());
@@ -125,12 +128,14 @@ pub(crate) async fn prepare_turn_process(
             return Err(invalid_proxy_err());
         }
     };
-    let profile_key = profile_key_of(&child_env, delegation_opt_in);
+    let profile_key = profile_key_of(&child_env, restrict_to_local_interactive);
 
     // 3. Drop mismatched profile (gate workspace removal on reap_ok & rebuild child_env).
     if let Some(ref mut t) = taken
         && (t.profile_key != profile_key
-            || t.live.as_ref().is_some_and(|lv| lv.profile_key != profile_key))
+            || t.live
+                .as_ref()
+                .is_some_and(|lv| lv.profile_key != profile_key))
     {
         let reap_ok = if let Some(mut lv) = t.live.take() {
             drop(lv.stdout_monitor.take());
@@ -143,8 +148,8 @@ pub(crate) async fn prepare_turn_process(
         }
         taken = None;
         workspace = create_workspace(config)?;
-        child_env =
-            agy_acp_network_env(&workspace.tmp, &config.proxy, host_env).map_err(|_| invalid_proxy_err())?;
+        child_env = agy_acp_network_env(&workspace.tmp, &config.proxy, host_env)
+            .map_err(|_| invalid_proxy_err())?;
     }
 
     // 4. Claim idle stdout monitor (refreshes post-terminal & idle config_option_update, #22).

@@ -190,7 +190,8 @@ export function writeRecord(record: OwnershipRecord, dir: string = integrationsD
   const all = readRecords(dir);
   all[record.clientId] = record;
   ensureDir(recordsPath(dir));
-  atomicWriteFile(recordsPath(dir), `${JSON.stringify(all, null, 2)}\n`);
+  // Flushed, so the history row that follows never outlives the ownership it describes.
+  atomicWriteFile(recordsPath(dir), `${JSON.stringify(all, null, 2)}\n`, undefined, { syncBeforeRename: true });
 }
 
 export function deleteRecord(clientId: IntegrationClientId, dir: string = integrationsDir()): void {
@@ -198,7 +199,7 @@ export function deleteRecord(clientId: IntegrationClientId, dir: string = integr
   if (!(clientId in all)) return;
   delete all[clientId];
   ensureDir(recordsPath(dir));
-  atomicWriteFile(recordsPath(dir), `${JSON.stringify(all, null, 2)}\n`);
+  atomicWriteFile(recordsPath(dir), `${JSON.stringify(all, null, 2)}\n`, undefined, { syncBeforeRename: true });
 }
 
 export function fragmentPathsOf(contribution: ManagedContribution): readonly (readonly string[])[] {

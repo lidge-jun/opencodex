@@ -16,6 +16,7 @@ import {
   WEBSOCKET_IDLE_TIMEOUT_SECONDS,
 } from "../../src/server/index/live-sideband";
 import { getDefaultConfig } from "../../src/config";
+import * as requestDecompress from "../../src/server/request-decompress";
 import * as bridge from "../../src/server/ws-bridge";
 import { createWebsocketHandler } from "../../src/server/index/websocket-handler";
 import { getActiveTurnCount } from "../../src/server/lifecycle";
@@ -104,14 +105,9 @@ describe("a response.create that fails before its turn runs", () => {
   });
 
   test("another error while the request is built stays a 502 and gives the turn back", async () => {
-    const stringify = JSON.stringify;
-    const frame = create();
-    const spy = spyOn(JSON, "stringify").mockImplementation(((value: unknown, ...rest: []) => {
-      if (value && typeof value === "object" && "model" in value && "stream" in value) throw new Error("fixture");
-      return stringify(value, ...rest);
-    }) as typeof JSON.stringify);
+    const spy = spyOn(requestDecompress, "attachParsedRequestBody").mockImplementation(() => { throw new Error("fixture"); });
     try {
-      expect((await answer(frame)).frame).toMatchObject({ type: "error", status: 502, error: { type: "proxy_error" } });
+      expect((await answer(create())).frame).toMatchObject({ type: "error", status: 502, error: { type: "proxy_error" } });
     } finally { spy.mockRestore(); }
   });
 

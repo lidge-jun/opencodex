@@ -132,6 +132,12 @@ export interface NormalizeTargetsOptions extends NormalizeOptions {
    * re-encoding history (#7307, `anthropicStableImageHistory`).
    */
   demotionTarget?: number;
+  /**
+   * Start a never-seen image at position 0 whatever its age rank, so only the byte budget shrinks
+   * history. The age tiers otherwise cut the seventh and older images to 1024px after a proxy restart,
+   * or when one turn adds more than six images, although the budget still has room (#7307).
+   */
+  startAtFullSize?: boolean;
 }
 
 /**
@@ -148,6 +154,9 @@ export async function normalizeImageTargets(targets: NormalizeTarget[], options:
   const processLimit = options.processLimit ?? Number.POSITIVE_INFINITY;
   const demotionTarget = Math.min(budget, options.demotionTarget ?? budget);
   const abortSignal = options.abortSignal;
+  const startAtFullSize = options.startAtFullSize === true;
+  const recodeLargeImages = options.recodeLargeImages === true;
+  const stablePositions = startAtFullSize || recodeLargeImages;
   const n = targets.length;
 
   const process = async (b64: string, pos: number, mediaType: string) => {
@@ -157,7 +166,7 @@ export async function normalizeImageTargets(targets: NormalizeTarget[], options:
       // Re-check after admission: an abort landing between dequeue and decode-start
       // must not begin decoding (an in-flight native decode cannot be interrupted).
       if (abortSignal?.aborted) throw abortSignal.reason ?? new DOMException("Aborted", "AbortError");
-      const result = await processAt(b64, pos, mediaType, encode, validate, abortSignal);
+      const result = await processAt(b64, pos, mediaType, encode, validate, abortSignal, recodeLargeImages);
       if (abortSignal?.aborted) throw abortSignal.reason ?? new DOMException("Aborted", "AbortError");
       return result;
     } finally {
@@ -185,7 +194,7 @@ export async function normalizeImageTargets(targets: NormalizeTarget[], options:
   // cache. Reading a fixed pre-pass snapshot keeps every occurrence on the position
   // it had when this request started.
   const recordedPositions = targets.map(t =>
-    !t.base64 ? undefined : recordedEmittedPosition(t.base64, t.mediaType.toLowerCase()));
+    !t.base64 ? undefined : recordedEmittedPosition(t.base64, t.mediaType.toLowerCase(), stablePositions));
   let nextIndex = 0;
   let firstError: unknown;
   let failed = false;
@@ -235,7 +244,7 @@ export async function normalizeImageTargets(targets: NormalizeTarget[], options:
       // fixed snapshot gives each occurrence its own age tier on a cold store,
       // which is the pre-#4532 behaviour.
       const recorded = recordedPositions[i];
-      const pos = Math.min((recorded ?? initialPosition(newestFirstIndex, 0)) + Math.max(0, bias), TERMINAL_POS);
+      const pos = Math.min((recorded ?? (startAtFullSize ? 0 : initialPosition(newestFirstIndex, 0))) + Math.max(0, bias), TERMINAL_POS);
       const result = await process(b64, pos, sourceMedia);
       if (result.kind === "failed") {
         target.drop(UNDECODABLE_TEXT);
@@ -312,7 +321,7 @@ export async function normalizeImageTargets(targets: NormalizeTarget[], options:
   // position, so a repeated image converges on the most-demoted tier it was ever
   // emitted at and never moves back up.
   for (const entry of entries) {
-    if (entry) recordEmittedPosition(entry.sourceB64, entry.sourceMedia, entry.pos);
+    if (entry) recordEmittedPosition(entry.sourceB64, entry.sourceMedia, entry.pos, stablePositions);
   }
 
   // Terminal overflow (050 audit round 1, blocker 3): with no downstream guard, drop
@@ -337,7 +346,8 @@ export async function normalizeImageTargets(targets: NormalizeTarget[], options:
  * Normalize every base64 image in already-built Anthropic wire messages (mutates in
  * place). URL-source images pass through untouched. See module header for the contract.
  * `stableHistory` (provider opt-in `anthropicStableImageHistory`) demotes to
- * STABLE_IMAGE_DEMOTION_RATIO of the budget once the budget is exceeded.
+ * STABLE_IMAGE_DEMOTION_RATIO of the budget once the budget is exceeded, starts every new image at
+ * full size and sends large PNG and JPEG images as WebP, so the budget is reached far later.
  */
 export async function normalizeAnthropicImages(
   messages: unknown[],
@@ -359,6 +369,10 @@ export async function normalizeAnthropicImages(
     ...normalizeOptions,
     processLimit: 100,
     overflowAction: "none",
-    ...(stableHistory ? { demotionTarget: Math.floor(TOTAL_IMAGE_BASE64_BUDGET * STABLE_IMAGE_DEMOTION_RATIO) } : {}),
+    ...(stableHistory ? {
+      startAtFullSize: true,
+      recodeLargeImages: true,
+      demotionTarget: Math.floor(TOTAL_IMAGE_BASE64_BUDGET * STABLE_IMAGE_DEMOTION_RATIO),
+    } : {}),
   });
 }

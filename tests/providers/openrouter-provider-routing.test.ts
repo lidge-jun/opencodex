@@ -12,6 +12,7 @@ import {
 } from "../../src/providers/openrouter-routing";
 import { fastPolicyForModel } from "../../src/providers/service-tier";
 import { clearKeyCooldowns, rotateProviderTransportOn429 } from "../../src/providers/key-failover";
+import { parseRequest } from "../../src/responses/parser";
 import { routeModel } from "../../src/router";
 import { providerManagementConfigError, safeConfigDTO } from "../../src/server/auth-cors";
 import { handleManagementAPI } from "../../src/server/management-api";
@@ -55,6 +56,30 @@ function passthroughBody(
   }, modelId, false, fastPolicyForModel(providerConfig, modelId, undefined, "chat"));
   return JSON.parse(request.body as string) as Record<string, unknown>;
 }
+
+describe("OpenRouter prompt cache affinity", () => {
+  const model = "deepseek/deepseek-v4.1-flash-1214";
+  const cacheKey = "stable-codex-session";
+
+  test.each([
+    { name: "openrouter", baseUrl: "https://openrouter.ai/api/v1", setting: undefined, expected: cacheKey },
+    { name: "openrouter", baseUrl: "https://openrouter.ai/api/v1", setting: false, expected: undefined },
+    { name: "other-gateway", baseUrl: "https://example.test/v1", setting: undefined, expected: undefined },
+  ])("forwards the caller key according to the provider policy ($name, $setting)", ({ name, baseUrl, setting, expected }) => {
+    const saved = provider(baseUrl, { models: [model], promptCacheKey: setting });
+    const config: OcxConfig = { port: 10100, defaultProvider: name, providers: { [name]: saved } };
+    const route = routeModel(config, `${name}/${model}`);
+    const adapter = createOpenAIChatAdapter(route.provider);
+    for (const input of ["First turn", "Follow-up turn"]) {
+      const request = parseRequest({ model, input, prompt_cache_key: cacheKey });
+      const wire = JSON.parse(adapter.buildRequest(request).body as string);
+      expect(wire.prompt_cache_key).toBe(expected);
+    }
+    const withoutKey = parseRequest({ model, input: "No cache key" });
+    expect(JSON.parse(adapter.buildRequest(withoutKey).body as string)).not.toHaveProperty("prompt_cache_key");
+    expect(passthroughBody(route.provider, model, { prompt_cache_key: cacheKey }).prompt_cache_key).toBe(expected);
+  });
+});
 
 describe("OpenRouter configurable provider routing", () => {
   const deepSeekLock = { openRouterRouting: { only: ["deepseek"], allowFallbacks: false } };

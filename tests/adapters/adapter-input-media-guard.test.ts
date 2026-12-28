@@ -100,48 +100,103 @@ describe("typed input media inspection", () => {
   });
 
   test("supported inline audio is admitted only in Chat user or tool-result content", () => {
-    expect(untranslatedResponsesInputMedia(request([AUDIO])._rawBody, { allowAudio: true })).toBeUndefined();
+    expect(untranslatedResponsesInputMedia(request([AUDIO])._rawBody, { allowUserAudio: true, allowToolOutputAudio: true })).toBeUndefined();
     for (const type of ["function_call_output", "custom_tool_call_output"]) {
       expect(untranslatedResponsesInputMedia(
         { input: [{ type, call_id: "call1", output: [AUDIO] }] },
-        { allowAudio: true },
+        { allowUserAudio: true, allowToolOutputAudio: true },
       )).toBeUndefined();
     }
 
     // A top-level Responses audio item has no translated Chat converter.
-    expect(untranslatedResponsesInputMedia({ input: [AUDIO] }, { allowAudio: true })).toBe("audio");
+    expect(untranslatedResponsesInputMedia({ input: [AUDIO] }, { allowUserAudio: true, allowToolOutputAudio: true })).toBe("audio");
     expect(untranslatedResponsesInputMedia(
       { input: [{ role: "user", content: [{ type: "input_audio", audio_url: "https://example.test/a.wav" }] }] },
-      { allowAudio: true },
+      { allowUserAudio: true, allowToolOutputAudio: true },
     )).toBe("audio");
     expect(untranslatedResponsesInputMedia(
       { input: [{ role: "user", content: [{ type: "input_audio", audio_url: "data:audio/opus;base64,AAAA" }] }] },
-      { allowAudio: true },
+      { allowUserAudio: true, allowToolOutputAudio: true },
     )).toBe("audio");
 
     // The Chat-shaped `audio` spelling has no parser path, and developer audio cannot keep
     // its role on the Chat wire. Both must stay refused rather than pass and disappear.
     expect(untranslatedResponsesInputMedia(
       { input: [{ role: "user", content: [{ type: "audio", audio_url: "data:audio/wav;base64,YWJj" }] }] },
-      { allowAudio: true },
+      { allowUserAudio: true, allowToolOutputAudio: true },
     )).toBe("audio");
     expect(untranslatedResponsesInputMedia(
       { input: [{ type: "function_call_output", call_id: "call1", output: [{ type: "audio", audio_url: "data:audio/wav;base64,YWJj" }] }] },
-      { allowAudio: true },
+      { allowUserAudio: true, allowToolOutputAudio: true },
     )).toBe("audio");
     expect(untranslatedResponsesInputMedia(
       { input: [{ type: "message", role: "developer", content: [AUDIO] }] },
-      { allowAudio: true },
+      { allowUserAudio: true, allowToolOutputAudio: true },
     )).toBe("audio");
     // Developer documents keep their existing lossless carrier.
     expect(untranslatedResponsesInputMedia(
       { input: [{ type: "message", role: "developer", content: [INLINE_FILE] }] },
-      { allowAudio: true },
+      { allowUserAudio: true, allowToolOutputAudio: true },
     )).toBeUndefined();
   });
 });
 
+describe("audio admission by position", () => {
+  test("user audio and tool-output audio are allowed separately", () => {
+    const user = request([AUDIO])._rawBody;
+    const tool = { input: [{ type: "function_call_output", call_id: "call1", output: [AUDIO] }] };
+    expect(untranslatedResponsesInputMedia(user, { allowUserAudio: true })).toBeUndefined();
+    expect(untranslatedResponsesInputMedia(tool, { allowUserAudio: true })).toBe("audio");
+    expect(untranslatedResponsesInputMedia(tool, { allowToolOutputAudio: true })).toBeUndefined();
+    expect(untranslatedResponsesInputMedia(user, { allowToolOutputAudio: true })).toBe("audio");
+  });
+});
+
 describe("final translated-adapter boundary", () => {
+  test("Anthropic states tool-result audio instead of locking the conversation", async () => {
+    const provider = {
+      adapter: "anthropic", baseUrl: "https://example.invalid", apiKey: "test-key",
+    } as OcxProviderConfig;
+    const incoming = { headers: new Headers(), translatorBudget: createTestTranslatorBudget() };
+    const replay = (output: unknown[]) => parseRequest({
+      model: "claude-test",
+      input: [
+        { type: "message", role: "user", content: [{ type: "input_text", text: "listen" }] },
+        { type: "custom_tool_call", call_id: "call1", name: "exec", input: "play()" },
+        { type: "custom_tool_call_output", call_id: "call1", output },
+        { type: "message", role: "user", content: [{ type: "input_text", text: "continue" }] },
+      ],
+    });
+    const built = await createRegisteredAdapter(provider)
+      .buildRequest(replay([{ type: "input_text", text: "clip" }, AUDIO]), incoming);
+    const body = String(built.body);
+    expect(body).toContain("[audio: wav] (not delivered: this model cannot receive audio)");
+    expect(body).toContain("continue");
+    expect(body).not.toContain("YWJj");
+
+    // A clip in a format with no inline carrier must not lock the conversation either.
+    const opus = await createRegisteredAdapter(provider)
+      .buildRequest(replay([{ type: "input_audio", audio_url: "data:audio/opus;base64,YWJj" }]), incoming);
+    expect(String(opus.body)).toContain('"[audio]"');
+    expect(String(opus.body)).not.toContain("YWJj");
+
+    // A result without its tool call takes the orphan path, which must not serialize the bytes.
+    const orphan = await createRegisteredAdapter(provider).buildRequest(parseRequest({
+      model: "claude-test",
+      input: [
+        { type: "function_call_output", call_id: "lost", output: [{ type: "input_text", text: "clip" }, AUDIO] },
+        { type: "message", role: "user", content: [{ type: "input_text", text: "continue" }] },
+      ],
+    }), incoming);
+    expect(String(orphan.body)).toContain("not delivered: this model cannot receive audio");
+    expect(String(orphan.body)).not.toContain("YWJj");
+
+    // Audio the user attaches directly, and files in tool output, are still refused.
+    for (const refused of [request([AUDIO]), replay([FILE])]) {
+      expect(() => createRegisteredAdapter(provider).buildRequest(refused, incoming)).toThrow("OpenCodex cannot translate");
+    }
+  });
+
   test("build refuses before the adapter can serialize or send; errors contain no payload", () => {
     const { adapter, seen } = fakeAdapter("cursor");
     const incoming = { headers: new Headers(), translatorBudget: createTestTranslatorBudget() };

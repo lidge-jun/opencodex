@@ -76,6 +76,8 @@ test("gpt-6.3-astra retains its native windows, modalities, ladder and distinct 
 
   const api = getProviderRegistryEntry("openai-apikey")!;
   expect(api.models).toContain(ASTRA63);
+  expect(api.modelInputModalities?.[ASTRA63]).toEqual(["text", "image", "audio"]);
+  expect(api.modelInputModalities?.["gpt-6.2-astra"]).toEqual(["text", "image"]);
   expect(api.modelContextWindows?.[ASTRA63]).toBe(1_050_000);
   expect(api.modelMaxInputTokens?.[ASTRA63]).toBe(922_000);
   expect(api.modelMaxOutputTokens?.[ASTRA63]).toBe(128_000);

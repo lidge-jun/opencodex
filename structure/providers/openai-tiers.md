@@ -417,7 +417,7 @@ exhaustion. Settings and the main-account DTO report enabled state separately fr
 `off`, `unknown`, `ready`, or `blocked` status. Status semantics stay in
 `tests/codex-integration/main-account-hard-lock-policy.test.ts`; the default-on resolver, the per-window
 boundaries, the admission consequence, and the settings opt-out round trip are covered by the
-hard-lock tests registered in `scripts/test-layout/layout.json`, including
+hard-lock tests, including
 `tests/config/settings-main-account-hard-lock.test.ts`.
 
 A single fresh valid WHAM response with a measured long primary, or an explicitly null primary and

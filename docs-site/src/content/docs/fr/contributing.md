@@ -50,7 +50,7 @@ couverture, mais ne détecte pas toutes les dépendances indirectes. Se reposer 
 ou omettre les tests locaux ne constitue pas une exemption générale. Avant la fusion, tous les
 contrôles CI obligatoires doivent réussir sur le commit exact de la tête actuelle de la PR.
 
-Les tests Bun vivent dans des répertoires par domaine calqués sur `src/` (`tests/<domain>/`), la carte étant `scripts/test-layout/layout.json`. `tests/helpers/` contient les fixtures
+Les tests Bun vivent dans des répertoires par domaine calqués sur `src/` (`tests/<domain>/`), dont `tests/test-layout.test.ts` contient la liste. `tests/helpers/` contient les fixtures
 partagées et `tests/e2e-style/` des scénarios plus larges de parité native. Placez une régression ciblée près
 des tests existants du sous-système modifié.
 

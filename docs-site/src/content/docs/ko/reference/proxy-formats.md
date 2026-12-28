@@ -193,6 +193,9 @@ Codex는 그 핸드셰이크 결과를 해당 세션에서 HTTP로 되돌아가�
 choice, 이미지, reasoning effort, 지원되는 response format을 변환한 뒤, 일반 Responses 라우팅 파이프라인을
 실행하고, 결과를 다시 변환합니다.
 
+요청을 `api.openai.com`의 OpenAI Responses API로 보낼 때 1~15인 출력 한도(`max_completion_tokens`, 없으면 `max_tokens`)는 이 API가 받는 최솟값인 16으로 보냅니다.
+그래서 응답이 최대 16토큰까지 나올 수 있습니다. 다른 값은 바꾸지 않습니다.
+
 비스트리밍 출력의 `object`는 `"chat.completion"`입니다. 스트리밍 출력은 `object: "chat.completion.chunk"`인
 SSE 객체, choice delta, `finish_reason`이 있는 종료 choice, `data: [DONE]`을 사용합니다. tool-call과 usage
 정보는 원본 이벤트가 그것들을 담고 있을 때 다시 변환됩니다.
@@ -211,6 +214,9 @@ provider 실패를 속도 제한, 할당량 또는 크레딧 소진, 컨텍스�
 
 이 엔드포인트는 Claude Code와 호환 클라이언트가 사용하는 Anthropic Messages 방언을 말합니다. 대부분의 요청은
 Responses로 변환되어 일반적으로 라우팅된 뒤, Anthropic JSON 또는 Anthropic SSE로 다시 변환됩니다.
+
+변환된 요청을 `api.openai.com`의 OpenAI Responses API로 보낼 때 1~15인 `max_tokens`는 이 API가 받는 최솟값인 16으로 보냅니다.
+그래서 응답이 최대 16토큰까지 나올 수 있습니다. 다른 값은 바꾸지 않습니다.
 
 변환되는 Messages 요청의 reasoning 재전송은 요청 전체의 번역 예산을 공유합니다. 이 예산에는
 인코딩·디코딩 과정에서 생기는 복사본도 포함됩니다. 한도를 초과하면 `translation_buffer_limit`과
@@ -267,7 +273,7 @@ HTTP 400을 반환합니다. 두 경우 모두 날짜 제거나 다른 경로로
 업로드는 필요하지 않습니다. 항목은 Codex 카탈로그 행이 아니라 허브가 발급한 Desktop 설정용 모델입니다.
 
 이 형식에 `ids=cli` 또는 `client_version`을 함께 보내면 HTTP 400을 반환합니다. 형식 선택자가
-없으면 위의 기본 응답 계약을 유지합니다. Claude가 꺼져 있으면
+없으면 위의 기본 응답 계약을 유지합니다. Messages API가 꺼져 있으면
 `{ "version": 1, "models": [] }`를 반환하며, 연결된 Desktop apply는 사용 불가로 처리하고
 대체 프로필을 쓰지 않습니다. 버전 1 대신 일반 카탈로그를 반환하는 구형 허브는 지원하지 않으며,
 클라이언트가 로컬에서 만든 ID로 대신 적용하지 않습니다.

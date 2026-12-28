@@ -89,15 +89,17 @@ describe("agyDelegation config schema, Windows path support, and agy-acp policy 
     expect(issues).toEqual([]);
   });
 
-  test("preserves existing agy-acp interactive-only and local-only routing guards regardless of delegation config", () => {
+  test("a restricted agy-acp row keeps its interactive-only and local-only guards, and an unrestricted row has none", () => {
     const subagentHeaders = new Headers({ "x-codex-parent-thread-id": "parent-1" });
-    const refusal = agyAcpPolicyRefusal({ headers: subagentHeaders, local: true });
+    const restricted = { restrictToLocalInteractive: true };
+    const refusal = agyAcpPolicyRefusal({ headers: subagentHeaders, local: true }, restricted);
     expect(refusal?.status).toBe(403);
     expect(refusal?.code).toBe("agy_acp_interactive_only");
 
-    const remoteRefusal = agyAcpPolicyRefusal({ headers: new Headers(), local: false });
+    const remoteRefusal = agyAcpPolicyRefusal({ headers: new Headers(), local: false }, restricted);
     expect(remoteRefusal?.status).toBe(403);
     expect(remoteRefusal?.code).toBe("agy_acp_local_only");
+    expect(agyAcpPolicyRefusal({ headers: subagentHeaders, local: false }, {})).toBeUndefined();
   });
 
   test("preserves initial CLI agyDelegation opt-in across unrelated live proxy config saves", async () => {

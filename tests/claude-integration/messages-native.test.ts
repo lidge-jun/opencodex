@@ -864,6 +864,23 @@ describe("managed native Messages", () => {
     // Counting sends nothing.
     expect(seen).toHaveLength(1);
   });
+
+  test("count_tokens leaves out the message output_config the native lane removes", async () => {
+    const config = fixtureConfig(startUpstream());
+    const source = { ...SOURCE_BODY, messages: [
+      ...SOURCE_BODY.messages, { role: "system", content: [], output_config: { effort: "high" } }, { role: "user", content: "next" },
+    ] };
+    await send(config, { ...source, stream: false });
+    const sentBody = seen[0]!.body;
+    expect(sentBody.messages).toHaveLength(2);
+    const response = await handleClaudeCountTokens(new Request("http://localhost/v1/messages/count_tokens", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(source),
+    }), config);
+    expect(await response.json()).toEqual({ input_tokens: estimateClaudeRequestTokens(sentBody, "anth/claude-x") });
+    expect(seen).toHaveLength(1);
+  });
 });
 
 describe("managed native Messages records the upstream's own model", () => {

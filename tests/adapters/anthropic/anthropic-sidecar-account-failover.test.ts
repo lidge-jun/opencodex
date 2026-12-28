@@ -209,7 +209,9 @@ test.each([[2, false], [6, false], [8, false], [6, true]] as const)("Anthropic s
               status: 429,
               headers: {
                 "retry-after": "30",
-                "anthropic-ratelimit-unified-5h-status": "rejected",
+                ...(count === 8
+                  ? { "anthropic-ratelimit-unified-status": "rejected" }
+                  : { "anthropic-ratelimit-unified-5h-status": "rejected" }),
                 "anthropic-ratelimit-unified-5h-utilization": "1",
                 "anthropic-ratelimit-unified-7d-utilization": "0.61",
               },

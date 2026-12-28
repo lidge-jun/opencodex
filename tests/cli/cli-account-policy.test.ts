@@ -125,7 +125,9 @@ describe("account policy argument and identity boundaries", () => {
   ];
   test.each(invalid)("refuses invalid %s operands before discovery %j", async (sub, args) => {
     const f = fixture(); expect(await policy(sub, args, f.deps)).toBe(2);
-    expect(f.probes()).toBe(0); expect(f.calls).toHaveLength(0); expect(stdout.mock.calls).toHaveLength(0);
+    expect(f.probes()).toBe(0); expect(f.calls).toHaveLength(0);
+    if (args.includes("--json")) expect(result()).toMatchObject({ ok: false, code: "invalid_arguments" });
+    else expect(stdout.mock.calls).toHaveLength(0);
   });
   for (const accounts of [null, {}, [null], [{ id: "__proto__" }], [{ id: "a", alias: 7 }], [{ id: "a" }, { id: "a" }], [{ id: "bad/id" }]]) {
     test(`rejects malformed whole roster ${JSON.stringify(accounts)}`, async () => {
@@ -167,7 +169,8 @@ describe("policy tasks and safe receipts", () => {
   });
   test("missing inherited threshold cannot become default 80", async () => {
     const f = fixture(c => c.path.endsWith("/active") ? {} : undefined);
-    expect(await policy("auto-switch", ["openai", "status", "--account", "a", "--json"], f.deps)).toBe(1); expect(stdout.mock.calls).toHaveLength(0);
+    expect(await policy("auto-switch", ["openai", "status", "--account", "a", "--json"], f.deps)).toBe(1);
+    expect(result()).toMatchObject({ ok: false, reason: "unconfirmed", status: null });
   });
   test.each(["on", "off"])("credits --all %s writes only explicit scope", async flag => {
     const f = fixture(); expect(await policy("credits", ["openai", "--all", flag, "--json"], f.deps)).toBe(0);
@@ -214,10 +217,18 @@ describe("policy tasks and safe receipts", () => {
   });
 });
 
+function poolFixture(dto: ReturnType<typeof unifiedPoolSettingsDto>) {
+  let saved = dto;
+  return fixture(call => {
+    if (call.method === "PUT") saved = { ...saved, ...call.body };
+    return saved;
+  });
+}
+
 describe("pool field masks and actual policy projection", () => {
   test("Codex preserve-long-quota is saved and survives the receipt DTO", async () => {
     const dto = unifiedPoolSettingsDto({ port: 10100, providers: {}, defaultProvider: "openai" }, "openai", "codex");
-    const f = fixture(c => c.method === "GET" ? dto : { ...dto, ...c.body });
+    const f = poolFixture(dto);
     expect(await policy("pool", ["openai", "--strategy", "preserve-long-quota", "--json"], f.deps)).toBe(0);
     expect(f.calls[1]!.body).toEqual({ provider: "openai", strategy: "preserve-long-quota" });
     expect(result()).toMatchObject({ kind: "codex", strategy: "preserve-long-quota" });
@@ -238,7 +249,7 @@ describe("pool field masks and actual policy projection", () => {
   }
   test("partial enabled false and threshold zero retain independent semantics", async () => {
     const dto = unifiedPoolSettingsDto({ port: 10100, providers: {}, defaultProvider: "anthropic" }, "anthropic", "anthropic");
-    const f = fixture(c => c.method === "GET" ? dto : { ...dto, ...c.body, enabledEffective: false });
+    const f = poolFixture(dto);
     expect(await policy("pool", ["anthropic", "--enabled", "off", "--threshold", "0", "--json"], f.deps)).toBe(0);
     expect(f.calls[1]!.body).toEqual({ provider: "anthropic", enabled: false, autoSwitchThreshold: 0 });
     expect(result()).toMatchObject({ enabled: false, enabledEffective: false, autoSwitchThreshold: 0 });
@@ -246,14 +257,14 @@ describe("pool field masks and actual policy projection", () => {
   test("a generic pool accepts reset-first and sends it unchanged", async () => {
     const config: OcxConfig = { port: 10100, defaultProvider: "google-antigravity", providers: { "google-antigravity": { adapter: "google", baseUrl: "https://example.test" } } };
     const dto = unifiedPoolSettingsDto(config, "google-antigravity", "generic");
-    const f = fixture(c => c.method === "GET" ? dto : { ...dto, ...c.body });
+    const f = poolFixture(dto);
     expect(await policy("pool", ["google-antigravity", "--strategy", "reset-first", "--json"], f.deps)).toBe(0);
     expect(f.calls[1]!.body).toEqual({ provider: "google-antigravity", strategy: "reset-first" });
     expect(result()).toMatchObject({ kind: "generic", strategy: "reset-first" });
   });
   test.each([["openai", "codex"], ["anthropic", "anthropic"]] as const)("%s CLI writes and reads reset-near-weighted", async (provider, kind) => {
     const dto = unifiedPoolSettingsDto({ port: 10100, providers: {}, defaultProvider: provider }, provider, kind);
-    const f = fixture(c => c.method === "GET" ? dto : { ...dto, ...c.body });
+    const f = poolFixture(dto);
     expect(await policy("pool", [provider, "--strategy", "reset-near-weighted", "--json"], f.deps)).toBe(0);
     expect(f.calls[1]!.body).toEqual({ provider, strategy: "reset-near-weighted" });
     expect(result()).toMatchObject({ kind, strategy: "reset-near-weighted" });
@@ -277,7 +288,7 @@ describe("pool field masks and actual policy projection", () => {
   });
   test("pool save keeps the server's fixed bookkeeping warning in JSON and human output", async () => {
     const dto = unifiedPoolSettingsDto({ port: 10100, providers: {}, defaultProvider: "anthropic" }, "anthropic", "anthropic");
-    const handler = (call: Call) => call.method === "GET" ? dto : { ...dto, enabled: false, warning: "config_bookkeeping_failed" };
+    const handler = (call: Call) => call.method === "GET" ? { ...dto, enabled: false } : { ...dto, enabled: false, warning: "config_bookkeeping_failed" };
     let f = fixture(handler);
     expect(await policy("pool", ["anthropic", "--enabled", "off", "--json"], f.deps)).toBe(0);
     expect(result().warning).toBe("config_bookkeeping_failed");
@@ -398,5 +409,53 @@ describe("unverified outcomes refuse success", () => {
     const f = fixture(() => ({ ...grants, accountId: "fixture\u001b[2J" }));
     expect(await policy("anthropic-reset-grants", [], f.deps)).toBe(0);
     expect(JSON.stringify(stdout.mock.calls)).not.toContain("\\u001b");
+  });
+});
+
+describe("pool policy writes verify the selected runtime", () => {
+  const cases = [
+    ["anthropic", "anthropic", "--native-messages", "off", "nativeMessages", false],
+    ["anthropic2", "anthropic", "--native-messages", "on", "nativeMessages", true],
+    ["kiro", "generic", "--max-concurrent-per-account", "100", "maxConcurrentPerAccount", 100],
+    ["kiro", "generic", "--max-concurrent-per-account", "clear", "maxConcurrentPerAccount", null],
+    ["deepseek", "api-key", "--cache-affinity", "turn", "cacheAffinity", "turn"],
+    ["openai", "codex", "--failover-threshold", "0", "upstreamFailoverThreshold", 0],
+  ] as const;
+  for (const [provider, kind, flag, value, field, applied] of cases) {
+    test(`${provider} ${flag} ${value} sends one narrow patch and confirms a fresh read`, async () => {
+      const dto = unifiedPoolSettingsDto({ port: 10100, providers: {}, defaultProvider: provider }, provider, kind);
+      const f = fixture((call, index) => ({ ...dto, ...(index > 1 ? { [field]: applied } : {}), debug: PRIVATE }));
+      expect(await policy("pool", [provider, flag, value, "--json"], f.deps)).toBe(0);
+      expect(f.probes()).toBe(1);
+      expect(f.calls.map(c => c.method + " " + c.path)).toEqual([
+        "GET /api/pool/settings?provider=" + provider, "PUT /api/pool/settings", "GET /api/pool/settings?provider=" + provider,
+      ]);
+      expect(f.calls[1]!.body).toEqual({ provider, [field]: applied });
+      expect(result()[field]).toBe(applied);
+      privateOutput();
+    });
+    test(`${provider} ${flag} ${value} refuses missing receipt or readback evidence without replay`, async () => {
+      const dto = unifiedPoolSettingsDto({ port: 10100, providers: {}, defaultProvider: provider }, provider, kind);
+      for (const bad of [2, 3]) {
+        stdout.mockClear();
+        const f = fixture((_, index) => index === 1 ? dto : { ...dto, [field]: index === bad ? undefined : applied });
+        expect(await policy("pool", [provider, flag, value, "--json"], f.deps)).toBe(1);
+        expect(f.calls).toHaveLength(bad);
+        expect(result()).toMatchObject({ ok: false, reason: "unconfirmed", status: null });
+      }
+    });
+  }
+
+  test("a server missing Codex failover support never receives a partial write", async () => {
+    const dto = unifiedPoolSettingsDto({ port: 10100, providers: {}, defaultProvider: "openai" }, "openai", "codex");
+    const f = fixture(() => ({ ...dto, upstreamFailoverThreshold: undefined }));
+    expect(await policy("pool", ["openai", "--sticky", "4", "--failover-threshold", "20"], f.deps)).toBe(2);
+    expect(f.calls.map(c => c.method)).toEqual(["GET"]);
+  });
+  test.each([[404, 4], [409, 5], [503, 1]])("pool readback HTTP %i exits %i without replay", async (status, exit) => {
+    const dto = unifiedPoolSettingsDto({ port: 10100, providers: {}, defaultProvider: "openai" }, "openai", "codex");
+    const f = fixture((_, index) => index === 3 ? Response.json({ error: PRIVATE }, { status }) : { ...dto, upstreamFailoverThreshold: 20 });
+    expect(await policy("pool", ["openai", "--failover-threshold", "20"], f.deps)).toBe(exit);
+    expect(f.calls).toHaveLength(3); privateOutput();
   });
 });

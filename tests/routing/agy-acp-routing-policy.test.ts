@@ -1,5 +1,6 @@
 /**
- * The Antigravity ACP provider refuses turns that no person drives (plan 080). The spawn requests
+ * With the operator opt-out saved, the Antigravity ACP provider refuses turns that no person drives
+ * (plan 080). The spawn requests
  * here carry `x-openai-subagent: collab_spawn` and never `x-codex-parent-thread-id`: Codex labels
  * them spawned threads, which the policy refuses, and the typed fallback fact recorded where a
  * fallback is selected (ordinary site and agent-task-recovery site) is a second, independent
@@ -80,7 +81,7 @@ function config(overrides: Partial<OcxConfig> = {}): OcxConfig {
     providers: {
       openai: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward", codexAccountMode: "pool" },
       xai: { adapter: "openai-chat", baseUrl: "https://api.x.ai/v1", authMode: "key", apiKey: "xai-test" },
-      "antigravity-acp": { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", models: ["gemini-3.8-flash"], liveModels: false },
+      "antigravity-acp": { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", models: ["gemini-3.8-flash"], liveModels: false, restrictToLocalInteractive: true },
     },
     codexAccounts: [
       { id: "main", email: "main@example.test", isMain: true },

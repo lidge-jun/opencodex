@@ -74,6 +74,18 @@ This integration retains Pi’s loopback-only export policy and stores no real A
 [omo (Codex / LazyCodex) role models](#omo-codex--lazycodex-role-models). OpenCode-based omo
 (oh-my-opencode) keeps its own config under OpenCode; opencodex does not read or write it.
 
+If the **omo** tab says the CLI is missing, check the agent directory first. It defaults to
+`~/.omo/agent`. If you set `OMO_CODING_AGENT_DIR`, `SENPI_CODING_AGENT_DIR`, or
+`PI_CODING_AGENT_DIR` (in that order of precedence), use the same absolute path in the shell
+and the proxy. Avoid `~` because the clients can resolve it differently. Restart the proxy after
+changing its environment.
+
+Once the paths agree, run `omo --help` as the user who runs opencodex, then refresh the tab.
+The launcher can answer `omo --version` before the engine creates the directory OpenCodex checks.
+Check the resolved path with `ocx integration client status --client omo --json`.
+A result of `installed: true` with `state: "absent"` means the engine directory was found
+and the managed provider block is absent. Enable the route if you want to add it.
+
 The managed Pi-based omo block uses the Chat dialect (`api: "openai-completions"`) by default. Chat
 drops the previous step's reasoning across tool calls, which long omo tool loops notice. To have
 enable and every refresh write the Responses dialect instead, set this config-file-only key in
@@ -366,6 +378,38 @@ opencodex reads these from its own environment. If your gateway runs with a prof
 or a relocated home, start opencodex with the same variables set, or it will
 correctly follow a different installation.
 
+## Orca
+
+With OpenCodex running from npm or source on Windows x64, open **Route → Orca**
+or the **Orca** card next to Codex. Finish any active work and quit Orca completely.
+Choose the proxy setting and click **Launch Orca**. Changes take effect on the next
+launch from this button. Saving the setting leaves running sessions alone.
+
+When you click **Launch Orca**, OpenCodex uses its own Bun runtime to build a private
+helper under `<OPENCODEX_HOME>/orca-launcher/`. Allow about 350 MB of free disk space
+while it replaces the previous build. The compiled standalone release keeps the
+shared route.
+
+In Orca's usage menu select the **local** computer. Following a remote workspace
+shows that host's own usage, even when the local proxy switch is on.
+
+- **On** routes Orca's built-in Codex chats through OpenCodex. The default account's
+  usage panel shows fresh capacity-weighted GPT usage for matching weekly or five-hour
+  windows. A pooled percentage has no shared reset time. Account labels, reset credits
+  and account restrictions still refer to the original account. A missing or stale
+  total leaves the corresponding account reading in place.
+- **Off** uses the default ChatGPT connection and the account's own usage, even when
+  the separate Codex route is on.
+
+This requires a standalone loopback dashboard, the standard per-user Orca and npm
+Codex builds, and the default ChatGPT provider. Other launch methods still use the
+[Codex home](/guides/codex-integration/) selected by Orca. **Shares Codex settings**
+indicates the launcher is unavailable. No Orca files, shortcuts or global Codex
+settings are changed. Remote, WSL and custom providers are outside this launch mode.
+
+Send a message in an Orca Codex chat, then [filter Usage by app](/guides/web-dashboard/#usage-by-app)
+and choose **Orca**. Running the ordinary Codex CLI in an Orca terminal may still count as Codex.
+
 ## The other five surfaces are not switches
 
 **API Keys** manages opencodex's own credentials and is not a client at all. **Codex
@@ -412,6 +456,40 @@ dialog names the file, says what is lost, and points at the snapshot that makes 
 undoable. The switch itself stays locked, because the switch cannot know which edits
 you meant to keep — only you can say so. Nothing else is relaxed: a file we cannot
 parse, or one whose structure we cannot reason about, still refuses.
+
+## Writes from more than one process
+
+The proxy, the `ocx` command and a client's own writer can all change the same file. Before opencodex
+connects, refreshes, disconnects or restores a client, it creates `<config>.lock` next to the config and
+removes it when the change is done, so two opencodex processes never make these changes to one client at the
+same time. Advisor edits only its own MCP entry and does not take this lock. If another process holds the lock for
+longer than two seconds, the change is not made and opencodex reports that the integration is busy. Try again.
+
+A lock left behind by a process that crashed is recovered automatically. In a few cases opencodex cannot
+prove that the process is gone, for example after a container restart or a host rename. It then keeps
+reporting busy and names the lock files in its log. Check that nothing is writing the config, then delete
+every file it names.
+
+## Interrupted changes
+
+If opencodex is killed or the machine loses power while it changes a client's config, a record of that change
+stays in the `integrations` folder of the opencodex config directory. The next `ocx start`, change to the same client
+or `ocx uninstall` uses it to finish or undo the change. Edits you made to the file in the meantime are kept.
+
+`ocx uninstall` stops before it deletes the opencodex config directory when such a change cannot be settled, because the
+record may be the only proof that a block in the client's file came from opencodex. The service and proxy can already be
+stopped and removed at that point. The message names the client, the reason and, where it matters, the record.
+
+| Reason in the message | What to do |
+| --- | --- |
+| The client's directory **is missing** | Reconnect the drive or put the directory back, then run `ocx uninstall` again. If the client is gone for good, delete the record named in the message and run it again. If the directory comes back after that, you have to remove the opencodex block from it yourself. |
+| **A newer opencodex version wrote it** | Install that version or a later one and run `ocx uninstall` with it. Do not delete the record: an older version cannot tell what the change did. |
+| The file **is not a file this configuration names** | Set the variable that was used for the change again, for example `CLINE_DIR` or `OPENCODE_CONFIG`, or make the directory writable. Then run `ocx uninstall` again. |
+| `integration_mutation_busy` | Another process is changing the client. Wait for it, then run `ocx uninstall` again. |
+
+A record holds copies of the client's config and can contain credentials, so do not share it. A damaged record is kept
+beside the others with `.corrupt` at the end of its name and stops nothing. Cline is the exception, because its change covers two files:
+a damaged record, or an edit to one of the files after the interruption, stops the uninstall. Close Cline and follow the message.
 
 ## Hermes session affinity
 
@@ -999,9 +1077,15 @@ then picks the cheapest model from your picker list that reaches the tier:
   [Artificial Analysis](https://artificialanalysis.ai) when you add your own API key
   (below). Artificial Analysis no longer publishes a Coding or Agentic Index, so every domain is scored by
   its Intelligence Index. The response's `capability` block names the source it used.
+- Without such scores, a model whose name carries a known family class gets that class's tier, with or without a
+  price: Haiku, Luna and Flash-Lite are fast; Sonnet, Terra, Sol and Flash are standard; Opus, Fable, Astra and
+  Gemini Pro are frontier. The version does not matter, except that an older major version sits one tier lower
+  while a newer one is in your list, and an older version is skipped when a newer one costs no more.
+  If no model reaches the requested tier, the role stays unassigned.
 - Other models with a known price are ranked by price and split evenly across the three tiers. With only
   one or two priced models, the dearest is frontier and the other, if any, is standard.
-- When tiering falls back to price, models with no price and no listed tier are not proposed. List them to include them.
+- In the same tier, a listed, scored or family-known model is preferred over one placed by price alone.
+- When tiering falls back to price, models with no price, no known family and no listed tier are not proposed. List them to include them.
 
 To use Artificial Analysis, create a free API key at [artificialanalysis.ai](https://artificialanalysis.ai/data-api/docs)
 and set it as a literal, an `${ENV}` reference or a keychain reference:
@@ -1018,7 +1102,7 @@ opencodex reads the free language model list (`/api/v2/language/models/free`) on
 per page, which stays inside the free tier's daily request limit. Its terms allow
 using the data for your own decisions and forbid passing it on, so auto-assign keeps the scores
 internal: the response carries the tier each model got and the attribution, without the scores. If the
-key is absent or the read fails, auto-assign uses configured tiers and prices; `capability.error` reports
+key is absent or the read fails, auto-assign uses configured tiers, families and prices; `capability.error` reports
 why and the source attribution fields are null. A retired `huggingFace` setting is ignored.
 
 Artificial Analysis refuses HTTP redirects, reads at most ten pages and 16 MiB in total, and gives each
@@ -1044,7 +1128,9 @@ refused before any role update; preview it and apply individual choices with `oc
 An interrupted operation reports confirmed writes and the unconfirmed request, and leaves earlier
 writes applied. See the [CLI apply and recovery contract](/reference/cli/agents/) before retrying.
 
-Under the table, **Change history** lists the newest changes a save, an auto-assign apply or `ocx agent roles set` wrote, newest first, in whole batches and never more than 50, so an Apply all is listed with every role it wrote or not at all, with each role's model and effort before and after. One Apply all is one entry. **Restore** writes the earlier values back through the same save, so a restore is listed too. A save never removes a model pin, so a role that had none keeps its current model and gets only its effort back. The history lives in `integrations/codex-agent-roles.jsonl` under the opencodex config directory, which retains at most 256 KiB and 1000 rows by dropping its oldest whole batches. Compaction targets 128 KiB and preserves a Restore together with its complete source batch when they fit both limits, making room by dropping unrelated older batches; history can still expire as later writes arrive. The writer captures the bounded history before appending so a Restore does not evict its own source at the retention boundary; the omo card's Restore center above tracks only `~/.omo/agent/models.json`. Each change records the Codex home it was made in, and only the current home's changes are listed or restored, so after pointing `CODEX_HOME` elsewhere the list starts empty and a Restore from another home's history is refused. If the history file cannot be read, the section says so in place of the list, and the role table keeps working.
+The **Restore center** combines `models.json` operations with role changes for the current `CODEX_HOME`. Expand a row to inspect its files. The route shows changed provider fields when the saved result can be verified. A role batch lists every model and effort change and identifies a recorded `omo.jsonc` update. The latest entry in each history is protected. Deleting an older entry removes it from the list without editing your settings.
+
+Review the preview before restoring. Each history uses the first retained operation at or after the selected time. Files with no such operation stay as they are. Restoring a role with no previous pin removes the pin. The route writes first, then the roles. If the second step fails, check the role files and use **Undo models.json** when available. Otherwise find the matching route restore and verify its preview before undoing it. A newer entry can belong to another operation. A deleted role point blocks a combined restore that needs it. The role log in `integrations/codex-agent-roles.jsonl` retains up to 256 KiB and 1000 rows. Incomplete points cannot be restored.
 
 ## Kilo
 

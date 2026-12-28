@@ -1,22 +1,21 @@
 # Codex CLI Update
 
-`src/codex/cli-update-plan.ts` constructs the read-only update plan;
-`src/codex/app-server-processes.ts` supplies its process observation.
-Installation inspection follows the [runtime inspection contract](runtime.md#lifecycle),
-and explicit Windows observation follows its [separate read-only contract](runtime.md#explicit-codex-cli-installation-observation).
+`src/codex/cli-update-plan.ts` builds a read-only plan using process observations from
+`src/codex/app-server-processes.ts` and the [runtime inspection contract](runtime.md#lifecycle).
+[Explicit Windows observation](runtime.md#explicit-codex-cli-installation-observation) neither
+discovers a Codex home nor reads or writes its state.
 
-Explicit Codex CLI installation observation does not discover a Codex home or read/write its state. See the [read-only observation contract](runtime.md#explicit-codex-cli-installation-observation).
-
-The read-only CLI update plan binds npm executable selection to the inspected launcher PATH.
-`bin/ocx.mjs` captures proxy variables (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY,
-in any case) and NODE_EXTRA_CA_CERTS before Bun loads project dotenv. The proof-bound
-snapshot preserves each key's spelling and value, including aliases and empty strings;
-`src/cli/launcher-context.ts` validates and freezes that allowlisted transport map.
-`src/cli/codex-cli-update.ts` forwards it with the inspected PATH/PATHEXT to the plan's
-npm resolver. The resolver replaces all ambient aliases with the captured entries:
-project dotenv cannot supply missing settings or change the captured precedence.
-An older snapshot without a transport map conveys no transport settings, with no
-ambient fallback. Snapshot values are internal inputs, never report or diagnostic fields.
+The plan finds npm on the inspected launcher PATH. [Windows](#windows-read-only-plan-predicate) first
+checks the selected prefix for its own `node.exe` and npm, even off PATH. Only a confirmed missing
+`node.exe` permits PATH fallback. For exact versions and the manual fallback, the displayed command
+sets both `--registry` and `--@openai:registry` to the official npm registry.
+Managed apply separately verifies its bound archives before installation.
+Before Bun loads project dotenv, `bin/ocx.mjs` captures HTTP_PROXY, HTTPS_PROXY, ALL_PROXY,
+NO_PROXY (any case) and NODE_EXTRA_CA_CERTS, preserving spelling, aliases and empty values.
+`src/cli/launcher-context.ts` validates and freezes this proof-bound allowlist. With PATH/PATHEXT,
+`src/cli/codex-cli-update.ts` passes it to the npm resolver, which replaces all ambient aliases.
+Project dotenv cannot fill gaps or change precedence. Older snapshots without a map supply no
+transport settings. Reports and diagnostics never include the captured values.
 For orchestrated OpenCodex updates the launcher intercepts plan/apply before desktop
 handoff and boot restoration, resolves Bun without installation, and delegates npm/pnpm
 apply to the Node driver. The [update transaction contract](ops/service-and-sidecars.md#bun-updater-ownership-transaction) owns admission and verification.
@@ -165,9 +164,12 @@ isolation from unrelated inheritable handles, not reverse protection from a fore
 
 The output pipe uses an unpredictable name, a protected current-token-user DACL, remote-client
 rejection, and a real overlapped read buffer/event. Cancellation retains that memory until native
-completion settles; neither `PeekNamedPipe` nor a Worker script URL is used. Captured bytes are
-decoded together as UTF-8. Installer output is discarded; pack captures 1 MiB and continues draining
-excess without termination. Neither policy adds an overall deadline or running-abort kill. Version
+completion settles; neither `PeekNamedPipe` nor a Worker script URL is used. Whether a read is pending, over or failed is
+decided by the status that Windows returns or writes into that memory, never by `GetLastError`: that is a second call, and Bun
+can make a Windows call of its own in between. The log names a failed read with the call and its status, unless the child
+already had another reason to fail, such as its deadline. The log keeps the first one. The memory comes from
+`src/lib/fixed-buffer.ts`, so Bun does not move it while a read is pending. Captured bytes are decoded together
+as UTF-8. Installer output is discarded; pack captures 1 MiB and continues draining excess without termination. Neither policy adds an overall deadline or running-abort kill. Version
 alone has the existing 16 KiB, 8 second deadline and 1 second reap policy and may terminate its Job.
 A termination acknowledgment, timeout, I/O error, failed wait/query or PID absence is not terminal.
 The original primary handle must signal and a successful Job accounting query must report zero
@@ -177,7 +179,7 @@ emptiness. Normal `CreateProcess` descendants are covered; WMI-created processes
 handles owned. Such owners and lease/staging remain retained with `child_cleanup_failed`; the job
 projects the child as terminal and the lease as retained, without claiming successful cleanup.
 Unknown results retain the owner and all lease/staging obligations. Setup failures with no process
-use `cleanupUnstartedWindowsChild` to settle any connect operation and release only owned handles.
+use `cleanupUnstartedWindowsChild` to release only owned handles.
 
 The Windows transaction adopts lifetime and lease/staging retention before every child start,
 including pack. Its strong owner registry keeps unknown children and their toolchain pins alive.
@@ -214,12 +216,7 @@ archives and captured shim bytes, with no npm installation or native executable 
 
 ## Explicit Windows x64 apply
 
-`src/codex/cli-update-windows-apply.ts` implements the Windows transaction behind the existing
-confirmed CLI/HTTP admission and planId contract. `src/codex/cli-update-windows-observation.ts`
-admits bounded shared global prefixes. The two Codex package trees and three shims are targets;
-all other prefix entries, including `node_modules/.package-lock.json`, are preservation obligations.
-Observation is capped at 4,096 entries, 512 MiB total and 384 MiB per file, including unrelated
-packages. Oversized namespaces, unsupported ACL ancestry and ARM64 refuse without repair.
+`src/codex/cli-update-windows-apply.ts` implements the Windows transaction behind the existing confirmed CLI/HTTP admission and planId contract. `src/codex/cli-update-windows-observation.ts` admits bounded shared global prefixes: the two Codex package trees and three shims are targets, and other prefix entries (including `node_modules/.package-lock.json`) are preservation obligations. Unrelated sibling packages under `node_modules/` (outside `@openai/codex` and `@openai/codex-win32-x64`) are checked at their package boundary (no-symlink, write-private ACL, directory identity, direct `package.json` when present) without recursing into internal trees, so `@bitkyc08/opencodex` does not exhaust the 4,096-entry, 512 MiB total / 384 MiB per-file budget. Exceeding that limit refuses with `installation_readback_limit`; other unsupported layouts, links, ACLs and ARM64 refuse without repair (`tests/codex-integration/codex-cli-update-windows-shared-prefix.test.ts`).
 Actual ACL evidence decides profile-path support; an unsafe AppData ancestor on one host does
 not establish that every profile is unsafe. No existing ancestor is rehardened.
 The job-store native primitives provide a separate `.ocx-codex-cli-apply.lock` lease. Prefix,
@@ -464,10 +461,9 @@ before commit/spawn, publishes each child group after spawn, and records termina
 release. On Windows the same protocol uses the native job-store backend's pinned canonical ancestry,
 private DACLs, bounded regular-file reads, file flush and handle-bound publication. Uncertainty is
 durable before commit; each installer/verifier Job name is armed before native creation. Its primary
-PID and native creation FILETIME are published after start. `src/codex/windows-cli-recovery.ts`
-opens only that random global Job for query and verifies the original process lifetime is terminal.
-`src/codex/windows-cli-recovery-guardian.ts` starts a separate observer after Job assignment and
-before primary resume. It inherits only a query-only Job handle and a pre-opened private proof file;
+PID and native creation FILETIME are published after start. `src/codex/windows-cli-recovery.ts` opens only that random global Job
+for query and verifies the original process lifetime is terminal. Only the ntdll statuses for an unknown name and an unknown PID
+mean absence, never `GetLastError`. `src/codex/windows-cli-recovery-guardian.ts` starts a separate observer after Job assignment and before primary resume. It inherits only a query-only Job handle and a pre-opened private proof file;
 it cannot terminate the installer. Only zero Job members permits its flushed terminal proof. This
 proof is also required after restart: name disappearance alone cannot prove descendant termination.
 An observer that dies or fails leaves its armed evidence fenced for a restart. Normal settlement also
@@ -530,14 +526,17 @@ documented residual it always was.
 
 `bin/ocx.mjs` includes the proof-bound Codex candidate snapshot for the published `start` command as well as the updater commands; this makes the production management plan work without accepting request-supplied candidate evidence. `src/codex/cli-update-inspection-context.ts` is the shared bridge from that Node snapshot to the installer inspector. Direct Bun/source launches have no trusted candidate and fail closed; neither path reconstructs write targets from display data. `src/codex/cli-update-job.ts` owns the bounded durable admission ledger shared by CLI and management. Request IDs are scoped to the protected config root and payload digest; exact retries return the same opaque job, conflicts refuse, and a full ledger refuses new admission. Every store operation requires a canonical same-owner config parent with safe write permissions and canonical ancestry to filesystem root; each ancestor must be owned by root or the current user, and shared-writable ancestors are refused unless root-owned and sticky. Only confirmed apply admission may create one absent config-root level, which is revalidated as owner-private. Plan and status reads never create it, and an existing root must pass the same canonical/no-link checks. This path-based ancestry check prevents untrusted other-user writable ancestors from redirecting store operations; it does not defend against concurrent tampering by the same user or root. Atomic updates use a private same-owner POSIX directory, no-follow reads and a short exclusive lock. Unresolved records are not expired. An in-process generation and revision own completion writes; after restart a queued/running record projects as `ambiguous` with `owner_state_unknown`, without claiming the old owner stopped. A `retained` lease state requires an execution reason that proves acquisition and intentional preservation; synthetic job errors, unverified release and release exceptions project as `unknown`. The path-free DTO separates owner state, installer child state, lease retention and overall lifetime uncertainty with fixed outcome/reason/cleanup codes.
 
+A dashboard apply that reports `applied` clears the parent process runtime memo before
+publishing the result. The next active settings read refreshes even when the CLI path stayed the same.
+
 `src/cli/codex-cli-update.ts` records confirmed CLI apply in that ledger and exposes `status <job-id>` from the same protected record, without requiring a GUI token. `src/server/management/codex-cli-update-routes.ts` exposes a proof-bound read-only plan, confirmed apply from a current paired dashboard session on trusted-loopback ingress, and authenticated status. Apply requires both `hasHumanDashboardSession` and `sessionControl.isPaired`; an automatically issued loopback session, remembered-admin session, raw admin token or Tailscale-identity session does not suffice. Origin, CSRF and `confirmed: true` checks remain required. Plan and job reads use ordinary management admission. HTTP apply returns after durable admission; disconnect does not cancel the worker. Dashboard display data is never accepted back as a candidate, prefix, executable or managed-selection attestation. The dashboard consumer is `gui/src/pages/codex-cli-update.tsx` (Codex → Codex CLI, #2811) over `gui/src/codex-cli-update-api.ts`: Check reads the plan only on request; Apply is offered only when `applicable`, `refusal === null` and a `planId` are present and the operator ticked the confirmation, and posts exactly that `planId` with one `requestId`, resent only after `job_store_busy`, `admission_failed`, a network failure, or a 403 that the operator resolved by pairing; the ledger returns any job already admitted for that id and plan, so a resend cannot admit a second job. `idempotency_conflict`, store refusals and any other refusal are final for that attempt. A new Check or another server discards the plan, the confirmation and the `requestId`; a session change clears the confirmation. A stopped poll re-enables Check. The job is polled until its status is final with no active owner; `job_not_found` stops, five consecutive unreadable reads stop with the CLI `status` command, and an ambiguous result is never retried. A 403 shows the local pairing form and the CLI apply command. A connected Child shows a notice and makes no request, because its machine listener refuses `/api/codex/*` and its shared base is the Home. `gui/tests/codex-cli-update-api.test.ts` and `gui/tests/codex-cli-update-panel.test.tsx` cover it. `tests/server/persistent-dashboard-consent.test.ts` covers refusal and a genuinely issued-and-redeemed local pairing session reaching one apply admission without running an installer.
 
-Standalone pairing requires the configured literal `127.0.0.1` or `::1` loopback origin, as described in [Standalone pairing delivery](remote-link.md#standalone-pairing-delivery). A `localhost` alias, wildcard bind or connected-client role cannot obtain that local pairing authority; remote pairing does not bypass trusted-loopback ingress. Operators without an eligible HTTP pairing path use `ocx system codex-cli-update plan` and `ocx system codex-cli-update apply --plan-id <32-hex> --yes` locally. Pairing establishes protected-home write authority, not human identity or a boundary against unrestricted same-user or elevated processes; the local CLI remains independently available to that owner.
+A pairing that satisfies this route requires the configured literal `127.0.0.1` or `::1` loopback origin, as described in [Standalone pairing delivery](remote-link.md#standalone-pairing-delivery). A `localhost` alias or connected-client role cannot obtain that local pairing authority. A wildcard bind can pair a loopback browser, but its session is not trusted loopback ingress, so this route still refuses it; remote pairing does not bypass trusted-loopback ingress. Operators without an eligible HTTP pairing path use `ocx system codex-cli-update plan` and `ocx system codex-cli-update apply --plan-id <32-hex> --yes` locally. Pairing establishes protected-home write authority, not human identity or a boundary against unrestricted same-user or elevated processes; the local CLI remains independently available to that owner.
 
 On Windows, `src/codex/cli-update-job-store-windows.ts` maps the same ledger contract onto NTFS handle semantics and the public admit/read/finish API in `src/codex/cli-update-job.ts` dispatches to it asynchronously. Each ancestor from the volume root is opened relative to its already-held parent — never a re-parsed path — and refused on any reparse attribute, then evaluated under the "trusted-ancestry" ACL policy (owner is the serving token or SYSTEM/Administrators/TrustedInstaller; untrusted grantees may hold read and, on admin-owned ancestors only, broad create-only rights). The config-root parent and a pre-existing config root are verified under the "write-private" policy and are never rehardened; only a directory the call itself creates is icacls-hardened and held to the strict "private" rule. File identity is the volume serial plus 128-bit file ID with single link and no pending delete, the dev:ino analog. Ledger writes go through a private hardened temp that is byte/ACL/identity-verified, renamed while its handle is held, re-read through the published name, and flushed at the directory. The admission mutex is a mkdir lock plus an owner record released only while both held pins still show this call identity and content, so a leftover lock blocks later admission exactly like POSIX. ACL snapshots are taken per phase through the shared bounded PowerShell read in `src/lib/windows-owner-acl.ts` (async variant), not per path. Pins bind each object to its verified state for the operation and the private DACL confines writers, but this is not a proof against concurrent mutation by the serving account or an elevated process, which sit inside the trust boundary as on POSIX. The backend is x64-only; cross-account (other-SID) and ARM64 behavior are unverified.
 
 The job ledger continues to use the serving-account ACL policies from
-`src/lib/windows-owner-acl.ts`. The machine-only policies are for
+`src/lib/windows-owner-acl.ts`, which [reads in the process first](config-ownership.md#checks-that-read-in-the-process-first). The machine-only policies are for
 [Windows Desktop scheduler discovery](ops/desktop-supervision.md#windows-desktop-service-runtime).
 
 The existing-ancestor policy ignores inherit-only templates; it never authorizes creating a child

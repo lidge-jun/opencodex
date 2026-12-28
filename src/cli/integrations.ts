@@ -30,7 +30,10 @@ const CLAUDE_USAGE = `Usage:
       [--classifier-stage1-effort <none|minimal|low|medium|high|xhigh|max|->]
       [--blocked-skills <name,name|->] [--web-model <id|->] [--web-backend <openai|anthropic|xai|gemini|exa|->]
       [--vision-model <id|->] [--vision-backend <openai|anthropic|->] [--json]
-  ocx claude config set --first-party <on|off> [--json]`;
+  ocx claude config set --first-party <on|off> [--json]
+  ocx claude config set --tier-model <opus|sonnet|haiku|fable>=<model|-> [--tier-model ...] [--yes] [--json]
+  ocx claude config tier-defaults [--yes [--plan-fingerprint <token>]] [--json]
+  --tier-model and tier-defaults show the change and write only with --yes.`;
 
 const GROK_USAGE = `Usage:
   ocx grok [status] [--json]
@@ -74,7 +77,19 @@ export async function handleClaudeConfigCommand(argv: string[], deps: RuntimeApi
       printData(result, wantsJson, summaryLines(result));
       return;
     }
+    if (action === "tier-defaults") {
+      const { claudeTierDefaults } = await import("./claude-tier-models");
+      return await claudeTierDefaults(args, wantsJson, deps, CLAUDE_USAGE);
+    }
     if (action !== "set") throw new CliUsageError(`unknown Claude config command ${action}`, CLAUDE_USAGE);
+    if (args.includes("--tier-model") || args.includes("--yes")) {
+      const { setTierModels, takeTierModels } = await import("./claude-tier-models");
+      const confirmed = takeFlag(args, "--yes");
+      const tierModels = takeTierModels(args, CLAUDE_USAGE);
+      if (!tierModels) throw new CliUsageError("--yes confirms only --tier-model", CLAUDE_USAGE);
+      if (args.length > 0) throw new CliUsageError("--tier-model must be set on its own, with only --yes and --json beside it", CLAUDE_USAGE);
+      return await setTierModels(tierModels, confirmed, wantsJson, deps);
+    }
     const body: Record<string, unknown> = {};
     const enabled = takeBooleanOption(args, "--enabled");
     const firstParty = takeBooleanOption(args, "--first-party");
@@ -375,7 +390,7 @@ export async function handleClientIntegrationCommand(
     }
 
     if (action === "restore") {
-      const opId = takeOption(args, "--op") ?? takeOption(args, "--op-id");
+      const opId = takeOption(args, "--op");
       const confirmDrift = takeFlag(args, "--confirm-drift");
       const client = takeOption(args, "--client");
       validateAsideProfile(profile, client, CLIENT_USAGE);

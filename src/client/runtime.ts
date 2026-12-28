@@ -143,7 +143,7 @@ export function clientRuntimeRecord(
 /** Publish census metadata only while this exact generation still owns the runtime record. */
 function recordClientServingRuntime(record: RuntimePortState, servingGeneration: string): void {
   if (!record.command) return;
-  recordServingRuntime({ command: record.command, version: packageVersion(), servedAt: new Date().toISOString() }, undefined, () => {
+  recordServingRuntime({ command: record.command, version: packageVersion(), servedAt: new Date().toISOString(), readsCompressedUsage: true }, undefined, () => {
     const current = readRuntimePort(process.pid);
     return !!current && !!record.attestationSecret && current.attestationSecret === record.attestationSecret && current.servingGeneration === servingGeneration;
   });

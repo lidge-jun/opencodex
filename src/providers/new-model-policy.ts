@@ -78,13 +78,35 @@ function frozenByCombinedLimit(prior: KnownModelBaseline, discovered: readonly s
   return new Set([...prior.ids, ...discovered]).size + new Set(prior.removed).size > MAX_KNOWN_MODELS_PER_PROVIDER;
 }
 
-/** Drop the oldest ids first, and ids the user disabled only when nothing else is left to drop. */
+/** The low to xhigh tiers of one effort family share this key; any other id is its own family. */
+const effortFamilyKey = (id: string): string => id.replace(/-(?:low|medium|high|xhigh)$/, "");
+
+/**
+ * Drop the oldest ids first, and ids the user disabled only when nothing else is left to drop.
+ * The tiers of an effort family are kept or dropped together: if only a disabled tier survived,
+ * the whole family would read as disabled when it returns (#10027).
+ */
 function boundedHistory(removed: string[], provider: string, disabledModels: readonly string[] = []): string[] {
   let excess = removed.length - MAX_REMOVED_MODELS_PER_PROVIDER;
   if (excess <= 0) return removed;
   const disabled = new Set(disabledModels);
-  const kept = removed.filter(id => hasRoutedSlug(disabled, provider, id) || excess-- <= 0);
-  return kept.slice(-MAX_REMOVED_MODELS_PER_PROVIDER);
+  const families = new Map<string, { size: number; disabled: boolean }>();
+  for (const id of removed) {
+    const family = families.get(effortFamilyKey(id)) ?? { size: 0, disabled: false };
+    family.size += 1;
+    family.disabled ||= hasRoutedSlug(disabled, provider, id);
+    families.set(effortFamilyKey(id), family);
+  }
+  const dropped = new Set<string>();
+  for (const droppingDisabled of [false, true]) {
+    for (const [key, family] of families) {
+      if (excess <= 0) break;
+      if (family.disabled !== droppingDisabled) continue;
+      dropped.add(key);
+      excess -= family.size;
+    }
+  }
+  return removed.filter(id => !dropped.has(effortFamilyKey(id)));
 }
 
 /** Pure successful-discovery transition. An absent baseline bootstraps without hiding anything. */

@@ -1,3 +1,4 @@
+import { markLoweredAgentMessage } from "../../responses/item-provenance";
 import type { Server } from "bun";
 import { bridgeToResponsesSSE, buildResponseJSON, formatErrorResponse, type ResponsesTerminalStatus } from "../../bridge";
 import {
@@ -162,6 +163,13 @@ function isStructurallyValidFernetToken(token: string): boolean {
 
   const ciphertextLength = decoded.length - 57;
   return ciphertextLength >= 16 && ciphertextLength % 16 === 0;
+}
+
+/** Exclude opaque values and mixed ciphertext from delegated task samples. */
+export function readableAgentTaskText(payload: string): string {
+  if (payload.includes(OMITTED_ENCRYPTED_CONTENT_TEXT) || looksLikeUnknownOpaqueSlot(payload.trim())) return "";
+  const scan = fernetTokenRuns(payload);
+  return scan.overflow || scan.runs.length ? "" : payload;
 }
 
 export function structurallyValidFernetTokens(payload: string): string[] {
@@ -573,6 +581,7 @@ export function sanitizeEncryptedContentInPlace(
       && frame.message.type === "agent_message"
       && !hasEncryptedContentPart(frame.message.content)
     ) {
+      markLoweredAgentMessage(frame.message);
       frame.message.type = "message";
       frame.message.role = "user";
       delete frame.message.id;

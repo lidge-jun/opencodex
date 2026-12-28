@@ -42,6 +42,14 @@
   padding: 6px 8px 6px 14px;
   box-shadow: var(--shadow-sm);
 }
+/* The app header is sticky at this width too; 12px would park the bar behind it. */
+@media (max-width: 760px) {
+  .claude-page .claude-status-bar { top: 61px; }
+}
+@media (max-width: 640px) {
+  /* Without a basis the sentence wraps as one block and leaves the dot alone above it. */
+  .claude-page .claude-status-dot + span { flex: 1 1 calc(100% - 18px); }
+}
 
 .claude-page .claude-status-bar > .claude-status-health {
   margin-left: 0;
@@ -192,6 +200,20 @@
 .claude-desktop-list-names code {
   color: var(--muted);
   font-size: 11px;
+}
+/* A phone row cannot hold the name, provider and badges side by side: the name keeps the
+   first line and the rest moves under it, past the checkbox. */
+@media (max-width: 640px) {
+  .claude-desktop-list-row {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .claude-desktop-list-names {
+    flex: 1 1 calc(100% - 36px);
+  }
+  .claude-desktop-list-row > .claude-visibility-provider {
+    margin-left: 23px;
+  }
 }
 .claude-row-quick {
   color: var(--accent);

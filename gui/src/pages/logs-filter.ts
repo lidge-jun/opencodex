@@ -10,7 +10,10 @@ export const LOG_PROTOCOL_MODE_FILTERS: readonly LogProtocolModeFilter[] = [
   "all", "native", "translated", "legacy-bridge", "blocked", "none",
 ];
 
+export type ClassifierStageFilter = "all" | "stage1" | "stage2";
+
 export interface LogFilterState {
+  classifierStage?: ClassifierStageFilter;
   model: string;
   provider: string;
   status: LogStatusFilter;
@@ -39,6 +42,7 @@ export interface FilterableLogAttempt {
 }
 
 export interface FilterableLogEntry {
+  classifierStage?: unknown;
   timestamp?: unknown;
   model?: unknown;
   resolvedModel?: unknown;
@@ -56,7 +60,8 @@ export interface FilterableLogEntry {
 
 /** Return whether any filter differs from the inert default state. */
 export function hasActiveLogFilters(filters: LogFilterState): boolean {
-  return filters.model.trim() !== ""
+  return filters.classifierStage !== undefined
+    || filters.model.trim() !== ""
     || filters.provider.trim() !== ""
     || filters.status !== "all"
     || filters.timeWindow !== "all"
@@ -103,6 +108,8 @@ export function filterLogs<T extends FilterableLogEntry>(
   const protocolMode = filters.protocolMode ?? "all";
 
   return logs.filter(log => {
+    if (filters.classifierStage === "all" && log.classifierStage !== "stage1" && log.classifierStage !== "stage2") return false;
+    if (filters.classifierStage && filters.classifierStage !== "all" && log.classifierStage !== filters.classifierStage) return false;
     if (filters.interceptedOnly && typeof log.shadowCallRewrittenFrom !== "string") return false;
     if (protocolMode !== "all") {
       // Validated like the detail panel, so a row the panel reports as "no path data" is the

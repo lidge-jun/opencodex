@@ -1,5 +1,6 @@
 import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
 import { hasHumanDashboardSession } from "./consent-session";
+import { resetSessionCapability } from "./reset-session";
 /**
  * Management API for Anthropic OAuth usage-limit reset grants.
  *
@@ -180,7 +181,8 @@ async function handleRead(ctx: ManagementContext, deps: AnthropicResetGrantRoute
   } catch {
     journalAvailable = false;
   }
-  return jsonResponse({ provider: deps.provider, accountId, ...status, pendingOperation, journalAvailable }, 200, ctx.req, ctx.config);
+  return jsonResponse({ provider: deps.provider, accountId, ...status, pendingOperation, journalAvailable,
+    ...resetSessionCapability(ctx) }, 200, ctx.req, ctx.config);
 }
 
 async function handleConsume(ctx: ManagementContext, injected?: AnthropicResetGrantRouteDeps): Promise<Response> {

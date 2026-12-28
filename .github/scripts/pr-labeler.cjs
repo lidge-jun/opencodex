@@ -149,6 +149,102 @@ function planTypeLabelSync(input) {
   return { skip: false, detected, add, remove };
 }
 
+// The label step of the PR gate (enforce-pr-target.yml).
+async function syncTypeLabel({ github, core, context }) {
+  const title = context.payload.pull_request.title || '';
+  const pr = context.payload.pull_request.number;
+  const owner = context.repo.owner;
+  const repo = context.repo.repo;
+
+  // Refetch live PR title to avoid race with title edits.
+  const { data: livePr } = await github.rest.pulls.get({
+    owner, repo, pull_number: pr,
+  });
+  const liveTitle = livePr.title || title;
+
+  // Issue event timeline (same number space as PRs). Used to detect a
+  // sticky human override — once someone other than github-actions[bot]
+  // changes a managed type label, we never overwrite that choice again
+  // (mirrors issue-quality maintainerOverride / no re-close after reopen).
+  const readLabelState = async () => {
+    const { data: labels } = await github.rest.issues.listLabelsOnIssue({
+      owner, repo, issue_number: pr,
+    });
+    const events = await github.paginate(github.rest.issues.listEvents, {
+      owner, repo, issue_number: pr, per_page: 100,
+    });
+    return { currentLabels: labels.map((label) => label.name), events };
+  };
+
+  // Titles that carry no recognisable type (e.g. `stack 3/5: ...`)
+  // fall back to the PR's commits, which stay conventional even when
+  // the title does not. Covered by the existing `contents: read`.
+  const commits = await github.paginate(github.rest.pulls.listCommits, {
+    owner, repo, pull_number: pr, per_page: 100,
+  });
+
+  const makePlan = async () => planTypeLabelSync({
+    title: liveTitle,
+    ...(await readLabelState()),
+    commitMessages: commits.map((commit) => commit.commit?.message || ''),
+  });
+  let plan = await makePlan();
+
+  if (plan.skip) {
+    core.info(`Skipping type-label sync for PR #${pr}: ${plan.reason}`);
+    return;
+  }
+
+  // Ensure the target label exists (create if missing).
+  try {
+    await github.rest.issues.getLabel({ owner, repo, name: plan.detected });
+  } catch (err) {
+    if (err.status === 404) {
+      const colors = {
+        enhancement: '0075ca',
+        bug: 'd73a4a',
+        documentation: '0075ca',
+        chore: 'e4e669',
+      };
+      try {
+        await github.rest.issues.createLabel({
+          owner, repo,
+          name: plan.detected,
+          color: colors[plan.detected] || 'ededed',
+        });
+        core.info(`Created missing label "${plan.detected}"`);
+      } catch (createErr) {
+        if (createErr.status !== 422) throw createErr;
+        core.info(`Label "${plan.detected}" was created concurrently; continuing.`);
+      }
+    } else {
+      throw err;
+    }
+  }
+
+  // A newer event does not cancel this step, so read the labels and events again right before writing. A
+  // person who chose a label in the meantime keeps it.
+  plan = await makePlan();
+  if (plan.skip) {
+    core.info(`Skipping type-label sync for PR #${pr}: ${plan.reason}`);
+    return;
+  }
+
+  for (const label of plan.remove) {
+    await github.rest.issues.removeLabel({
+      owner, repo, issue_number: pr, name: label,
+    });
+    core.info(`Removed stale type label "${label}" from PR #${pr}`);
+  }
+
+  if (plan.add) {
+    await github.rest.issues.addLabels({
+      owner, repo, issue_number: pr, labels: [plan.add],
+    });
+    core.info(`Applied label "${plan.add}" to PR #${pr}`);
+  }
+}
+
 module.exports = {
   PREFIX_TO_LABEL,
   TYPE_LABELS,
@@ -157,4 +253,5 @@ module.exports = {
   detectTypeLabelFromCommits,
   hasHumanTypeLabelOverride,
   planTypeLabelSync,
+  syncTypeLabel,
 };

@@ -76,8 +76,12 @@ const buckets = new Map<string, Bucket>();
 // reactivation must see it before the older file, still subject to normal loading checks.
 const pendingSnapshots = new Map<string, { body: string }>();
 let root: string | undefined;
+let collecting = false;
 let dirty = false;
 let flushTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Whether the activation owner is currently collecting pacing windows and physical-send tiers. */
+export function jevPacingHistoryActive(): boolean { return collecting; }
 
 const keyOf = (provider: JevPacingProvider, id: string) => `${provider}\0${id}`;
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
@@ -326,6 +330,7 @@ function parsePeriods(value: unknown, now: number): JevPacingPeriods {
 /** Load the persisted history for the current config root. A missing, oversized or malformed file is an empty history. */
 export function loadJevPacingHistory(now = Date.now(), waitForMainIdentity = false): void {
   ownRoot();
+  collecting = true;
   buckets.clear();
   dirty = false;
   try {
@@ -422,8 +427,9 @@ export function flushJevPacingHistory(): void {
   persistWrite = Promise.all([persistWrite, write]).then(() => {});
 }
 
-/** Flush and forget everything: called when Auto speed is turned off. */
+/** Flush and forget everything: called when Auto speed and JEV pacing are turned off. */
 export function deactivateJevPacingHistory(): void {
+  collecting = false;
   flushJevPacingHistory();
   registrations.clear();
   buckets.clear();
@@ -433,6 +439,7 @@ export function deactivateJevPacingHistory(): void {
 /** Test-only: forget everything without writing. */
 export function resetJevPacingHistoryForTests(): void {
   if (flushTimer) { clearTimeout(flushTimer); flushTimer = undefined; }
+  collecting = false;
   registrations.clear();
   buckets.clear();
   dirty = false;

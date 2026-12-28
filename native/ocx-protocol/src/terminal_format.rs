@@ -36,10 +36,7 @@ const OPENAI_ERROR_TYPES: &[&str] = &[
 fn is_terminal_refusal_code(code: &str) -> bool {
     matches!(
         code,
-        CYBER_POLICY_ERROR_CODE
-            | "misalignment_policy_violation"
-            | "invalid_prompt"
-            | "bio_policy"
+        CYBER_POLICY_ERROR_CODE | "misalignment_policy_violation" | "invalid_prompt" | "bio_policy"
     )
 }
 
@@ -82,7 +79,10 @@ fn recognized_upstream_http_status(error_type: Option<&str>, code: Option<&str>)
     if let Some(c) = code
         && !matches!(
             c,
-            "rate_limit_exceeded" | "rate_limit_error" | "server_is_overloaded" | "overloaded_error"
+            "rate_limit_exceeded"
+                | "rate_limit_error"
+                | "server_is_overloaded"
+                | "overloaded_error"
         )
     {
         return None;

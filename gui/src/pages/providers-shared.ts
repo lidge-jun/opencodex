@@ -28,6 +28,8 @@ export interface ProvidersConfig {
     discovery?: import("../models-groups").ProviderDiscoverySummary;
     note?: string;
     codexAccountMode?: "direct" | "pool";
+    restrictToLocalInteractive?: boolean;
+    quotaPolling?: boolean;
     xaiResponsesOptInState?: boolean | "mixed";
   }>;
 }
@@ -77,6 +79,11 @@ const OAUTH_LABELS: Record<string, string> = {
   devin: "Devin",
   "dsh-account": "DeepSeek Account (DSH)",
   "workbuddy-ai": "WorkBuddy AI",
+  "command-code": "Command Code - Auth",
+  "orcarouter-oauth": "OrcaRouter - Auth",
+  kiro: "Kiro (AWS CodeWhisperer)",
+  "m365-copilot": "Microsoft 365 Copilot",
+  nous: "Nous Portal",
 };
 
 export const oauthLabel = (id: string) => OAUTH_LABELS[id] ?? id;

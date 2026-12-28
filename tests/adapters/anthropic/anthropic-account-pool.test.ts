@@ -413,14 +413,29 @@ describe("anthropic account pool", () => {
     expect(resolveAnthropicAccountForSession("fresh", cfg(true, 80, { strategy: "reset-near-weighted" })).accountId).toBe(aId);
   });
 
-  test("plain round-robin preserves the commit cursor across a transient headroom filter", async () => {
-    const { aId, bId } = await seedThreeAccounts();
+  test("plain round-robin advances across headroom candidates without starving siblings and admits recovered accounts", async () => {
+    const { aId, bId, cId } = await seedThreeAccounts();
+    const config = cfg(true, 80, { strategy: "round-robin" });
+    const model = "claude-sonnet-4-5";
+    // While `a` is exhausted, peek and commit use the same narrowed headroom list `[b, c]` so
+    // `b` and `c` rotate evenly instead of resetting weights and starving `c`.
+    setCachedProviderAccountQuotaForTests("anthropic", aId, { fiveHourPercent: 100 });
+    expect((await admitAnthropic("while-exhausted-1", config, model)).accountId).toBe(bId);
+    expect((await admitAnthropic("while-exhausted-2", config, model)).accountId).toBe(cId);
+    // Once `a` recovers, it re-enters rotation cleanly on the next cycle.
+    setCachedProviderAccountQuotaForTests("anthropic", aId, { fiveHourPercent: 20 });
+    expect((await admitAnthropic("after-recovery", config, model)).accountId).toBe(aId);
+  });
+
+  test("plain round-robin serves waiting siblings before a transiently recovered account", async () => {
+    const { aId, bId, cId } = await seedThreeAccounts();
     const config = cfg(true, 80, { strategy: "round-robin" });
     const model = "claude-sonnet-4-5";
     setCachedProviderAccountQuotaForTests("anthropic", aId, { fiveHourPercent: 100 });
     expect((await admitAnthropic("while-exhausted", config, model)).accountId).toBe(bId);
     setCachedProviderAccountQuotaForTests("anthropic", aId, { fiveHourPercent: 20 });
-    expect((await admitAnthropic("after-recovery", config, model)).accountId).toBe(aId);
+    expect((await admitAnthropic("after-recovery-1", config, model)).accountId).toBe(cId);
+    expect((await admitAnthropic("after-recovery-2", config, model)).accountId).toBe(aId);
   });
 
   test("affinity still wins over round-robin", async () => {

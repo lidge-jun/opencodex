@@ -3,8 +3,10 @@ import { ptr } from "bun:ffi";
 import { securityAttributes, wide, WIN64_CHILD_ABI, WindowsChildNative } from "./windows-cli-child-native";
 import { WindowsChildPipe } from "./windows-cli-child-pipe";
 import { startWindowsCliRecoveryGuardian } from "./windows-cli-recovery-guardian";
+import { nativeCodexCliJobPath, NT_STATUS, openNtObject, statusText } from "./windows-nt-object";
 import type { CodexCliUpdateNativeRecoveryProof } from "./cli-update-recovery";
 
+const JOB_OBJECT_ALL_ACCESS = 0x1f003f; // What CreateJobObjectW asks for.
 /** How long a finished child waits for its recovery observer, which is a PowerShell start of its own. */
 export const WINDOWS_CLI_OBSERVER_WAIT_MS = 60_000;
 export type WindowsCliChildPolicy = "installer" | "pack" | "version";
@@ -147,7 +149,7 @@ export class WindowsCliChild {
     try {
       for (;;) {
         this.pipe.pump(this.consume);
-        if (this.pipe.error) { this.fail("pipe_read_failed"); if (this.policy.terminate) this.stop("pipe_read_failed"); }
+        if (this.pipe.error) { this.fail("pipe_read_failed_" + this.pipe.failure); if (this.policy.terminate) this.stop("pipe_read_failed"); }
         const observed = this.observe();
         if (observed.terminal && this.pipe.eof) {
           if (this.recoveryGuardian) {
@@ -173,8 +175,7 @@ export class WindowsCliChild {
           if (!released) this.fail("handle_close_failed");
           return this.finished = this.result(true, observed.exitCode);
         }
-        if (observed.unknown || this.terminationFailed || this.prestartTerminationFailed
-          || (this.pipe.error && this.pipe.pending)) return this.result(false, null);
+        if (observed.unknown || this.terminationFailed || this.prestartTerminationFailed) return this.result(false, null);
         if (this.policy.deadlineMs !== null && performance.now() - this.clockStartedAt >= this.policy.deadlineMs) this.stop("deadline");
         if (this.stopAt !== null && performance.now() - this.stopAt >= this.policy.reapMs!) return this.result(false, null);
         await Bun.sleep(5);
@@ -202,13 +203,14 @@ export function startWindowsCliChildWithNative(invocation: WindowsCliChildInvoca
   let inheritedHandles: Buffer | undefined, jobList: Buffer | undefined;
   try {
     if (invocation.recoveryJobName) {
-      const name = wide(invocation.recoveryJobName), descriptor = native.privateDescriptor();
+      const path = nativeCodexCliJobPath(invocation.recoveryJobName), descriptor = native.privateDescriptor();
       try {
-        const security = securityAttributes(false, descriptor);
-        k.SetLastError!(0);
-        child.job = native.keep(k.CreateJobObjectW!(ptr(security), ptr(name)));
         // Never adopt a pre-existing object, even inside the current-user boundary.
-        if (k.GetLastError!() === 183) throw new Error("windows_child_job_exists");
+        const { status, handle } = openNtObject(path, descriptor, [],
+          (output, attributes) => native.n.NtCreateJobObject!(output, JOB_OBJECT_ALL_ACCESS, attributes));
+        if (status === NT_STATUS.nameExists) throw new Error("windows_child_job_exists");
+        if (status !== NT_STATUS.success) throw new Error("windows_child_job_" + statusText(status));
+        child.job = native.keep(handle);
       } finally { k.LocalFree!(descriptor); }
     } else child.job = native.keep(k.CreateJobObjectW!(null, null));
     if (invocation.killOnJobClose) {
@@ -278,14 +280,14 @@ export function startWindowsCliChildWithNative(invocation: WindowsCliChildInvoca
   }
   // No await has occurred while any parent-owned inheritable stdio handle was open.
   if (!child.process) {
-    // No I/O read is issued until wait(). The connect call is the only possible pending operation.
-    // Caller receives the owner for async cancellation/settlement via cleanupUnstartedWindowsChild.
+    // No I/O read is issued until wait(), so nothing is pending here.
+    // Caller receives the owner and releases its handles via cleanupUnstartedWindowsChild.
     return child;
   }
   return child;
 }
 
-/** Setup never launched user code. Preserve owner until pending connect I/O is settled. */
+/** Setup never launched user code. Preserve owner until every handle is released. */
 export async function cleanupUnstartedWindowsChild(child: WindowsCliChild): Promise<boolean> {
   if (child.process || !child.setupFailure) return false;
   await child.pipe.dispose(); if (child.job) child.native.close(child.job);

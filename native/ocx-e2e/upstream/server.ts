@@ -42,6 +42,7 @@ function createEpoch(scenario: ScenarioId): EpochState {
     dispatchesByTarget: { p1: 0, p2: 0 },
     gates: {
       r01_completion: { released: false, waiters: new Set() },
+      r07a_close: { released: false, waiters: new Set() },
       r07c_rst: { released: false, waiters: new Set() },
     },
     activeAborts: new Set(),
@@ -372,6 +373,10 @@ export async function startUpstreamServer(options?: {
           r01_completion: {
             waiting: epoch.gates.r01_completion.waiters.size > 0,
             released: epoch.gates.r01_completion.released,
+          },
+          r07a_close: {
+            waiting: epoch.gates.r07a_close.waiters.size > 0,
+            released: epoch.gates.r07a_close.released,
           },
           r07c_rst: {
             waiting: epoch.gates.r07c_rst.waiters.size > 0,

@@ -46,13 +46,14 @@ export function mandatoryToolChoiceUnavailableResponse(claudeModel?: string): Re
     : forcedToolChoiceRefusalMessage(claudeModel)));
 }
 
-const localRefusals = new WeakSet<Response>();
+type CandidateRefusal = "candidate" | "pool-placement";
+const localRefusals = new WeakMap<Response, CandidateRefusal>();
 const mandatoryToolRefusals = new WeakMap<Response, { claudeModel?: string }>();
 const visionDescriptionRefusals = new WeakSet<Response>();
 
 /** Attach candidate-local provenance without changing the HTTP envelope. */
-export function markPolicyCandidateRefusal(response: Response): Response {
-  localRefusals.add(response);
+export function markPolicyCandidateRefusal(response: Response, kind: CandidateRefusal = "candidate"): Response {
+  localRefusals.set(response, kind);
   return response;
 }
 
@@ -88,6 +89,10 @@ export function isPolicyCandidateRefusal(response: Response): boolean {
   return localRefusals.has(response);
 }
 
+export function isPoolPlacementRefusal(response: Response): boolean {
+  return localRefusals.get(response) === "pool-placement";
+}
+
 export function isMandatoryToolChoiceRefusal(response: Response): boolean {
   return mandatoryToolRefusals.has(response);
 }
@@ -103,7 +108,8 @@ export function isComboVisionDescriptionRefusal(response: Response): boolean {
 
 /** Preserve local refusal authority when response lifetime owners wrap the body. */
 export function carryPolicyCandidateRefusal(source: Response, target: Response): Response {
-  if (localRefusals.has(source)) localRefusals.add(target);
+  const kind = localRefusals.get(source);
+  if (kind) localRefusals.set(target, kind);
   const mandatory = mandatoryToolRefusals.get(source);
   if (mandatory) mandatoryToolRefusals.set(target, mandatory);
   if (visionDescriptionRefusals.has(source)) visionDescriptionRefusals.add(target);

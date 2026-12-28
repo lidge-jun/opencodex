@@ -257,6 +257,9 @@ test("Logs shows active requests, polls live detail progress, and retains final 
   expect(container.textContent).toContain("Not measured");
   const liveButton = container.querySelector<HTMLButtonElement>('button[aria-label*="ocx-live-1"]');
   expect(liveButton).not.toBeNull();
+  // The v2 reset only applies inside a `.ui-v2` scope; without it the browser paints a native
+  // gray button plate over the dark card.
+  expect(liveButton!.closest(".ui-v2")).not.toBeNull();
   await act(async () => { liveButton!.click(); });
   await flushMicrotasks();
 

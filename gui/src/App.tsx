@@ -572,6 +572,7 @@ export default function App() {
       </div>
       <SidebarGithubRow
         apiBase={sharedBase}
+        updateBadge={updateBadge}
         onOpenUpdate={() => {
           setNavOpen(false);
           if (openDesktopUpdatePage()) return;
@@ -780,7 +781,7 @@ export default function App() {
                   {page === "advisor" && <Advisor key={sharedBase} apiBase={sharedBase} />}
                   {page === "logs" && <Logs apiBase={sharedBase} />}
                   {page === "sessions" && <Sessions key={sharedBase} apiBase={sharedBase} />}
-                  {page === "usage" && <Usage apiBase={sharedBase} connected={targets.connected || isConnectedRuntime()} apiKeyId={targets.apiKeyId} topology={targetError || (isConnectedRuntime() && !targets.connected) ? "unknown" : targets.usageTopology} />}
+                  {page === "usage" && <Usage apiBase={sharedBase} transport={targets.shared.transport} connected={targets.connected || isConnectedRuntime()} apiKeyId={targets.apiKeyId} topology={targetError || (isConnectedRuntime() && !targets.connected) ? "unknown" : targets.usageTopology} />}
                   {page === "storage" && <Storage apiBase={sharedBase} />}
                   {page === "remote" && !remotePairingFormOpen && <RemoteLink key={`${sharedBase}:${sharedSessionEpoch}`} apiBase={sharedBase} diagnosticsApiBase={targets.link ? machineBase : sharedBase} sessionReady={sharedSessionReady}
                     statusApiBase={targets.link ? machineBase : sharedBase} statusSessionReady={targets.link ? hasApiSession("machine") : sharedSessionReady} childLink={targets.link}

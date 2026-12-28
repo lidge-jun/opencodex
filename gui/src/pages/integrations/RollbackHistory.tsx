@@ -17,7 +17,7 @@
  * No total is displayed: the payload is capped and carries neither a total nor a
  * hasMore, so any number shown would be a claim we cannot support.
  */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useT } from "../../i18n/shared";
 import type { IntegrationJournalRow } from "./integration-api";
 import { JOURNAL_KIND_KEY } from "./overview-clients";
@@ -25,7 +25,7 @@ import { JOURNAL_KIND_KEY } from "./overview-clients";
 /** Matches LANE_PAGE in claude-desktop-lane.ts, the local precedent. */
 const PAGE = 6;
 
-export function RollbackRow({
+function RollbackRow({
   row,
   showClient,
   onRestore,
@@ -89,31 +89,41 @@ export function RollbackHistory({
   onRestore: (row: IntegrationJournalRow) => void;
   onDelete?: (row: IntegrationJournalRow) => void;
 }) {
+  return (
+    <HistoryList
+      current={rows.slice(0, 1)}
+      older={rows.slice(1)}
+      render={row => (
+        <RollbackRow key={row.opId} row={row} showClient={showClient} onRestore={onRestore} onDelete={onDelete} />
+      )}
+    />
+  );
+}
+
+export function HistoryList<T>({
+  current,
+  older,
+  render,
+}: {
+  current: readonly T[];
+  older: readonly T[];
+  render: (row: T) => ReactNode;
+}) {
   const t = useT();
   const [shown, setShown] = useState(PAGE);
-  const [newest, ...older] = rows;
-  if (!newest) return null;
+  if (current.length === 0 && older.length === 0) return null;
 
   const visible = older.slice(0, shown);
   const remaining = older.length - visible.length;
 
   return (
     <div className="integration-history">
-      <ul className="integration-history-list">
-        {/*
-          The newest row gets the prop too. The server answers `deletable: false`
-          for it, so no button appears -- but withholding the prop here would make
-          that rule depend on an omission rather than on the data.
-        */}
-        <RollbackRow row={newest} showClient={showClient} onRestore={onRestore} onDelete={onDelete} />
-      </ul>
+      {current.length > 0 && <ul className="integration-history-list">{current.map(render)}</ul>}
       {older.length > 0 && (
         <details className="integration-history-older">
           <summary>{t("integrations.rollback.older")}</summary>
           <ul className="integration-history-list">
-            {visible.map(row => (
-              <RollbackRow key={row.opId} row={row} showClient={showClient} onRestore={onRestore} onDelete={onDelete} />
-            ))}
+            {visible.map(render)}
           </ul>
           {remaining > 0 && (
             <button

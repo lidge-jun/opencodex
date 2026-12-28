@@ -1,6 +1,7 @@
 import { AnthropicTokenError } from "./anthropic";
 import { parseCallbackInput } from "./callback-server";
 import { XaiRedirectRefusedError, XaiTokenRequestError } from "./xai";
+import { GrokLegacyOAuthError, GrokLegacyOAuthRedirectError } from "../providers/grok-legacy-oauth";
 import { DshProfileUnavailableError } from "./dsh";
 import { retainedUtf8Bytes } from "../lib/admission";
 import type { GenerationContext } from "../lib/state-store-sweeper";
@@ -205,9 +206,14 @@ export function classifyLoginCodeError(error: unknown): LoginCodeError {
   // the request was never delivered anywhere it was allowed to go, and replaying it would be
   // refused identically. Checked before the status-less branches, which would otherwise read it
   // as a retriable network failure or as an invalid code.
-  if (error instanceof XaiRedirectRefusedError) return "oauth_authentication_failed";
+  if (error instanceof XaiRedirectRefusedError || error instanceof GrokLegacyOAuthRedirectError) return "oauth_authentication_failed";
   // The platform answered without a profile; the grant itself was not rejected (#9372).
   if (error instanceof DshProfileUnavailableError) return "provider_unreachable";
+  if (error instanceof GrokLegacyOAuthError) {
+    if (error.reason === "provider_unreachable") return "provider_unreachable";
+    if (error.reason === "expired_token") return "invalid_or_expired_code";
+    return "oauth_authentication_failed";
+  }
   if (error instanceof XaiTokenRequestError) {
     if (error.status === 429 || (error.status !== undefined && error.status >= 500)) return "provider_unreachable";
     if (error.oauthError === "expired_token" || error.oauthError === "invalid_grant") return "invalid_or_expired_code";

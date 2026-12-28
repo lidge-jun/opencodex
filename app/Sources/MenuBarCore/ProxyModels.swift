@@ -197,6 +197,7 @@ public struct NormalizedQuota: Equatable, Sendable {
     public let resetAt: Date?
 
     public var hasPercent: Bool { percent != nil }
+    public var display: QuotaDisplay { QuotaDisplay(provider: provider) }
 }
 
 public extension QuotaReport {

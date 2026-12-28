@@ -20,6 +20,7 @@ import { unprivilegedOwnershipMutationEnvironment } from "../service/ownership-m
 import { withUpdateOwnershipLease, readUpdateRuntimeTarget } from "./ownership-transaction";
 import { createUpdateServiceHomePolicy, parseUpdateWorkerHome, UPDATE_PACKAGE_ONLY_EXIT_CODE } from "./service-home-policy.mjs";
 import { npmInvocation } from "./npm-invocation.mjs";
+import { mayLowerVersion } from "./plain-downgrade-guard.mjs";
 import { probeInstallDirectoryWritable } from "./install-dir-access.mjs";
 import { detectWindowsPathShadowing } from "./windows-path-shadow.mjs";
 import { pnpmInvocation, pnpmInvocationForPath, resolvePnpmCommands } from "./pnpm-invocation.mjs";
@@ -175,7 +176,7 @@ export function runOwnedPnpm(
   authorizeMutation: (kind: "package") => boolean = () => ["root", "bin", "list", "config", "view", "--version"].includes(args[0] ?? "")
     || (args[0] === "store" && args[1] === "path" && args.length === 3
       && args[2]?.startsWith("--dir=") === true && isAbsolute(args[2].slice("--dir=".length))),
-  session?: Pick<ReturnType<typeof createOrchestratedChildSession>, "retainInstallerFence" | "noteUntrackedInstaller" | "confirmInstallerExit">,
+  session?: Pick<ReturnType<typeof createOrchestratedChildSession>, "retainInstallerFence" | "noteUntrackedInstaller" | "confirmInstallerExit" | "confirmPosixInstallerExit">,
   markerPath = join(getConfigDir(), "update-orchestrated.json"),
 ): { status: number | null; stdout?: string | null; stderr?: string | null; processTreeExited?: boolean } {
   const target = ownerPnpmTarget(owner, args);
@@ -196,6 +197,8 @@ export function runOwnedPnpm(
         session.retainInstallerFence();
         return { ...result, processTreeExited: false };
       }
+      try { session.confirmPosixInstallerExit(); }
+      catch { session.retainInstallerFence(); }
       return { ...result, processTreeExited: true };
     }
     const result = authorizeMutation("package") ? guardedSpawnSync(authorizeMutation, "package", target.bin, target.args, {
@@ -545,6 +548,12 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
     console.log(`Already on the latest ${tag} version (v${latest}).`);
     if (child) process.exitCode = 1;
     return;
+  }
+  // An orchestrated child was planned with this guard; a plain update asks it here, before anything stops.
+  if (!child && mayLowerVersion(current, latest)) {
+    const guard = (await import("./home-downgrade-probe-entry")).readPlainDowngradeGuard(current, latest);
+    if (guard.notice) console.error(guard.notice);
+    if (guard.blocked) { process.exitCode = 1; return; }
   }
 
   // Pre-flight integrity metadata check — runs BEFORE the proxy is stopped so an
@@ -960,8 +969,8 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
     }
     if (!homePolicy.authorizeMutation(serviceWasInstalled ? "service" : "runtime")) return 1;
     const stop = guardedSpawnSync(homePolicy.authorizeMutation, serviceWasInstalled ? "service" : "runtime", process.execPath, [...selfLaunchArgv(["stop"]), "--json"], {
-      // The pre-update marker the npm launcher also sets (#9270): on Windows the checked stop then
-      // lends its first Scheduler snapshot spare time and uses the update stop deadline by default.
+      // The pre-update marker the npm launcher also sets (#9270, #10165): on Windows the checked stop then
+      // lends spare time to its first Scheduler snapshot and to ending the task, and uses the update stop deadline by default.
       env: process.platform === "win32" ? mutation.controlEnvironment({ ...process.env, OCX_WINDOWS_UPDATE_STOP: "1" }) : mutation.controlEnvironment(),
       stdio: stopStdio,
       encoding: "utf8",
@@ -1129,6 +1138,10 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
           authorizeMutation: homePolicy.authorizeMutation, env: mutation.unprivilegedEnvironment() });
         installerUncertain = !Number.isInteger(supervised.status) || Boolean(supervised.signal) || !supervised.groupExited || supervised.groupKilled !== false || supervised.processTreeExited === false;
         if (installerUncertain) session.retainInstallerFence();
+        else {
+          try { session.confirmPosixInstallerExit(); }
+          catch { session.retainInstallerFence(); }
+        }
         r = supervised;
       } catch (error) { session.retainInstallerFence(); throw error; }
     } else r = guardedSpawnSync(homePolicy.authorizeMutation, "package", target.bin, target.args, {

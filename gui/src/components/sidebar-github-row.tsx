@@ -7,18 +7,19 @@
  * succeed there. A `gh` failure mid-click does the same fallback instead of
  * leaving a dead button.
  *
- * Update: always present, so "am I current?" is answerable at any time. It reads the
- * cached badge endpoint (no npm spawn per poll) purely to decide emphasis — an
- * available update renders the accent state plus a dot, otherwise it is a plain orb.
- * Either way a click opens the desktop update page in the app shell, or runs a fresh
- * package check in a browser dashboard where the existing dialog owns installation.
+ * Update: always present, so "am I current?" is answerable at any time. The shell
+ * owns the single update-badge poll (`useSidebarUpdateBadge`) and passes its result
+ * here purely to decide emphasis — an available update renders the accent state plus
+ * a dot, otherwise it is a plain orb. Either way a click opens the desktop update page
+ * in the app shell, or runs a fresh package check in a browser dashboard where the
+ * existing dialog owns installation.
  */
 import { useState, type ReactNode } from "react";
 import { useKeyedClientResource } from "../client-resource";
 import { IconDownload, IconGithub, IconStar, IconTerminal } from "../icons";
 import { useT } from "../i18n/shared";
 import { isDesktopShell } from "../lib/desktop-shell";
-import { useSidebarUpdateBadge } from "./use-sidebar-update-badge";
+import type { SidebarUpdateBadge } from "./use-sidebar-update-badge";
 
 type StarState = "starred" | "not-starred" | "unauthenticated";
 
@@ -38,11 +39,14 @@ async function readJson<T>(url: string, signal: AbortSignal): Promise<T | null> 
 
 export function SidebarGithubRow({
   apiBase,
+  updateBadge,
   onOpenUpdate,
   onOpenTerminalCommand,
   version,
 }: {
   apiBase: string;
+  /** Shared sidebar update-badge state owned by the app shell. */
+  updateBadge: SidebarUpdateBadge;
   /** Opens desktop updates in the app shell, or the package update surface in a browser. */
   onOpenUpdate: () => void;
   /** Opens the local terminal-command settings in the desktop app shell. */
@@ -66,7 +70,7 @@ export function SidebarGithubRow({
     (signal) => readJson<StarStatus>(`${apiBase}/api/github/star`, signal),
     { pollMs: STAR_POLL_MS },
   );
-  const { updateAvailable, latestVersion } = useSidebarUpdateBadge(apiBase);
+  const { updateAvailable, latestVersion } = updateBadge;
 
   const polledState = starPoll.data?.state ?? null;
   const overrideStillApplies = starOverride !== null && starOverride.basedOn === polledState;

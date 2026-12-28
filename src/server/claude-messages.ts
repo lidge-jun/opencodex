@@ -20,7 +20,7 @@ import { transferNativeReplayToBody, translationBufferMessage } from "../claude/
 import { MessagesSseFrameContext } from "../lib/messages-sse-error-presentation";
 import { createMessagesSseErrorFilter } from "./messages-sse-error-filter";
 import { normalizeMessagesProxyRefusal, ownedAnthropicErrorPayload, ownedAnthropicErrorResponse, boundedMessagesDisplayCount, messagesOverflowPresentation, messagesRelayedOverflowPresentation } from "../lib/messages-error-body";
-import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, isProxyError, markProxyError, carryProxyError, attachComboFailureEvidence, comboFailureEvidence } from "../lib/client-error-body";
+import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, isProxyError, markProxyError, carryProxyError, attachComboFailureEvidence, comboFailureEvidence, messagesLimitHeadersOf } from "../lib/client-error-body";
 import { collectedMessagesErrorStatus, collectedMessagesHeaders, type MessagesFailureVerdictSink } from "../claude/failure-verdict";
 import { clientFacingModelLabel, clientFacingModelText } from "../lib/error-destination";
 import { classifyUpstreamCondition } from "../lib/upstream-condition";
@@ -108,6 +108,7 @@ import {
   responsesJsonToAnthropicMessage,
   responsesSseToAnthropicSse,
 } from "../claude/outbound";
+import { EMPTY_REASONING_LOOP_CODE } from "../claude/empty-reasoning-guard";
 import { clearableDeadline, idleDeadline } from "../lib/abort";
 import { isLocalUpstream } from "../lib/local-upstream";
 import { resolveConnectTimeoutMs } from "../stall-timeout";
@@ -150,7 +151,7 @@ import { checkRepresentable, unrepresentableMessage } from "../protocols/guard";
 import { requestPathForLane } from "../protocols/path";
 import { resolveApiSurfaceSettings, resolveProtocolSettings } from "../protocols/settings";
 import { addProtocolReason, markProtocolBlocked, markProtocolEntry } from "../protocols/trace";
-import { forcedMessagesToolChoiceHandling, forcedToolChoiceRefusalMessage, forcesClientMessagesTool, withAutoMessagesToolChoice } from "../protocols/forced-tool-choice";
+import { forcedMessagesToolChoiceHandling, forcedToolChoiceRefusalMessage, forcesClientMessagesTool, projectAutoMessagesToolChoice, withAutoMessagesToolChoice } from "../protocols/forced-tool-choice";
 import { recordProtocolShadowPlan } from "../protocols/shadow-plan";
 import { captureAnthropicClientIdentity } from "../adapters/anthropic/client-identity";
 import { nativeMessagesDeclineReason, type NativeMessagesSelector } from "./messages-native-eligibility";
@@ -470,6 +471,7 @@ async function handleClaudeMessagesWithBudget(
       ? resolveClaudeClassifierRoute(anthropicBody, cc)
       : null;
     if (classifierDecision && isRec(anthropicBody) && typeof anthropicBody.model === "string") {
+      logCtx.classifierStage = classifierDecision.stage;
       if (classifierDecision.nativePassthrough) {
         classifierNativePassthrough = true;
       } else if (classifierDecision.target) {
@@ -560,8 +562,18 @@ async function handleClaudeMessagesWithBudget(
         if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
         return anthropicErrorResponse(400, forcedToolChoiceRefusalMessage(anthropicBody.model as string), "invalid_request_error");
       }
+      const projectedChoice = forcedChoice ? projectAutoMessagesToolChoice(anthropicBody) : undefined;
+      // A continuation can inherit unseen tools. A create must preserve every declaration
+      // and inline change so that a later turn can rely on the stored catalog.
+      if (projectedChoice && isRec(anthropicBody.tool_choice) && anthropicBody.tool_choice.type === "tool"
+        && isRec(anthropicBody.thread) && (anthropicBody.thread.type !== "create" || projectedChoice.narrowed)) {
+        logCtx.errorCode = "claude_thread_unsupported";
+        markProtocolBlocked(logCtx, { inbound: "messages", reasonCodes: ["forced-tool-choice"], features: messagesFeatures });
+        if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
+        return messageThreadUnsupportedResponse("named-tool");
+      }
       markProtocolEntry(logCtx, { inbound: "messages", lane: "native", features: messagesFeatures });
-      const forwardBody: Rec = forcedChoice ? withAutoMessagesToolChoice(anthropicBody) : anthropicBody;
+      const forwardBody: Rec = projectedChoice?.body ?? anthropicBody;
       if (forcedChoice) addProtocolReason(logCtx, forcedChoice.reason);
       recordProtocolShadowPlan(logCtx, config, { inbound: "messages", model: requestedModel });
       if (classifierEffortOverride) applyClassifierEffortOverride(forwardBody, classifierEffortOverride);
@@ -1242,6 +1254,7 @@ async function handleClaudeMessagesWithBudget(
     const clientRetryAfter = formatClientRetryAfter(retryAfter);
     if (clientRetryAfter) outHeaders.set("Retry-After", clientRetryAfter);
     else if (transient) outHeaders.set("Retry-After", "2");
+    for (const [name, value] of Object.entries(messagesLimitHeadersOf(response))) outHeaders.set(name, value);
     if (replayRefusal || explicitVeto) applyReplayRefusalClientHeaders(outHeaders, refusalCode, explicitVeto);
     const decidedCode = refusalCode ?? (contextError ? "context_length_exceeded" : catalogRefusal ? UNDECLARED_TOOL_CALL_ERROR_CODE : localComboUnavailable ? originalCode : undefined);
     const legacy = anthropicErrorBody(outStatus, message, undefined, decidedCode);
@@ -1267,7 +1280,10 @@ async function handleClaudeMessagesWithBudget(
     // #9692: count visible text where it is enqueued for an SSE client; a collected body is JSON by design.
     const onTextDelta = stream ? startClientTextDelivery(logCtx, logIds?.start ?? Date.now()) : undefined;
     if (!stream) markClientJsonDelivery(logCtx);
-    const onSettled = stream && logIds ? deferFinalRequestLogUntilTranslated(logIds, logCtx) : undefined;
+    const settleLog = logIds ? deferFinalRequestLogUntilTranslated(logIds, logCtx) : undefined;
+    let emptyReasoningLoop = false;
+    const onSettled = settleLog && (() => settleLog(emptyReasoningLoop
+      ? { status: 502, meta: { terminalStatus: "failed", closeReason: "terminal" } } : undefined));
     let anthropicSse: ReadableStream<Uint8Array>;
     try {
       anthropicSse = responsesSseToAnthropicSse(response.body, clientFacingModelText(clientModelLabel), {
@@ -1280,6 +1296,7 @@ async function handleClaudeMessagesWithBudget(
       inputTokenFloor: claudeRequestTokenFloor(),
       ...(onTextDelta ? { onTextDelta } : {}),
       ...(onSettled ? { onSettled } : {}),
+      onEmptyReasoningLoop: () => { emptyReasoningLoop = true; logCtx.errorCode = EMPTY_REASONING_LOOP_CODE; },
       });
     } catch (error) {
       // No translator will settle, so release the held row before the error leaves this path.
@@ -1574,6 +1591,7 @@ async function handleClaudeCountTokensInner(
     // PF-08: an eligible managed-key route counts the body the native lane would send.
     const nativeCountBody = (await import("./messages-native")).nativeMessagesCountBody(
       config, cc, raw, { fastRow: countFastRow !== null }, captureAnthropicClientIdentity(req.headers),
+      req.headers.get("anthropic-beta"),
     );
     // Use the same wire-specific projection as a turn's `message_start` estimate. The raw
     // caller body can overcount replayed thinking even when opaque state is sent separately.

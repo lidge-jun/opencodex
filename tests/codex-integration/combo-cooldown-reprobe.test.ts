@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import { pickComboTarget, pickComboTargetWithWait, advanceComboAfterFailure, clearComboSelectionState, settleComboReprobeSuccess } from '../../src/combos/resolve';
+import { pickComboTarget, pickComboTargetWithWait, advanceComboAfterFailure, clearComboSelectionState, releaseUnusedComboReprobe, settleComboReprobeSuccess } from '../../src/combos/resolve';
 import { clearComboTargetCooldowns, comboTargetCooldownRevision, coolComboTarget, isComboTargetInCooldown } from '../../src/combos/failover';
 import { comboConfigIssues, normalizeComboConfig } from '../../src/combos/types';
 import { routeModel } from '../../src/router';
@@ -46,6 +46,18 @@ describe('opt-in cooldown recovery', () => {
     expect(pickComboTarget(a.config, a.id, { now: now + 999 })).toBeNull();
     expect(pickComboTarget(b.config, b.id, { now })).not.toBeNull();
     expect(pickComboTarget(a.config, a.id, { now: now + 1000 })).not.toBeNull();
+  });
+  test('an unused pass can be given back, by its owner and only while it is the current one', async () => {
+    const { id, config } = setup({ enabled: true, intervalMs: 1000 });
+    const first = await pickComboTargetWithWait(config, id, { now, waitForCooldownMs: 0 });
+    expect(pickComboTarget(config, id, { now: now + 1 })).toBeNull();
+    releaseUnusedComboReprobe(id, { ...first!.cooldownReprobeTargets! });
+    expect(pickComboTarget(config, id, { now: now + 1 })).toBeNull();
+    releaseUnusedComboReprobe(id, first!.cooldownReprobeTargets);
+    const second = pickComboTarget(config, id, { now: now + 2 });
+    expect(second!.target.model).toBe('test-a');
+    releaseUnusedComboReprobe(id, first!.cooldownReprobeTargets);
+    expect(pickComboTarget(config, id, { now: now + 3 })).toBeNull();
   });
   test('preview and in-flight exclusions do not reopen targets', () => {
     const { id, config } = setup();

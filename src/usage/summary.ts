@@ -1,16 +1,19 @@
 import { baseProviderLabel } from "../providers/label";
 import { canonicalAntigravityUsageModel } from "../providers/antigravity-models";
 import { usageDisplayTotalTokens } from "./totals";
+import { matchesClassifierStage, type ClassifierStageFilter } from "./classifier-stage";
 import { foldUsageAppRows, MAX_PARTITION_APP_KEYS, usageAppIdentity, usageAppKey, type UsageAppSummary } from "./app-breakdown";
 import { isLegacyCodexUsage, matchesUsageSource, snapshotConfiguredKeyIds, type UsageSourceFilter } from "./source-filter";
 import type { UsageTimeWindow } from "./time-range";
 import { isUnresolvedRequestedModel } from "./model-identity";
+import { noteUsagePriceAnswers } from "./price-answers";
 import { cacheObservationFromUsage, cacheTokensFromUsage } from "./cache-provenance";
 import {
   isCodexUsageAccountLogLabel,
   type CacheTelemetryProvenance,
   type PersistedUsageEntry,
   type UsageStatus,
+  usageAttemptCount,
 } from "./log";
 import {
   addEstimatedCost,
@@ -89,6 +92,16 @@ export interface UsageSummaryTotals {
   cacheSynthesizedRequests?: number;
   /** Rows with no cache detail at all. Not a miss, and not a zero. */
   cacheUnknownRequests?: number;
+  /** Input minus cache reads, only where cache reads were observed; includes cache writes. */
+  nonReadInputTokens?: number;
+  /** Logical requests with an observed cache-read/input breakdown behind nonReadInputTokens. */
+  nonReadInputRequests?: number;
+  /** Logical requests whose retained measured attempts all carry valid input/output counts. */
+  breakdownRequests?: number;
+  /** Sum of finite nonnegative logical request durations, not attempt durations. */
+  durationMs?: number;
+  /** Zero means no latency was observed, not a measured zero latency. */
+  durationSamples?: number;
   /**
    * Aggregated output throughput (#6309): output tokens and wall-clock milliseconds summed over
    * the attempts whose usage was measured, plus how many attempts qualified. The rate is the
@@ -250,6 +263,7 @@ export interface UsageSummaryFilterInput {
   provider?: string | null;
   model?: string | null;
   apiKeyId?: string | null;
+  classifierStage?: ClassifierStageFilter;
   sourceFilter?: UsageSourceFilter;
   /** Internal snapshot, never a client-supplied list or part of the response echo. */
   configuredApiKeyIds?: readonly string[];
@@ -266,6 +280,7 @@ export interface UsageFilterEcho {
   provider: string | null;
   model: string | null;
   apiKeyId: string | null;
+  classifierStage?: ClassifierStageFilter;
   matched: boolean;
   /**
    * True when a retained row came from a combo attribution. Cost partitions
@@ -278,8 +293,11 @@ export interface UsageFilterEcho {
 
 const DAY_MS = 86_400_000;
 export const MAX_USAGE_MODEL_BREAKDOWN_ROWS = 256;
-/** Bumped when accumulator output adds fields cached aggregates cannot reconstruct. */
-export const USAGE_SUMMARY_SHAPE_VERSION = 2;
+/**
+ * Bumped when accumulator output adds fields cached aggregates cannot reconstruct, or when code outside
+ * this directory changes how a row is folded: saved totals (`saved-totals.ts`) outlive the process.
+ */
+export const USAGE_SUMMARY_SHAPE_VERSION = 3;
 
 export function parseRange(input: string | null | undefined): UsageRange {
   // `1d` normalises here rather than becoming a second union member: a second
@@ -382,6 +400,11 @@ function blankTotals(): UsageSummaryTotals {
     cacheObservedRequests: 0,
     cacheSynthesizedRequests: 0,
     cacheUnknownRequests: 0,
+    nonReadInputTokens: 0,
+    nonReadInputRequests: 0,
+    breakdownRequests: 0,
+    durationMs: 0,
+    durationSamples: 0,
   };
 }
 
@@ -399,6 +422,8 @@ export interface UsageAttribution {
   durationMs?: number;
   /** Attempt provenance when the row has one, else the entry's; never assumed observed. */
   cacheProvenance?: CacheTelemetryProvenance;
+  /** How many attempts this stands for, if more than one. */
+  attempts?: number;
 }
 
 
@@ -431,8 +456,19 @@ function usageModelKey(providerKey: string, model: string): string {
   return `${providerKey}\0${model}`;
 }
 
+/** Attempts known to have happened, but not what they used. */
+function missingAttributions(entry: PersistedUsageEntry): UsageAttribution[] {
+  return (entry.droppedAttempts ?? []).flatMap(group => group.missing ? [{
+    requestId: entry.requestId, provider: group.provider, ...usageModelIdentity(group.provider, group.model),
+    usageStatus: "unreported" as const, attempts: group.missing,
+  }] : []);
+}
+
 export function usageAttributions(entry: PersistedUsageEntry): UsageAttribution[] {
   if (!entry.attempts?.length) {
+    // Only a filtered row names nothing but missing attempts, and it has no tokens of its own.
+    const missing = entry.usage || entry.totalTokens !== undefined ? [] : missingAttributions(entry);
+    if (missing.length > 0) return missing;
     return [{
       requestId: entry.requestId,
       provider: entry.provider,
@@ -451,7 +487,7 @@ export function usageAttributions(entry: PersistedUsageEntry): UsageAttribution[
     // attempt-level provenance existed. A child carrying no cache fields still resolves to
     // unknown in cacheObservationFromUsage, so it cannot inherit a sibling's observation.
     const cacheProvenance = attempt.cacheProvenance ?? entry.cacheProvenance;
-    return {
+    const attribution: UsageAttribution = {
       requestId: entry.requestId,
       provider: attempt.provider,
       ...usageModelIdentity(attempt.provider, attempt.model),
@@ -460,10 +496,12 @@ export function usageAttributions(entry: PersistedUsageEntry): UsageAttribution[
       usageStatus: attempt.usageStatus,
       ...(attempt.usage ? { usage: attempt.usage } : {}),
       ...(attempt.totalTokens !== undefined ? { totalTokens: attempt.totalTokens } : {}),
-      durationMs: attempt.durationMs,
+      durationMs: attempt.durationMs + (attempt.merged?.durationMs ?? 0),
       ...(cacheProvenance ? { cacheProvenance } : {}),
+      ...(attempt.merged ? { attempts: 1 + attempt.merged.attempts } : {}),
     };
-  });
+    return attribution;
+  }).concat(missingAttributions(entry));
 }
 
 function projectedComboUsage(
@@ -594,6 +632,31 @@ function addCacheProvenanceTotals(
   totals.cacheUnknownRequests = (totals.cacheUnknownRequests ?? 0) + 1;
 }
 
+function addRequestMetrics(totals: UsageSummaryTotals, entry: PersistedUsageEntry): void {
+  if (Number.isFinite(entry.durationMs) && entry.durationMs >= 0) {
+    totals.durationMs = (totals.durationMs ?? 0) + entry.durationMs;
+    totals.durationSamples = (totals.durationSamples ?? 0) + 1;
+  }
+  // The loss marker also covers ledger folding; it cannot prove the original breakdown was complete.
+  if (entry.attemptNormalizationDropped === true || entry.droppedAttempts?.some(group => group.missing)) return;
+  const samples = entry.attempts?.length ? entry.attempts : [entry];
+  const validTokens = (value: unknown): boolean => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  if (samples.every(sample => isMeasuredStatus(sample.usageStatus)
+    && validTokens(sample.usage?.inputTokens) && validTokens(sample.usage?.outputTokens))) {
+    totals.breakdownRequests = (totals.breakdownRequests ?? 0) + 1;
+  }
+  let nonRead = 0;
+  for (const sample of samples) {
+    const { read, provenance } = cacheObservationFromUsage(sample.usage, sample.cacheProvenance ?? entry.cacheProvenance);
+    const input = sample.usage?.inputTokens;
+    if (provenance !== "observed" || typeof input !== "number" || !Number.isFinite(input)
+      || typeof read !== "number" || !Number.isFinite(read) || read < 0 || input < read) return;
+    nonRead += input - read;
+  }
+  totals.nonReadInputTokens = (totals.nonReadInputTokens ?? 0) + nonRead;
+  totals.nonReadInputRequests = (totals.nonReadInputRequests ?? 0) + 1;
+}
+
 function finalizeCoverage(totals: UsageSummaryTotals): void {
   totals.coverageRatio = totals.requests === 0 ? 0 : totals.measuredRequests / totals.requests;
 }
@@ -607,12 +670,12 @@ function finalizeCoverage(totals: UsageSummaryTotals): void {
 function addThroughputTotals(totals: UsageSummaryTotals, entry: PersistedUsageEntry): void {
   const samples = entry.attempts?.length
     ? entry.attempts
-    : [{ usage: entry.usage, durationMs: entry.durationMs }];
+    : [{ usage: entry.usage, durationMs: entry.durationMs, merged: undefined }];
   for (const sample of samples) {
     if (!sample.usage || tokensPerSecond(sample.usage.outputTokens, sample.durationMs) === null) continue;
     totals.throughputOutputTokens = (totals.throughputOutputTokens ?? 0) + sample.usage.outputTokens;
-    totals.throughputDurationMs = (totals.throughputDurationMs ?? 0) + sample.durationMs;
-    totals.throughputSamples = (totals.throughputSamples ?? 0) + 1;
+    totals.throughputDurationMs = (totals.throughputDurationMs ?? 0) + sample.durationMs + (sample.merged?.durationMs ?? 0);
+    totals.throughputSamples = (totals.throughputSamples ?? 0) + 1 + (sample.merged?.attempts ?? 0);
   }
 }
 
@@ -723,6 +786,7 @@ interface NormalizedUsageFilter {
   provider: string | null;
   model: string | null;
   apiKeyId: string | null;
+  classifierStage?: ClassifierStageFilter;
   sourceFilter?: UsageSourceFilter;
   configuredApiKeyIds?: readonly string[];
   configuredApiKeyIdSet?: ReadonlySet<string>;
@@ -745,6 +809,10 @@ export interface UsageSummaryAccumulator {
     surface?: UsageSurface,
   ): UsageSummary & { filter?: UsageFilterEcho };
   readonly snapshotWindow: { start: number | null; end: number | null };
+  /** What each price lookup answered when the first row that needed it was folded. */
+  readonly priceAnswers: ReadonlyMap<string, string>;
+  /** JSON lines `restoreUsageSummaryAccumulator` reads back. Throws when JSON cannot hold the totals exactly. */
+  saveLines(): Iterable<string>;
   /** Conservative O(1) retained-state estimate; excludes scan and summarize temporaries. */
   readonly estimatedBytes: number;
 }
@@ -842,6 +910,11 @@ function mergeTotals(target: UsageSummaryTotals, source: UsageSummaryTotals): vo
   target.cacheObservedRequests = mergeOptionalTotal(target.cacheObservedRequests, source.cacheObservedRequests);
   target.cacheSynthesizedRequests = mergeOptionalTotal(target.cacheSynthesizedRequests, source.cacheSynthesizedRequests);
   target.cacheUnknownRequests = mergeOptionalTotal(target.cacheUnknownRequests, source.cacheUnknownRequests);
+  target.nonReadInputTokens = mergeOptionalTotal(target.nonReadInputTokens, source.nonReadInputTokens);
+  target.nonReadInputRequests = mergeOptionalTotal(target.nonReadInputRequests, source.nonReadInputRequests);
+  target.breakdownRequests = mergeOptionalTotal(target.breakdownRequests, source.breakdownRequests);
+  target.durationMs = mergeOptionalTotal(target.durationMs, source.durationMs);
+  target.durationSamples = mergeOptionalTotal(target.durationSamples, source.durationSamples);
   target.throughputOutputTokens = mergeOptionalTotal(target.throughputOutputTokens, source.throughputOutputTokens);
   target.throughputDurationMs = mergeOptionalTotal(target.throughputDurationMs, source.throughputDurationMs);
   target.throughputSamples = mergeOptionalTotal(target.throughputSamples, source.throughputSamples);
@@ -1008,6 +1081,7 @@ function projectedEntryForFilter(
   entry: PersistedUsageEntry,
   filter: NormalizedUsageFilter,
 ): { entry: PersistedUsageEntry; comboOverlap: boolean } | null {
+  if (!matchesClassifierStage(entry.classifierStage, filter.classifierStage)) return null;
   if (filter.apiKeyId !== null && entry.apiKeyId !== filter.apiKeyId) return null;
   if (filter.sourceFilter && !matchesUsageSource(entry, filter.sourceFilter, filter.configuredApiKeyIdSet)) return null;
   if (!entry.attempts?.length) {
@@ -1016,23 +1090,35 @@ function projectedEntryForFilter(
       ? { entry, comboOverlap: false }
       : null;
   }
+  // Stage/source/key admission selects whole rows; without attribution filters keep parent estimates.
+  if (filter.classifierStage !== undefined && filter.provider === null && filter.model === null) {
+    return { entry, comboOverlap: entry.attempts.length > 1 };
+  }
   const attempts = entry.attempts.filter(attempt => {
     const identity = usageModelIdentity(attempt.provider, attempt.model);
     return filterMatchesAttribution(filter, attempt.provider, identity.model);
   });
-  if (attempts.length === 0) return null;
+  const droppedAttempts = entry.droppedAttempts?.filter(group => filterMatchesAttribution(filter, group.provider, usageModelIdentity(group.provider, group.model).model));
+  const missing = droppedAttempts?.find(group => group.missing);
+  if (attempts.length === 0 && !missing) return null;
   const projectedStatus = attempts.length !== entry.attempts.length;
-  const { usage: _parentUsage, totalTokens: _parentTotalTokens, spend: parentSpend, ...withoutParentUsage } = entry;
+  const { usage: _parentUsage, droppedAttempts: _parentDropped, totalTokens: _parentTotalTokens, spend: parentSpend, ...withoutParentUsage } = entry;
   return {
     entry: {
       ...withoutParentUsage,
+      // Normalization loss can be non-enumerable and must survive the projection's spread.
+      ...(entry.attemptNormalizationDropped === true ? { attemptNormalizationDropped: true } : {}),
       // The spend record counts the whole logical request. A projection that dropped a combo
       // child no longer describes it, so the record is dropped with the child rather than
       // reporting a full-request send count against a partial row.
-      ...(parentSpend && attempts.length === entry.attempts.length ? { spend: parentSpend } : {}),
-      attempts,
+      ...(parentSpend && attempts.length === entry.attempts.length && droppedAttempts?.length === entry.droppedAttempts?.length ? { spend: parentSpend } : {}),
+      // Without an attempt of its own, the row itself has to name the target.
+      ...(attempts.length > 0 ? { attempts } : { attempts: undefined, provider: missing!.provider, model: missing!.model, resolvedModel: undefined }),
+      ...(droppedAttempts?.length ? { droppedAttempts } : {}),
       ...(projectedStatus ? { usageStatus: statusFromRequestFacts(attempts.reduce((facts, attempt) => facts | attemptStatusFact(attempt), 0)) } : {}),
       ...projectedComboUsage(attempts),
+      // The sum above lacks their tokens, so the request must not count as measured.
+      ...(missing ? { usageStatus: "unreported" as const } : {}),
     },
     comboOverlap: entry.attempts.length > 1,
   };
@@ -1233,6 +1319,7 @@ const ESTIMATED_OVERLAP_MODEL_BYTES = 256;
 
 class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
   private readonly partitions = new Map<string, UsagePartition>();
+  readonly priceAnswers = new Map<string, string>();
   private readonly requestIds: Map<string, number> | null;
   private readonly filter: NormalizedUsageFilter | null;
   private readonly mode: UsageAccumulatorMode;
@@ -1259,9 +1346,10 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
     if (sourceFilter?.device.kind === "unconfigured" && !configuredApiKeyIds) {
       throw new Error("configured key snapshot required");
     }
-    this.filter = provider === null && model === null && apiKeyId === null && !sourceFilter
+    const classifierStage = options?.filter?.classifierStage;
+    this.filter = provider === null && model === null && apiKeyId === null && !sourceFilter && classifierStage === undefined
       ? null
-      : { provider, model, apiKeyId, ...(sourceFilter ? { sourceFilter } : {}),
+      : { provider, model, apiKeyId, ...(classifierStage !== undefined ? { classifierStage } : {}), ...(sourceFilter ? { sourceFilter } : {}),
         ...(configuredApiKeyIds ? { configuredApiKeyIds, configuredApiKeyIdSet: new Set(configuredApiKeyIds) } : {}) };
     this.mode = options?.mode ?? "exact";
     this.window = options?.window ? Object.freeze({ ...options.window }) : undefined;
@@ -1301,6 +1389,7 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
     cloned.snapshotEnd = this.snapshotEnd;
     cloned.comboOverlap = this.comboOverlap;
     cloned.estimatedRetainedBytes = this.estimatedRetainedBytes;
+    for (const [key, answer] of this.priceAnswers) cloned.priceAnswers.set(key, answer);
     if (this.requestIds && cloned.requestIds) {
       for (const [requestId, key] of this.requestIds) cloned.requestIds.set(requestId, key);
     }
@@ -1329,6 +1418,33 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
       });
     }
     return cloned;
+  }
+
+  *saveLines(): Generator<string> {
+    if (this.filter || this.window || this.mode !== "row-unique") throw new Error("only whole-ledger totals are saved");
+    // JSON would turn a sum that overflowed, or the day of a row without a valid time, into null.
+    const exact = (_key: string, value: unknown): unknown => {
+      if (typeof value === "number" && !Number.isFinite(value)) throw new RangeError("usage totals are not finite");
+      return value;
+    };
+    yield JSON.stringify([this.nextOrdinal, this.snapshotStart, this.snapshotEnd, this.estimatedRetainedBytes, [...this.priceAnswers]], exact);
+    for (const partition of this.partitions.values()) {
+      const { apps, models, providers, accounts, modelOverlaps } = partition;
+      yield JSON.stringify({ ...partition, apps: [...apps], models: [...models], providers: [...providers ?? []],
+        accounts: [...accounts], modelOverlaps: [...modelOverlaps] }, exact);
+    }
+  }
+
+  restoreLines([head, ...partitions]: readonly string[]): this {
+    let answers: Array<[string, string]>;
+    [this.nextOrdinal, this.snapshotStart, this.snapshotEnd, this.estimatedRetainedBytes, answers] = JSON.parse(head!);
+    for (const [key, answer] of answers) this.priceAnswers.set(key, answer);
+    for (const line of partitions) {
+      const saved = JSON.parse(line);
+      this.partitions.set(`${saved.date}\0${saved.surface}`, { ...saved, apps: new Map(saved.apps), models: new Map(saved.models),
+        providers: new Map(saved.providers), accounts: new Map(saved.accounts), modelOverlaps: new Map(saved.modelOverlaps) });
+    }
+    return this;
   }
 
   private requestKey(requestId: string): number {
@@ -1378,7 +1494,8 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
     estimate: AttemptCostEstimate | CostEstimate | null,
   ): void {
     if (attribution.hasUnresolvedRequestedModel) breakdown.hasUnresolvedRequestedModel = true;
-    breakdown.attemptCount += 1;
+    const attempts = attribution.attempts ?? 1;
+    breakdown.attemptCount += attempts;
     const displayTotal = usageDisplayTotalTokens(attribution.usage, attribution.totalTokens);
     // Coverage uses the attribution unit and trusts the request log's status: a measured
     // status with a defined display total counts even when that total is an explicit zero.
@@ -1391,7 +1508,7 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
       if (tokensPerSecond(attribution.usage.outputTokens, attribution.durationMs ?? 0) !== null) {
         breakdown.throughputOutputTokens += attribution.usage.outputTokens;
         breakdown.throughputDurationMs += attribution.durationMs!;
-        breakdown.throughputSamples += 1;
+        breakdown.throughputSamples += attempts;
       }
       const { read, creation, provenance } = cacheObservationFromUsage(
         attribution.usage,
@@ -1409,12 +1526,12 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
     }
     breakdown.summaryTotalTokens += displayTotal ?? 0;
     if (measured) {
-      breakdown.summaryMeasuredAttempts += 1;
+      breakdown.summaryMeasuredAttempts += attempts;
       breakdown.summaryMeasuredTotalTokens += displayTotal!;
     }
     breakdown.dayTotalTokens += displayTotal ?? 0;
     if (measured) {
-      breakdown.dayMeasuredAttempts += 1;
+      breakdown.dayMeasuredAttempts += attempts;
       breakdown.dayMeasuredTotalTokens += displayTotal!;
     }
     if (estimate) breakdown.estimatedCostUsd = (breakdown.estimatedCostUsd ?? 0) + estimate.cost.total;
@@ -1518,16 +1635,17 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
       partition.accounts.set(label, account);
       this.estimatedRetainedBytes += ESTIMATED_BREAKDOWN_BYTES + label.length * 2;
     }
-    account.attemptCount += 1;
+    const attempts = attribution.attempts ?? 1;
+    account.attemptCount += attempts;
     const displayTotal = usageDisplayTotalTokens(attribution.usage, attribution.totalTokens);
     if (displayTotal !== undefined) account.totalTokens += displayTotal;
     if (!isMeasuredStatus(attribution.usageStatus) || displayTotal === undefined) {
-      account.unmeteredAttempts += 1;
+      account.unmeteredAttempts += attempts;
       return label;
     }
-    account.measuredAttempts += 1;
-    if (attribution.usageStatus === "reported") account.reportedAttempts += 1;
-    else if (attribution.usageStatus === "estimated") account.estimatedAttempts += 1;
+    account.measuredAttempts += attempts;
+    if (attribution.usageStatus === "reported") account.reportedAttempts += attempts;
+    else if (attribution.usageStatus === "estimated") account.estimatedAttempts += attempts;
     if (attribution.usage) {
       account.inputTokens += attribution.usage.inputTokens;
       account.outputTokens += attribution.usage.outputTokens;
@@ -1542,7 +1660,7 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
       account.pricedAttempts += 1;
       account.estimatedCostUsd = (account.estimatedCostUsd ?? 0) + estimate.cost.total;
     } else {
-      account.unpricedAttempts += 1;
+      account.unpricedAttempts += attempts;
     }
     return label;
   }
@@ -1570,13 +1688,15 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
     const partition = this.partitionFor(entry);
     if ((!this.filter || this.filter.sourceFilter) && isLegacyCodexUsage(entry)) partition.legacyUnclassifiedRequests += 1;
     const costInfo = computeEntryCost(entry);
+    if (!this.filter) this.estimatedRetainedBytes += noteUsagePriceAnswers(entry, this.priceAnswers);
     const displayTotal = usageDisplayTotalTokens(entry.usage, entry.totalTokens);
     bumpStatus(partition.totals, entry.usageStatus);
     if (isMeasuredStatus(entry.usageStatus) && displayTotal === undefined) partition.totals.measuredRequests -= 1;
-    partition.totals.attemptCount += entry.attempts?.length ?? 1;
+    partition.totals.attemptCount += usageAttemptCount(entry) ?? 1;
     addTokens(partition.totals, entry, displayTotal);
     addSpendTotals(partition.totals, entry);
     addCacheProvenanceTotals(partition.totals, entry);
+    addRequestMetrics(partition.totals, entry);
     addThroughputTotals(partition.totals, entry);
     addEstimatedCost(partition.totals, entry, costInfo);
     const identity = usageAppIdentity(entry);
@@ -1610,11 +1730,12 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
       // Request facts OR repeated rows and rewrite them for combo overlap, so they need an
       // explicit validated-measurement bit rather than deriving it from the raw status.
       const measured = isMeasuredStatus(attribution.usageStatus) && displayTotal !== undefined;
-      const facts = (entry.attempts?.length
-        ? attemptStatusFact(entry.attempts[index]!)
+      const attempt = entry.attempts?.[index];
+      const facts = (attempt
+        ? attemptStatusFact(attempt)
         : requestStatusFact(attribution.usageStatus))
         | (measured ? REQUEST_MEASURED : 0)
-        | (estimate ? REQUEST_PRICED : spentNothing(entry.attempts?.[index]) ? 0 : REQUEST_UNPRICED);
+        | (estimate ? REQUEST_PRICED : spentNothing(attempt) ? 0 : REQUEST_UNPRICED);
       const modelKey = this.addModelAttribution(partition, attribution, estimate, ordinal);
       modelFacts.set(modelKey, (modelFacts.get(modelKey) ?? 0) | facts);
       if (this.mode === "row-unique") {
@@ -1776,6 +1897,7 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
         provider: this.filter.provider,
         model: this.filter.model,
         apiKeyId: this.filter.apiKeyId,
+        ...(this.filter.classifierStage !== undefined ? { classifierStage: this.filter.classifierStage } : {}),
         matched: summary.summary.requests > 0,
         comboOverlap: this.comboOverlap,
       },
@@ -1789,6 +1911,11 @@ export function createUsageSummaryAccumulator(options?: {
   window?: UsageTimeWindow;
 }): UsageSummaryAccumulator {
   return new StreamingUsageSummaryAccumulator(options);
+}
+
+/** Rebuild whole-ledger totals from the lines the same code saved; the caller has checked they are intact. */
+export function restoreUsageSummaryAccumulator(lines: readonly string[]): UsageSummaryAccumulator {
+  return new StreamingUsageSummaryAccumulator({ mode: "row-unique" }).restoreLines(lines);
 }
 
 export function summarizeUsage(
@@ -1838,9 +1965,9 @@ export function projectUsageSummary<T extends UsageSummary>(
   const provider = normalizeFilterValue(filter.provider);
   const model = normalizeFilterValue(filter.model);
   const apiKeyId = normalizeExactFilterValue(filter.apiKeyId);
-  if (provider === null && model === null && apiKeyId === null && !filter.sourceFilter) return summary;
+  if (provider === null && model === null && apiKeyId === null && !filter.sourceFilter && filter.classifierStage === undefined) return summary;
   const accumulator = createUsageSummaryAccumulator({
-    filter: { provider, model, apiKeyId, ...(filter.sourceFilter ? { sourceFilter: filter.sourceFilter } : {}),
+    filter: { provider, model, apiKeyId, ...(filter.classifierStage !== undefined ? { classifierStage: filter.classifierStage } : {}), ...(filter.sourceFilter ? { sourceFilter: filter.sourceFilter } : {}),
       ...(filter.configuredApiKeyIds ? { configuredApiKeyIds: filter.configuredApiKeyIds } : {}) },
     ...(summary.customWindow && summary.since !== null && summary.until !== undefined
       ? { window: { since: summary.since, until: summary.until } } : {}),

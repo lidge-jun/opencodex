@@ -1,5 +1,5 @@
-import { IconAlert, IconRefresh, IconX } from "../icons";
-import { EmptyState, Select } from "../ui";
+import { IconAlert, IconExternal, IconRefresh, IconX } from "../icons";
+import { EmptyState, Select, Switch } from "../ui";
 import {
   updateReasonLabel,
   type UpdateChannel,
@@ -24,6 +24,12 @@ export function DashboardDialogs(d: Dash) {
     shadowCall,
     maAdvisory, maAdvisoryOpen, pendingMaMode, maBusy, keepMaMode, chooseMaV1, dismissMaSurfaceDialog,
   } = d;
+
+  // The check's releaseNotesUrl always follows stable, even on the preview channel.
+  const version = updateCheck?.latestVersion;
+  const releaseNotes = version && /^\d+\.\d+\.\d+(?:-preview\.\d+(?:\.\d+)?)?$/.test(version)
+    ? `https://github.com/lidge-jun/opencodex/releases/tag/v${version}`
+    : null;
 
   return (
     <>
@@ -60,14 +66,22 @@ export function DashboardDialogs(d: Dash) {
           )}
           {updateCheck && !updateLoading && (
             <div className="update-box">
-              <div className="spread">
+              <div className="spread flex-wrap">
                 <div>
                   <div className="muted text-label">{t("dash.updateInstalled")}</div>
-                  <div className="mono">{updateCheck.currentVersion}</div>
+                  <div className="mono wrap-anywhere">{updateCheck.currentVersion}</div>
                 </div>
                 <div>
-                  <div className="muted text-label">{t("dash.updateLatest")}</div>
-                  <div className="mono">{updateCheck.latestVersion ?? "—"}</div>
+                  <div className="muted text-label flex flex-wrap items-center gap-2">
+                    {t("dash.updateLatest")}{" "}
+                    {releaseNotes && (
+                      <a className="inline-flex items-center gap-1 font-medium text-highlight hover:underline"
+                        href={releaseNotes} target="_blank" rel="noopener noreferrer">
+                        {t("dash.updateReleaseNotes")} <IconExternal width={12} height={12} aria-hidden="true" />
+                      </a>
+                    )}
+                  </div>
+                  <div className="mono wrap-anywhere">{version ?? "—"}</div>
                 </div>
                 {updateCheck.reason !== "latest_unavailable" && (
                   <span className={`badge ${updateCheck.updateAvailable ? "badge-green" : "badge-muted"}`}>
@@ -119,15 +133,7 @@ export function DashboardDialogs(d: Dash) {
                     <div className="font-semibold">{t("dash.updateRestart")}</div>
                     <div className="muted text-label">{t("dash.updateRestartHint")}</div>
                   </div>
-                  <button
-                    type="button"
-                    className={`switch ${updateRestart ? "on" : ""}`}
-                    onClick={() => setUpdateRestart(v => !v)}
-                    aria-label={t("dash.updateRestart")}
-                    aria-pressed={updateRestart}
-                  >
-                    <span className="knob" />
-                  </button>
+                  <Switch on={updateRestart} onClick={() => setUpdateRestart(v => !v)} label={t("dash.updateRestart")} />
                 </div>
               )}
             </div>

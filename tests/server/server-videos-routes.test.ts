@@ -4,9 +4,12 @@
  * a local fake upstream, and one usage.jsonl row per call. No paid API, no real credential.
  */
 import { afterEach, beforeEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { zstdCompressSync } from "node:zlib";
 import { getDefaultConfig, saveConfig } from "../../src/config";
 import { startServer } from "../../src/server";
 import { VIDEO_HANDLE_KEY_FILE } from "../../src/server/video-handle";
@@ -215,3 +218,41 @@ test("a trickling create upload through the real server is refused at the deadli
     await server.stop(true);
   }
 });
+
+test("a complete create upload that waits for the shared budget is not refused as a slow upload", async () => {
+  saveConfig(localVideoConfig());
+  // Long enough for a slow runner to finish the upload in time.
+  setVideoCreateBodyTimeoutForTests(4000);
+  const server = startServer(0);
+  const signal = new AbortController().signal;
+  const reservation = 8 * 1024 * 1024, capacity = inboundBodyBudget.capacity();
+  const other = (await inboundBodyBudget.acquire(capacity - reservation, signal))!;
+  const until = async (ready: () => boolean) => { for (let i = 0; i < 500 && !ready(); i++) await Bun.sleep(10); expect(ready()).toBe(true); };
+  try {
+    // Repeated text decodes past the 8 MiB reservation; random text raises the bound above it.
+    const prompt = randomBytes(256 * 1024).toString("base64") + "a repeated line ".repeat(1024 * 1024);
+    const body = zstdCompressSync(new TextEncoder().encode(JSON.stringify({ model: "aistudio/m", prompt })));
+    const answered = Promise.withResolvers<number>();
+    const upload = httpRequest(new URL("/v1/videos", server.url), {
+      method: "POST", headers: { "content-type": "application/json", "content-encoding": "zstd", "content-length": body.byteLength },
+    }, response => { response.resume(); answered.resolve(response.statusCode!); }).on("error", answered.reject);
+    // Admitted with its first reservation, but not complete yet.
+    upload.write(body.subarray(0, body.byteLength - 1));
+    await until(() => inboundBodyBudget.snapshot().activeLeases === 2);
+    await other.grow(capacity - reservation + 1, signal);
+    expect(inboundBodyBudget.snapshot().queuedRequests).toBe(0);
+    upload.end(body.subarray(body.byteLength - 1));
+    await until(() => inboundBodyBudget.snapshot().queuedRequests === 1);
+    await Bun.sleep(4500);
+    expect(inboundBodyBudget.snapshot().queuedRequests).toBe(1);
+    other.release();
+    expect(await answered.promise).toBe(200);
+    expect(seen).toHaveLength(1);
+    await until(() => inboundBodyBudget.snapshot().activeLeases === 0);
+    expect(inboundBodyBudget.snapshot().reservedBytes).toBe(0);
+  } finally {
+    other.release();
+    setVideoCreateBodyTimeoutForTests(undefined);
+    await server.stop(true);
+  }
+}, 60_000);

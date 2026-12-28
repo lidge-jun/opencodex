@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { GuardedResume } from "./v2-accounts/guarded-resume";
+import { useState, type ReactNode } from "react";
 import { formatAccountPauseTooltip } from "../account-pause-display";
 import { useT, useI18n } from "../i18n/shared";
 import { useCopyFeedback } from "./use-copy-feedback";
@@ -16,6 +17,7 @@ import { AccountMore, AccountRow, AccountSetting } from "./v2-accounts/account-r
 import { InlineBanner } from "./v2-accounts/surface";
 import CodexCreditsRow from "./CodexCreditsRow";
 import { CodexPauseToggleLabel, CodexPinnedBadge, CodexTicketBadge } from "./codex-account-pool-helpers";
+import CircuitBreakerPill from "./pool/CircuitBreakerPill";
 import {
   doctorCopyButtonLabel,
   formatOAuthHealthLabel,
@@ -37,6 +39,9 @@ export function CodexAccountPoolCards({
   onOpenReset,
   onSwitch,
   onTogglePause,
+  quotaSettings,
+  onGuardedResume,
+  resumeNotice,
   pauseUpdatingId,
   pauseBusy,
   onPriorityChange,
@@ -63,6 +68,9 @@ export function CodexAccountPoolCards({
   threshold: number;
   onOpenReset: (account: CodexAccountEntry) => void;
   onSwitch: (account: CodexAccountEntry) => void;
+  onGuardedResume?: (account: CodexAccountEntry) => Promise<void>;
+  resumeNotice?: { id: string; message: string; ok: boolean } | null;
+  quotaSettings?: (entry: CodexAccountEntry) => ReactNode;
   onTogglePause: (account: CodexAccountEntry) => void;
   pauseUpdatingId: string | null;
   pauseBusy: boolean;
@@ -146,6 +154,9 @@ export function CodexAccountPoolCards({
               {healthLabel && (
                 <span className={oauthHealthBadgeClass(healthStatus)}>{healthLabel}</span>
               )}
+              {inCooldown && (
+                <CircuitBreakerPill state="open" until={a.health?.until} showClosed={false} />
+              )}
               {showReauth && !healthLabel && <span className="badge badge-amber">{t("codexAuth.needsReauth")}</span>}
             </>}
             actions={<>
@@ -158,6 +169,9 @@ export function CodexAccountPoolCards({
                 <button type="button" className="btn btn-primary btn-sm" onClick={() => onReauth(a.id)}>
                   {t("codexAuth.reauthenticate")}
                 </button>
+              )}
+              {a.paused && onGuardedResume && (
+                <GuardedResume name={label} disabled={pauseBusy} resume={() => onGuardedResume(a)} />
               )}
               <button
                 type="button"
@@ -223,6 +237,7 @@ export function CodexAccountPoolCards({
                     />
                   </AccountSetting>
                 )}
+                {moreOpen.has(a.id) && quotaSettings?.(a)}
                 <AccountSetting label={<span className="mono">{t("prov.accountId")}: {displayAccountId(a.id)}</span>}>
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => idCopy.copy(a.id, a.id)}>
                     {idCopy.outcomeFor(a.id) === "copied" ? t("startup.copied") : t("codexAuth.copyId")}
@@ -243,6 +258,8 @@ export function CodexAccountPoolCards({
               </AccountMore>
             }
           >
+            {resumeNotice?.id === a.id && <InlineBanner className="mt-2" role={resumeNotice.ok ? "status" : "alert"}
+              tone={resumeNotice.ok ? "ok" : "warn"}>{resumeNotice.message}</InlineBanner>}
             {(healthSummary || inCooldown || showReauth) && (
               <div className="acc-row__notes">
                 {healthSummary && (
@@ -272,6 +289,7 @@ export function CodexAccountPoolCards({
                   quota={a.quota}
                   plan={a.plan}
                   threshold={a.autoSwitchThresholdOverride ?? threshold}
+                  displayMode="remaining"
                   t={t}
                   pending={a.quota == null && (loading || !showCredits)}
                   afterWeekly={showCredits && !loading ? <CodexCreditsRow credits={a.credits} t={t} locale={locale} /> : undefined}

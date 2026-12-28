@@ -17,6 +17,7 @@ import {
   FetchArgsSchema,
   GrepArgsSchema,
   LsArgsSchema,
+  type LsResult,
   ReadArgsSchema,
   ShellArgsSchema,
   WriteArgsSchema,
@@ -69,6 +70,35 @@ const baseParsed: OcxParsedRequest = {
 
 afterEach(async () => {
   await resetBackgroundShellStateForTests();
+});
+
+describe("Cursor native ls totals", () => {
+  async function listDirectory(names: string[]) {
+    const dir = mkdtempSync(join(tmpdir(), "ocx-cursor-ls-"));
+    for (const name of names) writeFileSync(join(dir, name), "");
+    const frames = await handleCursorNativeExec(
+      execMessage({ case: "lsArgs", value: create(LsArgsSchema, { path: dir }) }),
+      { unsafeAllowNativeLocalExec: true },
+    );
+    const reply = decode(frames[0]!) as { message: { case?: string; value?: unknown } };
+    if (reply.message.case !== "lsResult") throw new Error("Expected native ls response");
+    const result = (reply.message.value as LsResult).result;
+    if (result.case !== "success") throw new Error("Expected successful native ls");
+    return result.value.directoryTreeRoot!;
+  }
+
+  test("counts every file that shares an extension", async () => {
+    const root = await listDirectory(["a.ts", "b.ts", "c.ts", "notes.md", "LICENSE"]);
+    expect(root.fullSubtreeExtensionCounts).toEqual({ ".ts": 3, ".md": 1, "(none)": 1 });
+    expect(root.numFiles).toBe(5);
+  });
+
+  test("totals cover the whole directory when the listing stops at 200 entries", async () => {
+    const root = await listDirectory(Array.from({ length: 230 }, (_, index) => `file-${index}.ts`));
+    expect(root.childrenFiles).toHaveLength(200);
+    expect(root.fullSubtreeExtensionCounts).toEqual({ ".ts": 230 });
+    expect(root.numFiles).toBe(230);
+  });
 });
 
 describe("Cursor native exec sandbox policy", () => {

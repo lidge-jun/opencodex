@@ -50,6 +50,28 @@ function baseConfig(extra: Partial<OcxConfig> = {}): OcxConfig {
   } as OcxConfig;
 }
 
+test("doctor skips an unavailable default intercept port and probes only a valid override", async () => {
+  const probes: number[] = [];
+  const config = baseConfig({ port: 65475 });
+  const run = () => collectClaudeFirstPartyDoctorReport(config, {
+    configDir: root,
+    claudeConfigDir: claudeDir,
+    platform: "win32",
+    probeIntercept: async port => {
+      probes.push(port);
+      return { connectListening: false, tlsListenerAlive: false };
+    },
+  });
+  const report = await run();
+  expect(probes).toEqual([]);
+  expect(report.intercept).toMatchObject({ eligible: false, proxyPort: null, connectListening: false, level: "warn" });
+  expect(report.intercept.hint).toContain("claudeCode.intercept.port");
+  expect(renderClaudeFirstPartyDoctorLines(report).join("\n")).not.toContain("127.0.0.1:null");
+  config.claudeCode!.intercept = { port: 17421 };
+  expect((await run()).intercept.proxyPort).toBe(17421);
+  expect(probes).toEqual([17421]);
+});
+
 test("healthy live intercept, applied settings.json, and healthy SSH remote host report ok with no hints", async () => {
   const previousClaude = process.env.CLAUDE_CONFIG_DIR;
   process.env.CLAUDE_CONFIG_DIR = claudeDir;

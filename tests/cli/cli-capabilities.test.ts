@@ -22,6 +22,38 @@ function captureStdout(): { lines: string[]; restore: () => void } {
 }
 
 describe("capability table is a checked data graph", () => {
+  test("reset inventories are read-only and dashboard redemption has no CLI driver", async () => {
+    const credits = "/api/codex-auth/reset-credits", coupons = "/api/grok/reset-coupons";
+    const out = captureStdout();
+    try {
+      for (const [name, path, flags] of [
+        ["reset-credits", credits, ["--confirm-account", "--json"]],
+        ["grok-reset-coupons", coupons, ["--json"]],
+      ] as const) {
+        const cap = CAPABILITIES.find(c => c.command.join(" ") === "account " + name);
+        expect(cap?.routes).toEqual([{ method: "GET", path }]);
+        expect(cap?.flags.map(f => f.name)).toEqual(flags);
+        expect(cap?.mutates).toBe(false);
+      }
+      for (const route of [credits + "/consume", credits + "/consume-selected", credits + "/consume-confirmed", coupons + "/consume"]) {
+        expect(await runCapabilities(["--route", route, "--json"])).toBe(4);
+        expect(JSON.parse(out.lines.at(-1)!)).toMatchObject({ route, capabilities: [] });
+      }
+    } finally { out.restore(); }
+  });
+
+  test("discovery lists canonical effort, conversation and restore options only", () => {
+    const names = CAPABILITIES.map(capabilityInvocation);
+    expect(names).toContain("ocx effort set");
+    expect(names.filter(name => /^ocx (agent effort|account (strategy|sticky))( |$)/.test(name))).toEqual([]);
+    expect(JSON.stringify(CAPABILITIES)).not.toMatch(/--conversationId|--op-id|--consume\b/);
+    for (const cap of CAPABILITIES) {
+      const name = cap.command.join(" ");
+      if (/^(observe )?logs( history| filter)?$/.test(name)) expect(cap.flags.map(f => f.name)).toContain("--conversation");
+      if (["integration client restore", "commandcode restore"].includes(name)) expect(cap.flags.map(f => f.name)).toContain("--op");
+    }
+  });
+
   test("native toggle APIs are the routes ocx integrations native drives, with no exemption", async () => {
     const { MANAGEMENT_ROUTES } = await import("../../src/server/management/route-registry");
     for (const client of ["codex", "claude", "claude-desktop", "grok"]) {
@@ -83,8 +115,9 @@ describe("capability table is a checked data graph", () => {
   });
 
   test("stop discovery covers preservation preflight and shutdown with its JSON envelope", () => {
-    const stop = capabilitiesForRoute("/api/stop");
-    expect(stop.map(capabilityInvocation)).toEqual(["ocx stop"]);
+    // ocx restart stops an older standalone proxy through the same route.
+    expect(capabilitiesForRoute("/api/stop").map(capabilityInvocation).sort()).toEqual(["ocx restart", "ocx stop"]);
+    const stop = CAPABILITIES.filter(cap => capabilityInvocation(cap) === "ocx stop");
     expect(stop[0]?.routes).toEqual([
       { method: "GET", path: "/api/stop" },
       { method: "POST", path: "/api/stop" },
@@ -207,70 +240,25 @@ describe("ocx capabilities output", () => {
     expect(unknown).toEqual([]);
   });
 });
-/**
- * The 139 management routes that have neither a CLI capability nor a justified
- * `route.exempt`, as of 2026-08-28. This list is a RATCHET, not an allowlist: the parity
- * test below fails on any route that is not in it, so new drift is blocked while the
- * existing debt is visible, counted and dated.
- *
- * It exists because the forward gate was one-directional. `cli-capabilities.test.ts`
- * asserted every capability's route exists and never the converse, so 139 routes carried no
- * verb and nothing failed. The user-visible consequence is that `ocx capabilities --route
- * /api/keys` -- an agent's discovery entry point -- returns an empty list and exits 4 while
- * `ocx access key` works.
- *
- * Most of these are NOT internal plumbing, which is the important correction: 122 of the 139
- * paths are already referenced from CLI source, and of the remainder only about two are
- * plausibly pure plumbing (`/api/update/badge`, `/api/system/windows-replace-retries`). So
- * the debt is overwhelmingly "a working command exists but declares no capability", not
- * "these routes should never have verbs". Declaring them is wp11's job.
- *
- * Shrinking this list is the point. Adding to it requires the same justification a
- * `route.exempt` needs, and the test prints the exact key to add or remove.
- */
-const UNDECLARED_ROUTES_2026_08_28: readonly string[] = [
-  "GET /api/codex-auth/quota",
-  "GET /api/system/windows-replace-retries",
-  "GET /api/update/badge",
-  "PATCH /api/codex-auth/pool-strategy",
-  "PATCH /api/oauth/accounts/pool",
-  "POST /api/codex-auth/accounts",
-  "POST /api/model-discovery/acknowledge",
-  "POST /api/system/restart",
-  "POST /api/windows-tray",
-  "PUT /api/codex-auth/failover",
-  "PUT /api/disabled-models",
-];
-
 describe("capability/route parity is bidirectional", () => {
-  test("every management route is capability-covered, exempt, or in the dated ratchet", async () => {
-    // The reverse direction. Without it, 139 routes carried no verb and no exemption and the
-    // suite stayed green -- which is how `capabilities --route /api/keys` came to return an
-    // empty list while `ocx access key` worked.
+  test("every management route is capability-covered or exempt", async () => {
+    // Without the reverse direction, `capabilities --route /api/keys` returned an empty list
+    // while `ocx access key` worked. There is no allowlist: declare the route on the command
+    // that sends it, or give it an exemption a reviewer can check.
     const { MANAGEMENT_ROUTES } = await import("../../src/server/management/route-registry");
     const covered = capabilityRouteKeys();
-    const ratchet = new Set(UNDECLARED_ROUTES_2026_08_28);
     const unexplained = MANAGEMENT_ROUTES
-      .filter(r => {
-        const k = `${r.method} ${r.path}`;
-        return !covered.has(k) && !r.exempt && !ratchet.has(k);
-      })
-      .map(r => `${r.method} ${r.path}`);
+      .map(route => ({ key: `${route.method} ${route.path}`, exempt: route.exempt }))
+      .filter(route => !covered.has(route.key) && !route.exempt)
+      .map(route => route.key);
     expect(unexplained).toEqual([]);
   });
 
-  test("the ratchet only shrinks: every listed route is still unexplained", async () => {
-    // A stale entry is as bad as a missing one. Once a route gains a capability or an
-    // exemption it must leave this list, or the count stops being evidence of progress.
-    const { MANAGEMENT_ROUTES } = await import("../../src/server/management/route-registry");
-    const covered = capabilityRouteKeys();
-    const byKey = new Map(MANAGEMENT_ROUTES.map(r => [`${r.method} ${r.path}`, r] as const));
-    const stale = UNDECLARED_ROUTES_2026_08_28.filter(k => {
-      const route = byKey.get(k);
-      if (!route) return true;
-      return covered.has(k) || Boolean(route.exempt);
-    });
-    expect(stale).toEqual([]);
+  test("ocx restart declares the restart route and ocx account agy claims none", () => {
+    expect(capabilitiesForRoute("/api/system/restart").map(capabilityInvocation)).toEqual(["ocx restart"]);
+    const agy = CAPABILITIES.find(cap => cap.command.join(" ") === "account agy");
+    expect(agy?.routes).toEqual([]);
+    expect(agy?.usage).toContain("remove <name>");
   });
 
   test("desktop snapshot has an explicit internal exemption, not an operator CLI verb", async () => {

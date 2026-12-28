@@ -143,6 +143,15 @@ describe("enabling CLI first-party", () => {
       .toMatchObject({ ok: false, reason: "intercept_disabled" });
   });
 
+  test("an unavailable default intercept port blocks enable previews but permits removal", () => {
+    const high = cfg({ port: 65535 });
+    for (const [live, persisted] of [[high, cfg()], [cfg(), high]] as const) {
+      expect(previewClaudeFirstPartySettings({ live, persisted, enabled: true, options: options() }))
+        .toMatchObject({ ok: false, reason: "intercept_disabled" });
+    }
+    expect(previewClaudeFirstPartySettings({ live: high, persisted: high, enabled: false, options: options() }).ok).toBe(true);
+  });
+
   test("the preview never creates the proxy token or the local CA", () => {
     previewClaudeFirstPartySettings({ live: cfg(), persisted: cfg(), enabled: true, options: options() });
     expect(existsSync(claudeInterceptProxyTokenPath(root))).toBe(false);

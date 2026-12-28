@@ -37,6 +37,12 @@ export interface CodexAccountCredentialRecord {
   refreshGrantFingerprint?: string;
   /** Private non-secret publication identity, stable across same-account token refresh. */
   quotaHistoryIdentity?: string;
+  /**
+   * Generation that introduced the stored access token. Present only after a refresh that returned
+   * the same access token and rotated just the grant; otherwise the token is as new as `generation`.
+   * An optional key, so an older version carries it through or drops it without losing the account.
+   */
+  accessTokenGeneration?: number;
   deletedAt?: number;
   replacedAt?: number;
   lastCodexValidatedAt?: number;

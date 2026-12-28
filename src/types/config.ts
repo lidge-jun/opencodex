@@ -10,6 +10,7 @@ import type { OcxLinkHomeConfig, OcxLinkTransportConfig } from "./link";
 import type { OcxRoutingProfileConfig } from "./routing-profile";
 import type { OcxComboSpeedTier } from "./combo-speed-tier";
 import type { OcxWebSearchSidecarConfig } from "./web-search-sidecar";
+import type { OcxApiKeyPolicy } from "./api-key-policy";
 import type { OcxAgyDelegationConfig } from "../agy-delegation/types";
 export type { AnthropicAccountPoolConfig, AnthropicModelRoute, OcxAccountPoolRotationStrategy, OcxAccountPoolQuotaWindow } from "./anthropic-account-pool";
 export type { OcxFallbackConfig, OcxFallbackDeviceConfig, OcxFallbackKind, OcxFallbackSwitches } from "./fallback";
@@ -29,6 +30,7 @@ import type {
   OcxClaudeDesktopFamily,
   OcxClaudeDesktopModelVisibility,
   OcxClaudeDesktopProfile,
+  OcxClientModelVisibility,
 } from "./claude-code-config";
 export type {
   OcxClaudeCodeConfig,
@@ -36,6 +38,7 @@ export type {
   OcxClaudeDesktopFamily,
   OcxClaudeDesktopModelVisibility,
   OcxClaudeDesktopProfile,
+  OcxClientModelVisibility,
 } from "./claude-code-config";
 
 /** Public inference API exposure. Responses and Chat Completions are always served. */
@@ -138,7 +141,7 @@ export interface OcxCustomModel {
  * the server except in the one-time POST /api/keys response; every other surface
  * sees only the masked prefix.
  */
-export interface OcxApiKeyEntry {
+export interface OcxApiKeyEntry extends OcxApiKeyPolicy {
   id: string;
   name: string;
   key: string;
@@ -545,10 +548,11 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
     legacyProfileId?: number | null;
   };
   /**
-   * Up to 5 Codex-facing catalog ids to feature first. Values may be bare catalog ids,
+   * Up to 16 (MAX_SUBAGENT_MODELS) Codex-facing catalog ids to feature first. Values may be bare catalog ids,
    * exact account-qualified "<selector>/<native-openai-model>" ids, or routed
    * "<provider>/<model>" ids. With account selectors, one bare native choice can expand
-   * into a selector-qualified group; Codex still advertises only the first 5 visible rows.
+   * into a selector-qualified group; Codex advertises only the first 16
+   * visible rows (the first 5 before Codex 0.171).
    */
   subagentModels?: string[];
   /** One-time featured-roster upgrade marker; later user ordering is preserved. */
@@ -561,7 +565,7 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * picker: listed ids appear first in array order, followed by unlisted rows in their
    * natural priority order. Exact catalog ids take precedence over equivalent raw/encoded
    * routed ids; empty entries are ignored. The separate natural priority used by
-   * OpenCodex guidance is preserved. Native Codex's advertised five follow display
+   * OpenCodex guidance is preserved. Native Codex's advertised rows follow display
    * priority and may change; exact-name override eligibility is not restricted by that list.
    * Unset or empty leaves catalog priorities unchanged.
    */
@@ -586,8 +590,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    */
   subagentModelFallbackByModel?: Record<string, string[]>;
   /**
-   * Capability tier of named models for Codex role auto-assign, overriding its price-rank
-   * classification. Models no list names and no price covers are never proposed.
+   * Capability tier of named models for Codex role auto-assign and delegation Suggest, overriding
+   * score, family and price. A model none of the four can place is never proposed.
    */
   codexRoleTiers?: { fast?: string[]; standard?: string[]; frontier?: string[] };
   /**
@@ -675,6 +679,13 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    */
   multiAgentGuidanceEnabled?: boolean;
   /**
+   * "Any model": send the parent agent the id of every visible catalog model with the rules for
+   * matching a name the user gives, on v1 and v2. Independent of multiAgentGuidanceEnabled.
+   * Which model runs when nobody names one stays with injectionModel and
+   * syncCodexSubagentDefaults, or the parent's model. Unset = off.
+   */
+  subagentAnyModel?: boolean;
+  /**
    * Global hard ceiling for the reasoning effort of EVERY proxied turn (main agent AND
    * sub-agents). Ladder value "low".."max"; incoming efforts ranking above it are rewritten
    * in both request shapes before any adapter or clamp. Unset = no cap. codex-rs converts
@@ -708,6 +719,9 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * left out, the remedy codex-rs applies to local compaction. Runs before `compactionRecovery`.
    */
   compactionOverflowShrink?: boolean;
+  /** Opt-in outbound old-user-history budget and rapid-compaction circuit breaker for routed Responses.
+   * OpenAI-operated destinations, checkpoints, current tasks and canonical session history are unchanged. */
+  compactionProtection?: { sourceModels: string[]; historyMaxTokens: number; maxRapidCompactions?: number };
   /** Explicit opt-in (enabled === true), default off, for routed v1/v2 readable reasoning retention.
    * Defaults: 20% of the compacting model's context window and 100,000 tokens (the smaller limit).
    * Unknown windows use maxTokens alone; overflow is archived locally with a path notice.
@@ -977,6 +991,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * smaller than a row cannot be met without emptying the file.
    */
   usageLedgerMaxBytes?: number;
+  /** Opt-in: compress the older part of the usage history in the background. Default off. */
+  usageLedgerCompression?: boolean;
   /** Generated API keys for external access to the proxy's /v1/responses endpoint. */
   apiKeys?: OcxApiKeyEntry[];
   /** Auto-start/sync the proxy from the Codex shim before launching Codex. Default true. */
@@ -1125,6 +1141,13 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    */
   codexAccountPickerEnabled?: boolean;
   /**
+   * Per-client routed model visibility for the Codex catalog and picker
+   * (`src/config/client-model-visibility.ts`). Unset lists every globally visible routed
+   * model. Narrowing this hides routes from Codex without hiding them from Claude Code or
+   * other clients; global `disabledModels` and `providers.<name>.selectedModels` apply first.
+   */
+  codexModelVisibility?: OcxClientModelVisibility;
+  /**
    * Opt-in auto-redemption of a main-account Codex reset credit shortly before it expires
    * (#822). Default off. `leadTimeMinutes` (1–60, default 10) is how long before
    * `expires_at` the redeem is attempted; the credit list is re-read upstream right before
@@ -1255,6 +1278,15 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   /** Optional lossy shortening of historical native Codex images/tool text. */
   upstreamHistorySlim?: "off" | "codex";
   /**
+   * Process-wide persistence policy for the Responses continuation cache (#10241).
+   *
+   * Omitted or `"disk"` (default) persists snapshots and spill files under `$OPENCODEX_HOME`.
+   * `"memory-only"` keeps continuation state strictly in bounded RAM, skips reading or writing
+   * snapshots, spill files, and temporary copies (including on pressure, eviction, sweeps, and
+   * shutdown), and leaves pre-existing files on disk untouched. Takes effect on restart.
+   */
+  responseStatePersistence?: "disk" | "memory-only";
+  /**
    * Opt-in ceiling, in bytes, on a decompressed INBOUND data-plane request body (#3573).
    *
    * Omitted or 0 = the built-in 256 MiB default. The lever exists because a session on the
@@ -1269,8 +1301,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    */
   maxInboundBodyBytes?: number;
   /**
-   * Aggregate admission budget, in bytes, for concurrent raised-limit inbound HTTP bodies.
-   * Omitted or 0 = the built-in 512 MiB budget. `resolveConcurrentInboundBodyLimitBytes()`
+   * Aggregate admission budget, in bytes, for concurrent encoded or raised-limit inbound HTTP bodies.
+   * Omitted or 0 = the built-in 1 GiB budget. `resolveConcurrentInboundBodyLimitBytes()`
    * clamps to [512 MiB, 2 GiB]; there is no disabled or unbounded mode. Changes take effect
    * on proxy restart. This accounts for admitted bodies, not total process memory.
    */
@@ -1485,6 +1517,10 @@ export interface OcxComboConfig {
   decisionTimeoutMs?: number;
   /** JEV-only advisory loaded quota evidence; off/unset leaves request bytes unchanged. */
   decisionQuotaSignals?: boolean | null;
+  /** JEV-only: offer paid API targets only after matching subscription exhaustion is confirmed. */
+  jevSubscriptionFallback?: boolean | null;
+  /** JEV-only: pick the fastest permitted speed forecast to last until every applicable reset. */
+  jevQuotaPacing?: boolean | null;
   /** Partial 0..100 tier overrides; defaults limited 70/nearlyExhausted 90. null clears. */
   decisionQuotaTiers?: import("../combos/jev-quota-config").JevQuotaTiers | null;
   /**

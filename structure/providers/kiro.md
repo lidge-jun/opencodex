@@ -92,7 +92,11 @@ estimate window, including the static limit when any live account lacks evidence
 that have served acquire list evidence; inactive siblings may remain unknown until refusal
 rotation reaches them. The public catalog advertises only observed IDs made of plain
 characters (no `/` the router would have to decode), at most 64 across the roster; every
-observed ID still informs routing preference.
+observed ID still informs routing preference. When `liveModels: true` is configured on Kiro,
+`refreshKiroRoster` in `src/providers/kiro-model-catalog.ts` refreshes active accounts through
+`ListAvailableModels` (30-minute cadence, rejecting paginated `nextToken` replies, and persisting
+validated public model fields to `kiro-models-<identity>.json` for 24-hour cold-start fallback)
+while keeping shipped model IDs intact.
 
 `src/adapters/kiro-refusal.ts` recognizes exact `MONTHLY_REQUEST_COUNT` and
 `OVERAGE_REQUEST_LIMIT_EXCEEDED` reasons on HTTP 400/429 as account quota exhaustion, and a

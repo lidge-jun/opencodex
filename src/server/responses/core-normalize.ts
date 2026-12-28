@@ -1,4 +1,4 @@
-import { effectiveAzureOutputBudget } from "../../adapters/azure";
+import { effectiveOutputBudget } from "../../adapters/output-budget";
 import { normalizeThinkingOptions } from "../../clients/reasoning-controls";
 import { nativeEffortClamp, shouldApplyNativeEffortClamp } from "../../codex/catalog";
 import { sanitizeLogMetadataString } from "../../lib/redact";
@@ -178,6 +178,7 @@ export async function applyFinalRouteRequestNormalization(args: {
   claudeGoAffinity?: HandleResponsesOptions["claudeGoAffinity"];
   droidDefaultEffort?: HandleResponsesOptions["droidDefaultEffort"];
   comboSpeedTiers?: HandleResponsesOptions["comboSpeedTiers"];
+  jevQuotaPacing?: HandleResponsesOptions["jevQuotaPacing"];
 }): Promise<void> {
   const { parsed, route, config, req, logCtx, inboundWire, inboundTransport } = args;
   parsed._chatCompletionsInput = inboundWire === "chat";
@@ -245,9 +246,9 @@ export async function applyFinalRouteRequestNormalization(args: {
   // the final destination will send, and recompute from the caller on every fallback.
   const rawBudget = parsed._rawBody && typeof parsed._rawBody === "object"
     ? (parsed._rawBody as { max_output_tokens?: unknown }).max_output_tokens : undefined;
-  const outputBudget = effectiveAzureOutputBudget(route.provider,
+  const outputBudget = effectiveOutputBudget(route.provider,
     route.provider.adapter === "azure" || route.provider.adapter === "azure-openai"
-      ? rawBudget : parsed.options.maxOutputTokens);
+      ? rawBudget : parsed.options.maxOutputTokens, inboundWire === "anthropic" || inboundWire === "chat");
   if (typeof outputBudget === "number" && outputBudget > 0) {
     logCtx.spendOutputCeilingTokens = Math.trunc(outputBudget);
   }
@@ -296,8 +297,9 @@ export async function applyFinalRouteRequestNormalization(args: {
   const modelServiceTierSupport = serviceTierSupportFromPolicy(fastPolicy);
   const callerTier = parsed.options.serviceTier;
   const allowed = args.comboSpeedTiers ?? routeComboSpeedTiers(config, route.combo, route.credentialDomainRewrite);
+  const comboPacing = args.jevQuotaPacing === true;
   const globalAuto = config.autoSpeed?.enabled === true && callerTier?.trim().toLowerCase() === "auto";
-  const nativeUltraFast = (allowed !== undefined || globalAuto) && route.providerName === OPENAI_CODEX_PROVIDER_ID
+  const nativeUltraFast = (allowed !== undefined || globalAuto || comboPacing) && route.providerName === OPENAI_CODEX_PROVIDER_ID
     && isCanonicalOpenAiForwardProvider(route.provider)
     ? ultraFastTierEnabled(config) && NATIVE_ULTRAFAST_MODELS.has(route.modelId)
       && tierValueAfterDecision(decideTier(fastPolicy, undefined, "ultrafast"), "ultrafast") === "ultrafast"
@@ -317,7 +319,7 @@ export async function applyFinalRouteRequestNormalization(args: {
   if (blocked && parsed._rawBody && typeof parsed._rawBody === "object") {
     delete (parsed._rawBody as Record<string, unknown>).service_tier;
   }
-  if (globalAuto) {
+  if (globalAuto || comboPacing) {
     const inherit = !route.credentialDomainRewrite && modelServiceTierSupport === true;
     planJevQuotaPacing(parsed, {
       route, config, policy: fastPolicy, nativeUltraFast,
@@ -365,6 +367,17 @@ export async function applyFinalRouteRequestNormalization(args: {
       }
     } else if (isInjectionDebugEnabled() && collabSurface(parsed) !== null) {
       injectionDebugLog(`[opencodex] ${route.modelId}: collab surface=${collabSurface(parsed)}, guidance silent (effort=${parsed.options.reasoning ?? "unset"}, injectionModel=${config.injectionModel ?? "unset"})`);
+    }
+  }
+
+  if (config.subagentAnyModel === true) {
+    const { anyModelGuidance } = await import("./any-model-guidance");
+    const guidance = await anyModelGuidance(parsed, logCtx.requestedModel ?? parsed.modelId);
+    if (guidance) {
+      injectDeveloperMessage(parsed, guidance);
+      if (isInjectionDebugEnabled()) {
+        injectionDebugLog(`[opencodex] ${route.modelId}: any-model guidance injected (surface=${collabSurface(parsed)}, ${guidance.length} chars)`);
+      }
     }
   }
 

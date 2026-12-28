@@ -98,6 +98,16 @@ describe("file-size ratchet: Rust", () => {
   });
 });
 
+describe("file-size ratchet: native/goat2", () => {
+  test("unchanged upstream crates have no limit and the ocx crates keep theirs", () => {
+    expect(isScannedPath("native/goat2/crates/goat2-engine-codex/src/engine.rs")).toBe(false);
+    for (const path of ["native/ocx-acp/src/lib.rs", "native/ocx-child/src/cli.rs", "native/goat2-other/src/lib.rs"]) {
+      expect(isScannedPath(path), path).toBe(true);
+      expect(evaluate([{ path, lines: 1000 }], emptyBaseline()).filter(isOffender)).toHaveLength(1);
+    }
+  });
+});
+
 describe("file-size ratchet: caps", () => {
   test("GREW: baseline 캡보다 길어지면 실패", () => {
     // Grandfathered files may stay oversized, but they may not grow. Equality is

@@ -17,7 +17,7 @@ sticky session affinity 與依用量的新工作階段選擇。它**不**控制 
 會在合格帳號之間選擇：`quota`（預設）保留現用帳號，直到 `anthropicAccountPool.quotaWindow` 所設定視窗的用量
 （`five-hour` 為預設，亦可選 `weekly` 或 `max-utilization`）達到 `autoSwitchThreshold`
 （預設 80），然後轉到用量最低的帳號，並優先選擇低於自身閾值的帳號；
-`round-robin` 平均分散（`stickyLimit`，預設 `1`）；`fill-first` 一直使用作用中帳號直到冷卻、重新認證
+`round-robin` 會將未綁定的新工作階段平均分配至在 `quotaWindow` 中仍低於各自有效 `autoSwitchThreshold` 的候選帳號（未知用量與有效門檻 `0` 也視為有餘量；候選篩選依序優先保留同時通過 `weekly` 5 小時視窗與模型耗盡檢查的帳號，若模型過濾不留任何候選則退回視窗可用帳號，僅在視窗過濾也不留候選時才放寬至全部合格帳號，再對該集合套用門檻餘量偏好；`stickyLimit`，預設 `1`）；`fill-first` 一直使用作用中帳號直到冷卻、重新認證
 或達到閾值，然後前進。它**預設關閉**，仍屬實驗性功能。
 
 儀表板會列出帳號池的適用條件：你本人擁有或獲授權使用的訂閱、官方 Claude Code 用戶端，以及有人看顧的工作階段。
@@ -34,7 +34,7 @@ Anthropic 未認可自動帳號池；同一組織的帳號可能共用配額（�
 - Token 更新失敗保留既有 `needsReauth` 規則。明確的訂閱或帳號計費 403 可在輸出前切換帳號，冷卻遵循 `Retry-After` 或預設十分鐘；一般權限拒絕不切換。詳見[帳號復原](/guides/claude-code/)。
 - 如果每個合格帳號都在冷卻，proxy 會回傳 **429**（不是 401），並在已知時附上 `Retry-After`。
 - 復原（包括 429 容錯移轉）會使用 `quotaWindow` 為合格的替代帳號排序，且不改變現有的冷卻或
-  容錯移轉上限；`round-robin` 會忽略 `quotaWindow`。
+  容錯移轉上限；`round-robin` 在 429 容錯移轉替代帳號維持一般環狀順序，而在配置未綁定新工作階段時會依 `quotaWindow` 評估各候選帳號的有效 `autoSwitchThreshold` 餘量。
 
 請見 [Configuration](/zh-tw/reference/configuration/providers/#anthropicaccountpool實驗性)。
 
@@ -675,9 +675,7 @@ OAuth 活動帳號未標記 `needsReauth`。顯式選擇 Anthropic 卻沒有可�
 匯出，請取消設定。`ocx claude` 會注入 `ANTHROPIC_BASE_URL`、發現相關變數、自動上下文和已設定的模型槽位，但絕不會注入 `ANTHROPIC_API_KEY`。
 
 **模型未顯示在 /model 選擇器中**——確認已設定
-`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`（使用 `ocx claude` 時會自動設定）。執行
-`ocx claude` 以重新整理 `~/.claude/cache/gateway-models.json` 中的閘道器模型快取。檢查
-`claudeCode.enabled` 不為 `false`。
+`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`（使用 `ocx claude` 時會自動設定）。若要使用閘道器，先在 API 頁面開啟 Messages（`apiSurfaces.messages.enabled`），並確認 Claude 路由已啟用（`claudeCode.enabled` 不為 `false`）。對於模型清單，Messages 的明確設定優先。未設定時沿用舊規則：除非 `claudeCode.enabled` 為 `false`，否則啟用清單。`claudeCode.enabled` 獨立控制路由。然後執行 `ocx claude`，重新整理 `~/.claude/cache/gateway-models.json` 中的閘道器模型快取。
 
 **埠更改後環境變數過時**——如果代理埠發生變化，舊 shell 中的
 `ANTHROPIC_BASE_URL` 可能已經過時。請開啟一個新終端，或重新執行 `ocx claude`。

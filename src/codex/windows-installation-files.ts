@@ -167,6 +167,9 @@ export async function inspectWindowsInstallationFiles(
   return retryWindowsSharingViolations(() => inspectOnce(ffi, requests, parsed as NonNullable<(typeof parsed)[number]>[], finalize));
 }
 
+// OBJECT_ATTRIBUTES holds raw addresses of the name and its UNICODE_STRING, which keep no buffer alive.
+// So every buffer of an open stays in here until the call is over.
+const activeOpenBuffers = new Set<Buffer>();
 async function inspectOnce(
   ffi: typeof import("bun:ffi"),
   requests: readonly WindowsInstallationFileRequest[],
@@ -234,22 +237,27 @@ async function inspectOnce(
     const relativeOpen = (parent: bigint, component: string, directory: boolean): bigint => {
       const name = wide(component);
       const unicode = Buffer.alloc(16);
+      const attributes = Buffer.alloc(48);
+      const output = Buffer.alloc(8);
+      const status = Buffer.alloc(16);
+      const borrowed = [name, unicode, attributes, output, status];
       unicode.writeUInt16LE(name.length - 2, 0);
       unicode.writeUInt16LE(name.length, 2);
       unicode.writeBigUInt64LE(BigInt(ffi.ptr(name)), 8);
-      const attributes = Buffer.alloc(48);
       attributes.writeUInt32LE(48, 0);
       attributes.writeBigUInt64LE(parent, 8);
       attributes.writeBigUInt64LE(BigInt(ffi.ptr(unicode)), 16);
       attributes.writeUInt32LE(0x40, 24); // OBJ_CASE_INSENSITIVE; one component only.
-      const output = Buffer.alloc(8);
-      const status = Buffer.alloc(16);
-      // FILE_OPEN; FILE_SYNCHRONOUS_IO_NONALERT; FILE_OPEN_REPARSE_POINT.
-      // Share READ only: while held, writes/reparse edits and delete/rename opens are refused.
-      const result = nt!.symbols.NtCreateFile!(ffi.ptr(output), 0x100081, ffi.ptr(attributes),
-        ffi.ptr(status), null, 0, 1, 1, 0x200020 | (directory ? 1 : 0), null, 0);
-      if (result < 0) throw new InspectionRefusal(ntCreateFileRefusal(result));
-      const handle = keep(output.readBigUInt64LE(0));
+      let handle: bigint;
+      for (const buffer of borrowed) activeOpenBuffers.add(buffer);
+      try {
+        // FILE_OPEN; FILE_SYNCHRONOUS_IO_NONALERT; FILE_OPEN_REPARSE_POINT.
+        // Share READ only: while held, writes/reparse edits and delete/rename opens are refused.
+        const result = nt!.symbols.NtCreateFile!(ffi.ptr(output), 0x100081, ffi.ptr(attributes),
+          ffi.ptr(status), null, 0, 1, 1, 0x200020 | (directory ? 1 : 0), null, 0);
+        if (result < 0) throw new InspectionRefusal(ntCreateFileRefusal(result));
+        handle = keep(output.readBigUInt64LE(0));
+      } finally { for (const buffer of borrowed) activeOpenBuffers.delete(buffer); }
       inspect(handle, directory);
       return handle;
     };

@@ -1,4 +1,5 @@
 import { MODEL_DISCOVERY_MAX_MODELS } from "../../providers/model-discovery-limits";
+import { sanitizeModelPriceReferencesForDisplay } from "../../config/schema/leaf-validators";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { shouldInjectApiAuthHeader } from "../../codex/loopback-target";
@@ -373,7 +374,8 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
 
   const providerAliasMatch = url.pathname.match(/^\/api\/providers\/([^/]+)\/alias$/);
   if (providerAliasMatch && req.method === "PUT") {
-    const name = decodeURIComponent(providerAliasMatch[1]!);
+    let name: string;
+    try { name = decodeURIComponent(providerAliasMatch[1]!); } catch { return jsonResponse({ error: "invalid provider encoding" }, 400); }
     // `keys` is not a provider name: `/api/providers/keys/alias` is the API-KEY POOL's rename
     // endpoint (oauth-account-routes.ts), and model routes are dispatched BEFORE it. Without
     // this guard the alias route matched `name = "keys"`, found no such provider, and returned
@@ -403,7 +405,8 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
   // validates, saves and previews it. The preview is the same plan routing uses, bounded.
   const aliasTemplateMatch = url.pathname.match(/^\/api\/providers\/([^/]+)\/alias-template$/);
   if (aliasTemplateMatch && req.method === "PUT") {
-    const name = decodeURIComponent(aliasTemplateMatch[1]!);
+    let name: string;
+    try { name = decodeURIComponent(aliasTemplateMatch[1]!); } catch { return jsonResponse({ error: "invalid provider encoding" }, 400); }
     if (name === "keys") return null;
     // Own keys only: `__proto__` or `constructor` would otherwise resolve to Object.prototype.
     if (!hasOwnProvider(config.providers, name)) return jsonResponse({ error: `provider '${name}' not found` }, 404, req, config);
@@ -432,7 +435,8 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
 
   const modelAliasMatch = url.pathname.match(/^\/api\/providers\/([^/]+)\/model-aliases$/);
   if (modelAliasMatch && req.method === "PUT") {
-    const name = decodeURIComponent(modelAliasMatch[1]!);
+    let name: string;
+    try { name = decodeURIComponent(modelAliasMatch[1]!); } catch { return jsonResponse({ error: "invalid provider encoding" }, 400); }
     if (name === "keys") return null;
     // Own keys only: `__proto__` or `constructor` would otherwise resolve to Object.prototype.
     if (!hasOwnProvider(config.providers, name)) return jsonResponse({ error: `provider '${name}' not found` }, 404, req, config);
@@ -507,9 +511,11 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
     }
     if (req.method === "GET") {
       const provider = config.providers[name]!;
+      const modelPriceReferences = sanitizeModelPriceReferencesForDisplay(provider.modelPriceReferences);
       return jsonResponse({
         provider: name,
         modelCosts: sanitizeModelCostsForDisplay(provider.modelCosts) ?? {},
+        ...(modelPriceReferences ? { modelPriceReferences } : {}),
         ...(provider.priceMultiplier !== undefined ? { priceMultiplier: provider.priceMultiplier } : {}),
       }, 200, req, config);
     }

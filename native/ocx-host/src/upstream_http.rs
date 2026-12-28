@@ -131,9 +131,7 @@ pub fn build_responses_url(base_url: &str) -> Result<ParsedHttpUrl, UpstreamErro
 }
 
 fn parse_authority(authority: &str) -> Result<(String, u16), UpstreamError> {
-    if authority.contains('@')
-        || authority.bytes().any(|b| b <= 0x20 || b == 0x7f)
-    {
+    if authority.contains('@') || authority.bytes().any(|b| b <= 0x20 || b == 0x7f) {
         return Err(UpstreamError::InvalidUrl(format!(
             "invalid authority '{authority}'"
         )));
@@ -234,10 +232,7 @@ impl UpstreamResponse {
             .and_then(|v| v.to_str().ok())
     }
 
-    pub async fn collect_bytes(
-        self,
-        cancel: &CancellationToken,
-    ) -> Result<Bytes, UpstreamError> {
+    pub async fn collect_bytes(self, cancel: &CancellationToken) -> Result<Bytes, UpstreamError> {
         let limited = Limited::new(self.body, MAX_UPSTREAM_BODY_BYTES);
         let collected = tokio::select! {
             biased;
@@ -294,17 +289,13 @@ async fn resolve_pinned_addrs(
         )));
     }
     // CR#23 (CWE-319): Never transmit bearer credentials over cleartext HTTP to non-loopback IPs.
-    if has_credential
-        && let Some(remote) = addrs.iter().find(|a| !a.ip().is_loopback())
-    {
+    if has_credential && let Some(remote) = addrs.iter().find(|a| !a.ip().is_loopback()) {
         return Err(UpstreamError::InvalidUrl(format!(
             "refusing to send bearer credential over non-loopback cleartext HTTP to '{}'",
             remote.ip()
         )));
     }
-    if !allow_private
-        && let Some(bad) = addrs.iter().find(|a| is_restricted_ip(a.ip()))
-    {
+    if !allow_private && let Some(bad) = addrs.iter().find(|a| is_restricted_ip(a.ip())) {
         return Err(UpstreamError::InvalidUrl(format!(
             "resolved upstream address '{}' is in a restricted/private network",
             bad.ip()
@@ -330,9 +321,9 @@ async fn connect_pinned(
             Err(_) => last_err = Some("upstream TCP connect timed out".to_owned()),
         }
     }
-    Err(UpstreamError::Connect(
-        last_err.unwrap_or_else(|| "failed to connect to upstream".to_owned()),
-    ))
+    Err(UpstreamError::Connect(last_err.unwrap_or_else(|| {
+        "failed to connect to upstream".to_owned()
+    })))
 }
 
 pub async fn post_responses(
@@ -375,9 +366,14 @@ pub async fn post_responses(
         }
     };
 
-    let conn_handle = tokio::spawn(async move {
+    let driver = async move {
         let _ = conn.await;
-    });
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "AbortOnDrop owns the upstream driver"
+    )]
+    let conn_handle = tokio::spawn(driver);
     let conn_guard = AbortOnDrop::new(conn_handle);
 
     let mut builder = Request::builder()

@@ -1,6 +1,7 @@
+import { CURSOR_ACP_MIGRATION_METADATA } from "../../adapters/grok-acp/metadata";
 import type { ProviderRegistryEntry } from "./types";
 
-/** Seeded catalog metadata for the official Cursor CLI ACP provider (`cursor-agent --disable-auto-update acp`). */
+/** Seeded catalog metadata for the legacy Cursor CLI ACP provider (`cursor-agent --disable-auto-update acp`). */
 export const CURSOR_ACP_DEFAULT_MODEL = "auto";
 
 export const CURSOR_ACP_SEED_MODELS = [
@@ -40,5 +41,6 @@ export const CURSOR_ACP_REGISTRY_ENTRY: ProviderRegistryEntry = {
   preserveCustomDestination: true,
   modelContextWindows: { ...CURSOR_ACP_MODEL_CONTEXT_WINDOWS },
   inputModalities: ["text", "image"],
-  note: "Drives the official Cursor CLI (`cursor-agent --disable-auto-update acp`) over the Agent Client Protocol with persistent live-session reuse and prefix-guarded `session/resume` for prompt-cache stability. Uses your local `cursor-agent login` sign-in or an optional `CURSOR_API_KEY`; refuses the unified Grok Build binary if it shadows `cursor-agent`. Client tools are relayed through a capture-only MCP bridge with 37-character `call_<32hex>` IDs. The existing Connect/protobuf `cursor` provider remains untouched.",
+  deprecated: `${CURSOR_ACP_MIGRATION_METADATA.notes} Credentials are not shared across providers; sign in directly to ${CURSOR_ACP_MIGRATION_METADATA.targetForUnifiedGrokBinary} or ${CURSOR_ACP_MIGRATION_METADATA.targetForCursorOAuth}.`,
+  note: `Deprecated: retained for existing saved configs only. Migrate unified Grok Build ACP rows to \`${CURSOR_ACP_MIGRATION_METADATA.targetForUnifiedGrokBinary}\` (Grok Build ACP) or Cursor OAuth rows to \`${CURSOR_ACP_MIGRATION_METADATA.targetForCursorOAuth}\` (Cursor OAuth); credentials are never reused across providers.`,
 };

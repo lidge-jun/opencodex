@@ -83,6 +83,19 @@ describe("JEV model prompt and choice parser", () => {
 });
 
 describe("JEV pure model backend", () => {
+  test("uses the supplied plaintext reader for a Codex follow-up assignment", async () => {
+    const input = [{ type: "agent_message", content: [
+      { type: "input_text", text: "Message Type: FOLLOWUP_TASK\nTask name: /root/worker\nSender: /root\nPayload:\n" },
+      { type: "encrypted_content", encrypted_content: "Verify the fix." },
+    ] }];
+    const requests: JevModelInvokeRequest[] = [];
+    await resolveJevModelDecision({
+      ...base, body: { input }, readAgentText: text => text,
+      invokeModel: async request => { requests.push(request); return successfulInvoke(request); },
+    });
+    expect(JSON.parse(requests[0]!.input).state.task).toBe("Verify the fix.");
+  });
+
   test("invokes the selected model with fixed instructions, allowlisted prompt, and deadline signal", async () => {
     const requests: JevModelInvokeRequest[] = [];
     const decision = await resolveJevModelDecision({ ...base, invokeModel: async request => {

@@ -1,0 +1,32 @@
+{
+  "v": 1,
+  "id": "pool.circuit.peek_open_before_deadline",
+  "kernel": "circuit.peek",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/lib/ocx-wasm-bridge.ts#peekCircuitAvailability",
+      "src/lib/ocx-core-brain.ts#deriveAccountCircuitStateWithBrain"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "snapshot": {
+      "state": "open",
+      "generation": 2,
+      "consecutiveFailures": 5,
+      "openedAtMs": 1798329599000,
+      "openUntilMs": 1798329629000
+    }
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "available": false,
+      "effectiveState": "open",
+      "retryAtMs": 1798329629000
+    }
+  }
+}

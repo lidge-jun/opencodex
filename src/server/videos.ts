@@ -11,6 +11,7 @@
  * routes before any credential is used. Usage is recorded through the request log the dispatcher
  * writes for each call.
  */
+import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { formatErrorResponse } from "../bridge";
 import { sanitizeUpstreamErrorText } from "../adapters/upstream-http-error";
 import {
@@ -163,6 +164,7 @@ async function handleCreate(req: Request, config: OcxConfig, logCtx: RequestLogC
       ? await readMultipartCreateBody(req, limit, bodySignal)
       : await readBoundedJsonRequestBody(req, limit, undefined, { signal: bodySignal });
   } catch (error) {
+    rethrowRequestContainerCapacity(error);
     if (bodyDeadline.signal.aborted && !req.signal.aborted) {
       return formatErrorResponse(408, "invalid_request_error", `video create body was not received within ${Math.ceil(createBodyTimeoutMs / 1000)}s`);
     }

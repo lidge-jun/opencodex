@@ -8,6 +8,8 @@ import { createAnthropicReplayCapture } from "./anthropic-replay";
 import { withAnthropicProgressUpdates } from "./anthropic-progress";
 import type { AdapterRequest, IncomingMeta, ProviderAdapter } from "./base";
 import { createAdapterTierMetadata, type AdapterTierMetadata } from "../providers/fastwire";
+import { anthropicProviderClass } from "../protocols/opaque-state";
+import { THINKING_BINDING_BETA } from "./anthropic/beta-body-pairs";
 import { mergeAnthropicBetaHeader } from "../providers/anthropic-fast";
 import { applyCommandCodeProviderSessionHeader } from "../providers/command-code-session";
 import { debugDroppedFrame } from "../lib/debug";
@@ -25,6 +27,7 @@ import { enforceAnthropicImageLimits } from "./anthropic-image-guard";
 import { normalizeAnthropicImages } from "./anthropic-image-normalize";
 import { normalizeAnthropicOutputSchema } from "./anthropic-output-schema";
 import { decodeServerSentEvents } from "../lib/sse-decoder";
+import { appendedUtf8Bytes } from "../chat/outbound";
 import {
   isTranslatorBudgetExceededError,
   retainTranslatedEventBatch,
@@ -56,6 +59,7 @@ import {
   rejectsForcedToolChoice,
   rejectsSamplingParameters,
   supportsExplicitThinkingDisable,
+  supportsPreservedThinking,
   usesAdaptiveThinking,
   usesBetweenToolsFloor,
 } from "./anthropic-model-contract";
@@ -139,7 +143,7 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       // Advisor also reaches a gateway that opted in with forwardAdvisorTool (advisor-tool.ts).
       const serverToolPlan = planAnthropicServerTools(provider, parsed._anthropicServerTools, parsed._anthropicServerReplay,
         new Set(parsed.context.tools?.map(tool => tool.name)), usesNativeAnthropicEndpoint(provider));
-      const { system, callerSystem, messages } = messagesToAnthropicFormat(parsed, toolNames,
+      const { system, callerSystem, messages, thinkingAfterSearchReplay } = messagesToAnthropicFormat(parsed, toolNames,
         serverToolPlan.replay, isOAuth && provider.anthropicOAuthUserInstructions === true && !parsed._proxyOwnedSystemPrompt);
       // Before image normalization, so the framing block is present for every downstream pass.
       if (isAgentRouterEndpoint(provider.baseUrl)) applyAgentRouterLanguageFraming(messages);
@@ -420,7 +424,16 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       }
       Object.assign(headers, providerHeaders);
       applyCommandCodeProviderSessionHeader(headers, url, { parsed, incomingHeaders: incoming?.headers });
-      mergeAnthropicBetaHeader(headers, [...(fastSpeed?.betas ?? []), ...(progressUpdates ? ["thinking-display-updates-2026-08-18"] : []), ...serverToolPlan.betas]);
+      const betas = [...(fastSpeed?.betas ?? [])];
+      if (progressUpdates) betas.push("thinking-display-updates-2026-08-18");
+      // Let Anthropic keep every valid block even when the reconstructed search changed
+      // the prefix. Do this on the original send, without retrying a rejected request.
+      if (thinkingAfterSearchReplay && anthropicProviderClass(provider) === "first-party"
+        && supportsPreservedThinking(parsed.modelId) && isAnthropicRecord(body.thinking) && body.thinking.type === "adaptive") {
+        body.thinking.block_binding = { prefix_mismatch_behavior: "drop_block" };
+        betas.push(THINKING_BINDING_BETA);
+      }
+      mergeAnthropicBetaHeader(headers, [...betas, ...serverToolPlan.betas]);
 
       // Prompt caching: native Anthropic supports top-level automatic caching, which
       // follows the moving final block across turns. Keep one breakpoint slot free for it.
@@ -473,11 +486,13 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       }
 
       const replayCapture = createAnthropicReplayCapture(response, budget);
-      const budgetEncoder = new TextEncoder();
       let currentBlockType = "";
       let currentToolCallId = "";
       let currentToolCallName = "";
       let currentToolCallJson = "";
+      let currentToolCallJsonBytes = 0;
+      // Last code unit of the last non-empty fragment. Reading the end of the growing string itself would flatten it on every delta.
+      let currentToolCallJsonTail = "";
       let pendingUsage: PendingAnthropicUsage;
       let pendingStopReason: string | undefined;
       let emittedDone = false;
@@ -574,6 +589,8 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
                   currentToolCallId = usableToolUseId(block.id);
                   currentToolCallName = toolNames.fromWire(typeof block.name === "string" ? block.name : "");
                   currentToolCallJson = "";
+                  currentToolCallJsonBytes = 0;
+                  currentToolCallJsonTail = "";
                   budget.openCall(currentToolCallId);
                   yield { type: "tool_call_start", id: currentToolCallId, name: currentToolCallName };
                 }
@@ -650,13 +667,15 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
                   // response.function_call_arguments.delta frame, so withholding fragments until
                   // block close would leave a started call showing empty arguments. A copy is kept
                   // to validate the assembled payload at content_block_stop.
-                  const previousBytes = budgetEncoder.encode(currentToolCallJson).byteLength;
-                  const nextBytes = previousBytes + budgetEncoder.encode(delta.partial_json).byteLength;
+                  const previousBytes = currentToolCallJsonBytes;
+                  const nextBytes = appendedUtf8Bytes(currentToolCallJsonTail, previousBytes, delta.partial_json);
                   const reservation = budget.reserveTransient(nextBytes, { kind: "tool_args", callId: currentToolCallId });
                   try {
                     currentToolCallJson += delta.partial_json;
                     reservation.commitRetained();
                     budget.releaseRetained(previousBytes, { kind: "tool_args", callId: currentToolCallId });
+                    currentToolCallJsonBytes = nextBytes;
+                    if (delta.partial_json) currentToolCallJsonTail = delta.partial_json.charAt(delta.partial_json.length - 1);
                   } catch (error) {
                     reservation.release();
                     throw error;
@@ -688,6 +707,8 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
                   budget.closeCall(currentToolCallId);
                   currentToolCallId = "";
                   currentToolCallJson = "";
+                  currentToolCallJsonTail = "";
+                  currentToolCallJsonBytes = 0;
                 }
                 currentBlockType = "";
                 break;

@@ -71,15 +71,24 @@ pub struct ChatMessage {
 
 impl ChatMessage {
     pub fn user(text: impl Into<String>) -> Self {
-        Self { role: "user".to_string(), text: text.into() }
+        Self {
+            role: "user".to_string(),
+            text: text.into(),
+        }
     }
 
     pub fn assistant(text: impl Into<String>) -> Self {
-        Self { role: "assistant".to_string(), text: text.into() }
+        Self {
+            role: "assistant".to_string(),
+            text: text.into(),
+        }
     }
 
     pub fn system(text: impl Into<String>) -> Self {
-        Self { role: "system".to_string(), text: text.into() }
+        Self {
+            role: "system".to_string(),
+            text: text.into(),
+        }
     }
 }
 
@@ -203,7 +212,10 @@ pub fn is_false_server_restart_notice(update: &serde_json::Map<String, Value>) -
         return false;
     }
     let title = update.get("title").and_then(Value::as_str).unwrap_or("");
-    let desc = update.get("description").and_then(Value::as_str).unwrap_or("");
+    let desc = update
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let combined = format!("{title}\n{desc}").to_ascii_lowercase();
     combined.contains("have been stopped due to server restart")
         && (combined.contains("all your subagents and background tasks")

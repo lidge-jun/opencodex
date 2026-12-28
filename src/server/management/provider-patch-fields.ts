@@ -13,6 +13,7 @@ import {
   requestPacingConfigError,
   upstreamHttpVersionConfigError,
 } from "../../config";
+import { applyAgyAcpPatchFields } from "./provider-agy-acp-fields";
 import { applyProviderPinFields } from "./provider-pin-fields";
 import { applyProviderCompatPatchFields, providerOverwriteKeepsDestination, sampleProviderOverwrite } from "./provider-overwrite-carry";
 import { providerMatchesRegistryTransport } from "../../providers/registry";
@@ -23,6 +24,7 @@ import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { applyThinkingDisplayPatchFields } from "./provider-thinking-display-patch";
 import { applyOpenRouterRoutingPatchFields } from "./provider-openrouter-routing-patch";
 import { XAI_RESPONSES_OPT_IN_MODELS, XAI_RESPONSES_DEFAULT_VERSION } from "../../providers/xai-responses-opt-in";
+import { githubCopilotHostConfigError, normalizeGithubCopilotHost } from "../../oauth/github-copilot-host";
 import { isPlainRecord } from "./shared";
 
 type ProviderPatchApplication =
@@ -34,6 +36,49 @@ type ProviderPatchApplication =
       enablingOpenAi: boolean;
       headersTouched: boolean;
     };
+
+// A plain policy still replaces the block. The dashboard uses a distinct edit envelope so
+// older servers reject the unknown field instead of accidentally replacing the whole policy.
+// Recompute on each pass, including the replay under the write lock after destination validation.
+function materializeRetryEdit(
+  name: string, current: OcxProviderConfig, next: OcxProviderConfig, body: Record<string, unknown>,
+): { body: Record<string, unknown> } | { error: string } {
+  const value = body.transientRetryOn5xx;
+  if (!isPlainRecord(value) || !Object.hasOwn(value, "edit")) return { body };
+  if (name !== "openai" || !isCanonicalOpenAiForwardProvider(current) || !isCanonicalOpenAiForwardProvider(next)) {
+    return { error: "retry edits require the canonical openai provider" };
+  }
+  const edit = value.edit;
+  if (Object.keys(value).length !== 1 || !isPlainRecord(edit) || !Object.keys(edit).length) {
+    return { error: "transientRetryOn5xx.edit must be a nonempty object without sibling fields" };
+  }
+  const saved = current.transientRetryOn5xx;
+  const policy: Record<string, unknown> = { ...saved };
+  if (Object.hasOwn(edit, "attempts")) {
+    // A reset can drop a redundant enable, but must keep a disabled Pool hold dormant.
+    if (edit.attempts === null) {
+      if (saved?.enabled === true) delete policy.enabled;
+    } else if (saved?.enabled === false) {
+      delete policy.enabled; // Only an explicit count opts back in.
+    }
+    if (edit.attempts === null || edit.attempts === 1 || saved?.enabled === false || (saved?.attempts ?? 0) <= 1) {
+      delete policy.overloadBackoff;
+    }
+  }
+  for (const [key, change] of Object.entries(edit)) {
+    if (key !== "attempts" && key !== "holdMaxMs" && key !== "overloadBackoff") {
+      return { error: "unknown transientRetryOn5xx.edit field" };
+    }
+    if (change === null) delete policy[key];
+    else policy[key] = change;
+  }
+  if (edit.overloadBackoff === "extended" &&
+      (policy.enabled === false || typeof policy.attempts !== "number" || policy.attempts <= 1)) {
+    return { error: "extended overload waits require at least two enabled sends" };
+  }
+  // The regular replacement path validates all merged values with the config schema.
+  return { body: { ...body, transientRetryOn5xx: Object.keys(policy).length ? policy : null } };
+}
 
 export function applyProviderPatchFields(
   name: string,
@@ -128,6 +173,9 @@ export function applyProviderPatchFields(
     next.liveModels = rawBody.liveModels;
     touched = true;
   }
+  const agyAcp = applyAgyAcpPatchFields(name, next, rawBody, config);
+  if ("error" in agyAcp) return agyAcp;
+  if (agyAcp.touched) touched = true;
   if (Object.hasOwn(rawBody, "annotateEmptyToolOutputs")) {
     const value = rawBody.annotateEmptyToolOutputs;
     if (value === null) {
@@ -228,6 +276,18 @@ export function applyProviderPatchFields(
     if (error) return { error };
     if (rawBody.modelContextTiers === null) delete next.modelContextTiers;
     else next.modelContextTiers = Object.assign(Object.create(null), next.modelContextTiers ?? {}, rawBody.modelContextTiers);
+    touched = true;
+  }
+  if (Object.hasOwn(rawBody, "githubCopilotHost")) {
+    if (name !== "github-copilot") return { error: "githubCopilotHost is valid only for provider github-copilot" };
+    const value = rawBody.githubCopilotHost;
+    if (value === null || value === "") {
+      delete next.githubCopilotHost;
+    } else {
+      const error = githubCopilotHostConfigError(value);
+      if (error) return { error };
+      next.githubCopilotHost = normalizeGithubCopilotHost(value)!;
+    }
     touched = true;
   }
   if (Object.hasOwn(rawBody, "modelContextWindows")) {
@@ -461,7 +521,9 @@ export function applyProviderPatchFields(
     touched = true;
   }
   // The reasoning-replay lists, foldDeveloperRoleToSystem and reasoningWireFormat (#5563).
-  const compat = applyProviderCompatPatchFields(rawBody, next, name);
+  const retry = materializeRetryEdit(name, provider, next, rawBody);
+  if ("error" in retry) return { error: retry.error };
+  const compat = applyProviderCompatPatchFields(retry.body, next, name);
   if ("error" in compat) return { error: compat.error };
   if (compat.touched) touched = true;
 

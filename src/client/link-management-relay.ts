@@ -52,10 +52,14 @@ export async function relayLinkManagementRead(
   const query = suffix.indexOf("?");
   const pathname = query === -1 ? suffix : suffix.slice(0, query);
   const search = query === -1 ? "" : suffix.slice(query);
-  if (!linkManagementReadAllowed(req.method, pathname, new URLSearchParams(search.slice(1)))) {
+  const params = new URLSearchParams(search.slice(1));
+  if (!linkManagementReadAllowed(req.method, pathname, params)) {
     return linkChildRefusalResponse(homePhrase, linkId, `${req.method.toUpperCase()} ${pathname}`);
   }
-  const source = pathname === "/api/usage" ? parseUsageSource(new URLSearchParams(search.slice(1))) : { kind: "legacy" as const };
+  if (pathname === "/api/usage" && params.has("classifierStage")) {
+    return Response.json({ error: "link_usage_scope_refused" }, { status: 403 });
+  }
+  const source = pathname === "/api/usage" ? parseUsageSource(params) : { kind: "legacy" as const };
   if (source.kind !== "legacy") {
     if (source.kind !== "filtered" || source.filter.device.kind !== "key"
       || !ingress.apiKeyId || source.filter.device.id !== ingress.apiKeyId) {

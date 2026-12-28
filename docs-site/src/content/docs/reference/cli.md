@@ -239,7 +239,7 @@ Many management commands share these mappings; other CLI families retain their o
 | Code | Cause |
 |---|---|
 | 0 | success |
-| 2 | local usage refusal in management handlers; also unsupported `doctor --json` |
+| 2 | local usage refusal in management handlers and in every `ocx account` subcommand; also unsupported `doctor --json` |
 | 64 | invalid arguments to `capabilities`, `ready`, or `resolve`, before their discovery/request work |
 | 4 | HTTP 404 — the named account, provider, key, or route does not exist |
 | 5 | HTTP 409 — conflict; a lock is held or state changed underneath |
@@ -271,8 +271,18 @@ identifies whether it inspects local settings or the running service. A read-onl
 command can still check a connection. Live catalogue reads can fetch upstream and
 reconcile discovery state; use the local view or recorded arrivals for passive inspection.
 
-Read the corresponding chapter in the repository's `skills/ocx/references/01_management_surface.md`
-or one of the public command-family pages above. Full `ocx help --all` is an
+Read the official operating skill directly from the installed CLI, without a checkout or running proxy:
+
+```bash
+ocx skills list
+ocx skills get ocx
+ocx skills get ocx --references
+ocx skills get ocx --reference 03_recipes
+```
+
+Add `--json` for structured output. These commands read the guide and references bundled with the
+CLI version that handles the command (including Desktop when it owns the terminal command).
+They do not register a skill in an agent harness. Full `ocx help --all` is an
 escape to the top-level reference. A broad machine inventory is optional:
 
 ```bash

@@ -4,9 +4,7 @@ use std::env;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use ocx_host::config::{
-    CliArgs, HostConfig, load_or_create_admin_token, resolve_opencodex_home,
-};
+use ocx_host::config::{CliArgs, HostConfig, load_or_create_admin_token, resolve_opencodex_home};
 use ocx_host::{HostState, start_server};
 
 #[tokio::main]
@@ -33,7 +31,7 @@ async fn main() -> ExitCode {
         }
     };
 
-    let env_token = env::var("OPENCODEX_ADMIN_AUTH_TOKEN").ok();
+    let env_token = ocx_host::config::admin_token_from_env();
     let admin_token = match load_or_create_admin_token(&home, env_token.as_deref()) {
         Ok(token) => token,
         Err(err) => {
@@ -42,9 +40,7 @@ async fn main() -> ExitCode {
         }
     };
 
-    let hostname = args
-        .hostname
-        .unwrap_or_else(|| config.hostname.clone());
+    let hostname = args.hostname.unwrap_or_else(|| config.hostname.clone());
     let port = args.port.or(config.port).unwrap_or(0);
 
     let state = HostState::new(config, home, admin_token, port);

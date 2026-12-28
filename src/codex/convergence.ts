@@ -32,11 +32,11 @@ import {
   import {
   CatalogGatherBusyError,
   createCatalogGatherAuthorityIdentity,
-  filterCatalogVisibleModels,
   gatherRoutedModelsForCatalogGather,
   type CatalogGatherProviderAuthOutcome,
   type CatalogGatherProviderModelOutcome,
   } from "./catalog/provider-fetch";
+  import { filterCodexCatalogVisibleModels } from "./catalog/model-visibility";
   import {
   catalogBackupPathFor,
   catalogHasRoutedEntries,
@@ -126,6 +126,7 @@ import type {
   ConvergeRequest,
 } from "./convergence-types";
 import { observedUltraFastModelsBySelector } from "./catalog/native-ultrafast";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 export interface CatalogWriteReceipt {
   readonly keyedBackup: "written" | "preserved" | "not-requested";
@@ -141,9 +142,9 @@ export type CodexCatalogCommitResult =
   /**
    * `unbacked-routed-removal`: the candidate drops routed namespaces config.json does not back, or
    * clears every routed row while config.json is unreadable. `foreign-owner`: this Codex home is
-   * bound to another OPENCODEX_HOME (#6529).
+   * bound to another OPENCODEX_HOME (#6529). `client-writers`: the kill switch was turned on meanwhile.
    */
-  | { readonly kind: "refused"; readonly reason: "source-unreadable" | "source-ambiguous" | "target-unsafe" | "unbacked-routed-removal" | "foreign-owner" | "owner-unknown" }
+  | { readonly kind: "refused"; readonly reason: "source-unreadable" | "source-ambiguous" | "target-unsafe" | "unbacked-routed-removal" | "foreign-owner" | "owner-unknown" | "client-writers" }
   | { readonly kind: "failed"; readonly surface: "disk"; readonly writes: CatalogWriteReceipt };
 
 declare const catalogCandidateBrand: unique symbol;
@@ -284,7 +285,7 @@ function prepareCatalog(
   const catalog = JSON.parse(JSON.stringify(source.catalog)) as RawCatalog;
   // Strict selector: an unknown bare row must never become the routed template (#2813).
   const template = captureNativeInheritanceTemplate(catalog, config.omitDisabledNativeModels === true);
-  const enabled = filterCatalogVisibleModels(routedModels, config);
+  const enabled = filterCodexCatalogVisibleModels(routedModels, config);
   const featured = config.subagentModels ?? [];
   const ordered = orderForSubagents(enabled, featured);
   const modelPickerOrder = config.modelPickerOrder ?? [];
@@ -531,7 +532,7 @@ export async function gatherCodexCatalogCandidate(
     // Do not replace a usage snapshot from a partial provider inventory.
     const pickerSnapshot = providerModelOutcomes.some(outcome => outcome.state === "degraded")
       ? null
-      : await refreshMostUsedPickerSnapshot(discoveryConfig, filterCatalogVisibleModels(routedModels, discoveryConfig));
+      : await refreshMostUsedPickerSnapshot(discoveryConfig, filterCodexCatalogVisibleModels(routedModels, discoveryConfig));
     if (pickerSnapshot) discoveryConfig.modelPickerOrder = pickerSnapshot.order;
     const afterPicker = captureCatalogAdmissionSnapshot(snapshot.config);
     if (!same(afterPicker.configIdentity, snapshot.configIdentity)
@@ -720,6 +721,7 @@ export async function commitCodexCatalogCandidate(
     const acquired = withCatalogWriteSerialization(state.home, permit => {
       state.consumed = true;
       const guarded = withExpectedConfigGenerationSync(state.generation, () => {
+        if (clientWriteRefusal() !== null) return { kind: "refused", reason: "client-writers" } as const;
         const invalid = revalidateCandidate(state);
         if (invalid) return invalid;
         if (lifecycle.expectedCatalogPath !== undefined && compareCatalogHealPaths(state.catalog.path, lifecycle.expectedCatalogPath) !== "same") {

@@ -5,6 +5,8 @@ import {
   resolvableDesktop3pAlias,
 } from "../../claude/desktop-3p";
 import type { DesktopDiscoveryInputs } from "../../claude/desktop-discovery-inputs";
+import { clientRouteVisible, filterClientVisibleModels, readCliModelVisibility } from "../../config/client-model-visibility";
+import { resolveApiSurfaceSettings } from "../../protocols/settings";
 import type { OcxConfig } from "../../types";
 import { jsonResponse, type RequestPolicyView } from "../auth-cors";
 
@@ -28,10 +30,11 @@ export async function renderAnthropicModelListing(options: {
   fastEligible: (model: { provider: string; id: string; supportsServiceTier?: boolean }) => boolean;
 }): Promise<Response> {
   const { req, url, policy, config, desktopInputs, wantsDesktopConfig, canInstallAliases, fastEligible } = options;
+  // Same switch as /v1/messages, which can stay open for other clients while Claude Code is off.
+  const messagesOpen = resolveApiSurfaceSettings(config).messages.enabled;
   if (wantsDesktopConfig) {
     if (!canInstallAliases()) return desktopSnapshotBusyResponse(req, policy);
-    const enabled = config.claudeCode?.enabled !== false;
-    const models = enabled ? generateDesktop3pModels(
+    const models = messagesOpen ? generateDesktop3pModels(
       desktopInputs.nativeSlugs, desktopInputs.routedModels,
       config.claudeCode?.desktopProfile, desktopInputs.nativeContextCap,
       desktop3pModelOptions(config.claudeCode, config),
@@ -40,7 +43,7 @@ export async function renderAnthropicModelListing(options: {
     response.headers.set("Cache-Control", "no-store");
     return response;
   }
-  if (config.claudeCode?.enabled === false) return jsonResponse({ data: [] }, 200, req, policy);
+  if (!messagesOpen) return jsonResponse({ data: [] }, 200, req, policy);
   const { buildAnthropicModelInfos, configuredRoutedDisplayName } = await import("../../claude/model-info");
   const { resolveAutoContext } = await import("../../claude/context-windows");
   const { decodeClaudePersistentSelector } = await import("../../claude/persistent-mode");
@@ -61,9 +64,18 @@ export async function renderAnthropicModelListing(options: {
     : idsParam === "desktop"
       ? "desktop3p" as const
       : (/^claude-code\//i.test(req.headers.get("user-agent") ?? "") ? "readable" as const : "desktop3p" as const);
+  // #9848: narrow only the emitted Claude Code CLI list; the alias registry above keeps
+  // every globally visible route so active sessions and modelMap aliases continue routing.
+  const cliVisibility = idStyle === "readable" ? readCliModelVisibility(config.claudeCode) : undefined;
+  const listedNativeSlugs = cliVisibility
+    ? desktopInputs.nativeSlugs.filter(slug => clientRouteVisible(cliVisibility, `native/${slug}`))
+    : desktopInputs.nativeSlugs;
+  const listedRoutedModels = cliVisibility
+    ? filterClientVisibleModels(desktopInputs.routedModels, cliVisibility)
+    : desktopInputs.routedModels;
   const data = buildAnthropicModelInfos(
-    desktopInputs.nativeSlugs,
-    desktopInputs.routedModels,
+    listedNativeSlugs,
+    listedRoutedModels,
     resolveAutoContext(config.claudeCode),
     idStyle,
     resolvableDesktop3pAlias,
