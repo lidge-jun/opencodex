@@ -5,7 +5,7 @@ import { chmodIfDrifted, getConfigDir } from "./paths";
 import { hardenSecretDir, windowsSecretAclApplies } from "../lib/windows-secret-acl";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
-import { assertWriterEpoch, HomeLeaseError, withHomeCheckAuthority, withHomeWriteAuthority } from "../runtime/home-lease";
+import { assertWriterEpoch, configTransactionWaitMs, HomeLeaseError, withHomeCheckAuthority, withHomeWriteAuthority } from "../runtime/home-lease";
 import {
   bumpConfigGenerationAtPath,
   bumpCurrentConfigGeneration,
@@ -25,7 +25,7 @@ import type {
 const CONFIG_MUTATION_DB_FILENAME = "config-mutation.sqlite";
 const CONFIG_MUTATION_DB_SIDECARS = ["-journal", "-wal", "-shm"] as const;
 /**
- * How long COMMIT may wait for readers that already hold a SHARED lock. Acquisition stays at
+ * How long COMMIT may wait for readers that already hold a SHARED lock. Acquisition in a server stays at
  * busy_timeout=0 so a competing writer still fails at once. Once this connection holds RESERVED, no
  * other writer can enter, and the PENDING lock COMMIT takes stops new readers, so this bounds a
  * wait for in-flight reads only (an observer, or a loser's BEGIN IMMEDIATE probing the file).
@@ -110,7 +110,7 @@ let configMutationIsCheck = false;
 
 /**
  * Serialize synchronous config and Codex credential-generation commits across processes with an
- * OS-backed SQLite write transaction. `busy_timeout=0` is deliberate: runtime request paths must
+ * OS-backed SQLite write transaction. `busy_timeout=0` in a server is deliberate: runtime request paths must
  * fail immediately under contention rather than freeze the Bun event loop. Process exit releases
  * SQLite locks without stale-owner deletion or lease recovery races.
  *
@@ -164,7 +164,7 @@ function underHomeAuthority<T>(run: () => T): T {
 }
 
 /** Open the database with its write transaction begun. `prepare` runs inside it. */
-function beginConfigTransaction(path: string, prepare?: (database: Database) => void): Database {
+function beginConfigTransaction(path: string, home: string, prepare?: (database: Database) => void): Database {
   let database: Database | undefined;
   let transactionOpen = false;
   try {
@@ -172,7 +172,7 @@ function beginConfigTransaction(path: string, prepare?: (database: Database) => 
     if (!windowsSecretAclApplies()) {
       try { chmodSync(path, 0o600); } catch { /* platform may ignore chmod */ }
     }
-    database.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE");
+    database.exec(`PRAGMA busy_timeout = ${configTransactionWaitMs(home)}; BEGIN IMMEDIATE`);
     transactionOpen = true;
     prepare?.(database);
     return database;
@@ -192,7 +192,7 @@ function beginConfigTransaction(path: string, prepare?: (database: Database) => 
 }
 
 function runConfigCheck<T>(path: string, home: string, check: () => T, ownsEpoch: boolean): T {
-  const database = beginConfigTransaction(path, opened => { opened.exec("PRAGMA query_only = ON"); });
+  const database = beginConfigTransaction(path, home, opened => { opened.exec("PRAGMA query_only = ON"); });
   configMutationLockDepth = 1;
   configMutationDatabase = database;
   configMutationIsCheck = true;
@@ -210,7 +210,7 @@ function runConfigCheck<T>(path: string, home: string, check: () => T, ownsEpoch
 }
 
 function runConfigMutation<T>(path: string, home: string, fn: () => T): T {
-  const database = beginConfigTransaction(path, opened => {
+  const database = beginConfigTransaction(path, home, opened => {
     opened.exec(`PRAGMA busy_timeout = ${CONFIG_MUTATION_COMMIT_WAIT_MS}`);
     initializeConfigGeneration(opened);
   });
