@@ -247,20 +247,24 @@ config must have no local `bunfig.toml`. The three post-update Node status reads
 that clean directory because the target launcher forwards its cwd to Bun. Ordinary CLI dispatch
 retains the caller's working directory and project settings.
 
-Relative home environment paths are resolved before spawning. The direct service-home entry
-also takes the caller's cwd for relative `sqlite_home` in Codex config, which takes precedence
-over the environment. Its private acknowledgement stays inside the Node launcher. A staged
-or active v1 entry without that acknowledgement can still establish absence. For a registered
-home, `src/update/service-home-probe.mjs` uses the remaining probe time to check the target's
-own service records, manager claims and SQLite resolver under the same isolation. It accepts
-only a matching verdict and foreign subject that do not depend on the probe directory.
+Relative home environment paths are resolved before spawning. WSL retains the Windows spelling
+of `USERPROFILE` for Codex profile selection. The direct service-home entry uses the caller's
+cwd for relative `sqlite_home` and its volume for Windows paths rooted without a drive.
+The config setting takes precedence over the environment. The probe's private acknowledgement
+stays inside the Node launcher. A staged or active v1 entry without that acknowledgement
+can still establish absence. For a registered home, `src/update/service-home-probe.mjs` uses
+the remaining probe time to check the target's service records, manager claims and SQLite
+resolver under the same isolation. It verifies the returned verdict with a final guarded
+SQLite comparison when required, including for targets that ignore the cwd hook.
+The verdict and any foreign subject must match the original response.
 The v1 launcher response and declaration stay unchanged.
 
-Before a possible downgrade, both package managers check that an older entry could recover the
-registered home under the ownership lease, before tray handoff or proxy stop. This matters for
-pnpm because it can activate the new package before the launcher can inspect its files. A second
-check before replacement routes a newly incompatible home through the installed version's
-existing recovery path. Neither check grants authority to replace or restart anything.
+Before a possible downgrade, the running launcher checks the current registration against
+legacy path requirements under the ownership lease, before tray handoff or proxy stop.
+It repeats that check before replacement so a newly incompatible home can use the installed
+version's recovery path. Neither check inspects the target or grants mutation authority.
+npm can probe the staged target before the swap. pnpm activates the target before the
+launcher can probe its files.
 
 The Node launcher intercepts `__update-home-probe` before Desktop handoff, boot restore
 and ordinary install-capable Bun resolution. It resolves Bun and its compatibility floor from the

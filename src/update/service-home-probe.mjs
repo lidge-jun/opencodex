@@ -47,11 +47,15 @@ const LEGACY_HOME_CHECK = `
   import { readFileSync } from "node:fs";
   import { inspectUpdateServiceHome } from "./service-home-authority.ts";
   import { resolveCodexSqliteHome } from "../codex/paths.ts";
-  import { currentServiceHomes, inspectServiceStateEvidence, resolveServiceState } from "../service/state.ts";
+  import { compareServicePathToInstall, currentServiceHomes, inspectServiceStateEvidence, resolveServiceState } from "../service/state.ts";
   import { inspectRecordedServiceOwnership } from "../integrations/native/ownership-preflight.ts";
   import { inspectServiceManagerInstallation } from "../service-manager-probe.ts";
 
-  function independent() {
+  function rejectRelative() { throw new Error("relative sqlite_home"); }
+
+  // v2.100.38 ignores the cwd hook. Independently verify the returned verdict
+  // with the guarded SQLite read last, so no unguarded comparison follows it.
+  function independent(kind) {
     const evidence = inspectServiceStateEvidence();
     const selected = resolveServiceState(evidence);
     if (selected.kind !== "state") return false;
@@ -62,7 +66,7 @@ const LEGACY_HOME_CHECK = `
     const homes = currentServiceHomes();
     const recorded = inspectRecordedServiceOwnership({ currentHomes: homes });
     // A different recorded home decides ownership before manager or SQLite reads.
-    if (recorded) return recorded.ownership === "foreign";
+    if (recorded) return recorded.ownership === "foreign" && kind === "foreign";
     const manager = inspectServiceManagerInstallation({ configDir: homes.opencodexHome, statePaths: evidence.map(e => e.path) });
     if (manager.kind === "present") {
       for (const claim of manager.claims) {
@@ -72,21 +76,24 @@ const LEGACY_HOME_CHECK = `
     if (selected.state.codexSqliteHome !== undefined) {
       if (!absolute(selected.state.codexSqliteHome)) return false;
       // Windows also considers a drive-less rooted path absolute. The resolver
-      // would resolve it against the probe drive without asking for cwd.
+      // in older targets resolves it on the probe drive without asking for cwd.
       const readConfig = path => {
         const text = readFileSync(path, "utf8");
         const raw = Bun.TOML.parse(text).sqlite_home?.trim();
         if (raw && isAbsolute(raw) && !absolute(raw)) throw new Error("missing drive");
         return text;
       };
-      resolveCodexSqliteHome({
+      const sqlite = resolveCodexSqliteHome({
         codexHome: homes.codexHome, readConfig: process.platform === "win32" ? readConfig : undefined,
-        cwd() { throw new Error("relative sqlite_home"); },
+        cwd: rejectRelative,
       });
+      const comparison = compareServicePathToInstall(selected.state.codexSqliteHome, sqlite);
+      return comparison === "same" ? kind === "same" : comparison === "different" && kind === "foreign";
     }
-    return true;
+    return kind === "same";
   }
-  if (independent()) console.log(JSON.stringify({ schemaVersion: 1, ...inspectUpdateServiceHome() }));
+  const authority = inspectUpdateServiceHome({ cwd: rejectRelative });
+  if (independent(authority.kind)) console.log(JSON.stringify({ schemaVersion: 1, ...authority }));
 `;
 
 /** A narrow local subprocess protocol. It never falls back to ordinary status.

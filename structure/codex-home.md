@@ -125,14 +125,14 @@ An explicit `CODEX_HOME` remains authoritative; nothing migrates implicitly. Gen
 
 > Decision record: [ADR-0006](decisions/ADR-0006-codex-home.md)
 
-SQLite-backed thread state may live outside `CODEX_HOME`. The one resolver in `src/codex/paths.ts`
-uses Codex's precedence: root `sqlite_home` in the effective `config.toml`, then
-`CODEX_SQLITE_HOME`, then the effective `CODEX_HOME`; relative SQLite homes resolve from the current
-working directory. History jobs resolve the database and its hashed backup identity together at
-call time, and admission/residue checks consume the same database path. Storage retention still
-owns the Codex-home tree separately and does not gain deletion authority over an external SQLite
-root from this resolver alone. Durable service launchers preserve an explicitly supplied
-`CODEX_SQLITE_HOME` so a background service resolves the same split state as the installing shell.
+SQLite thread state may live outside `CODEX_HOME`. `src/codex/paths.ts` checks root `sqlite_home` in
+`config.toml`, then `CODEX_SQLITE_HOME`, then the effective `CODEX_HOME`. Relative paths use the caller's
+working directory. On Windows, a rooted path without a drive uses the caller's volume even if a
+probe runs on another drive. If the volume is unavailable, the probe returns unknown.
+History jobs resolve the database and its hashed backup identity together at call time. Admission
+and residue checks use the same database path. Resolving an external SQLite root gives Codex-home
+storage retention no authority to delete it. Durable service launchers preserve an explicit
+`CODEX_SQLITE_HOME` so the service uses the same split state as the installing shell.
 Service install state records that effective SQLite home beside `CODEX_HOME` and `OPENCODEX_HOME`,
 and a lifecycle command requires the recorded value to match the current effective resolution; a
 legacy record without the field keeps its existing behavior.

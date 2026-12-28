@@ -9,6 +9,7 @@ import { copyUpdateRuntime } from "../helpers/update-runtime-tree";
 import { emptyChildObservations, patchChildObservation } from "../../src/link/child-observations";
 import { writeLinkStore, type LinkRecord } from "../../src/link/store";
 import { mayLowerVersion } from "../../src/update/plain-downgrade-guard.mjs";
+import { probeUpdateServiceHome } from "../../src/update/service-home-probe.mjs";
 
 const PKG = "@bitkyc08/opencodex";
 const LINK = "lnk_0123456789abcdef";
@@ -257,3 +258,42 @@ test.skipIf(process.platform !== "linux")("legacy v1 service authority follows e
     expect(existsSync(join(root, "preloaded"))).toBe(false);
   } finally { box.remove(); }
 }, 60_000);
+
+test.skipIf(process.platform !== "linux").each([false, true])("legacy confirmation refuses SQLite becoming relative on the final read (ignores cwd=%s)", ignoresCwd => {
+  const box = install("pnpm", true);
+  try {
+    const { root, home, pkg } = box;
+    mkdirSync(home);
+    writeFileSync(join(pkg, "package.json"), readFileSync(repoPath("package.json")));
+    const update = join(pkg, "src/update");
+    const entry = join(update, "service-home-probe-entry.ts");
+    writeFileSync(entry, readFileSync(box.legacy));
+    const sqlite = join(update, "sqlite");
+    mkdirSync(sqlite);
+    const codex = join(root, "codex");
+    writeFileSync(join(home, "service-state.json"), JSON.stringify({
+      version: 1, codexHome: codex, opencodexHome: home, codexSqliteHome: sqlite,
+    }));
+    const config = join(codex, "config.toml");
+    writeFileSync(config, "sqlite_home = " + JSON.stringify(sqlite));
+    // Each child gets a fresh module. Only the confirmation child reads the
+    // setting twice. Both spellings point at the same directory from the probe.
+    const paths = join(pkg, "src/codex/paths.ts");
+    const source = readFileSync(paths, "utf8");
+    writeFileSync(paths, `import { writeFileSync } from "node:fs"; let reads = 0;\n` + source.replace(
+      "const configPath = join(codexHome, \"config.toml\");",
+      '$&\n  if (++reads === 2) writeFileSync(configPath, \'sqlite_home = "sqlite"\');',
+    ));
+    if (ignoresCwd) {
+      // v2.100.38 does not pass the cwd dependency to the SQLite resolver.
+      const authority = join(update, "service-home-authority.ts");
+      writeFileSync(authority, readFileSync(authority, "utf8").replace(", cwd: deps.cwd", ""));
+    }
+    const answer = probeUpdateServiceHome(spawnSync, process.execPath, [entry], { env: {
+      HOME: root, PATH: join(root, "bin"), OCX_TEST_HOME_GUARD: "1", OCX_REAL_HOME: process.env.OCX_REAL_HOME ?? homedir(),
+      OPENCODEX_HOME: home, CODEX_HOME: codex,
+    } });
+    expect(readFileSync(config, "utf8")).toBe('sqlite_home = "sqlite"');
+    expect(answer.kind).toBe("unknown");
+  } finally { box.remove(); }
+}, 45_000);

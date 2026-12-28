@@ -102,9 +102,17 @@ export function resolveCodexSqliteHome(deps: CodexSqliteHomeDeps = {}): string {
     : (deps.env ?? process.env).CODEX_SQLITE_HOME?.trim() || "";
   if (!raw) return codexHome;
   const expanded = expandUserPath(raw);
-  return isAbsolute(expanded)
-    ? resolve(expanded)
-    : resolve((deps.cwd ?? process.cwd)(), expanded);
+  if (!isAbsolute(expanded)) return resolve((deps.cwd ?? process.cwd)(), expanded);
+  if (process.platform === "win32" && win32.parse(expanded).root.length === 1) {
+    // A rooted Windows path still needs a volume. An isolated service probe
+    // can run on a different drive from the operator who invoked the update.
+    const caller = (deps.cwd ?? process.cwd)();
+    if (!win32.isAbsolute(caller) || win32.parse(caller).root.length <= 1) {
+      throw new Error("Cannot resolve sqlite_home without the caller's Windows volume");
+    }
+    return win32.resolve(caller, expanded);
+  }
+  return resolve(expanded);
 }
 
 /** Active Codex thread-state database, derived from the call-time SQLite root. */

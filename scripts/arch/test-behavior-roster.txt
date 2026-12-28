@@ -1135,6 +1135,7 @@
 1	W2 local fail calls each retain a producer disposition
 2	WHAM included-plan refusal respects the main spending control (%j)
 1	WS upstream does not reload config after reserving its session
+1	WSL probe preserves the explicit Windows profile among two Codex homes
 3	WSL with networking mode %s keeps the refusal-only rule and never binds (#9416)
 1	WebSocket before the header is read from frames: off
 1	WebSocket frames retain local or keyed consent and reject spoofed consent
@@ -2758,6 +2759,8 @@
 1	a Windows gated command over the budget throws the named error
 1	a Windows install consults neither the Linux nor the macOS bundle directory
 1	a Windows ocx that cannot be contained in a kill-on-close job is refused before it runs
+2	a Windows probe recognizes the caller drive's registration for %s
+2	a Windows probe refuses the package drive's false match for %s
 1	a Windows update kill still fails while the PID refuses the probe or stays the same live process
 1	a Windows update kill whose target exited before taskkill reached it is a completed stop
 1	a ZCode change interrupted in a data root the settings name only later is settled under that file's lock
@@ -4229,6 +4232,7 @@
 1	a root exhausted during initial admission has the workflow refusal header and code
 1	a root installed between the predecessor lookup and its deletion stays trusted
 1	a root-only fast downgrade counts each physical send once and preserves the next allowance
+1	a rooted SQLite home needs a caller volume but qualified Windows homes do not
 1	a roster edited during the preference write is not the roster written
 1	a roster fetched with a different main bearer cannot supply a prompt for the active login
 1	a roster replaced during the paid decision applies to the next request
@@ -7702,6 +7706,7 @@
 1	legacy JSONL compares full row occurrences including identical duplicates and same-ID amendments
 1	legacy Node and Bun update refuse a sync holder before their work
 1	legacy Pro/Max usage keeps its shared 5h, weekly and model windows
+3	legacy Windows confirmation checks a final SQLite read of %s
 1	legacy and fast aliases keep their exact IDs and derive matching names
 1	legacy bare fallback stays intact and main turns have no route override
 1	legacy byte reader still reads and wipes normally without signal
@@ -7711,6 +7716,7 @@
 1	legacy cleanup keeps config-directory resolution failure best-effort
 1	legacy cleanup resolves the default config home when no override is given
 1	legacy compatibility shares the home probe budget and cannot replace its foreign subject
+2	legacy confirmation refuses SQLite becoming relative on the final read (ignores cwd=%s)
 1	legacy connection refreshes all profiles, and an individual off survives selection refresh and reload
 1	legacy dashboard toggles durably decide Home intent without changing Child defaults
 1	legacy explicit recovery recognizes exactly marked blocks, preserving neighboring tables

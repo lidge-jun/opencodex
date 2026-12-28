@@ -32,7 +32,9 @@ export function probeOptions(input = process.env, cwd = BUN_PROBE_CWD) {
     const name = process.platform === "win32" ? key.toUpperCase() : key;
     // Offline systemd discovery also reads XDG roots. A relative HOME can
     // otherwise move both the default Codex home and the legacy state mirror.
-    const systemRoot = name === "HOME" || name === "USERPROFILE" || name === "XDG_CONFIG_HOME" || name === "XDG_DATA_HOME";
+    // WSL uses USERPROFILE as a Windows profile identifier, not a POSIX path.
+    const systemRoot = name === "HOME" || (process.platform === "win32" && name === "USERPROFILE")
+      || name === "XDG_CONFIG_HOME" || name === "XDG_DATA_HOME";
     if (!systemRoot && name !== "OPENCODEX_HOME" && name !== "CODEX_HOME" && name !== "CODEX_SQLITE_HOME") continue;
     const path = env[key]?.trim();
     // Match getConfigDir in src/config/config-dir.ts before resolve hides an invalid value.
