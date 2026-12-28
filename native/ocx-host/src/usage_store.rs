@@ -82,13 +82,10 @@ pub(crate) fn encode_usage_entry(entry: &RequestLogEntry) -> (usize, Option<Stri
         return (usize::MAX, None);
     }
     let line = (encoder.bytes <= MAX_RELOAD_LINE_BYTES).then(|| {
-        // The queue charges capacity. A large first field can make Vec's next
-        // growth exceed the row limit even though the serialized payload fits.
-        let json = if encoder.json.capacity() > MAX_RELOAD_LINE_BYTES {
-            encoder.json.into_boxed_slice().into_vec()
-        } else {
-            encoder.json
-        };
+        // Admission charges retained capacity, including the in-flight write.
+        // Drop growth slack even below the replay limit so it cannot displace
+        // other settled requests while the writer is stalled.
+        let json = encoder.json.into_boxed_slice().into_vec();
         String::from_utf8(json).expect("serde_json emits UTF-8")
     });
     (encoder.bytes, line)

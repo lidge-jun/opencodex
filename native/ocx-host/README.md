@@ -26,8 +26,13 @@ complete across restarts.
 The writer also limits pending request strings to 16 MiB and 4,096 entries,
 including the write in progress. A row without sends or usage may bring the
 shared queue up to 8 MiB or 3,584 entries. This leaves space for accounting
-rows during a burst of local refusals. Accounting rows can still exhaust
-the queue. A separate slot holds a warning when records are dropped.
+rows during a burst of local refusals. The native writer trims unused encoding
+capacity before counting the row and its separate request ID. If writes stall,
+accounting rows alone can reach 16 MiB before 4,096 entries, even with plenty
+of disk space. A separate slot holds a warning when records are dropped.
+A later successful flush drains accepted rows only. It does not retry dropped
+rows or restore their totals after restart. Reduce incoming traffic while
+the writer catches up and reconcile any gap against independent records.
 The native ledger writes its own gap markers. Custom `spawn_with_sink`
 callbacks receive only caller records and should check `failures()` for drops.
 Their payloads use the queue's count and byte limits, including the allocated

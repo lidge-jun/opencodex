@@ -232,6 +232,46 @@ fn zero_send_byte_pressure_leaves_room_for_a_maximum_accounting_row_and_id() {
 }
 
 #[test]
+fn stalled_accounting_charges_encoded_bytes_and_recovers_after_a_gap() {
+    let mut entry = super::tests::row("settled");
+    let kind = UsageKind::for_entry(&entry);
+    assert_eq!(kind, UsageKind::Accounting);
+    let charge = MAX_PENDING_LOG_BYTES / 8;
+    let base = serde_json::to_string(&entry).unwrap().len() + entry.request_id.len();
+    entry.close_reason.push_str(&"x".repeat(charge - base));
+    let row = || {
+        let id = entry.request_id.clone();
+        let (bytes, line) = encode_usage_entry(&entry);
+        assert_eq!(bytes + id.len(), charge);
+        UsageLine::Request(id, line.unwrap(), kind)
+    };
+    // Encode before blocking the writer so a slow build cannot time out the sink.
+    let rows = (0..10).map(|_| row()).collect::<Vec<_>>();
+    let (writer, release, seen) = stalled_writer();
+    let timeout = Duration::from_secs(5);
+    for item in rows {
+        writer.enqueue(item);
+    }
+    assert_eq!(seen.recv_timeout(timeout).unwrap(), kind);
+    {
+        let q = writer.shared.queue();
+        assert_eq!(q.pending_requests, 8);
+        assert_eq!(q.pending_bytes, MAX_PENDING_LOG_BYTES);
+    }
+    assert_eq!(writer.failures(), 2);
+    release.send(()).unwrap();
+    assert!(writer.flush_bounded(timeout));
+    let mut settled = vec![kind; 7];
+    settled.push(UsageKind::Gap);
+    assert_eq!(seen.try_iter().collect::<Vec<_>>(), settled);
+    assert_eq!(writer.shared.queue().pending_bytes, 0);
+    writer.enqueue(row());
+    assert!(writer.flush_bounded(timeout));
+    assert_eq!(seen.try_iter().collect::<Vec<_>>(), [kind]);
+    assert_eq!(writer.failures(), 2);
+}
+
+#[test]
 fn zero_send_row_pressure_preserves_accounting_slots_and_one_separate_gap() {
     let (writer, release, seen) = stalled_writer();
     let timeout = Duration::from_secs(5);
