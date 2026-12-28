@@ -8,6 +8,7 @@ import { SpendLedgerOwnerError } from "../../src/lib/spend-ledger-owner";
 import { readOwnedTunnelPid, serverTracksChildren, spawnOwnedProcess } from "../../src/runtime/owned-processes";
 import { createLinkSupervisor } from "../../src/link/supervisor";
 import { startIdentityOf } from "../../src/lib/process-holder.mjs";
+import * as processHolder from "../../src/lib/process-holder.mjs";
 import { helperPath } from "../helpers/repo-root";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { COLD_SPAWN_BUDGET_MS, INTERNAL_DEADLINE_MS } from "../helpers/test-budget";
@@ -264,3 +265,36 @@ test("a lock-unsupported home records a real managed child privately and leaves 
     } finally { lifecycle.release(); }
   } finally { unsupported.mockRestore(); }
 }, COLD_SPAWN_BUDGET_MS);
+
+test("a probe that exited before registration keeps its output and permits the next launch", async () => {
+  const lifecycle = acquireSpendLedgerServerLifecycle(home);
+  try {
+    const probe = Bun.spawn([process.execPath, "-e", 'console.log("version"); console.error("diagnostic"); process.exitCode = 7'], {
+      stdout: "pipe", stderr: "pipe",
+    });
+    await probe.exited;
+    const completed = spawnOwnedProcess("acp", () => probe);
+    expect(await completed.exited).toBe(7);
+    expect(await new Response(completed.stdout).text()).toBe("version\n");
+    expect(await new Response(completed.stderr).text()).toBe("diagnostic\n");
+    const live = spawnOwnedProcess("cli", () => Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 90000)"]));
+    servers.push(live);
+    expect(read().children.map(c => c.pid)).toEqual([live.pid]);
+    live.kill("SIGKILL");
+    await live.exited;
+  } finally { lifecycle.release(); }
+});
+
+test("an unreadable live child identity still kills the handle and suspends launches", async () => {
+  const lifecycle = acquireSpendLedgerServerLifecycle(home);
+  const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 90000)"]);
+  servers.push(child);
+  const identity = processHolder.startIdentityOf;
+  const unreadable = spyOn(processHolder, "startIdentityOf").mockImplementation(pid => pid === child.pid ? undefined : identity(pid));
+  try {
+    expect(() => spawnOwnedProcess("acp", () => child)).toThrow("register managed child");
+    await child.exited;
+    expect(child.signalCode !== null || child.exitCode !== 0).toBe(true);
+    expect(() => spawnOwnedProcess("ssh", () => { throw new Error("launched"); })).toThrow("unconfirmed");
+  } finally { unreadable.mockRestore(); lifecycle.release(); }
+});

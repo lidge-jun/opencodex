@@ -119,7 +119,7 @@ test("healthy live intercept, applied settings.json, and healthy SSH remote host
     const applied = applyDesktopFirstParty(config, { opencodexConfigDir: root, claudeConfigDir: claudeDir });
     expect(applied.ok).toBe(true);
 
-    const report = await collectClaudeFirstPartyDoctorReport(config, {
+    const inspect = () => collectClaudeFirstPartyDoctorReport(config, {
       configDir: root,
       claudeConfigDir: claudeDir,
       platform: "linux",
@@ -137,6 +137,7 @@ test("healthy live intercept, applied settings.json, and healthy SSH remote host
       }),
     });
 
+    const report = await inspect();
     expect(report.intercept.connectListening).toBe(true);
     expect(report.intercept.tlsListenerAlive).toBe(true);
     expect(report.intercept.level).toBe("ok");
@@ -153,6 +154,22 @@ test("healthy live intercept, applied settings.json, and healthy SSH remote host
     expect(lines.some(line => line.includes("CONNECT proxy"))).toBe(true);
     expect(lines.some(line => line.includes("settings.json"))).toBe(true);
     expect(lines.some(line => line.includes("gpu-box"))).toBe(true);
+    // A verified current tunnel does not settle another forward from an earlier release.
+    const path = join(root, "claude-intercept", "remote-tunnels.json");
+    for (const evidence of [JSON.stringify([{ host: "gpu-box", remotePort: 10202, pid: process.pid }]), "{broken"]) {
+      writeFileSync(path, evidence);
+      const warning = await inspect();
+      const remote = warning.remoteHosts[0]!;
+      expect(remote).toMatchObject({
+        level: "warn", tunnelAlive: true, tunnelPid: sshPid, tunnelStatus: "live", legacyPidfile: "unverified",
+      });
+      expect(remote.detail).toContain("forward=reachable");
+      expect(remote.detail).toContain("legacy pidfile");
+      expect(remote.hint).toContain("Archive");
+      expect(remote.hint).toContain("every legacy forward");
+      expect(warning.hints).toContain(remote.hint!);
+      expect(readFileSync(path, "utf8")).toBe(evidence);
+    }
     await server.stop(true);
     server = undefined;
     expect(getClaudeRemoteTunnelSupervisor()).toBeNull();
@@ -174,6 +191,120 @@ test("healthy live intercept, applied settings.json, and healthy SSH remote host
     }
   }
 }, SPAWN_BUDGET_MS);
+
+test("doctor reports a legacy Claude tunnel as unverified without authorizing a signal", async () => {
+  const config = baseConfig({
+    claudeCode: {
+      enabled: true,
+      cliFirstParty: true,
+      desktopMode: "first-party",
+      remoteHosts: [{ host: "gpu-legacy", remotePort: 10200, enabled: true }],
+    },
+  });
+  const legacyPath = join(root, "claude-intercept", "remote-tunnels.json");
+  mkdirSync(join(root, "claude-intercept"), { recursive: true });
+  writeFileSync(legacyPath, JSON.stringify([
+    { host: "gpu-legacy", pid: 4242, remotePort: 10200, localProxyPort: 10201, startedAt: "2026-12-07T00:00:00Z" },
+  ]));
+  const report = await collectClaudeFirstPartyDoctorReport(config, {
+    configDir: root,
+    claudeConfigDir: claudeDir,
+    platform: "linux",
+    probeIntercept: async () => ({ connectListening: false, tlsListenerAlive: false }),
+    inspectRemote: async ({ host, remotePort }) => ({
+      ok: true,
+      host,
+      remotePort,
+      caStatus: "match",
+      settingsKind: "applied",
+      tokenMatch: true,
+      portMatch: true,
+      noProxyCoversLoopback: true,
+      portForwardReachable: true,
+    }),
+  });
+
+  const remote = report.remoteHosts[0]!;
+  expect(remote).toMatchObject({
+    tunnelAlive: false,
+    tunnelPid: null,
+    tunnelStatus: "unverified",
+    legacyPidfile: "unverified",
+    level: "warn",
+  });
+  expect(remote.detail).toContain("tunnel=unverified");
+  expect(remote.detail).toContain("legacy pidfile (pid 4242)");
+  expect(remote.detail).toContain("forward=reachable");
+  expect(remote.hint).toContain("will not signal an unverified tunnel");
+});
+
+test("doctor marks a remote forward without an owned tunnel as unverified", async () => {
+  const config = baseConfig({
+    claudeCode: {
+      enabled: true,
+      cliFirstParty: true,
+      desktopMode: "first-party",
+      remoteHosts: [{ host: "gpu-forward", remotePort: 10200, enabled: true }],
+    },
+  });
+
+  const report = await collectClaudeFirstPartyDoctorReport(config, {
+    configDir: root,
+    claudeConfigDir: claudeDir,
+    platform: "linux",
+    probeIntercept: async () => ({ connectListening: false, tlsListenerAlive: false }),
+    inspectRemote: async ({ host, remotePort }) => ({
+      ok: true,
+      host,
+      remotePort,
+      caStatus: "match",
+      settingsKind: "applied",
+      tokenMatch: true,
+      portMatch: true,
+      noProxyCoversLoopback: true,
+      portForwardReachable: true,
+    }),
+  });
+
+  const remote = report.remoteHosts[0]!;
+  expect(remote).toMatchObject({ tunnelAlive: false, tunnelPid: null, tunnelStatus: "unverified", legacyPidfile: "absent", level: "warn" });
+  expect(remote.detail).toContain("local tunnel unverified");
+  expect(remote.hint).toContain("confirming its command and ownership");
+});
+
+test("doctor confirms a remote forward is stopped when no legacy record remains", async () => {
+  const config = baseConfig({
+    claudeCode: {
+      enabled: true,
+      cliFirstParty: true,
+      desktopMode: "first-party",
+      remoteHosts: [{ host: "gpu-stopped", remotePort: 10200, enabled: true }],
+    },
+  });
+  const report = await collectClaudeFirstPartyDoctorReport(config, {
+    configDir: root,
+    claudeConfigDir: claudeDir,
+    platform: "linux",
+    probeIntercept: async () => ({ connectListening: false, tlsListenerAlive: false }),
+    inspectRemote: async ({ host, remotePort }) => ({
+      ok: true,
+      host,
+      remotePort,
+      caStatus: "match",
+      settingsKind: "applied",
+      tokenMatch: true,
+      portMatch: true,
+      noProxyCoversLoopback: true,
+      portForwardReachable: false,
+    }),
+  });
+
+  const remote = report.remoteHosts[0]!;
+  expect(remote).toMatchObject({ tunnelStatus: "stopped", legacyPidfile: "absent", level: "warn" });
+  expect(remote.detail).toContain("tunnel=stopped (confirmed)");
+  expect(remote.detail).toContain("forward unreachable");
+  expect(remote.detail).not.toContain("unverified");
+});
 
 test("stale settings.json reports exact token, port, and NO_PROXY loopback drift with remediation", async () => {
   ensureLocalInterceptCa(root);
@@ -282,10 +413,11 @@ test("remote host drift, unreachable forward, dead tunnel, and picker CA untrust
   const hostA = report.remoteHosts.find(item => item.host === "gpu-a")!;
   expect(hostA.level).toBe("warn");
   expect(hostA).toMatchObject({ tunnelAlive: false, tunnelPid: null });
-  expect(hostA.detail).toContain("local tunnel stopped");
+  expect(hostA.detail).toContain("local tunnel unverified");
+  expect(hostA.detail).not.toContain("stopped");
   expect(hostA.detail).toContain("CA drift");
   expect(hostA.detail).toContain("forward unreachable");
-  expect(hostA.hint).toContain("ocx claude remote add gpu-a");
+  expect(hostA.hint).toContain("confirming its command and ownership");
 
   const hostB = report.remoteHosts.find(item => item.host === "gpu-b")!;
   expect(hostB.level).toBe("warn");

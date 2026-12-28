@@ -64,6 +64,8 @@ another process with a higher epoch, refuses the write, and the process stays re
 - `src/codex/account-store.ts` checks before the rename that publishes `codex-accounts.json`. A rotated token
   that waits for a busy config lock stops waiting once the home was taken over.
 - `src/oauth/store.ts` checks before the write and again before the rename that publishes `auth.json`.
+  A fence refusal after OAuth rotation ends the caller's wait. The [refresh owner](providers/generic-account-pool.md)
+  retains the successor in memory and retries the guarded save without another token exchange.
 - `src/lib/spend-ledger-owner.ts` checks on every access to the spend journal, its salt and the affinity store, and again before the rename that ends a journal compaction.
 
 A takeover commits its epoch to `config-mutation.sqlite`, so it waits for a config transaction that is
@@ -91,18 +93,46 @@ the exact entry. A changed file, a later lease or a late callback cannot authori
 The OS creates a process before it gives the caller a PID. A crash between that operation and synchronous
 registration can leave an unrecorded process. Recovery covers durably registered leaders. Before returning
 a managed child to its caller, the server records its identity and syncs the temporary file. If publication
-fails it immediately kills the new child by its handle and suspends launches.
+fails for a live or unverified child it immediately requests termination by handle and suspends launches.
+A probe whose exit is already confirmed by its handle or by an absent PID needs no registration.
+The caller still receives the handle to collect its output and exit status. A failed identity lookup
+alone never proves exit.
 
 Recovery enumerates the file even for removed links. It requires the same home, a previous epoch, a dead
 owner, the same PID space and exact OS creation identity. It checks the lease and the persisted record
-again before signalling. Linux binds a pidfd, Windows checks creation time and account on the terminating
-handle, and macOS rechecks creation time immediately before delivery. A recycled PID is never sufficient.
+again before signalling. Linux binds a pidfd. Windows x64 and ARM64 check creation time and account
+on the terminating handle. The [Windows sentinel startup race](ops/service-health-recovery.md)
+concerns binding a newly spawned sentinel to its parent.
+
+macOS has a separate race. The server rechecks creation time immediately before sending SIGKILL
+by numeric PID. If the original leader exits and the OS reassigns its PID in that interval, the signal
+can reach the new occupant. The subsequent exit check cannot undo delivery. Operators who cannot
+accept this risk can disable automatic cleanup and verify each process manually.
+
 Normal shutdown retains the adapters' process-tree cleanup. Recovery never guesses a process group from
 a dead leader. Unconfirmed cleanup suspends managed launches until restart and preserves unresolved
 records. Setting `OPENCODEX_DISABLE_ORPHAN_CLEANUP=1` skips startup signalling while keeping tracking
 and normal shutdown. Standalone client tunnels have their own adoption lifecycle.
 
 `tests/lib/owned-processes.test.ts` exercises crash recovery and refusal with real processes.
+
+### Retiring records after a PID namespace change
+
+A process in a replacement namespace cannot establish exit in the old one. A skipped record
+continues to block launches on every restart. The operator stops all writers and automatic restarts
+for the home, then uses the original host or container manager to verify teardown of **every**
+recorded owner and child and checks that all SSH forwards have closed. A missing local PID or a
+different namespace is insufficient. Only after that verification may the operator move the entire
+`owned-processes.json` out of the home to a private location and start a single server. If any
+record is unresolved, the file stays in place. The opt-out does not retire records.
+
+### Rollback
+
+Before starting a build that expects per-link PID files, stop the current server and verify that
+its managed children have exited and every remote forward has closed. After a crash, recover
+with the registry-aware version first or verify teardown manually. An older server cannot see
+a registered tunnel and may start another route while the previous tunnel still holds its port.
+The [state format check](state-formats.md#update-contract) does not establish process exit.
 
 ## CLI commands
 

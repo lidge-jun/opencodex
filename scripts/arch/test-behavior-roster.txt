@@ -1136,6 +1136,7 @@
 2	Windows %s terminal EOF with native CloseHandle failure retains owner and reports cleanup
 1	Windows (#9230): a different creation time is released; equal or unreadable is not
 1	Windows ACL hardening applies to restore records and leaves client files inherited
+1	Windows ARM64 reads live same-user holder and child ticks without enabling service stop
 1	Windows CMD invocation keeps its interpreter options and launch environment
 1	Windows CONNECT chooser separates browser claude.ai from CLI api.anthropic.com
 1	Windows Node apply launches with an absent runtime
@@ -1547,6 +1548,7 @@
 2	`${protocol} upstream failure delivers 502 and releases ${input === "buffered" ? "a buffered" : "an"} unfinished upload`
 12	`${protocol}: ${scenario} invokes real admission and real native parser/handler`
 2	`${provider} orders full and partial observations per window and generation`
+3	`${provider} retains a rotated OAuth successor across a writer fence refusal`
 3	`${rejection} refusal has no fabricated history ID`
 6	`${removal} revocation ignores an unrelated malformed journal (${malformed})`
 2	`${resumed ? "resumed" : "enrolled"} remembered session can still log out`
@@ -3755,6 +3757,7 @@
 1	a peer that releases during the final wait is still acquired before the deadline
 1	a peer's clear also drops this process's in-memory hold, so a later refusal is not extended by it
 1	a peer's pending holds from before a clear never come back, however late it flushes
+1	a pending OAuth save stops on a higher writer epoch
 1	a pending crash publication withholds zero and explicit restart changes epoch
 1	a pending exclusive reservation physically excludes another listener
 1	a pending hold is restored on rebind even when the file cannot be read
@@ -3857,6 +3860,7 @@
 1	a private file without permissions is repaired by its owner
 1	a private object starts no process, and a link is left to PowerShell
 1	a probe that cannot answer fails closed, and the spend-ledger owner reports it as unavailable
+1	a probe that exited before registration keeps its output and permits the next launch
 1	a probe that failed while lifecycle work ran counts once, at the time it settled
 1	a probe that hangs never delays noticing a disconnect, and stop() aborts it instead of waiting
 1	a probe that succeeded while lifecycle work ran is neither timed out nor failed, and its tunnel starts afterwards
@@ -4100,6 +4104,7 @@
 1	a replacement listener receives no client proof, bearer or message without server identity proof
 1	a replacement lock after original handle close cannot retain the old authority
 1	a replacement lock survives while the original offline apply Worker closes
+1	a replacement login wins over the pending OAuth save
 1	a replacement or metadata change during verification cannot skip hardening
 1	a replacement pidfile that reuses the original pid with another start time keeps the link blocked while it lives
 1	a replacement process mints a fresh authority and records the outgoing public root
@@ -4792,6 +4797,7 @@
 1	an ACL on the plugin directory blocks plugin loading
 1	an API-key compact request carries every configured header
 2	an Anthropic %s probe that only retires the monthly fallback cannot authorize retained bars
+1	an Anthropic intent replacement cannot be cleared or committed through by a pending save
 1	an Anthropic refresh with an unknown outcome still asks for a login
 1	an Anthropic worker answer with only a stale Advisor call needs no continuation
 1	an Antigravity Terms of Service ban pauses the sending account through normalization
@@ -5293,6 +5299,7 @@
 1	an unreadable ledger during omitted-account lookup keeps the caller on its operation
 1	an unreadable ledger refuses new spends and preserves its bytes
 1	an unreadable listener on a managed port vetoes shared writes end to end
+1	an unreadable live child identity still kills the handle and suspends launches
 1	an unreadable login registration does not prove supervision failed
 1	an unreadable or malformed device store fails closed without issuing a cookie or overwriting it
 1	an unreadable pidfile that becomes readable is watched like any earlier tunnel until its process is gone
@@ -6505,13 +6512,16 @@
 1	distinct Team/Business workspace members sharing chatgptAccountId remain eligible during rotation
 1	distributed image 401 cools the failed key without replaying the paid POST
 1	doctor classifies and explicitly backs up a stable zero-byte coordinator
+1	doctor confirms a remote forward is stopped when no legacy record remains
 1	doctor detects adjacent large file identities
 1	doctor distinguishes unversioned, rowless, and authoritative coordinators
 1	doctor distinguishes zero, pending, retryable, and integrity restore states
 1	doctor inspection is immutable and refuses sidecars, unsafe modes, and symlinks
+1	doctor marks a remote forward without an owned tunnel as unverified
 1	doctor mentions a file that cannot be written and ignores the read-only attribute
 1	doctor names the refusal and its recovery step instead of a restart command
 1	doctor recognizes the native ID retained on an alias row
+1	doctor reports a legacy Claude tunnel as unverified without authorizing a signal
 1	doctor skips an unavailable default intercept port and probes only a valid override
 1	does not bind a cookie to token claims without independent web identity
 1	does not create a database or adopt an incompatible or foreign provider store
@@ -7753,6 +7763,7 @@
 1	loopback hub reads only the explicitly authenticated key and strips account attribution
 1	loopback inspection failure is joined and never treated as a lost candidate
 1	loopback metered consent is explicit on/off, survives partial edits and rejects malformed input before transport
+1	losing the account guard during a delayed interim save stops the remaining refresh
 1	lost enrollment reply retains transaction; repeating the exact command reconciles rather than replaces credentials
 1	lstat to open replacement and every descriptor identity field fail closed
 1	macOS ACL inspection distinguishes plain metadata from access entries
@@ -8148,6 +8159,7 @@
 1	native WebSocket preserves incomplete framing with global opt-in enabled
 1	native Windows own evidence has a registry host and unknown start
 1	native Windows owner observation binds argv to the same identity and refuses unavailable proof
+1	native Windows reads stable creation identities for the holder and its live child
 1	native admission refuses history, unknown flags, rich inputs and duplicate semantics
 1	native aliases retain upstream multi-agent pins in default mode
 1	native and reference typecheck honor root scope and declarations without running a check script or emitting files

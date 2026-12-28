@@ -97,6 +97,9 @@ file. If an older build must not ignore a new store, its owner checks the file b
 `src/link/child-replant.ts` does for linked Children when an update passes `--allow-downgrade`. A store
 that starts at format 2 makes the npm updater refuse such a package, but not the other installers.
 
+A rollback to a build without the child registry also requires [verified child exit](home-lease.md#rollback)
+before that server starts. The updater's format check cannot detect a live SSH forward.
+
 Two rules for the table follow from this. The row of a released store stays even when its feature is
 removed, and `oldestReadable` rises only when an update from the older format may be refused.
 `tests/update/update-contract-gate.test.ts` holds the table to that fixed record. It does not cover

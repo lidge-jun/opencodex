@@ -611,6 +611,22 @@ To skip automatic cleanup, set `OPENCODEX_DISABLE_ORPHAN_CLEANUP=1` in the serve
 before starting the proxy. Child tracking and normal shutdown stay active. Unset the variable
 and restart to resume cleanup.
 
+### After replacing a container or rolling back
+
+If you reuse a home in a new PID namespace, the new server cannot tell whether the old
+processes have exited. Restarting alone will not clear the launch block.
+
+1. Stop every server using that home and pause automatic restarts.
+2. On the original host or through its container manager, verify that every recorded owner
+   and child has exited. Confirm the remote SSH forwards have closed. Never stop a process
+   based only on a matching PID in the new container.
+3. Only after verifying every entry, move `owned-processes.json` to a private backup location
+   outside the home. Start one server and check the links. If you cannot verify an entry,
+   leave the file in place.
+
+Before rolling back to a version that uses per-link PID files, verify child exit and closed
+forwards **before starting the older version**. It cannot see tunnels in the new registry.
+
 ## Storage cleanup
 
 `storageCleanupPolicy` is disabled by default. When enabled, it runs on `startup`, `daily`, `weekly`,

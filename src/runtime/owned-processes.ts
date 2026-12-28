@@ -7,7 +7,7 @@ import { atomicWriteFileNoFollow, atomicWriteFileNoFollowUnclaimed } from "../co
 import { ownerScope, samePidSpace, startIdentityOf } from "../lib/process-holder.mjs";
 import { assertSpendLedgerOwnerHeld } from "../lib/spend-ledger-owner";
 import { openVerifiedPidfd } from "../service/health-sentinel-linux";
-import { windowsProcessNative } from "../service/windows-process-native";
+import { windowsOwnedProcessNative } from "../service/windows-process-native";
 import { heldHomeId, holdWriterEpoch, homeLeaseSnapshot, recordLockPaths, type HomeLease } from "./home-lease";
 import { currentHolder, isWriterEpoch, observeHolder, readHomeLeaseDescriptor, type HomeLeaseHolder } from "./home-lease-descriptor";
 
@@ -82,7 +82,7 @@ function terminate(row: RecordEntry, verify: () => boolean): void {
     try { if (verify()) opened.handle.terminate(); }
     finally { opened.handle.close(); }
   } else if (process.platform === "win32") {
-    const native = windowsProcessNative();
+    const native = windowsOwnedProcessNative();
     if (native && verify()) native.terminate(row.pid, BigInt(row.startId.slice("win32:".length)));
   } else if (process.platform === "darwin" && verify()) {
     process.kill(row.pid, "SIGKILL");
@@ -180,10 +180,9 @@ class Registry {
     }
   }
 
-  register(pid: number, kind: Kind, key?: string): () => void {
-    const startId = startIdentityOf(pid);
+  register(pid: number, startId: string, kind: Kind, key?: string): () => void {
     const { holder, homeId } = this;
-    if (!startId || !holder.startId || !homeId || !samePidSpace(holder.ownerScope, ownerScope())) {
+    if (!holder.startId || !homeId || !samePidSpace(holder.ownerScope, ownerScope())) {
       throw new Error("Managed child identity unavailable");
     }
     const entry: RecordEntry = {
@@ -213,7 +212,17 @@ export function beginOwnedProcesses(configDir: string, home: HomeLease): () => v
   return () => { if (--registry.references === 0 && active === registry) active = undefined; };
 }
 
-type ManagedChild = { pid?: number; kill(signal: NodeJS.Signals): unknown };
+type ManagedChild = {
+  pid?: number;
+  readonly exitCode?: number | null;
+  readonly signalCode?: NodeJS.Signals | number | null;
+  kill(signal: NodeJS.Signals): unknown;
+};
+
+function exited(child: ManagedChild): boolean {
+  return child.exitCode != null || child.signalCode != null;
+}
+
 function launchOwned<T extends ManagedChild>(
   kind: Kind, launch: () => T, onExit: (child: T, release: () => void) => void, key?: string,
 ): T {
@@ -223,7 +232,17 @@ function launchOwned<T extends ManagedChild>(
   const child = launch();
   if (child.pid === undefined) return child; // node:child_process reports spawn failures asynchronously.
   try {
-    const release = registry.register(child.pid, kind, key);
+    // A short probe can finish before the OS identity read. Preserve its pipes and status.
+    if (exited(child)) return child;
+    const startId = startIdentityOf(child.pid);
+    if (exited(child)) return child;
+    if (!startId) {
+      // An unreadable live PID (including EPERM) is not proof of exit.
+      try { process.kill(child.pid, 0); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return child; }
+      throw new Error("Managed child identity unavailable");
+    }
+    const release = registry.register(child.pid, startId, kind, key);
     onExit(child, release);
     return child;
   } catch (cause) {
