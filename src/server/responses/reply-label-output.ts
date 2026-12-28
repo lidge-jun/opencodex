@@ -56,13 +56,17 @@ function snapshot(r: Row): Row | null | undefined {
   return found;
 }
 
+function topMatches(r: Row, text: string) {
+  return r.output_text === undefined || r.output_text === text;
+}
+
 function patchTop(r: Row, text: string, suffix: string) {
-  if (typeof r.output_text === "string" && r.output_text.endsWith(text)) r.output_text += suffix;
+  if (r.output_text === text) r.output_text += suffix;
 }
 function nonstream(buf: Buffer, find: Find) {
   const r = JSON.parse(decoder.decode(buf)),
     part = prose(snapshot(r) ?? undefined);
-  if (!part) return;
+  if (!part || !topMatches(r, part.text)) return;
   const suffix = find();
   if (!suffix) return;
   patchTop(r, part.text, suffix);
@@ -161,7 +165,7 @@ function amend({ tail, adverse, delta, identity, omit, lastSequence }: Closing, 
     source = prose(item),
     r = terminal.response,
     copy = snapshot(r);
-  if (!source || copy === null || (!copy && r.output_text != null && r.output_text !== source.text)) return;
+  if (!source || copy === null || !topMatches(r, source.text)) return;
   // A decision against this reply counts wherever it arrived in the stream.
   if (adverse.has("") || adverse.has(item.id)) return;
   if (notices.some(({ e, raw }) => reviewNotice(e, identity, item.id, raw.length) !== "neutral")) return;

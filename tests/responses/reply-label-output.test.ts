@@ -100,6 +100,7 @@ test("nonstream JSON container, successful prose only, no new response fields", 
   expect(result.output[0].content[0].text).toBe(value + suffix);
   expect(Object.keys(result)).toEqual(Object.keys(r));
   for (const data of [
+    { ...r, output_text: "conflicting text" },
     { ...r, status: "incomplete" },
     { ...r, error: { message: "error" } },
     response(message("true")),
@@ -153,6 +154,7 @@ test("arbitrary UTF-8 chunking, CRLF, ordered delta, three done records, snapsho
 test("do not annotate mismatched items, tool turns, invalid, ambiguous, failed or partial events", async () => {
   for (const mutate of [
     (a: any[]) => a.pop(),
+    (a: any[]) => (a[6].response.output_text = "conflicting text"),
     (a: any[]) => (a[6].response.id = "wrong"),
     (a: any[]) => (a[6].response.output[0].id = "mismatch"),
     (a: any[]) => (a[6].response.output[0].content[0].text = "mismatch"),
