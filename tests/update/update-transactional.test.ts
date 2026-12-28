@@ -2,12 +2,13 @@
  * #1942 / #1849: transactional update invariant — the live tree is always either
  * old-complete or new-complete, never a partial skeleton, across every injected fault.
  */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   bootRestoreProbe,
+  listUpdateBackups,
   transactionalNpmUpdate,
   verifyInstallTree,
 } from "../../src/update/transactional-install.mjs";
@@ -73,14 +74,51 @@ describe("#1942 transactional update", () => {
   });
 
   test("happy path swaps and keeps a backup; stage scaffolding is gone", () => {
-    const result = transactionalNpmUpdate({
-      packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
-      runNpm: stagingNpm("2.0.0"),
+    const swap = (targetVersion: string) => transactionalNpmUpdate({
+      packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion, tag: "latest",
+      runNpm: stagingNpm(targetVersion),
     });
-    expect(result.ok).toBe(true);
-    expect(liveVersion(packageDir)).toBe("2.0.0");
-    expect(existsSync(result.backup!)).toBe(true);
-    expect(liveVersion(result.backup!)).toBe("1.0.0");
+    const stamp = ".ocx-backup-2026-12-28T00-23-47-200Z";
+    const next = ".ocx-backup-2026-12-28T00-23-47-201Z";
+    const time = Date.parse("2026-12-28T00:23:47.200Z");
+    setSystemTime(time);
+    try {
+      const first = swap("2.0.0");
+      expect(first.ok).toBe(true);
+      expect(liveVersion(packageDir)).toBe("2.0.0");
+      expect(existsSync(first.backup!)).toBe(true);
+      expect(liveVersion(first.backup!)).toBe("1.0.0");
+      const record = join(dirname(first.backup!), ".ocx-swap.json");
+      const original = readFileSync(record, "utf8");
+      const second = swap("3.0.0");
+      expect(second).toMatchObject({ ok: true });
+      expect(liveVersion(second.backup!)).toBe("2.0.0");
+      expect(liveVersion(first.backup!)).toBe("1.0.0");
+      expect(readFileSync(record, "utf8")).toBe(original);
+      expect(listUpdateBackups(packageDir)).toEqual([stamp, stamp + "-0001"]);
+
+      // Pruning leaves a hole at -0001 after the third swap. Never reuse it.
+      const third = swap("4.0.0");
+      const fourth = swap("5.0.0");
+      setSystemTime(time + 1);
+      const fifth = swap("6.0.0");
+      const names = [first, second, third, fourth, fifth].map(result => {
+        expect(result).toMatchObject({ ok: true });
+        return basename(dirname(result.backup!));
+      });
+      expect(names).toEqual([stamp, stamp + "-0001", stamp + "-0002", stamp + "-0003", next]);
+      expect([...names].reverse().sort()).toEqual(names);
+      // The Windows service uses dir /b /ad /o-n (newest name first).
+      expect([...names].sort().reverse()).toEqual([next, stamp + "-0003", stamp + "-0002", stamp + "-0001", stamp]);
+
+      const last = join(scopeDir, next + "-9999");
+      mkdirSync(last);
+      expect(swap("7.0.0")).toMatchObject({ ok: false, phase: "swap-backup", code: "EEXIST" });
+      expect(existsSync(last)).toBe(true);
+      expect(liveVersion(packageDir)).toBe("6.0.0");
+    } finally {
+      setSystemTime();
+    }
   });
 
   test("global staging explicitly allows only Bun's required install script", () => {
