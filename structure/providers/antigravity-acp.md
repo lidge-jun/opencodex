@@ -150,8 +150,8 @@ Quota refusals, sign-out and successful turns use a separate account identity ca
 credential refresh preserves that identity, so a refusal still sets the cooldown and a success still clears it.
 A new sign-in invalidates the original account identity and late results cannot update the new login.
 
-The Linux D12 test launcher seeds the isolated default home through
-`tests/fixtures/agy-acp/d12-default-storage.ts` before each simulated ACP proxy starts. With
+The D12 harness writes a synthetic default login into the isolated home before each simulated ACP proxy
+starts (`native/ocx-e2e/cases/pool/proxy.ts`), so its cases also run without the test launcher. With
 `OCX_REQUIRE_NETNS=1`, a failed namespace probe fails the suite. Otherwise the cases skip when
 isolation is unavailable, including on CI runners that restrict unprivileged namespaces.
 

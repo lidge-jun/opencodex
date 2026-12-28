@@ -192,6 +192,28 @@ one column and model/effort controls share another. On narrower screens, control
 labels in the same reading order. Long version labels are shortened visually; hover the version
 badge or the version value to read the full value.
 
+### When opencodex was updated while the dashboard was open
+
+An open tab keeps the dashboard it was loaded with. If the running opencodex changes, the version in
+the sidebar shows both numbers and a banner explains what to do:
+
+- **The running opencodex is newer.** The page becomes read-only. You can still look around, but
+  changes are not sent until you choose **Refresh page**.
+- **The running opencodex is older**, for example after a rollback. Changes that version supports
+  still work. Newer ones are not sent.
+
+The page does not refresh by itself while it may hold something you typed or changed, because a
+refresh clears it. Copy what you need first. If a part of the dashboard is missing after an update
+and nothing is unsaved, the page refreshes itself once. If that does not help, it says so and leaves
+the next step to you.
+
+If the versions still differ after a refresh, restart opencodex. If the message stays, reinstall it.
+See [Update failed](/troubleshooting/update-failed/).
+
+When you manage a Hub directly, the Hub's version is compared as well. If it is newer than this
+dashboard, Hub settings are read-only here: update opencodex on this device or use the Hub's own
+dashboard.
+
 ### Quota summary bar
 
 A one-line summary at the top of every page except the Startup page shows each provider's current

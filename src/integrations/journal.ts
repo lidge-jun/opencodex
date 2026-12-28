@@ -343,7 +343,10 @@ export function findCommittedOperation(opId: string, dir: string = integrationsD
         || typeof row.by !== "string" || !row.by) throw new Error("integration journal contains invalid recovery metadata");
       continue;
     }
-    if (!isJournalEntry(row)) throw new Error("integration journal contains invalid recovery metadata");
+    // The row of a client only a newer version has cannot be judged further, and says nothing about the others.
+    if (!isHistoryRow(row) || (isIntegrationClientId(row.clientId) && !isJournalEntry(row))) {
+      throw new Error("integration journal contains invalid recovery metadata");
+    }
     if (row.opId === opId) found = row;
   }
   return found;
@@ -522,6 +525,26 @@ export function listPendingOperations(dir: string = integrationsDir()): PendingO
   }
   const startedAt = ({ content }: PendingOperationFile) => content.kind === "operation" ? Date.parse(content.operation.entry.at) : 0;
   return files.sort((left, right) => startedAt(left) - startedAt(right));
+}
+
+/**
+ * Pending files of clients this version does not know, by the name of the client. A newer version left them, and only that one
+ * can settle them. Nothing else may tell of what they changed, so they must never be deleted unseen.
+ */
+export function listUnknownPendingOperations(dir: string = integrationsDir()): { path: string; clientId: string }[] {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch (error) {
+    if (isMissingPathError(error)) return [];
+    throw error;
+  }
+  return names.sort().flatMap(name => {
+    if (!name.startsWith("pending-") || !name.endsWith(".json")) return [];
+    const clientId = PENDING_NAME.exec(name)?.[1];
+    if (clientId !== undefined && isIntegrationClientId(clientId)) return [];
+    return [{ path: join(dir, name), clientId: clientId ?? name }];
+  });
 }
 
 /** Keep a damaged file as evidence, under a name no reader treats as a change to recover. */

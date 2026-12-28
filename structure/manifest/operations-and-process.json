@@ -134,6 +134,16 @@
     ]
   },
   {
+    "path": "ops/release-promotion.md",
+    "tier": 6,
+    "title": "Release promotion",
+    "scope": "Release holds on dev and the preview evidence of commit and lockfiles that a stable release has to match.",
+    "documents": [
+      ".github/",
+      "scripts/"
+    ]
+  },
+  {
     "path": "ops/windows-code-signing.md",
     "tier": 6,
     "title": "Windows Code Signing",

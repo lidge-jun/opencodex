@@ -414,7 +414,7 @@ to equal `true`. Independent review of the legacy history mapping, security revi
 evidence and settings must be resolved before cutover; this text does not attest those gates.
 Docs publishing is separate. Dispatch inputs are `tag` (`latest` or `preview`), `dry-run`
 (default `true`), `expected-sha`, `version` and `resume-after-npm-publish`; `scripts/release.ts`
-dispatches ordinary runs only, so a resume is dispatched by hand. [Cross-platform CI](cross-platform-ci.md) describes the refusal of stale `native/goat2` patches.
+dispatches ordinary runs only, so a resume is dispatched by hand. [Release promotion](release-promotion.md) describes release holds and the preview a stable release needs. [Cross-platform CI](cross-platform-ci.md) describes the refusal of stale `native/goat2` patches.
 
 Each Darwin standalone executable is a thin Mach-O whose sole LC_UUID is rewritten by `scripts/build-standalone.ts` from the product, package version and target architecture before signing. Desktop sidecar preparation consumes these outputs before universal assembly; malformed or missing UUID commands fail the build. This gives each release slice its own stable identity for macOS Local Network privacy.
 The `package-standalone` job in `.github/workflows/release.yml` also builds Bun compiled

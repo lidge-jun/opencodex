@@ -34,6 +34,7 @@ export const FILE_INTEGRATION_CLIENTS = [
   "t3code",
   "github-copilot-app",
   "github-copilot",
+  "gemini-cli",
 ] as const;
 
 export const INTEGRATION_REFUSAL_REASONS: ReadonlySet<string> = new Set<IntegrationRefusalReason>([
@@ -83,6 +84,10 @@ const PLAN_SCHEMA_PATHS = new Set([
   "provider_models.opencodex",
   // GitHub Copilot keeps its provider and model rows in two arrays.
   "providers.[name=opencodex]",
+  // Gemini CLI reads two variables from its .env and the sign-in mode from settings.json.
+  "env.GOOGLE_GEMINI_BASE_URL",
+  "env.GEMINI_API_KEY",
+  "settings.security.auth.selectedType",
   // ZCode reads its providers from a second file; a plan for it publishes that
   // file's templates, and a path missing here is rejected as an invalid preview.
   "config.providerConfigRules.providerRules.[providerId=opencodex]",

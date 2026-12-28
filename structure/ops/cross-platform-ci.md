@@ -227,7 +227,8 @@ its own machine first. It never passes `--allow-open-egress`, which is for devel
 **Network namespace suites.** The self-hosted pool refuses unprivileged user namespaces, and that isolation stays.
 The suites under `tests/e2e-style/` that need a namespace therefore skip those cases there, and so they do on a
 developer machine without namespaces. The `netns parity` job runs them where they cannot be skipped. It uses a hosted
-runner only, lifts Ubuntu's AppArmor restriction on that machine and runs `scripts/ci/netns-parity-e2e.ts`. The script
+runner only, installs Rust for the suite that builds `ocx-child`, requires `unshare`, `setpriv`, `ip` and `openssl`,
+lifts Ubuntu's AppArmor restriction on that machine and runs `scripts/ci/netns-parity-e2e.ts`. The script
 sets `OCX_REQUIRE_NETNS=1`, with which `tests/helpers/netns.ts` turns an unavailable namespace into a failure. It then reads the
 JUnit report of each suite and fails for a skipped or todo case, for no executed case, for a report that is missing
 or contradicts itself, and for a nonzero exit code. It sets `CI=true`, with which Bun refuses `test.only`. A suite that does not use the helper is held to the same report.
@@ -240,7 +241,7 @@ The discovery test also checks for `tests/e2e-style/parity-pool-d12.test.ts`, wh
 cases and three controls. The test simulating a denied namespace lives in `tests/ci-workflows/parity-pool-netns.test.ts`.
 A suite that starts a child `bun test` writes the child's report to `OCX_NETNS_REPORT_DIR`, where its cases are
 counted too, as `parity-harness-home-swap.test.ts` does. A case in such a suite may not be skipped on hosted Ubuntu for any reason.
-`rust-crates.yml` starts the job for a change of `src/`, the harness, the suites, their helpers and fixtures or `scripts/`
+`rust-crates.yml` starts the job for a change of `src/`, `ocx-child` or a crate it links, the harness, the suites, their helpers and fixtures or `scripts/`
 (`selectsNetnsParity`), and `rust crates` requires it. `ci.yml` has the same job for manual runs, where `ci` and the release evidence
 require it. The evidence policy pins the script and the helper. It does not pin the suites, because each change of one would then need a
 policy entry. Review and the test case roster cover those. `tests/ci-workflows/netns-parity-e2e.test.ts` covers the script, the failure and the clean skip.

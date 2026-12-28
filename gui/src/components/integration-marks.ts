@@ -74,6 +74,7 @@ export const INTEGRATION_MARKS: Record<OverviewClientId | "antigravity" | "orca"
   t3code: CLIENT_MARKS.t3code ?? null,
   "github-copilot-app": CLIENT_MARKS["github-copilot-app"] ?? null,
   "github-copilot": CLIENT_MARKS["github-copilot"] ?? null,
+  "gemini-cli": CLIENT_MARKS["gemini-cli"] ?? null,
   // The Antigravity tab is a gateway-client switch, not an overview row.
   antigravity: "/provider-icons/antigravity-color.svg",
 };

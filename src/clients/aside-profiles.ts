@@ -218,8 +218,8 @@ export function guardAsideProfileIO(profile: AsideProfile, io: IntegrationIO, pr
     ...(lstatProbe
       ? { lstatKind: (path: string) => { check(path, path === selected.detectDir, false); return lstatProbe(path); } }
       : {}),
-    writeText: (path, text) => { check(path, false, true); io.writeText(path, text); },
-    removeFile: path => { check(path, false, true); io.removeFile(path); },
+    writeText: (path, text, expected) => { check(path, false, true); io.writeText(path, text, expected); },
+    removeFile: (path, expected) => { check(path, false, true); io.removeFile(path, expected); },
     mkdirp: path => { check(path, true, true); io.mkdirp(path); },
     now: () => io.now(),
     appendJournal: entry => io.appendJournal(entry),

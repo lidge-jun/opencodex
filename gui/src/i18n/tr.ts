@@ -2740,6 +2740,8 @@ export const tr: Record<TKey, string> = {
   "integrations.tab.githubCopilot": "GitHub Copilot CLI",
   "api.clientConfig.clientGithubCopilot": "GitHub Copilot CLI",
   "integrations.semantics.githubCopilot": "GitHub Copilot CLI providers.json dosyasına bir opencodex sağlayıcısı ekler (COPILOT_HOME veya COPILOT_PROVIDERS_CONFIG konumunu değiştirir). Yönlendirilen modeller CLI model seçicisinde opencodex/<provider>/<model> olarak görünür. Loopback erişimi gerektirir. Diğer sağlayıcılar korunur; Geri al, anlık görüntüyü geri yükler.",
+  "integrations.tab.geminiCli": "Gemini CLI",
+  "integrations.semantics.geminiCli": "Gemini CLI'yi ~/.gemini/.env içindeki iki satır ve yanındaki settings.json dosyasındaki API anahtarıyla oturum açma moduyla opencodex'e bağlar (GEMINI_CLI_HOME ikisinin de yerini değiştirir). gemini -m <provider>/<model> ile başlatın. Kendi .env dosyası olan veya Gemini CLI'nin güvenmediği bir klasör bağlantıyı kullanmaz. Loopback erişimi gerekir. Diğer ayarlarınız ve yorumlarınız korunur.",
   "integrations.tab.cline": "Cline CLI",
   "integrations.tab.kilo": "Kilo",
   "integrations.tab.droid": "Factory Droid",

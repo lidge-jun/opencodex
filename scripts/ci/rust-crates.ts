@@ -130,14 +130,19 @@ export function selectsParity(crates: readonly Crate[], changed: readonly string
   return [...crateInputs(engine, crates), ...PARITY_INPUTS].some(input => changed.some(path => path.startsWith(input)));
 }
 
-/** What the suites of scripts/ci/netns-parity-e2e.ts run or import, and what their job installs. */
+/** The crate that one suite of scripts/ci/netns-parity-e2e.ts builds and starts. */
+export const NETNS_CRATE = "native/ocx-child";
+/** What the suites of that script run or import besides, and what their job installs. */
 export const NETNS_INPUTS: readonly string[] = [
   "src/", "scripts/", "native/ocx-e2e/", "tests/e2e-style/", "tests/helpers/", "tests/fixtures/", "tests/preload.ts",
   ".github/actions/setup-project-bun/", "package.json", "bun.lock", "bunfig.toml",
 ];
 /** Whether the suites that need a network namespace have to run. Here src/ is an input: they start the TypeScript proxy. */
-export function selectsNetnsParity(changed: readonly string[] | null): boolean {
-  return changed === null || changed.some(path => CHECK_INPUTS.includes(path) || NETNS_INPUTS.some(input => path.startsWith(input)));
+export function selectsNetnsParity(crates: readonly Crate[], changed: readonly string[] | null): boolean {
+  if (changed === null || changed.some(path => CHECK_INPUTS.includes(path))) return true;
+  const child = crates.find(crate => crate.dir === NETNS_CRATE);
+  if (!child) throw new Error("no manifest for " + NETNS_CRATE);
+  return [...crateInputs(child, crates), ...NETNS_INPUTS].some(input => changed.some(path => path.startsWith(input)));
 }
 
 function git(args: string[]): string[] {
@@ -168,7 +173,7 @@ if (import.meta.main) {
       "wasm=" + selected.includes("native/ocx-core-wasm"),
       "package=" + selectsPackageCheck(changed),
       "parity=" + selectsParity(crates, changed),
-      "netns=" + selectsNetnsParity(changed),
+      "netns=" + selectsNetnsParity(crates, changed),
     ].join("\n") + "\n");
   }
 }

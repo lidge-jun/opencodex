@@ -221,7 +221,7 @@ test("OpenCode, Pi-family (pi/prime/aside/omo/gentle-shell), and DSH drop bare n
     const wb = buildClientConfig(wbClient, ctx({ models, config: direct })) as { models: Array<{ id: string }> };
     expect(wb.models.map(m => m.id).sort()).toEqual(directExpected);
   }
-  for (const client of EXPORT_CLIENT_IDS) {
+  for (const client of EXPORT_CLIENT_IDS.filter(id => id !== "gemini-cli")) {
     const text = buildClientConfigText(client, ctx({ models, config: direct })).text;
     expect(text).not.toContain('"gpt-5.6-luna"');
     expect(text).not.toContain("id: gpt-5.6-luna\n");
@@ -1102,7 +1102,10 @@ describe("hub-resolved Fast exports", () => {
       .toEqual(["remote/model", "remote/model--fast"]);
   });
 
-  for (const client of EXPORT_CLIENT_IDS) {
+  // Gemini CLI is started with a model name and has no list to put one in.
+  const listingClients = EXPORT_CLIENT_IDS.filter(client => client !== "gemini-cli");
+
+  for (const client of listingClients) {
     test(`${client} emits only hub-approved selectors and remains stable across ordering and re-expansion`, () => {
       const absent: ExportModel = { namespaced: "remote/old-hub", provider: "remote", id: "old-hub", contextWindow: 8192 };
       const disabled = { ...eligible, namespaced: "remote/off", fastRowAvailable: false };
@@ -1127,7 +1130,7 @@ describe("hub-resolved Fast exports", () => {
 
   test("an eligible real suffix-shaped model has a valid Fast sibling in every client", () => {
     const real = { ...eligible, namespaced: "remote/model--fast", id: "model--fast" };
-    for (const client of EXPORT_CLIENT_IDS) {
+    for (const client of listingClients) {
       const context = ctx({ models: [real] });
       const document = buildClientConfig(client, context);
       expect(EXPORT_CLIENTS[client].summarize(document).modelCount).toBe(2);
@@ -1302,7 +1305,7 @@ describe("hub-resolved Fast exports", () => {
 
 describe("EXPORT_CLIENTS registry", () => {
   test("covers exactly the twenty-four file-toggle clients", () => {
-    expect(EXPORT_CLIENT_IDS).toEqual(["qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "opencode", "pi", "omp", "hermes", "openclaw", "kimi", "gajae", "dsh", "mcode", "zcode", "commandcode", "prime", "aside", "raycast", "omo", "cline", "kilo", "droid", "gentle-shell", "t3code", "github-copilot-app", "github-copilot"]);
+    expect(EXPORT_CLIENT_IDS).toEqual(["qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "opencode", "pi", "omp", "hermes", "openclaw", "kimi", "gajae", "dsh", "mcode", "zcode", "commandcode", "prime", "aside", "raycast", "omo", "cline", "kilo", "droid", "gentle-shell", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"]);
     for (const id of EXPORT_CLIENT_IDS) expect(isExportClientId(id)).toBe(true);
     // The exception clients keep their own surfaces and are not export clients.
     expect(isExportClientId("claude-desktop")).toBe(false);
@@ -1457,14 +1460,14 @@ describe("EXPORT_CLIENTS registry", () => {
   test("every spec declares a format, a summarizer and a contribution", () => {
     for (const id of EXPORT_CLIENT_IDS) {
       const spec = EXPORT_CLIENTS[id];
-      expect(["json", "yaml", "toml", "json5"]).toContain(spec.format);
+      expect(["json", "yaml", "toml", "json5", "dotenv"]).toContain(spec.format);
       expect(typeof spec.summarize).toBe("function");
       expect(typeof spec.buildContribution).toBe("function");
       // The filename's extension must match the declared format, so a reader
       // never has to guess which one is authoritative. Kilo's destination is
       // `.jsonc` while serialize stays pretty JSON (`format: "json"`).
       const extension = spec.filename.slice(spec.filename.lastIndexOf(".") + 1);
-      expect(extension).toBe(id === "kilo" ? "jsonc" : spec.format);
+      expect(extension).toBe(id === "kilo" ? "jsonc" : spec.format === "dotenv" ? "env" : spec.format);
     }
   });
 
@@ -1475,7 +1478,7 @@ describe("EXPORT_CLIENTS registry", () => {
   });
 
   test("every filename's extension matches its declared format", () => {
-    const extensionFor = { json: "json", yaml: "yaml", toml: "toml", json5: "json5" } as const;
+    const extensionFor = { json: "json", yaml: "yaml", toml: "toml", json5: "json5", dotenv: "env" } as const;
     for (const id of EXPORT_CLIENT_IDS) {
       const spec = EXPORT_CLIENTS[id];
       if (id === "kilo") {

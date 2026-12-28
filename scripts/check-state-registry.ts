@@ -49,6 +49,7 @@ const NON_STORE_GROUPS: Record<string, readonly string[]> = {
     "data.db", "gateway-models.json", "kilo.json", "lazycodex-install.json", "marketplace.json", "mcp-approvals.json", "mcp.json",
     "openclaw.json", "opencode.json", "orca-data.json", "picker.json", "plugin.json", "product.json",
     "provider_config.json", "providers.json", "setting.json", "settings.local.json", "state.db",
+    "system-defaults.json",
   ],
   "database or cache owned by Codex": ["history.jsonl", "logs_2.sqlite", "models_cache.json", "state.sqlite", "state_5.sqlite"],
   "credential store of another program, read or imported": [

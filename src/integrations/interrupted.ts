@@ -36,7 +36,8 @@ const BOUNDED_LOCK_WAIT_MS = 2_000;
 const BOUNDED_BEGIN_MS = 5_000;
 
 export interface UnsettledIntegration {
-  readonly client: IntegrationClientId;
+  /** The name of an integration, which can be one that only a newer version has. */
+  readonly client: string;
   readonly reason: string;
   /** The client's directory is missing. The change is settled when it comes back, and until then no file is in doubt. */
   readonly away?: boolean;
@@ -97,6 +98,19 @@ function interruptedChanges(
     try { changes.push(...list()); } catch (error) { failures.set(clientId, messageOf(error)); }
   }
   return changes;
+}
+
+/** What a newer version left for clients this one does not have. The profile storages are the ones {@link interruptedChanges} reads. */
+function unknownChanges(root: IntegrationStateStore): UnsettledIntegration[] {
+  const stores = [root];
+  for (const list of [listAsideProfileStores, listHermesProfileStores]) {
+    // A storage that cannot be read is a failure of its own client already.
+    try { stores.push(...list(root).map(child => child.store)); } catch { /* see above */ }
+  }
+  return stores.flatMap(store => store.listUnknownPendingOperations()).map(({ clientId, path }) => ({
+    client: clientId,
+    reason: `a newer opencodex version began it, and only that version can finish it. Its record is ${path}`,
+  }));
 }
 
 async function settle(
@@ -179,5 +193,5 @@ export async function recoverInterruptedIntegrations(input: InterruptedRecoveryI
       failures.set(change.clientId, unreachableReason(change));
     }
   }
-  return [...[...failures].map(([client, reason]) => ({ client, reason })), ...away];
+  return [...[...failures].map(([client, reason]) => ({ client, reason })), ...unknownChanges(root), ...away];
 }
