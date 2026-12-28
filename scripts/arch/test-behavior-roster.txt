@@ -40386,6 +40386,7 @@
 1	enterprise configuration never falls back to the public Copilot host
 # giving a runtime back
 1	a deletion that Google refuses is tried less and less often, and not for ever
+1	a failed first cleanup keeps a completed sign-in and retries without logging error text
 2	a lost ledger during creation still requires cleanup, reauthenticated=%s
 1	a new sign-in ends the pause after refused deletions, also one through another process
 1	a runtime that Google ended is noticed by the next call and by the status
@@ -40403,6 +40404,7 @@
 1	on request ends its jobs, also when agents have no access
 1	release_after waits for the last job and tells whether Google confirmed it
 1	runtime duration is bounded if settings break before the first maintenance pass
+3	shutdown after admission never submits a create and preserves unrelated rows (%s)
 # global fast switch lists -fast identities outside Codex
 1	Claude Code discovery lists the fast identity with the switch on
 1	Claude Code discovery lists the umbrella id with the switch off
@@ -48191,6 +48193,8 @@
 1	local status also withholds the address after agent access is turned off
 1	prints the link that enables the API
 # ocx colab use
+2	%s uses the account active at commit when selection changes during a prompt
+1	a legacy proxy without a previous selection reports an unknown change without replay
 1	both human CLI selectors bind the chosen account, and a rejected proof never switches locally
 1	changes nothing when the text is unclear, matches nobody or is no account
 1	goes through a running proxy, and around one that does not know Google Colab
@@ -56352,6 +56356,7 @@
 2	`a ${kind} job follows the registration selected by runtime admission`
 2	`a fresh sign-in during ${mode} cleanup survives the pending removal`
 2	`conflicting removals fail before cleanup even when ${guardedFirst ? "guarded removal" : "explicit logout"} goes first`
+1	a dashboard selection never reveals the previous account ID
 1	a file response in flight is withheld when the registration disappears
 1	a replacement in the shared account store during a wait withholds even a successful result
 1	a switch that won the race leaves the selected account's work untouched
@@ -60724,8 +60729,10 @@
 1	waits for the new sign-in, not for the one that is there, and leaves that in use
 # signing out
 2	%s rechecks consent at the selected proxy when a second login arrives
+2	%s refuses agent logout before contacting the proxy even for one login
 8	%s: unconfirmed cleanup reports a committed removal exactly once
 1	a guarded local logout still removes the only login
+1	local agent logout cannot remove the only login, but the user can
 1	names the account that takes over, and the client stays bound until the last one is gone
 # single leading Chat system message (#7761)
 1	LM Studio seed works after renaming the provider and changing to a LAN endpoint

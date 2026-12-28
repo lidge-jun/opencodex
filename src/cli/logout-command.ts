@@ -35,17 +35,16 @@ interface LocalLogout {
 
 type RemoveCredential = (provider: string) => Promise<LocalLogout["outcome"]>;
 
-// A proxy that does not understand guarded sign-out must see no provider to remove.
-function logoutPath(provider: string, preventSwitch: boolean): string {
-  return `/api/oauth/logout?${preventSwitch ? "providerWithoutSwitch" : "provider"}=${encodeURIComponent(provider)}`;
+function logoutPath(provider: string): string {
+  return `/api/oauth/logout?provider=${encodeURIComponent(provider)}`;
 }
 
 /** A login-only feature gives back what it holds in the account before the credential goes, and another saved account may take its place. */
-async function signOutLoginOnlyHere(provider: string, remove: RemoveCredential, preventSwitch: boolean): Promise<LocalLogout> {
+async function signOutLoginOnlyHere(provider: string, remove: RemoveCredential): Promise<LocalLogout> {
   const { oauthAccountInUse, signOutOfOAuthAccount } = await import("../oauth");
   const { readConfigDiagnostics } = await import("../config");
   const { emailMaskingEnabled } = await import("../lib/privacy");
-  const result = await signOutOfOAuthAccount(provider, remove, preventSwitch);
+  const result = await signOutOfOAuthAccount(provider, remove);
   return { ...result, accountInUse: oauthAccountInUse(provider, emailMaskingEnabled(readConfigDiagnostics({ passive: true }).config)) };
 }
 
@@ -53,15 +52,15 @@ async function signOutLoginOnlyHere(provider: string, remove: RemoveCredential, 
  * The running proxy looks after what a login-only feature holds in the account, so it signs out when there is
  * one. From another process it could still start something in the account that is just being left.
  */
-async function signOutLoginOnly(provider: string, remove: RemoveCredential, deps: RuntimeApiDeps, preventSwitch: boolean): Promise<LocalLogout> {
+async function signOutLoginOnly(provider: string, remove: RemoveCredential, deps: RuntimeApiDeps): Promise<LocalLogout> {
   const { getAccountSet } = await import("../oauth/store");
   // The route does not say whether there was an account.
   if (!getAccountSet(provider)) return { outcome: "not-found" };
   const { viaProxy, operatorRequest } = await import("./colab-shared");
-  const path = logoutPath(provider, preventSwitch);
-  const target = preventSwitch ? { deps, headers: undefined } : await operatorRequest(deps, "POST", path);
+  const path = logoutPath(provider);
+  const target = await operatorRequest(deps, "POST", path);
   const { outcome, success, warning, accountInUse, cleanupIncomplete } = await viaProxy<Partial<LocalLogout> & { success?: boolean }>(
-    target.deps, path, { method: "POST", headers: target.headers, redirect: "error" }, () => signOutLoginOnlyHere(provider, remove, preventSwitch),
+    target.deps, path, { method: "POST", headers: target.headers, redirect: "error" }, () => signOutLoginOnlyHere(provider, remove),
   );
   if (!outcome && success !== true) throw new Error("Unverified logout result");
   return { outcome: outcome ?? "removed", warning, accountInUse, cleanupIncomplete };
@@ -81,21 +80,17 @@ export async function handleLogoutCommand(argv: string[], deps: LogoutCommandDep
     if (!provider || !isValidProviderName(provider) || args.length) {
       throw new CliUsageError("Expected one provider and no unknown or repeated options.", "Usage: ocx logout <provider> [--live] [--json]");
     }
-    const preventSwitch = isLoginOnlyProviderId(provider) && (deps.agentDriven ?? isAgentDriven)();
-    if (preventSwitch && !live) {
-      const refusal = (await import("./colab-accounts")).agentLogoutRefusal(`ocx logout ${provider}`);
-      if (refusal) {
-        console.error(`Error: ${refusal}`);
-        return 1;
-      }
+    if (isLoginOnlyProviderId(provider) && (deps.agentDriven ?? isAgentDriven)()) {
+      console.error(`Error: ${(await import("./colab-accounts")).agentLogoutRefusal(provider)}`);
+      return 1;
     }
     const shared = sharedLogin(provider);
     const sharedFields = shared ? { credentialSlot: shared.slot, affectedRows: shared.rows } : {};
     if (live) {
       const { isPublicOAuthProvider } = await import("../oauth");
       if (!isPublicOAuthProvider(oauthCredentialSlot(provider))) throw new CliUsageError("Live logout requires a public OAuth provider; Codex and native-main logout are not supported.");
-      const path = logoutPath(provider, preventSwitch);
-      const target = isLoginOnlyProviderId(provider) && !preventSwitch
+      const path = logoutPath(provider);
+      const target = isLoginOnlyProviderId(provider)
         ? await (await import("./colab-shared")).operatorRequest(deps, "POST", path) : { deps, headers: undefined };
       const pinned = { ...target.deps, baseUrl: await runtimeBaseUrl(target.deps) };
       const data = await runtimeRequest<unknown>(path, {
@@ -114,7 +109,7 @@ export async function handleLogoutCommand(argv: string[], deps: LogoutCommandDep
     }
     const remove = deps.removeCredential ?? (await import("../oauth/store")).removeCredential;
     const { outcome, warning, accountInUse, cleanupIncomplete }: LocalLogout = isLoginOnlyProviderId(provider)
-      ? await signOutLoginOnly(provider, remove, deps, preventSwitch) : { outcome: await remove(oauthCredentialSlot(provider)) };
+      ? await signOutLoginOnly(provider, remove, deps) : { outcome: await remove(oauthCredentialSlot(provider)) };
     if (outcome === "not-found") {
       if (json) printData({ schemaVersion: 1, ok: false, provider, removed: false, reason: "not_found" }, true);
       else console.error(`No stored credential for '${provider}'.`);

@@ -45,8 +45,7 @@ export function setColabServiceForTests(replacement: ColabService | undefined): 
  * a sign-in and at the start of a server whose home has a ledger.
  */
 export async function cleanUpColabRuntimes(): Promise<void> {
-  const { runtimes } = colabService();
-  if (await runtimes.lookOnce()) runtimes.look();
+  await colabService().runtimes.lookAfterSignInOrStartup();
 }
 
 /** Give the runtimes of an account back while its credential still works, then run `commit`, which removes it. */

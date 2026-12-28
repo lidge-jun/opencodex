@@ -1283,7 +1283,12 @@ export async function runLogin(
         if (receipt) accountPersisted(receipt.accountId);
       }
     }
-    await def.signedIn?.();
+    // The credential is already committed. A maintenance hook must not prompt another login.
+    try {
+      await def.signedIn?.();
+    } catch {
+      console.warn("[oauth] Sign-in succeeded but post-login maintenance could not start.");
+    }
     if (writesProviderRow) {
       // Re-run against post-credential state so same-provider API-key additions, removals,
       // and active-key switches survive. A late namespace claim wins over provider creation.

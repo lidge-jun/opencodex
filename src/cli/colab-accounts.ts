@@ -10,7 +10,7 @@ import { ColabSettingsError } from "../colab/state";
 import { readConfigDiagnostics } from "../config";
 import { emailMaskingEnabled } from "../lib/privacy";
 import { getLoginStatus, loginOnlySignInEnded } from "../oauth/index";
-import { getAccountCredential, setActiveAccount } from "../oauth/store";
+import { getAccountCredential, setActiveAccountWithPrevious } from "../oauth/store";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 import { isAgentDriven } from "./agent-driven";
 import { operatorRequest, PLAN_LABELS, viaProxy } from "./colab-shared";
@@ -81,9 +81,9 @@ export function agentRefusal(command: string, agentDriven = isAgentDriven): stri
   return agentDriven() ? `Which Google account Colab uses is the user's decision (agent_consent_required). The user can run this in a terminal of their own: ${command}` : undefined;
 }
 
-/** Signing out the active login would select another saved account. */
-export function agentLogoutRefusal(command: string): string | undefined {
-  return savedAccounts().length > 1 ? agentRefusal(command, () => true) : undefined;
+/** Ending a sign-in also gives back any runtimes it owns, even with one account. */
+export function agentLogoutRefusal(provider: string): string {
+  return `Only the user can sign out of Google Colab (agent_consent_required). The user can run this in a terminal of their own: ocx logout ${provider}`;
 }
 
 const say = (...lines: string[]): void => printData(null, false, lines);
@@ -121,9 +121,16 @@ async function askForAccount(accounts: readonly SavedAccount[], ask: (question: 
   return undefined;
 }
 
-async function switchLocally(accountId: string): Promise<{ needsReauth?: boolean }> {
-  if (!await setActiveAccount(GOOGLE_COLAB_PROVIDER_ID, accountId)) throw new RuntimeApiError("This account is not saved any more, so nothing was changed.", 404, null);
-  return { needsReauth: await loginOnlySignInEnded(GOOGLE_COLAB_PROVIDER_ID, accountId) };
+interface SelectionReceipt {
+  /** Older proxies did not return the account that was active at commit. */
+  previousActiveAccountId?: string;
+  needsReauth?: boolean;
+}
+
+async function switchLocally(accountId: string): Promise<SelectionReceipt> {
+  const selection = await setActiveAccountWithPrevious(GOOGLE_COLAB_PROVIDER_ID, accountId);
+  if (!selection) throw new RuntimeApiError("This account is not saved any more, so nothing was changed.", 404, null);
+  return { ...selection, needsReauth: await loginOnlySignInEnded(GOOGLE_COLAB_PROVIDER_ID, accountId) };
 }
 
 /** Runtimes go on in the account that started them, so the user hears of those that are left in the one before. */
@@ -149,17 +156,16 @@ export async function useAccount(text: string | undefined, json: boolean, deps: 
   const account = findSavedAccount(wanted, accounts, deps.agentDriven);
   if ("error" in account) throw new RuntimeApiError(account.error, account.status, null);
 
-  const before = accounts.find(candidate => candidate.inUse)?.id;
   const path = "/api/oauth/accounts/active";
   const body = JSON.stringify({ provider: GOOGLE_COLAB_PROVIDER_ID, accountId: account.id });
   const target = await operatorRequest(deps, "PUT", path, body);
-  const { needsReauth = false } = await viaProxy<{ needsReauth?: boolean }>(target.deps, path, {
+  const { previousActiveAccountId: before, needsReauth = false } = await viaProxy<SelectionReceipt>(target.deps, path, {
     method: "PUT", body, headers: target.headers, redirect: "error",
   }, () => switchLocally(account.id));
-  const changed = account.id !== before;
-  const left = changed && before !== undefined ? runtimesOf(before) : [];
+  const changed = typeof before === "string" && before.length > 0 ? account.id !== before : null;
+  const left = changed && before ? runtimesOf(before) : [];
   printData({ ok: true, provider: GOOGLE_COLAB_PROVIDER_ID, type: "oauth", activeId: account.id, changed, account: { ...account, inUse: true, signInAgain: needsReauth } }, json, [
-    `Google Colab ${changed ? "now" : "already"} uses ${accountLabel(account)}.`,
+    `Google Colab ${changed === null ? "" : changed ? "now " : "already "}uses ${accountLabel(account)}.`,
     ...(needsReauth ? ["Its sign-in has expired. Sign in to this account again with: ocx login google-colab"] : []),
     ...(left.length > 0 ? [`Still running in the account before, until idle: ${left.join(", ")}. Stop one now with: ocx colab stop <runtime>`] : []),
   ]);

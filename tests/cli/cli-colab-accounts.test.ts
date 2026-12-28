@@ -12,7 +12,7 @@ import { colabLedgerPath } from "../../src/lib/colab-ledger-path";
 import { OAUTH_PROVIDERS, removeOAuthAccount } from "../../src/oauth";
 import { getAccountSet, listAccounts, saveAccountCredential, setAccountAlias, setAccountPlan, setActiveAccount } from "../../src/oauth/store";
 import { getRuntimePortPath } from "../../src/config/process-state";
-import { createLocalAttestationSecret } from "../../src/lib/local-management-attestation";
+import { createLocalAttestationProof, createLocalAttestationSecret, LOCAL_ATTESTATION_CHALLENGE_HEADER, LOCAL_ATTESTATION_PROOF_HEADER } from "../../src/lib/local-management-attestation";
 import { managementPrincipal, requireManagementAuth, type ManagementAuthState } from "../../src/server/management-auth";
 import { handleManagementAPI } from "../../src/server/management-api";
 import { clientFile, ColabFixture, MARKER } from "../helpers/google-colab-fixture";
@@ -44,6 +44,53 @@ async function capture(command: () => Promise<number>) {
 const colab = (args: string[], deps: ColabAccountDeps = {}) => capture(() => handleColabCommand(args, { ...person, ...deps }));
 const inUse = () => ids.indexOf(getAccountSet(ID)!.activeAccountId) + 1;
 
+const healthServers: Array<{ stop: (closeActive?: boolean) => unknown }> = [];
+
+/** #10416 checks the selected runtime independently of injected management requests. */
+function localRecord(hostname = "127.0.0.1") {
+  const pid = process.pid;
+  const attestationSecret = createLocalAttestationSecret();
+  const server = Bun.serve({
+    hostname, port: 0,
+    fetch(request, listener) {
+      if (new URL(request.url).pathname !== "/healthz") return new Response(null, { status: 404 });
+      const nonce = request.headers.get(LOCAL_ATTESTATION_CHALLENGE_HEADER);
+      const proof = nonce && createLocalAttestationProof(attestationSecret, nonce, pid, listener.port!);
+      if (!proof) return new Response(null, { status: 403 });
+      return Response.json({ service: "opencodex", pid }, { headers: { [LOCAL_ATTESTATION_PROOF_HEADER]: proof } });
+    },
+  });
+  healthServers.push(server);
+  const record = { pid, port: server.port!, attestationSecret };
+  writeFileSync(getRuntimePortPath(), JSON.stringify(record));
+  return record;
+}
+
+function switchingProxy() {
+  const local = localRecord();
+  const auth: ManagementAuthState = { available: true, source: "environment", token: "fixture-operator", sessions: new Map(), pairingGrants: new Map() };
+  const config = { port: local.port, defaultProvider: "openai", providers: {} };
+  let mode = "normal";
+  const roles: string[] = [];
+  const requests: string[] = [];
+  const deps = {
+    agentDriven: () => false,
+    findLiveProxy: async () => ({ source: "runtime" as const, pid: local.pid, port: local.port }),
+    fetchImpl: (async (url: string, init: RequestInit) => {
+      const headers = mode === "unsigned" ? new Headers() : new Headers(init.headers);
+      headers.set("x-opencodex-api-key", auth.token);
+      const body = mode === "changed" ? JSON.stringify({ provider: ID, accountId: ids[0] }) : init.body;
+      const req = new ManagementRequest(url, { ...init, body, headers });
+      expect(requireManagementAuth(req, auth, config, local)).toBeNull();
+      const principal = managementPrincipal(req, auth, config, local)!;
+      roles.push(principal);
+      requests.push(`${req.method} ${new URL(url).pathname}`);
+      return await handleManagementAPI(req, new URL(url), config, {}, principal);
+    }) as unknown as typeof fetch,
+  };
+  return { deps, requests, roles, changeMode: (value: string) => { mode = value; } };
+}
+
 /** The routes of a running proxy, without a port. */
 function proxy() {
   const requests: string[] = [];
@@ -66,7 +113,10 @@ beforeEach(async () => {
   ids = listAccounts(ID).map(account => account.id);
   await setAccountAlias(ID, ids[1]!, "lab");
 });
-afterEach(async () => { await google.dispose(); });
+afterEach(async () => {
+  for (const server of healthServers.splice(0)) await server.stop(true);
+  await google.dispose();
+});
 
 describe("ocx colab accounts", () => {
   test("both diagnostics commands guard saved accounts before requesting the roster", async () => {
@@ -214,32 +264,13 @@ describe("ocx colab use", () => {
   });
 
   test("both human CLI selectors bind the chosen account, and a rejected proof never switches locally", async () => {
-    const local = { pid: 12345, port: 10100, attestationSecret: createLocalAttestationSecret() };
-    writeFileSync(getRuntimePortPath(), JSON.stringify(local));
-    const auth: ManagementAuthState = { available: true, source: "environment", token: "fixture-operator", sessions: new Map(), pairingGrants: new Map() };
-    const config = { port: local.port, defaultProvider: "openai", providers: {} };
-    let mode = "normal";
-    const roles: string[] = [];
-    const deps = {
-      agentDriven: () => false,
-      findLiveProxy: async () => ({ source: "runtime" as const, pid: local.pid, port: local.port }),
-      fetchImpl: (async (url: string, init: RequestInit) => {
-        const headers = mode === "unsigned" ? new Headers() : new Headers(init.headers);
-        headers.set("x-opencodex-api-key", auth.token);
-        const body = mode === "changed" ? JSON.stringify({ provider: ID, accountId: ids[0] }) : init.body;
-        const req = new ManagementRequest(url, { ...init, body, headers });
-        expect(requireManagementAuth(req, auth, config, local)).toBeNull();
-        const principal = managementPrincipal(req, auth, config, local)!;
-        roles.push(principal);
-        return await handleManagementAPI(req, new URL(url), config, {}, principal);
-      }) as unknown as typeof fetch,
-    };
+    const { deps, roles, changeMode } = switchingProxy();
     for (const action of ["unsigned", "changed"]) {
-      mode = action;
+      changeMode(action);
       expect((await colab(["use", "2"], deps)).code).not.toBe(0);
       expect(inUse()).toBe(1);
     }
-    mode = "normal";
+    changeMode("normal");
     expect((await colab(["use", "2"], deps)).code).toBe(0);
     expect(inUse()).toBe(2);
     expect((await capture(() => cmdAccount(["use", ID, "1"], deps))).code).toBe(0);
@@ -251,7 +282,7 @@ describe("ocx colab use", () => {
   });
 
   test("goes through a running proxy, and around one that does not know Google Colab", async () => {
-    const { requests, deps } = proxy();
+    const { requests, deps } = switchingProxy();
     expect((await colab(["use", "2"], deps)).out).toContain("Google Colab now uses lab");
     expect(requests).toEqual(["PUT /api/oauth/accounts/active"]);
     const old = (async () => Response.json({ error: "unknown oauth provider" }, { status: 400 })) as unknown as typeof fetch;
@@ -268,6 +299,46 @@ describe("ocx colab use", () => {
     expect((await colab(["accounts"])).out).toContain("in use, sign-in expired");
   });
 
+  test.each(["local", "proxy"])("%s uses the account active at commit when selection changes during a prompt", async mode => {
+    const { requests, deps } = mode === "proxy" ? switchingProxy() : proxy();
+    writeFileSync(colabLedgerPath(), JSON.stringify({ version: 1, runtimes: [{
+      id: "ocx-000000000002", account: ids[1], owner: { pid: process.pid }, hardware: { variant: "CPU", accelerator: null, highMemory: false }, idleMinutes: 20, createdAt: Date.now(), confirmed: true,
+    }] }));
+    const pick = (answer: string) => colab(["use"], {
+      ...(mode === "proxy" ? deps : {}),
+      ask: async () => {
+        expect(inUse()).toBe(1);
+        expect(await setActiveAccount(ID, ids[1]!)).toBe(true);
+        return answer;
+      },
+    });
+    const switched = await pick("1");
+    expect(switched.out).toContain("Google Colab now uses");
+    expect(switched.out).toContain("ocx-000000000002. Stop one now");
+    expect(inUse()).toBe(1);
+    const same = await pick("2");
+    expect(same.out).toContain("Google Colab already uses lab");
+    expect(same.out).not.toContain("Still running");
+    expect(inUse()).toBe(2);
+    expect(requests).toHaveLength(mode === "proxy" ? 2 : 0);
+  });
+
+  test("a legacy proxy without a previous selection reports an unknown change without replay", async () => {
+    const { deps, requests } = proxy();
+    const send = deps.fetchImpl;
+    deps.fetchImpl = (async (url: string, init?: RequestInit) => {
+      const response = await send(url, init);
+      expect(response.status).toBe(200);
+      return Response.json({ ok: true, activeAccountId: getAccountSet(ID)!.activeAccountId });
+    }) as unknown as typeof fetch;
+    const first = await colab(["use", "2"], deps);
+    expect(first.out).toStartWith("Google Colab uses lab");
+    expect(requests).toHaveLength(1);
+    const next = await colab(["use", "1", "--json"], deps);
+    expect(JSON.parse(next.out)).toMatchObject({ changed: null, activeId: ids[0] });
+    expect(requests).toHaveLength(2);
+  });
+
   test("names the runtimes that stay in the account before", async () => {
     writeFileSync(colabLedgerPath(), JSON.stringify({ version: 1, runtimes: [{
       id: "ocx-000000000001", account: ids[0], owner: { pid: process.pid }, hardware: { variant: "CPU", accelerator: null, highMemory: false }, idleMinutes: 20, createdAt: Date.now(), confirmed: true,
@@ -280,8 +351,7 @@ describe("the account commands", () => {
   const account = (args: string[], deps = proxy().deps) => capture(() => cmdAccount(args, deps));
 
   test("account removal pins one discovery for both reads and the operator request", async () => {
-    const local = { pid: 12345, port: 10100, attestationSecret: createLocalAttestationSecret() };
-    writeFileSync(getRuntimePortPath(), JSON.stringify(local));
+    const local = localRecord("::1");
     const auth: ManagementAuthState = { available: true, source: "environment", token: "fixture-operator", sessions: new Map(), pairingGrants: new Map() };
     const config = { port: local.port, defaultProvider: "openai", providers: {} };
     let discoveries = 0;
@@ -391,7 +461,7 @@ describe("the account commands", () => {
     expect(list.code).toBe(0);
     expect(list.out).toContain("lab");
     expect(list.out).not.toContain("person.one");
-    expect(await account(["use", ID, "lab"])).toMatchObject({ code: 0, out: expect.stringContaining("Google Colab now uses lab") });
+    expect(await capture(() => cmdAccount(["use", ID, "lab"], switchingProxy().deps))).toMatchObject({ code: 0, out: expect.stringContaining("Google Colab now uses lab") });
     expect((await account(["alias", ID, "1", "home"])).code).toBe(0);
     expect(listAccounts(ID).map(row => row.alias)).toEqual(["home", "lab"]);
     expect((await account(["alias", ID, "example.com", "both"])).err).toContain("Several saved accounts match");
@@ -449,28 +519,24 @@ describe("signing in through a running proxy", () => {
 });
 
 describe("signing out", () => {
-  test.each(["proxy", "live"])("%s rechecks consent at the selected proxy when a second login arrives", async mode => {
+  test.each(["proxy", "live"])("%s refuses agent logout before contacting the proxy even for one login", async mode => {
     expect((await removeOAuthAccount(ID, ids[1]!)).removed).toBe(true);
-    const { deps } = proxy();
-    const fetch = deps.fetchImpl;
-    let calls = 0;
-    deps.fetchImpl = (async (url: string, init?: RequestInit) => {
-      calls++;
-      expect(new URL(url).search).toBe("?providerWithoutSwitch=google-colab");
-      await google.signInAs("two");
-      return fetch(url, init);
-    }) as unknown as typeof fetch;
+    const { requests, deps } = proxy();
     const result = await capture(() => handleLogoutCommand([ID, ...(mode === "live" ? ["--live"] : [])], { ...deps, agentDriven: () => true }));
-    expect(result.code).not.toBe(0);
-    expect(calls).toBe(1);
-    expect(listAccounts(ID)).toHaveLength(2);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("agent_consent_required");
+    expect(requests).toEqual([]);
+    expect(listAccounts(ID)).toHaveLength(1);
     expect(getAccountSet(ID)?.activeAccountId).toBe(ids[0]);
   });
 
-  test("a guarded local logout still removes the only login", async () => {
+  test("local agent logout cannot remove the only login, but the user can", async () => {
     await removeOAuthAccount(ID, ids[1]!);
     const result = await capture(() => handleLogoutCommand([ID], { ...person, agentDriven: () => true }));
-    expect(result.code).toBe(0);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("agent_consent_required");
+    expect(listAccounts(ID)).toHaveLength(1);
+    expect((await capture(() => handleLogoutCommand([ID], person))).code).toBe(0);
     expect(listAccounts(ID)).toHaveLength(0);
   });
 

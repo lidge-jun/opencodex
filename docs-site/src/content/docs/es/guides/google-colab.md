@@ -61,8 +61,9 @@ Puedes guardar varias cuentas de Google. Una está en uso y solo tú la cambias:
 - **Añadir cuenta** en el panel, o de nuevo `ocx login google-colab`, guarda otra cuenta. La que
   está en uso no cambia.
 - **Usar** en el panel cambia de cuenta con un clic. En un terminal, `ocx colab accounts` muestra
-  las cuentas guardadas y `ocx colab use <number>` cambia a la que tiene ese
-  número.
+  las cuentas guardadas y `ocx colab use <number>` cambia a la que tiene ese número.
+  La CLI indica qué entornos siguen en la cuenta que estaba activa al realizar el cambio.
+  Con un proxy anterior, puede que solo confirme tu selección y devuelva `changed: null` en JSON.
 
 OpenCodex nunca cambia de cuenta por sí mismo, ni al llegar a un límite ni cuando caduca una
 sesión. Colab no permite usar varias cuentas para eludir sus límites.
@@ -188,7 +189,8 @@ que OpenCodex creó en esa cuenta.
 Guarda antes los resultados que necesites. Al cambiar entre cuentas guardadas, los resultados
 anteriores siguen disponibles. Si eliminas una cuenta, pierdes el acceso a sus resultados
 anteriores aunque vuelvas a añadirla.
-Para eliminar una cuenta guardada o cambiar las carpetas de un cliente, usa el panel o tu propia terminal.
+Para cerrar sesión, eliminar una cuenta guardada o cambiar las carpetas de un cliente, usa el panel
+o tu propia terminal. Solo tú puedes cerrar sesión, incluso si solo hay una cuenta guardada.
 El token de administración por sí solo no permite estos cambios.
 Mientras OpenCodex elimina una cuenta de Colab, es posible que los demás clientes que comparten
 la misma carpeta de OpenCodex tengan que esperar a que termine para iniciar un entorno nuevo.

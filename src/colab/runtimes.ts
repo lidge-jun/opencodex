@@ -407,6 +407,19 @@ export class ColabRuntimes {
       if (error instanceof OAuthMutationBusyError || error instanceof OAuthFileLockError) throw new ColabSettingsError("settings_busy");
       throw error;
     }
+    // Shutdown can finish while admission releases the writer. No create was submitted,
+    // so withdraw only our pending row. Never send a DELETE for this reservation.
+    if (this.#stopped.signal.aborted) {
+      try {
+        await changeLedger(rows => {
+          const kept = rows.filter(other => other.confirmed || !sameRuntime(other, row));
+          return kept.length === rows.length ? null : kept;
+        });
+      } catch {
+        console.warn("[colab] Could not withdraw a pending runtime during shutdown.");
+      }
+      throw new ColabRequestError("shutting_down");
+    }
     const runtime: OwnRuntime = {
       id: row.id, account, registrationId, hardware, createdAt, idleMinutes, confirmed: false, state: "starting", ready: Promise.resolve(),
       sessions: new Map(), jobs: new Map(), clients: new Map(), transfers: 0, lastUsedAt: createdAt, gone: new AbortController(),
@@ -754,6 +767,11 @@ export class ColabRuntimes {
   }
 
   // --- Looking after -----------------------------------------------------------------------------
+
+  /** Use the same retry path for the first pass after startup or sign-in. */
+  async lookAfterSignInOrStartup(): Promise<void> {
+    if (!this.#stopped.signal.aborted && await this.#lookSafely()) this.look();
+  }
 
   /** Look after the runtimes from now on, as long as there are any. */
   look(): void {

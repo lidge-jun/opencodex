@@ -1,5 +1,6 @@
 /** Runtimes: how one is created, who looks after it, and that none is left behind. All on a fake clock. */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import * as store from "../../src/oauth/store";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ColabStatus } from "../../src/colab/status";
@@ -573,6 +574,42 @@ describe("giving a runtime back", () => {
     expect(ocx.logs).toContain(left);
   });
 
+  test.each(["pending", "confirmed", "replaced"])("shutdown after admission never submits a create and preserves unrelated rows (%s)", async mode => {
+    const { runtimes } = ocx.service;
+    const admit = store.withLoginOnlyAdmission;
+    const gate = spyOn(store, "withLoginOnlyAdmission").mockImplementationOnce(async (provider, register) => {
+      await admit(provider, register);
+      expect(ocx.ledger.runtimes).toHaveLength(1);
+      await runtimes.shutdown(Date.now() + 2_000);
+      if (mode !== "pending") await changeLedger(rows => rows.map(row =>
+        mode === "confirmed" ? { ...row, confirmed: true } : { ...row, createdAt: row.createdAt + 1 }));
+    });
+    try {
+      await expect(runtimes.start({}, 30)).rejects.toMatchObject({ code: "shutting_down" });
+      expect(gate).toHaveBeenCalledTimes(1);
+      expect([colab.creations, deletions()]).toEqual([[], []]);
+      expect(ocx.ledger.runtimes).toHaveLength(mode === "pending" ? 0 : 1);
+    } finally {
+      gate.mockRestore();
+    }
+  });
+
+  test("a failed first cleanup keeps a completed sign-in and retries without logging error text", async () => {
+    const { runtimes } = ocx.service;
+    const cleanup = spyOn(runtimes, "lookOnce").mockRejectedValueOnce(new Error(MARKER));
+    try {
+      await ocx.google.signInAs("other");
+      expect(getAccountSet("google-colab")?.accounts).toHaveLength(2);
+      expect(cleanup).toHaveBeenCalledTimes(1);
+      expect(ocx.logs).toContain("Looking after the runtimes failed");
+      expect(ocx.logs).not.toContain(MARKER);
+      await colab.clock.advance(20 * SECOND);
+      expect(cleanup).toHaveBeenCalledTimes(2);
+    } finally {
+      cleanup.mockRestore();
+    }
+  });
+
   test("a stopping proxy does it too, and says no to new work", async () => {
     resetOptionalShutdownHooksForTests();
     setColabServiceForTests(undefined);
@@ -809,7 +846,8 @@ describe("the end of the sign-in", () => {
     const fetchImpl = (async (url: string, init: RequestInit = {}) => {
       requests.push(`${init.method} ${new URL(url).pathname}`);
       colab.onRest = method => method === "DELETE" ? new Response(null, { status: 403 }) : undefined;
-      return ocx.raw(init.method!, new URL(url).pathname + new URL(url).search);
+      // Simulate the authorized user. The CLI account suite exercises the actual bound logout proof.
+      return ocx.raw(init.method!, new URL(url).pathname + new URL(url).search, { principal: "gui-session" });
     }) as unknown as typeof fetch;
     const deps = { baseUrl: "http://127.0.0.1:1", fetchImpl, agentDriven: () => false };
     expect(await handleLogoutCommand(["google-colab"], deps)).toBe(6);

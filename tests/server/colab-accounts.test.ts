@@ -778,6 +778,13 @@ describe("removing an account", () => {
     expect((await remove(first)).status).toBe(404);
   });
 
+  test("a dashboard selection never reveals the previous account ID", async () => {
+    const response = await ocx.call("PUT", "/api/oauth/accounts/active", { provider: ID, accountId: second });
+    expect(response.status).toBe(200);
+    expect(response.body).not.toHaveProperty("previousActiveAccountId");
+    expect(inUse()).toBe(second);
+  });
+
   test("guarded logout and ambiguous logout leave the active account and its runtimes alone", async () => {
     const id = await ocx.ready();
     const path = `/api/oauth/logout?providerWithoutSwitch=${ID}`;
@@ -787,7 +794,14 @@ describe("removing an account", () => {
     expect(colab.runtimes.has(id)).toBe(true);
     expect(inUse()).toBe(first);
     await remove(second);
-    expect(await ocx.call("POST", path)).toEqual({ status: 200, body: { success: true } });
+    for (const target of [path, `/api/oauth/logout?provider=${ID}`]) {
+      const denied = await ocx.raw("POST", target, { principal: "admin-token" });
+      expect(denied.status).toBe(409);
+      expect(await denied.json()).toMatchObject({ code: "agent_consent_required" });
+      expect(colab.runtimes.has(id)).toBe(true);
+      expect(inUse()).toBe(first);
+    }
+    expect((await ocx.raw("POST", path, { principal: "gui-session" })).status).toBe(200);
     expect(colab.runtimes.size).toBe(0);
   });
 

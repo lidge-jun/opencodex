@@ -1398,13 +1398,27 @@ export function sameAutomaticSelectionLine(provider: string, left: OAuthAccountS
 export async function commitOAuthAccountSelection(
   provider: string,
   accountId: string,
-  options: {
-    expectedSelection?: OAuthAccountSelection;
-    /** Accept a selection that other requests moved automatically since `expectedSelection` was read. */
-    allowAutomaticMoves?: boolean;
-    expectedCredentialGeneration?: string;
-    requireUsableAccount?: boolean;
-  } = {},
+  options: SelectionOptions = {},
+): Promise<OAuthAccountSelection | null> {
+  return writeSelection(provider, accountId, options);
+}
+
+interface SelectionOptions {
+  expectedSelection?: OAuthAccountSelection;
+  /** Accept a selection that other requests moved automatically since `expectedSelection` was read. */
+  allowAutomaticMoves?: boolean;
+  expectedCredentialGeneration?: string;
+  requireUsableAccount?: boolean;
+}
+
+/** Capture the prior choice under the same writer. Never use the roster shown before a prompt. */
+export async function setActiveAccountWithPrevious(provider: string, accountId: string): Promise<{ previousActiveAccountId: string } | null> {
+  const receipt = { previousActiveAccountId: "" };
+  return await writeSelection(provider, accountId, {}, receipt) ? receipt : null;
+}
+
+async function writeSelection(
+  provider: string, accountId: string, options: SelectionOptions, receipt?: { previousActiveAccountId: string },
 ): Promise<OAuthAccountSelection | null> {
   provider = oauthCredentialSlot(provider);
   // Snapshot caller-owned options before waiting for the serialized writer.
@@ -1430,6 +1444,7 @@ export async function commitOAuthAccountSelection(
   return await mutateStore(store => {
     const set = store[provider];
     if (!set || !valid(set)) return null;
+    if (receipt) receipt.previousActiveAccountId = set.activeAccountId;
     if (expected && set.activeAccountId === accountId) {
       delete set.manualSelectionRevision;
       return accountSelection(set);

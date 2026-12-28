@@ -469,7 +469,8 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     let logout: Awaited<ReturnType<typeof signOutOfOAuthAccount>>;
     try {
       const guarded = isLoginOnlyProviderId(provider) && !hasHumanDashboardSession(ctx) && principal !== "local-colab-operator";
-      logout = await signOutOfOAuthAccount(provider, undefined, preventSwitch || guarded);
+      if (guarded) return switchRefusal();
+      logout = await signOutOfOAuthAccount(provider, undefined, preventSwitch);
     } catch (error) {
       if (error instanceof AccountSwitchRefusedError) return switchRefusal();
       if (error instanceof LoginChangedDuringRemovalError) return jsonResponse({ error: error.message, code: "login_changed" }, 409);
@@ -613,11 +614,12 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     if (!body.accountId) return jsonResponse({ error: "missing accountId" }, 400);
     if (isLoginOnlyProviderId(provider) && !hasHumanDashboardSession(ctx)
       && principal !== "local-account-switch-capability") return switchRefusal();
-    const { getAccountCredentialWithStatus, setActiveAccount } = await import("../../oauth/store");
+    const { getAccountCredentialWithStatus, setActiveAccountWithPrevious } = await import("../../oauth/store");
     const current = getAccountCredentialWithStatus(provider, body.accountId);
     if (!current) return jsonResponse({ error: "account not found" }, 404);
     if (current.paused) return jsonResponse({ error: "account is paused" }, 409);
-    if (!(await setActiveAccount(provider, body.accountId))) {
+    const selection = await setActiveAccountWithPrevious(provider, body.accountId);
+    if (!selection) {
       const latest = getAccountCredentialWithStatus(provider, body.accountId);
       if (!latest) return jsonResponse({ error: "account not found" }, 404);
       return jsonResponse({ error: latest.paused ? "account is paused" : "account selection changed" }, 409);
@@ -647,7 +649,8 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     }
     // Nothing replaces a login-only sign-in that has ended, so the user who chose it hears of it at once.
     const needsReauth = isLoginOnlyProviderId(provider) && await loginOnlySignInEnded(provider, body.accountId);
-    return jsonResponse({ ok: true, provider, activeAccountId: body.accountId, ...(needsReauth ? { needsReauth } : {}) });
+    const receipt = isLoginOnlyProviderId(provider) && principal === "local-account-switch-capability" ? selection : {};
+    return jsonResponse({ ok: true, provider, activeAccountId: body.accountId, ...receipt, ...(needsReauth ? { needsReauth } : {}) });
   }
 
   if (url.pathname === "/api/oauth/accounts/auto-switch" && req.method === "PUT") return handleAnthropicAccountThreshold(req, config);

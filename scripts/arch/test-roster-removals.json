@@ -617,6 +617,18 @@
       "reason": "Verify that only the user receives a removal receipt and agent requests stop before lookup.",
       "count": 2,
       "replacedBy": "the account commands > inactive removal by number requires a user (agent %s)"
+    },
+    {
+      "name": "signing out > %s rechecks consent at the selected proxy when a second login arrives",
+      "reason": "Reject agent logout before even contacting a proxy. Server coverage separately exercises the single-login and competing-login guards.",
+      "count": 2,
+      "replacedBy": "signing out > %s refuses agent logout before contacting the proxy even for one login"
+    },
+    {
+      "name": "signing out > a guarded local logout still removes the only login",
+      "reason": "Require a human for local sign-out even with only one login and verify both outcomes.",
+      "count": 1,
+      "replacedBy": "signing out > local agent logout cannot remove the only login, but the user can"
     }
   ]
 }

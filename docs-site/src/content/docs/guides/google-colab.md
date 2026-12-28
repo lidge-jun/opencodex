@@ -56,7 +56,9 @@ You can save several Google accounts. One is in use, and only you change that:
 - **Add account** in the dashboard, or `ocx login google-colab` again, saves another account. The
   one in use stays in use.
 - **Use** in the dashboard switches with one click. In a terminal, `ocx colab accounts` lists the
-  saved accounts and `ocx colab use <number>` switches.
+  saved accounts and `ocx colab use <number>` switches. The CLI reports runtimes left in the account
+  that was active when the switch took effect. With an older proxy it may only confirm your selection
+  and return `changed: null` in JSON.
 
 OpenCodex never switches by itself, not at a limit and not when a sign-in has expired. Colab does
 not allow several accounts to be used to get around its limits.
@@ -182,7 +184,8 @@ ledger, it blocks new starts. After a restart it may no longer list previously s
 runtimes. Check **Manage sessions** in Colab with the account that started them.
 Save any results you need first. Switching between saved accounts keeps earlier jobs readable.
 Removing an account ends access to its old job results, even if you add it again.
-Use the dashboard or your own terminal to remove a saved account or change a client's folders.
+Use the dashboard or your own terminal to sign out, remove a saved account or change a client's
+folders. Only you can sign out, even with a single saved account.
 A management token alone cannot make these changes.
 While OpenCodex removes a Colab account, other clients sharing the same OpenCodex home may
 need to wait for removal to finish before starting a new runtime.
