@@ -70,6 +70,11 @@ export interface JournalEntry {
    * adopt a user's own `opencodex/...` entry.
    */
   priorRecord: OwnershipRecord | null;
+  /**
+   * A restore only: the operation it undoes. Its own "opId" names the undo, so an interrupted undo could not be offered
+   * again without this. Absent in rows older versions wrote.
+   */
+  restores?: string;
 }
 
 export const SNAPSHOT_RETENTION = 10;

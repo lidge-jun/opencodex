@@ -1,4 +1,6 @@
 import { homedir } from "node:os";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { OcxConfig } from "../../types";
 import { assertClientLifecycleHeld, withClientLifecycleSync, type ClientLifecycleHeld } from "../../client/lifecycle-lock";
 import { getConfigDir } from "../../config/paths";
@@ -6,7 +8,9 @@ import { localInferenceDestination } from "../../lib/local-destinations";
 import { AGY_CONNECTOR } from "./agy";
 import { ANTIGRAVITY_CONNECTOR } from "./antigravity";
 import { GATEWAY_PLACEHOLDER_KEY, clientRefusal, hasStash, removeEmptyStashDirectory } from "./io";
-import type { GatewayClientConnector, GatewayClientContext, GatewayClientId, GatewayClientResult, GatewayClientStatus, GatewayTarget } from "./types";
+import type { GatewayClientConnector, GatewayClientContext, GatewayClientId, GatewayClientResult, GatewayClientSafetyStatus, GatewayClientStatus, GatewayTarget } from "./types";
+import { unifiedIntegrationState } from "../unified-state";
+import { isAgyExecutable, resolveAgyBinary } from "../../adapters/agy-acp/binary";
 import { clientWriteRefusal } from "../../features/kill-switches";
 
 export type * from "./types";
@@ -42,7 +46,30 @@ export function resolveGatewayTarget(config: Pick<OcxConfig, "hostname" | "unaut
 }
 
 export function gatewayClientsStatus(ctx: GatewayClientContext, target?: GatewayTarget): GatewayClientStatus[] {
-  return GATEWAY_CLIENT_IDS.map(id => GATEWAY_CLIENTS[id].status(ctx, target));
+  return GATEWAY_CLIENT_IDS.map(id => publicGatewayStatus(GATEWAY_CLIENTS[id].status(ctx, target), ctx));
+}
+
+function publicGatewayStatus(status: GatewayClientSafetyStatus, ctx: GatewayClientContext): GatewayClientStatus {
+  const safetyState = status.state;
+  const available = status.id === "agy"
+    ? (() => {
+      const binary = resolveAgyBinary({ ...ctx.env, HOME: ctx.home }, name => Bun.which(name), ctx.platform);
+      return binary !== undefined && isAgyExecutable(binary);
+    })()
+    : Bun.which("antigravity") !== null
+      || [join(ctx.home, "Applications", "Antigravity.app"), "/Applications/Antigravity.app"].some(existsSync);
+  const unifiedState = unifiedIntegrationState({
+    safetyState: safetyState === "connected" ? "current" : safetyState === "drifted" ? "stale" : "absent",
+    // Settings that hold our connection prove the app, wherever it is installed.
+    installed: available || (status.id === "antigravity" && safetyState !== "disconnected"),
+    pending: status.pending === true,
+  });
+  return {
+    ...status,
+    safetyState,
+    state: safetyState,
+    unifiedState: status.pending ? "recovering" : status.unavailableEvidence ? "unavailable" : unifiedState,
+  };
 }
 
 export type GatewayActionOutcome =
@@ -73,12 +100,12 @@ export function connectGatewayClient(id: GatewayClientId, ctx: GatewayClientCont
     const off = clientWriteRefusal();
     return off ? clientRefusal(off) : GATEWAY_CLIENTS[id].connect(ctx, resolved.target);
   });
-  return { ...result, id, action: "connect", status: GATEWAY_CLIENTS[id].status(ctx, resolved.target) };
+  return { ...result, id, action: "connect", status: publicGatewayStatus(GATEWAY_CLIENTS[id].status(ctx, resolved.target), ctx) };
 }
 
 export function disconnectGatewayClient(id: GatewayClientId, ctx: GatewayClientContext, target?: GatewayTarget): GatewayActionOutcome {
   const result = withGatewayLifecycle(ctx, () => GATEWAY_CLIENTS[id].disconnect(ctx));
-  return { ...result, id, action: "disconnect", status: GATEWAY_CLIENTS[id].status(ctx, target) };
+  return { ...result, id, action: "disconnect", status: publicGatewayStatus(GATEWAY_CLIENTS[id].status(ctx, target), ctx) };
 }
 
 /** The JSON both the management route and `ocx connect agy` return for an action. */

@@ -5,16 +5,19 @@ import { StatusPill, type StatusPillTone } from "../../components/shared/StatusP
 import { useDataSurface } from "../../data-surface";
 import { navigateHash } from "../../hash-routing";
 import { useT, type TKey } from "../../i18n/shared";
-import { loadGatewayClientOverview, type GatewayClientId, type GatewayClientState } from "./gateway-clients-api";
+import { loadGatewayClientOverview, type GatewayClientId, type GatewayUnifiedState } from "./gateway-clients-api";
 
 const clients: readonly { id: GatewayClientId; label: TKey }[] = [
   { id: "antigravity", label: "gatewayClients.overviewDesktop" },
   { id: "agy", label: "gatewayClients.overviewCli" },
 ];
-const GATEWAY_BADGE_TONE: Record<GatewayClientState, { key: TKey; visual: "current" | "absent" | "stale"; tone: StatusPillTone }> = {
-  connected: { key: "gatewayClients.connected", visual: "current", tone: "ok" },
-  disconnected: { key: "gatewayClients.notConnected", visual: "absent", tone: "muted" },
-  drifted: { key: "integrations.state.stale", visual: "stale", tone: "warn" },
+const GATEWAY_BADGE_TONE: Record<GatewayUnifiedState, { key: TKey; visual: "current" | "absent" | "stale"; tone: StatusPillTone }> = {
+  on: { key: "gatewayClients.connected", visual: "current", tone: "ok" },
+  off: { key: "gatewayClients.notConnected", visual: "absent", tone: "muted" },
+  modified: { key: "integrations.state.modified", visual: "stale", tone: "warn" },
+  conflict: { key: "integrations.state.conflict", visual: "stale", tone: "warn" },
+  recovering: { key: "integrations.state.recovering", visual: "stale", tone: "warn" },
+  unavailable: { key: "integrations.state.unavailable", visual: "absent", tone: "muted" },
 };
 const openAntigravitySetup = () => { navigateHash("integrations/antigravity"); };
 
@@ -37,7 +40,9 @@ export default function GatewayClientsOverview({ apiBase, active }: { apiBase: s
           // On error, keep the navigation available but do not assert a stale connection state.
           const status = !view.showError ? view.data?.[id] : undefined;
           const badge = status
-            ? status.overridden
+            ? status.state === "recovering" || status.state === "unavailable"
+              ? GATEWAY_BADGE_TONE[status.state]
+              : status.overridden
               ? { key: "gatewayClients.overviewOverride" as const, visual: "stale", tone: "warn" as StatusPillTone }
               : GATEWAY_BADGE_TONE[status.state]
             : {

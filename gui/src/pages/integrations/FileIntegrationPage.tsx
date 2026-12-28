@@ -10,7 +10,7 @@ import ClientMark from "../../components/ClientMark";
 import { markFor } from "../../components/integration-marks";
 import IntegrationStateBadge from "./IntegrationStateBadge";
 import ConsequenceDialog, { type ConsequenceCopy } from "./ConsequenceDialog";
-import RestoreDialog from "./RestoreDialog";
+import RestoreDialog, { type RestorableOperation } from "./RestoreDialog";
 import RaycastPlanNotice from "./RaycastPlanNotice";
 import DroidReasoningDefaultsPanel from "./DroidReasoningDefaultsPanel";
 import { RollbackHistory } from "./RollbackHistory";
@@ -20,15 +20,18 @@ import { previewRecoveryFor, type PreviewRecovery } from "./preview-recovery";
 import {
   loadIntegrationJournal,
   loadIntegrationState,
+  unifiedStateOf,
   previewIntegrationMutation,
   canDisableKiloWithCandidateIssue,
   toggleIntegration,
+  recoverIntegration,
   bindingFor,
   IntegrationApiError,
   deleteJournalEntry,
   isMissingJournalEntry,
   type FileIntegrationClientId,
   type IntegrationJournalRow,
+  type IntegrationRecoveryResult,
   type IntegrationStatus,
   type IntegrationMutationPlan,
   type IntegrationPlanOperation,
@@ -205,7 +208,7 @@ function FileIntegrationControls({
         entry: advisorDto.mcpClients?.find(item => item.clientId === client),
       }
     : null;
-  const [restoring, setRestoring] = useState<IntegrationJournalRow | null>(null);
+  const [restoring, setRestoring] = useState<RestorableOperation | null>(null);
   /* The row awaiting delete confirmation. */
   const [deleting, setDeleting] = useState<IntegrationJournalRow | null>(null);
   const [plannedMutation, setPlannedMutation] = useState<{
@@ -306,6 +309,32 @@ function FileIntegrationControls({
         failure: recovery === null ? t("integrations.preview.failed") : null,
       });
     }
+  };
+
+  /*
+   * Retry after an interrupted change.
+   *
+   * The server settles it first. Until then a preview describes half-changed files, and Cline's is refused outright.
+   * When the operation never took effect, its ordinary dialog opens, so the user confirms it against the settled file.
+   */
+  const recoverInterrupted = async () => {
+    if (pending) return;
+    // Leaving the page moves the generation, and the answer must not open a dialog for it afterwards.
+    const generation = previewGenerationRef.current;
+    setPending(true);
+    setFailure(null);
+    let resume: IntegrationRecoveryResult["resume"];
+    try {
+      ({ resume } = await recoverIntegration(apiBase, client, { profileId, hermesProfile }));
+    } catch (error) {
+      setFailure(describeRefusal(t, error));
+    } finally {
+      setPending(false);
+      refresh();
+    }
+    if (!resume || generation !== previewGenerationRef.current) return;
+    if (resume.operation !== "restore") await requestMutation(resume.operation);
+    else if (resume.opId) setRestoring({ opId: resume.opId, clientId: client });
   };
 
   /*
@@ -411,13 +440,15 @@ function FileIntegrationControls({
   }
 
   const removableKiloIssue = canDisableKiloWithCandidateIssue(status);
-  const applied = status.state === "current" || status.state === "stale" || removableKiloIssue;
+  const unifiedState = unifiedStateOf(status);
+  const applied = unifiedState === "on" || unifiedState === "modified" || removableKiloIssue;
   const enabled = profileId !== undefined ? status.enabled === true : applied;
   const profileUnavailable = profileId !== undefined && (stateResource.state.showError || stateResource.state.refreshing);
   // A profile may stop future sync even when its file cannot be changed; the
   // writer still refuses unsafe deletion and reports the actual state separately.
-  const locked = (!status.installed || ((status.state === "conflict" || status.state === "unsafe") && !removableKiloIssue))
-    && !(profileId !== undefined && enabled);
+  const locked = (!status.installed || unifiedState === "recovering"
+    || ((unifiedState === "conflict" || unifiedState === "unavailable") && !removableKiloIssue))
+    && !(profileId !== undefined && enabled && unifiedState !== "recovering");
 
   return (
     <section className="integration-client-page">
@@ -425,7 +456,7 @@ function FileIntegrationControls({
         <ClientMark src={markFor(client)} label={t(TAB_LABEL_KEY[client])} size={24} />
         <h3>{profileLabel ?? t(TAB_LABEL_KEY[client])}</h3>
         <IntegrationStateBadge
-          state={status.state}
+          state={unifiedState}
           installed={status.installed}
           id={`integration-state-${client}${profileId === undefined ? "" : `-${profileId}`}${hermesProfile === undefined ? "" : `-${hermesProfile}`}`}
         />
@@ -435,6 +466,11 @@ function FileIntegrationControls({
           disabled={locked || pending || profileUnavailable}
           label={enabled ? t("integrations.action.disable") : t("integrations.action.apply")}
         />
+        {unifiedState === "recovering" && (
+          <button type="button" className="btn btn-ghost" onClick={() => void recoverInterrupted()} disabled={pending || profileUnavailable}>
+            {t("common.retry")}
+          </button>
+        )}
       </div>
 
       {profileId !== undefined && stateResource.state.showError && (
@@ -449,7 +485,7 @@ function FileIntegrationControls({
         made "off" mean "refresh", which is the opposite of what the control
         said it would do.
       */}
-      {status.state === "stale" && enabled && (
+      {unifiedState === "modified" && enabled && (
         <button
           type="button"
           className="btn btn-ghost"
@@ -466,7 +502,7 @@ function FileIntegrationControls({
           defaults={droidReasoningDraft?.scopeKey === scopeKey
             ? droidReasoningDraft.values
             : status.droidReasoning.defaults}
-          disabled={pending || plannedMutation !== null}
+          disabled={pending || plannedMutation !== null || unifiedState === "recovering"}
           onChange={values => setDroidReasoningDraft({ scopeKey, values })}
           onReview={() => void requestMutation("apply")}
         />
@@ -479,7 +515,7 @@ function FileIntegrationControls({
         and this is the way past an overwriteable conflict, behind a dialog
         that names the file and says what is lost.
       */}
-      {status.installed && status.state === "conflict" && status.reason !== "candidate-conflict" && (
+      {status.installed && unifiedState === "conflict" && status.reason !== "candidate-conflict" && (
         <button
           type="button"
           className="btn btn-danger"

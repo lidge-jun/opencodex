@@ -269,12 +269,15 @@ function raycastBlock(result: unknown): RaycastStatusBlock | null {
  * line and a missing `ai` folder gets the instruction that creates it.
  */
 function singleClientStatusLines(result: unknown): string[] {
+  const normalized = result && typeof result === "object" && typeof (result as { unifiedState?: unknown }).unifiedState === "string"
+    ? Object.fromEntries(Object.entries(result as Record<string, unknown>).filter(([key]) => key !== "state"))
+    : result;
   const raycast = raycastBlock(result);
   if (!raycast) {
-    const aside = (result as { clientId?: unknown } | null)?.clientId === "aside";
-    return [...summaryLines(result), ...(aside ? asideProfileRecoveryLines([result]) : [])];
+    const aside = (normalized as { clientId?: unknown } | null)?.clientId === "aside";
+    return [...summaryLines(normalized), ...(aside ? asideProfileRecoveryLines([normalized]) : [])];
   }
-  const rest = Object.fromEntries(Object.entries(result as Record<string, unknown>).filter(([key]) => key !== "raycast"));
+  const rest = Object.fromEntries(Object.entries(normalized as Record<string, unknown>).filter(([key]) => key !== "raycast"));
   const lines = [...summaryLines(rest), `plan: ${raycast.plan}`];
   if (!raycast.aiDirPresent) {
     lines.push('On macOS or Windows, open Raycast → Settings → AI → "Reveal Providers Config" once so the ai folder exists.');
@@ -350,13 +353,16 @@ export async function handleClientIntegrationCommand(
       const result = await runtimeRequest(path, {}, deps, { readTimeoutMs: 10_000 });
       const rows = (result as { clients?: Array<Record<string, unknown>> }).clients;
       const profiles = (result as { profiles?: Array<Record<string, unknown>> }).profiles;
+      const aggregateState = (result as { unifiedState?: unknown }).unifiedState;
+      const aggregateLines = typeof aggregateState === "string" ? [`Aside aggregate: ${aggregateState}`] : [];
       printData(result, wantsJson, profiles
         ? profiles.length > 0
           ? [
-            ...profiles.map(row => `${String(row.profileId)}  ${String(row.name ?? "Aside")}: ${row.enabled ? "on" : "off"} (${String(row.state)})${row.current ? " [current]" : ""}`),
+            ...aggregateLines,
+            ...profiles.map(row => `${String(row.profileId)}  ${String(row.name ?? "Aside")}: ${row.enabled ? "on" : "off"} (${String(row.unifiedState ?? row.state)})${row.current ? " [current]" : ""}`),
             ...asideProfileRecoveryLines(profiles),
           ]
-          : [String((result as { error?: string }).error ?? "No Aside profiles found.")]
+          : aggregateLines.length > 0 ? aggregateLines : [String((result as { error?: string }).error ?? "No Aside profiles found.")]
         : rows
         /*
          * `supersededBy` is named here and not only in the single-client view
@@ -364,7 +370,7 @@ export async function handleClientIntegrationCommand(
          * connected, and "current" alone is exactly the reassurance that hid a
          * client reading a file opencodex does not write.
          */
-        ? rows.map(row => `${String(row.clientId)}: ${String(row.state)}${row.installed ? "" : " (not installed)"}${row.supersededBy ? " (client reads another file)" : ""}`)
+        ? rows.map(row => `${String(row.clientId)}: ${String(row.unifiedState ?? row.state)}${row.installed === false ? " (not installed)" : ""}${row.supersededBy ? " (client reads another file)" : ""}`)
         : singleClientStatusLines(result));
       return;
     }

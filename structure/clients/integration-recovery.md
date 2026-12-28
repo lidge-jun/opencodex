@@ -80,6 +80,7 @@ beginning of one of the two texts.
 | Entry | Scope |
 | --- | --- |
 | Every coordinated change, with all locks held and before the confirmation is validated again | This client |
+| Retry in the dashboard (`src/integrations/settle.ts`) | This client, or one Aside or Hermes profile |
 | `ocx start` (`src/cli/start-interrupted-integrations.ts`), also on a machine connected to a hub, there under the start lease and before its runtime | Every store: the root, Aside profiles, named Hermes profiles, and every Cline marker |
 | `ocx uninstall` (`src/cli/uninstall-integrations.ts`), before it reads ownership | Every store. A change that cannot be settled stops the uninstall |
 
@@ -100,8 +101,27 @@ its pending file and is reported. An uninstall has no such limit.
 
 Cline replaces two files, so its change can stop between them. `src/integrations/cline-io.ts` keeps its own marker and rolls
 the pair back. It has no pending file. `ocx start` and `ocx uninstall` run that recovery too, and only while they hold
-the lock of the settings file. They look at every marker in the store, because `CLINE_DIR` and its relatives can have changed
-since. A marker of another path stays and is reported. Without a marker, a Cline path that cannot be used matters to nobody.
+the lock of the settings file. So does every coordinated change. They look at every marker in the store, because `CLINE_DIR`
+and its relatives can have changed since. A marker names its settings file, and the pair is locked and rolled back there, while
+the change itself goes to the file Cline uses now. When the one ownership record names another settings file by then, it stays
+as it is. A damaged marker that names no file, and a marker whose directory is missing, stay and are reported. Both stop every
+change to Cline until the directory is back or a person deletes the marker: the change would report success while the status
+still waits for the earlier one. Without a marker, a Cline path that cannot be used matters to nobody.
+
+## Retry
+
+A status is `recovering` while a pending file or a Cline marker is left. Retry in the dashboard sends
+`POST /api/client-integrations/recover`, or the `recover` path of one Aside profile. Both run `src/integrations/settle.ts`, which
+settles under the same locks as a change, starts no other change and needs no model list. A preview comes only afterwards:
+until then it would describe half-changed files, and Cline's is refused.
+
+- When the interrupted operation was undone, the answer names it in `resume` and the dashboard opens its ordinary confirmation.
+  There is none for a file the client no longer uses.
+- An undo has an ID of its own that never reached history. Its entry therefore keeps the operation it undoes in `restores`, and
+  `resume` names that one. An undo without the field, or whose backup expired, is settled and not offered again.
+- An Aside profile never gets a `resume` and its saved preference is not touched. The preference can say the opposite of the
+  interrupted operation, and it decides what happens next.
+- What cannot be settled is a refusal that names the record.
 
 ## History file
 
@@ -129,3 +149,4 @@ line that is neither a valid row nor torn keeps them waiting.
 with the untouched and the completed one, with and without edits in between.
 `tests/integrations/pending-operation.test.ts` covers the format, versions, damage and failures inside the process.
 `tests/integrations/interrupted-integrations.test.ts` covers start, uninstall, profile stores, the Copilot database and Cline.
+`tests/integrations/settle-interrupted.test.ts` and `gui/tests/integrations-recovery-retry.test.tsx` cover Retry.

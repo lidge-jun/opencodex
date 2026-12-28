@@ -34,6 +34,8 @@ export interface ClineMarker {
   key: string;
   /** Null when the marker cannot be read or names another file than its own name does. */
   configPath: string | null;
+  /** The history row this change will append, when the marker is valid. */
+  entry?: JournalEntry;
 }
 
 /** Every marker in the store. The configured Cline path can have changed since one was written. */
@@ -49,14 +51,19 @@ export function listClineMarkers(store: IntegrationStateStore): ClineMarker[] {
     if (key === undefined) return [];
     const path = join(store.root, name);
     let configPath: string | null = null;
+    let entry: JournalEntry | undefined;
     try {
-      const named: unknown = JSON.parse(readBoundedRegularFileSync(path, MAX_PENDING_BYTES).toString("utf8"))?.entry?.configPath;
-      if (typeof named === "string" && pendingOperationKey(named) === key) configPath = named;
+      const text = readBoundedRegularFileSync(path, MAX_PENDING_BYTES).toString("utf8");
+      const named: unknown = JSON.parse(text)?.entry?.configPath;
+      if (typeof named === "string" && pendingOperationKey(named) === key) {
+        configPath = named;
+        entry = parseClineTransaction(text, named).entry;
+      }
     } catch (error) {
       // Its own writer finished it since the directory was read.
       if (isMissingPathError(error)) return [];
     }
-    return [{ path, key, configPath }];
+    return [{ path, key, configPath, ...(entry ? { entry } : {}) }];
   });
 }
 
@@ -101,6 +108,8 @@ export function createClineIO(
       return parseClineTransaction(read.text, configPath);
     } catch { throw new ClineTransactionError(markerPath); }
   };
+  /** There is one Cline record, and after a move it can own the settings file of another directory. That is not this change's to judge. */
+  const ownedElsewhere = (record: OwnershipRecord | null | undefined): boolean => record != null && record.configPath !== configPath;
   const committed = (pending: IntegrationTransaction, current: ClineRawPair): boolean => {
     let operation: JournalEntry | null;
     let record: OwnershipRecord | undefined;
@@ -109,7 +118,7 @@ export function createClineIO(
     return operation !== null && operation.clientId === "cline" && operation.configPath === configPath
       && operation.resultFingerprint === pending.entry.resultFingerprint
       && encodeClinePair(current) === pending.nextText
-      && sameRecord(record, pending.record);
+      && (ownedElsewhere(record) || sameRecord(record, pending.record));
   };
   const cleanup = (): void => {
     // The append is the commit boundary. Cleanup failure never rolls back a committed pair.
@@ -137,11 +146,14 @@ export function createClineIO(
         let record: OwnershipRecord | null;
         try { record = store.readRecordsStrict().cline ?? null; }
         catch { throw new ClineTransactionError(markerPath); }
-        if (!sameRecord(record, pending.priorRecord) && !sameRecord(record, pending.record)) throw new ClineTransactionError(markerPath);
+        const elsewhere = ownedElsewhere(record);
+        if (!elsewhere && !sameRecord(record, pending.priorRecord) && !sameRecord(record, pending.record)) throw new ClineTransactionError(markerPath);
         try {
           writePair(before);
-          if (pending.priorRecord) base.putRecord(pending.priorRecord);
-          else base.dropRecord("cline");
+          if (!elsewhere) {
+            if (pending.priorRecord) base.putRecord(pending.priorRecord);
+            else base.dropRecord("cline");
+          }
           base.removeFile(markerPath);
         } catch { throw new ClineTransactionError(markerPath); }
       }

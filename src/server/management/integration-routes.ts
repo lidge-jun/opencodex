@@ -23,6 +23,7 @@ import { HermesProfileError } from "../../integrations/hermes-profiles";
 import type { IntegrationIO } from "../../integrations/config-io";
 import { createClineIO } from "../../integrations/cline-io";
 import { matchesOperationResult } from "../../integrations/journal";
+import { settleIntegrationCoordinated } from "../../integrations/settle";
 import {
   INTEGRATION_CLIENT_IDS,
   isIntegrationClientId,
@@ -1010,6 +1011,40 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
       }
       return jsonResponse(previewIntegration(captured.input, { operation }), 200, req, ctx.config);
     } catch (error) {
+      return internalErrorResponse(error, ctx);
+    }
+  }
+
+  if (url.pathname === "/api/client-integrations/recover") {
+    if (req.method !== "POST") return null;
+    const parsed = await readJsonBody(ctx);
+    if (parsed instanceof Response) return parsed;
+    const clientId = isPlainRecord(parsed) ? parsed.clientId : undefined;
+    if (typeof clientId !== "string" || !isIntegrationClientId(clientId)) return invalidClientResponse(ctx);
+    // Aside is settled one profile at a time, like every other change to it.
+    if (clientId === "aside") {
+      return jsonResponse({ error: "Use the canonical Aside profile path", code: "invalid_aside_profile_path" }, 400, req, ctx.config);
+    }
+    if (outsideHermesScope(ctx, clientId)) {
+      return jsonResponse({ error: "A Hermes profile recovery must name the Hermes client", code: "invalid_hermes_profile" }, 400, req, ctx.config);
+    }
+    try {
+      const response = await runIntegrationMutationFlight(
+        clientId, scopedFlightKey(ctx, "recover"), integrationMutationTestHooks?.io?.now ?? Date.now,
+        async () => {
+          // Recovery works from what is on disk and its own record. It needs no model roster, so it never waits for one.
+          const result = await settleIntegrationCoordinated({
+            clientId, models: [], config: ctx.config, port: managementInferencePort(ctx),
+            store: integrationStore(ctx), io: integrationMutationTestHooks?.io, ...scopedPathOverrides(ctx, clientId),
+          }, { lockSeams: integrationMutationTestHooks?.lockSeams, guard: () => hermesBoundaryRefusal(ctx) });
+          return result.ok ? jsonResponse(result, 200, req, ctx.config) : writerFailureResponse(clientId, result, ctx);
+        },
+      );
+      return jsonResponse(await response.clone().json(), response.status, req, ctx.config);
+    } catch (error) {
+      if (error instanceof IntegrationMutationBusyError || error instanceof IntegrationWriterLockBusyError) {
+        return jsonResponse({ error: "integration mutation busy", code: "integration_mutation_busy", clientId }, 409, req, ctx.config);
+      }
       return internalErrorResponse(error, ctx);
     }
   }

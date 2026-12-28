@@ -42,7 +42,7 @@ function actionLines(body: Body, offlinePort: number | null): string[] {
 }
 
 function statusLines(status: GatewayClientStatus, offline: boolean): string[] {
-  const out = [`${status.label}: ${status.state}`];
+  const out = [`${status.label}: ${status.unifiedState ?? status.state}`];
   for (const file of status.files) out.push(`  ${file.exists ? "found  " : "missing"} ${file.role}: ${file.path}`);
   for (const override of status.overrides) out.push(`  warning (${override.source}): ${override.detail}`);
   for (const note of status.notes) out.push(`  ${note.text}`);

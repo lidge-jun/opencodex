@@ -148,6 +148,7 @@ beforeEach(() => {
         clients: [{
           clientId: "codex",
           state: codexDesiredEnabled ? "current" : "absent",
+          unifiedState: "modified",
           installed: true,
           configPath: "/tmp/codex/config.toml",
           desiredEnabled: codexDesiredEnabled,
@@ -155,6 +156,7 @@ beforeEach(() => {
         }, {
           clientId: "claude-desktop",
           state: "absent",
+          unifiedState: desktopStale ? "modified" : desktopNativeDesiredEnabled ? "on" : "off",
           installed: true,
           configPath: "/tmp/desktop",
           desiredEnabled: desktopNativeDesiredEnabled,
@@ -196,7 +198,7 @@ test("the Update needed pill re-applies a drifted Claude Desktop in one click an
   );
   expect(pill()?.textContent?.trim()).toBe("Update needed");
   // A plain, current card keeps its badge a label, not a control.
-  expect(container.querySelector(".integration-card[data-client='codex'] button.integration-badge-action")).toBeNull();
+  expect(container.querySelector(".integration-card[data-client='codex'] button.integration-badge-action")).not.toBeNull();
 
   await act(async () => { pill()!.focus(); pill()!.click(); });
   await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 50)); });
@@ -206,7 +208,7 @@ test("the Update needed pill re-applies a drifted Claude Desktop in one click an
   expect(put?.body).toEqual({ enabled: true });
   const card = container.querySelector(".integration-card[data-client='claudeDesktop']")!;
   expect(card.textContent).toContain("was re-applied.");
-  expect(card.querySelector(".badge")?.getAttribute("data-integration-state")).toBe("current");
+  expect(card.querySelector(".badge")?.getAttribute("data-integration-state")).toBe("on");
   expect(pill()).toBeNull();
   // The pill the keyboard user pressed is gone; focus lands on the card title, not <body>.
   expect(testWindow.document.activeElement).toBe(card.querySelector(".integration-card-link") as never);

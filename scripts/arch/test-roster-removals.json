@@ -593,6 +593,11 @@
       "name": "codex-auth API > a dead pool grant is probed again after an explicit refresh command or a new credential",
       "reason": "renamed: a grant the token endpoint refused is never sent again, not even by an explicit refresh command",
       "replacedBy": "codex-auth API > a dead pool grant is sent again only after a new credential, never by an explicit refresh command"
+    },
+    {
+      "name": "recovery at start > a Cline marker of an earlier CLINE_DIR is reported until that directory is configured again",
+      "reason": "renamed: a Cline marker is now settled in the directory it was written for, so only a missing directory is still reported",
+      "replacedBy": "recovery at start > a Cline marker of an earlier CLINE_DIR is settled in that directory, and stops an uninstall while it is away"
     }
   ]
 }

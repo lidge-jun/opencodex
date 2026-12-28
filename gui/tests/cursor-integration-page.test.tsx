@@ -362,19 +362,22 @@ test("overview: an unreadable source is unknown, not 'not installed'", () => {
   expect(row.toggle).toBeNull();
 });
 
-test("overview: installed but never seen is absent; a recent request is current and applied", () => {
+test("overview: installed but never seen is off; a recent request is on and applied", () => {
   const idle = cursorRow(payload());
-  expect(idle.state).toBe("absent");
+  expect(idle.state).toBe("off");
   expect(idle.installed).toBe(true);
   expect(idle.applied).toBe(false);
   expect(idle.detailKey).toBe("integrations.detail.cursorNeverSeen");
 
   const seen = cursorRow(payload({ lastSeen: { at: Date.now() - 60_000, userAgent: "Cursor/3.18.25" } }));
-  expect(seen.state).toBe("current");
+  expect(seen.state).toBe("on");
   expect(seen.applied).toBe(true);
   expect(seen.detailKey).toBe("integrations.detail.cursorSeen");
 
-  const missing = cursorRow(payload({ privateInference: { installed: false, path: null, version: null } }));
-  expect(missing.state).toBe("not-installed");
+  const missing = cursorRow(payload({
+    privateInference: { installed: false, path: null, version: null },
+    regularCursor: { installed: false, path: null },
+  }));
+  expect(missing.state).toBe("unavailable");
   expect(missing.detailKey).toBe("integrations.detail.cursorAbsent");
 });
