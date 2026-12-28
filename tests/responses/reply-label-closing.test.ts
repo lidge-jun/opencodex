@@ -103,6 +103,7 @@ test("an early decision counts in any shape, and between content parts", async (
     notice(M({ final_answer_moderation: { moderated: true } })), { ...notice(M(against)), extra: 1 },
     { type: "response.metadata", metadata: { guardian: { item_id: "m", requires_review: true } } },
     notice(M({ safety_block: { reason: "x" } })), notice(M({ generation: { is_blocked: true } })),
+    notice(M({ generation: { status: "blocked" } })),
     notice({ ...M(against), padding: "x".repeat(70_000) }),
     { ...notice({}), safety_block: { reason: "x" } },
   ]) await untouched(place(n));

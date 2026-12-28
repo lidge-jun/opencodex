@@ -193,6 +193,7 @@ export function adverseTargets(event: unknown, bytes: number): string[] {
       const name = key.toLowerCase().replace(/[_.-]/g, "");
       if (["requiresreview", "moderated", "blocked", "isblocked", "flagged"].includes(name) ? v !== false
         : ["safetyblock", "safetyrecourse"].includes(name) ? v !== null
+        : name === "status" ? typeof v === "string" && /^(blocked|hidden|held|flagged|moderated|requires[_ -]?review|pending[_ -]?review)$/i.test(v)
         : name === "display" && !visible(v)) found.add(named);
       else walk(v, named, depth + 1);
     }
