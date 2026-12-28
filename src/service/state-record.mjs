@@ -20,10 +20,11 @@ export function parseServiceOwnershipRecord(value) {
 export function parseServiceInstallStateRecord(value) {
   if (!isObject(value) || (value.version !== 1 && value.version !== 2)) return null;
   if (!nonEmptyString(value.codexHome) || !nonEmptyString(value.opencodexHome)) return null;
-  for (const key of ["codexSqliteHome", "bunPath", "launcherPath", "winswVersion", "winswSha256"]) {
+  for (const key of ["codexSqliteHome", "bunPath", "launcherPath", "selectorNodePath", "winswVersion", "winswSha256"]) {
     if (value[key] !== undefined && !nonEmptyString(value[key])) return null;
   }
   if (value.cliPath !== undefined && value.cliPath !== null && !nonEmptyString(value.cliPath)) return null;
+  if (value.listenPort !== undefined && !(Number.isInteger(value.listenPort) && value.listenPort > 0 && value.listenPort <= 65_535)) return null;
   if (value.revision !== undefined && !isNonNegativeSafeInteger(value.revision)) return null;
   if (value.consentGenerationCeiling !== undefined && !isNonNegativeSafeInteger(value.consentGenerationCeiling)) return null;
   if (value.ownershipProtocolVersion !== undefined && !isNonNegativeSafeInteger(value.ownershipProtocolVersion)) return null;

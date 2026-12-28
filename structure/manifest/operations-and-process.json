@@ -130,6 +130,16 @@
     ]
   },
   {
+    "path": "ops/update-startup-selector.md",
+    "tier": 6,
+    "title": "Update Startup Selector",
+    "scope": "What runs before the launch line of launchd, systemd and the Windows wrapper to finish an interrupted npm update.",
+    "documents": [
+      "src/service/",
+      "src/update/"
+    ]
+  },
+  {
     "path": "ops/plugins.md",
     "tier": 6,
     "title": "Local Plugins",

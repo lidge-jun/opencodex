@@ -3,6 +3,7 @@
 import { orchestratedChildReview } from "./update-review-orchestrated-child";
 import { orchestratedEntryReview } from "./update-review-orchestrated-entry";
 import { rollbackReview } from "./update-review-rollback";
+import { selectorReview } from "./update-review-selector";
 import { signedSupplyReview } from "./update-review-signed-supply";
 import { mergeStaticImports } from "./update-review-table";
 
@@ -62,6 +63,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { launcherUsableAfterNpmUpdate, transactionalNpmUpdate as transactionalNpmUpdateSync, transactionalNpmUpdateAsync } from \"../src/update/transactional-install.mjs\";",
     'import { openManagedActivation, settleManagedActivation } from "../src/update/managed-activation.mjs";',
     "import { openLauncherActivation, restorePending, runLauncherUpdateStartup, updateContention } from \"../src/update/launcher-update-flow.mjs\";",
+    "import { selectorRepairHint } from \"../src/update/selector-install.mjs\";",
     // Rollback of an npm swap whose new version did not start; the caller authorizes the live rename.
     'import { settleFailedStart } from "../src/update/update-rollback.mjs";',
     'import { createNpmStateSnapshotIfAllowed, interruptedRestoreRefusal, markStateSnapshotSwapped, npmRollbackFailure, startAuthorizer } from "../src/update/npm-state-snapshot.mjs";',
@@ -579,7 +581,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { dirname, isAbsolute } from \"node:path\";"
   ]
 };
-export const updateStaticImports = mergeStaticImports(baseStaticImports, orchestratedEntryReview.staticImports, orchestratedChildReview.staticImports, signedSupplyReview.staticImports, rollbackReview.staticImports);
+export const updateStaticImports = mergeStaticImports(baseStaticImports, orchestratedEntryReview.staticImports, orchestratedChildReview.staticImports, signedSupplyReview.staticImports, rollbackReview.staticImports, selectorReview.staticImports);
 const baseDeferredImports: readonly string[] = [
   // Read-only identity verification before the child enters mutation.
   'src/update/index.ts:runUpdate:session = createOrchestratedChildSession({ home: getConfigDir(), resultPath: child.resultPath, resultCapability: child.resultCapability, expect, notAfter: child.notAfter, verifyIdentity: async () => (await import("./orchestrated-entry")).verifyOrchestratedChildIdentity(expect, child.version) })',

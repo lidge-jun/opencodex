@@ -187,7 +187,7 @@ and native WinSW definitions remove those entries from their rendered PATH while
 environment values. WinSW uses the same pure filter in `src/lib/transient-service-path.ts`
 without importing the service state module. Launchd
 repair compares the full plist after normalizing its previous PATH: a PATH cleanup or any other
-definition change reloads the live job through the guarded eviction and bootstrap path.
+definition change reloads the live job through the guarded eviction and bootstrap path. An npm installation calls the [startup selector](update-startup-selector.md) in front of the launch line, which every comparison still finds.
 
 Launcher mode omits the package-local Bun provenance pair because an upgrade may delete that
 versioned tree. Only a pre-Bun, proof-bound `OPENCODEX_BUN_PATH` with durable source `override` is

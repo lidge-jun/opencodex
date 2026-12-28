@@ -120,6 +120,62 @@ Skip these steps while OpenCodex reports an unfinished restore of your settings.
    Restart through the owning service or desktop app after installation completes; use `ocx start`
    when unmanaged. Replace `latest` with `preview` if you follow the preview channel.
 
+## If ocx is missing after an interrupted update
+
+An npm update moves the installed version aside and then moves the new one into place. If the computer stops
+between these two steps, the `ocx` command is gone.
+
+If it is safe, the background service repairs this at its next start. A service from an older version learns it with the next
+`ocx service install` or `ocx service repair`. The optional native Windows service (`ocx service install --native`)
+does not repair it.
+
+In all other cases, run the command that the update printed before it replaced the package. With the default
+OpenCodex home it is:
+
+```bash
+node ~/.opencodex/update/selector.mjs repair
+```
+
+In PowerShell on Windows:
+
+```powershell
+node "$HOME\.opencodex\update\selector.mjs" repair
+```
+
+If it is safe, the command puts the previous version back. Otherwise it changes no package and says why, for example
+because OpenCodex may still be running. The background service then stays stopped for the same reason. If the message
+names an unfinished restore, continue with
+[If an update could not put your settings back](#if-an-update-could-not-put-your-settings-back).
+
+If Node reports that it cannot find `selector.mjs`, the updater was too old to install it or could not write it. If the
+command says `There is no interrupted update to repair` although `ocx` is missing, it has no record of an update that it
+could undo. In both cases use these steps, which need neither that file nor `ocx`:
+
+1. Make sure that nothing runs OpenCodex any more. Step 1 of
+   [the next section](#if-an-update-could-not-put-your-settings-back) shows how to stop the service and list the processes.
+2. Open the `backups` folder in your OpenCodex home and look at `update-snapshot-fence.json` in each `update-<id>` folder.
+   Go on only if every folder is settled. That means the file says `"schema":1`, its `attemptId` is the `<id>` of the
+   folder, and `state` is `complete`, `creating` or `incomplete`. A folder with neither this file nor
+   `update-snapshot-manifest.json` is settled as well. In every other case, also if you cannot read a file, do not install
+   anything yet. Follow the next section instead. Do not copy files out of these folders by hand.
+3. Install the package again with the npm that installed it before. If you use a version manager such as nvm, switch to
+   that Node version first. `npm prefix -g` shows the folder that npm installs into. In another folder the background
+   service may not find the package.
+
+   ```bash
+   npm install -g --allow-scripts=bun @bitkyc08/opencodex@latest
+   ```
+
+   Replace `latest` with `preview` if you follow the preview channel. Otherwise you get an older version.
+
+4. If you disabled the scheduled task on Windows in step 1, enable it first:
+
+   ```bat
+   schtasks /change /tn opencodex-proxy /enable
+   ```
+
+   Then start OpenCodex through its service, the desktop app or `ocx start`.
+
 ## If an update could not put your settings back
 
 Before an npm install of OpenCodex is replaced, `ocx update` saves your settings and other state files in a

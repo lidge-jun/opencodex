@@ -5,6 +5,7 @@ type Contract = readonly [file: string, context: string, call: string, count: nu
 import { orchestratedChildReview } from "./update-review-orchestrated-child";
 import { orchestratedEntryReview } from "./update-review-orchestrated-entry";
 import { rollbackReview } from "./update-review-rollback";
+import { selectorReview } from "./update-review-selector";
 import { signedSupplyReview } from "./update-review-signed-supply";
 
 const baseHelperControlContracts: readonly Contract[] = [
@@ -158,4 +159,4 @@ const baseHelperControlContracts: readonly Contract[] = [
   ["src/update/mutation-guard.mjs","ownedArtifactRmAsync","ownedArtifactRm(target, options, native)",1,"asynchronous form of the bounded private transaction artifact cleanup"],
   ["src/update/mutation-guard.mjs","ownedArtifactRm","native(...data)",1,"bounded private transaction artifact cleanup"]
 ];
-export const helperControlContracts: readonly Contract[] = [...baseHelperControlContracts, ...orchestratedEntryReview.contracts, ...orchestratedChildReview.contracts, ...signedSupplyReview.contracts, ...rollbackReview.contracts];
+export const helperControlContracts: readonly Contract[] = [...baseHelperControlContracts, ...orchestratedEntryReview.contracts, ...orchestratedChildReview.contracts, ...signedSupplyReview.contracts, ...rollbackReview.contracts, ...selectorReview.contracts];
