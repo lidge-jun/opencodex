@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { assertSafePort } from "../../native/ocx-e2e/drive/guards";
 import { assertSyntheticFixture, publishedFixtureHome, runHomeSwap, snapshotDifferences, type SwapEngine } from "../../native/ocx-e2e/drive/swap";
 import { parsePublishedHomeCase, type PublishedHomeCase } from "../../native/ocx-e2e/schema";
+import { checkReport, REPORT_DIRECTORY } from "../../scripts/ci/netns-parity-e2e";
+import { namespaceGate } from "../helpers/netns";
 import { repoPath } from "../helpers/repo-root";
 import { allocateLoopbackPort, isInNamespace } from "../../native/ocx-e2e/drive/loopback";
-import { namespaceCommand, namespaceUnavailableReason } from "../../native/ocx-e2e/drive/network";
+import { namespaceCommand } from "../../native/ocx-e2e/drive/network";
 
 const scratch = mkdtempSync(join(tmpdir(), "ocx-parity-home-swap-"));
 const caseValue = parsePublishedHomeCase(readFileSync(repoPath("native/ocx-e2e/cases/homes/v2.100.38.json"))) as PublishedHomeCase;
@@ -125,18 +127,22 @@ function jsonAt(value: unknown, pointer: string): unknown {
   }, value);
 }
 
-const NAMESPACE_REASON = process.platform === "linux" ? namespaceUnavailableReason() : "not Linux";
-const RUN_NAMESPACE_WRAPPER = process.platform === "linux" && !isInNamespace() && NAMESPACE_REASON === null && process.env.OCX_PH12_NAMESPACE_RUN !== "1";
+const IN_NAMESPACE = isInNamespace();
+const NAMESPACE = IN_NAMESPACE ? null : namespaceGate();
+const RUN_NAMESPACE_WRAPPER = !IN_NAMESPACE && NAMESPACE === null && process.env.OCX_PH12_NAMESPACE_RUN !== "1";
 if (RUN_NAMESPACE_WRAPPER) {
   test("PH-12 published home swap namespace bootstrap round-trips a published home and preserves accounts and unknown fields | fails the round-trip contract when a transition drops an unknown field | checks preservation after current before a later engine can restore it | ignores object key order while checking preserved JSON | rejects a server that exits before the driver sends SIGTERM | bounds a readiness probe that never replies | refuses a future state format with identical bytes and SHA-256 | requires an engine refusal before returning a future-format refusal | rejects a refusal that changes only the isolated root mode | rejects a real user home before materializing or starting anything | strictly rejects a duplicate key and a non-future format in a home case | rejects port 10100 at the driver boundary", () => {
-    const result = Bun.spawnSync(namespaceCommand([process.execPath, "test", import.meta.path]), {
+    const report = join(process.env[REPORT_DIRECTORY] ?? scratch, "home-swap-namespace.xml");
+    const result = Bun.spawnSync(namespaceCommand([process.execPath, "test", "--timeout", "60000", "--reporter=junit", "--reporter-outfile=" + report, import.meta.path]), {
       env: { ...process.env, OCX_PH12_NAMESPACE_RUN: "1" }, stdout: "inherit", stderr: "inherit",
     });
     expect(result.exitCode).toBe(0);
-  }, 60_000);
+    // A child that skipped its cases would end with 0 as well.
+    expect(checkReport(existsSync(report) ? readFileSync(report, "utf8") : null).problems).toEqual([]);
+  }, 180_000);
 }
-const NAMESPACE = RUN_NAMESPACE_WRAPPER ? "namespace child required" : (process.platform === "linux" && isInNamespace() ? null : NAMESPACE_REASON);
-describe.skipIf(NAMESPACE !== null)("PH-12 published home swap", () => {
+// The child reports the cases. Registering them here too would show each one as skipped.
+if (!RUN_NAMESPACE_WRAPPER) describe.skipIf(NAMESPACE !== null)("PH-12 published home swap", () => {
   beforeAll(() => assertSyntheticFixture(fixture));
 
   test("round-trips a published home and preserves accounts and unknown fields", async () => {
