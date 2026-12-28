@@ -1,3 +1,4 @@
+import { isProviderCapabilityRefusal } from "../provider-capability-refusal";
 import { isProjectedNativeTerminalResponse } from "./non-replayable-error";
 import type { RequestLogContext } from "../request-log";
 import { attributeFinalRequest } from "../request-log-failure-attribution";
@@ -471,7 +472,7 @@ export async function consumeComboFailure(
 ): Promise<ConsumedComboFailure> {
   // Read before the body: the marker lives on this Response object, and the failure below is
   // rebuilt as a new one that would otherwise lose it.
-  const projectedTerminal = isProjectedNativeTerminalResponse(response);
+  const projectedTerminal = isProjectedNativeTerminalResponse(response) || isProviderCapabilityRefusal(response);
   // A sealed turn (src/lib/turn-replay-gate.ts) may not hop, whatever this response looks like:
   // the seal was recorded when the upstream answered, before any local step reshaped the error.
   // isAutomaticReplayBlocked asks that gate; the client presentation below is unchanged.

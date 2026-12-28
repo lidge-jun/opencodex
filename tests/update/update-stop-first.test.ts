@@ -9,6 +9,7 @@ import { isProcessAlive, killProxy } from "../../src/lib/process-control";
 import { createIsolatedTestEnvironment } from "../../scripts/test";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoRoot as resolveRepoRoot } from "../helpers/repo-root";
+import { linkUpdateSource } from "../helpers/update-runtime-tree";
 
 const repoRoot = resolveRepoRoot();
 
@@ -679,7 +680,7 @@ describe("update stops the running proxy before replacing files", () => {
         }
         writeFileSync(launcher, instrumentRecoveryLauncher(launcherSource, diagnostics, "unknown"));
         chmodSync(launcher, 0o755);
-        symlinkSync(join(repoRoot, "src"), join(packageRoot, "src"), "dir");
+        linkUpdateSource(packageRoot);
         symlinkSync(bundledBun, join(packageRoot, "node_modules", "bun"), "dir");
         writeFileSync(join(packageRoot, "package.json"), JSON.stringify({
           name: "@bitkyc08/opencodex",

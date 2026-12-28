@@ -5,7 +5,7 @@ System One rows, the decision backends, the request-path integration, the dashbo
 and the content-free statistics projection. Provider and adapter selection in general stays in
 [Providers And Adapters](../providers-and-adapters.md).
 
-`src/providers/registry/entries-extended.ts` owns the canonical `jev` key preset at
+`data/providers/registry.v1.json` owns the canonical `jev` key preset at
 `https://api.typesafe.ai/v1/systemone` with adapter `jev-decision`. It is a credential owner, not an
 inference route: the registry marks it `credentialOnly`, its adapter is deliberately absent from the
 routable adapter registry, live discovery is disabled, no default/static model is published, and

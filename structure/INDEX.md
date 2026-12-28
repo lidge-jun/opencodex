@@ -232,6 +232,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `.github/` | [`ops/docs-and-release.md`](ops/docs-and-release.md)<br>[`ops/windows-code-signing.md`](ops/windows-code-signing.md) |
 | `app/` | [`overview.md`](overview.md)<br>[`companion.md`](companion.md) |
 | `bin/` | [`runtime.md`](runtime.md)<br>[`codex-cli-update.md`](codex-cli-update.md)<br>[`ops/desktop-supervision.md`](ops/desktop-supervision.md)<br>[`ops/docs-and-release.md`](ops/docs-and-release.md) |
+| `data/providers/` | [`providers/cursor-acp.md`](providers/cursor-acp.md)<br>[`providers-and-adapters.md`](providers-and-adapters.md)<br>[`providers/aimlapi.md`](providers/aimlapi.md)<br>[`providers/mistral-chat.md`](providers/mistral-chat.md) |
 | `desktop/` | [`companion.md`](companion.md)<br>[`desktop-shell.md`](desktop-shell.md) |
 | `desktop/src-tauri/src/` | [`desktop-recovery.md`](desktop-recovery.md)<br>[`desktop-terminal-command.md`](desktop-terminal-command.md)<br>[`desktop-start-at-login.md`](desktop-start-at-login.md)<br>[`ops/desktop-supervision.md`](ops/desktop-supervision.md) |
 | `desktop/ui/` | [`desktop-terminal-command.md`](desktop-terminal-command.md) |
@@ -314,7 +315,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/providers/account-pool/` | [`providers/generic-account-pool.md`](providers/generic-account-pool.md)<br>[`providers/antigravity-acp.md`](providers/antigravity-acp.md) |
 | `src/providers/quota-unified/` | [`providers/antigravity-acp.md`](providers/antigravity-acp.md)<br>[`unified-quota.md`](unified-quota.md) |
 | `src/providers/quota/` | [`providers/antigravity-acp.md`](providers/antigravity-acp.md)<br>[`providers/claude-cli-replay.md`](providers/claude-cli-replay.md)<br>[`providers/workbuddy.md`](providers/workbuddy.md)<br>[`providers/dsh-account.md`](providers/dsh-account.md)<br>[`providers/anthropic-account-pool.md`](providers/anthropic-account-pool.md)<br>[`providers/reset-near-weighted.md`](providers/reset-near-weighted.md) |
-| `src/providers/registry/` | [`providers/cursor-acp.md`](providers/cursor-acp.md)<br>[`providers/grok-acp.md`](providers/grok-acp.md)<br>[`providers/codex-app-server.md`](providers/codex-app-server.md)<br>[`providers/aimlapi.md`](providers/aimlapi.md)<br>[`providers/mistral-chat.md`](providers/mistral-chat.md) |
+| `src/providers/registry/` | [`providers-and-adapters.md`](providers-and-adapters.md) |
 | `src/quota-pool/` | [`quota-pool.md`](quota-pool.md) |
 | `src/quota/` | [`dashboard-and-usage.md`](dashboard-and-usage.md) |
 | `src/reasoning-effort.ts` | [`runtime.md`](runtime.md) |

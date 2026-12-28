@@ -62,7 +62,7 @@ import {
   serviceTierSupportFromPolicy,
 } from "../../providers/service-tier";
 import type { FastPolicyAuthority } from "../../providers/fastwire";
-import { effectiveGoogleMode, getProviderRegistryEntry, providerMatchesRegistryTransport, registryEntryForProviderDestination } from "../../providers/registry";
+import { effectiveGoogleMode, getProviderRegistryEntry, providerCapabilityError, providerMatchesRegistryTransport, registryEntryForProviderDestination } from "../../providers/registry";
 import { discoveredAntigravityDefaultEffort, parseAntigravityAvailableModels, registerAntigravityDiscoveredWireModels } from "../../providers/antigravity-models";
 import { captureAntigravityModelObservation, recordAntigravityAccountRoster } from "../../providers/antigravity-account-roster";
 import { antigravityActiveAccountCurrent, discoverAntigravitySiblings } from "./antigravity-discovery";
@@ -240,7 +240,7 @@ export function configuredProviderModelIds(prov: OcxProviderConfig): string[] {
  */
 export function configuredProviderRoster(config: OcxConfig): CatalogModel[] {
   return Object.entries(config.providers)
-    .filter(([, prov]) => prov.disabled !== true && prov.adapter !== "jev-decision" && prov.authMode !== "forward")
+    .filter(([name, prov]) => prov.disabled !== true && !providerCapabilityError(name, prov) && prov.adapter !== "jev-decision" && prov.authMode !== "forward")
     .flatMap(([name, prov]) => configuredProviderModelIds(prov).map(id => ({ id, provider: name })));
 }
 
@@ -1196,6 +1196,7 @@ export async function fetchProviderModels(
   ttlMs: number,
   contextCap?: number,
 ): Promise<CatalogModel[]> {
+  if (providerCapabilityError(name, prov)) return [];
   const captured = captureProviderGather(name, prov, refreshingModelsAuthResolver);
   return (await fetchProviderModelsWithAuth(
     captured,
