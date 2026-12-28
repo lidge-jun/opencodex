@@ -383,6 +383,33 @@ describe("i18n layout check", () => {
     });
   });
 
+  test("ownership follows returned values and ignores unused scopes", async () => {
+    const root = splitFixture();
+    addEnglishTable(root, "unused");
+    const wrapper = `${I18N}/extra-copy.ts`;
+    const child = `${I18N}/entry-copy.ts`;
+    writeFixtureFile(root, child, [
+      'const copyTable = (prefix, rows) => locale => ({ [prefix + ".inline"]: rows.inline(locale) });',
+      'const single = copyTable("table", { inline: locale => locale === "ko" ? "이름" : locale + " {name}" });',
+      'export const entryCopy = locale => ({ ...single(locale),',
+      '  "table.local": locale === "ko" ? "이름" : locale + " {name}" });',
+      'export const direct = locale => ({ "table.computed": locale, "table.nested": locale === "ko" ? "이름" : locale + " {name}" });',
+    ].join("\n"));
+    writeFixtureFile(root, wrapper, [
+      'import { entryCopy, direct } from "./entry-copy";',
+      'export function extraCopy(locale) {',
+      '  const part = { ...entryCopy(locale) };',
+      '  return { ...part, ...direct(locale), ["table.computed"]: locale === "ko" ? "이름" : locale + " {name}" };',
+      '  function unused() { return { "table.nested": "not a translation" }; }',
+      '}',
+    ].join("\n"));
+    const report = await runCheckI18n({ rootDir: root, domains, fixLayout: true });
+    const mismatches = report.catalogErrors.filter(error => error.kind === "placeholder-mismatch" && error.locale === "ko");
+    expect(Object.fromEntries(mismatches.map(error => [error.key, error.file]))).toEqual({
+      "table.local": child, "table.nested": child, "table.computed": wrapper, "table.inline": child,
+    });
+  });
+
   test("a key that a copy table and a domain module both define stops the fix", async () => {
     const root = splitFixture();
     addEnglishTable(root, "action.save");
