@@ -673,7 +673,7 @@ pub fn remove_plan(store: &Store, current: &Record) -> Result<(Record, Vec<Chang
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::process_spawn::with_spawn;
+    use crate::process_spawn::output;
     use record::tests::{bundle, Temp};
     #[cfg(target_os = "macos")]
     fn stable_bundle_fixture() -> Temp {
@@ -702,13 +702,7 @@ mod tests {
             command.arg("-N");
         }
         assert!(
-            with_spawn(|| command
-                .arg(path)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status())
-            .unwrap()
-            .success(),
+            output(command.arg(path)).unwrap().status.success(),
             "acl-command-failed"
         );
     }
@@ -970,7 +964,7 @@ mod tests {
             if let Some(path) = path {
                 command.env("PATH", path);
             }
-            let output = with_spawn(|| command.output()).unwrap();
+            let output = output(&mut command).unwrap();
             assert!(output.status.success());
             assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
         }
@@ -989,15 +983,14 @@ mod tests {
             0o700,
         )
         .unwrap();
-        let out = with_spawn(|| {
+        let out = output(
             std::process::Command::new(&shim)
                 .env_clear()
                 .env("ANTHROPIC_AUTH_TOKEN", "dummy")
                 .env("ANTHROPIC_API_KEY", "")
                 .env("OCX_NODE_LAUNCH_CONTEXT", "untrusted")
-                .arg("status")
-                .output()
-        })
+                .arg("status"),
+        )
         .unwrap();
         assert!(out.status.success());
         let text = String::from_utf8(out.stdout).unwrap();
@@ -1014,7 +1007,7 @@ mod tests {
         assert!(!text.contains("dummy"));
         fs::remove_file(cli).unwrap();
         assert_eq!(
-            with_spawn(|| std::process::Command::new(&shim).env_clear().output())
+            output(std::process::Command::new(&shim).env_clear())
                 .unwrap()
                 .status
                 .code(),
@@ -1040,13 +1033,12 @@ mod tests {
                 let _writer = crate::process_spawn::executable_write();
                 fs::write(&shim, rendered).unwrap();
             }
-            let out = with_spawn(|| {
+            let out = output(
                 std::process::Command::new(&shim)
                     .env_clear()
                     .env("OCX_NODE_LAUNCH_CONTEXT", "inherited")
-                    .arg("status")
-                    .output()
-            })
+                    .arg("status"),
+            )
             .unwrap();
             assert!(out.status.success());
             assert_eq!(out.stdout, b"\nstatus\n");
@@ -1203,16 +1195,12 @@ mod tests {
                 // System rc files may print to stdout (Ubuntu's /etc/bash.bashrc sudo hint), so only
                 // the marked result lines count; a failed lookup or CLI run still fails the shell, and
                 // the end marker makes any extra CLI output line fail the comparison.
-                let output = with_spawn(|| {
-                    command
-                        .args([
-                            "-i",
-                            "-c",
-                            "p=$(command -v ocx) || exit 11; o=$(ocx hello) || exit 12; \
+                let output = output(command.args([
+                    "-i",
+                    "-c",
+                    "p=$(command -v ocx) || exit 11; o=$(ocx hello) || exit 12; \
                          printf 'OCX-PATH:%s\\nOCX-OUT:%s:OCX-END\\n' \"$p\" \"$o\"",
-                        ])
-                        .output()
-                })
+                ]))
                 .expect("cannot start real shell");
                 assert!(output.status.success(), "{shell}: command failed");
                 let stdout = String::from_utf8(output.stdout).expect("shell stdout is not UTF-8");
