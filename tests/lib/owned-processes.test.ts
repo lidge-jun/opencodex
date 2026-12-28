@@ -87,6 +87,7 @@ async function crashOwner(holder: Awaited<ReturnType<typeof start>>, initial?: R
   holder.kill("SIGKILL");
   await holder.exited;
   if (!rows) return;
+  expect(read()).toEqual(rows);
   const survivors = alive();
   if (survivors.length === names.length) return;
 
@@ -97,7 +98,6 @@ async function crashOwner(holder: Awaited<ReturnType<typeof start>>, initial?: R
     try { process.kill(pid, 0); } catch (error) { code = (error as NodeJS.ErrnoException).code; }
     expect(code).toBe("ESRCH");
   }
-  expect(read()).toEqual(rows);
   children.clear();
   for (const row of rows.children) {
     const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 90000)"]);
