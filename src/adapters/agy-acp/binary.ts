@@ -135,9 +135,16 @@ export function readAgyExecutable(binary: string): AgyExecutable | undefined {
   }
 }
 
-export function isAgyExecutable(binary: string): boolean {
+/**
+ * What a Windows terminal can start, batch shims included. Windows has no execute bit, so X_OK
+ * passes for every file there. A link counts by its own name or by the name of its target.
+ */
+const WINDOWS_EXECUTABLE = /\.(?:com|exe|bat|cmd)$/i;
+
+export function isAgyExecutable(binary: string, platform: NodeJS.Platform = process.platform): boolean {
   const executable = readAgyExecutable(binary);
   if (!executable) return false;
+  if (platform === "win32") return WINDOWS_EXECUTABLE.test(binary) || WINDOWS_EXECUTABLE.test(executable.path);
   try {
     accessSync(executable.path, constants.X_OK);
     return true;

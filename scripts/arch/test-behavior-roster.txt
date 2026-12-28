@@ -24357,6 +24357,8 @@
 2	shared WHAM recovery preserves Reserve, older Reserve=%s
 1	shared reset-derived limits do not imply Reserve exhaustion
 # Response spill admission headroom (#6747)
+1	a response that is still being written pushes no other response to disk
+1	a store over its memory limit moves only as many responses to disk as it has to
 1	case 10: no-superseded fallback with cleanup debt refuses without collateral eviction
 1	case 11a: failed large oldest unlink makes admission impossible and preserves the small continuation
 1	case 11b: failed small victim stays charged, next victim frees room, orphan recovery clears the charge
@@ -28717,6 +28719,7 @@
 # agy connector
 1	Windows writes PowerShell 7 profile and only an existing .bashrc
 1	a UTF-16LE PowerShell profile stays UTF-16LE; UTF-16BE is refused untouched
+1	a Windows override counts as installed only when Windows can start it
 1	a nonexistent agy override does not count as installed
 1	a profile edited after connect loses only the marked block
 1	a profile edited while connected keeps the edit through a reconnect and disconnect
@@ -30593,6 +30596,8 @@
 1	zero balance and full concurrency do not veto the default target or change local pacing
 # binary and version
 1	a regular but non-executable override is unavailable
+1	on Windows a link counts by its own name or by the name of its target
+1	on Windows the extension decides whether an override is executable
 1	replacing a file at the same path with the same mtime invalidates a passing version
 1	the probe is cached per executable identity and an unreadable probe is retried
 1	version parsing and comparison
