@@ -267,14 +267,58 @@ export async function serveAdvisorMcp(options: AdvisorMcpOptions = {}): Promise<
   await runServer(options);
 }
 
+// An embedding app may start another server before the previous write has
+// settled. Share one late-error guard per actual output stream across those runs.
+const writeGuards = new WeakMap<Writable, { pending: number; release: () => void }>();
+
+function forwardOutput(stream: Writable, chunk: Uint8Array, complete: (error?: Error | null) => void): void {
+  let guard = writeGuards.get(stream);
+  if (!guard) {
+    const release = (): void => {
+      stream.off("error", release);
+      stream.off("close", release);
+      writeGuards.delete(stream);
+    };
+    guard = { pending: 0, release };
+    writeGuards.set(stream, guard);
+    stream.once("error", release);
+    stream.once("close", release);
+  }
+  const current = guard;
+  current.pending++;
+  const settled = (): void => {
+    if (--current.pending === 0 && writeGuards.get(stream) === current) current.release();
+  };
+  try {
+    stream.write(chunk, error => {
+      // A failing callback may precede the stream's error event.
+      if (!error) settled();
+      complete(error);
+    });
+  } catch (error) {
+    settled();
+    complete(error as Error);
+  }
+}
+
 async function runServer(options: AdvisorMcpOptions): Promise<boolean> {
   const controller = new AbortController();
   const pending = new Set<Promise<unknown>>();
   // An SDK wire closes both directions on input EOF. Stop reading first so
   // serveStdio.close() can still send results for acknowledged subscriptions.
   const input = new PassThrough();
-  const stop = (): void => {
+  let attached = false;
+  const detachInput = (): void => {
+    if (!attached) return;
+    attached = false;
+    const flowing = process.stdin.readableFlowing === true;
     process.stdin.unpipe(input);
+    // Bun pauses stdin after the last pipe even with a separate host listener.
+    if (flowing && !process.stdin.destroyed && !process.stdin.readableEnded
+      && process.stdin.listenerCount("data") > 0) process.stdin.resume();
+  };
+  const stop = (): void => {
+    detachInput();
     controller.abort();
   };
   const done = new Promise<void>(resolve => controller.signal.addEventListener("abort", () => resolve(), { once: true }));
@@ -283,25 +327,7 @@ async function runServer(options: AdvisorMcpOptions): Promise<boolean> {
   const output = new Writable({
     highWaterMark: 1,
     write(chunk, _encoding, complete) {
-      // A forwarded write can outlive the wrapper's deadline. Its callback
-      // can report EPIPE before the stream emits error. Keep a small guard
-      // until the write succeeds or stdout itself reports the failure.
-      const stdout = process.stdout;
-      const release = (): void => {
-        stdout.off("error", release);
-        stdout.off("close", release);
-      };
-      stdout.once("error", release);
-      stdout.once("close", release);
-      try {
-        stdout.write(chunk, error => {
-          if (!error) release();
-          complete(error);
-        });
-      } catch (error) {
-        release();
-        complete(error as Error);
-      }
+      forwardOutput(process.stdout, chunk, complete);
     },
   });
   const closed = new Promise<void>(resolve => output.once("close", resolve));
@@ -326,7 +352,10 @@ async function runServer(options: AdvisorMcpOptions): Promise<boolean> {
   try {
     const transport = serveStdio(() => createAdvisorServer(options, controller.signal, pending), { transport: wire });
     if (process.stdin.readableEnded || process.stdin.destroyed) stop();
-    else process.stdin.pipe(input, { end: false });
+    else {
+      attached = true;
+      process.stdin.pipe(input, { end: false });
+    }
     await done;
     // Closing sends a final result to each live subscription. Give all of them
     // one grace period, even if the host keeps stdin open and stops reading.
@@ -347,7 +376,7 @@ async function runServer(options: AdvisorMcpOptions): Promise<boolean> {
     process.stdin.off("end", stop);
     process.stdin.off("close", stop);
     process.stdin.off("error", stop);
-    process.stdin.unpipe(input);
+    detachInput();
     input.destroy();
     try {
       await wire.close();

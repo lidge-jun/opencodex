@@ -18,7 +18,9 @@ never sees — even a worker that never spawns anything can be advised.
 
 `ocx advisor mcp` supports `initialize` with MCP `2025-06-18` and `2025-11-25`, and `server/discover` with MCP `2026-07-28`. Discovery and tool listing do not start a consultation.
 The host decides whether to reuse a helper across chats. Protocol support alone guarantees neither reuse nor a separate process for each project or account.
-On shutdown the command cancels pending consultations and gives final messages up to one second to reach the host. If the host stops reading, the helper exits and unsent messages are lost.
+On shutdown the helper stops waiting on pending MCP calls and gives final messages up to one second to reach the host.
+The proxy can keep processing a consultation it already accepted. Closing the helper does not confirm cancellation at the provider.
+If the host stops reading, it may miss the result or the ID needed to poll for it.
 
 `autoMountMcp` defaults to `false`. Enable it with `ocx advisor set --auto-mount-mcp on` to follow compatible active routes, or choose explicit clients with `--mcp-clients <ids>`; `auto` clears the explicit list and `none` selects no clients. External clients can use the `consult_advisor` MCP tool served by `ocx advisor mcp`, or start a consultation with `ocx advisor consult --question "..."` and poll it with `ocx advisor consult --consultation-id <id>`. Current context-sharing consent is required.
 

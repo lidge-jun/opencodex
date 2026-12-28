@@ -9574,6 +9574,7 @@
 1	repeated auth deadlines stop after the second preflight without dispatching data
 1	repeated control fields count toward the hold and a later rename cannot undo over-limit
 1	repeated discovery of a partial roster does not write or advance removal grace
+1	repeated embedded shutdown keeps host input flowing and shares late-write guards
 1	repeated explicit rejection is terminal after one rebuild
 1	repeated file cleanup retains the connection for a later explicit Home sync
 1	repeated owner deadlines stop after one recovery and correlate the final refusal

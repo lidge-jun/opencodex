@@ -229,6 +229,71 @@ test("stdin EOF lets an acknowledged subscription finish on a healthy output", a
 }, 12_000);
 
 const testShutdown = process.platform === "win32" ? test.skip : test;
+
+testShutdown("repeated embedded shutdown keeps host input flowing and shares late-write guards", async () => {
+  const fixture = `
+    import { serveAdvisorMcp } from "./src/advisor/mcp-server.ts";
+    const pending = [];
+    const count = () => [process.stdout.listenerCount("error"), process.stdout.listenerCount("close")];
+    const before = count();
+    const write = process.stdout.write.bind(process.stdout);
+    const received = [];
+    const observe = chunk => received.push(chunk.toString());
+    process.stdin.on("data", observe);
+    process.stdout.write = (chunk, ...args) => {
+      const frame = JSON.parse(chunk.toString());
+      if (frame.result?.resultType === "complete") {
+        pending.push(args.at(-1));
+        return false;
+      }
+      const result = write(chunk, ...args);
+      if (frame.method === "notifications/subscriptions/acknowledged") process.kill(process.pid, "SIGTERM");
+      return result;
+    };
+    for (let i = 0; i < 2; i++) {
+      console.error("ready");
+      await serveAdvisorMcp();
+    }
+    process.stdout.write = write;
+    const guards = count().map((n, i) => n - before[i]);
+    const flowing = process.stdin.readableFlowing;
+    console.error("detached");
+    await new Promise(resolve => process.stdin.once("end", resolve));
+    process.stdin.off("data", observe);
+    pending[0]();
+    const error = Object.assign(new Error("pipe closed"), { code: "EPIPE" });
+    pending[1](error);
+    await new Promise(resolve => setImmediate(resolve));
+    process.stdout.emit("error", error);
+    console.log(JSON.stringify({ guards, flowing, restored: before.join() === count().join(),
+      received: received.join("").endsWith("host input\\n") }));
+  `;
+  const child = Bun.spawn([process.execPath, "--no-env-file", "-e", fixture], {
+    cwd: repoRoot(), env: { ...process.env, OPENCODEX_HOME: tempHome("ocx-advisor-repeat-") },
+    stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 10_000, killSignal: "SIGKILL",
+  });
+  const stdout = child.stdout.text();
+  let lines = "";
+  try {
+    for await (const chunk of child.stderr.pipeThrough(new TextDecoderStream())) {
+      lines += chunk;
+      const complete = lines.split("\n");
+      lines = complete.pop()!;
+      for (const step of complete) {
+        if (step === "ready") { child.stdin.write(listen); await child.stdin.flush(); }
+        if (step === "detached") { child.stdin.write("host input\n"); child.stdin.end(); }
+      }
+    }
+    expect(await child.exited).toBe(0);
+    expect(JSON.parse((await stdout).trim().split("\n").at(-1)!)).toEqual({
+      guards: [1, 1], flowing: true, restored: true, received: true,
+    });
+  } finally {
+    if (child.exitCode === null) child.kill("SIGKILL");
+    await child.exited;
+  }
+}, 13_000);
+
 testShutdown.each(["draining", "blocked", "embedded", "late-error", "host-listener"] as const)("SIGTERM with a live subscription and %s stdout", async mode => {
   // Do not start reading the pipe in the blocked case. The child acknowledges the
   // subscription on stderr first, then fills the pipe without closing either end.
