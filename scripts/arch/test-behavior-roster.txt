@@ -50331,6 +50331,10 @@
 1	%s
 1	account flags use underscores and come before the subcommand
 1	each model spends from its family's group
+# parity freeze inputs
+1	AST proof accepts comments and erased types and preserves runtime syntax
+1	ambiguous syntax and runtime-bearing TypeScript refuse even the comment exemption
+1	only complete, unambiguous v1 manifests with scoped globs are valid
 # parity harness imports
 6	%s is refused as a form and as a path
 16	%s is reported
@@ -50400,6 +50404,24 @@
 1	the events of one response cannot contradict each other
 1	the first read of a step starts at offset 0
 1	what an engine did wrong is recorded, not refused
+# parity moving target Git guard
+1	a branch predating the freeze must be checked as a proposed merge against the target tip
+1	a case cannot collide with a vector or pass alongside a malformed suite artifact
+1	a ledger must be new and unambiguous across case IDs and covered locations
+1	a tracked launcher may assemble the entrypoint from separate variables
+1	an empty base and an unrelated change pass without evidence
+1	bad flags, refs, malformed base and missing head manifest never pass
+1	copied IDs, malformed cases and missing or non-regular references are not evidence
+1	exact renames cannot leave src or strand an importer inside the frozen area
+1	overlapping TS paths cannot borrow another area's case
+1	renames reject computed loads and entrypoints in scripts outside the module graph
+1	row 1 rejects TS alone even with a tampered checkout and checker
+1	row 2 rejects a new case without matching Rust or a waiver
+1	row 3 rejects Rust without a new case, including edits and moved cases
+1	row 4 requires both engines in the new case and matching evidence for each area
+1	row 5 reports phase exit blocked only for a valid added and correlated dated entry
+1	row 6 accepts a type edit and pure move but rejects runtime edits, invalid syntax and deletions
+1	row 7 forbids dropping any path or area alongside engine edits, including non-frozen paths
 # parity oracle protection
 1	CODEOWNERS names the oracles and both checks explicitly
 1	Git names can contain tabs and newlines and incomplete records fail closed

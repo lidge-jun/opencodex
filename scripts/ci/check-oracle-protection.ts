@@ -8,10 +8,10 @@
 import { execFileSync } from "node:child_process";
 
 const HARNESS = "native/ocx-e2e/";
-const DIRECTORIES = ["vectors/", "verifier/", "cases/", "coverage/"].map(dir => HARNESS + dir);
+const DIRECTORIES = ["vectors/", "verifier/", "cases/", "coverage/", "ledger/"].map(dir => HARNESS + dir);
 const FILES = new Set([
   HARNESS + "rules.json", HARNESS + "ledger.json", HARNESS + "frozen-areas.json",
-  "scripts/ci/check-oracle-protection.ts",
+  "scripts/ci/check-oracle-protection.ts", "scripts/ci/check-parity-moving-target.ts",
 ]);
 
 function implementation(path: string): boolean {

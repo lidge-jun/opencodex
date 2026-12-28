@@ -12,6 +12,7 @@ const harness = "native/ocx-e2e/";
 const vector = harness + "vectors/R01.json";
 const verifier = harness + "verifier/comparator.ts";
 const engine = "native/ocx-host/src/lib.rs";
+const movingTarget = "scripts/ci/check-parity-moving-target.ts";
 const directories = ["vectors/", "verifier/", "cases/", "coverage/"];
 const files = ["rules.json", "ledger.json", "frozen-areas.json"];
 const diff = (...fields: string[]) => classifyChanges(fields.join("\0") + "\0");
@@ -19,7 +20,7 @@ const diff = (...fields: string[]) => classifyChanges(fields.join("\0") + "\0");
 describe("parity oracle protection", () => {
   test("existing oracles and the checker may change independently of either engine", () => {
     const paths = [...directories.map(dir => dir + "nested/file"), ...files].map(path => harness + path);
-    for (const path of [...paths, checker]) {
+    for (const path of [...paths, checker, movingTarget, harness + "ledger/r01.json"]) {
       for (const status of ["M", "D", "T"]) {
         expect(diff(status, path).kind, path).toBe("oracle");
         for (const source of ["src/router.ts", engine, "native/new-crate/src/sub/module.rs"]) {
@@ -45,6 +46,9 @@ describe("parity oracle protection", () => {
   });
 
   test("a rename removes its source, a copy only adds its destination", () => {
+    for (const path of [movingTarget, harness + "ledger/entry.json"]) {
+      expect(diff("R100", path, "moved", "M", engine).kind).toBe("mixed");
+    }
     expect(diff("R097", vector, "docs/x", "M", engine).kind).toBe("mixed");
     expect(diff("R100", engine, "docs/x", "M", vector).kind).toBe("mixed");
     expect(diff("R100", "docs/x", engine, "M", verifier).kind).toBe("mixed");
@@ -63,7 +67,7 @@ describe("parity oracle protection", () => {
 
   test("CODEOWNERS names the oracles and both checks explicitly", () => {
     const owners = readFileSync(repoPath(".github", "CODEOWNERS"), "utf8").split(/\r?\n/);
-    for (const path of [...[...directories, ...files].map(name => harness + name), checker, "scripts/ci/check-parity-moving-target.ts"]) {
+    for (const path of [...[...directories, ...files].map(name => harness + name), checker, movingTarget]) {
       expect(owners).toContain("/" + path + " @lidge-jun @Ingwannu");
     }
   });
