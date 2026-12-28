@@ -395,7 +395,9 @@ export async function runCatalogChecks(
     // 1. Source layout: key placement, duplicates, entry files, order and file size
     const plan = planLocaleLayout(repoRoot, layout);
     const tables = await inspectCopyTables(repoRoot, plan);
-    catalogErrors.push(...checkLocaleLayout(repoRoot, plan), ...tables.errors);
+    for (const error of [...checkLocaleLayout(repoRoot, plan), ...tables.errors]) {
+      catalogErrors.push({ ...error, key: error.key ?? "-" });
+    }
 
     // 2. Count all translation sidecars for the report, including standalone ones.
     sidecarFiles = walkFiles(

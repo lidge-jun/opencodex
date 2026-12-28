@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
-import { loadTypeScript, normalizeRel, type TsNode } from "./i18n-layout";
+import { loadTypeScript, normalizeRel, type TsModule, type TsNode } from "./i18n-layout";
 
 /**
  * A catalog can spread a wrapper such as shellV2Copy. Follow only its named tables,
@@ -9,71 +9,82 @@ import { loadTypeScript, normalizeRel, type TsNode } from "./i18n-layout";
  */
 export function copySourceLookup(root: string, ts = loadTypeScript(root)) {
   type Shape = ReadonlyMap<string, string>;
-  type Scope = Map<string, () => Shape>;
+  type Binding = { declarations?: readonly TsNode[]; getName(): string };
   const empty: Shape = new Map();
-  const modules = new Map<string, Scope>();
+  const modules = new Map<string, (name: string) => Shape>();
+  const active = new Set<Binding>();
+  const resolved = new Map<Binding, Shape>();
+  let cycles = 0;
   const base = realpathSync(join(root, "gui/src/i18n"));
 
   function sources(path: string, name: string): Shape {
-    const scope = modules.get(path) ?? readModule(path);
-    return scope.get(name)?.() ?? empty;
+    const read = modules.get(path) ?? readModule(path);
+    return read(name);
   }
 
-  function readModule(path: string): Scope {
-    const declarations: Scope = new Map();
-    modules.set(path, declarations);
+  function readModule(path: string) {
     const file = normalizeRel(root, path);
-    const text = readFileSync(path, "utf8");
-    const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    // Use TypeScript's binder for lexical scopes, var declarations and binding patterns.
+    // No library, module resolution, emitted code or disk access through this host.
+    const unit = "/table.ts";
+    const source = ts.createSourceFile(unit, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const host = {
+      getSourceFile: (name: string) => name === unit ? source : undefined,
+      getDefaultLibFileName: () => "", getCurrentDirectory: () => "/",
+      getCanonicalFileName: (name: string) => name, useCaseSensitiveFileNames: () => true,
+      fileExists: (name: string) => name === unit, readFile: () => undefined,
+      getNewLine: () => "\n", writeFile: () => { throw new Error("Unexpected compiler output"); },
+    };
+    type Program = { getTypeChecker(): {
+      getSymbolAtLocation(node: TsNode): Binding | undefined;
+      getExportsOfModule(module: Binding): Binding[];
+      getExportSpecifierLocalTargetSymbol(node: TsNode): Binding | undefined;
+    } };
+    const compiler = ts as TsModule & { createProgram(names: string[], options: object, io: typeof host): Program };
+    const checker = compiler.createProgram([unit], { noResolve: true, noLib: true, noEmit: true, types: [] }, host).getTypeChecker();
+    const symbol = checker.getSymbolAtLocation(source);
+    const exported = new Map(symbol ? checker.getExportsOfModule(symbol).map(s => [s.getName(), s]) : []);
 
-    // Each declaration owns one unprefixed shape in its lexical environment. Nothing
-    // runs until a returned expression refers to it. A recursive edge sees no keys.
-    function bind(scope: Scope, name: string, resolve: () => Shape): void {
-      let cached: Shape | undefined;
-      scope.set(name, () => {
-        if (cached) return cached;
-        cached = empty;
-        cached = resolve();
-        return cached;
-      });
-    }
-    function declare(statement: TsNode, scope: Scope): void {
-      if (statement.kind === ts.SyntaxKind.FunctionDeclaration) {
-        const fn = statement as TsNode & { name?: TsNode };
-        if (fn.name && ts.isIdentifier(fn.name)) bind(scope, fn.name.text, () => shape(fn, scope));
-      }
-      if (statement.kind !== ts.SyntaxKind.VariableStatement) return;
-      ts.forEachChild(statement, list => {
-        if (list.kind !== ts.SyntaxKind.VariableDeclarationList) return;
-        ts.forEachChild(list, decl => {
-          if (ts.isVariableDeclaration(decl) && ts.isIdentifier(decl.name)) {
-            bind(scope, decl.name.text, () => shape(decl.initializer, scope));
-          }
-        });
-      });
-    }
-    ts.forEachChild(source, statement => {
-      declare(statement, declarations);
-      if (!ts.isImportDeclaration(statement)) return;
-      const spec = statement as TsNode & {
-        moduleSpecifier: TsNode;
-        importClause?: { isTypeOnly: boolean; namedBindings?: {
-          elements?: readonly { isTypeOnly: boolean; name: { text: string }; propertyName?: { text: string } }[];
-        } };
-      };
-      if (!ts.isStringLiteral(spec.moduleSpecifier) || spec.importClause?.isTypeOnly) return;
-      const module = spec.moduleSpecifier.text;
-      if (!/^\.\.?\//.test(module) || !module.endsWith("-copy")) return;
+    function imported(item: TsNode): Shape {
+      const spec = item.parent?.parent?.parent;
+      if (!spec || !ts.isImportDeclaration(spec)) return empty;
+      const { moduleSpecifier, importClause } = spec as TsNode & { moduleSpecifier: TsNode; importClause?: { isTypeOnly: boolean } };
+      const { isTypeOnly, propertyName, name } = item as TsNode & { isTypeOnly: boolean; propertyName?: { text: string }; name: { text: string } };
+      if (!ts.isStringLiteral(moduleSpecifier) || importClause?.isTypeOnly || isTypeOnly) return empty;
+      const module = moduleSpecifier.text;
+      if (!/^\.\.?\//.test(module) || !module.endsWith("-copy")) return empty;
       const target = join(dirname(path), module + ".ts");
-      if (!existsSync(target)) return;
+      if (!existsSync(target)) return empty;
       const rel = relative(base, realpathSync(target));
-      if (isAbsolute(rel) || rel.startsWith("..")) return;
-      for (const item of spec.importClause?.namedBindings?.elements ?? []) {
-        if (item.isTypeOnly) continue;
-        const name = item.propertyName?.text ?? item.name.text;
-        bind(declarations, item.name.text, () => sources(target, name));
+      if (isAbsolute(rel) || rel.startsWith("..")) return empty;
+      return sources(target, propertyName?.text ?? name.text);
+    }
+
+    function resolve(binding: Binding | undefined): Shape {
+      if (!binding) return empty;
+      const cached = resolved.get(binding);
+      if (cached) return cached;
+      if (active.has(binding)) {
+        cycles++;
+        return empty;
       }
-    });
+      const start = cycles;
+      active.add(binding);
+      try {
+        const values = (binding.declarations ?? []).filter(d => !ts.isVariableDeclaration(d) || d.initializer);
+        if (values.length !== 1) return empty;
+        const decl = values[0]!;
+        let result: Shape;
+        if (decl.kind === ts.SyntaxKind.ImportSpecifier) result = imported(decl);
+        else if (decl.kind === ts.SyntaxKind.ExportSpecifier) result = resolve(checker.getExportSpecifierLocalTargetSymbol(decl));
+        else result = shape(ts.isVariableDeclaration(decl) ? decl.initializer : decl);
+        // A dependent that saw a recursive edge must be reconsidered in the next spread.
+        if (start === cycles) resolved.set(binding, result);
+        return result;
+      } finally {
+        active.delete(binding);
+      }
+    }
 
     // A later spread wins, but mutually exclusive returns have no spread order.
     // When their origins disagree, report this wrapper instead of guessing a child.
@@ -87,42 +98,14 @@ export function copySourceLookup(root: string, ts = loadTypeScript(root)) {
       return result;
     }
 
-    function returned(body: TsNode, scope: Scope): Shape {
-      const paths: Shape[] = [];
-      // True means a path reaches the following statement. A nested function
-      // contributes only when its own binding is referenced.
-      function fallsThrough(node: TsNode, env: Scope): boolean {
-        if (node.kind === ts.SyntaxKind.ReturnStatement) {
-          paths.push(shape((node as TsNode & { expression?: TsNode }).expression, env));
-          return false;
-        }
-        if (node.kind === ts.SyntaxKind.ThrowStatement) return false;
-        if (node.kind === ts.SyntaxKind.Block) {
-          const locals = new Map(env);
-          const { statements } = node as TsNode & { statements: TsNode[] };
-          for (const statement of statements) declare(statement, locals);
-          return statements.every(statement => fallsThrough(statement, locals));
-        }
-        if (node.kind === ts.SyntaxKind.IfStatement) {
-          const { thenStatement, elseStatement } = node as TsNode & { thenStatement: TsNode; elseStatement?: TsNode };
-          const yes = fallsThrough(thenStatement, env);
-          const no = !elseStatement || fallsThrough(elseStatement, env);
-          return yes || no;
-        }
-        return true;
-      }
-      fallsThrough(body, scope);
-      return alternatives(paths);
-    }
-
-    function shape(node: TsNode | undefined, scope: Scope): Shape {
+    function shape(node: TsNode | undefined): Shape {
       if (!node) return empty;
-      if (ts.isIdentifier(node)) return scope.get(node.text)?.() ?? empty;
+      if (ts.isIdentifier(node)) return resolve(checker.getSymbolAtLocation(node));
       if (ts.isObjectLiteralExpression(node)) {
         const result = new Map<string, string>();
         for (const property of node.properties) {
           if (ts.isSpreadAssignment(property)) {
-            for (const [key, owner] of shape(property.expression, scope)) result.set(key, owner);
+            for (const [key, owner] of shape(property.expression)) result.set(key, owner);
           } else if (ts.isPropertyAssignment(property)) {
             const key = property.name;
             if (key.kind === ts.SyntaxKind.ComputedPropertyName) {
@@ -137,23 +120,20 @@ export function copySourceLookup(root: string, ts = loadTypeScript(root)) {
       }
       if (node.kind === ts.SyntaxKind.FunctionDeclaration || node.kind === ts.SyntaxKind.FunctionExpression
         || node.kind === ts.SyntaxKind.ArrowFunction) {
-        const { body, parameters } = node as TsNode & { body?: TsNode; parameters: { name: TsNode }[] };
-        const locals = new Map(scope);
-        for (const parameter of parameters) {
-          if (ts.isIdentifier(parameter.name)) locals.set(parameter.name.text, () => empty);
-        }
-        return body?.kind === ts.SyntaxKind.Block ? returned(body, locals) : shape(body, locals);
+        const { body } = node as TsNode & { body?: TsNode };
+        if (!body || body.kind !== ts.SyntaxKind.Block) return shape(body);
+        return alternatives(returnedExpressions(ts, body).map(shape));
       }
       if (ts.isConditionalExpression(node)) {
-        return alternatives([shape(node.whenTrue, scope), shape(node.whenFalse, scope)]);
+        return alternatives([shape(node.whenTrue), shape(node.whenFalse)]);
       }
       if (ts.isCallExpression(node)) {
         const fn = node.expression;
         const [first, second] = node.arguments;
         if (ts.isIdentifier(fn)) {
-          if (fn.text !== "copyTable" || !first || !ts.isStringLiteralLike(first)) return shape(fn, scope);
+          if (fn.text !== "copyTable" || !first || !ts.isStringLiteralLike(first)) return shape(fn);
           const prefixed = new Map<string, string>();
-          for (const [key, owner] of shape(second, scope)) prefixed.set(first.text + "." + key, owner);
+          for (const [key, owner] of shape(second)) prefixed.set(first.text + "." + key, owner);
           return prefixed;
         }
         if (ts.isPropertyAccessExpression(fn) && ts.isIdentifier(fn.expression)
@@ -164,17 +144,91 @@ export function copySourceLookup(root: string, ts = loadTypeScript(root)) {
           const entries = map.expression.expression;
           if (ts.isPropertyAccessExpression(entries) && entries.name.text === "entries"
             && ts.isIdentifier(entries.expression) && entries.expression.text === "Object") {
-            return shape(map.expression.arguments[0], scope);
+            return shape(map.expression.arguments[0]);
           }
         }
       }
       if (ts.isParenthesizedExpression(node) || node.kind === ts.SyntaxKind.AsExpression
         || node.kind === ts.SyntaxKind.SatisfiesExpression || node.kind === ts.SyntaxKind.NonNullExpression) {
-        return shape((node as TsNode & { expression: TsNode }).expression, scope);
+        return shape((node as TsNode & { expression: TsNode }).expression);
       }
       return empty;
     }
-    return declarations;
+    const read = (name: string) => resolve(exported.get(name));
+    modules.set(path, read);
+    return read;
   }
   return sources;
+}
+
+// Collect only returns of this function. A statement can have several ways out,
+// e.g. one branch may break a switch while the other reaches the next case.
+function returnedExpressions(ts: TsModule, body: TsNode): TsNode[] {
+  const next = 1, stop = 2, again = 4;
+  const returns: TsNode[] = [];
+  const K = ts.SyntaxKind;
+  type Block = { statements: readonly TsNode[] };
+  function sequence(block: Block) {
+    let exits = next;
+    for (const statement of block.statements) {
+      if (!(exits & next)) break;
+      exits = (exits & ~next) | visit(statement);
+    }
+    return exits;
+  }
+  function visit(node: TsNode): number {
+    switch (node.kind) {
+      case K.Block: return sequence(node as TsNode & Block);
+      case K.ThrowStatement: return 0;
+      case K.BreakStatement: return stop;
+      case K.ContinueStatement: return again;
+      case K.ReturnStatement: {
+        const { expression } = node as TsNode & { expression?: TsNode };
+        if (expression) returns.push(expression);
+        return 0;
+      }
+      case K.IfStatement: {
+        const { thenStatement, elseStatement } = node as TsNode & { thenStatement: TsNode; elseStatement?: TsNode };
+        return visit(thenStatement) | (elseStatement ? visit(elseStatement) : next);
+      }
+      case K.SwitchStatement: {
+        const { clauses } = (node as TsNode & { caseBlock: { clauses: (TsNode & Block)[] } }).caseBlock;
+        let exits = clauses.some(c => c.kind === K.DefaultClause) ? 0 : next;
+        let tail = next;
+        for (const clause of clauses) {
+          tail = sequence(clause);
+          if (tail & stop) exits |= next;
+          exits |= tail & again;
+        }
+        return exits | (tail & next);
+      }
+      case K.TryStatement: {
+        const { tryBlock, catchClause, finallyBlock } = node as TsNode & {
+          tryBlock: TsNode; catchClause?: { block: TsNode }; finallyBlock?: TsNode;
+        };
+        const start = returns.length;
+        const exits = visit(tryBlock) | (catchClause ? visit(catchClause.block) : 0);
+        if (!finallyBlock) return exits;
+        const count = returns.length - start;
+        const last = visit(finallyBlock);
+        if (last & next) return (last & ~next) | exits;
+        returns.splice(start, count);
+        return last;
+      }
+      case K.ForStatement: case K.ForInStatement: case K.ForOfStatement:
+      case K.WhileStatement: case K.DoStatement: {
+        const loop = node as TsNode & { statement: TsNode; expression?: TsNode; condition?: TsNode };
+        const condition = loop.kind === K.ForStatement ? loop.condition : loop.expression;
+        if (condition?.kind === K.FalseKeyword && loop.kind === K.WhileStatement) return next;
+        const exits = visit(loop.statement);
+        if (exits & stop) return next;
+        if (loop.kind === K.DoStatement && !(exits & (next | again))) return 0;
+        if (loop.kind === K.ForInStatement || loop.kind === K.ForOfStatement) return next;
+        return !condition || condition.kind === K.TrueKeyword ? 0 : next;
+      }
+      default: return next;
+    }
+  }
+  visit(body);
+  return returns;
 }

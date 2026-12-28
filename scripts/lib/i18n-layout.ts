@@ -34,7 +34,7 @@ export interface TsModule {
   ScriptTarget: { Latest: number };
   ScriptKind: { TS: number; TSX: number };
   SyntaxKind: Record<string, number>;
-  createSourceFile(fileName: string, sourceText: string, languageVersion: number, setParentNodes?: boolean, scriptKind?: number): TsNode;
+  createSourceFile(fileName: string, sourceText: string, languageVersion: number, setParentNodes?: boolean, scriptKind?: number): TsSourceFile;
   forEachChild<T>(node: TsNode, cbNode: (node: TsNode) => T | undefined): T | undefined;
   isPropertyAssignment(node: TsNode): node is TsPropertyAssignment;
   isSpreadAssignment(node: TsNode): node is TsSpreadAssignment;

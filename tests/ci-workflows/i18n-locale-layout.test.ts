@@ -285,12 +285,16 @@ describe("--fix-layout", () => {
 });
 
 describe("i18n layout check", () => {
-  test("reports a file over the size limit", () => {
+  test("reports a file over the size limit", async () => {
     const root = splitFixture();
     writeFixtureFile(root, `${I18N}/large-copy.ts`, `// ${"x".repeat(MAX_I18N_FILE_BYTES)}\n`);
     expect(checkLocaleLayout(root, planLocaleLayout(root, { domains }))).toEqual([
       expect.objectContaining({ kind: "oversized-file", file: `${I18N}/large-copy.ts` }),
     ]);
+    const report = await runCheckI18n({ rootDir: root, domains });
+    expect(report.catalogErrors).toContainEqual(expect.objectContaining({
+      kind: "oversized-file", file: `${I18N}/large-copy.ts`, key: "-",
+    }));
   });
 
   function addEnglishTable(root: string, key: string): void {
@@ -496,6 +500,77 @@ describe("i18n layout check", () => {
     });
     expect(visits).toBeGreaterThan(0);
     expect(visits).toBeLessThanOrEqual(depth + 2);
+  });
+
+  test("recursive table lookups cannot poison a later spread or another export", () => {
+    const root = fixture();
+    const child = `${I18N}/child-copy.ts`;
+    const wrapper = `${I18N}/extra-copy.ts`;
+    writeFixtureFile(root, child, 'export const childCopy = () => ({ key: "child" });');
+    writeFixtureFile(root, wrapper, [
+      'import { childCopy } from "./child-copy";',
+      'const first = (recurse = false) => recurse ? second() : childCopy();',
+      'export const second = () => first();',
+      'export const extraCopy = () => ({ ...first(), key: "local", ...second() });',
+    ].join("\n"));
+    for (const order of [["extraCopy", "second"], ["second", "extraCopy"]]) {
+      const sources = copySourceLookup(root);
+      for (const name of order) expect(sources(join(root, wrapper), name).get("key")).toBe(child);
+    }
+  });
+
+  test("only the declared binding supplies keys across redeclarations and destructuring", () => {
+    const root = fixture();
+    const child = `${I18N}/child-copy.ts`;
+    const wrapper = `${I18N}/extra-copy.ts`;
+    writeFixtureFile(root, child, 'export const childCopy = () => ({ key: "child" });');
+    writeFixtureFile(root, wrapper, [
+      'import { childCopy } from "./child-copy";',
+      'var part = childCopy; var part;',
+      'export function repeated() { return part(); }',
+      'export function local() { var part; return { ...part }; }',
+      'function nested({ a: [childCopy] }) { return childCopy(); }',
+      'export const param = () => nested({ a: [() => ({ key: "local" })] });',
+      'export function destructured() {',
+      '  const { childCopy } = { childCopy: () => ({ key: "local" }) };',
+      '  return childCopy();',
+      '}',
+    ].join("\n"));
+    const sources = copySourceLookup(root);
+    expect(sources(join(root, wrapper), "repeated").get("key")).toBe(child);
+    for (const name of ["local", "param", "destructured"]) {
+      expect(sources(join(root, wrapper), name).get("key") ?? wrapper).toBe(wrapper);
+    }
+  });
+
+  test("returns respect switch scopes, loops and overriding finally blocks", () => {
+    const root = fixture();
+    const child = `${I18N}/child-copy.ts`;
+    const wrapper = `${I18N}/extra-copy.ts`;
+    writeFixtureFile(root, child, 'export const childCopy = () => ({ key: "child" });');
+    writeFixtureFile(root, wrapper, [
+      'import { childCopy } from "./child-copy";',
+      'export function table(locale) {',
+      '  switch (locale) { case "ko": return childCopy(); default: return { ...childCopy() }; }',
+      '  return { key: "unreachable" };',
+      '}',
+      'export function other(locale) {',
+      '  switch (locale) { default: const childCopy = () => ({ key: "local" }); return childCopy(); }',
+      '}',
+      'export function loop() {',
+      '  for (const value of [1]) { class Unused { method() { return { key: "unused" }; } } return childCopy(); }',
+      '}',
+      'export function attempt() { try { return childCopy(); } catch { throw new Error(); } }',
+      'export function final() { try { return { key: "unused" }; } finally { return childCopy(); } }',
+      'export function shadow() { try { return childCopy(); } finally { return { key: "local" }; } }',
+    ].join("\n"));
+    const sources = copySourceLookup(root);
+    for (const name of ["table", "loop", "attempt", "final"]) {
+      expect(sources(join(root, wrapper), name).get("key")).toBe(child);
+    }
+    for (const name of ["other", "shadow"]) {
+      expect(sources(join(root, wrapper), name).get("key") ?? wrapper).toBe(wrapper);
+    }
   });
 
   test("a key that a copy table and a domain module both define stops the fix", async () => {
