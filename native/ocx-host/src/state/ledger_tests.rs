@@ -310,6 +310,48 @@ fn zero_send_row_pressure_preserves_accounting_slots_and_one_separate_gap() {
 }
 
 #[test]
+fn last_failed_settlement_recovers_the_warning_after_a_stalled_backlog() {
+    let ledger = TestLedger::new();
+    let target = ledger.path();
+    let (sent, seen) = mpsc::channel();
+    let (release, blocked) = mpsc::channel();
+    let timeout = Duration::from_secs(5);
+    let mut online = false;
+    let writer = UsageLogWriter::spawn_with_typed_sink(move |id, line, kind| {
+        sent.send(id.to_owned()).unwrap();
+        if id == "first" {
+            blocked.recv_timeout(timeout).unwrap();
+        }
+        if kind == UsageKind::Accounting {
+            online |= id == "last";
+            return Err("settlement could not be written".to_owned());
+        }
+        if !online {
+            return Err("marker unavailable".to_owned());
+        }
+        let mut file = crate::usage_store::open_usage_log(&target).unwrap();
+        writeln!(file, "{line}").unwrap();
+        Ok(())
+    });
+    writer.enqueue_line("first".into(), "{}".into());
+    assert_eq!(seen.recv_timeout(timeout).unwrap(), "first");
+    for id in ["middle", "last"] {
+        writer.enqueue_line(id.into(), "{}".into());
+    }
+    release.send(()).unwrap();
+    assert!(writer.flush_bounded(timeout));
+    assert_eq!(writer.failures(), 3);
+    assert_eq!(
+        seen.try_iter().collect::<Vec<_>>(),
+        ["gap", "middle", "last", "gap"]
+    );
+    drop(writer);
+    let (saved, skipped) = LogStore::load_jsonl(&ledger.path(), unix_now_ms()).unwrap();
+    assert_eq!((saved.summary.requests, skipped), (0, 0));
+    assert!(saved.persistence_warning);
+}
+
+#[test]
 fn pending_gap_recovers_after_repair_when_only_a_marker_fits() {
     let ledger = TestLedger::new();
     let path = ledger.path();
@@ -329,7 +371,7 @@ fn pending_gap_recovers_after_repair_when_only_a_marker_fits() {
     let row = "x".repeat(65);
     for id in ["offline", "repaired", "later"] {
         assert!(
-            gap.append(&mut sink, Some((id, &row, UsageKind::ZeroSend)))
+            gap.append(&mut sink, Some((id, &row, UsageKind::ZeroSend)), false)
                 .is_err()
         );
     }

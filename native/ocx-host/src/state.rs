@@ -310,7 +310,7 @@ impl UsageLogWriter {
             .spawn(move || {
                 let mut gap = GapState::Clean;
                 loop {
-                    let item = {
+                    let (item, last_queued) = {
                         let mut q = worker_shared.queue();
                         while q.lines.is_empty() && !q.shutdown {
                             q = worker_shared
@@ -319,7 +319,7 @@ impl UsageLogWriter {
                                 .unwrap_or_else(|e| e.into_inner());
                         }
                         if let Some(entry) = q.lines.pop_front() {
-                            entry
+                            (entry, q.lines.is_empty())
                         } else {
                             q.worker_exited = true;
                             worker_shared.done_cv.notify_all();
@@ -334,7 +334,7 @@ impl UsageLogWriter {
                         UsageLine::Gap => (0, None),
                     };
                     let explicit_gap = request.is_none();
-                    if let Err(msg) = gap.append(&mut sink, request) {
+                    if let Err(msg) = gap.append(&mut sink, request, last_queued) {
                         worker_shared.write_failures.fetch_add(1, Ordering::Relaxed);
                         diagnostics::emit(msg);
                     }

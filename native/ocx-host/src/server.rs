@@ -343,7 +343,7 @@ async fn route_request(state: Arc<HostState>, req: Request<Incoming>) -> Respons
             (Method::GET, "/api/combos") => handle_combos(&state),
             (Method::GET, "/api/settings") => handle_settings(&state),
             (Method::GET, "/api/logs") => {
-                // CR-R2#7: Bounded flush falls back to in-memory snapshot if disk stalls.
+                // CR-R2#7: Bound the wait for pending writes. Both snapshots always read memory.
                 let _ = state
                     .flush_usage_log_bounded(USAGE_READ_FLUSH_TIMEOUT)
                     .await;

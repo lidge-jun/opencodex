@@ -104,17 +104,18 @@ impl GapState {
         &mut self,
         sink: &mut impl FnMut(&str, &str, UsageKind) -> Result<(), String>,
         request: Option<(&str, &str, UsageKind)>,
+        last_queued: bool,
     ) -> Result<(), String> {
         if let Some((id, line, kind)) = request {
             if let Err(err) = sink(id, line, kind) {
                 if *self != Self::Persisted {
-                    // A failed append can be the last item before shutdown.
-                    // Attempt one marker while the row still owns the lock and
-                    // flush slot. Never retry the request or amplify a backlog
-                    // of accounting failures when the marker itself failed.
+                    // Give the last queued settlement one chance to mark a
+                    // gap if storage recovered during a run of failures.
+                    // The row still holds the home lock and flush slot. Skip
+                    // intermediate accounting failures and never replay a row.
                     let first_loss = *self == Self::Clean;
                     *self = Self::Pending;
-                    if (first_loss || kind == UsageKind::ZeroSend)
+                    if (first_loss || last_queued || kind == UsageKind::ZeroSend)
                         && sink("gap", PERSISTENCE_GAP, UsageKind::Gap).is_ok()
                     {
                         *self = Self::Persisted;
@@ -665,12 +666,12 @@ mod tests {
             "dropped".into(),
             String::with_capacity(16 * 1024 * 1024 + 1),
         );
+        assert!(writer.flush_bounded(Duration::from_secs(2)));
+        assert_eq!(seen.try_iter().collect::<Vec<_>>(), ["gap", "gap"]);
+        // A new settlement gets one marker attempt of its own at the tail.
         writer.enqueue_line("ordinary".into(), "{}".into());
         assert!(writer.flush_bounded(Duration::from_secs(2)));
-        assert_eq!(
-            seen.try_iter().collect::<Vec<_>>(),
-            ["gap", "gap", "ordinary"]
-        );
+        assert_eq!(seen.try_iter().collect::<Vec<_>>(), ["ordinary", "gap"]);
     }
 
     #[test]

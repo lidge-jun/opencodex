@@ -40,6 +40,11 @@ capacity of the ID and line. The 4 MiB replay limit applies only to native rows.
 
 ## Before upgrading
 
+Check that the host can open and read an existing `usage.jsonl`. Startup stops
+before binding the listener if replay hits an I/O error. Restore read access,
+resolve file locks or repair storage, then restart. An absent ledger is valid.
+Do not remove an unreadable ledger to make startup succeed.
+
 Check each combo target's `model` in `config.json`, including fallback targets.
 The native host now checks every target model ID at startup. Previously the
 check ran only when a request used the combo. An ID over 1,024 UTF-8 bytes,
@@ -59,9 +64,11 @@ already have been refused.
    `/api/usage?range=all` summary and warning before shutting down.
 2. Check the flush result. Embedders should await `flush_usage_log_bounded`
    and check `usage_write_failures()`. A true result means the queue drained,
-   even if an append failed. The HTTP snapshot can fall back to memory and
-   the CLI does not return the flush result. Check diagnostics for failures
-   and timeouts, and treat any unconfirmed writes as pending reconciliation.
+   even if an append failed. Both HTTP endpoints always read from memory.
+   Neither they nor the CLI report the flush result. Check diagnostics for
+   failures and timeouts and reconcile any unconfirmed writes. If a marker
+   fails, the last queued settlement can try to record the gap again. A
+   persistent storage failure can still prevent any warning on restart.
 3. Request normal shutdown. Confirm all writers have exited and released the
    home before rotating. A bounded shutdown can return while an admitted turn
    or blocked write still holds the home lock in a running process. Let it
