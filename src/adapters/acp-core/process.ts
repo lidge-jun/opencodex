@@ -7,11 +7,12 @@
  * and awaits leader closure. Each turn runs in a private `0o700` (or private Windows ACL) workspace
  * strictly outside the OpenCodex config home.
  */
-import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { chmod, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { createOwnedProcessShutdownRegistry, spawnOwnedNode, type OwnedProcessShutdownRegistry } from "../../runtime/owned-processes";
 import { forgetEphemeralSecretDir, hardenSecretDirAsync, windowsSecretAclApplies } from "../../lib/windows-secret-acl";
 
 export interface AcpTurnWorkspace {
@@ -116,13 +117,13 @@ export function acpSpawnCreatedNoProcess(child: AcpChildProcess, error: NodeJS.E
   return child.pid === undefined && error.code !== undefined && NO_PROCESS_SPAWN_ERRORS.has(error.code);
 }
 
-export const defaultAcpSpawn: AcpSpawnFn = (binary, args, options) => spawn(binary, args, {
+export const defaultAcpSpawn: AcpSpawnFn = (binary, args, options) => spawnOwnedNode("acp", () => spawn(binary, args, {
   ...options,
   stdio: ["pipe", "pipe", "pipe"],
   windowsHide: true,
   shell: false,
   detached: process.platform !== "win32",
-});
+}));
 
 export interface AcpReapOptions {
   label: string;
@@ -261,42 +262,10 @@ export function reapAcpProcessTree(child: AcpChildProcess, options: AcpReapOptio
   });
 }
 
-export interface AcpProcessRegistry {
-  track(pid: number): () => void;
-  killAll(): void;
-  size(): number;
-}
+export type AcpProcessRegistry = Pick<OwnedProcessShutdownRegistry, "track" | "killAll" | "size">;
 
 export function createAcpProcessRegistry(kill?: (pid: number) => void): AcpProcessRegistry {
-  const killer = kill ?? ((pid: number) => {
-    if (process.platform === "win32") {
-      const taskkill = `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\taskkill.exe`;
-      execFileSync(taskkill, ["/PID", String(pid), "/T", "/F"], { windowsHide: true, timeout: 1_000, stdio: "ignore" });
-    } else {
-      process.kill(-pid, "SIGKILL");
-    }
-  });
-  const pids = new Set<number>();
-  return {
-    track(pid: number): () => void {
-      pids.add(pid);
-      return () => {
-        pids.delete(pid);
-      };
-    },
-    killAll(): void {
-      for (const pid of pids) {
-        try {
-          killer(pid);
-        } catch {
-          /* best effort at process exit */
-        }
-      }
-    },
-    size(): number {
-      return pids.size;
-    },
-  };
+  return createOwnedProcessShutdownRegistry(kill);
 }
 
 type TrackedChildLike = { pid?: number; once(event: "exit", listener: () => void): unknown };
