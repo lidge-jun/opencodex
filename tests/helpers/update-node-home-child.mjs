@@ -39,7 +39,7 @@ const dependencies = {
   checkRegistryPackageIntegrity: () => ({ ok: true, integrity: "sha512-fixture" }),
   resolveNpmCachePath: () => ({ ok: true, path: home }), runNpmCachePreflight: () => ({ ok: true }),
   unprivilegedOwnershipMutationEnvironment: env => env,
-  serviceStateFilesFor: () => [join(home, "service-state.json")], configDir: () => home, homedir: () => home,
+  serviceStateFilesFor: () => [join(home, "service-state.json")], configDir: () => home, interruptedRestoreRefusal: () => null, startAuthorizer: authorize => authorize, homedir: () => home,
   createUpdateServiceHomePolicy, parseUpdateWorkerHome, UPDATE_PACKAGE_ONLY_EXIT_CODE,
   readNodeUpdateHome: () => { trace.push("home"); return { kind: postRefusal ? packageReplaced ? "unknown" : "absent" : observed }; },
   existsSync, readFileSync, readdirSync,

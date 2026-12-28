@@ -2,6 +2,8 @@ import { probeSpawnSync } from "./mutation-guard.mjs";
 import { createUpdateServiceHomePolicy, inspectUpdateServiceHome, type UpdateServiceHomeInspector } from "./service-home-authority";
 import { UPDATE_PACKAGE_ONLY_EXIT_CODE, UPDATE_WORKER_HOME_FLAG, updateWorkerHomeArgv } from "./service-home-policy.mjs";
 import { currentServiceHomes } from "../service/state";
+import { getConfigDir } from "../config";
+import { interruptedRestoreRefusal } from "./npm-state-snapshot.mjs";
 import { probeUpdatePackageOnlyLauncher, updateHomeProbeEnvironment } from "./service-home-probe.mjs";
 
 /** Refuse old launchers without executing their pre-dispatch bootstrap. */
@@ -19,6 +21,11 @@ export function prepareWorkerUpdateHome(command: { bin: string; args: string[]; 
   report: (message: string) => void,
   inspect: UpdateServiceHomeInspector = inspectUpdateServiceHome,
   compatible: (launcher: string, node: string) => boolean = automaticUpdateLauncherSupported) {
+  // Before the worker stops anything. The raw Bun lane and a service manager restart pass no launcher that would check.
+  if (interruptedRestoreRefusal(["update"], getConfigDir())) {
+    report("Update refused: an earlier update may not have finished putting your previous settings back. Run 'ocx start' in a terminal to see which folder to check, then try again.");
+    return null;
+  }
   const policy = createUpdateServiceHomePolicy(inspect, report);
   if (!policy.checkPackage()) return null;
   // npm/pnpm and restricted workers delegate through the guarded Node launcher, which can

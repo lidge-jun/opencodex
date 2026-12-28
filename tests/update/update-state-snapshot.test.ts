@@ -1,13 +1,17 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { codexFastPathReason } from "../../src/cli/codex-launcher";
+import { commandNames } from "../../src/cli/registry";
+import { parseCliHead } from "../../src/cli/root";
 import { createStateSnapshot, markStateSnapshotSwapped, readSnapshotManifest } from "../../src/update/state-snapshot.mjs";
 import { restoreState } from "../../src/update/state-restore.mjs";
-import { restoreNpmStateAfterRollback, retireNpmStateSnapshotIfHealthy } from "../../src/update/npm-state-snapshot.mjs";
+import { interruptedRestoreRefusal, restoreNpmState, retireNpmStateSnapshotIfHealthy, startAuthorizer } from "../../src/update/npm-state-snapshot.mjs";
 import { RESTORABLE_STATE_STORES } from "../../src/update/state-snapshot-registry.mjs";
+import { repoPath } from "../helpers/repo-root";
 import { PRE_CONTRACT_HOME, PRE_CONTRACT_READS } from "../../src/update/pre-contract-stores.mjs";
 
 let root: string;
@@ -117,8 +121,8 @@ describe("U-06 Node state snapshots", () => {
     seed();
     const snapshot = take("needed-0002");
     writeFileSync(join(home, "child/link-key"), "rotated-child-key\n", { mode: 0o600 });
-    expect(restoreNpmStateAfterRollback({ snapshot, home, roots: roots() })).toMatchObject({ keepRejected: true, result: { ok: false } });
-    expect(restoreNpmStateAfterRollback({ snapshot: null, home, roots: roots() })).toMatchObject({ keepRejected: true, result: { ok: false } });
+    expect(restoreNpmState({ snapshot, home, roots: roots() })).toMatchObject({ ok: false });
+    expect(restoreNpmState({ snapshot: null, home, roots: roots() })).toMatchObject({ ok: false });
     for (const id of ["later-0001", "later-0002"]) retireNpmStateSnapshotIfHealthy(take(id), cold);
     expect(kept()).toEqual(["update-later-0002", "update-needed-0002"]);
   });
@@ -147,6 +151,167 @@ describe("U-06 Node state snapshots", () => {
     expect(kept()).toEqual(["update-swapped-0001", "update-whole-0001"]);
   });
 
+  test("an attempt directory left empty by a killed updater goes, and one that holds anything stays", () => {
+    seed();
+    const backups = join(home, "backups");
+    for (const name of ["update-empty-0001", "update-filled-0001"]) mkdirSync(join(backups, name), { recursive: true });
+    writeFileSync(join(backups, "update-filled-0001/config.json"), "{}");
+    // Cleanup without the lease must not take the directory of an updater that has just made it.
+    const first = take("first-0001");
+    mkdirSync(join(backups, "update-empty-0002"));
+    retireNpmStateSnapshotIfHealthy(first, cold);
+    expect(kept()).toEqual(["update-empty-0002", "update-filled-0001", "update-first-0001"]);
+    take("second-0001");
+    expect(kept()).toEqual(["update-filled-0001", "update-first-0001", "update-second-0001"]);
+  });
+
+  describe("starting while a state restore is unfinished", () => {
+    const STARTS = [
+      ["start"], ["start", "--port", "1"], ["restart"], ["ensure"], ["gui"], ["sync"], ["disconnect"], ["opencode"], ["mcode"], ["mmx"], ["__tray-start"], ["__tray-restart"], ["__gui-update-worker", "job", "latest", "restart"],
+      ["update"], ["update", "--yes", "--json"], ["codex", "--model", "login"], ["internal", "claude-shim-prepare", "--", "--model", "--help"],
+      ["service"], ["service", "install"], ["service", "start"], ["service", "repair"], ["service", "--native", "install"],
+      // Arguments that only look like a request for help belong to the started program.
+      ["claude"], ["claude", "--", "--help"], ["codex"], ["codex", "exec", "--", "--help"], ["codex", "exec", "--help"],
+      ["internal", "claude-shim-prepare", "--"], ["internal", "claude-shim-prepare", "--", "hello"], ["internal", "claude-shim-launch", "--", "-p", "hello"],
+    ];
+    const NEVER_STARTS = [
+      "__refresh-version", "__startup-health", "__tray-host", "__update-badge", "access", "account", "advisor", "agent", "agy-task", "alias", "api",
+      "api-key", "batch", "budget", "capabilities", "catalog", "chatgpt", "claude-shim", "client", "cmd", "codex-provider", "codex-shim", "combo",
+      "commandcode", "companion", "config", "connect", "connections", "debug", "doctor", "effort", "eject", "export", "fallback", "grok", "health",
+      "hub", "init", "inspect", "integration", "lab", "link", "login", "logout", "logs", "media", "memory", "message", "model", "models", "observe",
+      "provider", "quota", "ready", "recover-history", "remote-workspace", "remove", "resolve", "restore", "route", "safety", "setup", "skills",
+      "status", "stop", "storage", "sync-cache", "system", "telemetry", "tray", "uninstall", "usage", "v2", "zcode",
+    ];
+    const NO_START = [
+      [], ["status"], ["stop"], ["doctor"], ["update", "--plan", "--json"], ["update", "--help"], ["gui", "pair"], ["disconnect", "--orphaned-token"], ["disconnect", "zcode"], ["claude", "desktop"], ["claude", "config"], ["service", "claim"], ["claude-shim", "uninstall"], ["internal", "codex-exec-target", "--", "/bin/true"],
+      ["start", "--help"], ["start", "help"], ["claude", "--help"], ["service", "help"], ["service", "status"], ["service", "--json", "status"], ["service", "stop"], ["service", "uninstall"],
+      ["codex", "help"], ["codex", "--help"], ["codex", "--version"], ["codex", "login"], ["codex", "--model", "x", "--help"], ["internal", "claude-shim-prepare", "--", "--model", "x", "--help"], ["internal", "claude-shim-launch", "--", "-p", "--help"], ["internal", "claude-shim-prepare", "--", "--version"], ["internal", "claude-shim-prepare", "--", "doctor"],
+    ];
+
+    test("agrees with the parsers of the CLI about which arguments ask for help", () => {
+      for (const args of STARTS) {
+        expect(parseCliHead(args).kind, args.join(" ")).toBe("command");
+        if (args[0] === "codex") expect(codexFastPathReason(args.slice(1)), args.join(" ")).toBeNull();
+      }
+      for (const args of NO_START.filter(([command, first]) => command === "start" || command !== "codex" && ["help", "--help"].includes(first!))) expect(parseCliHead(args).kind, args.join(" ")).toBe("help");
+      for (const args of NO_START.filter(([command]) => command === "codex")) expect(codexFastPathReason(args.slice(1)), args.join(" ")).not.toBeNull();
+    });
+
+    test("knows every CLI file that starts a proxy", () => {
+      const starters = readdirSync(repoPath("src/cli")).filter(name => name.endsWith(".ts")
+        && /startArgv\(|[sS]elfLaunchArgv\(\["start"/.test(readFileSync(repoPath("src/cli", name), "utf8")));
+      // claude, codex, gui (dispatch), start, ensure, restart, tray, sync and disconnect (index), mcode and mmx, opencode, and the update's own restart.
+      // A new file here needs its command in STARTS_PROXY of src/update/npm-state-snapshot.mjs.
+      expect(starters.sort()).toEqual(["claude.ts", "codex-launcher.ts", "dispatch.ts", "index.ts", "minimax.ts", "opencode.ts", "update-restart.ts"]);
+    });
+
+    const fence = (dir: string, state: string) => writeFileSync(join(dir, "update-snapshot-fence.json"), JSON.stringify({ schema: 1, attemptId: "needed-0001", state }));
+
+    test.each(["in-progress", "failed"])("is refused while the fence says %s, and allowed after the folder was moved away", state => {
+      seed();
+      const { path } = take("needed-0001");
+      expect(interruptedRestoreRefusal(["start"], home)).toBeNull();
+      fence(path, state);
+      for (const args of STARTS) {
+        const refusal = interruptedRestoreRefusal(args, home);
+        expect(refusal, args.join(" ")).toContain("Nothing was started");
+        expect(refusal).toContain(path);
+      }
+      for (const args of NO_START) expect(interruptedRestoreRefusal(args, home), args.join(" ")).toBeNull();
+      renameSync(path, join(root, "moved"));
+      expect(interruptedRestoreRefusal(["start"], home)).toBeNull();
+    });
+
+    test("is refused for an attempt whose manifest cannot be read, but not for one that never swapped", () => {
+      seed();
+      const { path } = take("needed-0001");
+      writeFileSync(join(path, "update-snapshot-manifest.json"), "damaged");
+      expect(interruptedRestoreRefusal(["start"], home)).toBeNull();
+      fence(path, "in-progress");
+      expect(interruptedRestoreRefusal(["start"], home)).toContain(path);
+      fence(path, "creating");
+      expect(interruptedRestoreRefusal(["start"], home)).toBeNull();
+    });
+
+    test.each([
+      ["is damaged", (path: string) => writeFileSync(path, '{"schema":1,"state":"in-pro')],
+      ["cannot be read", (path: string) => { rmSync(path); mkdirSync(path); }],
+      ["is a link without a target", (path: string) => { rmSync(path); symlinkSync(join(root, "gone"), path); }],
+      ["holds an unknown state", (path: string) => writeFileSync(path, JSON.stringify({ schema: 2, state: "resuming" }))],
+      ["is gone from a finished snapshot", (path: string) => rmSync(path)],
+      ["has another format", (path: string) => writeFileSync(path, JSON.stringify({ schema: 2, attemptId: "needed-0001", state: "complete" }))],
+      ["belongs to another attempt", (path: string) => writeFileSync(path, JSON.stringify({ schema: 1, attemptId: "needed-0009", state: "complete" }))],
+    ].filter(([name]) => process.platform !== "win32" || !String(name).includes("link")) as [string, (path: string) => void][])("is refused when the fence %s", (_name, damage) => {
+      seed();
+      const { path } = take("needed-0001");
+      damage(join(path, "update-snapshot-fence.json"));
+      const refusal = interruptedRestoreRefusal(["start"], home);
+      expect(refusal).toContain("cannot be ruled out");
+      expect(refusal).toContain(path);
+      expect(interruptedRestoreRefusal(["status"], home)).toBeNull();
+      // An attempt that is known to be interrupted is named first.
+      const second = take("needed-0002");
+      fence(second.path, "in-progress");
+      expect(interruptedRestoreRefusal(["start"], home)).toContain(second.path);
+    });
+
+    test.skipIf(process.platform === "win32")("is refused when the backups or an attempt are a link without a target", () => {
+      const backups = join(home, "backups");
+      mkdirSync(backups);
+      symlinkSync(join(root, "gone"), join(backups, "update-needed-0001"));
+      expect(interruptedRestoreRefusal(["start"], home)).toContain("update-needed-0001");
+      rmSync(backups, { recursive: true });
+      symlinkSync(join(root, "gone"), backups);
+      expect(interruptedRestoreRefusal(["start"], home)).toContain("cannot be read");
+    });
+
+    test("is allowed for an attempt that was killed before it wrote its fence", () => {
+      const attempt = join(home, "backups", "update-needed-0001");
+      mkdirSync(attempt, { recursive: true });
+      expect(interruptedRestoreRefusal(["start"], home)).toBeNull();
+      writeFileSync(join(attempt, "update-snapshot-fence.json.tmp-1"), "");
+      expect(interruptedRestoreRefusal(["start"], home)).toBeNull();
+    });
+
+    test("an updater may start a proxy only without an unfinished restore, asked each time", () => {
+      seed();
+      const { path } = take("needed-0001"), asked: string[] = [];
+      let allowed = true;
+      const mayStart = startAuthorizer(kind => { asked.push(kind); return allowed; }, () => home);
+      expect(mayStart("service")).toBe(true);
+      fence(path, "failed");
+      expect(mayStart("service")).toBe(false);
+      fence(path, "complete");
+      expect(mayStart("runtime")).toBe(true);
+      allowed = false;
+      expect(mayStart("runtime")).toBe(false);
+      expect(asked).toEqual(["service", "service", "runtime", "runtime"]);
+    });
+
+    test.each(["bin/ocx.mjs", "src/update/index.ts"])("every start in %s asks that", file => {
+      const source = readFileSync(repoPath(file), "utf8");
+      const starts = [...source.matchAll(/guardedSpawn(?:Sync)?\((\S+), "\w+", [^\n]*(?:"start"|service\w*Args)/g)];
+      expect(starts.length).toBe(4);
+      expect(starts.map(match => match[1])).toEqual(["mayStart", "mayStart", "mayStart", "mayStart"]);
+      expect([...source.matchAll(/restartServiceManagerJob\(\{\}, ([^)]*)\)/g)].map(match => match[1])).toEqual(["mayStart"]);
+    });
+
+    test("every command of the CLI is known to start a proxy or not to", () => {
+      seed();
+      fence(take("needed-0001").path, "in-progress");
+      // A new command belongs here only if it can neither start nor restart a proxy. Otherwise it goes into
+      // STARTS_PROXY of src/update/npm-state-snapshot.mjs.
+      expect(commandNames().filter(name => interruptedRestoreRefusal([name], home) === null && !NEVER_STARTS.includes(name))).toEqual([]);
+      expect(NEVER_STARTS.filter(name => interruptedRestoreRefusal([name], home) !== null)).toEqual([]);
+    });
+
+    test("is allowed without any backups, also when that name is a file", () => {
+      expect(interruptedRestoreRefusal(["start"], home)).toBeNull();
+      writeFileSync(join(home, "backups"), "");
+      expect(interruptedRestoreRefusal(["start"], home)).toBeNull();
+    });
+  });
+
   test("retiring after the update lease was released leaves the attempt of another updater alone", () => {
     seed();
     const first = take("first-0001"), second = take("second-0001");
@@ -157,6 +322,17 @@ describe("U-06 Node state snapshots", () => {
     expect(kept()).toEqual(["update-other-0001", "update-second-0001"]);
     markStateSnapshotSwapped(other);
     expect(readSnapshotManifest(other.path).attemptId).toBe("other-0001");
+  });
+
+  test("an update that retires its snapshot late keeps the snapshot of the later update", () => {
+    seed();
+    const early = take("order-0002"), late = take("order-0001");
+    retireNpmStateSnapshotIfHealthy(late, cold);
+    expect(kept()).toEqual(["update-order-0001", "update-order-0002"]);
+    retireNpmStateSnapshotIfHealthy(early, cold);
+    expect(kept()).toEqual(["update-order-0001"]);
+    take("order-0000");
+    expect(kept()).toEqual(["update-order-0000", "update-order-0001"]);
   });
 
   test("retiring keeps the retired attempt itself when the clock went back", () => {
@@ -336,6 +512,23 @@ describe("U-06 Node state snapshots", () => {
     write(join(home, "config.json"), { providers: { mine: { adapter: "openai", baseUrl: "https://old.example", apiKey: "rotated", futureRoutingMode: "new" } } });
     write(join(home, "state-manifest.json"), manifestWith({ config: { format: 3, minReader: 3, kind: "authoritative", rollback: "keep" } }));
     expect(() => restoreState({ home, roots: roots(), snapshotDir: snapshot.path })).toThrow(/cannot prove compatible/);
+  });
+
+  test.each([
+    ["a provider with a future field", { defaultProvider: "acme-internal", providers: { "acme-internal": { adapter: "openai", baseUrl: "https://old.example", "acme-field": "acme-value" } } }],
+    ["a provider with an unknown adapter", { defaultProvider: "acme-internal", providers: { "acme-internal": { adapter: "acme-adapter", baseUrl: "https://old.example" } } }],
+    ["a combo with a removed provider", { providers: { mine: { adapter: "openai", baseUrl: "https://old.example" } }, combos: { "acme-combo": { targets: [{ provider: "acme-internal", model: "acme-model" }] } } }],
+    ["a redirect to a removed provider", { providers: { mine: { adapter: "openai", baseUrl: "https://old.example" } }, blockedModelRedirects: { "acme-model": "acme-internal/acme-model" } }],
+  ])("a refusal because of %s names nothing from the config", (_name, config) => {
+    seed();
+    const snapshot = createStateSnapshot({ home, roots: roots(), readerContract: contract, attemptId: "attempt-0005q" });
+    write(join(home, "config.json"), config);
+    write(join(home, "state-manifest.json"), manifestWith({ config: { format: 3, minReader: 3, kind: "authoritative", rollback: "keep" } }));
+    const result = restoreNpmState({ snapshot, home, roots: roots() });
+    expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/provider/) });
+    const fence = readFileSync(join(snapshot.path, "update-snapshot-fence.json"), "utf8");
+    expect(JSON.parse(fence)).toMatchObject({ state: "failed", error: result.error });
+    expect(fence).not.toContain("acme");
   });
 
   test("fails closed when current routing sections reference a deleted provider", () => {

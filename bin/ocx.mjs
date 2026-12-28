@@ -76,7 +76,7 @@ import {
 import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate, windowsTrayStopConfirmed } from "../src/update/tray-update-plan.mjs";
 import { bootRestoreProbe, launcherUsableAfterNpmUpdate, transactionalNpmUpdate as transactionalNpmUpdateSync, transactionalNpmUpdateAsync } from "../src/update/transactional-install.mjs";
 import { rollbackUnhealthyUpdate, settleFailedStart } from "../src/update/update-rollback.mjs";
-import { createNpmStateSnapshotIfAllowed, markStateSnapshotSwapped, npmRollbackFailure, restoreNpmStateAfterRollback, retireNpmStateSnapshot, retireNpmStateSnapshotIfHealthy } from "../src/update/npm-state-snapshot.mjs";
+import { createNpmStateSnapshotIfAllowed, interruptedRestoreRefusal, markStateSnapshotSwapped, npmRollbackFailure, restoreNpmState, retireNpmStateSnapshot, retireNpmStateSnapshotIfHealthy, startAuthorizer } from "../src/update/npm-state-snapshot.mjs";
 import { dashboardStopMarker, manualUpdateFailureGuidance, npmUpdateFailureGuidance, takeDashboardStopToken } from "../src/update/update-failure-guidance.mjs";
 import {
   captureCodexCliTransportEnv,
@@ -428,6 +428,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
     : allServiceStatePaths;
   let authorityLauncher = fileURLToPath(import.meta.url);
   const homePolicy = createUpdateServiceHomePolicy(() => readNodeUpdateHome(authorityLauncher), message => console.warn(message), process.argv.includes("--update-package-only"), parseUpdateWorkerHome(process.argv));
+  const mayStart = startAuthorizer(homePolicy.authorizeMutation, configDir);
   if (!homePolicy.authorizeMutation("package")) process.exit(1);
   const serviceWasInstalled = homePolicy.serviceAllowed && serviceStatePaths.some(path => existsSync(path));
   // What this update may do to the runtime. The same rule the Bun updater applies, from the
@@ -621,8 +622,8 @@ async function runPackageManagerSelfUpdate(manager, child) {
     delete env.OCX_SIBLING_OF_PORT;
     delete env.OCX_SIBLING_HANDOFF_NONCE;
     console.log(`Attempting to restart the proxy on port ${bakePort}.`);
-    if (!homePolicy.authorizeMutation("runtime")) return "refused";
-    const child = guardedSpawn(homePolicy.authorizeMutation, "runtime", process.execPath, [postUpdateLauncher, "start", "--port", String(bakePort)], {
+    if (!mayStart("runtime")) return "refused";
+    const child = guardedSpawn(mayStart, "runtime", process.execPath, [postUpdateLauncher, "start", "--port", String(bakePort)], {
       detached: true,
       stdio: "ignore",
       windowsHide: true,
@@ -662,8 +663,8 @@ async function runPackageManagerSelfUpdate(manager, child) {
     console.log("opencodex: asking the service manager to restart the background service.");
     const before = readCurrentRuntimeTarget();
     const staleRecordPid = before.kind === "target" ? before.target.pid : null;
-    if (!homePolicy.authorizeMutation("service")) return homePolicy.authorizeMutation("runtime") ? "failed" : "refused";
-    const restarted = restartServiceManagerJob({}, homePolicy.authorizeMutation);
+    if (!mayStart("service")) return homePolicy.authorizeMutation("service") || !homePolicy.authorizeMutation("runtime") ? "refused" : "failed";
+    const restarted = restartServiceManagerJob({}, mayStart);
     if (!restarted.ok && restarted.refused) return "refused";
     const unsettled = !restarted.ok && restarted.unsettled === true;
     let verdict;
@@ -727,8 +728,8 @@ async function runPackageManagerSelfUpdate(manager, child) {
     const refreshBaseEnv = mutationChildEnvironment();
     const refreshEnv = refreshBaseEnv;
     try {
-      if (!homePolicy.authorizeMutation("service")) return homePolicy.authorizeMutation("runtime") && [true, "vetoed"].includes(startProxyDirectly()) ? undefined : "refused";
-      let svc = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, serviceRefreshArgs(), {
+      if (!mayStart("service")) return !homePolicy.authorizeMutation("service") && homePolicy.authorizeMutation("runtime") && [true, "vetoed"].includes(startProxyDirectly()) ? undefined : "refused";
+      let svc = guardedSpawnSync(mayStart, "service", process.execPath, serviceRefreshArgs(), {
         stdio: refreshStdio, windowsHide: true, env: refreshEnv,
       });
       if (!homePolicy.authorizeMutation("runtime")) return "refused";
@@ -749,8 +750,8 @@ async function runPackageManagerSelfUpdate(manager, child) {
         }
         console.log("No registered service found — installing it instead.");
         const serviceInstallArgsForSpawn = serviceInstallArgs();
-        if (!homePolicy.authorizeMutation("service")) return homePolicy.authorizeMutation("runtime") && [true, "vetoed"].includes(startProxyDirectly()) ? undefined : "refused";
-        svc = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, serviceInstallArgsForSpawn, {
+        if (!mayStart("service")) return !homePolicy.authorizeMutation("service") && homePolicy.authorizeMutation("runtime") && [true, "vetoed"].includes(startProxyDirectly()) ? undefined : "refused";
+        svc = guardedSpawnSync(mayStart, "service", process.execPath, serviceInstallArgsForSpawn, {
           stdio: refreshStdio, windowsHide: true, env: refreshEnv,
         });
         if (!homePolicy.authorizeMutation("runtime")) return "refused";
@@ -872,7 +873,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
     if (!started || !backup) return;
     const packageDir = resolve(here, "..");
     const target = latest ? `v${latest}` : "the new version";
-    const keep = (reason, keptPath = backup) => console.error(`opencodex: ${target} did not start, and v${current} was not restored automatically: ${reason}. It is kept in ${keptPath}.`);
+    const keep = reason => console.error(`opencodex: ${target} did not start, and v${current} was not restored automatically: ${reason}. It is kept in ${backup}.`);
     const settled = await settleFailedStart(started, { isLive: () => currentPackageRuntimeLiveness() === "live" });
     if (settled === "live") {
       console.warn(`opencodex: ${target} answered after the recovery deadline and stays installed. Check 'ocx status'.`);
@@ -906,18 +907,13 @@ async function runPackageManagerSelfUpdate(manager, child) {
       if (!mayRollBack()) { keep("a proxy or another service may be using the port, or this update may no longer change the installation"); return; }
       const rollback = stopServiceForRollback(join(backup, "bin", "ocx.mjs"))
         ? rollbackUnhealthyUpdate({ packageDir, backup, previousVersion: current === "?" ? undefined : current, mayReplacePackage: mayRollBack,
-          deps: { afterPackageRollback: () => restoreNpmStateAfterRollback({ snapshot: latestStateSnapshot, home: configDir() }) } })
+          deps: latestStateSnapshot ? { restoreState: () => restoreNpmState({ snapshot: latestStateSnapshot, home: configDir() }) } : {} })
         : { ok: false, phase: "service", error: "the background service or the tray could not be stopped" };
-      if (rollback.phase === "double-fault") {
-        postUpdateLauncherUsable = false;
-        childOutcome = { phase: "failed", rollbackPerformed: false };
-        keep(rollback.error);
-        return;
-      }
       if (!rollback.ok) {
-        const failure = npmRollbackFailure(rollback, backup);
+        const failure = npmRollbackFailure(rollback);
+        if (rollback.phase === "double-fault") postUpdateLauncherUsable = false;
         if (failure.childOutcome) childOutcome = failure.childOutcome;
-        keep(failure.reason, failure.path);
+        keep(failure.reason);
         if (failure.restart && (serviceWasInstalled || trayBeforeUpdate.refreshAfterReplacement)) startInstalledVersion();
         return;
       }
@@ -957,9 +953,11 @@ async function runPackageManagerSelfUpdate(manager, child) {
     // earlier preflight and this boundary therefore blocks stop before it is sent.
     const lockedOwnership = readOwnership();
     const lockedPlan = planUpdateRuntimeHandling({ ...lockedOwnership, serviceInstalled: serviceWasInstalled, supervision: observeSupervision() });
-    if (!homePolicy.authorizeMutation("package") || lockedOwnership.subjectToken !== initialOwnership.subjectToken || !lockedPlan.mayReplacePackage) {
+    // Under the lease, so no other updater can still be restoring.
+    const unfinishedRestore = interruptedRestoreRefusal(["update"], configDir());
+    if (unfinishedRestore || !homePolicy.authorizeMutation("package") || lockedOwnership.subjectToken !== initialOwnership.subjectToken || !lockedPlan.mayReplacePackage) {
       releaseUpdateLease();
-      console.error(lockedPlan.notice
+      console.error(unfinishedRestore ?? lockedPlan.notice
         ?? "opencodex: update stopped because runtime ownership changed before stop authorization; rerun from the beginning.");
       process.exit(1);
     }
@@ -1081,14 +1079,14 @@ async function runPackageManagerSelfUpdate(manager, child) {
           return fail("runtime-ownership-changed");
         }
         if (!postUpdateLauncherUsable || !existsSync(postUpdateLauncher)) return fail("launcher-unavailable");
-        if (!homePolicy.authorizeMutation("service")) return fail("service-authority-refused");
+        if (!mayStart("service")) return fail("service-authority-refused");
         // Recheck the endpoint is still dead immediately before the only service mutation.
         // Foreign and unreadable listeners are not absence: leave repair to manual recovery.
         if (probeProxyEndpoint(bakePort, bakeHostname) !== "dead") return fail("endpoint-reappeared");
         const prevBake = process.env.OCX_BAKE_PORT;
         process.env.OCX_BAKE_PORT = String(bakePort);
         try {
-          const service = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, serviceRefreshArgs(), {
+          const service = guardedSpawnSync(mayStart, "service", process.execPath, serviceRefreshArgs(), {
             stdio: process.stdin?.isTTY && process.env?.OCX_SERVICE !== "1" ? "inherit" : ["ignore", "inherit", "inherit"],
             windowsHide: true,
             env: mutationChildEnvironment(),
@@ -1281,7 +1279,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
           },
           beforeSwap: () => (latestStateSnapshot = createNpmStateSnapshotIfAllowed({ homePolicy, home: configDir(), packageDir, readerVersion: current })),
           beforeActivate: snapshot => markStateSnapshotSwapped(snapshot),
-          onAbort: snapshot => retireNpmStateSnapshot(snapshot),
+          onAbort: snapshot => retireNpmStateSnapshot(snapshot), restoreState: snapshot => restoreNpmState({ snapshot, home: configDir() }),
           mayReplacePackage: () => {
             const ownership = readOwnership();
             const plan = planUpdateRuntimeHandling({ ...ownership, serviceInstalled: serviceWasInstalled, supervision: observeSupervision() });
@@ -1331,7 +1329,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
           log: (line) => console.log(line),
         });
         if (session) childOutcome = tx.ok ? { phase: "installed", activeRoot: packageDir }
-          : { phase: "failed", rollbackPerformed: tx.rolledBack === true,
+          : { phase: "failed", rollbackPerformed: tx.rolledBack === true, ...(tx.phase === "state-restore" ? { stateRestoreFailed: true } : {}),
             ...(tx.processTreeExited === false ? { error: "installer-termination-unconfirmed", terminationConfirmed: false } : {}) };
         postUpdateLauncherUsable = launcherUsableAfterNpmUpdate(tx);
         if (tx.ok) npmBackup = tx.backup ?? null;
@@ -1422,7 +1420,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
         `Run 'ocx update' again or follow the manual recovery steps below.`);
       res = { status: 1 };
     }
-    if (res.status !== 0 && childOutcome.error !== "installer-termination-unconfirmed") recoverStoppedRuntimeAfterFailure("update failed");
+    if (res.status !== 0 && npmFailure?.phase !== "state-restore" && childOutcome.error !== "installer-termination-unconfirmed") recoverStoppedRuntimeAfterFailure("update failed");
   } finally {
     // Expected aborts release before process.exit(); this covers every thrown or newly-added
     // path and keeps token restoration coupled to the lease itself.
@@ -1708,6 +1706,8 @@ if (codexCliUpdateInspection && typeof process.versions.bun === "string") {
   process.exit(1);
 }
 
+const interruptedRestore = interruptedRestoreRefusal(process.argv.slice(2), configDir());
+if (interruptedRestore) { console.error(interruptedRestore); process.exit(1); }
 const { launchProof, launchContext, inheritedEnv } = createNodeLaunchContext();
 delete inheritedEnv.OCX_SYNC_MUTEX_HELD_BY;
 // The parsed child capability was removed from process.env; only the Bun CLI handoff of this same child receives it.
@@ -1786,9 +1786,9 @@ function updaterIsRunning() {
 
 // #1849 boot probe: a prior update that lost power (or double-faulted) mid-swap leaves a
 // backup sibling and a broken live tree. Restore before anything tries to run from the
-// broken tree. A complete live tree keeps its backups: nothing has started yet, so the
+// broken tree, but not over half-restored user state. A complete live tree keeps its backups: nothing has started yet, so the
 // serving proxy removes them once it is healthy (src/update/backup-confirmation.ts).
-if (process.argv[2] !== "sync" && !orchestratedUpdate && !passiveDiscovery && !codexCliUpdateInspection && installMethod === "npm" && isNodeModulesInstall() && !isBunGlobalInstall() && !updaterIsRunning()) {
+if (process.argv[2] !== "sync" && !orchestratedUpdate && !passiveDiscovery && !codexCliUpdateInspection && installMethod === "npm" && isNodeModulesInstall() && !isBunGlobalInstall() && !updaterIsRunning() && !interruptedRestoreRefusal(["start"], configDir())) {
   try {
     const probe = bootRestoreProbe(resolve(here, ".."));
     if (probe.action === "restored") {
@@ -1796,7 +1796,7 @@ if (process.argv[2] !== "sync" && !orchestratedUpdate && !passiveDiscovery && !c
     } else if (probe.action === "failed") {
       console.warn(`opencodex: a backup from a failed update exists but could not be restored automatically: ${probe.error}`);
     } else if (probe.unreadable) {
-      console.warn(`opencodex: the installed package is incomplete, and this version cannot read the record of its last update. The previous version is kept in ${probe.unreadable}.`);
+      console.warn(`opencodex: the installed package is incomplete, and ${probe.reason ?? "this version cannot read the record of its last update"}. The previous version is kept in ${probe.unreadable}.`);
     }
   } catch { /* the probe must never block launch */ }
 }

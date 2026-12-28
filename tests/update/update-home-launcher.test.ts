@@ -219,12 +219,13 @@ test("Node shared refresh skips every global service action for stable foreign/a
 
 test("Node manager rechecks after release, and an ordinary same-home failure retains manager-first recovery", () => {
   const run = extract("  function restartThroughServiceManager()", "  /**", "restartThroughServiceManager()");
-  for (const changed of [undefined, { kind: "unknown" }, foreign] as const) {
+  for (const changed of [undefined, { kind: "unknown" }, foreign, "unfinished state restore"] as const) {
     let home: UpdateServiceHomeAuthority = { kind: "same" };
     const events: string[] = [];
-    const result = run({ homePolicy: createUpdateServiceHomePolicy(() => home, () => {}),
+    const result = run({ homePolicy: createUpdateServiceHomePolicy(() => home, () => {}), configDir: () => "/proxy",
+      interruptedRestoreRefusal: () => changed === "unfinished state restore" ? changed : null,
       hasRestartableServiceManager: () => true,
-      releaseUpdateLease() { events.push("release"); if (changed) home = changed; },
+      releaseUpdateLease() { events.push("release"); if (typeof changed === "object") home = changed; },
       readOwnership: () => ({ ownership: null }), ownershipIdentity: () => "same", initialOwnership: {},
       observeSupervision: () => false, planUpdateRuntimeHandling,
       console: { log() {}, warn() {} }, readCurrentRuntimeTarget: () => ({ kind: "absent" }),

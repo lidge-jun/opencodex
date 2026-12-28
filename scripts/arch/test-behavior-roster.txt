@@ -26,6 +26,7 @@
 4	"restore-default refuses a " + form + " table it cannot address and leaves the override untouched"
 16	"revoked recovery pool=" + enabled + " native=" + nativeMode + " stream=" + stream + " " + instance
 80	"scanner rejects raw reference/alias: "+text
+4	"state primitives stay visible to the review: " + name
 5	"static imports/exports require explicit admission: " + probe
 3	"unsupported presets keep permanent validation for " + state
 3	"update matrix detects removal of " + target
@@ -2653,6 +2654,7 @@
 2	a %s answer whose plant rollback failed gives purge guidance, not 'no Child files were modified'
 2	a %s child publishes through the channel a parent created under a non-default temp root
 2	a %s child refuses a destination reached through a directory link
+4	a %s dashboard update %s
 3	a %s failure outside connect (syscall %s) provides no bind evidence
 2	a %s gather that must not start Codex shares no result with one that may
 2	a %s is logged as its own outcome
@@ -2845,6 +2847,7 @@
 1	a cached empty report becomes the newly recorded account without a forced refresh
 1	a cached free plan does not drop the weekly window when WHAM omits its plan
 1	a call after an earlier call's output in the same run starts a new turn after the search result
+1	a call for the snapshot of another home leaves its fence alone
 1	a call this proxy created keeps the Pool account that created it
 1	a call-create alias is judged as the model it forwards
 1	a call-create that names no model has no destination a model list can allow
@@ -3144,6 +3147,7 @@
 6	a different error envelope cannot authorize persisted-context recovery (%j)
 1	a different home is not excluded by a live acquisition
 1	a different link after a crashed enrollment keeps the first original
+1	a direct call of a state primitive is judged by its own review
 1	a direct caller's own bearer keeps the process-wide route under a provider proxy
 1	a direct reader exception quoting overflow wording does not gain an overflow code
 1	a direct stop still reaches the proxy while a service mutation owns the lock
@@ -3237,6 +3241,7 @@
 1	a failed save leaves the shared config on, so a retry neither prunes nor reports success
 1	a failed ssh client re-check leaves a proven tunnel connected and applies to the next round
 1	a failed start keeps the lease until every listener has actually stopped
+1	a failed state restore is never presented as a finished rollback or a healthy runtime
 1	a failed toggle preserves a concurrently populated home
 1	a failed toggle preserves a pre-existing empty home
 1	a failed toggle preserves an empty replacement home
@@ -3285,6 +3290,7 @@
 3	a flagged one-route link that gains routes while its pidfile %s
 1	a flight that outlives the ACL deadline lets the command proceed
 1	a flush never rewrites a row it did not touch and never shortens a longer foreign cooldown
+1	a folder that a restore creates again is durable in its parent as well
 1	a force revoke cannot slip in while a purge holds the alias lock: it waits, then runs
 1	a force revoke that died after revoking the key, with the link still listed, settles unknown
 1	a forced revoke of a lease points at the instance, not at a tombstone recovery
@@ -4238,6 +4244,8 @@
 2	a restore depends on nothing but the snapshot when %s
 1	a restore killed before any of its writes is reported and can be finished
 1	a restore of a plain ledger removes the empty folder that a refused pass left
+2	a restore that is killed while it %s blocks a start
+2	a restore that is refused because %s changes nothing and still blocks a start
 1	a restored shared binding survives a model eligibility detour
 1	a result destination is accepted only when it is exactly an issued capability file
 1	a resumed cleanup that fails before it runs keeps the tunnel down when an earlier attempt may have reached the Child
@@ -4272,6 +4280,7 @@
 2	a revoked key is marked needsReauth and the turn fails over (stream=%s)
 1	a rewriter can redirect the URL and add headers while keeping credentials
 1	a rewriter that edits the target and then throws leaves the send unmodified
+1	a rollback killed during the state restore never puts the previous package back
 1	a rollback that does not settle reports both errors and keeps the home
 1	a rolled-over window arrives as an append that both clients trim to the limit
 1	a root change during active discovery cannot start sibling probes in the new home
@@ -4443,6 +4452,7 @@
 1	a slow CLI does not hold the list, and its answer is there on the next read
 1	a small payload settles with no reader, which is the buffering and size contrast
 1	a snapshot still waiting for ACL admission is dropped by cancellation
+1	a snapshot that was copied from another home is refused, and that is recorded
 1	a snapshot write waits for an in-flight config-root ACL flight, then lands
 1	a source checkout serves its own gui/dist and never consults a bundle layout
 1	a source checkout update plan emits one JSON refusal in a temporary home
@@ -11122,6 +11132,7 @@
 1	the retained tail is exact for tiny, wrapping and oversized chunks
 1	the revoke helper prints only a validated link id in its commands, a placeholder otherwise
 1	the revoke helper re-checks the outcome itself: a value outside the closed set is never printed
+2	the rollback of %s
 1	the roster a coordinated write checked is the one it writes
 1	the roster adds at most 64 observed ids to the catalog
 1	the rotator prefers a sibling with room when a cap is configured
@@ -11181,6 +11192,9 @@
 1	the sidecar fallback refuses the backend it would have spent
 1	the size limit does not bring back old parts after a restore that was cut off
 1	the ssh sentinel stops both Bun spawn APIs and passes every other command through
+4	the startup repair leaves the previous package aside after a restore that %s
+2	the startup repair puts the previous package back once %s
+1	the startup repair still puts the previous package back when the new version changed nothing
 1	the state lock records its holder's identity in a v2 owner file older readers do not parse, and appears whole
 1	the status routes never mint the proxy token
 1	the status row follows a changed home through a directory alias without a config file
@@ -11678,6 +11692,7 @@
 1	when a newer server for another home stops, the surviving server's home gets its cooldowns back
 1	while a reload is stuck stopping one link, another link's probe result starts no tunnel until the reload ends
 1	while a request is held the tunnel is probed on every check, and otherwise it backs off
+1	while a state restore is unfinished, an orchestrated apply is refused before anything is asked
 1	whole-config saves durably capture a pre-version custom-model slug
 1	wide integers in unrelated dotted provider settings remain opaque
 1	win32 is a supported picker platform with first-party desired
@@ -25472,7 +25487,10 @@
 1	default and explicit jev combos send the pre-backend request bytes
 # U-06 Node state snapshots
 1	a failed restore keeps its snapshot through later updates
+4	a refusal because of %s names nothing from the config
 1	a snapshot that could not be completed keeps no copies of user state and does not pile up
+1	an attempt directory left empty by a killed updater goes, and one that holds anything stays
+1	an update that retires its snapshot late keeps the snapshot of the later update
 2	an updater killed before it writes %s leaves nothing behind after the next update
 1	copies only config, manifest, and registered restore rows with hashes and modes
 1	does not include consumed-use records or snapshot internals as source entries
@@ -25515,12 +25533,31 @@
 1	snapshots whose updater died before the new package went live do not pile up
 1	validates the completion marker attempt and entry count
 1	write failure leaves no accepted complete snapshot
+# U-06 Node state snapshots > starting while a state restore is unfinished
+1	agrees with the parsers of the CLI about which arguments ask for help
+1	an updater may start a proxy only without an unfinished restore, asked each time
+1	every command of the CLI is known to start a proxy or not to
+2	every start in %s asks that
+1	is allowed for an attempt that was killed before it wrote its fence
+1	is allowed without any backups, also when that name is a file
+1	is refused for an attempt whose manifest cannot be read, but not for one that never swapped
+1	is refused when the backups or an attempt are a link without a target
+7	is refused when the fence %s
+2	is refused while the fence says %s, and allowed after the folder was moved away
+1	knows every CLI file that starts a proxy
 # U-06 transactional snapshot hook
+1	a failed state restore is reported as such and starts nothing
+1	a new package that fails its check after the swap was live: the state goes back first, and the snapshot stays
+1	a package that cannot move after the state restore keeps the new version, which reads that state
+1	a rollback restores the state while the new version is still installed, and then moves the package
+2	a state restore that %s leaves both packages where they are
+3	after a failed check no package moves when %s
 1	keeps N's rejected package when state restore fails
 1	reports snapshot failures as keeping the previous package
 1	runs after staging and before the first live-tree rename
 1	snapshot failure leaves the live package untouched
 1	the swap is recorded while neither version is live, and a failed record puts the previous one back
+1	without a snapshot there is no state to restore, and the previous package still returns
 # Ultra Fast Pool eligibility
 1	Ultra Fast pool excludes an active account outside the tier allowlist
 1	Ultra Fast requires a confirmed model grant and skips an exhausted pinned account
@@ -36724,9 +36761,11 @@
 1	project-config diagnostics uses a single 30s owner cadence
 1	stale poll after successful mutation cannot commit
 # dashboard restart after a failed service refresh
+1	a direct start is refused as well while a state restore is unfinished
 1	a failed manager restart falls back to a direct start reported as unsupervised
 1	a healthy UNSUPERVISED fallback fails the job with the warning
 1	a listener left in place after a failed manager restart is still unproven ownership
+3	a restore that is %s once the lease is given back decides about the service repair
 1	a supervised manager restart replaces the direct start
 1	a supervised or unmanaged restart that stays healthy still succeeds
 1	an install without a service starts directly and asks no manager
@@ -57380,6 +57419,7 @@
 1	a detached proxy the manager does not own is a failure
 1	a fresh serving record that is the manager's job (or its child) is supervised
 1	a record still naming the pre-restart process never counts as the restarted proxy
+1	an unfinished state restore keeps the service manager from being asked
 1	no manager, or a refused restart, fails without polling
 1	the update lease is released before the manager restart, and kept when there is no manager
 # restore
@@ -66511,13 +66551,18 @@
 1	per-turn effort: a disabled decision model keeps the pinned target and effort, and a new session is refused
 1	the same code from an upstream is a real failure and ends the pin
 # with real proxies
+1	a home that only a project .env names is checked as well
 1	a new version that crashes on startup is replaced by the previous one, which serves again
 1	a new version that serves keeps the backup until it proved healthy, then removes it
+1	a rollback whose state cannot be restored keeps the new package and starts nothing
 1	a staged version that cannot run its service check never replaces the live one
+2	an update changes nothing and leaves the proxy running if a state restore was cut off %s
 1	four updates of a stopped proxy leave only the snapshot of the last one
+1	the launcher starts nothing while a state restore is unfinished
 # with real proxies > commands other than start
 1	a third version installed by hand cancels the swap and is left alone
 1	missing dependencies bring the previous version back only while the swap is open
+1	missing dependencies do not bring the previous version back while a state restore is unfinished
 1	status never deletes the backup
 # with the rules of Windows
 1	a disk that takes nothing does not hold it up forever: %s

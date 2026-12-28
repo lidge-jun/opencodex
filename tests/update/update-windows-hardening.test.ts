@@ -282,6 +282,7 @@ describe("Windows service refresh unattended UAC safety", () => {
     const run = new Function("deps", `with (deps) { ${body}; return refreshBackgroundServiceOrStartDirect(); }`);
     const outcome = run({
       ...guardedUpdateIo({
+        homePolicy,
         spawnSync: (_file: string, args: string[], options: Record<string, unknown>) => {
           calls.push({ args, options });
           return { status: 1 };

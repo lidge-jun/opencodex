@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { transactionalNpmUpdate } from "../../src/update/transactional-install.mjs";
+import { npmRollbackFailure } from "../../src/update/npm-state-snapshot.mjs";
+import { bootRestoreProbe, launcherUsableAfterNpmUpdate, transactionalNpmUpdate } from "../../src/update/transactional-install.mjs";
 import { rollbackUnhealthyUpdate } from "../../src/update/update-rollback.mjs";
 import { npmUpdateFailureGuidance } from "../../src/update/update-failure-guidance.mjs";
 
@@ -56,6 +57,57 @@ describe("U-06 transactional snapshot hook", () => {
     expect(version()).toBe("2.0.0");
   });
 
+  /** The new package loses its launcher right after it went live. */
+  const failAfterSwap = (events: string[], over: Partial<Parameters<typeof transactionalNpmUpdate>[0]> = {}) => transactionalNpmUpdate({
+      packageDir, stateHome: join(scope, "home"), pkgName: PKG, targetVersion: "2.0.0", tag: "latest", runNpm: stagingNpm("2.0.0"),
+      beforeSwap: () => ({ path: "/snapshot", relativePath: "backups/update-attempt" }),
+      beforeActivate: () => events.push("swapped"), onAbort: () => events.push("retired"),
+      deps: { rename: (from, to) => {
+        renameSync(from, to);
+        if (to === packageDir && version() === "2.0.0") rmSync(join(packageDir, "bin", "ocx.mjs"));
+      } },
+      restoreState: () => { events.push("state with v" + version() + " installed"); return { ok: true }; }, ...over,
+  });
+
+  test("a new package that fails its check after the swap was live: the state goes back first, and the snapshot stays", () => {
+    const events: string[] = [];
+    expect(failAfterSwap(events)).toMatchObject({ ok: false, phase: "post-verify", rolledBack: true });
+    expect(version()).toBe("1.0.0");
+    expect(events).toEqual(["swapped", "state with v2.0.0 installed"]);
+  });
+
+  test("without a snapshot there is no state to restore, and the previous package still returns", () => {
+    const events: string[] = [];
+    expect(failAfterSwap(events, { beforeSwap: () => undefined })).toMatchObject({ phase: "post-verify", rolledBack: true });
+    expect(version()).toBe("1.0.0");
+    expect(events).toEqual(["swapped"]);
+  });
+
+  let authorized = 0;
+  test.each([
+    ["the restore reports a failure", { restoreState: () => ({ ok: false, error: "disk full" }) }, "disk full"],
+    ["the restore throws", { restoreState: () => { throw new Error("disk full"); } }, "disk full"],
+    ["a proxy started meanwhile", { mayReplacePackage: () => ++authorized < 3 }, "a proxy may be running"],
+  ] as [string, Partial<Parameters<typeof transactionalNpmUpdate>[0]>, string][])("after a failed check no package moves when %s", (_name, over, reason) => {
+    authorized = 0;
+    const events: string[] = [];
+    const result = failAfterSwap(events, over);
+    expect(result).toMatchObject({ ok: false, phase: "state-restore", rolledBack: false, error: expect.stringContaining(reason) });
+    expect(version()).toBe("2.0.0");
+    expect(JSON.parse(readFileSync(join(result.backup!, "package.json"), "utf8")).version).toBe("1.0.0");
+    expect(events).toEqual(["swapped"]);
+    // The startup repair finds the snapshot through the backup and asks it before it moves anything.
+    const asked: string[] = [];
+    expect(bootRestoreProbe(packageDir, { mayReturn: dir => { asked.push(dir); return false; } })).toMatchObject({ action: "retained", unreadable: result.backup });
+    expect(asked).toEqual(["/snapshot"]);
+    expect(version()).toBe("2.0.0");
+    // Nothing is started through this launcher, and the advice does not send the person to a reinstall.
+    expect(launcherUsableAfterNpmUpdate(result)).toBe(false);
+    const guidance = npmUpdateFailureGuidance({ ...result, pkgName: PKG, version: "2.0.0" });
+    expect(guidance.previousVersionKept).toBe(false);
+    expect(guidance.lines.join(" ")).not.toContain("npm install");
+  });
+
   test("snapshot failure leaves the live package untouched", () => {
     const result = transactionalNpmUpdate({
       packageDir, stateHome: join(scope, "home"), pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
@@ -65,18 +117,55 @@ describe("U-06 transactional snapshot hook", () => {
     expect(result).toMatchObject({ ok: false, phase: "snapshot", snapshotFailed: true });
     expect(version()).toBe("1.0.0");
   });
-  test("keeps N's rejected package when state restore fails", () => {
-    const update = transactionalNpmUpdate({
-      packageDir, stateHome: join(scope, "home"), pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
-      runNpm: stagingNpm("2.0.0"),
-    });
+  const updated = () => transactionalNpmUpdate({
+    packageDir, stateHome: join(scope, "home"), pkgName: PKG, targetVersion: "2.0.0", tag: "latest", runNpm: stagingNpm("2.0.0"),
+  }).backup!;
+  const versionIn = (dir: string) => JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).version;
+
+  test("a rollback restores the state while the new version is still installed, and then moves the package", () => {
+    const backup = updated(), order: string[] = [];
     const result = rollbackUnhealthyUpdate({
-      packageDir, backup: update.backup!, previousVersion: "1.0.0", mayReplacePackage: () => true,
-      deps: { afterPackageRollback: () => ({ keepRejected: true, result: { ok: false, error: "state failed" } }) },
+      packageDir, backup, previousVersion: "1.0.0", mayReplacePackage: () => true,
+      deps: {
+        restoreState: () => { order.push("state with v" + version() + " installed"); return { ok: true }; },
+        rename: (from, to) => { order.push("rename"); renameSync(from, to); },
+      },
     });
-    expect(result).toMatchObject({ ok: false, phase: "state-restore" });
+    expect(result).toEqual({ ok: true, phase: "done", stateRestore: { ok: true } });
+    expect(order).toEqual(["state with v2.0.0 installed", "rename", "rename"]);
     expect(version()).toBe("1.0.0");
-    expect(existsSync(result.rejected!)).toBe(true);
+  });
+
+  test.each([
+    ["reports a failure", () => ({ ok: false, error: "disk full" })],
+    ["throws", () => { throw new Error("disk full"); }],
+  ] as [string, () => { ok: boolean; error?: string }][])("a state restore that %s leaves both packages where they are", (_name, restoreState) => {
+    const backup = updated();
+    let renames = 0;
+    const result = rollbackUnhealthyUpdate({
+      packageDir, backup, previousVersion: "1.0.0", mayReplacePackage: () => true, deps: { restoreState, rename: () => { renames++; } },
+    });
+    expect(result).toMatchObject({ ok: false, phase: "state-restore", error: "disk full" });
+    expect(renames).toBe(0);
+    expect(version()).toBe("2.0.0");
+    expect(versionIn(backup)).toBe("1.0.0");
+  });
+
+  test("a package that cannot move after the state restore keeps the new version, which reads that state", () => {
+    const backup = updated();
+    const result = rollbackUnhealthyUpdate({
+      packageDir, backup, previousVersion: "1.0.0", mayReplacePackage: () => true,
+      deps: { restoreState: () => ({ ok: true }), rename: () => { throw Object.assign(new Error("locked"), { code: "EINVAL" }); } },
+    });
+    expect(result).toMatchObject({ ok: false, phase: "swap" });
+    expect(npmRollbackFailure(result)).toMatchObject({ restart: true });
+    expect(version()).toBe("2.0.0");
+  });
+
+  test("a failed state restore is reported as such and starts nothing", () => {
+    expect(npmRollbackFailure({ ok: false, phase: "state-restore", error: "disk full" })).toEqual({
+      childOutcome: { phase: "failed", rollbackPerformed: false, stateRestoreFailed: true }, restart: false, reason: expect.stringContaining("(disk full)"),
+    });
   });
 
   test("reports snapshot failures as keeping the previous package", () => {

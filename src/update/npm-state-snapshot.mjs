@@ -1,8 +1,10 @@
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { codexFastPathReason, isClaudeShimMaintenance } from "../lib/forwarded-argv.mjs";
 import { createStateSnapshot, markStateSnapshotSwapped, retireStateSnapshot } from "./state-snapshot.mjs";
-import { restoreState } from "./state-restore.mjs";
+import { inspectStateRestore, previousVersionReadsState, restoreState } from "./state-restore.mjs";
+import { SNAPSHOT_FENCE_FILENAME, SNAPSHOT_MANIFEST_FILENAME } from "./state-snapshot-registry.mjs";
 
 function currentRoots() {
   return { "codex-home": effectiveCodexHome(), "user-home": homedir() };
@@ -26,7 +28,7 @@ function wslAutomountRoot() {
         return value.startsWith("/") ? value.replace(/\/+$/, "") || "/" : "/mnt";
       }
     }
-  } catch {}
+  } catch { /* no readable wsl.conf: the default mount root applies */ }
   return "/mnt";
 }
 
@@ -48,7 +50,7 @@ export function effectiveCodexHome() {
   if (localDirectory && !inUse && ["config.toml", "auth.json", "sessions", "history.jsonl"].some(entry => pathPresent(join(local, entry)))) return local;
   if (inUse) return local;
   let version = "";
-  try { version = readFileSync("/proc/version", "utf8"); } catch {}
+  try { version = readFileSync("/proc/version", "utf8"); } catch { /* not Linux: the environment variables below decide */ }
   const automount = wslAutomountRoot();
   const usersRoot = `${automount === "/" ? "" : automount}/c/Users`;
   if ((process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP || /microsoft|wsl/i.test(version)) && existsSync(usersRoot)) {
@@ -59,9 +61,9 @@ export function effectiveCodexHome() {
         const candidate = `${usersRoot}/${user}/.codex`;
         try {
           if (existsSync(join(candidate, "config.toml")) && statSync(candidate).isDirectory()) candidates.push(realpathSync(candidate));
-        } catch {}
+        } catch { /* another user's profile may be unreadable, and then it is no candidate */ }
       }
-    } catch {}
+    } catch { /* the Windows profiles cannot be listed: the local home applies */ }
     const profile = process.env.USERPROFILE?.replaceAll("\\", "/").match(/^([A-Za-z]):\/Users\/([^/]+)$/)?.[2];
     const selected = profile && candidates.find(candidate => candidate.endsWith(`/${profile}/.codex`));
     if (selected) return selected;
@@ -76,14 +78,110 @@ export function createNpmStateSnapshotIfAllowed({ homePolicy, home, roots, packa
   return createNpmStateSnapshot({ home, roots, packageDir, readerVersion });
 }
 
-export function restoreNpmStateAfterRollback({ snapshot, home, roots = currentRoots() }) {
-  if (!snapshot) return { keepRejected: true, result: { ok: false, error: "rollback state snapshot is unavailable for this update path" } };
-  try {
-    const result = restoreState({ home, roots, snapshotDir: snapshot.path });
-    return { keepRejected: !result.ok, result };
-  } catch (error) {
-    return { keepRejected: true, result: { ok: false, error: error?.message ?? String(error) } };
+/** Put the user state back while the new version is still installed. Never throws. */
+export function restoreNpmState({ snapshot, home, roots = currentRoots() }) {
+  if (!snapshot) return { ok: false, error: "rollback state snapshot is unavailable for this update path" };
+  try { return restoreState({ home, roots, snapshotDir: snapshot.path }); }
+  catch (error) { return { ok: false, error: error?.message ?? String(error) }; }
+}
+
+/** Commands that start a proxy, start one when none runs, or restart the one that serves. */
+const STARTS_PROXY = new Set(["start", "restart", "ensure", "gui", "sync", "disconnect", "service", "update", "claude", "codex", "opencode", "mcode", "mmx", "internal", "__tray-start", "__tray-restart", "__gui-update-worker"]);
+const SERVICE_WITHOUT_START = new Set(["status", "stop", "uninstall", "remove", "claim"]);
+const CLAUDE_WITHOUT_START = new Set(["desktop", "intercept", "remote", "config"]);
+
+/** Follows parseCliHead in src/cli/root.ts: help counts before "--" only, and never for Codex or the Claude shim. */
+function mayStartProxy(args) {
+  const [command, first] = args;
+  if (!STARTS_PROXY.has(command)) return false;
+  if (command === "codex") return codexFastPathReason(args.slice(1)) === null;
+  if (command === "internal") return ["claude-shim-launch", "claude-shim-prepare"].includes(first) && !isClaudeShimMaintenance(args.slice(3));
+  const boundary = args.indexOf("--");
+  const own = args.slice(1, boundary < 0 ? undefined : boundary);
+  if (own[0] === "help" || own.includes("--help") || own.includes("-h")) return false;
+  if (command === "claude") return !CLAUDE_WITHOUT_START.has(first);
+  if (command === "gui") return args.length === 1;
+  if (command === "update") return !own.includes("--plan");
+  // With a plain first argument this command detaches one gateway client.
+  if (command === "disconnect") return !own.includes("--orphaned-token") && (!first || first.startsWith("-"));
+  return command !== "service" || !SERVICE_WITHOUT_START.has(own.find(arg => !arg.startsWith("-")));
+}
+
+/** Whether nothing has this name. A link without a target is still there, although reading it says ENOENT. */
+function absent(path) {
+  try { return !readdirSync(dirname(path)).includes(basename(path)); }
+  catch (error) { return error?.code === "ENOTDIR" || error?.code === "ENOENT" && absent(dirname(path)); }
+}
+
+/** "interrupted", "unknown" when that cannot be ruled out, or null. */
+function unfinishedRestore(dir) {
+  try { return inspectStateRestore(dir).state === "interrupted" ? "interrupted" : null; }
+  catch {
+    // The attempt itself cannot be read. Its fence alone still tells whether a restore had begun.
+    const fence = join(dir, SNAPSHOT_FENCE_FILENAME);
+    let record;
+    try { record = JSON.parse(readFileSync(fence, "utf8")); }
+    // Without a fence only an attempt that never got its manifest is safe: it was given up before its first copy.
+    catch (error) { return ["ENOENT", "ENOTDIR"].includes(error?.code) && absent(fence) && absent(join(dir, SNAPSHOT_MANIFEST_FILENAME)) ? null : "unknown"; }
+    if (["in-progress", "failed"].includes(record?.state)) return "interrupted";
+    return record?.schema === 1 && "update-" + record.attemptId === basename(dir) && ["creating", "incomplete", "complete"].includes(record.state) ? null : "unknown";
   }
+}
+
+/**
+ * Whether the package from before an update may come back without a state restore. The swap record names the
+ * snapshot, so this needs neither the home of the caller nor a fence that a failed rollback managed to write.
+ * A snapshot folder that is gone was moved away by a person who settled the state by hand.
+ */
+export function previousPackageMayReturn(snapshotDir) {
+  if (absent(snapshotDir)) return true;
+  try { return unfinishedRestore(snapshotDir) === null && previousVersionReadsState(snapshotDir); }
+  catch { return false; }
+}
+
+/**
+ * Why this command may not run now, or null. While a state restore is unfinished, some stores hold the
+ * state from before the update and others the state after it, so no version may start on them, and an
+ * update may not take its snapshot of them. Services
+ * that do not pass this launcher are covered by the startup selector (U-07b, U-08b).
+ */
+export function interruptedRestoreRefusal(args, home) {
+  if (!mayStartProxy(args)) return null;
+  let names;
+  try { names = readdirSync(join(home, "backups")); }
+  catch (error) {
+    if (error?.code === "ENOTDIR" || error?.code === "ENOENT" && absent(join(home, "backups"))) return null;
+    return `opencodex: the update backups in ${join(home, "backups")} cannot be read (${error?.code ?? "unknown error"}), so an unfinished state restore cannot be ruled out. Nothing was started or updated.`;
+  }
+  const found = names.filter(name => name.startsWith("update-")).map(name => join(home, "backups", name))
+    .map(path => ({ dir: path, state: unfinishedRestore(path) })).filter(({ state }) => state);
+  const { dir, state } = found.find(entry => entry.state === "interrupted") ?? found[0] ?? {};
+  if (!dir) return null;
+  if (state === "unknown") return [
+    "opencodex: the record of an earlier update cannot be read, so an unfinished state restore cannot be ruled out. Nothing was started or updated.",
+    "  Make the files in this folder readable, or move it out of 'backups', and start again:",
+    "  " + dir,
+  ].join("\n");
+  return [
+    "opencodex: a failed update was putting your previous settings back and did not finish, so your files may be partly from before the update and partly from after it. Nothing was started or updated.",
+    "  The files from before the update are in " + join(dir, "files") + ", and the ones they replaced are in " + join(dir, "live") + ".",
+    "  Put the ones you want in place, or keep the files as they are now. Then move this folder out of 'backups' and start again:",
+    "  " + dir,
+  ].join("\n");
+}
+
+/**
+ * An updater's authority for everything that starts a proxy, asked right before the start. An updater gives its
+ * lease back before a service repair, so another one can have begun a restore since the first check, and the
+ * installed launcher may be too old to know the fence.
+ */
+export function startAuthorizer(authorizeMutation, home) {
+  return kind => {
+    if (authorizeMutation(kind) !== true) return false;
+    const refusal = interruptedRestoreRefusal(["restart"], home());
+    if (refusal) console.error(refusal);
+    return refusal === null;
+  };
 }
 
 export { markStateSnapshotSwapped };
@@ -92,16 +190,15 @@ export function retireNpmStateSnapshot(snapshot) {
   try { retireStateSnapshot(snapshot); } catch { /* retention cleanup is best effort */ }
 }
 
-export function npmRollbackFailure(rollback, backup) {
-  if (rollback.phase === "state-restore") return {
-    childOutcome: { phase: "failed", rollbackPerformed: rollback.rollbackPerformed !== false, stateRestoreFailed: true },
-    reason: "the previous package was restored but user state could not be restored; "
-      + (rollback.stateRestore?.error ? rollback.stateRestore.error + "; " : "")
-      + "the rejected new package was kept for inspection",
-    path: rollback.rejected,
+export function npmRollbackFailure(rollback) {
+  // Without a live package there is nothing to start.
+  if (rollback.phase === "double-fault") return { childOutcome: { phase: "failed", rollbackPerformed: false }, reason: rollback.error, restart: false };
+  if (rollback.phase !== "state-restore") return { reason: rollback.error, restart: true };
+  return {
+    childOutcome: { phase: "failed", rollbackPerformed: false, stateRestoreFailed: true },
+    reason: `the user state from before the update could not be restored (${rollback.error}), so the package was left as it is and nothing was started`,
     restart: false,
   };
-  return { reason: rollback.error, path: backup, restart: true };
 }
 
 /**

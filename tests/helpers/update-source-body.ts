@@ -1,6 +1,6 @@
 import { guardedUpdateIo } from "./update-guarded-io.mjs";
 import { createMutationAuthorizer } from "../../src/update/mutation-guard.mjs";
-import { markStateSnapshotSwapped as recordSwap } from "../../src/update/npm-state-snapshot.mjs";
+import { markStateSnapshotSwapped as recordSwap, npmRollbackFailure as describeFailure } from "../../src/update/npm-state-snapshot.mjs";
 
 /** Upgrade older I/O-only policy doubles when executing the production update bodies. */
 export function updateSourceFunction(...args: string[]) {
@@ -17,16 +17,16 @@ export function updateSourceFunction(...args: string[]) {
       if (!options.homePolicy.authorizeMutation("package")) throw new Error("State snapshot requires verified service-home authority");
       return deps.createStateSnapshot?.(options);
     });
-    const restoreNpmStateAfterRollback = deps.restoreNpmStateAfterRollback ?? (() => ({ keepRejected: false, result: { ok: true } }));
-    const npmRollbackFailure = deps.npmRollbackFailure ?? ((rollback: any, backup: string) => rollback.phase === "state-restore"
-      ? { childOutcome: { phase: "failed", rollbackPerformed: rollback.rollbackPerformed !== false, stateRestoreFailed: true }, reason: "state restore failed", path: rollback.rejected, restart: false }
-      : { reason: rollback.error, path: backup, restart: true });
+    const interruptedRestoreRefusal = deps.interruptedRestoreRefusal ?? (() => null);
+    const { mayStart } = guardedUpdateIo(deps);
+    const restoreNpmState = deps.restoreNpmState ?? (() => ({ ok: true }));
+    const npmRollbackFailure = deps.npmRollbackFailure ?? describeFailure;
     const markStateSnapshotSwapped = deps.markStateSnapshotSwapped ?? recordSwap;
     const retireNpmStateSnapshot = deps.retireNpmStateSnapshot ?? (() => {});
     const retireNpmStateSnapshotIfHealthy = deps.retireNpmStateSnapshotIfHealthy ?? (() => {});
-    const execute = new Function(...args.slice(0, -1), "createNpmStateSnapshotIfAllowed", "markStateSnapshotSwapped", "restoreNpmStateAfterRollback", "npmRollbackFailure", "retireNpmStateSnapshot", "retireNpmStateSnapshotIfHealthy", args.at(-1)!);
+    const execute = new Function(...args.slice(0, -1), "createNpmStateSnapshotIfAllowed", "interruptedRestoreRefusal", "mayStart", "markStateSnapshotSwapped", "restoreNpmState", "npmRollbackFailure", "retireNpmStateSnapshot", "retireNpmStateSnapshotIfHealthy", args.at(-1)!);
     // Rollback evidence of the npm lane; own bindings, so an extracted body cannot leak them as globals.
     return execute({ failedStart: null, npmBackup: null, latestStateSnapshot: null, stopAttempted: false, ...deps, ...guardedUpdateIo(deps) },
-      createNpmStateSnapshotIfAllowed, markStateSnapshotSwapped, restoreNpmStateAfterRollback, npmRollbackFailure, retireNpmStateSnapshot, retireNpmStateSnapshotIfHealthy);
+      createNpmStateSnapshotIfAllowed, interruptedRestoreRefusal, mayStart, markStateSnapshotSwapped, restoreNpmState, npmRollbackFailure, retireNpmStateSnapshot, retireNpmStateSnapshotIfHealthy);
   };
 }

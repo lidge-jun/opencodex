@@ -40,7 +40,12 @@ export function updateModuleFiles(root = repoPath("src/update"), prefix = "src/u
 const boundaryModules = new Set(["src/update/mutation-guard.mjs", "src/update/guarded-runtime-ops.ts", "src/update/guarded-tray-ops.ts"]);
 const stateLeaves = new Set(["src/update/state-snapshot.mjs", "src/update/state-restore.mjs"]);
 const statePrimitiveNames = new Set(["chmodSync", "closeSync", "existsSync", "fsyncSync", "lstatSync", "mkdirSync", "openSync",
-  "readFileSync", "readdirSync", "renameSync", "rmSync", "statSync", "unlinkSync", "writeFileSync", "spawnSync"]);
+  "readFileSync", "readdirSync", "renameSync", "rmSync", "rmdirSync", "statSync", "unlinkSync", "writeFileSync", "spawnSync"]);
+/** Outside its import, a state primitive may only be the callee of a call, which stateCallAllowed then judges: an alias would escape that review. */
+function isStatePrimitiveAlias(node: ts.Node, file: string): boolean {
+  return stateLeaves.has(file) && ts.isIdentifier(node) && statePrimitiveNames.has(node.text)
+    && !ts.isImportSpecifier(node.parent) && !(ts.isCallExpression(node.parent) && node.parent.expression === node);
+}
 function stateCallAllowed(node: ts.CallExpression, file: string): boolean {
   if (!stateLeaves.has(file) || !ts.isIdentifier(node.expression)) return false;
   const name = node.expression.text, context = contextOf(node);
@@ -53,11 +58,12 @@ function stateCallAllowed(node: ts.CallExpression, file: string): boolean {
       lstatSync: new Set(["ensureRegular", "safeJoin", "applyWindowsPrivateAcl", "createStateSnapshot"]),
       mkdirSync: new Set(["createStateSnapshot"]),
       openSync: new Set(["syncDirectory", "writeExclusiveDurable", "writeReplaceDurable"]),
-      readFileSync: new Set(["readReaderEvidence", "readExisting", "pruneSnapshots", "recordInMarker", "readSnapshotManifest"]),
-      readdirSync: new Set(["expandPattern", "pruneSnapshots"]),
+      readFileSync: new Set(["readReaderEvidence", "readExisting", "nextSequence", "pruneSnapshots", "recordInMarker", "readSnapshotManifest"]),
+      readdirSync: new Set(["expandPattern", "nextSequence", "pruneSnapshots"]),
       renameSync: new Set(["writeExclusiveDurable", "writeReplaceDurable"]),
       rmSync: new Set(["pruneSnapshots", "createStateSnapshot"]),
-      statSync: new Set(["applyWindowsPrivateAcl", "pruneSnapshots"]),
+      rmdirSync: new Set(["pruneSnapshots"]),
+      statSync: new Set(["applyWindowsPrivateAcl"]),
       writeFileSync: new Set(["writeExclusiveDurable", "writeReplaceDurable"]),
       spawnSync: new Set(["applyWindowsPrivateAcl"]),
     },
@@ -81,16 +87,16 @@ function stateCallAllowed(node: ts.CallExpression, file: string): boolean {
   const line = node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1;
   const allowedLines = {
     "src/update/state-snapshot.mjs": {
-      chmodSync: [95, 107], closeSync: [76, 98, 108], existsSync: [301], fsyncSync: [72, 96, 107],
-      lstatSync: [41, 54, 58, 188, 298], mkdirSync: [302, 337], openSync: [71, 91, 106],
-      readFileSync: [172, 173, 248, 269, 271, 398, 416, 417, 418], readdirSync: [157, 262],
-      renameSync: [100, 109], rmSync: [279, 307, 384], statSync: [216, 273],
+      chmodSync: [95, 107], closeSync: [76, 98, 108], existsSync: [319], fsyncSync: [72, 96, 107],
+      lstatSync: [41, 54, 58, 188, 316], mkdirSync: [320, 356], openSync: [71, 91, 106],
+      readFileSync: [172, 173, 248, 257, 283, 285, 418, 436, 437, 438], readdirSync: [157, 256, 276],
+      renameSync: [100, 109], rmSync: [297, 325, 404], rmdirSync: [292], statSync: [216],
       writeFileSync: [94, 107], spawnSync: [195, 202, 209],
     },
     "src/update/state-restore.mjs": {
-      chmodSync: [163], closeSync: [102, 166], existsSync: [529], fsyncSync: [100, 165],
-      lstatSync: [80, 84, 121, 177], mkdirSync: [157], openSync: [100, 160], readFileSync: [183],
-      renameSync: [167], statSync: [149], unlinkSync: [1019], writeFileSync: [164],
+      chmodSync: [164], closeSync: [102, 167], existsSync: [531], fsyncSync: [100, 166],
+      lstatSync: [80, 84, 121, 178], mkdirSync: [158], openSync: [100, 161], readFileSync: [184],
+      renameSync: [168], statSync: [149], unlinkSync: [1075], writeFileSync: [165],
       spawnSync: [128, 135, 142],
     },
   }[file]?.[name] ?? [];
@@ -102,6 +108,7 @@ function stateCallAllowed(node: ts.CallExpression, file: string): boolean {
       openSync: new Set(["openSync(path, \"r\")", "openSync(temp, \"wx\", mode)"]),
       rmSync: new Set(["rmSync(old.dir, { recursive: true, force: true })", "rmSync(attemptDir, { recursive: true, force: true })",
         "rmSync(join(attemptDir, \"files\"), { recursive: true, force: true })"]),
+      rmdirSync: new Set(["rmdirSync(dir)"]),
       renameSync: new Set(["renameSync(temp, path)"]),
       spawnSync: new Set([
         "spawnSync(executable(name), args, { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
@@ -176,6 +183,7 @@ export function rawMutationViolations(source: ts.SourceFile, file: string): stri
       if (!stateCallAllowed(node, file)) failures.push("unreviewed state primitive call: " + compact(node));
       else if (stateCount > 1) failures.push("extra state primitive occurrence: " + compact(node));
     }
+    if (isStatePrimitiveAlias(node, file)) failures.push("state primitive used outside a call: " + compact(node.parent));
     // Dependency admission applies even to trusted primitive implementations and
     // exact legacy exemptions; an exemption cannot open a new import edge.
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {

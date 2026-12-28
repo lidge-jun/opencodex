@@ -153,9 +153,10 @@ function applyWindowsPrivateAcl(path, aclDeadline = Date.now() + 10_000) {
   if (["S-1-1-0", "S-1-5-32-545", "S-1-5-11"].some(findSid)) fail("Windows ACL broad grant remains", "EACL");
 }
 
-function writeAtomic(path, bytes, mode = 0o600, privateAcl = false, aclDeadline) {
+/** `root` exists already; every directory created below it is synced up to there. */
+function writeAtomic(root, path, bytes, mode = 0o600, privateAcl = false, aclDeadline) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  syncDirectoryChain(dirname(path), dirname(path));
+  syncDirectoryChain(root, dirname(path));
   const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
   const fd = openSync(temp, "wx", mode);
   try {
@@ -169,7 +170,7 @@ function writeAtomic(path, bytes, mode = 0o600, privateAcl = false, aclDeadline)
 }
 
 function writeJsonAtomic(path, value) {
-  writeAtomic(path, Buffer.from(JSON.stringify(value) + "\n", "utf8"), 0o600);
+  writeAtomic(dirname(path), path, Buffer.from(JSON.stringify(value) + "\n", "utf8"), 0o600);
 }
 
 function readRegular(path) {
@@ -301,50 +302,50 @@ function mergeProtectedConfig(snapshotBytes, currentBytes) {
     if (!current.providers || typeof current.providers !== "object" || Array.isArray(current.providers)) fail("current providers have an ambiguous shape");
     merged.providers = {};
     for (const [name, provider] of Object.entries(current.providers)) {
-      if (!provider || typeof provider !== "object" || Array.isArray(provider)) fail(`current provider ${name} has an ambiguous shape`);
+      if (!provider || typeof provider !== "object" || Array.isArray(provider)) fail("a current provider has an ambiguous shape");
       const baseProvider = base.providers?.[name];
-      if (typeof provider.adapter !== "string" || provider.adapter.length === 0) fail(`current provider ${name} adapter has an invalid shape`);
-      if (!KNOWN_ADAPTERS.has(provider.adapter)) fail(`current provider ${name} adapter is unknown to N-1`);
-      if (typeof provider.baseUrl !== "string" || provider.baseUrl.length === 0) fail(`current provider ${name} baseUrl has an invalid shape`);
+      if (typeof provider.adapter !== "string" || provider.adapter.length === 0) fail("a current provider: adapter has an invalid shape");
+      if (!KNOWN_ADAPTERS.has(provider.adapter)) fail("a current provider: adapter is unknown to N-1");
+      if (typeof provider.baseUrl !== "string" || provider.baseUrl.length === 0) fail("a current provider: baseUrl has an invalid shape");
       if (Object.hasOwn(provider, "apiKeyTransport") && provider.apiKeyTransport !== "x-api-key" && provider.apiKeyTransport !== "bearer") {
-        fail(`current provider ${name} apiKeyTransport has an invalid value`);
+        fail("a current provider: apiKeyTransport has an invalid value");
       }
-      if (Object.hasOwn(provider, "authMode") && !["key", "forward", "oauth", "local"].includes(provider.authMode)) fail(`current provider ${name} authMode has an invalid value`);
-      if (Object.hasOwn(provider, "allowPrivateNetwork") && typeof provider.allowPrivateNetwork !== "boolean") fail(`current provider ${name} allowPrivateNetwork has an invalid value`);
-      if (Object.hasOwn(provider, "googleToolSchemaPolicy") && !["compatible", "reject-lossy"].includes(provider.googleToolSchemaPolicy)) fail(`current provider ${name} googleToolSchemaPolicy has an invalid value`);
-      if (Object.hasOwn(provider, "upstreamHttpVersion") && provider.upstreamHttpVersion !== null && !["auto", "http1.1", "h1", "http2", "h2"].includes(provider.upstreamHttpVersion)) fail(`current provider ${name} upstreamHttpVersion has an invalid value`);
-      if (Object.hasOwn(provider, "upstreamWebsocket") && typeof provider.upstreamWebsocket !== "boolean") fail(`current provider ${name} upstreamWebsocket has an invalid value`);
-      if (Object.hasOwn(provider, "upstreamWebsocketCooldown") && typeof provider.upstreamWebsocketCooldown !== "boolean") fail(`current provider ${name} upstreamWebsocketCooldown has an invalid value`);
-      if (Object.hasOwn(provider, "cacheAffinity") && !["auto", "session", "turn", "off"].includes(provider.cacheAffinity)) fail(`current provider ${name} cacheAffinity has an invalid value`);
+      if (Object.hasOwn(provider, "authMode") && !["key", "forward", "oauth", "local"].includes(provider.authMode)) fail("a current provider: authMode has an invalid value");
+      if (Object.hasOwn(provider, "allowPrivateNetwork") && typeof provider.allowPrivateNetwork !== "boolean") fail("a current provider: allowPrivateNetwork has an invalid value");
+      if (Object.hasOwn(provider, "googleToolSchemaPolicy") && !["compatible", "reject-lossy"].includes(provider.googleToolSchemaPolicy)) fail("a current provider: googleToolSchemaPolicy has an invalid value");
+      if (Object.hasOwn(provider, "upstreamHttpVersion") && provider.upstreamHttpVersion !== null && !["auto", "http1.1", "h1", "http2", "h2"].includes(provider.upstreamHttpVersion)) fail("a current provider: upstreamHttpVersion has an invalid value");
+      if (Object.hasOwn(provider, "upstreamWebsocket") && typeof provider.upstreamWebsocket !== "boolean") fail("a current provider: upstreamWebsocket has an invalid value");
+      if (Object.hasOwn(provider, "upstreamWebsocketCooldown") && typeof provider.upstreamWebsocketCooldown !== "boolean") fail("a current provider: upstreamWebsocketCooldown has an invalid value");
+      if (Object.hasOwn(provider, "cacheAffinity") && !["auto", "session", "turn", "off"].includes(provider.cacheAffinity)) fail("a current provider: cacheAffinity has an invalid value");
       if (Object.hasOwn(provider, "apiKeyPool") && (!Array.isArray(provider.apiKeyPool)
         || provider.apiKeyPool.some(row => !row || typeof row !== "object" || typeof row.id !== "string" || typeof row.key !== "string" || (Object.hasOwn(row, "disabled") && typeof row.disabled !== "boolean")))) {
-        fail(`current provider ${name} apiKeyPool has an invalid shape`);
+        fail("a current provider: apiKeyPool has an invalid shape");
       }
       if (Object.hasOwn(provider, "modelDisplayNames") && (!provider.modelDisplayNames || typeof provider.modelDisplayNames !== "object" || Array.isArray(provider.modelDisplayNames)
-        || Object.values(provider.modelDisplayNames).some(value => typeof value !== "string"))) fail(`current provider ${name} modelDisplayNames has an invalid shape`);
-      if (Object.hasOwn(provider, "models") && (!Array.isArray(provider.models) || provider.models.some(value => typeof value !== "string" || value.trim() !== value || !value))) fail(`current provider ${name} models has an invalid shape`);
-      if (Object.hasOwn(provider, "modelDisplayNames") && Object.values(provider.modelDisplayNames).some(value => !value.trim() || value.includes("/"))) fail(`current provider ${name} modelDisplayNames has an invalid value`);
-      if (Object.hasOwn(provider, "proxy") && !validProxyValue(provider.proxy)) fail(`current provider ${name} proxy has an invalid value`);
-      if (Object.hasOwn(provider, "noProxy") && !validNoProxyValue(provider.noProxy)) fail(`current provider ${name} noProxy has an invalid value`);
-      if (Object.hasOwn(provider, "proxy") && provider.proxy !== null && typeof provider.proxy !== "string") fail(`current provider ${name} proxy has an invalid shape`);
-      if (Object.hasOwn(provider, "noProxy") && provider.noProxy !== null && typeof provider.noProxy !== "string" && (!Array.isArray(provider.noProxy) || provider.noProxy.some(value => typeof value !== "string"))) fail(`current provider ${name} noProxy has an invalid shape`);
+        || Object.values(provider.modelDisplayNames).some(value => typeof value !== "string"))) fail("a current provider: modelDisplayNames has an invalid shape");
+      if (Object.hasOwn(provider, "models") && (!Array.isArray(provider.models) || provider.models.some(value => typeof value !== "string" || value.trim() !== value || !value))) fail("a current provider: models has an invalid shape");
+      if (Object.hasOwn(provider, "modelDisplayNames") && Object.values(provider.modelDisplayNames).some(value => !value.trim() || value.includes("/"))) fail("a current provider: modelDisplayNames has an invalid value");
+      if (Object.hasOwn(provider, "proxy") && !validProxyValue(provider.proxy)) fail("a current provider: proxy has an invalid value");
+      if (Object.hasOwn(provider, "noProxy") && !validNoProxyValue(provider.noProxy)) fail("a current provider: noProxy has an invalid value");
+      if (Object.hasOwn(provider, "proxy") && provider.proxy !== null && typeof provider.proxy !== "string") fail("a current provider: proxy has an invalid shape");
+      if (Object.hasOwn(provider, "noProxy") && provider.noProxy !== null && typeof provider.noProxy !== "string" && (!Array.isArray(provider.noProxy) || provider.noProxy.some(value => typeof value !== "string"))) fail("a current provider: noProxy has an invalid shape");
       if (Object.hasOwn(provider, "modelAliases") && (!provider.modelAliases || typeof provider.modelAliases !== "object" || Array.isArray(provider.modelAliases)
         || Object.values(provider.modelAliases).some(value => typeof value !== "string" || value.length === 0))) {
-        fail(`current provider ${name} modelAliases has an invalid shape`);
+        fail("a current provider: modelAliases has an invalid shape");
       }
       if (Object.hasOwn(provider, "modelAdapters") && (!provider.modelAdapters || typeof provider.modelAdapters !== "object" || Array.isArray(provider.modelAdapters)
         || Object.values(provider.modelAdapters).some(value => value !== "openai-chat" && value !== "openai-responses"))) {
-        fail(`current provider ${name} modelAdapters has an invalid shape`);
+        fail("a current provider: modelAdapters has an invalid shape");
       }
       const knownKeys = baseProvider && typeof baseProvider === "object" && !Array.isArray(baseProvider) ? baseProvider : {};
       const unsupported = Object.keys(provider).filter(key => !Object.hasOwn(knownKeys, key) && !PROVIDER_FIELDS_SAFE_TO_ADD.has(key));
-      if (unsupported.length) fail(`current provider ${name} has fields N-1 cannot prove compatible: ${unsupported.join(",")}`);
+      if (unsupported.length) fail("a current provider has fields N-1 cannot prove compatible");
       // An existing provider is an authentication and routing unit. Keep current
       // values and deletions for protected fields, while retaining only old fields
       // that N-1 already knew. New fields outside the explicit safe set fail closed.
       const restored = { ...provider };
       if (Object.hasOwn(provider, "headers")) {
-        if (!provider.headers || typeof provider.headers !== "object" || Array.isArray(provider.headers)) fail(`current provider ${name} headers have an ambiguous shape`);
+        if (!provider.headers || typeof provider.headers !== "object" || Array.isArray(provider.headers)) fail("a current provider: headers have an ambiguous shape");
         restored.headers = { ...provider.headers };
       } else delete restored.headers;
       merged.providers[name] = restored;
@@ -392,6 +393,7 @@ function mergeProtectedConfig(snapshotBytes, currentBytes) {
   return Buffer.from(JSON.stringify(merged) + "\n", "utf8");
 }
 
+/** Its errors reach the fence and the logs, so they name the section and never a name or value from the config. */
 function assertProviderReferences(config) {
   if (!config.providers || typeof config.providers !== "object" || Array.isArray(config.providers)) return;
   const selectors = new Set(Object.keys(config.providers));
@@ -413,16 +415,16 @@ function assertProviderReferences(config) {
     const visit = (value, path) => {
       if (!value || typeof value !== "object") return;
       if (Array.isArray(value)) {
-        value.forEach((item, index) => visit(item, `${path}[${index}]`));
+        value.forEach(item => visit(item, path));
         return;
       }
       for (const [key, child] of Object.entries(value)) {
         if (key === "provider" && typeof child === "string" && !knownProvider(child)) {
-          fail(`${path}.provider references a removed provider: ${child}`);
+          fail(`${path}.provider references a removed provider`);
         }
         if (key === "provider" && typeof child === "string" && providerForSelector(child) && config.providers[providerForSelector(child)]?.adapter === "jev-decision") fail(`${path}.provider cannot target a JEV decision provider`);
         if (key === "decisionProvider" && typeof child === "string" && child !== "jev" && !Object.hasOwn(config.providers, child)) {
-          fail(`${path}.decisionProvider references a removed provider: ${child}`);
+          fail(`${path}.decisionProvider references a removed provider`);
         }
         if (key === "decisionProvider" && child === "jev" && Object.hasOwn(value, "decisionModel") && value.decisionModel !== null && value.decisionModel !== undefined) {
           fail(`${path} cannot contain both decisionProvider and decisionModel`);
@@ -437,13 +439,13 @@ function assertProviderReferences(config) {
           const slash = child.indexOf("/");
           const provider = slash > 0 ? child.slice(0, slash) : "";
           if (provider && !knownProvider(provider) && !child.startsWith("combo/") && !child.startsWith("policy/")) {
-            fail(`${path}.decisionModel references a removed provider: ${provider}`);
+            fail(`${path}.decisionModel references a removed provider`);
           }
           if (provider && providerForSelector(provider) && config.providers[providerForSelector(provider)]?.adapter === "jev-decision") {
             fail(`${path}.decisionModel cannot target a JEV decision provider`);
           }
         }
-        visit(child, `${path}.${key}`);
+        visit(child, path);
       }
     };
     if (Object.hasOwn(config, section)) visit(config[section], section);
@@ -453,12 +455,12 @@ function assertProviderReferences(config) {
       if (value.startsWith("combo/") || value.startsWith("policy/")) return;
       const slash = value.indexOf("/");
       const provider = slash > 0 ? value.slice(0, slash) : "";
-      if (provider && !knownProvider(provider)) fail(`${path} references a removed provider: ${provider}`);
+      if (provider && !knownProvider(provider)) fail(`${path} references a removed provider`);
       if (provider && providerForSelector(provider) && config.providers[providerForSelector(provider)]?.adapter === "jev-decision") fail(`${path} cannot target a JEV decision provider`);
       return;
     }
     if (!value || typeof value !== "object") return;
-    for (const [key, child] of Object.entries(value)) selectorVisit(child, path + "." + key);
+    for (const child of Object.values(value)) selectorVisit(child, path);
   };
   for (const section of ["subagentModelFallback", "subagentModelFallbackByModel", "injectionModel", "subagentModels", "blockedModelRedirects", "codexMainAccountHardLockFallback", "modelPinnedEfforts", "subscriptionReserve"]) {
     if (Object.hasOwn(config, section)) selectorVisit(config[section], section);
@@ -531,8 +533,7 @@ function preserveLive(snapshotDir, root, rel, bytes, mode, aclDeadline) {
     if (current && sha256(current.bytes) === sha256(bytes)) return preservation;
     fail(`live preservation already exists with different bytes: ${rel}`, "EEXIST");
   }
-  writeAtomic(preservation, bytes, mode, rel === "config.json", aclDeadline);
-  syncDirectoryChain(snapshotDir, dirname(preservation));
+  writeAtomic(snapshotDir, preservation, bytes, mode, rel === "config.json", aclDeadline);
   return preservation;
 }
 
@@ -764,56 +765,56 @@ function validateConfigShape(bytes) {
   } else {
   if (!config.providers || typeof config.providers !== "object" || Array.isArray(config.providers)) fail("current config.json providers are invalid");
   for (const [name, provider] of Object.entries(config.providers)) {
-    if (!provider || typeof provider !== "object" || Array.isArray(provider)) fail("current provider " + name + " has an ambiguous shape");
-    if (typeof provider.adapter !== "string" || provider.adapter.length === 0) fail("current provider " + name + " adapter has an invalid shape");
-    if (!KNOWN_ADAPTERS.has(provider.adapter)) fail("current provider " + name + " adapter is unknown to N-1");
-    if (typeof provider.baseUrl !== "string" || provider.baseUrl.length === 0) fail("current provider " + name + " baseUrl has an invalid shape");
+    if (!provider || typeof provider !== "object" || Array.isArray(provider)) fail("a current provider has an ambiguous shape");
+    if (typeof provider.adapter !== "string" || provider.adapter.length === 0) fail("a current provider: adapter has an invalid shape");
+    if (!KNOWN_ADAPTERS.has(provider.adapter)) fail("a current provider: adapter is unknown to N-1");
+    if (typeof provider.baseUrl !== "string" || provider.baseUrl.length === 0) fail("a current provider: baseUrl has an invalid shape");
     try {
       const url = new URL(provider.baseUrl);
       if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error();
-    } catch { fail("current provider " + name + " baseUrl has an invalid value"); }
+    } catch { fail("a current provider: baseUrl has an invalid value"); }
     if (Object.hasOwn(provider, "apiKeyTransport")) {
-      if (provider.apiKeyTransport !== "x-api-key" && provider.apiKeyTransport !== "bearer") fail("current provider " + name + " apiKeyTransport has an invalid value");
-      if (provider.adapter !== "anthropic") fail("current provider " + name + " apiKeyTransport is incompatible with its adapter");
-      if (["oauth", "forward", "local"].includes(provider.authMode)) fail("current provider " + name + " apiKeyTransport is incompatible with authMode");
+      if (provider.apiKeyTransport !== "x-api-key" && provider.apiKeyTransport !== "bearer") fail("a current provider: apiKeyTransport has an invalid value");
+      if (provider.adapter !== "anthropic") fail("a current provider: apiKeyTransport is incompatible with its adapter");
+      if (["oauth", "forward", "local"].includes(provider.authMode)) fail("a current provider: apiKeyTransport is incompatible with authMode");
     }
-    if (Object.hasOwn(provider, "authMode") && !["key", "forward", "oauth", "local"].includes(provider.authMode)) fail("current provider " + name + " authMode has an invalid value");
+    if (Object.hasOwn(provider, "authMode") && !["key", "forward", "oauth", "local"].includes(provider.authMode)) fail("a current provider: authMode has an invalid value");
     if (Object.hasOwn(provider, "apiKeyPoolStrategy") && !["round-robin", "fill-first", "quota"].includes(provider.apiKeyPoolStrategy)) {
-      fail("current provider " + name + " apiKeyPoolStrategy has an invalid value");
+      fail("a current provider: apiKeyPoolStrategy has an invalid value");
     }
-    if (Object.hasOwn(provider, "accountPoolStrategy") && !["sticky-cache", "round-robin", "least-used", "pinned"].includes(provider.accountPoolStrategy)) fail("current provider " + name + " accountPoolStrategy has an invalid value");
-    if (Object.hasOwn(provider, "cacheAffinity") && !["auto", "session", "turn", "off"].includes(provider.cacheAffinity)) fail("current provider " + name + " cacheAffinity has an invalid value");
+    if (Object.hasOwn(provider, "accountPoolStrategy") && !["sticky-cache", "round-robin", "least-used", "pinned"].includes(provider.accountPoolStrategy)) fail("a current provider: accountPoolStrategy has an invalid value");
+    if (Object.hasOwn(provider, "cacheAffinity") && !["auto", "session", "turn", "off"].includes(provider.cacheAffinity)) fail("a current provider: cacheAffinity has an invalid value");
     if (Object.hasOwn(provider, "apiKeyPool") && (!Array.isArray(provider.apiKeyPool)
-      || provider.apiKeyPool.some(row => !row || typeof row !== "object" || typeof row.id !== "string" || typeof row.key !== "string" || (Object.hasOwn(row, "disabled") && typeof row.disabled !== "boolean")))) fail("current provider " + name + " apiKeyPool has an invalid shape");
-    if (Object.hasOwn(provider, "disabled") && typeof provider.disabled !== "boolean") fail("current provider " + name + " disabled has an invalid value");
-    if (Object.hasOwn(provider, "alias") && typeof provider.alias !== "string") fail("current provider " + name + " alias has an invalid value");
-    if (Object.hasOwn(provider, "allowPrivateNetwork") && typeof provider.allowPrivateNetwork !== "boolean") fail("current provider " + name + " allowPrivateNetwork has an invalid value");
-    if (Object.hasOwn(provider, "googleToolSchemaPolicy") && !["compatible", "reject-lossy"].includes(provider.googleToolSchemaPolicy)) fail("current provider " + name + " googleToolSchemaPolicy has an invalid value");
-    if (Object.hasOwn(provider, "upstreamHttpVersion") && provider.upstreamHttpVersion !== null && !["auto", "http1.1", "h1", "http2", "h2"].includes(provider.upstreamHttpVersion)) fail("current provider " + name + " upstreamHttpVersion has an invalid value");
-    if (Object.hasOwn(provider, "upstreamWebsocket") && typeof provider.upstreamWebsocket !== "boolean") fail("current provider " + name + " upstreamWebsocket has an invalid value");
-    if (Object.hasOwn(provider, "upstreamWebsocketCooldown") && typeof provider.upstreamWebsocketCooldown !== "boolean") fail("current provider " + name + " upstreamWebsocketCooldown has an invalid value");
+      || provider.apiKeyPool.some(row => !row || typeof row !== "object" || typeof row.id !== "string" || typeof row.key !== "string" || (Object.hasOwn(row, "disabled") && typeof row.disabled !== "boolean")))) fail("a current provider: apiKeyPool has an invalid shape");
+    if (Object.hasOwn(provider, "disabled") && typeof provider.disabled !== "boolean") fail("a current provider: disabled has an invalid value");
+    if (Object.hasOwn(provider, "alias") && typeof provider.alias !== "string") fail("a current provider: alias has an invalid value");
+    if (Object.hasOwn(provider, "allowPrivateNetwork") && typeof provider.allowPrivateNetwork !== "boolean") fail("a current provider: allowPrivateNetwork has an invalid value");
+    if (Object.hasOwn(provider, "googleToolSchemaPolicy") && !["compatible", "reject-lossy"].includes(provider.googleToolSchemaPolicy)) fail("a current provider: googleToolSchemaPolicy has an invalid value");
+    if (Object.hasOwn(provider, "upstreamHttpVersion") && provider.upstreamHttpVersion !== null && !["auto", "http1.1", "h1", "http2", "h2"].includes(provider.upstreamHttpVersion)) fail("a current provider: upstreamHttpVersion has an invalid value");
+    if (Object.hasOwn(provider, "upstreamWebsocket") && typeof provider.upstreamWebsocket !== "boolean") fail("a current provider: upstreamWebsocket has an invalid value");
+    if (Object.hasOwn(provider, "upstreamWebsocketCooldown") && typeof provider.upstreamWebsocketCooldown !== "boolean") fail("a current provider: upstreamWebsocketCooldown has an invalid value");
     for (const key of ["responsesPath", "chatCompletionsPath", "tlsProfile"]) {
-      if (Object.hasOwn(provider, key) && (typeof provider[key] !== "string" || !provider[key].trim())) fail("current provider " + name + " " + key + " has an invalid value");
+      if (Object.hasOwn(provider, key) && (typeof provider[key] !== "string" || !provider[key].trim())) fail("a current provider: " + key + " has an invalid value");
     }
     if (Object.hasOwn(provider, "headers") && (!provider.headers || typeof provider.headers !== "object" || Array.isArray(provider.headers))) {
-      fail("current provider " + name + " headers have an ambiguous shape");
+      fail("a current provider: headers have an ambiguous shape");
     }
     if (provider.headers) {
       const sensitiveHeaders = new Set(["authorization", "cookie", "set-cookie", "proxy-authorization", "x-api-key", "x-goog-api-key", "x-amz-security-token"]);
       for (const [headerName, value] of Object.entries(provider.headers)) {
-        if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(headerName) || sensitiveHeaders.has(headerName.trim().toLowerCase())) fail("current provider " + name + " headers have an invalid name");
-        if (typeof value !== "string" || /[\r\n]/.test(value)) fail("current provider " + name + " headers have an invalid value");
+        if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(headerName) || sensitiveHeaders.has(headerName.trim().toLowerCase())) fail("a current provider: headers have an invalid name");
+        if (typeof value !== "string" || /[\r\n]/.test(value)) fail("a current provider: headers have an invalid value");
       }
     }
     if (Object.hasOwn(provider, "modelAdapters") && (!provider.modelAdapters || typeof provider.modelAdapters !== "object" || Array.isArray(provider.modelAdapters)
-      || Object.values(provider.modelAdapters).some(value => value !== "openai-chat" && value !== "openai-responses"))) fail("current provider " + name + " modelAdapters has an invalid shape");
+      || Object.values(provider.modelAdapters).some(value => value !== "openai-chat" && value !== "openai-responses"))) fail("a current provider: modelAdapters has an invalid shape");
     if (Object.hasOwn(provider, "modelDisplayNames") && (!provider.modelDisplayNames || typeof provider.modelDisplayNames !== "object" || Array.isArray(provider.modelDisplayNames)
-      || Object.values(provider.modelDisplayNames).some(value => typeof value !== "string"))) fail("current provider " + name + " modelDisplayNames has an invalid shape");
-    if (Object.hasOwn(provider, "models") && (!Array.isArray(provider.models) || provider.models.some(value => typeof value !== "string" || value.trim() !== value || !value))) fail("current provider " + name + " models has an invalid shape");
-    if (Object.hasOwn(provider, "defaultModel") && (typeof provider.defaultModel !== "string" || !provider.defaultModel.trim())) fail("current provider " + name + " defaultModel has an invalid value");
-    if (Object.hasOwn(provider, "modelDisplayNames") && Object.values(provider.modelDisplayNames).some(value => !value.trim() || value.includes("/"))) fail("current provider " + name + " modelDisplayNames has an invalid value");
-    if (Object.hasOwn(provider, "proxy") && !validProxyValue(provider.proxy)) fail("current provider " + name + " proxy has an invalid value");
-    if (Object.hasOwn(provider, "noProxy") && !validNoProxyValue(provider.noProxy)) fail("current provider " + name + " noProxy has an invalid value");
+      || Object.values(provider.modelDisplayNames).some(value => typeof value !== "string"))) fail("a current provider: modelDisplayNames has an invalid shape");
+    if (Object.hasOwn(provider, "models") && (!Array.isArray(provider.models) || provider.models.some(value => typeof value !== "string" || value.trim() !== value || !value))) fail("a current provider: models has an invalid shape");
+    if (Object.hasOwn(provider, "defaultModel") && (typeof provider.defaultModel !== "string" || !provider.defaultModel.trim())) fail("a current provider: defaultModel has an invalid value");
+    if (Object.hasOwn(provider, "modelDisplayNames") && Object.values(provider.modelDisplayNames).some(value => !value.trim() || value.includes("/"))) fail("a current provider: modelDisplayNames has an invalid value");
+    if (Object.hasOwn(provider, "proxy") && !validProxyValue(provider.proxy)) fail("a current provider: proxy has an invalid value");
+    if (Object.hasOwn(provider, "noProxy") && !validNoProxyValue(provider.noProxy)) fail("a current provider: noProxy has an invalid value");
   }
   if (Object.hasOwn(config, "defaultProvider") && (typeof config.defaultProvider !== "string" || !Object.hasOwn(config.providers, config.defaultProvider) || config.providers[config.defaultProvider]?.disabled === true)) {
     fail("current config.json defaultProvider does not name a provider");
@@ -898,8 +899,8 @@ function publishedBytesFor(entry, bytes, target, manifest, restoredStoreIds) {
 /**
  * How far the restore of a finished snapshot got: "not-started", "interrupted" or "restored". Read-only,
  * and it throws for an attempt that cannot be read. "interrupted" means that some stores may be back and
- * others not, so the home must not be started before restoreState ran again and returned ok. That check
- * belongs to the update journal and the startup selector; nothing in this module runs at a start.
+ * others not, so the home must not be started before restoreState ran again and returned ok. The npm
+ * launcher refuses such a start; the startup selector covers services that do not pass it.
  */
 export function inspectStateRestore(snapshotDir) {
   const { attemptId } = readSnapshotManifest(snapshotDir);
@@ -911,22 +912,22 @@ export function inspectStateRestore(snapshotDir) {
   return { attemptId, state: record(SNAPSHOT_RECEIPT_FILENAME)?.state === "complete" ? "restored" : "not-started" };
 }
 
-/**
- * Restore a completed snapshot. The fence says "in-progress" from before the first change until every
- * store is back, and running it again after an interruption at any point finishes the same restore.
- */
-export function restoreState(options) {
-  const { home, roots = {}, snapshot: relativeSnapshot, snapshotDir: explicitSnapshotDir, deps = {} } = options ?? {};
-  if (typeof home !== "string" || !isAbsolute(home)) fail("restore home must be absolute");
-  const homePath = canonicalRoot(home);
-  const rootPaths = {
-    "opencodex-home": homePath,
-    "codex-home": roots["codex-home"] ? canonicalRoot(roots["codex-home"]) : undefined,
-    "user-home": roots["user-home"] ? canonicalRoot(roots["user-home"]) : undefined,
-  };
-  const snapshotDir = explicitSnapshotDir ? resolve(explicitSnapshotDir) : snapshotPath(homePath, relativeSnapshot);
-  const manifest = readSnapshotManifest(snapshotDir);
-  if (resolve(manifest.home) !== homePath) fail("snapshot belongs to another OpenCodex home");
+/** Whether this fence belongs to this attempt and to a snapshot that was finished once. */
+function finishedSnapshot(fencePath, attemptId) {
+  try {
+    const fence = JSON.parse(readRegular(fencePath)?.bytes ?? "null");
+    return fence?.attemptId === attemptId && ["complete", "in-progress", "failed"].includes(fence.state);
+  } catch { return false; }
+}
+
+/** The state of an attempt that is still being made, or was given up before its swap. */
+function neverFinished(fencePath) {
+  try { return ["creating", "incomplete"].includes(JSON.parse(readRegular(fencePath)?.bytes ?? "null")?.state); }
+  catch { return false; }
+}
+
+/** Check everything that a restore relies on, and decide per file what it does. Reads only. */
+function planRestore({ homePath, rootPaths, snapshotDir, manifest, deps }) {
   const currentManifest = readCurrentManifest(homePath);
   const compatibilityManifest = currentManifest ?? { stores: Object.fromEntries(Object.entries(PRE_CONTRACT_HOME).map(([id, row]) => [id, { format: row.format, kind: row.kind }])) };
   compatibilityManifest.__reader = manifest.reader;
@@ -987,12 +988,67 @@ export function restoreState(options) {
       fail(`live preservation already exists with different bytes: ${entry.source}`, "EEXIST");
     }
   }
+  return { currentManifest, compatibilityManifest, entries, plans };
+}
+
+/**
+ * Whether the version from before the update can read the state as it is now, so that a restore would change
+ * no file. Read-only, and it throws when that cannot be told.
+ */
+export function previousVersionReadsState(snapshotDir, deps = {}) {
+  const manifest = readSnapshotManifest(snapshotDir);
+  const rootPaths = Object.fromEntries(Object.entries(manifest.roots).map(([root, path]) => [root, canonicalRoot(path)]));
+  const { plans } = planRestore({ homePath: rootPaths["opencodex-home"], rootPaths, snapshotDir, manifest, deps });
+  return plans.every(({ entry, bytes, target, contentNeeds, publishedBytes }) => !contentNeeds
+    // As restoreState decides: nothing to remove, a manifest that the previous version ignores, or the same bytes.
+    || (bytes === null ? !target || entry.storeId === "state-manifest" : target !== null && sha256(target.bytes) === sha256(publishedBytes)));
+}
+
+/**
+ * Restore a completed snapshot. The fence says "in-progress" from before the first check until every
+ * store is back, and "failed" after any failure, also one that changed nothing yet: the caller wanted the
+ * previous state, so nothing may start or repair the package without it. Running it again after a failure or
+ * an interruption at any point finishes the same restore.
+ */
+export function restoreState(options) {
+  const { home, roots = {}, snapshot: relativeSnapshot, snapshotDir: explicitSnapshotDir, deps = {} } = options ?? {};
+  if (typeof home !== "string" || !isAbsolute(home)) fail("restore home must be absolute");
+  const homePath = canonicalRoot(home);
+  const rootPaths = {
+    "opencodex-home": homePath,
+    "codex-home": roots["codex-home"] ? canonicalRoot(roots["codex-home"]) : undefined,
+    "user-home": roots["user-home"] ? canonicalRoot(roots["user-home"]) : undefined,
+  };
+  const snapshotDir = explicitSnapshotDir ? resolve(explicitSnapshotDir) : snapshotPath(homePath, relativeSnapshot);
   const fencePath = join(snapshotDir, SNAPSHOT_FENCE_FILENAME);
   const receiptPath = join(snapshotDir, SNAPSHOT_RECEIPT_FILENAME);
+  const fence = { schema: 1, attemptId: basename(snapshotDir).replace(/^update-/, ""), state: "in-progress", startedAt: new Date().toISOString() };
+  const recordFailure = error => {
+    fence.state = "failed";
+    fence.error = String(error?.message ?? error);
+    try { writeJsonAtomic(fencePath, fence); } catch { /* the fence on disk says in-progress, which blocks a start as well, or the home cannot be written */ }
+  };
+  // Before anything of the snapshot is read. A snapshot that was never finished belongs to no swap.
+  const own = dirname(snapshotDir) === join(homePath, "backups");
+  if (own && finishedSnapshot(fencePath, fence.attemptId)) writeJsonAtomic(fencePath, fence);
+  let manifest;
+  try { manifest = readSnapshotManifest(snapshotDir); }
+  catch (error) {
+    if (own && !neverFinished(fencePath)) recordFailure(error);
+    throw error;
+  }
+  if (resolve(manifest.home) !== homePath) {
+    const error = Object.assign(new Error("snapshot belongs to another OpenCodex home"), { code: "EINVAL" });
+    if (own) recordFailure(error);
+    throw error;
+  }
+  if (!own) writeJsonAtomic(fencePath, fence);
+  let planned;
+  try { planned = planRestore({ homePath, rootPaths, snapshotDir, manifest, deps }); }
+  catch (error) { recordFailure(error); throw error; }
+  const { currentManifest, compatibilityManifest, entries, plans } = planned;
   // Starts after validation, because the Windows identity query can take seconds of its own.
   const aclDeadline = process.platform === "win32" ? Date.now() + 30_000 : undefined;
-  const fence = { schema: 1, attemptId: manifest.attemptId, state: "in-progress", startedAt: new Date().toISOString() };
-  writeJsonAtomic(fencePath, fence);
   const receipt = { schema: 1, attemptId: manifest.attemptId, entries: {} };
   let changed = 0;
   try {
@@ -1027,7 +1083,7 @@ export function restoreState(options) {
       if (target && sha256(publishedBytes) === sha256(target.bytes)) {
         if (process.platform !== "win32" && (target.stat.mode & 0o7777) !== mode) {
           preserveLive(snapshotDir, entry.root, entry.source, target.bytes, target.stat.mode & 0o7777, aclDeadline);
-          writeAtomic(targetPath, target.bytes, entry.source === "config.json" ? 0o600 : mode, entry.source === "config.json", aclDeadline);
+          writeAtomic(root, targetPath, target.bytes, entry.source === "config.json" ? 0o600 : mode, entry.source === "config.json", aclDeadline);
           receipt.entries[`${entry.root}:${entry.source}`] = { state: "published", reason: "mode-repaired", sha256: sha256(publishedBytes) };
           changed += 1;
           writeJsonAtomic(receiptPath, receipt);
@@ -1037,7 +1093,7 @@ export function restoreState(options) {
         continue;
       }
       if (target && sha256(target.bytes) !== sha256(publishedBytes)) preserveLive(snapshotDir, entry.root, entry.source, target.bytes, target.stat.mode & 0o7777, aclDeadline);
-      writeAtomic(targetPath, publishedBytes, entry.source === "config.json" ? 0o600 : mode, entry.source === "config.json", aclDeadline);
+      writeAtomic(root, targetPath, publishedBytes, entry.source === "config.json" ? 0o600 : mode, entry.source === "config.json", aclDeadline);
       receipt.entries[`${entry.root}:${entry.source}`] = { state: "published", sha256: sha256(publishedBytes) };
       changed += 1;
       writeJsonAtomic(receiptPath, receipt);
@@ -1052,10 +1108,8 @@ export function restoreState(options) {
   } catch (error) {
     receipt.state = "failed";
     receipt.error = String(error?.message ?? error);
-    try { writeJsonAtomic(receiptPath, receipt); } catch {}
-    fence.state = "failed";
-    fence.error = receipt.error;
-    try { writeJsonAtomic(fencePath, fence); } catch {}
+    try { writeJsonAtomic(receiptPath, receipt); } catch { /* the fence below decides, the receipt only explains */ }
+    recordFailure(error);
     return { ok: false, attemptId: manifest.attemptId, changed, error: receipt.error, relativePath: `backups/update-${manifest.attemptId}` };
   }
 }

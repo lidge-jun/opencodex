@@ -41,7 +41,7 @@ const trustedStateImports = new Map([
   ["src/update/state-snapshot.mjs", new Set([
     "node:crypto:createHash", "node:crypto:randomUUID", "node:fs:chmodSync", "node:fs:closeSync", "node:fs:existsSync",
     "node:fs:fsyncSync", "node:fs:lstatSync", "node:fs:mkdirSync", "node:fs:openSync", "node:fs:readFileSync",
-    "node:fs:readdirSync", "node:fs:renameSync", "node:fs:rmSync", "node:fs:statSync", "node:fs:writeFileSync",
+    "node:fs:readdirSync", "node:fs:renameSync", "node:fs:rmSync", "node:fs:rmdirSync", "node:fs:statSync", "node:fs:writeFileSync",
     "node:child_process:spawnSync",
   ])],
   ["src/update/state-restore.mjs", new Set([

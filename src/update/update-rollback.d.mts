@@ -20,6 +20,7 @@ export function rollbackUnhealthyUpdate(options: {
   deps?: {
     rename?: (from: string, to: string) => void;
     sleep?: (ms: number) => void;
-    afterPackageRollback?: (paths: { rejected: string; packageDir: string; backup: string }) => { keepRejected?: boolean; result?: unknown };
+    /** Puts the user state back before the live package moves. Anything but `ok: true` leaves both packages in place. */
+    restoreState?: () => { ok: boolean; error?: string };
   };
-}): { ok: boolean; phase: "backup" | "authorize" | "swap" | "state-restore" | "double-fault" | "done"; rollbackPerformed?: boolean; rejected?: string; stateRestore?: unknown; error?: string };
+}): { ok: boolean; phase: "backup" | "authorize" | "swap" | "state-restore" | "double-fault" | "done"; stateRestore?: { ok: boolean; error?: string }; error?: string };

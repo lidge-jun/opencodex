@@ -28,6 +28,7 @@ import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readF
 import { basename, delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { isInMarkedPnpmCustomStore } from "./pnpm-store-layout.mjs";
 import { stateCompatibilityRefusal } from "./state-compatibility.mjs";
+import { previousPackageMayReturn } from "./npm-state-snapshot.mjs";
 
 /**
  * Dependency lookup confined to the candidate's OWN tree. This is the npm contract and it
@@ -901,7 +902,7 @@ export function writeRecoveryMarker({ packageDir, backup, error, rollbackError }
 }
 
 const BACKUP_PREFIX = ".ocx-backup-";
-/** Written into a backup container: the version that replaced the tree it holds. */
+/** Written into a backup container: the version that replaced the tree it holds, and the snapshot of the state that tree used. */
 const SWAP_RECORD = ".ocx-swap.json";
 const SWAP_CLOSED = ".ocx-swap-closed";
 
@@ -965,7 +966,9 @@ export function readSwapState(container) {
   if (/^\0*$/.test(raw)) return settled({ kind: "legacy" });
   try {
     const record = JSON.parse(raw);
-    if (record?.schema === 1 && typeof record.installed === "string") return settled({ kind: "open", installed: record.installed });
+    if (record?.schema === 1 && typeof record.installed === "string" && (record.snapshot === undefined || typeof record.snapshot === "string" && isAbsolute(record.snapshot))) {
+      return settled({ kind: "open", installed: record.installed, ...(record.snapshot ? { snapshot: record.snapshot } : {}) });
+    }
   } catch { /* unknown below */ }
   return { kind: "unknown" };
 }
@@ -1032,7 +1035,8 @@ function pruneSupersededBackups(packageDir, current) {
  * A complete live tree keeps its backups. The files being there does not show that the new
  * version starts, and this probe runs before anything has started; the proxy itself removes the
  * backups once it has served (`backup-confirmation.ts`). A broken tree is restored only while the
- * newest swap is still open, so a manual install or a confirmed version is never rolled back.
+ * newest swap is still open, so a manual install or a confirmed version is never rolled back. The new
+ * version may have run before its tree broke. So the previous one returns only if it can read the user state.
  */
 export function bootRestoreProbe(packageDir, deps = {}) {
   const rename = deps.rename;
@@ -1053,6 +1057,9 @@ export function bootRestoreProbe(packageDir, deps = {}) {
   if (swap.kind === "unknown") return { ...retained, unreadable: join(container, "opencodex") };
   if (cancelled || !mayRestore(container)) return retained;
   const backup = join(container, "opencodex");
+  if (swap.snapshot && !(deps.mayReturn ?? previousPackageMayReturn)(swap.snapshot)) {
+    return { ...retained, unreadable: backup, reason: "your settings may already be in a format that only the new version reads, so the previous version was not put back. Install the new version again" };
+  }
   // Move the broken tree aside instead of deleting it: if another process restored the package
   // meanwhile, the second rename fails and the tree goes back unharmed.
   const aside = join(container, "broken-" + randomBytes(4).toString("hex"));
@@ -1088,6 +1095,7 @@ function* npmUpdateTransaction({
   beforeSwap = () => undefined,
   beforeActivate = () => undefined,
   onAbort = () => undefined,
+  restoreState = () => ({ ok: true }),
   log = () => {},
   deps = {},
 }) {
@@ -1197,7 +1205,7 @@ function* npmUpdateTransaction({
   try {
     backupRoot = createBackupRoot(scopeDir);
     // Before any rename: without the record a later boot could not tell this swap from a manual install.
-    writeRecord(join(backupRoot, SWAP_RECORD), JSON.stringify({ schema: 1, installed: installedPackageVersion(stagedPackage) }));
+    writeRecord(join(backupRoot, SWAP_RECORD), JSON.stringify({ schema: 1, installed: installedPackageVersion(stagedPackage), ...(snapshot?.path ? { snapshot: snapshot.path } : {}) }));
   } catch (error) {
     discardStage();
     if (backupRoot) {
@@ -1235,6 +1243,18 @@ function* npmUpdateTransaction({
   }
   const liveCheck = verifyInstallTree(packageDir, targetVersion || undefined);
   if (!liveCheck.ok) {
+    // The new version was live for a moment and may have been run. So its snapshot stays, and the state goes
+    // back before the previous version does, while no proxy runs. Without that, no package moves.
+    if (snapshot) {
+      let restored;
+      try { restored = mayReplacePackage() === true ? restoreState(snapshot) : { ok: false, error: "a proxy may be running, or another owner has the installation" }; }
+      catch (error) { restored = { ok: false, error: error?.message ?? String(error) }; }
+      if (restored?.ok !== true) {
+        discardStage();
+        return { ok: false, phase: "state-restore", rolledBack: false, backup: backupPackage, error: "live tree failed post-swap verification: " + liveCheck.failures.join("; ")
+          + "; the user state from before the update could not be restored (" + (restored?.error ?? "no result") + "), so nothing was started. The previous version is kept in " + backupPackage };
+      }
+    }
     try {
       // Move the rejected tree into our own stage instead of deleting it in place: a file held
       // open there must not turn a clean rollback into a double fault. The stage's marker keeps
@@ -1243,7 +1263,6 @@ function* npmUpdateTransaction({
       renameWithRetry(rename, backupPackage, packageDir, undefined, sleep);
       discardStage();
       try { ownedArtifactRm(backupRoot, { recursive: true, force: true }); } catch { /* best effort */ }
-      retireAbortedSnapshot();
       return { ok: false, phase: "post-verify", rolledBack: true, error: "live tree failed post-swap verification: " + liveCheck.failures.join("; ") };
     } catch (rollbackError) {
       writeRecoveryMarker({ packageDir, backup: backupPackage, rollbackError, error: "post-swap verification failed: " + liveCheck.failures.join("; ") });

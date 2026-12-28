@@ -163,9 +163,9 @@ stores added later.
 
 The check covers npm installations. pnpm and Bun replace the active package themselves, without a
 stage to inspect, so `ocx update` does not check the contract there. The desktop app and standalone
-builds carry no contract. After a failed npm start, the launcher restores the previous package and runs
-the state-restore hook before it may restart that package. A failed state restore keeps the runtime
-stopped and preserves the rejected tree for diagnosis.
+builds carry no contract. After a failed npm start, the launcher restores the state first, then
+puts the previous package back and restarts it. A failed state restore keeps the new package installed,
+the previous one in its backup and the runtime stopped.
 
 ## Registry check
 

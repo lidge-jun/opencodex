@@ -7,7 +7,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { trustedWindowsSystemDirectory } from "../service/desktop-supervision.mjs";
@@ -250,32 +250,50 @@ function readExisting(path) {
   return { stat, bytes };
 }
 
+/** The number after the highest one in use. Only a caller that holds the update lease may take it. */
+function nextSequence(backupsDir) {
+  let highest = 0;
+  for (const name of readdirSync(backupsDir)) {
+    try { highest = Math.max(highest, sequenceOf(JSON.parse(readFileSync(join(backupsDir, name, SNAPSHOT_COMPLETE_FILENAME), "utf8")))); }
+    catch { /* without a readable marker the attempt has no number, and cleanup does not order it */ }
+  }
+  return highest + 1;
+}
+
+const sequenceOf = marker => Number.isSafeInteger(marker?.sequence) ? marker.sequence : 0;
+
 /**
- * Remove attempts that nothing needs any more. Retired is final, so those go at any time, except the latest
- * one while a new attempt is `creating`. An attempt without a finished snapshot or a recorded swap may
- * belong to a running updater. Only `creating` removes it, because that caller holds the update lease from
- * the snapshot to the end of the swap, so the updater that left it is gone and its new version never ran.
- * Every other attempt may still be needed for a recovery and stays.
+ * Remove attempts that nothing needs any more. Retired is final and the order of the attempts is fixed when
+ * they are created, so every caller keeps the same one, the latest retired attempt, whenever it runs. An
+ * attempt without a finished snapshot or a recorded swap may belong to a running updater. Only the caller
+ * that is creating `currentAttempt` removes it, because that one holds the update lease from the snapshot to the
+ * end of the swap, so the updater that left it is gone and its new version never ran. Every other attempt
+ * may still be needed for a recovery and stays.
  */
-function pruneSnapshots(backupsDir, currentAttempt, creating) {
+function pruneSnapshots(backupsDir, currentAttempt) {
+  const creating = currentAttempt !== undefined;
   let entries;
   try { entries = readdirSync(backupsDir, { withFileTypes: true }); } catch { return; }
   const retired = [];
   const abandoned = [];
   for (const entry of entries) {
-    if (!entry.isDirectory() || !/^update-/.test(entry.name) || entry.name === `update-${currentAttempt}`) continue;
+    if (!entry.isDirectory() || !/^update-/.test(entry.name) || creating && entry.name === `update-${currentAttempt}`) continue;
     const dir = join(backupsDir, entry.name);
     try {
       const fence = JSON.parse(readFileSync(join(dir, SNAPSHOT_FENCE_FILENAME), "utf8"));
       const unfinished = fence?.state === "creating" || fence?.state === "incomplete";
       const marker = unfinished ? undefined : JSON.parse(readFileSync(join(dir, SNAPSHOT_COMPLETE_FILENAME), "utf8"));
       if (fence?.schema !== 1 || !unfinished && (fence.state !== "complete" || marker?.schema !== STATE_SNAPSHOT_SCHEMA)) continue;
-      if (marker?.retired === true) retired.push({ dir, mtime: statSync(dir).mtimeMs });
+      if (marker?.retired === true) retired.push({ dir, sequence: sequenceOf(marker) });
       else if (creating && marker?.swapped !== true) abandoned.push({ dir });
-    } catch { /* unreadable or recovery-needed attempts are retained */ }
+    } catch {
+      // Unreadable or recovery-needed attempts are retained, but an updater killed before its first write
+      // leaves an empty directory. rmdir refuses anything that is not empty.
+      if (creating) try { rmdirSync(dir); } catch { /* it holds something, so it stays */ }
+    }
   }
-  retired.sort((a, b) => b.mtime - a.mtime || b.dir.localeCompare(a.dir));
-  for (const old of [...abandoned, ...retired.slice(creating ? 1 : 0)]) {
+  retired.sort((a, b) => b.sequence - a.sequence || b.dir.localeCompare(a.dir));
+  for (const old of [...abandoned, ...retired.slice(1)]) {
     try { rmSync(old.dir, { recursive: true, force: true }); } catch { /* the next update tries again */ }
   }
 }
@@ -304,7 +322,7 @@ export function createStateSnapshot(options) {
   try {
     applyWindowsPrivateAcl(attemptDir, aclDeadline);
   } catch (error) {
-    try { rmSync(attemptDir, { recursive: true, force: true }); } catch {}
+    try { rmSync(attemptDir, { recursive: true, force: true }); } catch { /* still empty; the next update removes it */ }
     throw error;
   }
 
@@ -322,7 +340,8 @@ export function createStateSnapshot(options) {
   try {
     // Before the first copy, so that an attempt killed halfway is recognized and removed later.
     writeExclusiveDurable(join(attemptDir, SNAPSHOT_FENCE_FILENAME), canonicalJson({ schema: 1, attemptId, state: "creating" }), 0o600);
-    pruneSnapshots(backupsDir, attemptId, true);
+    const sequence = nextSequence(backupsDir);
+    pruneSnapshots(backupsDir, attemptId);
     const reader = readReaderEvidence({ readerContract, readerContractPath, readerVersion });
     for (const candidate of candidates.values()) {
       const sourceRoot = rootPaths[candidate.root];
@@ -367,6 +386,7 @@ export function createStateSnapshot(options) {
       attemptId,
       manifestSha256: sha256(manifestBytes),
       entryCount: entries.length,
+      sequence,
     };
     writeExclusiveDurable(join(attemptDir, SNAPSHOT_COMPLETE_FILENAME), canonicalJson(complete), 0o600);
     // Last: only this fence makes the attempt usable.
@@ -381,8 +401,8 @@ export function createStateSnapshot(options) {
     };
   } catch (error) {
     // An incomplete attempt cannot be restored, so its copies of user state go. Its fence stays for diagnosis.
-    try { rmSync(join(attemptDir, "files"), { recursive: true, force: true }); } catch {}
-    try { writeReplaceDurable(join(attemptDir, SNAPSHOT_FENCE_FILENAME), canonicalJson({ schema: 1, attemptId, state: "incomplete", error: String(error?.message ?? error) })); } catch {}
+    try { rmSync(join(attemptDir, "files"), { recursive: true, force: true }); } catch { /* the next update removes the attempt as a whole */ }
+    try { writeReplaceDurable(join(attemptDir, SNAPSHOT_FENCE_FILENAME), canonicalJson({ schema: 1, attemptId, state: "incomplete", error: String(error?.message ?? error) })); } catch { /* the "creating" fence stays and means the same */ }
     throw error;
   }
 }
@@ -406,7 +426,7 @@ export function markStateSnapshotSwapped(snapshot) {
 export function retireStateSnapshot(snapshot) {
   if (!snapshot?.path) return;
   recordInMarker(snapshot, { retired: true });
-  pruneSnapshots(dirname(snapshot.path), basename(snapshot.path).slice("update-".length), false);
+  pruneSnapshots(dirname(snapshot.path));
 }
 
 export function readSnapshotManifest(snapshotDir) {

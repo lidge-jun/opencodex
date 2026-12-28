@@ -64,6 +64,17 @@ export function npmUpdateFailureGuidance({ phase, rolledBack, code, pkgName, ver
       ],
     };
   }
+  // No install command either: whatever starts next would read files of which only some were put back.
+  if (phase === "state-restore") {
+    return {
+      previousVersionKept: false,
+      lines: [
+        "Your settings from before the update may be back only in part, so nothing was started.",
+        "Next: run 'ocx start'. If the restore is unfinished, it names the folder that holds both copies of your files.",
+        "Keep the previous version, whose folder is named above, until your settings are in order.",
+      ],
+    };
+  }
   const manual = manualUpdateFailureGuidance({
     bin: "npm", args: ["install", "-g", "--allow-scripts=bun", pkgName + "@" + (version || tag || "latest")], platform,
   });

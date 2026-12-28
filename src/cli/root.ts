@@ -20,6 +20,8 @@ import { printUnknownCommand } from "./help-recovery";
 import { noteCredentialArgv, redactSecretArgs } from "./secret-args";
 import { maybeNoticeVersionSkew } from "./version-skew-notice";
 import { settleConfigRootForCli } from "./config-root-startup";
+import { getConfigDir } from "../config/config-dir";
+import { trustedNodeLauncherContext } from "./launcher-context";
 import { isOrchestratedUpdateArgv } from "../update/orchestrated-arguments.mjs";
 
 export interface CliHead {
@@ -161,6 +163,16 @@ export async function runCli(argv: string[]): Promise<CliHead> {
         if (!pinned.ok) {
           console.error(pinned.message);
           process.exit(SYNC_EXPECTATION_USAGE_EXIT);
+        }
+      }
+      // The Node launcher checked the home that it saw. Bun has read a project .env since, which may name another
+      // one. Starts that do not come from that launcher are left to the startup selector (U-07b).
+      if (trustedNodeLauncherContext()) {
+        const { interruptedRestoreRefusal } = await import("../update/npm-state-snapshot.mjs");
+        const refusal = interruptedRestoreRefusal(head.args, getConfigDir());
+        if (refusal) {
+          console.error(refusal);
+          process.exit(1);
         }
       }
       // Before any preflight or command write: wait once for the config-root ACL flight (#7815).
