@@ -29,7 +29,7 @@ These answer in the CLI head and never reach the proxy, so they work with nothin
 | [providers-models](01_surface_providers-models.md) | 62 |
 | [accounts](01_surface_accounts.md) | 50 |
 | [agents-routing](01_surface_agents-routing.md) | 89 |
-| [integrations](01_surface_integrations.md) | 50 |
+| [integrations](01_surface_integrations.md) | 56 |
 | [observe-system](01_surface_observe-system.md) | 103 |
 | [access-remote](01_surface_access-remote.md) | 57 |
 | [lab](01_surface_lab.md) | 21 |
@@ -1875,8 +1875,32 @@ Original invocation order. These headings preserve links to the previous single-
 
 [Read-oriented task](01_surface_integrations.md#ocx-integration-connections)
 
+### `ocx integration client list`
+
+[Read-oriented task](01_surface_integrations.md#ocx-integration-client-list)
+
+### `ocx integration client on`
+
+[State-changing task](01_surface_integrations.md#ocx-integration-client-on)
+
+### `ocx integration client off`
+
+[State-changing task](01_surface_integrations.md#ocx-integration-client-off)
+
+### `ocx integration client doctor`
+
+[State-changing task](01_surface_integrations.md#ocx-integration-client-doctor)
+
+### `ocx integration client recover`
+
+[State-changing task](01_surface_integrations.md#ocx-integration-client-recover)
+
+### `ocx integration client profiles`
+
+[Read-oriented task](01_surface_integrations.md#ocx-integration-client-profiles)
+
 ## Counts
 
-- declared capabilities: 457
-- of those, state-changing: 280
+- declared capabilities: 463
+- of those, state-changing: 284
 - head-resolved invocations: 2

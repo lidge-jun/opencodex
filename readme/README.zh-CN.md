@@ -110,7 +110,7 @@ ocx start                         # 代理 + 仪表板：localhost:10100
 | Grok Build | 在本地监听且启用 Grok 集成时，若 `~/.grok` 存在，`ocx start` 会注册模型；在 Grok Build 中选择 `ocx-*` 模型。远程配置请参见 [Grok Build 指南](https://opencodex.me/zh-cn/guides/grok-build/)。添加提供商后，重启代理（或在启用 Codex 自启动时运行 `ocx ensure`）以刷新列表。 |
 | Google Antigravity（桌面版） | 在控制台打开 **路由 → Antigravity**（也可从 **路由 → 客户端** 进入），或在安装客户端的机器上运行 `ocx connect antigravity`。 |
 | agy (CLI) | 打开 **路由 → Antigravity**，或在安装客户端的机器上运行 `ocx connect agy`。运行 `agy` 前，重新加载提示的 shell 配置文件。 |
-| 有托管集成的工具 | 使用仪表盘 **路由** 页面，或运行 `ocx integration client enable --client <id>`。 |
+| 有托管集成的工具 | 使用仪表盘 **路由** 页面，或运行 `ocx client on <id>`。 |
 | 其他工具 | 将自定义 OpenAI 兼容 base URL 设为 `http://localhost:10100/v1`，或将 Anthropic base URL 设为 `http://localhost:10100`。 |
 
 [客户端支持页面](https://opencodex.me/zh-cn/reference/client-support/)列出了各工具的接入方式及所用协议。

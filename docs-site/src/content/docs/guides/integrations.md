@@ -37,7 +37,7 @@ file, and removes it again. Each client below has its own switch:
 
 See the [GitHub Copilot Desktop App setup guide](/guides/github-copilot-app/) for database requirements and session protection.
 
-From the CLI, `ocx integration client enable|disable --client <id>` changes this machine only, like the dashboard toggle. On a Remote Link Home that uses route intent, the change is recorded as the Home's own decision, so `ocx sync` keeps it, and linked Children keep their defaults. To change what Children inherit, use `ocx route to <client> on|off`. On a Remote Link Child a plain toggle is refused and prints the Home command for that device; use `ocx route to <client> off --local` there to opt that Child out. See [Remote Link](/guides/remote-link/#route-clients-per-device).
+From the CLI, `ocx client on|off <id>` (or `ocx integration client enable|disable --client <id>`) changes this machine only, like the dashboard toggle. On a Remote Link Home that uses route intent, the change is recorded as the Home's own decision, so `ocx sync` keeps it, and linked Children keep their defaults. To change what Children inherit, use `ocx route to <client> on|off`. On a Remote Link Child a plain toggle is refused and prints the Home command for that device; use `ocx route to <client> off --local` there to opt that Child out. See [Remote Link](/guides/remote-link/#route-clients-per-device).
 
 ## Gentle Shell
 
@@ -477,7 +477,7 @@ If opencodex is killed or the machine loses power while it changes a client's co
 stays in the `integrations` folder of the opencodex config directory. The next `ocx start`, change to the same client
 or `ocx uninstall` uses it to finish or undo the change. Edits you made to the file in the meantime are kept.
 
-Until then the dashboard shows the client as recovering. **Retry** finishes or undoes the change right away. If the operation
+Until then the dashboard shows the client as recovering. **Retry**, or `ocx client recover <client>` in a terminal, finishes or undoes the change right away. If the operation
 never took effect, its usual confirmation opens so you can run it again. No confirmation opens when the client uses another
 config file by now, or when the backup an interrupted undo needs has expired. An Aside profile is only settled: Retry keeps your
 sync choice as it is and opens nothing.
@@ -678,14 +678,37 @@ reasoning choices. The switch here is what matters when you launch `opencode` di
 
 ## From the terminal
 
-The same operations are available headlessly:
+`ocx client` covers every client on this page, and also Codex, Claude Code, Claude Desktop, Grok,
+Antigravity and `agy`. It sends the same requests as the dashboard:
+
+```bash
+ocx client list                       # every client with its state
+ocx client on hermes --preview        # what would change, without changing it
+ocx client on hermes                  # connect; adds only OpenCodex's own settings
+ocx client off hermes                 # disconnect; removes only those
+ocx client status hermes --json       # one client in full
+ocx client doctor                     # what needs attention, with the command for it
+ocx client recover hermes             # settle an interrupted change, like Retry
+ocx client history hermes
+ocx client restore --op <opId> [--confirm-drift]
+```
+
+- `--profile` selects an Aside account ID or a Hermes profile name. `ocx client profiles aside` and
+  `ocx client profiles hermes` list them.
+- A conflict is refused. Add `--overwrite-conflict` to `on` only when you want to replace the settings
+  that are there.
+- `ocx client doctor --retry` settles every interrupted change. When a change did not take effect, it
+  prints the command that repeats it and leaves the decision to you.
+- Cursor is listed, but it is connected [inside Cursor](/guides/cursor-private-inference/).
+- Exit codes: 0 done or nothing to fix, 1 something needs attention or failed, 2 wrong usage, 4 not
+  found, 5 refused.
+
+The older `ocx integration client` commands keep working, as in the examples below:
 
 ```bash
 ocx integration client status
 ocx integration client enable --client hermes
 ocx integration client disable --client hermes
-ocx integration client history --client hermes
-ocx integration client restore --op <opId> [--confirm-drift]
 ```
 
 ### Opt-in alias model names

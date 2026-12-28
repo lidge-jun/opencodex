@@ -15,6 +15,7 @@
  */
 import { createHash } from "node:crypto";
 import { dirname } from "node:path";
+import type { ClientPlanOperation } from "./client-contract";
 import { canonicalContribution, fingerprint, type OwnershipRecord } from "./ownership";
 import { ownedRemainder } from "./ownership-policy";
 import { ClientPathError } from "../clients/client-path";
@@ -65,7 +66,7 @@ export type RefusalReason =
   | "snapshot_expired"
   | "write_failed";
 
-export type IntegrationPlanOperation = "apply" | "overwrite" | "disable" | "restore";
+export type IntegrationPlanOperation = ClientPlanOperation;
 export type IntegrationPlanChangeKind = "add" | "replace" | "remove" | "snapshot" | "ownership" | "journal";
 export type IntegrationPlanForeignEdit = "none" | "unowned" | "foreign-edit" | "drift";
 

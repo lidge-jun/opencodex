@@ -2,7 +2,10 @@
  * Wire type for the read-only Cursor status the server projects at
  * GET /api/native-integrations/cursor (src/server/management/cursor-integration-routes.ts).
  */
+import { cursorInstallerRequest, cursorRequest } from "../../../../src/integrations/client-contract";
+import type { UnifiedIntegrationState } from "../../../../src/integrations/unified-state";
 import { readJsonIfOk } from "../../fetch-json";
+import { sendClientRequest } from "./client-request";
 
 export interface CursorSeen {
   at: number;
@@ -19,8 +22,8 @@ export interface CursorModelExpectation {
 }
 
 export interface CursorIntegrationStatus {
-  state?: "off" | "on" | "modified" | "conflict" | "recovering" | "unavailable";
-  unifiedState?: "off" | "on" | "modified" | "conflict" | "recovering" | "unavailable";
+  state?: UnifiedIntegrationState;
+  unifiedState?: UnifiedIntegrationState;
   privateInference: { installed: boolean; path: string | null; version: string | null };
   regularCursor: { installed: boolean; path: string | null };
   gateway: { baseUrl: string; apiKeyMode: "credential" | "placeholder"; placeholder: string };
@@ -33,7 +36,7 @@ export interface CursorIntegrationStatus {
 /** A failed read is null, never "not installed": the overview paints null as unknown. */
 export async function loadCursorIntegrationStatus(apiBase: string, signal?: AbortSignal): Promise<CursorIntegrationStatus | null> {
   try {
-    const response = await fetch(`${apiBase}/api/native-integrations/cursor`, { signal });
+    const response = await sendClientRequest(apiBase, cursorRequest(), signal);
     if (!response.ok) return null;
     const body = await readJsonIfOk<CursorIntegrationStatus>(response);
     if (!body || typeof body !== "object" || !body.gateway || !body.privateInference) return null;
@@ -58,7 +61,7 @@ export interface CursorLocalInstaller {
  */
 export async function loadCursorLocalInstaller(apiBase: string, signal?: AbortSignal): Promise<CursorLocalInstaller | null> {
   try {
-    const response = await fetch(`${apiBase}/api/native-integrations/cursor/local-installer`, { signal });
+    const response = await sendClientRequest(apiBase, cursorInstallerRequest(), signal);
     if (!response.ok) return null;
     const body = await readJsonIfOk<CursorLocalInstaller>(response);
     if (!body || typeof body !== "object" || typeof body.available !== "boolean") return null;
@@ -67,6 +70,3 @@ export async function loadCursorLocalInstaller(apiBase: string, signal?: AbortSi
     return null;
   }
 }
-
-/** 24h is the window inside which a Cursor request counts as "connected". */
-export const CURSOR_SEEN_WINDOW_MS = 24 * 60 * 60 * 1000;

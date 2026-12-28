@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { fileClientState } from "../../../../src/integrations/client-contract";
 import { useT } from "../../i18n/shared";
 import { useDataSurface } from "../../data-surface";
 import { DataSurfaceSkeleton } from "../../components/data-surface";
@@ -22,7 +23,6 @@ import {
   type IntegrationMutationPlan,
 } from "./integration-api";
 import { loadAsideProfiles, syncAsideProfiles, type AsideProfileStatus } from "./aside-profile-api";
-import { unifiedStateOf } from "./integration-api";
 
 const PROFILE_APPLY_COPY: ConsequenceCopy = {
   titleKey: "integrations.dialog.apply.title", changesKey: "integrations.dialog.apply.changes",
@@ -65,7 +65,7 @@ export default function AsideProfilesPage({ apiBase, active = true }: { apiBase:
   const data = resource.state.data;
   const profiles = data?.profiles ?? [];
   // Only a listed profile can be settled here. A change left by a profile Aside removed must not lock the others for good.
-  const recoveryPending = profiles.some(profile => unifiedStateOf(profile) === "recovering");
+  const recoveryPending = profiles.some(profile => fileClientState(profile) === "recovering");
   const loadError = resource.state.showError || Boolean(data?.error);
   const busy = pending !== null || resource.state.refreshing || planned !== null;
   const label = (profile: AsideProfileStatus) => profile.name || t("integrations.aside.profile", { id: profile.profileId });
@@ -246,7 +246,7 @@ export default function AsideProfilesPage({ apiBase, active = true }: { apiBase:
         <div className="aside-profile-list">
           {profiles.map(profile => {
             const name = label(profile);
-            const state = unifiedStateOf(profile);
+            const state = fileClientState(profile);
             const applied = state === "on" || state === "modified";
             const needsUpdate = state === "recovering" || profile.enabled !== applied || (profile.enabled && state === "modified");
             const recovering = state === "recovering";

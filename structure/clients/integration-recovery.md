@@ -90,7 +90,8 @@ beginning of one of the two texts.
 | Entry | Scope |
 | --- | --- |
 | Every coordinated change, with all locks held and before the confirmation is validated again | This client |
-| Retry in the dashboard (`src/integrations/settle.ts`) | This client, or one Aside or Hermes profile |
+| Retry in the dashboard and `ocx client recover` (`src/integrations/settle.ts`) | This client, or one Aside or Hermes profile |
+| `ocx client doctor --retry` | The same request for every client and profile it reads as `recovering` |
 | `ocx start` (`src/cli/start-interrupted-integrations.ts`), also on a machine connected to a hub, there under the start lease and before its runtime | Every store: the root, Aside profiles, named Hermes profiles, and every Cline marker |
 | `ocx uninstall` (`src/cli/uninstall-integrations.ts`), before it reads ownership | Every store. A change that cannot be settled stops the uninstall |
 
@@ -171,12 +172,12 @@ the history. A Cline change that is interrupted under the older version afterwar
 
 ## Retry
 
-A status is `recovering` while a pending file or a Cline marker is left. Retry in the dashboard sends
+A status is `recovering` while a pending file or a Cline marker is left. Retry in the dashboard and `ocx client recover` send
 `POST /api/client-integrations/recover`, or the `recover` path of one Aside profile. Both run `src/integrations/settle.ts`, which
 settles under the same locks as a change, starts no other change and needs no model list. A preview comes only afterwards:
 until then it would describe half-changed files, and Cline's is refused.
 
-- When the interrupted operation was undone, the answer names it in `resume` and the dashboard opens its ordinary confirmation.
+- When the interrupted operation was undone, the answer names it in `resume` and the dashboard opens its ordinary confirmation. The CLI prints the command that repeats it.
   There is none for a file the client no longer uses. An apply is also named when the client reaches the same file through
   another path. The other operations depend on records of the path as it was written.
 - An undo has an ID of its own that never reached history. Its entry therefore keeps the operation it undoes in `restores`, and
@@ -215,4 +216,4 @@ with the untouched and the completed one, with and without edits in between.
 `tests/integrations/gemini-cli-recovery-matrix.test.ts` stops every change to them at every step, edits them in every way, and checks the rules above.
 `tests/integrations/pending-operation.test.ts` covers the format, versions, damage and failures inside the process.
 `tests/integrations/interrupted-integrations.test.ts` covers start, uninstall, profile stores, the Copilot database and Cline.
-`tests/integrations/settle-interrupted.test.ts` and `gui/tests/integrations-recovery-retry.test.tsx` cover Retry.
+`tests/cli/cli-client-command.test.ts` covers recovery from the terminal, and `tests/integrations/settle-interrupted.test.ts` and `gui/tests/integrations-recovery-retry.test.tsx` cover Retry.
