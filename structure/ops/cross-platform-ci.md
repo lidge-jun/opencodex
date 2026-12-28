@@ -67,7 +67,9 @@ another open pull request has the same branch.
 
 `test changed` runs the tests closest to the change (`scripts/ci/affected-tests.ts`). A test is one step
 away when it imports a changed module, or names a changed file or its folder as data. Changed tests and the
-ratchet and layout guards always run. Direct tests are added up to 1,200 recorded seconds and more distant
+ratchet and layout guards always run. Any change under `gui/src/`, including a deletion, also runs
+`tests/cli/cli-headless-parity.test.ts` regardless of the budget because it scans that tree for endpoints.
+Direct tests are added up to 1,200 recorded seconds and more distant
 ones up to 600. The job summary counts what was deferred to the next batch run, and the log lists it. An
 edge that neither an import nor a path in a test shows, such as a script that reads a changed file as data,
 is not followed.

@@ -74,11 +74,26 @@ function exactKeys(value: unknown, keys: readonly string[]): value is Record<str
   return actual.length === keys.length && actual.every(key => keys.includes(key));
 }
 
-/** Strict: an unknown field, a non-integer time or a malformed digest rejects the report. */
+// Kept on the native Request only after session consumption. A key-only request retains
+// the original exact-key schema. No peer-supplied data header can set this marker.
+const extensible = new WeakSet<Request>();
+export function allowExtendedParity(req: Request): void { extensible.add(req); }
+
+export function parseIncomingChildParity(req: Request, input: unknown): LinkChildParityReport | null {
+  if (!extensible.has(req) || !input || typeof input !== "object" || Array.isArray(input)) return parseLinkChildParityReport(input);
+  const fields = new Set([...BASE_FIELDS, ...ROUTE_FIELDS, ROUTING_FIELD]);
+  return parseLinkChildParityReport(Object.fromEntries(Object.entries(input).filter(([field]) => fields.has(field))));
+}
+
+const BASE_FIELDS = ["linkId", "lastApplyAt", "runtimeStartedAt", "appliedCodexSettingsDigest", "sequence"];
+const ROUTE_FIELDS = ["appliedRouteIntentDigest", "routeClientOutcomes"];
+const ROUTING_FIELD = "appliedCodexRoutingDigest";
+
+/** Strict v2 validation, also used after projecting a negotiated report onto its known fields. */
 export function parseLinkChildParityReport(value: unknown): LinkChildParityReport | null {
-  const base = ["linkId", "lastApplyAt", "runtimeStartedAt", "appliedCodexSettingsDigest", "sequence"];
-  const extended = [...base, "appliedRouteIntentDigest", "routeClientOutcomes"];
-  const routing = "appliedCodexRoutingDigest";
+  const base = BASE_FIELDS;
+  const extended = [...base, ...ROUTE_FIELDS];
+  const routing = ROUTING_FIELD;
   if (!exactKeys(value, base) && !exactKeys(value, extended)
     && !exactKeys(value, [...base, routing]) && !exactKeys(value, [...extended, routing])) return null;
   const { linkId, lastApplyAt, runtimeStartedAt, appliedCodexSettingsDigest: digest, sequence } = value;
