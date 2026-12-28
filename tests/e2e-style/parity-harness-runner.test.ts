@@ -32,12 +32,17 @@ const POSIX = process.platform !== "win32";
 const NAMESPACE = namespaceGate();
 if (LINUX && NAMESPACE !== null) console.warn("Network namespace tests are skipped: " + NAMESPACE);
 
+/**
+ * Starts a user namespace as the same user with every privilege inside. As root, a program would take /root for
+ * the user's home. The harness refuses to start where it cannot read that folder, as on the hosted runners.
+ */
+const AS_USER = ["unshare", "--user", "--map-current-user", "--keep-caps"];
 /** Lets an ordinary user choose the next PID. Containers often forbid the mount of /proc that it needs. */
-const PID_NAMESPACE = ["unshare", "--user", "--map-root-user", "--pid", "--fork", "--mount-proc", "--"];
+const PID_NAMESPACE = [...AS_USER, "--pid", "--fork", "--mount-proc", "--"];
 /** Lets an ordinary user choose the ports that the kernel hands out. It offers only every other one of these, 10100 included. */
-const PORT_RANGE = ["unshare", "--user", "--map-root-user", "--net", "--", "sh", "-c", 'ip link set lo up && echo "10097 10104" > /proc/sys/net/ipv4/ip_local_port_range && exec "$@"', "sh"];
+const PORT_RANGE = [...AS_USER, "--net", "--", "sh", "-c", 'ip link set lo up && echo "10097 10104" > /proc/sys/net/ipv4/ip_local_port_range && exec "$@"', "sh"];
 /** Has no network and does not say so, like a computer that is only offline. */
-const OFFLINE = ["unshare", "--user", "--map-root-user", "--net", "--", "sh", "-c", 'unset OCX_E2E_NETWORK_NAMESPACE; ip link set lo up && exec "$@"', "sh"];
+const OFFLINE = [...AS_USER, "--net", "--", "sh", "-c", 'unset OCX_E2E_NETWORK_NAMESPACE; ip link set lo up && exec "$@"', "sh"];
 const works = (command: string[]) => LINUX && Bun.which("unshare") !== null && Bun.spawnSync(command, { stdin: "ignore" }).exitCode === 0;
 const PID_CHOICE = requiredProbe(works([...PID_NAMESPACE, "sh", "-c", "echo 100 > /proc/sys/kernel/ns_last_pid"]), "a PID namespace");
 const PORT_CHOICE = requiredProbe(works([...PORT_RANGE, "true"]), "a namespace with its own port range");
@@ -857,7 +862,7 @@ describe.skipIf(!LINUX)("public network", () => {
     ].join("\n"));
     // The address belongs to loopback here, so nothing leaves the computer.
     const setup = 'ip link set lo up && ip addr add 1.1.1.1/32 dev lo && export OCX_E2E_NETWORK_NAMESPACE=1 && exec "$@"';
-    const result = Bun.spawnSync(["unshare", "--user", "--map-root-user", "--net", "--", "sh", "-c", setup, "sh", process.execPath, program]);
+    const result = Bun.spawnSync([...AS_USER, "--net", "--", "sh", "-c", setup, "sh", process.execPath, program]);
     expect(result.stdout.toString()).toContain("could reach the public network (1.1.1.1 port 443: ECONNREFUSED");
   }, 30_000);
 
@@ -871,12 +876,13 @@ describe.skipIf(!LINUX)("public network", () => {
       "const launch = await launchIsolated({ argv: ['true'], homes, listenPort: null, allowOpenEgress: false })",
       "  .then(async (started) => { await started.stop(); return 'started'; }, (error) => error.message);",
       "rmSync(homes.root, { recursive: true, force: true });",
-      "console.log(JSON.stringify({ report: await checkEgress(), launch }));",
+      "console.log(JSON.stringify({ report: await checkEgress(), launch, uid: process.getuid() }));",
       "process.exit(0);",
     ].join("\n"));
     const result = Bun.spawnSync([...OFFLINE, process.execPath, program]);
     expect(result.stderr.toString()).toBe("");
-    const { report, launch: outcome } = JSON.parse(result.stdout.toString());
+    const { report, launch: outcome, uid } = JSON.parse(result.stdout.toString());
+    expect(uid).toBe(process.getuid!());
     expect(report).toMatchObject({ mode: "host", blocked: false, probes: [] });
     expect(outcome).toContain("could reach the public network");
   }, 30_000);

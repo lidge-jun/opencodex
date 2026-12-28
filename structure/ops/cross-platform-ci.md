@@ -237,7 +237,8 @@ ones have to be found. A suite that starts a child `bun test` writes the child's
 counted too, as `parity-harness-home-swap.test.ts` does. A case in such a suite may not be skipped on hosted Ubuntu for any reason.
 `rust-crates.yml` starts the job for a change of `src/`, the harness, the suites, their helpers and fixtures or `scripts/`
 (`selectsNetnsParity`), and `rust crates` requires it. `ci.yml` has the same job for manual runs, where `ci` and the release evidence
-require it. `tests/ci-workflows/netns-parity-e2e.test.ts` covers the script, the failure and the clean skip.
+require it. The evidence policy pins the script and the helper. It does not pin the suites, because each change of one would then need a
+policy entry. Review and the test case roster cover those. `tests/ci-workflows/netns-parity-e2e.test.ts` covers the script, the failure and the clean skip.
 
 The twelve Responses cases in `native/ocx-e2e/cases/responses/` supply the requests, scripts and
 per-engine expectations. The verifier runs the built-in `native/ocx-e2e/sim/` listener in its own
