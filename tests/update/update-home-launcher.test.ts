@@ -30,8 +30,8 @@ test("private Node interception precedes handoff/boot restore and uses only the 
     updateHomeProbeEnvironment, process: { env: { CODEX_HOME: "/codex", CODEX_SQLITE_HOME: "/sqlite", OCX_SERVICE: "1" } },
     configDir: () => "/proxy", dirname: () => "/fixture/bin", join: (...parts: string[]) => parts.join("/"), spawnSync() {},
     probeUpdateServiceHome: (_run: unknown, binary: string, prefix: string[], options: { env: object }) => {
-      calls++; expect(binary).toBe("/fixture/bun"); expect(prefix[0]).toBe("--no-env-file");
-      expect(prefix[1]).toEndWith("src/update/service-home-probe-entry.ts");
+      calls++; expect(binary).toBe("/fixture/bun"); expect(prefix).toHaveLength(1);
+      expect(prefix[0]).toEndWith("src/update/service-home-probe-entry.ts");
       expect(options.env).toEqual({ CODEX_HOME: "/codex", OPENCODEX_HOME: "/proxy", CODEX_SQLITE_HOME: "/sqlite" });
       return { kind: "same" };
     },
@@ -42,7 +42,7 @@ test("private Node interception precedes handoff/boot restore and uses only the 
   expect(run({ ...deps, resolveBun: () => null })).toEqual({ kind: "unknown" }); expect(calls).toBe(0);
   const entry = readFileSync(repoPath("src/update/service-home-probe-entry.ts"), "utf8");
   expect(entry).not.toContain('from "../cli'); expect(entry).not.toContain("launcherProtocolVersion");
-  expect(entry).toContain("...inspectUpdateServiceHome()");
+  expect(entry).toContain("inspectUpdateServiceHome({ cwd: () => caller, driveCwd })");
 });
 
 test("post-update probe resolves Bun and its compatibility floor from the actual new package", () => {
