@@ -44,6 +44,7 @@ export interface SpillQueueStore {
   pruneResponses(): void;
   accountedResponseSpillBytes(): number;
   spillByteCap(): number;
+  residentByteCap(): number;
   /** No argument: plain cap pruning. A number (0 included): admission reclaim of that headroom. */
   enforceSpilledResponseBudget(requiredHeadroomBytes?: number): number;
   terminalizationMaxPasses(): number;
@@ -190,6 +191,31 @@ export function cancelPendingResponseSpill(id: string): ResponseSpillRef | undef
   return superseded;
 }
 
+/**
+ * End every queued or running job, because the files on disk may not be changed any more. The
+ * continuations stay in memory. A superseded generation stays on disk: a newer snapshot may name it.
+ */
+export function cancelAllPendingResponseSpills(): void {
+  const ended = [...pendingResponseSpillById].map(([id, job]) => ({ id, candidate: job.candidate }));
+  if (ended.length === 0) return;
+  for (const { id } of ended) cancelPendingResponseSpill(id);
+  // The entries count against the memory limits again. The caller may be in the middle of an eviction,
+  // so the limits are applied after it.
+  queueMicrotask(() => {
+    for (const { id, candidate } of ended) if (candidate) dropOversizedResident(id, candidate);
+    requireStore().recomputeOldestResident();
+    requireStore().pruneResponses();
+    enforceAppOwnedMemoryBudget();
+  });
+}
+
+/** What is larger than the whole memory limit goes alone. Pruning by age would remove everything else first. */
+function dropOversizedResident(id: string, candidate: ResidentResponseState): void {
+  if (candidate.sizeBytes <= requireStore().residentByteCap() || requireStore().currentEntry(id) !== candidate) return;
+  admissionCounters.oversizedDrops += 1;
+  requireStore().deleteEntry(id, { deleteSpill: false });
+}
+
 function isAclTimeout(error: unknown): boolean {
   return !!error && typeof error === "object" && "code" in error
     && String((error as { code?: unknown }).code) === "ETIMEDOUT";
@@ -304,6 +330,8 @@ export function queuePendingResponseSpill(
   if (requireStore().accountedResponseSpillBytes() + footprint + inheritedBytes > requireStore().spillByteCap()) {
     // An envelope over the replay ceiling ends in EFBIG anyway; never evict a continuation for it.
     if (footprint / 2 <= responseSpillPayloadCap()) requireStore().enforceSpilledResponseBudget(footprint + inheritedBytes);
+    // Deleting a spill file checks the snapshot first, which may just have ended writing to disk.
+    if (isResponseStateMemoryOnly()) return dropOversizedResident(id, candidate);
     if (requireStore().accountedResponseSpillBytes() + footprint + inheritedBytes > requireStore().spillByteCap()) {
       noteSpillCapacityRefusal();
       requireStore().replaceWithSpillFailure(id, candidate);
@@ -445,6 +473,7 @@ function installShutdownFallbackSpill(
     if (requireStore().accountedResponseSpillBytes() + supersededBytes > requireStore().spillByteCap()) {
       // The footprint is already reserved above, so only the superseded generation is extra room.
       if (footprint / 2 <= responseSpillPayloadCap()) requireStore().enforceSpilledResponseBudget(supersededBytes);
+      if (isResponseStateMemoryOnly()) return;
       if (requireStore().accountedResponseSpillBytes() + supersededBytes > requireStore().spillByteCap()) {
         if (requireStore().currentEntry(job.id) === candidate) {
           noteSpillCapacityRefusal();
@@ -474,7 +503,7 @@ function installShutdownFallbackSpill(
     }
   } catch (error) {
     if (ref) deleteResponseSpill(ref);
-    if (requireStore().currentEntry(job.id) === candidate) {
+    if (requireStore().currentEntry(job.id) === candidate && !isResponseStateMemoryOnly()) {
       noteSpillWriteFailure(error);
       requireStore().replaceWithSpillFailure(job.id, candidate);
       requireStore().deferSupersededSpill(job.supersededSpill);
@@ -587,7 +616,7 @@ function fallbackPendingResponseSpills(reserveMs: number): Error[] {
   for (;;) {
     const pending = pendingShutdownFallbackCandidates();
     if (pending.length === 0) return failures;
-    if (responseSpillNow() >= deadline) {
+    if (responseSpillNow() >= deadline && !isResponseStateMemoryOnly()) {
       terminalizeExhaustedShutdownFallback(pending, failures);
       return failures;
     }
@@ -595,6 +624,8 @@ function fallbackPendingResponseSpills(reserveMs: number): Error[] {
     supersedeShutdownFallbackBatch(pending, failures);
     let reserveExhausted = false;
     for (let index = 0; index < pending.length; index += 1) {
+      // A refusal, before the drain or by a check inside it, leaves the continuations in memory.
+      if (isResponseStateMemoryOnly()) return failures;
       const { job, candidate } = pending[index]!;
       if (requireStore().currentEntry(job.id) !== candidate) continue;
       const remaining = deadline - responseSpillNow();

@@ -17,6 +17,8 @@ When `"memory-only"` is active:
 
 `tests/responses/responses-state-memory-only.test.ts` covers config validation, startup binding, seeded-disk non-mutation, fresh-home zero-write verification, isolation/eviction/expiry/restart misses, and end-to-end authenticated HTTP and WebSocket replay.
 
+A snapshot or delta journal in a [newer format](../state-formats.md#stores-in-a-newer-format) puts the store into this mode until the proxy restarts, whether it is found at the first load, before a save or before an orphan sweep.
+
 ## Incremental delta journal and bounded compaction
 
 In default `"disk"` mode, `src/responses/state/persist-writer.ts` and `src/responses/state/delta-journal.ts` avoid rewriting a large `responses-state.json` (up to 24 MiB) on every active debounce tick (#10282):
