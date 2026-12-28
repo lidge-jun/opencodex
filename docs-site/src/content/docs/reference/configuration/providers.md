@@ -1444,7 +1444,7 @@ An optional `egress` object gives one pool account its own route, with the same 
 | `tickSeconds?` | `number` | `21600` | Sweep interval (6 hours, minimum 60 seconds). |
 | `jitterSeconds?` | `number` | `300` | Random delay before a sweep. |
 | `concurrency?` | `number` | `3` | Maximum simultaneous refreshes. |
-| `leadSeconds?` | `number` | `900` | Extra refresh lead time beyond one tick. |
+| `leadSeconds?` | `number` | `900` | Extra refresh lead time beyond one tick. Codex pool accounts instead use a fixed 30 minutes: a sweep refreshes the tokens that expire within that time. |
 | `failureBackoffBaseSeconds?` | `number` | `300` | Initial transient-failure backoff. |
 | `failureBackoffMaxSeconds?` | `number` | `3600` | Backoff ceiling and permanent-failure delay. |
 | `codexWarmupEnabled?` | `boolean` | `false` | Opt into synthetic Codex pool-account validation. |

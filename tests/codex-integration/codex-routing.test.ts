@@ -144,7 +144,7 @@ function saveTestCredential(id: string): void {
   saveCodexAccountCredential(id, {
     accessToken: `access-${id}`,
     refreshToken: `refresh-${id}`,
-    expiresAt: Date.now() + 5 * 60_000,
+    expiresAt: Date.now() + 60 * 60_000,
     chatgptAccountId: `acct-${id}`,
   });
 }
@@ -1747,7 +1747,7 @@ describe("codex routing", () => {
     saveCodexAccountCredential("a", {
       accessToken: "replacement-a",
       refreshToken: "replacement-refresh-a",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-a",
     });
     config.activeCodexAccountId = "b";

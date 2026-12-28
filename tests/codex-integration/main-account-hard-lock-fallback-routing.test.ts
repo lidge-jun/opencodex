@@ -72,7 +72,7 @@ function withPoolAccount(target: OcxConfig): OcxConfig {
   saveCodexAccountCredential("pool-a", {
     accessToken: "access-pool-a",
     refreshToken: "refresh-pool-a",
-    expiresAt: Date.now() + 5 * 60_000,
+    expiresAt: Date.now() + 60 * 60_000,
     chatgptAccountId: "acct-pool-a",
   });
   return { ...target, codexAccounts: [{ id: "pool-a", email: "pool@example.test", isMain: false, plan: "pro" }] } as OcxConfig;

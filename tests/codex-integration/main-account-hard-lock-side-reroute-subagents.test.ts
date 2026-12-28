@@ -219,7 +219,7 @@ describe("hard lock: subagent roster guidance", () => {
 
   test("a native row stays only while a Pool account can serve that model's quota scope", () => {
     saveCodexAccountCredential("pool-a", { accessToken: "access-pool-a", refreshToken: "refresh-pool-a",
-      expiresAt: Date.now() + 5 * 60_000, chatgptAccountId: "acct-pool-a" });
+      expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "acct-pool-a" });
     const withPool = config({ ...roster, codexAccounts: [{ id: "pool-a", email: "pool@example.test", isMain: false, plan: "pro" }] } as Partial<OcxConfig>);
     try {
       expect(hardLockRosterGuidance(withPool, routed).subagentModels).toEqual(["gpt-5.3", "gateway/routed-a"]);
@@ -233,7 +233,7 @@ describe("hard lock: subagent roster guidance", () => {
 
   test("a native row pinned to a non-main account stays, in Direct mode and under excluded Pool plans", () => {
     saveCodexAccountCredential("pool-b", { accessToken: "access-pool-b", refreshToken: "refresh-pool-b",
-      expiresAt: Date.now() + 5 * 60_000, chatgptAccountId: "acct-pool-b" });
+      expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "acct-pool-b" });
     const base = config({
       subagentModels: ["gpt-5.3", "work/gpt-5.3", "gateway/routed-a"],
       codexAccountNamespaces: { work: "pool-b" },
