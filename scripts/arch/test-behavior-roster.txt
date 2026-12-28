@@ -6748,6 +6748,8 @@
 1	endpoint wiring: configured bodyStallSec bounds a stalled native passthrough stream
 1	enforced spend counts a local refusal after beforeSend as one started send
 1	enforces the existing model contract and bounded input and nesting
+2	engine settings wait for parent ACL admission before saving or adopting (timeout=%s)
+1	engine validation and blocker responses do not wait for parent ACL admission
 1	enriched key rows retain per-key values without activating or exposing credentials
 1	enrolled peers together never occupy the owner's reserved connections
 1	enrollment appearing during stdin refuses before operation

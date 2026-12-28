@@ -40,12 +40,20 @@ export function engineDiagnostics(lease: ReturnType<typeof homeLeaseSnapshot>) {
   return { engineSelection: selection };
 }
 
-export function putEngineSetting(config: OcxConfig, body: Record<string, unknown>): Response {
+export function checkEngineSetting(body: Record<string, unknown>) {
   if (typeof body.engine !== "string") return jsonResponse({ error: "engine must be a string" }, 400);
   const selection = resolveEngineSelection(body.engine, !!homeLeaseSnapshot().engineSwitchBlocked);
   const refusal = engineRefusal(selection);
   if (refusal) return jsonResponse(refusal, 409);
   if (Object.keys(body).length !== 1) return jsonResponse({ error: "Set engine separately from other settings." }, 400);
+
+  return selection;
+}
+
+export function putEngineSetting(config: OcxConfig, body: Record<string, unknown>): Response {
+  // Recheck the live lease after waiting for the config directory.
+  const selection = checkEngineSetting(body);
+  if (selection instanceof Response) return selection;
 
   const outcome = mutatePersistedConfig(current => {
     const changed = current.engine !== selection.requested;
