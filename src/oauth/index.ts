@@ -76,7 +76,7 @@ import { isOAuthCredentialSiblingOf, oauthCredentialSlot } from "./credential-si
 import { observeOAuthRefresh } from "./refresh-outcomes";
 import { apiKeyPoolEntryId, sanitizeApiKeyValue } from "../providers/api-keys";
 import { preservableApiKeyPool } from "./api-key-pool-preserve";
-import { effectiveGoogleMode, getProviderRegistryEntry, mergeRegistryStaticHeaders, providerMatchesRegistryTransport, withoutRegistryStaticHeaderCopies } from "../providers/registry";
+import { assertProviderAvailable, unavailableProviders, effectiveGoogleMode, getProviderRegistryEntry, mergeRegistryStaticHeaders, providerMatchesRegistryTransport, withoutRegistryStaticHeaderCopies } from "../providers/registry";
 import { resolveProviderHeaders } from "../providers/provider-header-resolve";
 import { providerModelsUrl, resolveProviderModelDiscoveryUrl } from "../providers/model-discovery";
 import { resolveProviderTransport } from "../providers/xai-transport";
@@ -642,6 +642,7 @@ export function buildModelsRequest(
   providerName = "",
   observedAuth?: ModelsRequestObservedAuth,
 ): { method?: "POST"; url: string; headers: Record<string, string> } {
+  assertProviderAvailable(providerName, prov);
   if (providerName === "workbuddy-ai" || prov.adapter === "workbuddy-ai") {
     const allowed = mayResolveModelsOAuth(providerName, prov);
     return { url: WORKBUDDY_CONFIG_URL, headers: workBuddyHeaders(allowed && observedAuth?.workbuddy ? apiKey : undefined, observedAuth?.workbuddy) };
@@ -854,7 +855,7 @@ function applyOAuthPresetCatalog(
 
 /** Promote only the versioned canonical static seed; unmarked `liveModels: false` remains user intent. */
 function migrateLegacyAntigravityStaticCatalog(config: OcxConfig): boolean {
-  if (config.googleAntigravityStaticCatalogVersion !== 1 || !oneTimeConfigMigrationsAllowed()) return false;
+  if (unavailableProviders.has(GOOGLE_ANTIGRAVITY_PROVIDER) || config.googleAntigravityStaticCatalogVersion !== 1 || !oneTimeConfigMigrationsAllowed()) return false;
   const provider = config.providers[GOOGLE_ANTIGRAVITY_PROVIDER];
   if (provider && isLegacyAntigravityStaticCatalog(provider)) provider.liveModels = true;
   config.googleAntigravityStaticCatalogVersion = GOOGLE_ANTIGRAVITY_LIVE_DISCOVERY_VERSION;
@@ -881,6 +882,7 @@ function projectOAuthProviderReconciliation(config: OcxConfig): OAuthReconcilePr
   const touchedAntigravityVersion = projected.googleAntigravityStaticCatalogVersion !== beforeAntigravityVersion;
 
   for (const [name, prov] of Object.entries(projected.providers)) {
+    if (unavailableProviders.has(name)) continue;
     if (name === "anthropic2" && !anthropicInstanceRowShapeMatches(name, prov)) continue;
     const beforeProvider = JSON.stringify(prov);
     const def = OAUTH_PROVIDERS[name];
@@ -1071,9 +1073,11 @@ export async function runLogin(
   opts?: LoginOpts,
   deps: RunLoginDeps = {},
 ): Promise<OAuthCredentials> {
+  assertProviderAvailable(provider);
   const def = OAUTH_PROVIDERS[provider];
   if (!def) throw new UnsupportedOAuthProviderError(provider);
   const row = opts?.publishRow ?? provider;
+  assertProviderAvailable(row);
   if (row !== provider && !isOAuthCredentialSiblingOf(row, provider)) throw new UnsupportedOAuthProviderError(row);
   const loadLatestConfig = deps.loadConfig ?? loadConfig;
   const saveLatestConfig = deps.saveConfig ?? saveConfig;
@@ -1329,6 +1333,7 @@ export async function startLoginFlow(
   opts?: LoginOpts,
   lifecycle?: LoginFlowLifecycle,
 ): Promise<{ url: string; instructions?: string; deviceCode?: string; expiresAt?: number }> {
+  assertProviderAvailable(provider);
   const def = OAUTH_PROVIDERS[provider];
   if (!def) throw new UnsupportedOAuthProviderError(provider);
   // Never silently downgrade to the localhost redirect: the caller asked for code mode

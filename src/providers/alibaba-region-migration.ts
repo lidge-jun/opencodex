@@ -1,7 +1,7 @@
 import { ALIBABA_INTL_BASE_URL_CHOICES } from "./base-url-choices";
 import { providerConfigSeed } from "./derive";
 import { rewriteProviderReferences } from "./provider-id-rewrite";
-import { PROVIDER_REGISTRY } from "./registry";
+import { PROVIDER_REGISTRY, unavailableProviders } from "./registry";
 import { codexAccountNamespaceProviderCollisionError } from "../codex/account-namespace-match";
 import type { OcxConfig, OcxProviderConfig } from "../types";
 
@@ -103,6 +103,8 @@ export function projectAlibabaRegionMigration(config: OcxConfig): AlibabaRegionM
   if (!beijing || !savedBaseUrl || !isInternationalEndpoint(savedBaseUrl)) {
     return { config, changed: false, warnings: [] };
   }
+  const unsupported = unavailableProviders.get(BEIJING_ID) ?? unavailableProviders.get(INTL_ID);
+  if (unsupported) return { config, changed: false, warnings: [unsupported.message] };
   if (codexAccountNamespaceProviderCollisionError(config.codexAccountNamespaces, INTL_ID)) {
     return {
       config,

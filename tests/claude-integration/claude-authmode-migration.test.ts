@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { runClaudeAuthModeMigration } from "../../src/claude/auth-mode-migration";
+import { expect, spyOn, test } from "bun:test";
+import { runClaudeAuthModeMigration, runClaudeAuthModeStartupMigration } from "../../src/claude/auth-mode-migration";
 import type { OcxConfig } from "../../src/types";
 
 /**
@@ -60,4 +60,17 @@ test("an empty-string sentinel is treated as unmigrated, not as done", () => {
   const c = config({ enabled: true, authModeMigratedAt: "" });
   expect(runClaudeAuthModeMigration(c)).toBe(true);
   expect(c.claudeCode!.authMode).toBe("subscription");
+});
+
+test("a startup save that fails only because the filesystem cannot lock keeps the migrated mode in memory", () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const c = { claudeCode: {} } as unknown as OcxConfig;
+    const unlockable = new Error("Could not acquire config mutation transaction", { cause: Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR_LOCK" }) });
+    runClaudeAuthModeStartupMigration(c, () => { throw unlockable; });
+    expect(c.claudeCode?.authMode).toBe("subscription");
+    expect(warn).toHaveBeenCalledTimes(1);
+    const other = new Error("disk full");
+    expect(() => runClaudeAuthModeStartupMigration({ claudeCode: {} } as unknown as OcxConfig, () => { throw other; })).toThrow(other);
+  } finally { warn.mockRestore(); }
 });

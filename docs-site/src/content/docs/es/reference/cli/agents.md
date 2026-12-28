@@ -9,9 +9,11 @@ Estos comandos controlan la política del agente y el enrutamiento, inspeccionan
 
 ## Política del agente
 
-### `ocx agent <status|injection|effort|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...`
+### `ocx agent <status|injection|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...`
 
-Administre la lista de agentes múltiples sin cabeza, los límites de esfuerzo, la inyección rápida, la reserva y la configuración del sidecar. Utilice `status` para la política actual. Vea [Superficies de los subagentes](/es/guides/sub-agent-surface/) para ver cómo encajan entre sí los modos de superficie, la delegación, el esfuerzo y el comportamiento alternativo.
+Administre la lista de agentes múltiples sin cabeza, la inyección rápida, la reserva y la configuración del sidecar. Utilice `status` para la política actual. Vea [Superficies de los subagentes](/es/guides/sub-agent-surface/) para ver cómo encajan entre sí los modos de superficie, la delegación, el esfuerzo y el comportamiento alternativo.
+
+Utilice `ocx effort` para consultar o cambiar los límites de esfuerzo.
 
 ```bash
 ocx agent subagents set ark/model-a,openai/gpt-5.5
@@ -89,7 +91,7 @@ Los archivos de compactación contienen `model`, `reasoningEffort` opcional, `tr
 
 Las lecturas devuelven únicamente `{memoryModels: blockOrNull}` o `{compactionRouting: blockOrNull}`. Las escrituras añaden `catalogRefreshPending`: si es `false`, el comando termina con código 0, sin garantizar que todos los clientes hayan aplicado el cambio; si es `true`, guarda el cambio y termina con código 1. Si falta la evidencia de ese estado o está mal formada, devuelve null, `verification:"unverified"` y código 1. Vuelve a leer el estado antes de intentar recuperarlo.
 
-### `ocx effort [status|set|clear]`
+### `ocx effort [status|<level>|set|clear|model <provider/model|model>]`
 
 Inspeccione o cambie los límites del esfuerzo de razonamiento del agente principal y del subagente a través del proxy en vivo o la configuración local cuando no haya proxy disponible. Los valores máximos son `low`, `medium`, `high`, `xhigh`, `max` y `ultra`; `-` borra la tapa seleccionada. `none` y `minimal` no son niveles de límite y se rechazan antes de probar el proxy o enviar una actualización, incluso cuando otra opción en el mismo comando es válida. Siguen siendo válidos para `--injection`, que establece el esfuerzo de inyección por separado en lugar de una tapa.
 
@@ -370,7 +372,7 @@ ocx logs filter --surface claude --status errors --time-window 1h --scan-limit 2
 
 `ocx observe logs filter` es el alias equivalente. Lee una ventana reciente, filtra localmente y conserva las coincidencias más recientes en su orden original. `--scan-limit` limita las filas leídas (1-2000, por defecto 2000); `--limit` limita las filas devueltas (1-2000, por defecto 200). JSON informa `{schemaVersion:1,logs,cursor,filters,window:{scanLimit,loaded,matched,returned,limit}}`. Los recuentos describen únicamente la ventana examinada, no todo el historial. JSONL solo emite filas; una búsqueda sin coincidencias también termina correctamente. Los metadatos del cursor no son un token para reanudar la búsqueda.
 
-Los selectores incluyen `--surface all|codex|claude|grok`, `--status all|success|errors`, `--time-window all|15m|1h|24h`, `--model`, `--provider`, `--conversation` (alias `--conversationId`), `--intercepted-only`, `--min-tok-per-sec`, `--max-tok-per-sec` y `--protocol-mode all|native|translated|legacy-bridge|blocked|none`. La igualdad de modelo/proveedor se recorta y no distingue entre mayúsculas y minúsculas, incluidos los modelos resueltos/servidos y los intentos. Claude incluye Desktop; Codex significa superficie ausente. El éxito es HTTP 200-299, errores 400-599. Los límites inferiores de tiempo son inclusivos. La velocidad utiliza tok/s de valor-bueno observado, con valores mínimos y máximos inclusivos; los valores no disponibles fallan los filtros de velocidad activos. El protocolo ninguno incluye trazas ausentes o no válidas. La coincidencia de conversaciones utiliza los mismos ID de hash que los registros ordinarios. La interceptación selecciona marcadores de reescritura con valor de cadena.
+Los selectores incluyen `--surface all|codex|claude|grok`, `--status all|success|errors`, `--time-window all|15m|1h|24h`, `--model`, `--provider`, `--conversation`, `--intercepted-only`, `--min-tok-per-sec`, `--max-tok-per-sec` y `--protocol-mode all|native|translated|legacy-bridge|blocked|none`. La igualdad de modelo/proveedor se recorta y no distingue entre mayúsculas y minúsculas, incluidos los modelos resueltos/servidos y los intentos. Claude incluye Desktop; Codex significa superficie ausente. El éxito es HTTP 200-299, errores 400-599. Los límites inferiores de tiempo son inclusivos. La velocidad utiliza tok/s de valor-bueno observado, con valores mínimos y máximos inclusivos; los valores no disponibles fallan los filtros de velocidad activos. El protocolo ninguno incluye trazas ausentes o no válidas. La coincidencia de conversaciones utiliza los mismos ID de hash que los registros ordinarios. La interceptación selecciona marcadores de reescritura con valor de cadena.
 
 Las banderas desconocidas, repetidas o conflictivas, los límites inválidos y las opciones follow/events no admitidas en estos filtros se rechazan antes del descubrimiento: se escribe un error en stderr y se termina con código 2. Los fallos operativos, incluidos los del descubrimiento y las lecturas malformadas, demasiado grandes, rechazadas o fallidas por transporte, escriben un error en stderr y terminan con código 1. No se interpretan como un valor cero ni como resultados vacíos. Para reducir el tamaño de la respuesta, reduce el límite de exploración; reducir el límite de salida no cambia la consulta. Para streaming, usa los comandos de seguimiento independientes que se describen a continuación.
 

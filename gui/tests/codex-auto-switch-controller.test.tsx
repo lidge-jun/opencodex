@@ -139,7 +139,13 @@ async function mountHarness(): Promise<Harness> {
   const fetchRouter = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const method = init?.method ?? (input instanceof Request ? input.method : "GET");
-    if (url.endsWith("/api/settings") && method === "GET") return Response.json({ codexQuotaAutoRefresh: {} });    if (url.endsWith("/api/codex-auth/accounts") && method === "GET") {
+    if (url.endsWith("/api/settings") && method === "GET") return Response.json({ codexQuotaAutoRefresh: {} });
+    if (url.endsWith("/api/codex-auth/preserve-signed-in") && method === "GET") {
+      return Response.json({ ok: true, enabled: false, affectedAccountIds: ["__main__"], identityKnown: false,
+        nextAccountId: null, nextUsesSignedInQuota: false, pinnedAccountId: null, bindings: "retained",
+        releasedPin: false, priorityFailbackEnabled: false, fallbackConsumesSignedInQuota: true });
+    }
+    if (url.endsWith("/api/codex-auth/accounts") && method === "GET") {
       return Response.json({ accounts: [] });
     }
     // Pool controller + strategy card both GET /active; prefer queued responses for

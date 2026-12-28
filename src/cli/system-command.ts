@@ -86,12 +86,14 @@ async function health(argv: string[], deps: RuntimeApiDeps): Promise<number> {
       || (ledger.ownership !== "held" && ledger.ownership !== "unheld")
       || typeof ledger.initialized !== "boolean" || typeof ledger.configured !== "boolean"
       || typeof ledger.degraded !== "boolean") throw new Error("Invalid system health response");
+    const homeLease = homeLeaseHealth(value.homeLease);
     const result = {
       status: "ok", service: "opencodex", version: value.version, uptime: value.uptime, pid: value.pid,
       spendLedger: {
         ownership: ledger.ownership, initialized: ledger.initialized, configured: ledger.configured,
         degraded: ledger.degraded, persistFailures: counter(ledger.persistFailures), corruptRecords: counter(ledger.corruptRecords),
       },
+      ...(homeLease ? { homeLease } : {}),
     };
     printData(result, wantsJson, [
       `Management endpoint: ${result.status} (${result.service} ${result.version}, PID ${result.pid})`,
@@ -99,10 +101,23 @@ async function health(argv: string[], deps: RuntimeApiDeps): Promise<number> {
       `Spend ledger: ${ledger.degraded ? "degraded" : "no degradation reported"}; ownership ${ledger.ownership}`,
       `Ledger initialized: ${ledger.initialized}; configured: ${ledger.configured}`,
       `Ledger persistence failures: ${result.spendLedger.persistFailures}; corrupt records: ${result.spendLedger.corruptRecords}`,
+      ...(homeLease ? [`Home lease: ${homeLease.state}; writer epoch ${homeLease.writerEpoch ?? "none"}`] : []),
       "This observation does not certify every subsystem healthy.",
       ...(ledger.degraded ? ["Next: inspect the proxy diagnostics and spend-ledger configuration before relying on spend limits."] : []),
+      ...(homeLease?.state === "lost" ? ["Next: restart this proxy. Another process took over its home, so it can no longer save anything."] : []),
+      ...(homeLease?.engineSwitchBlocked ? [`Next: move OPENCODEX_HOME to a local disk. Its filesystem has no file locks (${homeLease.engineSwitchBlocked}).`] : []),
     ]);
   });
+}
+
+/** Absent from proxies older than the home lease. */
+function homeLeaseHealth(value: unknown): { state: string; writerEpoch: number | null; engineSwitchBlocked: string | null } | undefined {
+  if (value === undefined) return undefined;
+  const lease = recordValue(value), epoch = lease?.writerEpoch, blocked = lease?.engineSwitchBlocked;
+  if (!lease || Array.isArray(value) || typeof lease.state !== "string" || !["held", "unheld", "unsupported", "lost"].includes(lease.state)
+    || (epoch !== null && !(Number.isSafeInteger(epoch) && Number(epoch) > 0))
+    || (blocked !== null && blocked !== "home-lock-unsupported")) throw new Error("Invalid system health response");
+  return { state: lease.state, writerEpoch: epoch as number | null, engineSwitchBlocked: blocked };
 }
 
 function recordValue(value: unknown): Record<string, unknown> | undefined {

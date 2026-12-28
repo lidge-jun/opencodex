@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { IconLock, IconPause, IconPlay, IconPlus, IconRefresh } from "../icons";
 import AccountPriorityControl, { AccountPriorityBadge } from "./AccountPriorityControl";
 import AccountAutoSwitchControl from "./AccountAutoSwitchControl";
@@ -40,6 +40,7 @@ export function CodexAccountPoolMainCard({
   switchActionLabel,
   onSwitch,
   onTogglePause,
+  quotaSettings,
   pauseUpdatingId,
   pauseBusy,
   onPriorityChange,
@@ -71,6 +72,7 @@ export function CodexAccountPoolMainCard({
   threshold: number;
   switchActionLabel: string;
   onSwitch: (entry: CodexAccountEntry) => void;
+  quotaSettings?: (entry: CodexAccountEntry) => ReactNode;
   onTogglePause: (entry: CodexAccountEntry) => void;
   pauseUpdatingId: string | null;
   pauseBusy: boolean;
@@ -102,6 +104,7 @@ export function CodexAccountPoolMainCard({
     cancel: () => Promise<void>;
   } | undefined;
 }) {
+  const [moreOpen, setMoreOpen] = useState(false);
   const { locale } = useI18n();
   const showCredits = creditsVisible === true && main?.hasCredential === true;
   const mainFallbackLabel = t("codexAuth.codexApp");
@@ -206,7 +209,7 @@ export function CodexAccountPoolMainCard({
         // Same disclosure as the pool rows. The order select and the threshold override stay
         // mounted here (the main row has no on-demand mount), the credits switch joins them
         // once the main login carries a credential.
-        <AccountMore
+        <AccountMore open={moreOpen} onToggle={setMoreOpen}
           label={`${t("codexAuth.moreActions")} — ${t("codexAuth.mainAccount")}`}
           title={t("codexAuth.moreActions")}
         >
@@ -248,6 +251,7 @@ export function CodexAccountPoolMainCard({
               />
             </AccountSetting>
           )}
+          {moreOpen && quotaSettings?.(main)}
         </AccountMore>
       ) : undefined}
     >

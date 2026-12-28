@@ -152,14 +152,14 @@ ocx v2 mode v2-plaintext --acknowledge-plaintext-agent-messages
 ocx v2 threads 8
 ```
 
-委任、ロスター、エフォートキャップ、およびフォールバック設定には `ocx agent` を使用します。
+委任、ロスター、フォールバックの設定には `ocx agent` を使用します。エフォートの上限は `ocx effort` で設定します。
 
 ```bash
 ocx agent status
 ocx agent injection set --model anthropic/claude-sonnet-5 --effort xhigh
 ocx agent subagents set gpt-5.6-sol,anthropic/claude-sonnet-5
 ocx agent fallback set gpt-5.6-luna,xai/grok-4.5 --poll-ms 60000
-ocx agent effort set --subagent max
+ocx effort set --subagent max
 ```
 
 `-` を渡して null 許容の `ocx agent injection` 値をクリアするか、ロスターまたはフォールバック リストに関連する `clear` アクションを使用します。すべてのコマンド ファミリについては、[CLI リファレンス](/reference/cli/) を参照してください。

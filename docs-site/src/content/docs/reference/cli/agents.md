@@ -7,11 +7,13 @@ These commands control agent policy and routing, inspect the live proxy, and con
 
 ## Agent policy
 
-### `ocx agent <status|injection|effort|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...`
+### `ocx agent <status|injection|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...`
 
-Manage the headless multi-agent roster, effort caps, prompt injection, fallback, and sidecar settings.
+Manage the headless multi-agent roster, prompt injection, fallback, and sidecar settings.
 Use `status` for the current policy. See [Sub-agent surfaces](/guides/sub-agent-surface/) for how
 surface modes, delegation, effort, and fallback behavior fit together.
+
+Use `ocx effort` to inspect or set effort caps.
 
 ```bash
 ocx agent subagents set ark/model-a,openai/gpt-5.5
@@ -152,7 +154,7 @@ Writes add `catalogRefreshPending`: false exits 0 without promising every client
 applied, true exits 1 after saving. Missing/malformed pending evidence is null with
 `verification:"unverified"` and exit 1. Read back before recovery.
 
-### `ocx effort [status|set|clear]`
+### `ocx effort [status|<level>|set|clear|model <provider/model|model>]`
 
 Inspect or change main and subagent reasoning-effort caps through the live proxy, or the local
 configuration when no proxy is available. Cap values are `low`, `medium`, `high`, `xhigh`, `max`,
@@ -602,8 +604,8 @@ Counts describe this observed window, not all history. JSONL emits rows only;
 empty matches succeed. Cursor metadata is not a resumable search token.
 
 Selectors include `--surface all|codex|claude|grok`, `--status all|success|errors`,
-`--time-window all|15m|1h|24h`, `--model`, `--provider`, `--conversation`
-(alias `--conversationId`), `--intercepted-only`, `--min-tok-per-sec`,
+`--time-window all|15m|1h|24h`, `--model`, `--provider`, `--conversation`,
+`--intercepted-only`, `--min-tok-per-sec`,
 `--max-tok-per-sec`, and `--protocol-mode all|native|translated|legacy-bridge|blocked|none`.
 Model/provider equality is trimmed and case-insensitive, including
 resolved/served models and attempts. Claude includes Desktop; Codex means absent

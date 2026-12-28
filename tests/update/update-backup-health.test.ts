@@ -13,6 +13,7 @@ import { bootRestoreProbe, closeSwap, transactionalNpmUpdate } from "../../src/u
 import { rollbackUnhealthyUpdate, settleFailedStart } from "../../src/update/update-rollback.mjs";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
+import { copyUpdateRuntime } from "../helpers/update-runtime-tree";
 
 const PKG = "@bitkyc08/opencodex";
 
@@ -413,8 +414,7 @@ test.skipIf(process.platform === "win32")("the real launcher keeps the backup wh
     const pkg = join(scopeDir, "opencodex"), home = join(root, "home");
     mkdirSync(home, { recursive: true });
     mkdirSync(pkg, { recursive: true });
-    cpSync(repoPath("src"), join(pkg, "src"), { recursive: true });
-    cpSync(repoPath("bin"), join(pkg, "bin"), { recursive: true });
+    copyUpdateRuntime(pkg);
     cpSync(repoPath("package.json"), join(pkg, "package.json"));
     symlinkSync(repoPath("node_modules"), join(pkg, "node_modules"));
     writeFileSync(join(pkg, "src", "cli", "index.ts"), 'console.error("fixture startup crash"); process.exit(41);\n');

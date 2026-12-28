@@ -3,8 +3,10 @@ import { forgetRunningConfig } from "../../config/newer-version";
 import type { OcxSpendConfig } from "../../types/config";
 import {
   acquireSpendLedgerOwner,
+  spendLedgerRestartHandoffPending,
   type SpendLedgerOwnerLease,
 } from "../../lib/spend-ledger-owner";
+import { acquireHomeLease } from "../../runtime/home-lease";
 import {
   configureSharedSpendLedger,
   spendPolicyFromConfig,
@@ -35,9 +37,30 @@ export interface SpendLedgerServerLifecycle {
   releaseAfterFailedStart(): Promise<void>;
 }
 
+/**
+ * The server's two locks, always in this order: the home lease, then the spend-ledger owner that
+ * releases up to 2.100.38 take alone. A refused second lock gives the first one back.
+ */
+function acquireServerOwnership(configDir: string): SpendLedgerOwnerLease {
+  const home = acquireHomeLease({ configDir, role: "server", awaitServer: spendLedgerRestartHandoffPending() });
+  let owner: SpendLedgerOwnerLease;
+  try {
+    owner = acquireSpendLedgerOwner(configDir, { lockUnsupported: home.lockUnsupported });
+  } catch (error) {
+    try { home.release(); } catch { /* the refusal is the error that matters; exit drops the lock */ }
+    throw error;
+  }
+  return {
+    release(): void {
+      try { owner.release(); }
+      finally { home.release(); }
+    },
+  };
+}
+
 /** Acquire before config loading so every later startup failure has one rollback owner. */
 export function acquireSpendLedgerServerLifecycle(configDir: string): SpendLedgerServerLifecycle {
-  const owner: SpendLedgerOwnerLease = acquireSpendLedgerOwner(configDir);
+  const owner = acquireServerOwnership(configDir);
   // Advisory: a synced state directory makes the journal's hard-link guard refuse intermittently
   // (#6314), including Google Drive syncing the native Desktop or Documents folder. Said once
   // at startup instead of being discovered from a 502. The nlink guard itself is unchanged.

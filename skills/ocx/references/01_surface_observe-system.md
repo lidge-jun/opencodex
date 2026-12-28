@@ -103,7 +103,6 @@ State-changing: no. JSON mode: `payload`.
 | `--model` | string | Filter model, including failover attempts. |
 | `--status` | string | Filter status code. |
 | `--conversation` | string | Filter conversation ID. |
-| `--conversationId` | string | Alias of --conversation. |
 | `--account` | string | Filter stable account log label. |
 | `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. |
 | `--limit` | number | Positive row limit; default 200. |
@@ -531,7 +530,6 @@ State-changing: no. JSON mode: `envelope`.
 | `--intercepted-only` | boolean | Rows carrying an observed rewrite marker. |
 | `--protocol-mode` | string | all \| native \| translated \| legacy-bridge \| blocked \| none. |
 | `--conversation` | string | Conversation ID or stored hash. |
-| `--conversationId` | string | Alias of --conversation. |
 | `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. |
 | `--scan-limit` | number | 1-2000 raw rows inspected; default 2000. |
 | `--limit` | number | 1-2000 matching rows returned; default 200. |
@@ -566,7 +564,6 @@ State-changing: no. JSON mode: `envelope`.
 | `--intercepted-only` | boolean | Rows carrying an observed rewrite marker. |
 | `--protocol-mode` | string | all \| native \| translated \| legacy-bridge \| blocked \| none. |
 | `--conversation` | string | Conversation ID or stored hash. |
-| `--conversationId` | string | Alias of --conversation. |
 | `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. |
 | `--scan-limit` | number | 1-2000 raw rows inspected; default 2000. |
 | `--limit` | number | 1-2000 matching rows returned; default 200. |
@@ -616,7 +613,6 @@ State-changing: no. JSON mode: `payload`.
 | `--model` | string | Filter model, including failover attempts. |
 | `--status` | string | Filter status code. |
 | `--conversation` | string | Filter conversation ID. |
-| `--conversationId` | string | Alias of --conversation. |
 | `--account` | string | Filter stable account log label. |
 | `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. |
 | `--limit` | number | Positive row limit; default 200. |
@@ -649,7 +645,6 @@ State-changing: no. JSON mode: `payload`.
 | `--requested-model` | string | Filter the model the client asked for. |
 | `--status` | number | HTTP status 100-599. |
 | `--conversation` | string | Conversation ID or stored hash. |
-| `--conversationId` | string | Alias of --conversation. |
 | `--surface` | string | Calling client surface recorded on the row. |
 | `--protocol` | string | Inbound wire: responses, chat or messages. |
 | `--api-key-id` | string | Exact management key id recorded on the row. |

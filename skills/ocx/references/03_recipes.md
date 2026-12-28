@@ -1318,8 +1318,8 @@ No matches means none in this observed window, not none in stored history.
 Choose `--jsonl` instead of `--json` only when row-only output is sufficient.
 This command rejects follow/events; use recipe 25 for streaming observations.
 
-Optional selectors are `--model`, `--provider`, `--conversation` (also
-`--conversationId`), `--intercepted-only`, `--min-tok-per-sec`,
+Optional selectors are `--model`, `--provider`, `--conversation`,
+`--intercepted-only`, `--min-tok-per-sec`,
 `--max-tok-per-sec`, and `--protocol-mode`. Model/provider equality ignores case
 and surrounding whitespace and includes resolved/served models and attempts.
 Claude includes Desktop; absent surface is Codex. Status success selects

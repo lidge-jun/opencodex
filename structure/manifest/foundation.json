@@ -14,6 +14,19 @@
     ]
   },
   {
+    "path": "home-lease.md",
+    "tier": 1,
+    "title": "Home Lease",
+    "scope": "The single-writer lock on OPENCODEX_HOME, its descriptor, the writer epoch and the rules for servers, CLI commands and other engines.",
+    "documents": [
+      "src/runtime/",
+      "src/config/",
+      "src/lib/",
+      "src/server/index/",
+      "src/cli/"
+    ]
+  },
+  {
     "path": "runtime.md",
     "tier": 1,
     "title": "Runtime",

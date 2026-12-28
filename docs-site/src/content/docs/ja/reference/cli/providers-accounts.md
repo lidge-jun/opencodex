@@ -290,7 +290,7 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 ### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-Codex のリセットクレジットを確認します。 管理者トークンで照会できます。互換性のために残されている `--consume --yes` では引き換えできません。
+Codex のリセットクレジットを確認します。 管理者トークンで照会できます。
 
 ```bash
 ocx account reset-credits main --confirm-account --json
@@ -300,7 +300,7 @@ ocx account reset-credits main --confirm-account --json
 
 ### `ocx account grok-reset-coupons [<account-id>] [--json]`
 
-Grok のリセットクーポンを確認します。 管理者トークンで照会できます。互換性のために残されている `--consume --yes` では引き換えできません。
+Grok のリセットクーポンを確認します。 管理者トークンで照会できます。
 
 ```bash
 ocx account grok-reset-coupons

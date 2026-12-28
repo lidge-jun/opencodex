@@ -488,7 +488,7 @@ default, so a shipped ceiling would start refusing real traffic on the first upg
 it, against a number nobody chose. Absent, empty and all-scopes-absent sections are the same
 thing -- observe only.
 
-The shared journal has one live writer per state directory. `startServer` acquires the
+The shared journal has one live writer per state directory. After the [home lease](../home-lease.md), `startServer` acquires the
 `src/lib/spend-ledger-owner.ts` SQLite lease before configuration and before any listener binds;
 `sharedSpendLedger` asserts that lease before construction because replay can append `lost`
 records, and `configureSharedSpendLedger` asserts it before changing a live singleton. This applies

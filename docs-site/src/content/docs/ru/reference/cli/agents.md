@@ -8,12 +8,14 @@ description: Multi-agent, combo, observability, access, integration, system и c
 
 ## Политика агентов
 
-### `ocx agent <status|injection|effort|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...`
+### `ocx agent <status|injection|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...`
 
-Управляйте headless-ростером multi-agent, effort cap'ами, prompt injection, fallback'ом и
+Управляйте headless-ростером multi-agent, prompt injection, fallback'ом и
 настройками sidecar'ов. Для просмотра текущей политики используйте `status`. Как соотносятся
 surface mode, delegation, effort и fallback, описано в
 [Поверхности подагентов](/guides/sub-agent-surface/).
+
+Для просмотра и настройки ограничений используйте `ocx effort`.
 
 ```bash
 ocx agent subagents set ark/model-a,openai/gpt-5.5

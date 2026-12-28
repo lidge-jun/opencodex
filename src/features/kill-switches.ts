@@ -161,7 +161,7 @@ function safetyFileSignature(path: string): string | undefined {
   const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
   if (!stat) return undefined;
   if (!stat.isFile() || stat.size > BigInt(MAX_FILE_BYTES)) throw new Error("Expected a bounded regular file");
-  return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+  return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs, stat.mode, stat.uid, stat.gid].join(":");
 }
 
 /** An atomic edit can replace the file even on the first read, before there is a cached policy. */

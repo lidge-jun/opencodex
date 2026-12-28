@@ -71,7 +71,14 @@ mock.module("../../src/codex/auth-context",()=>({
 }));
 mock.module("../../src/codex/routing",()=>({...realRouting, formatCodexProviderForLog:()=>"openai-test"}));
 let sidecarProviderHeaders: Record<string, string> | undefined;
-mock.module("../../src/providers/openai-sidecar",()=>({listOpenAiForwardSidecarCandidates:()=>[{providerName:"openai",provider:{baseUrl:"https://chatgpt.com/backend-api/codex",headers:sidecarProviderHeaders},accountMode}]}));
+mock.module("../../src/providers/openai-sidecar", () => ({
+  ...realSidecar,
+  selectOpenAiForwardSidecar: () => ({
+    forwardCandidates: [{ providerName: "openai", provider: {
+      baseUrl: "https://chatgpt.com/backend-api/codex", headers: sidecarProviderHeaders,
+    }, accountMode }],
+  }),
+}));
 class ForwardAdmissionCredentialError extends Error {}
 mock.module("../../src/server/auth-cors",()=>({ForwardAdmissionCredentialError,resolveContextPrincipal:(_r:Request,_c:OcxConfig,a?:{contextPrincipalId?:string})=>a?.contextPrincipalId,validateForwardAdmissionCredential:(h:Headers)=>{validated++;if(!h.has("authorization") || h.get("authorization") === "Bearer ocx_data_test_admission")throw new ForwardAdmissionCredentialError("test credential missing");}}));
 mock.module("../../src/server/responses",()=>({codexLogAccountId:()=>"test",decodeRequestErrorResponse:()=>new Response("invalid json",{status:400})}));

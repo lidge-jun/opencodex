@@ -17,6 +17,7 @@ import {
   loadConfig,
   withConfigMutationLockSync,
 } from "../config";
+import { assertWriterEpoch, isWriterSuperseded } from "../runtime/home-lease";
 import { notifyCodexStoreLoaded } from "../lib/decision-quota-sink";
 import { didRunOptionalShutdownHooks } from "../lib/optional-shutdown-hooks";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
@@ -206,7 +207,9 @@ function persist(store: CodexAccountStore, fenceWaitMs?: number): void {
   try {
     publishCredentialSync(() => {
       writeStarted = true;
-      atomicWriteFile(codexAccountsPath(), JSON.stringify(store, null, 2) + "\n");
+      atomicWriteFile(codexAccountsPath(), JSON.stringify(store, null, 2) + "\n", undefined, {
+        beforeRename: () => { assertWriterEpoch(dir); },
+      });
     }, { fenceWaitMs });
   } catch (error) {
     // Busy before the write began means the publication fence was taken: contention, with nothing written.
@@ -792,7 +795,8 @@ function withCredentialMutationLockSync<T>(fn: () => T): T {
     // Only COMMIT can fail after the callback returned. The store's atomic rename has already
     // published by then, so reporting a failure would send the caller to refresh a stored credential.
     if (finished[0]) return finished[0].value;
-    if (error instanceof ConfigMutationLockError) throw new CodexCredentialRefreshLockTimeoutError();
+    // Not contention: another process owns the home now, so a waiting commit must end instead of retrying.
+    if (error instanceof ConfigMutationLockError && !isWriterSuperseded(error)) throw new CodexCredentialRefreshLockTimeoutError();
     throw error;
   }
 }

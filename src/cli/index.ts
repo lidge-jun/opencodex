@@ -105,6 +105,8 @@ import { requestBoundSystemRestart } from "./system-restart-client";
 import { installCrashGuards } from "../lib/crash-guard";
 import { SpendLedgerOwnerError } from "../lib/spend-ledger-owner";
 import { recordStateManifestAtStartup } from "../state/manifest";
+import { enableCliHomeLease, HomeLeaseError } from "../runtime/home-lease";
+import { clearSocks5Proxy, saveSelectedPort, saveSocks5Proxy } from "./start-config-write";
 import { redactUrlForLog } from "../lib/redact";
 import { dispatchCommand, decideBusyPreferredPort, decideStartExitTeardown, decideStartWithLiveOwner, startupLeftCodexNativeLine } from "./dispatch";
 import { probeOwnerPastRestartParent, takeRestartHandoffMarkers } from "./restart-handoff";
@@ -249,6 +251,7 @@ if (process.argv[2] === "__codebuddy-mcp" || process.argv[2] === "__qoder-mcp") 
 // src/cli/root.ts (Phase 1 of the CLI deepening). runCli exits for
 // version/help and returns the dispatchable head otherwise; the switch below
 // owns command dispatch.
+enableCliHomeLease();
 const head = await runCli(process.argv.slice(2));
 const args = head.args;
 const command = head.command;
@@ -364,8 +367,7 @@ async function chooseListenPort(
       }
     }
     if (shouldPersistSelectedPort(config.port, selected, preferred, options)) {
-      config.port = selected;
-      saveConfig(config);
+      saveSelectedPort(selected, config.port);
     }
     return selected;
   } catch (err) {
@@ -429,23 +431,16 @@ async function handleStart(options: { block?: boolean } = {}) {
   const present = process.env.OPENCODEX_API_AUTH_TOKEN?.trim();
   if (present) assertNotAdminToken(present);
   const startOpts = parseStartCliOptions();
-  if (startOpts.socks5 !== undefined || startOpts.socks5Off) {
-    const proxyConfig = loadConfig();
-    if (startOpts.socks5Off) {
-      if (proxyConfig.proxy && !/^socks5h?:\/\//i.test(proxyConfig.proxy.trim())) {
-        console.error("Cannot use --socks5-off: config.proxy is not a SOCKS5 URL; it was left unchanged.");
-        process.exit(1);
-      }
-      if (proxyConfig.proxy) {
-        delete proxyConfig.proxy;
-        saveConfig(proxyConfig);
-        console.log("Cleared config.proxy (outbound SOCKS5 proxy off).");
-      }
-    } else {
-      proxyConfig.proxy = startOpts.socks5!;
-      saveConfig(proxyConfig);
-      console.log(`Outbound SOCKS5: ${redactUrlForLog(startOpts.socks5!)} (saved to config.proxy)`);
+  if (startOpts.socks5Off) {
+    const outcome = clearSocks5Proxy();
+    if (outcome === "not-socks5") {
+      console.error("Cannot use --socks5-off: config.proxy is not a SOCKS5 URL; it was left unchanged.");
+      process.exit(1);
     }
+    if (outcome === "cleared") console.log("Cleared config.proxy (outbound SOCKS5 proxy off).");
+  } else if (startOpts.socks5 !== undefined) {
+    saveSocks5Proxy(startOpts.socks5);
+    console.log(`Outbound SOCKS5: ${redactUrlForLog(startOpts.socks5)} (saved to config.proxy)`);
   }
   const requestedPort = startOpts.port;
   // Probe the configured port even without state files: a fallback sibling can remove them.
@@ -588,7 +583,7 @@ async function handleStart(options: { block?: boolean } = {}) {
             catch (rollbackError) {
               throw new StartOwnershipRollbackUncertainError([err, rollbackError]);
             }
-            if (err instanceof SpendLedgerOwnerError) {
+            if (err instanceof SpendLedgerOwnerError || err instanceof HomeLeaseError) {
               console.error(`❌ ${err.message}`);
               throw new StartCommandExit(1);
             }
