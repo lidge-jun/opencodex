@@ -1,10 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runCheckI18n } from "../../scripts/check-i18n";
+import { runCheckI18n as runCheck, type CheckI18nOptions } from "../../scripts/check-i18n";
 import { GUI_LOCALES, type GuiLocale } from "../../scripts/lib/i18n-layout";
+import { planLocaleLayout, writeLocaleLayout } from "../../scripts/lib/i18n-locale-files";
+import {
+  createI18nFixture,
+  FIXTURE_DOMAINS,
+  FIXTURE_ENGLISH,
+  FIXTURE_TRANSLATIONS,
+  writeFixtureFile,
+  writeSingleFileLocale,
+} from "../helpers/i18n-fixture";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+
+const runCheckI18n = (options: CheckI18nOptions) => runCheck({ domains: FIXTURE_DOMAINS, ...options });
 
 const tempDirs: string[] = [];
 
@@ -21,72 +30,35 @@ interface FixtureOptions {
   baseline?: Record<string, number>;
 }
 
-const DEFAULT_TRANSLATIONS: Record<Exclude<GuiLocale, "en">, Record<string, string>> = {
-  de: { "greeting.hello": "Hallo {name}", "action.save": "Änderungen speichern" },
-  fr: { "greeting.hello": "Bonjour {name}", "action.save": "Enregistrer les modifications" },
-  ko: { "greeting.hello": "안녕하세요 {name}", "action.save": "변경 사항 저장" },
-  zh: { "greeting.hello": "你好 {name}", "action.save": "保存更改" },
-  "zh-TW": { "greeting.hello": "你好 {name}", "action.save": "儲存變更" },
-  ru: { "greeting.hello": "Привет {name}", "action.save": "Сохранить изменения" },
-  ja: { "greeting.hello": "こんにちは {name}", "action.save": "変更を保存" },
-  tr: { "greeting.hello": "Merhaba {name}", "action.save": "Değişiklikleri kaydet" },
-  vi: { "greeting.hello": "Xin chào {name}", "action.save": "Lưu thay đổi" },
-  pt: { "greeting.hello": "Olá {name}", "action.save": "Salvar alterações" },
-  es: { "greeting.hello": "Hola {name}", "action.save": "Guardar cambios" },
-};
-
 function createFixture(options: FixtureOptions = {}): string {
-  const root = mkdtempSync(join(tmpdir(), "ocx-check-i18n-"));
+  const root = createI18nFixture();
   tempDirs.push(root);
 
-  const i18nDir = join(root, "gui/src/i18n");
-  const compDir = join(root, "gui/src/components");
-  const fixturesDir = join(root, "tests/fixtures");
-  mkdirSync(i18nDir, { recursive: true });
-  mkdirSync(compDir, { recursive: true });
-  mkdirSync(fixturesDir, { recursive: true });
-
-  const enEntries = options.enEntries ?? {
-    "greeting.hello": "Hello {name}",
-    "action.save": "Save changes",
-  };
-  writeFileSync(
-    join(i18nDir, "en.ts"),
-    `export const en = ${JSON.stringify(enEntries, null, 2)} as const;\n`,
-    "utf8",
-  );
-
+  writeSingleFileLocale(root, "en", options.enEntries ?? FIXTURE_ENGLISH);
   for (const locale of GUI_LOCALES) {
     if (locale === "en") continue;
-    const exportName = locale === "zh-TW" ? "zhTW" : locale;
-    const base: Record<string, string> = { ...DEFAULT_TRANSLATIONS[locale] };
-    const overrides = options.localeOverrides?.[locale];
-    if (overrides) {
-      for (const [k, v] of Object.entries(overrides)) {
-        if (v === undefined) delete base[k];
-        else base[k] = v;
-      }
+    const base: Record<string, string> = { ...FIXTURE_TRANSLATIONS[locale] };
+    for (const [key, value] of Object.entries(options.localeOverrides?.[locale] ?? {})) {
+      if (value === undefined) delete base[key];
+      else base[key] = value;
     }
-    writeFileSync(
-      join(i18nDir, `${locale}.ts`),
-      `export const ${exportName} = ${JSON.stringify(base, null, 2)};\n`,
-      "utf8",
-    );
+    writeSingleFileLocale(root, locale, base);
   }
+  const plan = planLocaleLayout(root, { domains: FIXTURE_DOMAINS });
+  expect(plan.blocking).toEqual([]);
+  writeLocaleLayout(root, plan);
 
-  writeFileSync(
-    join(compDir, "Sample.tsx"),
+  writeFixtureFile(
+    root,
+    "gui/src/components/Sample.tsx",
     options.componentTsx ??
       `export function Sample({ t }: { t: (k: string) => string }) {\n  return <button title={t("action.save")}>{t("greeting.hello")}</button>;\n}\n`,
-    "utf8",
   );
-
-  writeFileSync(
-    join(fixturesDir, "i18n-hardcoded-baseline.json"),
+  writeFixtureFile(
+    root,
+    "tests/fixtures/i18n-hardcoded-baseline.json",
     `${JSON.stringify({ version: 1, files: options.baseline ?? {} }, null, 2)}\n`,
-    "utf8",
   );
-
   return root;
 }
 
@@ -127,7 +99,7 @@ describe("check:i18n unified gate", () => {
     expect(red.untranslated).toEqual([
       expect.objectContaining({
         locale: "de",
-        file: "gui/src/i18n/de.ts",
+        file: "gui/src/i18n/locales/de/first-page.ts",
         key: "action.save",
         enValue: "Save changes",
         currentValue: "Save changes",
@@ -195,5 +167,4 @@ describe("check:i18n unified gate", () => {
       ]),
     );
   });
-
 });

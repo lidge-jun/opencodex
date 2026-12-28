@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { DICTS } from "../../gui/src/i18n/catalogs";
 import { repoPath } from "../helpers/repo-root";
 
 /**
@@ -45,13 +46,13 @@ describe("main device reauth UI contracts (#3898)", () => {
     expect(pool).not.toContain('reauthAccountId="__main__"');
   });
 
-  test("every shipped locale carries the new copy", async () => {
+  test("every shipped locale carries the new copy", () => {
     for (const locale of LOCALES) {
-      const text = await Bun.file(repoPath("gui/src/i18n/" + locale + ".ts")).text();
+      const dict = DICTS[locale];
       for (const key of NEW_KEYS) {
-        expect(text, locale + " missing " + key).toContain(String.fromCharCode(34) + key + String.fromCharCode(34) + ": ");
+        expect(dict[key], locale + " missing " + key).toBeTruthy();
       }
-      expect(text, locale + " mainTokenExpired").toContain("codexAuth.mainTokenExpired");
+      expect(dict["codexAuth.mainTokenExpired"], locale + " mainTokenExpired").toBeTruthy();
     }
   });
 });

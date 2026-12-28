@@ -679,6 +679,11 @@
       "name": "release promotion check: wiring > the committed hold file is valid and holds nothing",
       "reason": "renamed in #10443: merging a hold must not break CI, so only the empty fixture is expected to hold nothing",
       "replacedBy": "release promotion check: wiring > the committed hold file is valid, whatever it holds"
+    },
+    {
+      "name": "file-size ratchet: exemption classification > 분류: 세 목록은 서로소이고 합집합이 면제 목록이다",
+      "reason": "renamed in 1.1-i18n-4: the locale catalogs were split by domain and lost their exemption, so two lists remain",
+      "replacedBy": "file-size ratchet: exemption classification > 분류: 두 목록은 서로소이고 합집합이 면제 목록이다"
     }
   ]
 }
