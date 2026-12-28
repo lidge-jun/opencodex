@@ -15,7 +15,7 @@ import { buildWindowsElevatedArgumentList,
 import { listListenPids, scanListenPids, type ListenPidScan } from "../server/port-reclaim";
 import { guardedReclaimListenPort as reclaimListenPort } from "./guarded-port-reclaim";
 import { guardedKillProxy, guardedRemovePid, guardedRemoveRuntimePort, guardedDropWindowsTcp, guardedPublishJob, type KillProxy } from "./guarded-runtime-ops";
-import { proxyIdentityAt } from "../server/proxy-liveness";
+import { observeStartupEndpoint, proxyIdentityAt } from "../server/proxy-liveness";
 import { RuntimeCapabilityCache } from "../protocols/runtime-capabilities";
 import { discoverRuntimeCapabilities, RuntimeDiscoveryUnavailable } from "../server/runtime-discovery";
 import { isServiceInstalled, isServiceViable } from "../service";
@@ -1285,7 +1285,7 @@ async function awaitRestartedProxyHealthy(
   // /healthz miss must not fail the job. Use a longer probe and tolerate brief blips.
   const capabilities = new RuntimeCapabilityCache();
   const probe = io.probeProxy ?? (async (port: number, hostname?: string) => (
-    !!(await defaultProbeProxyIdentity(port, hostname, { timeoutMs: 2_000, attempts: 3 }, capabilities))
+    !!(await defaultProbeProxyIdentity(port, hostname, { timeoutMs: 2_000, attempts: 3, capabilities }))
   ));
   const sleep = io.sleepMs ?? (async (ms: number) => {
     await new Promise(resolve => setTimeout(resolve, ms));
@@ -1372,24 +1372,76 @@ export function confirmRestartAfterUpdateForTests(
 async function defaultProbeProxyIdentity(
   port: number,
   hostname?: string,
-  probeOptions = { timeoutMs: 750, attempts: 1 },
-  capabilities?: RuntimeCapabilityCache,
+  options: {
+    timeoutMs: number;
+    attempts: number;
+    capabilities?: RuntimeCapabilityCache;
+    final?: { deadline: number; now: () => number };
+  } = { timeoutMs: 750, attempts: 1 },
 ): Promise<RestartProxyIdentity | null> {
-  const identity = await proxyIdentityAt(port, { hostname }, probeOptions);
+  const { capabilities, final, ...probeOptions } = options;
+  const { identity, verdict } = await observeStartupEndpoint(port, { hostname: hostname ?? "127.0.0.1" }, probeOptions);
   if (!identity) {
     capabilities?.clear();
+    if (final && verdict === "unknown") throw new RuntimeDiscoveryUnavailable();
     return null;
   }
   // Refuse incompatible replacements explicitly. Reporting them as absent could trigger a second start.
   const live = { ...identity, port, hostname, source: "runtime" as const };
   try {
-    await discoverRuntimeCapabilities(live, {}, capabilities);
+    const timeoutMs = final ? final.deadline - final.now() : undefined;
+    if (timeoutMs !== undefined && timeoutMs <= 0) throw new RuntimeDiscoveryUnavailable();
+    await discoverRuntimeCapabilities(live, { timeoutMs }, capabilities);
     return identity;
   } catch (error) {
     capabilities?.clear();
-    if (error instanceof RuntimeDiscoveryUnavailable) return null;
+    if (!final && error instanceof RuntimeDiscoveryUnavailable) return null;
     throw error;
   }
+}
+
+/** After stability, only confirmed absence or contrary replacement evidence permits another restart.
+ * Share one deadline across health, the signed capability read and the pauses between attempts.
+ */
+async function finalRestartIdentity(
+  { port, hostname }: { port: number; hostname: string },
+  io: RestartIo,
+): Promise<RestartProxyIdentity | null | "unverified"> {
+  const now = io.now ?? Date.now;
+  const sleep = io.sleepMs ?? (ms => Bun.sleep(ms));
+  const deadline = now() + 2_000;
+  let lastMiss: null | "unverified" = "unverified";
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const started = now();
+    const timeoutMs = Math.min(750, deadline - started);
+    if (timeoutMs <= 0) return "unverified";
+    try {
+      const identity = io.probeProxyIdentity
+        ? await io.probeProxyIdentity(port, hostname)
+        : await defaultProbeProxyIdentity(port, hostname, {
+          timeoutMs, attempts: 1, final: { deadline: started + timeoutMs, now },
+        });
+      if (now() >= deadline) return "unverified";
+      if (identity) return identity;
+      // The listener can exit after an inconclusive read. Only the latest observation counts.
+      lastMiss = null;
+    } catch (error) {
+      if (!(error instanceof RuntimeDiscoveryUnavailable)) throw error;
+      lastMiss = "unverified";
+    }
+    const delay = Math.min(100, deadline - now());
+    if (attempt < 2 && delay > 0) await sleep(delay);
+  }
+  return lastMiss;
+}
+
+function unverifiedRestart(job: UpdateJobState, unsupervised = false): false {
+  const message = "Update installed, but the proxy restart could not be verified. "
+    + "Run 'ocx status' and 'ocx service status' to check the serving runtime and its owner before restarting manually."
+    + (unsupervised ? " Service supervision is unconfirmed. A direct fallback may be running UNSUPERVISED. "
+      + "After checking ownership, run 'ocx service repair'." : "");
+  updateJob(job, { status: "failed", restarted: false, error: message }, message);
+  return false;
 }
 
 /**
@@ -1500,10 +1552,8 @@ export async function finishGuiUpdateRestart(
         }
         const already = await awaitRestartedProxyHealthy(job, captured, io);
         if (already.ok) {
-          const identity = await (io.probeProxyIdentity ?? defaultProbeProxyIdentity)(
-            captured.port,
-            captured.hostname,
-          );
+          const identity = await finalRestartIdentity(captured, io);
+          if (identity === "unverified") return unverifiedRestart(job);
           const evidence = packageManagerSelfUpdateRestartEvidence(job, captured, identity);
           if (evidence.ok) {
             updateJob(
@@ -1527,11 +1577,18 @@ export async function finishGuiUpdateRestart(
   const restartFn = io.restartAfterUpdateFn ?? restartAfterUpdate;
   const restarted = await restartFn(job, captured, io);
   if (restarted === false) return false;
-  // Bun/source: health alone remains enough unless a richer identity probe is supplied.
-  const confirm = !usesNodeLauncher(installer) && !io.probeProxyIdentity ? confirmRestartedProxy : confirmPackageManagerExplicitRestart;
-  const confirmed = await confirm(job, captured, io);
-  if (confirmed && restarted === "unsupervised") updateJob(job, ...unsupervisedRestartFailure(captured.port)); // #7043
-  return confirmed && restarted !== "unsupervised";
+  const unsupervised = restarted === "unsupervised";
+  let confirmed: boolean;
+  try {
+    confirmed = usesNodeLauncher(installer) || io.probeProxyIdentity
+      ? await confirmPackageManagerExplicitRestart(job, captured, io, unsupervised)
+      : await confirmRestartedProxy(job, captured, io);
+  } catch (error) {
+    if (!unsupervised) throw error;
+    return unverifiedRestart(job, true);
+  }
+  if (confirmed && unsupervised) updateJob(job, ...unsupervisedRestartFailure(captured.port)); // #7043
+  return confirmed && !unsupervised;
 }
 
 /**
@@ -1543,7 +1600,8 @@ export async function finishGuiUpdateRestart(
 async function confirmPackageManagerExplicitRestart(
   job: UpdateJobState,
   captured: { port: number; hostname: string; oldPid?: number },
-  io: RestartIo = {},
+  io: RestartIo,
+  unsupervised: boolean,
 ): Promise<boolean> {
   const healthy = await awaitRestartedProxyHealthy(job, captured, io);
   if (!healthy.ok) {
@@ -1560,10 +1618,8 @@ async function confirmPackageManagerExplicitRestart(
     return false;
   }
 
-  const identity = await (io.probeProxyIdentity ?? defaultProbeProxyIdentity)(
-    captured.port,
-    captured.hostname,
-  );
+  const identity = await finalRestartIdentity(captured, io);
+  if (identity === "unverified") return unverifiedRestart(job, unsupervised);
   const evidence = packageManagerSelfUpdateRestartEvidence(job, captured, identity);
   if (!evidence.ok) {
     updateJob(job, {
@@ -1826,10 +1882,7 @@ export async function runGuiUpdateWorker(
     if (check.installer === "pnpm") activeLauncherVerified = false;
     if (trayWasRunning && activeLauncherVerified && workerAuthorizeMutation("own-tray")) trayRun(["tray", "start"], 15_000);
     if (confirmingRestart) {
-      // A capability refusal proves neither absence nor a successful restart. Never start again here.
-      const message = "Update installed, but the proxy restart could not be verified. "
-        + "Run 'ocx status' and 'ocx service status' to check the serving runtime and its owner before restarting manually.";
-      updateJob(job, { status: "failed", restarted: false, error: message }, message);
+      unverifiedRestart(job);
       return;
     }
     updateJob(job, {

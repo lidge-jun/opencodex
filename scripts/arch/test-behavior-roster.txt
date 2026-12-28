@@ -2068,6 +2068,7 @@
 2	`filter preflight ${status} cannot bypass the last executable check`
 2	`final ${dangling ? "dangling" : "external-target"} symlink is neither loaded nor followed on publication`
 12	`final evidence read fails closed after ${name} changes`
+10	`final update identity after ${service ? "service self-update" : "explicit restart"} handles ${outage} without another start`
 2	`first-run force ${force === null ? "clear" : "set"} initializes absent config without losing live defaults`
 1	`fixed contract ${contract}`
 2	`fixed enforced terminal debt retries after ${ownerError ? "owner error" : "append failure"}`
@@ -8937,7 +8938,10 @@
 1	pnpm owner resolution failure is unavailable, not an unowned PATH lookup
 1	pnpm parent identity binds the lexical store path as well as its canonical target
 1	pnpm read probes ignore caller project hooks from a trusted directory
+1	pnpm recovers when confirmed absence follows transient uncertainty
+1	pnpm refuses a second restart when uncertainty follows absence
 1	pnpm registry lookup applies project isolation to its child
+1	pnpm still recovers a listener confirmed down after the stability window
 1	pnpm verification re-resolves the pinned owner and checks the active tree and shims
 1	pnpm worker deadline terminates an unresponsive worker
 1	poisoned store prunes on its hourly timer
@@ -11366,6 +11370,7 @@
 1	untrusted responses have strict size, type, UTF-8, schema and support-header bounds; diagnostics stay fixed
 1	untrusted upgrade TLS fails with fixed logs and no synthetic request data
 1	untrusted upstream certificate yields an empty 502
+1	unverified Bun fallback retains the UNSUPERVISED warning without certifying a running proxy
 1	unverified matching account metadata cannot stand in for the old bearer proof
 1	update --desktop reaches the headless updater with and without --json
 2	update dispatch preserves updater exit %s without executing the updater

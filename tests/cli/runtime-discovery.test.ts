@@ -289,3 +289,92 @@ test("pre-Phase-13 ocx-host health without a signed capability response cannot a
   expect(code).toBe(1);
   expect(JSON.parse(lines[0]!)).toMatchObject({ ok: false, reason: "discovery_failed" });
 });
+
+for (const service of [true, false]) {
+  for (const outage of ["once", "persistent", "deadline", "refused", "health timeout"] as const) {
+    test(`final update identity after ${service ? "service self-update" : "explicit restart"} handles ${outage} without another start`, async () => {
+      const server = await listener();
+      const request = direct.directLocalHttpFetch;
+      let elapsed = 0, restarts = 0, confirmations = 0;
+      const transport = spyOn(direct, "directLocalHttpFetch").mockImplementation(async (url, init, io) => {
+        if (elapsed >= 15_000 && outage === "health timeout" && String(url).endsWith("/healthz")) {
+          confirmations++;
+          throw new DOMException("health timeout", "TimeoutError");
+        }
+        if (elapsed >= 15_000 && String(url).endsWith("/api/system/capabilities")) {
+          confirmations++;
+          if (outage === "refused") return Response.json(future); // No response proof.
+          if (outage === "deadline") elapsed += 2_000;
+          if (outage === "persistent" || confirmations === 1) throw new Error("connection reset");
+        }
+        return request(url, init, io);
+      });
+      try {
+        writeFileSync(home.path("config.json"), JSON.stringify({ port: server.live.port, hostname: "127.0.0.1", providers: {} }));
+        const id = "final-confirmation";
+        await runGuiUpdateWorker(id, "latest", true, {
+          platform: "linux", launcherSupportsUpdateHomeFn: () => true,
+          serviceHomeAuthorityFn: () => ({ kind: "absent" }),
+          resolveOwnershipFn: () => ({ kind: "none", revision: 0 }),
+          checkForUpdateFn: () => ({
+            currentVersion: "2.100.0", latestVersion: future.version, channel: "latest", installer: "npm",
+            updateAvailable: true, canUpdate: true, command: "npm update", releaseNotesUrl: "",
+          }),
+          integrityFn: () => ({ ok: true, integrity: "sha512-testfixturevalue000000000" }),
+          cachePreflightFn: () => ({ ok: true, reason: "" }),
+          runCommandFn: () => ({ status: 0, signal: null }),
+          restartIo: {
+            serviceInstalledFn: () => service, scanListenPidsFn: () => ({ ok: false, error: "unavailable" }),
+            now: () => elapsed, sleepMs: async ms => { elapsed += ms; },
+            restartAfterUpdateFn: async () => { restarts++; },
+          },
+        });
+        expect(restarts).toBe(service ? 0 : 1);
+        const expectedReads = { once: 2, persistent: 3, deadline: 1, refused: 1, "health timeout": 3 };
+        expect(confirmations).toBe(expectedReads[outage]);
+        expect(elapsed).toBeLessThanOrEqual(17_000);
+        const saved = readUpdateJob(id);
+        if (outage === "once") {
+          expect(saved).toMatchObject({ status: "succeeded", restarted: true });
+        } else {
+          expect(saved).toMatchObject({ status: "failed", restarted: false });
+          expect(saved?.error).toMatch(/installed.*restart.*verified.*ocx status/i);
+          expect(saved?.log.at(-1)).toBe(saved?.error);
+          expect(JSON.stringify(saved)).not.toContain("connection reset");
+        }
+      } finally { transport.mockRestore(); await server.stop(); }
+    });
+  }
+}
+
+test("unverified Bun fallback retains the UNSUPERVISED warning without certifying a running proxy", async () => {
+  const server = await listener({ required: ["unsupported-feature/2"] });
+  let starts = 0;
+  try {
+    writeFileSync(home.path("config.json"), JSON.stringify({ port: server.live.port, hostname: "127.0.0.1", providers: {} }));
+    const id = "unverified-direct";
+    await runGuiUpdateWorker(id, "latest", true, {
+      platform: "linux", serviceHomeAuthorityFn: () => ({ kind: "same" }),
+      resolveOwnershipFn: () => ({ kind: "none", revision: 0 }),
+      checkForUpdateFn: () => ({
+        currentVersion: "2.100.0", latestVersion: future.version, channel: "latest", installer: "bun",
+        updateAvailable: true, canUpdate: true, command: "bun update", releaseNotesUrl: "",
+      }),
+      integrityFn: () => ({ ok: true, integrity: "sha512-testfixturevalue000000000" }),
+      runCommandFn: () => ({ status: 0, signal: null }),
+      restartIo: {
+        serviceInstalledFn: () => true,
+        restartAfterUpdateFn: async () => { starts++; return "unsupervised"; },
+      },
+    });
+    expect(starts).toBe(1);
+    expect(server.paths.at(-1)).toBe("/api/system/capabilities");
+    const saved = readUpdateJob(id);
+    expect(saved).toMatchObject({ status: "failed", restarted: false });
+    expect(saved?.error).toMatch(/installed.*restart.*verified.*ocx status/i);
+    expect(saved?.error).toContain("UNSUPERVISED");
+    expect(saved?.log.at(-1)).toContain("ocx service repair");
+    expect(JSON.stringify(saved)).not.toContain("is running UNSUPERVISED");
+    expect(JSON.stringify(saved)).not.toContain("unsupported-feature");
+  } finally { await server.stop(); }
+});

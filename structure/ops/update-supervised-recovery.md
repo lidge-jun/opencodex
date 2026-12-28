@@ -308,7 +308,14 @@ skipping the global wrapper stop selected before that read.
 After installation, a capability refusal during restart verification leaves the dashboard job
 `failed` with `restarted: false`. The worker directs the operator to inspect the serving runtime
 and its owner. A refusal cannot authorize a second start. A transient capability transport miss
-uses the existing health window. The CLI replacement observer in `src/cli/update-restart.ts`
+uses the existing health window. After the stability window, npm and pnpm retry final identity
+verification up to three times within two seconds, sharing that budget across health, signed
+capability reads and retry delays. This applies both to the service's own restart and to an
+explicit restart. Persistent uncertainty leaves the restart unverified and cannot trigger another
+service install. A confirmed missing listener or a verified stale process still permits recovery.
+When verification refuses a direct fallback, the operator also sees the UNSUPERVISED risk and
+`ocx service repair` guidance without a claim that the process is still running.
+The CLI replacement observer in `src/cli/update-restart.ts`
 retries a missed read only for the same attested child within its original deadline.
 
 For a matching managed home, the dashboard restart worker in `src/update/job.ts` follows the same order through

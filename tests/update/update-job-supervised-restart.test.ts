@@ -1,3 +1,4 @@
+import { RuntimeDiscoveryUnavailable } from "../../src/server/runtime-discovery";
 import { sameHomeRestartIo, absentHomeRestartIo } from "../helpers/update-home-fixtures";
 /**
  * Dashboard update worker: manager-first recovery after a failed service refresh (#7043), the
@@ -243,3 +244,34 @@ describe("dashboard restart after a failed service refresh", () => {
     expect(readUpdateJob(job.id)?.status).not.toBe("failed");
   });
 });
+
+async function checkFinalIdentity(sequence: "down throughout" | "uncertain then down" | "down then uncertain") {
+  const job = freshJob("pnpm-disappeared");
+  job.installer = "pnpm";
+  let now = 0, reads = 0, restarts = 0;
+  const ok = await finishGuiUpdateRestart(job, { port: 19106, hostname: "127.0.0.1", oldPid: 111 }, "pnpm", {
+    serviceInstalledFn: () => true,
+    scanListenPidsFn: () => ({ ok: false, error: "unavailable" }),
+    probeProxy: async () => true,
+    probeProxyIdentity: async () => {
+      reads++;
+      if (restarts) return { pid: 222, version: job.latestVersion! };
+      if ((sequence === "uncertain then down" && reads === 1) || (sequence === "down then uncertain" && reads > 1)) {
+        throw new RuntimeDiscoveryUnavailable();
+      }
+      return null;
+    },
+    now: () => now,
+    sleepMs: async ms => { now += ms; },
+    restartAfterUpdateFn: async () => { restarts++; },
+  });
+  const down = sequence !== "down then uncertain";
+  expect(ok).toBe(down);
+  expect(reads).toBe(down ? 4 : 3);
+  expect(restarts).toBe(down ? 1 : 0);
+  if (!down) expect(readUpdateJob(job.id)).toMatchObject({ status: "failed", restarted: false });
+}
+
+test("pnpm still recovers a listener confirmed down after the stability window", () => checkFinalIdentity("down throughout"));
+test("pnpm recovers when confirmed absence follows transient uncertainty", () => checkFinalIdentity("uncertain then down"));
+test("pnpm refuses a second restart when uncertainty follows absence", () => checkFinalIdentity("down then uncertain"));
