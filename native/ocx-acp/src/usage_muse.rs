@@ -10,13 +10,14 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-use crate::contracts::usage::ProviderUsageSnapshot;
-use crate::engine_sdk::muse::usage::parse_subscription_usage;
+use crate::contracts::ids::ProviderInstanceId;
 use crate::usage_cli::{
     CliLaunch, CliProbeSettings, JsonLines, ProbeFailure, account_quota, converse,
 };
 use crate::usage_types::{ModelFamily, QuotaGroup, QuotaSource, UnifiedAccountQuota};
 use crate::usage_wire::{epoch_ms, quota_groups};
+use goat2_usage::muse::usage::parse_subscription_usage;
+use goat2_usage::usage::ProviderUsageSnapshot;
 
 pub const MUSE_PROVIDER: &str = "muse";
 
@@ -143,7 +144,8 @@ pub struct MuseUsage {
 /// notification. `None` when any part of it is missing.
 pub fn parse_muse_usage(usage: &Value) -> Option<MuseUsage> {
     let snapshot = parse_subscription_usage(usage, MUSE_PROVIDER)?;
-    let snapshot: ProviderUsageSnapshot = serde_json::from_value(snapshot).ok()?;
+    let snapshot: ProviderUsageSnapshot<ProviderInstanceId> =
+        serde_json::from_value(snapshot).ok()?;
     Some(MuseUsage {
         observed_at_ms: epoch_ms(&snapshot.checked_at)?,
         groups: quota_groups(ModelFamily::Muse, &snapshot.windows, |_| {
