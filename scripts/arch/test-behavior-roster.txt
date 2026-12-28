@@ -3931,6 +3931,7 @@
 1	a plugin directory under a group-writable, non-sticky parent is refused
 1	a plugin directory writable by group or others is refused
 1	a plugin path that cannot be read is reported, not treated as empty
+1	a pnpm package that could not be accepted never repairs the service through the previous launcher
 1	a policy preserves required MCP ownership across translator-budget fallback
 1	a policy revision survives reload when the previous selection was unreadable
 1	a policy skips an empty translated required catalog and retains its native tools
@@ -10852,6 +10853,7 @@
 1	the Autobahn run is configured completely (both OCX_LINK_WS_AUTOBAHN_URL and OCX_LINK_WS_AUTOBAHN_REPORTS)
 1	the Bun updater refuses an unknown journal before stopping the proxy or starting the installer
 1	the Bun updater releases the lease before each service-manager-mediated start (#5760)
+1	the Bun updater settles its interrupted attempt when there is nothing newer to install
 1	the CLI accepts an unresolved Aside row and prints the warning without failing the sync
 1	the CLI catalog provider gates on eligibility, builds on a cold start, and answers from disk after a restart
 1	the CLI decoder accepts route fields and still rejects malformed ones
@@ -27845,16 +27847,23 @@
 1	with an edit nobody can attribute both files stay, and the backup can be reached
 # a rollback of an attempt that has a state snapshot
 1	a package that vanished after the swap comes back only after its state did
+1	a start finishes an interrupted commit, also when its bookkeeping fails
+3	an update of %s installation settles the snapshot of the attempt before it, or does not begin
 1	moves no package when the state cannot be restored, and the next start tries both again
+2	the bookkeeping of the snapshot does not keep a version from starting after a rollback that %s
+1	the previous version never returns to state that the new one wrote after a failed rollback
 # a rollback that may not or cannot happen
 1	a copy of the same version that was written over the new one by hand stays
+1	a record that cannot be read does not count as no rollback
 3	keeps both packages when %s
 1	leaves the live path empty rather than damaged, and names the complete version
 1	never puts the damaged version back that it rolls back from
 1	puts a package back when the journal breaks right after the new version was moved away
 1	records the way back when neither package goes into the live path
 1	says so even when that record cannot be written
+1	the updater closes a rollback that got the previous version in after all
 3	the updater may start the kept version when %s, but nothing starts during the rollback
+1	the updater starts no damaged version, and an unfinished rollback stays open
 # a rolling window's natural creep is not a reset
 1	a baseline written before observedAt existed fails OPEN
 1	a deadline that jumps a whole window is still a surprise reset
@@ -45529,10 +45538,12 @@
 # managed activation
 1	Bun publishes before launch and commits only a verified tree without state backups or LKG
 1	a linked pnpm directory is followed only from folders that nobody else can change
+1	a lock that cannot be removed does not fail an update that has nothing to install
 1	a package in a custom virtual store may move to a sibling that the pinned group links to, and nowhere else
 1	a successful exit cannot commit the wrong version or retry a damaged package
 1	a world-writable package folder is refused before the journal opens, a group-writable one is not
 3	a world-writable pnpm directory is refused before the journal opens: %s
+1	an installation that is up to date settles its own interrupted attempt, so that another one can update
 1	an interrupted preflight is cancelled only for the same physical installation
 1	an interrupted tag update whose package pnpm already switched can be retried
 1	pnpm interruption after a group switch requires integrity verification of the newly observed package
@@ -56064,6 +56075,7 @@
 6	%s %s finishes the restore first, or does not run
 10	%s always runs
 3	%s is not our help
+1	a home that other accounts can change does not start on half-restored files
 1	damaged snapshot records stop other commands, but never a stop
 1	service stop counts as a stop
 1	stop finishes the restore first, and may always stop the proxy

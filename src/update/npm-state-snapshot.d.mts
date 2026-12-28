@@ -3,7 +3,7 @@ import type { StateRestoreResult } from "./state-restore.mjs";
 import type { StateSnapshotResult } from "./state-snapshot.mjs";
 
 export { interruptedSnapshot } from "./state-restore.mjs";
-export { markStateSnapshotSwapped, settleActivationSnapshot } from "./state-snapshot.mjs";
+export { markStateSnapshotSwapped, settleActivationSnapshot, settleRecordedSnapshot, UNMOVED } from "./state-snapshot.mjs";
 
 interface SnapshotOptions {
   home: string;
