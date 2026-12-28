@@ -801,6 +801,9 @@ describe("bun test argv", () => {
   test("the hosted manifest carries explicit serial deadlines in seconds", () => {
     const rows = serialFullSuiteBatchManifest().split("\n");
     expect(rows.map(row => row.split("\t")[0])).toEqual([...SERIAL_FULL_SUITE_FILES]);
+    // Both files get their own process under the unmodified hosted deadline.
+    expect(rows).toContain("integrations/gemini-cli-crash-recovery.test.ts");
+    expect(rows).toContain("integrations/integration-crash-recovery.test.ts");
     for (const file of ["client-link-stop", "client-link-stop-recovery", "client-link-stop-sibling"]) {
       expect(rows).toContain(`clients/${file}.test.ts`);
     }

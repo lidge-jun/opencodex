@@ -494,6 +494,10 @@ export const SERIAL_FULL_SUITE_FILES = [
   "clients/client-link-stop.test.ts",
   "clients/client-link-stop-recovery.test.ts",
   "clients/client-link-stop-sibling.test.ts",
+  // These subprocess matrices took 51.46 s and 68.01 s alone in hosted run 52275312937.
+  // Separate their processes while keeping the shard assignment and default deadline.
+  "integrations/gemini-cli-crash-recovery.test.ts",
+  "integrations/integration-crash-recovery.test.ts",
   // Each compiles native/ocx-child (without, then with the link-ws-test-gate feature) and runs one Cargo
   // test set; a cold build can take a minute, so each runs alone rather than inside a 12-file batch.
   "clients/link-ocx-child-ws-gate.test.ts",
