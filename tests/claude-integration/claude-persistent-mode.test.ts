@@ -76,6 +76,13 @@ describe("Claude --persistent selector", () => {
     expect(decodeClaudePersistentSelector("ocx-claude-native--gpt-6.3-astra--persistent--fast", config)).toBeNull();
   });
 
+  test("a Fast base is judged by the route a model-map entry on its bare model selects", () => {
+    const mapped = (target: string) => ({ ...config, claudeCode: { modelMap: { "gpt-6.3-astra": target } } }) as OcxConfig;
+    const id = "ocx-claude-native--gpt-6.3-astra--fast--persistent";
+    expect(decodeClaudePersistentSelector(id, mapped("mock/plain"))).toBeNull();
+    expect(decodeClaudePersistentSelector(id, mapped("mock/opted"))).toBe("ocx-claude-native--gpt-6.3-astra--fast");
+  });
+
   test("with Fast rows off, a Fast base is not decoded", () => {
     const off = { ...config, fastRows: false } as OcxConfig;
     expect(decodeClaudePersistentSelector("ocx-claude-native--gpt-6.3-astra--fast--persistent", off)).toBeNull();
@@ -185,6 +192,10 @@ describe("Persistent discovery rows", () => {
       openai: { ...canonical, models: [real], modelReasoningEfforts: { [real]: ["high", "persistent"] } } } } as OcxConfig;
     expect(decodeClaudePersistentSelector(both, owned)).toBe("ocx-claude-native--gpt-6.3-astra--fast");
     expect(await list(owned)).toEqual([plain]);
+    // A mapped bare slug takes the Fast row elsewhere. The plain alias never consults that entry.
+    for (const target of ["mock/plain", "mock/opted"]) {
+      expect(await list({ ...config, claudeCode: { modelMap: { "gpt-6.3-astra": target } } } as OcxConfig)).toEqual([plain]);
+    }
   });
 
   test("list a Persistent sibling only for readable natives that support it", () => {

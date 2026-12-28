@@ -88,19 +88,21 @@ export function decodeClaudePersistentSelector(
   if (namesKnownModel(resolveAlias(model) ?? model, config)) return null;
   const base = model.slice(0, -PERSISTENT_SELECTOR_SUFFIX.length);
   if (!base) return null;
+  // Ingress resolves the Fast row's bare model once more, so a model-map entry on it decides the route.
   const fastRow = parseFastOnlyRowId(config, () => decodeClaudeFastSelector(base, cc));
-  return routeSupportsPersistent(fastRow?.baseId ?? resolveInboundModel(base, cc), config) ? base : null;
+  return routeSupportsPersistent(resolveInboundModel(fastRow?.baseId ?? base, cc), config) ? base : null;
 }
 
 /**
  * True when picking `<baseId>--persistent` really selects Persistent on that listed row. A Fast base
- * must also parse as a synthetic Fast row: a real model can own the `--fast` id, and ingress then
- * routes to that model instead of the Fast tier the row names.
+ * must also reach the model the row names: a real model can own the `--fast` id, and a model-map
+ * entry can send the bare model elsewhere.
  */
 export function persistentRowSelectable(baseId: string, config: OcxConfig): boolean {
   if (decodeClaudePersistentSelector(persistentSelectorId(baseId), config) !== baseId) return false;
-  return !baseId.endsWith("--fast")
-    || parseFastOnlyRowId(config, () => decodeClaudeFastSelector(baseId, config.claudeCode)) !== null;
+  if (!baseId.endsWith("--fast")) return true;
+  const fastRow = parseFastOnlyRowId(config, () => decodeClaudeFastSelector(baseId, config.claudeCode));
+  return fastRow !== null && resolveInboundModel(fastRow.baseId, config.claudeCode) === fastRow.baseId;
 }
 
 /** Append the Persistent texts to an Anthropic `system` so a token count matches the real turn. */
