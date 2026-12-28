@@ -34,6 +34,8 @@ export interface ConnectionRestorePreview {
   /** `restore` when the switch-off would run; otherwise the refusal or skip it would hit. */
   outcome: string;
   changes: ConnectionKeyChange[];
+  /** Codex only: opencodex.config.toml stays, because it holds content OpenCodex did not generate. */
+  profilePreserved?: true;
 }
 
 export interface ConnectionView {

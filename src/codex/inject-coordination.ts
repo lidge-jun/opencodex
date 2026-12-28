@@ -7,9 +7,8 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 
-import { publishCodexArtifact, publishCodexConfigIfUnchanged } from "./inject/config-write-section";
-import { ConfigWriteContentChanged, configDigest, publishedConfigDigest, withConfigWriteLockHeld, type LockHandle } from "./config-write-lock";
-import { atomicWriteFile } from "../config";
+import { publishCodexArtifact, publishCodexConfigIfUnchanged, replaceIfUnchanged } from "./inject/config-write-section";
+import { ConfigWriteContentChanged, configDigest, publishedCodexProfile, publishedConfigDigest, withConfigWriteLockHeld, type LockHandle } from "./config-write-lock";
 import type { CodexWriteLockResult, CodexWriteLockSkipReason } from "./codex-write-lock";
 import { HUB_GATED_SKIP_MESSAGE } from "./desired-state";
 import { siblingSkipMessage } from "./sibling-start";
@@ -408,8 +407,12 @@ export function restoreCodexPreImages(
     // An unreadable surface proves nothing; the guarded restore attempt reports it as unrestored.
     try { current = readOrNull(path); } catch { return ["restore"]; }
     if (current === bytes) return ["skip", current];
-    if (name === "profile" && profilePublish
-      && (profilePublish.published === undefined || current !== profilePublish.published)) return ["skip", current];
+    // The profile goes back only over what this change made of it. An injection names that itself, a restore's section
+    // recorded it. Anything else in the file is an edit made meanwhile.
+    if (name === "profile" && (profilePublish || held)) {
+      const published = profilePublish ? profilePublish.published : publishedCodexProfile(held!);
+      if (published === undefined || current !== published) return ["skip", current];
+    }
     if (name !== "config") return ["restore", current];
     const ours = held ? publishedConfigDigest(held) : undefined;
     if (ours === undefined) return [held ? "skip" : "restore", current];
@@ -428,25 +431,13 @@ export function restoreCodexPreImages(
       if (need === "skip") continue;
       if (need === "foreign") { unrestored.push(name); continue; }
       afterCompensationDecisionForTests?.(name);
-      if (name === "config" && heldConfigWriteLock !== undefined) {
-        if (decided === undefined) throw new ConfigWriteContentChanged();
-        // Publish over, or remove, only the exact bytes judged to be this section's publication.
-        if (bytes !== null) { publishCodexConfigIfUnchanged(held, "compensate", decided, bytes); continue; }
-        publishCodexArtifact(path, held, (destination, hooks) => {
-          hooks.validateBeforeRename?.(destination);
-          if (readOrNull(destination) !== decided) throw new ConfigWriteContentChanged();
-          if (existsSync(destination)) require("node:fs").unlinkSync(destination);
-          hooks.afterRename?.(destination);
-        });
+      if (decided === undefined) throw new ConfigWriteContentChanged();
+      // Publish over, or remove, only the exact bytes the decision was made on.
+      if (name === "config" && heldConfigWriteLock !== undefined && bytes !== null) {
+        publishCodexConfigIfUnchanged(held, "compensate", decided, bytes);
         continue;
       }
-      publishCodexArtifact(path, held, (destination, hooks) => {
-        if (bytes === null) {
-          hooks.validateBeforeRename?.(destination);
-          if (existsSync(destination)) require("node:fs").unlinkSync(destination);
-          hooks.afterRename?.(destination);
-        } else if (readOrNull(destination) !== bytes) atomicWriteFile(destination, bytes, undefined, hooks);
-      });
+      publishCodexArtifact(path, held, replaceIfUnchanged(decided, bytes));
     } catch {
       unrestored.push(name);
     }

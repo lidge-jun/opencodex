@@ -27,6 +27,7 @@ import { EXPORT_CLIENTS, ClientPathError, zcodeLegacyHomeDir, zcodeProviderStore
 import type { TargetFormat } from "./serialize";
 import { PARSE_FAILED, loadTarget, parseConfig, type IntegrationIO } from "./config-io";
 import { AmbiguousSelectorError, InvalidSelectorError, readPath } from "./merge";
+import { namesProxy } from "./moved-entry";
 import type { OwnershipRecord } from "./ownership";
 import { INTEGRATION_CLIENTS, resolveIntegrationPaths, type ResolvedIntegrationPaths, type IntegrationClientId } from "./registry";
 
@@ -122,20 +123,23 @@ function storeTarget(
  * Uncertainty answers yes. An unreadable or unparseable config file is a state
  * the classifier is about to refuse on, and it must refuse on the file our
  * record is about rather than silently move the operation to a different one.
- * An ambiguous or invalid selector is the same kind of answer.
+ * An ambiguous or invalid selector is the same kind of answer. With "baseUrl",
+ * an entry under another name that leads there counts too.
  */
-function recordedBlockStillPresent(
+export function recordedBlockStillPresent(
   io: IntegrationIO,
-  format: ConfigFormat,
+  format: TargetFormat,
   configPath: string,
   record: OwnershipRecord,
+  { jsonc = false, baseUrl }: { jsonc?: boolean; baseUrl?: string } = {},
 ): boolean {
   const loaded = loadTarget(io, configPath);
   if (!loaded.ok) return true;
-  const parsed = parseConfig(loaded.before, format);
+  const parsed = parseConfig(loaded.before, format, { jsonc });
   if (parsed === PARSE_FAILED) return true;
   try {
-    return record.fragmentPaths.some(path => readPath(parsed, path) !== undefined);
+    return record.fragmentPaths.some(path => readPath(parsed, path) !== undefined)
+      || (baseUrl !== undefined && namesProxy(parsed, baseUrl));
   } catch (error) {
     if (error instanceof AmbiguousSelectorError || error instanceof InvalidSelectorError) return true;
     throw error;

@@ -42,6 +42,12 @@ function runtime(body: unknown = { connections: ROWS }, status = 200) {
 }
 
 describe("ocx connections", () => {
+  test("says that switching back keeps a Codex profile OpenCodex did not generate", async () => {
+    const row: ConnectionView = { ...ROWS[0]!, restorePreview: { outcome: "restore", changes: [], profilePreserved: true } };
+    expect(await handleConnectionsCommand([], runtime({ connections: [row] }).deps)).toBe(0);
+    expect(printed()).toContain("  Switching it back would keep opencodex.config.toml, which holds content OpenCodex did not generate.");
+  });
+
   test("prints every row with its state, owner, reasons and what switching back would change", async () => {
     const { requests, deps } = runtime();
     expect(await handleConnectionsCommand([], deps)).toBe(0);

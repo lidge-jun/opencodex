@@ -3292,6 +3292,7 @@
 1	a first authoritative discovery bootstraps without hiding the existing catalog
 1	a first discovery failure backs off even with no last good list
 1	a first display-only observation stays unknown and opt-out observations never become receipts
+5	a first release never named %s as its proxy
 1	a first route that hangs is abandoned at the probe bound and the second is tried
 1	a first turn with an assistant or tool item is never new, however many user messages it has
 1	a first-party Desktop off saves nothing and says so
@@ -3966,6 +3967,7 @@
 1	a production plan is deterministic while Windows apply stays explicitly disabled
 1	a profile can fill the missing account while retaining the exchange organization
 1	a profile for a different proven account leaves token identity and labels untouched
+1	a profile that cannot be read safely stops the restore before anything changes, as its preview says
 1	a program that appends all the time loses nothing to compressing and restoring
 1	a project dotenv compact window does not come back through auto-context
 1	a project preload runs with dotenv disabled and ordinary launcher commands retain the project
@@ -5407,6 +5409,7 @@
 1	an uncovered reset-derived cooldown can still be recovered by the reset reread
 1	an undetermined platform carries the remote reason as a hint (#8972)
 1	an unfinished sibling prevents replaying a completed advisor call
+2	an uninstall after the person deleted our %s gives up the ownership and writes nothing
 1	an unknown cause word is not echoed
 1	an unknown delivery close cannot resend a delta
 1	an unknown entry in the shared native-profile vault still reaches the observer
@@ -5827,6 +5830,7 @@
 1	by default the pool moves to another account instead of the full main login
 1	byte pressure deletes connection-owned state instead of spilling it to disk
 1	bytes past the cap after message_stop do not turn a finished turn into a failure
+1	bytes that are no text are not ours, for the restore and its preview
 1	cache drops previous values on a pid, boot, build, version, endpoint or engine change
 1	cache intent cannot replace even identical catalog bytes
 1	cache read below P: nothing new commits and the entry is deleted
@@ -6872,6 +6876,7 @@
 2	every account held on quota answers usage_limit_reached with resets_at (pool enabled: %p)
 1	every ad-hoc holder probe reads the kernel through the shared rule
 1	every authentication rejection includes a Basic proxy challenge before any dial
+1	every character a catalog path can hold is recognized as OpenCodex writes it
 1	every confirm-host write goes through the locked pin check
 1	every contended entry point and probe answers from one attempt that never waits
 1	every cooperating writer bumps only when its committed bytes change
@@ -10873,6 +10878,7 @@
 1	the cc catalog follows the CLI client and CLI intent; the bootstrap follows CLI intent alone
 1	the census reader prints only the first record's command (#8359)
 12	the census reader rejects %s (#8359)
+1	the character those bytes are read as is text when the file holds it
 1	the check above recognizes each kind of direct read
 1	the check before a tool result looks at the account that issued the call
 1	the check runs under Node, as the launcher needs
@@ -12426,7 +12432,9 @@
 # %s
 42	%s at every file operation keeps every row exactly once
 5	an edit beside our entries survives refresh and disconnect, and the file ends as the person's own
+1	an uninstall gives up the ownership and leaves the file alone
 5	connecting and disconnecting gives a file with Windows line ends back byte for byte
+1	so does one after the whole file was deleted, without creating it again
 5	undo brings the exact text from before the connection back
 # %s developer role
 2	a config saved before the record is resolved with the fold
@@ -12467,6 +12475,8 @@
 4	sidecars ask for low effort
 # %s, cut off at every operation
 2	with a %s manifest no row is read twice and no older row is missing
+# %s: our entry under another name
+1	still leads to the proxy, so an uninstall keeps the ownership or takes the entry out
 # --ignore-activity (T5d3b)
 3	%s %p without a single-link restart is a usage error
 1	a restart on one link sends ignoreActivity: true
@@ -13724,7 +13734,10 @@
 1	a disconnected implicit refresh loads no catalog and creates no ownership store
 1	a disconnected single-profile enable leaves other profiles off
 1	a pending root-store operation remains recovering after its legacy profile is removed
+1	a profile store that cannot be used hides no interrupted change of another one
 1	an account switch during persistence does not retarget a selected write
+1	an interrupted change in a store its listed profile does not use is not that profile's
+1	an interrupted change stays visible when its listed profile can only report something else
 1	an interrupted first apply in the root store belongs to its profile before anything pinned it
 1	bulk intent clears overrides without conflating desired and actual outcomes
 1	conflicting available snapshot copies refuse lookup and restore before saving or writing
@@ -13741,6 +13754,7 @@
 1	mixed legacy history imports a sibling snapshot without clobbering the root owner
 1	one flight covers save and writes across different profile scopes
 1	one profile IO failure does not suppress later writes
+1	ownership records nobody can read are evidence, also of a profile Aside does not list
 1	repeated oversized profile writes discard only their unused store snapshots
 1	restore preflight refuses drift and expired snapshots before saving intent
 1	restore save failure leaves history, bytes and existing policy unchanged
@@ -16965,7 +16979,7 @@
 1	test reset settles an active flight and suppresses late terminal state
 1	uses intrinsic listener registration for validated request signals
 # Codex restore preview matches the real restore
-6	scenario
+12	scenario
 # Codex resume --if-healthy (#8398)
 1	a failed quota read keeps the pause
 1	a fresh quota read by the live credential resumes an automatically paused account
@@ -27365,6 +27379,20 @@
 1	an undo that removes the file it once created is settled too
 1	recovering twice changes nothing more
 1	the next change to the client recovers without a restart, and says what it did to a recovered state
+# a process that died while it gave up the ownership
+1	Cline: neither file is written, and an edited one is left to the person
+1	after the record was dropped, and a block is back: its only trace stays and the uninstall stops
+1	after the record was dropped, and the block is in another file OpenCode reads: the same
+1	after the record was dropped, and the block is in the file it was for, which DSH left since: the same
+1	after the record was dropped: the change is finished, also beside an edit
+1	before the record was dropped, and the block is back: the uninstall takes it out
+1	before the record was dropped: nothing happened, and the next uninstall does it
+# a profile OpenCodex generated
+1	is recognized as an earlier release wrote it (%i)
+1	is recognized in every form this version writes
+# a profile with anything else in it is the person's
+5	%s
+2	%s: one added or changed line
 # a prototype-shaped model id resolves to no override
 4	%s yields null rather than an inherited function
 1	so the behavior fingerprint stays computable
@@ -27391,6 +27419,10 @@
 # a real user document is not rejected for being richer than ours
 1	hermes: YAML nulls survive an apply and a disable
 1	kimi: a numeric TOML array survives an apply and a disable
+# a record for a file the client does not use any more
+1	DSH: it imported settings.yaml into its profile, with or without our entry
+1	Kilo: the file was deleted and Kilo would create another one
+1	a record of another home still says nothing about this one
 # a record naming this process's own PID
 3	`a record with ${label} still refuses`
 1	a pid file alone carries no owner scope and still refuses
@@ -28816,6 +28848,19 @@
 1	--check only reports it and binds nothing
 1	an image that is not the installed ocx, or a runtime that cannot be bound, is never restarted
 1	is bound before the restart and replaced through its owner
+# an edit made while a journal puts the profile back
+1	an edit that is the earlier profile already is not taken for the restore's own write
+2	back to %s without an edit
+2	back to %s: the edit stays, nothing is half restored and the journal is kept
+# an edit made while a restore runs
+1	is not written over when a later step fails and config.toml is rolled back
+1	keeps the profile also when it changed into another one OpenCodex could have written
+1	keeps the profile, and the restore says so
+1	without one, that roll back brings the removed profile back
+# an edit made while a roll back puts the profile back
+3	%s completes without one
+3	%s keeps the edit and reports the roll back as incomplete
+2	bytes that only read like ours are an edit (back to %j)
 # an edit to a shared answer vector alone
 1	starts the Bun suite, whose affected-test selection finds the vector test
 1	starts the Rust suite that reads the same files
@@ -28837,6 +28882,21 @@
 1	forty uploads of an ordinary session are admitted together on the default budget
 1	no room before the wait ends is a busy refusal, not a body that is too large
 1	the reservation follows the wire size between the floor and the decode bound
+# an entry that comes back while its ownership is given up
+3	%s: in its own file
+1	Cline: nothing came back, and the ownership goes
+1	Hermes: a YAML value of the person that contains itself is looked at once
+1	OpenCode: in another file it reads
+1	OpenCode: under another name
+# an entry that could still be there keeps the ownership
+2	%s: an edited entry
+3	%s: the entry was moved into %s, which the client reads too
+1	Cline: only one of the two files was cleaned
+2	Droid: a row whose %s was edited
+1	Kimi Code: the provider is gone and a model is left
+1	OpenCode: a file that cannot be read as JSON
+1	OpenCode: a value sits where our section would be
+1	a client directory that is away, because the entry comes back with it
 # an existing plant is replaced only under its transaction lock
 1	a build without install-plant cannot replace an existing plant (fail closed)
 1	a fresh plant and a later one both go through install-plant
@@ -43840,6 +43900,9 @@
 1	malformed notice before a valid suffix remains byte-for-byte
 1	retains prefix trailing spaces after a successful peel and failed next candidate
 1	twenty thousand footers after many fences are dropped without repeated prefix scans
+# lines that no release wrote together
+7	%s
+1	taking out one line leaves a file of ours only where a release or setting has none
 # link Codex injection
 1	keeps websocket support for a localhost hub routing target
 1	rebuilds an earlier env_key link table into the root form
@@ -48403,6 +48466,7 @@
 1	a word from a newer proxy is printed as sent
 1	every state, owner and drift reason has the dashboard's words
 1	prints every row with its state, owner, reasons and what switching back would change
+1	says that switching back keeps a Codex profile OpenCodex did not generate
 # ocx connect|disconnect antigravity|agy
 1	a running proxy gets the POST, and a 409 refusal exits 5 with the message
 1	agy disconnect identifies the profile and repair after manual block removal
@@ -53355,6 +53419,8 @@
 1	keeps the root keys an operator added to the profile
 1	leaves the generated profile alone when there is nothing to carry
 1	never carries a key this build owns, even when the template omits it
+# profiles with a store of their own
+1	an Aside account and a named Hermes profile give up their ownership too
 # projectCodexAccountHealth
 1	a non-terminal validation failure does not claim the credential is dead
 2	a stored verification failure surfaces %s as %s
@@ -63816,6 +63882,9 @@
 1	a claim with no hardenPath runs the real ACL sequence under a forced win32
 1	an owner with no hardenPath runs the real ACL sequence under a forced win32
 1	the production owner default consumes one timeout memo and then acquires
+# the provider name
+8	%j is one OpenCodex never writes
+5	%j is recognized as OpenCodex writes it
 # the provider send boundary
 1	a destination rebuilt by a dispatch override is decided before its dispatch receipt
 1	a route that is not exempted still dispatches once through the proxy
@@ -66677,6 +66746,17 @@
 1	a Rust file from outside the crate, once the files it reads are named as well
 1	an executable file with its folder, and not alone
 1	not a file that the scripts write
+# what is left of a profile Aside no longer lists is not hidden by a listed one
+1	Hermes itself is its default profile and is reported once
+2	a record that cannot be read beside a profile that is only not installed: %s
+2	an interrupted change beside one of a listed profile: %s
+1	an interrupted change of a listed profile alone is reported once
+2	and beside %s both are reported
+1	without such a record a profile that is not installed still needs nothing
+# what the person is shown and can take back
+2	a failing %s keeps the ownership and the file
+1	a preview goes stale when only the ownership changed
+1	the preview names the ownership alone, and an undo claims nothing
 # what turns a feature off
 1	%s can be turned off by the file and by the variable
 1	a damaged config.json changes nothing
