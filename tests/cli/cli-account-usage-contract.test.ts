@@ -56,8 +56,15 @@ const INVALID: Readonly<Record<string, readonly (readonly string[])[]>> = {
   agy: [["bogus"], ["use"], ["remove"], ["login"], ["use", "../x"], ["login", "../x"], ["login", "a", "b"], ["remove", "default"], ["add", "Not Valid"], ["add", "a", "b"]],
   "agy status": [["--bogus"], ["--provider"], ["extra"]],
   "agy list": [["--bogus"], ["extra"]],
-  "reset-credits": [["main", "--consume"], ["main", "extra"]],
-  "grok-reset-coupons": [["--consume"], ["a", "extra"]],
+  "reset-credits": [
+    ["main", "--consume"], ["main", "extra"], ["main", "--yes"], ["--consume", "--yes"],
+    ["main", "--consume", "--yes"], ["main", "--operation-id", "old"], ["main", "--credit-id", "old"],
+    ["main", "--account-receipt", "old"], ["main", "--confirm-account", "--yes"],
+  ],
+  "grok-reset-coupons": [
+    ["--consume"], ["a", "extra"], ["--yes"], ["--consume", "--yes"], ["main", "--consume", "--yes"],
+    ["main", "--token-id", "old"], ["--operation-id", "old"], ["--consume=yes"],
+  ],
   "anthropic-reset-grants": [["a", "extra"], ["--provider", "other"]],
   "main doctor": [["extra"], ["--yes"]],
   "main list": [["extra"], ["--rollback"]],
@@ -115,6 +122,17 @@ describe("ocx account usage errors", () => {
     expect(String(printed.error)).not.toStartWith("Error:");
     if (printed.usage !== undefined) expect(String(printed.usage)).toStartWith(`ocx account ${command.split(" ")[0]}`);
     expect(stderr).not.toHaveBeenCalled();
+  });
+
+  test("reset inspection errors never repeat obsolete selector values", async () => {
+    const calls: string[] = [];
+    for (const [command, flag] of [["reset-credits", "--account-receipt"], ["grok-reset-coupons", "--token-id"]]) {
+      for (const args of [[flag, "private-operand"], [flag + "=private-operand", "--json"]]) {
+        expect(await cmdAccount([command, "main", "--consume", "--yes", ...args], deps(calls))).toBe(2);
+      }
+    }
+    expect(calls).toEqual([]);
+    expect(JSON.stringify([stdout.mock.calls, stderr.mock.calls])).not.toContain("private-operand");
   });
 
   test.each([[[]], [["bogus"]]])("account %j without a known subcommand exits 2 in both forms", async args => {

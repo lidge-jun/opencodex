@@ -232,7 +232,7 @@ ocx v2 mode v2
 ocx v2 threads 8
 ```
 
-Utilice `ocx agent` para la configuración de delegación, lista, límite de esfuerzo y reserva:
+Utilice `ocx agent` para configurar la delegación, la lista de agentes y las alternativas. Ajuste los límites de esfuerzo con `ocx effort`.
 
 ```bash
 ocx agent status
@@ -243,7 +243,7 @@ ocx agent fallback set gpt-5.6-luna,xai/grok-4.5 --poll-ms 60000
 ocx effort set --subagent max
 ```
 
-El comando de nivel superior `ocx effort` es el punto de entrada canónico para la inspección de esfuerzo y sus límites (p. ej. `ocx effort high`, `ocx effort status`, `ocx effort clear`), con `ocx agent effort` preservado como una ruta compatible con versiones anteriores. Obsérvese que `ocx effort clear` elimina los límites del agente principal y del subagente activo mientras deja intacta la delegación `injectionEffort` (use `ocx effort set --injection -` o `ocx agent injection set --effort -` para borrar el esfuerzo de inyección).
+El comando de nivel superior `ocx effort` es el punto de entrada canónico para la inspección de esfuerzo y sus límites (p. ej. `ocx effort high`, `ocx effort status`, `ocx effort clear`). Obsérvese que `ocx effort clear` elimina los límites del agente principal y del subagente activo mientras deja intacta la delegación `injectionEffort` (use `ocx effort set --injection -` o `ocx agent injection set --effort -` para borrar el esfuerzo de inyección).
 
 Pase `-` para borrar un valor nullable de `ocx agent injection`, o use la acción relevante de `clear` para una lista o lista de reserva. Vea el [CLI referencia](/es/reference/cli/) para todas las familias de comando.
 

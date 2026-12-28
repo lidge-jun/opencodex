@@ -8,6 +8,7 @@ import {
   type OwnedIntegrationRefreshInput,
   type OwnedIntegrationRefreshOutcome,
 } from "./owned-refresh";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 const CATALOG_REFRESH_CLIENTS: readonly IntegrationClientId[] = [
   "mcode", "pi", "aside", "raycast", "omo", "cline", "commandcode", "dsh", "droid",
@@ -37,7 +38,7 @@ export async function refreshOwnedCatalogIntegrations(
 ): Promise<OwnedIntegrationRefreshOutcome[]> {
   // Client files are shared with the live proxy a sibling instance runs beside; their entries
   // point at the owner's port, and refreshing them here would re-point them at this one.
-  if (siblingOfLivePort() !== null) return [];
+  if (siblingOfLivePort() !== null || clientWriteRefusal() !== null) return [];
   let models: Promise<readonly ExportModel[]> | undefined;
   const loadModels = () => models ??= Promise.resolve().then(() =>
     typeof input.models === "function" ? input.models() : input.models);

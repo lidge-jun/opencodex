@@ -1,3 +1,5 @@
+import { providerCapabilityRefusal } from "../provider-capability-refusal";
+import { ProviderCapabilityError } from "../../providers/registry";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
 import type { ResponsesRequestContext } from "./core-options";
 import type { PreparedResponsesRequest } from "./request-prepare";
@@ -21,7 +23,7 @@ import {
 import { shouldResolveOpenAiWebSearchSidecar } from "../../web-search";
 import { shouldResolveOpenAiPassthroughWebSearchBridge } from "../../web-search/passthrough-bridge";
 import {
-  listOpenAiForwardSidecarCandidates,
+  selectOpenAiForwardSidecar,
   captureExplicitOpenAiCallerAuth,
   resolveFirstUsableOpenAiSidecar,
 } from "../../providers/openai-sidecar";
@@ -50,7 +52,8 @@ async function resolveResponsesOpenAiSidecar(
   route: Pick<ComboTargetRoute, "codexAccountId">,
 ): Promise<ResolvedOpenAiForwardSidecar | undefined> {
   try {
-    const candidates = listOpenAiForwardSidecarCandidates(config);
+    const { forwardCandidates: candidates, unsupported } = selectOpenAiForwardSidecar(config);
+    if (unsupported) throw unsupported;
     let sidecarAuth = options.openAiSidecarAuth;
     if (!sidecarAuth && options.allowStoredOpenAiSidecarAuth === true
       && route.codexAccountId === undefined
@@ -198,7 +201,12 @@ export async function prepareResponsesSidecarAuth(
       : (shouldResolveOpenAiWebSearchSidecar(config, parsed, isPassthrough)
         || shouldResolveOpenAiPassthroughWebSearchBridge(route.provider, parsed, isPassthrough)));
   if (needsOpenAiVision || needsOpenAiSearch) {
-    openAiSidecar = await resolveResponsesOpenAiSidecar(requestContext, route);
+    try {
+      openAiSidecar = await resolveResponsesOpenAiSidecar(requestContext, route);
+    } catch (error) {
+      if (error instanceof ProviderCapabilityError) return providerCapabilityRefusal(error);
+      throw error;
+    }
   }
 
   // Vision sidecar: the routed model can't see images (provider.noVisionModels). Describe each

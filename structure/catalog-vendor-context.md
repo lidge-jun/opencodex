@@ -66,7 +66,7 @@ the source model's record from Reserve. Native capacity remains defined by the
 Restoring [Persistent on native and account-bound rows](catalog-effort-clamp.md) preserves these context limits
 and leaves custom provider reasoning settings untouched.
 
-The first-party DeepSeek catalog retains `deepseek-v4-pro`: its retirement plan was withdrawn, and the official models endpoint still advertises it. `src/codex/catalog/parsing.ts` does not exclude that first-party row; third-party exclusions remain provider-specific. `src/providers/registry/entries-core.ts` restores its text-only capability, context window, reasoning controls and inbound-scoped Responses route while retaining Flash as the default. Evidence: [official service continuation notice](https://api-docs.deepseek.com/updates/), checked 2026-10-23.
+The first-party DeepSeek catalog retains `deepseek-v4-pro`: its retirement plan was withdrawn, and the official models endpoint still advertises it. `src/codex/catalog/parsing.ts` does not exclude that first-party row; third-party exclusions remain provider-specific. `data/providers/registry.v1.json` restores its text-only capability, context window, reasoning controls and inbound-scoped Responses route while retaining Flash as the default. Evidence: [official service continuation notice](https://api-docs.deepseek.com/updates/), checked 2026-10-23.
 
 ## OpenCode Go discovery
 
@@ -90,7 +90,7 @@ The catalog omits `pricingStatus` when the evidence is insufficient. Covered by
 
 OpenCode Go also retains `opencode-go/deepseek-v4-pro`: `src/codex/catalog/parsing.ts`
 does not exclude it while unverified third-party V4 Pro gateway slugs remain in
-`ROUTED_MODEL_COMPATIBILITY_EXCLUSIONS`. `src/providers/registry/entries-core.ts`
+`ROUTED_MODEL_COMPATIBILITY_EXCLUSIONS`. `data/providers/registry.v1.json`
 carries its published 1,000,000-token window, text-only modality (`noVisionModels`),
 `high`/`max` effort ladder (clamping `low`/`medium`/`xhigh` to `high`), reasoning
 summaries, `reasoning_content` replay, and `json_schema` downgrade (`opencode-zen`

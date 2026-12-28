@@ -1,5 +1,5 @@
 import type { OcxConfig } from "../types";
-import { shouldSyncCodexOnStart } from "./desired-state";
+import { codexSyncConfigured, shouldSyncCodexOnStart } from "./desired-state";
 import { tomlString } from "./paths";
 import {
   isEffectiveCodexClientCompaction,
@@ -138,7 +138,8 @@ export async function observedCodexDesktopSwitchApply(config?: OcxConfig): Promi
   let provider: string | null;
   try {
     // Admission-token routing needs its own provider table even with both switches off.
-    const managed = config && shouldSyncCodexOnStart(config)
+    // Pausing client writes does not change the routing we expect to find on disk.
+    const managed = config && codexSyncConfigured(config)
       && config.runtimeRole !== "client" && !shouldInjectApiAuthHeader(config);
     const observed = observeDesktopRouting(!managed ? undefined
       : isEffectiveCodexDesktopAuthless(config) ? "authless"

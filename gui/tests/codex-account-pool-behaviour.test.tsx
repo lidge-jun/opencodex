@@ -133,7 +133,11 @@ beforeEach(() => {
         const gate = nextPauseResponseGate;
         nextPauseResponseGate = null;
         if (gate) await gate;
-        const body = JSON.parse(String(init?.body)) as { id: string; paused: boolean };
+        const body = JSON.parse(String(init?.body)) as { id: string; paused: boolean; ifHealthy?: boolean };
+        if (!pauseMutatesServer && body.ifHealthy) {
+          return Response.json({ ok: true, id: body.id, paused: false, unchanged: true,
+            activeCodexAccountId: pauseResponseActiveId, affectedAccountIds: [body.id, "__main__"] });
+        }
         if (pauseMutatesServer) {
           accounts = accounts.map(account => (
             typeof account === "object" && account !== null && "id" in account
@@ -426,6 +430,28 @@ test("pausing the main sentinel updates its distinct account row before reload",
     releaseReload();
     await new Promise((resolve) => setTimeout(resolve, 30));
   });
+});
+
+test("a guarded Codex no-op leaves the named and linked pauses intact until the roster settles", async () => {
+  const pauseDetails = { reason: "subscription_expired", pausedAt: 42 };
+  accounts = ["__main__", "pool"].map(id => ({ id, email: id, isMain: id === "__main__",
+    paused: true, pauseDetails, priority: 0, hasCredential: true, quota: null }));
+  const seen = await mountController();
+  pauseMutatesServer = false;
+  pauseResponseActiveId = "pool";
+  let release!: () => void;
+  nextActiveResponseGate = nextAccountsResponseGate = new Promise<void>(resolve => { release = resolve; });
+  try {
+    await act(async () => {
+      expect(await seen.current!.setAccountPaused("pool", false, true)).toEqual({ ok: true, unchanged: true });
+    });
+    expect(seen.current!.accounts.map(a => [a.paused, a.pauseDetails])).toEqual([[true, pauseDetails], [true, pauseDetails]]);
+    expect(seen.current!.activeId).toBeNull();
+  } finally {
+    accounts = [{ id: "pool", email: "pool", isMain: false, paused: false, priority: 0, hasCredential: true, quota: null }];
+    await act(async () => release());
+  }
+  expect(seen.current!.accounts.map(a => [a.id, a.paused])).toEqual([["pool", false]]);
 });
 
 test("pausing stores the actual fallback account returned by the API", async () => {

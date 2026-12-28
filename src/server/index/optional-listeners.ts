@@ -42,6 +42,7 @@ import { readLinkStore, writeLinkStore } from "../../link/store";
 import { linkStorePath } from "../../link/paths";
 import { readLinkRetirement } from "../../link/retirement";
 import { withConfigMutationLockSync } from "../../config/mutation-lock";
+import { featureDisabled } from "../../features/kill-switches";
 export { LINK_INGRESS_HOSTNAME } from "./link-listener";
 import type { ServerIngress } from "./serve-options";
 import { linkHomeFeatures } from "../../remote/features";
@@ -285,7 +286,8 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
         homeFeatures: () => linkHomeFeatures(activeConfig),
         ...(ctx.websocket && ctx.linkPolicy ? { responsesWebsocket: {
           handler: ctx.websocket,
-          enabled: () => activeConfig !== undefined && linkResponsesWebsocketEnabled(activeConfig),
+          // Turning this off drains open sockets: a running turn finishes on its socket.
+          enabled: () => activeConfig !== undefined && linkResponsesWebsocketEnabled(activeConfig) && !featureDisabled("link-ws"),
           policy: ctx.linkPolicy,
         } } : {}),
         keyFingerprints: apiKeyId => {

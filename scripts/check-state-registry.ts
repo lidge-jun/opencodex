@@ -61,6 +61,7 @@ const NON_STORE_GROUPS: Record<string, readonly string[]> = {
   ],
   "release asset or remote document": ["*.capabilities.json", "*.signatures.json", "*.tree.json", "api.json", "latest.json"],
   "data file shipped with the program": [
+    "capability-map.json", "registry.schema.json", "registry.v1.json",
     "022_protocol_v1_cases.json", "024_live_v1_cases.json", "compatibility-version.json", "live-v1-cases.json", "protocol-v1-cases.json",
     "roster-pinned-models.json", "service-home-package-only-protocol.json", "service-home-protocol.json", "shipped-reasoning-lists.json",
     "shipped-reasoning-sets.json", "update-contract.json", "upstream-models.json",

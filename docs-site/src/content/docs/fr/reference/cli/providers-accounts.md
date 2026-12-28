@@ -362,7 +362,7 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 ### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-Consultez les crédits de réinitialisation Codex. Un jeton administrateur suffit pour la consultation. Les anciennes options `--consume --yes` ne permettent pas l’échange.
+Consultez les crédits de réinitialisation Codex. Un jeton administrateur suffit pour la consultation.
 
 ```bash
 ocx account reset-credits main --confirm-account --json
@@ -372,7 +372,7 @@ Pour utiliser un crédit, ouvrez **Reset Credits** pour ce compte dans le tablea
 
 ### `ocx account grok-reset-coupons [<account-id>] [--json]`
 
-Consultez les coupons de réinitialisation Grok. Un jeton administrateur suffit pour la consultation. Les anciennes options `--consume --yes` ne permettent pas l’échange.
+Consultez les coupons de réinitialisation Grok. Un jeton administrateur suffit pour la consultation.
 
 ```bash
 ocx account grok-reset-coupons

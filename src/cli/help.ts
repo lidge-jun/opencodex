@@ -83,7 +83,7 @@ Usage:
   ocx models <sub>            Live/custom models, visibility, context, and shadow calls
   ocx alias <sub>             Short names for providers and models (list, set, rm, defaults)
   ocx combo <sub>             Combo routing strategies and failover
-  ocx agent <sub>             Subagents, injection, effort caps, and sidecars
+  ocx agent <sub>             Subagents, injection, fallback, and sidecars
   ocx batch <sub>             Submit and retrieve asynchronous OpenAI Batch jobs
   ocx media mcp              Serve image tools over stdio for explicitly allowed models
   ocx message <sub>           Codex queued messages, explicit SSH peers and foreground ownership
@@ -111,6 +111,7 @@ Usage:
   ocx advisor <status|consult|mcp|on|off|set|consent>  Advisor sidecar settings, consultation and MCP host
   ocx companion <show|set|reset>  Menu-bar and widget companion usage settings
   ocx telemetry <sub>         Anonymous usage telemetry status, preview, enable, and disable
+  ocx safety <sub>            Turn a misbehaving feature off or on again: status, disable, enable
   ocx lab <sub>               Inspect Lab evidence and control local automation
   ocx agy-task <sub>          Explicit Antigravity task delegation (status|enable|disable|config|run|mcp)
   ocx codex-provider <sub>    Confirm custom Codex provider routing: status|allow|revoke

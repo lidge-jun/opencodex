@@ -363,6 +363,14 @@ El grupo de cuentas es una función técnica de administración de cuentas, enru
 La descripción general de los proveedores resume por separado el uso del modo Pool como una capacidad ponderada solo para pantalla estimación, junto con la cuota bruta de la cuenta efectiva y la próxima recuperación de capacidad. Véase
 [Capacidad del grupo](/es/guides/providers/#providers-overview-pool-capacity) por el campos visibles, significado de cobertura incompleta y límite de enrutamiento.
 
+## Cuentas y límites · Múltiples cuentas
+
+- Abre **Mostrar más acciones** en una cuenta y activa **Usar la cuota incluida restante** para seguir usándola tras el umbral de cambio. Se conserva la configuración de créditos de pago. En el espacio de inicio de sesión integrado de Codex Desktop, también se omite el bloqueo de cuota principal aunque cambies de cuenta.
+- En **Configuración avanzada**, **Conservar la cuota de la cuenta conectada** da prioridad a otras cuentas para sesiones nuevas. Las solicitudes de respaldo o dirigidas a una cuenta concreta aún pueden consumir esa cuota. Las sesiones existentes conservan sus vínculos.
+- Confirma **Liberar vínculos existentes** por separado para quitar los vínculos y cualquier fijación correspondiente antes de la próxima solicitud. La vista previa puede cambiar. Al enviar, se aplican la cuenta de escritorio, las cuentas vinculadas y la fijación vigentes. Desactivar la preferencia no los restaura.
+- Las cuentas de Codex en pausa del grupo y las cuentas compatibles de Anthropic OAuth ofrecen **Reanudar si funciona correctamente**. Si falla la comprobación de uso, se explica por qué la cuenta sigue en pausa. Puedes elegir **Reanudar** manualmente.
+- Abre **Historial de cuotas** en **Mostrar más acciones** de una cuenta guardada o **Ventanas del grupo** debajo del grupo. Los datos en caché se cargan al abrir sin consumir cuota. La comparación de ventanas de cinco horas no programa ninguna activación.
+
 <a id="starring-is-yours-to-decide-not-an-agents"></a>
 
 ## Tú decides si dar una estrella

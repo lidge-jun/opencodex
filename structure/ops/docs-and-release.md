@@ -173,8 +173,7 @@ compatible input. No `COPY` includes `.git`, and the Git executable does not rea
 `docker/verify-compatibility.ts` compares all file hashes and the complete source inventory in the
 read-only build context before source copy and again in the copied runtime tree. It rejects symlinks,
 missing/mismatched entries, and extra source files.
-The required roots are `package.json`, `bun.lock`, and `scripts/model-metadata.source.json`;
-the context also admits the canonical generator, while the runtime includes only the metadata source.
+The required roots are `package.json`, `bun.lock`, `scripts/model-metadata.source.json` and the registry, schema and capability map under `data/providers/`. The build context also admits the canonical generator.
 Operators must still prove liveness, readiness, authenticated
 catalog access, and a real routed response before promotion.
 

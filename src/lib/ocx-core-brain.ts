@@ -9,12 +9,14 @@
  *   `OCX_CORE_WASM_PATH` (or bundled repo-relative artifact when present) via
  *   `loadOcxCoreBridge()` and falls back instantly and deterministically to `ts-fallback`
  *   when the `.wasm` artifact is absent or fails ABI probes (unless `OCX_WASM_BRAIN_REQUIRE=1`).
+ * - The `wasm-core` kill switch wins over every variable above. It is read once per process.
  * - Scalar-only diagnostics: never exposes filesystem paths in management health payloads.
  * - Zero dependency on `src/lab/` so every protected core file can safely import this module.
  */
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { featureDisabled, resetFeatureKillSwitchesForTests } from "../features/kill-switches";
 import {
   OCX_CORE_ABI_VERSION,
   createOcxCoreFallbackBridge,
@@ -50,7 +52,13 @@ function isTruthyEnvFlag(raw: string | undefined): boolean {
 }
 
 export function isOcxWasmBrainEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return isTruthyEnvFlag(env[OCX_WASM_BRAIN_ENV]);
+  return offReason(env) === null;
+}
+
+/** Why the WASM core is off, or null. The kill switch is only read once the core was asked for. */
+function offReason(env: NodeJS.ProcessEnv): "wasm_disabled" | "feature_disabled" | null {
+  if (!isTruthyEnvFlag(env[OCX_WASM_BRAIN_ENV])) return "wasm_disabled";
+  return featureDisabled("wasm-core") ? "feature_disabled" : null;
 }
 
 function defaultBundledWasmPath(): string | undefined {
@@ -63,8 +71,8 @@ function defaultBundledWasmPath(): string | undefined {
 }
 
 function cacheKeyForEnv(env: NodeJS.ProcessEnv): string {
-  const enabled = isOcxWasmBrainEnabled(env);
-  if (!enabled) return "disabled";
+  const off = offReason(env);
+  if (off) return off;
   const requireWasm = isTruthyEnvFlag(env[OCX_WASM_BRAIN_REQUIRE_ENV]);
   const explicitPath = env[OCX_CORE_WASM_PATH_ENV]?.trim() || "";
   return `enabled:${requireWasm ? "1" : "0"}:${explicitPath}`;
@@ -75,8 +83,9 @@ export function getOcxCoreBrain(env: NodeJS.ProcessEnv = process.env): OcxCoreBr
   const key = cacheKeyForEnv(env);
   if (cachedBridge && cachedKey === key) return cachedBridge;
 
-  if (!isOcxWasmBrainEnabled(env)) {
-    const bridge = createOcxCoreFallbackBridge("wasm_disabled");
+  const off = offReason(env);
+  if (off) {
+    const bridge = createOcxCoreFallbackBridge(off);
     cachedKey = key;
     cachedBridge = bridge;
     return bridge;
@@ -112,12 +121,13 @@ export function warmOcxCoreBrain(env: NodeJS.ProcessEnv = process.env): OcxCoreB
 
 /** Scalar-only health snapshot safe for `GET /api/system/health`. Never leaks paths or throws. */
 export function getOcxCoreBrainDiagnostics(env: NodeJS.ProcessEnv = process.env): OcxCoreBrainDiagnostics {
-  if (!isOcxWasmBrainEnabled(env)) {
+  const off = offReason(env);
+  if (off) {
     return {
       backend: "ts-fallback",
       abiVersion: OCX_CORE_ABI_VERSION,
       wasmEnabled: false,
-      fallbackReason: "wasm_disabled",
+      fallbackReason: off,
     };
   }
   try {
@@ -218,4 +228,5 @@ export function inspectBodyReplayVetoWithBrain(
 export function resetOcxCoreBrainForTests(): void {
   cachedKey = null;
   cachedBridge = null;
+  resetFeatureKillSwitchesForTests();
 }

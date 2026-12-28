@@ -14,6 +14,8 @@ import { recordOwnedConfigPath } from "../../lib/config-ownership";
 import { assertPrivateSqliteSidecars, preparePrivateSqliteDatabase, SQLITE_SIDECAR_SUFFIXES } from "../../lib/private-sqlite-path";
 import { assertNotRealHomeUnderTest } from "../../lib/test-home-guard";
 import { hardenSecretPath } from "../../lib/windows-secret-acl";
+import { assertStoreFormatSupported, StateStoreForwardFormatError } from "../../state/format-guard";
+import { closeWithoutCheckpoint, readSqliteWithoutWriting, reserveReaderDescriptors } from "../../state/sqlite-version-probe";
 
 export const API_KEY_BUDGETS_DB_FILENAME = "api-key-budgets.sqlite";
 const SCHEMA_VERSION = "1";
@@ -119,21 +121,46 @@ function registerKeptSidecars(configDir: string, path: string): void {
   }
 }
 
+/** Throws when a newer build wrote the store. A database without a recorded version passes. */
+function assertSchemaSupported(db: Database): void {
+  const columns = db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('meta')").all().map(column => column.name);
+  if (!columns.includes("key") || !columns.includes("value")) return;
+  const recorded = db.query<{ value: unknown }, []>("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value;
+  if (recorded !== undefined && recorded !== null) assertStoreFormatSupported("api-key-budgets", Number(recorded));
+}
+
+/**
+ * Stores this process has open. Bun closes every database when the process exits, and a close can
+ * checkpoint the WAL of a newer build, so what is still open by then gets its guarded close first.
+ */
+const openStores = new Set<ApiKeyBudgetStore>();
+let closesAtExit = false;
+
 export class ApiKeyBudgetStore {
-  private constructor(private readonly db: Database, readonly path: string) {}
+  private constructor(private readonly db: Database, readonly path: string) {
+    openStores.add(this);
+    if (closesAtExit) return;
+    closesAtExit = true;
+    process.once("exit", () => { for (const store of openStores) store.close(); });
+  }
 
   /**
    * Open the store at `path`. Without `create`, a missing file answers null so a process can ask
-   * whether budgets were ever enabled without creating anything.
+   * whether budgets were ever enabled without creating anything. A store in a newer format throws
+   * `StateStoreForwardFormatError` before anything opens it for writing.
    */
   static open(configDir: string, path: string, options: { create: boolean }): ApiKeyBudgetStore | null {
     const existed = existsSync(path);
     if (!existed && !options.create) return null;
     assertNotRealHomeUnderTest(configDir);
     preparePrivateSqliteDatabase(path);
+    reserveReaderDescriptors();
+    if (existed) readSqliteWithoutWriting(path, assertSchemaSupported);
     const db = new Database(path, { create: true });
     try {
       db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+      // Again on this connection: a newer build may have written the store since the read above.
+      assertSchemaSupported(db);
       const tables = db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'").all()
         .map(row => row.name);
       if (tables.length > 0 && !tables.includes("usage_days")) throw new ApiKeyBudgetStoreForeignError();
@@ -154,40 +181,58 @@ export class ApiKeyBudgetStore {
         hardenSecretPath(path, { required: false });
       }
       db.exec("PRAGMA journal_mode = WAL");
-      // Aliases recorded before they named their budget (never released) cannot say which budget
-      // they carry, so their table is recreated.
-      const aliasColumns = db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('usage_aliases')").all();
-      if (aliasColumns.length > 0 && !aliasColumns.some(column => column.name === "budget_id")) {
-        db.exec("DROP TABLE usage_aliases");
-      }
-      // Buckets recorded before an imported one could be ambiguous (never released) are rebuilt:
-      // forgetting the import makes the next open import the whole ledger again.
-      const bucketColumns = db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('usage_days')").all();
-      if (bucketColumns.length > 0 && !bucketColumns.some(column => column.name === "ambiguous")) {
-        db.exec(`DROP TABLE usage_days; DROP TABLE IF EXISTS import_days;
-          DELETE FROM meta WHERE key IN ('import_state', 'import_offset', 'import_identity', 'import_skip')`);
-      }
-      db.exec(SCHEMA);
-      db.query("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)").run(SCHEMA_VERSION);
-      db.query("DELETE FROM held_written WHERE written_at < ?").run(Date.now() - HELD_WRITTEN_RETENTION_MS);
+      // The version is checked once more in the transaction that prepares the tables: a newer build
+      // may have upgraded them since, and the rebuilds below drop tables without a known column.
+      db.transaction(() => {
+        assertSchemaSupported(db);
+        // Aliases recorded before they named their budget (never released) cannot say which budget
+        // they carry, so their table is recreated.
+        const aliasColumns = db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('usage_aliases')").all();
+        if (aliasColumns.length > 0 && !aliasColumns.some(column => column.name === "budget_id")) {
+          db.exec("DROP TABLE usage_aliases");
+        }
+        // Buckets recorded before an imported one could be ambiguous (never released) are rebuilt:
+        // forgetting the import makes the next open import the whole ledger again.
+        const bucketColumns = db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('usage_days')").all();
+        if (bucketColumns.length > 0 && !bucketColumns.some(column => column.name === "ambiguous")) {
+          db.exec(`DROP TABLE usage_days; DROP TABLE IF EXISTS import_days;
+            DELETE FROM meta WHERE key IN ('import_state', 'import_offset', 'import_identity', 'import_skip')`);
+        }
+        db.exec(SCHEMA);
+        db.query("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)").run(SCHEMA_VERSION);
+        db.query("DELETE FROM held_written WHERE written_at < ?").run(Date.now() - HELD_WRITTEN_RETENTION_MS);
+      }).immediate();
       // A store created here registered its names above; only a file a crash left needs this.
       if (existed) registerKeptSidecars(configDir, path);
       return new ApiKeyBudgetStore(db, path);
     } catch (error) {
-      try { db.close(); } catch { /* already closed */ }
+      if (error instanceof StateStoreForwardFormatError) closeWithoutCheckpoint(db, path);
+      else try { db.close(); } catch { /* already closed */ }
       throw error;
     }
   }
 
+  /**
+   * Every read and write checks the version in its own transaction: a newer build can upgrade the
+   * store in place while this connection is open.
+   */
+  private read<T>(run: () => T): T {
+    return this.db.transaction(() => { assertSchemaSupported(this.db); return run(); })();
+  }
+
+  private write<T>(run: () => T): T {
+    return this.db.transaction(() => { assertSchemaSupported(this.db); return run(); }).immediate();
+  }
+
   getMeta(key: string): string | undefined {
-    return this.db.query<{ value: string }, [string]>("SELECT value FROM meta WHERE key = ?").get(key)?.value;
+    return this.read(() => this.db.query<{ value: string }, [string]>("SELECT value FROM meta WHERE key = ?").get(key)?.value);
   }
 
   setMeta(values: Record<string, string>): void {
     const statement = this.db.query("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value");
-    this.db.transaction(() => {
+    this.write(() => {
       for (const [key, value] of Object.entries(values)) statement.run(key, value);
-    })();
+    });
   }
 
   /**
@@ -207,13 +252,13 @@ export class ApiKeyBudgetStore {
         cost_micro_usd = cost_micro_usd + excluded.cost_micro_usd,
         unpriced_requests = unpriced_requests + excluded.unpriced_requests`);
     const written = this.db.query("INSERT OR IGNORE INTO held_written (request_id, written_at) VALUES (?, ?)");
-    this.db.transaction(() => {
+    this.write(() => {
       for (const increment of increments) {
         statement.run(increment.keyId, increment.day, increment.provider, increment.model, increment.ambiguous ? 1 : 0,
           increment.requests, increment.tokens, increment.costMicroUsd, increment.unpricedRequests);
       }
       for (const requestId of heldRequestIds) written.run(requestId, Date.now());
-    })();
+    });
   }
 
   /**
@@ -224,10 +269,10 @@ export class ApiKeyBudgetStore {
   addHeldOnce(requests: readonly HeldRequestUsage[]): void {
     if (requests.length === 0) return;
     const written = this.db.query<{ one: number }, [string]>("SELECT 1 AS one FROM held_written WHERE request_id = ?");
-    this.db.transaction(() => {
+    this.write(() => {
       const pending = requests.filter(request => written.get(request.requestId) === null);
       this.add(pending.flatMap(request => request.increments), "usage_days", pending.map(request => request.requestId));
-    })();
+    });
   }
 
   /**
@@ -236,23 +281,23 @@ export class ApiKeyBudgetStore {
    * runtime decides which of these a budget counts.
    */
   buckets(keyId: string, sinceDay: string | null): KeyUsageBucket[] {
-    return this.db.query<Omit<KeyUsageBucket, "ambiguous"> & { ambiguous: number }, [string, string]>(`
+    return this.read(() => this.db.query<Omit<KeyUsageBucket, "ambiguous"> & { ambiguous: number }, [string, string]>(`
       SELECT provider, model, ambiguous, SUM(requests) AS requests, SUM(tokens) AS tokens,
              SUM(cost_micro_usd) AS costMicroUsd, SUM(unpriced_requests) AS unpricedRequests
       FROM usage_days WHERE key_id = ? AND day >= ?
       GROUP BY provider, model, ambiguous`)
-      .all(keyId, sinceDay ?? "")
+      .all(keyId, sinceDay ?? ""))
       .map(bucket => ({ ...bucket, ambiguous: bucket.ambiguous === 1 }));
   }
 
   /** Every alias recorded for a key's budgets. */
   aliases(keyId: string): KeyUsageAlias[] {
-    const rows = this.db.query<{
+    const rows = this.read(() => this.db.query<{
       budgetId: string; fromProvider: string | null; fromModel: string | null; toProvider: string | null; toModel: string | null;
     }, [string]>(`
       SELECT budget_id AS budgetId, from_provider AS fromProvider, from_model AS fromModel,
              to_provider AS toProvider, to_model AS toModel
-      FROM usage_aliases WHERE key_id = ?`).all(keyId);
+      FROM usage_aliases WHERE key_id = ?`).all(keyId));
     return rows.map(row => ({
       keyId,
       budgetId: row.budgetId,
@@ -281,17 +326,17 @@ export class ApiKeyBudgetStore {
       WHERE NOT EXISTS (
         SELECT 1 FROM usage_aliases WHERE key_id = ?1 AND budget_id = ?6 AND from_provider IS ?2
           AND from_model IS ?3 AND to_provider IS ?4 AND to_model IS ?5)`);
-    this.db.transaction(() => {
+    this.write(() => {
       for (const alias of aliases) {
         statement.run(alias.keyId, alias.from.provider ?? null, alias.from.model ?? null,
           alias.to.provider ?? null, alias.to.model ?? null, alias.budgetId);
       }
-    })();
+    });
   }
 
   /** Forget a staged import, so an interrupted one can start over without double counting. */
   clearImport(): void {
-    this.db.exec("DELETE FROM import_days");
+    this.write(() => { this.db.exec("DELETE FROM import_days"); });
   }
 
   /**
@@ -300,7 +345,7 @@ export class ApiKeyBudgetStore {
    */
   commitImport(state: "complete" | "incomplete" = "complete"): void {
     assertPrivateSqliteSidecars(this.path);
-    this.db.transaction(() => {
+    this.write(() => {
       this.db.exec(`
         INSERT INTO usage_days (key_id, day, provider, model, ambiguous, requests, tokens, cost_micro_usd, unpriced_requests)
         SELECT key_id, day, provider, model, ambiguous, requests, tokens, cost_micro_usd, unpriced_requests FROM import_days WHERE true
@@ -311,10 +356,14 @@ export class ApiKeyBudgetStore {
           unpriced_requests = unpriced_requests + excluded.unpriced_requests`);
       this.db.exec("DELETE FROM import_days");
       this.db.query("INSERT INTO meta (key, value) VALUES ('import_state', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(state);
-    })();
+    });
   }
 
   close(): void {
+    if (!openStores.delete(this)) return;
+    try { assertSchemaSupported(this.db); }
+    // A version that cannot be read may be a newer one as well.
+    catch { return closeWithoutCheckpoint(this.db, this.path); }
     try { this.db.close(); } catch { /* already closed */ }
   }
 }

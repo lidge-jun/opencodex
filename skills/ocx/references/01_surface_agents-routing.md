@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 82.
+Declared capabilities: 80.
 
 ### `ocx combo test`
 
@@ -568,44 +568,6 @@ State-changing: no. JSON mode: `envelope`.
 |---|---|---|
 | `--json` | boolean | Emit structured JSON. |
 
-### `ocx agent effort`
-
-Usage: `ocx agent effort status [--json]`
-
-Read or set main and subagent effort caps.
-
-State-changing: no. JSON mode: `payload`.
-
-| Method | Route |
-|---|---|
-| GET | `/api/effort-caps` |
-
-| Flag | Value | Meaning |
-|---|---|---|
-| `--json` | boolean | Emit structured JSON. |
-
-- set requires at least one cap; a null clears it.
-
-### `ocx agent effort set`
-
-Usage: `ocx agent effort set [--main <level|->] [--subagent <level|->] [--json]`
-
-Read or set main and subagent effort caps.
-
-State-changing: yes. JSON mode: `payload`.
-
-| Method | Route |
-|---|---|
-| PUT | `/api/effort-caps` |
-
-| Flag | Value | Meaning |
-|---|---|---|
-| `--main` | string | Main effort cap; - clears. |
-| `--subagent` | string | Subagent effort cap; - clears. |
-| `--json` | boolean | Emit structured JSON. |
-
-- set requires at least one cap; a null clears it.
-
 ### `ocx agent subagents`
 
 Usage: `ocx agent subagents status [--json]`
@@ -890,7 +852,7 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx effort`
 
-Usage: `ocx effort [status|low|medium|high|xhigh|max|ultra|->] [--json]`
+Usage: `ocx effort [status|low|medium|high|xhigh|max|ultra|-] [--json]`
 
 Read effort settings or set the main cap with a shorthand level.
 

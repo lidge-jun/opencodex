@@ -227,14 +227,14 @@ ocx v2 keep-native-v1 off
 ocx v2 threads 8
 ```
 
-Utilisez `ocx agent` pour les paramètres de délégation, de liste, de plafond d'effort et de secours :
+Utilisez `ocx agent` pour régler la délégation, la liste des agents et les solutions de secours. Définissez les plafonds d’effort avec `ocx effort`.
 
 ```bash
 ocx agent status
 ocx agent injection set --model anthropic/claude-sonnet-5 --effort xhigh
 ocx agent subagents set gpt-5.6-sol,anthropic/claude-sonnet-5
 ocx agent fallback set gpt-5.6-luna,xai/grok-4.5 --poll-ms 60000
-ocx agent effort set --subagent max
+ocx effort set --subagent max
 ```
 
 Passez `-` pour effacer une valeur `ocx agent injection` nullable, ou utilisez l'action `clear` appropriée pour un

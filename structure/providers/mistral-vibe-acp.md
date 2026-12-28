@@ -1,7 +1,7 @@
 # Mistral Vibe (ACP, local) Provider
 
 `src/adapters/vibe-acp/` drives Mistral Vibe's local ACP agent (`vibe-acp`) over the Agent Client Protocol (ACP v1)
-as the `mistral-vibe-acp` preset in `src/providers/registry/entries-gateways.ts`. It is a separate provider from the
+as the `mistral-vibe-acp` preset in `data/providers/registry.v1.json`. It is a separate provider from the
 `mistral` API row: Vibe owns its sign-in, OpenCodex stores no credential for it, and a Vibe turn never moves to
 the Mistral API or any other route. The row is keyless (`authKind: "key"`, `keyOptional`), lists one model, `vibe`
 (the agent model configured in Vibe itself), and has no live model discovery: catalog discovery

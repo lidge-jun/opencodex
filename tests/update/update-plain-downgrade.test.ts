@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { repoPath } from "../helpers/repo-root";
+import { copyUpdateRuntime } from "../helpers/update-runtime-tree";
 import { emptyChildObservations, patchChildObservation } from "../../src/link/child-observations";
 import { writeLinkStore, type LinkRecord } from "../../src/link/store";
 import { mayLowerVersion } from "../../src/update/plain-downgrade-guard.mjs";
@@ -42,8 +43,7 @@ function install(installer: Installer) {
   const modules = installer === "npm" ? join(root, "lib/node_modules") : installer === "pnpm" ? join(group, "node_modules") : join(root, ".bun/install/global/node_modules");
   const pkg = join(modules, PKG);
   for (const dir of [bin, join(root, "cache"), join(root, "store/v11"), pkg]) mkdirSync(dir, { recursive: true });
-  cpSync(repoPath("src"), join(pkg, "src"), { recursive: true });
-  cpSync(repoPath("bin"), join(pkg, "bin"), { recursive: true });
+  copyUpdateRuntime(pkg);
   symlinkSync(repoPath("node_modules"), join(pkg, "node_modules"));
   if (installer === "pnpm") writeFileSync(join(modules, ".modules.yaml"), "layoutVersion: 5\n");
   const executable = Bun.which("node"); if (!executable) throw new Error("Node required");

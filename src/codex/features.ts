@@ -57,6 +57,7 @@ import {
   isMultilineTomlString,
   scanTomlValueEnd,
 } from "./toml-value-scan";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 const AGENTS_THREAD_LIMIT_KEY = "max_concurrent_threads_per_session";
 const LEGACY_AGENTS_THREAD_LIMIT_KEY = "max_threads";
@@ -132,6 +133,7 @@ function editCodexConfigToml(
   path: string,
   edit: (content: string) => TomlEditOutcome,
   heldConfigWriteLock?: LockHandle,
+  removing = false,
 ): ConfigEditResult {
   if (codexHomeIsAbsent(dirname(path))) return { ok: false, error: `config.toml not readable at ${path}` };
   const locked = withConfigWriteLockHeld(path, heldConfigWriteLock, (held): ConfigEditResult => {
@@ -140,6 +142,9 @@ function editCodexConfigToml(
     const outcome = edit(content);
     if ("error" in outcome) return { ok: false, error: outcome.error };
     if (outcome.next === content) return { ok: true, changed: false };
+    // Checked under the lock, which can take a while to get. Taking a setting back is always allowed.
+    const off = removing ? null : clientWriteRefusal();
+    if (off) return { ok: false, error: off, retryable: false };
     publishConfigWrite(path, held, (destination, hooks) => atomicWriteFile(destination, outcome.next, undefined, hooks));
     return { ok: true, changed: true };
   });
@@ -585,7 +590,7 @@ export function setAgentsEnabled(value: boolean | null, configPath?: string, hel
   const path = configPath ?? activeCodexConfigPath();
   return editCodexConfigToml(path, content => ({
     next: editScalarInTable(content, "agents", "enabled", value === null ? null : String(value)),
-  }), heldConfigWriteLock);
+  }), heldConfigWriteLock, value === null);
 }
 
 /**
@@ -602,7 +607,7 @@ export function setAgentsMaxDepth(value: number | null, configPath?: string, hel
   const path = configPath ?? activeCodexConfigPath();
   return editCodexConfigToml(path, content => ({
     next: editScalarInTable(content, "agents", "max_depth", value === null ? null : String(value)),
-  }), heldConfigWriteLock);
+  }), heldConfigWriteLock, value === null);
 }
 
 /**
@@ -821,7 +826,7 @@ function setV2StringField(key: string, value: string | null, configPath?: string
   const separator = content.length > 0 && !content.endsWith(`${eol}${eol}`) ? eol : "";
   const tableText = `[features.multi_agent_v2]${eol}${key} = ${encoded}${eol}`;
   return { next: `${content}${suffix}${separator}${tableText}` };
-  }, heldConfigWriteLock);
+  }, heldConfigWriteLock, value === null);
 }
 
 export function setSubagentDeveloperInstructions(value: string | null, configPath?: string, heldConfigWriteLock?: LockHandle): ConfigEditResult {
@@ -1354,6 +1359,8 @@ export function transitionMultiAgentV2(
     return { ok: false, error: "stored thread limit cannot be written safely; supply an explicit safe integer limit" };
   }
   const migratedComment = activeThreadComment(original, beforeEnabled);
+  const off = clientWriteRefusal();
+  if (off) return { ok: false, error: off, retryable: false };
   try {
     return withConfigWriteRecovery(path, held, () => {
       if (beforeEnabled !== enabled) assertNativeConfigWriteDestination(path, held);

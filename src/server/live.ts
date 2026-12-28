@@ -1,3 +1,4 @@
+import { providerCapabilityRefusal } from "./provider-capability-refusal";
 import { chargeRequestContainers, chargeRequestContainersOf, rethrowRequestContainerCapacity } from "./request-container-budget";
 import { exceedsJsonContainerLimit, JsonContainerCounter, jsonContainerLimitMessage } from "../lib/json-container-count";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
@@ -747,6 +748,7 @@ export async function resolveLiveRelay(
   }
 
   const candidates = selectOpenAiImagesProvider(config);
+  if (candidates.unsupported && !candidates.forwardCandidates.length) return providerCapabilityRefusal(candidates.unsupported);
   if (candidates.forwardCandidates.length === 0 && !candidates.keyed) {
     return formatErrorResponse(
       400,
@@ -856,6 +858,7 @@ export async function resolveLiveRelay(
       keyed: true,
     };
   }
+  if (candidates.unsupported) return providerCapabilityRefusal(candidates.unsupported);
   return formatErrorResponse(
     401,
     "authentication_error",

@@ -1,3 +1,4 @@
+import { ProviderCapabilityError } from "../providers/registry";
 import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { createTranslatedMessagesRequest } from "./claude-internal-request";
 import { withActiveMessagesTools } from "../claude/active-tools";
@@ -20,7 +21,7 @@ import { transferNativeReplayToBody, translationBufferMessage } from "../claude/
 import { MessagesSseFrameContext } from "../lib/messages-sse-error-presentation";
 import { createMessagesSseErrorFilter } from "./messages-sse-error-filter";
 import { normalizeMessagesProxyRefusal, ownedAnthropicErrorPayload, ownedAnthropicErrorResponse, boundedMessagesDisplayCount, messagesOverflowPresentation, messagesRelayedOverflowPresentation } from "../lib/messages-error-body";
-import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, isProxyError, markProxyError, carryProxyError, attachComboFailureEvidence, comboFailureEvidence, messagesLimitHeadersOf } from "../lib/client-error-body";
+import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, proxyErrorCode, isProxyError, markProxyError, carryProxyError, attachComboFailureEvidence, comboFailureEvidence, messagesLimitHeadersOf } from "../lib/client-error-body";
 import { collectedMessagesErrorStatus, collectedMessagesHeaders, type MessagesFailureVerdictSink } from "../claude/failure-verdict";
 import { clientFacingModelLabel, clientFacingModelText } from "../lib/error-destination";
 import { classifyUpstreamCondition } from "../lib/upstream-condition";
@@ -803,6 +804,10 @@ async function handleClaudeMessagesWithBudget(
       if (ladder !== undefined && ladder.length === 0) delete internalBody.reasoning;
     }
   } catch (err) {
+    if (err instanceof ProviderCapabilityError) {
+      if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
+      return anthropicErrorResponse(400, err.message, "invalid_request_error", err.code);
+    }
     if (err instanceof AdmissionModelDeniedError) {
       logCtx.requestedModel = requestedModel;
       projectAdmissionModelDeniedLog(err, logCtx);
@@ -858,8 +863,12 @@ async function handleClaudeMessagesWithBudget(
     const parsed = parseRequest(internalBody);
     let openAiSidecar: import("../providers/openai-sidecar").ResolvedOpenAiForwardSidecar | undefined;
     if (shouldResolveOpenAiWebSearchSidecar(replayConfig, parsed, false)) {
-      const { listOpenAiForwardSidecarCandidates, captureExplicitOpenAiCallerAuth, resolveFirstUsableOpenAiSidecar } = await import("../providers/openai-sidecar");
-      const candidates = listOpenAiForwardSidecarCandidates(replayConfig);
+      const { selectOpenAiForwardSidecar, captureExplicitOpenAiCallerAuth, resolveFirstUsableOpenAiSidecar } = await import("../providers/openai-sidecar");
+      const { forwardCandidates: candidates, unsupported } = selectOpenAiForwardSidecar(replayConfig);
+      if (unsupported) {
+        if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
+        return anthropicErrorResponse(400, unsupported.message, "invalid_request_error", unsupported.code);
+      }
       const headers = new Headers();
       for (const name of FORWARD_HEADERS) {
         if (name === "authorization" || name === "chatgpt-account-id") continue;
@@ -1256,7 +1265,11 @@ async function handleClaudeMessagesWithBudget(
     else if (transient) outHeaders.set("Retry-After", "2");
     for (const [name, value] of Object.entries(messagesLimitHeadersOf(response))) outHeaders.set(name, value);
     if (replayRefusal || explicitVeto) applyReplayRefusalClientHeaders(outHeaders, refusalCode, explicitVeto);
-    const decidedCode = refusalCode ?? (contextError ? "context_length_exceeded" : catalogRefusal ? UNDECLARED_TOOL_CALL_ERROR_CODE : localComboUnavailable ? originalCode : undefined);
+    const localCapability = response.status === 400 && originalCode === "provider_capability_unsupported"
+      && proxyErrorCode(response) === originalCode;
+    const decidedCode = refusalCode ?? (contextError ? "context_length_exceeded"
+      : catalogRefusal ? UNDECLARED_TOOL_CALL_ERROR_CODE
+      : localComboUnavailable || localCapability ? originalCode : undefined);
     const legacy = anthropicErrorBody(outStatus, message, undefined, decidedCode);
     const legacyBody = JSON.stringify(legacy);
     const out = new Response(JSON.stringify(ownedAnthropicErrorPayload({

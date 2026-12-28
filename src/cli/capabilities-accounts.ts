@@ -125,9 +125,14 @@ export const ACCOUNT_CAPABILITIES: readonly Capability[] = [
   {
     command: ["account", "reset-credits"], summary: "Inspect Codex reset credits. Redeem credits in the OCX dashboard.",
     usage: "ocx account reset-credits <account-id|main> [--confirm-account] [--json]",
-    routes: [{ method: "GET", path: "/api/codex-auth/reset-credits" }, { method: "POST", path: "/api/codex-auth/reset-credits/consume" }, { method: "POST", path: "/api/codex-auth/reset-credits/consume-selected" }, { method: "POST", path: "/api/codex-auth/reset-credits/consume-confirmed" }],
-    flags: [{ name: "--confirm-account", value: "boolean", summary: "Inspect the inventory and require a receipt for its current account." }, { name: "--consume", value: "boolean", summary: "Legacy spend request; the CLI cannot authorize redemption." }, { name: "--yes", value: "boolean", summary: "Legacy confirmation for --consume; not a dashboard session." }, { name: "--account-receipt", value: "string", summary: "Account receipt for a legacy --consume request." }, { name: "--credit-id", value: "string", summary: "Credit selected for a legacy --consume request; requires --operation-id." }, { name: "--operation-id", value: "string", summary: "UUIDv4 retry identity; required with --credit-id and only valid with --consume." }, { name: "--json", value: "boolean", summary: "Emit reset-credit state or receipt." }], mutates: true, json: "payload",
-    details: ["Inspection, including --confirm-account, works with an admin token. To redeem, open Reset Credits for the account in the dashboard. All consume modes require a dashboard session; --consume --yes is accepted for compatibility only."],
+    routes: [{ method: "GET", path: "/api/codex-auth/reset-credits" }],
+    flags: [
+      { name: "--confirm-account", value: "boolean", summary: "Inspect the inventory and require a receipt for its current account." },
+      { name: "--json", value: "boolean", summary: "Emit reset-credit state or receipt." },
+    ],
+    mutates: false,
+    json: "payload",
+    details: ["Inspection, including --confirm-account, works with an admin token. To redeem, open Reset Credits for the account in the dashboard."],
   },
   {
     command: ["account", "main", "doctor"], summary: "Diagnose native Codex login profile storage and recovery state.",

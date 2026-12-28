@@ -50,7 +50,9 @@ import { AGY_ACP_MIN_VERSION, AGY_INSTALL_HINT, MAX_AGY_VERSION_OUTPUT_LENGTH, p
 import { AgyAcpCleanupError, AgyAcpTreeCleanupError, agySpawnCreatedNoProcess, createTurnWorkspace, defaultAgyAcpSpawn, reapProcessTree, type AgyAcpChild, type AgyAcpSpawn, type TurnWorkspace } from "./process";
 import type { AttemptRecoveryKind } from "../../usage/telemetry-contract";
 import { rememberQuotaReset, runAcrossAccounts, type PoolRefusal } from "./failover";
-import { agyPoolLogin, chooseAgyAccount, noteAgyAccountServed, noteAgyQuotaRefusal, noteAgySignedOut, type AgyPoolContext } from "./pool";
+import {
+  agyPoolLogin, chooseAgyAccount, noteAgyAccountServed, noteAgyQuotaRefusal, noteAgySignedOut, poolProvider, type AgyPoolContext,
+} from "./pool";
 import { launchForProfile, loginRevision } from "./profiles";
 import { AcpTurnOutput } from "./output-redaction";
 import { AcpInvalidArgumentGate } from "./error-envelope";
@@ -604,7 +606,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       const version = await probeVersion(initial.path, incoming.abortSignal);
       if (incoming.abortSignal?.aborted) return;
       if (!version.ok) { emitVersionFailure(version, emit); return; }
-      const pool: AgyPoolContext = { provider, ...deps.pool };
+      const pool: AgyPoolContext = { provider: poolProvider(provider), ...deps.pool };
       let unusable = false;
       const choose = (tried: readonly string[]) => {
         try { return chooseAgyAccount(pool, { model: requested, tried, conversation: () => conversationAccount(parsed, requested) }); } catch {

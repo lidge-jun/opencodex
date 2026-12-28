@@ -91,6 +91,8 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   authoritative("config-owner", ".opencodex-owner.json", "src/lib/config-ownership-create.mjs"),
   authoritative("config-uninstall", ".opencodex-uninstall.json", "src/lib/config-ownership-create.mjs"),
   authoritative("companion-settings", "companion.json", "src/companion/settings.ts"),
+  // Kept on a rollback: an older copy could turn a feature back on that someone switched off.
+  authoritative("feature-safety", "feature-safety.json", "src/features/feature-safety-store.ts"),
 
   // Credentials and secrets.
   credential("auth", "auth.json", "src/oauth/store.ts"),
@@ -142,6 +144,9 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   // Spend, usage and quota.
   authoritative("spend-ledger", "spend-ledger.jsonl", "src/lib/spend-reservation-ledger.ts"),
   credential("spend-ledger-salt", "spend-ledger.salt", "src/lib/spend-reservation-ledger.ts"),
+  // The one-writer lock of the home. Its database also holds the writer epoch, which must never go back.
+  coordination("home-lease", "home-lease.sqlite", "src/runtime/home-lease.ts"),
+  coordination("home-lease-descriptor", "home-lease.json", "src/runtime/home-lease-descriptor.ts"),
   coordination("spend-ledger-owner", "spend-ledger-owner.sqlite", "src/lib/spend-ledger-owner.ts"),
   authoritative("usage-ledger", "usage.jsonl", "src/usage/ledger-file.ts"),
   authoritative("usage-ledger-pending", "usage-segments/*-*.*.pending.jsonl", "src/usage/ledger-layout.ts"),

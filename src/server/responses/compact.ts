@@ -1,3 +1,5 @@
+import { ProviderCapabilityError } from "../../providers/registry";
+import { providerCapabilityRefusal } from "../provider-capability-refusal";
 import {
   refreshNativeMainCompactContext,
   refreshPoolCompactContext,
@@ -38,7 +40,7 @@ import { buildCompactV1Output, COMPACT_PROMPT, decodeCompactionSummary, extractC
 import { applyReasoningRetention, appendRetentionNotice, type ReasoningRetentionResult } from "../../responses/reasoning-retention";
 import { FORWARD_HEADERS, sanitizeReasoningInputContent } from "../../adapters/openai-responses";
 import { isUnattendedAgyAcpHttpTurn } from "../../adapters/agy-acp/policy";
-import { localAcpPreflightResponse } from "./vibe-acp-preflight";
+import { disabledProviderPreflightResponse, localAcpPreflightResponse } from "./vibe-acp-preflight";
 import { repairUrlCitationAnnotations, stripCanonicalOnlyChatgptTopLevelFields, stripProviderInputItemMetadata } from "../../adapters/openai-responses/request-strips";
 import { expandPreviousResponseInput, previousResponseProviderState, rememberResponseState } from "../../responses/state";
 import { repairLegacyDottedToolCallNames } from "../../responses/legacy-dotted-tool-name-repair";
@@ -390,6 +392,7 @@ async function handleResponsesCompactInTurn(
       } }, route, config, "responses"),
     });
   } catch (err) {
+    if (err instanceof ProviderCapabilityError) return providerCapabilityRefusal(err);
     if (err instanceof AdmissionModelDeniedError) return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(err, logCtx));
     if (err instanceof ModelDeniedError) return modelDeniedResponse(projectModelDeniedLog(err, logCtx, clientFacingModelText(clientModelLabel)));
     if (err instanceof NoEligiblePolicyCandidateError) {
@@ -1567,6 +1570,10 @@ async function handleResponsesCompactInTurn(
   // tools) and decode the resulting ocx1 envelope into plain v1 replacement-history items.
   const agyAcpUnattendedHttpTurn = isUnattendedAgyAcpHttpTurn(req.headers, raw);
   // A direct refusal has no summarizer, so it must not create a reasoning archive.
+  if (!route.combo) {
+    const disabled = disabledProviderPreflightResponse({ adapterName: route.provider.adapter, logCtx });
+    if (disabled) return disabled;
+  }
   if (agyAcpUnattendedHttpTurn && !route.combo && route.routeKind !== "policy"
     && (route.provider.adapter === "agy-acp" || route.provider.adapter === "vibe-acp")) {
     const refusal = localAcpPreflightResponse({

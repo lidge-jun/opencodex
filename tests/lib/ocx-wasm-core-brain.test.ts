@@ -105,6 +105,30 @@ describe("ocx-core-brain live WASM bridge wiring (D14)", () => {
     expect(JSON.stringify(diag)).not.toContain("/nonexistent/path");
   });
 
+  test("the wasm-core kill switch keeps the TypeScript core, also when WASM is required, until the next start", () => {
+    const savedFeatures = process.env.OCX_DISABLE_FEATURES;
+    try {
+      process.env[OCX_WASM_BRAIN_ENV] = "1";
+      process.env[OCX_WASM_BRAIN_REQUIRE_ENV] = "1";
+      process.env[OCX_CORE_WASM_PATH_ENV] = "/nonexistent/path/ocx-core-wasm-wasi.wasm";
+      resetOcxCoreBrainForTests();
+      // Control: without the switch this start does reach for the artifact, and requiring it fails.
+      expect(() => getOcxCoreBrain()).toThrow();
+      // The answer was fixed at that start, so a later edit waits for the next one.
+      process.env.OCX_DISABLE_FEATURES = "wasm-core";
+      expect(() => getOcxCoreBrain()).toThrow();
+      resetOcxCoreBrainForTests();
+      expect(warmOcxCoreBrain()).toEqual({ backend: "ts-fallback", abiVersion: OCX_CORE_ABI_VERSION, wasmEnabled: false, fallbackReason: "feature_disabled" });
+      // The TypeScript copy still decides, so the switch does not open the replay veto.
+      expect(inspectBodyReplayVetoWithBrain(JSON.stringify({ error: { message: "failed", retryable: false } }))).toBe(true);
+      expect(inspectBodyReplayVetoWithBrain(JSON.stringify({ id: "resp_1", status: "completed" }))).toBe(false);
+      delete process.env.OCX_DISABLE_FEATURES;
+      expect(getOcxCoreBrain().backend).toBe("ts-fallback");
+    } finally {
+      if (savedFeatures === undefined) delete process.env.OCX_DISABLE_FEATURES; else process.env.OCX_DISABLE_FEATURES = savedFeatures;
+    }
+  });
+
   test("GET /api/system/health exposes scalar-only coreBrain status", async () => {
     process.env[OCX_WASM_BRAIN_ENV] = "1";
     process.env[OCX_CORE_WASM_PATH_ENV] = "/secret/local/path/missing.wasm";

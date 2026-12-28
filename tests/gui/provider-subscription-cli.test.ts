@@ -15,7 +15,7 @@ import { interpolate, type TFn } from "../../gui/src/i18n/shared";
  * the dashboard groups by pricing, and pin the warning copy in every locale.
  */
 
-// The row as /api/provider-presets derives it from src/providers/registry/entries-extended.ts.
+// The row as /api/provider-presets derives it from data/providers/registry.v1.json.
 const CLAUDE_CLI: CatalogPreset = {
   id: "claude-cli",
   label: "Claude Code CLI (subscription)",
