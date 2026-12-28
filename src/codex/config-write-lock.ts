@@ -186,6 +186,17 @@ export function recordPublishedConfigDigest(held: LockHandle, digest: string | n
   publishedConfigDigests.set(held, digest);
   payloadDigestPending.add(held);
 }
+/**
+ * What this lock section made of opencodex.config.toml: the bytes it wrote, `null` for a removal, `undefined` when it
+ * left the file alone. Compensation puts an older profile back only over this.
+ */
+const publishedProfiles = new WeakMap<LockHandle, string | null>();
+export function publishedCodexProfile(held: LockHandle): string | null | undefined {
+  return publishedProfiles.get(held);
+}
+export function recordPublishedCodexProfile(held: LockHandle, bytes: string | null): void {
+  publishedProfiles.set(held, bytes);
+}
 export function configDigest(bytes: string | null): string | null {
   return bytes === null ? null : createHash("sha256").update(bytes).digest("hex");
 }
@@ -384,7 +395,8 @@ export function publishConfigWriteTarget<T>(
   });
 }
 
-export function removeConfigWriteEntry(configPath: string, held: LockHandle, path: string): void {
+/** "confirm" is asked directly before the entry goes. Its "no" leaves the entry, and the answer here is false. */
+export function removeConfigWriteEntry(configPath: string, held: LockHandle, path: string, confirm: () => boolean): boolean {
   assertConfigWriteDestination(configPath, held);
   watchConfigWriteTargets(held, [path]);
   const watched = targets.get(held)!;
@@ -394,7 +406,7 @@ export function removeConfigWriteEntry(configPath: string, held: LockHandle, pat
     || current.canonical !== join(realpathSync.native(dirname(resolve(path))), basename(resolve(path)))) {
     throw new Error("Codex artifact destination changed; files and recovery evidence were preserved.");
   }
-  if (expected.inode === null) return;
+  if (expected.inode === null) return true;
 
   const entry = join(realpathSync.native(dirname(resolve(path))), basename(resolve(path)));
   const identity = (file: { dev: bigint; ino: bigint }) => `${file.dev}:${file.ino}`;
@@ -407,6 +419,7 @@ export function removeConfigWriteEntry(configPath: string, held: LockHandle, pat
   if (now.isSymbolicLink() || !now.isFile() || identity(now) !== expected.inode) {
     throw new Error("Codex artifact destination changed; files and recovery evidence were preserved.");
   }
+  if (!confirm()) return false;
   unlinkSync(entry);
   assertConfigWriteDestination(configPath, held);
   const after = destination(path);
@@ -414,6 +427,7 @@ export function removeConfigWriteEntry(configPath: string, held: LockHandle, pat
     throw new Error("Codex artifact destination changed; recovery evidence was preserved.");
   }
   watched.set(path, after);
+  return true;
 }
 
 export function configWriteLockFailureMessage(failure: Exclude<ConfigWriteAcquireResult, { ok: true }>): string {

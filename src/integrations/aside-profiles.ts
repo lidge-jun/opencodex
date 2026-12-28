@@ -3,7 +3,7 @@ import { asideHomeDir } from "../clients/config-export";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import type { OwnedIntegrationRefreshOutcome } from "./owned-refresh";
-import type { JournalEntry } from "./journal";
+import { pendingOperationKey, type JournalEntry } from "./journal";
 import type { IntegrationStateStore } from "./store";
 import { readIntegrationState, type IntegrationState, type IntegrationStatus } from "./state";
 import { unifiedIntegrationState } from "./unified-state";
@@ -15,7 +15,7 @@ import {
 } from "./writer";
 import {
   asideProfileEnabled, asideProfileFailure, asideProfileScope, asideWriteInput,
-  asideRootStore, createAsideProfileContext, listAsideProfileStores, persistAsidePolicy, runAsideProfileAction, selectAsideProfiles,
+  asideProfileStoreOpeners, asideRootStore, createAsideProfileContext, persistAsidePolicy, runAsideProfileAction, selectAsideProfiles,
   type AsideProfileContext, type AsideProfilesInput, type AsideProfileWriteOutcome,
 } from "./aside-profile-context";
 import { AsideProfileError as AsideProfileErrorClass } from "./aside-profile-context";
@@ -75,6 +75,8 @@ export interface AsideProfileState extends IntegrationStatus {
 export interface AsideProfileList extends IntegrationStatus {
   /** Set when Aside is there but cannot be read. Without it, "unsafe" and no profiles also mean that Aside is absent. */
   unavailableEvidence?: boolean;
+  /** Set when an interrupted change shows in none of "profiles". "recovering" alone can be about one of them. */
+  unlistedPending?: true;
   profiles: AsideProfileState[];
   allEnabled: boolean;
   enabledCount: number;
@@ -142,19 +144,34 @@ function asideIsAbsent(asideHome: string): boolean {
  * Interrupted changes that no listed profile accounts for. The legacy profile used the root store, and its row can
  * disappear while its durable operation remains, so that store is read even when no profile points back to it.
  */
-function orphanedChanges(input: AsideProfilesInput, registered: ReadonlySet<number>, root?: IntegrationStateStore): { pending: boolean; unreadable: boolean } {
+function orphanedChanges(
+  input: AsideProfilesInput, listed: readonly AsideProfileState[], ctx?: Pick<AsideProfileContext, "rootStore" | "legacyProfileId">,
+): { pending: boolean; unreadable: boolean; unlistedPending?: true } {
   let pending = false;
-  try {
-    const rootStore = root ?? asideRootStore(input);
-    const holdsOne = (store: IntegrationStateStore) => store.listPendingOperations().some(row => row.clientId === "aside");
-    pending = holdsOne(rootStore);
-    for (const child of listAsideProfileStores(rootStore)) {
-      if (!registered.has(child.profileId) && holdsOne(child.store)) pending = true;
-    }
-    return { pending, unreadable: false };
-  } catch {
-    return { pending, unreadable: true };
-  }
+  let unlisted = false;
+  let unreadable = false;
+  // One store that cannot be read hides no other.
+  const attempt = (read: () => void) => { try { read(); } catch { unreadable = true; } };
+  const changesOf = (store: IntegrationStateStore) => store.listPendingOperations().filter(row => row.clientId === "aside");
+  attempt(() => {
+    const rootStore = ctx?.rootStore ?? asideRootStore(input);
+    // One listed profile can use the root store, and then not the one under its own number. Its row reports what is in the store it uses.
+    const inRoot = listed.find(profile => profile.profileId === ctx?.legacyProfileId);
+    const look = (store: IntegrationStateStore, user: AsideProfileState | undefined) => {
+      for (const change of changesOf(store)) {
+        pending = true;
+        if (user?.unifiedState !== "recovering" || change.key !== pendingOperationKey(user.configPath)) unlisted = true;
+      }
+    };
+    attempt(() => look(rootStore, inRoot));
+    for (const open of asideProfileStoreOpeners(rootStore)) attempt(() => {
+      const { profileId, store } = open();
+      look(store, profileId === inRoot?.profileId ? undefined : listed.find(profile => profile.profileId === profileId));
+      // Throws for records nobody can read. No row says so, because each reads its records as if there were none.
+      store.readRecordsStrict();
+    });
+  });
+  return { pending, unreadable, ...(unlisted ? { unlistedPending: true } : {}) };
 }
 
 export async function listAsideProfileStates(input: AsideProfilesInput): Promise<AsideProfileList> {
@@ -163,18 +180,19 @@ export async function listAsideProfileStates(input: AsideProfilesInput): Promise
   catch (error) {
     const asideHome = asideHomeDir(input.env, input.home);
     // A change that was interrupted outlives the account list, and even Aside itself.
-    const orphaned = orphanedChanges(input, new Set());
+    const orphaned = orphanedChanges(input, []);
     return {
       clientId: "aside", profiles: [], total: 0, enabledCount: 0, appliedCount: 0, allEnabled: false,
       state: "unsafe", unifiedState: orphaned.pending ? "recovering" : "unavailable", safetyState: "unsafe", installed: false, configPath: join(asideHome, "u"),
       snapshotCount: -1, retentionDegraded: true, reason: "unresolvable-path",
       ...(orphaned.unreadable || !asideIsAbsent(asideHome) ? { unavailableEvidence: true } : {}),
+      ...(orphaned.unlistedPending ? { unlistedPending: true } : {}),
       error: asideProfileFailure(0, error).message,
     };
   }
   const profiles: AsideProfileState[] = [];
   for (const profile of ctx.profiles) profiles.push(await profileState(ctx, profile));
-  const orphaned = orphanedChanges(input, new Set(profiles.map(profile => profile.profileId)), ctx.rootStore);
+  const orphaned = orphanedChanges(input, profiles, ctx);
   const enabledCount = profiles.filter(profile => profile.enabled).length;
   const snapshotCount = profiles.some(profile => profile.snapshotCount < 0) ? -1
     : profiles.reduce((sum, profile) => sum + profile.snapshotCount, 0);
@@ -198,6 +216,7 @@ export async function listAsideProfileStates(input: AsideProfilesInput): Promise
     configPath: profiles.find(profile => profile.current)?.configPath ?? profiles[0]?.configPath ?? "",
     snapshotCount, retentionDegraded: profiles.some(profile => profile.retentionDegraded),
     ...(orphaned.unreadable ? { unavailableEvidence: true } : {}),
+    ...(orphaned.unlistedPending ? { unlistedPending: true } : {}),
   };
 }
 

@@ -22,7 +22,7 @@ import { normalizeUsageEntryForTest, type PersistedUsageEntry } from "../../src/
 import { requestLogDto } from "../../src/server/management/shared";
 import { requestLogEntryFromPersistedUsage } from "../../src/server/request-log";
 import { failureSummary } from "../../gui/src/pages/logs-failure-summary";
-import { LOCALES } from "../../gui/src/i18n/shared";
+import { DICTS, LOCALES } from "../../gui/src/i18n/shared";
 
 /**
  * The durable ledger, the Prometheus exporter and the dashboard have to answer "how did this
@@ -244,8 +244,8 @@ describe("the dashboard recovery roster cannot drift from the durable one", () =
     expect(keys.length).toBeGreaterThan(ATTEMPT_RECOVERY_KIND_ROSTER.length);
     const gaps: string[] = [];
     for (const { code: locale } of LOCALES) {
-      const catalog = readFileSync(repoPath("gui", "src", "i18n", `${locale}.ts`), "utf8");
-      for (const key of keys) if (!catalog.includes(`"${key}"`)) gaps.push(`${locale}:${key}`);
+      const catalog: Record<string, string> = DICTS[locale];
+      for (const key of keys) if (!catalog[key]) gaps.push(`${locale}:${key}`);
     }
     expect(gaps).toEqual([]);
   });

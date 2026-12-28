@@ -1,6 +1,9 @@
 import { resolve } from "node:path";
 import { DEFAULT_REPO_ROOT } from "./lib/i18n-layout";
 import { runCatalogChecks } from "./lib/i18n-catalogs";
+import { compareWithRef, type CompareRefResult } from "./lib/i18n-compare-ref";
+import type { LocaleDomainTable } from "./lib/i18n-domains";
+import { fixLocaleLayout } from "./lib/i18n-locale-files";
 import {
   runHardcodedUiChecks,
   writeShrunkHardcodedBaseline,
@@ -11,13 +14,26 @@ export interface CheckI18nOptions {
   json?: boolean;
   shrinkHardcodedBaseline?: boolean;
   initHardcodedBaseline?: boolean;
+  /** Move every locale key to its domain module and rewrite the entry files before checking. */
+  fixLayout?: boolean;
+  /** Also require every key and value to equal those at this git ref. */
+  compareRef?: string;
+  /** Domain table to use in place of the repository's, for tests. */
+  domains?: LocaleDomainTable;
 }
 
 export async function runCheckI18n(options: CheckI18nOptions = {}) {
   const started = performance.now();
   const rootDir = options.rootDir ? resolve(options.rootDir) : DEFAULT_REPO_ROOT;
 
-  const catalog = await runCatalogChecks(rootDir);
+  // Before a catalog is imported, so that the checks below load the rewritten modules.
+  const layoutFixed = options.fixLayout
+    ? (await fixLocaleLayout(rootDir, { domains: options.domains })).changed
+    : [];
+  const catalog = await runCatalogChecks(rootDir, { domains: options.domains });
+  const comparison: CompareRefResult | null = options.compareRef === undefined
+    ? null
+    : await compareWithRef(rootDir, options.compareRef);
   let hardcoded = runHardcodedUiChecks(rootDir);
 
   if (options.shrinkHardcodedBaseline || options.initHardcodedBaseline) {
@@ -32,7 +48,8 @@ export async function runCheckI18n(options: CheckI18nOptions = {}) {
     catalog.catalogErrors.length === 0 &&
     catalog.untranslated.length === 0 &&
     catalog.referenceErrors.length === 0 &&
-    hardcoded.regressions.length === 0;
+    hardcoded.regressions.length === 0 &&
+    (comparison === null || comparison.differences === 0);
 
   return {
     ok,
@@ -51,31 +68,80 @@ export async function runCheckI18n(options: CheckI18nOptions = {}) {
     catalogErrors: catalog.catalogErrors,
     referenceErrors: catalog.referenceErrors,
     hardcodedRegressions: hardcoded.regressions,
+    layoutFixed,
+    comparison,
   };
 }
 
-function parseArgs(argv: string[]): CheckI18nOptions {
+const USAGE = `Usage: bun run check:i18n [options]
+  --fix-layout                 move locale keys to their domain modules, then check
+  --compare-ref <git-ref>      also fail on any key or value that differs from the ref, not on
+                               changes to code that formats texts (runs the ref's dashboard code)
+  --json                       print the report as JSON
+  --root <dir>                 check another checkout
+  --shrink-hardcoded-baseline  lower the hardcoded-text baseline to the current counts
+  --init-hardcoded-baseline    create that baseline when it is missing`;
+
+/** Unknown options are an error: a mistyped --compare-ref must not pass as a plain check. */
+export function parseArgs(argv: string[]): CheckI18nOptions {
   const opts: CheckI18nOptions = {};
   for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]!;
-    if (arg === "--json") opts.json = true;
-    else if (arg === "--shrink-hardcoded-baseline") opts.shrinkHardcodedBaseline = true;
-    else if (arg === "--init-hardcoded-baseline") opts.initHardcodedBaseline = true;
-    else if (arg === "--root" && argv[i + 1]) {
-      opts.rootDir = argv[++i];
-    }
+    const argument = argv[i]!;
+    const equals = argument.indexOf("=");
+    const name = equals < 0 ? argument : argument.slice(0, equals);
+    const inline = equals < 0 ? undefined : argument.slice(equals + 1);
+    const value = (): string => {
+      const next = inline ?? argv[++i];
+      if (!next || next.startsWith("-")) throw new Error(`${name} needs a value`);
+      return next;
+    };
+    if (name === "--root") opts.rootDir = value();
+    else if (name === "--compare-ref") opts.compareRef = value();
+    else if (argument === "--json") opts.json = true;
+    else if (argument === "--fix-layout") opts.fixLayout = true;
+    else if (argument === "--shrink-hardcoded-baseline") opts.shrinkHardcodedBaseline = true;
+    else if (argument === "--init-hardcoded-baseline") opts.initHardcodedBaseline = true;
+    else throw new Error(`Unknown option ${argument}`);
   }
   return opts;
 }
 
+function printComparison(comparison: CompareRefResult): void {
+  const print = comparison.differences === 0 ? console.log : console.error;
+  print(`Compared with ${comparison.ref} (${comparison.commit}):`);
+  for (const row of comparison.comparisons) {
+    print(
+      `  ${row.table} ${row.locale}: ${row.keys} keys, ${row.added.length} added, ${row.removed.length} removed, ${row.changed.length} changed`,
+    );
+    const details = [
+      ...row.added.map(key => `    + ${key}`),
+      ...row.removed.map(key => `    - ${key}`),
+      ...row.changed.map(({ key, before, after }) => `    ~ ${key}: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`),
+    ];
+    for (const line of details.slice(0, 20)) print(line);
+    if (details.length > 20) print(`    ... and ${details.length - 20} more (use --json for full list)`);
+  }
+}
+
 if (import.meta.main) {
-  const opts = parseArgs(process.argv.slice(2));
+  let opts: CheckI18nOptions;
+  try {
+    opts = parseArgs(process.argv.slice(2));
+  } catch (error) {
+    console.error(`${error instanceof Error ? error.message : error}\n\n${USAGE}`);
+    process.exit(2);
+  }
   const report = await runCheckI18n(opts);
 
   if (opts.json) {
     console.log(JSON.stringify(report, null, 2));
     process.exit(report.ok ? 0 : 1);
   }
+
+  if (report.layoutFixed.length > 0) {
+    console.log(`Rewrote ${report.layoutFixed.length} locale file(s).`);
+  }
+  if (report.comparison) printComparison(report.comparison);
 
   if (report.ok) {
     console.log(
