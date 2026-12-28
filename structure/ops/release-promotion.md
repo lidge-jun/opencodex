@@ -118,7 +118,10 @@ curl -fsS https://registry.npmjs.org/@bitkyc08%2Fopencodex > "$work/npm.json"
 test -s "$work/public.txt"
 jq -r --rawfile public "$work/public.txt" '
   .time as $time | (.versions | keys) as $all | ($public | split("\n")) as $done
-  | if all($all[]; $time[.] | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$")) then . else error("an npm version has no valid publication time") end
+  # The rule of release-history.cjs: exactly the form of toISOString, and a date that exists
+  | def canonical: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$")
+      and ((.[0:19] + "Z") as $second | (try ($second | fromdateiso8601 | todateiso8601) catch null) == $second);
+    if all($all[]; $time[.] | canonical) then . else error("an npm version has no valid publication time") end
   | ([$all[] | select(contains("-preview."))] | max_by($time[.])) as $preview
   | ([$all[] | select(contains("-preview.") | not)] | max_by($time[.])) as $stable
   | ([$time[$preview], $time[$stable]] | min) as $since
