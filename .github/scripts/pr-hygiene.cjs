@@ -438,14 +438,17 @@ function collectDeterministicHygieneFailures({
   if (filesTruncated) {
     failures.push({ code: "incomplete_file_list" });
   } else if (changedFiles.includes(".github/workflows/rust-crates.yml")) {
-    const { classifyPaths } = require("../../scripts/ci/check-oracle-protection.ts");
+    const { classifyPaths, KNOWN_DIFFERENCES } = require("../../scripts/ci/check-oracle-protection.ts");
     const changes = files.flatMap(({ filename, previous_filename, status }) => {
       const added = status === "added" || status === "copied" || status === "renamed";
       const paths = [{ path: filename, added }];
       if (previous_filename && status !== "copied") paths.push({ path: previous_filename, added: false });
       return paths;
     });
-    if (classifyPaths(changes).kind === "mixed") failures.push({ code: "mixed_parity_oracles" });
+    const { kind, implementationPaths } = classifyPaths(changes);
+    // An engine change may remove lines from this list, but file names do not show whether it does only that.
+    const touchesList = implementationPaths.length > 0 && changes.some(({ path }) => path === KNOWN_DIFFERENCES);
+    if (kind === "mixed" || touchesList) failures.push({ code: "mixed_parity_oracles" });
   }
   return [
     ...failures,

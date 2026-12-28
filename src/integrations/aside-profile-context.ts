@@ -1,3 +1,4 @@
+import { isConfigWriteRefusal } from "../config/write-refusal";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { ClientPathError, type ExportModel } from "../clients/config-export";
@@ -280,9 +281,10 @@ export async function persistAsidePolicy(ctx: AsideProfileContext, change?: { en
   } else if (change) policy.profiles![String(change.profileId)] = change.enabled;
   config.asideProfileSync = policy;
   try { await persistConfig(config); }
-  catch {
+  catch (error) {
     if (previous === undefined) delete config.asideProfileSync;
     else config.asideProfileSync = previous;
+    if (isConfigWriteRefusal(error)) throw new AsideProfileError(error.code, 409, error.message);
     throw new AsideProfileError("aside_profile_persist_failed", 500, "Aside profile preferences could not be saved; no profile files were changed");
   }
   ctx.defaultEnabled = policy.allProfiles!;

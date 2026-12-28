@@ -7,7 +7,8 @@
  * The harness compares the TypeScript proxy with itself and with the Rust host against a scripted loopback
  * upstream. Its exit code alone is not enough: it accepts a subset of the scenarios, and it writes no row
  * when an engine does not start. So this script reads the rows and requires a pass for each scenario and
- * the rejection of each negative control. Every part runs after an earlier one failed, and nothing is
+ * the rejection of each negative control. A pass against Rust can rest on native/ocx-e2e/known-differences.json, so
+ * the report names how many of those differences each scenario still has. Every part runs after an earlier one failed, and nothing is
  * repeated. .github/workflows/rust-crates.yml runs it, and it works the same way on a developer machine with
  * Linux. The harness blocks the public network with a Linux network namespace and refuses to run without one.
  * --allow-open-egress accepts that for this run, for example on macOS. CI does not use it.
@@ -24,7 +25,7 @@ export const CONTROLS = ["NC01", "NC02", "NC03", "NC04"] as const;
 
 /** The states a harness row can report. INVALID is ours: a repeated row, or a pass that its other fields contradict. */
 const ROW_STATES = ["PASS", "FAIL", "BLOCKED", "UNSUPPORTED", "SKIP", "NOT_RUN", "STALE", "FLAKY"];
-export interface Checked { states: Record<string, string>; problems: string[] }
+export interface Checked { states: Record<string, string>; problems: string[]; known?: Record<string, number> }
 export interface Expected { run: string; sha: string; rust: "PASS" | "NOT_RUN" }
 
 type Row = Record<string, unknown>;
@@ -35,7 +36,7 @@ function rowProblems(row: Row, expected: Expected): string[] {
   const required: Row = {
     run: expected.run, scope: "M1-v1", ts_sha: expected.sha, candidate_sha: expected.sha, partialRun: false, allowStaleRustBin: false,
     ts: "PASS", rust: expected.rust, diff: "PASS", verdict: "PASS",
-    ...(expected.rust === "PASS" ? { buildSha: expected.sha, buildDirty: false } : {}),
+    ...(expected.rust === "PASS" ? { buildSha: expected.sha, buildDirty: false } : { knownDifferences: undefined }),
   };
   return Object.entries(required).filter(([field, value]) => row[field] !== value)
     .map(([field, value]) => field + " is " + JSON.stringify(row[field]) + ", expected " + JSON.stringify(value));
@@ -46,6 +47,7 @@ export function checkComparison(jsonl: string | null, expected: Expected): Check
   const problems: string[] = [];
   if (!/^[0-9a-f]{40}$/.test(expected.sha)) problems.push("the checked-out commit is unknown");
   const states: Record<string, string> = Object.fromEntries(SCENARIOS.map(id => [id, "NOT_RUN"]));
+  const known: Record<string, number> = {};
   const seen = new Set<string>();
   for (const line of (jsonl ?? "").split("\n").filter(text => text.trim())) {
     let row: unknown;
@@ -61,9 +63,10 @@ export function checkComparison(jsonl: string | null, expected: Expected): Check
     const verdict = typeof row.verdict === "string" && ROW_STATES.includes(row.verdict) ? row.verdict : "INVALID";
     states[id] = wrong.length && verdict === "PASS" ? "INVALID" : verdict;
     if (wrong.length) problems.push(id + ": " + wrong.join(", "));
+    else if (Number.isSafeInteger(row.knownDifferences) && Number(row.knownDifferences) > 0) known[id] = Number(row.knownDifferences);
   }
   for (const id of SCENARIOS) if (!seen.has(id)) problems.push(id + ": no row");
-  return { states, problems };
+  return { states, problems, ...(Object.keys(known).length ? { known } : {}) };
 }
 
 /** Each control is a deliberately broken trace. The harness has to reject all of them, once each. */
@@ -137,7 +140,7 @@ async function main(rustBin: string, openEgress: string[]): Promise<boolean> {
   const directory = mkdtempSync(join(tmpdir(), "ocx-native-parity-"));
   const problems: string[] = [];
   const fail = (part: string, found: readonly string[]) => problems.push(...found.map(problem => part + ": " + problem));
-  const compare = (part: string, run: string, rust: Expected["rust"], ...args: string[]): Checked["states"] => {
+  const compare = (part: string, run: string, rust: Expected["rust"], ...args: string[]): Checked => {
     const file = join(directory, run + ".jsonl");
     const code = harness(directory, 240, "verifier/run-m1.ts", "--engine-a", "ts", ...args, "--run-id", run, "--out-jsonl", file, ...openEgress);
     let jsonl: string | null = null;
@@ -145,7 +148,7 @@ async function main(rustBin: string, openEgress: string[]): Promise<boolean> {
     const checked = checkComparison(jsonl, { run, sha, rust });
     if (code !== 0) fail(part, ["exit " + (code ?? "by signal")]);
     fail(part, checked.problems);
-    return checked.states;
+    return checked;
   };
   try {
     const selfChecks = ([["upstream", 60, []], ["verifier", 240, openEgress]] as const).map(([name, limit, args]) => {
@@ -164,7 +167,7 @@ async function main(rustBin: string, openEgress: string[]): Promise<boolean> {
       "| Check | Result |", "| --- | --- |",
       ...[...selfChecks, ...CONTROLS.map(id => ["negative control " + id, negative.states[id]])].map(cells => "| " + cells.join(" | ") + " |"), "",
       "| Scenario | TypeScript vs TypeScript | TypeScript vs Rust |", "| --- | --- | --- |",
-      ...SCENARIOS.map(id => "| " + [id, same[id], native[id]].join(" | ") + " |"), "",
+      ...SCENARIOS.map(id => "| " + [id, same.states[id], native.states[id] + (native.known?.[id] ? " (" + native.known[id] + " known differences)" : "")].join(" | ") + " |"), "",
     ].join("\n");
     console.log(report);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, report + "\n");

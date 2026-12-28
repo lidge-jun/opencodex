@@ -933,7 +933,7 @@ function rotateKeyAfterFailure(
       };
     }
     return { changed: false, value: { exhaustedCount: pool.length, failedId: failedEntry?.id } };
-  }, attemptedSelection);
+  }, attemptedSelection, { memoryForNewerFile: true });
   if (outcome.status === "unavailable") return null;
   if (outcome.status === "superseded") {
     if (attemptedSelection?.cacheAffinity || attemptedSelection?.requestLocal) return null;

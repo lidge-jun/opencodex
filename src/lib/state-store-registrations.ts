@@ -1,4 +1,5 @@
 import { bindCodexWsIncrementalConfig } from "../config/codex-ws-incremental-setting";
+import { keepRunningConfig } from "../config/newer-version";
 import { bindUpstreamHistorySlimConfig } from "../server/responses/history-slim";
 import {
   getConfigDir,
@@ -91,6 +92,7 @@ export function notifyLiveConfigObservers(config: OcxConfig): void {
 
 export function setLiveStateStoreConfig(config: OcxConfig): void {
   liveServerConfig = config;
+  keepRunningConfig(config);
   // The one place the server's live config object is installed; detached configs (catalog sync)
   // never come through here, so the outbound compression opt-in follows the running server only.
   bindUpstreamRequestCompressionConfig(config);

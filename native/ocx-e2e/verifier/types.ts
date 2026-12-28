@@ -110,9 +110,16 @@ export interface UpstreamDispatchRecord {
   target: TargetName;
   scenario: ScenarioId;
   method: string;
+  /** With the query. */
   path: string;
   headers: Record<string, string>;
+  /** Numbers the TCP connections of the server. */
+  connection: number;
+  /** Every header line in order. Node drops a repeated user-agent or authorization from the map above. */
+  rawHeaders: [string, string][];
   body: unknown;
+  /** The request body exactly as received. The parsed body loses key order checks and number spelling. */
+  bodyBase64: string;
   startedAtMs: number;
   aborted: boolean;
   abortedAtMs: number | null;
@@ -121,9 +128,25 @@ export interface UpstreamDispatchRecord {
   rstInjected?: boolean;
 }
 
+/** A request that is not a dispatch: one to another endpoint, or an upload to a scripted endpoint that broke off. */
+export interface OtherRequest {
+  method: string;
+  /** With the query. */
+  path: string;
+  rawHeaders: [string, string][];
+  /** The bytes that arrived, or null while the request is still open. */
+  bodyBase64: string | null;
+  /** The request broke off before its end. */
+  aborted: boolean;
+}
+
 export interface UpstreamInspectResponse {
   scenario: ScenarioId;
   activeResponses: number;
+  /** Every request to a scripted endpoint, also one that broke off before it became a dispatch. */
+  receivedRequests: number;
+  /** In the order of arrival. */
+  otherRequests: OtherRequest[];
   dispatches: UpstreamDispatchRecord[];
   dispatchesByTarget: {
     p1: number;
@@ -208,6 +231,8 @@ export interface ScenarioTrace {
   turns: TurnTrace[];
   upstream: UpstreamInspectResponse;
   management: ManagementSnapshot;
+  /** What the harness gave this run. Without the ports the comparator accepts no other port. */
+  assigned?: { enginePort: number; upstreamPort: number; adminToken: string; packageVersion: string | null };
   /** R10 only: the dashboard reads taken after the turn. */
   dashboard?: DashboardProbe | null;
 }
@@ -220,7 +245,10 @@ export interface DashboardRead {
   status: number;
   headers: Record<string, string>;
   json: unknown;
+  /** Decoded as UTF-8, see TurnTrace.rawBodyText. */
   rawText: string;
+  /** The body exactly as received. Absent in reads that are written by hand. */
+  rawBodyBase64?: string;
   /** When the request was sent and its body fully read; a usage window must fit one of them. */
   startedAtMs: number;
   finishedAtMs: number;
@@ -284,6 +312,8 @@ export interface RunsJsonlRow {
   rust: VerdictState;
   diff: VerdictState;
   verdict: VerdictState;
+  /** How many differences known-differences.json lists for this scenario. Absent when the same engine ran twice. */
+  knownDifferences?: number;
   command: string | null;
   evidence: string | null;
   /** Whether the engines were cut off from the network, and how each engine ended. */
