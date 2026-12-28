@@ -662,7 +662,7 @@ describe("Codex auth context", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool-token",
       refreshToken: "pool-refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool-account",
     });
     const entitlementSnapshot: CodexModelEntitlementSnapshot = {
@@ -731,7 +731,7 @@ describe("Codex auth context", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool-token",
       refreshToken: "pool-refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool-account",
     });
     const snapshot = (models: string[], confirmed: boolean): CodexModelEntitlementSnapshot => ({
@@ -800,7 +800,7 @@ describe("Codex auth context", () => {
       saveCodexAccountCredential(id, {
         accessToken: `${id}-token`,
         refreshToken: `${id}-refresh`,
-        expiresAt: Date.now() + 5 * 60_000,
+        expiresAt: Date.now() + 60 * 60_000,
         chatgptAccountId: `${id}-chatgpt`,
       });
     }
@@ -856,7 +856,7 @@ describe("Codex auth context", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool-token",
       refreshToken: "pool-refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool-account",
     });
     const entitlementSnapshot: CodexModelEntitlementSnapshot = {
@@ -881,7 +881,7 @@ describe("Codex auth context", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool-token",
       refreshToken: "pool-refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool-account",
     });
     let discoveries = 0;
@@ -902,13 +902,13 @@ describe("Codex auth context", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "fixed_pool_token",
       refreshToken: "fixed_pool_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "fixed_pool_acc",
     });
     saveCodexAccountCredential("pool-b", {
       accessToken: "active_pool_token",
       refreshToken: "active_pool_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "active_pool_acc",
     });
     const headers = new Headers({ "x-codex-parent-thread-id": "exact-thread" });
@@ -940,13 +940,13 @@ describe("Codex auth context", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool_a_token",
       refreshToken: "pool_a_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool_a_acc",
     });
     saveCodexAccountCredential("pool-b", {
       accessToken: "pool_b_token",
       refreshToken: "pool_b_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool_b_acc",
     });
     const headers = new Headers({
@@ -977,7 +977,7 @@ describe("Codex auth context", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool_a_token",
       refreshToken: "pool_a_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool_a_acc",
     });
     const headers = new Headers({
@@ -1013,7 +1013,7 @@ describe("Codex auth context", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool_a_token",
       refreshToken: "pool_a_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool_a_acc",
     });
     const headers = new Headers({
@@ -1039,7 +1039,7 @@ describe("Codex auth context", () => {
       saveCodexAccountCredential(id, {
         accessToken: `${id}_token`,
         refreshToken: `${id}_refresh`,
-        expiresAt: Date.now() + 5 * 60_000,
+        expiresAt: Date.now() + 60 * 60_000,
         chatgptAccountId: `${id}_acc`,
       });
     }
@@ -1070,7 +1070,7 @@ describe("Codex auth context", () => {
       saveCodexAccountCredential(id, {
         accessToken: `${id}_token`,
         refreshToken: `${id}_refresh`,
-        expiresAt: Date.now() + 5 * 60_000,
+        expiresAt: Date.now() + 60 * 60_000,
         chatgptAccountId: `${id}_acc`,
       });
     }
@@ -1096,7 +1096,7 @@ describe("Codex auth context", () => {
       saveCodexAccountCredential(id, {
         accessToken: `${id}_token`,
         refreshToken: `${id}_refresh`,
-        expiresAt: Date.now() + 5 * 60_000,
+        expiresAt: Date.now() + 60 * 60_000,
         chatgptAccountId: `${id}_acc`,
       });
     }
@@ -1147,13 +1147,13 @@ describe("Codex auth context", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool_a_token",
       refreshToken: "pool_a_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool_a_acc",
     });
     saveCodexAccountCredential("pool-b", {
       accessToken: "pool_b_token",
       refreshToken: "pool_b_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool_b_acc",
     });
 
@@ -1448,7 +1448,7 @@ describe("Codex auth context", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool_token",
       refreshToken: "pool_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool_acc",
     });
 
@@ -1474,13 +1474,13 @@ describe("Codex auth context", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool_a_token",
       refreshToken: "pool_a_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool_a_acc",
     });
     saveCodexAccountCredential("pool-b", {
       accessToken: "pool_b_token",
       refreshToken: "pool_b_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool_b_acc",
     });
 
@@ -1499,7 +1499,7 @@ describe("Codex auth context", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool_a_token",
       refreshToken: "pool_a_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool_a_acc",
     });
 
@@ -1522,13 +1522,13 @@ describe("Codex auth context", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool_a_token",
       refreshToken: "pool_a_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool_a_acc",
     });
     saveCodexAccountCredential("pool-b", {
       accessToken: "pool_b_token",
       refreshToken: "pool_b_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool_b_acc",
     });
 
@@ -1553,7 +1553,7 @@ describe("Codex auth context", () => {
     cfg.codexPool = { excludedPlans: ["free"] };
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool_a_token", refreshToken: "pool_a_refresh",
-      expiresAt: Date.now() + 5 * 60_000, chatgptAccountId: "pool_a_acc",
+      expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "pool_a_acc",
     });
     await expect(resolveCodexAuthContext(new Headers(), cfg, "pool", {
       accountId: "pool-a", modelId: "gpt-5.5",
@@ -1576,13 +1576,13 @@ describe("Codex auth context", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool_a_token",
       refreshToken: "pool_a_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool_a_acc",
     });
     saveCodexAccountCredential("pool-b", {
       accessToken: "pool_b_token",
       refreshToken: "pool_b_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool_b_acc",
     });
     markAccountNeedsReauth("pool-a");
@@ -1600,7 +1600,7 @@ describe("Codex auth context", () => {
     saveCodexAccountCredential("pool-b", {
       accessToken: "pool_b_token",
       refreshToken: "pool_b_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool_b_acc",
     });
 
@@ -1681,10 +1681,11 @@ describe("Codex auth context", () => {
     expect(headers.get("openai-beta")).toBe("responses=experimental");
   });
 
-  test("pool token failure marks reauth and throws before fallback", async () => {
+  test("a missing pool credential throws before fallback without quarantining a later login", async () => {
+    // No record, no generation to blame: an account-wide mark would outlive the login that adds one.
     await expect(resolveCodexAuthContext(new Headers({ authorization: "Bearer main_token" }), config(), "pool"))
       .rejects.toBeInstanceOf(CodexAuthContextError);
-    expect(isAccountNeedsReauth("pool-a")).toBe(true);
+    expect(isAccountNeedsReauth("pool-a")).toBe(false);
   });
 
   test("pool token failure error message does not expose local account id", async () => {
@@ -1701,7 +1702,7 @@ describe("Codex auth context", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool_token",
       refreshToken: "pool_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool_acc",
     });
     const now = 1_800_000_000_000;
@@ -1982,7 +1983,7 @@ describe("Codex auth context", () => {
     const replacement = {
       accessToken: "replacement_token",
       refreshToken: "replacement_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool_acc",
     };
     const originalFetch = globalThis.fetch;
@@ -2255,7 +2256,7 @@ describe("Codex auth context", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool_token",
       refreshToken: "pool_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool_acc",
     });
     expect(isCodexAuthContextUsable(ctx, cfg)).toBe(true);
@@ -2263,7 +2264,7 @@ describe("Codex auth context", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "replacement_token",
       refreshToken: "replacement_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool_acc",
     });
     expect(isCodexAuthContextUsable(ctx, cfg)).toBe(false);
@@ -2277,7 +2278,7 @@ describe("Codex auth context", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool_token",
       refreshToken: "pool_refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool_acc",
     });
     cfg.codexAccounts = cfg.codexAccounts?.filter(account => account.id !== "pool-a");

@@ -57,6 +57,7 @@ import {
   classifyRequestOutcome,
   type RequestOutcomeClass,
 } from "../../../src/usage/request-outcome";
+import LogsHistory from "./LogsHistory";
 
 function logsCacheKey(apiBase: string): string {
   return `ocx.logs.list.v1:${apiBase}`;
@@ -775,6 +776,19 @@ export default function Logs({ apiBase }: { apiBase: string }) {
           >
             {t("logs.tabDebug")}
           </button>
+          <button
+            type="button"
+            role="tab"
+            id="logs-tab-history"
+            aria-selected={tab === "history"}
+            aria-controls="logs-panel-history"
+            tabIndex={tab === "history" ? 0 : -1}
+            className={tabClass(tab === "history")}
+            onClick={() => selectTab("history")}
+            onKeyDown={logsTabKeyDown}
+          >
+            {t("logsHistory.tabHistory")}
+          </button>
         </div>
       </div>
 
@@ -788,6 +802,15 @@ export default function Logs({ apiBase }: { apiBase: string }) {
           <Debug apiBase={apiBase} embedded active={tab === "debug"} />
         </div>
       )}
+
+      <div
+        role="tabpanel"
+        id="logs-panel-history"
+        aria-labelledby="logs-tab-history"
+        hidden={tab !== "history"}
+      >
+        {tab === "history" && <LogsHistory apiBase={apiBase} locale={localeTag ?? locale} />}
+      </div>
 
       <div
         role="tabpanel"

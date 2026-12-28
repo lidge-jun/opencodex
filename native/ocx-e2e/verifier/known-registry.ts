@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { M1_SCENARIOS } from "../sim/cases";
 import { knownDifferencesSchema, NEW_GROUP, unknownScenarios, updateKnownDifferences, type KnownDifferences } from "../compare/known-differences";
 import type { TraceComparison } from "./comparator";
-import { M1_SCENARIOS, type ScenarioId } from "./types";
+import type { ScenarioId } from "./types";
 
 export function parseKnownDifferences(bytes: Buffer | null): KnownDifferences {
   if (bytes === null) throw new Error("known-differences.json is missing");

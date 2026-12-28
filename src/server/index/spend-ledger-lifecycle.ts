@@ -6,6 +6,7 @@ import {
   spendLedgerRestartHandoffPending,
   type SpendLedgerOwnerLease,
 } from "../../lib/spend-ledger-owner";
+import { beginOwnedProcesses } from "../../runtime/owned-processes";
 import { acquireHomeLease } from "../../runtime/home-lease";
 import {
   configureSharedSpendLedger,
@@ -44,14 +45,18 @@ export interface SpendLedgerServerLifecycle {
 function acquireServerOwnership(configDir: string): SpendLedgerOwnerLease {
   const home = acquireHomeLease({ configDir, role: "server", awaitServer: spendLedgerRestartHandoffPending() });
   let owner: SpendLedgerOwnerLease;
+  let stopTracking: () => void;
   try {
     owner = acquireSpendLedgerOwner(configDir, { lockUnsupported: home.lockUnsupported });
+    try { stopTracking = beginOwnedProcesses(configDir, home); }
+    catch (error) { owner.release(); throw error; }
   } catch (error) {
     try { home.release(); } catch { /* the refusal is the error that matters; exit drops the lock */ }
     throw error;
   }
   return {
     release(): void {
+      stopTracking();
       try { owner.release(); }
       finally { home.release(); }
     },

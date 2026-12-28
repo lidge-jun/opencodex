@@ -791,12 +791,16 @@
               {
                 "type": "string",
                 "value": "😀"
+              },
+              {
+                "type": "string",
+                "value": ""
               }
             ]
           }
         }
       },
-      "expectSha256": "874c41d9b7f59fad22928642918a0081408eac4dc272e3049f647def5d5fc014"
+      "expectSha256": "0457a1dd1ab4e156a63d6a79681e3aa2a324b14bb0f983246b0a2f5760bae99c"
     },
     {
       "id": "S08.whitespace_casefold",

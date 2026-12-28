@@ -80,7 +80,7 @@ describe("reconcileCodexPlansFromTokens", () => {
     saveCodexAccountCredential("pool-jwt-plan", {
       accessToken: chatgptPlanJwt("pro", "acct-pool-jwt-plan"),
       refreshToken: "refresh-pool-jwt-plan",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-pool-jwt-plan",
     });
 
@@ -101,7 +101,7 @@ describe("reconcileCodexPlansFromTokens", () => {
     saveCodexAccountCredential("pool-plain", {
       accessToken: "access-pool-plain",
       refreshToken: "refresh-pool-plain",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-pool-plain",
     });
 
@@ -141,7 +141,7 @@ describe("WHAM-wins plan provenance gate (release-audit fix)", () => {
     saveCodexAccountCredential("pool-wham-fence", {
       accessToken: chatgptPlanJwt("plus", "acct-pool-wham-fence"),
       refreshToken: "refresh-pool-wham-fence",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-pool-wham-fence",
     });
     // credential save above starts at generation 1 == fence generation
@@ -164,7 +164,7 @@ describe("WHAM-wins plan provenance gate (release-audit fix)", () => {
     saveCodexAccountCredential("pool-wham-stale", {
       accessToken: chatgptPlanJwt("plus", "acct-pool-wham-stale"),
       refreshToken: "refresh-pool-wham-stale",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-pool-wham-stale",
     });
     // saved credential generation (>=1) is newer than the WHAM fence at 0
@@ -189,7 +189,7 @@ describe("WHAM-wins plan provenance gate (release-audit fix)", () => {
     saveCodexAccountCredential("pool-wham-restart", {
       accessToken: chatgptPlanJwt("plus", "acct-pool-wham-restart"),
       refreshToken: "refresh-pool-wham-restart",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-pool-wham-restart",
     });
     resetJwtPlanNotesForTests(); // simulate a fresh process: in-memory notes gone

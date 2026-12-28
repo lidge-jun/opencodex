@@ -46,7 +46,7 @@ export interface Corpus {
   cases: CorpusCase[];
 }
 
-const ROOT = resolve(import.meta.dir, "../../../..");
+const ROOT = resolve(import.meta.dir, "..", "..", "..", "..");
 const CORPUS_PATH = join(import.meta.dir, "corpus.json");
 const packageJson = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
   testRunnerBun?: string;
@@ -200,7 +200,7 @@ export function runCase(operation: string, input: Record<string, unknown>): Enco
     }
     case "utf16": {
       const value = input.value as string;
-      return encode({ codeUnits: value.length, utf8Bytes: new TextEncoder().encode(value).length, scalars: [...value].length, slices: (input.slices as number[][]).map(([start, end]) => value.slice(start, end)), order: ["😀", "한", "e\u0301"].sort() });
+      return encode({ codeUnits: value.length, utf8Bytes: new TextEncoder().encode(value).length, scalars: [...value].length, slices: (input.slices as number[][]).map(([start, end]) => value.slice(start, end)), order: ["😀", "\uE000", "한", "e\u0301"].sort() });
     }
     case "whitespace-case": {
       const value = input.value as string;

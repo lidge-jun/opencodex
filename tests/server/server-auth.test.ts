@@ -1580,7 +1580,7 @@ describe("server local API auth", () => {
       saveCodexAccountCredential("direct-unusable", {
         accessToken: "unusable-pool-token",
         refreshToken: "unusable-pool-refresh",
-        expiresAt: Date.now() + 300_000,
+        expiresAt: Date.now() + 60 * 60_000,
         chatgptAccountId: "unusable-pool-account",
       });
       updateAccountQuota("direct-unusable", 99);
@@ -1761,7 +1761,7 @@ describe("server local API auth", () => {
       saveCodexAccountCredential("pool-a", {
         accessToken: "pool-access-token",
         refreshToken: "pool-refresh-token",
-        expiresAt: Date.now() + 300_000,
+        expiresAt: Date.now() + 60 * 60_000,
         chatgptAccountId: "acct-pool-a",
       });
       const cooldownCfg = {
@@ -1823,7 +1823,7 @@ describe("server local API auth", () => {
       saveCodexAccountCredential("pool-b", {
         accessToken: "pool-b-access-token",
         refreshToken: "pool-b-refresh-token",
-        expiresAt: Date.now() + 300_000,
+        expiresAt: Date.now() + 60 * 60_000,
         chatgptAccountId: "acct-pool-b",
       });
       saveConfig({
@@ -2218,7 +2218,7 @@ describe("server local API auth", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "old-access-token",
       refreshToken: "old-refresh-token",
-      expiresAt: now + 120_000,
+      expiresAt: now + 360_000,
       chatgptAccountId: "acct-pool-a",
     });
     updateAccountQuota("pool-a", 10, 5);
@@ -3792,7 +3792,7 @@ describe("server local API auth", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool-access-token",
       refreshToken: "pool-refresh-token",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-pool-a",
     });
     // Known low quota keeps "pool-a" the deterministic active (this case tests
@@ -3864,7 +3864,7 @@ describe("server local API auth", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool-access-token",
       refreshToken: "pool-refresh-token",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-pool-a",
     });
     updateAccountQuota("pool-a", 10, 5);
@@ -3932,7 +3932,7 @@ describe("server local API auth", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool-access-token",
       refreshToken: "pool-refresh-token",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-pool-a",
     });
     updateAccountQuota("pool-a", 10, 5);
@@ -4008,7 +4008,7 @@ describe("server local API auth", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool-access-token",
       refreshToken: "pool-refresh-token",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-pool-a",
     });
 
@@ -4300,7 +4300,7 @@ describe("server local API auth", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool-access-token",
       refreshToken: "pool-refresh-token",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-pool-a",
     });
 
